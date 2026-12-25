@@ -8,6 +8,8 @@ import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.attitudes.*;
 import org.orekit.errors.*;
 import org.orekit.forces.ForceModel;
+import org.orekit.forces.maneuvers.*;
+import org.orekit.propagation.events.*;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.radiation.*;
@@ -35,7 +37,7 @@ public final class NumericalEventParity {
     /** Counts by what is integrated. */
     static final class Count { long cases, events, stops, failed, maneuvers, bad; String first; }
 
-    static void one(EventParity.Tools t, RustGravity gravity, NormalizedSphericalHarmonicsProvider field, int i, long seed, Count[] counts) throws Exception {
+    static void one(EventParity.Tools t, RustGravity gravity, NormalizedSphericalHarmonicsProvider field, int i, boolean turned, long seed, Count[] counts, boolean atImpulse) throws Exception {
         SplittableRandom r = new SplittableRandom(seed);
         double mu = EventParity.MU;
         var gcrf = EventParity.gcrf;
@@ -48,23 +50,44 @@ public final class NumericalEventParity {
         var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o));
         var others = Stream.generate(() -> EventParity.satellite(r, EventParity.Motion.values()[1], s, EventParity.epoch)).limit(1 + r.nextInt(2)).toList();
         Rotation q = new Rotation(new Vector3D(6 * r.nextDouble(), 3 * r.nextDouble() - 1.5), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
-        AttitudeProvider law = switch (r.nextInt(4)) {
+        AttitudeProvider law = switch (atImpulse ? 0 : r.nextInt(4)) {
             case 0 -> new FrameAlignedProvider(q, gcrf);
             case 1 -> new NadirPointing(gcrf, EventParity.earth);
             case 2 -> new BodyCenterPointing(gcrf, EventParity.earth);
             default -> new LofOffset(gcrf, LOFType.values()[r.nextInt(LOFType.values().length)]);
         };
         List<EventParity.Asked> asked = new ArrayList<>();
-        List<String> kinds = EventParity.common().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
-        do {
-            if (!asked.isEmpty() && r.nextInt(4) == 0) { var a = asked.getFirst(); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), a.response())); }
-            else asked.add(EventParity.asked(r, s, others, from, to, asked.isEmpty() ? kinds.get(i % kinds.size()) : r.nextInt(3) == 0 ? "date" : kinds.get(r.nextInt(kinds.size()))));
-        } while (r.nextInt(5) < 2);
-        // many at the same time, whose order depends on how the queue moves them
-        if (r.nextInt(6) == 0) for (int k = r.nextInt(3, 8); k > 0; k--) { var a = asked.get(r.nextInt(asked.size())); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), Response.values()[r.nextInt(3)])); }
+        List<ManeuverParity.Both> maneuvers = List.of();
+        if (atImpulse) {
+            // Enable the detector briefly around a change of state. A reset makes it forget the last value.
+            AbsoluteDate impulse = from.shiftedBy(Math.copySign(100, length));
+            var cost = Control3DVectorCostType.TWO_NORM;
+            var change = Vector3D.PLUS_I;
+            var burn = RustManeuvers.Maneuver.impulse(impulse, change, 300, Law.of(law), cost);
+            maneuvers = List.of(new ManeuverParity.Both(burn, null, new ImpulseManeuver(new DateDetector(impulse), change, 300)));
+            double delta = r.nextDouble(-25, 25), width = r.nextDouble(1, 80);
+            AbsoluteDate a = impulse.shiftedBy(delta), b = impulse.shiftedBy(1000);
+            AbsoluteDate lo = impulse.shiftedBy(-width), hi = impulse.shiftedBy(width);
+            double check = r.nextDouble(1, 300);
+            var ds = new EventDetectionSettings(check, 1e-6, 100);
+            var world = new EventParity.World(r, s, others, List.of(), from, to, ds, Interval.constant(check));
+            var both = new EventParity.Both(h -> new EventEnablingPredicateFilter(ds, new TimeIntervalDetector(ds, h, TimeInterval.of(a, b)),
+                (state, d, g) -> state.getDate().isAfter(lo) && state.getDate().isBefore(hi)), Measure.between(a, b).when(Measure.between(lo, hi)));
+            asked.add(new EventParity.Asked("enabled at impulse", world, both, Response.CONTINUE));
+        } else {
+            List<String> kinds = EventParity.common().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
+            do {
+                if (!asked.isEmpty() && r.nextInt(4) == 0) { var a = asked.getFirst(); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), a.response())); }
+                else asked.add(EventParity.asked(r, s, others, from, to, asked.isEmpty() ? turned ? EventParity.ENABLED_TURN : kinds.get(i % kinds.size()) : r.nextInt(3) == 0 ? "date" : kinds.get(r.nextInt(kinds.size()))));
+            } while (r.nextInt(5) < 2);
+            // many at the same time, whose order depends on how the queue moves them
+            if (r.nextInt(6) == 0) for (int k = r.nextInt(3, 8); k > 0; k--) { var a = asked.get(r.nextInt(asked.size())); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), Response.values()[r.nextInt(3)])); }
+        }
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.01 : 10).getTolerances(o, set, angle);
-        // an impulse in the attitude of the propagator takes it with its rate, which rounds laws that point to the Earth in another way than RustManeuvers does
-        var maneuvers = law instanceof GroundPointing || r.nextInt(3) == 0 ? List.<ManeuverParity.Both>of() : ManeuverParity.draw(r, r.nextInt(100), from, length, law, EventParity.earth, o.getKeplerianPeriod(), 200);
+        if (!atImpulse) {
+            // an impulse in the attitude of the propagator takes it with its rate, which rounds laws that point to the Earth in another way than RustManeuvers does
+            maneuvers = law instanceof GroundPointing || !turned && r.nextInt(3) == 0 ? List.<ManeuverParity.Both>of() : ManeuverParity.draw(r, turned ? 5 * r.nextInt(20) + 4 : r.nextInt(100), from, length, law, EventParity.earth, o.getKeplerianPeriod(), 200);
+        }
         double area = forces ? 1 + 20 * r.nextDouble() : 0, drag = forces ? 1 + 5 * r.nextDouble() : 0;
 
         List<Event> log = new ArrayList<>();
@@ -128,10 +151,15 @@ public final class NumericalEventParity {
         Count[] counts = Stream.generate(Count::new).limit(VARIABLES.length).toArray(Count[]::new);
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, EventParity.epoch);
         try (RustContext ctx = new RustContext(data); RustGravity gravity = new RustGravity(field, EventParity.epoch); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
+            EnumSet.allOf(RustEphemeris.Body.class), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
             var t = new EventParity.Tools(ctx, planets, List.of());
-            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
-                try { one(t, gravity, field, i, 7_000_003L * i + 1_000_000_007L * series, counts); }
+            // some more in which impulses turn what is asked for
+            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases + cases / 10 : only + 1).parallel().forEach(i -> {
+                try {
+                    long seed = 7_000_003L * i + 1_000_000_007L * series;
+                    one(t, gravity, field, i, i >= cases, seed, counts, false);
+                    if (i < 100) one(t, gravity, field, i, false, seed, counts, true);
+                }
                 catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
             });
         }

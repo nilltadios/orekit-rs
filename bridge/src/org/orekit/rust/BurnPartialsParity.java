@@ -75,8 +75,8 @@ public final class BurnPartialsParity {
 
     private static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases, long series) {
         long[] seeds = new SplittableRandom(700 + set.ordinal() + 10 * series).longs(cases).toArray();
-        // values and differences of: states, matrices with and without the mass, parameters, dates of burns
-        long[] bad = new long[5], all = new long[5], how = new long[10];
+        // values and differences of: states, matrices with and without the mass, parameters, dates of burns, last states without matrices
+        long[] bad = new long[6], all = new long[6], how = new long[10];
         IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
@@ -221,7 +221,7 @@ public final class BurnPartialsParity {
             final RustPartials.Later got;
             try { got = RustPartials.runFrom(ctx, settings, List.of(job), List.of(burns.stream().map(Engine::rust).toList()), dates, chosen.stream().map(names.ids::get).toList(),
                 new RustPartials.Start(mass, matrix == null ? null : new double[][] {matrix}, columns == null ? null : new double[][] {columns})); } catch (IllegalArgumentException e) { throw new IllegalStateException("case " + i + " " + kinds + " " + chosen + " " + law.getClass() + forces.stream().map(Both::name).toList(), e); }
-            long[] wrong = new long[5], count = new long[5];
+            long[] wrong = new long[6], count = new long[6];
             int wrongest = -1;
             long moved = 0;
             // without time to pass Orekit takes no step that could have samples
@@ -237,8 +237,19 @@ public final class BurnPartialsParity {
                     if (one >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, column ? " " + chosen.get((j - 7) / dim - dim) : "", want[k][j], value);
                 }
             }
+            // the states do not depend on whether there are matrices, unless Orekit refuses the parameters
+            if (length != 0 && !reason.contains("inconsistent")) {
+                double[] plain = RustManeuvers.run(ctx, settings, List.of(job), List.of(burns.stream().map(Engine::rust).toList()), List.of()).last()[0];
+                for (int j = 0; j < 7; j++) {
+                    count[5]++;
+                    if (!PartialsParity.differ(want[0][j], plain[j])) continue;
+                    wrong[5]++;
+                    if (wrongest < 0) wrongest = j;
+                    if (one >= 0) System.out.printf("without matrices, value %d: want %s got %s%n", j, want[0][j], plain[j]);
+                }
+            }
             synchronized (bad) {
-                for (int k = 0; k < 5; k++) { bad[k] += wrong[k]; all[k] += count[k]; }
+                for (int k = 0; k < 6; k++) { bad[k] += wrong[k]; all[k] += count[k]; }
                 if (Double.isNaN(want[0][0])) { if (reason.contains("INCONSISTENT") || reason.contains("inconsistent")) how[1]++; else how[0]++; }
                 if (chosen.size() > 16) how[2]++;
                 if (Names.byFormulas(p.getAllForceModels(), chosen, mass)) how[3]++;
@@ -250,8 +261,8 @@ public final class BurnPartialsParity {
                     usual ? ", usual forces" : "", mass ? ", mass" : "", chosen, matrix != null, columns != null, timed.stream().filter(t -> { int c = 7 + dim * (dim + chosen.indexOf(t)); return IntStream.range(0, SAMPLES + 1).anyMatch(k -> want[k] != null && IntStream.range(c, c + dim).anyMatch(j -> PartialsParity.differ(want[k][j], got.tangents()[0][k][j - 7]))); }).toList() + Arrays.toString(wrong), wrongest, got.states().last()[0][0], want[0][0], reason);
             }
         });
-        String[] what = {"states", "matrices with the mass", "matrices without", "parameters", "dates and durations of burns"};
-        for (int k = 0; k < 5; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, cases), bad[k], all[k],
+        String[] what = {"states", "matrices with the mass", "matrices without", "parameters", "dates and durations of burns", "last states of propagations without matrices"};
+        for (int k = 0; k < 6; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, cases), bad[k], all[k],
             k > 0 ? "" : String.format(" (%d fail in Orekit, %d more for the turning of a law, %d for dates that it refuses together, %d with more than 16 parameters, %d with the change of the density by formulas, %d start from other derivatives, %d end where they start; %d of %d have derivatives by dates that are not zero)",
                 how[0], how[9], how[1], how[2], how[3], how[5], how[8], how[4], how[7]));
     }

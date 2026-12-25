@@ -58,7 +58,7 @@ public final class FreeMotionParity {
     static final class Slow extends RuntimeException { }
 
     static double[] orRefusal(Callable<double[]> call) {
-        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException e) { return new double[] {1}; } });
+        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException e) { if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; } });
     }
 
     /** Nanoseconds that Orekit and the port have taken since the last output. */
@@ -238,7 +238,8 @@ public final class FreeMotionParity {
         List<Patch> patches = new ArrayList<>(List.of(new Patch(job.start(), job.pv(), job.mass())));
         double length = i % 3 == 0 ? 1 : 1e8, time = i % 3 == 0 ? 1 : i % 3 == 1 ? 1e5 : 7e4;
         for (int k = 0; k < arcs; k++) {
-            double[] s = guess.sampled()[k];
+            // sometimes the last point is at rest in the centre, where there are no local axes: Orekit then finds no attitude for it
+            double[] s = k == arcs - 1 && i % 16 == 1 && !t.motion.maneuvers().isEmpty() ? new double[6] : guess.sampled()[k];
             Vector3D p = new Vector3D(s[0], s[1], s[2]), v = new Vector3D(s[3], s[4], s[5]);
             p = p.add(new Vector3D(noise * p.getNorm() * r.nextDouble(), ShapesParity.unit(r)));
             patches.add(new Patch(dates.get(k).shiftedBy(noise * 100 * r.nextDouble()), new PVCoordinates(p, v.add(new Vector3D(noise * v.getNorm() * r.nextDouble(), ShapesParity.unit(r)))), 1 + 2000 * r.nextDouble()));
@@ -284,10 +285,12 @@ public final class FreeMotionParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 800;
         Setup.orekitData();
         TimeScale tdb = TimeScalesFactory.getTDB();
-        AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb), to = new AbsoluteDate(2030, 1, 1, tdb);
+        AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb);
         List<Pair> frames = frames();
         SplittableRandom r = new SplittableRandom(41);
-        try (var w = new PartialsParity.World(); var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), from, to)) {
+        // the planets for longer than the cases, since corrections of multiple shooting move dates by years
+        try (var w = new PartialsParity.World();
+             var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1990, 1, 1, tdb), new AbsoluteDate(2149, 1, 1, tdb))) {
             for (Partials mode : Partials.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();
                 for (int i = 0; i < (mode == Partials.NONE ? n : n / 2); i++) {

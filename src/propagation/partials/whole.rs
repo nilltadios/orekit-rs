@@ -144,12 +144,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
         slope
     }
     fn events(&self) -> Vec<Event> { self.motion.events() }
-    fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 {
-        let g = self.motion.switch(event, t, orbit(y));
-        // Orekit has no shadow for a satellite inside the Earth, also where only events ask for it (F120)
-        self.motion.left_range |= g.is_nan();
-        g
-    }
+    fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
@@ -240,7 +235,7 @@ impl Burner {
     /// The attitude of the satellite, if that is the one of the engine.
     fn own<'a>(self, forces: &'a Forces) -> Option<(&'a Attitude, &'a Earth)> {
         match self {
-            Self::Burn(i) => forces.maneuvers.and_then(|m| m.burns[i].own.then_some((&m.burns[i].attitude, m.earth))),
+            Self::Burn(i) => forces.maneuvers.and_then(|m| Some((m.burns[i].attitude.as_ref().filter(|_| m.burns[i].own)?, m.earth))),
             Self::Engine(_) => self.engine(forces).filter(|e| e.attitude.is_none()).and(forces.more).map(|m| (&m.scene.attitude, m.scene.earth)),
         }
     }
@@ -254,7 +249,7 @@ impl Burner {
     /// The same, given the attitude of the satellite if it is that of the engine.
     fn push(self, forces: &Forces, date: Epoch, y: &State, own: Option<Rotation>, work: &mut Work) -> Vector3 {
         let mut turned = |law: &Attitude, earth: &Earth| forces.attitude(law, false, date, halves(y), earth, work);
-        if let Some((b, m)) = self.burn(forces).zip(forces.maneuvers) { return b.push(own.unwrap_or_else(|| turned(&b.attitude, m.earth)), y[6]); }
+        if let Some((b, m)) = self.burn(forces).zip(forces.maneuvers) { return b.push(own.unwrap_or_else(|| b.attitude.as_ref().map_or(Rotation::IDENTITY, |law| turned(law, m.earth))), y[6]); }
         let Some((e, more)) = self.engine(forces).zip(forces.more) else { return Vector3::ZERO };
         let q = own.unwrap_or_else(|| e.attitude.as_ref().map_or(Rotation::IDENTITY, |law| turned(law, more.scene.earth)));
         e.acceleration(date, y[6], q)
@@ -385,13 +380,11 @@ impl Plan {
     fn derivatives(&self, variables: Variables, mu: f64, given: Option<&Beginning>, time: (f64, Epoch), forward: bool, y: &[f64]) -> Option<Vec<f64>> {
         let d = self.d;
         let jacobian = match given { _ if variables == Variables::Cartesian => None, Some(first) => Some(first.jacobian), None => Some(variables.jacobian(orbit(y), mu)?) };
-        let turned = |x: &[f64], width: usize, out: &mut Vec<f64>| {
-            let Some(j) = &jacobian else { return out.extend_from_slice(x) };
-            for row in j { for c in 0..width { out.push((0..6).fold(0.0, |sum, k| sum + row[k] * x[k * width + c])); } }
-            out.extend_from_slice(&x[6 * width..]);
-        };
+        let whole: Vec<[f64; 7]> = (0..d).map(|i| from_fn(|k| match &jacobian { Some(j) if i < 6 && k < 6 => j[i][k], _ => (i == k) as u8 as f64 })).collect();
+        let turned = |x: &[f64], width: usize, out: &mut Vec<f64>| for row in &whole { for c in 0..width { out.push((0..d).fold(0.0, |sum, k| sum + row[k] * x[k * width + c])); } };
         let mut out = Vec::with_capacity(d * d + d * self.columns.len());
-        turned(&y[7..7 + d * d], d, &mut out);
+        // Orekit multiplies the columns also for Cartesian coordinates, which makes 0 of -0
+        if jacobian.is_some() { turned(&y[7..7 + d * d], d, &mut out); } else { out.extend_from_slice(&y[7..7 + d * d]); }
         let parts: Vec<usize> = self.parts().collect();
         for &column in &self.columns {
             match column {

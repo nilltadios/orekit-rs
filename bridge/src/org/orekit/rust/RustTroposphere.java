@@ -115,7 +115,7 @@ public final class RustTroposphere {
 
     /** A grid of GPT2, GPT2w or GPT3. */
     public static final class Climate implements AutoCloseable {
-        private final MemorySegment handle;
+        final MemorySegment handle;
 
         public Climate(Version version, Path file) throws IOException { handle = load(GPT_NEW, version.ordinal(), file); }
 

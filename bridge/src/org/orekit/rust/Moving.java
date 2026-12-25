@@ -67,16 +67,17 @@ record Moving(StationDisplacement java, Move rust) {
                     map.addValidAfter(motions.stream().filter(m -> onlyLast ? m.getEarthquakeDate().equals(d) : m.getEarthquakeDate().isBeforeOrEqualTo(d)).toList(), d, false);
                 return new Moving(new PostSeismicDeformation(station, map), Move.earthquakes(motions, onlyLast, station));
             }
-            case 2 -> {
-                double radius = Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, sun = Constants.JPL_SSD_SUN_EARTH_PLUS_MOON_MASS_RATIO, moon = Constants.JPL_SSD_EARTH_MOON_MASS_RATIO;
-                boolean remove = r.nextBoolean();
-                return new Moving(new TidalDisplacement(radius, sun, moon, CelestialBodyFactory.getSun(), CelestialBodyFactory.getMoon(), IERS, remove), Move.tides(bodies, radius, sun, moon, remove));
-            }
+            case 2 -> { return tides(r.nextBoolean()); }
             default -> {
                 int site = r.nextInt(sites.length);
                 return new Moving(sites[site], Move.ocean(ocean, site));
             }
         }
+    }
+
+    static Moving tides(boolean remove) {
+        double radius = Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, sun = Constants.JPL_SSD_SUN_EARTH_PLUS_MOON_MASS_RATIO, moon = Constants.JPL_SSD_EARTH_MOON_MASS_RATIO;
+        return new Moving(new TidalDisplacement(radius, sun, moon, CelestialBodyFactory.getSun(), CelestialBodyFactory.getMoon(), IERS, remove), Move.tides(bodies, radius, sun, moon, remove));
     }
 
     /** Within two days of the first or the last date for which the orientation of the Earth is known. */

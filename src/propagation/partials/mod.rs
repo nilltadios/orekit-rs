@@ -125,6 +125,7 @@ impl<const N: usize> Problem<N> for Variation<'_, '_> {
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
+    fn show(&mut self, slope: impl FnOnce() -> [f64; N]) { self.motion.show(|| *orbit(&slope())) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
     /// The derivatives change at the edges of shadows only. They go on as they were through an impulse, as in
     /// Orekit, though its direction may depend on the state.
@@ -155,7 +156,7 @@ impl Motion<'_, '_> {
         let plane = self.free.is_some_and(|f| f.stop.is_some()) as usize;
         let first = self.forces.maneuvers.map_or(0, |m| m.impulses.len()) + watching + plane;
         let events = Problem::events(self);
-        let all: Vec<usize> = (first..events.len()).filter(|&i| match self.source(i - watching) {
+        let all: Vec<usize> = (first..events.len().min(self.guided_from)).filter(|&i| match self.source(i - watching) {
             Source::Sunlight(_) => true,
             Source::More(more, i, _) => matches!(more.forces[i], Force::Light(_) | Force::Solar(_)),
             _ => false,

@@ -52,9 +52,9 @@ pub fn matrices_of<const N: usize>(&Orbiting { ref message, mu }: &Orbiting, fra
 }
 
 /// The derivatives of position and velocity at the reference date by the six elements of the message.
-pub fn by_elements(message: &Broadcast, frame: Inertial, earth: &Earth) -> Rows<6> {
+pub fn by_elements(&Orbiting { ref message, mu }: &Orbiting, frame: Inertial, earth: &Earth) -> Rows<6> {
     let elements = from_fn(|i| Gradient::variable(i, message.elements[i]));
-    let [p, v] = turn(&frame.from_earth(earth, message.toe.date), fixed_by(message.system.mu(), message, elements, &message.corrections(|_, v| number(v)), 0.0));
+    let [p, v] = turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu, message, elements, &message.corrections(|_, v| number(v)), 0.0));
     from_fn(|i| if i < 3 { p[i] } else { v[i - 3] }.d)
 }
 
@@ -72,7 +72,7 @@ impl Inertial {
 }
 
 /// The Earth-fixed frame stopped at the reference date.
-pub(super) struct Frozen { pub from_inertial: Spin, pub from_earth: Spin }
+pub(crate) struct Frozen { pub from_inertial: Spin, pub from_earth: Spin }
 
 impl Frozen {
     /// `down` leads from GCRF to the inertial frame, of which this frame is a child.
@@ -118,10 +118,12 @@ pub(super) fn fixed_by<T: moving::Base>(mu: f64, message: &Broadcast, [a, e, i, 
 /// Position and velocity in another frame.
 pub(super) fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]; 2] {
     let q = spin.rotation;
+    // constants with derivatives give the signs of zeros that Orekit has
+    let [q0, q1, q2, q3] = [q.q0, q.q1, q.q2, q.q3].map(T::constant);
     let apply = |[x, y, z]: [T; 3]| {
-        let s = x * q.q1 + y * q.q2 + z * q.q3;
-        let turned = |a: T, b: T, k: f64| ((a * q.q0 - b) * q.q0 + s * k) * 2.0 - a;
-        [turned(x, z * q.q2 - y * q.q3, q.q1), turned(y, x * q.q3 - z * q.q1, q.q2), turned(z, y * q.q1 - x * q.q2, q.q3)]
+        let s = x * q1 + y * q2 + z * q3;
+        let turned = |a: T, b: T, k: T| ((a * q0 - b) * q0 + s * k) * 2.0 - a;
+        [turned(x, z * q2 - y * q3, q1), turned(y, x * q3 - z * q1, q2), turned(z, y * q1 - x * q2, q3)]
     };
     let ([x, y, z], v) = (apply(p), apply(v));
     let [wx, wy, wz] = [spin.rate.x, spin.rate.y, spin.rate.z].map(T::constant);
@@ -305,7 +307,7 @@ mod tests {
             let (mut out, mut narrow) = ([[[0.0; 21]; 6]; 2], [[[0.0; 6]; 6]; 2]);
             matrices(&message, frame, &earth, &[toe.date, date], &mut out).unwrap();
             matrices(&message, frame, &earth, &[toe.date, date], &mut narrow).unwrap();
-            let start = by_elements(&message, frame, &earth);
+            let start = by_elements(&message.into(), frame, &earth);
             let spin = frame.from_earth(&earth, date);
             let position = |m: Broadcast| { let [x, y, z, ..] = m.states(Lanes([5000.0]))[0]; spin.position(Vector3::new(x, y, z)) };
             let check = |found: [f64; 3], change: &dyn Fn(&mut Broadcast, f64), h: f64| {

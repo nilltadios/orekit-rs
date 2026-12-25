@@ -1,5 +1,6 @@
 //! Fits an orbit model to states that another one gives, as Orekit's package `propagation.conversion`.
 mod least_squares;
+mod navigation;
 pub use least_squares::{mean_elements, Mean, Theory};
 pub(crate) use least_squares::with_derivatives;
 
@@ -77,12 +78,16 @@ impl Request {
         places.into_iter().flat_map(|[p, v]| [p.x, p.y, p.z, v.x, v.y, v.z].into_iter().take(self.width())).collect()
     }
 
-    /// First with as few places as the unknowns need, then with all.
-    fn fit(&self, unknowns: &[Unknown], places: &[Place], mut model: impl FnMut(&[f64], &[Place]) -> Slopes) -> Result<Fit, Unfit> {
+    fn fit(&self, unknowns: &[Unknown], places: &[Place], model: impl FnMut(&[f64], &[Place]) -> Slopes) -> Result<Fit, Unfit> {
+        self.fit_from(&vec![0.0; unknowns.len()], unknowns, places, model)
+    }
+
+    /// First with as few places as the unknowns need, then with all. `start` says how many small changes away from their first guesses the unknowns are.
+    fn fit_from(&self, start: &[f64], unknowns: &[Unknown], places: &[Place], mut model: impl FnMut(&[f64], &[Place]) -> Slopes) -> Result<Fit, Unfit> {
         let needed = unknowns.len().div_ceil(self.width()).max(2);
         let apart = places.len().checked_sub(1).ok_or(Unfit::NoOrbit)? / (needed - 1);
         let few: Vec<Place> = (0..needed).map(|i| places[apart * i]).collect();
-        let (first, ..) = self.search(&vec![0.0; unknowns.len()], &few, &mut model)?;
+        let (first, ..) = self.search(start, &few, &mut model)?;
         let (Sample { point, residuals, .. }, evaluations, _) = self.search(&first.point, places, &mut model)?;
         Ok(Fit { values: unknowns.iter().zip(point).map(|(u, x)| u.at(x)).collect(), rms: rms(&residuals), evaluations })
     }

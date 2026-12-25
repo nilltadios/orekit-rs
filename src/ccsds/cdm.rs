@@ -4,10 +4,10 @@ use super::dump::{Dump, Message};
 use super::names::Center;
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::odm::User;
+use super::times::{Counter, Times};
 use super::token::*;
 use super::write::Writer;
 use super::Header;
-use crate::time::Utc;
 
 #[derive(Clone, Debug)]
 pub struct Cdm {
@@ -139,11 +139,11 @@ struct Reader<'u> {
 }
 
 impl Cdm {
-    /// Orekit takes a missing MISS_DISTANCE as zero, and gives the parameters that are not part of the standard of one
-    /// object to those before it too; here a message without that distance or with several such blocks is refused.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    /// As in Orekit, a missing MISS_DISTANCE is zero, and the parameters of an object that are not part of the standard also
+    /// become those of the objects before it.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), relative: None, first: true, complete: false, metadata: None, comments: None, blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times.into()), relative: None, first: true, complete: false, metadata: None, comments: None, blocks: Default::default(), user: None,
             objects: Vec::new(),
         };
         r.read(bytes)?;
@@ -276,7 +276,8 @@ impl Reader<'_> {
         }
         let (before, from) = self.blocks.split_at_mut(i);
         let (Some(block), previous) = (&mut from[0], &mut before[i - 1]) else { return Ok(()) };
-        if created || n != OTHER_COVARIANCE { Block::adopt(previous, &mut block.notes) } else { Ok(()) }
+        if created || n != OTHER_COVARIANCE { Block::adopt(previous, &mut block.notes); }
+        Ok(())
     }
 
     fn part(&mut self, n: u8, t: &Token) -> Outcome<bool> {
@@ -286,7 +287,7 @@ impl Reader<'_> {
         self.complete |= n == COVARIANCE;
         if n == OTHER_COVARIANCE && !other { return Ok(false); }
         self.open(n)?;
-        let context = Context { utc: self.core.utc, system: Some("UTC"), origin: None };
+        let context = Context { times: self.core.times, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: self.metadata.is_some() };
         let block = self.blocks[n as usize].as_mut().ok_or("no object is open")?;
         if t.name == "COV_CONFIDENCE_METHOD" { block.present(&["COV_CONFIDENCE"])?; }
         block.take(t, &context)
@@ -295,7 +296,7 @@ impl Reader<'_> {
     fn user(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = if self.core.xml { State::Own(PARTS) } else { State::Metadata };
         let user = self.user.get_or_insert_default();
-        Block::adopt(&mut self.blocks[DETAIL as usize], &mut user.notes)?;
+        Block::adopt(&mut self.blocks[DETAIL as usize], &mut user.notes);
         if t.name == "COMMENT" { Ok(user.notes.add(t)) } else { user.take(t) }
     }
 
@@ -363,7 +364,7 @@ impl<'u> Parser<'u> for Reader<'u> {
         }
         if self.metadata.is_none() { self.start_metadata()?; }
         self.core.next = State::Own(if self.core.xml { PARTS } else { GENERAL });
-        let context = Context { utc: self.core.utc, system: Some("UTC"), origin: None };
+        let context = Context { times: self.core.times, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: true };
         let (relative, metadata) = (self.relative.as_mut().ok_or("no relative metadata")?, self.metadata.as_mut().ok_or("no object is open")?);
         if t.name == "COMMENT" && self.first && t.kind == Kind::Entry { return Ok(relative.notes.add(t)); }
         self.first = false;
@@ -379,10 +380,11 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn end_metadata(&mut self) -> Outcome {
-        let (relative, metadata) = (self.relative.as_ref().ok_or("no relative metadata")?, self.metadata.as_ref().ok_or("no object is open")?);
+        let (relative, metadata) = (self.relative.as_mut().ok_or("no relative metadata")?, self.metadata.as_ref().ok_or("no object is open")?);
         metadata.require(&["OBJECT", "OBJECT_DESIGNATOR", "CATALOG_NAME", "OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "EPHEMERIS_NAME", "COVARIANCE_METHOD",
             "MANEUVERABLE", "REF_FRAME"])?;
-        relative.present(&["TCA", "MISS_DISTANCE"])?;
+        relative.present(&["TCA"])?;
+        if relative.get("MISS_DISTANCE").is_none() { relative.set("MISS_DISTANCE", Value::Number(0.0)); }
         self.core.next = State::Structure;
         match (relative.text("SCREEN_TYPE"), relative.text("SCREEN_VOLUME_SHAPE")) {
             (Some("SHAPE"), shape) => {
@@ -403,7 +405,8 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn end_data(&mut self) -> Outcome {
         let Some(metadata) = self.metadata.take() else {
-            return if self.blocks.iter().all(Option::is_none) { Ok(()) } else { Err("data without metadata".into()) };
+            (self.blocks, self.comments, self.user) = Default::default();
+            return Ok(());
         };
         let [_, determination, parameters, state, covariance, other_covariance, covariance_details] = std::mem::take(&mut self.blocks);
         let state = state.ok_or("object without state vector")?;
@@ -414,10 +417,7 @@ impl<'u> Parser<'u> for Reader<'u> {
             _ => return Err("object without covariance".into()),
         }
         let user = self.user.take().filter(|u| !u.values.is_empty());
-        if user.is_some() {
-            if self.objects.iter().any(|o| o.user.is_some()) { return Err("user-defined parameters in more than one object".into()); }
-            for o in &mut self.objects { o.user = user.clone(); }
-        }
+        if user.is_some() { for o in &mut self.objects { o.user = user.clone(); } }
         let comments = self.comments.take().unwrap_or_default().lines;
         self.objects.push(Object { metadata, comments, determination, parameters, state, covariance, other_covariance, covariance_details, user });
         Ok(())

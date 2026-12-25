@@ -4,6 +4,7 @@
 //! dates were asked before. This module always computes the exact transform, which is what Orekit's
 //! `FramesFactory.getNonInterpolatingTransform` returns. Passing a [`NutationGrid`] trades the last bits
 //! (at most 3.3e-16 rad, see `examples/frames.rs`) for speed.
+mod accelerated;
 mod conventions;
 pub(crate) mod dual;
 mod earth;
@@ -17,9 +18,12 @@ pub(crate) mod poisson;
 mod realizations;
 mod series;
 mod shift;
+mod sidereal;
 mod tables;
 mod transform;
+mod tree;
 mod varying;
+pub(crate) use varying::turning_to_teme;
 pub use conventions::Conventions;
 pub use earth::EarthFrame;
 pub use eop::{Eop, EopEntry, EopValues};
@@ -30,7 +34,9 @@ pub use grid::{NutationGrid, TemeGrid};
 pub use interpolated::{Conditions, Grid, Interpolating, Shifting};
 pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
 pub use shift::{Drift, EarthShift};
+pub use sidereal::earth_rotation_angle;
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
+pub use tree::{Frame, FrameError, Hanging, Level, Mover, OrbitPath, Orphan, Path, Provider, Tree, on_orbit};
 pub(crate) use transform::between;
 
 use crate::ccsds::Motion;

@@ -1,5 +1,5 @@
 //! Pressure, temperature and humidity.
-use super::interval;
+use super::{interval, over};
 use crate::math::fast::{exp, pow};
 use std::sync::LazyLock;
 
@@ -42,19 +42,36 @@ impl Weather {
         Self { altitude: 0.0, pressure: p, temperature: t, vapor: Humidity::Cipm2007.vapor(p, t, 0.5), mean_temperature: f64::NAN, decrease: f64::NAN }
     }
 
+    /// Pressure brought to another altitude.
+    pub(super) fn pressure_at(&self, h: f64) -> f64 { self.pressure * pow(1.0 - 2.26e-5 * (h - self.altitude), 5.225) }
+
     /// The same weather brought to another altitude.
     pub fn at_altitude(&self, h: f64, humidity: Humidity) -> Self {
         let rh = self.vapor / humidity.vapor(self.pressure, self.temperature, 1.0);
         let dh = h - self.altitude;
-        let p = self.pressure * pow(1.0 - 2.26e-5 * dh, 5.225);
+        let p = self.pressure_at(h);
         let t = self.temperature - 6.5e-3 * dh;
         Self { altitude: h, pressure: p, temperature: t, vapor: humidity.vapor(p, t, rh * exp(-6.396e-4 * dh)), ..*self }
+    }
+
+    /// The same, rounded as Orekit does next to numbers with derivatives.
+    pub(super) fn differentiable_at_altitude(&self, h: f64, humidity: Humidity) -> Self {
+        let rh = over(self.vapor, humidity.differentiable_vapor(self.pressure, self.temperature, 1.0));
+        let dh = h - self.altitude;
+        let x = 1.0 - dh * 2.26e-5;
+        let (p, t) = (self.pressure * (pow(x, 5.225 - 1.0) * x), self.temperature - dh * 6.5e-3);
+        Self { altitude: h, pressure: p, temperature: t, vapor: humidity.differentiable_vapor(p, t, rh * exp(dh * -6.396e-4)), ..*self }
     }
 
     /// Zenith delays, hydrostatic and wet, by Askne and Nordius; needs the last two fields.
     pub fn zenith_delay(&self) -> [f64; 2] {
         [2.2768e-5 * self.pressure,
          1.0e-6 * (16.5203 + 377600.0 / self.mean_temperature) * 287.0464 * self.vapor / (9.80665 * (self.decrease + 1.0))]
+    }
+
+    /// The same, rounded as Orekit does next to numbers with derivatives.
+    pub(super) fn differentiable_zenith_delay(&self) -> [f64; 2] {
+        [self.pressure * 2.2768e-5, over((1.0 / self.mean_temperature * 377600.0 + 16.5203) * (self.vapor * 287.0464), (self.decrease + 1.0) * 9.80665) * 1.0e-6]
     }
 }
 
@@ -65,13 +82,27 @@ impl Humidity {
         match self {
             Self::Cipm2007 => {
                 let saturated = exp(t * (t * 1.2378847e-5 + -1.9121316e-2) + 33.93711047 + -6343.1645 / t);
-                let c = t - CELSIUS;
-                rh * (p / 100.0 * 3.14e-6 + c * c * 5.6e-7 + 1.00062) * saturated
+                rh * cipm_enhancement(p, t) * saturated
             }
             Self::Wang1988 => rh * exp(t * (t * -0.000256908 + 0.213166) + -37.2465) * 100.0,
             Self::NbsNrc => steam(if t > STEAM_START { t } else { STEAM_START }) * rh,
         }
     }
+}
+
+impl Humidity {
+    /// The same, rounded as Orekit does next to numbers with derivatives.
+    fn differentiable_vapor(self, p: f64, t: f64, rh: f64) -> f64 {
+        if self != Self::Cipm2007 { return self.vapor(p, t, rh); }
+        let saturated = exp(t * (t * 1.2378847e-5 + -1.9121316e-2) + 33.93711047 + 1.0 / t * -6343.1645);
+        rh * cipm_enhancement(p, t) * saturated
+    }
+}
+
+/// How much more vapour air holds than empty space.
+fn cipm_enhancement(p: f64, t: f64) -> f64 {
+    let c = t - CELSIUS;
+    p / 100.0 * 3.14e-6 + c * c * 5.6e-7 + 1.00062
 }
 
 const STEAM_START: f64 = CELSIUS + 0.01;

@@ -3,20 +3,24 @@ mod angles;
 mod atmosphere;
 mod ends;
 mod links;
+mod wind_up;
 pub use atmosphere::{ByNumber, ZenithSpan};
 pub use ends::Antenna;
+pub use wind_up::{Dipoles, WindUp};
+pub(crate) use links::estimate_link_corrected;
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
 use super::partials::{estimate, G, PARAMETERS, WITHOUT_SHIFT};
 use super::passage::{passage, Case};
 use super::{Kind, Observer, Satellite};
+use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::frames::Earth;
-use crate::ionosphere::Source;
+use crate::ionosphere;
 use crate::math::gradient::Gradient;
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::refraction::Refraction;
 use crate::time::Epoch;
-use crate::troposphere::{Model, Weather};
+use crate::troposphere;
 use atmosphere::{current, Medium, Path};
 use ends::Sort;
 
@@ -24,18 +28,20 @@ use ends::Sort;
 #[derive(Clone, Copy, Debug)]
 pub enum Correction<'a> {
     /// Delay of the signals from and to stations, but not of angles and FDOA. The weather is that of the station, or at any altitude for the modified Saastamoinen model.
-    Troposphere(Model, Weather),
+    Troposphere(troposphere::Source<'a>),
     /// The same from delays at zenith, one after the other.
-    Zenith(&'a [ZenithSpan]),
+    Zenith(&'a [ZenithSpan<'a>]),
     /// The same for the ionosphere, at some frequency (Hz), and also of ranges that the satellite measures. An azimuth and elevation change by the motion of the satellite during the delay.
     /// The last number tells which of [`Corrections::others`] the content of a layer is, if it is to be found.
-    Ionosphere(Source<'a>, f64, Option<usize>),
+    Ionosphere(ionosphere::Source<'a>, f64, Option<usize>),
     /// Of the elevation. Its derivatives stay the same.
     Refraction(Refraction),
     /// Of the right ascension and declination of a satellite, which is not as far away as the stars that it is measured against. `height` is that of the troposphere (m), `index` its index of refraction.
     ParallacticRefraction { height: f64, index: f64 },
     /// The same for the motion of the station, given the velocity of the barycenter of the solar system in the frame of the measurement.
     Aberration { barycenter: Vector3 },
+    /// The same with that velocity from an ephemeris at the date of each measurement, for those at many dates.
+    AberrationBy(&'a Ephemeris),
     /// Of the clocks on satellites by their speed and height, for the attraction `mu`. For ranges and phases, that of the last way of the signal; for rates, less what is constant.
     ClockRelativity { mu: f64 },
     /// What the flattening of the Earth, given by its coefficient `c20`, adds to that.
@@ -43,7 +49,9 @@ pub enum Correction<'a> {
     /// Delay of ranges and phases by gravity.
     Shapiro { mu: f64 },
     /// The antennas are not where the satellites or stations are: of the satellite that is looked for, and of the other end. For ranges, turn-around ranges (with the first only) and phases, but not for signals from a station to a satellite.
-    Antennas(Antenna, Antenna),
+    Antennas(Antenna<'a>, Antenna<'a>),
+    /// The antennas turn the phase. It has no derivatives, as in Orekit, and does not matter for signals from a station to a satellite.
+    WindUp(&'a WindUp),
 }
 
 /// Corrections, made in this order, and the current values of the numbers that are to be found; what is not among them is known.
@@ -61,7 +69,7 @@ impl Correction<'_> {
         match self {
             Self::Refraction(refraction) => if let Kind::AzimuthElevation { .. } = case.kind { values[1] += refraction.at(values[1]) },
             Self::ParallacticRefraction { height, index } => angles::parallactic_refraction(case, *height, *index, values)?,
-            Self::Aberration { barycenter } => angles::aberration(case, *barycenter, values),
+            Self::Aberration { .. } | Self::AberrationBy(_) => if let Kind::RaDec { near, axes } = *case.kind { angles::aberration(case, self.barycenter(case, axes), near, axes, values) },
             Self::Troposphere(..) | Self::Zenith(_) | Self::Ionosphere(..) => if let Some(medium) = self.medium(case.others) {
                 if let (Medium::Ionosphere(source, frequency, _), Kind::AzimuthElevation { .. }) = (medium, case.kind) { return angles::ionosphere(case, source, frequency, values); }
                 let satellite = case.passage.satellite(case.satellite)?;
@@ -71,10 +79,14 @@ impl Correction<'_> {
             },
             _ => {
                 let sort = Sort::of(case.kind);
-                if !self.matters(sort) || matches!((self, case.kind), (Self::Antennas(..), Kind::OneWay(_))) { return Some(()); }
-                values[0] += if let Self::Antennas(own, other) = self { ends::antennas(case, sort, own, other)? } else {
-                    let (ends, count) = case.ends()?;
-                    self.by_ends(sort, &ends[..count], &[case.passage.satellite(case.satellite)?])?
+                if !self.matters(sort) || matches!((self, case.kind), (Self::Antennas(..) | Self::WindUp(_), Kind::OneWay(_))) { return Some(()); }
+                values[0] += match self {
+                    Self::Antennas(own, other) => ends::antennas(case, sort, own, other)?,
+                    Self::WindUp(turning) => turning.at_station(case)?,
+                    _ => {
+                        let (ends, count) = case.ends()?;
+                        self.by_ends(sort, &ends[..count], &[case.passage.satellite(case.satellite)?])?
+                    }
                 };
             }
         }
@@ -84,8 +96,8 @@ impl Correction<'_> {
     /// The same, and their derivatives for the state of the satellite, those of the [`PARAMETERS`] that are `chosen` and the `numbers` of this correction, as far as Orekit has them.
     pub(crate) fn apply_with_derivatives<const N: usize>(&self, case: &Case, chosen: u32, rows: &mut [Gradient<N>; 2], numbers: &mut ByNumber) -> Option<()> {
         let mut values = rows.map(|r| r.v);
-        if let (Self::Aberration { barycenter }, Kind::RaDec { near, axes }) = (self, case.kind) {
-            angles::aberration_with_derivatives(case, *barycenter, *near, *axes, chosen, rows);
+        if let (Self::Aberration { .. } | Self::AberrationBy(_), Kind::RaDec { near, axes }) = (self, case.kind) {
+            angles::aberration_with_derivatives(case, self.barycenter(case, *axes), *near, *axes, chosen, rows);
             return Some(());
         }
         if let Some(medium) = self.medium(case.others) {
@@ -98,11 +110,20 @@ impl Correction<'_> {
         Some(())
     }
 
+    /// Velocity of the barycenter of the solar system for the aberration, in axes to which `axes` leads from GCRF.
+    fn barycenter(&self, case: &Case, axes: Rotation) -> Vector3 {
+        match self {
+            Self::Aberration { barycenter } => *barycenter,
+            Self::AberrationBy(ephemeris) => axes.apply(ephemeris.velocity_in(Center::SolarSystem, BodyFrame::GCRF, Moment::new(case.date))),
+            _ => Vector3::ZERO,
+        }
+    }
+
     fn medium<'a>(&'a self, others: &'a [f64]) -> Option<Medium<'a>> {
         Some(match self {
-            Self::Troposphere(model, weather) => Medium::Troposphere(model, weather),
+            Self::Troposphere(source) => Medium::Troposphere(source),
             Self::Zenith(spans) => Medium::Zenith(spans, others),
-            Self::Ionosphere(source, frequency, found) => Medium::Ionosphere(match *source { Source::Layer { height, content } => Source::Layer { height, content: current(content, *found, others) }, other => other }, *frequency, *found),
+            Self::Ionosphere(source, frequency, found) => Medium::Ionosphere(match *source { ionosphere::Source::Layer { height, content } => ionosphere::Source::Layer { height, content: current(content, *found, others) }, other => other }, *frequency, *found),
             _ => return None,
         })
     }
@@ -151,6 +172,7 @@ mod tests {
     use crate::ellipsoid::Ellipsoid;
     use crate::frames::Eop;
     use crate::time::Utc;
+    use crate::troposphere::{Air, Model, Source, Weather, Whole};
 
     #[test]
     fn derivatives_match_differences() {
@@ -161,7 +183,7 @@ mod tests {
         let below = Ellipsoid::WGS84.geodetic(earth.gcrf_to_itrf(Epoch::J2000, None).rotation.apply(at(state).position));
         for (away, model) in [(0.05, Model::ModifiedSaastamoinen), (0.15, Model::ModifiedSaastamoinen), (0.1, Model::marini_murray(0.532)), (-0.2, Model::mendes_pavlis(1.064))] {
             let observer = Observer::new(Ellipsoid::WGS84, below.latitude + away, below.longitude, 300.0);
-            let correction = [Correction::Troposphere(model, Weather::standard())];
+            let correction = [Correction::Troposphere(Source::Whole(Whole::Model(model, Air::Constant(Weather::standard()))))];
             for kind in [Kind::Range { two_way: true }, Kind::RangeRate { two_way: false }] {
                 let change = |s| {
                     let [with, without] = [&correction[..], &[]].map(|c| estimate_corrected::<6>(kind, &earth, &observer, &at(s), Epoch::J2000, Corrections { all: c, others: &[] }, 0).unwrap().0[0]);

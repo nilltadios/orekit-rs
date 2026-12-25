@@ -46,7 +46,8 @@ public final class MeasurementParity {
         for (int i = 0; i < got.length; i++) {
             double[] expected;
             try { expected = orekit.apply(i); } catch (RuntimeException e) { expected = null; none++; }
-            for (int j = 0; j < width * each; j++) {
+            // where Orekit throws, no value may be a number; what does not depend on it may be
+            for (int j = 0; j < width * each; j += expected == null ? each : 1) {
                 double x = expected == null ? Double.NaN : expected[j], y = got[i][j];
                 if (x != y && !(Double.isNaN(x) && Double.isNaN(y)) && bad++ < 3) out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", name, i, j, x, y);
             }
@@ -370,6 +371,50 @@ public final class MeasurementParity {
         return new Case(m, rust, new SpacecraftState(orbit), real ? parts : Map.of(), moves);
     }
 
+    static AbsoluteDate at(long seconds, long attoseconds) { return new AbsoluteDate(new TimeOffset(seconds, attoseconds)); }
+
+    /** Sets the drivers of a clock and those of an offset. */
+    static Clock set(MeasurementParticipant x, AbsoluteDate reference, double... values) {
+        for (int k = 0; k < values.length; k++) {
+            x.getParametersDrivers().get(k).setReferenceDate(reference);
+            x.getParametersDrivers().get(k).setValue(values[k]);
+        }
+        return new Clock(reference, values[0], values[1], values[2]);
+    }
+
+    /**
+     * Orekit forms the date of a bistatic measurement again from its seconds, which only 1 of 100,000 random cases shows. This is one of them in exact numbers, as
+     * {@code Math.pow}, from which {@link #ground} draws, does not give the same bits on all processors.
+     */
+    static Case rounded(OneAxisEllipsoid earth) {
+        var orbit = new CartesianOrbit(new TimeStampedPVCoordinates(at(766387600, 971093980129808188L), new Vector3D(0x1.3f69cf4f96b85p22, 0x1.04c7c72f2b2fp23, 0x1.389ff8a86cfccp20),
+            new Vector3D(0x1.233b8c0e0328cp10, -0x1.36b7adc5aa035p8, 0x1.73326aa26b86ap12), new Vector3D(-0x1.0301e6d8d082bp1, -0x1.a6ed41b71bc46p1, -0x1.fb01b63fe7d2fp-2)), GCRF, MU);
+        AbsoluteDate date = at(766387848, 213110492335175644L);
+        GeodeticPoint point = new GeodeticPoint(-0x1.b00b6476928ffp-2, -0x1.11e0e79d9d3cap0, 0x1.8e00293722578p11), other = new GeodeticPoint(0x1.0d376b2cd64d2p-1, 0x1.645f4c6ebfp-11, 0x1.8a4314c7c072bp11);
+        var satellite = new ObservableSatellite(0);
+        List<List<Moving>> moves = Arrays.asList(List.of(Moving.tides(false), Moving.tides(true), Moving.tides(true)), null);
+        GroundStation station = Moving.station(earth, point, "station", moves.getFirst()), second = Moving.station(earth, other, "second", null);
+        List<Clock> clocks = List.of(set(satellite, at(766388317, 841060675837383068L), -0x1.1f2387ef0024ep-8, -0x1.627b3051f192p-22, -0x1.aee053164e7d9p-35),
+            set(station, at(766387951, 162860447073228436L), -0x1.13b0c25bd58f8p-8, -0x1.231b2c6b91a19p-23, 0x1.22c769eab67d3p-35, 0x1.075222c3229dcp6, -0x1.61e9d800d534ap6, 0x1.a5b05d3d49c91p5),
+            set(second, at(766388199, 104709739501487308L), 0x1.ba144d35e971p-9, 0x1.cd2de99b0945fp-25, -0x1.43583b0386cacp-38, -0x1.18a12c7e99645p6, -0x1.60362e64816bdp6, -0x1.7cce2834aa347p6));
+        AbsoluteDate[] since = {at(766354834, 801921801433849180L), at(766389334, 304027795586165436L), at(766366329, 319354861927052972L)};
+        double[] turned = {0x1.679a9bb3182c1p-10, 0, 0x1.875ff800c777ap-17, 0, 0, 0x1.1412eb051d896p-26};
+        for (int k = 0; k < 6; k++) {
+            ParameterDriver d = station.getParametersDrivers().get(6 + k);
+            d.setReferenceDate(since[k / 2]);
+            d.setValue(turned[k]);
+        }
+        List<Integer> chosen = List.of(3, 4, 6, 7, 8, 9, 13, 17, 19, 20, 21);
+        Map<MeasurementParticipant, Integer> parts = Map.of(satellite, 0, station, 3, second, 9);
+        parts.forEach((x, first) -> { for (int k = 0; k < x.getParametersDrivers().size(); k++) x.getParametersDrivers().get(k).setSelected(chosen.contains(number(first, k))); });
+        double frequency = 6.181004693104973e8;
+        double[] zero = {0, 0}, one = {1, 1};
+        var m = measured(Kind.BISTATIC_RANGE_RATE, false, station, second, satellite, date, zero, one, one, GCRF, frequency, 1, new AmbiguityCache());
+        var rust = new Measurement(Kind.BISTATIC_RANGE_RATE, false, date, orbit.getDate(), orbit.getPVCoordinates(), point, 0, Rotation.IDENTITY, other, new double[] {frequency},
+            details(clocks, List.of(offset(station), offset(second)), moves, Arrays.asList(Moving.rust(station), null), chosen));
+        return new Case(m, rust, new SpacecraftState(orbit), parts, moves);
+    }
+
     static long compareGround(PrintStream out, String name, RustContext ctx, OneAxisEllipsoid earth, List<Case> all) {
         List<Measurement> rust = all.stream().map(Case::rust).toList();
         Kind kind = rust.get(0).kind();
@@ -474,13 +519,7 @@ public final class MeasurementParity {
                     return compareGround(out, name(kind, twoWay) + ", turned Earth", ctx, earth, all);
                 });
             }
-            // 1 of 100,000 cases shows that Orekit forms the date of a bistatic measurement again from its seconds
-            jobs.add(out -> {
-                SplittableRandom r = new SplittableRandom(99);
-                Case rare = null;
-                for (int i = 0; i <= 3555; i++) rare = ground(r, i, start, earth, Kind.BISTATIC_RANGE_RATE, false, true, false, true, false);
-                return compareGround(out, name(Kind.BISTATIC_RANGE_RATE, false) + ", a rounded date", ctx, earth, List.of(rare));
-            });
+            jobs.add(out -> compareGround(out, name(Kind.BISTATIC_RANGE_RATE, false) + ", a rounded date", ctx, earth, List.of(rounded(earth))));
             for (boolean real : new boolean[] {false, true}) for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
                 SplittableRandom r = new SplittableRandom(1000 + 10 * kind.ordinal() + way.ordinal() + (real ? 100 : 0));
                 jobs.add(out -> {

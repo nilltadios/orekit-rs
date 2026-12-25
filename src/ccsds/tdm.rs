@@ -2,11 +2,12 @@
 use super::block::{choice, date, integer, number, text, upper, Block, Context, Key, Table, Type};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::Celestial;
+use super::times::{Counter, Times};
 use super::token::*;
 use crate::units::Unit;
 use super::write::{push_value, Writer};
 use super::Header;
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 use std::sync::LazyLock;
 
 #[derive(Clone, Debug)]
@@ -88,15 +89,13 @@ struct Reader<'u> {
 }
 
 impl Tdm {
-    /// Orekit drops the last segment of a text without DATA_STOP; here that is an error.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    /// As in Orekit, a last segment without DATA_STOP is left out, and of two data sections of a segment the last one counts.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, open: false, comments: Comments::default(), system: None, range: None, after: [0; KINDS.len()], kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, open: false, comments: Comments::default(), system: None, range: None, after: [0; KINDS.len()], kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
             pending: None, segments: Vec::new(),
         };
         r.read(bytes)?;
-        if r.metadata.is_some() || r.open { return Err("the last segment is incomplete".into()); }
-        if r.segments.is_empty() { return Err("message without data".into()); }
         Ok(Self { header: r.core.finish_header(), segments: r.segments })
     }
 }
@@ -127,7 +126,7 @@ impl Message for Tdm {
 impl Track {
     fn write(&self, out: &mut Writer) -> Outcome {
         let m = &self.metadata;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None, Counter::PLAIN)?;
         out.enter("segment", "");
         out.enter("metadata", "META");
         out.comments(m.comments());
@@ -186,7 +185,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 impl<'u> Reader<'u> {
-    fn context(&self) -> Context<'u> { Context { utc: self.core.utc, system: self.system, origin: None } }
+    fn context(&self) -> Context<'u> { Context { times: self.core.times, system: self.system, origin: None, counter: Counter::PLAIN, known: true } }
 
     fn observe(&mut self, t: &Token) -> Outcome<bool> {
         // messages often have the same kinds of observations in turn
@@ -219,10 +218,6 @@ fn range_scale(metadata: &Block) -> Option<f64> {
     Some(match metadata.text("RANGE_UNITS")? { "s" => SPEED_OF_LIGHT, "RU" => 1.0, _ => SCALES[RANGE] })
 }
 
-fn context<'u>(utc: &'u Utc, metadata: &Block) -> Context<'u> {
-    Context { utc, system: match metadata.get("TIME_SYSTEM") { Some(super::Value::Choice(s)) => Some(s), _ => None }, origin: None }
-}
-
 impl<'u> Parser<'u> for Reader<'u> {
     fn core(&mut self) -> &mut Core<'u> { &mut self.core }
 
@@ -236,7 +231,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
         let metadata = self.metadata.as_mut().ok_or("no metadata")?;
-        let context = context(self.core.utc, metadata);
+        let context = Context { times: self.core.times, system: metadata.time_system(), origin: None, counter: Counter::PLAIN, known: true };
         metadata.take(t, &context)
     }
 
@@ -248,9 +243,9 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_data(&mut self) -> Outcome {
-        if !self.kinds.is_empty() || self.comments.closed { return Err("data would be lost".into()); }
-        self.comments = Comments::default();
-        (self.system, self.range) = self.metadata.as_ref().map_or((None, None), |m| (context(self.core.utc, m).system, range_scale(m)));
+        (self.comments, self.pending) = (Comments::default(), None);
+        (self.kinds, self.epochs, self.values) = Default::default();
+        (self.system, self.range) = self.metadata.as_ref().map_or((None, None), |m| (m.time_system(), range_scale(m)));
         self.open = true;
         self.core.next = State::Own(OBSERVATIONS);
         Ok(())

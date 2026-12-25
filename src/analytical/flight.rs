@@ -12,7 +12,7 @@ use crate::gnss::refit::Orbiting;
 use crate::math::fast::normalize_angle;
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
-use crate::orbits::{convert_anomaly, Anomaly, Elements, Keplerian, Orbit};
+use crate::orbits::{Anomaly, Elements, Keplerian, Orbit};
 use crate::propagation::Variables;
 use crate::time::Epoch;
 use crate::tle::{propagate_grid, ResonanceCursor, Sgp4, MU};
@@ -266,15 +266,7 @@ impl Flight {
                 let (p, v) = model.at_minutes(date.since(model.tle().epoch) / 60.0, cursor).ok()?;
                 cartesian(p, v, MU)
             }
-            (_, Theory::Navigation(satellite, frame)) => {
-                let (p, v) = satellite.at(date);
-                let (p, v) = to_inertial(*frame).position_velocity(p, v);
-                // Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
-                Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, Vector3::ZERO, satellite.mu).filter(|o| {
-                    let [a, e, ..] = o.values;
-                    a > 0.0 || o.angle(Anomaly::Mean).is_some_and(|(m, _)| !convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan())
-                })
-            }
+            (_, Theory::Navigation(satellite, frame)) => satellite.orbit_at(date, &to_inertial(*frame)),
             _ => None,
         }?;
         Some(State { date, orbit, mass: leg.mass })

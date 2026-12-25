@@ -1,12 +1,15 @@
 package org.orekit.rust;
 
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.*;
 import java.util.stream.*;
 import org.orekit.attitudes.*;
+import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.maneuvers.Maneuver;
+import org.orekit.propagation.SpacecraftState;
 import org.orekit.rust.ForcePartialsParity.Names;
 import org.orekit.rust.FreeForceParity.Craft;
 import org.orekit.rust.FreeManeuverParity.World;
@@ -14,6 +17,7 @@ import org.orekit.rust.RustBodyFrames.*;
 import org.orekit.rust.RustFreeMotion.*;
 import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.rust.ThreeBodyParity.Case;
+import org.orekit.utils.*;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.drivers.ParameterDriver;
 import org.orekit.rust.FreeMotionParity.Trip;
@@ -21,8 +25,8 @@ import org.orekit.rust.FreeMotionParity.Trip;
 /**
  * Compares derivatives with manoeuvres, less common forces and detectors in a motion without a central body with Orekit, bit for bit: state transition matrices with
  * columns for parameters, and those with a column for the date of the start. The spacecraft are those of {@link FreeForceParity} and {@link FreeEventParity}.
- * Arguments: number of propagations, and a number for other random cases, and what alone to compare: shooting, engines-in-the-attitude-of-the-satellite, or kinds of
- * forces as for {@link FreeForceParity}, which leaves out shooting. With -Dcase=7 only that one.
+ * Arguments: number of propagations, and a number for other random cases, and what alone to compare: shooting, engines-in-the-attitude-of-the-satellite, behind-the-Moon, above-a-pole,
+ * or kinds of forces as for {@link FreeForceParity}, which leaves out shooting. With -Dcase=7 only that one.
  */
 public final class FreePartialsParity {
     /** Which derivatives to ask for: parameters by their names in Orekit and by their numbers in Rust. */
@@ -39,7 +43,7 @@ public final class FreePartialsParity {
         }
     }
 
-    static final String ONLY_SHOOTING = "shooting", ONLY_ENGINES = "engines-in-the-attitude-of-the-satellite";
+    static final String ONLY_SHOOTING = "shooting", ONLY_ENGINES = "engines-in-the-attitude-of-the-satellite", ONLY_BEHIND = "behind-the-Moon", ONLY_POLES = "above-a-pole";
 
     /** All that is compared, if not empty. */
     static String only = "";
@@ -120,6 +124,27 @@ public final class FreePartialsParity {
         return new Case("unknown", new double[1], new double[1]);
     }
 
+    /** Around the Moon in a plane with the Sun, so that every revolution leads through the shadow of the Moon; mostly along the axes of ICRF.
+     * Mostly farther away than the radius of the Earth: at the edge of a shadow Orekit takes the position from the Moon for one from the Earth (F233), and refuses one inside it. */
+    static Trip behindMoon(World w, SplittableRandom r, int i) {
+        Trip t = FreeManeuverParity.trip(w, r, 12 * i + (i % 4 == 3 ? 1 : 9));
+        var j = t.job();
+        double scale = r.nextInt(8) == 0 ? 1 : (7.5e6 + 1e7 * r.nextDouble()) / j.pv().getPosition().getNorm();
+        Vector3D p = j.pv().getPosition().scalarMultiply(scale), sun = CelestialBodyFactory.getSun().getPosition(j.start(), t.frame().orekit());
+        Vector3D along = sun.subtract(p.scalarMultiply(sun.dotProduct(p) / p.getNorm2Sq())).normalize();
+        double speed = j.pv().getVelocity().getNorm() / Math.sqrt(scale), period = 2 * Math.PI * p.getNorm() / speed;
+        return new Trip(t.frame(), t.motion(), t.others(), t.system(), t.set(), new RustPropagation.Job(j.start(), new PVCoordinates(p, along.scalarMultiply(speed)), j.mass(), j.tolerances(),
+            j.start().shiftedBy((r.nextInt(3) == 0 ? -1 : 1) * period * (0.5 + r.nextDouble()))));
+    }
+
+    /** From a start exactly on the third axis of the frame, where axes towards the east have a direction but no derivatives. */
+    static Trip abovePole(World w, SplittableRandom r, int i) {
+        Trip t = FreeManeuverParity.trip(w, r, i);
+        var j = t.job();
+        var pv = new PVCoordinates(new Vector3D(0, 0, (r.nextBoolean() ? 1 : -1) * j.pv().getPosition().getNorm()), j.pv().getVelocity());
+        return new Trip(t.frame(), t.motion(), t.others(), t.system(), t.set(), new RustPropagation.Job(j.start(), pv, j.mass(), j.tolerances(), j.end(), j.area(), j.reflection(), j.dragArea(), j.dragCoefficient()));
+    }
+
     static Case one(World w, SplittableRandom r, int i, AtomicInteger endless, AtomicInteger left) throws Exception {
         if (i / 4 % 4 == 3 && only.isEmpty()) {
             Craft[] craft = new Craft[1];
@@ -129,13 +154,13 @@ public final class FreePartialsParity {
         }
         boolean alone = i / 4 % 4 == 2;
         Craft c;
-        boolean engines = ONLY_ENGINES.equals(only), edges = engines && i / 4 % 2 == 1;
+        boolean engines = ONLY_ENGINES.equals(only), behind = ONLY_BEHIND.equals(only), poles = ONLY_POLES.equals(only), edges = behind || engines && i / 4 % 2 == 1;
         int k = i / 16 * 4 + i % 4;
         do {
-            c = FreeForceParity.craft(w, r, k, alone && !engines);
+            c = behind ? FreeForceParity.craft(w, r, 12 * (i / 4) + 9, false, behindMoon(w, r, i / 4)) : poles ? FreeForceParity.craft(w, r, k, false, abovePole(w, r, k)) : FreeForceParity.craft(w, r, k, alone && !engines);
             // another kind of force at the same place
-            if (engines) k += 4;
-        } while (!fits(c) || engines && !(edges ? lit(c) : turned(c)));
+            if (engines || poles) k += 4;
+        } while (!fits(c) || poles && !(c.attitude() instanceof LofOffset && c.laws().rust().equals(c.trip().frame().rust())) || behind && unknown(c, Partials.PARAMETERS) || engines && !(edges ? lit(c) : turned(c)));
         Craft one = c;
         Wanted wanted = edges ? columns(r, c) : engines ? new Wanted(Partials.EPOCH, List.of(), new int[0], new AtomicBoolean()) : draw(r, c);
         var job = c.trip().job();
@@ -147,11 +172,24 @@ public final class FreePartialsParity {
 
     /** A correction can make an arc of days last for years, in which Orekit looks for shadows every few minutes. */
     static final class Limit implements org.orekit.propagation.sampling.OrekitStepHandler {
+        private final int most;
         private int steps;
+
+        Limit(int most) { this.most = most; }
 
         @Override public void init(org.orekit.propagation.SpacecraftState start, AbsoluteDate end) { if (Math.abs(end.durationFrom(start.getDate())) > 3e6) throw new FreeMotionParity.Slow(); }
 
-        @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator x) { if (++steps > 5000) throw new FreeMotionParity.Slow(); }
+        @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator x) { if (++steps > most) throw new FreeMotionParity.Slow(); }
+    }
+
+    /** Follows a spacecraft with Orekit, which ends if that takes too long. The port would go on for ever where impulses set each other off without end. */
+    static void first(Craft c) {
+        var job = c.trip().job();
+        var p = FreeMotionParity.propagator(c.trip(), c::prepare);
+        p.getMultiplexer().add(new Limit(20000));
+        p.setInitialState(new SpacecraftState(new AbsolutePVCoordinates(c.trip().frame().orekit(), job.start(), job.pv())).withMass(job.mass()));
+        try { p.propagate(job.end()); } catch (FreeMotionParity.Slow | ManeuverParity.Endless e) { throw new IllegalStateException(e); } catch (RuntimeException e) { /* the comparison shows whether the port refuses this as well */ }
+        c.unturned().set(false);
     }
 
     /** Points on a trajectory with manoeuvres and forces, which are the same on each arc between them. */
@@ -165,12 +203,16 @@ public final class FreePartialsParity {
             c = FreeForceParity.craft(w, r, k, false, t);
             // another kind of force at the same place
             k += 4;
-        } while (!fits(c) || unknown(c, Partials.EPOCH) || r.nextInt(4) > 0 && c.maneuvers().isEmpty());
+            // local axes where the last point is in the centre
+        } while (!fits(c) || unknown(c, Partials.EPOCH) || r.nextInt(4) > 0 && c.maneuvers().isEmpty() || i % 16 == 1 && (c.maneuvers().isEmpty() || !(c.attitude() instanceof LofOffset)));
         Craft one = c;
-        return FreeForceParity.follow(w, c, i, endless, () -> FreeMotionParity.shooting(w.ctx, r, one.trip(), p -> {
-            one.prepare(p);
-            p.getMultiplexer().add(new Limit());
-        }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i));
+        return FreeForceParity.follow(w, c, i, endless, () -> {
+            first(one);
+            return FreeMotionParity.shooting(w.ctx, r, one.trip(), p -> {
+                one.prepare(p);
+                p.getMultiplexer().add(new Limit(5000));
+            }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i);
+        });
     }
 
     public static void main(String[] args) throws Exception {
@@ -178,11 +220,14 @@ public final class FreePartialsParity {
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         if (args.length > 2) only = args[2];
         // or the kinds of forces to look at
-        if (!List.of("", ONLY_SHOOTING, ONLY_ENGINES).contains(only)) FreeForceParity.only = FreeForceParity.kinds(only, ForceParity.KINDS);
+        ForceParity.smallMoon = ONLY_BEHIND.equals(only);
+        if (ForceParity.smallMoon) FreeForceParity.only = List.of("sunlight with other bodies");
+        else if (!List.of("", ONLY_SHOOTING, ONLY_ENGINES, ONLY_POLES).contains(only)) FreeForceParity.only = FreeForceParity.kinds(only, ForceParity.KINDS);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             try (World w = new World()) {
                 AtomicInteger endless = new AtomicInteger();
                 for (int place = ONLY_SHOOTING.equals(only) ? 4 : 0; place < 4; place++) {
+                    if (ONLY_BEHIND.equals(only) && place != 1) continue;
                     AtomicInteger left = new AtomicInteger();
                     int at = place;
                     List<Callable<Case>> cases = IntStream.range(0, n).filter(i -> i % 4 == at && (ForceParity.ONE < 0 || i == ForceParity.ONE)).mapToObj(i -> (Callable<Case>) () ->

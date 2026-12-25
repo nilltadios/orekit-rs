@@ -135,7 +135,7 @@ public final class RustConversion {
         return status > 0 ? null : new Fit(out.asSlice(0, 8L * size).toArray(JAVA_DOUBLE), out.get(JAVA_DOUBLE, 64), (int) out.get(JAVA_DOUBLE, 72));
     }
 
-    private static MemorySegment write(Arena arena, List<Place> places) {
+    static MemorySegment write(Arena arena, List<Place> places) {
         MemorySegment all = arena.allocate(PLACE * places.size(), 8);
         MemorySegment dates = RustTles.epochs(arena, places.stream().map(Place::date).toList());
         for (int i = 0; i < places.size(); i++) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of derivatives by the dates of burns, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of derivatives by the dates of burns, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -7,12 +7,12 @@ cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'rm -f "$output"; git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 checked= whole= only=${1:-} part=${2:-}
+missed=0 checked= whole= times= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then; where Rust panics, it ends with 134, and
 # with something else after an exception
 output=$(mktemp)
 run() {
-  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" >"$output" 2>&1 &
+  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-${limit:-7200}} tools/java.sh "$@" >"$output" 2>&1 &
   local java=$!
   # the first part that differs is enough
   while sleep 0.2 && kill -0 $java 2>/dev/null; do
@@ -35,7 +35,7 @@ compare() { # test, cases and perhaps the only one of them to run; true if somet
 # a sixth of the cases shows most errors; not where it fails without an error too, or where one case is chosen
 few_first() { [[ $1 != Generation && $whole != *" $1:$2 "* && $2 =~ ^([0-9]+)(\ .*)?$ ]] && ((BASH_REMATCH[1] >= 30)) && sixth=$((BASH_REMATCH[1] / 6))${BASH_REMATCH[2]}; }
 try() { # test, file, text to replace (must occur once), new text
-  local test=$1 cases=200; shift
+  local test=$1 cases=200 limit=; shift
   [[ $test == Estimation ]] && cases=5
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
@@ -55,7 +55,12 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *"first.iter()"* ]] && cases="10000 4218"
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
-  [[ $test == Generation && $2 =~ is_nan|next_up|ends.push|increased ]] && cases=400
+  [[ $test == Generation && $2 =~ is_nan|next_up|ends.push ]] && cases=400
+  # these are fixed cases
+  [[ $test == Generation && $3 == *dedup* ]] && cases="400 111"
+  [[ $test == Generation && $2 == *first\[0\]* ]] && cases="400 9912"
+  [[ $test == Generation && $2 == *origin.x.is_nan* ]] && cases=1
+  [[ $test == Generation && $2 == *increased* ]] && cases="400 622"
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
   [[ $test == MeanPartials && $1 =~ surface|air|push|roots ]] && cases="100 sunlight,drag"
@@ -71,6 +76,15 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 == *by_position* ]] && cases=100
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
+  [[ $test == SeveralEstimation ]] && cases=12
+  # kinds of cases that are rare, which the comparison looks for
+  [[ $test == SeveralEstimation && $2 == *"own > 0"* ]] && cases="400 idle"
+  [[ $test == SeveralEstimation && $2 == *"sought[0].start"* ]] && cases="400 later"
+  [[ $test == SeveralEstimation && $2 =~ row\[p.column\]|pictures\[k\] ]] && cases="400 shared"
+  [[ $test == SeveralEstimation && $2 == *"transposed(covariance)"* ]] && cases="400 many"
+  [[ $test == SeveralEstimation && $2 == *"if self.in_blocks"* ]] && cases="400 nine"
+  # dates and durations of burns that are looked for
+  [[ $test == SeveralEstimation && ($1 =~ timings|driven || $2 == *"&start)"*) ]] && cases="60 dates"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
@@ -88,6 +102,12 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == GnssFiles ]] && cases=20
+  [[ $test == GnssFiles && $1 =~ clock ]] && cases="60 clocks"
+  # types, signals and time scales of a program
+  [[ $test == GnssFiles && $2 =~ own_type|Some\(own\)|own\.names|other\ ==\ t|GPS..into ]] && cases="60 own"
+  [[ $test == RinexWriter && $2 =~ own_scale|b.C.\ =\>|scales\( ]] && cases=600
+  # a blank time of transmission in week 0 is rare, and so are files that end after one certain line
+  [[ $test == RinexWriter && $2 =~ NONE\.week|i64::MIN|if\ n\ \<\ [45] ]] && cases=1200
   [[ $test == Data ]] && cases=300
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
@@ -96,29 +116,40 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Matrices ]] && cases=400
   [[ $test == TleMatrices ]] && cases=100
   [[ $test == GnssMatrices ]] && cases=6
+  [[ $test == GnssFit ]] && cases="3000 200"
+  # one in some hundred fits looks at such a hyperbola at the reference date alone
+  [[ $test == GnssFit && $2 == *"satellite.message.toe.date)?"* ]] && cases="1 3000"
+  # a hyperbola without a solution of Kepler's equation in one case of 20000
+  [[ $test == GnssFit && $2 == *"orbit_at(toe"* ]] && cases="14000 1"
   [[ $test == Covariance ]] && cases=60
   [[ $test == StateChange ]] && cases=1000
   [[ $test == Impulse ]] && cases=100
   # only an attitude of the impulse itself on an orbit made from a position and velocity shows it
   [[ $test == Impulse && $2 =~ shifted\(0.0\)|facing|"if to =="|angle\(kind\) ]] && cases=1500
   # the last digit of the position moves only a few events of these detectors
-  [[ $test == Impulse && $2 =~ "self.itrf()"|"let a" ]] && cases=1500
+  [[ $test == Impulse && $2 =~ "self.itrf()"|"let a"|station_motion ]] && cases=1500
   [[ $test == Effects ]] && cases=300
   # the last digit of a product shows only after a large change
   [[ $test == Effects && $2 =~ "sin * cos" ]] && cases=1200
+  # a satellite whose state an effect makes not a number, and one without a local frame for its attitude
+  [[ $test == Effects && $2 == *"x.is_nan()"* ]] && cases=400
+  [[ $test == Effects && $2 == *is_defined* ]] && cases=1400
   [[ $test == FlightMatrices ]] && cases=150
   [[ $test == RelativeMotion ]] && cases=4000
-  [[ $test == Utilities || $test == DelayPartials ]] && cases=2000
-  # an order of adding days that matters in few cases
-  [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases=12000
+  [[ $test == Utilities ]] && cases=2000
+  # NeQuick takes long, and the rest does not need it
+  [[ $test == DelayPartials ]] && cases="2000 47 $([[ $1 =~ ionosphere|geodetic ]] && echo 450 || echo 9)"
+  # an order of adding days that matters in few cases, and tables that end below the zenith
+  [[ $test == DelayPartials && ($2 == *"more - first"* || $2 == *"< FRAC_PI_2"*) ]] && cases="12000 47 9"
+  # and a rounding of the factors of ITU-R that seldom shows
+  [[ $test == DelayPartials && $2 == *"* ah + 1.0"* ]] && cases="20000 47 9"
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   # matrices with the mass, any beginning, and the dates of burns; then these in orbit determination
   [[ $test == BurnPartials ]] && cases=120
-  # a sample just before the stop of a burn that ends when the propagation starts, by less than the accuracy of a date; and a shadow looked for inside the Earth
+  # a sample just before the stop of a burn that ends when the propagation starts, by less than the accuracy of a date
   [[ $test == BurnPartials && $3 == *"{ f.date <= date &&"* ]] && cases="1300 300 596"
-  [[ $test == BurnPartials && $2 =~ is_nan ]] && cases="1300 300 889"
   # an attitude towards the Earth for a force beside the edge of a shadow
   [[ $test == BurnPartials && $2 =~ work\.turning ]] && cases="1300 300 143"
   # parameters that Orekit refuses together, where no time passes
@@ -128,35 +159,64 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == BurnEstimation && $2 =~ before\ \&\&|shows_end ]] && cases="80 0 76"
   [[ $test == BurnEstimation && $2 =~ e\.found ]] && cases="80 0 6"
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
-  [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
+  [[ $test == Event && $1 =~ zone|sphere|boundary|outline ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
+  [[ $test == CcsdsFrames ]] && cases=30
+  [[ $test == EphemerisFrames ]] && cases=28
+  [[ $test == MessageTimes ]] && cases=60
+  [[ $test == OcmStates ]] && cases=600
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == FreeManeuver ]] && cases=600
   [[ $test == FreeForce ]] && cases=120
   # a second body in front of the first one that already hides part of the Sun, seen from another frame
   [[ $test == FreeForce && $3 =~ \&to|body\.into ]] && cases="400 4 sunlight-with-other-bodies"
   # or a body that is touched only between the points of a step
-  [[ $test == FreeForce && $2 =~ work\.inside ]] && cases="100 0 sunlight-with-other-bodies"
+  [[ $test == FreeForce && $2 =~ work\.inside|motion\.lost ]] && cases="100 0 sunlight-with-other-bodies"
   # a start exactly on a node that switches an engine
   [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
   # a first trial step that ends inside the Earth, and a point of an arc at which the satellite moves straight away from the centre
   [[ $test == FreeForce && $2 =~ ddy ]] && cases="200 0"
+  [[ $test == FreeForce && $2 == *has_no_axes* ]] && cases="687 0"
   [[ $test == FreeEvent ]] && cases=400
   # speeds of bodies, and attitudes in other frames than that of the motion
   [[ $test == FreeEvent && $2 =~ state_in ]] && cases="1600 0 closest-approach"
   [[ $test == FreeEvent && $2 =~ frozen ]] && cases="1600 0 field-of-view,footprint"
   [[ $test == FreePartials ]] && cases=480
   # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
-  [[ $test == FreePartials && ($2 =~ burn\.own\ \&\& || $2 =~ p\.y\ ==) ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && $2 =~ burn\.own\ \&\& ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && $2 == *work.with_rate* ]] && cases="340 0 engines-in-the-attitude-of-the-satellite"
   # a plane to stop at beside the edge of a shadow
   [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
+  [[ $test == FreePartials && $2 =~ p\.y\ == ]] && cases="160 5 above-a-pole"
   # attitudes along the equator of a body
   [[ $test == FreePartials && $2 =~ if\ moving ]] && cases="480 1"
-  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 sunlight-with-other-bodies"
+  [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 behind-the-Moon"
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
+  # a correction to a state without an attitude
+  [[ $test == FreePartials && $2 =~ patches\.iter ]] && cases="300 0 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
+  [[ $test == FieldTime ]] && cases="300 numbers"
+  [[ $test == FieldTime && $1 =~ src/time ]] && cases="300 dates"
+  [[ $test == FieldTime && $1 =~ frames ]] && cases="300 orientation"
+  [[ $test == FieldTime && $1 =~ hermite|interpolation ]] && cases="300 interpolation"
+  [[ $test == FieldTime && $1 =~ clocks ]] && cases="300 clocks"
+  [[ $test == Guidance ]] && cases=400
+  # each in one of some hundred or thousand propagations; the third number is the kind of laws, 4 for tables with gaps and rates that are not numbers
+  [[ $test == Guidance && $2 == *"[i - 1].1"* ]] && cases="1200 0 1"
+  [[ $test == Guidance && $3 == *"unwrap_or(Motion"* ]] && cases="500 0 2"
+  [[ $test == Guidance && $2 == *"map_or(date"* ]] && cases="2300 0 0"
+  [[ $test == Guidance && $2 == *"step.k[12]"* ]] && cases=900
+  [[ $test == Guidance && $2 == *"if frozen"* ]] && cases=1600
+  [[ $test == Guidance && $2 == *"watchers[i]"* ]] && cases=2000
+  [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 2 4"
+  [[ $test == Guidance && $2 == *"|| lost"* ]] && cases="1400 9 4"
+  [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 16 4"
+  [[ $test == Guidance && $2 == *"self.left_range"* ]] && cases="1400 6 4"
+  [[ $test == FieldOrbit ]] && cases="200 coordinates"
+  [[ $test == FieldOrbit && $1 =~ orbits|field_lu|plain ]] && cases="300 orbits"
+  [[ $test == FieldOrbit && $1 =~ interpolation|absolute|spans ]] && cases="300 interpolation,frames,spans"
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -164,11 +224,16 @@ try() { # test, file, text to replace (must occur once), new text
   if [[ $checked != *" $test:$cases "* ]]; then
     checked+=" $test:$cases "
     SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1
+    local since=$SECONDS
     run ${test}Parity $cases
+    times+="$((SECONDS - since)) $test:$cases"$'\n'
     [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
     if [[ $test == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }; fi
     if few_first $test "$cases"; then run ${test}Parity $sixth; [[ $result == *IDENTICAL* ]] || whole+=" $test:$cases "; fi
   fi
+  # with an error it has five times as long as without one, since some comparisons take very long on a busy machine
+  local seconds key
+  while read -r seconds key; do [[ $key == "$test:$cases" ]] && limit=$((5 * seconds > 300 ? 5 * seconds : 300)); done <<<"$times"
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
 path, old = sys.argv[1], os.environ["OLD"]
@@ -176,7 +241,7 @@ text = open(path).read()
 if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
-  if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
+  if ! built=$(SKIP_JAVA=1 tools/build.sh --lib 2>&1); then echo "NO BUILD $1: $3"; tail -n 8 <<<"$built"; missed=1
   elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
@@ -219,7 +284,7 @@ try Attitude src/events/search.rs "self.restarts.push((date, orbit));" ""
 try Attitude src/events/search.rs "if forward { r.0 <= date } else { date < r.0 }" "if forward { r.0 <= date } else { r.0 <= date }"
 try Attitude src/events/search.rs "for l in &mut flight.live { l.restart(); }" ""
 try Attitude src/lof.rs "Second::vector(v, a, keplerian_jerk(p, v, a))" "Second::vector(v, a, Vector3::ZERO)"
-try Attitude src/math/second.rs "dd: (self.dd - 2.0 * d * d) / twice" "dd: self.dd / twice - d * d / v"
+try Attitude src/math/scalar.rs "dd: (self.dd - if T::VARIES { d.square() * 2.0 } else { d * 2.0 * d }) / twice" "dd: self.dd / twice - d * d / v"
 m=src/measurements.rs
 try Measurement src/geodetic.rs "(altitude + n * (g * g))" "(altitude + n * g * g)"
 try Measurement $m "count > 10 ||" "count > 1 ||"
@@ -300,7 +365,9 @@ try Correction $m "(second, rate(0.0, b))]" "(second, rate(a, b))]"
 try Correction $m "[(first, (one(now.v, a) / unit).d[0])" "[(first, a)"
 try Correction $m "if medium.has_unknowns() { orbit.by_attraction() } else { orbit }" "orbit"
 try Correction $m "spans.iter().any(|s| s.found.is_some())" "spans.iter().all(|s| s.found.is_some())"
-try Correction $m "day_of_year(&self.earth.utc, date)" "day_of_year(&self.earth.utc, date.shifted(43200.0))"
+try Correction $m "Arrival { utc: &self.earth.utc, date, point }" "Arrival { utc: &self.earth.utc, date: date.shifted(43200.0), point }"
+try Correction $m "source.needs_azimuth() { azimuth(local) }" "false { azimuth(local) }"
+try Correction $m "source.needs_azimuth() { Tracking::new(local).azimuth }" "false { Tracking::new(local).azimuth }"
 try Correction src/measurements/correction/links.rs "chosen >> 3 & 1" "chosen >> 3"
 try Correction $m ".or(spans.first())" ""
 try Correction src/measurements/passage.rs "let there = given.after(self.steps[0])?;" "return given.after(self.steps[0] + self.steps[1]); let there = *given;"
@@ -328,15 +395,21 @@ try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotie
 try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
 m=src/measurements/correction/links.rs
 try Correction $m "Some(traced.turn.since(s.date))" "None"
-try Correction $m "axes(0, own, first)?, axes(1, other, second)?], [own.center, other.center]" "axes(1, other, second)?, axes(0, own, first)?], [own.center, other.center]"
+try Correction $m "[at(0, first)?, at(1, second)?]" "[at(0, second)?, at(1, first)?]"
+m=src/measurements/correction/ends.rs
+try Correction $m "v.at(at.rotation.apply_inverse(direction))" "v.at(at.rotation.apply(direction))"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, between)?"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, -way(Vector3::ZERO, Vector3::ZERO))?"
+try Correction $m " + sender.variation(from, between)? + receiver" " + receiver"
+try Correction src/ffi/measurements.rs "[of(0), of(1)]" "[of(1), of(0)]"
 try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
 try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
 m=src/estimation/batch.rs
 try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
-try Estimation $m "o.date.since(estimate.when(at.date()))" "o.date.since(at.date())"
+try Estimation $m "when: estimates[0].0.when(at[0].1.date)" "when: at[0].1.date"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
-try Estimation $m "distance(first) <= distance(last)" "distance(first) >= distance(last)"
+try Estimation $m "distance(earliest) <= distance(latest)" "distance(earliest) >= distance(latest)"
 try Estimation $m "next.sort_by_key(|n| n.0);" ""
 m=src/estimation.rs
 try Estimation $m "let speed = mu * position / (v.norm() * p.norm_sq());" "let speed = mu * position / v.norm() / p.norm_sq();"
@@ -345,20 +418,20 @@ try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(
 try Estimation src/forces/partials/mod.rs "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
-try Estimation $m "(self.value[j] - predicted[j]) / self.sigma[j]" "(self.value[j] - predicted[j]) * (1.0 / self.sigma[j])"
-try Estimation $m "&rest, dot_by_four)" "&rest, dot)"
-try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
+try Estimation $m "(o - p) / s)" "(o - p) * (1.0 / s))"
+try Estimation $m "&rest, dot_in_blocks)" "&rest, dot)"
+try Estimation $m "model.steps(&self.states[k])" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
 try Estimation $m "if self.is_outlier(predicted, count, None)" "if self.is_outlier(predicted, count - 1, None)"
-try Estimation src/estimation/unscented.rs "o.is_outlier(&last, self.count + 1, None)" "o.is_outlier(&predicted, self.count + 1, None)"
+try Estimation src/estimation/unscented.rs "numbers.is_outlier(&last, self.count + 1, None)" "numbers.is_outlier(&predicted, self.count + 1, None)"
 try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "(1.0 - alpha * alpha)"
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
 try Estimation src/estimation/unscented.rs "for point in &mut *others { point[i] -= *x; }" ""
-try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.state)"
+try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.states[k])"
 try Estimation src/estimation/smoother.rs "if let (true, Some(b)) = (left_out, &mut before) { b.point.clone_from(&self.point); }" ""
 try Estimation src/estimation/smoother.rs "(true, Some(b))" "(false, Some(b))"
-try Estimation src/estimation/filter.rs "if left_out { dot } else { dot_by_four }" "dot_by_four"
-try Estimation src/estimation/unscented.rs "            state[6] = mass;" ""
+try Estimation src/estimation/filter.rs "self.in_blocks = !left_out;" "self.in_blocks = true;"
+try Estimation src/estimation/unscented.rs "                state[6] = ends[k][6];" ""
 try Estimation src/estimation.rs "const THRUST: f64 = 0.03125;" "const THRUST: f64 = 0.03;"
 try Estimation src/propagation/maneuvers.rs "nominal: thrust, ..self }" "nominal: thrust, flow: self.flow * thrust / self.nominal, ..self }"
 m=src/measurements/correction/atmosphere.rs
@@ -380,10 +453,10 @@ try Estimation $m "{ emitter: emitter.changed(9, 22, now) },
 try Estimation $m "if offset == self.offset { other } else { other.with_offset(offset) }" "other"
 try Estimation $m "Kind::Phase { wavelength, ambiguity: now(15, ambiguity) }" "kind"
 m=src/troposphere/delays.rs
-try Estimation $m "(pow(x, 5.225 - 1.0) * x)" "(pow(x, 5.225) * x)"
+try Estimation src/troposphere/weather.rs "(pow(x, 5.225 - 1.0) * x)" "(pow(x, 5.225) * x)"
 try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "((sine + number(0.02)) * a / number(b)).inverse()"
 try Estimation $m "(number(a2) / (sine + number(a3)) + sine)" "(number(a2) / (sine + number(a2)) + sine)"
-try Estimation src/estimation.rs "e[j] * self.sigma[j]" "e[j]"
+try Estimation src/estimation.rs "|e| e * sigma)" "|e| *e)"
 m=src/math/levenberg_marquardt.rs
 try Estimation $m "const FIRST_STEP: f64 = 100.0;" "const FIRST_STEP: f64 = 10.0;"
 try Estimation $m "0.1 * radius || low == 0.0" "0.05 * radius || low == 0.0"
@@ -488,6 +561,8 @@ try Generation src/measurements/generation.rs "else { (previous, end) }" "else {
 try Generation src/ffi/generation.rs "p.item.observer(earth, moves)" "p.item.observer(earth, &[])"
 try Estimation src/ffi/estimation.rs "m.observer(ellipsoid, &all.moves)" "m.observer(ellipsoid, &[])"
 try Generation $m "satellite(wanted[i].since(*start), y, &slope())" "Satellite { date: wanted[i], ..satellite(wanted[i].since(*start), y, &slope()) }"
+# an event at the exact end of a step is followed by a step without length
+try Generation src/propagation/mod.rs "        ends.push(o.t);" "        ends.push(o.t); ends.dedup();"
 try Generation $m "*near = first[0]" "*near = 0.0"
 try Generation src/measurements.rs "!(tides && there.origin.x.is_nan())" "true"
 try Generation src/measurements.rs "measured.shifted(received.since(measured))" "received"
@@ -507,7 +582,7 @@ try MeanEstimation $m "self.count + 1, Some(&deviations)" "self.count, Some(&dev
 try MeanEstimation $m "acceleration: orbit.acceleration(mu, &nominal.rates)" "acceleration: orbit.acceleration(mu, &[0.0; 6])"
 try MeanEstimation $m "nominal.elements[i] + correction[i] + nominal.terms[i])" "nominal.elements[i] + (correction[i] + nominal.terms[i]))"
 m=src/estimation/noise.rs
-try MeanEstimation $m "d * d" "d * d * (1.0 + f64::EPSILON)"
+try MeanEstimation $m "let d = deviations[i].value(dt); d * d };" "let d = deviations[i].value(dt); d * d * (1.0 + f64::EPSILON) };"
 try Estimation $m "row[i] = variance(i)" "row[i] = variance(0)"
 try MeanEstimation src/dsst.rs "averaged.again(start, &first(&self.state), false)" "averaged.again(start, &first(&self.state), true)"
 try MeanEstimation src/measurements.rs "again: Some(again)" "again: Some(orbit)"
@@ -582,13 +657,14 @@ try MeanBatch $m "longitude - self.mean_motion()" "longitude"
 try ForcedShift $m "wz.plus(1.0)" "wz.plus(1.0 + f64::EPSILON)"
 try ForcedShift $m "x[col] = x[col] / rows[col][col];" "x[col] = x[col] * rows[col][col].inverse();"
 try ForcedShift src/measurements/partials.rs "{ e.anew() }" "{ e }"
+try ForcedShift src/measurements/partials.rs "Some(a) => e.pushed_position(a, dt)," "Some(a) => Some(e.pushed(a, dt)?.given()?.0),"
 try ForcedShift src/measurements/ellipse.rs "one / (hx2.plus(1.0) + hy2)" "(hx2.plus(1.0) + hy2).inverse()"
 try ForcedShift src/measurements/ellipse.rs "(-e2).plus(1.0).sqrt()" "((-e_cos.square()).plus(1.0) - e_sin.square()).sqrt()"
-try ForcedShift src/orbits/smooth.rs "Self { v: self.v + b, ..self }" "Self { v: self.v + b, d: self.d.map(|d| d * (1.0 + f64::EPSILON)) }"
-try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { self.extra } else { e.extra()? }" "self.extra"
+try ForcedShift src/orbits/smooth.rs "-> Self { self + b }" "-> Self { (self - T::from(self.value())) * (1.0 + f64::EPSILON) + (self.value() + b) }"
+try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { Some(self.extra) } else { e.extra() }" "Some(self.extra)"
 try MeanBatch src/measurements/passage.rs "if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }" "there.after(self.steps[1])"
 try MeanBatch src/measurements/correction/atmosphere.rs "if dt == 0.0 { *satellite } else { satellite.after(dt)? }" "satellite.after(dt)?"
-try MeanBatch src/measurements/correction/atmosphere.rs "elevation(there.by_elements().0)" "elevation(there.position)"
+try MeanBatch src/measurements/correction/atmosphere.rs "local(there.by_elements().0)" "local(there.position)"
 try MeanBatch src/measurements/correction/ends.rs "let r = s.by_elements().0.norm();" "let r = s.position.norm();"
 try MeanBatch src/measurements/correction/ends.rs "offset: -satellite.by_elements().0" "offset: -satellite.position"
 try MeanBatch src/measurements/correction/angles.rs "let (itrf, position) = (|date| case.earth.gcrf_to_itrf(date, None).rotation, state.by_elements().0);" "let (itrf, position) = (|date| case.earth.gcrf_to_itrf(date, None).rotation, state.position);"
@@ -597,8 +673,7 @@ try MeanBatch src/measurements.rs "(extra.scale(dt * dt / 2.0) + p, extra.scale(
 m=src/estimation/mean_batch.rs
 try MeanBatch $m ".filter(|&&dt| dt != 0.0)" ""
 try MeanBatch src/estimation/batch.rs "{ 0.0 - r }" "{ -r }"
-few="62 sunlight with parameters"
-try MeanBatch src/estimation/batch.rs "(sum / self.used as f64)" "(sum / rows.iter().filter(|r| !left_out[r.0]).count() as f64)"
+try Estimation src/estimation/batch.rs "(sum / self.used as f64)" "(sum / rows.iter().filter(|r| !left_out[r.0]).count() as f64)"
 few="40 sunlight,all 6x6"
 try MeanBatch $m "self.averaged.take()" "None"
 try MeanBatch src/dsst/follow.rs "given = kind;" ""
@@ -609,9 +684,9 @@ try MeanBatch src/dsst/osculating.rs "if dates.last() == Some(date)" "if false"
 few="40 zonal 6 in equal steps"
 try MeanBatch src/dsst/follow.rs "start = if done.t == span { end } else { start.shifted(done.t) };" "start = end;"
 few="30 all 4x4 of other attraction with parameters"
-try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, state)" "Averaged::with(Forces { mu, ..forces }, None, start, state)"
+try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)" "Averaged::with(Forces { mu, ..forces }, None, start, &state)"
 few="60 zonal 6 of other attraction,zonal 6 of other attraction with parameters,Moon with parameters"
-try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, state)" "Averaged::with(forces, Some(mu), start, state)"
+try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)" "Averaged::with(forces, Some(mu), start, &state)"
 try MeanBatch $m "scales(state, forces.mu, *scale)" "scales(state, attraction(forces), *scale)"
 try MeanBatch $m "averaged.set(p, value);" ""
 few=
@@ -773,7 +848,8 @@ try Force $m "x: y.cross(axis).normalize()" "x: normal.normalize()"
 try Force $m "if panel.two_sided && along > 0.0" "if along > 0.0"
 try Force src/atmosphere/mod.rs "Known::Table(t) => t.at(date)" "Known::Table(t) => t.at(date.shifted(1e-3))"
 try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
-try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect()"
+try Force src/propagation/mod.rs "self.left_range |= g.is_nan() && matches!(force, Force::Solar(_));" ""
+try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect::<Vec<_>>()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect::<Vec<_>>()"
 try Force src/forces/spans.rs ".rev().find(|s| s.0 <= date)" ".find(|s| s.0 <= date)"
 m=src/forces/empirical.rs
 try Force $m "sum + (sum * dt + c)" "sum * dt + c"
@@ -799,7 +875,7 @@ m=src/propagation/partials/forces.rs
 try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
 try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
 m=src/propagation/partials/forces.rs
-try ForcePartials $m "whole: parameters.contains(&Parameter::Epoch)," "whole: true,"
+try ForcePartials $m "whole: parameters.contains(&Parameter::Epoch)" "whole: true"
 try ForcePartials $m "(1.0 / mass) * light.area * light.reflection" "(1.0 / mass) * (light.area * light.reflection)"
 m=src/propagation/partials/pointing.rs
 try ForcePartials $m "if moving { a * b.inverse() } else { a / b }" "a / b"
@@ -849,6 +925,33 @@ m=src/propagation/partials/forces.rs
 try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
 try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
 try ForceEstimation $m "Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass)" "Gradient::constant(-norm.v) / Gradient::<1>::variable(0, mass)"
+# Check switching functions even far from a crossing.
+CASES="1000 extreme 0 samples"
+try Event src/events/scene.rs "(1.0 / (1.0 - sp * sp * e2).sqrt()) * earth.radius" "earth.radius / (1.0 - sp * sp * e2).sqrt()"
+try Event src/events/measures.rs "dot.over(product)" "dot.over(Dual::constant(product.v))"
+try Event src/events/measures.rs "if dot.v >= 0.0 { rate } else { -rate }" "rate"
+try Event src/bodies.rs "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" "Dual { v: x / self.duration, d: 2.0 / self.duration }"
+CASES="500 radio 0 samples"
+try Event src/ffi/events.rs "Some(Refraction::itu_p834(self.double()?))" "Some(Refraction::itu_p834(self.double()? + 0.01))"
+CASES="500 polygon 0 samples"
+try Event src/events/measures.rs "Self::Region(shape) => shape.offset(sight, radius)" "Self::Region(shape) => shape.offset(sight, -radius)"
+try Event src/ffi/events.rs "with_cap(&region, cap, margin)" "with_cap(&region, cap, -margin)"
+CASES="500 planet 0 samples"
+try Event src/events/scene.rs "return e.position_in((*b).into(), frame, Moment::new(self.date));" "return e.position(*b, Moment::new(self.date));"
+CASES="500 adaptive 0 samples"
+try Event src/events/live.rs "(TAU - m) / n" "(TAU + m) / n"
+try Event src/events/live.rs "(m - PI) / n" "(m + PI) / n"
+try Event src/events/live.rs "delta / (spin + vp / rp)" "delta / (spin + vp / rp * 1.001)"
+# At an apside the checks may stop advancing. Compare the date of the failure as well.
+CASES="250 adaptive"
+JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=67" try Event src/propagation/events.rs "if here.0 == last.0 { return Err(Lost(last.0)); }" "if here.0 == last.0 { return Err(Lost(to.0)); }"
+CASES="500 handlers"
+try Event src/events/handlers.rs "e.change != Change::Stopped" "true"
+try Event src/events/handlers.rs "n.wrapping_add(1)" "n.wrapping_add(2)"
+try Event src/events/handlers.rs "self.events.iter().rev().find" "self.events.iter().find"
+try Event src/events/handlers.rs "(true, true) => Self::Stop" "(true, true) => Self::Continue"
+try Event src/events/handlers.rs "(true, false) if restart(false)" "(true, false) if false"
+unset CASES
 m=src/events/driven.rs
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"
@@ -989,14 +1092,14 @@ try RinexWriter $m "round(x / 0.001)" "(x / 0.001) as i64"
 try RinexWriter $m "const SAME: f64 = 1.0e-9;" "const SAME: f64 = 2.0e-6;"
 try RinexWriter $m "if r.constraint != 0.0" "if true"
 m=src/troposphere/itu.rs
-try EarthModels $m "-(0.00028 * 0.001) * altitude + 1.0 - 0.00266 * cos(2.0 * latitude)" "1.0 - 0.00266 * cos(2.0 * latitude) - 0.00028 * 0.001 * altitude"
-try EarthModels $m "vapor * pow(high / pressure, decrease + 1.0)" "vapor * pow(pressure / high, -(decrease + 1.0))"
+try EarthModels $m "above + 1.0 - turning" "1.0 - turning + above"
+try EarthModels $m "(divide::<D>(high, pressure), decrease + 1.0)" "(divide::<D>(pressure, high), -(decrease + 1.0))"
 try EarthModels $m "nodes[row * COLUMNS][k] = nodes[(row + 1) * COLUMNS - 1][k];" ""
-try EarthModels $m "at(|c| c.pressure / c.gravity) * g" "at(|c| c.pressure)"
+try EarthModels $m "at(|c| divide::<D>(c.pressure, c.gravity)) * g" "at(|c| c.pressure)"
 try EarthModels $m "[(1, 0), (0, 0), (0, 1), (1, 1)].map" "[(1, 0), (0, 0), (1, 1), (0, 1)].map"
 try EarthModels $m "linear_combination([k, -s], [k, s])" "1.0 - 2.0 * s * s"
 try EarthModels $m "maps[(i + 1) * MAP_ROWS - 1] = maps[(i + 1) * MAP_ROWS - 2];" ""
-try EarthModels $m "cos((day - 28.0)" "cos((day - 29.0)"
+try EarthModels $m "cos(angle(day - 28.0)" "cos(angle(day - 29.0)"
 m=src/troposphere/tabulated.rs
 try EarthModels $m "saturating_sub(2)" "saturating_sub(3)"
 try EarthModels $m "w <= f64::from_bits(1)" "w < 0.0"
@@ -1200,8 +1303,8 @@ m=src/propagation/maneuvers.rs
 try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
 try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
 try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
-try FreeManeuver src/propagation/free.rs "steps, &wanted, |i, y, _| output(i, y));
-    if motion.lost() { return Err(Failure::Singular); }" "steps, &wanted, |i, y, _| output(i, y));"
+try FreeForce src/propagation/free.rs "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
+    if motion.lost() { return Err(Failure::Singular); }" "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));"
 try FreeManeuver src/propagation/mod.rs "f.stop.is_some()) { event - 1 }" "f.stop.is_some()) { event.max(2) - 2 }"
 m=src/forces/light.rs
 try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
@@ -1234,7 +1337,7 @@ try FreeEvent $m "return e.position_in((*b).into(), frame, Moment::new(self.date
 try FreeEvent $m "let [p, v, _] = e.state_in((*b).into(), frame, Moment::new(self.date)); return (p, v);" "let (p, v) = e.position_velocity(*b, Moment::new(self.date)); return from_gcrf().position_velocity(p, v);"
 try FreeEvent $m "Frame::Of(_) => back.compose(self.sky.place(self.scene, Frame::Gcrf, self.own).spin.rotation, Convention::FrameTransform)," "Frame::Of(_) => back,"
 try FreeEvent $m "return if self.frozen { seen" "return if false { seen"
-try FreeEvent $m "if g.is_nan() { self.fail() } else { g }" "g"
+try FreeEvent $m "if g.is_nan() && !self.at.p.x.is_nan() { self.fail() } else { g }" "g"
 try FreeEvent src/events/watching.rs "if self.seen.is_some() { f64::NAN } else { mu }" "3.986004415e14"
 m=src/propagation/mod.rs
 try FreeEvent $m "        w.go_on();
@@ -1267,7 +1370,7 @@ m=src/ffi/free.rs
 try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: None, more: more.first(), ..Forces::default() }"
 try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
 m=src/forces/partials/light.rs
-try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" ""
+try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" "if seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }"
 try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""
 try FreePartials $m "if around_sun(x.at, sun) {" "if false {"
 try FreePartials src/forces/light.rs "if T::VARIES { return Transform::IDENTITY; }" ""
@@ -1353,7 +1456,7 @@ try Walker src/orbits.rs "let (p, v) = k.position_velocity(mu);
 m=src/orbits/smooth.rs
 try Interpolation $m "1.0 / (3.0 * c * c)" "1.0 / (3.0 * (c * c))"
 try Interpolation $m "- (ex * s - ey * c)," "- ex * s + ey * c,"
-try Interpolation $m "self.compose(sinh(v), cosh(v))" "self.compose(sinh(v), cosh(v) * (1.0 + f64::EPSILON))"
+try Interpolation $m "self.compose(fast::sinh(self.v), fast::cosh(self.v))" "self.compose(fast::sinh(self.v), fast::cosh(self.v) * (1.0 + f64::EPSILON))"
 try Interpolation $m "open + (ex * c + ey * s) }" "open + ex * c + ey * s }"
 try Interpolation $m "f0 * f12" "f12 * (f0 * (1.0 + f64::EPSILON))"
 try Interpolation $m "e1.value() + x.value() * x.value() / 6.0 >= 0.1" "e1.value() + x.value() * x.value() / 6.0 >= 0.4"
@@ -1366,7 +1469,7 @@ try Interpolation $m "if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] 
 try Interpolation $m "return Some(Self::accept(self.variables, self.values, self.rates, mu));" "return Some(*self);"
 try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
 try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
-try Interpolation $m "if let Variables::Circular(kind) = self.variables {" "if let (Variables::Circular(kind), true) = (self.variables, dt < 0.0) {"
+try Interpolation $m "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?;" "let mut ahead = self.kepler_shifted(dt)?; if dt < 0.0 { ahead = ahead.with_kind_of(self)?; }"
 try Interpolation $m "(size.inverse() * self.mu).sqrt() / size" "(size.inverse() * self.mu).sqrt() * size.inverse()"
 try Interpolation $m "-(r * square(v) * (1.0 / mu) - constant(2.0))" "(constant(2.0) - r * square(v) / constant(mu))"
 m=src/interpolation.rs
@@ -1420,7 +1523,7 @@ m=src/propagation/mod.rs
 try Stored $m "r.event(event.t);" ""
 try Stored $m "r.cut();" ""
 m=src/orbits/orbit.rs
-try Stored $m "memory: Some([[y[1], y[2], x], [d[1], d[2], rate]])" "memory: None"
+try Stored $m "memory: Some(([y[1], y[2], x], self.angle(Anomaly::True).map(|(_, rate)| [d[1], d[2], rate])))" "memory: None"
 try Stored $m "if is_fall(p, v) { return None; }
                 let mut values" "let mut values"
 m=src/analytical/glonass.rs
@@ -1584,6 +1687,11 @@ try GnssFiles $m "step <= SAME_DATE" "step < 0.0"
 try GnssFiles $m "step > max_gap" "step >= max_gap"
 try GnssFiles $m "header.satellites.retain(|s| everywhere(&s.to_string()));" ""
 try GnssFiles $m "filter(|s| !s.1.1.is_empty())" "filter(|_| true)"
+try GnssFiles $m "sorted.dedup_by_key(|f| f.0);" ""
+try GnssFiles $m "sorted.dedup_by_key(|f| f.0);" "sorted.reverse(); sorted.dedup_by_key(|f| f.0); sorted.reverse();"
+try GnssFiles $m "if step <= SAME_DATE { self.lines.pop(); }" "if step.abs() <= SAME_DATE { self.lines.pop(); }"
+try GnssFiles $m "1 + satellites.contains(name) as usize" "1"
+try GnssFiles $m "self.order[start..].sort_by_key(|&i| self.lines[i as usize].date);" ""
 m=src/data.rs
 try Data $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "a.0.cmp(&b.0)"
 try Data $m "if search.found { break; }" ""
@@ -1602,9 +1710,69 @@ m=src/troposphere/delays.rs
 try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"
 try DelayPartials $m "a2 * a2 + a2 * 12.0 * b" "a2 * a2 + b * 12.0 * a2"
 try DelayPartials $m "tan * canonical_b(h) * tan * CANONICAL_L0" "tan * tan * canonical_b(h) * CANONICAL_L0"
-try DelayPartials $m "w.pressure * (pow(x, 5.225 - 1.0) * x)" "w.pressure * pow(x, 5.225)"
-try DelayPartials $m "(h * dry + w * (self.delay - dry), w.v)" "(h * dry + w * self.delay - w * dry, w.v)"
+try DelayPartials src/troposphere/weather.rs "self.pressure * (pow(x, 5.225 - 1.0) * x)" "self.pressure * pow(x, 5.225)"
+m=src/troposphere/source.rs
+try DelayPartials $m "h * dry + w * (self.delay - dry)" "h * dry + w * self.delay - w * dry"
+try DelayPartials $m "h.v * 0.0 + w.v" "w.v"
 try DelayPartials $m "Delay { zenith: [dry, wet], slant: [h * dry, w * wet] }" "Delay { zenith: [dry, self.delay], slant: [h * dry, w * wet] }"
+try DelayPartials $m "h + dry + (w + wet)" "h + w + (dry + wet)"
+try DelayPartials $m "air.differentiable(a).differentiable_zenith_delay()" "air.at(a).differentiable_zenith_delay()"
+try DelayPartials $m "itu.differentiable_weather(" "itu.weather("
+try DelayPartials $m "grid.differentiable(a.utc, a.date, &a.point).gradients" "grid.at(a.utc, a.date, &a.point).gradients"
+try DelayPartials $m "grid.differentiable(a.utc, a.date, &a.point).a }" "grid.at(a.utc, a.date, &a.point).a }"
+try DelayPartials $m "grid.has_gradients().then(|| of_grid(grid))" "Some(of_grid(grid))"
+try DelayPartials $m "Self::One => [1.0; 2]" "Self::One => [1.0, 1.0 + 1e-15]"
+try DelayPartials $m "pressure_delay(a.point.altitude, w)" "pressure_delay(w.altitude, w)"
+m=src/troposphere/delays.rs
+try DelayPartials $m "elevation.sin_cos().0 * elevation.tan() + 0.0032" "elevation.sin_cos().0 * elevation.tan() + 0.0031"
+try DelayPartials $m "[f * (c * nh + s * eh)," "[f * c * nh + f * s * eh,"
+try DelayPartials $m "over(w.pressure / 100.0 * 77.64e-6, t)" "w.pressure / 100.0 * 77.64e-6 / t"
+m=src/troposphere/weather.rs
+try DelayPartials $m "over(self.vapor, humidity.differentiable_vapor(self.pressure, self.temperature, 1.0))" "self.vapor / humidity.differentiable_vapor(self.pressure, self.temperature, 1.0)"
+try DelayPartials $m "1.0 / t * -6343.1645" "-6343.1645 / t"
+try DelayPartials $m "1.0 / self.mean_temperature * 377600.0" "377600.0 / self.mean_temperature"
+m=src/troposphere/itu.rs
+try DelayPartials $m "if D { above + (1.0 - turning) }" "if false { above + (1.0 - turning) }"
+try DelayPartials $m "if D { over(a, b) } else { a / b }" "a / b"
+try DelayPartials $m "if D { exp(log(x) * y) } else { pow(x, y) }" "pow(x, y)"
+try DelayPartials $m "if D { days * (TWO_PI / 365.25) }" "if false { days * (TWO_PI / 365.25) }"
+try DelayPartials $m "1.0 / (1.0 / (c + 1.0) * bh + 1.0) * ah + 1.0" "ah / (1.0 + bh / (1.0 + c)) + 1.0"
+try DelayPartials $m "w.mean_temperature * (w.decrease + 1.0) * g * DRY_MASS" "g * DRY_MASS * (w.decrease + 1.0) * w.mean_temperature"
+m=src/troposphere/gpt.rs
+try DelayPartials $m "self.since_start(utc, date) * (2.0 * PI / JULIAN_YEAR)" "(self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI"
+try DelayPartials $m "c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4] + m[0]" "m[0] + c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4]"
+try DelayPartials $m "over(-height * (9.80665 * 28.965e-3 / 8.3143), virtual_temperature)" "-height * (9.80665 * 28.965e-3 / 8.3143) / virtual_temperature"
+try DelayPartials $m "* over(self.pressure * q, q * 0.378 + 0.622)" "* (self.pressure * q / (q * 0.378 + 0.622))"
+try DelayPartials $m "over(q * pressure, q * 0.378 + 0.622)" "q * pressure / (q * 0.378 + 0.622)"
+m=src/troposphere/tabulated.rs
+try DelayPartials $m "if e.v > 0.5 * PI { -e + PI }" "if e.v > 0.5 * PI { number(PI - e.v) }"
+try DelayPartials $m "over(rise, w) * k" "rise / w * k"
+try DelayPartials $m "self.elevations[self.elevations.len() - 1] < FRAC_PI_2" "false"
+m=src/ionosphere/nequick/partials.rs
+try DelayPartials $m "(a * e + b) / (e + 1.0)" "b + (a - b) * (e / (e + 1.0))"
+try DelayPartials $m "amplitude * e / (one * one)" "amplitude * (e / (one * one))"
+try DelayPartials $m "&day.turns, -d, d)" "&day.turns, 0.0, d)"
+try DelayPartials $m "(level.d != [0.0; 6])" "false"
+try DelayPartials src/geodetic.rs "        longitude.v += PI;" ""
+try DelayPartials $m "else { a.d[j] * k.v + a.v * k.d[j] }" "else { sum.d[j] += a.d[j] * k.v; a.v * k.d[j] }"
+try DelayPartials $m "b1_bottom.at_least(7.0)" "b1_bottom.at_least(25.0)"
+try DelayPartials $m "if fo_f1.v < 0.5 {" "if fo_f1.v < 0.4 {"
+try DelayPartials $m "if galileo { h.at_least(100.0) }" "if false { h.at_least(100.0) }"
+try DelayPartials $m "x.v.abs() > 25.0" "x.v.abs() > 24.0"
+try DelayPartials $m "!galileo || h.v >= 100.0" "!galileo || h.v > 100.0"
+try DelayPartials $m "peak / e * 1.0e11" "peak * 1.0e11 / e"
+try DelayPartials $m "-(p.sunspots * 0.014 + p.hm_f2 * 0.008) + 6.705" "-(p.sunspots * 0.014) + (-(p.hm_f2 * 0.008) + 6.705)"
+try DelayPartials $m "p.hm_f2 * 0.113 / p.b2" "p.hm_f2 / p.b2 * 0.113"
+try DelayPartials $m "x.v < 1.0 { return number(-90.0); }" "x.v < 1.0 { return latitude.to_degrees(); }"
+try DelayPartials $m "while y.v < 1.0 { y = y + columns; }" "if y.v < 0.0 { y = y + columns; }"
+try DelayPartials $m "if x.v < 5e-11 { return z[1]; }" ""
+try DelayPartials $m "a.v.abs() * tolerance" "a.v.abs() * 0.5 * tolerance"
+try DelayPartials $m "piece(1.0e-2, at(1.0e6), at(2.0e6))" "piece(1.0e-6, at(1.0e6), at(2.0e6))"
+try DelayPartials $m "self.perigee.v < 1.0e-3" "self.perigee.v < 1.0"
+try DelayPartials $m "c_rec * c_sat * cl).at_most(1.0)" "c_rec * c_sat * cl)"
+try DelayPartials $m "if c.v < SMALL { G::ZERO }" "if false { G::ZERO }"
+try DelayPartials $m "if polar(latitude.v) || vertical" "if vertical"
+try DelayPartials src/ionosphere/partials.rs "&m.day(utc, date), &point, satellite)" "&m.day(utc, date.shifted(60.0)), &point, satellite)"
 try DelayPartials src/troposphere/mapping.rs "day + (more - first)" "day + more - first"
 try DelayPartials src/troposphere/mapping.rs "(t + <G as Real>::constant(b)).inverse() * a)" "<G as Real>::constant(a) / (t + <G as Real>::constant(b)))"
 try DelayPartials src/troposphere/mapping.rs "if differentiable { legendre_with_derivatives" "if false { legendre_with_derivatives"
@@ -1681,25 +1849,28 @@ try DensityGradient $m "self.magnetic = ap;" "self.magnetic = apd;"
 try DensityGradient $m "if ground.v < ZN2[0] {" "if ground.v <= ZN2[0] {"
 try DensityGradient src/math/gradient.rs "(self.log() * p).exp()" "self.pow(p.v)"
 try DensityGradient src/math/gradient.rs "self.compose(less * self.v, p * less)" "self.compose(fast::pow(self.v, p), p * less)"
-m=src/clocks.rs
+m=src/math/scalar.rs
 try Clocks $m "self.v == b.v && self.d.iter()" "self.d.iter()"
 try Clocks $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
-try Clocks $m "(self.shift - other.shift).plus(" "(other.shift - self.shift).plus("
+m=src/time/field.rs
+try Clocks $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ other.shift - self.shift + self.date.since(other.date) }"
+m=src/time/interpolation.rs
+try Clocks $m "<= self.threshold;" "< self.threshold;"
+m=src/clocks.rs
 try Clocks $m "dt * (dt * self.acceleration + self.rate) + self.bias" "dt * dt * self.acceleration + dt * self.rate + self.bias"
 try Clocks $m "None if terms.len() < 2 => T::ZERO" "None if terms.is_empty() => T::ZERO"
 try Clocks $m "s.0 <= at.date" "s.0 < at.date"
 try Clocks $m "|a, b| a - b" "|a, b| b - a"
 try Clocks $m "Some([a.max(c), b.min(d)])" "Some([a.max(c), b.max(d)])"
 try Clocks $m "spans.get(last + 1).map_or" "spans.get(last).map_or"
-try Clocks $m "<= threshold;" "< threshold;"
 try Clocks $m "v * (i + order - k) as f64" "v * (i + k + 1) as f64"
 try Clocks $m "while n > 1 && term(n - 1).is_zero() { n -= 1; }" ""
-try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * v.plus(0.0)"
+try Clocks $m "|v, i| t * v + term(i)" "|v, i| term(i) + t * (v + 0.0)"
 try Clocks $m "s.acceleration.value().is_nan()" "s.acceleration.value() == 0.0"
 try Clocks $m "[s.bias, s.rate, s.acceleration * half]" "[s.bias, s.rate, s.acceleration]"
-try Clocks $m "if x.same_time(*x0) { return None; }" ""
+try Clocks $m "if x.same(*x0) { return None; }" ""
 try Clocks $m "(x - *x0).inverse() * (top - *y0)" "(x - *x0).inverse() * top - (x - *x0).inverse() * *y0"
-try Clocks $m "T::constant(j as f64) * powers[j - 1]" "powers[j - 1]"
+try Clocks $m "T::from(j as f64) * powers[j - 1]" "powers[j - 1]"
 m=src/analytical/partials/mod.rs
 try Matrices $m "tolerance: 1.0e-13, .." "tolerance: 1.0e-11, .."
 try Matrices $m "if date != last {" "if date != last || date == start.date {"
@@ -1723,7 +1894,7 @@ try Matrices $m "Self { v: self.v * b.v, d: T::combine([self.d, self.v], [b.v, b
 try Matrices $m "d: self.d.over(s * 2.0)" "d: self.d.over(s)"
 m=src/tle/partials/mod.rs
 try TleMatrices $m "let ratio = (n * 60.0).inverse() * XKE;" "let ratio = number(XKE) / (n * 60.0);"
-try TleMatrices $m "Gradient::variable(6, bstar)" "number(tle.bstar)"
+try TleMatrices $m "Gradient::variable(6, bstar)" "number(bstar)"
 try TleMatrices $m "((a.inverse() * number(MU)).sqrt() / a" "((number(MU) / a).sqrt() / a"
 try TleMatrices $m "perigee.v <= 98.0 { number(20.0) }" "perigee.v <= 98.0 { perigee.plus(-78.0) }"
 try TleMatrices $m "perigee.v < 220.0" "perigee.v < 219.5"
@@ -1764,6 +1935,36 @@ try GnssMatrices $m "[x.d[i], x.v, y.d[i], y.v]" "[x.d[i], x.v, y.d[i], x.v]"
 try GnssMatrices $m "self.chain(s, (s + s).inverse())" "self.chain(s, s.inverse())"
 m=src/analytical/partials/mod.rs
 try GnssMatrices $m "if date != last {" "if date != last || date == start.date {"
+m=src/gnss/factory.rs
+try GnssFit $m "correction(\"GnssDeltaN0Dot\", -46)" "correction(\"GnssDeltaN0Dot\", -45)"
+try GnssFit $m "of(\"GnssEccentricity\", 1.0e-8, -24" "of(\"GnssEccentricity\", 1.0e-7, -24"
+try GnssFit $m "correction(\"GnssClock0\", -26)" "correction(\"GnssClock0\", -27)"
+try GnssFit $m "[a, n, n, i, node," "[a, n, m.motion[1], i, node,"
+try GnssFit $m "self.values[k] = limited(value, least, most);" "self.values[k] = limited(value, least, f64::INFINITY);"
+try GnssFit $m "        self.references[k] = value;" "        self.references[k] = self.values[k];"
+try GnssFit $m "GnssDate::new(week, self.values[TIME], self.calendar, self.rollover)" "GnssDate::new(week, self.values[TIME], self.calendar, None)"
+try GnssFit $m "if self.message.toc.seconds.is_nan() { self.message.toc = toe; }" "self.message.toc = toe;"
+try GnssFit $m "        self.mu = orbit.mu;
+" ""
+try GnssFit $m "Some(Orbiting { message, mu: self.mu })" "Some(Orbiting::from(message))"
+try GnssFit $m "if message.accuracy.is_nan() { factory.message.accuracy = f64::NAN; }" "factory.message.health = message.health;"
+try GnssFit $m "orbit.variables.angle() && turned" "orbit.variables.angle() && false && turned"
+try GnssFit $m "        satellite.orbit_at(toe, &self.frame.from_earth(earth, toe))?;" ""
+m=src/gnss/partials.rs
+try GnssFit $m "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu," "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu * 1.0f64.next_up(),"
+m=src/gnss/orbit.rs
+try GnssFit $m "let rooted = e != 1.0;" "let rooted = true;"
+m=src/conversion/navigation.rs
+try GnssFit $m "v.norm().is_nan() || " ""
+try GnssFit $m "(6, self.kinds()[k].name)" "(k, \"\")"
+try GnssFit $m "(self.values()[k] - u.first) / u.scale" "0.0"
+try GnssFit $m "let (p, v) = stopped.position_velocity(p, v); [p, v]" "[p, v]"
+try GnssFit $m "        for (&k, &x) in free.iter().zip(&fit.values) { self.set(k, x); }
+" ""
+try GnssFit $m "        at(satellite.message.toe.date)?;
+" ""
+m=src/conversion.rs
+try GnssFit $m "self.search(start, &few, &mut model)?" "self.search(&vec![0.0; unknowns.len()], &few, &mut model)?"
 m=src/covariance/along.rs
 try Covariance $m "(Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind)," "(Own::Cartesian(Some(_)), Variables::Equinoctial(_)) => variables.jacobian_from_cartesian(p, v, mu)?,"
 try Covariance $m "Vector3::PLUS_K.angle(self.position.cross(self.velocity))" "2.0 * q.hx.hypot(q.hy).atan()"
@@ -1790,8 +1991,8 @@ try StateChange $m "BrouwerLyddane::from_osculating(date, k, orbit.mu, field" "B
 try StateChange $m "keplerian(orbit)?, equinoctial, orbit.mu, field" "keplerian(orbit)?, equinoctial, field.mu, field"
 try StateChange $m "x, orbit.mu).and_then(|o| o.convert(orbit.variables));" "x, orbit.mu);"
 try StateChange $m "Theory::Navigation(..) => return self.reset_initial(state, earth)," "Theory::Navigation(..) => Path::Whole,"
-try StateChange $m "a > 0.0 || o.angle(Anomaly::Mean)" "a.abs() > 0.0 || o.angle(Anomaly::Mean)"
 m=src/gnss/refit.rs
+try StateChange $m "a > 0.0 || o.angle(Anomaly::Mean)" "a.abs() > 0.0 || o.angle(Anomaly::Mean)"
 try StateChange $m "message.elements = first_guess(&message, p, v, orbit.mu);" ""
 try StateChange $m "Self { message, mu: orbit.mu };" "Self { message, mu: self.mu };"
 try StateChange $m "earth.gcrf_to_itrf(self.message.toe.date, None)" "earth.gcrf_to_itrf(date, None)"
@@ -1800,7 +2001,9 @@ try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Reje
 try StateChange $m "factor *= 0.5" "factor *= 0.25"
 try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
 try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
+CASES="1000 2 NAVIGATION_EME"
 try StateChange $m "if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }" "if mismatched(message.elements[0], message.elements[1]) { message.elements = [f64::NAN; 6]; }"
+CASES=
 try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
 m=src/events/flying.rs
 try Impulse $m "Self::Restart => Some(*old)," "Self::Restart => return None,"
@@ -1884,6 +2087,8 @@ try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
 try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
 try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
 try Effects src/events/flying.rs "facing: None, at: Place" "at: Place"
+try Effects src/events/scene.rs "g.is_nan() && !self.at.p.x.is_nan()" "g.is_nan()"
+try Effects src/events/flying.rs "!scene.attitude.is_defined(p, v)" "false"
 try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
 try Effects src/orbits/orbit.rs "&& Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan()" "&& false"
 s=src/frames/shift.rs
@@ -2325,11 +2530,12 @@ CASES=
 m=src/refraction.rs
 try Magnetic $m "elevation < lowest => at_lowest" "elevation < lowest - 1e-6 => at_lowest"
 try Magnetic $m "elevation < lowest => at_lowest" "elevation <= lowest + 1e-9 => at_lowest"
-CASES="200 date,time"
 m=src/propagation/events.rs
-try Event $m "if r.since(t).abs() > d { r.next(!self.forward) } else { r }" "r"
-try Event $m "if a.0 == b.0 {" "if false {"
+# the sign at the start of a search differs from the one before in one of these; what happens where two searches start at the same time, and the last
+# digits of a threshold, count only where a state changes: NumericalEvent looks at them
+CASES="700 time"
 try Event $m "if (a.1 > 0.0) != (again > 0.0) {" "if false {"
+CASES="200 date,time"
 try Event $m "if before.0 == after.0 {" "if false {"
 CASES=300
 try NumericalEvent $m "if r.since(t).abs() > d { r.next(!self.forward) } else { r }" "r"
@@ -2475,7 +2681,9 @@ try Troposphere $m ".min((self.latitudes.n - 2) as f64)" ".min((self.latitudes.n
 try Troposphere $m "(self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI" "self.since_start(utc, date) * (2.0 * PI / JULIAN_YEAR)"
 try Troposphere $m "if west + j == self.longitudes.n { TWO_PI }" "if west + j >= self.longitudes.n - 1 { TWO_PI }"
 try Troposphere $m "q * pressure / (0.622 + 0.378 * q)" "q * (pressure / (0.622 + 0.378 * q))"
-try Troposphere $m "a: [value(AH) * 0.001, value(AW) * 0.001]" "a: [value(AH) / 1000.0, value(AW) * 0.001]"
+try Troposphere $m "a: [value(AH) * 0.001, value(AW) * 0.001],
+            gradients: std::array::from_fn(|i| if" "a: [value(AH) / 1000.0, value(AW) * 0.001],
+            gradients: std::array::from_fn(|i| if"
 try Troposphere $m "l.values[GRADIENTS + i] * 0.00001" "l.values[GRADIENTS + i] / 100000.0"
 try Troposphere $m "+ m[3] * c2 + m[4] * s2; }" "+ (m[3] * c2 + m[4] * s2); }"
 try Troposphere $m "(1.0 + 0.6077 * (values[Q] * 0.001))" "(1.0 + 0.6077 * 0.001 * values[Q])"
@@ -2494,7 +2702,7 @@ try Troposphere $m "if t > STEAM_START { t } else { STEAM_START }" "t"
 try Troposphere $m "611.73, 657.16" "611.213, 657.16"
 try Troposphere $m "11744.90," "11744.80,"
 try Troposphere $m "94301.00, 97759.00" "94301.00, 97795.00"
-try Troposphere $m "pow(1.0 - 2.26e-5 * dh, 5.225)" "pow(1.0 - 2.26e-5 * dh, 5.255)"
+try Troposphere $m "(h - self.altitude), 5.225)" "(h - self.altitude), 5.255)"
 try Troposphere $m "(16.5203 + 377600.0 / self.mean_temperature) * 287.0464 * self.vapor" "(16.5203 + 377600.0 / self.mean_temperature) * (287.0464 * self.vapor)"
 try Troposphere $m "for i in 1..M {" "for i in 1..M - 1 {"
 m=src/troposphere/tables.rs
@@ -2765,7 +2973,7 @@ try Ionosphere $m "(4..10).contains(&month)" "(4..11).contains(&month)"
 try Ionosphere $m "0.00257 * p.sunspots + 3.22" "0.00256 * p.sunspots + 3.22"
 try Ionosphere $m "0.041163 * x - 0.183981" "0.041163 * x - 0.183891"
 try Ionosphere $m "if x < 1.0 { return -90.0; }" "if x < 1.01 { return -90.0; }"
-try Ionosphere $m "if x >= (rows + 1) as f64 { return 90.0; }" "if x > rows as f64 + 0.99 { return 90.0; }"
+try Ionosphere $m "if x >= rows + 1.0 { return 90.0; }" "if x > rows + 0.99 { return 90.0; }"
 try Ionosphere $m "if ray.receiver < 1.0e6 { 0.001 }" "if ray.receiver < 1.1e6 { 0.001 }"
 try Ionosphere $m "(true, false, _) | (false, _, false) => piece(1.0e-3" "(true, false, _) | (false, _, false) => piece(1.0e-2"
 try Ionosphere $m "piece(1.0e-3, ray.s1, at(1.0e6)) + piece(1.0e-2, at(1.0e6), ray.s2)" "piece(1.0e-3, ray.s1, at(1.0e6)) + piece(1.0e-3, at(1.0e6), ray.s2)"
@@ -2773,7 +2981,7 @@ try Ionosphere $m "piece(1.0e-3, at(2.0e6), ray.s2)," "piece(1.0e-2, at(2.0e6), 
 try Ionosphere $m "0 => 180, 182 => 2, j => j" "0 => 180, 182 => 1, j => j"
 try Ionosphere $m "0 => 180, 182 => 2" "0 => 181, 182 => 2"
 try Ionosphere $m "182 => MODIP_ITU[179][across(j)]" "182 => MODIP_ITU[179][across(j) + 1]"
-try Ionosphere $m "if x < 5e-11 { return z2; }" ""
+try Ionosphere $m "if x < 5e-11 { return z[1]; }" ""
 try Ionosphere $m "(atan2(u, v).copysign(receiver.latitude), satellite.longitude + PI)" "(atan2(u, v), satellite.longitude + PI)"
 try Ionosphere $m "if self.perigee < 1.0 { return" "if self.perigee < 0.0 { return"
 m=src/ionosphere/tables.rs
@@ -2855,7 +3063,7 @@ try Sp3 $m "name.eq_ignore_ascii_case(\"ccc\")" "name == \"ccc\""
 try Sp3 $m "words[1].trim_end_matches('+').into()" "words[1].into()"
 try Sp3 $m "if accuracies.len() < count && !text?.is_empty()" "if accuracies.len() + 1 < count && !text?.is_empty()"
 m=src/ionosphere/nequick.rs
-try Ionosphere $m "while y < 1.0 { y += columns as f64; }" "if y < 0.0 { y += columns as f64; }"
+try Ionosphere $m "while y < 1.0 { y += columns; }" "if y < 0.0 { y += columns; }"
 try Ionosphere $m "(0.0, -1f64.copysign(latitude))" "(0.0, 1f64.copysign(latitude))"
 try Ionosphere $m "if polar(receiver.latitude) {" "if false {"
 try Ionosphere $m "40.3e16 / (frequency * frequency) * self" "40.3e16 / frequency / frequency * self"
@@ -2914,7 +3122,7 @@ try Gnss $m "(t - end).abs() < ulp" "(t - end).abs() <= ulp"
 try Gnss $m "if past(t + h) { h = end - t; }" "if past(t + 0.999 * h) { h = end - t; }"
 try Gnss $m "1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j]" "1.0 / 6.0 * (k0[j] + 2.0 * k1[j] + 2.0 * k2[j] + k3[j])"
 m=src/gnss/rinex.rs
-try Gnss $m "State::Record(Record::Glonass(m, d), 3) => { reader.file.add_glonass(m, d); Ok(reader.file) }" "State::Record(Record::Glonass(..), 3) => Ok(reader.file),"
+try Gnss $m "Record::Glonass(m, d) => file.add_glonass(m, d)," "Record::Glonass(..) => {}"
 try Gnss $m "State::Record(Record::Glonass(m, d), 3) => { self.file.add_glonass(m, d); self.start(&row)? }" "State::Record(Record::Glonass(..), 3) => self.start(&row)?,"
 try Gnss $m "let shift = (family == Family::Glonass) as usize;" "let shift = 0;"
 try Gnss $m "let scale = if shift == 1 { Scale::Utc(self.utc) } else { Scale::Gps };" "let scale = Scale::Gps;"
@@ -3201,7 +3409,7 @@ try EphemerisFile $m "if low_exact && even {" "if false {"
 try EphemerisFile $m "if (0..7).contains(&exponent) {" "if (0..8).contains(&exponent) {"
 try EphemerisFile $m "if value.is_infinite() { return out.push_str(\"Infinity\"); }" "if value.is_infinite() { return out.push_str(\"Inf\"); }"
 m=src/ephemeris/mod.rs
-try EphemerisFile $m "Ok(i) => spans[i].1 = segment," "Ok(_) => {}"
+try EphemerisFile $m "Ok(i) => hidden.push(std::mem::replace(&mut spans[i].1, number))," "Ok(_) => {}"
 try EphemerisFile $m "text.strip_suffix(['d', 'D', 'f', 'F'])" "text.strip_suffix(['d', 'D', 'f'])"
 try EphemerisFile $m "|| c == '.') =>" ") =>"
 m=src/ephemeris/oem.rs
@@ -3209,11 +3417,10 @@ try EphemerisFile $m "let id = if object_id == \"UNKNOWN\" { &object_name } else
 try EphemerisFile $m "block.without_acceleration |= n == 7;" "block.without_acceleration = n == 7;"
 try EphemerisFile $m "block.without_acceleration |= without_acceleration;" "block.without_acceleration = without_acceleration;"
 try EphemerisFile $m "[\"HERMITE\", \"LAGRANGE\", \"LINEAR\", \"PROPAGATE\"]" "[\"HERMITE\", \"LAGRANGE\", \"PROPAGATE\", \"PROPAGATE\"]"
-try EphemerisFile $m ".then_some(0.0)).ok_or(\"incomplete state vector\")" ".then_some(0.0)).or(Some(0.0)).ok_or(\"incomplete state vector\")"
-try EphemerisFile $m "(k > 5 && without_acceleration)" "(k > 5)"
+try EphemerisFile $m "if k > 5 && without_acceleration { 0.0 } else { f64::NAN }" "0.0"
 m=src/ephemeris/oem_writer.rs
 try EphemerisFile $m "if m.degree >= 0 {" "if m.degree > 0 {"
-try EphemerisFile $m "out.number(name, v / 1.0e3, unit)" "out.number(name, v * 1.0e-3, unit)"
+try EphemerisFile $m "number(out, name, v / 1.0e3, unit)" "number(out, name, v * 1.0e-3, unit)"
 try EphemerisFile $m "c.matrix[i][j] / 1.0e6, unit" "c.matrix[i][j] / 1.0e3 / 1.0e3, unit"
 try EphemerisFile $m "[\"km**2\", \"km**2/s\", \"km**2/s**2\"]" "[\"km**2\", \"km**2/s\", \"km**2/s\"]"
 try EphemerisFile $m "\"km/s**2\")];" "\"km/s2\")];"
@@ -3222,13 +3429,13 @@ try EphemerisFile $m "samples: 6, frame" "samples: 5, frame"
 try EphemerisFile $m "\"kilometers\") => self.unit = 1000.0" "\"kilometers\") => self.unit = 1.0"
 try EphemerisFile $m "\"aug\", \"sep\", \"oct\"" "\"aug\", \"oct\", \"sep\""
 m=src/ephemeris/cpf.rs
-try EphemerisFile $m "leaps.push(fields[4].parse().ok()?);" "leaps.push(0);"
+try EphemerisFile $m "let leap = fields[4].parse().ok()?;" "let leap = 0;"
 try EphemerisFile $m "last.state[1] = vector(&fields[2..5], 1.0)?;" "last.state[1] = vector(&fields[2..5], 1000.0)?;"
 try EphemerisFile $m "line[2..].split(\"00\").next()?" "line[2..]"
 try EphemerisFile $m "[1.0, 1.0e-6, 1.0e-6, 1.0, 1.0]" "[1.0, 1.0e-6, 1.0, 1.0, 1.0]"
 try EphemerisFile $m "[1.0, 1.0e-6, 1.0e-6, 1.0, 1.0].into_iter().enumerate().take(if self.version == 2 { 5 } else { 4 })" "[1.0, 1.0e-6, 1.0e-6, 1.0, 1.0].into_iter().enumerate().take(4)"
 try EphemerisFile $m "self.center_of_mass_corrected = n[17] == 1;" "self.center_of_mass_corrected = n[17] >= 1;"
-try EphemerisFile $m "1 => Frame::Other(\"true of date\".into())," ""
+try EphemerisFile $m "1 => Frame::Tod," ""
 try EphemerisFile $m "(0..86401).contains(&time.seconds)" "(0..86400).contains(&time.seconds)"
 try EphemerisFile $m "let more = time - TimeOffset::new(86399, 0);" "let more = time - TimeOffset::new(86400, 0);"
 try EphemerisFile $m "self.step = n[12];" "self.step = n[12].abs();"
@@ -3322,7 +3529,7 @@ try Ccsds $m "if text.is_empty() || text == \"n/a\" { return Ok(None); }" "if te
 try Ccsds $m "if !unit.same_dimension(&standard)" "if false && !unit.same_dimension(&standard)"
 try Ccsds $m "if line.bytes().all(|c| c <= b' ') { continue; }" "if line.is_empty() { continue; }"
 m=src/ccsds/block.rs
-try Ccsds $m "Some(origin) if !text.contains('T')" "Some(origin) if text.len() < 10"
+try Ccsds src/ccsds/times.rs "&& !text.contains('T')" "&& text.len() < 10"
 try Ccsds $m "(self.next..keys.len()).chain(0..self.next)" "(self.next..keys.len())"
 try Ccsds $m "if !notes.closed { notes.lines.append(&mut block.notes.lines); }" ""
 try Ccsds $m "let [q1, q2, q3, q0] = numbers[..]" "let [q0, q1, q2, q3] = numbers[..]"
@@ -3363,7 +3570,7 @@ try Ccsds $m "number(\"MAN_DELTA_MASS\", \"kg\")" "number(\"MAN_DELTA_MASS\", \"
 try Ccsds $m "block.flag(\"RATE_FRAME\").unwrap_or(false) == block.frame" "block.flag(\"RATE_FRAME\").unwrap_or(false) != block.frame"
 try Ccsds $m "let owner = self.quaternion.as_ref().unwrap_or(block);" "let owner = block;"
 try Ccsds $m "if angles.iter().any(|a| a.is_nan()) => (e, Sort::QuaternionEulerRates" "if angles.iter().all(|a| a.is_nan()) && false => (e, Sort::QuaternionEulerRates"
-try Ccsds $m "if s.require(&MOMENTUM).is_ok() { out.others(s, &MOMENTUM); } else if s.require(&NUTATION).is_ok()" "if s.require(&NUTATION).is_ok() { out.others(s, &NUTATION); } else if s.require(&MOMENTUM).is_ok()"
+try Ccsds $m "for names in [&MOMENTUM, &NUTATION] { if s.present" "for names in [&NUTATION, &MOMENTUM] { if s.present"
 m=src/ccsds/cdm.rs
 try Ccsds $m "number(\"RELATIVE_VELOCITY_N\", \"m/s\"), number(\"APPROACH_ANGLE\", \"°\")" "number(\"RELATIVE_VELOCITY_N\", \"km/s\"), number(\"APPROACH_ANGLE\", \"°\")"
 try Ccsds $m "number(\"APPROACH_ANGLE\", \"°\")" "number(\"APPROACH_ANGLE\", \"1\")"
@@ -3462,8 +3669,8 @@ try Ccsds $m "if format.root != \"cdm\" { self.optional" "if true { self.optiona
 try Ccsds $m "unwrap_or(\"OREKIT\")" "unwrap_or(\"orekit\")"
 try Ccsds $m "offset.abs() <= self.style.offset" "offset.abs() < self.style.offset"
 try Ccsds $m "offset.abs() <= self.style.offset" "offset <= self.style.offset"
-try Ccsds $m "key == \"EPOCH_TZERO\" || key.ends_with(\"EPOCH\") && key != \"OD_EPOCH\"" "key == \"EPOCH_TZERO\" || key.ends_with(\"EPOCH\")"
-try Ccsds $m "key == \"EPOCH_TZERO\" || key.ends_with(\"EPOCH\") && key != \"OD_EPOCH\"" "key == \"EPOCH_TZERO\""
+try Ccsds $m "\"OD_EPOCH\" => false" "\"OD_EPOCH\" => true"
+try Ccsds $m "_ => key.ends_with(\"EPOCH\")" "_ => false"
 try Ccsds $m "self.width += 3;" "self.width += 2;"
 try Ccsds $m "if second < 10.0 { \"0\" } else { \"\" }, if text.contains" "if second <= 10.0 { \"0\" } else { \"\" }, if text.contains"
 try Ccsds $m "if text.contains('.') { \"\" } else { \".0\" }" "\"\""
@@ -3533,7 +3740,6 @@ try Ccsds $m "if !rate { 0 } else if with_quaternion { 4 } else { 3 }" "if !rate
 try Ccsds $m "\"NUTATION_PHASE\" => (At(6), \"°\")" "\"NUTATION_PHASE\" => (At(5), \"°\")"
 CASES=30
 m=src/ccsds/names.rs
-try Ccsds $m "\"EARTH BARYCENTER\", \"EMB\"," "\"EARTH BARYCENTER\", \"EBM\","
 try Ccsds $m "\"SENSOR\", \"STARTRACKER\", \"TAM\"" "\"SENSOR\", \"STARTRACKERS\", \"TAM\""
 try Ccsds $m "\"SEZ_INERTIAL\", \"VNC_ROTATING\"" "\"SEZ_INERTIAL\", \"VNC_ROTATIN\""
 CASES=
@@ -3636,11 +3842,11 @@ try LocalFrames $m "} else if s[1] > -0.19 {" "} else if s[1] > 0.19 {"
 try LocalFrames $m "} else if s[2] > -0.19 {" "} else if s[2] > 0.5 {"
 try LocalFrames $m "Self::new(k * d2, k * s1, k * s0, q)" "Self::new(k * d2, k * s0, k * s1, q)"
 try LocalFrames $m "Self::new(k * d1, k * s2, q, k * s0)" "Self::new(k * d1, k * s0, q, k * s2)"
-m=src/math/second.rs
-try Attitude $m "dd: linear_combination([slope, bend], [self.dd, self.d * self.d])" "dd: slope * self.dd + bend * self.d * self.d"
+m=src/math/scalar.rs
+try Attitude $m "dd: T::combine([slope, bend], [self.dd, self.d.square()])" "dd: slope * self.dd + bend * self.d * self.d"
 try Attitude $m "* (inverse * square)," "* inverse * square,"
 try Attitude $m "* (v * square) }" "* v * square }"
-try GnssAttitude $m "self.compose([acos(self.v), slope, slope * self.v * inverse])" "self.compose([acos(self.v), slope, slope * inverse * self.v])"
+try GnssAttitude $m "self.compose([self.v.acos(), slope, slope * self.v * inverse])" "self.compose([self.v.acos(), slope, slope * inverse * self.v])"
 m=src/math/hermite.rs
 try Interpolation $m "b0 = from_fn(|k| inv * (b0[k] - self.bottom[p][k]));" "b0 = from_fn(|k| (b0[k] - self.bottom[p][k]) / (x - self.x[p]));"
 try Interpolation $m "if j > 0 { c[j] += j as f64 * c[j - 1]; }" "if j > 0 { c[j] += c[j - 1]; }"
@@ -3686,7 +3892,7 @@ try Ccsds $m "\"ORB_REVNUM_BASIS\" if m.get(\"ORB_REVNUM\").is_none() => {}" ""
 try Ccsds $m "== Some(\"TIME_AND_ANGLE\");
     out.enter(\"man\"" "!= Some(\"CONTINUOUS\");
     out.enter(\"man\""
-try Ccsds $m ".filter(|_| !trajectories.is_empty())" ""
+try Ccsds $m ".filter(|_| any_trajectory)" ""
 CASES="60 0 TDM"
 m=src/ccsds/tdm.rs
 try Ccsds $m "self.comments.closed = true;
@@ -3741,12 +3947,12 @@ try Math $m "if dot < (2.0e-15 - 1.0) * n" "if dot < (2.0e-12 - 1.0) * n"
 try Math $m "if sq == 0.0 { return if vector_op { Vector3::PLUS_I } else { Vector3::MINUS_I }; }" ""
 m=src/lambert.rs
 try Lambert $m "if normal.z < 0.0" "if normal.z <= 0.0"
-m=src/math/second.rs
-try Utilities $m "if x.v != 0.0 { (self / x).atan() } else { (-(x / self)).atan() }" "(self / x).atan()"
-try Utilities $m "self.compose([atan(self.v), k, -2.0 * self.v * k * k])" "self.compose([atan(self.v), k, -2.0 * self.v * (k * k)])"
+m=src/math/scalar.rs
+try Utilities $m "if x.v.is_zero() { (-(x / self)).atan() } else { (self / x).atan() }" "(self / x).atan()"
+try Utilities $m "self.compose([self.v.atan(), k, self.v * -2.0 * k * k])" "self.compose([self.v.atan(), k, self.v * -2.0 * (k * k)])"
 try Utilities $m "        let slope = inverse.sqrt();
-        self.compose([asin" "        let slope = 1.0 / (1.0 - self.v * self.v).sqrt();
-        self.compose([asin"
+        self.compose([self.v.asin()" "        let slope = (-self.v.square() + 1.0).sqrt().inverse();
+        self.compose([self.v.asin()"
 m=src/math/quaternion.rs
 try Utilities $m "let (s, c) = (size * dt * 0.5).sin_cos();" "let (s, c) = (size * (dt * 0.4999999999999999)).sin_cos();"
 try Utilities $m "if size.value() == 0.0 { return compose([T::ONE, T::ZERO, T::ZERO, T::ZERO], now); }" "if size.value() == 0.0 { return now; }"
@@ -3829,9 +4035,9 @@ try Event $m "if d.value() >= 0.0 { d + root }" "if d.value() > 0.0 { d + root }
 try Event $m "if gamma.value().abs() < f64::MIN_POSITIVE { T::ZERO }" "if gamma.value().abs() < 1.0e-20 { T::ZERO }"
 CASES=
 m=src/propagation/icgem.rs
-try GravityFile $m "[(&v.cos, 1), (&v.sin, 0)]" "[(&v.sin, 0), (&v.cos, 1)]"
+try GravityFile $m "[(&part.cos, 1), (&part.sin, 0)]" "[(&part.sin, 0), (&part.cos, 1)]"
 m=src/covariance.rs
-try Interpolation $m "if axes.axes == Axes::Eqw && momentum.x == 0.0 && momentum.y == 0.0 { return None; }" ""
+try Interpolation $m "axes.axes == Axes::Eqw && momentum.x == 0.0" "false && momentum.x == 0.0"
 try Interpolation $m "if from == to { return Some(*covariance); }" ""
 m=src/attitude.rs
 try Maneuver $m "let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };" "let below = Geodetic { altitude: 1.0e-9, ..earth.geodetic(q.apply(p)) };"
@@ -3839,9 +4045,9 @@ try Maneuver $m "f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radi
 try Maneuver $m "let b = c.cross(sight).normalize();" "let b = c.cross(sight);"
 CASES="200 elevation,highest,ground"
 m=src/events/measures.rs
-try Event $m "degrees > -2.0 && degrees < 89.89" "degrees > -2.1 && degrees < 89.89"
-try Event $m "10.3 / (degrees + 5.11)" "10.3 / (degrees + 5.12)"
-try Event $m "(pressure / 101000.0) * (283.0 / temperature)" "pressure * 283.0 / (101000.0 * temperature)"
+try Event src/refraction.rs "e > -2.0 && e < 89.89" "e > -2.1 && e < 89.89"
+try Event src/refraction.rs "10.3 / (e + 5.11)" "10.3 / (e + 5.12)"
+try Event src/refraction.rs "(pressure / 101000.0) * (283.0 / temperature)" "pressure * 283.0 / (101000.0 * temperature)"
 CASES="200 elevation"
 try Event $m "points.insert(0, [last[0] - TWO_PI, last[1]]);" "points.insert(0, [last[0] - TWO_PI, first[1]]);"
 try Event $m "el0 + (azimuth - az0) * (el1 - el0) / (az1 - az0)" "el0 + (azimuth - az0) / (az1 - az0) * (el1 - el0)"
@@ -3866,9 +4072,9 @@ CASES="200 alignment"
 try Event $m "[sin, -cos], [a, b]" "[-sin, cos], [a, b]"
 try Event $m "let (low, high) = (-PI - beta, PI - beta);" "let (low, high) = (-PI - beta, FRAC_PI_2 - beta);"
 CASES="200 separation,angular"
-try Event $m "(s.at.p - o).angle(b - o) - angle" "(s.at.p - o).angle(b) - angle"
+try Event $m "(s.here() - o).angle(b - o) - angle" "(s.here() - o).angle(b) - angle"
 CASES="200 closest"
-try Event $m "(p - s.at.p).dot(v - s.at.v)" "(p - s.at.p).dot(v)"
+try Event $m "(p - s.here()).dot(v - s.at.v)" "(p - s.here()).dot(v)"
 CASES="200 field"
 try Event $m "radius.copysign(if *wholly { 1.0 } else { -1.0 })" "radius"
 try Event $m "let radius = asin(radius / sight.norm());" "let radius = radius / sight.norm();"
@@ -3890,12 +4096,13 @@ CASES="200 node,plane,elevation"
 try Event $m "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
                 if (*a, *b) == (from, to) { *t } else { compute() }" "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
                 { let _ = (a, b); *t }"
+CASES="200 eclipse"
 try Event $m "origin + t.translation" "t.translation"
 CASES="200 apside,node,altitude,extreme"
 try Event $m "if a > 0.0 { 2.0" "if a > 1.0e8 { 2.0"
 CASES="200 altitude,node,latitude"
 m=src/events/search.rs
-try Event $m "Self::StopIncreasing => increasing" "Self::StopIncreasing => !increasing"
+try Event src/events/search.rs "Self::StopIncreasing | Self::StopIncreasingElseRestart if increasing" "Self::StopIncreasing | Self::StopIncreasingElseRestart if !increasing"
 CASES=2000
 m=src/tessellation/java_map.rs
 try Tessellation $m "if x == inner { x = p; root = self.rotate(root, p, left); }" ""
@@ -3964,17 +4171,12 @@ CASES="300 icgem"
 m=src/propagation/icgem.rs
 try GravityFile $m "s.replace(['D', 'd'], \"E\")" "s.replace(['D'], \"E\")"
 try GravityFile $m "} else { (12, 0) };" "} else { (0, 0) };"
-try GravityFile $m "a <= date && date < b" "a <= date && date <= b"
-try GravityFile $m "a <= date && date < b" "a < date && date < b"
 try GravityFile $m "if *version > 2.0 { return None; }" ""
 try GravityFile $m "\"calibrated_and_formal\" => 4" "\"calibrated_and_formal\" => 2"
 try GravityFile $m "&& self.constant[i] != [0.0; 2] { return None; }" "{ return None; }"
-try GravityFile $m "a.0 < b.1 && b.0 < a.1" "a.0 <= b.1 && b.0 <= a.1"
 try GravityFile $m "cs.map(|x| x / JULIAN_YEAR)" "cs.map(|x| x * (1.0 / JULIAN_YEAR))"
 try GravityFile $m ".abs_diff(rate.to_bits()) <= 1" ".abs_diff(rate.to_bits()) <= 2"
 try GravityFile $m ".abs_diff(rate.to_bits()) <= 1" ".abs_diff(rate.to_bits()) <= 0"
-try GravityFile $m "v.trend.iter().rev().find" "v.trend.iter().find"
-try GravityFile $m "if let Some((mut at, end)) = span { while at < end { at = v.base.iter().find(|t| t.holds(at))?.span?.1; } }" ""
 CASES="1000 sha-f"
 m=src/propagation/icgem/formats.rs
 try GravityFile $m "r.3 <= r.2 + 1)" "r.3 <= r.2 + 9)"
@@ -4022,17 +4224,19 @@ try Math $m "[0x3fe62a42c0000000, 0xbe20b1be62caa3b0]" "[0x3fe62a42c0000000, 0xb
 m=src/covariance.rs
 try Partials $m "if from == to { return Some(*covariance); }" ""
 try Partials $m ".inverse().then(&at.transform(to)?).jacobian()" ".then(&at.transform(to)?).jacobian()"
+CASES="60 0"
 m=src/ccsds/ndm.rs
 try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "comment.is_empty()"
 try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "!ndm.messages.is_empty()"
 try Ccsds $m "ndm.comments.push(normalized(&comment));" "ndm.comments.push(comment);"
 try Ccsds $m "if !ROOTS.contains(&name)" "if !ROOTS[..9].contains(&name)"
-try Ccsds $m "\"ocm\" => Ocm::parse(bytes, utc, defaults.mu)" "\"ocm\" => Ocm::parse(bytes, utc, f64::NAN)"
+try Ccsds $m "\"ocm\" => Ocm::parse(bytes, times, defaults.mu)" "\"ocm\" => Ocm::parse(bytes, times, f64::NAN)"
 try Ccsds $m "        out.comments(&self.comments);
         self.messages" "        self.messages"
 m=src/ccsds/dump.rs
 try Ccsds $m "if !value.is_nan() { self.line(key, 'n', &bits(value)); }" "self.line(key, 'n', &bits(value));"
 try Ccsds $m "(\"MESSAGE_ID\", &h.message_id)" "(\"MESSAGE_ID\", &h.message_for)"
+CASES=
 m=src/math/eigen.rs
 try ThreeBody $m "((a * q + b) / size, (b * q - a) / size)" "((a * q + b) / size, (b * q + a) / size)"
 try ThreeBody $m "((b * q + a) / size, (b - a * q) / size)" "((a + b * q) / size, (b - q * a) / size * (1.0 + f64::EPSILON))"
@@ -4052,6 +4256,7 @@ CASES="150 region,footprint"
 m=src/math/third.rs
 try Event $m "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
 try Event $m "self.compose([c, -s, -c, s])" "self.compose([c, -s, -c, -s])"
+CASES="450 footprint"
 try Event $m "norms.0[0] * 0.9999" "norms.0[0] * 0.99995"
 CASES=
 m=src/propagation/normalization.rs
@@ -4160,20 +4365,1243 @@ try BurnPartials $m "work)?.shifted(dt).rotation)" "work)?.rotation)"
 try BurnPartials $m "Spin { rotation: earth.turning_to_itrf(false, date).now(), ..forces.to_earth_fixed(earth, date, work) }" "forces.to_earth_fixed(earth, date, work)"
 try BurnPartials $m "m.forces.iter().position(which)" "m.forces.iter().rposition(which)"
 try BurnPartials $m "motion.work.turning = true;" ""
-try BurnPartials $m "self.motion.left_range |= g.is_nan();" ""
+try BurnPartials $m "if jacobian.is_some() { turned(&y[7..7 + d * d], d, &mut out); } else { out.extend_from_slice(&y[7..7 + d * d]); }" "turned(&y[7..7 + d * d], d, &mut out);"
 try BurnPartials $m "Some(first) => Some(first.jacobian)" "Some(_) => Some(variables.jacobian(orbit(y), mu)?)"
 try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, true," "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, false,"
 try BurnPartials src/ffi.rs "&& (given.is_none() || result.is_ok())" ""
 try BurnPartials src/propagation/partials/forces.rs "_ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons)," "_ => {}"
 try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(parameter, Parameter::Timing(..)) { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) && !flow.d[6 + k].is_nan() { self.flow[k]"
 try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_mass && [" "let formulas = !self.with_mass && ["
 try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }" ""
 try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
 try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
-try BurnEstimation src/estimation/batch.rs "self.timings.set(self.model.parameters, coefficients);" ""
-try BurnEstimation src/estimation/filter.rs "self.timings.set(coefficients, &values[6..]);" ""
+try BurnEstimation src/estimation/batch.rs "self.timings.set(k, s.model.parameters, &coefficients);" ""
+try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &places.coefficients(k, &values));" ""
 try BurnEstimation $m "&& !(before && f.t == t)" ""
 try BurnEstimation $m "Plan { shows_end: true," "Plan { shows_end: false,"
 try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
 try BurnEstimation src/estimation.rs "e.burn_between(driven.dates());" "let _ = e; let _ = driven;"
+# burns of several satellites, also of the same name
+try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|_| false)"
+try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|b| same(b))"
+try SeveralEstimation src/estimation/timings.rs "position(|b| b.satellite == satellite && b.burner == burner)" "position(|b| b.burner == burner)"
+try SeveralEstimation src/estimation/timings.rs "filter(move |b| b.satellite == satellite)" "filter(move |b| b.satellite <= satellite)"
+try SeveralEstimation src/events/driven.rs "for d in all.iter_mut() { d.put(other, moved); }" "all[i].put(other, moved);"
+try SeveralEstimation src/events/driven.rs "for i in 0..all.len() { Self::set_one(all, i, limit, value); }" "for i in 0..all.len().min(1) { Self::set_one(all, i, limit, value); }"
+try SeveralEstimation src/estimation/filter.rs "for (k, s) in sought.iter().enumerate() { timings.set(k, s.model.parameters, &places.coefficients(k, &start)); }" ""
+CASES=
+m=src/geodetic.rs
+try Attitude $m "const THRESHOLD: f64 = 1.0e-4;" "const THRESHOLD: f64 = 1.1e-4;"
+try Attitude $m "let accuracy = 1.0e-14 * a;" "let accuracy = 1.0e-13 * a;"
+try Attitude $m "csncn * 1.5 * (" "csncn * 1.500001 * ("
+try Attitude $m "sn.over(cc).atan().copysign(z.value())" "sn.over(cc).atan()"
+m=src/attitude/sequence.rs
+try Attitude $m "self.later.iter().rev().find(|p| p.0 <= date)" "self.later.iter().rev().find(|p| p.0 < date)"
+try Attitude $m "if date < range[0] => law(laws[0], date)" "if date < range[0] => law(laws[1], date)"
+try Attitude $m "!forward && s.past != s.future { d.measure" "!forward && s.past > s.future { d.measure"
+try Attitude $m "if event.increasing { s.increasing } else { s.decreasing }" "if event.increasing { s.decreasing } else { s.increasing }"
+try Attitude $m "if !wanted || s.past == s.future || line.phase(date)" "if !wanted || line.phase(date)"
+try Attitude $m "line.phase(date) != Phase::Law(if forward { s.past } else { s.future })" "false"
+try Attitude $m "[(self.dates)(s.past, start), (self.dates)(s.future, end)]" "[start, end]"
+try Attitude $m "if forward { [dates[0], end] } else { [start, dates[1]] }" "dates"
+try Attitude $m "range[1].since(range[0]) < s.detector.threshold" "range[1].since(range[0]) <= 0.0"
+try Attitude $m "if s.duration == 0.0 { d.response = Response::Restart; }" "if s.duration == 0.0 { }"
+try Attitude $m "[(start, turn), (end, line.first)]" "[(start, turn), (end, Phase::Law(s.past))]"
+try Attitude $m "!(1..=3).contains(&s.conditions)" "!(1..=4).contains(&s.conditions)"
+m=src/attitude/free.rs
+try Attitude $m "if a1.cross(a2).dot(a3) > 0.0 { n3 } else { -n3 }" "n3"
+try Attitude $m "if sorted[0].0 > sorted[1].0 { sorted = swap12(sorted); }
+        if sorted[1].0" "if sorted[0].0 >= sorted[1].0 { sorted = swap12(sorted); }
+        if sorted[1].0"
+try Attitude $m "if sorted[1].0 > sorted[2].0 { sorted = swap23(sorted); }" "if sorted[1].0 >= sorted[2].0 { sorted = swap23(sorted); }"
+try Attitude $m "separatrix < sorted[1].0" "separatrix <= sorted[1].0"
+try Attitude $m "(i32 * (m2 - energy * i1) / (i1 * i2 * i3)).sqrt()" "(i32 * (m2 - energy * i1) / (i1 * (i2 * i3))).sqrt()"
+try Attitude $m "if clockwise { -rate.z } else { rate.z }" "rate.z"
+try Attitude $m "if rate.x >= 0.0 { -t / time_scale } else { t / time_scale - 0.5 * period }" "if rate.x >= 0.0 { -t / time_scale } else { t / time_scale + 0.5 * period }"
+try Attitude $m "if rate.y >= 0.0 { -t / time_scale } else { t / time_scale }" "-t / time_scale"
+try Attitude $m "min: (1.0e-6 * period).abs()" "min: 1.0e-6 * period"
+try Attitude $m "absolute: [slope * period * 1.0e-13]" "absolute: [(slope * period * 1.0e-13).abs()]"
+try Attitude $m "max: (1.0e-2 * period).abs()" "max: (2.0e-2 * period).abs()"
+try Attitude $m "if self.period > 0.0 { t > s.t1 } else { t < s.t1 }" "t > s.t1"
+try Attitude $m "s1 * t * v.cn * v.dn, s2 * t * -v.sn * v.dn" "s1 * t * -v.sn * v.dn, s2 * t * v.cn * v.dn"
+try Attitude $m "s3 * t * -self.jacobi.m * v.sn * v.cn" "s3 * t * -(self.jacobi.m * v.sn) * v.cn"
+try Attitude $m "(dt / self.period).floor() as i32 as f64" "(dt / self.period).trunc()"
+try Attitude $m "self.slope * dt + (periods * self.per_period + self.integral(dt - periods * self.period))" "self.slope * dt + periods * self.per_period + self.integral(dt - periods * self.period)"
+CASES=60
+m=src/attitude.rs
+try ForcePartials $m "if moving { line } else { sight }.cross(v)" "if moving { sight } else { line }.cross(v)"
+CASES="60 0 NDM"
+m=src/ccsds/ndm.rs
+try Ccsds $m "text.strip_prefix('\\u{feff}').unwrap_or(text)" "text"
+try Ccsds $m "Event::Start { .. } => (depth, text) = (depth + 1, None)," "Event::Start { .. } => depth += 1,"
+CASES="gravity 12"
+m=src/propagation/gravity/hessian.rs
+try Partials $m "g[1] * (yp * yp - xp * xp)" "g[1] * (xp * xp - yp * yp)"
+CASES=
+m=src/attitude/sequence.rs
+try Attitude $m "if date > range[1] => law(laws[1], date)" "if date > range[1] => law(laws[0], date)"
+m=src/frames/realizations.rs
+try EarthFrames $m "let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);" ""
+m=src/lof.rs
+try Lof $m "if m.iter().flatten().any(|c| c.value() == 0.0) {" "if false {"
+m=src/covariance.rs
+try Interpolation $m "momentum.x == 0.0 && momentum.y == 0.0" "momentum.x == 0.0 || momentum.y == 0.0"
+m=src/attitude/free.rs
+try Attitude $m "else if rate.x.abs() >= rate.y.abs() {" "else if rate.x.abs() >= 1.3 * rate.y.abs() {"
+m=src/frames/equinox.rs
+try Ground $m "Dual::constant(t / JULIAN_CENTURY)" "Dual::constant(t * inverse)"
+try Ground $m "rate: teme.apply(tod.rate)" "rate: tod.rate"
+try Ground $m "C.nutation(date, tc, true)" "C.nutation(date, tc, false)"
+m=src/lof.rs
+try Lof $m "let spin = if a == Vector3::ZERO {" "let spin = if a.x == 0.0 {"
+try Lof $m "let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+            let moving" "let at_pole = p.x == 0.0 && p.y == 0.0;
+            let moving"
+try Lof $m "let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+            let moving" "let at_pole = p == v;
+            let moving"
+m=src/refraction.rs
+try Magnetic $m "if x <= middle { tol } else { -tol }" "if x < middle { -tol } else { tol }"
+try Magnetic $m "((v, fv), (w, fw)) = ((w, fw), (u, fu)); }" "((v, fv), (w, fw)) = ((u, fu), (u, fu)); }"
+m=src/orbits/keplerian_partials.rs
+try Elements $m "let ux = 1.0 / (m * m + mu * abs_a).sqrt();" "let ux = 1.0 / (m * m + mu * abs_a).sqrt() * 1.0000000000000002;"
+try Elements $m "[1.0, -e / (1.0 + r / abs_a)]" "[1.0, -e / (r / abs_a + 1.0) * 1.0000000000000004]"
+try Elements $m "[row, row.scale(epsilon * k) - de.scale(s * k / epsilon)]" "[row, row.scale(epsilon * k) - de.scale(s * (k / epsilon))]"
+m=src/math/matrix.rs
+try Attitude $m "/ (x[k] * v[k]);
+        for i in k..y.len()" "/ x[k] / v[k];
+        for i in k..y.len()"
+m=src/frames/dual.rs
+try Attitude $m "linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse)" "linear_combination([self.d, -self.v], [b.v, b.d]) * inverse * inverse"
+m=src/math/levenberg_marquardt.rs
+try Conversion $m "norm == 0.0 { FIRST_STEP } else { FIRST_STEP * norm }" "norm == 0.0 { FIRST_STEP } else { 0.5 * FIRST_STEP * norm }"
+try Conversion $m "radius = factor * f64::min(radius, 10.0 * length);" "radius = factor * radius;"
+try Conversion $m "parameter == 0.0 || ratio >= 0.75" "ratio >= 0.75"
+try Conversion $m "if s > longest { (next, longest) = (i, s); }" "if s >= longest { (next, longest) = (i, s); }"
+try Conversion $m "let alpha = if x > 0.0 { -longest.sqrt() } else { longest.sqrt() };" "let alpha = if x >= 0.0 { -longest.sqrt() } else { longest.sqrt() };"
+try Conversion $m "if excess <= 0.1 * radius { return 0.0; }" "if excess <= 0.05 * radius { return 0.0; }"
+try Conversion $m "f64::max(low, parameter + correction)" "parameter + correction"
+try Conversion $m "if x.abs() < diagonal[k].abs() {" "if x.abs() <= 0.5 * diagonal[k].abs() {"
+m=src/math/lanes.rs
+try Math $m "-g + 13.07" "-g + 13.17"
+CASES="200 one,enabled"
+m=src/events/live.rs
+try Event $m "fast::min(-f64::MIN_POSITIVE, fast::min(-g, g))" "fast::min(-g, g)"
+try Event $m "Negative if !up && g <= 0.0 => Opposite" "Negative if !up && g <= 0.0 => Same"
+try Event $m "let up = before >= 0.0;" "let up = before > 0.0;"
+try Event $m "(false, Opposite) => if up { Negative } else { Positive }" "(false, Opposite) => if up { Positive } else { Negative }"
+try Event $m "(None, (history.current() == Shape::Same) == increasing)" "(None, increasing)"
+CASES="200 later"
+try Event $m "if up >= down { fast::max(a, b) }" "if up <= down { fast::max(a, b) }"
+try Event $m "(Some(if increasing { -up } else { -down }), increasing)" "(Some(if increasing { -down } else { -up }), increasing)"
+CASES="200 longitude"
+try Event $m "g.abs() < 0.5 * PI)" "g.abs() < PI)"
+CASES="200 position"
+try Event $m "while delta.abs() >= 3.5 {" "while delta.abs() >= 3.4 {"
+try Event $m "1f64.copysign((r0 - target) * sign)" "1f64.copysign(r0 - target)"
+CASES="200 magnetic"
+try Event $m "known.as_ref().is_none_or(|k| k.0 != year)" "known.is_none()"
+try Event $m "if *below { point.altitude = 0.0; }" ""
+CASES="300 icgem"
+m=src/propagation/icgem.rs
+try GravityFile $m "(m <= n && n <= degree" "(n <= degree"
+try GravityFile $m "next.0 <= Some(date)" "next.0 < Some(date)"
+try GravityFile $m "if self.list[self.last].0 != Some(date) {" "if true {"
+try GravityFile $m "self.last = if self.list[first].0 == Some(from) { first } else { first + 1 };" "self.last = first;"
+try GravityFile $m "let rest = (Some(to), self.list[end].1);" "let rest = (Some(to), None);"
+try GravityFile $m "self.containers[c].clone()" "vec![None; size]"
+try GravityFile $m "if start < Some(from) {" "if start <= Some(from) {"
+try GravityFile $m "next.0 < Some(to))" "next.0 <= Some(to))"
+try GravityFile $m "spans.after(self.copy(container, size), to);" ""
+try GravityFile $m "else if container.is_none() {" "else if false {"
+try GravityFile $m "if !spans.ends_by(at, to) { spans.before(self.copy(spans.list[at].1, size), to); }" ""
+try GravityFile $m "active.push(spans.list[at].1?);" "active.extend(spans.list[at].1);"
+try GravityFile $m "file.varying = file.varying.finish();" ""
+try GravityFile $m "if place.is_some() { return None; }" ""
+try GravityFile $m "[container][i]?]" "[container][i].unwrap_or(0)]"
+try GravityFile $m "span.map_or(part.reference, |s| s.0)" "part.reference"
+CASES="400 icgem"
+try GravityFile $m "self.degree.min(value.parse::<i32>().ok()?.try_into().ok()?)" "self.degree.min(value.parse().ok()?)"
+CASES="400 grgs"
+try GravityFile $m "{ c.is_ascii() && c.is_whitespace() }" "{ c.is_whitespace() }"
+CASES=
+try GravityFile $m "if hour * 60 + minute > 24 * 60 { return None; }" ""
+try GravityFile $m "if version >= 2.0 && tab[0] == \"dot\" { return None; }" ""
+try GravityFile $m "if span.is_none() && varying.parts.first().is_some_and(|p| p.reference != reference) { return None; }" ""
+try GravityFile $m "if in_header || empty ||" "if in_header ||"
+CASES="400 grgs"
+m=src/propagation/icgem/formats.rs
+try GravityFile $m "[\"SIGMA C\", \"SIGMA S\"].iter()" "[\"SIGMA C\"].iter()"
+try GravityFile $m "[\"SIGMA C\", \"SIGMA S\"].iter()" "[\"SIGMA S\"].iter()"
+try GravityFile $m "words().len() > 10" "words().len() > 11"
+try GravityFile $m "if words.len() == 4 && !line.ends_with(blank) { return None; }" ""
+try GravityFile $m "if words.len() == 4 && !line.ends_with(blank) { return None; }" "if words.len() == 4 { return None; }"
+CASES="400 egm"
+try GravityFile $m "if n > degree || m > order { return Some(()); }" ""
+CASES="400 sha"
+try GravityFile $m "table.wanted(count(n)?, count(m)?)?" "table.wanted(n.parse().ok()?, m.parse().ok()?)?"
+try GravityFile $m "count(orders)? as usize" "orders.parse::<usize>().ok()?"
+CASES="400 grgs"
+try GravityFile $m "text.parse().ok().filter(|_| text.bytes().all(|c| c.is_ascii_digit()))" "text.parse().ok()"
+CASES=
+m=src/math/eigen.rs
+try ThreeBody $m "if iteration == 30 {" "if iteration == 31 {"
+try ThreeBody $m "let root = if self.y < self.x { -s.sqrt() } else { s.sqrt() };" "let root = s.sqrt();"
+try ThreeBody $m "(0.964, 0.964, 0.964)" "(0.964, 0.964, 0.946)"
+m=src/geodetic.rs
+try Attitude $m "k((a * e2 / g).copysign(-z.value()))" "k((a * e2 / g).copysign(z.value()))"
+CASES="0 0 OCM"
+m=src/ccsds/ocm.rs
+try Ccsds $m "\"MGO\", \"NSO\", \"UFO\"" "\"MGO\", \"UFO\""
+try Ccsds $m "!matches!(f.kind, Orbit | Spacecraft)" "!matches!(f.kind, Spacecraft)"
+try Ccsds $m "\"BACKUP\", \"STANBY\"" "\"BACKUP\", \"STANDBY\""
+CASES="0 0 OMM"
+m=src/ccsds/odm.rs
+try Ccsds $m "number(\"MEAN_MOTION\", \"rev/d\").open()" "number(\"MEAN_MOTION\", \"rev/d\")"
+CASES=60
+m=src/math/levenberg_marquardt.rs
+try Conversion $m "0.5 * slope / (slope + 0.5 * actual)" "0.5 * slope / (slope - 0.5 * actual)"
+CASES=
+try Conversion $m "if first { radius = f64::min(radius, length); }" ""
+try Conversion $m "if 0.1 * next_cost < current_cost {" "if next_cost < current_cost {"
+try Conversion $m "if longest <= RANK { rank = k; break; }" ""
+CASES="200 field"
+m=src/frames/dual.rs
+try Event $m "[-q0, q1, q2, q3]" "[-q0, q1, q2, -q3]"
+try Event $m "r0 * q0 - (r1 * q1 + r2 * q2 + r3 * q3)" "r0 * q0 - r1 * q1 - r2 * q2 - r3 * q3"
+CASES=
+m=src/frames/equinox.rs
+try EarthFrames $m "Dual { v: t * inverse, d: inverse }" "Dual { v: t / JULIAN_CENTURY, d: inverse }"
+m=src/frames/dual.rs
+try Attitude $m "Self { v: scalb(self.v, n), d: scalb(self.d, n) }" "Self { v: scalb(self.v, n), d: self.d }"
+m=src/collision.rs
+CASES="300 beta"
+m=src/events/measures.rs
+try Event $m "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v)))" "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v))) + 1e-15"
+try Event $m "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v)))" "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v))) + 1e-12"
+CASES="500 not,and,or"
+m=src/events/live.rs
+try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Same } else { Positive } }"
+CASES="400 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "\"OBJECT_NAME\" => out.required(m, &[k.name])?," ""
+CASES=
+m=src/math/lanes.rs
+try Math $m "ax.le(Self::splat(3294198.0)).all()" "ax.le(Self::splat(3.0e15)).all()"
+try Math $m "let g = (-1.7168146928204136 * inv * inv + 8.0) * inv;" "let g = (-1.5168146928204136 * inv * inv + 8.0) * inv;"
+try Math $m "|| y.trunc() == y { return" "{ return"
+m=src/math/roots.rs
+try GnssAttitude $m "relative: 1e-14, value: 1e-15" "relative: 1e-14, value: 1e-13"
+CASES=4000
+m=src/geodetic.rs
+try DelayPartials $m "a > b + 27" "a > b + 20"
+try DelayPartials $m "k(a * a / (a * g))" "k(a * 0.9999999999999999 / g)"
+try DelayPartials $m "k(a * a * (g * g) / a)" "k(a * a / a)"
+try DelayPartials $m "if r.value() <= THRESHOLD * z.value().abs() {" "if r.value() < 0.5 * THRESHOLD * z.value().abs() {"
+CASES=20
+m=src/attitude.rs
+try Force $m "from_axes([c.0.map(|c| -c), b.0, sight.normalize().0])" "from_axes([c.0.map(|c| -c), b.0, sight.0])"
+try Force $m "let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };" "let below = Geodetic { altitude: 1e-6, ..earth.geodetic(q.apply(p)) };"
+CASES="400 position"
+m=src/events/live.rs
+try Event $m "if (delta - offset) * self.sign >= 0.0 { (-period, 0.0) } else { (0.0, period) }" "if (delta - offset) * self.sign >= 0.0 { (0.0, period) } else { (-period, 0.0) }"
+CASES="600 one,enabled"
+try Event $m "if self.changes.len() > 100 {" "if self.changes.len() > 2 {"
+CASES=100
+m=src/math/levenberg_marquardt.rs
+try Conversion $m "sum.abs() / (triangle.norms[pj] * current_cost)" "sum.abs() / triangle.norms[pj]"
+CASES=
+m=src/events/measures.rs
+try Event src/refraction.rs "e > -2.0 && e < 89.89" "e > -1.0 && e < 89.89"
+m=src/math/eigen.rs
+try ThreeBody $m "const MOST_ITERATIONS: u32 = 100;" "const MOST_ITERATIONS: u32 = 4;"
+CASES="250 drivers"
+m=src/events/live.rs
+try Event $m "dates.iter().find(|&&d| s.date < d)" "dates.iter().rev().find(|&&d| s.date < d)"
+try Event $m "+ gap / 2.0" "+ 1.5 * gap"
+CASES=200
+try Force $m "dates.iter().find(|&&d| s.date < d)" "dates.iter().rev().find(|&&d| s.date < d)"
+m=src/geodetic.rs
+try Force $m "sp * (0.0 + n * (g * g))" "sp * (n * g * g)"
+CASES=
+try Event $m "sp * (0.0 + n * (g * g))" "sp * (n * g * g)"
+try Event $m "let r = (n + 0.0) * cp;" "let r = n * cp * 1.0000000000000002;"
+CASES=60
+try Correction $m "normalize_angle(longitude.v, 0.0)" "normalize_angle(longitude.v, PI)"
+try Measurement $m "sp * (altitude + n * (g * g))" "sp * (altitude + n * g * g)"
+try Measurement $m "normalize_angle(longitude.v, 0.0)" "normalize_angle(longitude.v, PI)"
+try Correction $m "k(a * a / (a * g))" "k(a / g * 1.000001)"
+CASES="100 one,enabled"
+m=src/events/live.rs
+try Event $m "known = self.changes.iter().rev().find(" "known = self.changes.iter().find("
+CASES="200 one,enabled"
+try Event $m "Same if up && g <= 0.0 => Positive" "Same if up && g <= 0.0 => Negative"
+try Event $m "Positive if up && g >= 0.0 => Opposite" "Positive if up && g >= 0.0 => Same"
+try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Negative } else { Negative } }"
+CASES=
+try NumericalEvent $m "(history.latest, *before) = (None, f64::NAN);" "history.latest = None;"
+CASES=NRLMSISE
+m=src/atmosphere/msis.rs
+try Atmosphere $m "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-MIN_TEMP.min(gamma * s3.integral(x)));" "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-(gamma * s3.integral(x)));"
+try Atmosphere $m "let x = self.zeta(alt, ZN3[0]) / span;" "let x = self.zeta(alt.max(0.0), ZN3[0]) / span;"
+unset CASES
+m=src/frames/accelerated.rs
+try FrameTree $m "psi + psi_planets" "psi_planets + epsilon_planets"
+try FrameTree $m "epsilon + epsilon_planets" "epsilon"
+try FrameTree $m "(mean + (epsilon + dd_epsilon))" "((mean + epsilon) + dd_epsilon)"
+try FrameTree $m "(r1 * q2 - r2 * q1)" "(r2 * q1 - r1 * q2)"
+try FrameTree $m "about(3, chi)" "about(3, -chi)"
+try FrameTree src/frames/poisson.rs "phase.compose([s, c, -s])" "phase.compose([s, c, s])"
+try FrameTree src/frames/poisson.rs "&phase(m, &bend, planets).0" "&phase(m, &rate, planets).0"
+try FrameTree src/frames/poisson.rs "sidereal::polynomial(s, tc) * sin + sidereal::polynomial(c, tc) * cos," "sin * s[0] + cos * c[0],"
+try FrameTree src/frames/poisson.rs "None => sin * s + cos * c," "None => sin * s + cos * -c,"
+try FrameTree src/frames/eop.rs "|h| h.value_at(Second::variable(0.0)))" "|h| h.value_at(Second { v: 0.0, d: 1.0, dd: 1e-18 }))"
+try FrameTree src/frames/eop.rs "|h| h.value_at(Second::variable(0.0)))" "|h| h.value_at(Second::variable(0.0)).map(|s| Second { dd: 0.0, ..s }))"
+m=src/frames/realizations.rs
+try FrameTree $m "[1.0, dt, 0.5 * dt * dt]" "[1.0, dt, dt * dt * f64::NAN]"
+try FrameTree $m ".then(&FullTransform { turn: Motion::uniform(rotation, self.rate), ..FullTransform::IDENTITY })" ".then(&FullTransform { turn: Motion::still(rotation), ..FullTransform::IDENTITY })"
+m=src/frames/tree/steps.rs
+try FrameTree $m "const MOVING: bool = false;" "const MOVING: bool = true;"
+try FrameTree $m "PZ90_11.still(at.date)" "PZ90_11.still(at.date).inverse()"
+try FrameTree $m "|h| h.still(at.date)" "|h| h.still(at.date).inverse()"
+try FrameTree $m "|h| h.full(at.date)" "|h| h.still(at.date).into()"
+try FrameTree $m "EarthFrame::Tod => turn(accelerated::nutation(&at.earth.eop, at.date))," ""
+try FrameTree $m "if std::ptr::eq(instant.earth, earth) { return then(instant); }" "return then(instant);"
+try FrameTree $m "if of_data == version { raw }" "if true { raw }"
+try FrameTree $m "PLUS_K, angle, Convention::FrameTransform" "PLUS_K, angle, Convention::VectorOperator"
+try FrameTree $m "provider.kinematic(tree, date)" "provider.full(tree, date).into()"
+try FrameTree $m "Self { provider.fixed(tree, date) }" "Self { provider.full(tree, date).into() }"
+m=src/frames/tree/known.rs
+try FrameTree $m "let bare = Data::Bare(Conventions::Iers1996);" ""
+try FrameTree $m "Tod | Ecliptic | Cirf | Veis1950)" "Tod | Ecliptic | Cirf)"
+try FrameTree $m "Mod if corrected && conventions" "Mod if conventions"
+try FrameTree $m "n.parent == Some(parent) && n.way.is(&way)" "n.way.is(&way)"
+m=src/frames/tree.rs
+try FrameTree $m "| Way::Teme)" ")"
+try FrameTree $m "self.node(from).sidereal || self.node(to).sidereal" "self.node(to).sidereal"
+try FrameTree $m "depth > above &&" ""
+m=src/frames/tree/change.rs
+try FrameTree $m "let within = |f| f == frame || self.is_below(f, frame);" "let within = |f| self.is_below(f, frame);"
+try FrameTree $m "if change == FullTransform::IDENTITY { change } else { change.inverse() }" "change"
+try FrameTree $m "if change == FullTransform::IDENTITY { change } else" ""
+try FrameTree $m "parent_to_a.then(&a_to_b.then(&self.transform(b, frame, date)))" "parent_to_a.then(&a_to_b).then(&self.transform(b, frame, date))"
+try FrameTree $m "turn: Motion::still(turn.rotation), ..FullTransform::IDENTITY" "turn, ..FullTransform::IDENTITY"
+try FrameTree $m "name, self.is_inertial(reference))" "name, self.is_inertial(frame))"
+try FrameTree $m "if let Some(frame) = self.waiting(parent).frame { self.settle(child, frame); }" ""
+try FrameTree $m "for child in children { self.settle(child, frame); }" ""
+try FrameTree $m "let name = self.waiting(parent).name.clone();" "let name = self.waiting(child).name.clone();"
+try FrameTree $m "self.changes.len() > self.most" "self.changes.len() > self.most + 1"
+try FrameTree $m "*asked = self.asked;
+        self.order.insert(self.asked, date);" "*asked = self.asked; self.order.insert(self.asked, self.order.first_key_value().map_or(date, |o| *o.1));"
+try FrameTree $m "let at = self.at::<FullTransform>(from, to, date);
+            let change = self.compose(from, to, |frame| T::from(self.step_at(frame, &at)));" "let at = self.at::<T>(from, to, date);
+            let change = self.compose(from, to, |frame| self.step_at(frame, &at));"
+try FrameTree $m "T::latest(&mut kept()).put(date, change);" ""
+try FrameTree $m "filter(|p| p.to == to)" "filter(|_| from != to)"
+m=src/frames/tree/moving.rs
+try FrameTree $m "self.orbit.shifted(date.since(self.date))" "self.orbit.shifted(self.date.since(date))"
+try FrameTree $m "fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }" ""
+try FrameTree $m "if v.x.is_nan()" "if false"
+try FrameTree $m "-> Transform { tree.step(*self, date) }" "-> Transform { self.full(tree, date).into() }"
+try FrameTree $m "-> StaticTransform { tree.step(*self, date) }" "-> StaticTransform { self.full(tree, date).into() }"
+try FrameTree $m "Provider for Between<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {" "Provider for Between<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { if true { return self.raw.full(tree, date); }"
+try FrameTree $m "Provider for Continued<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {" "Provider for Continued<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { if true { return self.raw.full(tree, date); }"
+try FrameTree $m "FullTransform { turn, translation: -p, velocity: -v, acceleration: -a }" "FullTransform { turn, translation: -p, velocity: -v, acceleration: Vector3::ZERO }"
+try FrameTree $m "tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date))" "self.mover.state(tree, self.parent, date)[0]"
+try FrameTree $m "if self.axes.inertial { still } else" ""
+try FrameTree $m "tree.transform::<Transform>(self.parent, self.axes, date).spin.into()" "Transform::from(tree.transform::<FullTransform>(self.parent, self.axes, date)).spin.into()"
+try FrameTree $m "tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation" "tree.transform::<FullTransform>(self.parent, self.axes, date).turn.rotation"
+try FrameTree $m "station.frame().into(), name, false)" "station.frame().into(), name, true)"
+try FrameTree $m "frame.name(), true))" "frame.name(), false))"
+try FrameTree $m "-p.scale(ratio)" "-p.scale(1.0 - ratio)"
+try FrameTree $m "Hanging::shifted(raw, hourly())" "Hanging::by(raw)"
+try FrameTree $m "Tracking::new(self.position(from, station, date, p))" "Tracking::new(self.position_velocity(from, station, date, p, p).0)"
+try FrameTree $m "p.dot(v) / p.norm()" "p.normalize().dot(v)"
+m=src/frames/tree/states.rs
+try FrameTree $m "if from == to { p } else" ""
+try FrameTree $m "if from == to { (p, v) } else" ""
+try FrameTree $m "if from == to { state } else" ""
+try FrameTree $m "[from, to].into_iter()" "[from].into_iter()"
+try FrameTree $m "if orbit.forced { self.state" "if true { self.state"
+try FrameTree $m "[p, v, Vector3::ZERO]" "[p, v, a]"
+try FrameTree $m ".filter(|_| new.variables != orbit.variables)" ""
+try FrameTree $m "(values[5], rates[5]) = new.angle(kind)?;" "values[5] = new.angle(kind)?.0;"
+try FrameTree $m "if from == to { return attitude; }" ""
+try FrameTree $m "Convention::VectorOperator)" "Convention::FrameTransform)"
+try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
+try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
+try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
+try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
+CASES=
+m=src/math/vector.rs
+try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if n > 4 { low += sum; }"
+try FieldTime $m "if ARRAYS || n > 4 { low += sum; }" "if ARRAYS { low += sum; }"
+try FieldTime $m "if n == 1 { return a * b; }" "if n == 1 { return a; }"
+try FieldTime $m "for i in 1..n { let (a, b) = pair(i); s += a * b; }" ""
+m=src/math/gradient.rs
+try FieldTime $m "if is_negative(self.value()) { -self }" "if self.value().is_sign_negative() { -self }"
+try FieldTime $m "is_negative(self.v) == is_negative(sign)" "is_negative(self.v) != is_negative(sign)"
+m=src/math/scalar.rs
+try FieldTime $m "x.is_sign_negative() && !x.is_nan()" "x < 0.0"
+try FieldTime $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a == b"
+try FieldTime $m "a.to_bits().abs_diff(b.to_bits()) <= 1" "a.to_bits().abs_diff(b.to_bits()) <= 2"
+try FieldTime $m "a.abs() + b.abs() <= f64::from_bits(1)" "false"
+try FieldTime $m "if y.is_infinite() && !x.is_infinite() { x } else { f64::NAN }" "f64::NAN"
+try FieldTime $m "if n.is_infinite() { 0.0 } else { x - y * n }" "x - y * n"
+try FieldTime $m "if r == 0.0 { r.copysign(x) } else { r }" "r"
+try FieldTime $m "if ex > ey + 27 { return Real::abs(self); }" "if ex > ey + 26 { return Real::abs(self); }"
+try FieldTime $m "if ey > ex + 27 { return Real::abs(b); }" "if ey > ex + 27 { return b; }"
+try FieldTime $m "if x.is_nan() || y.is_nan() { return Self::from(f64::NAN); }" ""
+try FieldTime $m "let middle = (ex + ey) / 2;" "let middle = 0;"
+try FieldTime $m "f64::from_bits(v.to_bits() ^ 1)" "v.next_up()"
+try FieldTime $m "if n % 2 == 0 { f64::NAN } else { -fast::pow(-self, 1.0 / f64::from(n)) }" "f64::NAN"
+try FieldTime $m "1.0 / (3.0 * c * c)" "1.0 / (c * c * 3.0)"
+try FieldTime $m "1.0 / (f64::from(n) * fast::powi(r, i64::from(n) - 1))" "r / (f64::from(n) * self.v)"
+try FieldTime $m "self.compose(v, v * fast::log(base))
+    }
+    fn remainder(self, b: Self) -> Self {
+        let v = remainder(self.v, b.v);" "Self { v, d: self.d.map(|d| v * d * fast::log(base)) }
+    }
+    fn remainder(self, b: Self) -> Self {
+        let v = remainder(self.v, b.v);"
+try FieldTime $m "d: std::array::from_fn(|i| self.d[i] - k * b.d[i])" "d: self.d"
+try FieldTime $m "self * (1.0 / b)" "Self { v: self.v / b, ..self * (1.0 / b) }"
+try FieldTime $m "let inverse = b.v.inverse();
+        Self { v: self.v * inverse, d:" "let inverse = b.v.inverse();
+        Self { v: self.v / b.v, d:"
+try FieldTime $m "(a.v, x.d), (a.d, x.v), (b.v, y.d), (b.d, y.v)]) }
+    }
+    fn square(self) -> Self { self.compose(self.v.square(), self.v * 2.0) }" "(a.d, x.v), (a.v, x.d), (b.d, y.v), (b.v, y.d)]) }
+    }
+    fn square(self) -> Self { self * self }"
+try FieldTime $m "self.compose(s, (s + s).inverse())" "Self { v: s, d: self.d / (s + s) }"
+try FieldTime $m "T::combine([x.v, -x.d], [self.d, self.v])" "(x.v * self.d - x.d * self.v)"
+try FieldTime $m "self.compose(self.v.asin(), (-self.v.square() + 1.0).sqrt().inverse())" "self.compose(self.v.asin(), (-self.v.square() + 1.0).inverse().sqrt())"
+try FieldTime $m "(self.v * fast::log(10.0)).inverse()" "self.v.inverse() / fast::log(10.0)"
+try FieldTime $m "if T::VARIES { self.sinh_cosh().0 } else { self.compose(self.v.sinh(), self.v.cosh()) }" "self.sinh_cosh().0"
+try FieldTime $m "if T::VARIES { c.square() * 3.0 } else { c * 3.0 * c }" "(c.square() * 3.0)"
+try FieldTime $m "let v = if T::VARIES { T::from(base).power(self.v) } else { self.v.exponential(base) };
+        self.compose" "let v = self.v.exponential(base);
+        self.compose"
+try FieldTime $m "Self { v, d: self.d - ((self.v - v) / b.v).rint() * b.d }" "Self { v, d: self.d - ((self.v - v) / b.v) * b.d }"
+try FieldTime $m "T::combine3([self.dd, self.d + self.d, self.v], [b.v, b.d, b.dd])" "T::combine3([self.v, self.d + self.d, self.dd], [b.dd, b.d, b.v]) + T::ZERO"
+try FieldTime $m "T::combine3([self.dd, self.d + self.d, self.v], [b.v, b.d, b.dd])" "T::combine([self.dd, self.v], [b.v, b.dd]) + (self.d + self.d) * b.d"
+try FieldTime $m "if T::VARIES { return self * self; }" ""
+try FieldTime $m "if T::VARIES { return self * self; }" "return self * self;"
+try FieldTime $m "if x.v.is_zero()" "if x.value() == 0.0"
+try FieldTime $m "self.compose([self.v.log10(), slope, -(slope * inverse)])" "self.compose([self.v.log10(), slope, -(inverse * inverse / fast::log(10.0))])"
+try FieldTime $m "self.compose([t, slope, slope * -2.0 * t])" "self.compose([t, slope, slope * (-2.0 * t.value())])"
+try FieldTime $m "-self.v * slope * inverse" "-self.v * (slope * inverse)"
+try FieldTime $m "square * -4.5 * self.v" "square * (self.v * -4.5)"
+try FieldTime $m "if T::VARIES { below.inverse() * less } else { T::from(less) / below }" "below.inverse() * less"
+try FieldTime $m "least * (p * (p - 1.0))" "least * p * (p - 1.0)"
+try FieldTime $m "slope * (self.d.square() * log + self.dd)" "(slope * self.d.square() * log + slope * self.dd)"
+try FieldTime $m "Self { v, d: self.d - k * b.d, dd: self.dd - k * b.dd }" "Self { v, d: self.d - k * b.d, dd: self.dd }"
+try FieldTime $m "1 => (a.d + a.d, b.d)" "1 => (a.d, b.d)"
+try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
+    scalar_by_parts!(v d);" "fn addendum(self) -> Self { Self { v: self.v.addendum(), ..self } }
+    scalar_by_parts!(v d);"
+try FieldTime $m "fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }
+    scalar_by_parts!(v d dd);" "fn addendum(self) -> Self { Self { v: self.v.addendum(), ..self } }
+    scalar_by_parts!(v d dd);"
+m=src/time/field.rs
+try FieldTime $m "self.date == other.date && self.shift" "self.shift"
+try FieldTime $m "self.shift.addendum().same(other.shift.addendum())" "self.shift == other.shift"
+try FieldTime $m "365.242198781" "365.2421987"
+try FieldTime $m "2400000.5" "2400001.5"
+try FieldTime $m "date: date.shifted(elapsed.value()), shift: elapsed.addendum()" "date: date.shifted(elapsed.value()), shift: elapsed"
+try FieldTime $m "pivot.offset_from_tai(&date)) * -1.0)" "scale.offset_from_tai(&date)) * -1.0)"
+try FieldTime $m "* -1.0)
+" "* 1.0)
+"
+try FieldTime $m "(milliseconds.value() / (1000.0 * JULIAN_DAY)).floor() as i32" "(milliseconds.value() / (1000.0 * JULIAN_DAY)) as i32"
+try FieldTime $m "milliseconds / 1000.0 - " "milliseconds * 1e-3 - "
+try FieldTime $m "(year - 2000.0) * JULIAN_YEAR" "(year - 2000.0) * 365.25 * JULIAN_DAY"
+try FieldTime $m "(JULIAN_DAY * -36525.0 + JULIAN_DAY * 0.31352)" "JULIAN_DAY * -36525.0 + JULIAN_DAY * 0.31352"
+try FieldTime $m "epoch.filter(|_| preamble[0] & 0x70 == 0x20)" "epoch"
+try FieldTime $m "Epoch((b.date.0 + a.date.0).div(2))" "Epoch(b.date.0.div(2) + a.date.0.div(2))"
+try FieldTime $m "(b.shift + a.shift) * 0.5" "b.shift"
+try FieldTime $m "Derivative1 { v: self.shift, d: T::ONE }" "Derivative1 { v: self.shift, d: T::ONE + self.shift }"
+try FieldTime $m "FieldEpoch::from(self.date).shifted_by(shift)" "FieldEpoch { date: self.date, shift }"
+try FieldTime $m "Self { date: self.date.shifted_exact(offset), shift: self.shift }" "Self::from(self.date.shifted_exact(offset))"
+try FieldTime $m "shift: self.shift + seconds.addendum() }" "shift: self.shift - seconds.addendum() }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ self.shift + self.date.since(other.date) }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since(other.date) }" "{ (other.shift - self.shift) * -1.0 + self.date.since(other.date) }"
+try FieldTime $m "{ self.shift + self.date.since(other) }" "{ T::from(self.date.since(other)) }"
+try FieldTime $m "{ self.shift - other.shift + self.date.since_exact(other.date).rounded(unit) as f64 }" "{ self.shift + self.date.since_exact(other.date).rounded(unit) as f64 }"
+try FieldTime $m "self.date.since_exact(other).rounded(unit) as f64" "self.date.since_exact(other).rounded(Unit::Seconds) as f64"
+try FieldTime $m "self.shift - other.shift + self.date.apparently_since(other.date, scale).to_f64()" "self.shift - other.shift + self.date.since(other.date)"
+try FieldTime $m "compare(other).is_lt()" "compare(other).is_le()"
+try FieldTime $m "compare(other).is_gt()" "compare(other).is_ge()"
+try FieldTime $m "compare(other).is_le()" "compare(other).is_lt()"
+try FieldTime $m "compare(other).is_ge()" "compare(other).is_gt()"
+try FieldTime $m ".abs() < tolerance" ".abs() <= tolerance"
+try FieldTime $m "if a.is_before(b) { (a, b) } else { (b, a) }" "(a, b)"
+try FieldTime $m "self.date == a.date || self.date == b.date || self.is_between(a, b)" "self.date == a.date || self.is_between(a, b)"
+try FieldTime $m "self.shift.addendum().is_zero()" "self.shift == T::ZERO"
+try FieldTime $m "{ self.shift / JULIAN_DAY + self.date.julian_date(scale) }" "{ self.shift + self.date.julian_date(scale) }"
+try FieldTime $m "self.shift / JULIAN_DAY + (self.date.julian_date(scale) - JULIAN_TO_MODIFIED)" "(self.shift / JULIAN_DAY + self.date.julian_date(scale)) - JULIAN_TO_MODIFIED * 1.000000000000001"
+try FieldTime $m "if !self.date.is_finite() { return self.since_epoch(Epoch::J2000) / JULIAN_DAY; }" "if !self.date.is_finite() { return self.since_epoch(Epoch::J2000); }"
+try FieldTime $m "month: 12, day: 31 }" "month: 12, day: 30 }"
+try FieldTime $m "a.0.is_nan().cmp(&b.0.is_nan()).then(a.cmp(&b))" "a.cmp(&b)"
+try FieldTime $m "self.0 + scale.offset_from_tai(self) + (-other.0) + (-scale.offset_from_tai(other))" "self.0 + scale.offset_from_tai(other) + (-other.0) + (-scale.offset_from_tai(other))"
+try FieldTime $m "if self.is_finite() { return scale.to_date_time(self); }" "if !self.0.is_nan() { return scale.to_date_time(self); }"
+try FieldTime $m "second: TimeOffset::NAN, " ""
+try FieldTime $m "Date::from_j2000_day(i32::MIN)" "Date::from_j2000_day(i32::MIN + 1)"
+try FieldTime $m "Date::from_j2000_day(i32::MAX)" "Date::from_j2000_day(i32::MAX - 1)"
+try FieldTime $m "attos: 999_000_000_000_000_000" "attos: 999_999_999_999_999_999"
+try FieldTime $m "(time.to_f64() / JULIAN_DAY).floor()" "(time.seconds as f64 / JULIAN_DAY).floor()"
+try FieldTime $m "self.date.j2000_day().wrapping_add(days)" "self.date.j2000_day().wrapping_add(days.max(-1))"
+try FieldTime $m "i64::from(self.minute) - i64::from(from_utc)" "i64::from(self.minute) + i64::from(from_utc)"
+m=src/time/field_scales.rs
+try FieldTime $m "6.969290134e-10 + 32.184" "(6.969290134e-10) + 32.18400000000001"
+try FieldTime $m "date.since_epoch(ORIGIN) * 6.969290134e-10" "date.since_epoch(Epoch::J2000) * 6.969290134e-10"
+try FieldTime $m "tdb(date) + date.since_epoch(ORIGIN) * 1.550519768e-8" "date.since_epoch(ORIGIN) * 1.550519768e-8 + T::from(32.184)"
+try FieldTime $m "date.date) + 10800.0" "date.date) + 10800.000000000002"
+try FieldTime $m "hour: 12, minute: 0," "hour: 12, minute: 1,"
+try FieldTime $m "Scale::Gmst(utc, dut1) => Scale::Ut1(utc, dut1).to_epoch" "Scale::Gmst(utc, _) => Scale::Utc(utc).to_epoch"
+try FieldTime $m "((t * -0.0000062 + 0.093104) * t + 8640184.812866) * t + 24110.54841" "(t * t * t * -0.0000062 + t * t * 0.093104) + t * 8640184.812866 + 24110.54841"
+try FieldTime $m "gmst + self.ut1(history, dut1, date)" "gmst + self.ut1(history, dut1, date).value()"
+try FieldTime $m "((offset.value() + 43200.0) / JULIAN_DAY).floor()" "(offset.value() / JULIAN_DAY).floor()"
+try FieldTime $m "reference.offset_from_tai(date) + clock.offset(date).map_or(T::from(f64::NAN), |o| o.bias)" "reference.offset_from_tai(date) + clock.offset(date).map_or(T::from(f64::NAN), |o| T::from(o.bias.value()))"
+try FieldTime $m "self.ut1_utc.map_or_else(|| T::from(plain(date.date)), |f| f(date))" "T::from(plain(date.date))"
+try FieldTime $m "self.offset_from_tai(date) - other.offset_from_tai(date)" "self.offset_from_tai(date) + -T::from(other.offset_from_tai(date).value())"
+try FieldTime $m "T::from(self.scale.leap(date.date).to_f64())" "date.shift + self.scale.leap(date.date).to_f64()"
+try FieldTime $m "-T::from(offset.to_f64())" "T::from(-offset.to_f64())"
+try FieldTime $m "days * fast::to_radians(0.9856003)" "date.since_epoch(Epoch::J2000) * (fast::to_radians(0.9856003) / JULIAN_DAY)"
+try FieldTime $m "T::from(32.184) + s * (c * (2.0 * 0.000014) + 0.001658)" "s * (c * (2.0 * 0.000014) + 0.001658) + 32.184"
+try FieldTime $m "s * (c * (2.0 * 0.000014) + 0.001658)" "s * 0.001658 + s * c * (2.0 * 0.000014)"
+m=src/time/clock_scales.rs
+try FieldTime $m "scale.offset_from_tai(epoch) + TimeOffset::from_f64(count)" "scale.offset_from_tai(epoch) - TimeOffset::from_f64(count)"
+try FieldTime $m "(count - self.count) / (1.0 + self.drift)" "(count - self.count) * (1.0 - self.drift)"
+try FieldTime $m "self.count + (1.0 + self.drift) * date.since(self.epoch)" "self.count + date.since(self.epoch) + self.drift * date.since(self.epoch)"
+try FieldTime $m "self.offset + TimeOffset::from_f64(self.drift * date.since(self.epoch))" "TimeOffset::from_f64(self.offset.to_f64() + self.drift * date.since(self.epoch))"
+try FieldTime $m "date.since_epoch(self.epoch) * self.drift + self.offset.to_f64()" "T::from(date.date.since(self.epoch)) * self.drift + self.offset.to_f64()"
+try FieldTime $m "self.reading.utc_time(0)" "self.reading.second"
+try FieldTime $m "(elapsed - self.count) / (1.0 + self.drift)" "elapsed - self.count"
+try FieldTime $m "TimeOffset::from_f64(o.bias)" "TimeOffset::from_f64(o.bias + o.rate)"
+m=src/time/unit.rs
+try FieldTime $m "Self::Hours => Ok(3600)" "Self::Hours => Ok(3601)"
+try FieldTime $m "if count < -limit" "if count <= -limit"
+try FieldTime $m "count.div_euclid(parts), attos: count.rem_euclid(parts)" "count / parts, attos: count.rem_euclid(parts)"
+try FieldTime $m "if self.is_nan() || self.seconds >= 0" "if self.seconds > 0"
+try FieldTime $m "self.attos >= ATTOS / 2" "self.attos > ATTOS / 2"
+try FieldTime $m "let sign = if self.seconds < 0 { -1_i64 } else { 1 };" "let sign = 1_i64;"
+try FieldTime $m "(self.attos + ATTOS / parts / 2) / (ATTOS / parts)" "self.attos / (ATTOS / parts)"
+m=src/time/scales.rs
+try FieldTime $m "seconds: 10800, attos: 0" "seconds: 10800, attos: 1"
+try FieldTime $m "if date.0.is_nan() { self.leaps.last() } else { self.active(date) }" "self.active(date)"
+try FieldTime $m "t.later(-GLONASS_MINUS_UTC).unwrap_or(*t), from_utc) - GLONASS_MINUS_UTC" "*t, from_utc) - GLONASS_MINUS_UTC"
+try FieldTime $m "Scale::Utc(u) | Scale::Glonass(u) => (u.inside_leap" "Scale::Utc(u) => (u.inside_leap"
+try FieldTime $m "utc.inside_leap(date).is_some()" "utc.active(date).is_some()"
+try FieldTime $m "self.leaps().map_or(60, |utc| utc.minute_duration(date))" "60"
+try FieldTime $m "self.leaps().and_then(|utc| utc.active(date))" "self.leaps().and_then(|utc| utc.inside_leap(date))"
+m=src/frames/sidereal.rs
+try FieldTime $m "c.iter().rev().fold(T::ZERO, |p, &a| p * t + a)" "c.iter().rev().fold(T::ZERO, |p, &a| t * p + T::from(a))"
+try FieldTime $m "fold(T::ZERO, |p, (i, &a)| p * t + i as f64 * a) / JULIAN_CENTURY" "fold(T::ZERO, |p, (i, &a)| p * t + i as f64 * a / JULIAN_CENTURY)"
+try FieldTime $m "dt.value() as i64 / 86400" "dt.value() as i64 / 3600"
+try FieldTime $m "dt - whole + ut1_tai" "dt + ut1_tai - whole"
+try FieldTime $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + rest * ERA_1A * 1.0000001"
+try FieldTime $m "date.since_epoch(Epoch::J2000_TAI) + ut1_tai }" "date.since_epoch(Epoch::J2000) + ut1_tai }"
+try FieldTime $m "0.093104, -6.2e-6];" "0.093104, 6.2e-6];"
+try FieldTime $m "(ut1 + JULIAN_DAY / 2.0).remainder_of(JULIAN_DAY)" "ut1.remainder_of(JULIAN_DAY) + JULIAN_DAY / 2.0"
+try FieldTime $m "(((t * d + c) * t + b) * t + a + in_day) * PER_SECOND" "(((t * d + c) * t + b) * t + (in_day + a)) * PER_SECOND"
+try FieldTime $m "polynomial_rate(self.gmst_minus_era(), centuries(date)) + ERA_RATE" "T::from(ERA_RATE)"
+try FieldTime $m "t * (3.0 * d) + 2.0 * c" "t * 3.0 * d + 2.0 * c"
+try FieldTime $m "/ JULIAN_CENTURY + 1.0) * PER_SECOND" "/ JULIAN_CENTURY) * PER_SECOND + PER_SECOND"
+try FieldTime $m "+ T::from(PI) }" "+ PI }"
+try FieldTime $m "if self == Self::Iers2003 { GMST_MINUS_ERA_2003 }" "if self == Self::Iers2010 { GMST_MINUS_ERA_2003 }"
+m=src/frames/eop/field.rs
+try FieldTime $m "dut - near[0].ut1_utc > 0.9" "dut - near[0].ut1_utc > 1.9"
+try FieldTime $m "if e.date <= date.date { before_leap" "if e.date < date.date { before_leap"
+try FieldTime $m "if before_leap { dut1 } else { dut1 + 1.0 }" "dut1"
+try FieldTime $m "-date.since_epoch(e.date), &[[T::from(dut)]]" "T::from(-date.date.since(e.date)), &[[T::from(dut)]]"
+try FieldTime $m "* -JULIAN_DAY)" "* JULIAN_DAY)"
+try FieldTime $m "!date.0.is_nan() && self.covers(date)" "self.covers(date)"
+try FieldTime $m "Some(v) if self.tides => v + tide(),
+            Some(v) => v," "Some(v) => v,"
+try FieldTime $m "None if self.tides => tide()," "None if self.tides => T::ZERO + tide(),"
+try FieldTime $m "Some(h.value_at(date.shift))" "Some(h.value_at(date.shift).map(|v| T::from(v.value())))"
+try FieldTime $m "sin * s + cos * c
+" "cos * c + sin * s * 1.000000000000001
+"
+try FieldTime $m "(T::ZERO - rate * c) * sin + (rate * s + 0.0) * cos" "(T::ZERO - rate * c) * sin + (rate * cos) * s"
+try FieldTime $m "arguments_at(date, 32.184)" "arguments_at(date, 0.0)"
+try FieldTime $m "(1..6).fold(x[0] * m[0]" "(0..5).fold(x[5] * m[5]"
+m=src/math/hermite.rs
+try FieldTime $m "v[k] = v[k] + c * top[k];" "v[k] = v[k] + T::from(top[k] * c.value());"
+try FieldTime $m "let inverse = factorial.inverse();
+                y = y.map(|y| y * inverse);" "y = y.map(|y| y / factorial);"
+try FieldTime $m "factorial = factorial * i as f64;" "factorial = factorial + i as f64;"
+try FieldTime $m "if x.same(x0) { return false; }" ""
+try FieldTime $m "let inverse = (x - x0).inverse();" "let inverse = T::ONE / (x - x0);"
+try FieldTime $m "*y = inverse * (*y - *low);" "*y = (*y - *low) * inverse;"
+try FieldTime $m "*y = inverse * (*y - *low);" "*y = inverse * *y - inverse * *low;"
+try FieldTime $m "            c = c * (x - x0);
+        }
+        v
+    }
+
+    /// The values and the first" "            c = c * (T::from(x.value()) - x0);
+        }
+        v
+    }
+
+    /// The values and the first"
+try FieldTime $m "if j > 0 { c[j] = c[j] + T::from(j as f64) * c[j - 1]; }" "if j > 0 { c[j] = c[j] + c[j - 1]; }"
+m=src/time/interpolation.rs
+try FieldTime $m "points: 2, threshold: 1e-3" "points: 2, threshold: 1e-2"
+try FieldTime $m "if n == self.points { return Some(samples); }" ""
+try FieldTime $m "(n - 2).saturating_sub((self.points - 1) / 2)" "(n - 1).saturating_sub((self.points - 1) / 2)"
+try FieldTime $m ".abs() <= self.threshold" ".abs() < self.threshold"
+try FieldTime $m "if at < first && near(first) { first }" "if at < first { first }"
+try FieldTime $m "at > last && near(last) { last }" "at > last { last }"
+try FieldTime $m "at.since(previous) / next.since(previous)" "at.since(previous) * next.since(previous).inverse()"
+try FieldTime $m "s.at.since(at), &[[s.value]]" "T::from(s.at.date.since(at.date)), &[[s.value]]"
+try FieldTime $m "tolerance.unwrap_or(1e-9)" "tolerance.unwrap_or(1e-3)"
+m=src/clocks.rs
+try FieldTime $m "terms.len() <= 3" "terms.len() <= 4"
+try FieldTime $m "bias: self.bias + b.bias, rate: self.rate + b.rate" "bias: self.bias + b.bias, rate: self.rate - b.rate"
+try FieldTime $m "acceleration: self.acceleration - b.acceleration" "acceleration: self.acceleration"
+try FieldTime $m "bias: -self.bias, rate: -self.rate, acceleration: -self.acceleration" "bias: T::ZERO - self.bias, rate: -self.rate, acceleration: -self.acceleration"
+try FieldTime $m "Gradient::variable(i, v)" "Gradient::variable(i, v) * 2.0"
+try FieldTime $m "(*start, clock.as_ref().map(|c| c.vary(indices)))" "(*start, clock.as_ref().map(|c| c.map(&Gradient::constant)))"
+unset CASES
+c=src/gnss/custom.rs
+try GnssFiles $c "Some(other) => *other == t, None => { self.types.push(t); true }" "Some(_) => true, None => { self.types.push(t); true }"
+try GnssFiles $c "self.own_type(kind).map(|t| t.measured)" "kind.measured()"
+try GnssFiles $c "self.own_type(kind).map_or(0, |t| t.code)" "kind.code()"
+try GnssFiles $c "self.own_type(kind)?.signals.iter().find(|s| s.system == system)" "self.own_type(kind)?.signals.iter().find(|s| s.system >= system)"
+m=src/gnss/observation.rs
+try GnssFiles $m "Some(own) if h.system != MIXED => Some((own.scales)(h.system)?.1.file(self.utc))," "Some(own) => Some((own.scales)(h.system)?.1.file(self.utc)),"
+try GnssFiles $m "Some(own) => (own.types)(&name)?.name, None" "Some(own) => { (own.types)(&name)?; ObsType::parse(&name)? } None"
+try GnssFiles $m "own.names.push((*system, found.iter().map(|t| t.name).collect()));" "own.names.push((*system, types.clone()));"
+m=src/gnss/clock.rs
+try GnssFiles $m "self.file.header.time_system = \"GPS\".into();" ""
+try GnssFiles $m "Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None" "Some(own) => { (own.types)(row.text(first + 4 * k, 3))?; ObsType::parse(row.text(first + 4 * k, 3))? } None"
+try RinexWriter src/gnss/clock_writer.rs "if let Some(scale) = h.own_scale { scale.file(utc) } else if" "if"
+try RinexWriter src/gnss/observation_writer.rs "None => scales(b'G').ok_or(\"no time scale\")? };" "None => (\"   \".to_string(), scales(b'G').ok_or(\"no time scale\")?.1) };"
+try RinexWriter $c "b'C' => Self::Offset(TimeOffset { seconds: -33, attos: 0 })," "b'C' => Self::Offset(TimeOffset { seconds: -19, attos: 0 }),"
+CASES="20 combinations"
+m=src/gnss/combination.rs
+try GnssFiles $m ".unwrap_or((NO_SIGNAL, f64::NAN));" "?;"
+try GnssFiles $m "(phase || kind != Combination::GeometryFree)" "true"
+try GnssFiles $m "if a.signal == b.signal && a.signal != NO_SIGNAL { f(phase" "if a.signal == b.signal { f(phase"
+try GnssFiles src/gnss/header.rs "if system == b'B' { return None; }" ""
+unset CASES
+try GnssProcessing src/gnss/smoothing.rs "file.measured(o.kind) != Some(Measured::Range)" "o.kind.measured() != Some(Measured::Range)"
+unset CASES
+# files that end within a message
+m=src/gnss/rinex.rs
+try RinexWriter $m "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168246, 0.0, 0.0, 0.0];" "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168245, 0.0, 0.0, 0.0];"
+try RinexWriter $m "if n < 4 { b.elements = limited_elements(b.elements)" "if n < 3 { b.elements = limited_elements(b.elements)"
+try RinexWriter $m "if n < 6 && !civil { b.accuracy = 0.0; }" "if n < 6 { b.accuracy = 0.0; }"
+try RinexWriter $m "if n < 6 && !civil { b.accuracy = 0.0; }" "if n < 7 && !civil { b.accuracy = 0.0; }"
+try RinexWriter $m "if n < 5 && civil && b.system == System::Beidou { d.orbit = 1; }" ""
+try RinexWriter $m "if n < 5 && civil && b.system == System::Beidou { d.orbit = 1; }" "if n < 6 && civil && b.system == System::Beidou { d.orbit = 1; }"
+try RinexWriter $m "notice.values.resize(all, 0.0);" "notice.values.resize(all.max(1) - 1, 0.0);"
+try RinexWriter $m "date: GnssDate::NONE.date, values: Vec::new() });" "date: Epoch(crate::time::TimeOffset::ZERO), values: Vec::new() });"
+try RinexWriter $m "State::First(Kind::Notice) => (Record::Notice, 0)," "State::First(Kind::Notice) => return Err(String::new()),"
+CASES=1
+try Gnss $m "Record::Glonass(nothing(-0.0)" "Record::Glonass(nothing(0.0)"
+unset CASES
+m=src/gnss/navigation_writer.rs
+try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if false {"
+try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if b.sent.seconds.is_nan() {"
+try RinexWriter src/gnss/date.rs "week: i64::MIN," "week: 0,"
+try RinexWriter $m ".any(|d| d.0.is_nan())" ".any(|_| false)"
+unset CASES
+m=src/gnss/frames.rs
+try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize) << 8"
+try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize & 0x01) << 8"
+try GnssMessage $m "if checksum(frame) == 0 { self.used" "{ self.used"
+try GnssMessage $m "            self.used += 1;" "            self.used += rest.len().min(3);"
+try GnssMessage $m "if *rest.first()? == PREAMBLE {" "if *rest.first()? | 1 == PREAMBLE {"
+try GnssMessage $m "let frame = rest.get(..end + TAIL)?;" "let Some(frame) = rest.get(..end + TAIL) else { self.used += 1; continue };"
+try GnssMessage $m "Some(&frame[HEAD..end])" "Some(&frame[HEAD..end + (end == HEAD) as usize])"
+try GnssMessage src/ffi/gnss_messages.rs "frames.used() - 3 - message.len()" "frames.used() - 2 - message.len()"
+unset CASES
+g=src/attitude/guidance.rs
+try Guidance $g "filter(|_| !forward && self.past != self.future)" "filter(|_| !forward)"
+try Guidance $g "filter(|_| !forward && self.past != self.future)" "filter(|_| false)"
+try Guidance $g "if c.turning.is_none() { d.response = Response::Restart; }" ""
+try Guidance $g "(&laws[..], changes.is_empty())" "(&laws[..], false)"
+try Guidance $g "p.0.is_none_or(|d| d <= date)" "p.0.is_none_or(|d| d < date)"
+try Guidance $g "self.0[i - 1].1 = phase; return;" "self.0[i].1 = phase; return;"
+try Guidance $g "date < t.range[0]" "date <= t.range[0]"
+try Guidance $g "Ok((orbit, turn.date.since(date)))" "Ok((orbit, 0.0))"
+try Guidance $g "let earth = (world.earth)(other);" "let earth = (world.earth)(date);"
+try Guidance $g "(other.date(turn.date), there)" "(turn.date, there)"
+try Guidance $g "(self.plan.laws[now].date(date), attitude)" "(date, attitude)"
+try Guidance $g "if self.forward { [turn.anchor, there] } else { [there, turn.anchor] }" "[turn.anchor, there]"
+try Guidance $g "Ok(law) => law.rotation(date, &mut Here { world, date, orbit: Ok((orbit, 0.0)), earth: None })," "Ok(_) => Some(self.motion(date, orbit, world)?.rotation),"
+try Guidance $g "self.plan.changes.get(k).is_none_or(|c| c.turning.is_none()) && self.watching.frozen(k)" "self.watching.frozen(k)"
+try Guidance $g "attitude.shifted(-d).rotation" "attitude.rotation"
+try Guidance $g "self.watching.alone = Some(before.position_alone());" ""
+try Guidance $g "orbit.shifted(-d)" "orbit.shifted(0.0)"
+try Guidance $g " || !self.line.is_law(date, now)" ""
+try Guidance $g "filter(|_| now != next)" "filter(|_| true)"
+try Guidance $g "earth: Some(earth) })?;" "earth: Some(earth) }).unwrap_or(Motion::still(Rotation::IDENTITY));"
+try Guidance $g "if range[1].since(range[0]) < change.detector.threshold { return None; }" ""
+try Guidance $g "turning.path.is_some().then_some(there)" "Some(there)"
+try Guidance $g "turning.path.is_some().then_some(there)" "None"
+try Guidance $g "self.add(Phase::Law(next), other);" ""
+try Guidance $g "matches!(c.ahead(forward), Some(Duration::Asked(_)))" "false"
+l=src/attitude/law.rs
+try Guidance $l "around.satellite().filter(|s| axes.is_defined(s.position, s.velocity))" "around.satellite()"
+try Guidance $l "rate: offset.apply(axes.rate)," "rate: offset.apply(axes.rate) + Vector3::ZERO,"
+try Guidance $l "Self::Turning(start, _) => start.shifted(date.since(*start))," ""
+try Guidance $l "Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date))," ""
+try Guidance $l "Self::Towards(target, _) =>" "Self::Towards(target, Yaw::Free) =>"
+try Guidance $l "base.rotation(date, around)?" "base.motion(date, around)?.rotation"
+try Guidance $l "Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)" "{ let _ = (sun, s, q, ellipsoid, axes); self.motion(date, around)?.rotation }"
+try Guidance $l "l.0 <= date" "l.0 < date"
+try Guidance $l "return joined(laws, date)?.rotation(date, around)" "return joined(laws, date)?.motion(date, around).map(|m| m.rotation)"
+try Guidance $l "let Some(axes) = axes else { return Some(offset) };" "let Some(axes) = axes.as_ref().filter(|_| false) else { return Some(offset) };"
+m=src/propagation/ode.rs
+try Guidance $m "Place::Start => step.k[0]" "Place::Start => [f64::NAN; N]"
+try Guidance $m "Place::End => step.k[12]" "Place::End => step.k[0]"
+try Guidance $m "Place::Inside => step.rates(at.0)" "Place::Inside => step.k[0]"
+m=src/propagation/mod.rs
+try Guidance $m "if frozen { guide.rotation(date, orbit, world) }" "if true { guide.rotation(date, orbit, world) }"
+try Guidance $m "attitude.map(|a| a.shifted(dt).rotation)" "None"
+try Guidance $m "self.watchers[i].as_ref().is_none_or(|w| w.frozen(k))" "true"
+try Guidance src/propagation/ode.rs "error.is_nan() || lost" "error.is_nan()"
+try Guidance src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none { Vector3::ZERO }" "if false { Vector3::ZERO }"
+try FreeManeuver src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none {" "if burn.thrust == 0.0 {"
+try FreeForce src/forces/mod.rs "is_some_and(|law| law.has_no_axes(q))" "is_some_and(|_| false)"
+# without this a propagation does not end
+JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
+try Guidance $m "if self.guide.is_some() { return None; }" ""
+try Guidance $m " || self.guide.is_some() }" " }"
+try Guidance $m "self.met = met;" ""
+try Guidance $m "Some(slope).filter(|s| known(s))" "None"
+try Guidance $m "self.work.turned = self.guided(y, None," "let slope = self.slope;
+            self.work.turned = self.guided(y, Some(&slope),"
+try Guidance src/propagation/maneuvers.rs "(None, _) => work.turned.unwrap_or(Rotation::IDENTITY)" "(None, _) => Rotation::IDENTITY"
+try Guidance src/propagation/events.rs "for i in 0..states.len() { if states[i].search(i," "for i in (0..states.len()).rev() { if states[i].search(i,"
+unset CASES
+m=src/estimation/several.rs
+try SeveralEstimation $m "names.iter().filter(|n| *n < name)" "names.iter().take_while(|n| *n != name)"
+try SeveralEstimation $m "Place { value: orbits + names.iter().take_while(|n| *n != name)" "Place { value: orbits + names.iter().filter(|n| *n < name)"
+try SeveralEstimation $m "if !all.contains(&k) { all.push(k); }" "if !all.contains(&k) { all.insert(0, k); }"
+try SeveralEstimation $m "Self::Together(_, outlier) => *outlier" "Self::Together(all, _) => all[0].outlier"
+try SeveralEstimation $m "if own > 0 { each(k) } else { Vec::new() }" "each(k)"
+try SeveralEstimation $m "map(|p| p.column)" "map(|p| p.value)"
+try SeveralEstimation $m "for (k, s) in self.sought.iter().enumerate() {
+            let own" "for (k, s) in self.sought.iter().enumerate().rev() {
+            let own"
+try SeveralEstimation $m ".rev().find_map(" ".find_map("
+try SeveralEstimation $m "{ second.steps = steps; }" "{ let _ = second; }"
+try SeveralEstimation $m "of[of[i]]" "of[i]"
+try SeveralEstimation $m "e.1.as_ref().filter(|_| o.of[1] == k)" "None"
+try SeveralEstimation $m "for s in sought { for (&p, name)" "for s in sought.iter().rev() { for (&p, name)"
+m=src/estimation/batch.rs
+try SeveralEstimation $m "e.columns[i][last] += weight" "e.columns[i][last] = weight"
+try SeveralEstimation $m "unknowns, sought[0].start," "unknowns, sought[sought.len() - 1].start,"
+try SeveralEstimation $m "self.used = e.more.rows.iter().filter(|r| !e.more.left_out[r.0]).count();" "self.used = e.more.rows.len();"
+m=src/estimation/filter.rs
+try SeveralEstimation $m ".filter(|p| p.0 < width)" ""
+try SeveralEstimation $m "{ row[p.column] = e" "{ row[p.column] += e"
+try SeveralEstimation $m "iter().zip(&pictures[k].columns) {" "iter().zip(&pictures[k].columns).filter(|_| e.is_some()) {"
+try SeveralEstimation $m "if self.in_blocks { dot_in_pieces } else { dot }" "dot"
+try SeveralEstimation $m "&transposed(covariance), dot_in_pieces" "&transposed(covariance), dot"
+try SeveralEstimation $m "&transposed(sight), dot_in_pieces" "&transposed(sight), dot"
+try SeveralEstimation $m "noise.after(date.since(self.dates[k])" "noise.after(date.since(self.dates[0])"
+try SeveralEstimation $m "after(&o.noise, self.dates.len() - 1)" "after(&o.noise, 0)"
+try SeveralEstimation src/estimation/noise.rs "let d = deviations[i].value(dt); d * d } else" "let d = deviations[i].value(dt); d } else"
+try SeveralEstimation src/estimation/unscented.rs "&transposed(difference), dot_in_pieces" "&transposed(difference), crate::math::matrix::dot"
+try SeveralEstimation src/estimation/smoother.rs "if in_blocks { dot_in_blocks } else { dot_in_pieces }" "dot_in_blocks"
+m=src/estimation.rs
+try SeveralEstimation $m "if let Link::Range { .. } = kind { e.steps[0]" "{ e.steps[0]"
+try SeveralEstimation $m "local.parameters[0][15] = value.d[18];" ""
+try SeveralEstimation $m "else { kind }, clock.changed(3, &now))" "else { kind }, clock)"
+unset CASES
+# coordinates and orbits with derivatives, their interpolation, places in frames, values that change at dates
+m=src/coordinates.rs
+try FieldOrbit $m "velocity: self.velocity - b.velocity" "velocity: self.velocity + b.velocity"
+try FieldOrbit $m "FieldPlace<T> { type Output = Self; fn neg(self) -> Self { self.map(|v| -v) } }" "FieldPlace<T> { type Output = Self; fn neg(self) -> Self { self.map(|v| Triple::ZERO - v) } }"
+try FieldOrbit $m "self.map(|v| v.by(a))" "self.map(|v| v.scale(a))"
+try FieldOrbit $m "Triple([a * v.x, a * v.y, a * v.z])" "Triple([a * v.x + 0.0, a * v.y, a * v.z])"
+try FieldOrbit $m "let ratio = size / r;" "let ratio = size * r.inverse();"
+try FieldOrbit $m "[pv * -3.0, -ratio], [a, v]" "[pv * -3.0, ratio], [a, v]"
+try FieldOrbit $m "(v.norm_sq() + pa) * -3.0 / r2" "(v.norm_sq() + pa) * (r2.inverse() * -3.0)"
+try FieldOrbit $m "ratio * 4.0 * pv" "ratio * pv * 4.0"
+try FieldOrbit $m "aj / (size * r)" "aj / size / r"
+try FieldOrbit $m "[scale, -scale], [end, start]" "[scale, -scale], [start, end]"
+try FieldOrbit $m "[1.0, dt, 0.5 * dt * dt]" "[1.0, dt, dt * dt]"
+try FieldOrbit $m "[T::ONE, dt, dt.square() * 0.5]" "[T::ONE, dt, dt * (dt * 0.5)]"
+try FieldOrbit $m "[T::ONE, uv * -1.0]" "[T::ONE, -uv * 0.0 - uv]"
+try FieldOrbit $m "uv * uv * 3.0 - v2 - uw" "uv * uv * 3.0 - (v2 + uw)"
+try FieldOrbit $m "[1.0, 2.0, 1.0]" "[1.0, 1.0, 1.0]"
+try FieldOrbit $m "self.place.shifted_by(dt).at(self.at.shifted_by(dt))" "self.place.shifted_by(dt).at(self.at.shifted_by(T::from(dt.value())))"
+try FieldOrbit $m "self.place.shifted_by(T::from(dt.to_f64())).at(self.at.shifted_exact(dt))" "self.place.shifted_by(T::from(dt.to_f64())).at(self.at.shifted(dt.to_f64()))"
+m=src/coordinates/turn.rs
+try FieldOrbit $m "sum([-q2, -q3, q0, q1])" "sum([-q2, q3, q0, q1])"
+try FieldOrbit $m "T::combine3(a, [x, y, z]) * 0.5" "T::combine3(a, [x, y, z]) / 2.0 + 0.0"
+try FieldOrbit $m "[dx, dz, dy, x, z, y], 0.5" "[dx, dz, dy, x, y, z], 0.5"
+try FieldOrbit $m "[q0, q1, -q2, d0, d1, -d2]" "[q0, q1, -q2, d0, d1, d2]"
+try FieldOrbit $m "rate: spin(now, q.map(|q| q.d)), acceleration: spin(now, q.map(|q| q.dd))" "rate: spin(now, q.map(|q| q.d)), acceleration: spin(now, q.map(|q| q.d))"
+try FieldOrbit $m "rotation.apply(from[i].velocity) - to[i].velocity" "to[i].velocity - rotation.apply(from[i].velocity)"
+try FieldOrbit $m "[turned, rate.cross(to[i].velocity), rate.cross(rate.cross(ends[i])), to[i].acceleration]" "[turned, rate.cross(to[i].velocity), rate.cross(rate).cross(ends[i]), to[i].acceleration]"
+try FieldOrbit $m "evolution.angle() / dt" "evolution.angle() * dt.inverse()"
+try FieldOrbit $m "self.rotation.apply_inverse(-self.acceleration)" "-self.rotation.apply_inverse(self.acceleration)"
+try FieldOrbit $m "self.acceleration, acceleration, self.rate.cross(rate)" "self.acceleration, acceleration, rate.cross(self.rate)"
+try FieldOrbit $m "size * (dt.square() * 0.5)" "size * dt * (dt * 0.5)"
+try FieldOrbit $m "size * dt.square() * 0.5" "size * dt * (dt * 0.5)"
+try FieldOrbit $m "unwrap_or(FieldRotation::IDENTITY).compose(self.rotation, VectorOperator)" "map_or(self.rotation, |turn| turn.compose(self.rotation, VectorOperator))"
+try FieldOrbit $m "self.rate.cross(velocity), self.rate.cross(cross)" "self.rate.cross(cross), self.rate.cross(velocity)"
+try FieldOrbit $m "inverse * d[0] * -2.0" "inverse * (d[0] * -2.0) * 1.0000000000000002"
+try FieldOrbit $m "-(k2 * T::combine3(r, d))" "k2 * -T::combine3(r, d) + 0.0"
+try FieldOrbit $m "(d1.square() + d2.square() + d3.square())" "(d1.square() + d2.square()) - d3.square()"
+try FieldOrbit $m "if sizes[0] >= sizes[1] { sizes[0] * tolerance } else { sizes[1] * tolerance }" "sizes[0] * tolerance"
+try FieldOrbit $m "if left[0] <= threshold && left[1] <= threshold { return Some(Triple::ZERO); }" "if left[0] <= threshold && left[1] <= threshold { return None; }"
+try FieldOrbit $m "if (0..2).any(|i| sizes[i] <= threshold && left[i] >= threshold) { return None; }" ""
+try FieldOrbit $m "v[0].cross(c[0]).by(square.inverse())" "v[0].cross(c[0]).by(square)"
+try FieldOrbit $m "distance(c[i]).value() > threshold" "distance(c[i]).value() > threshold * 0.5"
+try FieldOrbit $m "if v[k].value() > 0.0 { -norm }" "if v[k].value() >= 0.0 { -norm }"
+try FieldOrbit $m "if a.value() == 0.0 { return None; }" ""
+try FieldOrbit $m "(k..M).fold(T::ZERO, |sum, i| sum - column[i] * v[i])" "(k..M).rev().fold(T::ZERO, |sum, i| sum - column[i] * v[i])"
+try FieldOrbit $m "self.turn.shifted_by(dt).at(self.at.shifted_by(dt).date.into())" "self.turn.shifted_by(dt).at(self.at.shifted_by(dt))"
+try FieldOrbit $m "self.turn.revert().at(self.at.date.into())" "self.turn.revert().at(self.at)"
+m=src/math/field_rotation.rs
+try FieldOrbit $m "[q.q0, q.q1, q.q2, q.q3].map(|q| T::ZERO + q)" "[q.q0, q.q1, q.q2, q.q3].map(T::from)"
+try FieldOrbit $m "Self(q.map(|q| inverse * q))" "Self(q.map(|q| q * inverse))"
+try FieldOrbit $m "if convention == Convention::VectorOperator { -0.5 } else { 0.5 }" "if convention == Convention::VectorOperator { 0.5 } else { -0.5 }"
+try FieldOrbit $m "if norm.value() == 0.0 { return None; }" ""
+try FieldOrbit $m "Some([a.unit()?, c.cross(a).unit()?, c].map(|v| v.0))" "Some([a.unit()?, c.cross(a.unit()?), c].map(|v| v.0))"
+try FieldOrbit $m "a[j] * x[i] + b[j] * y[i] + c[j] * z[i]" "a[j] * x[i] + (b[j] * y[i] + c[j] * z[i])"
+try FieldOrbit $m "dot.value() < (2.0e-15 - 1.0) * n.value()" "dot.value() <= -n.value() * 1.1"
+try FieldOrbit $m "let k = (q0 * n * 2.0).inverse();" "let k = (n * 2.0 * q0).inverse();"
+try FieldOrbit $m "let q = (s + 1.0).sqrt() * 0.5; (q, q.inverse() * 0.25)" "let q = (s + 1.0).sqrt() * 0.5; (q, T::from(0.25) / q)"
+try FieldOrbit $m "let s = m[0][0] - m[1][1] - m[2][2];
+        if s.value() > -0.19" "let s = m[0][0] - m[1][1] - m[2][2];
+        if s.value() > 0.19"
+try FieldOrbit $m "Self([k * d1(), k * s2(), q, k * s0()])" "Self([k * d1(), k * s2(), q, k * s1()])"
+try FieldOrbit $m "Self([-(r0 * q0 + r1 * q1 + r2 * q2 + r3 * q3)" "Self([r0 * q0 + r1 * q1 + r2 * q2 + r3 * q3"
+try FieldOrbit $m "q0.value() < -0.1 || q0.value() > 0.1" "q0.value() < -0.1 || q0.value() > 0.2"
+try FieldOrbit $m "if q0.value() < 0.0 { -q0 } else { q0 }.acos()" "if q0.value() < 0.0 { q0 } else { q0 }.acos()"
+try FieldOrbit $m "if sine.value() == 0.0 {" "if sine.is_zero() {"
+try FieldOrbit $m "if q0.value() < 0.0 { inverse } else { -inverse }" "if q0.value() <= 0.0 { inverse } else { -inverse }"
+try FieldOrbit $m "(q00 + q.square()) * 2.0 - 1.0" "q00 * 2.0 - 1.0 + q.square() * 2.0"
+try FieldOrbit $m "let turned = |a: f64, b: T, q: T| (q0 * (q0 * a - b) + s * q) * 2.0 - a;" "let turned = |a: f64, b: T, q: T| (q0 * (q0 * a - b) + q * s) * 2.0 - T::from(a) * 1.0000000000000002;"
+m=src/math/field_vector.rs
+try FieldOrbit $m "Self(parts(v).map(|c| T::ZERO + c))" "Self(parts(v).map(T::from))"
+try FieldOrbit $m "Self([ca * cd, sa * cd, sd])" "Self([ca * cd, sa * cd, sa])"
+try FieldOrbit $m "T::weighted::<false>(&[(a, x), (b, y), (c, z)])" "x * a + y * b + z * c"
+try FieldOrbit $m "T::weighted::<false>(&[(v.x, z), (-v.z, x)])" "z * v.x - x * v.z"
+try FieldOrbit $m "(self.0[2] / self.norm()).asin()" "(self.0[2] * self.norm().inverse()).asin()"
+try FieldOrbit $m "n.value() * 0.9999" "n.value() * 0.999"
+try FieldOrbit $m "if dot.value() >= 0.0 { a }" "if dot.value() != 0.0 { a }"
+try FieldOrbit $m "share.value() < 0.0 - LITTLE" "share.value() < 0.0"
+try FieldOrbit $m "share.value() > 1.0 + LITTLE" "share.value() >= 1.0 + LITTLE * 2.0"
+m=src/math/field_lu.rs
+try FieldOrbit $m "if size > largest" "if size > largest * 1.0001"
+try FieldOrbit $m "m[best][column].is_zero()" "m[best][column].value() == 0.5"
+try FieldOrbit $m "x[column] / self.factors[column][column]" "x[column] * self.factors[column][column].inverse()"
+m=src/math/plain.rs
+try FieldOrbit $m "const VARIES: bool = true" "const VARIES: bool = false"
+m=src/orbits/field/elements.rs
+try FieldOrbit $m "- T::from(std::f64::consts::PI)).value().abs() < 1.0e-10" "- T::from(std::f64::consts::PI)).value().abs() < 1.0e-12"
+try FieldOrbit $m "turn(self.variables, e.value() > 1.0, [" "turn(self.variables, e.value() > 1.01, ["
+try FieldOrbit $m "let x = w + node; return" "let x = node - w; return"
+try FieldOrbit $m "[e * c - ey * s, ey * c + e * s]" "[e * c - ey * s, ey * c - e * s]"
+try FieldOrbit $m "Scalar::cos(node) * t, Scalar::sin(node) * t" "Scalar::cos(node) * t, Scalar::cos(node) * t"
+try FieldOrbit $m "srcp + ci * crsp, si * sw" "srcp + crsp, si * sw"
+try FieldOrbit $m "((-e + 1.0) * (e + 1.0)).sqrt()" "(-e * e + 1.0).sqrt()"
+try FieldOrbit $m "(mu / a).sqrt() / (-e * c + 1.0)" "(mu / a / (-e * c + 1.0).square()).sqrt()"
+try FieldOrbit $m "let f = a * (-e.square() + 1.0);" "let f = a * (-e + 1.0) * (e + 1.0);"
+try FieldOrbit $m "speed * (e + c)" "speed * (e - c)"
+try FieldOrbit $m "if circular { x * x } else { x.square() }" "x * x * 1.0000000000000002"
+try FieldOrbit $m "if circular { -x + 1.0 } else { T::ONE - x }" "-x + 1.0"
+try FieldOrbit $m "if circular { hx * 2.0 * hy * h } else { hx * hy * h * 2.0 }" "hx * hy * h * 2.0"
+try FieldOrbit $m "if circular { beta * ey * along - s } else { -s + beta * ey * along }" "-s - beta * ey * along"
+try FieldOrbit $m "(-share + 2.0), r, share]" "(-share + 2.0), r, share + share * 2e-16]"
+try FieldOrbit $m "(-m2 / mu_a + 1.0).sqrt()" "(m2 / mu_a + 1.0).sqrt()"
+try FieldOrbit $m "((ce + sh) / (ce - sh)).log() / 2.0" "(sh / ce).atan()"
+try FieldOrbit $m "momentum.cross(towards)) / m2.sqrt()" "momentum.unit()?.cross(towards))"
+try FieldOrbit $m "y.atan2(x) - truth" "y.atan2(x) - truth * 0.5"
+try FieldOrbit $m "if !(a.value() > 0.0) { return None; }" "if a.value() < 0.0 { return None; }"
+try FieldOrbit $m "let g = se * (-e2 + 1.0).sqrt();" "let g = se * (e2 + 1.0).sqrt();"
+try FieldOrbit $m "let ey = scale * (f * y2 - g * x2);" "let ey = scale * (f * y2 + g * x2);"
+try FieldOrbit $m "(x2 + ex - se * beta * ey)" "(x2 + ex + se * beta * ey)"
+try FieldOrbit $m "if a.value() < 0.0 { return None; }" "if !(a.value() > 0.0) { return None; }"
+try FieldOrbit $m "T::ONE / (T::ONE + wz)" "T::ONE / (T::ONE + wz.abs())"
+try FieldOrbit $m "-d * wy, d * wx, s.atan2(c)" "-wy / (T::ONE + wz), d * wx, s.atan2(c)"
+m=src/orbits/field/jacobian.rs
+try FieldOrbit $m "if open { e * c - 1.0 } else" "if open { e * c + 1.0 } else"
+try FieldOrbit $m "if open { x - y } else { x + y }" "x + y"
+try FieldOrbit $m "- ex * c - ey * s);" "- (ex * c + ey * s));"
+try FieldOrbit $m "s * rows[1][j] - c * rows[2][j]" "s * rows[1][j] + c * rows[2][j]"
+try FieldOrbit $m "(ex * es / width - ey + s * more) / t" "(ex * es / width + ey + s * more) / t"
+try FieldOrbit $m "(ey * es / width + ex - c * more) / t" "(ey * es / width + ex - c * width) / t"
+try FieldOrbit $m "(t + (ec * more - e2)) / t" "(t + (ec * width - e2)) / t"
+try FieldOrbit $m "[c * v2 / (r * mu), s / sma" "[c * v2 / r / mu, s / sma"
+try FieldOrbit $m "c * half * r, -factor" "c * r / mu, -factor"
+try FieldOrbit $m "-s * v2 / (e * r * mu)" "s * v2 / (e * r * mu)"
+try FieldOrbit $m "let t3 = rec * (c - e) * vz" "let t3 = rec * (c + e) * vz"
+try FieldOrbit $m "let i3 = i1 * mz * e / open;" "let i3 = i1 * mz / open;"
+try FieldOrbit $m "[cw / si, -sw / si]" "[cw / si, sw / si]"
+try FieldOrbit $m "(a * mu * open * si * si).inverse()" "(a * mu * open * si).inverse()"
+try FieldOrbit $m "let of_m = [r / a, -s];" "let of_m = [r / a, s];"
+try FieldOrbit $m "[by_q, -q / size * by_q]" "[by_q, q / size * by_q]"
+try FieldOrbit $m "let w4 = w3 * rec;" "let w4 = -w3 * rec;"
+try FieldOrbit $m "let c = (q - r) / re2;" "let c = (q + r) / re2;"
+try FieldOrbit $m "(m.square() + size * mu).sqrt().inverse()" "(m.square() - size * mu).sqrt().inverse()"
+try FieldOrbit $m "-e / (r / size + 1.0)" "-e / (r / size)"
+try FieldOrbit $m "let ratio = width * beta;" "let ratio = width / beta;"
+try FieldOrbit $m "c1 * dx * dy - c2 * ey * x" "c1 * dx * dy + c2 * ey * x"
+try FieldOrbit $m "let d3 = (hx * y - hy * x) / sma;" "let d3 = (hx * y + hy * x) / sma;"
+try FieldOrbit $m "ex * beta, -ey * beta, d3]" "ex * beta, ey * beta, d3]"
+try FieldOrbit $m "-(r / a) + 1.0;" "(a - r) / a;"
+try FieldOrbit $m "[sn / si, cn / si]" "[sn / si, -cn / si]"
+try FieldOrbit $m "let f1 = a_r2 * (ec - e2);" "let f1 = a_r2 * (ec + e2);"
+try FieldOrbit $m "u * ey - w * ex + es" "u * ey + w * ex + es"
+try FieldOrbit $m "es * (m1 + 1.0 - (a_r + 1.0) * m2)" "es * (m1 + 1.0 - a_r * m2)"
+m=src/orbits/field.rs
+try FieldOrbit $m "(r2 * r2.sqrt()).inverse() * -mu) }" "(r2 * r2.sqrt()).inverse() * mu) }"
+try FieldOrbit $m "((a + PI - center) / TAU)" "((a - center) / TAU)"
+try FieldOrbit $m "mu / size } else { size.inverse() * mu }" "size.inverse() * mu } else { size.inverse() * mu }"
+try FieldOrbit $m "if kind == Anomaly::Eccentric { n * k / open }" "if kind == Anomaly::Eccentric { n / open }"
+try FieldOrbit $m "{ let k = ex * c + 1.0 + ey * s; n * k * k }" "{ n * (T::ONE + ex * c + ey * s).square() }"
+try FieldOrbit $m "const TOLERANCE: f64 = 1e-15" "const TOLERANCE: f64 = 5e-15"
+try FieldOrbit $m "!((a * (-x + 1.0)).value() < 0.0)" "!((a * (-x + 1.0)).value() <= 0.0)"
+try FieldOrbit $m "y.value() * y.value() >= 1.0" "y.value() * y.value() > 1.5"
+try FieldOrbit $m "+ 1.0).value() <= 0.0))" "+ 1.0).value() <= -0.1))"
+try FieldOrbit $m "if let Variables::Keplerian(_) = variables { Anomaly::Eccentric } else { Anomaly::True }" "Anomaly::True"
+try FieldOrbit $m "if p == Vector3::ZERO && !(a.scale(p.norm_sq()).norm() < mu.value() * 1e-9) { return None; }" ""
+try FieldOrbit $m "- place.position.by((r2.sqrt() * r2).inverse() * -mu);" "- place.position.by((r2.sqrt() * r2).inverse() * mu);"
+try FieldOrbit $m "orbit.mean_motion_of(elements.values[0]) + dx * x + dy * y + dz * z" "dx * x + dy * y + dz * z + orbit.mean_motion_of(elements.values[0])"
+try FieldOrbit $m "turn(from, self.values[0].value() < 0.0, [" "turn(from, self.values[1].value() > 1.0, ["
+try FieldOrbit $m "+ place.position.by(self.mu / (r.square() * r))" "- place.position.by(self.mu / (r.square() * r))"
+try FieldOrbit $m "- self.mean_motion();" ";"
+try FieldOrbit $m "/ self.semi_major_axis() * -1.5 }" "/ self.semi_major_axis() * 1.5 }"
+try FieldOrbit $m "                place.acceleration = Triple::ZERO;
+" ""
+try FieldOrbit $m "x * x + y * y == 0.0 && z < 0.0 }" "x * x + y * y == 0.0 && z > 0.0 }"
+try FieldOrbit $m "_ => Scalar::sin(node) * (i * 0.5).tan()," "_ => Scalar::sin(node) * i.tan(),"
+try FieldOrbit $m "|| d[1] - y[2] * d[4], ||" "|| d[1] + y[2] * d[4], ||"
+try FieldOrbit $m "(h2.sqrt() * (h2 + 1.0))" "(h2.sqrt() * h2 + h2.sqrt())"
+try FieldOrbit $m "let ce = share - 1.0;
+                (ce" "let ce = share;
+                (ce"
+try FieldOrbit $m "let _ = orbit.equinoctial.set(Box::new(self.clone()));" ""
+try FieldOrbit $m "if h.value() == 0.0 { node.sin_cos() } else { (hy / h, hx / h) }" "node.sin_cos()"
+try FieldOrbit $m "let node = (hx * dy - hy * dx) / h2;" "let node = (hx * dy + hy * dx) / h2;"
+try FieldOrbit $m "Variables::Keplerian(_) => 3, Variables::Circular(_) => 4, _ => 5" "Variables::Keplerian(_) => 4, Variables::Circular(_) => 4, _ => 5"
+try FieldOrbit $m "return Self::with_rates(self.elements(), self.rates, self.at, self.mu);" "return Self::new(self.elements(), self.at, self.mu);"
+try FieldOrbit $m "ahead(|n| n * seconds, at)" "ahead(|n| n * seconds * 1.0000000000000002, at)"
+try FieldOrbit $m "{ change + mean } else { mean + change }" "{ mean + change } else { mean - change }"
+try FieldOrbit $m "extra.scale(dt.square() / 2.0) + place.position;" "extra.scale(dt.square()) + place.position;"
+try FieldOrbit $m "let acceleration = extra + place.position.by" "let acceleration = extra + position.by"
+try FieldOrbit $m "at.since(&self.at) - offset.to_f64()" "at.since(&self.at) * 0.0"
+try FieldOrbit $m "if at.has_zero_field() { position = unturned(position); }" ""
+try FieldOrbit $m "if self.at.has_zero_field() {" "if false {"
+try FieldOrbit $m "Variables::Cartesian | Variables::Equinoctial(_) => !self.forced, _ => false" "Variables::Cartesian => !self.forced, _ => false"
+try FieldOrbit $m "if judge { orbit.forced" "if !judge { orbit.forced"
+m=src/orbits/orbit.rs
+try FieldOrbit $m "if let Some((_, rates)) = self.memory { rates? }" "if let Some((_, rates)) = self.memory { rates.unwrap_or([f64::NAN; 3]) }"
+try FieldOrbit $m "if (i - PI).abs() < 1.0e-10 { f64::NAN } else" "if false { 0.0 } else"
+try FieldOrbit $m "} else if i > 2 && backward { f64::NAN } else" "} else"
+try FieldOrbit $m "{ mean_motion(y[0], mu) } else { (mu / y[0]).sqrt() / y[0] }" "{ mean_motion(y[0], mu) } else { mean_motion(y[0], mu) }"
+m=src/coordinates/interpolation.rs
+try FieldOrbit $m "&s.place.parts().map(|v| v.0)[..=derivatives]" "&s.place.parts().map(|v| v.0)[..=derivatives.min(1)]"
+try FieldOrbit $m "s.at.since(at), &s.place" "T::from(s.at.since(at).value()), &s.place"
+try FieldOrbit $m ".at(*at))
+    }
+}
+
+impl<T: Scalar> StampedTurn<T>" ".at(at.date.into()))
+    }
+}
+
+impl<T: Scalar> StampedTurn<T>"
+try FieldOrbit $m "2.0 * PI / n as f64" "PI / n as f64"
+try FieldOrbit $m "1.0 - 1.0e-4" "1.0 - 1.0e-6"
+try FieldOrbit $m "near.iter().fold(Triple::ZERO, |sum, s| sum + s.turn.rate)" "near.iter().rev().fold(Triple::ZERO, |sum, s| sum + s.turn.rate)"
+try FieldOrbit $m "derivatives > 0 {" "derivatives > 1 {"
+try FieldOrbit $m "1.0 / (n as f64 - 1.0)" "1.0 / n as f64"
+try FieldOrbit $m "s.turn.without(uniform.shifted_by(dt))" "s.turn.without(uniform.shifted_by(T::from(dt.value())))"
+try FieldOrbit $m ".value() * sign);" ".value());"
+try FieldOrbit $m "q[0].value() * sign < limit" "q[0].value() < limit"
+try FieldOrbit $m "uniform.after(FieldTurn::uniform(aside, Triple::ZERO))" "FieldTurn::uniform(aside, Triple::ZERO).after(uniform)"
+try FieldOrbit $m "for _ in 0..n + 2" "for _ in 0..1"
+try FieldOrbit $m ".after(uniform).at(*at)" ".at(*at)"
+m=src/coordinates/absolute.rs
+try FieldOrbit $m "end.stamped.place - start.stamped.place" "start.stamped.place - end.stamped.place"
+try FieldOrbit $m "b.frame == self.frame" "b.frame == b.frame"
+try FieldOrbit $m "dt / 2.0" "dt"
+try FieldOrbit $m "if dt.is_zero() { position } else" "if false { position } else"
+try FieldOrbit $m ".shifted_by(at.since(&self.stamped.at).addendum())" ""
+m=src/orbits/field/interpolation.rs
+try FieldOrbit $m "s[0].mu.value() != s[1].mu.value()" "s[0].mu.value().is_nan()"
+try FieldOrbit $m "found.place, *at, mu" "found.place, *at, T::from(mu.value())"
+try FieldOrbit $m "near.iter().all(|orbit| orbit.forced)" "near.iter().any(|orbit| orbit.forced)"
+try FieldOrbit $m "orbit.angle_rate(Anomaly::Mean)?" "orbit.mean_motion()"
+try FieldOrbit $m "normalize_angle(y[5], ahead)" "normalize_angle(y[5], before[5])"
+try FieldOrbit $m "Variables::Keplerian(_) => 3..5" "Variables::Keplerian(_) => 4..5"
+try FieldOrbit $m "Variables::Circular(_) => 4..5" "Variables::Circular(_) => 0..0"
+m=src/time/spans.rs
+try FieldOrbit $m "|l| l.0.is_before_or_equal_to(at)" "|l| l.0.is_before(at)"
+try FieldOrbit $m "self.later[k - 1].0 == *at" "self.later[k - 1].0.date == at.date"
+try FieldOrbit $m "if erase { self.later.truncate(k); }" ""
+try FieldOrbit $m "self.first = self.later[k - 1].1.clone();" ""
+try FieldOrbit $m "if there { *self.get_mut(k - 1) = value; } else {" "{"
+try FieldOrbit $m "if last > k { self.later.drain(k..last); }" ""
+try FieldOrbit $m "[(from, value), after]" "[(to, value), after]"
+try FieldOrbit $m "take_while(|l| l.0.is_before_or_equal_to(to))" "take_while(|l| l.0.is_before(to))"
+unset CASES
+# frames that messages name, and what messages give in them
+m=src/ccsds/frames.rs
+try CcsdsFrames $m '"LVLH_ROTATING" => "LVLH_CCSDS"' '"LVLH_ROTATING" => "LVLH"'
+try CcsdsFrames $m '"RSW_ROTATING" => "QSW"' '"RSW_ROTATING" => "QSW_INERTIAL"'
+try CcsdsFrames $m '"TNW_INERTIAL" | "TNW" => "TNW_INERTIAL"' '"TNW_INERTIAL" | "TNW" => "TNW"'
+try CcsdsFrames $m '"VNC_ROTATING" => "VNC"' '"VNC_ROTATING" => "VNC_INERTIAL"'
+try CcsdsFrames $m '"EARTH BARYCENTER" | "EMB"' '"EARTH BARYCENTER"'
+try CcsdsFrames $m "BodyFrame::new(center, axes)" "BodyFrame::new(center, BodyAxes::Icrf)"
+try CcsdsFrames $m "if name.kind != Celestial =>" "if false =>"
+try CcsdsFrames $m '"ICRF" => return self.body(tree, bodies::Center::SolarSystem' '"ICRF" => return self.body(tree, bodies::Center::Earth'
+try CcsdsFrames $m '"MCI" => return self.body(tree, bodies::Center::Mars, BodyAxes::Equator)' '"MCI" => return self.body(tree, bodies::Center::Mars, BodyAxes::Icrf)'
+try CcsdsFrames $m '"GRC" => EarthFrame::ItrfEquinox' '"GRC" => EarthFrame::Realization(ItrfVersion::I2020)'
+try CcsdsFrames $m '"WGS84" => EarthFrame::Realization(ItrfVersion::I2020)' '"WGS84" => EarthFrame::Realization(ItrfVersion::I2014)'
+try CcsdsFrames $m '"GTOD" | "TDR" => EarthFrame::Gtod' '"GTOD" | "TDR" => EarthFrame::Tod'
+try CcsdsFrames $m 'n.name != "ICRF" || n.kind != Celestial' 'true'
+try CcsdsFrames $m 'if name.name == "MCI" { Mars } else { Earth }' 'Earth'
+try CcsdsFrames $m "let origin = self.body(tree, body, BodyAxes::Icrf)?" "let origin = self.body(tree, body, BodyAxes::Equator)?"
+try CcsdsFrames $m "let inertial = tree.is_inertial(axes);" "let inertial = true;"
+try CcsdsFrames $m "m.center == center.name && m.axes == name.name" "m.axes == name.name"
+try CcsdsFrames $m "map_or(above, |m| m.twin)" "map_or(above, |m| m.frame)"
+try CcsdsFrames $m 'body.name(), tree.name(axes)' 'center.name, tree.name(axes)'
+try CcsdsFrames $m 'if celestial_frame(name).as_deref() == Some(name) { return Some(name.into()); }' ''
+try CcsdsFrames $m '"Mars/inertial" => "MCI",' ''
+try CcsdsFrames $m '_ if itrf && name.contains("Equinox") => "GRC",' ''
+try CcsdsFrames $m 'None if itrf && name.contains("CIO") => "ITRF2014",' ''
+try CcsdsFrames $m 'None if name.ends_with("/ICRF") => "ICRF",' ''
+try CcsdsFrames $m '"ICRF" => "SOLAR SYSTEM BARYCENTER".into(),' ''
+try CcsdsFrames $m '_ if tree.is_predefined(frame) => "EARTH".into(),' ''
+try CcsdsFrames $m '.filter(|n| !n.is_empty())' ''
+try CcsdsFrames $m "if frame == pivot { change } else { change.inverse() }" "change.inverse()"
+try CcsdsFrames $m "[change.inverse(), change.inverse().inverse()]" "[change.inverse(), change]"
+try CcsdsFrames $m "attitude.after(axes.motion(p, v, a))" "axes.motion(p, v, a).after(attitude)"
+try CcsdsFrames $m "Ok(tree.attitude(attitude, outer, to, date))" "Ok(attitude)"
+try CcsdsFrames $m "if !tree.is_inertial(frame) { return Err" "if false { return Err"
+try CcsdsFrames $m "self.own_mu().unwrap_or(mu)" "mu"
+try CcsdsFrames $m "(Some(k), _) if !cartesian" "(Some(k), _) if true"
+try CcsdsFrames $m '.or(self.metadata.frame("REF_FRAME")) }' '}'
+m=src/covariance/frames.rs
+try CcsdsFrames $m "if !inertial(a) && variables != Cartesian => return None," "if false => return None,"
+try CcsdsFrames $m "if a == b => (*covariance, from)" "if false => (*covariance, from)"
+try CcsdsFrames $m "let variables = if inertial(b) { variables } else { Cartesian };" ""
+try CcsdsFrames $m "(between(covariance, a, home), home) }" "(*covariance, home) }"
+try CcsdsFrames $m "let at = if inertial(b) { b } else { home };" "let at = home;"
+try CcsdsFrames $m "if at == b { c } else { between(&c, home, b) }" "c"
+try CcsdsFrames $m "&into(axes, at)?.inverse().jacobian()" "&into(axes, at)?.jacobian()"
+m=src/ephemeris/frames.rs
+try CcsdsFrames $m "Ok([frame, names.inertial(tree, frame)])" "Ok([frame, crate::frames::Tree::GCRF])"
+try CcsdsFrames $m "if self.alone { (frame, state[0]) } else" ""
+try CcsdsFrames $m "if self.alone { (frame, state) } else" ""
+try CcsdsFrames $m "(self.frames[0][1], tree.state" "(inertial, tree.state"
+try CcsdsFrames $m "own.as_ref().unwrap_or(&self.frame).clone()" "self.frame.clone()"
+try CcsdsFrames $m "if own.is_some() {" "if own.is_none() {"
+try CcsdsFrames src/ephemeris/mod.rs "self.spans.partition_point(|s| s.0 <= date).saturating_sub(1)" "0"
+try CcsdsFrames src/lof.rs "if self.inertial { still } else { FullTransform" "if false { still } else { FullTransform"
+try CcsdsFrames src/lof.rs "FullTransform { velocity: -v, acceleration: -a, ..still }" "FullTransform { velocity: -v, ..still }"
+m=src/ephemeris/frames.rs
+try EphemerisFrames $m "find(|e| e.eop.conventions == conventions)" "find(|_| true)"
+try EphemerisFrames $m "tree.uncorrected(Conventions::Iers2010, EarthFrame::Mod)" "tree.uncorrected(Conventions::Iers1996, EarthFrame::Mod)"
+try EphemerisFrames $m "from.earth(tree, EarthFrame::Tod, Conventions::Iers1996)" "from.earth(tree, EarthFrame::Tod, Conventions::Iers2010)"
+try EphemerisFrames $m "from.earth(tree, EarthFrame::Gtod, Conventions::Iers2010)" "from.earth(tree, EarthFrame::Tod, Conventions::Iers2010)"
+try EphemerisFrames $m "BodyFrame::new(bodies::Center::Sun, BodyAxes::Equator)" "BodyFrame::new(bodies::Center::Sun, BodyAxes::Icrf)"
+try EphemerisFrames $m "Self::Teme => tree.teme()" "Self::Teme => Tree::GCRF"
+try EphemerisFrames $m "Self::Eme2000 => tree.uncorrected(Conventions::Iers2010, EarthFrame::Eme2000)" "Self::Eme2000 => Tree::GCRF"
+try EphemerisFrames $m "let frame = self.segments[segment].frame.place(tree, from)?;
+        Ok([frame, inertial_above(tree, frame)])" "let frame = self.segments[segment].frame.place(tree, from)?;
+        Ok([frame, Tree::GCRF])"
+try EphemerisFrames $m '"IGC", "SLR"]' '"SLR"]'
+try EphemerisFrames $m '"IER", "ITR"' '"ITR"'
+try EphemerisFrames $m "let upper = self.frame.to_uppercase();" "let upper = self.frame.as_str();"
+try EphemerisFrames $m "..2003 => Conventions::Iers1996" "..2000 => Conventions::Iers1996"
+try EphemerisFrames $m "..2010 => Conventions::Iers2003" "..2005 => Conventions::Iers2003"
+try EphemerisFrames $m '"EME00" | "EME2K"' '"EME00"'
+try EphemerisFrames $m 'match self.frame.as_str() { "GCRF"' 'match upper.as_str() { "GCRF"'
+try EphemerisFrames $m "frames: vec![[frame, inertial_above(tree, frame)]]" "frames: vec![[frame, frame]]"
+try EphemerisFrames $m "found.segments.iter().map(|s| s.len()).min()" "found.segments.iter().map(|s| s.len()).max()"
+try EphemerisFrames src/ephemeris/cpf.rs "1 => Frame::Tod, 2 => Frame::Mod" "1 => Frame::Mod, 2 => Frame::Tod"
+try EphemerisFrames src/ephemeris/iirv.rs "1 => Frame::Gtod" "1 => Frame::Itrf"
+try EphemerisFrames src/ephemeris/iirv.rs "7 => Frame::Sun" "7 => Frame::Gcrf"
+try EphemerisFrames src/ephemeris/iirv.rs "COORDINATES[n as usize - 2]" "COORDINATES[(n as usize - 2) ^ 1]"
+try EphemerisFrames src/ephemeris/stk.rs '"trueofdate" => Frame::Tod' '"trueofdate" => Frame::Mod'
+try EphemerisFrames src/ephemeris/stk.rs '"meanofdate" => Frame::Mod' '"meanofdate" => Frame::Tod'
+try EphemerisFile src/ccsds/token.rs "let unit = t.unit.unwrap_or(standard);" "let unit = standard;"
+
+# messages in the rarer time systems, and dates that count from an event
+t=src/ccsds/times.rs
+try MessageTimes $t '"UT1" => TimeScale::Ut1(earth()?)' '"UT1" => TimeScale::Known(Scale::Utc(self.utc))'
+try MessageTimes $t '"UT1" => TimeScale::Ut1(earth()?)' '"UT1" => TimeScale::Gmst(earth()?)'
+try MessageTimes $t '"GMST" => TimeScale::Gmst(earth()?)' '"GMST" => TimeScale::Ut1(earth()?)'
+try MessageTimes $t '"SCLK" => satellite(counter)?' '"SCLK" => satellite(Counter::PLAIN)?'
+try MessageTimes $t '"MET" | "MRT" => satellite(Counter::PLAIN)?' '"MET" | "MRT" => TimeScale::Known(Scale::Utc(self.utc))'
+try MessageTimes $t '"TCG" => TimeScale::Known(Scale::Tcg)' '"TCG" => TimeScale::Known(Scale::Tt)'
+try MessageTimes $t '"TCB" => TimeScale::Known(Scale::Tcb)' '"TCB" => TimeScale::Known(Scale::Tdb)'
+try MessageTimes $t "&& !text.contains('T')" "&& !text.contains(':')"
+try MessageTimes $t "(t.minute - from_utc)" "t.minute"
+try MessageTimes $t "date.date.j2000_day() as i64 - first.date.j2000_day() as i64" "date.date.j2000_day() as i64"
+try MessageTimes $t "days as f64 + (seconds(&date, from_utc) - seconds(&first, 0)).to_f64()" "days as f64 + seconds(&date, from_utc).to_f64() - seconds(&first, 0).to_f64()"
+try MessageTimes $t "let since = (shown - counter.start) / (1.0 + counter.drift)" "let since = shown - counter.start"
+try MessageTimes $t "let since = (shown - counter.start) / (1.0 + counter.drift)" "let since = (shown - counter.start) * (1.0 - counter.drift)"
+try MessageTimes $t "TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * since)" "TimeOffset::from_f64(counter.start + counter.drift * since)"
+try MessageTimes $t "naive.shifted_exact(-(utc.offset_from_tai(origin)" "naive.shifted_exact(-(utc.offset_from_tai(naive)"
+try MessageTimes $t "utc.offset_from_tai(origin) + TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * date.since(origin))" "utc.offset_from_tai(date) + TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * date.since(origin))"
+try MessageTimes $t "TimeOffset::from_f64(counter.drift * date.since(origin))" "TimeOffset::from_f64((1.0 + counter.drift) * date.since(origin) - date.since(origin))"
+try MessageTimes $t "{ (seconds - counter.start) / (1.0 + counter.drift) }" "{ seconds }"
+try MessageTimes $t "{ (seconds - counter.start) / (1.0 + counter.drift) }" "{ seconds / (1.0 + counter.drift) }"
+try MessageTimes $t "Some(counter.start + (1.0 + counter.drift) * date.since(origin))" "Some(date.since(origin))"
+try MessageTimes $t "Some(counter.start + (1.0 + counter.drift) * date.since(origin))" "Some(counter.start + date.since(origin) + counter.drift * date.since(origin))"
+try MessageTimes $t "if seconds.is_nan()" "if false && seconds.is_nan()"
+t=src/ccsds/block.rs
+try MessageTimes $t "origin: times.mission, counter" "origin: None, counter"
+try MessageTimes src/ccsds/aem.rs "(self.layout, self.clock) = (None, None);" "self.layout = None;"
+t=src/ccsds/ocm.rs
+try MessageTimes $t 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN) - 1.0' 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN)'
+try MessageTimes $t "Field::Offset => out.push_shown(epoch)" "Field::Offset => out.push_date(epoch)"
+t=src/ccsds/write.rs
+try MessageTimes $t '"EPOCH_TZERO" | "MAN_EPOCH_START" => true' '"EPOCH_TZERO" => true'
+try MessageTimes $t '"OD_EPOCH" => false' '"OD_EPOCH" => true'
+try MessageTimes $t '"EPOCH" => !self.counted' '"EPOCH" => true'
+try MessageTimes $t '"EPOCH" => !self.counted' '"EPOCH" => false'
+try MessageTimes $t 'matches!(format.root, "oem" | "aem" | "apm")' 'matches!(format.root, "oem" | "aem" | "apm" | "opm")'
+try MessageTimes $t "self.time_system(name, self.times.mission, Counter::PLAIN)" "self.time_system(name, None, Counter::PLAIN)"
+t=src/ccsds/stream.rs
+try MessageTimes $t "out.mission_time(m.time_system)?;" 'out.mission_time("UTC")?;'
+t=src/ephemeris/oem_writer.rs
+try MessageTimes $t "out.mission_time(m.time_system)?;" 'out.mission_time("UTC")?;'
+
+# orbits between the lines of an OCM
+o=src/ccsds/ocm_states.rs
+try OcmStates $o 'Some("CARTP") => 0' 'Some("CARTP") => 1'
+try OcmStates $o 'Some("CARTPVA") => 2' 'Some("CARTPVA") => 1'
+try OcmStates $o 'Some("CARTPVA") => 2, _ => 1' 'Some("CARTPVA") => 2, _ => 2'
+try OcmStates $o 'unwrap_or(3) as i64 + 1' 'unwrap_or(3) as i64'
+try OcmStates $o '(t.epochs.first(), t.epochs.last())' '(t.epochs.iter().min(), t.epochs.iter().max())'
+try OcmStates $o '"OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"' '"OBJECT_NAME", "OBJECT_DESIGNATOR", "INTERNATIONAL_DESIGNATOR"'
+try OcmStates $o 'unwrap_or("UNKNOWN")' 'unwrap_or_default()'
+try OcmStates $o 'names.states(tree, &self.trajectories[trajectory].metadata)' 'names.states(tree, &self.trajectories[0].metadata)'
+try OcmStates $o 'Ok([frame, names.inertial(tree, frame)])' 'Ok([frame, frame])'
+try OcmStates $o 'Geodetic::normalized(latitude, longitude, altitude)' 'Geodetic { latitude, longitude, altitude }'
+try OcmStates $o '[speed * cb * sa, speed * cb * ca, speed * sb]' '[speed * (cb * sa), speed * (cb * ca), speed * sb]'
+try OcmStates $o 'Vector3::combine([speed * cb * sa, speed * cb * ca, speed * sb], [g.east(), g.north(), g.zenith()])' 'g.east().scale(speed * cb * sa) + g.north().scale(speed * cb * ca) + g.zenith().scale(speed * sb)'
+try OcmStates $o 'fast::sin_cos(above)' 'above.sin_cos()'
+try OcmStates src/ccsds/ocm.rs 'let mu = self.given_mu;' 'let mu = self.mu;'
+try OcmStates src/ccsds/ocm.rs '(size / (1.0 - (ex * ex + ey * ey)), Anomaly::True)' '(size / (1.0 - ex * ex - ey * ey), Anomaly::True)'
+try OcmStates src/ccsds/ocm.rs 'if sense < 0.0 { return Err' 'if false { return Err'
+
+# what is missing, repeated or out of place in ephemeris files and messages
+m=src/ephemeris/oem.rs
+try EphemerisFile $m "if self.block.is_some() { self.end_data()?; }" "if self.draft.is_some() { self.end_data()?; }"
+try EphemerisFile $m "(self.matrix, self.in_covariance) = (None, false);" "self.matrix = None;"
+try EphemerisFile $m "if k > 5 && without_acceleration { 0.0 }" "if k > 5 { 0.0 }"
+try EphemerisFile $m "if j <= i { f64::NAN } else { 0.0 }" "f64::NAN"
+try EphemerisFile src/ephemeris/oem_writer.rs 'if v.is_nan() { return Err(format!("{name} is missing")); }' ''
+m=src/ephemeris/cpf.rs
+try EphemerisFile $m "if !known { continue; }" 'if !known { return Err("unknown".into()); }'
+try EphemerisFile $m "series.iter().position(|s| s.id == header.ilrs_id)" "(!series.is_empty()).then_some(0)"
+try EphemerisFile $m "series.iter_mut().find(|s| s.id == header.ilrs_id)?" "series.last_mut()?"
+try EphemerisFile $m "self.file.satellites.iter().find(|s| s.id == self.header.ilrs_id)" "self.file.satellites.first()"
+m=src/ephemeris/stk.rs
+try EphemerisFile $m "if self.announced == Some(self.count) { return Some(()); }" ""
+try EphemerisFile $m "Part::States(rows) if reader.begun &&" "Part::States(rows) if reader.count > 0 &&"
+try EphemerisFile $m "*row = vector(&fields[3 * k + 1..3 * k + 4], self.unit)?;" "*row = vector(&fields[3 * k + 1..3 * k + 4], self.unit).unwrap_or_default();"
+m=src/ephemeris/iirv.rs
+try EphemerisFile $m "match (n..6).find_map(" "match (n..=n).find_map("
+try EphemerisFile $m "line.char_indices().rev().nth(2).ok_or(())?" "line.char_indices().rev().nth(2).unwrap_or((0, ' '))"
+try EphemerisFile $m "sum.parse::<i32>().map_err(|_| ())? as i64 != checksum(text)" "sum.parse::<i32>().is_ok_and(|s| s as i64 != checksum(text))"
+try EphemerisFile $m "short |= n == 0 && vectors.len() == 1 && " "short |= n == 0 && "
+try EphemerisFile $m "source: old.source, originator: old.originator.clone(), ..own.clone()" "source: old.source, ..own.clone()"
+try EphemerisFile $m "find(|o| o.0 == vector)" "find(|o| o.0 >= vector)"
+try EphemerisFile $m "after[1..].chars().take(4).collect()" "after[1..].into()"
+try EphemerisFile $m "read_first(first).filter(|s| s.routing.len() == 4)" "read_first(first)"
+CASES="30 0 AEM"
+m=src/ccsds/aem.rs
+try Ccsds $m "None if rate => return Ok(true)," 'None if rate => return Err("no place".into()),'
+try Ccsds $m "let Some(order) = layout.order else { return Ok(true) };" 'let order = layout.order.ok_or("no order")?;'
+try Ccsds $m "        (self.epochs, self.values) = Default::default();" ""
+try Ccsds $m "closed: !before.series.epochs.is_empty()" "closed: false"
+CASES="30 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "for k in INERTIA { if p.get(k).is_none() { p.set(k, Value::Number(0.0)); } }" ""
+try Ccsds $m "m.set(\"MAN_BEGIN_TIME\", Value::Number(0.0));" ""
+try Ccsds $m "(Some(Block::new(&DETERMINATION)), Vec::new())" "(Some(Block::new(&DETERMINATION)), std::mem::take(&mut self.sensors))"
+try Ccsds $m "if INERTIA.iter().any(|k| p.get(k).is_some()) { p.require(&INERTIA)?; }" ""
+try Ccsds $m "words(line).nth(fields.len())" "words(line).nth(fields.len() + 1)"
+try Ccsds $m "self.histories[part].last().filter(|_| part == 0).cloned()" "None"
+CASES="30 0 OCM"
+m=src/ccsds/ocm.rs
+try Ccsds $m "self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned()" "self.histories[part].last().cloned()"
+try Ccsds $m "is_some_and(|f| f.kind != Spacecraft) { history.metadata.clear(\"DC_BODY_FRAME\"); }" "is_some_and(|_| false) { history.metadata.clear(\"DC_BODY_FRAME\"); }"
+try Ccsds $m "for h in all { plan(part, &h.metadata)?; }" "for h in all { if part == 2 { plan(part, &h.metadata)?; } }"
+CASES="30 0 APM"
+m=src/ccsds/apm.rs
+try Ccsds $m "None => block.notes.closed = closed," "None => {}"
+try Ccsds $m "epoch: self.epoch.ok_or" "epoch: self.epoch.take().ok_or"
+try Ccsds $m "maneuvers: self.maneuvers.clone()" "maneuvers: std::mem::take(&mut self.maneuvers)"
+try Ccsds $m "out.required(s, names)?; break;" "out.others(s, names); break;"
+CASES="30 0 CDM"
+m=src/ccsds/cdm.rs
+try Ccsds $m "relative.set(\"MISS_DISTANCE\", Value::Number(0.0));" ""
+try Ccsds $m "if user.is_some() { for o in &mut self.objects { o.user = user.clone(); } }" "if user.is_some() { for o in &mut self.objects { if o.user.is_none() { o.user = user.clone(); } } }"
+CASES="30 0 NDM"
+try Ccsds src/ccsds/ndm.rs "if bytes.iter().all(|b| *b <= b' ') { return Ok(Self::default()); }" ""
+CASES="30 0 TDM"
+m=src/ccsds/tdm.rs
+try Ccsds $m "(self.comments, self.pending) = (Comments::default(), None);" "self.pending = None;"
+try Ccsds $m "(self.kinds, self.epochs, self.values) = Default::default();" ""
+CASES="30 0 OCM"
+try Ccsds src/ccsds/ocm.rs "let any_trajectory = open.is_some() || " "let any_trajectory = "
+try Ccsds src/ccsds/ocm.rs "open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;" ""
+CASES="30 0 CDM"
+try Ccsds src/ccsds/block.rs "if !context.known && !plain {" "if false {"
+unset CASES
+CASES="400 4"
+m=src/measurements/correction/wind_up.rs
+try WindUp $m "passage.steps[..1]" "passage.steps[..0]"
+try WindUp $m "case.observer.clock.correct(passage.dates[1])" "passage.dates[1]"
+try WindUp $m "[self.other.at(other, &[])?, self.own.at(own, &[])?]" "[self.own.at(own, &[])?, self.other.at(other, &[])?]"
+try WindUp $m "dipoles, self.angle()" "dipoles, 0.0"
+try WindUp $m "self.angle() / TWO_PI" "self.angle() / 6.28319"
+try WindUp src/measurements/correction.rs "Self::Antennas(..) | Self::WindUp(_), Kind" "Self::Antennas(..), Kind"
+try WindUp src/measurements/correction/ends.rs "Self::WindUp(_) => matches!(sort, Sort::Cycles(_))" "Self::WindUp(_) => true"
+m=src/measurements/correction/links.rs
+try WindUp $m "&sender(satellite.date)?)? }" "&sender(ends[0].date)?)? }"
+try WindUp $m "turning.between(ends, given[0], given[1])" "turning.between(ends, given[1], given[0])"
+unset CASES
+m=src/random.rs
+CASES=20
+try Random $m "words[i - n] as i32 as i64" "words[i - n] as i64"
+try Random $m "(l >> 30)" "(l >> 29)"
+try Random $m "seed.len().min(WORDS)" "seed.len().min(WORDS - 1)"
+try Random $m "z0 ^ z1 ^ z1 << 9" "z0 ^ z1 ^ z1 << 8"
+try Random $m "v[second] &= 0x8000_0000;" "v[second] &= 0x7fff_ffff;"
+try Random $m "(high as u64) << 26" "(high as u64) << 25"
+try Random $m "self.spare = Some(size * sin);" ""
+try Random $m "Some(size * sin)" "Some(size * cos)"
+try Random $m "if left <= small {" "if left < small {"
+try Random $m "if r == 0 || order" "if order"
+try Random $m "< -small)" "< 0.0)"
+try Random $m "c[row * n + own] * c[row * n + own] * inverse_square" "e * e"
+try Random $m "> c[order[most] * (n + 1)]" ">= c[order[most] * (n + 1)]"
+try Random $m "for k in 0..n { b.swap(r * n + k, most * n + k); }" ""
+try Random $m ".take(self.rank)" ".take(self.size())"
+try Random $m "fold(mean, |sum, (r, x)| sum + r * x)" "fold(0.0, |sum, (r, x)| sum + r * x) + mean"
+CASES=400
+m=src/measurements/generation.rs
+try Generation $m "{ *v += error; }" "{ *v -= error; }"
+try Generation $m "turns.sort_by_key(|t| t.0);" ""
+try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
+try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
 exit $missed

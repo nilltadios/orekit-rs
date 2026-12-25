@@ -1,7 +1,7 @@
 //! Batch least squares with mean elements, as `BatchLSEstimator` with a `DSSTPropagatorBuilder`.
 use super::batch::{search, Fit, Limits, Method, Sight, Way};
 use super::mean::{attraction, guess, scales};
-use super::{Estimate, Guess, Observation, Unfit};
+use super::{Estimate, Guess, Measurement, Observation, Unfit};
 use crate::dsst::{times, Averaged, Forces, Kind, Passing, State};
 use crate::frames::Earth;
 use crate::math::matrix::inverse;
@@ -27,56 +27,67 @@ pub struct MeanOrbits<'a> {
 }
 
 /// Finds the elements that fit the observations best, starting from a first guess with the mean longitude argument. As in Orekit, one attraction of the Earth counts for all forces and for the orbit, see F286 in docs/UPSTREAM-FINDINGS.md.
-pub fn fit_mean(orbits: &MeanOrbits, start: Epoch, guess: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
+pub fn fit_mean(orbits: &MeanOrbits, start: Epoch, state: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
     if !orbits.forces.have_derivatives(orbits.parameters) { return Err(Unfit::Propagation(Failure::NoDerivatives)); }
-    search(Course { orbits, averaged: None }, start, guess, observations, method, limits)
+    let MeanOrbits { forces, scale, parameters, others, .. } = orbits;
+    // Orekit also keeps the eccentricity's components within 1, but refuses such orbits
+    let limits_of = |i: usize| if i == 0 { [0.0, f64::INFINITY] } else { [f64::NEG_INFINITY, f64::INFINITY] };
+    let elements = state.iter().zip(scales(state, forces.mu, *scale)).enumerate().map(|(i, (&value, scale))| Guess { limits: limits_of(i), ..Guess::new(value, scale) });
+    let unknowns = elements.chain(parameters.iter().filter_map(|&p| guess(forces, p))).chain(others.iter().copied()).collect();
+    let measurements: Vec<Measurement> = observations.iter().map(Measurement::One).collect();
+    search(Course { orbits, start, mass: state[6], observations, averaged: None }, unknowns, start, &measurements, method, limits)
 }
 
 /// The equations stay from one evaluation to the next.
-struct Course<'a> { orbits: &'a MeanOrbits<'a>, averaged: Option<Averaged<'a>> }
-
-struct Seen<'s> { earth: &'s Earth, mu: f64, at: Passing<'s> }
+struct Course<'a> { orbits: &'a MeanOrbits<'a>, start: Epoch, mass: f64, observations: &'a [Observation<'a>], averaged: Option<Averaged<'a>> }
 
 impl Way for Course<'_> {
-    fn unknowns(&self, state: &State) -> Vec<Guess> {
-        let MeanOrbits { forces, scale, parameters, others, .. } = self.orbits;
-        // Orekit also keeps the eccentricity's components within 1, but refuses such orbits
-        let limits = |i: usize| if i == 0 { [0.0, f64::INFINITY] } else { [f64::NEG_INFINITY, f64::INFINITY] };
-        let elements = state.iter().zip(scales(state, forces.mu, *scale)).enumerate().map(|(i, (&value, scale))| Guess { limits: limits(i), ..Guess::new(value, scale) });
-        elements.chain(parameters.iter().filter_map(|&p| guess(forces, p))).chain(others.iter().copied()).collect()
-    }
-
-    fn coefficients(&self) -> usize { self.orbits.parameters.len() }
-
-    fn follow(&mut self, state: &State, coefficients: &[f64], start: Epoch, ends: [Epoch; 2], dates: &[Epoch], see: &mut dyn FnMut(usize, &dyn Sight)) -> Result<(), Failure> {
+    fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Option<Sight>)) -> Result<(), Unfit> {
+        let (state, start, observations) = (self.state(values), self.start, self.observations);
+        let (coefficients, others) = values[6..].split_at(self.orbits.parameters.len());
+        let dates: Vec<Epoch> = next.iter().map(|n| n.0).collect();
         let &MeanOrbits { earth, forces, ref steps, given, kind, parameters, .. } = self.orbits;
         let mut averaged = self.averaged.take().unwrap_or_else(|| {
             let mu = attraction(&forces);
-            Averaged::with(Forces { mu, ..forces }, Some(mu), start, state)
+            Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)
         });
         for (&p, &value) in parameters.iter().zip(coefficients) { averaged.set(p, value); }
         let mu = averaged.mu();
-        self.averaged = Some(averaged.follow([given, kind], start, state, ends, parameters, steps, dates, |k, at| see(k, &Seen { earth, mu, at }))?);
+        let averaged = averaged.follow([given, kind], start, &state, ends, parameters, steps, &dates, |k, at| {
+            let o = &observations[next[k].1];
+            let Some(estimate) = estimate(earth, mu, &at, o, others) else { return see(k, None) };
+            let changes: Vec<_> = (0..6 + coefficients.len()).map(|c| at.change(c)).collect();
+            let partials = |_: usize, j: usize, tell: &mut dyn FnMut(usize, f64)| {
+                for (c, &[change, rate]) in changes.iter().enumerate() { tell(c, estimate.along(j, change, rate)); }
+                for i in 0..others.len() { tell(changes.len() + i, estimate.by_number(o, j, i)); }
+            };
+            see(k, Some(Sight { when: estimate.when(at.date), values: vec![estimate.value], partials: &partials }));
+        });
+        self.averaged = Some(averaged.map_err(Unfit::Propagation)?);
         Ok(())
+    }
+
+    fn split(&self, mut values: Vec<f64>) -> (Vec<State>, Vec<f64>) {
+        let state = self.state(&values);
+        (vec![state], values.split_off(6))
     }
 }
 
-impl Sight for Seen<'_> {
-    fn date(&self) -> Epoch { self.at.date }
+impl Course<'_> {
+    fn state(&self, values: &[f64]) -> State { std::array::from_fn(|i| if i < 6 { values[i] } else { self.mass }) }
+}
 
-    fn estimate(&self, o: &Observation, others: &[f64]) -> Option<Estimate> {
-        let six = |y: &State| std::array::from_fn(|i| y[i]);
-        let orbit = Orbit::with_rates(Variables::Equinoctial(Anomaly::Mean), six(&self.at.state), six(&self.at.rates), self.mu)?;
-        let o = o.with(others);
-        let mut e = o.quantity.estimate(self.earth, &Satellite::moving(&orbit, self.at.date, o.clock)?, o.date, o.corrections, o.chosen())?;
-        e.value = o.biased(e.value, others);
-        // where the satellite was when it sent or returned the signal
-        let there = e.steps.iter().filter(|&&dt| dt != 0.0).try_fold(orbit, |orbit, &dt| orbit.shifted(dt))?;
-        e.slopes = times(&e.slopes, &inverse(&there.jacobian(Variables::Equinoctial(Anomaly::Mean))?, 0.0)?);
-        Some(e)
-    }
-
-    fn change(&self, c: usize) -> [[f64; 6]; 2] { self.at.change(c) }
+/// What should be observed when the satellite is there. `None` if the signal cannot be followed.
+fn estimate(earth: &Earth, mu: f64, at: &Passing, o: &Observation, others: &[f64]) -> Option<Estimate> {
+    let six = |y: &State| std::array::from_fn(|i| y[i]);
+    let orbit = Orbit::with_rates(Variables::Equinoctial(Anomaly::Mean), six(&at.state), six(&at.rates), mu)?;
+    let o = o.with(others);
+    let mut e = o.quantity.estimate(earth, &Satellite::moving(&orbit, at.date, o.clock)?, o.date, o.corrections, o.chosen())?;
+    e.value = o.biased(e.value, others);
+    // where the satellite was when it sent or returned the signal
+    let there = e.steps.iter().filter(|&&dt| dt != 0.0).try_fold(orbit, |orbit, &dt| orbit.shifted(dt))?;
+    e.slopes = times(&e.slopes, &inverse(&there.jacobian(Variables::Equinoctial(Anomaly::Mean))?, 0.0)?);
+    Some(e)
 }
 
 #[cfg(test)]
@@ -99,13 +110,13 @@ mod tests {
         let observations: Vec<Observation> = (0..50).map(|i| {
             let dt = 800.0 * i as f64;
             let p = Equinoctial::new(truth, Anomaly::Mean).shifted(mu, dt).position_velocity(mu).0;
-            Observation { quantity: Quantity::Position, date: start.shifted(dt), value: [p.x, p.y, p.z, 0.0, 0.0, 0.0], sigma: [1.0; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
+            Observation { quantity: Quantity::Position, date: start.shifted(dt), value: [p.x, p.y, p.z, 0.0, 0.0, 0.0], sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
         }).collect();
         let guess = [4.2001e7, 1.01e-3, 0.99e-3, 0.30001, 0.2, 1e-5, 500.0];
         for method in [Method::GaussNewton, Method::LevenbergMarquardt] {
             let found = fit_mean(&orbits, start, &guess, &observations, method, Limits { threshold: 1e-3, iterations: 20, evaluations: 50 }).unwrap();
-            assert!((found.state[0] - truth[0]).abs() < 1e-2 && (found.parameters[0] / mu - 1.0).abs() < 1e-9 && found.rms < 1e-3, "{found:?}");
-            assert_eq!(found.state[6], guess[6]);
+            assert!((found.states[0][0] - truth[0]).abs() < 1e-2 && (found.parameters[0] / mu - 1.0).abs() < 1e-9 && found.rms < 1e-3, "{found:?}");
+            assert_eq!(found.states[0][6], guess[6]);
         }
     }
 }

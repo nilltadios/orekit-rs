@@ -13,6 +13,13 @@ use std::f64::consts::FRAC_PI_2;
 #[derive(Clone, Debug)]
 pub struct FieldOfView { boundary: Boundary, lines: Result<Vec<Vec<Edge>>, Unresolved>, cap: Cap, margin: f64 }
 
+impl PartialEq for FieldOfView {
+    fn eq(&self, other: &Self) -> bool {
+        self.margin == other.margin && self.cap == other.cap && self.region().tolerance() == other.region().tolerance()
+            && self.region().numbers() == other.region().numbers()
+    }
+}
+
 /// What is up to an angle away from the plane through the center and an axis.
 fn wedge(center: Vector3, axis: Vector3, half: f64, tolerance: f64) -> Result<Region, Unresolved> {
     if half > FRAC_PI_2 || axis.norm() == 0.0 { return Err(Unresolved); }
@@ -33,7 +40,7 @@ fn points(line: &[Edge], step: f64) -> Vec<Vector3> {
 impl FieldOfView {
     pub fn new(region: &Region, margin: f64) -> Result<Self, Unresolved> { Self::with_cap(region, region.cap()?, margin) }
 
-    fn with_cap(region: &Region, cap: Cap, margin: f64) -> Result<Self, Unresolved> {
+    pub(crate) fn with_cap(region: &Region, cap: Cap, margin: f64) -> Result<Self, Unresolved> {
         let boundary = region.boundary()?;
         Ok(Self { lines: boundary.loops(), boundary, cap, margin })
     }

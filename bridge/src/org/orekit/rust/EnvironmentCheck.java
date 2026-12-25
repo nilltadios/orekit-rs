@@ -3,6 +3,7 @@ package org.orekit.rust;
 import java.lang.foreign.*;
 import java.util.*;
 import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 import org.hipparchus.util.FastMath;
 import org.orekit.bodies.GeodeticPoint;
 import org.orekit.time.*;
@@ -93,6 +94,12 @@ final class EnvironmentCheck {
         if (finite == 0) bad++;
         failures += bad;
         System.out.printf("%-4s %s: %,d values, %,d differ%s%n", bad == 0 ? "PASS" : "FAIL", name, values, bad, first);
+    }
+
+    /** The same on all cores, for slow models of Orekit that can be used by several threads. */
+    void compareInParallel(String name, int n, MemorySegment got, IntFunction<double[]> want) {
+        double[][] all = IntStream.range(0, n).parallel().mapToObj(want).toArray(double[][]::new);
+        compare(name, n, got, i -> all[i]);
     }
 
     void expect(String name, boolean good) {

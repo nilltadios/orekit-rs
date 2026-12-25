@@ -221,6 +221,8 @@ public final class RustForces {
         public static More of(RustManeuvers.Law law, List<Force> forces) {
             return new More(RustEvents.code(law(law), forces));
         }
+        /** With laws that can follow each other, for one propagation. The detectors of the propagation and its manoeuvres with {@code Law.SATELLITE} see their attitude too. */
+        public static More of(RustGuidance guidance, List<Force> forces) { return new More(RustEvents.code(-1, guidance.code, forces)); }
         /** Without panels. */
         public static More of(List<Force> forces) { return of(new RustManeuvers.Law(0, Rotation.IDENTITY), forces); }
     }
@@ -235,9 +237,14 @@ public final class RustForces {
         public static final Search LIMBS = new Search(60, 1e-7), CONE = LIMBS, CYLINDER = new Search(100, 1e-7);
     }
 
+    private static int count(More forces) {
+        if (forces.code[0] == -1) throw new IllegalArgumentException("only for a satellite with one simple law");
+        return (int) forces.code[5];
+    }
+
     /** Acceleration by each force (second index) of each state (x, y, z, vx, vy, vz, mass) in GCRF. */
     public static Vector3D[][] accelerations(RustContext c, RustPropagation.Settings set, More forces, List<AbsoluteDate> dates, double[][] states) {
-        int n = states.length, m = (int) forces.code[5];
+        int n = states.length, m = count(forces);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(24L * n * m, 8);
             long status = (long) ACCELERATIONS.invokeExact(c.handle, RustPropagation.write(arena, set.with(List.of(forces))), (long) n, RustTles.epochs(arena, dates), rows(arena, states, 7), out);
@@ -253,7 +260,7 @@ public final class RustForces {
      * acceleration, and then 3 for each parameter. NaN where they are not known.
      */
     public static double[][][] derivatives(RustContext c, RustPropagation.Settings set, More forces, List<AbsoluteDate> dates, double[][] states, List<RustPartials.Parameter> parameters) {
-        int n = states.length, m = (int) forces.code[5], size = 18 + 3 * parameters.size();
+        int n = states.length, m = count(forces), size = 18 + 3 * parameters.size();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(8L * size * n * m, 8);
             long status = (long) DERIVATIVES.invokeExact(c.handle, RustPropagation.write(arena, set.with(List.of(forces))), (long) n, RustTles.epochs(arena, dates), rows(arena, states, 7),

@@ -48,8 +48,9 @@ public final class EarthFramesBench {
                 SplittableRandom r = new SplittableRandom(1);
                 PVCoordinates[] states = new PVCoordinates[n];
                 MemorySegment in = arena.allocate(JAVA_DOUBLE, 9L * n);
-                for (int i = 0; i < n; i++) {
-                    states[i] = LofParity.state(r, i, accelerated);
+                for (int i = 0, k = 0; i < n; i++) {
+                    // Orekit has no local frame for a satellite that moves straight up
+                    do states[i] = LofParity.state(r, k++, accelerated); while (states[i].getMomentum().getNorm() == 0);
                     var s = new org.hipparchus.geometry.euclidean.threed.Vector3D[] {states[i].getPosition(), states[i].getVelocity(), states[i].getAcceleration()};
                     for (int j = 0; j < 9; j++) in.setAtIndex(JAVA_DOUBLE, 9L * i + j, s[j / 3].toArray()[j % 3]);
                 }

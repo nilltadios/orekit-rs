@@ -36,7 +36,7 @@ public final class RustEarthModels {
         /** Names of the files. */
         public static final String[] FILES = {"pres_gd_a1.dat", "pres_gd_a2.dat", "pres_gd_a3.dat", "vapr_gd_a1.dat", "vapr_gd_a2.dat", "vapr_gd_a3.dat", "tmpm_gd_a1.dat", "tmpm_gd_a2.dat", "tmpm_gd_a3.dat",
             "lamd_gd_a1.dat", "lamd_gd_a2.dat", "lamd_gd_a3.dat", "alfm_gd_a1.dat", "alfm_gd_a2.dat", "alfm_gd_a3.dat", "hreflev.dat", "p834_mf_coeff_v1.txt"};
-        private final MemorySegment handle;
+        final MemorySegment handle;
 
         /** With the contents of FILES. */
         public Itu(byte[][] files) throws IOException {
@@ -66,7 +66,7 @@ public final class RustEarthModels {
 
     /** A table of delays by altitude and elevation, as in FixedTroposphericDelay. */
     public static final class Table implements AutoCloseable {
-        private final MemorySegment handle;
+        final MemorySegment handle;
 
         public Table(byte[] text) throws IOException {
             try (Arena arena = Arena.ofConfined()) { handle = (MemorySegment) TABLE_NEW.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length); } catch (Throwable t) { throw wrap(t); }

@@ -2,13 +2,14 @@
 use super::partials::{fixed_by, turn, Frozen, Inertial};
 use super::{wrapped, Broadcast};
 use crate::analytical::Rejected;
-use crate::frames::Earth;
+use crate::frames::{Earth, Spin};
 use crate::math::fast::{atan2, hypot, sin_cos};
 use crate::math::gradient::Gradient;
 use crate::math::lanes::Lanes;
 use crate::math::matrix::least_squares;
 use crate::math::Vector3;
 use crate::orbits::{convert_anomaly, Anomaly, Orbit};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::array::from_fn;
 
@@ -24,6 +25,27 @@ impl Orbiting {
         let [[x, y, z, vx, vy, vz]] = self.message.states_with(self.mu, Lanes([date.since(self.message.toe.date)]));
         (Vector3::new(x, y, z), Vector3::new(vx, vy, vz))
     }
+
+    /// The orbit at a date, in the frame to which `to_inertial` leads from the Earth-fixed one.
+    pub(crate) fn orbit_at(&self, date: Epoch, to_inertial: &Spin) -> Option<Orbit> { self.orbit_of(self.motion_at(date, to_inertial)) }
+
+    /// Position and velocity there.
+    pub(crate) fn motion_at(&self, date: Epoch, to_inertial: &Spin) -> (Vector3, Vector3) {
+        let (p, v) = self.at(date);
+        to_inertial.position_velocity(p, v)
+    }
+
+    /// The orbit with this position and velocity.
+    pub(crate) fn orbit_of(&self, (p, v): (Vector3, Vector3)) -> Option<Orbit> {
+        // Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
+        Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, Vector3::ZERO, self.mu).filter(|o| {
+            let [a, e, ..] = o.values;
+            a > 0.0 || o.angle(Anomaly::Mean).is_some_and(|(m, _)| !convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan())
+        })
+    }
+
+    /// Other elements with the same corrections, reference date and clock, so that the satellite has the position and velocity of this orbit; see finding F266 for the date at which it has them.
+    pub fn through(mut self, date: Epoch, orbit: &Orbit, frame: Inertial, earth: &Earth) -> Result<Self, Rejected> { self.refit(date, orbit, frame, earth).map(|()| self) }
 
     /// Takes elements for this state with the corrections of the message. The reference date stays, and as in Orekit (finding F266) the
     /// satellite comes to the position and velocity then, not at the date of the state.

@@ -12,8 +12,11 @@ pub mod attitude;
 pub mod clock;
 mod clock_writer;
 pub mod combination;
+pub mod custom;
 mod date;
 pub mod dop;
+pub mod factory;
+pub mod frames;
 pub mod glonass;
 #[cfg(test)]
 mod file_tests;
@@ -122,6 +125,9 @@ pub struct Messages {
     pub broadcasts: Vec<Broadcast>,
     pub glonass: Vec<StateMessage>,
     pub sbas: Vec<StateMessage>,
+    /// The RINEX file ends within its last message. What it does not say has values of Orekit there, not of the satellite: an orbit of 26,000 km, 56 degrees inclination and
+    /// almost no eccentricity, and 0 for most others (finding F32).
+    pub unfinished: bool,
 }
 
 /// Lines ending in LF, CR or both.

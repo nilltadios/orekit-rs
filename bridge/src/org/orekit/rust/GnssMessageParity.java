@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.regex.*;
+import java.util.stream.IntStream;
 import org.orekit.data.DataContext;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
@@ -152,6 +153,12 @@ public final class GnssMessageParity {
 
     static boolean same(double a, double b) { return Double.doubleToLongBits(a) == Double.doubleToLongBits(b); }
 
+    /** The names of the Rust side for what Orekit does not read. */
+    static String why(OrekitException e) {
+        return e.getSpecifier() == OrekitMessages.END_OF_ENCODED_MESSAGE ? "END" : e.getSpecifier() == OrekitMessages.UNKNOWN_ENCODED_MESSAGE_NUMBER ? "UNKNOWN"
+            : e.getSpecifier() == OrekitMessages.TOO_LARGE_DATA_TYPE ? "TOO_MANY_SIGNALS" : e.toString();
+    }
+
     static void compare(boolean igs, byte[] bytes) throws Exception {
         double[] want = null;
         long[][] orbit = {null};
@@ -162,10 +169,12 @@ public final class GnssMessageParity {
             List<Integer> all = List.of(0);
             // the Earth-fixed frame, slow to make, is not part of the contents
             want = values((igs ? new IgsSsrMessagesParser(all, scales, gcrf, gcrf) : new RtcmMessagesParser(all, scales, gcrf, gcrf)).parse(encoded, false), orbit);
-        } catch (OrekitException e) {
-            why = e.getSpecifier() == OrekitMessages.END_OF_ENCODED_MESSAGE ? "END" : e.getSpecifier() == OrekitMessages.UNKNOWN_ENCODED_MESSAGE_NUMBER ? "UNKNOWN"
-                : e.getSpecifier() == OrekitMessages.TOO_LARGE_DATA_TYPE ? "TOO_MANY_SIGNALS" : e.toString();
-        } catch (NullPointerException e) { why = "no data"; }
+        } catch (OrekitException e) { why = why(e); } catch (NullPointerException e) { why = "no data"; }
+        compare(igs, bytes, want, orbit[0], why);
+    }
+
+    /** Compares a message with what Orekit reads from it, or with why it does not. */
+    static void compare(boolean igs, byte[] bytes, double[] want, long[] orbit, String why) {
         RustGnssMessages.Message got = null;
         String reason = null;
         long[] words = null;
@@ -190,18 +199,18 @@ public final class GnssMessageParity {
         else if (why != null) { switch (why) { case "END" -> cut++; case "UNKNOWN" -> unknown++; default -> crowded++; } }
         else {
             whole++;
-            if (want.length != got.values().length || (orbit[0] == null) != (words == null)) where = want.length + " and " + got.values().length + " values";
+            if (want.length != got.values().length || (orbit == null) != (words == null)) where = want.length + " and " + got.values().length + " values";
             else {
                 compared += want.length;
                 for (int i = 0; i < want.length; i++) if (!same(want[i], got.values()[i])) { where = "value " + i + ", " + want[i] + " and " + got.values()[i]; break; }
                 if (words != null) {
-                    compared += orbit[0].length;
-                    boolean state = orbit[0].length == 16, undated = state && orbit[0][2] == -0xFF;
-                    for (int i = 0; i < orbit[0].length; i++) {
+                    compared += orbit.length;
+                    boolean state = orbit.length == 16, undated = state && orbit[2] == -0xFF;
+                    for (int i = 0; i < orbit.length; i++) {
                         boolean date = state && (i == 1 || i == 2);
                         // the marks of dates that do not exist
                         if (undated && date) { if (i == 2 && words[2] >= 0) where = "there is a date"; continue; }
-                        long a = orbit[0][i], b = words[i];
+                        long a = orbit[i], b = words[i];
                         if (a != b && !(Double.isNaN(Double.longBitsToDouble(a)) && Double.isNaN(Double.longBitsToDouble(b)))) { where = "word " + i + " of the orbit, " + Double.longBitsToDouble(a) + " and " + Double.longBitsToDouble(b); break; }
                     }
                 }
@@ -279,19 +288,150 @@ public final class GnssMessageParity {
         report("messages of Orekit's tests");
     }
 
+    /** A frame around a message. */
+    static byte[] frame(byte[] message) {
+        byte[] f = new byte[message.length + 6];
+        put(f, 0, 8, 0xD3);
+        put(f, 14, 10, message.length);
+        System.arraycopy(message, 0, f, 3, message.length);
+        return checked(f);
+    }
+
+    /** With the right checksum at its end. */
+    static byte[] checked(byte[] f) {
+        int crc = 0;
+        for (int i = 0; i < f.length - 3; i++) {
+            crc ^= (f[i] & 0xFF) << 16;
+            for (int j = 0; j < 8; j++) { crc <<= 1; if ((crc & 0x1000000) != 0) crc ^= 0x1864CFB; }
+        }
+        put(f, 8 * f.length - 24, 24, crc);
+        return f;
+    }
+
+    /** A message that is mostly whole. */
+    static byte[] message(SplittableRandom r, boolean igs) {
+        int[] kind = igs || r.nextInt(3) == 0 ? CORRECTIONS : r.nextBoolean() ? EPHEMERIDES : OBSERVATIONS;
+        byte[] bytes = new byte[kind == EPHEMERIDES ? 64 : r.nextInt(5) == 0 ? 1023 : 600 + r.nextInt(424)];
+        r.nextBytes(bytes);
+        if (igs) { put(bytes, 0, 12, 4076); put(bytes, 15, 8, 20 * r.nextInt(1, 7) + r.nextInt(1, 8)); put(bytes, 72, 4, 0); return bytes; }
+        put(bytes, 0, 12, kind[r.nextInt(kind.length)]);
+        if (kind == CORRECTIONS) put(bytes, 62, 2, 0);
+        if (kind == OBSERVATIONS) { put(bytes, 73, 64, few(r, 64, 8)); put(bytes, 137, 32, few(r, 32, 3)); }
+        return bytes;
+    }
+
+    /** Streams with whole and damaged frames and other bytes between them, in pieces of any size. */
+    static void frames(int passes) throws Exception {
+        SplittableRandom r = new SplittableRandom(17);
+        record Found(double[] values, long[] orbit) { }
+        int frames = 0, given = 0, stopped = 0;
+        long size = 0;
+        for (int k = 0; k < passes; k++) {
+            boolean igs = r.nextInt(3) == 0, ignore = r.nextInt(3) > 0;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            // the longest are longer than Orekit's buffer of 16384 bytes
+            for (int i = r.nextInt(4) == 0 ? r.nextInt(80) : r.nextInt(12); i > 0; i--) {
+                byte[] f = frame(message(r, igs));
+                switch (r.nextInt(20)) {
+                    // one bit is wrong, also of the length or the checksum
+                    case 0, 1 -> { int at = r.nextInt(3) == 0 ? r.nextInt(24) : r.nextInt(8 * f.length); f[at / 8] ^= (byte) (0x80 >> at % 8); }
+                    case 2 -> f = Arrays.copyOf(f, r.nextInt(f.length));
+                    case 3 -> f = Arrays.copyOfRange(f, r.nextInt(f.length), f.length);
+                    case 4 -> { f = new byte[r.nextInt(300)]; r.nextBytes(f); }
+                    // many starts of frames
+                    case 5 -> { f = new byte[r.nextInt(300)]; for (int j = 0; j < f.length; j++) f[j] = (byte) (r.nextInt(3) == 0 ? 0xD3 : r.nextInt(3)); }
+                    // the start of a longer frame just before a good one
+                    case 6 -> out.write(new byte[] {(byte) 0xD3, (byte) r.nextInt(256), (byte) r.nextInt(256)});
+                    // bits without meaning are not 0
+                    case 7, 8 -> { put(f, 8, 6, r.nextInt(64)); checked(f); }
+                    // a type that Orekit does not know, or not in this place
+                    case 9 -> { if (ignore || r.nextInt(5) == 0) { put(f, 24, 12, igs ? 4076 : r.nextInt(4096)); if (igs) put(f, 39, 8, r.nextInt(256)); checked(f); } }
+                    // a frame around one, which is found if the outer one is damaged
+                    case 10 -> { byte[] inner = message(r, igs); if (inner.length < 1000) { f = frame(frame(inner)); if (!ignore || r.nextInt(4) > 0) f[f.length - 1] ^= 1; } }
+                    case 11 -> { if (r.nextInt(6) == 0) f = frame(new byte[r.nextInt(3)]); }
+                    default -> { }
+                }
+                out.write(f);
+            }
+            byte[] stream = out.toByteArray();
+            size += stream.length;
+            int[] wanted = igs || r.nextInt(3) > 0 ? new int[] {0} : new int[] {1019, OBSERVATIONS[r.nextInt(6)], CORRECTIONS[r.nextInt(9)]};
+            List<Found> found = new ArrayList<>();
+            Map<Integer, org.orekit.gnss.metric.ntrip.MessageObserver> observers = new HashMap<>();
+            for (int number : wanted) observers.put(number, (mountPoint, message) -> {
+                long[][] orbit = {null};
+                try { found.add(new Found(values(message, orbit), orbit[0])); } catch (Exception e) { throw new IllegalStateException(e); }
+            });
+            String why = null;
+            int most = List.of(1, 5, 100, 1500, 20000).get(r.nextInt(5));
+            try {
+                OrekitException e = CannedStream.read(stream, n -> r.nextInt(1, most + 1), igs ? org.orekit.gnss.metric.ntrip.Type.IGS_SSR : org.orekit.gnss.metric.ntrip.Type.RTCM, ignore, observers);
+                if (e != null) why = why(e);
+            } catch (NullPointerException e) { why = "no data"; }
+            // the same with the frames of Rust, up to the message where Orekit stops
+            RustGnssMessages.Frames reader = new RustGnssMessages.Frames();
+            int next = 0;
+            boolean ended = false;
+            for (int at = 0; at < stream.length && !ended;) {
+                int to = Math.min(stream.length, at + r.nextInt(1, 1 + List.of(1, 5, 100, 1500, 20000).get(r.nextInt(5))));
+                for (byte[] message : reader.add(Arrays.copyOfRange(stream, at, to))) {
+                    frames++;
+                    boolean known = true;
+                    try (Arena arena = Arena.ofConfined()) { RustGnssMessages.read(ctx, arena, igs, message, null); } catch (RustGnssMessages.MessageException e) { known = e.reason != RustGnssMessages.Reason.UNKNOWN; }
+                    if (!known && ignore) continue;
+                    int number = message.length < 2 ? -1 : (message[0] & 0xFF) << 4 | (message[1] & 0xFF) >> 4;
+                    if (known && number >= 0 && wanted[0] != 0 && Arrays.stream(wanted).noneMatch(w -> w == number)) continue;
+                    ended = next == found.size();
+                    if (ended) compare(igs, message, null, null, why == null ? "nothing in Orekit" : why);
+                    else { compare(igs, message, found.get(next).values, found.get(next).orbit, null); next++; }
+                    if (ended) break;
+                }
+                at = to;
+            }
+            compared++;
+            if (next != found.size() || ended != (why != null)) { if (differ++ < 3) System.out.println("  stream " + k + ": " + next + " messages of " + found.size() + ", " + why); }
+            int half = r.nextInt(stream.length + 1);
+            same(stream, List.of(Arrays.copyOf(stream, half), Arrays.copyOfRange(stream, half, stream.length)), "stream " + k);
+            given += found.size();
+            if (why != null) stopped++;
+        }
+        report(String.format("%,d streams in pieces, %.1f MB, with %,d frames, %,d messages for observers, %,d where Orekit stops", passes, size / 1e6, frames, given, stopped));
+    }
+
+    /** The messages in the frames of a stream, found in a plain way; at last the start of a frame that is not complete. */
+    static List<byte[]> plain(byte[] all) {
+        List<byte[]> messages = new ArrayList<>();
+        int at = 0;
+        while (at < all.length) {
+            if (all[at] != (byte) 0xD3) { at++; continue; }
+            int n = at + 3 > all.length ? 1 << 20 : (all[at + 1] & 3) << 8 | all[at + 2] & 0xFF;
+            if (at + 6 + n > all.length) break;
+            byte[] f = Arrays.copyOfRange(all, at, at + 6 + n);
+            if (!Arrays.equals(f, checked(f.clone()))) { at++; continue; }
+            messages.add(Arrays.copyOfRange(f, 3, 3 + n));
+            at += 6 + n;
+        }
+        messages.add(Arrays.copyOfRange(all, at, all.length));
+        return messages;
+    }
+
+    /** Compares the frames of Rust with these, also where Orekit has stopped. */
+    static void same(byte[] all, List<byte[]> pieces, String what) {
+        List<byte[]> want = plain(all), got = new ArrayList<>();
+        RustGnssMessages.Frames reader = new RustGnssMessages.Frames();
+        pieces.forEach(p -> got.addAll(reader.add(p)));
+        compared++;
+        if (got.size() != want.size() - 1 || reader.waiting() != want.getLast().length || !IntStream.range(0, got.size()).allMatch(i -> Arrays.equals(got.get(i), want.get(i)))) {
+            if (differ++ < 3) System.out.println("  " + what + ": " + got.size() + " and " + (want.size() - 1) + " frames, " + reader.waiting() + " and " + want.getLast().length + " bytes left");
+        }
+    }
+
     /** Frames in a recorded stream, by their checksums. */
     static void stream(Path file) throws Exception {
         byte[] all = Files.readAllBytes(file);
-        for (int at = 0; at + 6 < all.length; at++) {
-            if (all[at] != (byte) 0xD3) continue;
-            int n = (all[at + 1] & 3) << 8 | all[at + 2] & 0xFF, crc = 0;
-            if (at + 6 + n > all.length) continue;
-            for (int i = 0; i < n + 6; i++) {
-                crc ^= (all[at + i] & 0xFF) << 16;
-                for (int j = 0; j < 8; j++) { crc <<= 1; if ((crc & 0x1000000) != 0) crc ^= 0x1864CFB; }
-            }
-            if (crc == 0) compare(false, Arrays.copyOfRange(all, at + 3, at + 3 + n));
-        }
+        List<byte[]> messages = plain(all);
+        for (byte[] message : messages.subList(0, messages.size() - 1)) compare(false, message);
+        same(all, List.of(all), "recorded stream");
         report("stream of broadcast ephemerides");
     }
 
@@ -303,6 +443,7 @@ public final class GnssMessageParity {
         Path repo = Path.of(System.getProperty("orekit.repo"));
         tests(repo.resolve("src/test/java/org/orekit/gnss/metric/messages"));
         stream(repo.resolve("src/test/resources/gnss/ntrip/RTCM3EPH01.dat"));
+        frames(passes / 100);
         random("ephemerides", false, passes, 512, EPHEMERIDES);
         random("observations", false, passes, 7000, OBSERVATIONS);
         random("corrections of RTCM", false, passes / 10, 14000, CORRECTIONS);

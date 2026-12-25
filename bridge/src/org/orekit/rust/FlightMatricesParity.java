@@ -75,7 +75,7 @@ public final class FlightMatricesParity {
         boolean arrived = true;
         try { s.java().propagate(from, to); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) {
             // an early harvester computes its matrices on the way, and where it cannot, Orekit does not get further
-            boolean harvester = Stream.of(e.getStackTrace()).anyMatch(x -> x.getClassName().contains("MatricesHarvester"));
+            boolean harvester = Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(t -> Stream.of(t.getStackTrace())).anyMatch(x -> x.getClassName().contains("MatricesHarvester"));
             if (harvester || ImpulseParity.attitude(ImpulseParity.cause(e))) throw new NoAttitude();
             if (EventParity.ONE >= 0) e.printStackTrace();
             arrived = false;

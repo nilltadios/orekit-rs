@@ -70,6 +70,10 @@ impl<'a> Course<'a> {
         let k = self.oldest;
         (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing, sky }), self.rough.map(|_| Sky::new(date)));
         self.oldest = (k + 1) % self.recent.len();
+        // Orekit computes the attitude of every state, even if no event needs one
+        let view = self.look(k, false);
+        let (p, v) = view.facing.unwrap_or_else(|| view.at.motion());
+        if self.broken.get().is_none() && !scene.attitude.is_defined(p, v) { self.broken.set(Some(date)); }
         k
     }
 
@@ -77,7 +81,7 @@ impl<'a> Course<'a> {
         let Some(Instant { date, state, facing, sky }) = &self.recent[k] else { unreachable!() };
         let own = if self.flight.in_teme() { Frame::Teme } else { Frame::Gcrf };
         let (at, mu) = state.map_or((Place::NOWHERE, f64::NAN), |s| (Place::from(&s.orbit), s.orbit.mu));
-        let plain = View { scene: self.scene, sky, date: *date, own, seen: None, mu, at, facing: *facing, whole: state.as_ref().map(|s| &s.orbit).filter(|o| o.is_more()), frozen: false, rough: false, broken: &self.broken };
+        let plain = View { scene: self.scene, sky, date: *date, own, seen: None, mu, at, facing: *facing, whole: state.as_ref().map(|s| &s.orbit).filter(|o| o.is_more()), frozen: false, turned: None, alone: None, rough: false, broken: &self.broken };
         match (self.rough, &self.rough_skies[k]) {
             (Some(scene), Some(sky)) if rough => View { scene, sky, rough, broken: &self.ignored, ..plain },
             _ => plain,

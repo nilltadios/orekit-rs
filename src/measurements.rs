@@ -9,12 +9,12 @@ mod links;
 mod oneway;
 mod partials;
 mod passage;
-pub use correction::{measure_corrected, measure_corrected_with_parameters, Antenna, ByNumber, Correction, Corrections, ZenithSpan};
+pub use correction::{measure_corrected, measure_corrected_with_parameters, Antenna, ByNumber, Correction, Corrections, Dipoles, WindUp, ZenithSpan};
 pub use correction::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 pub use filtering::{is_close, is_above};
 pub use links::{measure_link, measure_link_with_derivatives, measure_link_with_parameters, Link};
 pub use oneway::{measure_from, measure_from_with_derivatives, wind_up, OneWay};
-pub(crate) use correction::{estimate_chosen, estimate_corrected};
+pub(crate) use correction::{estimate_chosen, estimate_corrected, estimate_link_corrected};
 pub(crate) use partials::after_steps;
 pub use partials::{measure_with_derivatives, measure_with_parameters, PARAMETERS};
 

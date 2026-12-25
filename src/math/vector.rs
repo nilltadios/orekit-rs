@@ -46,6 +46,34 @@ pub fn linear_combination<const N: usize>(a: [f64; N], b: [f64; N]) -> f64 {
     r
 }
 
+/// The same for any number of terms. With `ARRAYS` the errors of the sums are always added apart, as Hipparchus does for arrays, and otherwise only
+/// beyond 4 terms.
+#[inline(always)]
+pub(crate) fn sum_of_products<const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (f64, f64)) -> f64 {
+    if n == 0 { return 0.0; }
+    let (a, b) = pair(0);
+    if n == 1 { return a * b; }
+    let (mut hi, mut low) = two_prod(a, b);
+    let (mut errs, mut sum) = ([0.0; 4], 0.0);
+    for i in 1..n {
+        let (a, b) = pair(i);
+        let (p, l) = two_prod(a, b);
+        low += l;
+        let e;
+        (hi, e) = two_sum(hi, p);
+        sum += e;
+        if let Some(slot) = errs.get_mut(i) { *slot = e; }
+    }
+    if ARRAYS || n > 4 { low += sum; } else { for e in &errs[1..n] { low += e; } }
+    let r = hi + low;
+    if r == 0.0 || r.is_nan() {
+        let mut s = a * b;
+        for i in 1..n { let (a, b) = pair(i); s += a * b; }
+        return s;
+    }
+    r
+}
+
 impl Vector3 {
     pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
     pub const PLUS_I: Self = Self::new(1.0, 0.0, 0.0);

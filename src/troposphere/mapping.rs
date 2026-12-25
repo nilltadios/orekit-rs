@@ -1,6 +1,6 @@
 //! Mapping functions: ratio of the delay along a line of sight to that at zenith.
 use super::tables::{GLOBAL_MAPPING, VIENNA_COS, VIENNA_SIN};
-use super::{legendre, legendre_with_derivatives, linear};
+use super::{legendre, legendre_with_derivatives, linear, G};
 use crate::ellipsoid::Geodetic;
 use crate::math::fast::{cos, sin, sin_cos, tan, to_radians, TWO_PI};
 use crate::frames::dual::Timed;
@@ -28,8 +28,6 @@ pub struct Site {
 
 /// First three coefficients of the hydrostatic and wet functions, or those of the older form by Chao.
 enum Shape { Fractions([[f64; 3]; 2], bool), Chao(f64, f64) }
-
-type G = Gradient<6>;
 
 /// Marini's continued fraction, 1 at zenith.
 pub(super) fn fraction([a, b, c]: [f64; 3], sine: f64) -> f64 {
@@ -92,7 +90,7 @@ impl Site {
         match self.shape(day, a) {
             Shape::Fractions([h, w], corrected) => {
                 let h = fraction_with_derivatives(h, sine);
-                [if corrected { h + (sine.inverse() - fraction_with_derivatives(HEIGHT, sine)) * (self.point.altitude.max(0.0) / 1000.0) } else { h }, fraction_with_derivatives(w, sine)]
+                [if corrected { h + (sine.inverse() - fraction_with_derivatives(HEIGHT, sine)) * <G as Real>::constant(self.point.altitude.max(0.0) / 1000.0) } else { h }, fraction_with_derivatives(w, sine)]
             }
             Shape::Chao(a, b) => {
                 let t = elevation.tan();

@@ -23,6 +23,8 @@ public final class RustManeuvers {
 
     /** An attitude law; its number is explained in src/ffi/maneuvers.rs. */
     public record Law(int id, Rotation rotation) {
+        /** The attitude of the satellite, which its {@link RustGuidance} gives. */
+        public static final Law SATELLITE = new Law(-1, Rotation.IDENTITY);
         /** Added to the numbers of axes that do not turn. */
         private static final int INERTIAL = 64;
 
