@@ -215,8 +215,8 @@ public final class GenerationParity {
 
     record NumericalPropagatorAndDetector(Propagator p, org.orekit.propagation.events.EventDetector detector, boolean positive) { }
 
-    /** Cases for what is too rare for others: an azimuth just beyond half a turn from that before, a date rounded once more, and a satellite taken back by years to a date without tides. */
-    static final List<Integer> RARE = List.of(4249, 4539, 4979);
+    /** Cases for what is too rare for others: a filter of events that tells its handler another direction than its own, an azimuth just beyond half a turn from that before, and a satellite taken back by years to a date without tides. */
+    static final List<Integer> RARE = List.of(622, 4249, 4979);
 
     static Result one(Tools t, int i, long seed, AbsoluteDate epoch) throws Exception {
         var r = new SplittableRandom(seed);
@@ -294,6 +294,49 @@ public final class GenerationParity {
             add(generator, k, parts.size() == 1 ? parts.getFirst().java : new MultiplexedMeasurementBuilder(parts.stream().<MeasurementBuilder<?>>map(Made::java).toList()), java(rhythm, t.scales), event, numbers);
         }
 
+        return compare(t, "case " + i + ", " + n + " satellites" + (length > 0 ? ", forward: " : ", backward: ") + names, generator, jobs, w.clocks, plans, numbers, from, to, forces, others);
+    }
+
+    /**
+     * Orekit forms the date of a bistatic measurement again from its seconds. That changes the state that such a part of a measurement leaves, and so sometimes the last bit of the range that
+     * is then measured again: in 1 of 28,000 random cases. This is one of them in exact numbers.
+     */
+    static Result rounded(Tools t) throws Exception {
+        AbsoluteDate from = MeasurementParity.at(732298601, 0), to = MeasurementParity.at(732280023, 676653804672241664L);
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(0x1.9ea3427684d69p22, 0x1.97f924ad50933p19, -0x1.47b993c697493p18), new Vector3D(0x1.c2940aae6b597p9, -0x1.7bc9d0a7d17d7p12, 0x1.19d195c722c13p12)), GCRF, from, EventParity.MU);
+        double p = 0x1.47ae147ae147bp-7, v = 0x1.75be620d0e111p-17, m = 0x1.0c6f7a0b5ed8dp-20, x = 0x1.911d985452a55p-30;
+        double[][] tol = {{p, p, p, v, v, v, m}, {x, x, x, x, x, x, x}};
+        var propagator = PropagationParity.java(orbit, tol, null, t.field);
+        propagator.setAttitudeProvider(new org.orekit.attitudes.FrameAlignedProvider(GCRF));
+        var generator = new Generator();
+        ObservableSatellite satellite = generator.addPropagator(propagator, "sat");
+        GeodeticPoint[] points = {new GeodeticPoint(0x1.cc6c3d0b1db48p-2, -0x1.5d1e3289e7bb3p-1, 0x1.655f61e5bfdc9p11), new GeodeticPoint(-0x1.e36f38885e5f4p-2, 0x1.3a47d52724c27p1, 0x1.19ee274b06cb5p11)};
+        var receiver = Moving.station(EventParity.earth, points[0], "receiver", null);
+        var emitter = Moving.station(EventParity.earth, points[1], "emitter", null);
+        var clock = MeasurementParity.set(satellite, MeasurementParity.at(732286426, 365680140578092532L), -0x1.d67f2ee62ec6cp-9, -0x1.533cefb73e985p-23, -0x1.1aa0c7537fd82p-39);
+        var received = MeasurementParity.set(receiver, MeasurementParity.at(732282024, 298354284644119632L), -0x1.e72982d392c2ep-10, -0x1.838de7e1e1b82p-22, -0x1.bb93622784ccfp-37, 0x1.332c8193fb44fp6, 0x1.08f513c8da7cbp6, 0x1.9fbb1f5e468a1p5);
+        var emitted = MeasurementParity.set(emitter, MeasurementParity.at(732293209, 913544762579135728L), 0x1.dc15c9a902ee9p-9, -0x1.bbae423f4bc8cp-23, 0x1.93a2d57cace1cp-39, 0x1.c3bf674682367p4, -0x1.4da77a62e6746p4, -0x1.5e48905b85a9p4);
+        Vector3D there = MeasurementParity.offset(receiver), here = MeasurementParity.offset(emitter);
+        var range = new RangeBuilder(emitter, false, 1, 1, satellite);
+        range.addModifier(new org.orekit.estimation.measurements.modifiers.ShapiroRangeModifier(EventParity.MU));
+        List<Part> parts = List.of(
+            part(Kind.RANGE, from, points[1], null, new Details(Arrays.asList(clock, emitted, null), List.of(here, there), List.of(Effect.shapiro(EventParity.MU)), Collections.singletonList(null))),
+            part(Kind.ONE_WAY_RANGE_RATE, from, points[0], null, new Details(Arrays.asList(clock, received, null), List.of(there, here), List.of(), Collections.singletonList(null))),
+            part(Kind.BISTATIC_RANGE_RATE, from, points[0], points[1], new Details(Arrays.asList(clock, received, emitted), List.of(there, here), List.of(), Arrays.asList(null, null))));
+        var rhythm = new Rhythm(0, 50, 0, 0);
+        Map<Object, Integer> numbers = new IdentityHashMap<>();
+        add(generator, 0, new MultiplexedMeasurementBuilder(List.of(range, new OneWayGNSSRangeRateBuilder(satellite, receiver, 1, 1), new BistaticRangeRateBuilder(emitter, receiver, 1, 1, satellite))), java(rhythm, t.scales), null, numbers);
+        // no detector looks at this one
+        var other = EventParity.satellite(new SplittableRandom(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
+        return compare(t, "a rounded date", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(clock), List.of(new Plan(rhythm, parts, null, 0, true)), numbers, from, to, false, List.of(other));
+    }
+
+    private static Part part(Kind kind, AbsoluteDate date, GeodeticPoint station, GeodeticPoint second, Details d) {
+        return Part.station(0, new Measurement(kind, false, date, date, PVCoordinates.ZERO, station, 0, Rotation.IDENTITY, second, second != null ? new double[] {FREQUENCY} : new double[] {WAVELENGTH, 0}, d));
+    }
+
+    private static Result compare(Tools t, String where, Generator generator, List<RustPropagation.Job> jobs, List<RustMeasurements.Clock> clocks, List<Plan> plans, Map<Object, Integer> numbers, AbsoluteDate from, AbsoluteDate to, boolean forces,
+        List<EventParity.Satellite> others) throws Exception {
         List<Row> want = null;
         String error = null;
         Exception thrown = null;
@@ -304,14 +347,13 @@ public final class GenerationParity {
             want = gathered.getGeneratedMeasurements().stream().map(e -> new Row(numbers.get(e), e.getDate(), e.getEstimatedValue())).toList();
         } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException | NullPointerException | Endless e) { thrown = e; error = String.valueOf(e.getMessage()).contains("endless") ? "endless" : String.valueOf(e.getMessage()); }
 
-        var settings = new RustPropagation.Settings(forces ? t.gravity : null, t.planets, forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, mu,
+        var settings = new RustPropagation.Settings(forces ? t.gravity : null, t.planets, forces ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), forces, null, 4, EventParity.MU,
             EventParity.earth.getEquatorialRadius(), EventParity.earth.getFlattening(), 0.001, 1000, false, 1);
         List<Generated> got = null;
         String failed = null;
         try (var arena = java.lang.foreign.Arena.ofConfined(); var models = EventParity.Models.of(t.ctx, arena, others)) {
-            got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()), settings, jobs, w.clocks, plans);
+            got = RustGeneration.generate(new RustEvents.Scene(t.ctx, EventParity.earth, t.planets).with(models.fleet()), settings, jobs, clocks, plans);
         } catch (Failed e) { failed = e.getMessage(); }
-        String where = "case " + i + ", " + n + " satellites" + (length > 0 ? ", forward: " : ", backward: ") + names;
         if (want == null && got != null) throw new Unexpected(thrown);
         // where Orekit fails for another reason before it gets to the endless dates, the port refuses these
         if (want == null || got == null) return new Result((want == null) == (got == null) && (!"endless".equals(error) || "no measurements: -5".equals(failed)) ? null : where + ": java " + error + ", rust " + failed, 0, error);
@@ -341,9 +383,9 @@ public final class GenerationParity {
                 Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
                 Moving.open(data, EventParity.earth, epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400));
                 var t = new Tools(ctx, planets, gravity, field, scales);
-                List<Result> all = (only < 0 ? IntStream.concat(IntStream.range(0, cases), RARE.stream().mapToInt(i -> i).filter(i -> i >= cases)) : IntStream.of(only)).parallel().mapToObj(i -> {
+                List<Result> all = (only < 0 ? IntStream.concat(IntStream.range(-1, cases), RARE.stream().mapToInt(i -> i).filter(i -> i >= cases)) : IntStream.of(only)).parallel().mapToObj(i -> {
                     try {
-                        try { return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
+                        try { return i < 0 ? rounded(t) : one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
                         catch (Unexpected e) { e.getCause().printStackTrace(); return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
                     } catch (Exception | Error e) { e.printStackTrace(); return new Result("case " + i + ": " + e, 0, null); }
                 }).toList();

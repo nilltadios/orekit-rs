@@ -55,7 +55,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *"first.iter()"* ]] && cases="10000 4218"
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
-  [[ $test == Generation && $2 =~ is_nan|next_up|ends.push|increased ]] && cases=400
+  [[ $test == Generation && $2 =~ is_nan|next_up|ends.push ]] && cases=400
+  [[ $test == Generation && $2 == *increased* ]] && cases="400 622"
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
   [[ $test == MeanPartials && $1 =~ surface|air|push|roots ]] && cases="100 sunlight,drag"
