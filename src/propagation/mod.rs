@@ -554,7 +554,6 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
         ends.sort_by(|a, b| if forward { a.total_cmp(b) } else { b.total_cmp(a) });
         // the last step can go back by a rounding error
         ends.push(o.t);
-        ends.dedup();
     }
     outcome.map(|o| (o, recording))
 }
