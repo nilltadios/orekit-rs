@@ -56,6 +56,7 @@ public final class MeanEventsParity {
     }
 
     static final class Count {
+        long java, rust;
         long cases, events, changes, stops, failed, refused, endless, beside, bad;
         String first;
         synchronized void bad(String text) { if (bad++ == 0) first = text; if (EventParity.VERBOSE) System.out.println(text); }
@@ -91,6 +92,7 @@ public final class MeanEventsParity {
         boolean[] stopped = {false};
         double[][] want = new double[7][];
         Throwable error = null;
+        long begin = System.nanoTime();
         try {
             var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), job.tolerances()[0], job.tolerances()[1]), set.wanted(), new ImpulseParity.Patient(law.java(), new int[1], 60_000));
             for (var m : world.models(name, job)) p.addForceModel(m);
@@ -114,6 +116,7 @@ public final class MeanEventsParity {
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             error = ImpulseParity.cause(e);
         }
+        long middle = System.nanoTime();
         String message = error == null ? null : String.valueOf(error.getMessage());
         boolean ground = law.java() instanceof GroundPointing && message != null && message.contains("larger than the maximum");
         synchronized (n) {
@@ -129,6 +132,7 @@ public final class MeanEventsParity {
             Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(models.fleet()).with(law.rust());
             got = RustMeanEvents.propagate(scene, set, List.of(job), dates, List.of(ties.stream().map(Tied::rust).toList()), beside ? new Beside((i, date, y) -> rates(y, pushes), new double[][] {own}) : null);
         } catch (IllegalArgumentException e) { n.bad(story + "\n  refused by Rust"); return; }
+        synchronized (n) { n.java += middle - begin; n.rust += System.nanoTime() - middle; }
         boolean failed = !got.events().isEmpty() && got.events().getLast().change() == Change.FAILED;
         if (error != null || failed) {
             if (error == null || !failed) n.bad(story + "\n  java: " + (error == null ? "fine" : error) + ", rust: " + (failed ? "failed at " + got.events().getLast().date().durationFrom(start.date()) : "fine"));
@@ -167,8 +171,8 @@ public final class MeanEventsParity {
                     catch (Exception | Error e) { synchronized (n) { if (n.first == null) e.printStackTrace(); } n.bad("case " + i + ": " + e); }
                 });
                 bad += n.bad;
-                System.out.printf("%-4s events with %s: %,d propagations (%,d failed, %,d stopped, %,d with other equations), %,d events, %,d changes of the state; left out %,d for their attitude and %,d without end; %,d differ%n%s", n.bad == 0 ? "PASS" : "FAIL",
-                    name, n.cases, n.failed, n.stops, n.beside, n.events, n.changes, n.refused, n.endless, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
+                System.out.printf("%-4s events with %s: %,d propagations (%,d failed, %,d stopped, %,d with other equations), %,d events, %,d changes of the state; left out %,d for their attitude and %,d without end; Java takes %.1f times as long; %,d differ%n%s", n.bad == 0 ? "PASS" : "FAIL",
+                    name, n.cases, n.failed, n.stops, n.beside, n.events, n.changes, n.refused, n.endless, (double) n.java / n.rust, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
         }
         if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
