@@ -333,7 +333,8 @@ public final class AttitudeParity {
             int count = r.nextInt(1, 5), first = r.nextInt(laws.size());
             List<String> chosen = new ArrayList<>();
             EventParity.Asked a = null;
-            int[] calls = {0};
+            // of the added ones, those without end take less time
+            int[] calls = {k < cases ? 0 : CALLS - 30_000};
             while (switches.size() < count) {
                 if (k < cases || a == null) do a = EventParity.asked(r, satellite, others, from, to, kinds.get(r.nextInt(kinds.size()))); while (EventParity.attitude(a.both().java().apply(new org.orekit.propagation.events.handlers.ContinueOnEvent())));
                 // often from the law that the switch before leads to, so that something happens
