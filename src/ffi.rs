@@ -66,6 +66,7 @@ mod ground;
 mod guidance;
 mod interpolation;
 mod partials;
+mod random;
 mod utilities;
 mod relative;
 mod shapes;
@@ -80,7 +81,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 59;
+pub const ABI_VERSION: i32 = 60;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

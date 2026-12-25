@@ -620,8 +620,11 @@ public final class EventParity {
             return new Result(log, null);
         } catch (Stalled e) {
             return new Result(List.of(new Event(0, 0, e.date, Change.FAILED)), "repeated zero interval");
-        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), e.getMessage()); }
+        } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), reasons(e)); }
     }
+
+    /** What it says, and what the exceptions that led to it say: a search for a root hides why it ended. */
+    static String reasons(Throwable e) { return Stream.iterate(e, Objects::nonNull, Throwable::getCause).map(Throwable::getMessage).distinct().collect(Collectors.joining(", caused by: ")); }
 
     record Case(Satellite satellite, List<Satellite> others, AttitudeProvider law, Law rustLaw, List<Asked> detectors, AbsoluteDate from, AbsoluteDate to) {
         Case with(AbsoluteDate a, AbsoluteDate b) { return new Case(satellite, others, law, rustLaw, detectors, a, b); }

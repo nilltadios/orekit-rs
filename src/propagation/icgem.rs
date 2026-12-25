@@ -6,7 +6,6 @@ use crate::math::fast::{sin_cos, TWO_PI};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
 
 /// Contents of a file, up to a chosen degree and order.
-#[derive(Clone)]
 pub struct GravityFile {
     pub mu: f64,
     /// Reference radius (m).
@@ -15,29 +14,138 @@ pub struct GravityFile {
     pub order: usize,
     /// (C, S) by `index`, NaN where the file has none.
     constant: Vec<[f64; 2]>,
-    varying: Vec<(usize, Varying)>,
+    varying: Varying,
     /// Drifts per year by `index`, if they come from a table.
     drifts: Vec<[f64; 2]>,
     /// Whether the coefficients are normalized, as they were in the file.
     normalized: bool,
 }
 
-/// The time-varying part of one coefficient: base + drift + annual and other periodic terms.
-#[derive(Clone, Default)]
-struct Varying { base: Vec<Term>, trend: Vec<Term>, cos: Vec<Term>, sin: Vec<Term> }
+/// The time-varying parts of coefficients: `containers` holds for each time which `parts` the coefficients have then, by `index`. Several containers may have the same part.
+#[derive(Default)]
+struct Varying { spans: Option<Spans>, containers: Vec<Vec<Option<usize>>>, parts: Vec<Part> }
 
-/// Contribution (C, S), valid from `from` up to but not including `to`; `rate` is the angular rate of periodic terms.
-#[derive(Clone)]
-struct Term { cs: [f64; 2], reference: Option<Epoch>, span: Option<(Epoch, Epoch)>, rate: f64 }
+/// The time-varying part of one coefficient (C, S): base + drift + annual and other periodic terms.
+struct Part { base: [f64; 2], reference: Epoch, trend: [f64; 2], cos: Vec<Wave>, sin: Vec<Wave> }
 
-impl Term {
-    fn holds(&self, date: Epoch) -> bool { self.span.is_none_or(|(a, b)| a <= date && date < b) }
+struct Wave { cs: [f64; 2], reference: Epoch, rate: f64 }
+
+impl Part {
+    fn new(base: [f64; 2], reference: Epoch) -> Self { Self { base, reference, trend: [0.0; 2], cos: Vec::new(), sin: Vec::new() } }
+}
+
+/// Where spans of time begin, in order, and which container holds in each, if any; the first begins before all dates. It changes step by step as Orekit's `TimeSpanMap` does,
+/// because values of ICGEM 2.0 files depend on that: a span may get a copy of its neighbour, and a search goes on from the span of the last one, which counts if dates are not in order.
+struct Spans { list: Vec<(Option<Epoch>, Option<usize>)>, last: usize }
+
+impl Spans {
+    fn new(container: Option<usize>) -> Self { Self { list: vec![(None, container)], last: 0 } }
+
+    /// Whether a span ends at a date or before.
+    fn ends_by(&self, span: usize, date: Epoch) -> bool { self.list.get(span + 1).is_some_and(|next| next.0 <= Some(date)) }
+
+    fn find(&self, date: Epoch) -> usize {
+        let mut span = self.last;
+        while self.list[span].0 > Some(date) { span -= 1; }
+        while self.ends_by(span, date) { span += 1; }
+        span
+    }
+
+    /// The container holds from the start of a span until a date in it.
+    fn before(&mut self, container: usize, date: Epoch) {
+        self.last = self.find(date);
+        let start = self.list[self.last].0.replace(date);
+        self.list.insert(self.last, (start, Some(container)));
+    }
+
+    /// The container holds from a date until the end of the span. That of a span which starts then is replaced.
+    fn after(&mut self, container: usize, date: Epoch) {
+        self.last = self.find(date);
+        if self.list[self.last].0 != Some(date) {
+            self.last += 1;
+            self.list.insert(self.last, (Some(date), None));
+        }
+        self.list[self.last].1 = Some(container);
+    }
+
+    fn between(&mut self, container: usize, from: Epoch, to: Epoch) {
+        let first = self.find(from);
+        let mut end = first;
+        while self.ends_by(end, to) { end += 1; }
+        let rest = (Some(to), self.list[end].1);
+        self.last = if self.list[first].0 == Some(from) { first } else { first + 1 };
+        self.list.splice(self.last..=end, [(Some(from), Some(container)), rest]);
+    }
+}
+
+impl Varying {
+    fn copy(&mut self, container: Option<usize>, size: usize) -> usize {
+        self.containers.push(container.map_or_else(|| vec![None; size], |c| self.containers[c].clone()));
+        self.containers.len() - 1
+    }
+
+    /// The containers that hold from one date to another, after the spans have been split there, as `ICGEMFormatReader.getActive` does it.
+    fn active(&mut self, from: Epoch, to: Epoch, size: usize) -> Option<Vec<usize>> {
+        let mut spans = self.spans.take()?;
+        spans.last = spans.find(from);
+        let (start, container) = spans.list[spans.last];
+        if start < Some(from) {
+            if spans.list.get(spans.last + 1).is_some_and(|next| next.0 < Some(to)) { spans.after(self.copy(container, size), from); }
+            else if container.is_none() { spans.between(self.copy(None, size), from, to); }
+            else {
+                // this also replaces a span that starts at the end of this one
+                spans.after(self.copy(container, size), to);
+                spans.after(self.copy(container, size), from);
+            }
+        }
+        let (mut active, mut at) = (Vec::new(), spans.last);
+        while spans.list[at].0 < Some(to) {
+            if !spans.ends_by(at, to) { spans.before(self.copy(spans.list[at].1, size), to); }
+            // Orekit fails if nothing has a value in one of the spans
+            active.push(spans.list[at].1?);
+            at += 1;
+        }
+        self.spans = Some(spans);
+        Some(active)
+    }
+
+    /// The spans with a container as Orekit takes them over for the values at a date.
+    fn finish(mut self) -> Self {
+        self.spans = self.spans.map(|all| {
+            let mut spans = Spans::new(None);
+            for (i, &(start, container)) in all.list.iter().enumerate() {
+                let Some(container) = container else { continue };
+                match (start, all.list.get(i + 1)) {
+                    (None, _) => spans = Spans::new(Some(container)),
+                    (Some(from), Some(next)) => spans.between(container, from, next.0.unwrap()),
+                    (Some(from), None) => {
+                        spans.last = spans.find(from);
+                        spans.list.truncate(spans.last + 1);
+                        spans.after(container, from);
+                    }
+                }
+            }
+            spans
+        });
+        self
+    }
 }
 
 fn index(n: usize, m: usize) -> usize { n * (n + 1) / 2 + m }
 
 /// Degree and order.
 fn place(i: usize) -> (usize, usize) { let n = (0..).find(|n| index(n + 1, 0) > i).unwrap(); (n, i - index(n, 0)) }
+
+/// What Java takes for a blank.
+fn blank(c: char) -> bool { c.is_ascii() && c.is_whitespace() }
+
+fn words(line: &str) -> Vec<&str> { line.split(blank).filter(|word| !word.is_empty()).collect() }
+
+/// Degree and order of a coefficient that is wanted. Orekit skips all others without a message, also those that do not exist.
+fn wanted(n: i32, m: i32, degree: usize, order: usize) -> Option<(usize, usize)> {
+    let (n, m) = (usize::try_from(n).ok()?, usize::try_from(m).ok()?);
+    (m <= n && n <= degree && m <= order).then_some((n, m))
+}
 
 fn number(s: &str) -> Option<f64> { s.replace(['D', 'd'], "E").parse().ok() }
 
@@ -54,19 +162,17 @@ fn date(s: &str) -> Option<Epoch> {
 impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.
     pub fn parse(text: &[u8], degree: usize, order: usize) -> Result<Self, String> {
-        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Vec::new(), drifts: Vec::new(), normalized: true };
+        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Varying::default(), drifts: Vec::new(), normalized: true };
         let (mut version, mut sigmas, mut in_header, mut empty) = (1.0, None, true, true);
-        // which entry of `varying` holds a coefficient
-        let mut slots = Vec::new();
         let mut rates: Vec<f64> = Vec::new();
         for (i, line) in text.split(|&b| b == b'\n').enumerate() {
             // headers may hold names in any encoding
             let line = String::from_utf8_lossy(line);
-            let tab: Vec<&str> = line.split_whitespace().collect();
+            let tab = words(&line);
             let Some(&key) = tab.first() else { continue };
-            let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, &mut slots) } else {
+            let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header) } else {
                 match key {
-                    "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => { empty = false; file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut slots, &mut rates) }
+                    "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => { empty = false; file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut rates) }
                     _ => Some(()),
                 }
             };
@@ -77,13 +183,14 @@ impl GravityFile {
         }
         for n in 2..=file.degree {
             for m in 0..=n.min(file.order) {
-                if file.constant[index(n, m)][0].is_nan() && slots[index(n, m)] == usize::MAX { return Err(format!("coefficient {n}, {m} is missing")); }
+                if file.constant[index(n, m)][0].is_nan() { return Err(format!("coefficient {n}, {m} is missing")); }
             }
         }
+        file.varying = file.varying.finish();
         Ok(file)
     }
 
-    fn header(&mut self, tab: &[&str], version: &mut f64, sigmas: &mut Option<usize>, in_header: &mut bool, slots: &mut Vec<usize>) -> Option<()> {
+    fn header(&mut self, tab: &[&str], version: &mut f64, sigmas: &mut Option<usize>, in_header: &mut bool) -> Option<()> {
         if tab[0] == "end_of_head" { *in_header = false; }
         let Some(&value) = tab.get(1) else { return Some(()) };
         match tab[0] {
@@ -97,10 +204,9 @@ impl GravityFile {
             "norm" if value != "fully_normalized" => return None,
             "radius" => self.radius = number(value)?,
             "max_degree" => {
-                self.degree = self.degree.min(value.parse().ok()?);
+                self.degree = self.degree.min(value.parse::<i32>().ok()?.try_into().ok()?);
                 self.order = self.order.min(self.degree);
                 self.constant = vec![[f64::NAN; 2]; index(self.degree + 1, 0)];
-                *slots = vec![usize::MAX; self.constant.len()];
             }
             "errors" => *sigmas = Some(match value.to_lowercase().as_str() {
                 "no" => 0, "calibrated" | "formal" => 2, "calibrated_and_formal" => 4, _ => return None,
@@ -111,65 +217,99 @@ impl GravityFile {
         Some(())
     }
 
-    fn coefficient(&mut self, tab: &[&str], version: f64, sigmas: usize, slots: &mut [usize], rates: &mut Vec<f64>) -> Option<()> {
-        let (n, m): (usize, usize) = (tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?);
-        if n > self.degree || m > self.order { return Some(()); }
-        if m > n || slots.is_empty() { return None; }
+    fn coefficient(&mut self, tab: &[&str], version: f64, sigmas: usize, rates: &mut Vec<f64>) -> Option<()> {
+        let Some((n, m)) = wanted(tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?, self.degree, self.order) else { return Some(()) };
+        if self.constant.is_empty() { return None; }
         let i = index(n, m);
-        let cs = [number(tab.get(3)?)?, number(tab.get(4)?)?];
+        let cs = || Some([number(tab.get(3)?)?, number(tab.get(4)?)?]);
         if tab[0] == "gfc" {
             if !self.constant[i][0].is_nan() && self.constant[i] != [0.0; 2] { return None; }
-            self.constant[i] = cs;
+            self.constant[i] = cs()?;
             return Some(());
         }
+        if version >= 2.0 && tab[0] == "dot" { return None; }
         let extra = &tab[(5 + sigmas).min(tab.len())..];
-        let span = if version < 2.0 { None } else { Some((date(extra.first()?)?, date(extra.get(1)?)?)).filter(|(a, b)| a < b) };
-        if version >= 2.0 && (span.is_none() || tab[0] == "dot") { return None; }
-        let start = span.map(|s| s.0);
+        let varying = &mut self.varying;
+        if tab[0] == "gfct" && varying.spans.is_none() {
+            varying.spans = Some(Spans::new((version < 2.0).then(|| varying.copy(None, self.constant.len()))));
+        }
+        let span = if version < 2.0 { None } else { Some((date(extra.first()?)?, date(extra.get(1)?)?)) };
+        // without spans there is one container for all dates
+        let active = match span { Some((from, to)) => varying.active(from, to, self.constant.len())?, None => vec![varying.spans.as_ref()?.list[0].1?] };
         if tab[0] == "gfct" {
-            if slots[i] == usize::MAX {
-                slots[i] = self.varying.len();
-                self.varying.push((i, Varying::default()));
-            }
             self.constant[i] = [0.0; 2];
-            let v = &mut self.varying[slots[i]].1;
-            // one value at a time
-            let overlaps = |t: &Term| match (t.span, span) { (Some(a), Some(b)) => a.0 < b.1 && b.0 < a.1, _ => true };
-            if v.base.iter().any(overlaps) { return None; }
-            // one date holds for a whole file without spans, so all values before have that of the first
-            let reference = match start { Some(start) => start, None => date(extra.first()?)? };
-            if start.is_none() && self.varying[0].1.base.first().is_some_and(|t| t.reference != Some(reference)) { return None; }
-            self.varying[slots[i]].1.base.push(Term { cs, reference: Some(reference), span, rate: 0.0 });
+            let reference = match span { Some(span) => span.0, None => date(extra.first()?)? };
+            // one date holds for a whole file without spans
+            if span.is_none() && varying.parts.first().is_some_and(|p| p.reference != reference) { return None; }
+            for container in active {
+                let place = &mut varying.containers[container][i];
+                // one value at a time
+                if place.is_some() { return None; }
+                *place = Some(varying.parts.len());
+                varying.parts.push(Part::new(cs()?, reference));
+            }
             return Some(());
         }
-        let v = &mut self.varying.get_mut(slots[i])?.1;
-        // the rest changes values that must be there all the time
-        if let Some((mut at, end)) = span { while at < end { at = v.base.iter().find(|t| t.holds(at))?.span?.1; } }
-        if tab[0] == "trnd" || tab[0] == "dot" {
-            v.trend.push(Term { cs: cs.map(|x| x / JULIAN_YEAR), reference: None, span, rate: 0.0 });
-            return Some(());
+        let mut rate = 0.0;
+        if tab[0] == "asin" || tab[0] == "acos" {
+            rate = TWO_PI / (number(extra.get(if version < 2.0 { 0 } else { 2 })?)? * JULIAN_YEAR);
+            // periods that agree to the last bit but one count as the same
+            rate = rates.iter().copied().find(|r| r.to_bits().abs_diff(rate.to_bits()) <= 1).unwrap_or_else(|| { rates.push(rate); rate });
         }
-        let period = number(extra.get(if version < 2.0 { 0 } else { 2 })?)? * JULIAN_YEAR;
-        let rate = TWO_PI / period;
-        // periods that agree to the last bit but one count as the same
-        let rate = rates.iter().copied().find(|r| r.to_bits().abs_diff(rate.to_bits()) <= 1).unwrap_or_else(|| { rates.push(rate); rate });
-        let term = Term { cs, reference: start, span, rate };
-        if tab[0] == "acos" { v.cos.push(term) } else { v.sin.push(term) }
+        // a part that several spans have gets a term once for each
+        for container in active {
+            let part = &mut varying.parts[varying.containers[container][i]?];
+            let wave = Wave { cs: cs()?, reference: span.map_or(part.reference, |s| s.0), rate };
+            match tab[0] {
+                "acos" => part.cos.push(wave),
+                "asin" => part.sin.push(wave),
+                _ => part.trend = wave.cs.map(|x| x / JULIAN_YEAR),
+            }
+        }
         Some(())
     }
 
-    /// (C, S) by degree and order as they are at `date`, or an error if the file does not cover it.
+    /// (C, S) by degree and order as they are at `date`, or an error if the file does not cover it. As in Orekit, a coefficient without a value then is zero
+    /// if others have one.
     pub fn at(&self, date: Epoch) -> Result<impl Fn(usize, usize) -> [f64; 2] + use<>, String> {
         let mut now = self.constant.clone();
-        self.changed(date, |_| true, |i, cs| now[i] = cs)?;
+        self.varying_at(date, |_, _| true, |n, m, cs| now[index(n, m)] = cs)?;
         Ok(move |n, m| now[index(n, m)])
+    }
+
+    /// Gives degree, order and value (C, S) of all wanted coefficients as they are at `date`, if any of the file change with time.
+    pub(crate) fn varying_at(&self, date: Epoch, wanted: impl Fn(usize, usize) -> bool, mut put: impl FnMut(usize, usize, [f64; 2])) -> Result<(), String> {
+        let Varying { spans, containers, parts } = &self.varying;
+        let Some(spans) = spans else { return Ok(()) };
+        let container = &containers[spans.list[spans.find(date)].1.ok_or("the gravity field file does not cover this date")?];
+        // the terms share a few dates and rates
+        let mut times: Vec<(Epoch, f64)> = Vec::new();
+        let mut waves: Vec<([f64; 2], [f64; 2])> = Vec::new();
+        for (n, m) in (0..=self.degree).flat_map(|n| (0..=n).map(move |m| (n, m))).filter(|&(n, m)| wanted(n, m)) {
+            let mut cs = [0.0; 2];
+            if let Some(part) = container[index(n, m)].map(|p| &parts[p]) {
+                let mut since = |reference: Epoch| times.iter().find(|x| x.0 == reference).map(|x| x.1).unwrap_or_else(|| { let s = date.since(reference); times.push((reference, s)); s });
+                let time = since(part.reference);
+                cs = std::array::from_fn(|k| part.base[k] + time * part.trend[k]);
+                for (terms, pick) in [(&part.cos, 1), (&part.sin, 0)] {
+                    for t in terms {
+                        let of = [since(t.reference), t.rate];
+                        let wave = waves.iter().find(|w| w.0 == of).map(|w| w.1).unwrap_or_else(|| { let w = sin_cos(of[0] * of[1]).into(); waves.push((of, w)); w })[pick];
+                        for k in 0..2 { cs[k] += t.cs[k] * wave; }
+                    }
+                }
+            }
+            // one without a value at this date has its constant part, which is mostly zero
+            put(n, m, std::array::from_fn(|k| self.constant[index(n, m)][k] + cs[k]));
+        }
+        Ok(())
     }
 
     /// The part of a coefficient (C, S) that does not change, which is nothing if the other part is not.
     pub(crate) fn constant(&self, n: usize, m: usize) -> [f64; 2] { self.constant[index(n, m)] }
 
     /// Whether there are coefficients that change with time.
-    pub fn is_varying(&self) -> bool { !self.varying.is_empty() }
+    pub fn is_varying(&self) -> bool { self.varying.spans.is_some() }
 
     /// The field without normalization, as `GravityFields.getUnnormalizedProvider` gives it for this file. An error if the file has none, or if the degree is too high.
     pub fn plain(mut self) -> Result<Self, String> {
@@ -177,46 +317,19 @@ impl GravityFile {
         let factors = super::normalization::factors(self.degree, self.order).ok_or("coefficients of such a degree need normalization")?;
         let of = |i: usize| { let (n, m) = place(i); factors[n].get(m).copied().unwrap_or(1.0) };
         for (i, cs) in self.constant.iter_mut().enumerate() { let f = of(i); *cs = cs.map(|x| x * f); }
-        for (i, v) in &mut self.varying {
-            let f = of(*i);
-            for t in v.base.iter_mut().chain(&mut v.trend).chain(&mut v.cos).chain(&mut v.sin) { t.cs = t.cs.map(|x| f * x); }
+        let Varying { containers, parts, .. } = &mut self.varying;
+        // each part belongs to one coefficient, though several containers may have it
+        let mut owners = vec![0; parts.len()];
+        for container in containers { for (i, part) in container.iter().enumerate() { if let Some(p) = part { owners[*p] = i; } } }
+        for (part, i) in parts.iter_mut().zip(owners) {
+            let f = of(i);
+            let waves = part.cos.iter_mut().chain(&mut part.sin).map(|w| &mut w.cs);
+            for cs in [&mut part.base, &mut part.trend].into_iter().chain(waves) { *cs = cs.map(|x| f * x); }
             // Orekit puts the year and the factor together first
-            if let Some(drift) = self.drifts.get(*i) { for t in &mut v.trend { t.cs = drift.map(|d| d * (1.0 / JULIAN_YEAR * f)); } }
+            if let Some(drift) = self.drifts.get(i) { part.trend = drift.map(|d| d * (1.0 / JULIAN_YEAR * f)); }
         }
         self.normalized = false;
         Ok(self)
-    }
-
-    /// Gives degree, order and value (C, S) of all coefficients that change with time and are wanted, as they are at `date`.
-    pub(crate) fn varying_at(&self, date: Epoch, wanted: impl Fn(usize, usize) -> bool, mut put: impl FnMut(usize, usize, [f64; 2])) -> Result<(), String> {
-        self.changed(date, |i| { let (n, m) = place(i); wanted(n, m) }, |i, cs| { let (n, m) = place(i); put(n, m, cs) })
-    }
-
-    fn changed(&self, date: Epoch, wanted: impl Fn(usize) -> bool, mut put: impl FnMut(usize, [f64; 2])) -> Result<(), String> {
-        // the terms share a few dates and rates
-        let mut times: Vec<(Epoch, f64)> = Vec::new();
-        let mut waves: Vec<([f64; 2], [f64; 2])> = Vec::new();
-        for (i, v) in self.varying.iter().filter(|v| wanted(v.0)) {
-            let base = v.base.iter().find(|t| t.holds(date)).ok_or("the gravity field file does not cover this date")?;
-            let mut since = |t: &Term| {
-                let reference = t.reference.or(base.reference).unwrap();
-                times.iter().find(|x| x.0 == reference).map(|x| x.1).unwrap_or_else(|| { let s = date.since(reference); times.push((reference, s)); s })
-            };
-            let mut cs = base.cs;
-            // a later trend replaces an earlier one
-            if let Some(t) = v.trend.iter().rev().find(|t| t.holds(date)) {
-                for k in 0..2 { cs[k] += since(base) * t.cs[k]; }
-            }
-            for (terms, pick) in [(&v.cos, 1), (&v.sin, 0)] {
-                for t in terms.iter().filter(|t| t.holds(date)) {
-                    let of = [since(t), t.rate];
-                    let wave = waves.iter().find(|w| w.0 == of).map(|w| w.1).unwrap_or_else(|| { let w = sin_cos(of[0] * of[1]).into(); waves.push((of, w)); w })[pick];
-                    for k in 0..2 { cs[k] += t.cs[k] * wave; }
-                }
-            }
-            put(*i, std::array::from_fn(|k| self.constant[*i][k] + cs[k]));
-        }
-        Ok(())
     }
 
     /// The field as it is at `date`.
@@ -250,9 +363,18 @@ mod tests {
         assert!(GravityFile::parse(HEAD.as_bytes(), 9, 9).is_err());
         assert!(GravityFile::parse(format!("{HEAD}gfc 2 0 x 0\n").as_bytes(), 9, 9).is_err());
         assert!(GravityFile::parse(b"hello", 9, 9).is_err());
-        // dates in the wrong order, which Orekit reads, but they change nothing or give wrong values
-        let dated = |from: &str, to: &str| GravityFile::parse(format!("{HEAD}gfct 2 0 -4.8e-4 0 {from} {to}\n").as_bytes(), 9, 9);
-        assert!(dated("20000101.0000", "20050101.0000").is_ok());
-        assert!(dated("20050101.0000", "20000101.0000").is_err() && dated("20000101.0000", "20000101.0000").is_err());
+        // a value for all of a gap between others, which Orekit reads only if it comes first
+        let (parts, whole) = ("gfct 2 0 1 0 20000101.0000 20010101.0000\ngfct 2 0 1 0 20020101.0000 20030101.0000\n", "gfct 1 0 1 0 20000101.0000 20030101.0000\n");
+        assert!(GravityFile::parse(format!("{HEAD}{whole}{parts}").as_bytes(), 9, 9).is_ok() && GravityFile::parse(format!("{HEAD}{parts}{whole}").as_bytes(), 9, 9).is_err());
+        // dates in the wrong order are read, but there is no value then
+        let dated = |from: &str, to: &str| GravityFile::parse(format!("{HEAD}gfct 2 0 -4.8e-4 0 {from} {to}\n").as_bytes(), 9, 9).unwrap().at(date("20020101.0000").unwrap()).is_ok();
+        assert!(dated("20000101.0000", "20050101.0000") && !dated("20050101.0000", "20000101.0000") && !dated("20000101.0000", "20000101.0000"));
+    }
+
+    #[test]
+    fn a_later_line_can_change_the_values_of_another_coefficient() {
+        let c20 = |lines: &str| GravityFile::parse(format!("{HEAD}{lines}").as_bytes(), 9, 9).unwrap().at(date("20080101.0000").unwrap()).map(|f| f(2, 0)[0]);
+        let (first, second, other) = ("gfct 2 0 1 0 19810101.0000 20030101.0000\n", "gfct 2 0 2 0 20030101.0000 20130101.0000\n", "gfct 1 0 3 0 19900101.0000 20030101.0000\n");
+        assert_eq!([c20(&format!("{first}{second}{other}")), c20(&format!("{other}{first}{second}")), c20(&format!("{first}{other}"))], [Ok(1.0), Ok(2.0), Ok(1.0)]);
     }
 }

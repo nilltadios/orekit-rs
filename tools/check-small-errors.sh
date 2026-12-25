@@ -7,12 +7,12 @@ cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
 [ -z "$(git status --porcelain src)" ] || { echo "src/ has uncommitted changes"; exit 1; }
 trap 'rm -f "$output"; git checkout -q -- src; SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1' EXIT
-missed=0 checked= whole= only=${1:-} part=${2:-}
+missed=0 checked= whole= times= only=${1:-} part=${2:-}
 # an error may also make a comparison run for ever, or take all memory that it may have: java.sh ends it with 137 then; where Rust panics, it ends with 134, and
 # with something else after an exception
 output=$(mktemp)
 run() {
-  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" >"$output" 2>&1 &
+  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-${limit:-7200}} tools/java.sh "$@" >"$output" 2>&1 &
   local java=$!
   # the first part that differs is enough
   while sleep 0.2 && kill -0 $java 2>/dev/null; do
@@ -35,7 +35,7 @@ compare() { # test, cases and perhaps the only one of them to run; true if somet
 # a sixth of the cases shows most errors; not where it fails without an error too, or where one case is chosen
 few_first() { [[ $1 != Generation && $whole != *" $1:$2 "* && $2 =~ ^([0-9]+)(\ .*)?$ ]] && ((BASH_REMATCH[1] >= 30)) && sixth=$((BASH_REMATCH[1] / 6))${BASH_REMATCH[2]}; }
 try() { # test, file, text to replace (must occur once), new text
-  local test=$1 cases=200; shift
+  local test=$1 cases=200 limit=; shift
   [[ $test == Estimation ]] && cases=5
   # some errors show only for many measurements, a bias of the second angle alone, or outliers
   [[ $test == Estimation && $3 =~ large|bias|is_outlier ]] && cases=8
@@ -56,6 +56,10 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push ]] && cases=400
+  # these are fixed cases
+  [[ $test == Generation && $3 == *dedup* ]] && cases="400 111"
+  [[ $test == Generation && $2 == *first\[0\]* ]] && cases="400 9912"
+  [[ $test == Generation && $2 == *origin.x.is_nan* ]] && cases=1
   [[ $test == Generation && $2 == *increased* ]] && cases="400 622"
   [[ $test == MeanEstimation ]] && cases=30
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
@@ -175,14 +179,17 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials ]] && cases=480
   # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
   [[ $test == FreePartials && $2 =~ burn\.own\ \&\& ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && $2 == *work.with_rate* ]] && cases="340 0 engines-in-the-attitude-of-the-satellite"
   # a plane to stop at beside the edge of a shadow
   [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
-  [[ $test == FreePartials && $2 =~ p\.y\ == ]] && cases="160 0 above-a-pole"
+  [[ $test == FreePartials && $2 =~ p\.y\ == ]] && cases="160 5 above-a-pole"
   # attitudes along the equator of a body
   [[ $test == FreePartials && $2 =~ if\ moving ]] && cases="480 1"
   [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 behind-the-Moon"
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
+  # a correction to a state without an attitude
+  [[ $test == FreePartials && $2 =~ patches\.iter ]] && cases="300 0 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ $test == FieldTime ]] && cases="300 numbers"
@@ -198,9 +205,9 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Guidance && $2 == *"step.k[12]"* ]] && cases=900
   [[ $test == Guidance && $2 == *"if frozen"* ]] && cases=1600
   [[ $test == Guidance && $2 == *"watchers[i]"* ]] && cases=2000
-  [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 8 4"
+  [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 2 4"
   [[ $test == Guidance && $2 == *"|| lost"* ]] && cases="1400 9 4"
-  [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 10 4"
+  [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 16 4"
   [[ $test == Guidance && $2 == *"self.left_range"* ]] && cases="1400 6 4"
   [[ $test == FieldOrbit ]] && cases="200 coordinates"
   [[ $test == FieldOrbit && $1 =~ orbits|field_lu|plain ]] && cases="300 orbits"
@@ -212,11 +219,16 @@ try() { # test, file, text to replace (must occur once), new text
   if [[ $checked != *" $test:$cases "* ]]; then
     checked+=" $test:$cases "
     SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1
+    local since=$SECONDS
     run ${test}Parity $cases
+    times+="$((SECONDS - since)) $test:$cases"$'\n'
     [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }
     if [[ $test == ForceEstimation ]]; then run ForceEstimationParity 12; [[ $result == *IDENTICAL* ]] || { echo "FAILS WITHOUT AN ERROR $test, $result"; missed=1; }; fi
     if few_first $test "$cases"; then run ${test}Parity $sixth; [[ $result == *IDENTICAL* ]] || whole+=" $test:$cases "; fi
   fi
+  # with an error it has five times as long as without one, since some comparisons take very long on a busy machine
+  local seconds key
+  while read -r seconds key; do [[ $key == "$test:$cases" ]] && limit=$((5 * seconds > 300 ? 5 * seconds : 300)); done <<<"$times"
   OLD=$2 NEW=$3 uv run python - "$1" <<'PY' || { echo "CANNOT APPLY $1: $2"; missed=1; return; }
 import os, sys
 path, old = sys.argv[1], os.environ["OLD"]
@@ -378,7 +390,13 @@ try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotie
 try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
 m=src/measurements/correction/links.rs
 try Correction $m "Some(traced.turn.since(s.date))" "None"
-try Correction $m "axes(0, own, first)?, axes(1, other, second)?], [own.center, other.center]" "axes(1, other, second)?, axes(0, own, first)?], [own.center, other.center]"
+try Correction $m "[at(0, first)?, at(1, second)?]" "[at(0, second)?, at(1, first)?]"
+m=src/measurements/correction/ends.rs
+try Correction $m "v.at(at.rotation.apply_inverse(direction))" "v.at(at.rotation.apply(direction))"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, between)?"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, -way(Vector3::ZERO, Vector3::ZERO))?"
+try Correction $m " + sender.variation(from, between)? + receiver" " + receiver"
+try Correction src/ffi/measurements.rs "[of(0), of(1)]" "[of(1), of(0)]"
 try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
 try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
 m=src/estimation/batch.rs
@@ -538,6 +556,8 @@ try Generation src/measurements/generation.rs "else { (previous, end) }" "else {
 try Generation src/ffi/generation.rs "p.item.observer(earth, moves)" "p.item.observer(earth, &[])"
 try Estimation src/ffi/estimation.rs "m.observer(ellipsoid, &all.moves)" "m.observer(ellipsoid, &[])"
 try Generation $m "satellite(wanted[i].since(*start), y, &slope())" "Satellite { date: wanted[i], ..satellite(wanted[i].since(*start), y, &slope()) }"
+# an event at the exact end of a step is followed by a step without length
+try Generation src/propagation/mod.rs "        ends.push(o.t);" "        ends.push(o.t); ends.dedup();"
 try Generation $m "*near = first[0]" "*near = 0.0"
 try Generation src/measurements.rs "!(tides && there.origin.x.is_nan())" "true"
 try Generation src/measurements.rs "measured.shifted(received.since(measured))" "received"
@@ -739,7 +759,7 @@ m=src/dsst/zonal.rs
 try MeanForces $m "field.at(date, |_| true);" ""
 m=src/propagation/icgem.rs
 try MeanForces $m "d * (1.0 / JULIAN_YEAR * f)" "d / JULIAN_YEAR * f"
-try MeanForces $m "t.cs.map(|x| f * x)" "t.cs"
+try MeanForces $m "*cs = cs.map(|x| f * x);" ""
 try GravityFile $m "find(|w| w.0 == of)" "find(|w| w.0[1] == of[1])"
 try GravityFile $m "find(|x| x.0 == reference)" "find(|_| true)"
 try MeanForces src/dsst.rs "f.at(date, |m| m == 0)" "f.at(Epoch::J2000, |m| m == 0)"
@@ -2008,7 +2028,9 @@ try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Reje
 try StateChange $m "factor *= 0.5" "factor *= 0.25"
 try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
 try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
+CASES="1000 2 NAVIGATION_EME"
 try StateChange $m "if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }" "if mismatched(message.elements[0], message.elements[1]) { message.elements = [f64::NAN; 6]; }"
+CASES=
 try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
 m=src/events/flying.rs
 try Impulse $m "Self::Restart => Some(*old)," "Self::Restart => return None,"
@@ -2535,11 +2557,12 @@ CASES=
 m=src/refraction.rs
 try Magnetic $m "elevation < lowest => at_lowest" "elevation < lowest - 1e-6 => at_lowest"
 try Magnetic $m "elevation < lowest => at_lowest" "elevation <= lowest + 1e-9 => at_lowest"
-CASES="200 date,time"
 m=src/propagation/events.rs
-try Event $m "if r.since(t).abs() > d { r.next(!self.forward) } else { r }" "r"
-try Event $m "if a.0 == b.0 {" "if false {"
+# the sign at the start of a search differs from the one before in one of these; what happens where two searches start at the same time, and the last
+# digits of a threshold, count only where a state changes: NumericalEvent looks at them
+CASES="700 time"
 try Event $m "if (a.1 > 0.0) != (again > 0.0) {" "if false {"
+CASES="200 date,time"
 try Event $m "if before.0 == after.0 {" "if false {"
 CASES=300
 try NumericalEvent $m "if r.since(t).abs() > d { r.next(!self.forward) } else { r }" "r"
@@ -4039,7 +4062,7 @@ try Event $m "if d.value() >= 0.0 { d + root }" "if d.value() > 0.0 { d + root }
 try Event $m "if gamma.value().abs() < f64::MIN_POSITIVE { T::ZERO }" "if gamma.value().abs() < 1.0e-20 { T::ZERO }"
 CASES=
 m=src/propagation/icgem.rs
-try GravityFile $m "[(&v.cos, 1), (&v.sin, 0)]" "[(&v.sin, 0), (&v.cos, 1)]"
+try GravityFile $m "[(&part.cos, 1), (&part.sin, 0)]" "[(&part.sin, 0), (&part.cos, 1)]"
 m=src/covariance.rs
 try Interpolation $m "axes.axes == Axes::Eqw && momentum.x == 0.0" "false && momentum.x == 0.0"
 try Interpolation $m "if from == to { return Some(*covariance); }" ""
@@ -4100,6 +4123,7 @@ CASES="200 node,plane,elevation"
 try Event $m "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
                 if (*a, *b) == (from, to) { *t } else { compute() }" "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
                 { let _ = (a, b); *t }"
+CASES="200 eclipse"
 try Event $m "origin + t.translation" "t.translation"
 CASES="200 apside,node,altitude,extreme"
 try Event $m "if a > 0.0 { 2.0" "if a > 1.0e8 { 2.0"
@@ -4174,17 +4198,12 @@ CASES="300 icgem"
 m=src/propagation/icgem.rs
 try GravityFile $m "s.replace(['D', 'd'], \"E\")" "s.replace(['D'], \"E\")"
 try GravityFile $m "} else { (12, 0) };" "} else { (0, 0) };"
-try GravityFile $m "a <= date && date < b" "a <= date && date <= b"
-try GravityFile $m "a <= date && date < b" "a < date && date < b"
 try GravityFile $m "if *version > 2.0 { return None; }" ""
 try GravityFile $m "\"calibrated_and_formal\" => 4" "\"calibrated_and_formal\" => 2"
 try GravityFile $m "&& self.constant[i] != [0.0; 2] { return None; }" "{ return None; }"
-try GravityFile $m "a.0 < b.1 && b.0 < a.1" "a.0 <= b.1 && b.0 <= a.1"
 try GravityFile $m "cs.map(|x| x / JULIAN_YEAR)" "cs.map(|x| x * (1.0 / JULIAN_YEAR))"
 try GravityFile $m ".abs_diff(rate.to_bits()) <= 1" ".abs_diff(rate.to_bits()) <= 2"
 try GravityFile $m ".abs_diff(rate.to_bits()) <= 1" ".abs_diff(rate.to_bits()) <= 0"
-try GravityFile $m "v.trend.iter().rev().find" "v.trend.iter().find"
-try GravityFile $m "if let Some((mut at, end)) = span { while at < end { at = v.base.iter().find(|t| t.holds(at))?.span?.1; } }" ""
 CASES="1000 sha-f"
 m=src/propagation/icgem/formats.rs
 try GravityFile $m "r.3 <= r.2 + 1)" "r.3 <= r.2 + 9)"
@@ -4264,6 +4283,7 @@ CASES="150 region,footprint"
 m=src/math/third.rs
 try Event $m "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
 try Event $m "self.compose([c, -s, -c, s])" "self.compose([c, -s, -c, -s])"
+CASES="450 footprint"
 try Event $m "norms.0[0] * 0.9999" "norms.0[0] * 0.99995"
 CASES=
 m=src/propagation/normalization.rs
@@ -4460,12 +4480,45 @@ try Event $m "known.as_ref().is_none_or(|k| k.0 != year)" "known.is_none()"
 try Event $m "if *below { point.altitude = 0.0; }" ""
 CASES="300 icgem"
 m=src/propagation/icgem.rs
-try GravityFile $m "if m > n || slots.is_empty() { return None; }" "if slots.is_empty() { return None; }"
+try GravityFile $m "(m <= n && n <= degree" "(n <= degree"
+try GravityFile $m "next.0 <= Some(date)" "next.0 < Some(date)"
+try GravityFile $m "if self.list[self.last].0 != Some(date) {" "if true {"
+try GravityFile $m "self.last = if self.list[first].0 == Some(from) { first } else { first + 1 };" "self.last = first;"
+try GravityFile $m "let rest = (Some(to), self.list[end].1);" "let rest = (Some(to), None);"
+try GravityFile $m "self.containers[c].clone()" "vec![None; size]"
+try GravityFile $m "if start < Some(from) {" "if start <= Some(from) {"
+try GravityFile $m "next.0 < Some(to))" "next.0 <= Some(to))"
+try GravityFile $m "spans.after(self.copy(container, size), to);" ""
+try GravityFile $m "else if container.is_none() {" "else if false {"
+try GravityFile $m "if !spans.ends_by(at, to) { spans.before(self.copy(spans.list[at].1, size), to); }" ""
+try GravityFile $m "active.push(spans.list[at].1?);" "active.extend(spans.list[at].1);"
+try GravityFile $m "file.varying = file.varying.finish();" ""
+try GravityFile $m "if place.is_some() { return None; }" ""
+try GravityFile $m "[container][i]?]" "[container][i].unwrap_or(0)]"
+try GravityFile $m "span.map_or(part.reference, |s| s.0)" "part.reference"
+CASES="400 icgem"
+try GravityFile $m "self.degree.min(value.parse::<i32>().ok()?.try_into().ok()?)" "self.degree.min(value.parse().ok()?)"
+CASES="400 grgs"
+try GravityFile $m "{ c.is_ascii() && c.is_whitespace() }" "{ c.is_whitespace() }"
+CASES=
 try GravityFile $m "if hour * 60 + minute > 24 * 60 { return None; }" ""
-try GravityFile $m "|| tab[0] == \"dot\") { return None; }" ") { return None; }"
-try GravityFile $m "if start.is_none() && self.varying[0].1.base.first().is_some_and(|t| t.reference != Some(reference)) { return None; }" ""
-try GravityFile $m "self.varying[0].1.base.first()" "self.varying[slots[i]].1.base.first()"
+try GravityFile $m "if version >= 2.0 && tab[0] == \"dot\" { return None; }" ""
+try GravityFile $m "if span.is_none() && varying.parts.first().is_some_and(|p| p.reference != reference) { return None; }" ""
 try GravityFile $m "if in_header || empty ||" "if in_header ||"
+CASES="400 grgs"
+m=src/propagation/icgem/formats.rs
+try GravityFile $m "[\"SIGMA C\", \"SIGMA S\"].iter()" "[\"SIGMA C\"].iter()"
+try GravityFile $m "[\"SIGMA C\", \"SIGMA S\"].iter()" "[\"SIGMA S\"].iter()"
+try GravityFile $m "words().len() > 10" "words().len() > 11"
+try GravityFile $m "if words.len() == 4 && !line.ends_with(blank) { return None; }" ""
+try GravityFile $m "if words.len() == 4 && !line.ends_with(blank) { return None; }" "if words.len() == 4 { return None; }"
+CASES="400 egm"
+try GravityFile $m "if n > degree || m > order { return Some(()); }" ""
+CASES="400 sha"
+try GravityFile $m "table.wanted(count(n)?, count(m)?)?" "table.wanted(n.parse().ok()?, m.parse().ok()?)?"
+try GravityFile $m "count(orders)? as usize" "orders.parse::<usize>().ok()?"
+CASES="400 grgs"
+try GravityFile $m "text.parse().ok().filter(|_| text.bytes().all(|c| c.is_ascii_digit()))" "text.parse().ok()"
 CASES=
 m=src/math/eigen.rs
 try ThreeBody $m "if iteration == 30 {" "if iteration == 31 {"
@@ -5487,4 +5540,43 @@ try Ccsds src/ccsds/ocm.rs "let any_trajectory = open.is_some() || " "let any_tr
 try Ccsds src/ccsds/ocm.rs "open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;" ""
 CASES="30 0 CDM"
 try Ccsds src/ccsds/block.rs "if !context.known && !plain {" "if false {"
+unset CASES
+CASES="400 4"
+m=src/measurements/correction/wind_up.rs
+try WindUp $m "passage.steps[..1]" "passage.steps[..0]"
+try WindUp $m "case.observer.clock.correct(passage.dates[1])" "passage.dates[1]"
+try WindUp $m "[self.other.at(other, &[])?, self.own.at(own, &[])?]" "[self.own.at(own, &[])?, self.other.at(other, &[])?]"
+try WindUp $m "dipoles, self.angle()" "dipoles, 0.0"
+try WindUp $m "self.angle() / TWO_PI" "self.angle() / 6.28319"
+try WindUp src/measurements/correction.rs "Self::Antennas(..) | Self::WindUp(_), Kind" "Self::Antennas(..), Kind"
+try WindUp src/measurements/correction/ends.rs "Self::WindUp(_) => matches!(sort, Sort::Cycles(_))" "Self::WindUp(_) => true"
+m=src/measurements/correction/links.rs
+try WindUp $m "&sender(satellite.date)?)? }" "&sender(ends[0].date)?)? }"
+try WindUp $m "turning.between(ends, given[0], given[1])" "turning.between(ends, given[1], given[0])"
+unset CASES
+m=src/random.rs
+CASES=20
+try Random $m "words[i - n] as i32 as i64" "words[i - n] as i64"
+try Random $m "(l >> 30)" "(l >> 29)"
+try Random $m "seed.len().min(WORDS)" "seed.len().min(WORDS - 1)"
+try Random $m "z0 ^ z1 ^ z1 << 9" "z0 ^ z1 ^ z1 << 8"
+try Random $m "v[second] &= 0x8000_0000;" "v[second] &= 0x7fff_ffff;"
+try Random $m "(high as u64) << 26" "(high as u64) << 25"
+try Random $m "self.spare = Some(size * sin);" ""
+try Random $m "Some(size * sin)" "Some(size * cos)"
+try Random $m "if left <= small {" "if left < small {"
+try Random $m "if r == 0 || order" "if order"
+try Random $m "< -small)" "< 0.0)"
+try Random $m "c[row * n + own] * c[row * n + own] * inverse_square" "e * e"
+try Random $m "> c[order[most] * (n + 1)]" ">= c[order[most] * (n + 1)]"
+try Random $m "for k in 0..n { b.swap(r * n + k, most * n + k); }" ""
+try Random $m ".take(self.rank)" ".take(self.size())"
+try Random $m "fold(mean, |sum, (r, x)| sum + r * x)" "fold(0.0, |sum, (r, x)| sum + r * x) + mean"
+CASES=400
+m=src/measurements/generation.rs
+try Generation $m "{ *v += error; }" "{ *v -= error; }"
+try Generation $m "turns.sort_by_key(|t| t.0);" ""
+try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
+try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
 exit $missed

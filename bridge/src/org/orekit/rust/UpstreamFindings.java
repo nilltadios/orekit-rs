@@ -44,6 +44,7 @@ import org.orekit.estimation.measurements.filtering.SingleFrequencySmoother;
 import org.orekit.estimation.measurements.generation.*;
 import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.estimation.measurements.modifiers.Bias;
+import org.orekit.estimation.measurements.modifiers.PhaseCentersRangeModifier;
 import org.orekit.estimation.sequential.*;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.cdm.Cdm;
@@ -170,6 +171,66 @@ public final class UpstreamFindings {
             String lines = body.equals(first + second) ? "without a trend" : body.endsWith(trend) ? "trend after all values" : "trend after its value";
             try { System.out.println("F277 C20 in 2006, " + lines + ": " + gravity(head + body).onDate(quarter.shiftedBy(6 * Constants.JULIAN_YEAR)).getRawCnm(2, 0)); }
             catch (org.orekit.errors.OrekitException e) { System.out.println("F277 " + lines + ": " + e.getMessage()); }
+        }
+    }
+
+    /** C20 until 2005 and C30 until 2010. */
+    static void missingInterval() throws Exception {
+        String text = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n"
+            + "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 3 0 9e-7 0 20000101.0000 20100101.0000\n";
+        for (int year : new int[] {2004, 2006}) {
+            var now = gravity(text).onDate(new AbsoluteDate(year, 1, 1, TimeScalesFactory.getTT()));
+            System.out.println("F338 in " + year + " C20 = " + now.getRawCnm(2, 0) + ", C30 = " + now.getRawCnm(3, 0));
+        }
+    }
+
+    /** C20 until 2005 and again from 2010, C30 all the time. */
+    static void coveredGap() throws Exception {
+        String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
+        String c20 = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 2 0 -4.9e-4 0 20100101.0000 20150101.0000\n", c30 = "gfct 3 0 9e-7 0 20000101.0000 20150101.0000\n";
+        for (String body : new String[] {c30 + c20, c20 + c30}) {
+            String what = "F339 C30 in 2004, its line " + (body.endsWith(c30) ? "after" : "before") + " those of C20: ";
+            try { System.out.println(what + gravity(head + body).onDate(new AbsoluteDate(2004, 1, 1, TimeScalesFactory.getTT())).getRawCnm(3, 0)); }
+            catch (RuntimeException e) { System.out.println(what + e); }
+        }
+    }
+
+    /** C20 until 2003, and maybe with another value afterwards, and C30 from a later date until 2003. */
+    static void replacedSpan() throws Exception {
+        String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
+        String first = "gfct 2 0 1e-6 0 19810101.0000 20030101.0000\n", second = "gfct 2 0 2e-6 0 20030101.0000 20130101.0000\n", c30 = "gfct 3 0 3e-6 0 19900101.0000 20030101.0000\n";
+        for (String body : new String[] {first + second, c30 + first + second, first + second + c30, first, first + c30}) {
+            String what = "F340 C20 in 2008, given until " + (body.contains(second) ? "2013" : "2003") + ", " + (!body.contains(c30) ? "without C30" : "the line of C30 " + (body.endsWith(c30) ? "last" : "first")) + ": ";
+            try { System.out.println(what + gravity(head + body).onDate(new AbsoluteDate(2008, 6, 1, TimeScalesFactory.getTT())).getRawCnm(2, 0)); }
+            catch (RuntimeException e) { System.out.println(what + e); }
+        }
+    }
+
+    /** Files of degree 3 in which the line of C31 has degree and order exchanged. */
+    static void exchangedOrder() throws Exception {
+        StringBuilder grgs = new StringBuilder("FIELD - X\n AE 1/F GM OMEGA\n0.637D+070.298D+030.398D+150.729D-04\nREFERENCE DATE : 1997.00\nMAXIMAL DEGREE : 3 X\n L  M DOT CBAR SBAR SIGMA C SIGMA S\n");
+        StringBuilder shm = new StringBuilder(String.format("%-49sSHM    %n", "FIRST ") + "EARTH 0.398D+15 0.637D+07\nSHM 3 3 1.00 fully normalized\n"), egm = new StringBuilder();
+        StringBuilder icgem = new StringBuilder("product_type gravity_field\nformat icgem1.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n");
+        for (int n = 0; n < 4; n++) for (int m = 0; m <= n; m++) {
+            int a = n == 3 && m == 1 ? 1 : n, b = n == 3 && m == 1 ? 3 : m;
+            grgs.append(String.format("%3d%3d    .100E-05 .000E+00 .1E-11 .0E+00%n", a, b));
+            shm.append("GRCOF2 " + a + " " + b + " 0.1D-05 0.0D+00 0.0 0.0\n");
+            icgem.append("gfc " + a + " " + b + " 0.1E-05 0.0E+00\n");
+            egm.append(a + " " + b + " 0.1E-05 0.0E+00 0.0 0.0\n");
+        }
+        for (boolean missing : new boolean[] {true, false}) {
+            Map<PotentialCoefficientsReader, StringBuilder> files = new LinkedHashMap<>();
+            files.put(new GRGSFormatReader("x", missing), grgs);
+            files.put(new SHMFormatReader("x", missing), shm);
+            files.put(new ICGEMFormatReader("x", missing), icgem);
+            files.put(new EGMFormatReader("x", missing), egm);
+            files.forEach((reader, text) -> {
+                String what = "F337 " + reader.getClass().getSimpleName() + ", missing coefficients " + (missing ? "allowed" : "refused") + ", C31 given as C13: ";
+                try {
+                    reader.loadData(new java.io.ByteArrayInputStream(text.toString().getBytes()), "x");
+                    System.out.println(what + reader.getProvider(true, 3, 3).onDate(AbsoluteDate.J2000_EPOCH).getRawCnm(3, 1));
+                } catch (Exception | OutOfMemoryError e) { System.out.println(what + e); }
+            });
         }
     }
 
@@ -903,6 +964,31 @@ public final class UpstreamFindings {
     }
 
     static Sinex sinex(String text) { return new SinexParser(DataContext.getDefault().getTimeScales()).parse(text(text)); }
+
+    /** The antenna of a receiver whose phase center is 1 m to the north. */
+    static void receiverAntennas() throws Exception {
+        String line = "     -0.01     +0.57    +80.51", text = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/antex/igs14-small.atx")).replace(line, "%10.2f%10.2f%10.2f".formatted(1000., 0., 0.));
+        var antex = new AntexLoader(new DataSource("north.atx", () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))), TimeScalesFactory.getGPS());
+        FrequencyPattern pattern = antex.getReceiversAntennas().stream().filter(a -> a.getType().startsWith("AERAT1675_120")).findFirst().orElseThrow().getPattern(PredefinedGnssSignal.G01);
+        System.out.println("F336  AERAT1675_120 with NORTH / EAST / UP of 1000, 0 and 0 mm: eccentricities " + pattern.getEccentricities());
+        Frame gcrf = FramesFactory.getGCRF();
+        // an Earth that does not turn
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
+        var frame = new TopocentricFrame(earth, new GeodeticPoint(0, 0, 0), "station");
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        for (int azimuth = 0; azimuth < 360; azimuth += 90) {
+            Vector3D p = earth.transform(frame.pointAtDistance(FastMath.toRadians(azimuth), FastMath.toRadians(1), 2e7));
+            var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(p, Vector3D.crossProduct(p, new Vector3D(1, 2, 3)).normalize().scalarMultiply(3000)), gcrf, date, Constants.EIGEN5C_EARTH_MU));
+            double[] range = new double[2];
+            for (int k = 0; k < 2; k++) {
+                var m = new Range(new GroundStation(frame), false, date, 0, 1, 1, new ObservableSatellite(0));
+                if (k == 1) m.addModifier(new PhaseCentersRangeModifier(new FrequencyPattern(pattern.getEccentricities(), null), FrequencyPattern.ZERO_CORRECTION));
+                for (var d : m.getParametersDrivers()) d.setReferenceDate(date);
+                range[k] = m.estimateWithoutDerivatives(new SpacecraftState[] {state}).getEstimatedValue()[0];
+            }
+            System.out.printf("       satellite at azimuth %3d deg, elevation 1 deg: PhaseCentersRangeModifier changes the range by %+.3f m%n", azimuth, range[1] - range[0]);
+        }
+    }
 
     static void gnssFiles() throws Exception {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
@@ -4704,6 +4790,10 @@ public final class UpstreamFindings {
         maneuvers();
         yawUnderThrust();
         gravityFile();
+        exchangedOrder();
+        missingInterval();
+        coveredGap();
+        replacedSpan();
         tides();
         gnss();
         frames();
@@ -4761,6 +4851,7 @@ public final class UpstreamFindings {
         matricesOfChangedStates();
         navigationFactories();
         effectsAndParts();
+        receiverAntennas();
         treeOfFrames();
         fieldDates();
         fieldOrbits();
