@@ -112,8 +112,6 @@ public final class GravityFileParity {
         String line = why.replaceFirst("cannot read line \\d+: ", "");
         if (line.startsWith("SHM ")) return true;
         String[] tab = line.replaceFirst("^(GRCOF2|GRCOEF|GRDOTA)", "").replaceFirst("DOT", " ").trim().split("\\s+");
-        // the header of SHA files
-        if (tab.length == 4 && tab[2].matches("\\d+") && tab[3].matches("\\d+") && Integer.parseInt(tab[3]) > Integer.parseInt(tab[2])) return true;
         return tab.length > 1 && tab[0].matches("\\d+") && tab[1].matches("\\d+") && Integer.parseInt(tab[1]) > Integer.parseInt(tab[0]);
     }
 

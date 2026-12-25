@@ -132,6 +132,18 @@ public final class UpstreamFindings {
         try {
             System.out.println("F10   C20 five years after the last interval: " + gravity(head + c20).onDate(quarter.shiftedBy(15 * Constants.JULIAN_YEAR)).getRawCnm(2, 0));
         } catch (RuntimeException e) { System.out.println("F10   C20 five years after the last interval: " + e); }
+        // normalized coefficients that are 1, 2, 3, ... in the file
+        for (String limits : List.of("3 3", "3 4", "3 5")) {
+            try {
+                var reader = new SHAFormatReader("x", false);
+                var file = new StringBuilder("0.3986004415E+15 0.6378136460E+07 " + limits + "\n");
+                for (int n = 2, i = 1; n < 4; n++) for (int m = 0; m <= n; m++) file.append(n + " " + m + " " + i++ + ".0E+00 0.0E+00 0.0E+00 0.0E+00\n");
+                reader.loadData(new java.io.ByteArrayInputStream(file.toString().getBytes()), "x");
+                var c = reader.getProvider(true, 3, 3).onDate(quarter);
+                System.out.println("NEW-9 SHA file of degree and order " + limits + ": C20 to C22 = " + c.getRawCnm(2, 0) + " " + c.getRawCnm(2, 1) + " " + c.getRawCnm(2, 2)
+                    + ", C30 to C33 = " + c.getRawCnm(3, 0) + " " + c.getRawCnm(3, 1) + " " + c.getRawCnm(3, 2) + " " + c.getRawCnm(3, 3));
+            } catch (RuntimeException e) { System.out.println("NEW-9 SHA file of degree and order " + limits + ": " + e); }
+        }
     }
 
     static RawSphericalHarmonicsProvider gravity(String text) throws Exception {

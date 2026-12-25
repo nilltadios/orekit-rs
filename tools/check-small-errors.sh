@@ -776,7 +776,7 @@ try GravityFile $m "d * (1.0 / JULIAN_YEAR / factors[i])" "d / JULIAN_YEAR / fac
 try GravityFile $m "hour: 12, minute: 0" "hour: 0, minute: 0"
 try GravityFile $m "*place != [0.0; 2]" "true"
 try GravityFile $m "before.len() < 2 &&" ""
-try GravityFile $m "&& r.3 <= r.2" ""
+try GravityFile $m "&& r.3 <= r.2 + 1" ""
 try GravityFile $m "&& [\"SIGMA C\", \"SIGMA S\"].iter().all(|s| line.contains(s))" ""
 m=src/gnss/writer.rs
 try RinexWriter $m "if value.is_sign_negative() && before == 0.0" "if value < 0.0 && before == 0.0"
