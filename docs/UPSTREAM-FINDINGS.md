@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F297
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F289
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -76,8 +76,8 @@ F274 and F275 are about models of the Earth's environment: the port gives NaN th
 F277 is about gravity files: the port gives the second value after the change and accepts the line.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
-F290 to F292 are about frames of the user: the port copies F290, interpolates the frames of F291, and has no function as in F292.
-F293 to F297 are about dates with derivatives: the port copies F293, F294 and F296, has no date where F295 ends in an exception, and minus infinity for F297.
+NEW-1 to NEW-3 are about frames of the user: the port copies NEW-1, interpolates the frames of NEW-2, and has no function as in NEW-3.
+NEW-4 to NEW-8 are about dates with derivatives: the port copies NEW-4, NEW-5 and NEW-7, has no date where NEW-6 ends in an exception, and minus infinity for NEW-8.
 
 ## Affects results
 
@@ -813,7 +813,7 @@ codes of 10 to 15 bits, and without block mode it takes the first new code for 2
 `UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same. Both also read some damaged lines:
 the last day in a line of `UTC-TAI.history` may be missing or be several numbers, and `20.0 46137.1` in `LeapSecond.dat` is taken for three numbers.
 
-**F293. `FieldAbsoluteDate.toFUD1Field` and `toFUD2Field` lose the derivatives of the date by parameters.** For a date that comes later by a parameter, the derivative of `durationFrom` by this parameter is 1. After either method
+**NEW-4. `FieldAbsoluteDate.toFUD1Field` and `toFUD2Field` lose the derivatives of the date by parameters.** For a date that comes later by a parameter, the derivative of `durationFrom` by this parameter is 1. After either method
 it is 0, and only the derivative by the time that the method adds is left: `shiftedBy` takes `getAddendum()` of the shift, which for a `FieldUnivariateDerivative1` or `2` sets the first part, where the derivatives by parameters are, to zero.
 Attitudes towards the ground, local orbital frames, transforms with rates and detectors of extrema call these methods. The port copies this.
 
@@ -1232,26 +1232,26 @@ given one. For the turned frame of an `EarthBasedStation`, the displacement is t
 **F282. Making a `MultiplexedMeasurement` changes the stations.** Drivers of the same name get the same value, that of the last one. Two `EarthBasedStation`s with prime meridian offsets of 1e-5 and -1e-5 rad both have -1e-5 rad afterwards, also for
 measurements that do not belong to it: the range of the first is then 2 mm shorter. Simulated measurements with a `MultiplexedMeasurementBuilder` do this during the propagation. The port leaves each station its own values.
 
-**F290. A frame with a peer keeps old transforms when a frame on the way to the peer is updated.** `PeerCache` keeps the transforms by date only. After `UpdatableFrame.updateTransform` has moved the parent of such a
+**NEW-1. A frame with a peer keeps old transforms when a frame on the way to the peer is updated.** `PeerCache` keeps the transforms by date only. After `UpdatableFrame.updateTransform` has moved the parent of such a
 frame from 1 m to 5 m, `getTransformTo` its peer still gives 1 m for the dates that were asked before, and 5 m for others and in the other direction. Calling `setPeerCaching` again empties the memory. Besides, static and
 kinematic transforms to a peer are made from the full steps, not from the static or kinematic ones, so that calling it changes some last digits: from MOD to GCRF at 361 of 1000 dates. The port copies both.
 
-**F291. Frames that do not depend on the date cannot be interpolated.** `FixedTransformProvider`, and so `UpdatableFrame`, gives its transform with the date with which it was made, not with the date asked for. An `InterpolatingTransformProvider` or
+**NEW-2. Frames that do not depend on the date cannot be interpolated.** `FixedTransformProvider`, and so `UpdatableFrame`, gives its transform with the date with which it was made, not with the date asked for. An `InterpolatingTransformProvider` or
 `ShiftingTransformProvider` around it takes that date for that of the sample and ends in a `TimeStampedCacheException` ("unable to generate new data after ..."). The port interpolates such frames.
 
-**F292. `Orbit.getVelocity` for another date and frame uses the change of frame at the date of the orbit.** The motion is moved to the date asked for, but `getKinematicTransformTo` is called with `getDate()`. For a low orbit and ITRF, the
+**NEW-3. `Orbit.getVelocity` for another date and frame uses the change of frame at the date of the orbit.** The motion is moved to the date asked for, but `getKinematicTransformTo` is called with `getDate()`. For a low orbit and ITRF, the
 velocity differs from that of `getPVCoordinates` for the same date and frame by 21 m/s after a minute and by 1097 m/s after 3000 s. The port has no such function: `Tree::orbit` and `Tree::state` always use one date.
 
-**F294. `new FieldAbsoluteDate<>(reference, apparentOffset, timeScale)` loses the derivatives of the reference.** For a date whose derivative by a parameter is 1, that of the date 10 s later is 1 with `shiftedBy(10)`
+**NEW-5. `new FieldAbsoluteDate<>(reference, apparentOffset, timeScale)` loses the derivatives of the reference.** For a date whose derivative by a parameter is 1, that of the date 10 s later is 1 with `shiftedBy(10)`
 and 0 with this constructor. The port copies this.
 
-**F295. `new DateTimeComponents(reference, offset)` fails one attosecond before midnight.** For 23:59:59.999999999999999999 and an offset of 0 it ends in an exception, "out of range seconds number: -0 is not in [0, 86,401]". The day is found
-from the seconds as a `double`, which rounds up to 86400, but the time in the day from the exact ones. The constructor of F294 uses it. An offset of -1e-9 s or 1 s works.
+**NEW-6. `new DateTimeComponents(reference, offset)` fails one attosecond before midnight.** For 23:59:59.999999999999999999 and an offset of 0 it ends in an exception, "out of range seconds number: -0 is not in [0, 86,401]". The day is found
+from the seconds as a `double`, which rounds up to 86400, but the time in the day from the exact ones. The constructor of NEW-5 uses it. An offset of -1e-9 s or 1 s works.
 
-**F296. Offsets of UTC and UT1 from TAI before 1972 have no derivative by the date.** UTC then drifted against TAI: on 1967-07-01 its offset changes by -3e-8 s per second, but `UTCScale.offsetFromTAI(FieldAbsoluteDate)` gives a derivative of 0, and so
+**NEW-7. Offsets of UTC and UT1 from TAI before 1972 have no derivative by the date.** UTC then drifted against TAI: on 1967-07-01 its offset changes by -3e-8 s per second, but `UTCScale.offsetFromTAI(FieldAbsoluteDate)` gives a derivative of 0, and so
 that of UT1 is wrong by the same amount: 0 instead of -3e-8. In 1980 the two agree. The port copies this.
 
-**F297. `getDayOfYear` ends in an exception for the infinite past,** "non-existent date -5877491-12-31", while it gives infinity for the infinite future.
+**NEW-8. `getDayOfYear` ends in an exception for the infinite past,** "non-existent date -5877491-12-31", while it gives infinity for the infinite future.
 
 ## Wasted work (seen in the source, not timed separately)
 

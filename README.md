@@ -138,7 +138,7 @@ Kept orbits have no attitude of their own but in tables, no matrices or addition
 two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.
 
-Dates and time scales have derivatives (`FieldAbsoluteDate`), but orbits, coordinates, frames and propagators that take such dates are missing. Offsets of UTC before 1972 have no derivatives, as in Orekit (F296 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
+Dates and time scales have derivatives (`FieldAbsoluteDate`), but orbits, coordinates, frames and propagators that take such dates are missing. Offsets of UTC before 1972 have no derivatives, as in Orekit (NEW-7 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
 Relative motion has no versions with derivatives. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
 
 Not ported from the models of the Earth's environment: versions with derivatives, except for the density (which drag uses where Orekit does, see F226) and for the delays below.
