@@ -49,6 +49,7 @@ public final class ThreeBodyParity {
     /** What is wrong is a number too: 1 if a side refuses. */
     static double[] orRefusal(Callable<double[]> call) {
         try { return call.call(); } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | ArrayIndexOutOfBoundsException | NegativeArraySizeException | Unsolved e) {
+            if (ForceParity.ONE >= 0) e.printStackTrace(System.out);
             return new double[] {1};
         } catch (Exception e) { throw new IllegalStateException(e); }
     }

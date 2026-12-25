@@ -74,6 +74,9 @@ public final class MessageStreamParity {
 
     // templates
 
+    /** What becomes of templates before they are used, for {@link MessageTimesParity}. */
+    static java.util.function.UnaryOperator<String> change = t -> t;
+
     static final List<String> FRAMES = List.of("EME2000", "GCRF", "ICRF", "TEME", "TOD", "ITRF2014", "ITRF", "J2000", "GTOD", "MCI", "ITRF2000", "WGS84", "TDR", "GRC");
 
     static String header(String kind, String version) {
@@ -102,13 +105,13 @@ public final class MessageStreamParity {
         .replaceFirst("(?=STOP_TIME)", maybe("USEABLE_START_TIME = 2021-12-31T00:00:01")).replaceFirst("(?<=DATA_START\n)", maybe("COMMENT on the data")).replaceFirst("INTERPOLATION_METHOD.*\nINTER.*\n", random.nextBoolean() ? "$0" : ""); }
 
     static Object java(Kind kind, String text) { return CcsdsParity.java(new CcsdsParity.Input(kind, "template", text.getBytes(StandardCharsets.UTF_8))); }
-    static RustCcsds rust(Kind kind, String text) throws IOException { return new RustCcsds(ctx, kind, text.getBytes(StandardCharsets.UTF_8), MU, 1000); }
+    static RustCcsds rust(Kind kind, String text) throws IOException { return new RustCcsds(ctx, kind, text.getBytes(StandardCharsets.UTF_8), MU, 1000, CcsdsParity.mission); }
 
     static Generator generator(StringBuilder out, int width, Style style) throws IOException {
         return style == Style.TEXT ? new KvnGenerator(out, width, "", 0, 0) : new XmlGenerator(out, XmlGenerator.DEFAULT_INDENT, "", 0, style == Style.XML_WITH_UNITS, XmlGenerator.NDM_XML_V3_SCHEMA_LOCATION);
     }
 
-    static WriterBuilder builder(boolean body) { return body ? new WriterBuilder().withEquatorialRadius(RADIUS).withFlattening(FLATTENING) : new WriterBuilder(); }
+    static WriterBuilder builder(boolean body) { return body ? CcsdsParity.writers().withEquatorialRadius(RADIUS).withFlattening(FLATTENING) : CcsdsParity.writers(); }
 
     // data that are computed
 
@@ -156,10 +159,14 @@ public final class MessageStreamParity {
     /** One message, by both sides. */
     static void stream(Kind kind, OrbitElementsType elements, String type) throws Exception {
         List<Frame> frames = List.of(FramesFactory.getEME2000(), FramesFactory.getGCRF(), FramesFactory.getTEME(), FramesFactory.getITRF(IERSConventions.IERS_2010, true), FramesFactory.getTOD(true), FramesFactory.getICRF(), FramesFactory.getGTOD(true));
-        String name = one(FRAMES), template = switch (kind) { case OEM -> oem("2020-001A", name); case OCM -> ocm("2020-001A", name, elements); default -> aem(type); };
+        String name = one(FRAMES), template = change.apply(switch (kind) { case OEM -> oem("2020-001A", name); case OCM -> ocm("2020-001A", name, elements); default -> aem(type); });
         Style style = one(List.of(Style.values()));
         boolean own = kind == Kind.AEM || random.nextInt(4) > 0, accelerations = random.nextBoolean(), body = elements == OrbitElementsType.GEODETIC || random.nextBoolean();
-        Object parsed = java(kind, template);
+        Object parsed;
+        try { parsed = java(kind, template); } catch (RuntimeException e) {
+            try (RustCcsds made = rust(kind, template)) { if (differ++ == 0) first = "only Orekit refuses the template: " + e.getMessage(); } catch (IOException refusal) { refused++; }
+            return;
+        }
         Frame fixed = switch (parsed) { case Oem m when !own -> m.getSegments().getFirst().getMetadata().getFrame(); case Ocm m when !own -> m.getData().getTrajectoryBlocks().getFirst().getMetadata().getTrajReferenceFrame().asFrame().orElseThrow(); default -> null; };
         AbsoluteDate start = new AbsoluteDate(2024, 2, 28, 23, random.nextInt(60), random.nextInt(4) == 0 ? 0 : random.nextDouble(60), TimeScalesFactory.getUTC());
         List<List<SpacecraftState>> segments = new ArrayList<>();

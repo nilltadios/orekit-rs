@@ -11,6 +11,7 @@ import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Rotation;
 import org.orekit.attitudes.*;
+import org.orekit.bodies.OneAxisEllipsoid;
 import org.orekit.data.DataSource;
 import org.orekit.files.ccsds.definitions.*;
 import org.orekit.files.ccsds.ndm.*;
@@ -31,7 +32,7 @@ import org.orekit.files.ccsds.ndm.odm.opm.ManeuverKey;
 import org.orekit.files.ccsds.section.*;
 import org.orekit.files.ccsds.utils.generation.*;
 import org.orekit.files.general.AttitudeEphemerisFile;
-import org.orekit.frames.Frame;
+import org.orekit.frames.*;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
 import org.orekit.rust.RustCcsds.Kind;
 import org.orekit.rust.RustCcsds.Section;
@@ -50,8 +51,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata", "segment without attitudes", "attitude without EPOCH", "incomplete attitude", "end of data without start", "message without EPOCH",
-        "user-defined parameters in more than one object", "MAN_BEGIN_TIME is missing", "moments of inertia would be made up", "has to be XML", "needs all of");
+    static final List<String> STRICTER = List.of("is not supported", "message without data", "data without metadata", "attitude without EPOCH", "end of data without start", "message without EPOCH");
 
     record Input(Kind kind, String name, byte[] text) { }
 
@@ -90,10 +90,16 @@ public final class CcsdsParity {
     static SplittableRandom random = Seeds.random(11), other = Seeds.random(12);
     static long compared, differ;
     static String first = "";
+    /** For messages with rarer time systems, see {@link MessageTimesParity}. */
+    static AbsoluteDate mission;
+    static org.orekit.data.DataContext data;
+
+    static ParserBuilder parsers() { return (data == null ? new ParserBuilder() : new ParserBuilder(data)).withMissionReferenceDate(mission); }
+    static WriterBuilder writers() { return (data == null ? new WriterBuilder() : new WriterBuilder(data)).withMissionReferenceDate(mission); }
 
     static Object java(Input f) {
         DataSource source = new DataSource(f.name, () -> new ByteArrayInputStream(f.text));
-        ParserBuilder builder = new ParserBuilder().withMu(MU).withDefaultMass(MASS);
+        ParserBuilder builder = parsers().withMu(MU).withDefaultMass(MASS);
         return switch (f.kind) {
             case OPM -> builder.buildOpmParser().parseMessage(source);
             case OMM -> builder.buildOmmParser().parseMessage(source);
@@ -108,7 +114,7 @@ public final class CcsdsParity {
         };
     }
 
-    static RustCcsds rust(Input f) throws IOException { return new RustCcsds(ctx, f.kind, f.text, MU, MASS); }
+    static RustCcsds rust(Input f) throws IOException { return new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission); }
 
     static Expected expected(Object message) {
         Expected e = new Expected();
@@ -287,6 +293,7 @@ public final class CcsdsParity {
 
     /** States from the mean elements of an OMM with the SGP4 model. */
     static void sgp4(Omm m, RustCcsds rust) {
+        if (m.getSegments().isEmpty()) return;
         List<AbsoluteDate> dates = IntStream.range(0, 20).mapToObj(i -> m.getDate().shiftedBy(3000.0 * (i - 5))).toList();
         List<PVCoordinates> states = null;
         try {
@@ -323,20 +330,20 @@ public final class CcsdsParity {
 
     static void tables(Ocm m, RustCcsds rust) {
         OcmData d = m.getData();
+        var body = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getGCRF());
         int i = 0;
         for (var b : d.getTrajectoryBlocks()) {
             RustCcsds.Table table = rust.table(i);
             same("number of states", (long) b.getTrajectoryStates().size(), table.rows());
-            double[][] states = rust.states(i++);
+            double[][] states = rust.states(i++, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING);
             for (int k = 0; k < states.length; k++) {
                 var state = b.getTrajectoryStates().get(k);
                 same("date of state", state.getDate(), table.date(k));
                 same("number of elements", (long) state.getElements().length, (long) table.width());
                 for (int j = 0; j < table.width(); j++) same("element " + j, state.getElements()[j], table.value(k, j));
-                if (state.getType() == OrbitElementsType.GEODETIC) continue;
                 double[] want = new double[9];
                 try {
-                    PVCoordinates pv = state.toCartesian(null, (double) field(b, "mu"));
+                    PVCoordinates pv = state.toCartesian(body, (double) field(b, "mu"));
                     want = Stream.of(pv.getPosition(), pv.getVelocity(), pv.getAcceleration()).flatMapToDouble(v -> Arrays.stream(v.toArray())).toArray();
                 } catch (RuntimeException e) { Arrays.fill(want, Double.NaN); }
                 for (int j = 0; j < 9; j++) same("coordinate " + j + " of state of type " + state.getType().name(), want[j], states[k][j]);
@@ -428,8 +435,10 @@ public final class CcsdsParity {
         }
         for (var satellite : m.getSatellites().entrySet()) {
             var segments = satellite.getValue().getSegments();
-            interpolated(satellite.getKey(), segments, s -> s.getMetadata().getEndpoints(), segments.stream().flatMap(s -> dates(
-                s.getAngularCoordinates().getFirst().getDate(), s.getAngularCoordinates().getLast().getDate(), s.getStart()).stream()).toList(), rust);
+            interpolated(satellite.getKey(), segments, s -> s.getMetadata().getEndpoints(), segments.stream().flatMap(s -> {
+                var list = s.getAngularCoordinates();
+                return (list.isEmpty() ? dates(s.getStart(), s.getStop(), s.getStart()) : dates(list.getFirst().getDate(), list.getLast().getDate(), s.getStart())).stream();
+            }).toList(), rust);
         }
     }
 
@@ -521,7 +530,7 @@ public final class CcsdsParity {
         };
         Generator generator = style == Style.TEXT ? new KvnGenerator(out, width, "", offset, 0)
             : new XmlGenerator(out, XmlGenerator.DEFAULT_INDENT, "", offset, style == Style.XML_WITH_UNITS, XmlGenerator.NDM_XML_V3_SCHEMA_LOCATION);
-        WriterBuilder b = new WriterBuilder();
+        WriterBuilder b = writers();
         switch (message) {
             case Opm m -> b.buildOpmWriter().writeMessage(generator, m);
             case Omm m -> b.buildOmmWriter().writeMessage(generator, m);
@@ -553,6 +562,16 @@ public final class CcsdsParity {
         return String.join("", outcomes);
     }
 
+    /** The second angle of an attitude that is NaN, between 0 and NaN: Java's compiler decides its sign (F334), its interpreter always gives a positive one. */
+    private static final Pattern EITHER_SIGN = Pattern.compile("([ >]0\\.0(?: |</\\w+>\\s*<[^>]*>))-(90\\.0(?: |</\\w+>\\s*<[^>]*>)NaN)");
+    private static final boolean INTERPRETED = System.getProperty("java.vm.info").contains("interpreted");
+    static long eitherSign;
+
+    static String positive(String text) {
+        if (INTERPRETED || !text.contains("-90.0")) return text;
+        return EITHER_SIGN.matcher(text).replaceAll(m -> { eitherSign++; return m.group(1) + m.group(2); });
+    }
+
     static String written(Object java, RustCcsds rust, Style style, double offset) {
         String want = null, got = null, why = null;
         try { want = write(java, style, offset); } catch (IOException | RuntimeException e) { why = e.toString(); }
@@ -563,7 +582,7 @@ public final class CcsdsParity {
             if (differ++ == 0) first = "written by one only: " + why;
             return ", written by one";
         }
-        String[] a = want.split("\n", -1), b = got.split("\n", -1);
+        String[] a = positive(want).split("\n", -1), b = got.split("\n", -1);
         same("number of lines written", (long) a.length, (long) b.length);
         for (int i = 0; i < Math.min(a.length, b.length); i++) same("line written", a[i], b[i]);
         return " and written";
@@ -610,7 +629,8 @@ public final class CcsdsParity {
             return "read by both" + written(java, rust);
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
-            if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
+            boolean dated = java instanceof Apm a && e.getMessage().contains("message without EPOCH") && a.getSegments().stream().allMatch(s -> s.getData().getEpoch() != null);
+            if ((dated || STRICTER.stream().noneMatch(e.getMessage()::contains)) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
             return "only Rust refuses it: " + e.getMessage();
         }
     }
@@ -675,9 +695,9 @@ public final class CcsdsParity {
             frames.accept("SPIN", "SPIN");
             numbers.accept("deg", List.of("SPIN_ALPHA", "SPIN_DELTA", "SPIN_ANGLE"));
             numbers.accept("deg/s", List.of("SPIN_ANGLE_VEL"));
-            int more = random.nextInt(3);
-            if (more == 1) { s.append("NUTATION = " + random.nextDouble(80) + " [deg]\nNUTATION_PER = " + random.nextDouble(1, 80) + " [s]\n"); numbers.accept("deg", List.of("NUTATION_PHASE")); }
-            if (more == 2 && !old) { numbers.accept("deg", List.of("MOMENTUM_ALPHA", "MOMENTUM_DELTA")); numbers.accept("deg/s", List.of("NUTATION_VEL")); }
+            int more = random.nextInt(4);
+            if ((more & 1) != 0) { s.append("NUTATION = " + random.nextDouble(80) + " [deg]\nNUTATION_PER = " + random.nextDouble(1, 80) + " [s]\n"); numbers.accept("deg", List.of("NUTATION_PHASE")); }
+            if (more >= 2 && !old) { numbers.accept("deg", List.of("MOMENTUM_ALPHA", "MOMENTUM_DELTA")); numbers.accept("deg/s", List.of("NUTATION_VEL")); }
             if (!old) s.append("SPIN_STOP\n");
         }
         for (int i = random.nextInt(3); i > 0; i--) {
@@ -949,6 +969,50 @@ public final class CcsdsParity {
         }
     }
 
+    /** A message whose blocks have no lines with data, and lack some entries. */
+    static byte[] emptied(byte[] file) {
+        String text = new String(file, StandardCharsets.UTF_8);
+        if (text.contains("</")) return file;
+        int missing = random.nextInt(1, 60);
+        return text.lines().filter(l -> l.contains("=") ? random.nextInt(60) >= missing / 10 : l.strip().matches("[A-Z]+_(START|STOP)|COMMENT.*|")).collect(Collectors.joining("\n", "", "\n")).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A message in which some lines that start or end a block come twice, the second time perhaps a few lines away; in XML a whole segment
+     * comes twice, the second time without some entries. In a CDM, both objects may have parameters defined by the user,
+     * and in an OCM, metadata of a trajectory or a covariance may come after its first lines.
+     */
+    static byte[] repeated(byte[] file) {
+        List<String> lines = new ArrayList<>(new String(file, StandardCharsets.UTF_8).lines().toList());
+        int start = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().equals("<segment>")).findFirst().orElse(-1);
+        int end = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().equals("</segment>")).findFirst().orElse(-1);
+        if (start >= 0 && end > start) {
+            List<String> again = new ArrayList<>(lines.subList(start, end + 1));
+            boolean dates = random.nextBoolean();
+            again.removeIf(l -> l.contains("</") && !l.strip().startsWith("</") && (dates && key(l).equals("EPOCH") || random.nextInt(60) == 0));
+            lines.addAll(end + 1, again);
+        }
+        int[] objects = IntStream.range(0, lines.size()).filter(i -> lines.get(i).matches("OBJECT *=.*")).toArray();
+        if (objects.length > 1) {
+            if (random.nextBoolean()) lines.add("USER_DEFINED_OF_THE_SECOND = 2");
+            if (random.nextBoolean()) lines.add(objects[1], "USER_DEFINED_OF_THE_FIRST = 1");
+        }
+        int[] tables = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().matches("(TRAJ|COV)_STOP")).toArray();
+        if (tables.length > 0 && random.nextBoolean()) {
+            int at = tables[random.nextInt(tables.length)];
+            lines.add(at, lines.get(at).contains("COV") ? one(List.of("COV_UNITS = [km]", "COV_CONFIDENCE = 3"))
+                : one(List.of("ORB_REVNUM = 7", "ORB_REVNUM_BASIS = 1", "TRAJ_UNITS = [km]", "TRAJ_UNITS = [km,km,km,km/s,km/s,km/s]", "ORB_AVERAGING = OTHER")));
+            if (random.nextBoolean()) return (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8);
+        }
+        for (int n = random.nextInt(1, 4); n > 0; n--) {
+            int[] marks = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().matches("[A-Z]+_(START|STOP)")).toArray();
+            if (marks.length == 0) break;
+            int at = marks[random.nextInt(marks.length)], to = random.nextBoolean() ? at + 1 : Math.clamp(at + random.nextInt(-8, 9), 1, lines.size());
+            lines.add(to, lines.get(at));
+        }
+        return (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
     /** An example with entries and blocks of others of its kind, without some of its own, and with other choices. */
     static byte[] mixed(Kind kind, byte[] file) {
         List<String> lines = new ArrayList<>(new String(file, StandardCharsets.UTF_8).lines().toList());
@@ -988,6 +1052,8 @@ public final class CcsdsParity {
                 case 5 -> {
                     // without the units of some entries, or with one that is not a number among several
                     for (int i : entries) {
+                        // a frame that is not one of a spacecraft
+                        if (key(lines.get(i)).equals("DC_BODY_FRAME") && random.nextBoolean()) lines.set(i, lines.get(i).replaceFirst("SENSOR_\\d+", one(List.of("TNW_INERTIAL", "GCRF", "X"))));
                         if (random.nextInt(4) == 0) lines.set(i, lines.get(i).replaceAll("(?<=\\d) *\\[[^\\]]*\\]$| units *= *[\"'][^\"']*[\"']", ""));
                         if (random.nextInt(6) == 0) lines.set(i, lines.get(i).replaceFirst("(?<=[ >])-?\\d\\S*(?= +-?\\d\\S* +-?\\d)", "NaN"));
                     }
@@ -1209,6 +1275,18 @@ public final class CcsdsParity {
         return madeUp("copies with a change at one entry", some.size(), true, next::next);
     }
 
+    /** The examples in text that are not long, cut after each of their lines. */
+    static int cut(List<Input> files) {
+        List<Input> parts = new ArrayList<>();
+        for (Input f : files) {
+            List<String> lines = new String(f.text, StandardCharsets.UTF_8).lines().toList();
+            if (lines.isEmpty() || lines.getFirst().startsWith("<") || lines.size() > 150) continue;
+            for (int i = 1; i < lines.size(); i++) parts.add(new Input(f.kind, f.name, (String.join("\n", lines.subList(0, i)) + "\n").getBytes(StandardCharsets.UTF_8)));
+        }
+        var next = parts.iterator();
+        return madeUp("copies cut after one of their lines", parts.size(), true, next::next);
+    }
+
     static void start() throws Exception {
         Path data = Setup.orekitData();
         GroundParity.frames();
@@ -1217,6 +1295,9 @@ public final class CcsdsParity {
 
     public static void main(String[] args) throws Exception {
         start();
+        // dates in UT1 and GMST
+        ctx = new RustContext(Setup.orekitData(), true);
+        data = MessageTimesParity.exact();
         int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60, mixed = args.length > 0 ? 2 * copies : 24;
         List<Input> files = files();
         if (args.length > 2) files.removeIf(f -> !f.kind.name().equals(args[2]));
@@ -1234,6 +1315,7 @@ public final class CcsdsParity {
         collect(files);
         failed += notNumbers(files);
         failed += singly(readable, args.length > 0 ? 1 : 3);
+        failed += cut(files);
         String only = args.length > 2 ? args[2] : "";
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes in XML of type " + type, copies, () -> inXml(attitudes(type)));
@@ -1245,12 +1327,12 @@ public final class CcsdsParity {
             List<Input> xml = xml();
             failed += madeUp("messages with several others", 5 * copies, () -> several(xml));
         }
-        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed")) {
+        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed", "repeated", "emptied")) {
             compared = differ = 0;
             int shown = 0;
             Map<String, Integer> outcomes = new TreeMap<>();
             for (Input f : change.equals("rewritten") || change.equals("mixed") ? readable : files) for (int i = 0; f.kind == kind && i < (change.equals("rewritten") ? copies + 2 >> 1 : change.equals("mixed") ? mixed : copies); i++) {
-                Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); default -> rewritten(f.text); });
+                Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); case "repeated" -> repeated(f.text); case "emptied" -> emptied(f.text); default -> rewritten(f.text); });
                 long before = differ;
                 if (args.length > 1) differ = 0;
                 String outcome = compare(d);
@@ -1262,6 +1344,7 @@ public final class CcsdsParity {
             if (differ > 0) failed++;
             System.out.printf("%s %s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", change, kind, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
+        if (eitherSign > 0) System.out.println(eitherSign + " angles of attitudes that are NaN, whose sign depends on Java's compiler, were compared without it");
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
         System.exit(failed == 0 && read > 0 ? 0 : 1);
     }

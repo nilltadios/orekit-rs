@@ -128,6 +128,25 @@ pub enum Object {
     Other(usize),
 }
 
+/// A position that can be differentiated by date (ExtendedPositionProvider).
+#[derive(Clone, Copy, Debug)]
+pub enum Provider { Body(Body), Station(Station) }
+
+impl Provider {
+    /// The field version of OneAxisEllipsoid.transform multiplies by a reciprocal.
+    pub fn station(earth: &Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
+        use crate::math::fast::sin_cos;
+        let g = crate::ellipsoid::Geodetic::normalized(latitude, longitude, altitude);
+        let ((sl, cl), (sp, cp)) = (sin_cos(g.longitude), sin_cos(g.latitude));
+        let e2 = earth.flattening * (2.0 - earth.flattening);
+        let n = (1.0 / (1.0 - sp * sp * e2).sqrt()) * earth.radius;
+        let r = (n + altitude) * cp;
+        let ratio = 1.0 - earth.flattening;
+        let offset = -Vector3::new(r * cl, r * sl, sp * (altitude + n * (ratio * ratio)));
+        Self::Station(Station { offset, rotation: Station::at(earth, &g).rotation })
+    }
+}
+
 /// The world in which satellites move.
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
@@ -260,6 +279,10 @@ pub(crate) struct View<'a> {
     pub whole: Option<&'a Orbit>,
     /// Take the attitude without its rate, which Orekit rounds differently.
     pub frozen: bool,
+    /// The attitude, if it is known better than from the scene.
+    pub turned: Option<Rotation>,
+    /// The position alone, if Orekit rounds it in another way than with the velocity.
+    pub alone: Option<Vector3>,
     /// Only signs are wanted, from frames that are interpolated: see [`Measure::sign`](super::Measure).
     pub rough: bool,
     /// Set when something could not be computed where Orekit throws an exception.
@@ -279,10 +302,12 @@ impl<'a> View<'a> {
     /// Ends the search if a value is not a number: Orekit finds no direction to a body in the origin. It goes on with a satellite whose position is not a number.
     pub fn known(&self, g: f64) -> f64 { if g.is_nan() && !self.at.p.x.is_nan() { self.fail() } else { g } }
 
-    /// Position of the satellite.
+    /// Position of the satellite in its own frame, as Orekit gives it without the velocity.
+    pub fn here(&self) -> Vector3 { self.alone.unwrap_or(self.at.p) }
+    /// The same in any frame.
     pub fn position(&self, frame: Frame) -> Vector3 {
         let to = self.frame(frame);
-        if to == self.own { self.at.p } else { self.sky.place(self.scene, self.own, to).position(self.at.p) }
+        if to == self.own { self.here() } else { self.sky.place(self.scene, self.own, to).position(self.here()) }
     }
     pub fn position_velocity(&self, frame: Frame) -> (Vector3, Vector3) {
         let to = self.frame(frame);
@@ -346,6 +371,29 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Position differentiated by date. The usual velocities do not have the rounding of field positions.
+    pub fn moving(&self, object: &Provider) -> [Dual; 3] {
+        let turn = match self.own {
+            Frame::Gcrf => None,
+            Frame::Teme => Some(crate::frames::turning_to_teme(self.date)),
+            _ => return [Dual::constant(self.fail()); 3],
+        };
+        match object {
+            Provider::Body(b) => {
+                let Some(e) = self.scene.ephemeris else { return [Dual::constant(self.fail()); 3] };
+                let p = e.differentiated(*b, Moment::new(self.date));
+                turn.map_or(p, |q| q.apply(p))
+            }
+            Provider::Station(station) => {
+                let earth = self.scene.earth.turning_to_itrf(false, self.date);
+                let q = earth.then(DualRotation::constant(station.rotation));
+                let t = earth.revert().apply(geodetic::dual(station.offset, Vector3::ZERO));
+                let back = q.revert();
+                turn.map_or(back, |r| back.then(r)).apply(q.apply(t).map(|x| -x))
+            }
+        }
+    }
+
     pub fn object_motion(&self, object: &Object, frame: Frame) -> (Vector3, Vector3) {
         let to = self.frame(frame);
         let from_gcrf = || self.sky.motion(self.scene, Frame::Gcrf, to);
@@ -383,6 +431,7 @@ impl<'a> View<'a> {
     /// From the satellite's own frame to its axes, as in Orekit's states, which come with the rate of this rotation unless they
     /// are `frozen`.
     pub fn attitude(&self) -> Rotation {
+        if let Some(q) = self.turned { return q; }
         let (p, v) = self.facing.unwrap_or_else(|| self.at.motion());
         if let Some(seen) = self.seen {
             let to_earth = || self.sky.itrf(self.scene).rotation;
@@ -402,6 +451,28 @@ impl<'a> View<'a> {
     pub fn earth_fixed(&self) -> [Dual; 3] {
         let (p, v) = self.at.motion();
         self.itrf().apply(geodetic::dual(p, v))
+    }
+
+    /// Rate of the axes of the station, expressed in the inertial frame.
+    pub fn station_rate(&self, station: &Station) -> f64 {
+        let back = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(station)).inverse();
+        back.then(&self.sky.motion(self.scene, Frame::Gcrf, self.own)).spin.rate.norm()
+    }
+
+    /// Semi-major axis and eccentricity as given by the orbit itself.
+    pub fn shape(&self) -> (f64, f64) {
+        if let Some(whole) = self.whole {
+            return whole.shape().map_or_else(|| (self.fail(), self.fail()), |[a, e, _]| (a, e));
+        }
+        if let Some(k) = self.at.orbit { return (k.a, k.e); }
+        let (p, v, a) = (self.at.p, self.at.v, self.a());
+        let mu_a = self.mu * a;
+        let e = if a > 0.0 {
+            let es = p.dot(v) / mu_a.sqrt();
+            let ec = p.norm() * v.norm_sq() / self.mu - 1.0;
+            (ec * ec + es * es).sqrt()
+        } else { (1.0 - p.cross(v).norm_sq() / mu_a).sqrt() };
+        (a, e)
     }
 
     /// Semi-major axis (m).

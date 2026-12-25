@@ -4,12 +4,12 @@ use crate::ccsds::token::{is_blank, words};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::fmt::Write;
 
-/// A prediction file, with a single satellite in a single segment. As in Orekit, velocities are kept with the points
-/// but not used for interpolation, and records of other corrections are skipped.
+/// A prediction file, with a single satellite in a single segment, or one for each identifier that its H2 records have. As in Orekit, velocities are kept with the points
+/// but not used for interpolation, and records of other corrections are skipped. Its satellite is the segment on its own, see [`EphemerisFile::only`].
 #[derive(Clone, Debug)]
 pub struct Cpf {
     pub header: CpfHeader,
-    /// Leap second flag of each point.
+    /// Leap second flag of each point, segment after segment.
     pub leaps: Vec<i32>,
     pub comments: Vec<String>,
     pub file: EphemerisFile,
@@ -52,10 +52,10 @@ const ALL: &str = "H1 H2 H3 H4 H5 H9 10 20 30 40 50 60 70 00 99";
 impl Cpf {
     /// Reads a file. `samples` is the number of points for one interpolation (Orekit's default is 10).
     ///
-    /// Orekit skips lines of an unknown kind or in the wrong place; here they are errors.
+    /// As in Orekit, lines of an unknown kind or in the wrong place are skipped.
     pub fn parse(text: &str, utc: &Utc, samples: i64) -> Result<Self, String> {
         let mut header = CpfHeader::default();
-        let (mut points, mut leaps, mut comments) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut series, mut comments): (Vec<Series>, _) = (Vec::new(), Vec::new());
         let mut allowed = "H1";
         for (i, line) in text.lines().enumerate() {
             if line.trim_matches(is_blank).is_empty() { continue; }
@@ -63,20 +63,27 @@ impl Cpf {
             for (f, word) in fields.iter_mut().zip(words(line)) { *f = word; }
             let kind = fields[0];
             let known = kind.len() == 2 && !line.starts_with(|c: char| c.is_ascii_whitespace()) && allowed.split(' ').any(|k| k == kind);
+            if !known { continue; }
             let mut read = || match kind {
-                _ if !known => None,
                 "H1" => header.first(&fields),
                 "H2" => header.second(&fields, utc),
                 "H4" => header.fourth(&fields),
                 "H5" => { header.center_of_mass_offset = number(fields[1])?; Some(()) }
                 "10" => {
                     let date = date(fields[2].parse().ok()?, number(fields[3])?, utc)?;
-                    leaps.push(fields[4].parse().ok()?);
-                    points.push(Point { date, state: [vector(&fields[5..8], 1.0)?, [0.0; 3], [0.0; 3]] });
+                    let leap = fields[4].parse().ok()?;
+                    let point = Point { date, state: [vector(&fields[5..8], 1.0)?, [0.0; 3], [0.0; 3]] };
+                    if header.ilrs_id.is_empty() { return None; }
+                    let at = series.iter().position(|s| s.id == header.ilrs_id).unwrap_or_else(|| {
+                        series.push(Series { id: header.ilrs_id.clone(), points: Vec::new(), leaps: Vec::new() });
+                        series.len() - 1
+                    });
+                    series[at].points.push(point);
+                    series[at].leaps.push(leap);
                     Some(())
                 }
                 "20" => {
-                    let last: &mut Point = points.last_mut()?;
+                    let last = series.iter_mut().find(|s| s.id == header.ilrs_id)?.points.last_mut()?;
                     last.state[1] = vector(&fields[2..5], 1.0)?;
                     Some(())
                 }
@@ -85,21 +92,26 @@ impl Cpf {
                 _ => Some(()),
             };
             read().ok_or_else(|| format!("cannot read CPF line {}: {line}", i + 1))?;
-            if kind == "99" { return Self::finish(header, points, leaps, comments, samples); }
+            if kind == "99" { return Ok(Self::finish(header, series, comments, samples)); }
             allowed = if kind == "00" { ALL } else { ORDER.iter().find(|o| o.0 == kind).map_or(DATA, |o| o.1) };
         }
         Err("the CPF file has no end record".into())
     }
 
-    fn finish(header: CpfHeader, points: Vec<Point>, leaps: Vec<i32>, comments: Vec<String>, samples: i64) -> Result<Self, String> {
-        let [Some(first), Some(last)] = [points.first(), points.last()].map(|p| p.map(|p| p.date)) else { return Err("the CPF file has no positions".into()) };
-        if header.ilrs_id.is_empty() { return Err("the CPF file has no H2 record".into()); }
-        let frame = match header.frame { 1 => Frame::Other("true of date".into()), 2 => Frame::Other("mean of date".into()), _ => Frame::Itrf };
-        let segments = vec![Segment::new(frame, [first, last], samples, 0, points)];
-        let satellites = vec![Satellite { id: header.ilrs_id.clone(), segments: vec![0] }];
-        Ok(Self { header, leaps, comments, file: EphemerisFile { segments, satellites } })
+    fn finish(header: CpfHeader, series: Vec<Series>, comments: Vec<String>, samples: i64) -> Self {
+        let frame = match header.frame { 1 => Frame::Tod, 2 => Frame::Mod, _ => Frame::Itrf };
+        let (mut file, mut leaps) = (EphemerisFile::default(), Vec::new());
+        for s in series {
+            file.satellites.push(Satellite { id: s.id, segments: vec![file.segments.len()] });
+            file.segments.push(Segment::new(frame.clone(), [s.points[0].date, s.points[s.points.len() - 1].date], samples, 0, s.points));
+            leaps.extend(s.leaps);
+        }
+        Self { header, leaps, comments, file }
     }
 }
+
+/// The points of one identifier.
+struct Series { id: String, points: Vec<Point>, leaps: Vec<i32> }
 
 /// All values in the order of the declaration, dates left out.
 impl std::fmt::Display for CpfHeader {
@@ -173,10 +185,11 @@ fn date(mjd: i32, seconds: f64, utc: &Utc) -> Option<Epoch> {
 }
 
 impl Cpf {
-    /// The file with its points, and their velocities if wanted.
+    /// The file with the points of the satellite in its header, and their velocities if wanted.
     pub fn write(&self, velocities: bool, utc: &Utc) -> Result<String, String> {
         let mut out = CpfWriter::new(&self.header, velocities, utc)?;
-        for p in self.file.segments.iter().flat_map(|s| &s.points) { out.point(p.date, p.state[0], p.state[1]); }
+        let found = self.file.satellites.iter().find(|s| s.id == self.header.ilrs_id).ok_or("a CPF file without positions")?;
+        for p in found.segments.iter().flat_map(|&i| &self.file.segments[i].points) { out.point(p.date, p.state[0], p.state[1]); }
         Ok(out.finish())
     }
 }

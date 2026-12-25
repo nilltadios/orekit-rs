@@ -1,9 +1,10 @@
 //! Ephemeris files: orbits given as tables of positions, read and interpolated with the results of Orekit.
 //!
-//! [`Oem`] reads CCSDS orbit ephemeris messages, [`Cpf`] laser-ranging predictions, [`Stk`] STK `.e` files and [`Iirv`] interrange vectors. Files
-//! from which Orekit silently drops or invents data are refused here; `bridge/` lists those cases.
+//! [`Oem`] reads CCSDS orbit ephemeris messages, [`Cpf`] laser-ranging predictions, [`Stk`] STK `.e` files and [`Iirv`] interrange vectors. Damaged
+//! files give what Orekit makes of them; the start of each source file says what is left out.
 mod cpf;
 mod decimal;
+mod frames;
 mod iirv;
 mod oem;
 pub(crate) mod oem_writer;
@@ -11,6 +12,7 @@ mod stk;
 pub(crate) use decimal::{decimal, push_fixed, push_number};
 pub use cpf::{Cpf, CpfHeader, CpfWriter};
 pub use crate::ccsds::Header;
+pub use frames::{Placed, Points, Sources, Sp3Track};
 pub use iirv::{Body, Iirv, Settings, Vector};
 pub use oem::{Covariance, Metadata, Oem};
 pub use stk::Stk;
@@ -38,7 +40,11 @@ pub enum Frame {
     Teme,
     /// The ITRF of the Earth orientation data in use, whichever its version.
     Itrf,
-    /// A frame, by its name, that cannot be converted: another version of ITRF, or one centred on another body.
+    /// Mean of date, true of date, and Greenwich true of date.
+    Mod, Tod, Gtod,
+    /// The equator of the Sun, around it.
+    Sun,
+    /// A frame, by its name, that needs more to be converted, see [`crate::ccsds::Names`], or that Orekit has not.
     Other(String),
 }
 
@@ -70,7 +76,15 @@ pub struct Satellite { pub id: String, pub segments: Vec<usize> }
 pub struct EphemerisFile { pub segments: Vec<Segment>, pub satellites: Vec<Satellite> }
 
 /// One satellite over all its segments, each valid from its start to that of the next one.
-pub struct Track<'a> { spans: Vec<(Epoch, &'a Segment)> }
+pub struct Track<'a> {
+    segments: &'a [Segment],
+    /// The start of each segment in use, and its number.
+    spans: Vec<(Epoch, usize)>,
+    /// Segments that start together with a later one, so that nothing comes from them.
+    hidden: Vec<usize>,
+    /// Whether it is one segment on its own.
+    alone: bool,
+}
 
 impl Frame {
     /// Change to another frame; None if this port cannot do it.
@@ -84,13 +98,17 @@ impl Frame {
             (Self::Gcrf, Target::Itrf) => earth.gcrf_to_itrf(date, None),
             (Self::Eme2000, Target::Itrf) => earth.gcrf_to_itrf(date, None).after(gcrf_to_eme2000().revert()),
             (Self::Teme, Target::Itrf) => teme_to_gcrf(date).then(&earth.gcrf_to_itrf(date, None)),
-            (Self::Other(_), _) => return None,
+            _ => return None,
         })
     }
 }
 
+impl std::fmt::Display for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { if let Self::Other(name) = self { f.write_str(name) } else { f.write_str(&format!("{self:?}").to_uppercase()) } }
+}
+
 impl Segment {
-    fn new(frame: Frame, [start, stop]: [Epoch; 2], samples: i64, derivatives: usize, points: Vec<Point>) -> Self {
+    pub(crate) fn new(frame: Frame, [start, stop]: [Epoch; 2], samples: i64, derivatives: usize, points: Vec<Point>) -> Self {
         let sorted = (!points.is_sorted_by_key(|p| p.date)).then(|| {
             let mut sorted = points.clone();
             sorted.sort_by_key(|p| p.date);
@@ -166,33 +184,34 @@ impl EphemerisFile {
     /// Fails where Orekit cannot build the satellite's propagator, apart from unknown frames.
     pub fn track(&self, satellite: usize) -> Result<Track<'_>, String> {
         let satellite = self.satellites.get(satellite).ok_or("no such satellite")?;
-        let mut spans: Vec<(Epoch, &Segment)> = Vec::with_capacity(satellite.segments.len());
-        for segment in satellite.segments.iter().map(|&i| &self.segments[i]) {
+        let (mut spans, mut hidden): (Vec<(Epoch, usize)>, _) = (Vec::with_capacity(satellite.segments.len()), Vec::new());
+        for &number in &satellite.segments {
+            let segment = &self.segments[number];
             segment.check()?;
             // of two segments with the same start, the later one counts
             match spans.binary_search_by_key(&segment.start, |s| s.0) {
-                Ok(i) => spans[i].1 = segment,
-                Err(i) => spans.insert(i, (segment.start, segment)),
+                Ok(i) => hidden.push(std::mem::replace(&mut spans[i].1, number)),
+                Err(i) => spans.insert(i, (segment.start, number)),
             }
         }
-        let (start, first) = spans.first().ok_or("satellite without data")?;
-        first.state(*start).ok_or_else(|| format!("no data at the start of satellite {}", satellite.id))?;
-        Ok(Track { spans })
+        let &(start, first) = spans.first().ok_or("satellite without data")?;
+        self.segments[first].state(start).ok_or_else(|| format!("no data at the start of satellite {}", satellite.id))?;
+        Ok(Track { segments: &self.segments, spans, hidden, alone: false })
     }
 
     /// A single segment on its own.
     pub fn only(&self, segment: usize) -> Result<Track<'_>, String> {
-        let segment = self.segments.get(segment).ok_or("no such segment")?;
-        segment.check()?;
-        Ok(Track { spans: vec![(segment.start, segment)] })
+        let found = self.segments.get(segment).ok_or("no such segment")?;
+        found.check()?;
+        Ok(Track { segments: &self.segments, spans: vec![(found.start, segment)], hidden: Vec::new(), alone: true })
     }
 }
 
 impl<'a> Track<'a> {
     /// The segment used at a date.
-    pub fn segment(&self, date: Epoch) -> &'a Segment {
-        self.spans[self.spans.partition_point(|s| s.0 <= date).saturating_sub(1)].1
-    }
+    pub fn segment(&self, date: Epoch) -> &'a Segment { &self.segments[self.spans[self.span(date)].1] }
+
+    fn span(&self, date: Epoch) -> usize { self.spans.partition_point(|s| s.0 <= date).saturating_sub(1) }
 
     /// Interpolated state in the frame of the file, None in gaps and outside the data.
     pub fn state(&self, date: Epoch) -> Option<State> { self.segment(date).state(date) }
@@ -202,7 +221,7 @@ impl<'a> Track<'a> {
     pub fn state_in(&self, target: Target, earth: &Earth, date: Epoch) -> Result<Option<State>, String> {
         let segment = self.segment(date);
         if target == Target::File { return Ok(segment.state(date)); }
-        if let Frame::Other(name) = &segment.frame { return Err(format!("cannot convert from frame {name}")); }
+        if !matches!(segment.frame, Frame::Gcrf | Frame::Eme2000 | Frame::Teme | Frame::Itrf) { return Err(format!("cannot convert from frame {}", segment.frame)); }
         Ok(segment.state(date).and_then(|[p, v, _]| {
             let [p, v] = [p, v].map(|[x, y, z]| Vector3::new(x, y, z));
             let (p, v) = match (&segment.frame, target) {

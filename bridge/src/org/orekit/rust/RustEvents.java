@@ -30,6 +30,7 @@ public final class RustEvents {
             case Double d -> out.add(Double.doubleToRawLongBits(d));
             case Enum<?> e -> out.add(e.ordinal());
             case long[] all -> { for (long x : all) out.add(x); }
+            case double[] all -> { for (double x : all) out.add(Double.doubleToRawLongBits(x)); }
             case AbsoluteDate d -> { out.add(d.getSeconds()); out.add(d.getAttoSeconds()); }
             case GeodeticPoint g -> { for (double x : new double[] {g.getLatitude(), g.getLongitude(), g.getAltitude()}) out.add(Double.doubleToRawLongBits(x)); }
             case Vector3D v -> { for (double x : v.toArray()) out.add(Double.doubleToRawLongBits(x)); }
@@ -65,9 +66,11 @@ public final class RustEvents {
         public static Target other(int satellite) { return new Target(RustEvents.code(2, satellite)); }
     }
 
-    /** Bending of light by the air as in EarthStandardAtmosphereRefraction. */
+    /** Bending of light or radio waves by the air. */
     public record Air(long[] code) implements Part {
         public static final Air NONE = new Air(RustEvents.code(0)), STANDARD = of(101000, 283);
+        /** ITU-R P.834, altitude in metres. */
+        public static Air ituP834(double altitude) { return new Air(RustEvents.code(2, altitude)); }
         public static Air of(double pressure, double temperature) { return new Air(RustEvents.code(1, pressure, temperature)); }
     }
 
@@ -79,6 +82,8 @@ public final class RustEvents {
         public static Field polygon(Vector3D center, PolygonalFieldOfView.DefiningConeType cone, Vector3D meridian, double radius, int n, double margin) {
             return new Field(RustEvents.code(1, center, meridian, radius, n, cone == PolygonalFieldOfView.DefiningConeType.INSIDE_CONE_TOUCHING_POLYGON_AT_EDGES_MIDDLE, margin));
         }
+        /** A PolygonalFieldOfView of any region, including one with a hole. */
+        public static Field polygon(SphericalPolygonsSet zone, double margin) { return new Field(RustEvents.code(3, margin, Measure.region(zone))); }
         /** As EllipticalFieldOfView. */
         public static Field ellipse(Vector3D center, Vector3D primaryMeridian, double halfApertureAlongX, double halfApertureAlongY, double margin) {
             return new Field(RustEvents.code(2, center, primaryMeridian, halfApertureAlongX, halfApertureAlongY, margin));
@@ -92,7 +97,17 @@ public final class RustEvents {
         public static Interval period(double share, double limit) { return new Interval(RustEvents.code(1, limit, share)); }
         /** Up to just past the next date: DateDetectionAdaptableIntervalFactory.getDatesDetectionInterval, which gives the gap as well. */
         public static Interval dates(double gap, List<AbsoluteDate> dates) { return new Interval(RustEvents.code(2, gap, dates.stream().sorted().toList())); }
-        /** The shortest of several. */
+        /** Intervals to the next apside, or specifically to periapsis or apoapsis. */
+        public static Interval apside() { return new Interval(RustEvents.code(4, 0)); }
+        public static Interval periapsis() { return new Interval(RustEvents.code(4, 1)); }
+        public static Interval apoapsis() { return new Interval(RustEvents.code(4, 2)); }
+        public static Interval elevation(GeodeticPoint station, double lower, double upper, double fine) {
+            return new Interval(RustEvents.code(5, station, lower, upper, fine));
+        }
+        /** AdaptableInterval.of with a fixed upper bound. */
+        public static Interval of(double limit, Interval... intervals) {
+            return shortest(Stream.concat(Stream.of(constant(limit)), Arrays.stream(intervals)).toList());
+        }
         public static Interval shortest(List<Interval> all) { return new Interval(RustEvents.code(3, all)); }
     }
 
@@ -136,9 +151,14 @@ public final class RustEvents {
         public static Measure elevationExtremum(GeodeticPoint station) { return new Measure(RustEvents.code(14, station)); }
         /** GroundAtNightDetector. */
         public static Measure night(GeodeticPoint station, Target sun, double dawnDuskElevation, Air air) { return new Measure(RustEvents.code(15, station, sun, dawnDuskElevation, air)); }
-        /** EclipseDetector for any body behind the Earth or, in the frame MOON, the Moon; umbra or penumbra. */
+        /** EclipseDetector for an ellipsoid in the given frame, including the fixed frame of another planet. */
         public static Measure eclipse(Target occulted, double radius, Frame frame, double equatorialRadius, double flattening, boolean umbra, double margin) {
             return new Measure(RustEvents.code(16, occulted, radius, frame, equatorialRadius, flattening, umbra, margin));
+        }
+        /** Eclipse by a body turning about its pole. The ephemeris must include it and the source of light. */
+        public static Measure eclipse(Target light, double radius, RustBodyFrames.Center by, double equatorialRadius, double flattening, boolean umbra, double margin) {
+            Frame frame = Frame.of(new RustBodyFrames.BodyFrame(by, RustBodyFrames.Axes.FIXED));
+            return eclipse(light, radius, frame, equatorialRadius, flattening, umbra, margin);
         }
         /** CylindricalShadowEclipseDetector. */
         public static Measure cylindricalShadow(Target sun, double radius) { return new Measure(RustEvents.code(17, sun, FastMath.abs(radius))); }
@@ -148,6 +168,8 @@ public final class RustEvents {
         public static Measure alignment(Target with, double angle) { return new Measure(RustEvents.code(19, with, angle)); }
         /** AngularSeparationDetector. */
         public static Measure separation(Target beacon, Target observer, double angle) { return new Measure(RustEvents.code(20, beacon, observer, angle)); }
+        /** ExtremumAngularSeparationDetector, for bodies and stations in GCRF or TEME. */
+        public static Measure separationRate(Target beacon, Target observer) { return new Measure(RustEvents.code(39, beacon, observer)); }
         /** AngularSeparationFromSatelliteDetector. */
         public static Measure separationFromSatellite(Target primary, Target secondary, double angle) { return new Measure(RustEvents.code(21, primary, secondary, angle)); }
         /** RelativeDistanceDetector. */
@@ -195,7 +217,7 @@ public final class RustEvents {
     }
 
     /** What to do after an event. */
-    public enum Response { CONTINUE, STOP, STOP_ON_INCREASING, STOP_ON_DECREASING }
+    public enum Response { CONTINUE, STOP, STOP_ON_INCREASING, STOP_ON_DECREASING, RESTART, STOP_INCREASING_ELSE_RESTART, STOP_DECREASING_ELSE_RESTART }
 
     public record Detector(Measure measure, Interval interval, double threshold, int maxIter, Response response) implements Part {
         /** With the settings that most of Orekit's detectors use if none are given. */
@@ -208,6 +230,23 @@ public final class RustEvents {
     /** FAILED marks a propagation that broke down at that date, whose events are left out; STOPPED the end of one that the event before it stopped. */
     public enum Change { FAILED, DECREASING, INCREASING, STOPPED }
     public record Event(int satellite, int detector, AbsoluteDate date, Change change) { }
+
+    private static final MethodHandle LOG = Native.bind("orekit_rs_events_log", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+
+    /** All occurrences, the combined response and the counts and last date for the selected detector. */
+    public record Log(List<Event> events, Response response, int count, int increasing, AbsoluteDate last) { }
+
+    public static Log log(List<Event> events, int satellite, int detector, int start, List<Response> handlers) {
+        long[] data = code(handlers, satellite, detector, start, events.stream().filter(e -> e.change != Change.FAILED)
+            .map(e -> code(e.satellite, e.detector, e.date, e.change.ordinal() - 1)).toList());
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment s = arena.allocate(56, 8);
+            List<Event> recorded = take((MemorySegment) LOG.invokeExact((long) data.length, arena.allocateFrom(JAVA_LONG, data), s), s);
+            long[] summary = s.toArray(JAVA_LONG);
+            AbsoluteDate last = summary[4] == 0 ? null : new AbsoluteDate(new TimeOffset(summary[5], summary[6]));
+            return new Log(recorded, Response.values()[(int) summary[1]], (int) summary[2], (int) summary[3], last);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     /** Satellites that move by formula. What they are made from must stay open while they are used. */
     public record Fleet(int kind, MemorySegment models, double mu, long n, MemorySegment elements, MemorySegment starts) {
@@ -238,6 +277,19 @@ public final class RustEvents {
         public Scene with(RustManeuvers.Law attitude) { return new Scene(context, earth, planets, others, attitude, magnetic); }
         /** At most two models of the magnetic field, for detectors that look at it. */
         public Scene with(List<RustMagneticField.Models> magnetic) { return new Scene(context, earth, planets, others, attitude, magnetic); }
+    }
+
+    private static final MethodHandle SAMPLE = Native.bind("orekit_rs_events_sample", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+
+    /** Initial switching values and check intervals for one satellite, in pairs. */
+    public static double[] sample(Scene scene, Fleet fleet, List<Detector> detectors, AbsoluteDate from, AbsoluteDate to) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(16L * detectors.size(), 8);
+            int status = (int) SAMPLE.invokeExact(scene.context.handle, watcher(arena, scene, detectors), fleet.write(arena), RustTles.epochs(arena, List.of(from, to)),
+                (long) detectors.size(), out);
+            if (status < 0) throw new IllegalArgumentException("invalid detector");
+            return status == 0 ? out.toArray(JAVA_DOUBLE) : null;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     private static final MethodHandle FIND = Native.bind("orekit_rs_events_find", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS,

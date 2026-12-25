@@ -35,9 +35,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class EphemerisFileParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("segment without states", "incomplete covariance", "incomplete state vector", "state vector without EPOCH",
-        "message without segments", "cannot read CPF line", "the CPF file has no", "points in the STK file instead of", "cannot read STK line", "is not supported",
-        "of vector", "the last vector is incomplete", "the settings of vector", "has a wrong number", "there are no line breaks");
+    static final List<String> STRICTER = List.of("state vector without EPOCH", "no covariance is open", "metadata at the end of the message", "is not supported");
     /** Year of the first vector of an IIRV. */
     static final int YEAR = 2024;
 
@@ -100,8 +98,14 @@ public final class EphemerisFileParity {
         return file.getSatellites().values().stream().flatMap(s -> s.getSegments().stream()).toList();
     }
 
+    /** In the order of the Rust side: Orekit's satellites of a CPF have none. */
+    static List<? extends EphemerisFile.EphemerisSegment<?>> segments(EphemerisFile<?, ?> file, RustEphemerisFile rust) {
+        if (file instanceof Oem oem) return oem.getSegments();
+        return rust.satellites.stream().map(s -> (EphemerisFile.SatelliteEphemeris<?, ?>) file.getSatellites().get(s.id())).filter(Objects::nonNull).flatMap(s -> s.getSegments().stream()).toList();
+    }
+
     static void read(Arena arena, EphemerisFile<?, ?> java, RustEphemerisFile rust) {
-        var segments = segments(java);
+        var segments = segments(java, rust);
         same("satellites", java.getSatellites().keySet(), rust.satellites.stream().map(Satellite::id).collect(Collectors.toSet()));
         same("segments", segments.size(), rust.segments.size());
         for (int s = 0; s < Math.min(segments.size(), rust.segments.size()); s++) {
@@ -133,7 +137,7 @@ public final class EphemerisFileParity {
         }
         if (java instanceof CPF cpf) {
             same("header", header(cpf.getHeader()), rust.header());
-            same("leap second flags and comments", segments.getFirst().getCoordinates().stream().map(p -> "" + ((CPF.CPFCoordinate) p).getLeap()).collect(Collectors.joining(" ")) + "\n" + String.join("\n", cpf.getComments()), rust.remarks());
+            same("leap second flags and comments", segments.stream().flatMap(s -> s.getCoordinates().stream()).map(p -> "" + ((CPF.CPFCoordinate) p).getLeap()).collect(Collectors.joining(" ")) + "\n" + String.join("\n", cpf.getComments()), rust.remarks());
         }
         if (java instanceof IIRVEphemerisFile iirv) same("settings", settings(iirv.getIIRV()), rust.header());
         if (java instanceof STKEphemerisFile stk) same("version", stk.getSTKVersion(), rust.header());
@@ -207,6 +211,7 @@ public final class EphemerisFileParity {
             out.append('\n').append(v.getSequenceNumber().value()).append('|').append(v.getDayOfYear().value()).append('|').append(v.getVectorEpoch().toEncodedString());
             for (double x : new double[] {v.getMass().value(), v.getCrossSectionalArea().value(), v.getDragCoefficient().value(), v.getSolarReflectivityCoefficient().value()})
                 out.append('|').append(x == Math.rint(x) ? (1 / x < 0 ? "-" : "") + (long) Math.abs(x) : new java.math.BigDecimal(String.valueOf(x)).stripTrailingZeros().toPlainString());
+            out.append('|').append(v.getMessageType().toEncodedString()).append('|').append(v.getMessageSource().toEncodedString()).append('|').append(v.getOriginatorRoutingIndicator().toEncodedString());
         }
         return out.toString();
     }
@@ -216,7 +221,7 @@ public final class EphemerisFileParity {
         return Stream.of(h.getVersion(), h.getSource(), day.getYear() + "-" + day.getMonth() + "-" + day.getDay(), h.getProductionHour(), h.getSequenceNumber(),
             h.getSubDailySequenceNumber(), h.getName(), h.getIlrsSatelliteId(), h.getSic(), h.getNoradId(), h.getStep(), h.isCompatibleWithTIVs(), h.getTargetClass(),
             h.getRefFrameId(), h.getRotationalAngleType(), h.isCenterOfMassCorrectionApplied(), h.getTargetLocation(), h.getPrf(), h.getTranspTransmitDelay(),
-            h.getTranspUtcOffset(), h.getTranspOscDrift(), h.getTranspClkRef(), h.getCenterOfMassOffset()).map(String::valueOf).collect(Collectors.joining(" "));
+            h.getTranspUtcOffset(), h.getTranspOscDrift(), h.getTranspClkRef(), h.getCenterOfMassOffset()).map(x -> Objects.toString(x, "")).collect(Collectors.joining(" "));
     }
 
     static void state(String what, PVCoordinates pv, MemorySegment out, long at) {
@@ -246,12 +251,16 @@ public final class EphemerisFileParity {
         List<AbsoluteDate> edges = new ArrayList<>(), dates = new ArrayList<>();
         for (var s : segments) {
             var points = s.getCoordinates();
-            edges.addAll(List.of(s.getStart(), s.getStop(), points.getFirst().getDate(), points.getLast().getDate(), points.get(random.nextInt(points.size())).getDate()));
+            if (s.getStart() != null) edges.add(s.getStart());
+            if (s.getStop() != null) edges.add(s.getStop());
+            if (!points.isEmpty()) edges.addAll(List.of(points.getFirst().getDate(), points.getLast().getDate(), points.get(random.nextInt(points.size())).getDate()));
         }
+        if (edges.isEmpty()) return List.of(AbsoluteDate.J2000_EPOCH);
         for (AbsoluteDate d : edges.subList(0, Math.min(edges.size(), n))) dates.addAll(List.of(d, d.shiftedBy(1e-18), d.shiftedBy(-1e-18)));
         AbsoluteDate from = Collections.min(edges), to = Collections.max(edges);
         for (int i = 0; i < n; i++) {
             var points = segments.get(random.nextInt(segments.size())).getCoordinates();
+            if (points.isEmpty()) continue;
             int k = random.nextInt(points.size());
             AbsoluteDate a = points.get(k).getDate(), b = points.get(Math.min(k + 1, points.size() - 1)).getDate();
             dates.add(i % 4 == 0 ? from.shiftedBy(to.durationFrom(from) * (1.1 * random.nextDouble() - 0.05)) : a.shiftedBy(b.durationFrom(a) * random.nextDouble()));
@@ -293,7 +302,7 @@ public final class EphemerisFileParity {
     static void states(Arena arena, Input f, EphemerisFile<?, ?> java, RustEphemerisFile rust, int n) {
         // the frame of the file is replaced by an inertial one, so that no transform hides a difference
         Frame gcrf = FramesFactory.getGCRF();
-        var segments = segments(java);
+        var segments = segments(java, rust);
         for (int s = 0; s < segments.size(); s++) {
             int number = s;
             interpolate(arena, "segment " + s, dates(segments.subList(s, s + 1), n), () -> new Moved<>(segments.get(number), gcrf).getPropagator(), gcrf, true,
@@ -329,20 +338,9 @@ public final class EphemerisFileParity {
             return "read by both";
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
-            if ((STRICTER.stream().noneMatch(e.getMessage()::contains) || !unused(f, java, e.getMessage())) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
+            if (STRICTER.stream().noneMatch(e.getMessage()::contains) && differ++ == 0) first = "only Rust refuses it: " + e.getMessage();
             return "only Rust refuses it: " + e.getMessage();
         }
-    }
-
-    /** Whether a CPF line refused by Rust is one that Orekit skips: without it, Orekit reads the same. */
-    static boolean unused(Input f, EphemerisFile<?, ?> java, String message) {
-        if (!message.startsWith("cannot read CPF line ")) return true;
-        List<String> lines = new ArrayList<>(new String(f.text, StandardCharsets.UTF_8).lines().toList());
-        lines.remove(Integer.parseInt(message.replaceAll("(?s)\\D*(\\d+).*", "$1")) - 1);
-        try {
-            CPF without = (CPF) java(new Input(f.format, f.name, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8)));
-            return summary(without).equals(summary((CPF) java));
-        } catch (RuntimeException e) { return false; }
     }
 
     /** A file without the line whose number is the first one in a message. */
@@ -353,10 +351,6 @@ public final class EphemerisFileParity {
         List<String> lines = new ArrayList<>(List.of(new String(file, StandardCharsets.UTF_8).split("(?<=\n)|(?<=\r)(?!\n)")));
         lines.set(Integer.parseInt(message.replaceAll("(?s)\\D*(\\d+).*", "$1")) - 1, other);
         return String.join("", lines).getBytes(StandardCharsets.UTF_8);
-    }
-
-    static String summary(CPF f) {
-        return header(f.getHeader()) + segments(f).stream().flatMap(s -> s.getCoordinates().stream()).map(p -> p.getDate() + " " + p).toList();
     }
 
     static List<Input> files() throws IOException {
@@ -453,6 +447,7 @@ public final class EphemerisFileParity {
         if (!vectors(files, copies)) failed++;
         if (!numbers(100 * copies)) failed++;
         if (!madeUp(20 * copies)) failed++;
+        if (!rearranged(files, 40 * copies)) failed++;
         System.out.printf("%,d messages written by both%n", written);
         for (Input f : List.of(large(Format.OEM), large(Format.CPF), large(Format.STK))) if (!speed(f)) failed++;
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
@@ -554,6 +549,85 @@ public final class EphemerisFileParity {
     static boolean chance(int n) { return random.nextInt(n) == 0; }
     @SafeVarargs static <T> T pick(T... all) { return all[random.nextInt(all.length)]; }
 
+    /** A file whose parts are missing, repeated or in another order, or are not what was announced. */
+    static Input rearranged(Input f) {
+        List<String> lines = new ArrayList<>(new String(f.text, StandardCharsets.UTF_8).lines().toList());
+        // an IIRV has two empty lines after each one
+        int unit = f.format == Format.IIRV ? 3 : 1;
+        while (lines.size() % unit > 0) lines.add("");
+        Pattern border = Pattern.compile("[A-Z]+_(START|STOP)|</?[a-zA-Z]+>|H\\d.*|99|00.*|(BEGIN|END) .*|Ephemeris.*|CCSDS.*");
+        for (int k = 0; k <= random.nextInt(3); k++) {
+            int[] places = f.format == Format.IIRV ? IntStream.range(0, lines.size() / 3).map(i -> 3 * i).toArray()
+                : IntStream.range(0, lines.size()).filter(i -> chance(12) || border.matcher(lines.get(i).trim()).matches()).toArray();
+            if (places.length < 2) break;
+            int a = places[random.nextInt(places.length)], b = places[Math.min(places.length - 1, random.nextInt(places.length))], from = Math.min(a, b), to = Math.min(lines.size(), Math.max(a, b) + unit);
+            if (chance(2)) to = from + unit;
+            List<String> part = List.copyOf(lines.subList(from, to));
+            switch (random.nextInt(6)) {
+                case 0, 1 -> lines.subList(from, to).clear();
+                case 2 -> lines.addAll(to, part);
+                case 3 -> { lines.subList(from, to).clear(); lines.addAll(unit * random.nextInt(lines.size() / unit + 1), part); }
+                default -> special(f.format, lines, from);
+            }
+            if (lines.isEmpty()) break;
+        }
+        return new Input(f.format, f.name + ", rearranged", (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** What only one format has. */
+    static void special(Format format, List<String> lines, int at) {
+        switch (format) {
+            // points of another satellite: everything may follow a comment
+            case CPF -> {
+                String h2 = lines.stream().filter(l -> l.startsWith("H2 ")).findFirst().orElse("H2");
+                if (chance(4)) lines.addAll(at, List.of(pick("H7 unknown", "10", "ZZ", " 10 0", "H1 CPF")));
+                else for (int i = random.nextInt(1, 6); i > 0; i--) lines.addAll(random.nextInt(at, lines.size() + 1), List.of("00 another", h2.replace("1234567", pick("1234567", "7654321", "1111111")), "00 the points follow"));
+            }
+            case STK -> {
+                if (chance(2)) lines.replaceAll(l -> l.startsWith("NumberOf") ? "NumberOfEphemerisPoints " + (chance(3) ? 0 : random.nextInt(30)) : l); else lines.set(at, lines.get(at) + pick(" 1.5", " x", " 1 2 3 4"));
+            }
+            case IIRV -> {
+                // other types, sources, routings and ends, and checksums that are wrong
+                for (int i = at; i < Math.min(lines.size(), at + 3 * random.nextInt(1, 20)); i += 3) {
+                    String l = lines.get(i);
+                    if (l.contains("GIIRV") && l.length() > 20) l = pick("03", "15", "XX", l.substring(0, 2)) + l.substring(2, 9) + pick("1", "0", "2") + l.substring(10) + pick("", "", "X");
+                    // later vectors may begin with GIIRV
+                    if (l.contains("GIIRV") && chance(3)) l = l.substring(l.indexOf("GIIRV"));
+                    else if (l.startsWith("ITERM")) l = "ITERM " + pick("GCQU", "GAQD", "GAQD", "NONE");
+                    else if (chance(6) && l.length() > 3) l = l.substring(0, l.length() - 3) + pick("000", "-01", "+25", "ABC");
+                    lines.set(i, chance(30) ? pick("12", "0", "A") : l);
+                }
+            }
+            default -> {
+                if (lines.getFirst().startsWith("<?xml")) lines.removeIf(l -> l.matches(" *<C[XYZ]_.*") && chance(20));
+                else if (chance(3)) {
+                    // any of them, or an end and the next start
+                    boolean pair = chance(2);
+                    int[] marker = {0};
+                    lines.removeIf(l -> l.startsWith("COVARIANCE_") && (pair ? marker[0]++ % 4 % 3 != 0 : chance(2)));
+                }
+                else lines.add(at, pick("META_START", "META_STOP", "COVARIANCE_START", "COVARIANCE_STOP", "COMMENT here", ""));
+            }
+        }
+    }
+
+    static boolean rearranged(List<Input> files, int count) throws IOException {
+        compared = differ = 0;
+        int shown = 0;
+        Map<String, Integer> outcomes = new TreeMap<>();
+        List<Input> vectors = files.stream().filter(f -> f.format == Format.IIRV && !f.name.matches("blank.*|missing.*") && f.text.length < 20_000).toList();
+        for (int i = 0; i < count; i++) {
+            Input f = rearranged(switch (i % 5) { case 0 -> oem(false); case 1 -> oem(true); case 2 -> stk(); case 3 -> cpf(); default -> vectors.get(random.nextInt(vectors.size())); });
+            long before = differ;
+            String outcome = compare(f, 5);
+            outcomes.merge(f.format + " " + outcome.replaceAll("(?s): .*", "") + (outcome.startsWith("only") ? STRICTER.stream().filter(outcome::contains).findFirst().map(r -> " (" + r + ")").orElse("") : ""), 1, Integer::sum);
+            if (differ > before && shown++ < 3) System.out.println(outcome + ", " + first + "\n" + new String(f.text, StandardCharsets.UTF_8));
+        }
+        boolean all = Stream.of(Format.values()).allMatch(f -> outcomes.getOrDefault(f + " read by both", 0) > count / 50);
+        System.out.printf("%s rearranged files: %s; %,d values, %,d differ%s%n", differ == 0 && all ? "PASS" : "FAIL", outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
+        return differ == 0 && all;
+    }
+
     /** Files with settings that the others do not have. */
     static boolean madeUp(int count) throws IOException {
         compared = differ = 0;
@@ -593,11 +667,12 @@ public final class EphemerisFileParity {
         String system = pick("UTC", "TAI", "GPS", "TT", "UTC"), id = pick("UNKNOWN", "2020-001A"), name = pick("SAT", "OTHER");
         TimeScale scale = switch (system) { case "TAI" -> TimeScalesFactory.getTAI(); case "GPS" -> TimeScalesFactory.getGPS(); case "TT" -> TimeScalesFactory.getTT(); default -> TimeScalesFactory.getUTC(); };
         // XML with units for some files, which now and then do not fit
-        boolean units = chance(2);
+        boolean units = chance(2), strange = chance(3);
         String wrong = chance(8) ? pick("km", "km/s", "km**2/s", "km/s**2", "km**2") : null;
         BiConsumer<String, String> number = (key, value) -> {
             int rates = key.length() - key.replace("_D", "").length() >> 1;
             String own = key.startsWith("C") ? rates == 0 ? "km**2" : rates == 1 ? "km**2/s" : "km**2/s**2" : key.contains("DDOT") ? "km/s**2" : rates > 0 ? "km/s" : "km";
+            if (strange) own = pick(own, own.replace("km", "m"), own.replace("km", "cm"), own.replace("km", "Mm"), own.replace("/s", "/min"), own.replace("km", "m").replace("/s", "/h"), own.replace("**", "^"));
             if (units) b.append("<%s units=\"%s\">%s</%s>\n".formatted(key, wrong != null && chance(40) ? wrong : own, value, key)); else put.accept(key, value);
         };
         Function<AbsoluteDate, String> at = d -> d.getComponents(scale).toStringWithoutUtcOffset();

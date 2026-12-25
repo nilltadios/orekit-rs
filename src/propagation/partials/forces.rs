@@ -204,11 +204,12 @@ impl Along for Partials<'_> {
     }
 
     fn thrust(&mut self, i: usize, burn: &Burn, s: &Satellite, to_earth: Rotation) {
-        self.inside |= s.seen.is_some_and(|seen| seen.over_pole(&burn.attitude, s.p));
+        let Some(law) = &burn.attitude else { return };
+        self.inside |= s.seen.is_some_and(|seen| seen.over_pole(law, s.p));
         let mass = s.mass;
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
-        let rotation = pointing::turning(&burn.attitude, s, to_earth, self.whole && burn.own);
+        let rotation = pointing::turning(law, s, to_earth, self.whole && burn.own);
         if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), Parameter::Thrust(i)); }
         let direction = vector.normalize().rotate_back(rotation);
         self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), Parameter::Thrust(i));

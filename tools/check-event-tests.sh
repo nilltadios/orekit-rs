@@ -24,9 +24,9 @@ PY
 }
 e="EventParity 200" n="NumericalEventParity 2000" m=src/events/measures.rs
 try $m "a.separation - a.earth + a.sun }" "a.separation - (a.earth - a.sun) }" $e eclipse
-try $m "(s.at.p - o).angle(b - o)" "(s.at.p - o).normalize().angle(b - o)" $e "angular separation"
+try $m "(s.here() - o).angle(b - o)" "(s.here() - o).normalize().angle(b - o)" $e "angular separation"
 try $m "dot(normal.normalize())" "dot(*normal) / normal.norm()" $e plane
-try $m "to_radians(self.factor * (1.02 / tan(to_radians(x)) / 60.0))" "self.factor * to_radians(1.02 / tan(to_radians(x)) / 60.0)" $e elevation
+try src/refraction.rs "to_radians(factor * (1.02 / tan(to_radians(e + 10.3 / (e + 5.11))) / 60.0))" "factor * to_radians(1.02 / tan(to_radians(e + 10.3 / (e + 5.11))) / 60.0)" $e elevation
 try $m "const DOUBT: f64 = 1.0e-6" "const DOUBT: f64 = 0.0" $e latitude,longitude,altitude,node
 try src/geodetic.rs "let cc = cn * g;" "let cc = cn * (g * (1.0 + 4.0e-16));" $e "highest latitude"
 try src/math/sphere.rs "low + width" "low + width * (1.0 + 1.0e-12)" $e "field of view,ground field"

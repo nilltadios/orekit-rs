@@ -5,7 +5,7 @@ use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::{exp, powi};
 use crate::math::gradient::{Gradient, Real};
-use crate::orbits::smooth::{anomaly, Settling, Smooth};
+use crate::orbits::smooth::{anomaly, Settling};
 use crate::orbits::Anomaly;
 
 const MAX_ECCENTRICITY: f64 = 0.999999;
@@ -192,11 +192,11 @@ fn inverse_critical<const N: usize>(ci: Gradient<N>) -> Gradient<N> {
     let (mut sum, mut factorial, mut sign) = (Gradient::ZERO, 1.0, 1.0);
     for i in 0..=12 {
         factorial *= (i + 1) as f64;
-        let power = if i == 0 { Gradient::ONE } else { let p = powi(x2.v, i - 1); Smooth::compose(x2, p * x2.v, i as f64 * p) };
+        let power = if i == 0 { Gradient::ONE } else { let p = powi(x2.v, i - 1); Gradient::compose(x2, p * x2.v, i as f64 * p) };
         sum = sum + power * powi(BETA, i) * sign / factorial;
         sign = -sign;
     }
     let xb = x2 * BETA;
-    let product = (0..=10).fold(Gradient::ONE, |p, i| { let y = xb * -((1 << i) as f64); let e = exp(y.v); p * Smooth::compose(y, e, e).plus(1.0) });
+    let product = (0..=10).fold(Gradient::ONE, |p, i| { let y = xb * -((1 << i) as f64); let e = exp(y.v); p * Gradient::compose(y, e, e).plus(1.0) });
     x * BETA * sum * product
 }

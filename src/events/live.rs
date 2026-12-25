@@ -274,11 +274,19 @@ impl View<'_> {
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
         let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
         let (p, v) = moved.unwrap_or_else(|| { let nan = self.fail(); let nan = Vector3::new(nan, nan, nan); (nan, nan) });
-        look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit, paired: None }, ..*self })
+        look(&View { sky: &sky, date, at: Place { p, v, a: orbit.map(|k| k.a), orbit, paired: None }, alone: None, ..*self })
     }
 }
 
 impl Interval {
+    pub(super) fn needs_orbit(&self) -> bool {
+        match self {
+            Self::Apside(_) | Self::Elevation { .. } => true,
+            Self::Shortest(all) => all.iter().any(Self::needs_orbit),
+            _ => false,
+        }
+    }
+
     pub(super) fn at(&self, s: &View, forward: bool) -> f64 {
         match self {
             Self::Constant(limit) => *limit,
@@ -286,6 +294,32 @@ impl Interval {
             Self::Dates { dates, gap } => {
                 let next = if forward { dates.iter().find(|&&d| s.date < d) } else { dates.iter().rev().find(|&&d| d < s.date) };
                 next.map_or(f64::INFINITY, |d| d.since(s.date).abs()) + gap / 2.0
+            }
+            Self::Apside(which) => {
+                use super::Apside;
+                use std::f64::consts::{PI, TAU};
+                let mean = s.angle(super::Angle::Anomaly, crate::orbits::Anomaly::Mean);
+                let n = s.mean_motion();
+                let peri = || {
+                    let m = fast::normalize_angle(mean, PI);
+                    if forward { (TAU - m) / n } else { m / n }
+                };
+                let apo = || {
+                    let m = fast::normalize_angle(mean, TAU);
+                    if forward { (TAU + PI - m) / n } else { (m - PI) / n }
+                };
+                match which { Apside::Either => fast::min(peri(), apo()), Apside::Periapsis => peri(), Apside::Apoapsis => apo() }
+            }
+            Self::Elevation { station, lower, upper, fine } => {
+                let elevation = s.station(station).elevation(s.at.p);
+                if elevation <= *lower || elevation >= *upper {
+                    let spin = s.station_rate(station);
+                    let (a, e) = s.shape();
+                    let rp = a * (1.0 - e);
+                    let vp = (s.mu * (1.0 + e) / rp).sqrt();
+                    let delta = if elevation <= *lower { lower - elevation } else { elevation - upper };
+                    fast::max(*fine, delta / (spin + vp / rp))
+                } else { *fine }
             }
             Self::Shortest(all) => all.iter().fold(f64::INFINITY, |a, i| fast::min(a, i.at(s, forward))),
         }

@@ -13,7 +13,10 @@ import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.estimation.measurements.modifiers.*;
 import org.orekit.frames.*;
+import org.hipparchus.util.FastMath;
 import org.orekit.gnss.antenna.FrequencyPattern;
+import org.orekit.gnss.antenna.OneDVariation;
+import org.orekit.gnss.antenna.TwoDVariation;
 import org.orekit.models.earth.*;
 import org.orekit.models.earth.ionosphere.*;
 import org.orekit.models.earth.troposphere.*;
@@ -61,11 +64,25 @@ public final class CorrectionParity {
     }
 
     /** The antenna with the offset that Orekit makes of the angles. */
-    static Antenna rounded(Antenna a) { return attitude(a) instanceof LofOffset o ? new Antenna(a.center(), a.axes(), o.getOffset()) : a; }
+    static Antenna rounded(Antenna a) { return attitude(a) instanceof LofOffset o ? new Antenna(a.center(), a.axes(), o.getOffset(), a.variation()) : a; }
 
     static SpacecraftState turned(SpacecraftState s, Antenna a) { return s.withAttitude(attitude(a).getAttitude(s.getOrbit(), s.getDate(), GCRF)); }
 
-    static FrequencyPattern pattern(Antenna a) { return new FrequencyPattern(a.center(), null); }
+    static FrequencyPattern pattern(Antenna a) {
+        Variation v = a.variation();
+        return new FrequencyPattern(a.center(), v == null ? null : v.values().length == 1 ? new OneDVariation(v.start(), v.step(), v.values()[0]) : new TwoDVariation(v.start(), v.step(), v.azimuthStep(), v.values()));
+    }
+
+    /** The antenna with random variations by one angle, by two or, for one of three, none. Its center gives the random numbers, so that others stay the same. */
+    static Antenna varied(Antenna a) {
+        var r = Seeds.random(a.center().hashCode());
+        int rows = switch (r.nextInt(3)) { case 0 -> 0; case 1 -> 1; default -> 2 + r.nextInt(12); }, columns = 2 + r.nextInt(18);
+        if (rows == 0) return a;
+        // also ones that end before the horizon, or start away from the axis
+        var v = new Variation(r.nextInt(4) == 0 ? 0.2 * r.nextDouble() : 0, r.nextInt(2) == 0 ? FastMath.toRadians(5) : 0.3 * r.nextDouble() + 0.01, 2 * Math.PI / Math.max(1, rows - 1),
+            Stream.generate(() -> r.doubles(columns, -0.02, 0.02).toArray()).limit(rows).toArray(double[][]::new));
+        return new Antenna(a.center(), a.axes(), a.offset(), v);
+    }
 
     /** Gives a driver of a model a name, and tells its number for Rust, or -1 if its value is known. */
     interface Numbers { int number(String what, ParameterDriver driver); }
@@ -263,15 +280,16 @@ public final class CorrectionParity {
         }, Effect.shapiro(MU));
     }
 
-    static Both antennas(ObservedMeasurement<?> m, Antenna own, Antenna other) {
+    static Both antennas(ObservedMeasurement<?> m, Antenna first, Antenna second) {
+        Antenna own = varied(first), other = varied(second);
         return new Both(switch (m) {
             case Range x -> new PhaseCentersRangeModifier(pattern(other), pattern(own));
             case Phase x -> new PhaseCentersPhaseModifier(pattern(other), pattern(own));
             case TurnAroundRange x -> new OnBoardAntennaTurnAroundRangeModifier(own.center());
-            case OneWayGNSSRange x -> x.getObserver() instanceof GroundStation ? null : new OnBoardAntennaOneWayGNSSRangeModifier(own.center(), other.center(), attitude(other));
-            case OneWayGNSSPhase x -> x.getObserver() instanceof GroundStation ? null : new OnBoardAntennaOneWayGNSSPhaseModifier(own.center(), other.center(), attitude(other));
-            case InterSatellitesRange x -> new OnBoardAntennaInterSatellitesRangeModifier(own.center(), other.center());
-            case InterSatellitesPhase x -> new OnBoardAntennaInterSatellitesPhaseModifier(own.center(), other.center());
+            case OneWayGNSSRange x -> x.getObserver() instanceof GroundStation ? null : new OnBoardAntennaOneWayGNSSRangeModifier(pattern(own), pattern(other), attitude(other));
+            case OneWayGNSSPhase x -> x.getObserver() instanceof GroundStation ? null : new OnBoardAntennaOneWayGNSSPhaseModifier(pattern(own), pattern(other), attitude(other));
+            case InterSatellitesRange x -> new OnBoardAntennaInterSatellitesRangeModifier(pattern(own), pattern(other));
+            case InterSatellitesPhase x -> new OnBoardAntennaInterSatellitesPhaseModifier(pattern(own), pattern(other));
             default -> null;
         }, Effect.antennas(rounded(own), rounded(other)));
     }

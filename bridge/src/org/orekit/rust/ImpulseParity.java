@@ -280,7 +280,7 @@ public final class ImpulseParity {
         TimeScale utc = TimeScalesFactory.getUTC();
         EventParity.epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, utc);
         try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
+            EnumSet.allOf(RustEphemeris.Body.class), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
             EventParity.Tools t = new EventParity.Tools(ctx, planets, List.of());
             for (Model model : Model.values()) {
                 if (model == Model.NAVIGATION_EME2000 || !model.name().startsWith(only)) continue;

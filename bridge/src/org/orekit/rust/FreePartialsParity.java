@@ -203,7 +203,8 @@ public final class FreePartialsParity {
             c = FreeForceParity.craft(w, r, k, false, t);
             // another kind of force at the same place
             k += 4;
-        } while (!fits(c) || unknown(c, Partials.EPOCH) || r.nextInt(4) > 0 && c.maneuvers().isEmpty());
+            // local axes where the last point is in the centre
+        } while (!fits(c) || unknown(c, Partials.EPOCH) || r.nextInt(4) > 0 && c.maneuvers().isEmpty() || i % 16 == 1 && (c.maneuvers().isEmpty() || !(c.attitude() instanceof LofOffset)));
         Craft one = c;
         return FreeForceParity.follow(w, c, i, endless, () -> {
             first(one);

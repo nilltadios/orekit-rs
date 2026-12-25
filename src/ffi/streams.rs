@@ -1,6 +1,6 @@
 //! Messages written piece by piece or from other files. All functions that return a text give null if there is nothing to say, or an error message in the
 //! place of the text, both to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
-use super::ccsds::{style, Text};
+use super::ccsds::{style, times, Text};
 use super::ephemeris::{copy_text, Kind};
 use super::Context;
 use crate::ccsds::{File, Motion, Source, Span, Stream};
@@ -19,14 +19,14 @@ fn ellipsoid([radius, flattening]: [f64; 2]) -> Option<Ellipsoid> { (!radius.is_
 unsafe fn text<'a>(from: *const u8, len: usize) -> Option<&'a str> { if from.is_null() { None } else { std::str::from_utf8(unsafe { slice::from_raw_parts(from, len) }).ok() } }
 
 /// Starts a message like the template, an OEM, OCM or AEM, in one of the formats of `orekit_rs_ccsds_write`, for data from a file between two `dates`, or, if
-/// that is null, for data that are computed. `body` has the equatorial radius (m) and the flattening for geodetic coordinates, or NaN. Returns null on failure, with the reason in `message` and its length.
+/// that is null, for data that are computed. `body` has the equatorial radius (m) and the flattening for geodetic coordinates, or NaN. `mission` may be null, see `ccsds::Times`. Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `dates` must be null or point to two dates, `message` must point to `room` bytes, and the context must outlive the stream.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_stream_new(ctx: &'static Context, template: &File, format: i32, body: &[f64; 2], dates: *const [Epoch; 2],
+pub unsafe extern "C" fn orekit_rs_stream_new(ctx: &'static Context, template: &File, format: i32, body: &[f64; 2], mission: Option<&Epoch>, dates: *const [Epoch; 2],
     message: *mut u8, room: usize, message_len: &mut usize) -> *mut Stream<'static> {
-    let (style, utc, body) = (style(format, 0.0), &ctx.earth.utc, ellipsoid(*body));
-    let made = match unsafe { dates.as_ref() } { None => Stream::new(template, style, utc, body), Some(d) => Stream::of_file(template, style, utc, body, *d) };
+    let (style, times, body) = (style(format, 0.0), times(ctx, mission), ellipsoid(*body));
+    let made = match unsafe { dates.as_ref() } { None => Stream::new(template, style, times, body), Some(d) => Stream::of_file(template, style, times, body, *d) };
     match made {
         Ok(stream) => Box::into_raw(Box::new(stream)),
         Err(e) => { *message_len = unsafe { copy_text(&e, message, room) }.min(room); null_mut() }
@@ -83,7 +83,7 @@ pub unsafe extern "C" fn orekit_rs_stream_close(stream: *mut Stream<'static>) ->
 
 /// A whole message like the template with the data of its satellite in an OEM or AEM, or else in the ephemeris file `other`.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_stream_whole(ctx: &Context, template: &File, message: Option<&File>, other: Option<&Kind>, format: i32, body: &[f64; 2], mu: f64) -> *mut Text {
+pub extern "C" fn orekit_rs_stream_whole(ctx: &Context, template: &File, message: Option<&File>, other: Option<&Kind>, format: i32, body: &[f64; 2], mission: Option<&Epoch>, mu: f64) -> *mut Text {
     let source = match (message, other) {
         (Some(File::Oem(m)), _) => Source::Oem(m),
         (Some(File::Aem(m)), _) => Source::Attitudes(m),
@@ -91,5 +91,5 @@ pub extern "C" fn orekit_rs_stream_whole(ctx: &Context, template: &File, message
         (None, Some(file)) => Source::Orbits(file.file()),
         _ => return boxed(Err("the data must come from an OEM, an AEM or another ephemeris file".into())),
     };
-    boxed(Stream::whole(template, source, style(format, 0.0), &ctx.earth.utc, ellipsoid(*body), mu))
+    boxed(Stream::whole(template, source, style(format, 0.0), times(ctx, mission), ellipsoid(*body), mu))
 }

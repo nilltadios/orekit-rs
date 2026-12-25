@@ -122,14 +122,16 @@ public final class EstimationParity {
     /** Each of them with a date of its own. */
     static AbsoluteDate since(String name, AbsoluteDate reference) { return name.startsWith("polar") ? reference.shiftedBy(name.endsWith("X") ? -700 : 1300) : reference; }
 
-    /** All that take part in measurements, with drivers of their own. */
-    record World(ObservableSatellite satellite, List<GroundStation> stations, List<List<Moving>> moves, List<ObserverSatellite> others, AmbiguityCache ambiguities) {
+    /** All that take part in measurements, with drivers of their own, and how the antennas turn the phase, or null. */
+    record World(ObservableSatellite satellite, List<GroundStation> stations, List<List<Moving>> moves, List<ObserverSatellite> others, AmbiguityCache ambiguities, WindUpParity.Turning turning) {
         /** With stations that nothing moves. */
         World(OneAxisEllipsoid earth, List<GeodeticPoint> points, List<CartesianOrbit> orbits) { this(earth, points, Collections.nCopies(points.size(), null), orbits); }
 
-        World(OneAxisEllipsoid earth, List<GeodeticPoint> points, List<List<Moving>> moves, List<CartesianOrbit> orbits) {
+        World(OneAxisEllipsoid earth, List<GeodeticPoint> points, List<List<Moving>> moves, List<CartesianOrbit> orbits) { this(earth, points, moves, orbits, null); }
+
+        World(OneAxisEllipsoid earth, List<GeodeticPoint> points, List<List<Moving>> moves, List<CartesianOrbit> orbits, WindUpParity.Turning turning) {
             this(new ObservableSatellite(0), IntStream.range(0, points.size()).mapToObj(k -> Moving.station(earth, points.get(k), "station " + k, moves.get(k))).toList(), moves,
-                IntStream.range(0, orbits.size()).mapToObj(k -> new ObserverSatellite("other " + k, orbits.get(k))).toList(), new AmbiguityCache());
+                IntStream.range(0, orbits.size()).mapToObj(k -> new ObserverSatellite("other " + k, orbits.get(k))).toList(), new AmbiguityCache(), turning);
         }
     }
 
@@ -188,6 +190,7 @@ public final class EstimationParity {
         ObservedMeasurement<?> whole(World w, OneAxisEllipsoid earth, Function<String, Given> numbers, AbsoluteDate reference, boolean truth) {
             ObservedMeasurement<?> m = made(w);
             correct(m, earth);
+            if (w.turning != null) w.turning.add(this, m);
             if (biases != null) addBias(m, biases);
             if (outlier != null) addFilter(m, outlier);
             for (ParameterDriver d : m.getParametersDrivers()) {
@@ -242,7 +245,7 @@ public final class EstimationParity {
                 ambiguity = d.getValue();
                 if (d.isSelected()) found[15] = names.indexOf(d.getName());
             }
-            var details = new Details(clocks, offsets, correct(made(w), earth).stream().map(e -> now(e, m, names)).toList(),
+            var details = new Details(clocks, offsets, Stream.concat(correct(made(w), earth).stream().map(e -> now(e, m, names)), w.turning == null ? Stream.of() : w.turning.effects(this)).toList(),
                 kind == null ? List.of() : paired() ? Arrays.asList(Moving.rust(w.moves.get(from)), Moving.rust(w.moves.get(second))) : Collections.singletonList(Moving.rust(w.moves.get(from))), shifts);
             Measurement station = null;
             Between other = null;
@@ -289,7 +292,10 @@ public final class EstimationParity {
             i % 4 == 2 ? new Outlier(0, 0.5 + 3 * r.nextDouble(), false) : i % 3 == 0 || k % 2 == 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
     }
 
-    static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double usual) {
+    static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double usual) { return make(r, i, start, mu, earth, forces, usual, () -> null); }
+
+    /** @param turning makes what turns the phases, always the same but new; if it gives something, all measurements are phases */
+    static Case make(SplittableRandom r, int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth, List<ForceModel> forces, double usual, Supplier<WindUpParity.Turning> turning) {
         CartesianOrbit truth = PropagationParity.orbit(r, start.shiftedBy(1e6 * r.nextDouble()), mu);
         // measurements after the date of the orbit, before it, or on both sides, and sometimes too few of them
         double span = 3600 * (1 + 8 * r.nextDouble()), side = i % 3 == 0 ? 0 : i % 3 == 1 ? -1 : -r.nextDouble();
@@ -330,7 +336,7 @@ public final class EstimationParity {
         if (i % 4 != 1) Arrays.sort(when);
         Map<String, Given> numbers = new TreeMap<>();
         Function<String, Given> number = name -> numbers.computeIfAbsent(name, x -> given(r, i, x));
-        World real = new World(earth, points, moves, others), guessed = new World(earth, points, moves, others);
+        World real = new World(earth, points, moves, others, turning.get()), guessed = new World(earth, points, moves, others, turning.get());
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = real.satellite.getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale > 0);
         boolean seeksEarth = seeksEarth(number);
@@ -342,7 +348,7 @@ public final class EstimationParity {
             Plan plan;
             // Orekit fails if two stations of a measurement look for the same one, except for this kind (F278 in docs/UPSTREAM-FINDINGS.md)
             do plan = plan(r, i, k, date, positions);
-            while (both && k % 5 == 0 ? plan.kind != Kind.TURN_AROUND_RANGE || !plan.turned(moves)
+            while (real.turning != null ? !WindUpParity.isPhase(plan) : both && k % 5 == 0 ? plan.kind != Kind.TURN_AROUND_RANGE || !plan.turned(moves)
                     || !(plan.sorts.contains(CorrectionParity.Sort.TROPOSPHERE) || plan.sorts.contains(CorrectionParity.Sort.IONOSPHERE))
                 : seeksEarth && plan.kind != Kind.TURN_AROUND_RANGE && plan.turned(moves));
             double[] sigma = plan.sigma;
@@ -355,7 +361,7 @@ public final class EstimationParity {
         }
         // what no measurement shows does not exist for Orekit
         Supplier<List<ObservedMeasurement<?>>> java = () -> {
-            var w = new World(earth, points, moves, others);
+            var w = new World(earth, points, moves, others, turning.get());
             return plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(w, earth, numbers::get, reference, false)).toList();
         };
         List<ObservedMeasurement<?>> first = plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(guessed, earth, numbers::get, reference, false)).toList();

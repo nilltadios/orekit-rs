@@ -1,35 +1,29 @@
 //! What detectors measure. Each function has the sign and the rounding of the detector of Orekit named beside it.
+use crate::frames::dual::Dual;
+use crate::lof::Axis;
+use crate::math::vector::linear_combination;
 use crate::geodetic::{dual, latitude};
 use super::ellipse::Ellipse;
 use super::polygon::Polygon;
 use super::scene::{Frame, Object, View};
 use super::Measure;
 use crate::ground::Station;
-use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, tan, to_degrees, to_radians, TWO_PI};
+use crate::math::fast::{self, asin, atan2, normalize_angle, sin_cos, to_radians, TWO_PI};
 use crate::math::Vector3;
 use crate::propagation::sunlight::{Angles, Sunlight};
 use std::f64::consts::{FRAC_PI_2, PI};
 
-/// Bending of light by the air at sea level (`EarthStandardAtmosphereRefraction`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Refraction { factor: f64 }
+pub use crate::refraction::Refraction;
 
 impl Refraction {
     /// Air of 101000 Pa and 283 K.
-    pub const STANDARD: Self = Self { factor: 1.0 };
+    pub const STANDARD: Self = Self::Standard { factor: 1.0 };
     /// Pressure in Pa, temperature in K.
-    pub fn new(pressure: f64, temperature: f64) -> Self { Self { factor: (pressure / 101000.0) * (283.0 / temperature) } }
-
-    fn angle(&self, elevation: f64) -> f64 {
-        let degrees = to_degrees(elevation);
-        if !(degrees > -2.0 && degrees < 89.89) { return 0.0; }
-        let x = degrees + 10.3 / (degrees + 5.11);
-        to_radians(self.factor * (1.02 / tan(to_radians(x)) / 60.0))
-    }
+    pub fn new(pressure: f64, temperature: f64) -> Self { Self::standard(pressure, temperature) }
 }
 
 /// Elevation as seen through the air, if any.
-fn seen(elevation: f64, air: &Option<Refraction>) -> f64 { air.as_ref().map_or(elevation, |a| elevation + a.angle(elevation)) }
+fn seen(elevation: f64, air: &Option<Refraction>) -> f64 { air.as_ref().map_or(elevation, |a| elevation + a.at(elevation)) }
 
 /// Lowest visible elevation in each direction, interpolated between given ones (`ElevationMask`).
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +58,8 @@ pub enum Field {
     Circle { centre: Vector3, half: f64, margin: f64 },
     /// `PolygonalFieldOfView`.
     Polygon { shape: Polygon, margin: f64 },
+    /// A polygonal region, including holes and disconnected patches.
+    Region(Box<super::FieldOfView>),
     /// `EllipticalFieldOfView`.
     Ellipse { shape: Ellipse, margin: f64 },
 }
@@ -74,6 +70,7 @@ impl Field {
         match self {
             Self::Circle { centre, half, margin } => centre.angle(sight) - half + radius - margin,
             Self::Polygon { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
+            Self::Region(shape) => shape.offset(sight, radius),
             Self::Ellipse { shape, margin } => shape.offset(sight, margin + radius.abs() + 0.01) + radius - margin,
         }
     }
@@ -83,6 +80,30 @@ impl Field {
 fn positive(longitude: f64) -> f64 { if longitude < 0.0 { longitude + 2.0 * PI } else { longitude } }
 
 fn sign(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { x } }
+
+/// Time derivative of FieldVector3D.angle with UnivariateDerivative1 coordinates.
+fn separation_rate(s: &View, beacon: &super::Provider, observer: &super::Provider) -> f64 {
+    let (p, v) = s.at.motion();
+    let o = s.moving(observer);
+    let relative = |a: [Dual; 3]| std::array::from_fn(|i| a[i] - o[i]);
+    let a = relative(dual(p, v));
+    let b = relative(s.moving(beacon));
+    let norm = |[x, y, z]: [Dual; 3]| (x.square() + y.square() + z.square()).sqrt();
+    let product = norm(a) * norm(b);
+    if product.v == 0.0 { return s.fail(); }
+    let dot = Dual {
+        v: linear_combination(a.map(|x| x.v), b.map(|x| x.v)),
+        d: linear_combination([a[0].v, a[0].d, a[1].v, a[1].d, a[2].v, a[2].d],
+                              [b[0].d, b[0].v, b[1].d, b[1].v, b[2].d, b[2].v]),
+    };
+    if dot.v.abs() > product.v * 0.9999 {
+        let rate = norm(Axis(a).cross(Axis(b)).0).over(product).asin().d;
+        if dot.v >= 0.0 { rate } else { -rate }
+    } else {
+        let cos = dot.over(product);
+        cos.d * (-1.0 / (1.0 - cos.v * cos.v).sqrt())
+    }
+}
 
 /// Rate of the elevation of a moving point in the axes of a station.
 fn elevation_rate(p: Vector3, v: Vector3) -> f64 {
@@ -123,9 +144,9 @@ impl Measure {
     /// The value for measures that need no memory of earlier ones; NaN for the others.
     pub(super) fn plain(&self, s: &View) -> f64 {
         let geodetic = || s.scene.ellipsoid.geodetic(s.position(Frame::Itrf));
-        let elevation = |station: &Station| s.station(station).elevation(s.at.p);
+        let elevation = |station: &Station| s.station(station).elevation(s.here());
         match self {
-            Self::Apside => s.at.p.dot(s.at.v),
+            Self::Apside => s.here().dot(s.at.v),
             Self::Node(frame) => s.position(*frame).z,
             Self::Plane(frame, normal) => s.position(*frame).dot(normal.normalize()),
             Self::Altitude(limit) => geodetic().altitude - limit,
@@ -145,7 +166,7 @@ impl Measure {
             Self::LongitudeRate => { let [x, y, _] = s.earth_fixed(); y.atan2(x).d }
             Self::Elevation { station, minimum, air } => seen(elevation(station), air) - minimum,
             Self::Masked { station, mask, air } => {
-                let p = s.station(station).local(s.at.p);
+                let p = s.station(station).local(s.here());
                 let azimuth = atan2(p.x, p.y);
                 seen(p.delta(), air) - mask.elevation(if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth })
             }
@@ -163,7 +184,7 @@ impl Measure {
                 if p.x.is_nan() { s.fail() } else { s.known(g) }
             }
             Self::Cylinder { sun, radius } => {
-                let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.at.p);
+                let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.here());
                 let along = p.dot(sun);
                 s.known(if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 })
             }
@@ -185,24 +206,25 @@ impl Measure {
             }
             Self::Separation { beacon, observer, angle } => {
                 let (b, o) = (s.object(beacon, Frame::Own), s.object(observer, Frame::Own));
-                s.known((s.at.p - o).angle(b - o) - angle)
+                s.known((s.here() - o).angle(b - o) - angle)
             }
+            Self::SeparationRate { beacon, observer } => separation_rate(s, beacon, observer),
             Self::SeparationSeen { objects: [a, b], angle } =>
-                (s.object(a, Frame::Own) - s.at.p).angle(s.object(b, Frame::Own) - s.at.p) - angle,
-            Self::Distance(object, limit) => (s.at.p - s.object(object, Frame::Own)).norm() - limit,
+                (s.object(a, Frame::Own) - s.here()).angle(s.object(b, Frame::Own) - s.here()) - angle,
+            Self::Distance(object, limit) => (s.here() - s.object(object, Frame::Own)).norm() - limit,
             Self::Approach(object) => {
                 let (p, v) = s.object_motion(object, Frame::Own);
-                (p - s.at.p).dot(v - s.at.v)
+                (p - s.here()).dot(v - s.at.v)
             }
             Self::DirectView(object, limit) =>
                 s.scene.ellipsoid.lowest_between(s.position(Frame::Itrf), s.object(object, Frame::Itrf)).map_or_else(|| s.fail(), |g| g.altitude) - limit,
             Self::InView { object, radius, wholly, field } => {
-                let sight = s.attitude().apply(s.object(object, Frame::Own) - s.at.p);
+                let sight = s.attitude().apply(s.object(object, Frame::Own) - s.here());
                 let radius = asin(radius / sight.norm());
                 field.offset(sight, radius.copysign(if *wholly { 1.0 } else { -1.0 }))
             }
             Self::Seen { from, field } => {
-                let sight = match from { Some(station) => s.station(station).local(s.at.p), None => s.position(Frame::Itrf) };
+                let sight = match from { Some(station) => s.station(station).local(s.here()), None => s.position(Frame::Itrf) };
                 field.offset(sight, 0.0)
             }
             Self::Zone(zone) => zone.offset(s),

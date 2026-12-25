@@ -273,15 +273,43 @@ public final class AttitudeParity {
     static final class ShownSwitcher extends AttitudesSwitcher { TimeSpanMap<AttitudeProvider> laws() { return getActivated(); } }
     static final class Shown extends AttitudesSequence { TimeSpanMap<AttitudeProvider> laws() { return getActivated(); } }
 
-    static final class Stuck extends RuntimeException { }
 
     /** With -Dcase=7 only that sequence. */
     static final int ONE = Integer.getInteger("case", -1);
 
+    /** How often the detectors of a sequence may be asked. Usual ones ask some thousand times. */
+    static final int CALLS = 300_000;
+
+    /** The same detector, which fails when a search does not end. */
+    static org.orekit.propagation.events.EventDetector limited(org.orekit.propagation.events.EventDetector d, int[] calls) {
+        var inner = d.getEventFunction();
+        var counting = new org.orekit.propagation.events.functions.EventFunction() {
+            @Override public double value(org.orekit.propagation.SpacecraftState s) {
+                if (++calls[0] > CALLS) throw new OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "a search without end at " + s.getDate() + " with " + inner.value(s));
+                return inner.value(s);
+            }
+            @Override public <T extends org.hipparchus.CalculusFieldElement<T>> T value(org.orekit.propagation.FieldSpacecraftState<T> s) { return inner.value(s); }
+            @Override public boolean dependsOnTimeOnly() { return inner.dependsOnTimeOnly(); }
+            @Override public boolean dependsOnMainVariablesOnly() { return inner.dependsOnMainVariablesOnly(); }
+        };
+        return new org.orekit.propagation.events.DetectorModifier() {
+            @Override public org.orekit.propagation.events.EventDetector getDetector() { return d; }
+            @Override public org.orekit.propagation.events.functions.EventFunction getEventFunction() { return counting; }
+            // a filter wants to be told of itself
+            @Override public org.orekit.propagation.events.handlers.EventHandler getHandler() {
+                var h = d.getHandler();
+                return new org.orekit.propagation.events.handlers.EventHandler() {
+                    @Override public org.hipparchus.ode.events.Action eventOccurred(org.orekit.propagation.SpacecraftState s, org.orekit.propagation.events.EventDetector x, boolean increasing) { return h.eventOccurred(s, d, increasing); }
+                    @Override public org.orekit.propagation.SpacecraftState resetState(org.orekit.propagation.events.EventDetector x, org.orekit.propagation.SpacecraftState s) { return h.resetState(d, s); }
+                };
+            }
+        };
+    }
+
     static void sequences(RustContext ctx, RustEphemeris planets, OneAxisEllipsoid earth, boolean atOnce, int cases, int n) throws Exception {
         Tally t = new Tally("laws that follow each other" + (atOnce ? " at once" : ""));
         List<String> kinds = EventParity.common();
-        int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0, stuck = 0;
+        int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0, endless = 0;
         // in some more all laws change at the same event, the second time from the first law to itself
         int all = cases + (atOnce ? 40 : 0);
         for (int k = 0; k < all; k++) {
@@ -305,6 +333,7 @@ public final class AttitudeParity {
             int count = r.nextInt(1, 5), first = r.nextInt(laws.size());
             List<String> chosen = new ArrayList<>();
             EventParity.Asked a = null;
+            int[] calls = {0};
             while (switches.size() < count) {
                 if (k < cases || a == null) do a = EventParity.asked(r, satellite, others, from, to, kinds.get(r.nextInt(kinds.size()))); while (EventParity.attitude(a.both().java().apply(new org.orekit.propagation.events.handlers.ContinueOnEvent())));
                 // often from the law that the switch before leads to, so that something happens
@@ -313,7 +342,7 @@ public final class AttitudeParity {
                 chosen.add(a.kind());
                 boolean up = r.nextInt(4) > 0, down = !up || r.nextBoolean();
                 // it may also stop the propagation
-                var detector = EventParity.recording(a, 0, new ArrayList<>(), new boolean[1]);
+                var detector = limited(EventParity.recording(a, 0, new ArrayList<>(), new boolean[1]), calls);
                 double duration = r.nextInt(12) == 0 ? detector.getThreshold() : Math.max(detector.getThreshold(), r.nextInt(5) == 0 ? 3000 * r.nextDouble() : 1 + 300 * r.nextDouble());
                 var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
                 if (atOnce) quick.addSwitchingCondition(laws.get(past).java, laws.get(future).java, detector, up, down, null);
@@ -322,14 +351,9 @@ public final class AttitudeParity {
             }
             if (atOnce) quick.resetActiveProvider(laws.get(first).java); else slow.resetActiveProvider(laws.get(first).java);
             String error = null;
-            var propagator = new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU);
-            int[] steps = {0};
-            int most = k < cases ? 20000 : 200;
-            propagator.setStepHandler((OrekitStepInterpolator step) -> { if (++steps[0] == most) throw new Stuck(); });
-            try { propagator.propagate(from, to); }
-            // two changes at the same time can go on for ever, on both sides (NEW-1)
-            catch (Stuck e) { stuck++; continue; }
-            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = EventParity.causes(e); }
+            try { new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU).propagate(from, to); }
+            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.orekit.errors.OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { error = EventParity.reasons(e); }
+            if (calls[0] > CALLS) { endless++; System.out.println("INFO sequence " + k + " does not end in Orekit: " + chosen + ", " + error); continue; }
             // as in EventParity: Orekit cannot compute the motion of the nadir for some orbits, which is needed in Orekit only
             if (error != null && error.contains("is larger than the maximum (0)")) { refused++; continue; }
             if (error != null) failed++;
@@ -359,7 +383,7 @@ public final class AttitudeParity {
             }
             for (int i = 0; i < dates.size(); i++) t.add("sequence " + k + (back ? " backward" : "") + ", date " + i, error != null ? null : java(sequence, satellite.orbit(), dates.get(i)), got == null ? NOTHING : values(got[i]));
         }
-        t.end(", " + all + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + (stuck > 0 ? stuck + " that never end left out, " : "") + attitude + " refused by Rust for events of the attitude inside of a filter");
+        t.end(", " + all + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + attitude + " refused by Rust for events of the attitude inside of a filter, " + endless + " without end");
     }
 
     static LofOffset offset(LOFType type, SplittableRandom r) {
@@ -441,7 +465,7 @@ public final class AttitudeParity {
             sights(ctx, date, earth, sun, true, 20, n / 2);
             EventParity.frames();
             EventParity.epoch = date;
-            try (RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), date.shiftedBy(-20 * 86400), date.shiftedBy(20 * 86400))) { for (boolean atOnce : new boolean[] {false, true}) sequences(ctx, planets, earth, atOnce, n / 2, 40); }
+            try (RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), java.util.EnumSet.allOf(RustEphemeris.Body.class), date.shiftedBy(-20 * 86400), date.shiftedBy(20 * 86400))) { for (boolean atOnce : new boolean[] {false, true}) sequences(ctx, planets, earth, atOnce, n / 2, 40); }
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);

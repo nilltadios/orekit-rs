@@ -23,6 +23,7 @@ mod tables;
 mod transform;
 mod tree;
 mod varying;
+pub(crate) use varying::turning_to_teme;
 pub use conventions::Conventions;
 pub use earth::EarthFrame;
 pub use eop::{Eop, EopEntry, EopValues};

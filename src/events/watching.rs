@@ -2,7 +2,7 @@
 use super::live::Live;
 use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::propagation::{Action, Event, Seen, State};
 use crate::time::Epoch;
 use std::cell::Cell;
@@ -23,11 +23,17 @@ pub struct Watching<'a> {
     /// Whether the latest event stops the propagation.
     stopping: bool,
     live: Vec<Live<'a>>,
+    /// Optional limit on consecutive zeros, for the same stopping rule as FreeEventParity.patient.
+    zeros: Option<(usize, Vec<usize>)>,
     /// The latest dates.
     skies: [[Sky; 2]; 3], oldest: usize,
     broken: Cell<Option<Epoch>>,
     /// The same while looking for signs, which is of no consequence.
     ignored: Cell<Option<Epoch>>,
+    /// The attitude of the state that is shown next, if it is not that of the scene.
+    pub(crate) turned: Option<Rotation>,
+    /// Its position, if it is another one without the velocity.
+    pub(crate) alone: Option<Vector3>,
 }
 
 impl<'a> Watching<'a> {
@@ -36,16 +42,17 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, stopping: false, live: Vec::new(),
-            skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None) })
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, stopping: false, live: Vec::new(), zeros: None,
+            skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), turned: None, alone: None })
     }
 
     /// Prepares for a satellite without a central body in another frame.
     pub(crate) fn within(&mut self, seen: Seen<'a>) -> Result<(), &'static str> {
         self.own = seen.own();
+        if self.detectors.iter().any(|d| d.interval.needs_orbit()) { return Err("the check interval requires an orbit"); }
         if self.own != Frame::Gcrf {
             if self.scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
-            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("the extrema of latitude and longitude need GCRF"); }
+            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
             self.rough = None;
         }
         if !seen.fits(&self.scene.attitude) { return Err("the attitude does not fit its frame"); }
@@ -62,6 +69,8 @@ impl<'a> Watching<'a> {
         self.broken.set(None);
     }
 
+    /// Whether a detector sees an attitude without rate.
+    pub(crate) fn frozen(&self, k: usize) -> bool { self.detectors[k].measure.frozen() }
     pub(crate) fn len(&self) -> usize { self.detectors.len() }
     /// Whether a detector met something that Orekit refuses.
     pub(crate) fn broken(&self) -> bool { self.broken.get().is_some() }
@@ -71,8 +80,7 @@ impl<'a> Watching<'a> {
     }
 
     /// Position, velocity and mass in GCRF, with the semi-major axis if elements are integrated.
-    fn view(&mut self, t: f64, y: &State, a: Option<f64>, rough: Option<&'a Scene<'a>>) -> (View<'_>, &mut [Live<'a>]) {
-        let date = self.start.shifted(t);
+    fn view(&mut self, date: Epoch, y: &State, a: Option<f64>, rough: Option<&'a Scene<'a>>) -> (View<'_>, &mut [Live<'a>]) {
         let k = self.skies.iter().position(|s| s[0].date == date).unwrap_or_else(|| {
             let k = self.oldest;
             self.skies[k] = [Sky::new(date), Sky::new(date)];
@@ -81,27 +89,54 @@ impl<'a> Watching<'a> {
         });
         let at = Place { p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), a, orbit: None, paired: None };
         let (scene, broken) = rough.map_or((self.scene, &self.broken), |scene| (scene, &self.ignored));
-        (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: self.own, seen: self.seen.as_ref(), mu: self.mu, at, facing: None, whole: None, frozen: false, rough: rough.is_some(), broken }, &mut self.live)
+        (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: self.own, seen: self.seen.as_ref(), mu: self.mu, at, facing: None, whole: None, frozen: false, turned: self.turned, alone: self.alone, rough: rough.is_some(), broken }, &mut self.live)
+    }
+
+    pub(crate) fn limit_zeros(&mut self, limit: usize) {
+        self.zeros = Some((limit, vec![0; self.detectors.len()]));
     }
 
     pub(crate) fn switch(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
-        let frozen = self.detectors[k].measure.frozen();
-        let (view, live) = self.view(t, y, a, None);
+        let g = self.value(k, self.start.shifted(t), y, a);
+        if let Some((limit, counts)) = &mut self.zeros {
+            counts[k] = if g == 0.0 { counts[k] + 1 } else { 0 };
+            if counts[k] >= *limit {
+                self.broken.set(Some(self.start.shifted(t)));
+                return f64::NAN;
+            }
+        }
+        g
+    }
+
+    pub(crate) fn value(&mut self, k: usize, date: Epoch, y: &State, a: Option<f64>) -> f64 {
+        let frozen = self.frozen(k);
+        let (view, live) = self.view(date, y, a, None);
         live[k].value(&View { frozen, ..view })
     }
 
     pub(crate) fn sign(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> Option<f64> {
         let rough = Some(self.rough?);
-        let frozen = self.detectors[k].measure.frozen();
+        let frozen = self.frozen(k);
         self.ignored.set(None);
-        let (view, live) = self.view(t, y, a, rough);
+        let (view, live) = self.view(self.start.shifted(t), y, a, rough);
         let g = live[k].value(&View { frozen, ..view });
-        (g.abs() > 0.0 && self.ignored.get().is_none()).then_some(g)
+        if g.abs() > 0.0 && self.ignored.get().is_none() {
+            if let Some((_, counts)) = &mut self.zeros { counts[k] = 0; }
+            Some(g)
+        } else { None }
     }
 
-    pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
+    pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>, variables: crate::propagation::Variables, state: &State) -> f64 {
         let (interval, forward) = (&self.detectors[k].interval, self.forward);
-        interval.constant().unwrap_or_else(|| interval.at(&self.view(t, y, a, None).0, forward))
+        if let Some(limit) = interval.constant() { return limit; }
+        let (mut view, _) = self.view(self.start.shifted(t), y, a, None);
+        if a.is_some() && interval.needs_orbit() {
+            let values = std::array::from_fn(|i| state[i]);
+            let orbit = crate::orbits::Orbit::accept(variables, values, [0.0; 6], view.mu);
+            view.whole = Some(&orbit);
+            return interval.at(&view, forward);
+        }
+        interval.at(&view, forward)
     }
 
     pub(crate) fn respond(&mut self, k: usize, t: f64, increasing: bool) -> Action {

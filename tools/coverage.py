@@ -26,35 +26,35 @@ utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType Uni
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
 propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
-propagation/covariance: StateCovariance=.6 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6 StateCovarianceMatrixProvider=.6
+propagation/covariance: StateCovariance=.8 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6 StateCovarianceMatrixProvider=.6
 propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.7 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.7 AbstractAnalyticalMatricesHarvester=.7 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
 propagation/analytical/tle: TLE=.5 TLEPropagator=.7 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
 attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6
-  AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.6 AttitudesSwitcher=.8 AbstractSwitchingAttitudeProvider=.4 FixedFrameBuilder=.5
-attitudes/transitions/models: AbstractFixedDurationTransitionModel=.5 FixedDurationTransitionModel TanyginTransitionModel=.6
-estimation/measurements: Range=.8 RangeRate=.8 AngularAzEl=.8 AngularRaDec=.8 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.6 EarthBasedStation=.6 PositionMeasurement=.7 PVMeasurement=.8 TurnAroundRange=.8 BistaticRange=.8 BistaticRangeRate=.8 TDOA=.8 FDOA=.8 InterSatellitesRange=.8 AbstractParticipant=.5 Observer=.4 ObservableSatellite=.6 ObserverSatellite=.4
+  AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.8 AttitudesSwitcher=.9 AbstractSwitchingAttitudeProvider=.6 FixedFrameBuilder=.5
+attitudes/transitions/models: AbstractFixedDurationTransitionModel=.7 FixedDurationTransitionModel TanyginTransitionModel=.6
+estimation/measurements: MultiplexedMeasurement=.8 Range=.8 RangeRate=.8 AngularAzEl=.8 AngularRaDec=.8 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.6 EarthBasedStation=.6 PositionMeasurement=.7 PVMeasurement=.8 TurnAroundRange=.8 BistaticRange=.8 BistaticRangeRate=.8 TDOA=.8 FDOA=.8 InterSatellitesRange=.8 AbstractParticipant=.5 Observer=.4 ObservableSatellite=.6 ObserverSatellite=.4
 estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8
-estimation/measurements/generation: Generator=.8 AbstractScheduler=.8 ContinuousScheduler EventBasedScheduler=.9 MultiplexedMeasurementBuilder=.9 SignSemantic GatheringSubscriber AbstractMeasurementBuilder=.7 AbstractSignalBasedBuilder=.5 AbstractBireceiverBuilder=.7 AbstractBistaticBuilder=.7
+estimation/measurements/generation: Generator=.9 AbstractScheduler=.8 ContinuousScheduler EventBasedScheduler=.9 MultiplexedMeasurementBuilder=.9 SignSemantic GatheringSubscriber AbstractMeasurementBuilder=.7 AbstractSignalBasedBuilder=.5 AbstractBireceiverBuilder=.7 AbstractBistaticBuilder=.7
   AngularAzElBuilder=.8 AngularRaDecBuilder=.8 BistaticRangeBuilder=.8 BistaticRangeRateBuilder=.8 FDOABuilder=.8 InterSatellitesOneWayRangeRateBuilder=.8 InterSatellitesPhaseBuilder=.8 InterSatellitesRangeBuilder=.8 OneWayGNSSPhaseBuilder=.8 OneWayGNSSRangeBuilder=.8
   OneWayGNSSRangeRateBuilder=.8 PositionBuilder=.8 PVBuilder=.8 RangeBuilder=.8 RangeRateBuilder=.8 TDOABuilder=.8 TurnAroundRangeBuilder=.8
 time: FixedStepSelector BurstSelector
 propagation: PropagatorsParallelizer=.4
-estimation/leastsquares: BatchLSEstimator=.5 AbstractBatchLSModel=.6 BatchLSModel=.5 DSSTBatchLSModel=.9 MeasurementHandler=.7
+estimation/leastsquares: BatchLSEstimator=.6 AbstractBatchLSModel=.8 BatchLSModel=.8 DSSTBatchLSModel=.9 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.8 RangeRateModifierUtil=.8
-  AberrationModifier=.7 ParallacticRefractionModifier AbstractRelativisticClockModifier AbstractRelativisticClockOnBoardRangeRateModifier AbstractRelativisticJ2ClockModifier AbstractShapiroBaseModifier AbstractShapiroPhaseModifier
+  AberrationModifier=.7 MeasurementNoise ParallacticRefractionModifier AbstractRelativisticClockModifier AbstractRelativisticClockOnBoardRangeRateModifier AbstractRelativisticJ2ClockModifier AbstractShapiroBaseModifier AbstractShapiroPhaseModifier
   AbstractShapiroRangeModifier AngularIonosphericDelayModifier BaseOneWayGNSSRangeIonosphericDelayModifier=.8 BaseRangeIonosphericDelayModifier=.8 BaseRangeRateIonosphericDelayModifier=.8 BistaticModifierUtil=.8
   BistaticRangeIonosphericDelayModifier BistaticRangeRateIonosphericDelayModifier BistaticRangeRateTroposphericDelayModifier BistaticRangeTroposphericDelayModifier ModifierGradientConverter=.8
-  OnBoardAntennaInterSatellitesPhaseModifier=.8 OnBoardAntennaInterSatellitesRangeModifier=.8 OnBoardAntennaOneWayGNSSPhaseModifier=.8 OnBoardAntennaOneWayGNSSRangeModifier=.8 OnBoardAntennaTurnAroundRangeModifier
-  OneWayGNSSRangeIonosphericDelayModifier OneWayGNSSRangeModifierUtil=.8 PhaseCentersGroundReceiverBaseModifier=.8 PhaseCentersInterSatellitesBaseModifier=.8 PhaseCentersOffsetComputer=.7
-  PhaseCentersOneWayGNSSBaseModifier=.8 PhaseCentersPhaseModifier=.8 PhaseCentersRangeModifier=.8 PhaseIonosphericDelayModifier=.8 PhaseTroposphericDelayModifier=.8 RangeIonosphericDelayModifier
+  OnBoardAntennaInterSatellitesPhaseModifier OnBoardAntennaInterSatellitesRangeModifier OnBoardAntennaOneWayGNSSPhaseModifier OnBoardAntennaOneWayGNSSRangeModifier OnBoardAntennaTurnAroundRangeModifier
+  OneWayGNSSRangeIonosphericDelayModifier OneWayGNSSRangeModifierUtil=.8 PhaseCentersGroundReceiverBaseModifier PhaseCentersInterSatellitesBaseModifier PhaseCentersOffsetComputer
+  PhaseCentersOneWayGNSSBaseModifier PhaseCentersPhaseModifier PhaseCentersRangeModifier PhaseIonosphericDelayModifier=.8 PhaseTroposphericDelayModifier=.8 RangeIonosphericDelayModifier
   RangeRateIonosphericDelayModifier RelativisticClockInterSatellitesOneWayRangeRateModifier RelativisticClockInterSatellitesPhaseModifier RelativisticClockInterSatellitesRangeModifier
   RelativisticClockOneWayGNSSPhaseModifier RelativisticClockOneWayGNSSRangeModifier RelativisticClockOneWayGNSSRangeRateModifier RelativisticClockPhaseModifier RelativisticClockRangeModifier
   RelativisticClockRangeRateModifier RelativisticJ2ClockInterSatellitesPhaseModifier RelativisticJ2ClockInterSatellitesRangeModifier RelativisticJ2ClockOneWayGNSSPhaseModifier
   RelativisticJ2ClockOneWayGNSSRangeModifier RelativisticJ2ClockPhaseModifier RelativisticJ2ClockRangeModifier ShapiroBistaticRangeModifier ShapiroInterSatellitePhaseModifier
   ShapiroInterSatelliteRangeModifier ShapiroModel=.7 ShapiroOneWayGNSSPhaseModifier ShapiroOneWayGNSSRangeModifier ShapiroPhaseModifier ShapiroRangeModifier TDOAIonosphericDelayModifier=.8
   TDOAModifierUtil=.8 TDOATroposphericDelayModifier=.8 TurnAroundRangeIonosphericDelayModifier=.8 TurnAroundRangeTroposphericDelayModifier=.8
-estimation/sequential: KalmanEstimator=.8 UnscentedKalmanEstimator=.8 UnscentedKalmanEstimatorBuilder=.6 UnscentedKalmanModel=.8 AbstractKalmanEstimator=.6 KalmanModel=.7 AbstractKalmanEstimationCommon=.5 KalmanEstimatorUtil=.5 KalmanEstimatorBuilder=.6 ConstantProcessNoise UnivariateProcessNoise SemiAnalyticalKalmanEstimator SemiAnalyticalKalmanEstimatorBuilder=.6 SemiAnalyticalKalmanModel=.7 SemiAnalyticalUnscentedKalmanEstimator SemiAnalyticalUnscentedKalmanEstimatorBuilder=.6 SemiAnalyticalUnscentedKalmanModel=.7 SemiAnalyticalMeasurementHandler MeasurementDecorator RtsSmoother=.8 PhysicalEstimatedState
+estimation/sequential: KalmanEstimator=.8 UnscentedKalmanEstimator=.8 UnscentedKalmanEstimatorBuilder=.6 UnscentedKalmanModel=.8 AbstractKalmanEstimator=.6 KalmanModel=.8 AbstractKalmanEstimationCommon=.6 KalmanEstimatorUtil=.6 KalmanEstimatorBuilder=.6 ConstantProcessNoise UnivariateProcessNoise SemiAnalyticalKalmanEstimator SemiAnalyticalKalmanEstimatorBuilder=.6 SemiAnalyticalKalmanModel=.7 SemiAnalyticalUnscentedKalmanEstimator SemiAnalyticalUnscentedKalmanEstimatorBuilder=.6 SemiAnalyticalUnscentedKalmanModel=.7 SemiAnalyticalMeasurementHandler MeasurementDecorator RtsSmoother=.8 PhysicalEstimatedState
 ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.9 ShortTermEncounter2DPOCMethodType
   AbstractShortTermEncounter2DPOCMethod=.5 AbstractShortTermEncounter1DNumerical2DPOCMethod=.3
 frames/encounter: DefaultEncounterLOF=.5 ValsecchiEncounterFrame=.5 EncounterLOF=.3 EncounterLOFType=.6
@@ -76,7 +76,7 @@ forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConst
   ThrustPropulsionModel=.4
 forces/empirical: AbstractParametricAcceleration=.6 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.5 TimeSpanParametricAcceleration=.4
 forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
-propagation/events: EventState AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
+propagation/events: EventState EventsLogger=.8 ExtremumAngularSeparationDetector=.8 AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
   AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
   ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8
   FilterType=.8 GroundAtNightDetector=.8 GroundFieldOfViewDetector=.8 InterSatDirectViewDetector=.8 LatitudeCrossingDetector=.8 LatitudeExtremumDetector=.8 LatitudeRangeCrossingDetector=.8
@@ -87,7 +87,7 @@ propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeode
   LatitudeValueCrossingFunction=.5 LongitudeExtremumEventFunction=.5 LongitudeValueCrossingFunction=.5 MaskedElevationEventFunction=.5 NegateEventFunction=.5 NodeEventFunction=.5
   PenumbraEventFunction=.5 PlaneCrossingFunction=.5 ShiftedEventFunction=.5 SingleDateEventFunction=.5 TimeIntervalEventFunction=.5 UmbraEventFunction=.5
 propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdaptableIntervalFactory=.3
-propagation/events/handlers: ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
+propagation/events/handlers: EventMultipleHandler=.8 RecordAndContinue=.8 ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 PolygonalFieldOfView SmoothFieldOfView=.9 EllipticalFieldOfView=.9 DoubleDihedraFieldOfView
 forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
 forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 ThirdBodyAttractionEpoch=.8 AbstractBodyAttraction=.6 NewtonianAttraction=.3 Relativity=.4 LenseThirringRelativity=.4 DeSitterRelativity=.4 J2OnlyPerturbation=.4 SolidTides SolidTidesField
@@ -110,53 +110,53 @@ models/earth/weather: AbstractGlobalPressureTemperature CellInterpolator Evaluat
 models/earth/displacement: OceanLoadingCoefficientsBlqParser OceanLoadingCoefficients OceanLoading TidalDisplacement Tide PostSeismicDeformation PsdCorrection TectonicsDisplacement
 models/earth/atmosphere: NRLMSISE00=.9 HarrisPriester AbstractSunInfluencedAtmosphere AbstractJacchiaBowmanModel DTM2000 JB2006 JB2008 SimpleExponentialAtmosphere
 models/earth/atmosphere/data: DtcDataLoader SOLFSMYDataLoader JB2008SpaceEnvironmentData=.8 CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5 MarshallSolarActivityFutureEstimation MarshallSolarActivityFutureEstimationLoader
-files/sp3: SP3Writer SP3=.4 SP3Parser=.8 SP3Header=.2 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
-files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.6 OemMetadataKey=.7 OemSegment=.6 OemSatelliteEphemeris=.5 StreamingOemWriter EphemerisOemWriter
-files/ccsds/definitions: BodyFacade=.4 CelestialBodyFrame=.3 CenterName=.5 FrameFacade=.4 OrbitRelativeFrame=.5 SpacecraftBodyFrame=.6 TimeSystem=.6 Units=.8 YesNoUnknown=.7
+files/sp3: SP3Writer SP3=.4 SP3Parser=.8 SP3Header=.4 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
+files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.9 OemWriter=.8 OemData=.6 OemMetadata=.8 OemMetadataKey=.7 OemSegment=.8 OemSatelliteEphemeris=.7 StreamingOemWriter EphemerisOemWriter
+files/ccsds/definitions: BodyFacade=.8 CelestialBodyFrame=.9 CenterName=.9 FrameFacade=.9 ModifiedFrame OrekitCcsdsFrameMapper OrbitRelativeFrame=.9 SpacecraftBodyFrame=.6 TimeConverter TimeSystem Units=.8 YesNoUnknown=.7
   PocMethodFacade=.4 PocMethodType=.5 OnOff=.5
 files/ccsds/section: CommentsContainer=.7 Header=.6 HeaderKey=.7 HeaderProcessingState=.8 KvnStructureKey=.7 KvnStructureProcessingState=.8 Metadata=.5 MetadataKey=.7 Section=.5 Segment=.5
   XmlStructureKey=.7 XmlStructureProcessingState=.8 AbstractWriter=.6
-files/ccsds/utils: ContextBinding=.5
+files/ccsds/utils: ContextBinding=.9
 files/ccsds/utils/generation: AbstractGenerator=.8 AbstractMessageWriter=.7 KvnGenerator=.8 XmlGenerator=.8
 files/ccsds/utils/lexical: KvnLexicalAnalyzer=.8 LexicalAnalyzerSelector=.7 MessageVersionXmlTokenBuilder=.8 ParseToken=.6 RegularXmlTokenBuilder=.8 UserDefinedXmlTokenBuilder=.8
   XmlLexicalAnalyzer=.7
 files/ccsds/utils/parsing: AbstractConstituentParser=.5 AbstractMessageParser=.7 ErrorState=.7
 files/ccsds/ndm: CommonPhysicalProperties=.4 Ndm=.6 NdmParser=.7 NdmStructureKey=.7 NdmWriter=.7
-files/ccsds/ndm/adm: AdmCommonMetadataKey=.7 AdmCommonMetadataWriter=.7 AdmMetadata=.6 AdmMetadataKey=.7 AdmParser=.6 AttitudeEndpoints=.6 AttitudeType=.8 PrecessionFinder SpinFinder
+files/ccsds/ndm/adm: AdmCommonMetadataKey=.7 AdmCommonMetadataWriter=.7 AdmMetadata=.6 AdmMetadataKey=.7 AdmParser=.6 AttitudeEndpoints=.8 AttitudeType=.8 PrecessionFinder SpinFinder
   RotationXmlTokenBuilder=.8
-files/ccsds/ndm/adm/aem: AemData=.6 Aem=.4 AemMetadata=.6 AemMetadataKey=.7 AemParser=.8 AemSegment=.6 AemWriter=.6 AttitudeEntry=.7 AttitudeEntryKey=.7 AttitudeWriter
+files/ccsds/ndm/adm/aem: AemData=.6 Aem=.4 AemMetadata=.6 AemMetadataKey=.7 AemParser=.9 AemSegment=.8 AemWriter=.6 AttitudeEntry=.7 AttitudeEntryKey=.7 AttitudeWriter
   XmlSubStructureKey=.7 StreamingAemWriter
 files/ccsds/ndm/adm/acm: AcmData=.4 AcmDataSubStructureKey=.5 AcmElements Acm=.4 AcmMetadata=.5 AcmMetadataKey=.7 AcmParser=.6 AcmSatelliteEphemeris=.5 AttitudeCovarianceHistory=.5
   AttitudeCovarianceHistoryMetadata=.6 AttitudeCovarianceHistoryMetadataKey=.7 AttitudeCovariance=.6 AttitudeCovarianceType AttitudeDetermination=.6 AttitudeDeterminationKey=.7
   AttitudeDeterminationSensor=.6 AttitudeDeterminationSensorKey=.7 AttitudeElementsType=.8 AttitudeManeuver=.6 AttitudeManeuverKey=.7 AttitudePhysicalProperties=.6
   AttitudePhysicalPropertiesKey=.7 AttitudeStateHistory=.6 AttitudeStateHistoryMetadata=.6 AttitudeStateHistoryMetadataKey=.7 AttitudeState=.6 RateElementsType=.8 AcmMetadataWriter=.8 AcmWriter=.8 AttitudeCovarianceHistoryWriter=.8 AttitudeDeterminationWriter=.8 AttitudeManeuverWriter=.8 AttitudePhysicalPropertiesWriter=.8 AttitudeStateHistoryWriter=.8
-files/ccsds/ndm/adm/apm: AngularVelocity=.6 AngularVelocityKey=.7 ApmData=.6 ApmDataSubStructureKey=.7 Apm=.4 ApmParser=.8 ApmQuaternion=.6 ApmQuaternionKey=.7 Euler=.6 EulerKey=.7
+files/ccsds/ndm/adm/apm: AngularVelocity=.6 AngularVelocityKey=.7 ApmData=.8 ApmDataSubStructureKey=.7 Apm=.6 ApmParser=.9 ApmQuaternion=.6 ApmQuaternionKey=.7 Euler=.6 EulerKey=.7
   Inertia=.6 InertiaKey=.7 Maneuver=.6 ManeuverKey=.7 SpinStabilized=.6 SpinStabilizedKey=.7 AngularVelocityWriter=.8 ApmQuaternionWriter=.8 ApmWriter=.8 EulerWriter=.8 InertiaWriter=.8 ManeuverWriter=.8 SpinStabilizedWriter=.8
 files/ccsds/ndm/cdm: AdditionalCovarianceMetadata=.6 AdditionalCovarianceMetadataKey=.7 AdditionalParameters=.6 AdditionalParametersKey=.7 AdditionalParametersWriter=.8 CdmData=.6
-  CdmHeader=.6 CdmHeaderKey=.7 CdmHeaderProcessingState=.8 Cdm=.4 CdmMessageWriter=.7 CdmMetadata=.6 CdmMetadataKey=.7 CdmMetadataWriter=.8 CdmParser=.8 CdmRelativeMetadata=.6
+  CdmHeader=.6 CdmHeaderKey=.7 CdmHeaderProcessingState=.8 Cdm=.4 CdmMessageWriter=.7 CdmMetadata=.6 CdmMetadataKey=.7 CdmMetadataWriter=.8 CdmParser=.9 CdmRelativeMetadata=.6
   CdmRelativeMetadataKey=.7 CdmWriter=.7 Maneuvrable=.6 ODParameters=.6 ODParametersKey=.7 ODParametersWriter=.8 RTNCovariance=.5 RTNCovarianceKey=.7 RTNCovarianceWriter=.8
   SigmaEigenvectorsCovariance=.6 SigmaEigenvectorsCovarianceKey=.7 StateVector=.6 StateVectorKey=.7 StateVectorWriter=.8 XmlSubStructureKey=.7 XYZCovariance=.5 XYZCovarianceKey=.7
-files/ccsds/ndm/odm: CartesianCovariance=.6 CartesianCovarianceKey=.7 CartesianCovarianceWriter=.8 CommonMetadataKey=.7 CommonMetadataWriter=.8 KeplerianElements=.6 KeplerianElementsKey=.7
+files/ccsds/ndm/odm: CartesianCovariance=.7 CartesianCovarianceKey=.7 CartesianCovarianceWriter=.8 CommonMetadataKey=.7 CommonMetadataWriter=.8 KeplerianElements=.6 KeplerianElementsKey=.7
   OdmCommonMetadata=.6 OdmMetadata=.6 OdmMetadataKey=.7 OdmParser=.6 SpacecraftParameters=.6 SpacecraftParametersKey=.7 SpacecraftParametersWriter=.8 StateVector=.6 StateVectorKey=.7
   StateVectorWriter=.8 UserDefined=.6 UserDefinedWriter=.8
-files/ccsds/ndm/odm/opm: Maneuver=.6 ManeuverKey=.7 ManeuverWriter=.8 OpmData=.6 Opm=.4 OpmParser=.8 OpmWriter=.7 OsculationgKeplerianElementsWriter=.8 XmlSubStructureKey=.7
-files/ccsds/ndm/odm/omm: MeanKeplerianElementsWriter=.8 OmmData=.6 Omm=.5 OmmMetadata=.6 OmmMetadataKey=.7 OmmMetadataWriter=.8 OmmParser=.8 OmmTle=.6 OmmTleKey=.7 OmmTleWriter=.8
+files/ccsds/ndm/odm/opm: Maneuver=.6 ManeuverKey=.7 ManeuverWriter=.8 OpmData=.6 Opm=.8 OpmParser=.9 OpmWriter=.7 OsculationgKeplerianElementsWriter=.8 XmlSubStructureKey=.7
+files/ccsds/ndm/odm/omm: MeanKeplerianElementsWriter=.8 OmmData=.6 Omm=.8 OmmMetadata=.6 OmmMetadataKey=.7 OmmMetadataWriter=.8 OmmParser=.9 OmmTle=.6 OmmTleKey=.7 OmmTleWriter=.8
   OmmWriter=.7 XmlSubStructureKey=.7
 files/ccsds/ndm/odm/ocm: ManeuverFieldType=.6 OcmData=.4 OcmDataSubStructureKey=.5 Ocm=.3 OcmMetadata=.5 OcmMetadataKey=.7 OcmParser=.6 OrbitCovariance=.6 OrbitCovarianceHistory=.5
-  OrbitCovarianceHistoryMetadata=.6 OrbitCovarianceHistoryMetadataKey=.7 OrbitElementsType=.4 OrbitManeuver=.4 OrbitManeuverHistory=.5 OrbitManeuverHistoryMetadata=.6
-  OrbitManeuverHistoryMetadataKey=.7 OrbitDetermination=.6 OrbitDeterminationKey=.7 OrbitPhysicalProperties=.6 OrbitPhysicalPropertiesKey=.7 Perturbations=.6 PerturbationsKey=.7 Ordering=.5 TrajectoryState=.6 TrajectoryStateHistory=.5 TrajectoryStateHistoryMetadata=.6 TrajectoryStateHistoryMetadataKey=.7 OcmMetadataWriter=.8 OcmWriter=.8 OrbitCovarianceHistoryWriter=.8 OrbitDeterminationWriter=.8 OrbitManeuverHistoryWriter=.8 OrbitPhysicalPropertiesWriter=.8 PerturbationsWriter=.8 TrajectoryStateHistoryWriter=.8 StreamingOcmWriter EphemerisOcmWriter
+  OrbitCovarianceHistoryMetadata=.6 OrbitCovarianceHistoryMetadataKey=.7 OrbitElementsType=.9 OcmSatelliteEphemeris=.8 OrbitManeuver=.4 OrbitManeuverHistory=.5 OrbitManeuverHistoryMetadata=.6
+  OrbitManeuverHistoryMetadataKey=.7 OrbitDetermination=.6 OrbitDeterminationKey=.7 OrbitPhysicalProperties=.6 OrbitPhysicalPropertiesKey=.7 Perturbations=.6 PerturbationsKey=.7 Ordering=.5 TrajectoryState=.8 TrajectoryStateHistory=.9 TrajectoryStateHistoryMetadata=.6 TrajectoryStateHistoryMetadataKey=.7 OcmMetadataWriter=.8 OcmWriter=.8 OrbitCovarianceHistoryWriter=.8 OrbitDeterminationWriter=.8 OrbitManeuverHistoryWriter=.8 OrbitPhysicalPropertiesWriter=.8 PerturbationsWriter=.8 TrajectoryStateHistoryWriter=.8 StreamingOcmWriter EphemerisOcmWriter
 files/ccsds/ndm/tdm: IdentityConverter=.5 Observation=.6 ObservationsBlock=.6 ObservationsBlockWriter=.7 ObservationType=.6 TdmDataKey=.7 Tdm=.4 TdmMetadata=.5 TdmMetadataKey=.7
-  TdmMetadataWriter=.8 TdmParser=.8 TdmWriter=.7
-files/ilrs: CPF=.4 CPFParser=.7 CPFHeader=.2 CRD=.9 CRDConfiguration=.7 CRDHeader=.8 CRDParser=.9 CPFWriter StreamingCpfWriter
-files/iirv: IIRVBuilder=.6 IIRVEphemerisFile=.7 IIRVFileWriter IIRVMessage=.7 IIRVParser IIRVSegment=.8 IIRVVector=.8 StreamingIIRVFileWriter
+  TdmMetadataWriter=.8 TdmParser=.9 TdmWriter=.7
+files/ilrs: CPF=.6 CPFParser=.9 CPFHeader=.4 CRD=.9 CRDConfiguration=.7 CRDHeader=.8 CRDParser=.9 CPFWriter StreamingCpfWriter
+files/iirv: IIRVBuilder=.6 IIRVEphemerisFile=.9 IIRVFileWriter IIRVMessage=.7 IIRVParser IIRVSegment=.8 IIRVVector=.8 StreamingIIRVFileWriter
 files/iirv/terms: CheckSumTerm CoordinateSystemTerm CrossSectionalAreaTerm DataSourceTerm DayOfYearTerm DragCoefficientTerm IIRVTermUtils MassTerm MessageClassTerm MessageEndConstantTerm MessageIDTerm
   MessageSourceTerm MessageStartConstantTerm MessageTypeTerm OriginatorRoutingIndicatorTerm OriginIdentificationTerm PositionVectorComponentTerm RoutingIndicatorTerm SequenceNumberTerm
   SolarReflectivityCoefficientTerm SpareConstantTerm SupportIdCodeTerm TransferTypeConstantTerm VectorEpochTerm VectorTypeTerm VehicleIdCodeTerm VelocityVectorComponentTerm
 files/iirv/terms/base: DoubleValuedIIRVTerm IIRVVectorTerm=.8 LongValuedIIRVTerm StringValuedIIRVTerm ConstantValuedIIRVTerm
 files/spice/binary/daf/generic: DAF DAFArray DAFArraySummary DAFConstants DAFFileRecord DAFNameRecord DAFParser DAFSummaryRecord DAFWriter
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
-files/stk: STKEphemerisFile=.5 STKEphemerisFileParser=.8
-files/general: EphemerisSegmentPropagator=.5
+files/stk: STKEphemerisFile=.8 STKEphemerisFileParser
+files/general: EphemerisSegmentPropagator=.8
 propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.7
 propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
 propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
@@ -181,7 +181,7 @@ files/rinex/section: CommonLabel Label RinexBaseHeader=.8 RinexClockObsBaseHeade
 utils/formatting: FastDecimalFormatter=.9 FastDoubleFormatter=.9 FastLongFormatter=.9 FastScientificFormatter=.9
 files/rinex/navigation/parsers/ephemeris: GlonassCdmaParser AbstractEphemerisParser AbstractNavigationParser BeidouCnv123Parser BeidouD1D2Parser CivilianLevel1NavigationParser
   CivilianLevel2NavigationParser GalileoParser GlonassFdmaParser GPSCnavParser GPSLnavParser LegacyNavigationParser NavICL1NvParser NavICLnavParser QzssCnavParser QzssLnavParser SbasParser
-gnss: YUMAParser=.9 SEMParser=.9 PredefinedObservationType DOPComputer=.9 DOP=.7
+gnss: IGSUtils=.4 YUMAParser=.9 SEMParser=.9 PredefinedObservationType DOPComputer=.9 DOP=.7
 gnss/antenna: AntexLoader Antenna FrequencyPattern OneDVariation TwoDVariation PhaseCenterVariationFunction ReceiverAntenna SatelliteAntenna SatelliteType
 files/rinex: HatanakaCompressFilter AppliedDCBS AppliedPCVS
 files/rinex/observation: RinexObservationWriter RinexObservationParser RinexObservation=.4 RinexObservationHeader=.4 ObservationData ObservationDataSet ObservationLabel PhaseShiftCorrection ScaleFactorCorrection
@@ -195,7 +195,7 @@ files/sinex: SinexParser Sinex AbstractSinexParser SinexParseInfo SinexBiasParse
 estimation/measurements/gnss: AbstractDualFrequencyCombination GeometryFreeCombination IonosphereFreeCombination MelbourneWubbenaCombination NarrowLaneCombination WideLaneCombination
   CombinedObservationData CombinedObservationDataSet=.5 CombinationType AbstractSingleFrequencyCombination PhaseMinusCodeCombination GRAPHICCombination
   Phase=.8 AbstractOneWayGNSS=.8 OneWayGNSSRange=.8 OneWayGNSSRangeRate=.8 OneWayGNSSPhase=.8 AbstractInterSatellitesMeasurement=.8 InterSatellitesPhase=.8 InterSatellitesOneWayRangeRate=.8
-  CommonParametersWithDerivatives=.6 CommonParametersWithoutDerivatives=.6 AbstractWindUp=.8 WindUp=.8 OneWayGNSSWindUp=.8 InterSatellitesWindUp=.8 Dipole=.8
+  CommonParametersWithDerivatives=.6 CommonParametersWithoutDerivatives=.6 AbstractWindUp WindUp=.9 OneWayGNSSWindUp=.9 InterSatellitesWindUp=.9 Dipole WindUpFactory=.9 OneWayGNSSWindUpFactory=.9 InterSatellitesWindUpFactory=.9
   AbstractLambdaMethod=.9 LambdaMethod ModifiedLambdaMethod IntegerBootstrapping AlternatingSampler IntegerLeastSquareSolution AmbiguitySolver=.9 SimpleRatioAmbiguityAcceptance AmbiguityDriver AmbiguityCache
   AbstractCycleSlipDetector CycleSlipDetectorResults GeometryFreeCycleSlipDetector PhaseMinusCodeCycleSlipDetector
 estimation/measurements/filtering: HatchFilter=.8 SingleFrequencyHatchFilter=.9 DualFrequencyHatchFilter=.8 SingleFrequencySmoother=.9 DualFrequencySmoother=.9 SmoothedObservationDataSet ElevationFilter ResidualFilter
@@ -212,6 +212,10 @@ gnss/metric/messages/ssr: SsrHeader SsrData
 gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Data SsrIgm05Data SsrIgm06Data SsrIgm07Data SsrIgm01Header SsrIgm03Header SsrIgm06Header SsrIgmData SsrIgmHeader SsrIgmMessage=.5
 gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
 gnss/rflink/gps: SubFrame SubFrame1 SubFrame2 SubFrame3 SubFrame45 SubFrame4A SubFrame4A0 SubFrame4A1 SubFrame4B SubFrame4C SubFrame4D SubFrame4E SubFrame5B SubFrameAlmanac SubFrameDummyAlmanac
+orbits: FieldOrbit=.8 FieldCartesianOrbit=.8 FieldKeplerianOrbit=.8 FieldCircularOrbit=.8 FieldEquinoctialOrbit=.8 FieldKeplerianAnomalyUtility FieldCircularLatitudeArgumentUtility FieldEquinoctialLongitudeArgumentUtility
+  FieldKeplerianParameters FieldCircularParameters FieldEquinoctialParameters FieldKeplerianParametersConverter FieldEquinoctialParametersConverter FieldOrbitHermiteInterpolator=.9 AbstractFieldOrbitInterpolator=.7 OrbitParamsType=.5
+utils: FieldPVCoordinates=.9 TimeStampedFieldPVCoordinates=.8 FieldAngularCoordinates=.8 TimeStampedFieldAngularCoordinates=.7 FieldTrackingCoordinates FieldAbsolutePVCoordinates=.7 TimeStampedFieldPVCoordinatesHermiteInterpolator
+  TimeStampedFieldAngularCoordinatesHermiteInterpolator FieldAbsolutePVCoordinatesHermiteInterpolator=.8 FieldTimeSpanMap=.6 FieldSortedListTrimmer ImmutableFieldTimeStampedCache=.5
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale SatelliteClockScale=.9 ClockTimeScale FieldAbsoluteDate=.8 FieldGNSSDate FieldTimeStamped FieldTimeShiftable FieldTimeInterpolator AbstractFieldTimeInterpolator FieldTimeStampedPair TimeStampedField TimeStampedFieldHermiteInterpolator FieldChronologicalComparator
 propagation/relative: AbstractRelativeProvider RelativeProvider=.7
 propagation/relative/clohessywiltshire: ClohessyWiltshireEquations ClohessyWiltshireMatrices ClohessyWiltshireProvider ClohessyWiltshireRendezVous

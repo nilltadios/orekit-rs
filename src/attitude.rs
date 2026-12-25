@@ -1,11 +1,17 @@
 //! Attitude laws: how a satellite is oriented, as rotations from the frame of its state to its own axes. [`Attitude`] gives
 //! the rotation alone, and the functions the rotation with its rate and acceleration, a [`Motion`].
 mod free;
+mod guidance;
+mod law;
 mod moving;
 mod sequence;
 mod table;
 pub use crate::ccsds::Motion;
 pub use free::{Inertia, TorqueFree};
+pub use guidance::{Blend, Change, Dated, Duration, Guidance, Listener, Path, Turning};
+pub(crate) use guidance::{Guide, World};
+pub use law::{Law, Yaw};
+pub(crate) use law::Around;
 pub use moving::{aligned, celestial, compensated, facing, seen, sight_shifts, spinning, steered, Direction, State, Target};
 pub use sequence::{Failed, Sequence, Switch, Timeline};
 pub use table::Table;
@@ -32,6 +38,9 @@ pub enum Attitude {
 impl Attitude {
     /// Whether the satellite has an attitude here: some local axes do not exist for every motion.
     pub fn is_defined(&self, p: Vector3, v: Vector3) -> bool { if let Self::Local(axes, _) = self { axes.is_defined(p, v) } else { true } }
+
+    /// Whether `q`, which this law gave, shows that the satellite has none of its local axes. Orekit then fails, even for an engine without thrust.
+    pub(crate) fn has_no_axes(&self, q: Rotation) -> bool { matches!(self, Self::Local(..)) && q.q0.is_nan() }
 
     /// Rotation from the inertial frame of `p` and `v` to the satellite. `to_earth` gives the rotation from this frame
     /// to the Earth-fixed one, which only the last two laws use.

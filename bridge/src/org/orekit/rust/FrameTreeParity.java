@@ -32,7 +32,10 @@ public final class FrameTreeParity {
         Answers(String name) { this.name = name; }
         void add(Object orekit, Object rust, Object where) {
             cases++;
-            if (!orekit.equals(rust) && bad++ == 0) first = " " + where + " java=" + orekit + " rust=" + rust;
+            if (orekit.equals(rust)) return;
+            String how = " " + where + " java=" + orekit + " rust=" + rust;
+            if (bad++ == 0) first = how;
+            if (System.getenv("SHOW") != null) System.out.println(how);
         }
         void report() { BodyFramesParity.report(name, cases, bad, first); }
     }
@@ -68,9 +71,26 @@ public final class FrameTreeParity {
             if (done == null) {
                 Frame parent = exact(f.getParent(), parts);
                 TransformProvider p = parts.provider(f);
-                exact.put(f, done = p == f.getTransformProvider() && parent == f.getParent() ? f : new Frame(parent, p, f.getName(), f.isPseudoInertial()));
+                exact.put(f, done = p == f.getTransformProvider() && parent == f.getParent() ? f : like(f, parent, p));
             }
             return done;
+        }
+
+        /** Of the same class, by which Orekit tells frames apart. */
+        private static Frame like(Frame f, Frame parent, TransformProvider p) {
+            if (f instanceof FactoryManagedFrame made) return new FactoryManagedFrame(parent, p, f.isPseudoInertial(), made.getFactoryKey());
+            if (!(f instanceof VersionedITRF itrf)) return new Frame(parent, p, f.getName(), f.isPseudoInertial());
+            try {
+                Object[] parts = new Object[2];
+                for (int i = 0; i < 2; i++) {
+                    var field = p.getClass().getDeclaredField(i == 0 ? "rawProvider" : "tt");
+                    field.setAccessible(true);
+                    parts[i] = field.get(p);
+                }
+                var maker = VersionedITRF.class.getDeclaredConstructors()[0];
+                maker.setAccessible(true);
+                return (Frame) maker.newInstance(parent, itrf.getITRFVersion(), parts[0], f.getName(), parts[1]);
+            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
         }
 
         /** Every frame of the Earth that Orekit offers. */
