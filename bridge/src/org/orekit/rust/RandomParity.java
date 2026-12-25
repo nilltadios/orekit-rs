@@ -18,9 +18,9 @@ public final class RandomParity {
         var r = new SplittableRandom(1);
         long values = 0, before = bad;
         for (int i = 0; i < n; i++) {
-            // seeds as one long number, and as words up to more than there is room for
+            // seeds as one long number, and as words, often more than there is room for: of the last one that is used only one bit matters
             long whole = i < 4 ? new long[] {0, 1, -1, Long.MIN_VALUE}[i] : r.nextLong();
-            int[] seed = i % 2 == 0 || i < 4 ? new int[] {(int) (whole >>> 32), (int) whole} : r.ints(i % 20 == 5 ? r.nextInt(625, 700) : 1 + r.nextInt(5)).toArray();
+            int[] seed = i % 2 == 0 || i < 4 ? new int[] {(int) (whole >>> 32), (int) whole} : r.ints(i % 4 == 1 ? r.nextInt(625, 700) : 1 + r.nextInt(5)).toArray();
             for (Kind kind : Kind.values()) {
                 var java = i % 2 == 0 || i < 4 ? new Well19937a(whole) : new Well19937a(seed);
                 double[] want = new double[1500];
