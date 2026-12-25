@@ -225,6 +225,8 @@ final class FieldOrbitCases {
         else if (open) x = c.random.nextInt(4) == 0 ? pick(0.0, -0.0, 1e-9, -1e-5) : c.uniform(-5, 5);
         // where Kepler's equation may not be solved
         else if (e > 0.99 && c.random.nextBoolean()) x = pick(1, -1) * Math.pow(10, c.uniform(-9, 0));
+        // where only the rate of the angle may not be found
+        if (!open && set == 3 && angle == PositionAngleType.MEAN && c.random.nextInt(4) == 0) { e = 1 - Math.pow(10, c.uniform(-9, -7)); x = pick(1, -1) * Math.pow(10, c.uniform(-12, -7)); }
         if (c.random.nextInt(60) == 0) e = -e;
         if (c.random.nextInt(60) == 0) a = -a;
         double h = FastMath.tan(i / 2);
