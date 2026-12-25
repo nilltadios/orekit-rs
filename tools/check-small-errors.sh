@@ -56,7 +56,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
-  [[ $test == Event && $2 =~ zone|boundary|outline ]] && cases="150 region,footprint"
+  [[ $test == Event && $1 =~ zone|boundary|outline ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == OtherTides ]] && cases=100
