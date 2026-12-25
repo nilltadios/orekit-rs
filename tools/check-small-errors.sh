@@ -143,7 +143,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == DelayPartials && $2 == *"* ah + 1.0"* ]] && cases="20000 47 9"
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == Partials && $2 =~ threshold|NAN ]] && cases="two-body 4"
-  [[ $test == Partials && $2 =~ thrust.norm ]] && cases="impulses 4"
+  [[ $test == Partials && $2 =~ burn.thrust ]] && cases="impulses 4"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
@@ -2001,7 +2001,7 @@ try EarthFrames src/frames/realizations.rs "spin: Spin::IDENTITY }.then(&Spin { 
 # derivatives that do not exist, and a thrust whose square is zero
 try Partials src/math/matrix.rs "|d| d.abs() <= threshold)" "|d| !(d.abs() > threshold))"
 try Partials src/propagation/partials/mod.rs "{ y[c] = f64::NAN; }" "{ y[c] = 0.0; }"
-try Partials src/propagation/maneuvers.rs "if thrust.norm() == 0.0" "if thrust == Vector3::ZERO"
+try Partials src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none" "if burn.nominal == 0.0 && !none"
 m=src/analytical/flight.rs
 try StateChange $m "partition_point(|l| l.0 <= date)" "partition_point(|l| l.0 < date)"
 try StateChange $m "if self.later.get(k).is_none_or(|l| l.0 != date)" "if true"

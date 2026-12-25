@@ -48,9 +48,6 @@ pub struct Burn {
     pub(super) own: bool,
 }
 
-/// The direction of a thrust; without one, or with one whose square is too small for a number, there is no acceleration.
-fn towards(thrust: Vector3) -> Vector3 { if thrust.norm() == 0.0 { Vector3::ZERO } else { thrust.normalize() } }
-
 impl Burn {
     /// Whether the attitude is that of the satellite itself, which has to be the same law, and not one that replaces it: Orekit rounds the two in different ways in some derivatives.
     pub fn in_own_attitude(self, own: bool) -> Self { Self { own, ..self } }
@@ -63,7 +60,7 @@ impl Burn {
         let gap = if start == stop { 1.0e10 } else { stop.since(start).abs().min(start.since(stop).abs()).min(1.0e10) };
         let unit = direction.normalize();
         let vector = unit.scale(thrust);
-        let direction = towards(vector);
+        let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
         Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude: attitude.into(), own: false }
     }
 
@@ -73,7 +70,7 @@ impl Burn {
     /// The same with another thrust but the same rate of change of the mass.
     pub fn with_thrust(self, thrust: f64) -> Self {
         let vector = self.unit.scale(thrust);
-        Self { thrust: vector.norm(), direction: towards(vector), nominal: thrust, ..self }
+        Self { thrust: vector.norm(), direction: if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() }, nominal: thrust, ..self }
     }
 
     /// Positive while the engine is on.
