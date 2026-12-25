@@ -41,7 +41,7 @@ Propagation tests are separate and include searches in both directions and searc
 
 - All 16 changes in `tools/check-event-tests.sh` produced differences across the initial run and two focused repeats. The original run caught 14. The added decreasing crossing caught the slope error in one search. Enabling a detector briefly around an impulse caught the omitted reset in 17 searches in NumericalEventParity 8000 5.
 
-- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. All 17 newly added errors were detected including the separate opposition rerun. The older mutations are still running. Run deliberate errors only in a clean checkout.
+- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. All 17 newly added errors were detected including the separate opposition rerun. Of 52 total mutations, 40 have run. 37 produced differences including the opposition rerun. Two hit the script’s own limit, one in tessellation and one in backward time interpolation. Removing the one-bit correction on a threshold step was missed and needs another check. The remaining cases are still running. Run deliberate errors only in a clean checkout.
 
 ## Scope
 
