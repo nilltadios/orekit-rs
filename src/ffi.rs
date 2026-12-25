@@ -42,6 +42,7 @@ mod field_coordinates;
 mod field_frames;
 mod field_orbits;
 mod field_samples;
+mod field_tree;
 mod field_dates;
 mod field_interpolation;
 mod fields;

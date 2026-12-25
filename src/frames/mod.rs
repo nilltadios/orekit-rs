@@ -26,7 +26,7 @@ mod tree;
 mod varying;
 pub(crate) use varying::turning_to_teme;
 pub use conventions::Conventions;
-pub use earth::EarthFrame;
+pub use earth::{EarthFrame, FieldDetail};
 pub use eop::{Eop, EopEntry, EopValues};
 pub use eop_files::EopFormat;
 pub(crate) use eop_files::{row as bulletin_row, Row};
@@ -38,7 +38,7 @@ pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
 pub use shift::{Drift, EarthShift};
 pub use sidereal::earth_rotation_angle;
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
-pub use tree::{Frame, FrameError, Hanging, Level, Mover, OrbitPath, Orphan, Path, Provider, Tree, on_orbit};
+pub use tree::{FieldLevel, FieldProvider, FieldTree, Frame, FrameError, Hanging, Level, Mover, OrbitPath, Orphan, Path, Provider, Tree, on_orbit};
 pub(crate) use transform::between;
 
 use crate::ccsds::Motion;

@@ -1,4 +1,5 @@
 //! Frames at things that move, and changes of frame that are interpolated between exact ones.
+use super::field::Kind;
 use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
 use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Ephemeris, LagrangeFrame, Moment};
 use crate::frames::{Interpolating, Motion, Shifting};
@@ -53,6 +54,7 @@ impl Provider for Frame {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { tree.step(*self, date) }
     fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { tree.step(*self, date) }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { tree.step(*self, date) }
+    fn kind(&self) -> Kind<'_> { Kind::Like(*self) }
 }
 
 fn locked<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> { kept.lock().unwrap_or_else(PoisonError::into_inner) }
@@ -61,12 +63,14 @@ struct Between<P> { raw: P, kept: Mutex<Interpolating> }
 
 impl<P: Provider> Provider for Between<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn kind(&self) -> Kind<'_> { Kind::Interpolated(&self.raw, &self.kept) }
 }
 
 struct Continued<P> { raw: P, kept: Mutex<Shifting> }
 
 impl<P: Provider> Provider for Continued<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn kind(&self) -> Kind<'_> { Kind::Shifted(&self.raw, &self.kept) }
 }
 
 /// The results of these depend on the dates that were asked for before, as in Orekit. A [`Frame`] as `raw` stands for its change from the one above it.

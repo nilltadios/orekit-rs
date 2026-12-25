@@ -54,7 +54,9 @@ public final class EarthFramesParity {
                 public Transform getTransform(AbsoluteDate d) {
                     return new Transform(d, new Rotation(Vector3D.PLUS_K, angle.value(d), RotationConvention.FRAME_TRANSFORM), p.getTransform(d).getRotationRate());
                 }
-                public <T extends CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) { throw new UnsupportedOperationException(); }
+                public <T extends CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) {
+                    return new FieldTransform<>(d, new FieldRotation<>(FieldVector3D.getPlusK(d.getField()), angle.value(d), RotationConvention.FRAME_TRANSFORM), p.getTransform(d).getRotationRate());
+                }
             };
         }
 

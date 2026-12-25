@@ -1,4 +1,7 @@
 //! The tree of Earth frames, with the transform between any two of them.
+mod field;
+pub use field::FieldDetail;
+pub(super) use field::FieldInstant;
 use super::conventions::{Conventions, Nutation};
 use super::dual::{Dual, DualRotation};
 use super::equinox::{centuries, eme2000_to_teme, gcrf_to_eme2000, gcrf_to_teme, nutation, precession, teme_to_gcrf_static};
@@ -120,10 +123,11 @@ impl Instant<'_> {
     }
 }
 
+/// 1950-01-01T00:00:00 TAI, from which the angle of Veis is counted.
+const VEIS_START: Epoch = Epoch(TimeOffset { seconds: (33282 - 51544) * 86400 - 43200, attos: 0 });
+
 fn veis(earth: &Earth, date: Epoch) -> Spin {
-    /// 1950-01-01T00:00:00 TAI.
-    const START: Epoch = Epoch(TimeOffset { seconds: (33282 - 51544) * 86400 - 43200, attos: 0 });
-    let days = (date.since(START) + earth.utc.offset_from_tai(date).to_f64() + 0.0) / JULIAN_DAY;
+    let days = (date.since(VEIS_START) + earth.utc.offset_from_tai(date).to_f64() + 0.0) / JULIAN_DAY;
     let part = days - days as i32 as f64;
     let angle = (1.746647708617871 + 0.17202179573714597e-1 * days + TWO_PI * part) % TWO_PI;
     Spin { rotation: Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::VectorOperator), rate: Vector3::new(0.0, 0.0, -7.292115146705209e-5) }

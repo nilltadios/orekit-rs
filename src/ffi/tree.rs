@@ -18,7 +18,17 @@ use std::fmt::Display;
 use std::slice;
 
 /// The data of the frames are borrowed, so they must outlive the tree.
-pub struct Growing { pub(super) tree: Tree<'static>, pub(super) frames: Vec<Frame>, orphans: Vec<Orphan>, error: String }
+pub struct Growing {
+    pub(super) tree: Tree<'static>,
+    pub(super) frames: Vec<Frame>,
+    orphans: Vec<Orphan>,
+    error: String,
+    /// What goes on with constant accelerations, from which date, and its changes then.
+    pub(super) moving: Vec<(Moving, Epoch, Vec<FullTransform>)>,
+}
+
+/// A frame, or what may become one.
+pub(super) enum Moving { Frame(Frame), Orphan(Orphan) }
 
 impl Growing {
     fn give(&mut self, frame: Frame) -> i32 {
@@ -46,7 +56,7 @@ pub(super) unsafe fn text<'a>(p: *const u8, n: usize) -> &'a str { std::str::fro
 /// A tree with GCRF only, with the leap seconds of a context.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_tree_new(ctx: &Context) -> *mut Growing {
-    Box::into_raw(Box::new(Growing { tree: Tree::new(&ctx.earth.utc), frames: vec![Tree::GCRF], orphans: Vec::new(), error: String::new() }))
+    Box::into_raw(Box::new(Growing { tree: Tree::new(&ctx.earth.utc), frames: vec![Tree::GCRF], orphans: Vec::new(), error: String::new(), moving: Vec::new() }))
 }
 
 /// # Safety
@@ -92,12 +102,18 @@ unsafe fn hanging(from: *const Epoch, changes: i32, numbers: *const [f64; SIZE])
     }
 }
 
+/// What [`hanging`] goes on from, if it moves.
+unsafe fn coasting(from: *const Epoch, changes: i32, numbers: *const [f64; SIZE]) -> Option<(Epoch, Vec<FullTransform>)> {
+    unsafe { from.as_ref().map(|&from| (from, slice::from_raw_parts(numbers, changes as usize).iter().map(read).collect())) }
+}
+
 /// Hangs a frame below another one, see [`hanging`].
 /// # Safety
 /// `name` must point to `len` bytes, `from` to nothing or a date, and `numbers` to `changes` changes of frame.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_tree_hang(tree: &mut Growing, parent: i32, name: *const u8, len: usize, inertial: i32, from: *const Epoch, changes: i32, numbers: *const [f64; SIZE]) -> i32 {
     let frame = tree.tree.hang(tree.frames[parent as usize], unsafe { hanging(from, changes, numbers) }, unsafe { text(name, len) }, inertial != 0);
+    tree.moving.extend(unsafe { coasting(from, changes, numbers) }.map(|(from, changes)| (Moving::Frame(frame), from, changes)));
     tree.give(frame)
 }
 
@@ -144,6 +160,7 @@ pub unsafe extern "C" fn orekit_rs_tree_orphan(tree: &mut Growing, name: *const 
 pub unsafe extern "C" fn orekit_rs_tree_adopt(tree: &mut Growing, parent: i32, attach: i32, child: i32, inertial: i32, from: *const Epoch, changes: i32, numbers: *const [f64; SIZE]) -> i32 {
     let (child, parent, inertial, hanging) = (tree.orphans[child as usize], parent as usize, inertial != 0, unsafe { hanging(from, changes, numbers) });
     let result = if attach != 0 { tree.tree.attach(child, tree.frames[parent], hanging, inertial) } else { tree.tree.adopt(tree.orphans[parent], child, hanging, inertial) };
+    if result.is_ok() { tree.moving.extend(unsafe { coasting(from, changes, numbers) }.map(|(from, changes)| (Moving::Orphan(child), from, changes))); }
     tree.done(result)
 }
 

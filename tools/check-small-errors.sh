@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of changes of frame with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of changes of frame and frames of the Earth with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -5592,5 +5592,71 @@ try FieldTransform $m "one(date.shifted(i as f64 * self.step))" "one((0..i).fold
 try FieldTransform $m "if t > date { return all; }" "if t >= date { return all; }"
 try FieldTransform $m "if t < date { all.reverse(); return all; }" "if t <= date { all.reverse(); return all; }"
 try FieldTransform $m "all.reverse(); return all;" "return all;"
+unset CASES
+# frames of the Earth and of the user at dates with derivatives, and those that are interpolated
+CASES="20 steps,earth"
+e=src/frames/earth/field.rs
+try FieldFrame $e "total + match high.next_if" "match high.next_if" 
+try FieldFrame $e "Some(&(_, s, c)) => polynomial(s, tc) * sin + polynomial(c, tc) * cos," "Some(&(_, s, c)) => polynomial(c, tc) * cos + polynomial(s, tc) * sin * 1.0000000000000002,"
+try FieldFrame $e "total + polynomial(sum.polynomial, tc)" "polynomial(sum.polynomial, tc) + total * 1.0000000000000002"
+try FieldFrame $e "node.sin() * (0.00264 * ARC_SECOND) + (node + node).sin() * (0.000063 * ARC_SECOND)" "node.sin() * (0.00264 * ARC_SECOND)"
+try FieldFrame $e "if resolution_c7_applies(date.date)" "if true"
+try FieldFrame $e "FieldNutation { psi: psi + psi_planets, epsilon: epsilon + epsilon_planets," "FieldNutation { psi: psi + psi_planets, epsilon,"
+try FieldFrame $e "[psi + planets, complement]" "[psi, complement]"
+try FieldFrame $e "let sin2 = T::combine([sin1, cos1], [cos1, sin1]);" "let sin2 = (node * 2.0).sin();"
+try FieldFrame $e "((f - d + node) * 2.0).sin_cos()" "((f - d) * 2.0 + node * 2.0).sin_cos()"
+try FieldFrame $e "t2 * (cos1 * s(0.00006) + sin1 * s(0.00204) + cos_fd * s(0.00016))" "t2 * (sin1 * s(0.00204) + cos1 * s(0.00006) + cos_fd * s(0.00016))"
+try FieldFrame $e "t2 * (cos1 * s(-0.00231) + cos_fd * s(-0.00014))" "t2 * cos1 * s(-0.00231) + t2 * cos_fd * s(-0.00014)"
+try FieldFrame $e "((t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) * t + s(0.00385)) * t" "(t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) * (t * t) + t * s(0.00385)"
+try FieldFrame $e "a.compose(b.compose(d, c), c)" "a.compose(b, c).compose(d, c)"
+try FieldFrame $e "FieldRotation::fixed(bias).compose(turns([(Vector3::PLUS_K, -polynomial(psi, tc))" "FieldRotation::fixed(bias).compose(turns([(Vector3::PLUS_K, polynomial(psi, tc))"
+try FieldFrame $e "-(mean + (n.epsilon + dd_epsilon))" "-((mean + n.epsilon) + dd_epsilon)"
+try FieldFrame $e "-(n.psi + dd_psi)" "-n.psi"
+try FieldFrame $e "about(Vector3::MINUS_I, c.obliquity_at(&self.date), Convention::VectorOperator)" "about(Vector3::PLUS_I, c.obliquity_at(&self.date), Convention::VectorOperator)"
+try FieldFrame $e "(self.equinoxes()[0] + dd_psi)" "self.equinoxes()[0]"
+try FieldFrame $e "+ (self.projected() + complement)" "+ self.projected() + complement"
+try FieldFrame $e "self.ut1_tai()) + self.projected() + complement }" "self.ut1_tai()) + (self.projected() + complement) }"
+try FieldFrame $e "self.projected() + self.equinoxes()[1]" "self.projected()"
+try FieldFrame $e "s - x * y * 0.5" "s - x * 0.5 * y * 1.0000000000000002"
+try FieldFrame $e "let (x, y) = (x + dx, y + dy);" "let (x, y) = (x + dx, y);"
+try FieldFrame $e "(-(r2 - 1.0)).sqrt() + 1.0" "((-x * x - y * y) + 1.0).sqrt() + 1.0"
+try FieldFrame $e "((s + y.atan2(x)) * 0.5).sin_cos()" "(s * 0.5 + y.atan2(x) * 0.5).sin_cos()"
+try FieldFrame $e "[z * (xc + ys), -(r * (yc + xs)), r * (xc - ys), z * (yc - xs)]" "[z * xc + z * ys, -(r * (yc + xs)), r * (xc - ys), z * (yc - xs)]"
+try FieldFrame $e "eop.length_of_day(date) * (-1.0 / JULIAN_DAY) + 1.0" "-(eop.length_of_day(date) / JULIAN_DAY) + 1.0000000000000002"
+try FieldFrame $e "(eop.length_of_day(date) / JULIAN_DAY - 1.0) * -RATE" "T::from(RATE)"
+try FieldFrame $e "[(Vector3::PLUS_I, y), (Vector3::PLUS_J, x), (Vector3::PLUS_K, tc * -S_PRIME_RATE)]" "[(Vector3::PLUS_I, y), (Vector3::PLUS_J, x), (Vector3::PLUS_K, T::ZERO)]"
+try FieldFrame $e "(Vector3::PLUS_I, y), (Vector3::PLUS_J, x)" "(Vector3::PLUS_J, x), (Vector3::PLUS_I, y)"
+try FieldFrame $e "self.earth.utc.offset_from_tai(date.date).to_f64() + 0.0)) / JULIAN_DAY" "0.0)) / JULIAN_DAY"
+try FieldFrame $e "1.746647708617871).remainder_of(TWO_PI)" "1.746647708617871)"
+try FieldFrame $e "part * TWO_PI" "days * TWO_PI"
+try FieldFrame $e "Triple([rate * 0.0, rate * 0.0, rate * 1.0])" "Triple([T::ZERO, T::ZERO, rate])"
+try FieldFrame $e "FieldEpoch::from(self.date.date).shifted_by(shift)" "FieldEpoch { date: self.date.date, shift }"
+try FieldFrame $e "if of_data == version { raw }" "if true { raw }"
+try FieldFrame $e "translation: h.moving(dt).position_shifted_by(dt)" "translation: h.moving(dt).position"
+try FieldFrame $e "Self::from(h.moving(dt).shifted_by(dt)).then(&FieldTurn::uniform(h.turned(dt), Triple::fixed(h.rate)).into())" "Self::from(FieldTurn::uniform(h.turned(dt), Triple::fixed(h.rate))).then(&h.moving(dt).shifted_by(dt).into())"
+try FieldFrame $e "rotation, rate: whole(bent.rate), acceleration: whole(bent.acceleration)" "rotation, rate: whole(bent.rate), acceleration: Triple::ZERO"
+try FieldFrame $e "FieldTurn::uniform(rotation, whole(moving.rate))" "FieldTurn::still(rotation)"
+try FieldFrame $e "Triple::sum_fixed([T::ONE, dt], [self.angles, self.rate])" "Triple::fixed(self.angles) + Triple::fixed(self.rate).by(dt)"
+try FieldFrame $e "if angle.value() < f64::MIN_POSITIVE { return FieldRotation::IDENTITY; }" "if angle.value() < 1e-11 { return FieldRotation::IDENTITY; }"
+t=src/frames/tree/field.rs
+try FieldFrame $t "if date.has_zero_field() { return" "if false { return"
+try FieldFrame $t "L::cut(FieldTurn::still(i.teme()).into())" "L::cut(FieldTurn::still(i.teme().revert()).into())"
+CASES="60 trees,tables"
+try FieldFrame $t "if let Some(provider) = self.given.get(&frame) { return L::given(&**provider, self, &at.date); }" "if let Some(provider) = self.given.get(&frame) { return provider.full(self, &at.date).map(L::cut); }"
+try FieldFrame $t "Way::Fixed(change) => L::cut(FieldTransform::fixed(change))" "Way::Fixed(change) => L::cut(FieldTransform::fixed(change).freeze())"
+try FieldFrame $t "-> Option<Self> { table.at_rest(date, make) }" "-> Option<Self> { table.at(date, make).map(Self::cut) }"
+try FieldFrame $t "or_insert_with(|| Rc::new(RefCell::new(new())))" "insert_entry(Rc::new(RefCell::new(new()))).into_mut()"
+i=src/frames/interpolated/field.rs
+try FieldFrame $i "self.kept.neighbors(date.date, make)" "self.kept.neighbors(date.shifted(1e-3).date, make)"
+try FieldFrame $i "FieldTransform::interpolate(&near, date, self.conditions)" "FieldTransform::interpolate(&near, &date.date.into(), self.conditions)"
+try FieldFrame $i "kept: Kept::new(plain.kept.neighbors, plain.kept.grid) } }
+
+    /// The change of frame at a date; \`make\` computes the exact one. None" "kept: Kept::new(plain.kept.neighbors + 1, plain.kept.grid) } }
+
+    /// The change of frame at a date; \`make\` computes the exact one. None"
+try FieldFrame $i "if away(a.0) < away(b.0) { a } else { b }" "if away(a.0) <= away(b.0) { a } else { b }"
+try FieldFrame $i "let away = |t: Epoch| date.since_epoch(t).value().abs();" "let away = |t: Epoch| date.since_epoch(t).value();"
+try FieldFrame $i "interpolating.at(&t.into(), make)" "Some(make(t))"
+try FieldFrame $i "Some((change?, date.since_epoch(t)))" "Some((change?, T::from(date.since_epoch(t).value())))"
 unset CASES
 exit $missed

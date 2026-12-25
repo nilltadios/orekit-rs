@@ -1,6 +1,8 @@
 //! Changes of frame that cost much, computed at some dates only: the counterparts of Orekit's `InterpolatingTransformProvider` and
 //! `ShiftingTransformProvider`. The dates start at the first one that is asked for, so the results depend a little on it, and
 //! on the order of the later ones, exactly as in Orekit.
+mod field;
+pub(super) use field::{FieldInterpolating, FieldShifting};
 use super::FullTransform;
 use crate::ccsds::{Motion, Sample, MOST_CONDITIONS};
 use crate::math::hermite::Hermite;
@@ -23,11 +25,11 @@ pub struct Grid {
 }
 
 /// The changes of frame computed so far.
-struct Kept { neighbors: usize, grid: Grid, gap: TimeOffset, series: Vec<Series>, made: u64 }
+struct Kept<F> { neighbors: usize, grid: Grid, gap: TimeOffset, series: Vec<Series<F>>, made: u64 }
 
-struct Series { born: u64, rows: VecDeque<(Epoch, FullTransform)> }
+struct Series<F> { born: u64, rows: VecDeque<(Epoch, F)> }
 
-impl Series {
+impl<F> Series<F> {
     fn first(&self) -> Epoch { self.rows[0].0 }
     fn last(&self) -> Epoch { self.rows[self.rows.len() - 1].0 }
 
@@ -37,7 +39,7 @@ impl Series {
     }
 
     /// Place of the first of `n` neighbors of a date, after computing those that are missing.
-    fn around(&mut self, date: Epoch, n: usize, grid: &Grid, make: &mut dyn FnMut(Epoch) -> FullTransform) -> usize {
+    fn around(&mut self, date: Epoch, n: usize, grid: &Grid, make: &mut dyn FnMut(Epoch) -> F) -> usize {
         loop {
             let first = self.place(date) - (n as isize - 1) / 2;
             let missing = first + n as isize - self.rows.len() as isize;
@@ -66,7 +68,7 @@ impl Series {
     }
 }
 
-impl Kept {
+impl<F> Kept<F> {
     fn new(neighbors: usize, grid: Grid) -> Self {
         Self { neighbors, grid, gap: TimeOffset::from_f64(grid.gap), series: Vec::new(), made: 0 }
     }
@@ -87,7 +89,7 @@ impl Kept {
     }
 
     /// The changes of frame at the dates around another one.
-    fn neighbors(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> FullTransform) -> impl Iterator<Item = &(Epoch, FullTransform)> {
+    fn neighbors(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> F) -> impl Iterator<Item = &(Epoch, F)> {
         let mut i = self.search(date);
         let near = self.series.get(i).map(|s| if s.first() > date.shifted_exact(self.gap) { Ordering::Greater }
             else if s.last().shifted_exact(self.gap) < date { Ordering::Less } else { Ordering::Equal });
@@ -116,7 +118,7 @@ impl Conditions {
 }
 
 /// Hermite interpolation of a change of frame between samples at a few dates.
-pub struct Interpolating { conditions: Conditions, kept: Kept }
+pub struct Interpolating { conditions: Conditions, kept: Kept<FullTransform> }
 
 impl Interpolating {
     /// Uses `points` samples at a time. `None` if there are fewer than 2, or too many, or if a series may not hold one more: there Orekit
@@ -159,7 +161,7 @@ fn between<'a, const N: usize>(date: Epoch, near: impl Iterator<Item = &'a (Epoc
 }
 
 /// An interpolated change of frame at even fewer dates, continued from the nearest one with constant accelerations.
-pub struct Shifting { interpolating: Interpolating, kept: Kept }
+pub struct Shifting { interpolating: Interpolating, kept: Kept<FullTransform> }
 
 impl Shifting {
     pub fn new(interpolating: Interpolating) -> Self { let kept = Kept::new(2, interpolating.kept.grid); Self { interpolating, kept } }

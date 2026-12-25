@@ -38,6 +38,7 @@ public final class RustFrameTree implements AutoCloseable {
     private static final MethodHandle ERROR = Native.bind("orekit_rs_tree_error", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle TRANSFORMS = Native.bind("orekit_rs_tree_transforms", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
 
+    private static final MethodHandle FIELD_CHANGES = Native.bind("orekit_rs_field_tree_changes", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle UPDATE = Native.bind("orekit_rs_tree_update", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FROZEN = Native.bind("orekit_rs_tree_frozen", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle PEER = Native.bind("orekit_rs_tree_peer", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG));
@@ -103,6 +104,26 @@ public final class RustFrameTree implements AutoCloseable {
         return call(arena -> {
             MemorySegment text = arena.allocateFrom(name), date = from == null ? MemorySegment.NULL : RustTles.epochs(arena, List.of(from));
             return (int) HANG.invokeExact(handle, parent, text, text.byteSize() - 1, inertial ? 1 : 0, date, changes.length, flat(arena, changes));
+        });
+    }
+
+    /**
+     * Changes of frame at dates with derivatives, one after the other with one memory of what interpolated frames keep, which is empty before.
+     * @param asked 0 for static transforms, 1 for kinematic ones, 2 for full ones, or 3 more for the step to the second frame from its parent, and the two frames
+     * @param shifts what each date is shifted by
+     * @return position, velocity, acceleration, quaternion, angular velocity and acceleration, each with its derivatives; NaN after an error
+     */
+    double[][] changes(FieldKind<?> kind, int[][] asked, List<AbsoluteDate> dates, double[][] shifts) {
+        return call(arena -> {
+            int n = asked.length;
+            MemorySegment what = arena.allocate(JAVA_INT, 3L * n), ds = arena.allocate(JAVA_DOUBLE, 2L * n), xs = arena.allocate(JAVA_DOUBLE, (long) n * kind.size), out = arena.allocate(JAVA_DOUBLE, (long) n * SIZE * kind.size);
+            for (int i = 0; i < n; i++) {
+                MemorySegment.copy(asked[i], 0, what, JAVA_INT, 12L * i, 3);
+                FieldCoordinateCases.write(ds, 2L * i, dates.get(i));
+                MemorySegment.copy(shifts[i], 0, xs, JAVA_DOUBLE, 8L * i * kind.size, kind.size);
+            }
+            FIELD_CHANGES.invokeExact(handle, kind.code, (long) n, what, ds, xs, out);
+            return rows(out, n, SIZE * kind.size);
         });
     }
 

@@ -3,6 +3,7 @@ use super::super::accelerated;
 use super::super::earth::Instant;
 use super::super::tables::PZ90_11;
 use super::change::{Kept, Latest};
+use super::field::Kind;
 use super::{Data, Earth, EarthFrame, Frame, FullTransform, StaticTransform, Transform, Tree, Way};
 use crate::bodies::{Detail, Moment};
 use crate::ccsds::Motion;
@@ -19,6 +20,8 @@ pub trait Provider {
     fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { self.full(tree, date).into() }
     /// The same for positions only.
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { self.full(tree, date).into() }
+    #[doc(hidden)]
+    fn kind(&self) -> Kind<'_> { Kind::Plain }
 }
 
 impl<F: Fn(Epoch) -> FullTransform> Provider for F {
