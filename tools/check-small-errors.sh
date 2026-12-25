@@ -854,7 +854,7 @@ try ForcePartials src/propagation/partials/air.rs "Gradient { v: rho.v, d: from_
 try ForceEstimation src/forces/partials/craft.rs "if matches!(self, Self::Sphere { .. }) { 2 } else { 1 }" "2"
 try ForceEstimation src/propagation/partials/mod.rs "variation.partials.with_mass = true;" ""
 try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
-try ForceEstimation src/propagation/partials/forces.rs "if *f == force) {" "if *f == force || flow.v == 0.0) {"
+try ForceEstimation src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow" "{ let _ = p; self.flow"
 try ForceEstimation $m "self.vector(x).norm() * flow" "Gradient::constant(self.flow(x.at.date) * flow.signum().abs())"
 m=src/forces/partials/craft.rs
 try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
