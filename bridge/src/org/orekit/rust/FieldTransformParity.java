@@ -109,11 +109,20 @@ public final class FieldTransformParity {
         return out;
     }
 
+    private static MemorySegment rows(Arena arena, double[][] x) {
+        MemorySegment all = arena.allocate(8L * x.length * x[0].length, 8);
+        for (int i = 0; i < x.length; i++) MemorySegment.copy(x[i], 0, all, JAVA_DOUBLE, 8L * i * x[0].length, x[0].length);
+        return all;
+    }
+
     private void compareChanges(FieldKind<?> kind, int n) {
         double[][] x = new double[n][], seconds = new double[n][];
         for (int i = 0; i < n; i++) { x[i] = row(kind, i); seconds[i] = new double[] {p.p.special(1e3)}; }
-        MemorySegment out = changes(kind, n, c.rows(n, i -> x[i]), c.rows(n, i -> seconds[i]), c.allocate((long) n * RESULTS * kind.size));
-        c.compare("changes of frame, " + kind.name, n, out, i -> changes(kind, x[i], seconds[i][0]));
+        // of its own, so that it is free again before the next ones
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = changes(kind, n, rows(arena, x), rows(arena, seconds), arena.allocate(8L * n * RESULTS * kind.size, 8));
+            c.compare("changes of frame, " + kind.name, n, out, i -> changes(kind, x[i], seconds[i][0]));
+        }
     }
 
     private <T extends CalculusFieldElement<T>> double[] interpolate(FieldKind<T> kind, double[] x, List<AbsoluteDate> dates, int[] use) {
