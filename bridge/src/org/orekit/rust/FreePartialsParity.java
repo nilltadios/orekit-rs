@@ -9,6 +9,7 @@ import org.orekit.attitudes.*;
 import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.forces.ForceModel;
 import org.orekit.forces.maneuvers.Maneuver;
+import org.orekit.propagation.SpacecraftState;
 import org.orekit.rust.ForcePartialsParity.Names;
 import org.orekit.rust.FreeForceParity.Craft;
 import org.orekit.rust.FreeManeuverParity.World;
@@ -16,7 +17,7 @@ import org.orekit.rust.RustBodyFrames.*;
 import org.orekit.rust.RustFreeMotion.*;
 import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.rust.ThreeBodyParity.Case;
-import org.orekit.utils.PVCoordinates;
+import org.orekit.utils.*;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.drivers.ParameterDriver;
 import org.orekit.rust.FreeMotionParity.Trip;
@@ -171,11 +172,24 @@ public final class FreePartialsParity {
 
     /** A correction can make an arc of days last for years, in which Orekit looks for shadows every few minutes. */
     static final class Limit implements org.orekit.propagation.sampling.OrekitStepHandler {
+        private final int most;
         private int steps;
+
+        Limit(int most) { this.most = most; }
 
         @Override public void init(org.orekit.propagation.SpacecraftState start, AbsoluteDate end) { if (Math.abs(end.durationFrom(start.getDate())) > 3e6) throw new FreeMotionParity.Slow(); }
 
-        @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator x) { if (++steps > 5000) throw new FreeMotionParity.Slow(); }
+        @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator x) { if (++steps > most) throw new FreeMotionParity.Slow(); }
+    }
+
+    /** Follows a spacecraft with Orekit, which ends if that takes too long. The port would go on for ever where impulses set each other off without end. */
+    static void first(Craft c) {
+        var job = c.trip().job();
+        var p = FreeMotionParity.propagator(c.trip(), c::prepare);
+        p.getMultiplexer().add(new Limit(20000));
+        p.setInitialState(new SpacecraftState(new AbsolutePVCoordinates(c.trip().frame().orekit(), job.start(), job.pv())).withMass(job.mass()));
+        try { p.propagate(job.end()); } catch (FreeMotionParity.Slow | ManeuverParity.Endless e) { throw new IllegalStateException(e); } catch (RuntimeException e) { /* the comparison shows whether the port refuses this as well */ }
+        c.unturned().set(false);
     }
 
     /** Points on a trajectory with manoeuvres and forces, which are the same on each arc between them. */
@@ -191,10 +205,13 @@ public final class FreePartialsParity {
             k += 4;
         } while (!fits(c) || unknown(c, Partials.EPOCH) || r.nextInt(4) > 0 && c.maneuvers().isEmpty());
         Craft one = c;
-        return FreeForceParity.follow(w, c, i, endless, () -> FreeMotionParity.shooting(w.ctx, r, one.trip(), p -> {
-            one.prepare(p);
-            p.getMultiplexer().add(new Limit());
-        }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i));
+        return FreeForceParity.follow(w, c, i, endless, () -> {
+            first(one);
+            return FreeMotionParity.shooting(w.ctx, r, one.trip(), p -> {
+                one.prepare(p);
+                p.getMultiplexer().add(new Limit(5000));
+            }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i);
+        });
     }
 
     public static void main(String[] args) throws Exception {

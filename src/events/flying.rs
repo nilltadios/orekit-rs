@@ -70,6 +70,10 @@ impl<'a> Course<'a> {
         let k = self.oldest;
         (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing, sky }), self.rough.map(|_| Sky::new(date)));
         self.oldest = (k + 1) % self.recent.len();
+        // Orekit computes the attitude of every state, even if no event needs one
+        let view = self.look(k, false);
+        let (p, v) = view.facing.unwrap_or_else(|| view.at.motion());
+        if self.broken.get().is_none() && !scene.attitude.is_defined(p, v) { self.broken.set(Some(date)); }
         k
     }
 

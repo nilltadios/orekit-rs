@@ -42,7 +42,8 @@ public final class FreeManeuverParity {
         final RustContext ctx = near.ctx;
         final List<Pair> frames = FreeMotionParity.frames();
         final AbsoluteDate from = new AbsoluteDate(1995, 1, 1, TimeScalesFactory.getTDB());
-        final RustEphemeris planets = new RustEphemeris(Setup.ephemeris(near.data), EnumSet.allOf(RustEphemeris.Body.class), from, new AbsoluteDate(2030, 1, 1, TimeScalesFactory.getTDB()));
+        /** Most of what Orekit has, since corrections of multiple shooting move dates by years. */
+        final RustEphemeris planets = new RustEphemeris(Setup.ephemeris(near.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1990, 1, 1, TimeScalesFactory.getTDB()), new AbsoluteDate(2149, 1, 1, TimeScalesFactory.getTDB()));
         final NormalizedSphericalHarmonicsProvider field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, near.date);
         final RustGravity gravity = new RustGravity(field, near.date);
 
