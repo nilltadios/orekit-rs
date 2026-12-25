@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F297
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F308
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -27,7 +27,7 @@ F101 to F109 are about integer ambiguities and GNSS observations: the port copie
 all ambiguities of a covariance or none (F105).
 F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
-NEW-6 is about streams of such messages: the port gives the frames after both kinds. NEW-7 is about navigation files: the port copies it.
+F303 is about streams of such messages: the port gives the frames after both kinds. F304 is about navigation files: the port copies it.
 F115 to F118 are about subframes of GPS: the port copies them.
 F119 to F125 are about less common forces and torque-free attitudes: the port copies F119, F120 and F122 to F124, has no table that threads share (F121),
 and gives an attitude that is not a number where Orekit fails (F125).
@@ -731,11 +731,11 @@ Doppler shift, ends in a `NullPointerException`, also for the other satellite. T
 **F114. Satellites with reserved numbers get the data of each other.** `Rtcm1077` and the like look up satellites by their numbers, and those from reserved bits of the mask all have the number -1.
 For bits 53 and 54 of an RTCM message 1097 with rough ranges of 0.07 s and 0.08 s, both have 0.08 s.
 
-**NEW-6. One frame can end the reading of a stream.** `StreamMonitor` gives the messages of three RTCM frames in a row. If the second one has the length zero and a right checksum (D3 00 00 47 EA 4B), it stops there: one message,
+**F303. One frame can end the reading of a stream.** `StreamMonitor` gives the messages of three RTCM frames in a row. If the second one has the length zero and a right checksum (D3 00 00 47 EA 4B), it stops there: one message,
 and `getException` says that the end of the encoded message was reached, also if unknown types are ignored. If the second one is an RTCM message 1077 without a fine rate (F113), `run` ends in a `NullPointerException`: one message again, but
 `getException`, and so `NtripClient.checkException`, gives nothing.
 
-**NEW-7. NavIC legacy messages in RINEX files have the issue of data 0 for the clock.** `NavICLnavParser.parseLine01` sets it to that of the ephemeris, since NavIC has one for both, but `parseLine06` replaces it by the last field of the seventh line, which is a spare one there.
+**F304. NavIC legacy messages in RINEX files have the issue of data 0 for the clock.** `NavICLnavParser.parseLine01` sets it to that of the ephemeris, since NavIC has one for both, but `parseLine06` replaces it by the last field of the seventh line, which is a spare one there.
 A message with issue 17 in `Example_NavIC_Rinex304.n` gives 17 for `getIODE` and 0 for `getIODC`; the same file cut after the second line of the message gives 17 for both.
 
 **F115. Numbers in GPS subframes have the wrong sign.** `SubFrame.getField` returns the bits of a field as an `int`: fields of less than 32 bits are never negative, though IS-GPS-200 has many of them in two's
@@ -826,19 +826,19 @@ the last day in a line of `UTC-TAI.history` may be missing or be several numbers
 it is 0, and only the derivative by the time that the method adds is left: `shiftedBy` takes `getAddendum()` of the shift, which for a `FieldUnivariateDerivative1` or `2` sets the first part, where the derivatives by parameters are, to zero.
 Attitudes towards the ground, local orbital frames, transforms with rates and detectors of extrema call these methods. The port copies this.
 
-**NEW-10. NeQuick gives wrong contents for satellites almost right above the receiver.** If the line of sight passes the centre of the Earth at less than 1 m, but by more than 1e-10 of the distance of the receiver (0.6 mm), `Ray` takes the
+**F307. NeQuick gives wrong contents for satellites almost right above the receiver.** If the line of sight passes the centre of the Earth at less than 1 m, but by more than 1e-10 of the distance of the receiver (0.6 mm), `Ray` takes the
 direction of the point closest to the centre, which is about a quarter turn away, and `Segment` then has all points along the ray at the latitude and longitude of that point. A satellite 0.01 arc seconds (5e-8 rad) north of the zenith, at an
 altitude of 20000 km, has 73.7 TECU with `NeQuickItu` instead of 10.7, and 48.1 with `NeQuickGalileo` instead of 9.6. `FieldSegment` has another limit, 1 mm, so the same content with derivatives is right. The port copies both.
 
-**NEW-11. NeQuick takes the ionosphere above the equator for a satellite straight above a receiver exactly at a pole.** `Ray` and `FieldRay` then use the zenith angle, 0, as the latitude of the point closest to the centre of the Earth, and `Segment` has all
+**F308. NeQuick takes the ionosphere above the equator for a satellite straight above a receiver exactly at a pole.** `Ray` and `FieldRay` then use the zenith angle, 0, as the latitude of the point closest to the centre of the Earth, and `Segment` has all
 points of the ray there. At latitude 90 degrees, `NeQuickItu` gives 44.6 TECU and `NeQuickGalileo` 18.5; at 89.9999999 degrees these are 8.6 and 6.6 (at the south pole 44.6 and 18.5 instead of 12.7 and 5.0). The port copies this.
 
 ## Small or internal
 
-**NEW-8. NeQuick has no derivatives for satellites right above the receiver.** The content is right, but its derivatives with respect to the place of the satellite are all NaN, with `NeQuickItu` and `NeQuickGalileo`: `FieldRay` takes the square root of
+**F305. NeQuick has no derivatives for satellites right above the receiver.** The content is right, but its derivatives with respect to the place of the satellite are all NaN, with `NeQuickItu` and `NeQuickGalileo`: `FieldRay` takes the square root of
 zero. An orbit determination with such a ranging measurement and an ionospheric correction gets NaN. The port copies this.
 
-**NEW-9. `FieldRay` fails where `Ray` does not.** `Ray` has a case of its own for a satellite that is itself the point of the ray closest to the centre of the Earth, `FieldRay` has not. Of 500 such satellites, `NeQuickItu.stec` gives a content for 465, and for
+**F306. `FieldRay` fails where `Ray` does not.** `Ray` has a case of its own for a satellite that is itself the point of the ray closest to the centre of the Earth, `FieldRay` has not. Of 500 such satellites, `NeQuickItu.stec` gives a content for 465, and for
 none of them with derivatives: they all end in an `ArrayIndexOutOfBoundsException`. The port gives NaN there.
 
 **F120. ECOM2 looks for the shadow of the Earth but does not use it.** Its two eclipse detectors restart the integration at the edges of the shadow, while the acceleration
@@ -1275,22 +1275,22 @@ that of UT1 is wrong by the same amount: 0 instead of -3e-8. In 1980 the two agr
 
 **F297. `getDayOfYear` ends in an exception for the infinite past,** "non-existent date -5877491-12-31", while it gives infinity for the infinite future.
 
-**NEW-1. A navigation message that its factory makes again has lost its issue, health, accuracy and transmission date.** A GPS message with issues 7 and 8, an accuracy of 2.8 m, health 1 and a transmission date comes back from
+**F298. A navigation message that its factory makes again has lost its issue, health, accuracy and transmission date.** A GPS message with issues 7 and 8, an accuracy of 2.8 m, health 1 and a transmission date comes back from
 `message.factory(...).createFromDrivers()` with issues 0, accuracy 0, health 0 and no transmission date, without an error. Without that date `getJacobianWrtParameters` of the factory ends in a `NullPointerException` in `FieldGNSSDate`; almanacs have no such date and give
 the derivatives. The port copies the loss, but gives the derivatives for all.
 
-**NEW-2. `resetOrbit` of a `GNSSPropagatorBuilder` puts the satellite somewhere else.** A GPS satellite that gets the orbit that it already has, at the reference date of its message, is then 21,541 km away from there, and 16,124 km with its orbit 3,600 s later.
+**F299. `resetOrbit` of a `GNSSPropagatorBuilder` puts the satellite somewhere else.** A GPS satellite that gets the orbit that it already has, at the reference date of its message, is then 21,541 km away from there, and 16,124 km with its orbit 3,600 s later.
 With `KeplerianPropagatorBuilder` it is 0.000 km. `GNSSOrbitalElementsFactory.reset` takes the elements of the orbit in the Earth-fixed frame stopped at the old reference date, but the node of a message is counted from where the frame was at the start of the week,
 so the node lacks the angle by which the Earth turned since then. The port copies this in `Factory::reset`; `Orbiting::through` gives elements for the state.
 
-**NEW-3. `GNSSPropagatorBuilder` ignores impulses.** With an `ImpulseManeuver` of 100 m/s given to `addImpulseManeuver`, 600 s after the start, position and mass after 3,600 s are the same as without. With `KeplerianPropagatorBuilder` the position changes by 291 km and 33.4 kg are
+**F300. `GNSSPropagatorBuilder` ignores impulses.** With an `ImpulseManeuver` of 100 m/s given to `addImpulseManeuver`, 600 s after the start, position and mass after 3,600 s are the same as without. With `KeplerianPropagatorBuilder` the position changes by 291 km and 33.4 kg are
 burnt. There is no error.
 
-**NEW-4. `BatchLSEstimator` with a `GNSSPropagatorBuilder` has wrong derivatives or stops.** For positions and velocities on the orbit of an almanac, the Jacobian matrix that the optimizer gets differs from differences by up to 4e7 times the size of the columns.
-`fetchEvaluatedMeasurement` multiplies the derivatives of the coordinates by the Keplerian elements of the current orbit with a transition matrix for position and velocity. If a parameter such as `GnssClock0` is selected too, or if the builder comes from a message instead of an almanac (NEW-1),
+**F301. `BatchLSEstimator` with a `GNSSPropagatorBuilder` has wrong derivatives or stops.** For positions and velocities on the orbit of an almanac, the Jacobian matrix that the optimizer gets differs from differences by up to 4e7 times the size of the columns.
+`fetchEvaluatedMeasurement` multiplies the derivatives of the coordinates by the Keplerian elements of the current orbit with a transition matrix for position and velocity. If a parameter such as `GnssClock0` is selected too, or if the builder comes from a message instead of an almanac (F298),
 `estimate` ends in a `NullPointerException`. The port has no such orbit determination.
 
-**NEW-5. With an eccentricity of 1, `GNSSPropagator` gives a velocity that is not a number.** `GNSSOrbitalElementsFactory` allows eccentricities from 0 to 1 and takes 1 for anything larger, which fits that start far away do try. The position is then a usual one, and the
+**F302. With an eccentricity of 1, `GNSSPropagator` gives a velocity that is not a number.** `GNSSOrbitalElementsFactory` allows eccentricities from 0 to 1 and takes 1 for anything larger, which fits that start far away do try. The position is then a usual one, and the
 velocity NaN, without an error. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)

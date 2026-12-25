@@ -593,7 +593,7 @@ public final class UpstreamFindings {
         String navic = Files.readString(folder.resolve("Example_NavIC_Rinex304.n")).replaceFirst("(?m)^     0.000000000000D[+]00 1.590625", "     1.700000000000D+01 1.590625");
         for (int lines : new int[] {15, 9}) {
             var m = navigation(String.join("\n", navic.lines().limit(lines).toList())).getNavICLegacyNavigationMessages().values().iterator().next().getFirst();
-            System.out.println("NEW-7 NavIC message with issue of data 17, " + (lines == 15 ? "whole" : "cut after its second line") + ": getIODE " + m.getIODE() + ", getIODC " + m.getIODC());
+            System.out.println("F304 NavIC message with issue of data 17, " + (lines == 15 ? "whole" : "cut after its second line") + ": getIODE " + m.getIODE() + ", getIODC " + m.getIODC());
         }
     }
 
@@ -735,7 +735,7 @@ public final class UpstreamFindings {
                 } catch (ArrayIndexOutOfBoundsException e) { result = e.toString(); }
                 if (first == null) first = content + " TECU, with derivatives " + result;
             }
-            System.out.println("NEW-" + (place + 8) + " " + model.getClass().getSimpleName() + ", " + new String[] {"satellite right above the receiver", "satellite at the lowest point of the ray", "line of sight 0.4 m from the centre of the Earth"}[place] + ": "
+            System.out.println("F" + (place + 305) + " " + model.getClass().getSimpleName() + ", " + new String[] {"satellite right above the receiver", "satellite at the lowest point of the ray", "line of sight 0.4 m from the centre of the Earth"}[place] + ": "
                 + plain + " contents, " + value + " of them also with derivatives, at most " + worst + " off, " + slopes + " derivatives that are numbers; the first: " + first);
         }
     }
@@ -752,7 +752,7 @@ public final class UpstreamFindings {
                     double angle = FastMath.toRadians(latitude);
                     s.append(String.format(Locale.US, " %.7f: %.4f TECU;", latitude, model.stec(date, new GeodeticPoint(angle, 0.5, 100), new GeodeticPoint(angle, 0.5, 2e7))));
                 }
-                System.out.println("NEW-11 " + model.getClass().getSimpleName() + ", satellite straight above a receiver at the latitude" + s);
+                System.out.println("F308 " + model.getClass().getSimpleName() + ", satellite straight above a receiver at the latitude" + s);
             }
     }
 
@@ -2485,7 +2485,7 @@ public final class UpstreamFindings {
             monitor.addObserver(0, (mountPoint, message) -> n[0]++);
             String end = "ends without an exception";
             try { monitor.run(); } catch (RuntimeException e) { end = "ends with a " + e.getClass().getSimpleName() + " of its thread"; }
-            System.out.println("NEW-6 stream with two RTCM frames and between them " + what + ": " + n[0] + " messages, StreamMonitor.run " + end + ", getException: " + (monitor.getException() == null ? null : monitor.getException().getMessage()));
+            System.out.println("F303 stream with two RTCM frames and between them " + what + ": " + n[0] + " messages, StreamMonitor.run " + end + ", getException: " + (monitor.getException() == null ? null : monitor.getException().getMessage()));
         });
     }
 
@@ -4077,11 +4077,11 @@ public final class UpstreamFindings {
         KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
         var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 7, 8, 2.8, 1, 4, 0, 0);
         var again = message.factory(gcrf, itrf).createFromDrivers();
-        System.out.printf("NEW-1 a GPS message with issues %d and %d, accuracy %.1f m, health %d and transmission date %s is made again by its factory with issues %d and %d, accuracy %.1f m, health %d and transmission date %s%n",
+        System.out.printf("F298 a GPS message with issues %d and %d, accuracy %.1f m, health %d and transmission date %s is made again by its factory with issues %d and %d, accuracy %.1f m, health %d and transmission date %s%n",
             message.getIODE(), message.getIODC(), message.getSvAccuracy(), message.getSvHealth(), message.getTransmissionTime().getDate(), again.getIODE(), again.getIODC(), again.getSvAccuracy(), again.getSvHealth(),
             again.getTransmissionTime() == null ? "null" : again.getTransmissionTime().getDate());
         try { message.factory(gcrf, itrf).getJacobianWrtParameters(); }
-        catch (NullPointerException e) { System.out.println("NEW-1 getJacobianWrtParameters of this factory ends in: " + e); }
+        catch (NullPointerException e) { System.out.println("F298 getJacobianWrtParameters of this factory ends in: " + e); }
         // almanacs have no transmission date
         var almanac = new GPSAlmanac(DataContext.getDefault().getTimeScales(), 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "SEM", 1, 0, 0, 0);
 
@@ -4092,7 +4092,7 @@ public final class UpstreamFindings {
             gnss.resetOrbit(orbit);
             var kepler = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1));
             kepler.resetOrbit(orbit);
-            System.out.printf("NEW-2 after resetOrbit with the orbit of the satellite %.0f s after the reference date, the satellite is %.3f km from that orbit at its date with GNSSPropagatorBuilder, %.3f km with KeplerianPropagatorBuilder%n", dt,
+            System.out.printf("F299 after resetOrbit with the orbit of the satellite %.0f s after the reference date, the satellite is %.3f km from that orbit at its date with GNSSPropagatorBuilder, %.3f km with KeplerianPropagatorBuilder%n", dt,
                 gnss.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3, kepler.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3);
         }
 
@@ -4101,7 +4101,7 @@ public final class UpstreamFindings {
             Vector3D before = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600)).getPosition(gcrf);
             builder.addImpulseManeuver(new ImpulseManeuver(new DateDetector(toe.getDate().shiftedBy(600)), new Vector3D(100, 0, 0), 300));
             SpacecraftState after = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600));
-            System.out.printf("NEW-3 %s with an impulse of 100 m/s after 600 s: the position after 3,600 s changes by %.3f km, the mass is %.1f kg%n",
+            System.out.printf("F300 %s with an impulse of 100 m/s after 600 s: the position after 3,600 s changes by %.3f km, the mass is %.1f kg%n",
                 builder.getClass().getSimpleName(), after.getPosition(gcrf).distance(before) / 1e3, after.getMass());
         }
 
@@ -4110,7 +4110,7 @@ public final class UpstreamFindings {
             var driver = factory.getOrbitalParametersDrivers().findByName(GNSSOrbitalElementsFactory.ECCENTRICITY);
             driver.setValue(e);
             var pv = new GNSSPropagatorBuilder<>(factory).buildPropagator().propagateInEcef(toe.getDate().shiftedBy(600));
-            System.out.println("NEW-5 the driver of the eccentricity set to " + e + " has the value " + driver.getValue() + "; 600 s later position " + pv.getPosition() + ", velocity " + pv.getVelocity());
+            System.out.println("F302 the driver of the eccentricity set to " + e + " has the value " + driver.getValue() + "; 600 s later position " + pv.getPosition() + ", velocity " + pv.getVelocity());
         }
 
         for (int kind = 0; kind < 4; kind++) {
@@ -4141,7 +4141,7 @@ public final class UpstreamFindings {
             String end = "";
             try { estimator.estimate(); } catch (IllegalStateException e) { end = String.format("the derivatives of 9 positions and velocities by an orbital parameter differ from differences by up to %.1g of their size", worst[0]); }
             catch (RuntimeException e) { end = e.toString(); }
-            System.out.println("NEW-4 BatchLSEstimator with " + name + ": " + end);
+            System.out.println("F301 BatchLSEstimator with " + name + ": " + end);
         }
     }
 
