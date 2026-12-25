@@ -68,6 +68,12 @@ impl MeanModel<'_> {
 
 fn first_six<const N: usize>(y: &[f64; N]) -> Elements { std::array::from_fn(|i| y[i]) }
 
+/// Orekit keeps the semi-major axis and the components of the eccentricity within these limits.
+fn limited(element: usize, x: f64) -> f64 {
+    let (least, most) = [(0.0, f64::INFINITY), (-1.0, 1.0), (-1.0, 1.0)].get(element).copied().unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+    if x > most { most } else if x < least { least } else { x }
+}
+
 fn identity6() -> Matrix6 { std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 1.0 } else { 0.0 })) }
 
 fn scaled(m: &[Vec<f64>], scales: &Elements) -> Matrix { m.iter().zip(scales).map(|(row, a)| row.iter().zip(scales).map(|(c, b)| c / (a * b)).collect()).collect() }
@@ -103,12 +109,12 @@ impl MeanFilter<'_> {
             }
             // Orekit does so after each step, thus once more after a step without measurements at the end (F217 in docs/UPSTREAM-FINDINGS.md)
             for (i, x) in found.iter_mut().enumerate() {
-                *x = match self.way { Way::Unscented(_) => *x + self.point[i], Way::Extended(_) => nominal[i] + scales[i] * ((*x - nominal[i]) / scales[i] + self.point[i]) };
+                *x = limited(i, match self.way { Way::Unscented(_) => *x + self.point[i], Way::Extended(_) => nominal[i] + scales[i] * ((*x - nominal[i]) / scales[i] + self.point[i]) });
             }
             true
         }).map_err(Unfit::Propagation)?;
         // Orekit scales the difference and back
-        failed.map_or(Ok((date, std::array::from_fn(|i| nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i])))), Err)
+        failed.map_or(Ok((date, std::array::from_fn(|i| limited(i, nominal[i] + scales[i] * ((found[i] - nominal[i]) / scales[i]))))), Err)
     }
 
     fn update(&mut self, o: &Observation, nominal: &Nominal) -> Result<MeanFiltered, Unfit> {

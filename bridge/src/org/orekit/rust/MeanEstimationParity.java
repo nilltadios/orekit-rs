@@ -226,14 +226,16 @@ public final class MeanEstimationParity {
                 String name = title.replace("extended: ", "");
                 Settings set = world.settings(name);
                 // one more for every 20 has a tiny step at the last measurement, and one loses the satellite there
-                int more = (n + 19) / 20, total = n + 2 * more;
+                int more = (n + 19) / 20, known = name.equals("all 6x6") && !extended ? 1 : 0, total = n + 2 * more + known;
                 var results = IntStream.range(0, total).parallel().mapToObj(i -> {
-                    var r = Seeds.random(title.hashCode() + 1_000_003L * i);
+                    // the last one ends on a hyperbola, whose semi-major axis Orekit makes zero
+                    boolean hyperbola = known > 0 && i == total - 1;
+                    var r = hyperbola ? Seeds.random(title.hashCode() + 1_000_003L * 1277) : Seeds.random(title.hashCode() + 1_000_003L * i);
                     boolean twice = i >= n && i < n + more;
                     Settings mine = twice ? set.from(1e-3) : set;
                     Case c = null;
                     // some measurements cannot be made
-                    while (c == null) try { c = make(r, i, name, extended, twice, i >= n + more, world, mine); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
+                    while (c == null) try { c = make(r, hyperbola ? 1277 : i, name, extended, twice, i >= n + more, world, mine); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }
                     return compared(ctx, mine, c, title, i, world.models(name, c.guess));
                 }).toList();
                 results.forEach(x -> System.out.print(x.text));

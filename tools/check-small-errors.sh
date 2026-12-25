@@ -456,6 +456,7 @@ try MeanEstimation src/measurements/correction/atmosphere.rs "Orbit::of(&satelli
 try MeanEstimation $m "*x = *x / sigma * scale;" "*x = *x * scale / sigma;"
 try MeanEstimation $m "/ scales[i] + self.point[i])" "* 0.0 + self.point[i])"
 try MeanEstimation $m "terms: if date < end" "terms: if true"
+try MeanEstimation $m "limited(i, match" "f64::from(match"
 try MeanEstimation src/dsst.rs "let (t, y) = self.step.at(date.since(start), self.motion);" "let (t, y) = (date.since(start), self.step.at(date.since(start), self.motion).1);"
 try MeanEstimation src/dsst.rs "changing_terms(self.motion.start.shifted(self.step.t0), &first(&self.step.y0))" "changing_terms(self.end, &first(&self.step.y1))"
 f=src/dsst.rs
