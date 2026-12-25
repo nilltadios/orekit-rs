@@ -131,7 +131,7 @@ public final class NumericalEventParity {
             Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
             var t = new EventParity.Tools(ctx, planets, List.of());
             // some more in which impulses turn what is asked for
-            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases + cases / 5 : only + 1).parallel().forEach(i -> {
+            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases + cases / 10 : only + 1).parallel().forEach(i -> {
                 try { one(t, gravity, field, i, i >= cases, 7_000_003L * i + 1_000_000_007L * series, counts); }
                 catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
             });

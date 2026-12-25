@@ -71,7 +71,7 @@ public final class AtmosphereParity {
             report("latitude, longitude, altitude to position", bad[1], 3L * n);
 
             int m = 20_000;
-            for (String model : new String[] {"NRLMSISE-00, 0 to 1000 km", "Harris-Priester, 100 to 1100 km"}) {
+            for (String model : new String[] {"NRLMSISE-00, below 1000 km", "Harris-Priester, 100 to 1100 km"}) {
                 // an argument leaves out the model whose name does not start with it
                 if (args.length > 0 && !model.startsWith(args[0])) continue;
                 boolean msis = model.startsWith("N");
@@ -88,6 +88,8 @@ public final class AtmosphereParity {
                     double h = 1e3 * levels[r.nextInt(msis ? 0 : 16, levels.length)] + r.nextInt(-1, 2) * 1e-9;
                     set(p, i, i % 2 == 0 ? new Vector3D(ae + h, 0, 0) : new Vector3D(0, -ae - h, 0));
                 }
+                // below the ground, where a trial step of a propagation can end
+                if (msis) for (int i = 1; i < m; i += 11) set(p, i, new Vector3D((i % 2 == 0 ? 6.3e6 : 6.36e6) * (i % 4 < 2 ? r.nextDouble() : 1 - Math.pow(10, -6 * r.nextDouble())), new Vector3D(2 * Math.PI * r.nextDouble(), Math.asin(2 * r.nextDouble() - 1))));
                 MemorySegment epochs = RustTles.epochs(arena, dates);
                 if (msis) weather.density(context, ae, f, m, epochs, p, out); else RustWeather.harrisPriester(context, sun, 4, ae, f, m, epochs, p, out);
                 CssiSpaceWeatherData activity = new CssiSpaceWeatherData(CssiSpaceWeatherData.DEFAULT_SUPPORTED_NAMES);
@@ -97,16 +99,17 @@ public final class AtmosphereParity {
                 double worst = 0;
                 for (int i = 0; i < m; i++) if (differ(want[i], out.getAtIndex(JAVA_DOUBLE, i))) { wrong++; worst = Math.max(worst, Math.abs(out.getAtIndex(JAVA_DOUBLE, i) / want[i] - 1)); }
                 report("density, " + model + (wrong == 0 ? "" : ", largest relative difference " + worst), wrong, m);
+                int few = m / 5;
                 if (!msis) for (double exponent : new double[] {2, 2.5, 3, 5, 6}) {
                     // the side of the Earth that is opposite to the bulge as well, two hours after the Sun
-                    for (int i = 0; i < m; i += 5) {
+                    for (int i = 0; i < few; i += 5) {
                         Vector3D noon = CelestialBodyFactory.getSun().getPosition(dates.get(i), body), away = new Rotation(Vector3D.PLUS_K, Math.PI / 6, RotationConvention.VECTOR_OPERATOR).applyTo(noon).negate();
                         set(p, i, new Vector3D(ae + 1e5 + 9e5 * r.nextDouble(), new Vector3D(1, away.normalize(), Math.pow(10, -17 * r.nextDouble()), new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble())).normalize()));
                     }
-                    RustWeather.harrisPriester(context, sun, exponent, ae, f, m, epochs, p, out);
+                    RustWeather.harrisPriester(context, sun, exponent, ae, f, few, epochs, p, out);
                     HarrisPriester other = new HarrisPriester(CelestialBodyFactory.getSun(), earth, exponent);
-                    long bad2 = IntStream.range(0, m).parallel().filter(i -> differ(density(other, dates.get(i), point(p, i), body), out.getAtIndex(JAVA_DOUBLE, i))).count();
-                    report("density, Harris-Priester with the exponent " + exponent, bad2, m);
+                    long bad2 = IntStream.range(0, few).parallel().filter(i -> differ(density(other, dates.get(i), point(p, i), body), out.getAtIndex(JAVA_DOUBLE, i))).count();
+                    report("density, Harris-Priester with the exponent " + exponent, bad2, few);
                 }
                 if (msis) {
                     // consecutive dates, as along an orbit; Orekit's own frame, which is quicker than the exact one

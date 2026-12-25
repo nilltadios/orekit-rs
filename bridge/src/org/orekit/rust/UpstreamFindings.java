@@ -124,6 +124,32 @@ public final class UpstreamFindings {
         return times.get(2) / ((12 - 2 * Math.sqrt(6)) / 135);
     }
 
+    /** y' = -y^3 from 1, whose slope becomes infinite in a step that is much too long. */
+    static void infiniteStages() {
+        int[] ends = new int[3];
+        String first = null;
+        for (int i = 0; i < 1000; i++) {
+            double h = Math.pow(10, 0.003 * i);
+            List<Double> slopes = new ArrayList<>();
+            var integrator = new DormandPrince853Integrator(1e-9, 1e3, 1e-10, 1e-10);
+            integrator.setInitialStepSize(h);
+            try {
+                integrator.integrate(new OrdinaryDifferentialEquation() {
+                    public int getDimension() { return 1; }
+                    public double[] computeDerivatives(double t, double[] y) { double slope = -y[0] * y[0] * y[0]; slopes.add(slope); return new double[] {slope}; }
+                }, new ODEState(0, new double[] {1}), 2e3);
+                ends[0]++;
+            } catch (MathRuntimeException e) {
+                // the last 15 slopes are those of the step, after the one at its start
+                var step = slopes.subList(slopes.size() - 15, slopes.size());
+                boolean unused = step.subList(0, 11).stream().allMatch(Double::isFinite);
+                ends[unused ? 1 : 2]++;
+                if (unused && first == null) first = "first step of " + h + " s: " + e.getMessage();
+            }
+        }
+        System.out.println("F290 y' = -y^3 with 1000 different first steps: " + ends[0] + " reach the end, " + ends[1] + " stop though only slopes with weight 0 are infinite, " + ends[2] + " stop for others; " + first);
+    }
+
     /** Gravity field files in ICGEM 2.0 format, whose terms are valid between dates. */
     static void gravityFile() throws Exception {
         String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.3986004415E+15\nradius 0.6378136460E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
@@ -593,7 +619,7 @@ public final class UpstreamFindings {
         String navic = Files.readString(folder.resolve("Example_NavIC_Rinex304.n")).replaceFirst("(?m)^     0.000000000000D[+]00 1.590625", "     1.700000000000D+01 1.590625");
         for (int lines : new int[] {15, 9}) {
             var m = navigation(String.join("\n", navic.lines().limit(lines).toList())).getNavICLegacyNavigationMessages().values().iterator().next().getFirst();
-            System.out.println("F304 NavIC message with issue of data 17, " + (lines == 15 ? "whole" : "cut after its second line") + ": getIODE " + m.getIODE() + ", getIODC " + m.getIODC());
+            System.out.println("F305 NavIC message with issue of data 17, " + (lines == 15 ? "whole" : "cut after its second line") + ": getIODE " + m.getIODE() + ", getIODC " + m.getIODC());
         }
     }
 
@@ -735,7 +761,7 @@ public final class UpstreamFindings {
                 } catch (ArrayIndexOutOfBoundsException e) { result = e.toString(); }
                 if (first == null) first = content + " TECU, with derivatives " + result;
             }
-            System.out.println("F" + (place + 305) + " " + model.getClass().getSimpleName() + ", " + new String[] {"satellite right above the receiver", "satellite at the lowest point of the ray", "line of sight 0.4 m from the centre of the Earth"}[place] + ": "
+            System.out.println("F" + (place + 306) + " " + model.getClass().getSimpleName() + ", " + new String[] {"satellite right above the receiver", "satellite at the lowest point of the ray", "line of sight 0.4 m from the centre of the Earth"}[place] + ": "
                 + plain + " contents, " + value + " of them also with derivatives, at most " + worst + " off, " + slopes + " derivatives that are numbers; the first: " + first);
         }
     }
@@ -752,7 +778,7 @@ public final class UpstreamFindings {
                     double angle = FastMath.toRadians(latitude);
                     s.append(String.format(Locale.US, " %.7f: %.4f TECU;", latitude, model.stec(date, new GeodeticPoint(angle, 0.5, 100), new GeodeticPoint(angle, 0.5, 2e7))));
                 }
-                System.out.println("F308 " + model.getClass().getSimpleName() + ", satellite straight above a receiver at the latitude" + s);
+                System.out.println("F309 " + model.getClass().getSimpleName() + ", satellite straight above a receiver at the latitude" + s);
             }
     }
 
@@ -2512,7 +2538,7 @@ public final class UpstreamFindings {
             monitor.addObserver(0, (mountPoint, message) -> n[0]++);
             String end = "ends without an exception";
             try { monitor.run(); } catch (RuntimeException e) { end = "ends with a " + e.getClass().getSimpleName() + " of its thread"; }
-            System.out.println("F303 stream with two RTCM frames and between them " + what + ": " + n[0] + " messages, StreamMonitor.run " + end + ", getException: " + (monitor.getException() == null ? null : monitor.getException().getMessage()));
+            System.out.println("F304 stream with two RTCM frames and between them " + what + ": " + n[0] + " messages, StreamMonitor.run " + end + ", getException: " + (monitor.getException() == null ? null : monitor.getException().getMessage()));
         });
     }
 
@@ -4024,7 +4050,7 @@ public final class UpstreamFindings {
         System.out.printf("F258 Brouwer-Lyddane from mean elements, inclination below 0.5 degrees: %d orbits propagated without matrices, %d of them fail with matrices%n", plain, failed);
     }
 
-    /** F290 to F292: memories of a frame, interpolated frames below fixed ones, and velocities at another date. */
+    /** F291 to F293: memories of a frame, interpolated frames below fixed ones, and velocities at another date. */
     static void treeOfFrames() throws Exception {
         AbsoluteDate date = new AbsoluteDate(2012, 7, 1, 3, 4, 5.678, TimeScalesFactory.getUTC());
         Frame gcrf = FramesFactory.getGCRF();
@@ -4039,14 +4065,14 @@ public final class UpstreamFindings {
             Rotation with = copy.getStaticTransformTo(gcrf, t).getRotation();
             if (without.getQ0() != with.getQ0() || without.getQ1() != with.getQ1() || without.getQ2() != with.getQ2() || without.getQ3() != with.getQ3()) differ++;
         }
-        System.out.println("F290 with its parent as peer, the static transform from MOD has other bits at " + differ + " of 1000 dates");
+        System.out.println("F291 with its parent as peer, the static transform from MOD has other bits at " + differ + " of 1000 dates");
 
         var updatable = new UpdatableFrame(gcrf, new Transform(date, new Vector3D(1, 0, 0)), "updatable");
         var below = new Frame(updatable, Transform.IDENTITY, "below");
         below.setPeerCaching(gcrf, 10);
         Vector3D before = below.getTransformTo(gcrf, date).getTranslation();
         updatable.updateTransform(gcrf, updatable, new Transform(date, new Vector3D(5, 0, 0)), date);
-        System.out.println("F290 origin of a frame with a peer: " + before + "; after its parent was moved: " + below.getTransformTo(gcrf, date).getTranslation() + ", one second later "
+        System.out.println("F291 origin of a frame with a peer: " + before + "; after its parent was moved: " + below.getTransformTo(gcrf, date).getTranslation() + ", one second later "
             + below.getTransformTo(gcrf, date.shiftedBy(1)).getTranslation() + ", in the other direction " + gcrf.getTransformTo(below, date).getTranslation());
 
         for (boolean shifting : new boolean[] {false, true}) {
@@ -4055,32 +4081,32 @@ public final class UpstreamFindings {
                 : new InterpolatingTransformProvider(raw, CartesianDerivativesFilter.USE_PVA, AngularDerivativesFilter.USE_RRA, 4, 60, 10, 1e6, 1e5);
             String result;
             try { result = around.getTransform(date.shiftedBy(1000)).getTranslation().toString(); } catch (org.orekit.errors.OrekitException e) { result = e.getClass().getSimpleName() + ": " + e.getMessage(); }
-            System.out.println("F291 " + around.getClass().getSimpleName() + " around a FixedTransformProvider, 1000 s after the date of its transform: " + result);
+            System.out.println("F292 " + around.getClass().getSimpleName() + " around a FixedTransformProvider, 1000 s after the date of its transform: " + result);
         }
 
         Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
         for (double dt : new double[] {0, 60, 3000}) {
             AbsoluteDate t = date.shiftedBy(dt);
-            System.out.println("F292 velocity in ITRF " + dt + " s after the date of an orbit: Orbit.getVelocity differs from Orbit.getPVCoordinates by "
+            System.out.println("F293 velocity in ITRF " + dt + " s after the date of an orbit: Orbit.getVelocity differs from Orbit.getPVCoordinates by "
                 + Vector3D.distance(orbit.getVelocity(t, itrf), orbit.getPVCoordinates(t, itrf).getVelocity()) + " m/s");
         }
     }
 
-    /** F293 to F297: dates with derivatives. */
+    /** F294 to F298: dates with derivatives. */
     static void fieldDates() {
         TimeScales ts = DataContext.getDefault().getTimeScales();
         UTCScale utc = ts.getUTC();
         // a date that depends on a parameter
         AbsoluteDate start = new AbsoluteDate(2020, 1, 1, 0, 0, 0.0, utc);
         FieldAbsoluteDate<Gradient> date = new FieldAbsoluteDate<>(GradientField.getField(1), start).shiftedBy(Gradient.variable(1, 0, 0.0));
-        System.out.println("F293 a date later by a parameter: derivative of durationFrom " + date.durationFrom(start).getPartialDerivative(0) + "; after toFUD1Field "
+        System.out.println("F294 a date later by a parameter: derivative of durationFrom " + date.durationFrom(start).getPartialDerivative(0) + "; after toFUD1Field "
             + date.toFUD1Field().durationFrom(start).getValue().getPartialDerivative(0) + ", after toFUD2Field " + date.toFUD2Field().durationFrom(start).getValue().getPartialDerivative(0));
-        System.out.println("F294 the same date 10 s later: with shiftedBy(10) " + date.shiftedBy(10.0).durationFrom(start).getPartialDerivative(0)
+        System.out.println("F295 the same date 10 s later: with shiftedBy(10) " + date.shiftedBy(10.0).durationFrom(start).getPartialDerivative(0)
             + ", with new FieldAbsoluteDate<>(date, 10, utc) " + new FieldAbsoluteDate<>(date, 10.0, utc).durationFrom(start).getPartialDerivative(0));
         DateTimeComponents evening = new DateTimeComponents(new DateComponents(2020, 1, 1), new TimeComponents(23, 59, new TimeOffset(59L, 999_999_999_999_999_999L)));
         for (double offset : new double[] {-1e-9, 0, 1}) {
-            try { System.out.println("F295 " + evening + " and " + offset + " s: " + new DateTimeComponents(evening, offset)); }
-            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("F295 one attosecond before midnight and " + offset + " s: " + e.getMessage()); }
+            try { System.out.println("F296 " + evening + " and " + offset + " s: " + new DateTimeComponents(evening, offset)); }
+            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("F296 one attosecond before midnight and " + offset + " s: " + e.getMessage()); }
         }
         // UTC ran slower than TAI until 1972
         for (int year : new int[] {1967, 1980}) {
@@ -4088,12 +4114,12 @@ public final class UpstreamFindings {
             FieldAbsoluteDate<UnivariateDerivative1> moving = new FieldAbsoluteDate<>(UnivariateDerivative1Field.getInstance(), d).shiftedBy(new UnivariateDerivative1(0, 1));
             for (TimeScale scale : new TimeScale[] {utc, ts.getUT1(IERSConventions.IERS_2010, true)}) {
                 double h = 43200, change = scale.offsetFromTAI(d.shiftedBy(h)).subtract(scale.offsetFromTAI(d.shiftedBy(-h))).toDouble() / (2 * h);
-                System.out.printf("F296 %d-07-01, %s: derivative of the offset from TAI %.4g, by differences over a day %.4g%n", year, scale.getName(), scale.offsetFromTAI(moving).getFirstDerivative(), change);
+                System.out.printf("F297 %d-07-01, %s: derivative of the offset from TAI %.4g, by differences over a day %.4g%n", year, scale.getName(), scale.offsetFromTAI(moving).getFirstDerivative(), change);
             }
         }
         for (FieldAbsoluteDate<Binary64> end : List.of(FieldAbsoluteDate.getFutureInfinity(Binary64Field.getInstance()), FieldAbsoluteDate.getPastInfinity(Binary64Field.getInstance()))) {
-            try { System.out.println("F297 day of the year of " + end + ": " + end.getDayOfYear(utc)); }
-            catch (org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("F297 day of the year of " + end + ": " + e.getMessage()); }
+            try { System.out.println("F298 day of the year of " + end + ": " + end.getDayOfYear(utc)); }
+            catch (org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("F298 day of the year of " + end + ": " + e.getMessage()); }
         }
     }
 
@@ -4104,11 +4130,11 @@ public final class UpstreamFindings {
         KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
         var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 7, 8, 2.8, 1, 4, 0, 0);
         var again = message.factory(gcrf, itrf).createFromDrivers();
-        System.out.printf("F298 a GPS message with issues %d and %d, accuracy %.1f m, health %d and transmission date %s is made again by its factory with issues %d and %d, accuracy %.1f m, health %d and transmission date %s%n",
+        System.out.printf("F299 a GPS message with issues %d and %d, accuracy %.1f m, health %d and transmission date %s is made again by its factory with issues %d and %d, accuracy %.1f m, health %d and transmission date %s%n",
             message.getIODE(), message.getIODC(), message.getSvAccuracy(), message.getSvHealth(), message.getTransmissionTime().getDate(), again.getIODE(), again.getIODC(), again.getSvAccuracy(), again.getSvHealth(),
             again.getTransmissionTime() == null ? "null" : again.getTransmissionTime().getDate());
         try { message.factory(gcrf, itrf).getJacobianWrtParameters(); }
-        catch (NullPointerException e) { System.out.println("F298 getJacobianWrtParameters of this factory ends in: " + e); }
+        catch (NullPointerException e) { System.out.println("F299 getJacobianWrtParameters of this factory ends in: " + e); }
         // almanacs have no transmission date
         var almanac = new GPSAlmanac(DataContext.getDefault().getTimeScales(), 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "SEM", 1, 0, 0, 0);
 
@@ -4119,7 +4145,7 @@ public final class UpstreamFindings {
             gnss.resetOrbit(orbit);
             var kepler = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1));
             kepler.resetOrbit(orbit);
-            System.out.printf("F299 after resetOrbit with the orbit of the satellite %.0f s after the reference date, the satellite is %.3f km from that orbit at its date with GNSSPropagatorBuilder, %.3f km with KeplerianPropagatorBuilder%n", dt,
+            System.out.printf("F300 after resetOrbit with the orbit of the satellite %.0f s after the reference date, the satellite is %.3f km from that orbit at its date with GNSSPropagatorBuilder, %.3f km with KeplerianPropagatorBuilder%n", dt,
                 gnss.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3, kepler.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3);
         }
 
@@ -4128,7 +4154,7 @@ public final class UpstreamFindings {
             Vector3D before = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600)).getPosition(gcrf);
             builder.addImpulseManeuver(new ImpulseManeuver(new DateDetector(toe.getDate().shiftedBy(600)), new Vector3D(100, 0, 0), 300));
             SpacecraftState after = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600));
-            System.out.printf("F300 %s with an impulse of 100 m/s after 600 s: the position after 3,600 s changes by %.3f km, the mass is %.1f kg%n",
+            System.out.printf("F301 %s with an impulse of 100 m/s after 600 s: the position after 3,600 s changes by %.3f km, the mass is %.1f kg%n",
                 builder.getClass().getSimpleName(), after.getPosition(gcrf).distance(before) / 1e3, after.getMass());
         }
 
@@ -4137,7 +4163,7 @@ public final class UpstreamFindings {
             var driver = factory.getOrbitalParametersDrivers().findByName(GNSSOrbitalElementsFactory.ECCENTRICITY);
             driver.setValue(e);
             var pv = new GNSSPropagatorBuilder<>(factory).buildPropagator().propagateInEcef(toe.getDate().shiftedBy(600));
-            System.out.println("F302 the driver of the eccentricity set to " + e + " has the value " + driver.getValue() + "; 600 s later position " + pv.getPosition() + ", velocity " + pv.getVelocity());
+            System.out.println("F303 the driver of the eccentricity set to " + e + " has the value " + driver.getValue() + "; 600 s later position " + pv.getPosition() + ", velocity " + pv.getVelocity());
         }
 
         for (int kind = 0; kind < 4; kind++) {
@@ -4168,7 +4194,7 @@ public final class UpstreamFindings {
             String end = "";
             try { estimator.estimate(); } catch (IllegalStateException e) { end = String.format("the derivatives of 9 positions and velocities by an orbital parameter differ from differences by up to %.1g of their size", worst[0]); }
             catch (RuntimeException e) { end = e.toString(); }
-            System.out.println("F301 BatchLSEstimator with " + name + ": " + end);
+            System.out.println("F302 BatchLSEstimator with " + name + ": " + end);
         }
     }
 
@@ -4179,6 +4205,7 @@ public final class UpstreamFindings {
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
         separately("damagedArrays");
+        infiniteStages();
         lessCommonForces();
         sharedSolarIndices();
         empiricalAccelerations();

@@ -608,10 +608,11 @@ try MeanBatch $m "longitude - self.mean_motion()" "longitude"
 try ForcedShift $m "wz.plus(1.0)" "wz.plus(1.0 + f64::EPSILON)"
 try ForcedShift $m "x[col] = x[col] / rows[col][col];" "x[col] = x[col] * rows[col][col].inverse();"
 try ForcedShift src/measurements/partials.rs "{ e.anew() }" "{ e }"
+try ForcedShift src/measurements/partials.rs "Some(a) => e.pushed_position(a, dt)," "Some(a) => Some(e.pushed(a, dt)?.given()?.0),"
 try ForcedShift src/measurements/ellipse.rs "one / (hx2.plus(1.0) + hy2)" "(hx2.plus(1.0) + hy2).inverse()"
 try ForcedShift src/measurements/ellipse.rs "(-e2).plus(1.0).sqrt()" "((-e_cos.square()).plus(1.0) - e_sin.square()).sqrt()"
 try ForcedShift src/orbits/smooth.rs "Self { v: self.v + b, ..self }" "Self { v: self.v + b, d: self.d.map(|d| d * (1.0 + f64::EPSILON)) }"
-try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { self.extra } else { e.extra()? }" "self.extra"
+try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { Some(self.extra) } else { e.extra() }" "Some(self.extra)"
 try MeanBatch src/measurements/passage.rs "if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }" "there.after(self.steps[1])"
 try MeanBatch src/measurements/correction/atmosphere.rs "if dt == 0.0 { *satellite } else { satellite.after(dt)? }" "satellite.after(dt)?"
 try MeanBatch src/measurements/correction/atmosphere.rs "local(there.by_elements().0)" "local(there.position)"
@@ -4149,6 +4150,7 @@ try Math $m "[0x3fe62a42c0000000, 0xbe20b1be62caa3b0]" "[0x3fe62a42c0000000, 0xb
 m=src/covariance.rs
 try Partials $m "if from == to { return Some(*covariance); }" ""
 try Partials $m ".inverse().then(&at.transform(to)?).jacobian()" ".then(&at.transform(to)?).jacobian()"
+CASES="60 0"
 m=src/ccsds/ndm.rs
 try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "comment.is_empty()"
 try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "!ndm.messages.is_empty()"
@@ -4160,6 +4162,7 @@ try Ccsds $m "        out.comments(&self.comments);
 m=src/ccsds/dump.rs
 try Ccsds $m "if !value.is_nan() { self.line(key, 'n', &bits(value)); }" "self.line(key, 'n', &bits(value));"
 try Ccsds $m "(\"MESSAGE_ID\", &h.message_id)" "(\"MESSAGE_ID\", &h.message_for)"
+CASES=
 m=src/math/eigen.rs
 try ThreeBody $m "((a * q + b) / size, (b * q - a) / size)" "((a * q + b) / size, (b * q + a) / size)"
 try ThreeBody $m "((b * q + a) / size, (b - a * q) / size)" "((a + b * q) / size, (b - q * a) / size * (1.0 + f64::EPSILON))"
@@ -4477,6 +4480,10 @@ try Event $m "Positive if up && g >= 0.0 => Opposite" "Positive if up && g >= 0.
 try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Negative } else { Negative } }"
 CASES=
 try NumericalEvent $m "(history.latest, *before) = (None, f64::NAN);" "history.latest = None;"
+CASES=NRLMSISE
+m=src/atmosphere/msis.rs
+try Atmosphere $m "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-MIN_TEMP.min(gamma * s3.integral(x)));" "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-(gamma * s3.integral(x)));"
+try Atmosphere $m "let x = self.zeta(alt, ZN3[0]) / span;" "let x = self.zeta(alt.max(0.0), ZN3[0]) / span;"
 unset CASES
 m=src/frames/accelerated.rs
 try FrameTree $m "psi + psi_planets" "psi_planets + epsilon_planets"
