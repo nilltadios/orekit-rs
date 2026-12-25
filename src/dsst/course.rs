@@ -75,7 +75,8 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
 impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
-        if y[6] <= 0.0 { self.lost = true; return [f64::NAN; N]; }
+        self.lost |= y[6] <= 0.0;
+        if self.lost { return [f64::NAN; N]; }
         let Some(equations) = &mut self.equations else { return self.motion.slope(t, y) };
         let date = self.motion.start.shifted(t);
         let rates = self.motion.averaged.rates(date, &first(y));
@@ -93,7 +94,8 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     fn events(&self) -> Vec<Event> { self.watched.iter().flat_map(|w| w.watching.events()).collect() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.ask(t, y, |w, there, a| w.switch(event, t, there, a)).unwrap_or(f64::NAN) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.sign(event, t, there, a))? }
-    fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.max_check(event, t, there, a)) }
+    /// Without an orbit the propagation fails, so there is nothing more to look for.
+    fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.max_check(event, t, there, a)).or(Some(f64::INFINITY)) }
     fn respond(&mut self, event: &Occurrence, _: &[f64; N], action: Action) -> Action {
         let Some(w) = &mut self.watched else { return action };
         let action = w.watching.respond(event.event, event.t, event.increasing);

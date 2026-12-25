@@ -20,14 +20,12 @@ import org.orekit.time.*;
 
 /**
  * Compares mean elements with event detectors, impulses and other changes of the state, and with other equations beside them, with Orekit's DSST, bit for bit: events, states on the way and at the end.
- * Arguments: number of cases for each set of forces and, if wanted, parts of their names, separated by commas. With -Dcase=7 only that case, with Orekit's errors.
+ * Arguments: number of cases for each set of forces and, if wanted, parts of their names, separated by commas, and last of all, as in kind=footprint, one kind of detectors that all have then. With -Dcase=7 only that case, with Orekit's errors.
  */
 public final class MeanEventsParity {
     static final List<String> FORCES = List.of("two bodies", "zonal 4", "J2 squared", "tesseral 4x4", "Moon", "Harris-Priester drag", "all 3x3");
     /** How many additional numbers there are, and with how many the equations change the mean elements too. */
     static final int OWN = 3;
-    /** With -Dkind=footprint only detectors of that kind. */
-    static final String KIND = System.getProperty("kind");
 
     /** Made up. */
     static double[] rates(double[] y, boolean pushes) {
@@ -35,7 +33,7 @@ public final class MeanEventsParity {
         rates[7] = 1e-3 * y[0] * FastMath.sin(y[5]);
         rates[8] = 1e-6 * y[7] - 1e-5 * y[1] * y[8];
         rates[9] = y[6] * y[4];
-        if (pushes) { rates[0] = 1e-3 * y[2]; rates[1] = 1e-12 * y[9]; rates[5] = 1e-9 * y[4]; rates[6] = -1e-6 * y[6]; }
+        if (pushes) { rates[0] = 1e-3 * y[2]; rates[1] = 1e-12 * y[9]; rates[5] = 1e-9 * y[4]; rates[6] = -3e-3; }
         return rates;
     }
 
@@ -62,7 +60,7 @@ public final class MeanEventsParity {
         synchronized void bad(String text) { if (bad++ == 0) first = text; if (EventParity.VERBOSE) System.out.println(text); }
     }
 
-    static void one(Tools t, MeanElementsParity.World world, String name, long seed, Count n, String title) throws Exception {
+    static void one(Tools t, MeanElementsParity.World world, String name, String only, long seed, Count n, String title) throws Exception {
         SplittableRandom r = new SplittableRandom(seed);
         Mean start = MeanElementsParity.random(r, EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)));
         double span = (r.nextInt(3) == 0 ? -1 : 1) * (5000 + (r.nextInt(3) == 0 ? 400000 : 90000) * r.nextDouble());
@@ -79,7 +77,7 @@ public final class MeanEventsParity {
         List<Tied> ties = new ArrayList<>();
         for (int i = r.nextInt(12) == 0 ? 0 : 1 + r.nextInt(3); i > 0; i--) {
             String kind;
-            do kind = KIND != null ? KIND : r.nextInt(3) > 0 ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new World(r, seen, others, null, null, null, null, null), all); while (kind.equals("later or earlier"));
+            do kind = only != null ? only : r.nextInt(3) > 0 ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new World(r, seen, others, null, null, null, null, null), all); while (kind.equals("later or earlier"));
             ties.add(ImpulseParity.tied(r, EventParity.gcrf, calm ? 4 : 6, seen, others, start.date(), job.end(), kind));
             if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = ImpulseParity.tied(r, EventParity.gcrf, 4, seen, others, start.date(), job.end(), kind); ties.add(new Tied(a.kind(), a.asked(), b.effect(), b.how(), b.add(), b.mass(), b.isp(), b.cost(), b.law())); }
         }
@@ -150,7 +148,8 @@ public final class MeanEventsParity {
 
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 150, only = EventParity.ONE;
-        String titles = String.join(" ", args).replaceFirst("\\S+ ?", "");
+        List<String> parts = new ArrayList<>(List.of(String.join(" ", args).replaceFirst("\\S+ ?", "").split(",")));
+        String kind = parts.getLast().startsWith("kind=") ? parts.removeLast().substring(5) : null;
         var data = Setup.orekitData();
         EventParity.frames();
         EventParity.epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, TimeScalesFactory.getUTC());
@@ -163,11 +162,11 @@ public final class MeanEventsParity {
             var t = new Tools(ctx, planets, List.of());
             var world = new MeanElementsParity.World(EventParity.epoch, EventParity.itrf, EventParity.earth, planets, null, new org.orekit.models.earth.atmosphere.HarrisPriester(EventParity.sun, EventParity.earth), null);
             for (String name : FORCES) {
-                if (Arrays.stream(titles.split(",")).noneMatch(name::contains)) continue;
+                if (!parts.isEmpty() && parts.stream().noneMatch(name::contains)) continue;
                 compared = true;
                 Count n = new Count();
                 IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
-                    try { one(t, world, name, 1_000_003L * name.hashCode() + i, n, "case " + i); }
+                    try { one(t, world, name, kind, 1_000_003L * name.hashCode() + i, n, "case " + i); }
                     catch (Exception | Error e) { synchronized (n) { if (n.first == null) e.printStackTrace(); } n.bad("case " + i + ": " + e); }
                 });
                 bad += n.bad;
@@ -175,7 +174,7 @@ public final class MeanEventsParity {
                     name, n.cases, n.failed, n.stops, n.beside, n.events, n.changes, n.refused, n.endless, (double) n.java / n.rust, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
         }
-        if (!compared) throw new IllegalArgumentException("no title is one of " + titles);
+        if (!compared) throw new IllegalArgumentException("no title is one of " + parts);
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
         System.exit(bad == 0 ? 0 : 1);
     }

@@ -74,6 +74,11 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
   [[ $test == MeanEvents ]] && cases="60 zonal,Moon,tesseral"
+  # detectors with a memory, and those whose checks depend on the period
+  [[ $test == MeanEvents && $2 == *"watching.restart"* ]] && cases="600 two bodies,kind=turn while enabled"
+  [[ $test == MeanEvents && $2 == *"elements[0]"* ]] && cases="300 two bodies,kind=adjustable interval"
+  # a mass that becomes negative
+  [[ $test == MeanEvents && $2 == *"y[6] <="* ]] && cases="400 two bodies"
   [[ $test == MeanForces ]] && cases="12 trends,pieces,drifts of GRGS"
   [[ $test == MeanForces && $1 =~ push ]] && cases="12 NRLMSISE-00 drag"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
@@ -575,7 +580,7 @@ try MeanEstimation $m "Parameter::Attraction(_) => (4294967296.0, 0.0)" "Paramet
 try MeanEstimation src/dsst.rs "if parameter == Parameter::Attraction(*body) { *gm = value; }" "let _ = (&body, &gm);"
 try MeanEstimation src/dsst/surface.rs "(Parameter::CentralAttraction, _) => self.force.mu = value," "(Parameter::CentralAttraction, _) => (),"
 few="30 extended: all 4x4 of other attraction with parameters"
-try MeanEstimation src/dsst.rs "begin(Averaged::with(forces, Some(forces.mu), date, state), given" "begin(Averaged::with(forces, None, date, state), given"
+try MeanEstimation src/dsst.rs "starting(Averaged::with(forces, Some(forces.mu), date, state)" "starting(Averaged::with(forces, None, date, state)"
 few="10 sunlight with parameters"
 few="30 extended: all 6x6"
 try MeanEstimation $m "if elements[0] < 0.0 { elements[0] = 0.0; }" ""
@@ -689,7 +694,7 @@ try MeanEvents $m "orbit = converted(averaged, new.date, orbit, new.mass, SEARCH
 try MeanEvents $m "for (s, r) in slope.iter_mut().zip(rates) { *s += r; }" "slope[..7].copy_from_slice(&rates);"
 try MeanEvents $m "w.watching.restart();" ""
 try MeanEvents $m "Some(elements[0])))" "None))"
-try MeanEvents $m "if y[6] <= 0.0 {" "if false {"
+try MeanEvents $m "self.lost |= y[6] <= 0.0;" ""
 try MeanEvents $m "w.effects[event.event].is_none()" "false"
 m=src/dsst/osculating.rs
 try MeanEvents $m "if self.forward || date < self.from { &self.now }" "if self.forward || date <= self.from { &self.now }"
