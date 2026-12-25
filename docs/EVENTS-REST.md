@@ -4,7 +4,7 @@ The six changes on `events-rest` start at `cloud-all` commit `2a17c00`. The refe
 
 | Commit | Change | Direct comparisons with Orekit | Differences |
 | --- | --- | ---: | ---: |
-| 4085808 | Extrema of angular separation | 20,000 | 0 |
+| 4085808 | Extrema of angular separation, including opposition added in 765d50a | 20,001 | 0 |
 | 60a800d | ITU-R P.834 in elevation, masks and night | 20,000 | 0 |
 | 61014e8 | Polygonal regions including holes, viewed from the satellite and from the ground | 20,000 each | 0 |
 | 9b075ee | Eclipses by other planets | 20,000 | 0 |
@@ -23,10 +23,13 @@ Propagation tests are separate and include searches in both directions and searc
 - The Java-only reproduction `tools/java.sh UpstreamFindings zeroApsideInterval` shows four identical dates and intervals, all zero. See NEW-1 in [the findings](UPSTREAM-FINDINGS.md). Rust reports failure at that date. The comparison checks the date too.
 - Repeating the boundary checks gave 486 periapsis searches with 2,649 events and 482 apoapsis searches with 2,296 events. All agreed, including two stalled periapsis searches. The slow apoapsis case advanced by 211 attoseconds per check and finished normally.
 
+- MagneticParity, BodyParity, BodyFramesParity, FieldOfViewParity and GeometryParity passed with zero differences.
+- At 765d50a the clean tests passed for 20,001 angular samples and 401 slope searches. Repeating the two missed mutations caught one difference each, at opposition and just before a decreasing crossing.
+
 ## In progress
 
-- The comparisons of related modules are running.
-- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. The first runs with correct arguments missed the reversed rate near angular opposition and a small change to the slope filter at a decreasing crossing. Both need additional cases and repeat checks. Run deliberate errors only in a clean checkout.
+- FreeEventParity and KeplerParity are pending.
+- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. The first `tools/check-event-tests.sh` run caught 14 of 16. The slope filter now catches its error. Losing an enabling filter reset went undetected with the expanded detector list in NumericalEventParity 8000 5. This needs a regression case. Run deliberate errors only in a clean checkout.
 
 ## Scope
 
