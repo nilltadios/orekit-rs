@@ -17,9 +17,10 @@ Propagation tests are separate and include searches in both directions and searc
 
 ## Completed checks
 
-- The release build at c15228e passed. All 171 Rust tests passed, including the zero-interval regression test. Clippy completed with 32 warnings on unchanged lines.
+- The release build at 2a2dbb9 passed. All 171 Rust tests passed, including the zero-interval regression test. Clippy completed with 32 warnings on unchanged lines.
 - EventParity compared 23,312 searches with 75,295 events, 7,934 searches starting or ending at an event and 2,881 tangent cases. It reported 5,048 stops, 61 failures on both sides and three cases left out for attitude by the existing harness. Zero differences. The separate adjustable-interval driver comparison had 10,000 cases, 154 refused by both sides, 14,167 events and zero differences. All 250 additional handler cases agreed.
 - NumericalEventParity with the 100 extra impulse checks at 4efd071 compared 1,098 propagations with 955 manoeuvres and 2,476 events. Both sides stopped 311 times and failed 20 times. No differences.
+- The clean run of `NumericalEventParity 8000 5` compared 8,091 propagations with 7,146 manoeuvres and 19,453 events. Both sides stopped 2,349 times and failed 150 times. Zero differences.
 - The Java-only reproduction `tools/java.sh UpstreamFindings zeroApsideInterval` shows four identical dates and intervals, all zero. See NEW-1 in [the findings](UPSTREAM-FINDINGS.md). Rust reports failure at that date. The comparison checks the date too.
 - Repeating the boundary checks gave 486 periapsis searches with 2,649 events and 482 apoapsis searches with 2,296 events. All agreed, including two stalled periapsis searches. The slow apoapsis case advanced by 211 attoseconds per check and finished normally.
 - KeplerParity, MagneticParity, BodyParity, BodyFramesParity, FieldOfViewParity and GeometryParity passed with zero differences.
