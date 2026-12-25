@@ -300,11 +300,12 @@ final class FieldOrbitCases {
         double[] x = new double[GIVEN * kind.size];
         double slope = Math.pow(10, c.uniform(-6, 1));
         boolean still = i % 11 == 0, whole = i % 5 == 0;
+        int signs = c.random.nextInt(4);
         for (int j = 0; j < GIVEN; j++) for (int s = 0; s < kind.size; s++) {
             double size = (Math.abs(v[j]) + (j == 27 ? 0 : 1e-3)) * slope;
             // the time and what both dates are shifted by may have no derivatives
             boolean none = still || j >= 27 && i % 3 == 0 || !whole && c.random.nextInt(6) == 0;
-            x[j * kind.size + s] = s == 0 ? v[j] : none ? 0.0 : c.uniform(-size, size);
+            x[j * kind.size + s] = s == 0 ? v[j] : none ? switch (signs) { case 0 -> -0.0; case 1 -> pick(0.0, -0.0); default -> 0.0; } : c.uniform(-size, size);
         }
         return x;
     }
