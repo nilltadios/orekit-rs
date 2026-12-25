@@ -152,8 +152,8 @@ text = open(path).read()
 if text.count(old) != 1: sys.exit(1)
 open(path, "w").write(text.replace(old, os.environ["NEW"]))
 PY
-  if ! SKIP_JAVA=1 tools/build.sh --lib >/dev/null 2>&1; then echo "NO BUILD $1: $3"; missed=1
-  elif compare $test "$cases"; then echo "CAUGHT $test, $result | $1: $3"
+  if ! built=$(SKIP_JAVA=1 tools/build.sh --lib 2>&1); then echo "NO BUILD $1: $3"; tail -n 8 <<<"$built"; missed=1
+  elif compare $test $cases; then echo "CAUGHT $test, $result | $1: $3"
   else echo "MISSED $test, $result | $1: $3"; missed=1; fi
   git checkout -q -- "$1"
 }
