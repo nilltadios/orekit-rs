@@ -180,7 +180,7 @@ public final class UpstreamFindings {
             + "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 3 0 9e-7 0 20000101.0000 20100101.0000\n";
         for (int year : new int[] {2004, 2006}) {
             var now = gravity(text).onDate(new AbsoluteDate(year, 1, 1, TimeScalesFactory.getTT()));
-            System.out.println("NEW-2 in " + year + " C20 = " + now.getRawCnm(2, 0) + ", C30 = " + now.getRawCnm(3, 0));
+            System.out.println("F338 in " + year + " C20 = " + now.getRawCnm(2, 0) + ", C30 = " + now.getRawCnm(3, 0));
         }
     }
 
@@ -189,7 +189,7 @@ public final class UpstreamFindings {
         String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
         String c20 = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 2 0 -4.9e-4 0 20100101.0000 20150101.0000\n", c30 = "gfct 3 0 9e-7 0 20000101.0000 20150101.0000\n";
         for (String body : new String[] {c30 + c20, c20 + c30}) {
-            String what = "NEW-3 C30 in 2004, its line " + (body.endsWith(c30) ? "after" : "before") + " those of C20: ";
+            String what = "F339 C30 in 2004, its line " + (body.endsWith(c30) ? "after" : "before") + " those of C20: ";
             try { System.out.println(what + gravity(head + body).onDate(new AbsoluteDate(2004, 1, 1, TimeScalesFactory.getTT())).getRawCnm(3, 0)); }
             catch (RuntimeException e) { System.out.println(what + e); }
         }
@@ -200,7 +200,7 @@ public final class UpstreamFindings {
         String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
         String first = "gfct 2 0 1e-6 0 19810101.0000 20030101.0000\n", second = "gfct 2 0 2e-6 0 20030101.0000 20130101.0000\n", c30 = "gfct 3 0 3e-6 0 19900101.0000 20030101.0000\n";
         for (String body : new String[] {first + second, c30 + first + second, first + second + c30, first, first + c30}) {
-            String what = "NEW-4 C20 in 2008, given until " + (body.contains(second) ? "2013" : "2003") + ", " + (!body.contains(c30) ? "without C30" : "the line of C30 " + (body.endsWith(c30) ? "last" : "first")) + ": ";
+            String what = "F340 C20 in 2008, given until " + (body.contains(second) ? "2013" : "2003") + ", " + (!body.contains(c30) ? "without C30" : "the line of C30 " + (body.endsWith(c30) ? "last" : "first")) + ": ";
             try { System.out.println(what + gravity(head + body).onDate(new AbsoluteDate(2008, 6, 1, TimeScalesFactory.getTT())).getRawCnm(2, 0)); }
             catch (RuntimeException e) { System.out.println(what + e); }
         }
@@ -225,7 +225,7 @@ public final class UpstreamFindings {
             files.put(new ICGEMFormatReader("x", missing), icgem);
             files.put(new EGMFormatReader("x", missing), egm);
             files.forEach((reader, text) -> {
-                String what = "NEW-1 " + reader.getClass().getSimpleName() + ", missing coefficients " + (missing ? "allowed" : "refused") + ", C31 given as C13: ";
+                String what = "F337 " + reader.getClass().getSimpleName() + ", missing coefficients " + (missing ? "allowed" : "refused") + ", C31 given as C13: ";
                 try {
                     reader.loadData(new java.io.ByteArrayInputStream(text.toString().getBytes()), "x");
                     System.out.println(what + reader.getProvider(true, 3, 3).onDate(AbsoluteDate.J2000_EPOCH).getRawCnm(3, 1));
