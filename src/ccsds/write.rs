@@ -1,11 +1,12 @@
 //! Writes messages as `KEY = value` text or as XML, byte for byte like Orekit's writers.
 use super::block::{Block, Type, Value};
 use super::odm::User;
-use super::token::{scale, Format, Outcome};
+use super::times::{Clock, Counter, Times};
+use super::token::{Format, Outcome};
 use crate::units;
 use super::Header;
 use crate::ephemeris::{decimal, push_number};
-use crate::time::{DateTime, Epoch, Scale, Utc};
+use crate::time::{DateTime, Epoch};
 use std::fmt::Write;
 
 /// How a message is written.
@@ -28,11 +29,11 @@ pub struct Writer<'u> {
     style: Style,
     /// Keys of the text format are padded to this width, which depends on the kind of message.
     width: usize,
-    utc: &'u Utc,
-    /// Dates are written in this one, which is UTC until the first metadata.
-    scale: Scale<'u>,
-    /// EPOCH_TZERO, once it is known.
-    origin: Option<Epoch>,
+    times: Times<'u>,
+    /// Dates are written with this one, which has UTC until the first metadata.
+    clock: Clock<'u>,
+    /// Whether the key EPOCH may have a number of seconds from the date of the mission.
+    counted: bool,
     /// Names of the open sections, empty where the text format has no lines for them.
     sections: Vec<&'static str>,
     /// Whether the root element names its schema.
@@ -46,9 +47,10 @@ const SCHEMA: &str = " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" \
 const BLANKS: &str = "                                        ";
 
 impl<'u> Writer<'u> {
-    pub fn new(style: Style, utc: &'u Utc) -> Self {
+    pub fn new(style: Style, times: impl Into<Times<'u>>) -> Self {
+        let times = times.into();
         let text = if style.xml { "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" } else { "" };
-        Self { text: text.into(), style, width: 0, utc, scale: Scale::Utc(utc), origin: None, sections: Vec::new(), schema: true, problem: None }
+        Self { text: text.into(), style, width: 0, times, clock: Clock::utc(times.utc), counted: false, sections: Vec::new(), schema: true, problem: None }
     }
 
     /// The text so far, which is then empty.
@@ -64,7 +66,7 @@ impl<'u> Writer<'u> {
         let created = h.creation_date.ok_or("the message has no CREATION_DATE")?;
         h.check_versions(format)?;
         self.text.reserve(if self.style.xml { 4 * room } else { room });
-        (self.width, self.scale, self.origin) = (width, Scale::Utc(self.utc), None);
+        (self.width, self.clock, self.counted) = (width, Clock::utc(self.times.utc), matches!(format.root, "oem" | "aem" | "apm"));
         let version = (h.version * 10.0).round() / 10.0;
         if self.style.xml {
             self.indent();
@@ -125,7 +127,13 @@ impl<'u> Writer<'u> {
     }
 
     /// Dates are given in this time system from here on, or as times from the origin.
-    pub fn time_system(&mut self, name: &str, origin: Option<Epoch>) { (self.scale, self.origin) = (scale(name, self.utc), origin); }
+    pub fn time_system(&mut self, name: &str, origin: Option<Epoch>, counter: Counter) -> Outcome {
+        self.clock = self.times.clock(name, origin, counter)?;
+        Ok(())
+    }
+
+    /// The same with the date of the mission as the origin.
+    pub fn mission_time(&mut self, name: &str) -> Outcome { self.time_system(name, self.times.mission, Counter::PLAIN) }
 
     fn indent(&mut self) {
         let mut n = 2 * self.sections.len();
@@ -199,8 +207,8 @@ impl<'u> Writer<'u> {
     pub fn date(&mut self, key: &str, date: Option<Epoch>) {
         let Some(date) = date else { return };
         // these are never given as a time from the origin
-        let calendar = key == "EPOCH_TZERO" || key.ends_with("EPOCH") && key != "OD_EPOCH";
-        self.leaf(key, "", |out| if calendar { push_date(&mut out.text, out.scale, date) } else { out.push_date(date) });
+        let calendar = match key { "EPOCH_TZERO" | "MAN_EPOCH_START" => true, "OD_EPOCH" => false, "EPOCH" => !self.counted, _ => key.ends_with("EPOCH") };
+        self.leaf(key, "", |out| if calendar { out.push_calendar(date) } else { out.push_date(date) });
     }
 
     /// A number that was already converted to its unit.
@@ -214,15 +222,18 @@ impl<'u> Writer<'u> {
     }
 
     pub fn push_date(&mut self, date: Epoch) {
-        if let Some(offset) = self.origin.map(|o| date.since(o)) && offset.abs() <= self.style.offset { return push_number(&mut self.text, offset); }
+        if let Some(offset) = self.clock.since_origin(date) && offset.abs() <= self.style.offset { return push_number(&mut self.text, offset); }
         self.push_calendar(date);
     }
 
-    pub fn push_calendar(&mut self, date: Epoch) { push_date(&mut self.text, self.scale, date); }
+    pub fn push_calendar(&mut self, date: Epoch) { push_date(&mut self.text, self.clock.components(date)); }
+
+    /// What the clock of the time system shows, as a number.
+    pub fn push_shown(&mut self, date: Epoch) { push_number(&mut self.text, self.clock.shown(date).unwrap_or(f64::NAN)); }
 
     /// The date of a manoeuvre in an OCM, for which Orekit rounds the seconds to a double.
     pub fn push_rounded(&mut self, date: Epoch) {
-        let DateTime { date, hour, minute, second } = self.scale.to_date_time(date);
+        let DateTime { date, hour, minute, second } = self.clock.components(date);
         let second = Some(second.to_f64()).filter(|s| *s >= 1.0e-15).unwrap_or(0.0);
         let text = second.to_string();
         let _ = write!(self.text, "{:04}-{:02}-{:02}T{hour:02}:{minute:02}:{}{text}{}", date.year, date.month, date.day,
@@ -293,8 +304,7 @@ impl<'u> Writer<'u> {
 pub fn push_value(out: &mut String, v: f64) { if v.is_nan() { out.push_str("null") } else { push_number(out, v) } }
 
 /// All decimals of the seconds without the final zeros, but at least three.
-pub fn push_date(out: &mut String, scale: Scale, date: Epoch) {
-    let DateTime { date, hour, minute, second } = scale.to_date_time(date);
+pub fn push_date(out: &mut String, DateTime { date, hour, minute, second }: DateTime) {
     if !(0..10000).contains(&date.year) {
         let _ = write!(out, "{:04}", date.year);
     } else { push_digits(out, date.year as u64, 4); }

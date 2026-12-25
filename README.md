@@ -49,14 +49,16 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Numbers with derivatives by any number of parameters (`Gradient`), by one variable (`UnivariateDerivative1` and `2`), or by both (`FieldUnivariateDerivative1` and `2`), all their functions with the bits of Hipparchus | `src/math/scalar.rs`, `src/math/gradient.rs` | `FieldTimeParity` |
 | Dates with such derivatives (`FieldAbsoluteDate`), all time scales at them, also GLONASS and those that a clock keeps, calendars, Julian dates, sidereal time, the arguments of nutation, UT1, the pole and the length of the day | `src/time/field.rs`, `src/time/field_scales.rs`, `src/frames/sidereal.rs`, `src/frames/eop/field.rs` | `FieldTimeParity` |
 | Interpolation in time with such derivatives: the choice of samples, polynomials through values and their rates, pairs of things at the same date | `src/time/interpolation.rs`, `src/math/hermite.rs` | `FieldTimeParity` |
+| Coordinates with such derivatives, at dates that have them too: position, velocity and acceleration (`FieldPVCoordinates`), rotations with their rate and acceleration (`FieldAngularCoordinates`), places in frames (`FieldAbsolutePVCoordinates`); shifts, sums, products, inverses, interpolation | `src/coordinates.rs`, `src/coordinates`, `src/math/field_vector.rs`, `src/math/field_rotation.rs` | `FieldOrbitParity` |
+| Orbits with such derivatives in Cartesian, Keplerian, circular and equinoctial elements with all kinds of angles, also hyperbolas; the rates of the elements, shifts, conversions, Jacobians, interpolation; values that change at dates (`FieldTimeSpanMap`) | `src/orbits/field.rs`, `src/orbits/field`, `src/time/spans.rs` | `FieldOrbitParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010), with their plate and after earthquakes; BLQ files | `src/displacement` | `DisplacementParity` |
 | Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
 | Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target, ways between two places, manoeuvres along circles, lines and drops, orbits around the target | `src/relative` | `RelativeMotionParity` |
 | Optimal low thrust by adjoint equations: costs of time, energy and fuel, shooting for a wanted state; Lambert transfers corrected for any forces | `src/control` | `ControlParity` |
-| SP3 precise orbits and clocks, read, joined and written | `src/sp3.rs` | `Sp3Parity` |
-| Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity` |
-| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; OCM states as coordinates | `src/ccsds` | `CcsdsParity` |
+| SP3 precise orbits and clocks, read, joined and written, also in any frame of a tree | `src/sp3.rs`, `src/ephemeris/frames.rs` | `Sp3Parity`, `EphemerisFramesParity` |
+| Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points, also in any frame of a tree; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity`, `EphemerisFramesParity` |
+| CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; states and orbits between the lines of an OCM; all time systems, also dates that count from that of a mission; frames and centers by name as frames of a tree, and states, orbits, attitudes and covariances of messages in any other one | `src/ccsds`, `src/covariance/frames.rs`, `src/ephemeris/frames.rs` | `CcsdsFramesParity`, `CcsdsParity`, `MessageTimesParity`, `OcmStatesParity` |
 | GLONASS almanacs (`GLONASSAnalyticalPropagator`), Intelsat's eleven elements, and mean elements by Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST (package `conversion.averaging`) | `src/analytical` | `AlmanacParity` |
 | Orbit models fitted to states of another one: two-body motion, Brouwer-Lyddane (also its M2), Eckstein-Hechler, DSST, numerical propagation and two-line elements (also their drag term), by finite differences (`FiniteDifferencePropagatorConverter`) or with integrated derivatives (`JacobianPropagatorConverter`); mean elements by least squares with Brouwer-Lyddane, Eckstein-Hechler, SGP4 and SDP4, and DSST (`LeastSquaresConverter`) | `src/conversion.rs`, `src/conversion`, `src/tle/changing.rs` | `ConversionParity`, `LeastSquaresMeanParity` |
 | Messages and almanacs of navigation satellites as parameters with names, scales and limits (`GNSSOrbitalElementsFactory`): changed one by one, made again, with elements from an orbit or for a state with the corrections kept, and fitted to states of another trajectory by finite differences with any choice of free elements, corrections, clock terms and reference time (`GNSSPropagatorBuilder` with `FiniteDifferencePropagatorConverter`) | `src/gnss/factory.rs`, `src/conversion/navigation.rs` | `GnssFitParity` |
@@ -108,8 +110,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Files by name in data folders, ZIP archives and `.gz`, `.Z` and Hatanaka files; leap seconds and Earth orientation from all files of a data folder | `src/data.rs`, `src/inflate.rs` | `DataParity` |
 
 Everything else in Orekit is **not** ported: accelerations
-in the analytical models, frames by their
-CCSDS names, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
+in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
 shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames for dates with derivatives, frames of the user in propagation, events and files (`frames::Tree` converts what goes in and comes out), most file
 formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of view that are not regular as events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
@@ -142,7 +143,7 @@ Kept orbits have no attitude of their own but in tables, no matrices or addition
 two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.
 
-Dates and time scales have derivatives (`FieldAbsoluteDate`), but orbits, coordinates, frames and propagators that take such dates are missing. Offsets of UTC before 1972 have no derivatives, as in Orekit (F297 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
+Dates, time scales, coordinates and orbits have derivatives (`FieldAbsoluteDate`, `FieldPVCoordinates`, `FieldOrbit`), but frames, propagators and events that take them are missing. Orbits and places with derivatives therefore stay in their own frame: another one is refused with a clear error (`FrameError`). Offsets of UTC before 1972 have no derivatives, as in Orekit (F297 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
 Relative motion has no versions with derivatives. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
 
 Not ported from the models of the Earth's environment: versions with derivatives, except for the density (which drag uses where Orekit does, see F226) and for the delays below.
@@ -175,20 +176,19 @@ in a unit is a multiplication, as in Orekit: `2.5m` is 10 m. `.Z` files made wit
 
 In the delays with derivatives, coefficients and delays at zenith from grids of VMF are constants for one place and date, as in Orekit.
 
-Limits of the ephemeris files: an OEM in one of the time systems GMST, MET, MRT, SCLK or UT1, or with units other than
-km and s, is refused. States can be converted to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME around the Earth, and from the
-Earth-fixed frame of CPF and STK files; from any other frame, including the ITRF versions named in an OEM, conversion is refused and
-states are given in the frame of the file only. Files where Orekit skips or invents data without a message are
-refused too: OEM segments without states, incomplete covariances and state vectors, CPF lines that are unknown or in the
-wrong place, STK files whose number of points is not the announced one, IIRV with a wrong checksum, an unfinished vector or settings that change.
+Limits of the ephemeris files: states can be converted without a frame tree to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME
+around the Earth, and from the Earth-fixed frame of CPF and STK files; from any frame that an OEM, CPF, STK file, IIRV or SP3 file names, a tree converts them to any other one (`Track::placed`, `Sp3::placed`).
+Orekit has no frame for the mean equator of B1950 and the systems for JPL in an IIRV. Units in XML may be any that fit, as `m` for `km`; lines of text have none, and are in km and s. Damaged files are read as Orekit reads them:
+an OEM without some of its numbers in XML (NaN), covariances without all rows (left out), CPF lines that are unknown or in the wrong place (skipped), STK files with more or fewer points than announced, IIRV lines
+with a wrong checksum (skipped) and vectors with another type, source or originator (`Iirv::others`). Still refused: state vectors without a date, an empty covariance in XML (`null` in Orekit), and an OEM that ends after metadata, where Orekit stops with a `NullPointerException`.
 
-Limits of the other CCSDS messages: the time systems GMST, MET, MRT, SCLK and UT1 are refused. Frames and centres are given
-by name, and attitudes from the outer frame that a message names; nothing is converted. States of an OCM become coordinates only if they are Cartesian, Keplerian or
-equinoctial, and there is no interpolation between them. Attitudes of an ACM are those of the line before, turned on with its rate, and
-NaN without rates (F126 in `docs/UPSTREAM-FINDINGS.md`). Refused, although Orekit reads them with data missing, repeated or made up: messages without
-data; TDM, AEM, OCM and ACM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
-incomplete attitudes in an AEM; APM without `EPOCH`; CDM without `MISS_DISTANCE` or with user-defined parameters in several objects;
-keys after the first line of a table in an OCM or ACM; ACM with manoeuvres without `MAN_BEGIN_TIME`, incomplete moments of inertia or more columns than announced. A message without `CREATION_DATE` cannot be written, where
+Limits of the other CCSDS messages: dates in UT1 and GMST need Earth orientation data, and those in MET, MRT and SCLK the date of the mission, except in OCM and ACM, which have `EPOCH_TZERO` (`Times`; TDM and CDM have none, as in Orekit). Messages in the clock of a satellite are not read as they were written, just as in Orekit (F330). Frames and centres are given
+by name, and attitudes from the outer frame that a message names; `Names` makes frames of a tree from the names, always the same one for the same names, and converts. ICRF alone, MCI and other
+centres than the Earth need an ephemeris. States of an OCM become coordinates, with interpolation between them, only if they are Cartesian, Keplerian,
+equinoctial or geodetic (`Ocm::orbits`); Orekit cannot convert other elements either. Geodetic ones need the ellipsoid of the body, which Orekit forgets if the last trajectory has other elements (F332). Attitudes of an ACM are those of the line before, turned on with its rate, and
+NaN without rates (F126 in `docs/UPSTREAM-FINDINGS.md`). Messages with missing or repeated parts
+are read as Orekit reads them: parts without end are left out, a missing `MISS_DISTANCE`, `MAN_BEGIN_TIME` or moment of inertia is 0, and manoeuvres of an APM segment are also in those after it; the start of each source file lists what happens.
+Still refused, because Orekit's result cannot be used: times that are NaN, APM and attitudes without `EPOCH`, CDM without objects, OCM and ACM without metadata, a TDM segment whose data end twice (metadata and data `null` in Orekit), an AEM segment with an end of data but no start (F333), and keys that change the columns of a table in an OCM or ACM after its first line. A message without `CREATION_DATE` cannot be written, where
 Orekit puts in the present time, nor XML with `&` or `<` in a text, which Orekit does not escape. Writing does not keep all of a message, just as in Orekit (F85).
 Messages written piece by piece, or from other files, copy what Orekit does wrong there (F248 to F251): XML of a streamed OCM is not valid, and its dates are in UTC. Header and metadata come from a message with `CREATION_DATE`; an OCM has one kind
 of elements, not those that Orekit does not support either, and orbital elements only in the frames by name that do not turn.
@@ -216,7 +216,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustFrameTree`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustFreeMotion`, `RustTessellation`, `RustGeometry`, `RustWalker`, `RustShapes`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustGuidance`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustFlights`, `RustMatrices`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGnssFactory`, `RustGround`,
-`RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
+`RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustNames`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
@@ -305,6 +305,9 @@ satellites by `EventBench`, those of CCSDS messages (the best of at least ten ru
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 4.5 against 1.9 ms for passes),
 because it evaluates 1,312 nutation terms at every date it needs. Searches for events look for sign changes with interpolated frames and compute exact ones only around
 events and where a sign is in doubt, which gives the same bits. Use `fast` unless matching bits matter.
+
+Orbits with derivatives (on a shared Xeon, 1 thread, printed by `FieldOrbitParity`): everything the comparison asks of one orbit, with its conversions, shifts and Jacobians, takes 166 us in Orekit and 20 us in Rust without parameters, 345 and
+98 us with six, 640 and 296 us with twenty; interpolation between four orbits 39 and 10 us with six.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 

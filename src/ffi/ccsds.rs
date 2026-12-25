@@ -1,26 +1,32 @@
 //! CCSDS messages.
 use super::Context;
-use super::ephemeris::Kind;
-use crate::ccsds::{Defaults, Dump, File, Motion, Style, ROOTS};
+use super::ephemeris::{copy_text, Kind};
+use crate::ccsds::{Defaults, Dump, File, Motion, Style, Times, ROOTS};
+use crate::ellipsoid::Ellipsoid;
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
+/// What the dates of messages need, with the date of the mission, if there is one.
+pub(super) fn ellipsoid(radius: f64, flattening: f64) -> Option<Ellipsoid> { (!radius.is_nan()).then_some(Ellipsoid { radius, flattening }) }
+
+pub(super) fn times<'a>(ctx: &'a Context, mission: Option<&Epoch>) -> Times<'a> { Times { mission: mission.copied(), ..(&ctx.earth).into() } }
+
 /// Text or an error message on its way to the caller, who asks for its length first.
 pub type Text = Result<String, String>;
 
 /// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM, 5: APM, 6: OCM, 7: ACM,
-/// 8: NDM or 9: OEM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them.
+/// 8: NDM or 9: OEM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them. `mission` may be null, see `ccsds::Times`.
 /// Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, mass: f64, text: *const u8, len: usize,
+pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, mass: f64, mission: Option<&Epoch>, text: *const u8, len: usize,
     message: *mut u8, room: usize, message_len: &mut usize) -> *mut File {
-    let (bytes, utc, defaults) = (unsafe { slice::from_raw_parts(text, len) }, &ctx.earth.utc, Defaults { mu, mass });
+    let (bytes, times, defaults) = (unsafe { slice::from_raw_parts(text, len) }, times(ctx, mission), Defaults { mu, mass });
     let root = usize::try_from(kind).ok().and_then(|k| ROOTS.get(k)).copied().unwrap_or_default();
-    match File::parse(root, bytes, utc, defaults) {
+    match File::parse(root, bytes, times, defaults) {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => {
             *message_len = e.len().min(room);
@@ -64,8 +70,8 @@ pub extern "C" fn orekit_rs_ccsds_text(file: &File) -> *mut Text {
 
 /// Writes the message to a text to be read with the functions below, see `style` and `ccsds::Style`.
 #[unsafe(no_mangle)]
-pub extern "C" fn orekit_rs_ccsds_write(ctx: &Context, file: &File, format: i32, offset: f64) -> *mut Text {
-    Box::into_raw(Box::new(file.message().write_as(style(format, offset), &ctx.earth.utc)))
+pub extern "C" fn orekit_rs_ccsds_write(ctx: &Context, file: &File, format: i32, offset: f64, mission: Option<&Epoch>) -> *mut Text {
+    Box::into_raw(Box::new(file.message().write_with(style(format, offset), times(ctx, mission))))
 }
 
 /// Length of the text, or of the error message with its sign changed (and one less).
@@ -136,10 +142,18 @@ pub unsafe extern "C" fn orekit_rs_ccsds_attitude(file: &File, name: *const u8, 
 /// # Safety
 /// `out` must have room for as many lines as the table has.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ccsds_states(file: &File, i: usize, out: *mut [f64; 9]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_ccsds_states(file: &File, i: usize, radius: f64, flattening: f64, out: *mut [f64; 9]) -> i32 {
     let File::Ocm(ocm) = file else { return 1 };
     let Some(trajectory) = ocm.trajectories.get(i) else { return 1 };
-    let out = unsafe { slice::from_raw_parts_mut(out, trajectory.epochs.len()) };
-    for (line, o) in out.iter_mut().enumerate() { *o = ocm.state(trajectory, line).unwrap_or([f64::NAN; 9]); }
+    let (out, body) = (unsafe { slice::from_raw_parts_mut(out, trajectory.epochs.len()) }, ellipsoid(radius, flattening));
+    for (line, o) in out.iter_mut().enumerate() { *o = ocm.state(trajectory, line, body).unwrap_or([f64::NAN; 9]); }
     0
+}
+
+/// The name of the satellite of an OCM, as `copy_text`; -1 for other messages.
+/// # Safety
+/// `out` must point to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_satellite(file: &File, out: *mut u8, room: usize) -> i64 {
+    if let File::Ocm(ocm) = file { unsafe { copy_text(ocm.satellite(), out, room) as i64 } } else { -1 }
 }

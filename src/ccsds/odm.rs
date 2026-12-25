@@ -1,6 +1,7 @@
 //! Messages about one orbit: OPM with a state and manoeuvres, OMM with mean elements.
 use super::block::{date, integer, number, upper, Block, Context, Key, Table, Type, Value};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::times::Times;
 use super::token::*;
 use super::dump::{Dump, Message};
 use super::write::Writer;
@@ -196,16 +197,16 @@ struct Reader<'u> {
 }
 
 impl Opm {
-    /// Orekit forgets a manoeuvre without epoch, frame or velocity change at the end of the message; here that is an error.
-    pub fn parse(bytes: &[u8], utc: &Utc, defaults: Defaults) -> Result<Self, String> {
-        let (header, segments, mu) = Reader::run(bytes, utc, defaults, &OPM, &OPM_PARTS)?;
+    /// Orekit forgets a manoeuvre without epoch, frame or velocity change at the end of the message, and so does the port.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OPM, &OPM_PARTS)?;
         Ok(Self { header, segments, mu })
     }
 }
 
 impl Omm {
-    pub fn parse(bytes: &[u8], utc: &Utc, defaults: Defaults) -> Result<Self, String> {
-        let (header, segments, mu) = Reader::run(bytes, utc, defaults, &OMM, &OMM_PARTS)?;
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OMM, &OMM_PARTS)?;
         Ok(Self { header, segments, mu })
     }
 
@@ -242,7 +243,7 @@ impl Segment {
     /// Starts a segment; `more` are keys of only one kind of message.
     fn write_metadata(&self, out: &mut Writer, more: &[&str]) -> Outcome {
         let m = &self.metadata;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.mission_time(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?)?;
         out.enter("segment", "");
         out.enter("metadata", "");
         out.comments(m.comments());
@@ -299,14 +300,13 @@ impl Segment {
 }
 
 impl<'u> Reader<'u> {
-    fn run(bytes: &[u8], utc: &'u Utc, defaults: Defaults, format: &'static Format, parts: &'static [&'static str]) -> Outcome<(Header, Vec<Segment>, f64)> {
+    fn run(bytes: &[u8], times: Times<'u>, defaults: Defaults, format: &'static Format, parts: &'static [&'static str]) -> Outcome<(Header, Vec<Segment>, f64)> {
         let mut r = Self {
-            core: Core::new(bytes, format, utc), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
+            core: Core::new(bytes, format, times), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
             segments: Vec::new(), parsed: f64::NAN,
         };
         r.read(bytes)?;
         r.end_data()?;
-        if r.segments.is_empty() { return Err("message without data".into()); }
         let mu = r.mu()?;
         Ok((r.core.finish_header(), r.segments, mu))
     }
@@ -333,20 +333,19 @@ impl<'u> Reader<'u> {
     }
 
     /// Comments found where nothing else followed belong to the next block. This does not go for the state vector.
-    fn comments_before(&mut self, n: usize) -> Outcome<Comments> {
+    fn comments_before(&mut self, n: usize) -> Comments {
         let mut moved = Comments::default();
-        if n > 0 && self.parts[n - 1] != "stateVector" { Block::adopt(&mut self.blocks[n - 1], &mut moved)?; }
-        Ok(moved)
+        if n > 0 && self.parts[n - 1] != "stateVector" { Block::adopt(&mut self.blocks[n - 1], &mut moved); }
+        moved
     }
 
     fn context(&self) -> Context<'u> {
-        let system = self.metadata.as_ref().and_then(|m| m.get("TIME_SYSTEM")).and_then(|v| if let Value::Choice(s) = v { Some(*s) } else { None });
-        Context { utc: self.core.utc, system, origin: None }
+        Context::mission(self.core.times, self.metadata.as_ref())
     }
 
     /// The part after the last one: values that are not part of the standard.
     fn user(&mut self, t: &Token) -> Outcome<bool> {
-        if self.user.is_none() { self.user = Some(User { notes: self.comments_before(self.parts.len() - 1)?, values: Vec::new() }); }
+        if self.user.is_none() { self.user = Some(User { notes: self.comments_before(self.parts.len() - 1), values: Vec::new() }); }
         let user = self.user.get_or_insert_default();
         user.take(t)
     }
@@ -359,7 +358,6 @@ impl<'u> Reader<'u> {
         let mut block = |name: &str| self.parts.iter().position(|p| *p == name).and_then(|i| blocks.get_mut(i)?.take());
         let (state, mut elements) = (block("stateVector"), block(if omm { "meanElements" } else { "keplerianElements" }));
         let (spacecraft, tle, mut covariance) = (block("spacecraftParameters"), block("tleParameters"), block("covarianceMatrix"));
-        if let Some(m) = block("maneuverParameters") && (m.entries().next().is_some() || !m.comments().is_empty()) { return Err("incomplete manoeuvre".into()); }
         let owner = if omm { &elements } else { &state };
         let epoch = owner.as_ref().and_then(|b| b.date("EPOCH")).ok_or("EPOCH is missing")?;
         if let Some(s) = &state { s.require(&["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?; }
@@ -469,7 +467,7 @@ impl<'u> Parser<'u> for Reader<'u> {
                 self.start_data()?;
             }
             let mut block = self.new_block(i);
-            block.notes = self.comments_before(i)?;
+            block.notes = self.comments_before(i);
             self.blocks[i] = Some(block);
         }
         self.core.next = if self.core.xml { State::Own(BLOCKS) } else if last { State::Unexpected } else { State::Own(n + 1) };
