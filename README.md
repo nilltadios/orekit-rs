@@ -233,6 +233,8 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | GCRF to ITRF, exact, 1 thread | 70 us/date | 19 us/date | 3.8 |
 | GCRF to true of date (TOD), IERS 2010, exact, 1 thread | 230 us/date | 32 us/date | 7 |
 | GCRF to ITRF through the equinox, IERS 2010, exact, 1 thread | 470 us/date | 32 us/date | 15 |
+| Tree of frames, GCRF to a station below exact ITRF, 1 thread (4 cores in the cloud, 2026-12-25) | 86 us/date | 26 us/date | 3.3 |
+| Same machine, local orbital frame to GCRF; 5 fixed frames of the user | 3.6; 1.3 us/date | 2.4; 1.1 us/date | 1.5; 1.2 |
 | Broadcast orbits, 32 satellites at 1,000 dates, Earth-fixed, 1 thread | 1,110 ns/point | 153 ns/point | 7 |
 | Same in GCRF with clocks, Orekit's usual frame against the exact one | 5,010 ns/point | 790 ns/point | 6 |
 | 24 GLONASS satellites, one day in steps of 60 s, 1 thread | 88 ms | 5.2 ms | 17 |
