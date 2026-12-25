@@ -44,8 +44,11 @@ public final class AtmosphereParity {
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, utc), to = new AbsoluteDate(2027, 6, 1, utc);
         try (RustContext context = new RustContext(data); RustWeather weather = new RustWeather(context, Setup.weather(data));
              RustEphemeris sun = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), from, to); Arena arena = Arena.ofShared()) {
-            SplittableRandom r = new SplittableRandom(11);
-            int n = 100_000;
+            SplittableRandom r = Seeds.random(11);
+            // the argument is a number of positions, or the start of the name of the only model
+            boolean number = args.length > 0 && args[0].matches("\\d+");
+            int n = number ? Integer.parseInt(args[0]) : 100_000;
+            String only = args.length > 0 && !number ? args[0] : "";
             MemorySegment p = arena.allocate(24L * n, 8), g = arena.allocate(24L * n, 8), back = arena.allocate(24L * n, 8), out = arena.allocate(8L * n, 8);
             for (int i = 0; i < n; i++) {
                 Vector3D u = new Vector3D(2 * Math.PI * r.nextDouble(), Math.asin(2 * r.nextDouble() - 1));
@@ -63,17 +66,17 @@ public final class AtmosphereParity {
                 Vector3D b = earth.transform(q);
                 double[] want = {q.getLatitude(), q.getLongitude(), q.getAltitude()}, w = b.toArray();
                 for (int j = 0; j < 3; j++) {
-                    if (want[j] != g.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[0]++;
-                    if (w[j] != back.getAtIndex(JAVA_DOUBLE, 3L * i + j)) bad[1]++;
+                    if (!MathParity.identical(want[j], g.getAtIndex(JAVA_DOUBLE, 3L * i + j))) bad[0]++;
+                    if (!MathParity.identical(w[j], back.getAtIndex(JAVA_DOUBLE, 3L * i + j))) bad[1]++;
                 }
             }
             report("position to latitude, longitude, altitude", bad[0], 3L * n);
             report("latitude, longitude, altitude to position", bad[1], 3L * n);
 
-            int m = 20_000;
+            int m = n / 5;
             for (String model : new String[] {"NRLMSISE-00, below 1000 km", "Harris-Priester, 100 to 1100 km"}) {
                 // an argument leaves out the model whose name does not start with it
-                if (args.length > 0 && !model.startsWith(args[0])) continue;
+                if (!model.startsWith(only)) continue;
                 boolean msis = model.startsWith("N");
                 List<AbsoluteDate> dates = new ArrayList<>();
                 // up to 2060 for NRLMSISE-00, to use the long-term predictions as well
@@ -111,7 +114,7 @@ public final class AtmosphereParity {
                     long bad2 = IntStream.range(0, few).parallel().filter(i -> differ(density(other, dates.get(i), point(p, i), body), out.getAtIndex(JAVA_DOUBLE, i))).count();
                     report("density, Harris-Priester with the exponent " + exponent, bad2, few);
                 }
-                if (msis) {
+                if (msis && !number) {
                     // consecutive dates, as along an orbit; Orekit's own frame, which is quicker than the exact one
                     int k = 3000;
                     AbsoluteDate start = new AbsoluteDate(2024, 5, 1, utc);

@@ -24,7 +24,7 @@ import org.orekit.utils.IERSConventions;
  * and what is written of it. The messages are examples and made-up ones of all kinds with other time systems and dates, also around leap seconds.
  */
 public final class MessageTimesParity {
-    static final SplittableRandom r = new SplittableRandom(71);
+    static final SplittableRandom r = Seeds.random(71);
     static TimeScale utc;
     /** Whether some times are NaN, which only the Rust code refuses. */
     static boolean noTimes = true;

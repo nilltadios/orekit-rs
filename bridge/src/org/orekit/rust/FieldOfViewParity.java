@@ -153,6 +153,17 @@ public final class FieldOfViewParity {
         System.out.printf("     footprints by their number of lines: %s, %d of one line only on the limb, %d from inside the body%s%n", Arrays.toString(lines), limb, inside, crashed == 0 ? "" : "; Hipparchus has no cap for " + crashed + (crashed == 1 ? " region" : " regions"));
     }
 
+    /** Towards the corner of a hexagon where an edge ends just before a whole turn of its circle. */
+    static void corner() {
+        double radius = 0.5472776214630432;
+        var cone = DefiningConeType.OUTSIDE_CONE_TOUCHING_POLYGON_AT_VERTICES;
+        var sight = new Vector3D(-0x1.8b6d4c67cadbdp-2, 0x1.54c8eb03cb1b3p-51, 0x1.4475336054942p-1);
+        double want = new PolygonalFieldOfView(Vector3D.PLUS_K, cone, Vector3D.PLUS_I, radius, 6, 0).offsetFromBoundary(sight, 0, VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV);
+        try (var field = new RustFieldOfView(Vector3D.PLUS_K, cone, Vector3D.PLUS_I, radius, 6, 0)) {
+            ThreeBodyParity.compare("a corner", List.of(new Case("hexagon", new double[] {want, 0}, new double[] {field.look(new Vector3D[] {sight}, new double[] {0}).offsets()[0], 0})));
+        }
+    }
+
     static boolean onLimb(OneAxisEllipsoid body, Vector3D from, GeodeticPoint g) {
         Vector3D q = body.transform(g);
         return Math.abs(Vector3D.angle(q.subtract(from), g.getZenith()) - Math.PI / 2) < 1e-6;
@@ -181,10 +192,11 @@ public final class FieldOfViewParity {
     public static void main(String[] args) throws Exception {
         Setup.orekitData();
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 4000;
-        SplittableRandom r = new SplittableRandom(31);
+        SplittableRandom r = Seeds.random(31);
         compare("regular polygons", n, r.split(), FieldOfViewParity::regular);
         compare("double dihedra", n, r.split(), FieldOfViewParity::dihedra);
         compare("any region", n, r.split(), FieldOfViewParity::region);
+        corner();
         // the footprints have different lengths otherwise
         if (BodyFramesParity.failures == 0) speed(r);
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");

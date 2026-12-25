@@ -141,7 +141,7 @@ public final class FlightMatricesParity {
 
     /** A navigation satellite on an orbit that is almost a straight line. For every second one, the eccentricity that Orekit first finds from its state is above 1 by rounding, which it refuses. */
     static GNSSOrbitalElements<?> straight(int i, long series, org.orekit.frames.Frame inertial) {
-        SplittableRandom r = new SplittableRandom(i + 7919 * series);
+        SplittableRandom r = Seeds.random(i + 7919 * series);
         while (true) {
             GNSSDate toe = new GNSSDate(2253, 432000 + 14400 * r.nextInt(12), SatelliteSystem.GPS);
             KeplerianOrbit o = new KeplerianOrbit(1e7 + 2e7 * r.nextDouble(), STRAIGHT, 0.01 + 3 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN, FramesFactory.getGCRF(), toe.getDate(), 3.986005e14);
@@ -223,11 +223,11 @@ public final class FlightMatricesParity {
         int m = 288;
         double[] best = {1e9, 1e9};
         for (int turn = 0; turn < 30; turn++) try (Arena arena = Arena.ofConfined()) {
-            Pair s = StateChangeParity.pair(ctx, model, new SplittableRandom(turn % 5), model.ordinal() < 4 ? null : ImpulseParity.near(turn % 5, 0), utc, EventParity.epoch, true);
+            Pair s = StateChangeParity.pair(ctx, model, Seeds.random(turn % 5), model.ordinal() < 4 ? null : ImpulseParity.near(turn % 5, 0), utc, EventParity.epoch, true);
             List<SpacecraftState> states = new ArrayList<>();
             for (int k = 0; k < 2; k++) {
                 SpacecraftState now = s.java().basicPropagate(s.start().shiftedBy(model.ordinal() < 4 ? 20000.0 * (k + 1) : 0));
-                states.add(StateChangeParity.state(new CartesianOrbit(new TimeStampedPVCoordinates(now.getDate(), now.getPosition(), now.getVelocity().add(StateChangeParity.kick(new SplittableRandom(k), 1))), now.getFrame(), now.getOrbit().getMu()), 900));
+                states.add(StateChangeParity.state(new CartesianOrbit(new TimeStampedPVCoordinates(now.getDate(), now.getPosition(), now.getVelocity().add(StateChangeParity.kick(Seeds.random(k), 1))), now.getFrame(), now.getOrbit().getMu()), 900));
             }
             try (RustFlights rust = s.rust()) {
                 rust.reset(ctx, new int[2], new How[] {How.FORWARD, How.FORWARD}, states);
@@ -261,7 +261,7 @@ public final class FlightMatricesParity {
                 Count n = new Count();
                 var messages = IntStream.range(0, own).mapToObj(i -> model.ordinal() < 4 ? null : i % 16 == 5 ? straight(i / 16, series, model == Model.NAVIGATION ? EventParity.gcrf : FramesFactory.getEME2000()) : ImpulseParity.near(i, series)).toList();
                 List<Case> all = IntStream.range(EventParity.ONE < 0 ? 0 : EventParity.ONE, EventParity.ONE < 0 ? own : EventParity.ONE + 1).parallel()
-                    .mapToObj(i -> one(ctx, model, new SplittableRandom(1_000_003L * (10 * model.ordinal() + columns) + i + 1_000_000_007L * series), messages.get(i), utc, columns, "case " + i, n)).filter(Objects::nonNull).toList();
+                    .mapToObj(i -> one(ctx, model, Seeds.random(1_000_003L * (10 * model.ordinal() + columns) + i + 1_000_000_007L * series), messages.get(i), utc, columns, "case " + i, n)).filter(Objects::nonNull).toList();
                 List<Case> apart = all.stream().filter(c -> c.java == null).toList(), done = all.stream().filter(c -> c.java != null).toList();
                 if (!apart.isEmpty()) System.out.println("FAIL " + apart.size() + " changes, first: " + apart.getFirst().story);
                 bad += apart.size();

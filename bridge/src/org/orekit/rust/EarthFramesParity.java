@@ -125,7 +125,7 @@ public final class EarthFramesParity {
     /** Dates from 1965 to 2040, and those where data or formulas change. */
     static List<AbsoluteDate> dates(int n, long seed, EOPHistory h) {
         UTCScale utc = TimeScalesFactory.getUTC();
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         AbsoluteDate start = new AbsoluteDate(1965, 1, 1, utc), end = new AbsoluteDate(2040, 1, 1, utc);
         List<AbsoluteDate> special = new ArrayList<>(List.of(AbsoluteDate.J2000_EPOCH, h.getStartDate(), h.getEndDate(), new AbsoluteDate(1997, 2, 27, utc), new AbsoluteDate(1997, 2, 27, 0, 0, 30, TimeScalesFactory.getTAI())));
         // the angle of Veis counts days from 1950

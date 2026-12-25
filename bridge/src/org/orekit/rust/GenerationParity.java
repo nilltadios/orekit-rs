@@ -274,7 +274,7 @@ public final class GenerationParity {
     static final List<Integer> RARE = List.of(622, 628, 2179, 4249, 4979, 9912);
 
     static Result one(Tools t, int i, long seed, AbsoluteDate epoch) throws Exception {
-        var r = new SplittableRandom(seed);
+        var r = Seeds.random(seed);
         double mu = EventParity.MU;
         AbsoluteDate from = epoch.shiftedBy(r.nextInt(3) == 0 ? 600 * r.nextDouble() : FastMath.rint(600 * r.nextDouble()));
         double length = (r.nextBoolean() ? 1 : -1) * (r.nextInt(3) == 0 ? 20000 * r.nextDouble() : 3000 * r.nextDouble());
@@ -282,7 +282,7 @@ public final class GenerationParity {
         boolean forces = i % 8 == 7;
         ForceModel[] more = forces ? PropagationParity.extra(mu) : new ForceModel[0];
         var w = new World(r, r.nextBoolean(), from, length);
-        if (i % 5 == 0) w.extra = new SplittableRandom(~seed);
+        if (i % 5 == 0) w.extra = Seeds.random(~seed);
         w.planets = t.planets;
         boolean turned = i % 4 == 3;
         w.apart = turned && i % 3 == 0;
@@ -311,7 +311,7 @@ public final class GenerationParity {
             w.stations.add(Moving.station(EventParity.earth, point, "station" + k, w.moves.get(k)));
             w.ground.add(w.clock(w.stations.get(k)));
             // these have random numbers of their own
-            w.shifts.add(turned ? Moving.shift(new SplittableRandom(below.hashCode()), w.stations.get(k), from, 0, new ArrayList<>(), new HashSet<>()) : null);
+            w.shifts.add(turned ? Moving.shift(Seeds.random(below.hashCode()), w.stations.get(k), from, 0, new ArrayList<>(), new HashSet<>()) : null);
         }
         if (turned && !w.apart && w.shifts.getFirst() != null && w.shifts.getLast() != null) {
             var all = w.stations.getFirst().getParametersDrivers();
@@ -384,7 +384,7 @@ public final class GenerationParity {
         Map<Object, Integer> numbers = new IdentityHashMap<>();
         add(generator, 0, new MultiplexedMeasurementBuilder(List.of(range, new OneWayGNSSRangeRateBuilder(satellite, receiver, 1, 1), new BistaticRangeRateBuilder(emitter, receiver, 1, 1, satellite))), java(rhythm, t.scales), null, numbers);
         // no detector looks at this one
-        var other = EventParity.satellite(new SplittableRandom(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
+        var other = EventParity.satellite(Seeds.random(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
         return compare(t, "a rounded date", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(clock), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
     }
 
@@ -417,7 +417,7 @@ public final class GenerationParity {
         var rhythm = new Rhythm(0, 50, 0, -1);
         Map<Object, Integer> numbers = new IdentityHashMap<>();
         add(generator, 0, builder, java(rhythm, t.scales), null, numbers);
-        var other = EventParity.satellite(new SplittableRandom(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
+        var other = EventParity.satellite(Seeds.random(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
         return compare(t, "a satellite taken back by the delay at " + frequency + " Hz", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(perfect), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
     }
 

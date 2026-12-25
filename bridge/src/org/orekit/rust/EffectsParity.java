@@ -188,7 +188,7 @@ public final class EffectsParity {
         int m = 1440;
         double[] best = {1e9, 1e9};
         for (int turn = 0; turn < 40; turn++) try (Arena arena = Arena.ofConfined()) {
-            SplittableRandom r = new SplittableRandom(turn % 10);
+            SplittableRandom r = Seeds.random(turn % 10);
             GNSSOrbitalElements<?> message = model.ordinal() < 4 ? null : GnssParity.random(0, false);
             Pair s = StateChangeParity.pair(ctx, model, r, message, utc, EventParity.epoch, true);
             AbsoluteDate middle = s.start().shiftedBy(43200);
@@ -240,9 +240,9 @@ public final class EffectsParity {
                 if (!kind.name().startsWith(only)) continue;
                 Count n = new Count();
                 // near each other in time, so that they can follow one another
-                List<GNSSOrbitalElements<?>> messages = IntStream.range(0, 2 * cases).<GNSSOrbitalElements<?>>mapToObj(i -> i % 4 == 0 ? GnssMatricesParity.edge(new SplittableRandom(i)) : ImpulseParity.near(i, series)).toList();
+                List<GNSSOrbitalElements<?>> messages = IntStream.range(0, 2 * cases).<GNSSOrbitalElements<?>>mapToObj(i -> i % 4 == 0 ? GnssMatricesParity.edge(Seeds.random(i)) : ImpulseParity.near(i, series)).toList();
                 run(cases, i -> {
-                    SplittableRandom r = new SplittableRandom(1_000_003L * (kind.ordinal() + 20) + i + 1_000_000_007L * series);
+                    SplittableRandom r = Seeds.random(1_000_003L * (kind.ordinal() + 20) + i + 1_000_000_007L * series);
                     Model model = Model.values()[r.nextInt(6)];
                     Maker maker = (m, near) -> StateChangeParity.pair(ctx, m, r, m.ordinal() < 4 ? null : messages.get(r.nextInt(messages.size())), utc, near, true);
                     one(ctx, kind, r, maker.make(model, EventParity.epoch.shiftedBy(1e5 * r.nextDouble())), maker, n, "case " + i);
@@ -259,7 +259,7 @@ public final class EffectsParity {
                 Count made = new Count();
                 int own = Math.max(1, cases / 4);
                 run(own, i -> {
-                    SplittableRandom r = new SplittableRandom(1_000_003L * (kind.ordinal() + 30) + i + 1_000_000_007L * series);
+                    SplittableRandom r = Seeds.random(1_000_003L * (kind.ordinal() + 30) + i + 1_000_000_007L * series);
                     Model model = Model.values()[r.nextInt(5)];
                     Maker maker = (m, near) -> StateChangeParity.pair(ctx, m, r, m == Model.NAVIGATION ? ImpulseParity.near(r.nextInt(1000), 0) : null, utc, near, true);
                     ImpulseParity.one(t, model, r, model == Model.NAVIGATION ? ImpulseParity.near(i, series) : null, utc, n, "case " + i, (s, story) -> {

@@ -28,6 +28,9 @@ public final class MathParity {
         return Double.doubleToRawLongBits(a) == Double.doubleToRawLongBits(b) || Double.isNaN(a) && Double.isNaN(b);
     }
 
+    /** The same number, also in the sign of zero, and not NaN. */
+    static boolean identical(double a, double b) { return a == b && same(a, b); }
+
     static double draw(SplittableRandom r, int i, double scale) {
         return switch (i & 3) {
             case 0 -> (r.nextDouble() * 2 - 1) * scale;
@@ -49,7 +52,7 @@ public final class MathParity {
     static void one(String name, int op, int n, BiFunction<SplittableRandom, Integer, Double> input, DoubleUnaryOperator java) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment x = arena.allocate(JAVA_DOUBLE, n), out = arena.allocate(JAVA_DOUBLE, n);
-            SplittableRandom r = new SplittableRandom(op + 1);
+            SplittableRandom r = Seeds.random(op + 1);
             for (int i = 0; i < n; i++) x.setAtIndex(JAVA_DOUBLE, i, input.apply(r, i));
             if ((int) M1.invokeExact(op, (long) n, x, out) != 0) throw new IllegalStateException(name);
             long bad = 0;
@@ -75,7 +78,7 @@ public final class MathParity {
     static void pairs(String name, int op, int n, BiFunction<SplittableRandom, Integer, double[]> input, DoubleBinaryOperator java) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment x = arena.allocate(JAVA_DOUBLE, n), y = arena.allocate(JAVA_DOUBLE, n), out = arena.allocate(JAVA_DOUBLE, n);
-            SplittableRandom r = new SplittableRandom(op + 100);
+            SplittableRandom r = Seeds.random(op + 100);
             for (int i = 0; i < n; i++) {
                 double[] pair = input.apply(r, i);
                 x.setAtIndex(JAVA_DOUBLE, i, pair[0]);
@@ -96,7 +99,7 @@ public final class MathParity {
     static void geometry(int n) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate(JAVA_DOUBLE, 7), out = arena.allocate(JAVA_DOUBLE, 23);
-            SplittableRandom r = new SplittableRandom(7);
+            SplittableRandom r = Seeds.random(7);
             long bad = 0;
             String first = "";
             for (int k = 0; k < n; k++) {

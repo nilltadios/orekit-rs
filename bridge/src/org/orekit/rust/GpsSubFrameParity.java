@@ -98,7 +98,7 @@ public final class GpsSubFrameParity {
     }
 
     static void random(int passes) {
-        SplittableRandom r = new SplittableRandom(7);
+        SplittableRandom r = Seeds.random(7);
         for (int k = 0; k < passes; k++) {
             int[] words = new int[10];
             for (int i = 0; i < 10; i++) {

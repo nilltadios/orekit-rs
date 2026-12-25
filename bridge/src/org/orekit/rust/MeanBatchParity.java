@@ -172,7 +172,7 @@ public final class MeanBatchParity {
                 // one more for every four has stations that move
                 int total = n + (n + 3) / 4;
                 var results = IntStream.range(0, total).parallel().mapToObj(i -> {
-                    var r = new SplittableRandom(title.hashCode() + 1_000_003L * i);
+                    var r = Seeds.random(title.hashCode() + 1_000_003L * i);
                     Case c = null;
                     // some measurements cannot be made
                     while (c == null) try { c = make(r, i, name, named, i >= n, world, set); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { }

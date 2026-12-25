@@ -44,7 +44,7 @@ public final class GnssProcessingParity {
     static void ambiguities(int n) {
         String[] kinds = {"random matrices", "few common unknowns", "independent"};
         for (Method method : Method.values()) for (int kind = 0; kind < 3; kind++) {
-            SplittableRandom r = new SplittableRandom(7 + kind);
+            SplittableRandom r = Seeds.random(7 + kind);
             int empty = 0, failed = 0, fixed = 0;
             context = method + ", " + kinds[kind];
             for (int i = 0; i < n; i++) {
@@ -110,7 +110,7 @@ public final class GnssProcessingParity {
     /** Acceptance tests of one's own, and other parameters in the same estimation, for which Orekit fails: there the parts that work are put together. */
     static void someAmbiguities(int n) {
         for (Method method : Method.values()) {
-            SplittableRandom r = new SplittableRandom(70 + method.ordinal());
+            SplittableRandom r = Seeds.random(70 + method.ordinal());
             int fixed = 0, alone = 0;
             context = method + ", own acceptance";
             for (int i = 0; i < n; i++) {
@@ -163,7 +163,7 @@ public final class GnssProcessingParity {
         }
 
         context = "names of ambiguities";
-        SplittableRandom r = new SplittableRandom(77);
+        SplittableRandom r = Seeds.random(77);
         AmbiguityCache cache = new AmbiguityCache();
         List<RustGnssProcessing.Ambiguity> all = new ArrayList<>();
         List<ParameterDriver> want = new ArrayList<>(), different = new ArrayList<>();
@@ -296,7 +296,7 @@ public final class GnssProcessingParity {
 
     /** @param longest file to read, in characters */
     static void files(int rounds, int longest) throws IOException {
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         record File(String name, RinexObservation java, String text, Own own) { }
         List<File> files = new ArrayList<>();
         int skipped = 0;
@@ -333,7 +333,7 @@ public final class GnssProcessingParity {
     static void dop(int n) throws Exception {
         Frame itrf = new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF");
         OneAxisEllipsoid earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         int[] seen = new int[13];
         int failed = 0;
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;

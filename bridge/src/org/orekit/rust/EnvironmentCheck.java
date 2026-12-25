@@ -16,7 +16,7 @@ final class EnvironmentCheck {
     final SplittableRandom random;
     long failures = 0;
 
-    EnvironmentCheck(long seed) { random = new SplittableRandom(seed); }
+    EnvironmentCheck(long seed) { random = Seeds.random(seed); }
 
     double uniform(double a, double b) { return a + (b - a) * random.nextDouble(); }
 
@@ -121,7 +121,7 @@ final class EnvironmentCheck {
 
     /** Not with -Dspeed=false, for runs that only look for differences. */
     static void speed(String name, int n, Runnable java, Runnable rust) {
-        if (System.getProperty("speed", "").equals("false")) return;
+        if (Seeds.OTHER || System.getProperty("speed", "").equals("false")) return;
         double a = time(n, java), b = time(n, rust);
         System.out.printf("speed %s, 1 thread: Orekit %.0f ns, Rust %.0f ns, ratio %.1f%n", name, a, b, a / b);
     }

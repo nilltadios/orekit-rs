@@ -166,6 +166,18 @@ public final class UpstreamFindings {
         try {
             System.out.println("F10   C20 five years after the last interval: " + gravity(head + c20).onDate(quarter.shiftedBy(15 * Constants.JULIAN_YEAR)).getRawCnm(2, 0));
         } catch (RuntimeException e) { System.out.println("F10   C20 five years after the last interval: " + e); }
+        // normalized coefficients that are 1, 2, 3, ... in the file
+        for (String limits : List.of("3 3", "3 4", "3 5")) {
+            try {
+                var reader = new SHAFormatReader("x", false);
+                var file = new StringBuilder("0.3986004415E+15 0.6378136460E+07 " + limits + "\n");
+                for (int n = 2, i = 1; n < 4; n++) for (int m = 0; m <= n; m++) file.append(n + " " + m + " " + i++ + ".0E+00 0.0E+00 0.0E+00 0.0E+00\n");
+                reader.loadData(new java.io.ByteArrayInputStream(file.toString().getBytes()), "x");
+                var c = reader.getProvider(true, 3, 3).onDate(quarter);
+                System.out.println("NEW-9 SHA file of degree and order " + limits + ": C20 to C22 = " + c.getRawCnm(2, 0) + " " + c.getRawCnm(2, 1) + " " + c.getRawCnm(2, 2)
+                    + ", C30 to C33 = " + c.getRawCnm(3, 0) + " " + c.getRawCnm(3, 1) + " " + c.getRawCnm(3, 2) + " " + c.getRawCnm(3, 3));
+            } catch (RuntimeException e) { System.out.println("NEW-9 SHA file of degree and order " + limits + ": " + e); }
+        }
         // C20 with one value until 2005 and another one afterwards, and a trend of 0 from 2003 to 2005
         String first = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\n", second = "gfct 2 0 -4.9e-4 0 20050101.0000 20100101.0000\n", trend = "trnd 2 0 0.0 0 20030101.0000 20050101.0000\n";
         for (String body : new String[] {first + second, first + second + trend, first + trend + second}) {
@@ -3898,6 +3910,135 @@ public final class UpstreamFindings {
         System.out.println("F178 nodes for tiles of 1000 km towards north on a zone of 20 degrees around it by latitude of its center" + text);
     }
 
+    /** Two detectors of the same event that both let the propagation start again. */
+    static void sameEventTwice() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new KeplerianOrbit(1.4e7, 0.1, 1, 2, 3, FastMath.toRadians(220), PositionAngleType.TRUE, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (int detectors = 1; detectors <= 2; detectors++) {
+            var p = new KeplerianPropagator(orbit);
+            int[] events = {0};
+            AbsoluteDate[] at = new AbsoluteDate[2];
+            for (int i = 0; i < detectors; i++) p.addEventDetector(new ApsideDetector(orbit).withMaxCheck(300).withThreshold(1e-6).withHandler((s, d, increasing) -> {
+                if (events[0]++ == 0) at[0] = s.getDate();
+                at[1] = s.getDate();
+                return events[0] == 100_000 ? Action.STOP : Action.RESET_DERIVATIVES;
+            }));
+            double end = p.propagate(start.shiftedBy(orbit.getKeplerianPeriod())).getDate().durationFrom(start);
+            System.out.println("NEW-1 one period of " + orbit.getKeplerianPeriod() + " s with " + detectors + " apside detector(s) that reset the derivatives: " + events[0] + " events within " + at[1].durationFrom(at[0]) + " s, "
+                + (events[0] == 100_000 ? "stopped then, " : "") + "ends after " + end + " s");
+        }
+    }
+
+    /** Tiles along the track of eccentric orbits. */
+    static void trackOfEccentricOrbit() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        for (double e : new double[] {0.3, 0.55}) {
+            int failed = 0;
+            String error = "";
+            for (int anomaly = 0; anomaly < 360; anomaly++) try {
+                new AlongTrackAiming(earth, new KeplerianOrbit(2e7, e, FastMath.toRadians(60), FastMath.toRadians(160), 0, FastMath.toRadians(anomaly), PositionAngleType.TRUE, FramesFactory.getGCRF(),
+                    AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU), true);
+            } catch (NullPointerException x) { failed++; error = ", " + x.getClass().getSimpleName() + " in " + x.getStackTrace()[0].getMethodName(); }
+            System.out.println("NEW-2 AlongTrackAiming for an eccentricity of " + e + ": fails for " + failed + " of 360 places of the satellite" + error);
+        }
+    }
+
+    /** The ephemeris of a propagation that ends at once. */
+    static void ephemerisWithoutLength() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new CartesianOrbit(new KeplerianOrbit(1.4e7, 0.1, 1, 2, 3, 1, PositionAngleType.TRUE, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        for (double length : new double[] {1e-9, 0}) {
+            var p = new NumericalPropagator(new org.hipparchus.ode.nonstiff.DormandPrince853Integrator(0.001, 1000, 1e-3, 1e-9));
+            p.setInitialState(new SpacecraftState(orbit));
+            var generator = p.getEphemerisGenerator();
+            var end = p.propagate(start.shiftedBy(length));
+            System.out.println("NEW-3 ephemeris of a propagation over " + length + " s, which ends after " + end.getDate().durationFrom(start) + " s: "
+                + outcome(() -> "from " + generator.getGeneratedEphemeris().getMinDate()));
+        }
+    }
+
+    /** Sunlight on a satellite that is nowhere. */
+    static void sunlightNowhere() {
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var light = new SolarRadiationPressure(CelestialBodyFactory.getSun(), earth, new IsotropicRadiationSingleCoefficient(1, 1));
+        for (double x : new double[] {7e6, 1e100, Double.NaN}) {
+            var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(x, 1000, 1000), new Vector3D(0, 7000, 100)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU));
+            System.out.println("NEW-4 sunlight at x = " + x + ": " + outcome(() -> light.acceleration(state, light.getParameters())));
+        }
+    }
+
+    /** Mean elements propagated over no time, and over almost none. */
+    static void meanElementsOverNoTime() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new EquinoctialOrbit(new KeplerianOrbit(7.2e6, 0.01, 1, 2, 3, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        for (var given : PropagationType.values()) for (var wanted : PropagationType.values()) for (double length : new double[] {1e-3, 0}) {
+            var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(1e-6, 86400, 1, 1e-9), wanted);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(GravityFieldFactory.getUnnormalizedProvider(2, 0)));
+            p.setInitialState(new SpacecraftState(orbit), given);
+            System.out.println("NEW-5 DSST from " + given + " to " + wanted + " over " + length + " s changes the semi-major axis by " + (p.propagate(start.shiftedBy(length)).getOrbit().getA() - orbit.getA()) + " m");
+        }
+    }
+
+    /** State transition matrices of propagations over no time, and over almost none. */
+    static void matricesOverNoTime() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var elements = new KeplerianOrbit(7.2e6, 0.01, 1, 2, 3, 1, PositionAngleType.TRUE, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (Orbit orbit : new Orbit[] {elements, new CartesianOrbit(elements)}) for (double length : new double[] {1e-3, 0}) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(1e-6, 1000, 1e-3, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.KEPLERIAN);
+            p.setInitialState(new SpacecraftState(orbit));
+            MatricesHarvester harvester = p.setupMatricesComputation("stm", null, null);
+            var matrix = harvester.getStateTransitionMatrix(p.propagate(start.shiftedBy(length)));
+            System.out.println("NEW-6 " + orbit.getType() + " orbit propagated in Keplerian elements over " + length + " s: derivative of a by a " + matrix.getEntry(0, 0) + ", of e by e " + matrix.getEntry(1, 1));
+        }
+    }
+
+    /** Almanacs of GLONASS for which the semi-major axis is never found. */
+    static void longGlonassOrbits() throws InterruptedException {
+        for (double e : new double[] {0.01, 0.9, 0.95, 0.96, 1}) {
+            String[] result = {"still running after 3 s"};
+            Thread run = new Thread(() -> {
+                try {
+                    var almanac = new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0, e, 0, 0, 0, 0, 0);
+                    result[0] = "a = " + new GLONASSAnalyticalPropagatorBuilder(almanac).build().getInitialState().getOrbit().getA() + " m";
+                } catch (RuntimeException x) { result[0] = x.toString(); }
+            });
+            run.setDaemon(true);
+            run.start();
+            run.join(3000);
+            System.out.println("NEW-7 GLONASS almanac with an eccentricity of " + e + ": " + result[0]);
+        }
+    }
+
+    /** A last step that goes back by a rounding error, after which the ephemeris takes its short-period terms for the whole step before. */
+    static void stepsBack() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()).shiftedBy(0.123456789);
+        var orbit = new EquinoctialOrbit(new KeplerianOrbit(8e6, 0.05, 1, 0.5, 1.5, 0.3, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(orbit, OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
+        var r = new SplittableRandom(1);
+        int shown = 0;
+        for (int k = 0; shown < 2 && k < 3000; k++) {
+            var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(100 / 3.0, 432000, tolerances[0], tolerances[1]), PropagationType.OSCULATING);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(GravityFieldFactory.getUnnormalizedProvider(2, 0)));
+            p.setInitialState(new SpacecraftState(orbit), PropagationType.MEAN);
+            var middle = new ArrayList<SpacecraftState>();
+            double[] length = {0};
+            p.setStepHandler(step -> {
+                length[0] = step.getCurrentState().durationFrom(step.getPreviousState());
+                middle.add(step.getInterpolatedState(step.getPreviousState().getDate().shiftedBy(length[0] / 2)));
+            });
+            var generator = p.getEphemerisGenerator();
+            p.propagate(start.shiftedBy(200000 * r.nextDouble()));
+            boolean back = length[0] < 0;
+            if (!back && k > 0) continue;
+            if (back) shown++;
+            // the middle of the last step that is not tiny
+            SpacecraftState there = middle.get(middle.size() - (back ? 2 : 1));
+            System.out.println("NEW-8 propagation " + k + ", last step of " + length[0] + " s: in the middle of the " + (back ? "one before" : "last one") + ", the ephemeris is " +
+                Vector3D.distance(there.getPosition(), generator.getGeneratedEphemeris().propagate(there.getDate()).getPosition()) + " m from the step interpolator");
+        }
+    }
+
     /** Regions that reach over more than half of the Earth. */
     static void wideRegions() {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
@@ -4912,9 +5053,17 @@ public final class UpstreamFindings {
         partials();
         sharedParameters();
         wideRegions();
+        sameEventTwice();
+        trackOfEccentricOrbit();
+        ephemerisWithoutLength();
+        sunlightNowhere();
+        meanElementsOverNoTime();
+        matricesOverNoTime();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();
+        longGlonassOrbits();
+        stepsBack();
         shadow();
         ccsdsMessages();
         attitudeHistories();

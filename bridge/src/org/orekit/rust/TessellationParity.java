@@ -271,25 +271,33 @@ public final class TessellationParity {
     public static void main(String[] args) throws Exception {
         java.nio.file.Path data = Setup.orekitData();
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 6000;
-        SplittableRandom r = new SplittableRandom(11);
+        SplittableRandom r = Seeds.random(11);
         regions(n, r.split());
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         try (RustContext context = new RustContext(data)) {
             Frame itrf = EventParity.exact(FramesFactory.getITRF(IERSConventions.IERS_2010, true));
             OneAxisEllipsoid earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, itrf);
             List<Both> aimings = new ArrayList<>();
+            int without = 0;
             for (int i = 0; i < Math.max(6, n / 200); i++) {
                 double azimuth = i == 0 ? 0 : 7 * r.nextDouble() - 3;
                 S2Point center = point(r);
                 KeplerianOrbit orbit = orbit(r, date);
                 boolean ascending = r.nextBoolean();
                 aimings.add(new Both("azimuth " + azimuth, new ConstantAzimuthAiming(earth, azimuth), Aiming.azimuth(azimuth)));
-                aimings.add(new Both("track of " + orbit, new AlongTrackAiming(earth, orbit, ascending), Aiming.alongTrack(context, earth, orbit, ascending)));
+                AlongTrackAiming track = null;
+                Aiming same = null;
+                // Orekit breaks if it finds no complete half of the track within three periods (NEW-2)
+                try { track = new AlongTrackAiming(earth, orbit, ascending); } catch (NullPointerException e) { without++; }
+                try { same = Aiming.alongTrack(context, earth, orbit, ascending); } catch (IllegalArgumentException e) { }
+                if (track != null && same != null) aimings.add(new Both("track of " + orbit, track, same));
+                else if (track != null || same != null) BodyFramesParity.report("track of " + orbit + " on one side only", 1, 1, "");
                 List<GeodeticPoint> none = new ArrayList<>(List.of(GeodeticPoint.NORTH_POLE, GeodeticPoint.SOUTH_POLE));
                 for (int k = 0; k < i % 4; k++) none.add(ground(point(r)));
                 Swirl swirl = new Swirl(7 * r.nextDouble(), r.nextDouble(), r.nextDouble(), none);
                 aimings.add(new Both(swirl.toString(), swirl, Aiming.of(swirl)));
             }
+            if (without > 0) System.out.println("     " + without + " orbits without a complete half track within three periods");
             directions(aimings, earth, r.split());
             interpolation(n, r.split());
             refusals(earth);

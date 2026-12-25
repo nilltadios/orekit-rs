@@ -254,9 +254,10 @@ public final class Sp3Parity {
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/sp3");
         long failures = 0, files = 0;
-        SplittableRandom r = new SplittableRandom(3);
+        int copies = args.length > 0 ? Integer.parseInt(args[0]) : 100;
+        SplittableRandom r = Seeds.random(3);
         try (RustContext ctx = new RustContext(data); Arena arena = Arena.ofConfined(); var list = Files.list(folder)) {
-            int n = 40;
+            int n = Math.max(40, Math.min(3000, copies * 2 / 5));
             MemorySegment out = arena.allocate(88L * 3000, 8);
             for (Path file : list.filter(f -> f.toString().contains(".sp3")).sorted().toList()) {
                 byte[] text = bytes(file);
@@ -291,7 +292,7 @@ public final class Sp3Parity {
                                     TimeStampedPVCoordinates pv = p.getPVCoordinates(dates.get(i), copy.getFrame());
                                     double[] a = pv.getPosition().toArray(), v = pv.getVelocity().toArray(), w = pv.getAcceleration().toArray();
                                     double[] want = {a[0], a[1], a[2], state.getAdditionalState("clock")[0], v[0], v[1], v[2], state.getAdditionalStateDerivative("clock")[0], w[0], w[1], w[2]};
-                                    for (int k = 0; k < 11; k++) { compared++; if (want[k] != out.getAtIndex(JAVA_DOUBLE, 11L * i + k) && !(Double.isNaN(want[k]) && Double.isNaN(out.getAtIndex(JAVA_DOUBLE, 11L * i + k)))) bad++; }
+                                    for (int k = 0; k < 11; k++) { compared++; if (!MathParity.same(want[k], out.getAtIndex(JAVA_DOUBLE, 11L * i + k))) bad++; }
                                 }
                             }
                         }
@@ -307,8 +308,8 @@ public final class Sp3Parity {
                 }
                 String again = written(java);
                 try (RustSp3 rust = new RustSp3(ctx, text)) { compared++; if (!again.equals(written(rust))) { bad++; System.out.println("     written: " + difference(again, written(rust))); } } catch (IOException e) { }
-                if (text.length < 40_000 && !again.equals("refused") && rewritten(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), 100) != 0) failures++;
-                if (text.length < 400_000 && !again.equals("refused") && joined(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), 100) != 0) failures++;
+                if (text.length < 40_000 && !again.equals("refused") && rewritten(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), copies) != 0) failures++;
+                if (text.length < 400_000 && !again.equals("refused") && joined(ctx, r, file.getFileName().toString(), new String(text, StandardCharsets.ISO_8859_1), copies) != 0) failures++;
                 if (bad != 0) failures++;
                 System.out.printf("%s %s: %,d values, %,d differ%n", bad == 0 ? "PASS" : "FAIL", file.getFileName(), compared, bad);
             }
@@ -330,7 +331,7 @@ public final class Sp3Parity {
             MemorySegment epochs = RustTles.epochs(arena, dates);
             RustSp3 rust = new RustSp3(ctx, text);
             BoundedPropagator p = java.getEphemeris("G01").getSegments().getFirst().getPropagator();
-            for (int round = 0; round < 25; round++) {
+            for (int round = 0; round < (args.length > 0 ? 1 : 25); round++) {
                 long t0 = System.nanoTime();
                 java(text, 7);
                 long t1 = System.nanoTime();

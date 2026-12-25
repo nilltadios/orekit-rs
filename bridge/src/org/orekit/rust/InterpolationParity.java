@@ -81,12 +81,7 @@ public final class InterpolationParity {
         static Both both(SplittableRandom r, OrbitParamsType type, PVCoordinates place, AbsoluteDate date, boolean elements) {
             Orbit o;
             try {
-                o = switch (type) {
-                    case CARTESIAN -> new CartesianOrbit(place, GCRF, date, MU);
-                    case KEPLERIAN -> new KeplerianOrbit(place, GCRF, date, MU);
-                    case CIRCULAR -> new CircularOrbit(place, GCRF, date, MU);
-                    default -> new EquinoctialOrbit(place, GCRF, date, MU);
-                };
+                o = InterpolationParity.through(type, place, date);
             } catch (RuntimeException e) { return both(r, OrbitParamsType.CARTESIAN, place, date, false); }
             if (!elements || type == OrbitParamsType.CARTESIAN) return new Both(o, Row.through(type, place, MU));
             double[] y = new double[6], d = new double[6];
@@ -171,7 +166,7 @@ public final class InterpolationParity {
 
     static void orbits(int n, AbsoluteDate start, OrbitParamsType type) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(type.ordinal());
+        SplittableRandom r = Seeds.random(type.ordinal());
         for (int i = 0; i < n; i++) {
             Track t = new Track(r, start, 4, type, true);
             OrbitParamsType to = TYPES[r.nextInt(4)];
@@ -197,10 +192,43 @@ public final class InterpolationParity {
         }
     }
 
+    /** Orbits that random numbers do not meet: exactly at the perigee of a hyperbola, moved by less than an attosecond, and pushed so hard that Orekit's iteration does not end. */
+    static void corners(AbsoluteDate start) {
+        Count count = new Count();
+        Vector3D pushed = new Vector3D(1e-3, 2e-3, -3e-3);
+        for (OrbitParamsType type : TYPES) for (PVCoordinates place : List.of(new PVCoordinates(new Vector3D(8e7, 0, 0), new Vector3D(0, 3000, 4000)),
+                new PVCoordinates(new Vector3D(5353341.275150294, 1650269.839456873, -4089369.7929397323), new Vector3D(-4730.668877528747, 3496.400975077222, -4781.881041691892)))) {
+            boolean closed = place.getPosition().getX() < 8e7;
+            if (!closed && (type == OrbitParamsType.CIRCULAR || type == OrbitParamsType.EQUINOCTIAL)) continue;
+            Vector3D central = place.getPosition().scalarMultiply(-MU / Math.pow(place.getPosition().getNorm(), 3));
+            for (double push : new double[] {0, 1, 1e17}) {
+                PVCoordinates s = new PVCoordinates(place.getPosition(), place.getVelocity(), new Vector3D(1, central, push, pushed));
+                List<Both> one = List.of(new Both(through(type, s, start), Row.through(type, s, MU)));
+                for (OrbitParamsType to : TYPES) for (PositionAngleType angle : ANGLES) for (double dt : new double[] {0, 1e-20, -1e-20, 60, -492.5, Double.POSITIVE_INFINITY}) converted(count, "corners, pushed " + push, one, to, angle, dt);
+            }
+        }
+        // a search for elements can pass such an orbit, whose anomaly is not a number later
+        double[] nothing = {0, 0, 1.2, 0.5, 3, -0.7};
+        for (PositionAngleType from : ANGLES) {
+            List<Both> one = List.of(new Both(Track.alone(OrbitParamsType.KEPLERIAN, nothing, from, start), new Row(OrbitParamsType.KEPLERIAN, from, false, false, MU, nothing, null, null)));
+            for (PositionAngleType angle : ANGLES) for (double dt : new double[] {0, 60}) converted(count, "corners, without size", one, OrbitParamsType.KEPLERIAN, angle, dt);
+        }
+        count.report("orbits at corners");
+    }
+
+    static Orbit through(OrbitParamsType type, PVCoordinates s, AbsoluteDate date) {
+        return switch (type) {
+            case CARTESIAN -> new CartesianOrbit(s, GCRF, date, MU);
+            case KEPLERIAN -> new KeplerianOrbit(s, GCRF, date, MU);
+            case CIRCULAR -> new CircularOrbit(s, GCRF, date, MU);
+            default -> new EquinoctialOrbit(s, GCRF, date, MU);
+        };
+    }
+
     /** Elements of which only the angle does not change as in two-body motion, and hardly: from how much on does Orekit see other forces? */
     static void hardlyForced(int n, AbsoluteDate start) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(4);
+        SplittableRandom r = Seeds.random(4);
         for (int i = 0; i < n; i++) {
             OrbitParamsType type = TYPES[1 + r.nextInt(3)];
             PositionAngleType angle = ANGLES[r.nextInt(3)];
@@ -228,7 +256,7 @@ public final class InterpolationParity {
 
     static void states(int n, AbsoluteDate start, OrbitParamsType type) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(type == null ? 77 : 11 + type.ordinal());
+        SplittableRandom r = Seeds.random(type == null ? 77 : 11 + type.ordinal());
         for (int i = 0; i < n; i++) {
             int size = 2 + r.nextInt(8);
             Track t = new Track(r, start, size, type == null ? OrbitParamsType.CARTESIAN : type, r.nextInt(4) > 0);
@@ -289,7 +317,7 @@ public final class InterpolationParity {
 
     static void covariances(int n, AbsoluteDate start, boolean blend) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(blend ? 5 : 6);
+        SplittableRandom r = Seeds.random(blend ? 5 : 6);
         for (int i = 0; i < n; i++) {
             int size = 2 + r.nextInt(6), step = blend ? r.nextInt(6) - 1 : RustInterpolation.HERMITE;
             if (step == -1 && blend) step = RustInterpolation.QUADRATIC;
@@ -328,7 +356,7 @@ public final class InterpolationParity {
 
     static void mapped(int n, AbsoluteDate start) {
         Count count = new Count();
-        SplittableRandom r = new SplittableRandom(9);
+        SplittableRandom r = Seeds.random(9);
         for (int i = 0; i < n; i++) {
             OrbitParamsType type = TYPES[r.nextInt(4)];
             Track t = new Track(r, start, 4, type, r.nextInt(8) > 0);
@@ -362,6 +390,7 @@ public final class InterpolationParity {
         Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         for (OrbitParamsType type : TYPES) orbits(n, start, type);
+        corners(start);
         hardlyForced(4 * n, start);
         for (OrbitParamsType type : TYPES) states(n, start, type);
         states(n, start, null);

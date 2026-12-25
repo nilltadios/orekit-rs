@@ -133,7 +133,7 @@ public final class StoredParity {
 
     static void tables(int n, AbsoluteDate start) {
         Count states = new Count(), covariances = new Count();
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         for (int i = 0; i < n; i++) {
             Pair p = table(r, start, TYPES[i % 4], r.nextBoolean(), covariances);
             try (RustStored rust = p.rust) {
@@ -183,7 +183,7 @@ public final class StoredParity {
     static void flights(World w, int n, AbsoluteDate start) {
         for (OrbitParamsType set : TYPES) {
             Count count = new Count(), spans = new Count();
-            SplittableRandom r = new SplittableRandom(30 + set.ordinal());
+            SplittableRandom r = Seeds.random(30 + set.ordinal());
             for (int i = 0; i < n; i++) {
                 List<AbsoluteDate> dates = new ArrayList<>();
                 Pair p = flight(w, r, i, start.shiftedBy(1e6 * r.nextDouble()), set, dates);
@@ -206,7 +206,7 @@ public final class StoredParity {
     /** Tables and propagations that overlap or leave gaps, some of them with changes of the orbit. */
     static void chains(World w, int n, AbsoluteDate start) {
         Count chains = new Count(), spans = new Count(), adapted = new Count();
-        SplittableRandom r = new SplittableRandom(8);
+        SplittableRandom r = Seeds.random(8);
         for (int i = 0; i < n; i++) {
             List<Pair> parts = new ArrayList<>();
             List<AbsoluteDate> dates = new ArrayList<>();

@@ -26,6 +26,7 @@ import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.*;
 import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
+import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.propagation.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.StopOnEvent;
@@ -413,11 +414,13 @@ public final class ForceParity {
 
     /** What small impulses change in later states, and the derivatives of that. */
     static void small(RustContext ctx, OrbitParamsType set, int cases) {
-        SplittableRandom r = new SplittableRandom(set.ordinal());
+        SplittableRandom r = Seeds.random(set.ordinal());
         long[] bad = new long[2];
         int states = 40, failed = 0;
-        for (int c = 0; c < cases; c++) {
+        for (int c = 0; c <= cases; c++) {
             CartesianOrbit o = PropagationParity.orbit(r, DATE.shiftedBy(uniform(r, 0, 1e6)), Constants.EIGEN5C_EARTH_MU);
+            // the last one above the equator, where not all elements have derivatives
+            if (c == cases) o = new CartesianOrbit(new PVCoordinates(new Vector3D(206014.17340670925, -6770948.72670211, 0), new Vector3D(7685.47660610593, 202.78733587134403, 0)), GCRF, DATE, Constants.EIGEN5C_EARTH_MU);
             AttitudeProvider law = law(r);
             Attitude attitude = new Attitude(o.getDate(), GCRF, law.getAttitudeRotation(o, o.getDate(), GCRF), Vector3D.ZERO, Vector3D.ZERO);
             Vector3D dv = direction(r).scalarMultiply(FastMath.pow(10, uniform(r, -3, 1)));
@@ -451,8 +454,8 @@ public final class ForceParity {
                 for (int j = 0; j < 6; j++) for (int k = 0; k < 4; k++) if (!MathParity.same(by[j][k], got.derivatives()[i][j][k])) bad[1]++;
             }
         }
-        report("small impulse in " + set + " elements", bad[0], 7L * states * cases, String.format(" (%d fail in Orekit)", failed));
-        report("small impulse in " + set + " elements, derivatives", bad[1], 24L * states * cases, "");
+        report("small impulse in " + set + " elements", bad[0], 7L * states * (cases + 1), String.format(" (%d fail in Orekit)", failed));
+        report("small impulse in " + set + " elements, derivatives", bad[1], 24L * states * (cases + 1), "");
     }
 
     static Search search(EventDetectionSettings s, Search usual) {
@@ -490,10 +493,10 @@ public final class ForceParity {
         for (String kind : KINDS) {
             if (kind.startsWith("engine")) continue;
             int n = kind.equals("light from the Earth") ? states / 10 : states;
-            SplittableRandom seeds = new SplittableRandom(KINDS.indexOf(kind));
+            SplittableRandom seeds = Seeds.random(KINDS.indexOf(kind));
             long[] bad = new long[3];
             seeds.longs(forces).parallel().forEach(seed -> {
-                SplittableRandom r = new SplittableRandom(seed);
+                SplittableRandom r = Seeds.random(seed);
                 Both both = draw(kind, r, new Around(null, DATE.shiftedBy(-80 * 86400), 160 * 86400));
                 AttitudeProvider law = law(r);
                 List<CartesianOrbit> orbits = IntStream.range(0, n).mapToObj(i -> state(r, i)).toList();
@@ -517,7 +520,7 @@ public final class ForceParity {
 
     /** A satellite that sees the Sun partly behind both the Earth and another body, whose size is chosen for that. */
     static void overlaps(RustContext ctx, RustPropagation.Settings settings, int n) {
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         long bad = 0, both = 0;
         for (int i = 0; i < n; i++) {
             CartesianOrbit o = state(r, 4 * i + 1);
@@ -538,7 +541,7 @@ public final class ForceParity {
     }
 
     static void turning(RustContext ctx, int n) {
-        SplittableRandom r = new SplittableRandom(4);
+        SplittableRandom r = Seeds.random(4);
         Frame body = earth.getBodyFrame();
         var java = new InertialForces(GCRF);
         List<AbsoluteDate> dates = new ArrayList<>();
@@ -556,10 +559,10 @@ public final class ForceParity {
     }
 
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
-        long[] seeds = new SplittableRandom(10 + set.ordinal()).longs(cases).toArray();
-        long[] bad = new long[3];
+        long[] seeds = Seeds.random(10 + set.ordinal()).longs(cases).toArray();
+        long[] bad = new long[4];
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
+            SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             CartesianOrbit o = PropagationParity.orbit(r, start, field.getMu());
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
@@ -585,10 +588,14 @@ public final class ForceParity {
             double[][] want = new double[SAMPLES + 1][];
             EphemerisGenerator generator = p.getEphemerisGenerator();
             String reason = "";
+            // an engine that a detector switches can hold the satellite where it switches, so that it goes on and off every microsecond, on both sides
+            int[] steps = {0};
+            p.getMultiplexer().add((OrekitStepInterpolator step) -> { if (++steps[0] > 100_000) throw new ManeuverParity.Endless(); });
             try {
                 want[SAMPLES] = ManeuverParity.result(p.propagate(end));
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < SAMPLES; k++) want[k] = ManeuverParity.result(ephemeris.propagate(dates.get(k)));
+            } catch (ManeuverParity.Endless e) { synchronized (bad) { bad[3]++; } return;
             } catch (RuntimeException e) { reason = " (" + e.getMessage() + ")"; for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(7); }
             var settings = settings(planets, usual ? gravity : null, field.getMu()).integrating(set, angle, false);
             var got = RustPropagation.run(ctx, settings.with(List.of(More.of(RustManeuvers.Law.of(law), forces.stream().map(Both::rust).toList()))), List.of(job), dates);
@@ -599,7 +606,7 @@ public final class ForceParity {
                 if (Double.isNaN(want[SAMPLES][0])) bad[2]++;
             }
         });
-        report(String.format("%s with %s angle, %d satellites", set, angle, cases), bad[0], 7L * (SAMPLES + 1) * cases, String.format(" (%d fail in Orekit)", bad[2]));
+        report(String.format("%s with %s angle, %d satellites", set, angle, cases), bad[0], 7L * (SAMPLES + 1) * (cases - bad[3]), String.format(" (%d fail in Orekit, %d with over 100,000 steps left out)", bad[2], bad[3]));
     }
 
     /**
@@ -608,10 +615,10 @@ public final class ForceParity {
      */
     static void entering(RustContext ctx, RustEphemeris planets, double mu, int cases) {
         List<String> kinds = KINDS.stream().filter(k -> k.startsWith("sunlight") || k.equals("ECOM2")).toList();
-        long[] seeds = new SplittableRandom(5).longs(cases).toArray();
+        long[] seeds = Seeds.random(5).longs(cases).toArray();
         long[] bad = new long[2];
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
+            SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             double low = uniform(r, 5.8e6, 6.5e6), high = uniform(r, 7e6, 2e7), length = (r.nextBoolean() ? 1 : -1) * uniform(r, 1000, 2e4);
             var o = new CartesianOrbit(new KeplerianOrbit((low + high) / 2, (high - low) / (high + low), 3 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), FastMath.PI + uniform(r, -1, 1), PositionAngleType.MEAN, GCRF, start, mu));

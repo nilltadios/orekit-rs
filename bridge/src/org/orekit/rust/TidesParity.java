@@ -103,13 +103,13 @@ public final class TidesParity {
         // around the change of mean pole model and a leap second, then before and after the Earth orientation data
         List<AbsoluteDate> all = new ArrayList<>(List.of(change, change.shiftedBy(1e-9), change.shiftedBy(-1e-9), leap.shiftedBy(-1.5), leap.shiftedBy(-0.5), leap, leap.shiftedBy(0.5),
             AbsoluteDate.J2000_EPOCH, new AbsoluteDate(1990, 6, 1, utc), new AbsoluteDate(2031, 6, 1, utc)));
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         while (all.size() < n) all.add(new AbsoluteDate(1992, 1, 1, utc).shiftedBy(r.nextDouble() * 35 * Constants.JULIAN_YEAR));
         return all;
     }
 
-    static void propagations(RustContext ctx, Path data, byte[] file, Exact exact) throws Exception {
-        int sats = 32;
+    static void propagations(RustContext ctx, Path data, byte[] file, Exact exact, int many) throws Exception {
+        int sats = 32 * many / 2000;
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         var main = GravityFieldFactory.getConstantNormalizedProvider(8, 8, date);
         double ae = main.getAe(), mu = main.getMu();
@@ -122,7 +122,7 @@ public final class TidesParity {
             int[] size = name.contains("ocean") ? Arrays.stream(name.replaceAll(".*tides (\\d+x\\d+).*", "$1").split("x")).mapToInt(Integer::parseInt).toArray() : null;
             var javaSolid = hasSolid ? exact.solid(ae, mu, solid) : null;
             var javaOcean = size == null ? null : exact.ocean(ae, mu, size[0], size[1], true, DataContext.getDefault().getGravityFields());
-            SplittableRandom r = new SplittableRandom(name.length());
+            SplittableRandom r = Seeds.random(name.length());
             List<RustPropagation.Job> jobs = new ArrayList<>();
             List<CartesianOrbit> orbits = new ArrayList<>();
             List<List<AbsoluteDate>> dates = new ArrayList<>();
@@ -173,7 +173,7 @@ public final class TidesParity {
 
     /** Heights for all degrees and orders of some waves. */
     static byte[] madeUp(byte[] heights, int degree, int order, int waves) {
-        SplittableRandom r = new SplittableRandom(14);
+        SplittableRandom r = Seeds.random(14);
         StringBuilder all = new StringBuilder("made up\n");
         List<String> names = new String(heights, StandardCharsets.UTF_8).lines().filter(l -> l.matches(" *\\d+\\.\\d+ .*")).map(l -> l.trim().split("\\s+", 3)).map(f -> f[0] + " " + f[1]).distinct().toList();
         for (String wave : names.reversed().subList(0, waves)) for (int n = 1; n <= degree; n++) for (int m = 0; m <= Math.min(n, order); m++)
@@ -206,7 +206,7 @@ public final class TidesParity {
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), tests = Path.of(System.getProperty("orekit.repo")).resolve("src/test/resources/tides");
         byte[] file = Files.readAllBytes(data.resolve("fes2004_Cnm-Snm.dat")), heights = Files.readAllBytes(tests.resolve("fes2004-7x7.dat")), amplitudes = Files.readAllBytes(tests.resolve("hf-fes2004.dat"));
-        List<AbsoluteDate> dates = dates(2000), fewer = dates.subList(0, 300);
+        List<AbsoluteDate> dates = dates(args.length > 0 ? Integer.parseInt(args[0]) : 2000), fewer = dates.subList(0, dates.size() * 3 / 20);
         AbsoluteDate start = new AbsoluteDate(1990, 5, 1, TimeScalesFactory.getUTC());
         RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), start, start.shiftedBy(42 * Constants.JULIAN_YEAR));
         GravityFields fields = DataContext.getDefault().getGravityFields();
@@ -251,7 +251,7 @@ public final class TidesParity {
                 for (String name : new String[] {"hf-fes2004.dat", "fes2004-7x7.dat"}) Files.delete(folder.resolve(name));
                 Files.delete(folder);
             }
-            if (!eopTides) propagations(ctx, data, file, exact);
+            if (!eopTides) propagations(ctx, data, file, exact, dates.size());
         }
         planets.close();
         for (int[] n : new int[][] {{101, 5}, {4, 5}}) {

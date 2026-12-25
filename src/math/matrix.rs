@@ -47,18 +47,27 @@ pub(crate) fn by_transposed(a: &[Vec<f64>], b: &[Vec<f64>], dot: fn(&[f64], &[f6
     a.iter().map(|a| b.iter().map(|b| dot(a, b)).collect()).collect()
 }
 
-/// Inverse by a QR decomposition; `None` if a diagonal element of R is not larger than `threshold`.
+/// Inverse by a QR decomposition; `None` if a diagonal element of R is as small as `threshold`. Like Hipparchus, it goes on with elements that are not numbers.
 pub fn inverse(m: &Matrix6, threshold: f64) -> Option<Matrix6> {
-    let (mut q, mut y): (Matrix6, _) = (from_fn(|j| from_fn(|i| m[i][j])), IDENTITY);
-    solve(&mut q, &mut y, threshold).then_some(y)
+    let (mut q, mut y, mut diagonal): (Matrix6, _, _) = (from_fn(|j| from_fn(|i| m[i][j])), IDENTITY, [0.0; 6]);
+    reflect(&mut q, &mut diagonal);
+    if diagonal.iter().any(|d| d.abs() <= threshold) { return None; }
+    substitute(&q, &diagonal, &mut y);
+    Some(y)
 }
 
 /// Turns `y` into the solution `x` of a x = y, for a square matrix given by its columns `q`, which are overwritten. False if a diagonal
 /// element of R is not larger than `threshold`.
 pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>], threshold: f64) -> bool {
-    let (n, width) = (q.len(), y[0].as_ref().len());
-    let mut diagonal = vec![0.0; n];
+    let mut diagonal = vec![0.0; q.len()];
     if !decompose(q, &mut diagonal, threshold) { return false; }
+    substitute(q, &diagonal, y);
+    true
+}
+
+/// The solution from a decomposition.
+fn substitute(q: &[impl AsRef<[f64]>], diagonal: &[f64], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>]) {
+    let (n, width) = (q.len(), y[0].as_ref().len());
     for (k, v) in q.iter().enumerate() {
         let v = v.as_ref();
         let factor = 1.0 / (diagonal[k] * v[k]);
@@ -74,7 +83,6 @@ pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl As
         for c in row.iter_mut() { *c *= factor; }
         for (above, r) in above.iter_mut().zip(q[k].as_ref()) { for (a, c) in above.as_mut().iter_mut().zip(&*row) { *a -= c * r; } }
     }
-    true
 }
 
 /// Turns `y` into the solution `x` of a x = y by an LU decomposition, for a square matrix given by its rows, which are overwritten. False if the
@@ -102,6 +110,11 @@ pub(crate) fn solve_by_lu(a: &mut [Vec<f64>], y: &mut [f64]) -> bool {
 
 /// Turns columns into Householder vectors with the upper triangle of R before them. False if one depends on the others.
 pub(crate) fn decompose(q: &mut [impl AsMut<[f64]>], diagonal: &mut [f64], threshold: f64) -> bool {
+    reflect(q, diagonal);
+    diagonal.iter().all(|d| d.abs() > threshold)
+}
+
+fn reflect(q: &mut [impl AsMut<[f64]>], diagonal: &mut [f64]) {
     for (k, d) in diagonal.iter_mut().enumerate() {
         let (done, rest) = q.split_at_mut(k + 1);
         let v = done[k].as_mut();
@@ -116,7 +129,6 @@ pub(crate) fn decompose(q: &mut [impl AsMut<[f64]>], diagonal: &mut [f64], thres
             for i in k..v.len() { column[i] -= alpha * v[i]; }
         }
     }
-    diagonal.iter().all(|d| d.abs() > threshold)
 }
 
 /// Finds the `x` for which the columns `q` times `x` come closest to `y`. False if a column depends on the others.

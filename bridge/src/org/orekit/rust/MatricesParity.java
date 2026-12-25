@@ -96,7 +96,7 @@ public final class MatricesParity {
     }
 
     static Expected expected(Theory theory, PropagationType type, boolean drag, long seed) {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(1e9 * r.nextDouble());
         double m2 = theory == Theory.BROUWER_LYDDANE && r.nextInt(6) > 0 ? Math.pow(10, -15 + 4 * r.nextDouble()) * (r.nextInt(5) == 0 ? -1 : 1) : 0;
         while (true) {
@@ -154,7 +154,7 @@ public final class MatricesParity {
         int n = propagators.size(), m = 100;
         List<AbsoluteDate> dates = new ArrayList<>();
         List<AdditionalDataProvider<double[]>> harvesters = new ArrayList<>();
-        SplittableRandom r = new SplittableRandom(1);
+        SplittableRandom r = Seeds.random(1);
         for (AbstractAnalyticalPropagator p : propagators) {
             @SuppressWarnings("unchecked")
             var harvester = (AdditionalDataProvider<double[]>) p.setupMatricesComputation("stm", null, null);
@@ -180,7 +180,7 @@ public final class MatricesParity {
     }
 
     static void timing(Theory theory) {
-        SplittableRandom r = new SplittableRandom(theory.ordinal());
+        SplittableRandom r = Seeds.random(theory.ordinal());
         List<Orbit> starts = new ArrayList<>();
         for (int i = 0; i < 20; i++) starts.add(new KeplerianOrbit(7.2e6, 0.01 + 0.02 * r.nextDouble(), 0.3 + 0.6 * r.nextDouble(), r.nextDouble(), r.nextDouble(), r.nextDouble(),
             PositionAngleType.MEAN, AnalyticalParity.FRAME, AbsoluteDate.J2000_EPOCH, FIELD.mu()));

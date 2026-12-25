@@ -130,20 +130,20 @@ public final class DataParity {
     }
 
     static Stream<TimeFilesParity.Outcome> tree(int i) {
-        SplittableRandom r = new SplittableRandom(i);
+        SplittableRandom r = Seeds.random(i);
         Path root = TREES.resolve("tree" + i);
         try {
             fill(r, root.resolve("one"), 0);
             fill(r, root.resolve("two"), 1);
             Files.write(root.resolve("three.zip"), archive(r, 0));
             List<Path> places = new ArrayList<>(List.of(root.resolve("one"), root.resolve("two"), root.resolve("three.zip")));
-            Collections.shuffle(places, new Random(i));
+            Collections.shuffle(places, Seeds.order(i));
             return Stream.of("", ".all", "finals2000A.all", "x", "nothing").flatMap(end -> Stream.of(true, false).map(all -> compare("tree " + i, places, end, all, List.of()))).toList().stream();
         } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
     }
 
     static TimeFilesParity.Outcome damaged(int i) {
-        SplittableRandom r = new SplittableRandom(i);
+        SplittableRandom r = Seeds.random(i);
         Path file = TREES.resolve("damaged" + i + (i % 2 == 0 ? ".all.gz" : ".zip"));
         try {
             byte[] copy = i % 2 == 0 ? zipped(r, content(r)) : archive(r, 0);
@@ -178,7 +178,9 @@ public final class DataParity {
             List<String> left = new ArrayList<>();
             while (true) try {
                 if (left.stream().anyMatch(why -> EopFilesParity.MISREAD.stream().anyMatch(why::contains))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit misreads units)", 0, null);
-                return Arrays.equals(want, rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
+                if (Arrays.equals(want, rust(places, c))) return new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file)", 0, null);
+                // it also leaves out the files of the same folder that it would have read after that one
+                return Arrays.equals(orekit(places, c), rust(places, c)) ? new TimeFilesParity.Outcome("refused by Rust only (Orekit leaves out a file and those after it)", 0, null) : new TimeFilesParity.Outcome("different", 0, name + " " + c + ": without " + left + "\n  Orekit " + TimeFilesParity.excerpt(want, rust(places, c)) + "\n  Rust " + TimeFilesParity.excerpt(rust(places, c), want));
             } catch (IOException e) {
                 // Orekit gives a history without any days then
                 if (want.length == 0 && e.getMessage().equals("there is no file with Earth orientation")) return new TimeFilesParity.Outcome("refused by Rust only (no days in Orekit)", 0, null);
@@ -194,7 +196,7 @@ public final class DataParity {
                     List<String> lines = new ArrayList<>(new String(content, StandardCharsets.ISO_8859_1).lines().toList());
                     lines.remove(Integer.parseInt(line.group(1)) - 1);
                     content = String.join("\n", lines).getBytes(StandardCharsets.ISO_8859_1);
-                    for (int k = 0; k < layers; k++) content = zipped(new SplittableRandom(k), content);
+                    for (int k = 0; k < layers; k++) content = zipped(Seeds.random(k), content);
                     Files.write(file, content);
                     continue;
                 }
@@ -210,8 +212,19 @@ public final class DataParity {
     static final Pattern LEAPS = Pattern.compile("(tai-utc.*\\.dat|UTC-TAI.*\\.history|LeapSecond.*\\.dat)(\\.gz)?"), ORIENTATION = Pattern.compile("(finals|eopc04|bulletin[ab]).*");
 
     /** Files for leap seconds and Earth orientation in two folders: some days of a file with all of them, and some of the files of Orekit's tests, a few with other digits. */
+    /** A file whose first line of values has a day that does not fit its date. */
+    static TimeFilesParity.Outcome wrongDay(Path data, Path tests) {
+        Path root = TREES.resolve("wrong-day");
+        try {
+            Files.createDirectories(root);
+            for (String name : List.of("tai-utc.dat", "itrf-versions.conf", "Earth-Orientation-Parameters/IAU-2000/finals2000A.all")) Files.copy(data.resolve(name), root.resolve(Path.of(name).getFileName()));
+            Files.writeString(root.resolve("eopc04_08_IAU2000.00"), Files.readString(tests.resolve("linear-EOP/eopc04_08_IAU2000.00")).replaceFirst("51584", "21584"));
+            return orientation("a first line with the wrong day", List.of(root), IERSConventions.IERS_2010);
+        } catch (IOException e) { throw new UncheckedIOException(e); } finally { clear(root); }
+    }
+
     static TimeFilesParity.Outcome orientation(int i, Path data, List<Path> tests) {
-        SplittableRandom r = new SplittableRandom(i);
+        SplittableRandom r = Seeds.random(i);
         Path root = TREES.resolve("orientation" + i);
         IERSConventions c = pick(r, List.of(IERSConventions.values()));
         try {
@@ -259,7 +272,7 @@ public final class DataParity {
         TimeFilesParity.report("random trees", IntStream.range(0, n).parallel().boxed().flatMap(DataParity::tree));
         TimeFilesParity.report("archives of other programs", IntStream.range(0, OTHERS.size()).mapToObj(DataParity::other));
         TimeFilesParity.report("damaged files", IntStream.range(0, 10 * n).parallel().mapToObj(DataParity::damaged));
-        TimeFilesParity.report("Earth orientation", IntStream.range(0, n).parallel().mapToObj(i -> orientation(i, data, tests)));
+        TimeFilesParity.report("Earth orientation", Stream.concat(IntStream.range(0, n).parallel().mapToObj(i -> orientation(i, data, tests)), Stream.of(wrongDay(data, resources))));
         TimeFilesParity.report("Earth orientation, orekit-data", Stream.of(IERSConventions.values()).map(c -> orientation("orekit-data", List.of(data), c)));
         clear(TREES);
         System.out.println(TimeFilesParity.failures == 0 ? "ALL BIT-IDENTICAL" : TimeFilesParity.failures + " PARTS DIFFER");

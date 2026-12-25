@@ -37,7 +37,7 @@ public final class ForceEstimationParity {
     /** Forces with the parameters of one name bound to each other, as always in orbit determination; those that would change are left out. */
     record World(List<Both> forces, Names names, List<ForceModel> all) {
         static World draw(List<String> kinds, long seed, Around around, boolean light, boolean air, RustManeuvers.Maneuver burn, Edge edge) {
-            SplittableRandom r = new SplittableRandom(seed);
+            SplittableRandom r = Seeds.random(seed);
             var names = new Names();
             List<ForceModel> all = new ArrayList<>();
             if (light) all.add(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(12, 1.3)));
@@ -45,7 +45,7 @@ public final class ForceEstimationParity {
             for (ForceModel f : all) names.add(-1, f);
             List<Both> forces = new ArrayList<>();
             for (String kind : kinds) {
-                Both b = edge == null ? ForcePartialsParity.known(kind, r, around) : kind.startsWith("engine") ? edge.engine(r) : edge.light(r);
+                Both b = kind.equals(IDLE) ? idle(r, around) : edge == null ? ForcePartialsParity.known(kind, r, around) : kind.startsWith("engine") ? edge.engine(r) : edge.light(r);
                 if (!names.fits(b.java())) continue;
                 // Rust counts these from their values, which were set after the model was made
                 for (var d : b.java().getParametersDrivers()) if (d.getName().startsWith("spherical")) d.setReferenceValue(d.getValue());
@@ -56,6 +56,19 @@ public final class ForceEstimationParity {
             if (burn != null) all.add(EstimationParity.burn(burn, 0));
             return new World(forces, names, all);
         }
+    }
+
+    static final String IDLE = "engine without thrust";
+
+    /** Burns most of the time, but without thrust, whose size then has no derivative. */
+    static Both idle(SplittableRandom r, Around w) {
+        List<TimeInterval> on = List.of(TimeInterval.of(w.start().shiftedBy(-3e4), w.start().shiftedBy(3e4)));
+        double isp = uniform(r, 200, 400), alpha = uniform(r, -4, 4), delta = uniform(r, -1.5, 1.5);
+        var java = new org.orekit.forces.maneuvers.propulsion.SphericalConstantThrustPropulsionModel(isp, 1, Vector3D.PLUS_I, "spherical");
+        double[] x = {0, alpha, delta};
+        for (int i = 0; i < 3; i++) java.getParametersDrivers().get(i).setValue(x[i]);
+        return new Both(RustForces.Force.engine(RustForces.Trigger.during(on), RustForces.Thrust.spherical(isp, 0, alpha, delta), null),
+            new Maneuver(null, org.orekit.forces.maneuvers.trigger.TimeIntervalsManeuverTrigger.of(on), java));
     }
 
     /**
@@ -131,13 +144,15 @@ public final class ForceEstimationParity {
 
     static void compare(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         // one more for every 20 meets a shadow while an engine starts or stops
-        int total = cases + (cases + 19) / 20;
-        long[] seeds = new SplittableRandom(77).longs(total).toArray();
+        int edges = cases + (cases + 19) / 20;
+        // and the last has an engine without thrust
+        int total = edges + 1;
+        long[] seeds = Seeds.random(77).longs(total).toArray();
         long[] bad = new long[WAYS.length], all = new long[WAYS.length], none = new long[WAYS.length], lost = new long[WAYS.length], parameters = new long[3];
         List<String> known = ForcePartialsParity.KNOWN;
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
-            boolean edged = i >= cases;
+            SplittableRandom r = Seeds.random(seeds[i]);
+            boolean edged = i >= cases && i < edges, idle = i == edges;
             CartesianOrbit drawnOrbit;
             double span;
             Edge met;
@@ -153,11 +168,12 @@ public final class ForceEstimationParity {
             List<String> kinds = new ArrayList<>(List.of(known.get(i % known.size())));
             if (r.nextBoolean()) kinds.add(known.get(r.nextInt(known.size())));
             // drag and light also depend on the mass, which the propellant of an engine changes
-            boolean burns = edged || i % 4 == 3;
+            boolean burns = edged || !idle && i % 4 == 3;
             if (burns) kinds = List.of(List.of("drag on a sphere", "drag on panels", "sunlight with other bodies").get(i / 4 % 3), "engine by dates");
             // two forces that share parameters, of which only one has a drag coefficient: Orekit differentiates the formulas of the air for that one only
-            boolean drags = !edged && i % 12 == 5;
+            boolean drags = !edged && !idle && i % 12 == 5;
             if (drags) kinds = List.of("drag on a sphere", "drag on panels");
+            if (idle) kinds = List.of("sunlight with other bodies", IDLE);
             boolean light = r.nextInt(3) == 0, air = r.nextInt(3) == 0 && !drags;
             var burn = r.nextInt(3) > 0 ? null : RustManeuvers.Maneuver.burn(start.shiftedBy(length * uniform(r, 0.1, 0.8)), uniform(r, 60, 600), uniform(r, 1, 10), 300, ManeuverParity.vector(r),
                 RustManeuvers.Law.of(new LofOffset(GCRF, LOFType.TNW)), Control3DVectorCostType.TWO_NORM);
@@ -169,12 +185,16 @@ public final class ForceEstimationParity {
             List<String> chosen = w.names.choose(r, 6).stream().filter(n -> !n.endsWith("attraction coefficient") && !(light && n.equals(RadiationSensitive.GLOBAL_RADIATION_FACTOR)) && !(air && n.equals(DragSensitive.GLOBAL_DRAG_FACTOR))).limit(1 + r.nextInt(5)).sorted().collect(Collectors.toCollection(ArrayList::new));
             if (burns) w.names.ids.keySet().stream().filter(n -> n.endsWith("flow rate") && !chosen.contains(n)).findFirst().ifPresent(chosen::add);
             if (drags) Stream.of(DragSensitive.DRAG_COEFFICIENT, DragSensitive.GLOBAL_DRAG_FACTOR).filter(n -> w.names.ids.containsKey(n) && !chosen.contains(n)).forEach(chosen::add);
+            if (idle) {
+                chosen.removeIf(n -> n.startsWith("spherical"));
+                if (chosen.isEmpty()) chosen.add(w.names.ids.containsKey(RadiationSensitive.REFLECTION_COEFFICIENT) ? RadiationSensitive.REFLECTION_COEFFICIENT : RadiationSensitive.GLOBAL_RADIATION_FACTOR);
+            }
             chosen.sort(null);
             if (chosen.isEmpty()) { synchronized (bad) { parameters[1]++; } return; }
 
             // positions along the true orbit
             var p = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), (Frame) null, null, w.all.toArray(ForceModel[]::new));
-            AttitudeProvider law = law(new SplittableRandom(turned));
+            AttitudeProvider law = law(Seeds.random(turned));
             p.setAttitudeProvider(law);
             p.setInitialState(new SpacecraftState(truth, law.getAttitude(truth, start, GCRF)).withMass(500));
             var generator = p.getEphemerisGenerator();
@@ -216,7 +236,7 @@ public final class ForceEstimationParity {
                 World fresh = World.draw(drawn, seed, around, light, air, burn, edge);
                 var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new Steady(tolerance));
                 builder.setMass(500);
-                builder.setAttitudeProvider(law(new SplittableRandom(turned)));
+                builder.setAttitudeProvider(law(Seeds.random(turned)));
                 for (ForceModel f : fresh.all) builder.addForceModel(f);
                 for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(chosen.contains(d.getName()));
                 List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(ForceEstimationParity::observed).toList();
@@ -271,10 +291,10 @@ public final class ForceEstimationParity {
     /** Rust says so where it cannot give Orekit's derivatives, and in no other case. */
     static void refusals(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         String[] ways = {"matrices", "matrices with a detector", "derivatives of one force", "fit", "extended filter", "unscented filter"};
-        long[] seeds = new SplittableRandom(78).longs(cases).toArray();
+        long[] seeds = Seeds.random(78).longs(cases).toArray();
         long[][] counts = new long[ways.length][3];
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
+            SplittableRandom r = Seeds.random(seeds[i]);
             CartesianOrbit o = PropagationParity.orbit(r, DATE.shiftedBy(r.nextDouble() * 1e6), field.getMu());
             AbsoluteDate start = o.getDate(), end = start.shiftedBy(60);
             Both b = draw(ForceParity.KINDS.get(i % ForceParity.KINDS.size()), r, new Around(o, start, 6000));

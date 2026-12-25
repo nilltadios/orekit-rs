@@ -234,7 +234,7 @@ public final class GuidanceParity {
     }
 
     static void one(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, boolean prompted, long seed, Count[] counts) throws Exception {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         int mode = MODE < 0 ? i % MODES.length : MODE;
         double mu = EventParity.MU, length = (r.nextInt(5) < 2 ? -1 : 1) * uniform(r, 500, r.nextInt(4) == 0 ? 25000 : 8000);
         AbsoluteDate start = ForceParity.DATE.shiftedBy(uniform(r, 0, 1e6)), end = start.shiftedBy(length);

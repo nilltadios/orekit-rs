@@ -69,7 +69,7 @@ public final class ForcedShiftParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 200_000;
         double mu = Constants.EIGEN5C_EARTH_MU;
         Setup.orekitData();
-        double[][] cases = IntStream.range(0, n).parallel().mapToObj(i -> random(new SplittableRandom(1_000_003L * i), i, mu)).toArray(double[][]::new);
+        double[][] cases = IntStream.range(0, n).parallel().mapToObj(i -> random(Seeds.random(1_000_003L * i), i, mu)).toArray(double[][]::new);
         double[][] java = Arrays.stream(cases).parallel().map(x -> orekit(x, mu)).toArray(double[][]::new);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate(8L * 23 * n), out = arena.allocate(8L * VALUES * n);

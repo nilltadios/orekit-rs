@@ -33,7 +33,9 @@ impl Row {
     pub(super) fn of(o: &Orbit) -> Self {
         let set = match o.variables { Variables::Cartesian => 0, Variables::Keplerian(_) => 1, Variables::Circular(_) => 2, Variables::Equinoctial(_) => 3 };
         let angle = o.variables.angle().map_or(0, id);
-        Self { set, angle, from: 0, forced: o.forced.into(), mu: o.mu, values: o.values, rates: o.rates, place: [o.position, o.velocity, o.acceleration().unwrap_or(NOTHING)] }
+        // Orekit computes all of the place at once
+        let place = o.acceleration().map_or([NOTHING; 3], |a| [o.position, o.velocity, a]);
+        Self { set, angle, from: 0, forced: o.forced.into(), mu: o.mu, values: o.values, rates: o.rates, place }
     }
 }
 

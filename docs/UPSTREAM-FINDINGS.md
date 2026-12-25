@@ -88,6 +88,12 @@ F326 to F334 are about messages, ephemeris files and their frames: the port copi
 F335 is about checks for events near an apside: the port reports the propagation as failed.
 F337 to F340 are about gravity files: the port copies F337, F338 and F340, and refuses the EGM files of F337 and the files of F339.
 F344 to F350 are about derivatives by the dates and thrusts of burns, and what estimators make of them: the port copies F345 to F347, F349 and F350 and avoids F344 and F348.
+NEW-1 is about two events at the same time, and the port copies it: such a search does not end in it either. NEW-2 is about tiles along a track: the port gives no track there. NEW-3 is about a propagation without length:
+the port gives the state at the start. NEW-4 is about sunlight on a satellite whose state is not a number: the port gives no numbers. NEW-5 is
+about mean elements over no time: `dsst::propagate` converts them, and only the bridge gives the initial state as Orekit does.
+NEW-6 is about state transition matrices over no time: the port gives the identity. NEW-7 is about GLONASS almanacs with an eccentricity close to 1: the port gives no numbers. NEW-8 is about
+the ephemeris of a DSST propagation: the port gives the states between the steps as the step handler of Orekit sees them.
+NEW-9 is about gravity files with an impossible header: the port refuses them with a message.
 
 ## Affects results
 
@@ -317,6 +323,39 @@ meshes that overlap are merged in that order.
 **F177. The last corner of tiles that overlap is misplaced.** For tiles of 500 km towards north around 60 degrees of latitude with an overlap of 100 km,
 three corners are within 2 m of the place that the overlap asks for, the fourth is 2825 m away. `extractTiles` moves the fourth corner along the
 directions at the third one, `node2` instead of `node3`.
+
+**NEW-1. Two detectors of the same event may keep a propagation in one place.** If both answer with `RESET_DERIVATIVES`, as every law change of an `AttitudesSwitcher` does, the propagation starts again
+after each event, and rounding can let the other one happen again 1e-12 s later, and so on in turns. For an orbit with a semi-major axis of 14,000 km and an eccentricity of 0.1 and two `ApsideDetector`s, 100,000 events
+take the propagation 6e-8 s further; each keeps a state in the `KeplerianPropagator`, so it ends when the memory is full. One detector finds 2 events in the whole period. 4 of 36 orbits tried do that. The port copies this.
+
+**NEW-2. `AlongTrackAiming` fails for eccentric orbits.** It looks for the extreme latitudes of three periods with checks a quarter of a period apart, which can miss two that are close to each other. If no complete half of the track is
+left, `findHalfTrack` ends in a `NullPointerException`: for an eccentricity of 0.55, a semi-major axis of 20,000 km, an inclination of 60 and an argument of perigee of 160 degrees from 82 of 360 places of the satellite. The port says that
+there is no such track.
+
+**NEW-3. There is no ephemeris of a propagation that ends where it starts.** `NumericalPropagator.propagate` then gives the initial state, but `getGeneratedEphemeris()` of a generator taken before
+ends in a `NullPointerException`, because no step was made. With an end 1e-9 s later there is an ephemeris.
+
+**NEW-4. Sunlight on a satellite whose state is not a number ends in a `NullPointerException`.** `Ellipsoid.pointOnLimb` uses the section of a plane that does not exist then. A Kalman filter that loses its
+satellite, so that its estimate is not a number, stops with this error if `SolarRadiationPressure` is among the forces; with other forces it goes on, or gives an error of Orekit.
+
+**NEW-5. Over no time, `DSSTPropagator` does not convert the elements.** If the propagation ends at the date of the initial state, it returns that state, also when that holds mean elements and osculating
+ones are wanted, or the reverse. For an orbit with a semi-major axis of 7,200 km
+and J2 alone, the step from mean to osculating elements is 6,392 m after 1 ms, and nothing after 0 s.
+
+**NEW-8. The ephemeris of a DSST propagation can have wrong short-period terms in its last long step.** Where the last step passes the end by a rounding error, the integrator adds a step that goes back by it. The coefficients of that tiny step then
+replace those of the step before, as `createSlot` adds them with `addValidBefore`. With J2 alone and a last step of -1.1e-13 s, the position in the middle of the step before is 0.35 m from the one that the step handler gave there; without a step back
+there is no difference. Two of the first 2,569 propagations with random lengths have such a step.
+
+**NEW-9. `SHAFormatReader` stops with an `ArrayIndexOutOfBoundsException` for a header with an impossible order.** An order two or more above the degree makes `Flattener` drop more cells than there are, and the first coefficient has the index -1.
+Other lines that cannot be read give an `OrekitException` with the line and the name of the file. With degree 3 and order 4, the file is read.
+
+**NEW-6. Over no time, the state transition matrix can be for two kinds of elements at once.** If a `NumericalPropagator` integrates Keplerian elements, starts from a Cartesian orbit and ends at the date of that orbit,
+it returns the orbit as it was given, and the matrix of the harvester holds the derivatives of the Cartesian state by the elements instead of those of the elements by the elements. For a = 7,200 km and e = 0.01, its first two diagonal elements, for a by a and e by e,
+are both 1.0 after 1 ms, but 0.964 and 3,919,079 after 0 s; from a Keplerian orbit they are 1.0 in both cases. The port gives the identity.
+
+**NEW-7. A GLONASS almanac with an eccentricity close to 1 never gives a propagator.** `GLONASSAnalyticalPropagator.computeSma` repeats its approximation until the semi-major axis changes by at most 1 cm. For an almanac without
+corrections and with the perigee at the node, it finds one at an eccentricity of 0.95; at 0.96 it goes back and forth for ever, and `build()` was still running after 3 s. No GLONASS satellite has such an orbit, but nothing refuses
+a damaged almanac.
 
 **F178. Tiles near a pole can take forever.** For tiles of 1000 km towards north on a zone of 20 degrees around its center, 45 nodes are enough if the center is at 40 or 60 degrees
 of latitude; at 65 and 68 degrees the work was not finished after a million nodes and was stopped. The pole itself is outside these zones, so
@@ -851,7 +890,7 @@ but one per clock, neither sorted nor without repeated dates: two parts of `part
 so they fit `:finals2000A.daily.xml` but not `finals2000A.daily.xml`. A folder with that file and leap seconds only gives a history without any days, and no error.
 
 **F222. Damaged files with Earth orientation are skipped without a message** if there is another format. `LazyLoadedEop.getEOPHistory` keeps an error only as long as there are no data. With EOP C04 files of 2003 to 2005 and a
-Bulletin B of 2006 that is cut off, the history ends with 2005. The whole bulletin is left out in the same way if one line of `itrf-versions.conf` cannot be read: then only EOP C04 files with columns are used.
+Bulletin B of 2006 that is cut off, the history ends with 2005. The files of the same folder that would have been read after the damaged one are left out too. The whole bulletin is left out in the same way if one line of `itrf-versions.conf` cannot be read: then only EOP C04 files with columns are used.
 
 **F198. Calendar segmented time codes are read as binary numbers.** CCSDS 301.0-B-4 has two decimal digits in each byte. The code `20 24 12 31 23 59 58` (hexadecimal) for
 2024-12-31T23:59:58 is refused for its month, 18, and `07 E8 0C 1F 17 3B 3A` is read as that date.

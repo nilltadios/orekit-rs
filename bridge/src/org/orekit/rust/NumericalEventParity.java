@@ -12,12 +12,15 @@ import org.orekit.forces.maneuvers.*;
 import org.orekit.propagation.events.*;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.potential.*;
+import org.orekit.forces.maneuvers.*;
+import org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel;
 import org.orekit.forces.radiation.*;
 import org.orekit.frames.LOFType;
 import org.orekit.models.earth.atmosphere.HarrisPriester;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.KeplerianPropagator;
+import org.orekit.propagation.events.*;
 import org.orekit.propagation.numerical.NumericalPropagator;
 import org.orekit.rust.RustEvents.*;
 import org.orekit.rust.RustManeuvers.Law;
@@ -37,20 +40,34 @@ public final class NumericalEventParity {
     /** Counts by what is integrated. */
     static final class Count { long cases, events, stops, failed, maneuvers, bad; String first; }
 
+    /** Looks for the nodes of an orbit in the equator, where that is zero for ever. Orekit goes on far beyond the first step to find a sign, but fails where a short and strong burn would have used up the whole mass if it had not ended. */
+    static final int EMPTY = -1;
+
+    static EventParity.Asked nodes(EventParity.Satellite s, AbsoluteDate from, AbsoluteDate to) {
+        var w = new EventParity.World(null, s, List.of(), List.of(), from, to, new EventDetectionSettings(600, 1e-5, 100), Interval.constant(600));
+        return new EventParity.Asked("node", w, new EventParity.Both(h -> new NodeDetector(w.s(), h, EventParity.gcrf), Measure.node(RustEvents.Frame.GCRF)), Response.CONTINUE);
+    }
+
+    static ManeuverParity.Both shortAndStrong(AbsoluteDate from, AttitudeProvider law) {
+        double duration = 0.1, thrust = 1e6, isp = 40;
+        return new ManeuverParity.Both(RustManeuvers.Maneuver.burn(from, duration, thrust, isp, Vector3D.PLUS_I, Law.of(law), Control3DVectorCostType.TWO_NORM),
+            new ConstantThrustManeuver(from, duration, null, new BasicConstantThrustPropulsionModel(thrust, isp, Vector3D.PLUS_I, Control3DVectorCostType.TWO_NORM, "burn")), null);
+    }
+
     static void one(EventParity.Tools t, RustGravity gravity, NormalizedSphericalHarmonicsProvider field, int i, boolean turned, long seed, Count[] counts, boolean atImpulse) throws Exception {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         double mu = EventParity.MU;
         var gcrf = EventParity.gcrf;
-        AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * (5000 + 25000 * r.nextDouble()));
-        CartesianOrbit o = PropagationParity.orbit(r, from, mu);
+        AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy(i == EMPTY ? 1e6 : (r.nextBoolean() ? 1 : -1) * (5000 + 25000 * r.nextDouble()));
+        CartesianOrbit o = i == EMPTY ? new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 7600, 0)), gcrf, from, mu) : PropagationParity.orbit(r, from, mu);
         boolean forces = i % 8 == 7;
-        OrbitParamsType set = VARIABLES[r.nextInt(VARIABLES.length)];
+        OrbitParamsType set = i == EMPTY ? OrbitParamsType.CARTESIAN : VARIABLES[r.nextInt(VARIABLES.length)];
         PositionAngleType angle = PositionAngleType.values()[r.nextInt(3)];
         double length = to.durationFrom(from);
         var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o));
         var others = Stream.generate(() -> EventParity.satellite(r, EventParity.Motion.values()[1], s, EventParity.epoch)).limit(1 + r.nextInt(2)).toList();
         Rotation q = new Rotation(new Vector3D(6 * r.nextDouble(), 3 * r.nextDouble() - 1.5), r.nextDouble() * 6, RotationConvention.VECTOR_OPERATOR);
-        AttitudeProvider law = switch (atImpulse ? 0 : r.nextInt(4)) {
+        AttitudeProvider law = i == EMPTY ? new FrameAlignedProvider(Rotation.IDENTITY, gcrf) : switch (atImpulse ? 0 : r.nextInt(4)) {
             case 0 -> new FrameAlignedProvider(q, gcrf);
             case 1 -> new NadirPointing(gcrf, EventParity.earth);
             case 2 -> new BodyCenterPointing(gcrf, EventParity.earth);
@@ -76,7 +93,8 @@ public final class NumericalEventParity {
             asked.add(new EventParity.Asked("enabled at impulse", world, both, Response.CONTINUE));
         } else {
             List<String> kinds = EventParity.common().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
-            do {
+            if (i == EMPTY) asked.add(nodes(s, from, to));
+            else do {
                 if (!asked.isEmpty() && r.nextInt(4) == 0) { var a = asked.getFirst(); asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), a.response())); }
                 else asked.add(EventParity.asked(r, s, others, from, to, asked.isEmpty() ? turned ? EventParity.ENABLED_TURN : kinds.get(i % kinds.size()) : r.nextInt(3) == 0 ? "date" : kinds.get(r.nextInt(kinds.size()))));
             } while (r.nextInt(5) < 2);
@@ -86,7 +104,7 @@ public final class NumericalEventParity {
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.01 : 10).getTolerances(o, set, angle);
         if (!atImpulse) {
             // an impulse in the attitude of the propagator takes it with its rate, which rounds laws that point to the Earth in another way than RustManeuvers does
-            maneuvers = law instanceof GroundPointing || !turned && r.nextInt(3) == 0 ? List.<ManeuverParity.Both>of() : ManeuverParity.draw(r, turned ? 5 * r.nextInt(20) + 4 : r.nextInt(100), from, length, law, EventParity.earth, o.getKeplerianPeriod(), 200);
+            maneuvers = i == EMPTY ? List.of(shortAndStrong(from, law)) : law instanceof GroundPointing || !turned && r.nextInt(3) == 0 ? List.<ManeuverParity.Both>of() : ManeuverParity.draw(r, turned ? 5 * r.nextInt(20) + 4 : r.nextInt(100), from, length, law, EventParity.earth, o.getKeplerianPeriod(), 200);
         }
         double area = forces ? 1 + 20 * r.nextDouble() : 0, drag = forces ? 1 + 5 * r.nextDouble() : 0;
 
@@ -154,11 +172,11 @@ public final class NumericalEventParity {
             EnumSet.allOf(RustEphemeris.Body.class), EventParity.epoch.shiftedBy(-5 * 86400), EventParity.epoch.shiftedBy(5 * 86400))) {
             var t = new EventParity.Tools(ctx, planets, List.of());
             // some more in which impulses turn what is asked for
-            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases + cases / 10 : only + 1).parallel().forEach(i -> {
+            IntStream.range(only < 0 ? EMPTY : only, only < 0 ? cases + cases / 10 : only + 1).parallel().forEach(i -> {
                 try {
                     long seed = 7_000_003L * i + 1_000_000_007L * series;
                     one(t, gravity, field, i, i >= cases, seed, counts, false);
-                    if (i < 100) one(t, gravity, field, i, false, seed, counts, true);
+                    if (i >= 0 && i < 100) one(t, gravity, field, i, false, seed, counts, true);
                 }
                 catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
             });

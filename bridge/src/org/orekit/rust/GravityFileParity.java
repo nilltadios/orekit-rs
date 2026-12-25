@@ -71,7 +71,7 @@ public final class GravityFileParity {
     /** The other formats: the files of Orekit's tests, copies with other digits, and damaged ones. */
     static long others(int copies, String part) throws Exception {
         long failures = "icgem made up".contains(part) ? madeUp(2 * copies) : 0;
-        SplittableRandom r = new SplittableRandom(2);
+        SplittableRandom r = Seeds.random(2);
         for (var from : new TreeMap<>(Map.of("icgem", RustGravity.Format.ICGEM, "shm", RustGravity.Format.SHM, "grgs", RustGravity.Format.GRGS, "egm", RustGravity.Format.EGM, "sha", RustGravity.Format.SHA)).entrySet()) try (var files = Files.list(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", from.getKey() + "-format"))) {
             for (Path path : files.filter(f -> !f.endsWith("README") && f.toString().contains(part)).sorted().toList()) {
                 byte[] text = EopFilesParity.bytes(path);
@@ -146,7 +146,7 @@ public final class GravityFileParity {
 
     /** Files in ICGEM format with many terms, whose values hold for some years each if the version is 2.0. */
     static long madeUp(int n) {
-        SplittableRandom r = new SplittableRandom(8);
+        SplittableRandom r = Seeds.random(8);
         long values = 0, bad = 0;
         Map<String, Integer> outcomes = new TreeMap<>();
         for (int i = 0; i < n; i++) {

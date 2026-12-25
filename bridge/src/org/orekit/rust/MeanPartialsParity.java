@@ -134,7 +134,7 @@ public final class MeanPartialsParity {
     /** Derivatives for {@code n} orbits, and fewer that are propagated. */
     static long all(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, int n, AbsoluteDate date) {
         long failures = 0;
-        SplittableRandom r = new SplittableRandom(name.hashCode());
+        SplittableRandom r = Seeds.random(name.hashCode());
         List<Job> jobs = new ArrayList<>();
         List<Mean> at = new ArrayList<>();
         for (int i = 0; i < n; i++) {

@@ -116,7 +116,7 @@ public final class CovarianceParity {
     }
 
     static void models(Theory theory, PropagationType type, int n, long seed) {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         List<Orbit> starts = new ArrayList<>();
         List<Supplier<AbstractAnalyticalPropagator>> make = new ArrayList<>();
         List<List<AbsoluteDate>> dates = new ArrayList<>();
@@ -127,7 +127,7 @@ public final class CovarianceParity {
             long key = r.nextLong();
             try {
                 Orbit orbit = stored(theory == Theory.KEPLER ? MatricesParity.conic(r, date) : AnalyticalParity.orbit(r, theory == Theory.ECKSTEIN_HECHLER, date), r);
-                Supplier<AbstractAnalyticalPropagator> p = () -> MatricesParity.propagator(theory, orbit, type, drag, new SplittableRandom(key));
+                Supplier<AbstractAnalyticalPropagator> p = () -> MatricesParity.propagator(theory, orbit, type, drag, Seeds.random(key));
                 Orbit start = p.get().getInitialState().getOrbit();
                 start.getPVCoordinates();
                 m2[starts.size()] = drag;
@@ -142,7 +142,7 @@ public final class CovarianceParity {
     }
 
     static void tles(RustContext ctx, int n, long seed) {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         UTCScale utc = TimeScalesFactory.getUTC();
         List<TLE> sets = IntStream.range(0, n).mapToObj(i -> i % 2 == 0 ? TleMatricesParity.edge(r, utc) : Satellites.random(1 + r.nextInt(Satellites.KINDS.length - 1), r, utc)).toList();
         Frame teme = FramesFactory.getTEME();
@@ -155,7 +155,7 @@ public final class CovarianceParity {
     }
 
     static void gnss(RustContext ctx, int n, long seed) {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         boolean eme2000 = r.nextBoolean();
         Frame inertial = eme2000 ? FramesFactory.getEME2000() : FramesFactory.getGCRF();
         List<GNSSOrbitalElements<?>> messages = IntStream.range(0, n).<GNSSOrbitalElements<?>>mapToObj(i -> i % 3 == 0 ? GnssMatricesParity.edge(r) : GnssParity.random(i % 5, i % 3 == 1)).toList();

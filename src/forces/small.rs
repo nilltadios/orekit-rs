@@ -70,6 +70,8 @@ impl SmallImpulse {
     pub fn apply(&self, date: Epoch, y: &State) -> Option<State> {
         if date <= self.date { return Some(*y); }
         let mut y = self.variables.to_cartesian(&self.changed(date, y)?, self.mu)?;
+        // the search for the argument ends without a result in Orekit, unlike that for the anomaly of a Kepler orbit
+        if y[0].is_nan() && !matches!(self.variables, Variables::Keplerian(_)) { return None; }
         y[6] *= self.mass_ratio;
         Some(y)
     }

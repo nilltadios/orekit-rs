@@ -341,6 +341,8 @@ impl Problem<7> for Motion<'_, '_> {
             .chain(self.guide.iter().flat_map(|g| g.watching.events())).collect()
     }
     fn switch(&mut self, event: usize, t: f64, y: &State) -> f64 {
+        // the propagation fails, as it does at once in Orekit: a search among zeros could take very long
+        if self.left_range { return f64::NAN; }
         if self.guide.is_some() {
             let date = self.start.shifted(t);
             if let Some(k) = self.turning(event) { return self.switch_law(k, date, y).unwrap_or_else(|| { self.left_range = true; f64::NAN }); }
@@ -373,7 +375,7 @@ impl Problem<7> for Motion<'_, '_> {
     }
     fn sign(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
         // Orekit needs an attitude at each of these states
-        if self.guide.is_some() { return None; }
+        if self.guide.is_some() || self.left_range { return None; }
         let k = self.watched(event).ok()?;
         let (w, y, a) = self.seen(y)?;
         w.sign(k, t, &y, a)

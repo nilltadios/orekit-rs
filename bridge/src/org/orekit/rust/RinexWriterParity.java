@@ -25,7 +25,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Compares written RINEX files with those of Orekit, byte for byte; then the speed. */
 public final class RinexWriterParity {
-    static SplittableRandom R = new SplittableRandom(41);
+    static SplittableRandom R = Seeds.random(41);
     static RustContext ctx;
     static long compared, differ, failures, bytes;
     static final Map<String, String> found = new LinkedHashMap<>();
@@ -245,6 +245,10 @@ public final class RinexWriterParity {
             keyed(sbas, 1, table(rust, RustGnssFiles.Navigation.SBAS_DETAILS, 2), 1), 1);
     }
 
+    static boolean absurd(String text) {
+        try { return GnssParity.absurd(GnssParity.messages(GnssParity.file(text))); } catch (IOException | RuntimeException e) { return false; }
+    }
+
     static void navigation(String name, String text, List<Double> versions) {
         RinexNavigation java;
         String why = "";
@@ -267,7 +271,8 @@ public final class RinexWriterParity {
             }
         } catch (IOException e) {
             unread++;
-            if (java != null && !GnssParity.absurd(GnssParity.messages(java))) fail(name, "only Rust cannot read it: " + e.getMessage());
+            // Orekit loses a last message without its last line, which may hold a week beyond all reason, too
+            if (java != null && !GnssParity.absurd(GnssParity.messages(java)) && !absurd(text + " \n")) fail(name, "only Rust cannot read it: " + e.getMessage());
         }
     }
 

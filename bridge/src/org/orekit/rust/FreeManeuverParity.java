@@ -299,7 +299,7 @@ public final class FreeManeuverParity {
                 int i = k;
                 boolean strong = k >= n;
                 cases.get(strong ? 4 : i % 4).add(() -> {
-                    SplittableRandom r = new SplittableRandom(7_000_003L * i + 1_000_000_007L * series);
+                    SplittableRandom r = Seeds.random(7_000_003L * i + 1_000_000_007L * series);
                     Craft c = craft(w, r, i, strong);
                     var job = c.trip.job();
                     List<AbsoluteDate> dates = FreeMotionParity.dates(r, job.start(), job.end().durationFrom(job.start()), 4);

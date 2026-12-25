@@ -70,7 +70,7 @@ public final class OrbexParity {
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
         Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/sinex/orbex");
-        SplittableRandom r = new SplittableRandom(1);
+        SplittableRandom r = Seeds.random(1);
         long failures = 0;
         try (RustContext ctx = new RustContext(data); var files = Files.list(folder)) {
             for (Path path : files.sorted().toList()) {

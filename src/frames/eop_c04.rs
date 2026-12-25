@@ -29,8 +29,8 @@ impl Header {
         Ok(())
     }
 
-    /// Reads a line of values, or returns nothing if it is not one.
-    fn entry(&self, line: &str, utc: &Utc, conventions: Conventions) -> Option<EopEntry> {
+    /// Reads a line of values, or returns nothing if it is not one. The error is one whose dates are wrong.
+    fn entry(&self, line: &str, utc: &Utc, conventions: Conventions) -> Option<Result<EopEntry, ()>> {
         let words: Vec<&str> = line.split_whitespace().collect();
         let whole = |k: usize| words.get(k).filter(|w| w.bytes().all(|c| c.is_ascii_digit()))?.parse::<i32>().ok();
         let rates = self.layout == Layout::WithRates;
@@ -38,9 +38,8 @@ impl Header {
         let (dates, columns) = if rates { (5, 21) } else { (4, 16) };
         if self.layout == Layout::Unknown || words.len() != columns { return None; }
         let values: Vec<f64> = words[dates..].iter().map(|w| w.contains('.').then(|| w.parse().ok()).flatten()).collect::<Option<_>>()?;
-        let date = Date::new(whole(0)?, whole(1)?, whole(2)?)?;
         let day = words[dates - 1].split('.').next()?.parse::<i32>().ok()?;
-        if day != date.mjd() { return None; }
+        let Some(date) = Date::new(whole(0)?, whole(1)?, whole(2)?).filter(|d| d.mjd() == day) else { return Some(Err(())) };
         let time = DateTime { date, hour: if rates { whole(3)? } else { 0 }, minute: 0, second: TimeOffset::ZERO };
         let epoch = Scale::Utc(utc).to_epoch(&time);
         let (x, y, ut1_utc) = (values[0] * ARC_SECOND, values[1] * ARC_SECOND, values[2]);
@@ -49,7 +48,7 @@ impl Header {
         let offsets = offsets.map(|o| o * ARC_SECOND);
         let ([dx, dy], [dd_psi, dd_epsilon]) = if self.layout == Layout::Equinox { (conventions.to_pole_offsets(epoch, offsets), offsets) }
             else { (offsets, conventions.to_nutation_offsets(epoch, offsets)) };
-        Some(EopEntry { date: epoch, ut1_utc, lod, x, y, x_rate, y_rate, dx, dy, dd_psi, dd_epsilon, itrf: self.itrf? })
+        Some(Ok(EopEntry { date: epoch, ut1_utc, lod, x, y, x_rate, y_rate, dx, dy, dd_psi, dd_epsilon, itrf: self.itrf? }))
     }
 }
 
@@ -58,9 +57,9 @@ pub(super) fn days(text: &str, utc: &Utc, conventions: Conventions) -> Result<Ve
     let (mut header, mut days) = (Header { itrf: None, layout: Layout::Unknown }, Vec::new());
     for (n, line) in text.lines().enumerate() {
         match header.entry(line, utc, conventions) {
-            Some(day) => days.push(day),
+            Some(Ok(day)) => days.push(day),
             None if days.is_empty() => header.read(line)?,
-            None => return Err(format!("EOP C04 line {}: cannot parse {line:?}", n + 1)),
+            _ => return Err(format!("EOP C04 line {}: cannot parse {line:?}", n + 1)),
         }
     }
     if days.is_empty() { Err("EOP C04: no data".into()) } else { Ok(days) }
@@ -99,6 +98,7 @@ mod tests {
         assert!(read(&[file(1..5), file(4..9)]).is_err(), "overlap");
         assert!(read(&[file(1..3)]).is_err(), "too few days");
         assert!(read(&[file(1..9).replace("58851.00", "58852.00")]).is_err(), "day and date disagree");
+        assert!(read(&[file(1..9).replace("58849.00", "58850.00")]).is_err(), "also in the first line");
         assert!(read(&[HEADER.into()]).is_err(), "no data");
     }
 }

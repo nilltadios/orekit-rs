@@ -47,7 +47,7 @@ public final class EphemerisFileParity {
     /** Without and, as in Orekit's CPF files, with ocean tides in the Earth orientation. */
     static RustContext ctx, tides;
     static Frame tidalItrf;
-    static SplittableRandom random = new SplittableRandom(7);
+    static SplittableRandom random = Seeds.random(7);
     static long compared, differ, written;
     /** Name of the satellite of STK files, which do not have one. */
     static String stk = "";
@@ -85,7 +85,7 @@ public final class EphemerisFileParity {
     static void same(String what, double java, MemorySegment s, long i) {
         compared++;
         double rust = s.getAtIndex(JAVA_DOUBLE, i);
-        if (Double.doubleToLongBits(java) != Double.doubleToLongBits(rust) && java != rust && differ++ == 0) first = what + ": java=" + java + " rust=" + rust;
+        if (Double.doubleToLongBits(java) != Double.doubleToLongBits(rust) && differ++ == 0) first = what + ": java=" + java + " rust=" + rust;
     }
 
     static List<Long> pair(AbsoluteDate d) { return List.of(d.getSeconds(), d.getAttoSeconds()); }
@@ -377,6 +377,8 @@ public final class EphemerisFileParity {
                 .replaceAll("(<" + change.getKey() + ">)[^<]*", "$1" + change.getValue());
         text = text.replaceAll("(CoordinateSystem\\s+)\\w+", "$1" + List.of("ICRF", "J2000", "Inertial", "Fixed", "TEMEOfDate").get(i % 5));
         // the last state of a CPF just before midnight, which is written as the next day, and the others with more decimals than are written
+        // a year with five digits
+        if (f.format == Format.CPF && i == 0) text = text.replaceFirst("(?m)^([Hh]2(?: +\\S+){9} +)(\\d{4}) ", "$1$28 ");
         if (f.format == Format.CPF) text = text.replaceFirst("(?s)(.*\n10 +\\S+ +\\d+ +)[\\d.]+", "$1" + "86399.999999" + (i + 2)).replaceAll("(?m)^(10 +\\S+ +\\d+ +\\d+)\\.0+ ", "$1.123456" + (i + 2) + " ");
         return new Input(f.format, f.name + " with " + frame + " and " + time, text.getBytes(StandardCharsets.UTF_8));
     }
@@ -808,7 +810,7 @@ public final class EphemerisFileParity {
     /** A made-up file with numbers of all lengths. */
     static Input large(Format format) {
         int n = 20_000;
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         StringBuilder b = new StringBuilder(switch (format) {
             case OEM -> """
                 CCSDS_OEM_VERS = 2.0

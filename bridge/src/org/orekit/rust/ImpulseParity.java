@@ -300,7 +300,7 @@ public final class ImpulseParity {
                 var messages = IntStream.range(0, own).mapToObj(i -> model == Model.NAVIGATION ? near(i, series) : null).toList();
                 IntStream.range(EventParity.ONE < 0 ? 0 : EventParity.ONE, EventParity.ONE < 0 ? own : EventParity.ONE + 1).parallel().forEach(i -> {
                     long since = System.nanoTime();
-                    try { one(t, model, new SplittableRandom(1_000_003L * (model.ordinal() + 10) + i + 1_000_000_007L * series), messages.get(i), utc, n, "case " + i); }
+                    try { one(t, model, Seeds.random(1_000_003L * (model.ordinal() + 10) + i + 1_000_000_007L * series), messages.get(i), utc, n, "case " + i); }
                     catch (Exception | Error e) { synchronized (n) { if (n.first == null) e.printStackTrace(); } bad(n, "case " + i + ": " + e); }
                     if (System.nanoTime() - since > 2e10) System.out.printf("INFO case %d of %s took %.1f s%n", i, model, (System.nanoTime() - since) / 1e9);
                 });
@@ -316,7 +316,7 @@ public final class ImpulseParity {
     /** A satellite that crosses the equator several times a day; on an equatorial orbit Orekit's search for nodes does not end (F77). */
     static Pair crossing(RustContext ctx, Model model, int i, TimeScale utc) {
         for (long seed = i; ; seed += 10) {
-            Pair s = StateChangeParity.pair(ctx, model, new SplittableRandom(seed), model == Model.NAVIGATION ? near((int) seed, 0) : null, utc, EventParity.epoch, true);
+            Pair s = StateChangeParity.pair(ctx, model, Seeds.random(seed), model == Model.NAVIGATION ? near((int) seed, 0) : null, utc, EventParity.epoch, true);
             Orbit o = s.java().propagateOrbit(s.start());
             if (o.getE() < 0.9 && o.getKeplerianPeriod() < 50000 && Math.sin(o.getI()) > 0.1) return s;
             s.rust().close();
@@ -360,7 +360,7 @@ public final class ImpulseParity {
 
     /** A message with the reference date where the planets are known. */
     static org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> near(int i, long series) {
-        SplittableRandom r = new SplittableRandom(i + 7919 * series);
+        SplittableRandom r = Seeds.random(i + 7919 * series);
         GNSSDate toe = new GNSSDate(2253, 432000 + 14400 * r.nextInt(12), org.orekit.gnss.SatelliteSystem.GPS);
         double e = r.nextInt(3) == 0 ? 0.6 * r.nextDouble() : 0.02 * r.nextDouble();
         KeplerianOrbit o = new KeplerianOrbit(2.6e7 + 2e6 * r.nextDouble(), e, r.nextDouble() * 3, 6 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), PositionAngleType.MEAN, FramesFactory.getGCRF(), toe.getDate(), 3.986005e14);

@@ -44,7 +44,7 @@ public final class MagneticParity {
     }
 
     static void madeUp(EnvironmentCheck c, GeodeticPoint[] points, MemorySegment p) throws Exception {
-        SplittableRandom r = new SplittableRandom(12);
+        SplittableRandom r = Seeds.random(12);
         int m = 30, refused = 0;
         List<double[]> want = new ArrayList<>(), got = new ArrayList<>();
         boolean same = true;
@@ -88,7 +88,7 @@ public final class MagneticParity {
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), earth = Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth");
         EnvironmentCheck c = new EnvironmentCheck(33);
-        int n = 20_000;
+        int scale = args.length > 0 ? Integer.parseInt(args[0]) : 1, n = 20_000 * scale;
         GeodeticPoint[] points = c.points(n, -1000, 6e5);
         MemorySegment p = c.segment(points), out = c.allocate(7L * n);
 
@@ -100,7 +100,7 @@ public final class MagneticParity {
         sources.put("IGRF.COF", lazy::getIGRF);
         sources.put("WMM.COF", lazy::getWMM);
         sources.put("WMM2015.COF", year -> { if (year < original.getEpoch()) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "early"); return original.getEpoch() < year ? original.transformModel(year) : original; });
-        int m = 1500;
+        int m = 1500 * scale;
         for (var source : sources.entrySet()) try (var models = new RustMagneticField.Models(earth.resolve(source.getKey()))) {
             List<Double> years = new ArrayList<>(List.of(1899.99, 1900.0, 1905.0, 1944.999, 1995.0, 1997.5, 2000.0, 2004.9999, 2010.0, 2014.75, 2014.9, 2015.0, 2015.0001, 2017.37, 2019.999, 2020.0, 2020.01, 2035.0));
             for (int i = 0; i < 20; i++) years.add(c.uniform(1895, 2025));
@@ -136,7 +136,7 @@ public final class MagneticParity {
         int[][] sizes = {{0, 0}, {2, 0}, {8, 8}, {20, 5}, {60, 60}, {120, 120}};
         ReferenceEllipsoid[] references = {ReferenceEllipsoid.getWgs84(itrf), ReferenceEllipsoid.getGrs80(itrf), ReferenceEllipsoid.getIers2010(itrf)};
         for (int i = 0; i < sizes.length; i++) {
-            int count = i < 4 ? n : 2000;
+            int count = i < 4 ? n : 2000 * scale;
             var reference = references[i % 3];
             var field = GravityFieldFactory.getConstantNormalizedProvider(sizes[i][0], sizes[i][1], AbsoluteDate.J2000_EPOCH);
             Geoid java = new Geoid(field, reference);
@@ -163,7 +163,7 @@ public final class MagneticParity {
             c.compare("refraction of light", n, out, i -> new double[] {java.getRefraction(elevations[i])});
         }
         // the lowest elevation of the radio formula is found by a search, which every altitude takes differently, at 5497 m with a step at the edge
-        int altitudes = 400, each = 50;
+        int altitudes = 400 * scale, each = 50;
         double[] h = new double[altitudes];
         MemorySegment radio = c.allocate((long) altitudes * each);
         AtmosphericRefractionModel[] models = new AtmosphericRefractionModel[altitudes];

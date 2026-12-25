@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of derivatives by the dates of burns, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -153,6 +153,8 @@ try() { # test, file, text to replace (must occur once), new text
   # and a rounding of the factors of ITU-R that seldom shows
   [[ $test == DelayPartials && $2 == *"* ah + 1.0"* ]] && cases="20000 47 9"
   [[ $test == Partials ]] && cases="epoch 12"
+  [[ $test == Partials && $2 =~ threshold|NAN ]] && cases="two-body 4"
+  [[ $test == Partials && $2 =~ burn.thrust ]] && cases="impulses 4"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   # matrices with the mass, any beginning, and the dates of burns; then these in orbit determination
@@ -260,6 +262,7 @@ PY
 m=src/attitude/moving.rs
 try Attitude $m "let jerk = Vector3::combine([-3.0 * p.dot(v) / r2," "let jerk = Vector3::combine([-3.0 * (p.dot(v) / r2),"
 try Attitude $m "let second = (linear_combination(u, w) + v[0] * v[0]" "let second = (linear_combination(u, w) - v[0] * v[0]"
+try Attitude src/attitude/sequence.rs "s.past == s.future && s.duration != 0.0" "s.past == s.future"
 try Estimation src/math/matrix.rs "let factor = 1.0 / (diagonal[k] * v[k]);" "let factor = 1.0 / diagonal[k] / v[k];"
 try Attitude $m "from_earth.rate.cross(v)]" "earth.rate.cross(v)]"
 try Attitude $m "Vector3::PLUS_K.cross(phasing).normalize()" "Vector3::PLUS_K.cross(phasing.normalize())"
@@ -498,6 +501,7 @@ try Collision $m "c[2][2] - dot(slope, cross)" "c[2][2] + dot(slope, cross)"
 try Collision $m "(1.0 + steep).sqrt() + steep.sqrt()" "(1.0 + steep).sqrt() - steep.sqrt()"
 try Collision $m "let slope = [dot(cross, first?), dot(cross, second?)];" "let slope = [dot(cross, second?), dot(cross, first?)];"
 try Collision $m "plane[0][0].abs() >= SINGULAR && plane[1][1].abs() >= SINGULAR" "true"
+try Collision $m "f64 { self.relative.position.norm() }" "f64 { if self.view.is_none_or(|v| v.covariance[0][0].is_nan()) { f64::NAN } else { self.relative.position.norm() } }"
 try Collision $m "cross.abs() > zero" "cross.abs() > ZERO"
 try Collision $m "2 * points + 1 > u64::from(evaluations)" "2 * points > u64::from(evaluations)"
 try Collision $m "xx.abs() < SINGULAR ||" "xx < SINGULAR ||"
@@ -509,6 +513,7 @@ try Collision $m "if x >= 1.5 {" "if x >= 1.4 {"
 try Collision $m "<= EPSILON ||" "<= 1e-14 ||"
 m=src/dsst/zonal.rs
 try MeanElements $m "const TOLERANCE: f64 = 1e-4;" "const TOLERANCE: f64 = 1e-3;"
+try MeanElements src/dsst/osculating.rs "if dates.last() == Some(date)" "if false"
 try MeanElements $m "u.a + whole * (n + 1) as f64" "u.a + whole * ((n + 1) as f64 * (1.0 + f64::EPSILON))"
 try MeanElements $m "-c1 / 2.0]);
         }
@@ -817,6 +822,7 @@ try GnssProcessing $m "0 | 4.." "0 | 5.."
 try GnssProcessing src/gnss/dop.rs "(x + y + z + t).sqrt()" "(x + y + (z + t)).sqrt()"
 try GnssProcessing src/gnss/header.rs "7D:B2B" "7D:B02"
 m=src/gnss/attitude.rs
+try GnssAttitude $m "if lost.get() { return None; }" ""
 try GnssAttitude $m "if distance <= self.trust[0]" "if distance <= 2.0 * self.trust[0]"
 try GnssAttitude $m "end.shifted(margin).since(self.date).abs()]" "end.since(self.date).abs()]"
 try GnssAttitude $m "self.nodes[middle].red = false;" "self.nodes[parent].red = false;"
@@ -906,6 +912,7 @@ try Force $m "!(stop > 0.0)" "true"
 try Force $m "return if now == 0.0 {" "return if false {"
 try Force $m "if now == 0.0 { return g(0, later(0)) > 0.0 && forward; }" ""
 m=src/forces/small.rs
+try Force $m "if y[0].is_nan() && !matches!(self.variables, Variables::Keplerian(_)) { return None; }" ""
 try Force $m "-1.5 * (mu / a).sqrt() / (a * a)" "-1.5 * mean_motion(a, mu) / a"
 try Force $m "let dt = 1.0e-5 /" "let dt = 1.0e-4 /"
 try Force $m "self.drift * (by[0][3] * dt - self.along(&first))" "self.drift * by[0][3] * dt - self.drift * self.along(&first)"
@@ -952,6 +959,7 @@ try ForcePartials src/propagation/partials/air.rs "Gradient { v: rho.v, d: from_
 try ForceEstimation src/forces/partials/craft.rs "if matches!(self, Self::Sphere { .. }) { 2 } else { 1 }" "2"
 try ForceEstimation src/propagation/partials/mod.rs "variation.partials.with_mass = true;" ""
 try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
+try ForceEstimation src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow" "{ let _ = p; self.flow"
 try ForceEstimation $m "self.vector(x).norm() * flow" "Gradient::constant(self.flow(x.at.date) * flow.signum().abs())"
 m=src/forces/partials/craft.rs
 try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
@@ -1081,6 +1089,7 @@ try FieldOfView $m "Point { vector, ..Point::along(vector) }" "Point::along(vect
 m=src/ephemeris/cpf.rs
 try EphemerisFile $m ".rounded_up(60, 6)" ""
 try EphemerisFile $m "if h.version != 1" "if h.version == 1"
+try EphemerisFile $m "LAST: i32 = 1_000_000" "LAST: i32 = 9999"
 m=src/ephemeris/iirv.rs
 try EphemerisFile $m "if *x > 0 { ' ' }" "if *x >= 0 { ' ' }"
 try EphemerisFile $m "if x >= 0.0 || n == 0 { \" \" }" "if x >= 0.0 { \" \" }"
@@ -1193,6 +1202,7 @@ try Control $m "if f.value() > most { T::constant(most) }" "if f.value() > most 
 try Control $m "/ (twice + gain + (gain.square() + twice.square()).sqrt())" "/ (twice + (gain + (gain.square() + twice.square()).sqrt()))"
 try Control $m "Push::Full => (m.under(most), T::constant(most))" "Push::Full => (T::constant(most) * m.inverse() * 1.0000000000000002, T::constant(most))"
 try Control $m "along.norm() * f / m.square()" "along.norm() * (f / m.square())"
+try Control $m "if a.0[0].value().is_nan() { a.0[0] } else { T::ZERO }" "T::ZERO"
 try Control $m "if self.with_mass() { gain - y[13]" "if self.with_mass() { gain + y[13]"
 try Control $m "let last = if T::PLAIN {" "let last = if false {"
 try Control $m "pull = pull + newtonian(p - body, along, gm);" "pull = pull + newtonian(p, along, gm);"
@@ -1206,7 +1216,10 @@ try Control $m "        ends.push(outcome.t);
 try Control src/control/jet.rs "self.compose(v, -v.square()) * c" "self.compose(v * c, -v.square() * c)"
 try Control src/control/jet.rs "- self.v * b.d[i]) * square" "- self.v * b.d[i]) * inverse * inverse"
 m=src/control/shooting.rs
+try Control $m "iteration == 1 && current.map(f64::to_bits) == state.map(f64::to_bits) { shot" "iteration == 1 { shot.start = current; shot"
 try Control $m "for iteration in 1..self.max_iterations" "for iteration in 1..=self.max_iterations"
+try Control $m "next.map(|x| 0.0 + x)" "next"
+try Control $m "        Ok(y)" "        if y.iter().any(|y| y.v.is_nan()) { Err(Failure::NotANumber(from)) } else { Ok(y) }"
 try Control $m "fly(current, iteration)?" "fly(next, iteration)?"
 try Control $m "-self.start.since(self.start.shifted(t))" "t"
 try Control $m "* self.scales[i] * self.factor.abs()" "* (self.scales[i] * self.factor.abs())"
@@ -1263,6 +1276,7 @@ try Shapes $m "p.distance(outside) <= q" "p.distance(outside) >= q"
 m=src/ellipsoid/lines.rs
 try Shapes $m "let second = c / (a * first);" "let second = (b + s) / a;"
 try Shapes $m "r * meridian.b / meridian.a," "r * (meridian.b / meridian.a),"
+try Shapes $m "(*to_body != StaticTransform::IDENTITY).then_some(to_body)" "Some(to_body)"
 try Shapes $m "missing.abs() <= 1.0e-6" "missing.abs() <= 1.0e-5"
 try Shapes $m "0.0, 1.0, 1e-14, 1000" "0.0, 1.0, 1e-10, 1000"
 m=src/ellipsoid/loxodrome.rs
@@ -1315,6 +1329,7 @@ try ThreeBody $m "if t[idx][l].abs() > t[l][idx].abs()" "if t[idx][l].abs() >= t
 try ThreeBody $m "HALF_ULP * norm * (w.abs()" "f64::EPSILON * norm * (w.abs()"
 try ThreeBody src/propagation/ode.rs "if stop { slope = track.step.rates(te); }" ""
 m=src/propagation/free.rs
+try FreeMotion src/propagation/ode.rs "if since == 0.0 || left == 0.0" "if false"
 try FreeMotion $m "to_body.scale(gm / (r2 * r2.sqrt()))" "to_body.scale(gm / r2 / r2.sqrt())"
 try FreeMotion $m "to_body.scale(Gradient::variable(6, gm) / (r2 * r2.sqrt()))" "to_body.normalize().scale(Gradient::variable(6, gm) / r2)"
 try FreeMotion $m "to_body.normalize().scale(gm / to_body.norm_sq()) + acceleration" "to_body.normalize().scale(gm / to_body.norm_sq())"
@@ -1509,7 +1524,11 @@ try Interpolation $m "let tolerance = mu * 1e-9;" "let tolerance = mu * 1e-7;"
 try Interpolation $m ".abs() > 1e-15" ".abs() > 1e-8"
 try Interpolation $m "return n * (1.0 / (1.0 - y[1] * c - y[2] * s));" "return n / (1.0 - y[1] * c - y[2] * s);"
 try Interpolation $m "if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] / h) }" "sin_cos(values[4])"
-try Interpolation $m "return Some(Self::accept(self.variables, self.values, self.rates, mu));" "return Some(*self);"
+try Interpolation $m "return Self::with_rates(self.variables, self.values, self.rates, mu);" "return Some(*self);"
+try Interpolation $m "return Self::with_rates(self.variables, self.values, self.rates, mu);" "return Some(Self::accept(self.variables, self.values, self.rates, mu));"
+try Interpolation $m "t == TimeOffset::ZERO" "t.to_f64() == 0.0"
+try Interpolation $m "&& values[0] < 0.0 && x.v.is_nan()" "&& false"
+try Interpolation src/orbits/smooth.rs "if l.size() == 0.0" "if l.value() == 0.0"
 try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
 try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
 try Interpolation $m "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?;" "let mut ahead = self.kepler_shifted(dt)?; if dt < 0.0 { ahead = ahead.with_kind_of(self)?; }"
@@ -1563,6 +1582,8 @@ try Stored $m "let mut i = self.near;" "let mut i = self.pieces.len() - 1;"
 try Stored $m "let before = |x: f64, y: f64| if forward { x < y } else { x > y };" "let before = |x: f64, y: f64| x < y;"
 try Stored $m "(from, to, self.steps.len())" "(from, step.t1, self.steps.len())"
 m=src/propagation/mod.rs
+# this looks for a sign among zeros for hours
+JAVA_LIMIT=120 try NumericalEvent $m "if self.left_range { return f64::NAN; }" ""
 try Stored $m "r.event(event.t);" ""
 try Stored $m "r.cut();" ""
 m=src/orbits/orbit.rs
@@ -1579,6 +1600,9 @@ try Almanac $m "else if l.v == e.v { Second::constant(0.5 * ICD_PI) }" "else if 
 try Almanac $m "if self.day == 27 { 1460 } else { 1461 }" "1461"
 try Almanac $m "cycle as f32 + 0.5)" "cycle as f32 + 0.49)"
 try Almanac $m "if (a - last).abs() <= 0.01" "if (a - last).abs() <= 0.001"
+try Almanac $m "        f64::NAN
+    }" "        last
+    }"
 try Almanac $m "Second::combine([sa, ca], [cb, sb])" "sa * cb + ca * sb"
 try Almanac $m "x.compose([t, slope, 2.0 * slope * t])" "x.compose([t, slope, slope * t])"
 try Almanac $m "-1.0 / (4.5 * (c * c) * x.v)" "-1.0 / (4.5 * (c * (c * x.v)))"
@@ -1593,6 +1617,7 @@ try Almanac $m "3.0 * (rate - m1)" "3.0 * rate"
 try Almanac $m "* size * 1000.0" "* (size * 1000.0)"
 try Almanac $m "- c2 * (lat_c * lat_s)" "- c2 * lat_c * lat_s"
 m=src/analytical/averaged.rs
+try Almanac $m "Some(orbit.semi_major_axis())" "None"
 try Almanac $m "(MU / (a * a * a)).sqrt()" "(MU / a).sqrt() / a"
 try Almanac $m "if let Some(x) = found {" "if let (Some(x), false) = (found, true) {"
 try Almanac $m ".convert(orbit.variables)?;
@@ -1656,6 +1681,8 @@ try LeastSquaresMean src/tle/partials/mod.rs "xn * temp1 * x1mth2 * sin2u" "xn *
 try LeastSquaresMean src/tle/partials/mod.rs "rk * (1000.0 * EARTH_RADIUS)" "rk * 1000.0 * EARTH_RADIUS"
 m=src/waypoints.rs
 try Utilities $m "Ok(i) => sorted[i].1 = p.1," "Ok(_) => {}"
+try Utilities $m "Station::at(earth, &point)" "Station::new(earth, point.latitude, point.longitude, point.altitude)"
+try Utilities $m "earth.position(&next) - p" "earth.position(&Geodetic::normalized(next.latitude, next.longitude, next.altitude)) - p"
 try Utilities $m "self.waits_after || date == last.0" "self.waits_after"
 try Utilities $m "if date < first.0" "if date <= first.0"
 try Utilities $m "let x = pole.orthogonal();" "let x = pole.normalize().orthogonal();"
@@ -1748,6 +1775,7 @@ try Data $m "|| packed == u32::MAX)" ")"
 try Data $m "let n = if fits(4) { 4 } else { 8 };" "let n = 4;"
 m=src/frames/eop_files.rs
 try Data $m "Date { month: 12, day: 31, ..Date::from_mjd(mjd) }.mjd()" "mjd"
+try Data src/frames/eop_c04.rs "return Some(Err(()))" "return None"
 
 m=src/troposphere/delays.rs
 try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"
@@ -2022,6 +2050,15 @@ try Covariance $m "(Own::Circular(c), Variables::Circular(kind)) => c.jacobian(k
 m=src/orbits/circular.rs
 try Covariance $m "let i = 2.0 * atan((q.hx * q.hx + q.hy * q.hy).sqrt());" "let i = 2.0 * atan(q.hx.hypot(q.hy)) * (1.0 + f64::EPSILON);"
 try Covariance $m "Self { longitude: c.angle(Anomaly::True) + c.node, kind: Anomaly::True," "Self { longitude: c.angle(Anomaly::Mean) + c.node, kind: Anomaly::Mean,"
+# the last number before a whole turn
+try FieldOfView src/math/sphere/arcs.rs "{ normalize_angle(phase, PI) }" "{ if phase >= TWO_PI { phase - TWO_PI } else { phase } }"
+# signs of zero
+try Frame src/frames/mod.rs "rate: Vector3::ZERO + polar.apply(spin.rate)" "rate: polar.apply(spin.rate)"
+try EarthFrames src/frames/realizations.rs "spin: Spin::IDENTITY }.then(&Spin { rotation, rate: self.rate }.into())" "spin: Spin { rotation, rate: self.rate } }"
+# derivatives that do not exist, and a thrust whose square is zero
+try Partials src/math/matrix.rs "|d| d.abs() <= threshold)" "|d| !(d.abs() > threshold))"
+try Partials src/propagation/partials/mod.rs "{ y[c] = f64::NAN; }" "{ y[c] = 0.0; }"
+try Partials src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none" "if burn.nominal == 0.0 && !none"
 m=src/analytical/flight.rs
 try StateChange $m "partition_point(|l| l.0 <= date)" "partition_point(|l| l.0 < date)"
 try StateChange $m "if self.later.get(k).is_none_or(|l| l.0 != date)" "if true"
@@ -4414,8 +4451,8 @@ try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitu
 try BurnPartials src/propagation/ode.rs "step.y1[..P::CONTROLLED].iter()" "step.y1.iter()"
 try BurnPartials src/ffi.rs "&& (given.is_none() || result.is_ok())" ""
 try BurnPartials src/propagation/partials/forces.rs "_ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons)," "_ => {}"
-try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(parameter, Parameter::Timing(..)) { self.flow[k]"
-try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) && !flow.d[6 + k].is_nan() { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(p, Parameter::Timing(..)) { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if matches!(p, Parameter::Own { force: f, .. } if *f == force) && !flow.d[6 + k].is_nan() { self.flow[k]"
 try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_mass && [" "let formulas = !self.with_mass && ["
 try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }" ""
 try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
@@ -4445,7 +4482,7 @@ try Attitude $m "self.later.iter().rev().find(|p| p.0 <= date)" "self.later.iter
 try Attitude $m "if date < range[0] => law(laws[0], date)" "if date < range[0] => law(laws[1], date)"
 try Attitude $m "!forward && s.past != s.future { d.measure" "!forward && s.past > s.future { d.measure"
 try Attitude $m "if event.increasing { s.increasing } else { s.decreasing }" "if event.increasing { s.decreasing } else { s.increasing }"
-try Attitude $m "if !wanted || s.past == s.future || line.phase(date)" "if !wanted || line.phase(date)"
+try Attitude $m "if !wanted || s.past == s.future && s.duration != 0.0 || line.phase(date)" "if !wanted || line.phase(date)"
 try Attitude $m "line.phase(date) != Phase::Law(if forward { s.past } else { s.future })" "false"
 try Attitude $m "[(self.dates)(s.past, start), (self.dates)(s.future, end)]" "[start, end]"
 try Attitude $m "if forward { [dates[0], end] } else { [start, dates[1]] }" "dates"
@@ -4486,7 +4523,6 @@ CASES=
 m=src/attitude/sequence.rs
 try Attitude $m "if date > range[1] => law(laws[1], date)" "if date > range[1] => law(laws[0], date)"
 m=src/frames/realizations.rs
-try EarthFrames $m "let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);" ""
 m=src/lof.rs
 try Lof $m "if m.iter().flatten().any(|c| c.value() == 0.0) {" "if false {"
 m=src/covariance.rs
@@ -5121,7 +5157,7 @@ try FreeManeuver src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none {"
 try FreeForce src/forces/mod.rs "is_some_and(|law| law.has_no_axes(q))" "is_some_and(|_| false)"
 # without this a propagation does not end
 JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
-try Guidance $m "if self.guide.is_some() { return None; }" ""
+try Guidance $m "if self.guide.is_some() || self.left_range { return None; }" "if self.left_range { return None; }"
 try Guidance $m " || self.guide.is_some() }" " }"
 try Guidance $m "self.met = met;" ""
 try Guidance $m "Some(slope).filter(|s| known(s))" "None"

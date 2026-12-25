@@ -156,7 +156,7 @@ public final class FreeForceParity {
                     boolean alone = k >= n;
                     if (ForceParity.ONE >= 0 && i != ForceParity.ONE) continue;
                     cases.computeIfAbsent(alone ? "one force alone" : "forces " + FreeManeuverParity.PLACES[i % 4], x -> new ArrayList<>()).add(() -> {
-                        SplittableRandom r = new SplittableRandom(7_000_003L * i + 1_000_000_007L * series + 1);
+                        SplittableRandom r = Seeds.random(7_000_003L * i + 1_000_000_007L * series + 1);
                         Craft c = craft(w, r, i, alone);
                         var job = c.trip.job();
                         List<AbsoluteDate> dates = FreeMotionParity.dates(r, job.start(), job.end().durationFrom(job.start()), 4);

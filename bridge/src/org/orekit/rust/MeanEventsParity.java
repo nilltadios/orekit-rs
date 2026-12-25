@@ -61,7 +61,7 @@ public final class MeanEventsParity {
     }
 
     static void one(Tools t, MeanElementsParity.World world, String name, String only, long seed, Count n, String title) throws Exception {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         Mean start = MeanElementsParity.random(r, EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)));
         double span = (r.nextInt(3) == 0 ? -1 : 1) * (5000 + (r.nextInt(3) == 0 ? 400000 : 90000) * r.nextDouble());
         Job job = MeanElementsParity.job(r, start, span, ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(start), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN), name);

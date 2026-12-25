@@ -94,7 +94,7 @@ public final class ShapesParity {
     public static void main(String[] args) throws Throwable {
         n = args.length > 0 ? Integer.parseInt(args[0]) : 60000;
         Setup.orekitData();
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         Frame body = FramesFactory.getGCRF();
         // the Earth, the Moon, very flat, a sphere and one that is longer than wide
         double[][] shapes = {{Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING}, {1737400, 0.0012}, {7e7, 0.1}, {6.4e6, 0}, {1000, -0.2}};
@@ -147,14 +147,19 @@ public final class ShapesParity {
             int k = r.nextInt(5), f = r.nextInt(20);
             double radius = shapes[k][0];
             Vector3D from = position(r, 2 * radius), d = unit(r), target = i % 2 == 0 ? unit(r) : new Vector3D(1.3, d.crossProduct(from.normalize()), 0.1, unit(r));
-            Line line = Line.fromDirection(from, new Vector3D(radius * 1.02, target).subtract(from), 1e-3);
             Vector3D close = i % 3 == 0 ? position(r, 2 * radius) : from;
-            Row in = row.apply(RustShapes.INTERSECTION).put(shapes[k], changes[f], from, new Vector3D(radius * 1.02, target).subtract(from), close);
-            return new Case(in.v, results(() -> new Object[] {ellipsoids[k].getCartesianIntersectionPoint(line, close, frames[f], DATE), ellipsoids[k].getIntersectionPoint(line, close, frames[f], DATE)}));
+            // in the frame of the ellipsoid, a minus zero stays one
+            if (i % 100 == 50) { f = 0; from = new Vector3D(-0.5 * radius, -0.0, 0); target = new Vector3D(-1, -0.0, 0.1); close = from.negate(); }
+            Vector3D along = new Vector3D(radius * 1.02, target).subtract(from), near = close;
+            Line line = Line.fromDirection(from, along, 1e-3);
+            Frame frame = frames[f];
+            Row in = row.apply(RustShapes.INTERSECTION).put(shapes[k], changes[f], from, along, close);
+            return new Case(in.v, results(() -> new Object[] {ellipsoids[k].getCartesianIntersectionPoint(line, near, frame, DATE), ellipsoids[k].getIntersectionPoint(line, near, frame, DATE)}));
         });
         compare(RustShapes.GROUND, r, i -> {
-            int k = r.nextInt(5), f = r.nextInt(20);
-            Vector3D p = i % 500 == 0 ? Vector3D.ZERO : position(r, shapes[k][0]);
+            // the center, also in the frame of the ellipsoid and a minus zero below it, which counts as south
+            int k = r.nextInt(5), own = r.nextInt(20), f = i % 1000 == 500 ? 0 : own;
+            Vector3D p = i % 1000 == 500 ? new Vector3D(0, 0, -0.0) : i % 500 == 0 ? Vector3D.ZERO : position(r, shapes[k][0]);
             return new Case(row.apply(RustShapes.GROUND).put(shapes[k], changes[f], p).v, results(() -> new Object[] {ellipsoids[k].projectToGround(p, DATE, frames[f])}));
         });
         compare(RustShapes.GROUND_MOVING, r, i -> {

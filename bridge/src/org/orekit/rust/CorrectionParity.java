@@ -75,7 +75,7 @@ public final class CorrectionParity {
 
     /** The antenna with random variations by one angle, by two or, for one of three, none. Its center gives the random numbers, so that others stay the same. */
     static Antenna varied(Antenna a) {
-        var r = new SplittableRandom(a.center().hashCode());
+        var r = Seeds.random(a.center().hashCode());
         int rows = switch (r.nextInt(3)) { case 0 -> 0; case 1 -> 1; default -> 2 + r.nextInt(12); }, columns = 2 + r.nextInt(18);
         if (rows == 0) return a;
         // also ones that end before the horizon, or start away from the axis
@@ -387,7 +387,7 @@ public final class CorrectionParity {
                 String effect = sort == null ? "several" : sort.name();
                 for (boolean turned : new boolean[] {false, true}) for (Kind kind : Kind.values()) for (int way = 0; way < (kind.ordinal() < 2 ? 2 : 1); way++) {
                     boolean twoWay = way == 1;
-                    SplittableRandom r = new SplittableRandom((turned ? 20_000 : 0) + 100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
+                    SplittableRandom r = Seeds.random((turned ? 20_000 : 0) + 100 * kind.ordinal() + 10 * way + sorts.indexOf(sort));
                     jobs.add(out -> {
                         List<Case> all = cases(turned ? n / 4 : n, r, sort, (i, some) -> corrected(r, i, ground(r, i, start, earth, kind, twoWay, true, true, turned, false), some, earth));
                         if (all.isEmpty()) return 0;
@@ -397,7 +397,7 @@ public final class CorrectionParity {
                     });
                 }
                 for (Link kind : Link.values()) for (Way way : Way.values()) if (kind == Link.RANGE || way != Way.TWO) {
-                    SplittableRandom r = new SplittableRandom(5000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
+                    SplittableRandom r = Seeds.random(5000 + 100 * kind.ordinal() + 10 * way.ordinal() + sorts.indexOf(sort));
                     jobs.add(out -> {
                         List<Pair> all = cases(n, r, sort, (i, some) -> corrected(r, i, link(r, i, start, kind, way, true), some, earth));
                         if (all.isEmpty()) return 0;
@@ -408,7 +408,8 @@ public final class CorrectionParity {
                 }
             }
             open(ctx, earth, start);
-            Moving.open(data, earth, start.shiftedBy(-86400), start.shiftedBy(120 * 86400));
+            // a random message of the ionosphere can move a satellite by years
+            Moving.open(data, earth, new AbsoluteDate(1955, 1, 1, TimeScalesFactory.getUTC()), new AbsoluteDate(2045, 1, 1, TimeScalesFactory.getUTC()));
             failures = inOrder(jobs);
             close();
             Moving.close();

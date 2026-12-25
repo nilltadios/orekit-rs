@@ -287,7 +287,7 @@ public final class FreeMotionParity {
         TimeScale tdb = TimeScalesFactory.getTDB();
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb);
         List<Pair> frames = frames();
-        SplittableRandom r = new SplittableRandom(41);
+        SplittableRandom r = Seeds.random(41);
         // the planets for longer than the cases, since corrections of multiple shooting move dates by years
         try (var w = new PartialsParity.World();
              var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1990, 1, 1, tdb), new AbsoluteDate(2149, 1, 1, tdb))) {
@@ -301,7 +301,10 @@ public final class FreeMotionParity {
                     if (parameters.length > 0 && !Double.isNaN(t.motion.central()) && i % 2 == 0) { parameters = Arrays.copyOf(parameters, parameters.length + 1); parameters[parameters.length - 1] = 0; }
                     int[] wanted = parameters;
                     List<AbsoluteDate> dates = dates(r, start, t.job.end().durationFrom(start), 4);
-                    cases.add(() -> follow(w.ctx, t, dates, mode, wanted));
+                    // zeros of the matrix have signs at the start
+                    if (mode == Partials.EPOCH && i % 4 == 0) dates = Stream.concat(Stream.of(start), dates.stream().skip(1)).toList();
+                    List<AbsoluteDate> at = dates;
+                    cases.add(() -> follow(w.ctx, t, at, mode, wanted));
                 }
                 ThreeBodyParity.compare("motion in frames of bodies, partials " + mode, run(cases));
             }

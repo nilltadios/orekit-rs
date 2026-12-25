@@ -36,7 +36,7 @@ public final class LofParity {
         List<LOFType> frames = new ArrayList<>(Arrays.asList(LOFType.values()));
         frames.add(null);
         for (boolean accelerated : new boolean[] {false, true}) {
-            SplittableRandom r = new SplittableRandom(accelerated ? 3 : 4);
+            SplittableRandom r = Seeds.random(accelerated ? 3 : 4);
             PVCoordinates[] states = new PVCoordinates[n];
             for (int i = 0; i < n; i++) states[i] = state(r, i, accelerated);
             try (Arena arena = Arena.ofShared()) {

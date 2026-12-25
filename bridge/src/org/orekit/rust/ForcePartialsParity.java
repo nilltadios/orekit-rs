@@ -157,8 +157,8 @@ public final class ForcePartialsParity {
             if (kind.startsWith("engine")) continue;
             int n = kind.equals("light from the Earth") ? states / 10 : states;
             long[] bad = new long[4];
-            new SplittableRandom(kind.hashCode()).longs(forces).parallel().forEach(seed -> {
-                SplittableRandom r = new SplittableRandom(seed);
+            Seeds.random(kind.hashCode()).longs(forces).parallel().forEach(seed -> {
+                SplittableRandom r = Seeds.random(seed);
                 Posed posed = posed(kind, r, n);
                 Both both = posed.both;
                 AttitudeProvider law = posed.law;
@@ -230,10 +230,10 @@ public final class ForcePartialsParity {
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
         // one more for every 10 meets a shadow while an engine starts or stops that is aimed by an attitude towards the Earth, whose last bits count then
         int total = cases + (cases + 9) / 10;
-        long[] seeds = new SplittableRandom(20 + set.ordinal()).longs(total).toArray();
+        long[] seeds = Seeds.random(20 + set.ordinal()).longs(total).toArray();
         long[] bad = new long[3], all = new long[3], how = new long[6];
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seeds[i]);
+            SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             boolean edged = i >= cases;
             CartesianOrbit found = PropagationParity.orbit(r, start, field.getMu());

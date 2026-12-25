@@ -50,9 +50,8 @@ impl Helmert {
 
     pub fn at(&self, date: Epoch) -> Transform {
         let StaticTransform { translation, rotation } = self.still(date);
-        // Orekit adds the rotation to one by nothing, after which no zero is negative
-        let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);
-        Transform { translation, velocity: self.velocity, spin: Spin { rotation, rate: self.rate } }
+        // put together as in Orekit, which decides the signs of zeros
+        Transform { translation, velocity: self.velocity, spin: Spin::IDENTITY }.then(&Spin { rotation, rate: self.rate }.into())
     }
 
     /// The same with accelerations, which are zero.

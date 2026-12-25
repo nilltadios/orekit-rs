@@ -259,7 +259,7 @@ public final class EventParity {
 
     /** The drivers and the settings of intervals with adjustable limits. */
     static long drivers(RustContext ctx, int n) {
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         long bad = 0, refused = 0, met = 0;
         var orbit = new KeplerianOrbit(7e6, 0.001, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, epoch, MU);
         for (int i = 0; i < n; i++) {
@@ -643,7 +643,7 @@ public final class EventParity {
     /** Counts for one kind of detector. */
     static final class Count { long cases, events, stops, failed, borders, tangents, refused, bad; String first; }
 
-    /** Whether Orekit could not compute the rate of an attitude that points to the Earth, which it does for some orbits even if nothing needs the rate. */
+    /** Whether Orekit could not compute the rate of an attitude that points to the Earth, which it does for some orbits even if nothing needs the rate (F75). */
     static boolean refused(AttitudeProvider law, String error) { return law instanceof GroundPointing && error != null && error.contains("is larger than the maximum (0)"); }
 
     static List<Event> check(Tools t, Case c, Count n, String what) throws Exception {
@@ -749,7 +749,7 @@ public final class EventParity {
     }
 
     static void one(Tools t, String kind, long seed, Count n, String name) throws Exception {
-        SplittableRandom r = new SplittableRandom(seed);
+        SplittableRandom r = Seeds.random(seed);
         boolean shifts = kind.equals("position angle") || kind.equals("later or earlier");
         Motion[] motions = {Motion.TLE, Motion.TLE, Motion.KEPLER, Motion.KEPLER, Motion.BROUWER_LYDDANE, Motion.ECKSTEIN_HECHLER};
         Case c = null;
@@ -838,7 +838,7 @@ public final class EventParity {
         var initial = new SpacecraftState(new KeplerianOrbit(7e6, 0.01, 0.7, 0.1, 0.2, 0.3, PositionAngleType.MEAN, gcrf, epoch, MU));
         long bad = 0;
         for (int i = 0; i < cases; ++i) {
-            SplittableRandom r = new SplittableRandom(series + 71_051L * i);
+            SplittableRandom r = Seeds.random(series + 71_051L * i);
             int start = i % 10 == 0 ? Integer.MAX_VALUE : r.nextInt();
             var count = new CountAndContinue(start);
             var rising = new CountingHandler(start, Action.CONTINUE) {
@@ -916,7 +916,7 @@ public final class EventParity {
 
     /** A short interval starting at a check. The shift by the threshold rounds up to the next attosecond. */
     static void closeDates(Tools t, Count n) throws Exception {
-        var s = satellite(new SplittableRandom(17), Motion.KEPLER, null, epoch);
+        var s = satellite(Seeds.random(17), Motion.KEPLER, null, epoch);
         double threshold = 1.0000000000006e-6;
         var settings = new EventDetectionSettings(300, threshold, 100);
         for (int direction : new int[] {-1, 1}) {
@@ -959,7 +959,7 @@ public final class EventParity {
 
     /** The decreasing crossing is half a microsecond before the first check. An increasing filter must hide it. */
     static void justBeforeCheck(Tools t, Count n) throws Exception {
-        var s = satellite(new SplittableRandom(7), Motion.KEPLER, null, epoch);
+        var s = satellite(Seeds.random(7), Motion.KEPLER, null, epoch);
         var end = epoch.shiftedBy(600);
         var a = epoch.shiftedBy(-100);
         var b = epoch.shiftedBy(300 - 5e-7);
@@ -975,7 +975,7 @@ public final class EventParity {
     static long samples(Tools t, String kind, int cases, long series) {
         int count = kind.equals("extreme separation") ? cases + 1 : cases;
         long bad = IntStream.range(0, count).parallel().filter(i -> {
-            SplittableRandom r = new SplittableRandom(1_000_003L * kind.hashCode() + i + 1_000_000_007L * series);
+            SplittableRandom r = Seeds.random(1_000_003L * kind.hashCode() + i + 1_000_000_007L * series);
             Satellite s = satellite(r, Motion.values()[r.nextInt(4)], null, epoch);
             var others = List.of(satellite(r, Motion.KEPLER, s, epoch));
             AbsoluteDate from = epoch.shiftedBy(86400 * r.nextDouble()), to = from.shiftedBy(r.nextBoolean() ? 86400 : -86400);

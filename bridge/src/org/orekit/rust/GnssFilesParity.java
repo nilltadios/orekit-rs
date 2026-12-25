@@ -27,7 +27,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Compares GNSS observation files and what goes with them with Orekit, bit for bit; then the speed. */
 public final class GnssFilesParity {
-    static SplittableRandom R = new SplittableRandom(23);
+    static SplittableRandom R = Seeds.random(23);
     static RustContext ctx;
     static TimeScale GPS;
     static long compared, differ, failures;
@@ -532,7 +532,7 @@ public final class GnssFilesParity {
             // a station with the name of a satellite
             Matcher satellite = Pattern.compile("(?m)^AS ([A-Z]\\d\\d ) *\\d{4} ").matcher(text), station = Pattern.compile("(?m)^AR (\\S{4}) ").matcher(text);
             if (R.nextInt(6) == 0 && satellite.find() && station.find()) parts.replaceAll(part -> part.replaceAll("(?m)^(AR |)" + Pattern.quote(station.group(1)), "$1" + satellite.group(1)));
-            Collections.shuffle(parts, new Random(round));
+            Collections.shuffle(parts, Seeds.order(round));
             double gap = new double[] {1, 30, 301, 901, 1e9}[R.nextInt(5)];
             context = "joined clocks " + round;
             outcomes.merge(spliced(parts, gap), 1, Integer::sum);

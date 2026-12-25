@@ -70,7 +70,7 @@ public final class EstimationParity {
     /** Random numbers for the driver of this name: terms of clocks, offsets of stations (m), ambiguities or biases. Half of the cases and those with the most measurements know them, and all biases except in every other case. */
     static Given given(SplittableRandom r, int i, String name) {
         if (name.equals("none")) return new Given(0, 0, 0);
-        if (ofEarth(name)) return shifted(new SplittableRandom(100L * i + name.hashCode()), i, name);
+        if (ofEarth(name)) return shifted(Seeds.random(100L * i + name.hashCode()), i, name);
         double x = r.nextDouble() - 0.5, scale, truth, often = i % 4 < 2 || i % 8 == 6 ? 0 : 0.3;
         if (name.startsWith("bias")) {
             int k = Integer.parseInt(name.substring(5));
@@ -169,7 +169,7 @@ public final class EstimationParity {
         /** The corrections for Rust. */
         List<Effect> correct(ObservedMeasurement<?> m, OneAxisEllipsoid earth) {
             if (sorts.isEmpty()) return List.of();
-            var r = new SplittableRandom(seed);
+            var r = Seeds.random(seed);
             // a propagator points the axes of the satellite along those of GCRF
             var own = new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
             // a delay at zenith or a content is known here only, or one of four that measurements share
@@ -384,13 +384,13 @@ public final class EstimationParity {
             noise[j][k] = noise[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
         }
         return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, seen, shown, coefficient,
-            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, i % 3 == 2 ? growing(new SplittableRandom(i), sigma) : null, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
+            coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, i % 3 == 2 ? growing(Seeds.random(i), sigma) : null, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
             r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()), planned, thrusts);
     }
 
     /** Positions with narrow limits for outliers: in some of these fits, the orbit tried last is rejected and leaves out another number of them than the one that is found (F288 in docs/UPSTREAM-FINDINGS.md). */
     static Case narrow(int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth) {
-        var r = new SplittableRandom(i);
+        var r = Seeds.random(i);
         CartesianOrbit truth = new CartesianOrbit(PropagationParity.orbit(r, start, mu));
         List<Plan> plans = IntStream.range(0, 20).mapToObj(k -> new Plan(null, false, null, start.shiftedBy(300 * k), 0, 1, List.of(), 0,
             truth.shiftedBy(300 * k).getPosition().add(new Vector3D(2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1)).toArray(), new double[] {1, 1, 1}, new double[] {1, 1, 1}, null, new Outlier(0, 0.9, false))).toList();
@@ -485,9 +485,13 @@ public final class EstimationParity {
             return out.stream().mapToDouble(x -> x).toArray();
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) {
             // the last one is from the shadow of the Earth for an orbit that is no longer a number
+            rethrowUnlessLimb(e);
             return lost(e) ? LOST : new double[] {Double.NaN};
         }
     }
+
+    /** With sunlight, Orekit fails with an error of Java once the state is not a number (NEW-4). */
+    static void rethrowUnlessLimb(RuntimeException e) { if (e instanceof NullPointerException && !e.getStackTrace()[0].getMethodName().equals("pointOnLimb")) throw e; }
 
     /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */
     static final double[] LOST = {};
@@ -645,7 +649,7 @@ public final class EstimationParity {
                 RustGravity g = degree == 0 ? null : new RustGravity(field, start);
                 var settings = new RustPropagation.Settings(g, planets, light ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), light, null, 4, mu,
                     Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
-                SplittableRandom r = new SplittableRandom(name.length());
+                SplittableRandom r = Seeds.random(name.length());
                 List<Case> cases = new ArrayList<>();
                 while (cases.size() < n) {
                     // some orbits come too close to the Earth to be followed

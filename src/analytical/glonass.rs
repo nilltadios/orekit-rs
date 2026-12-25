@@ -106,7 +106,8 @@ impl Almanac {
         Second { v: seconds - self.seconds + 86400.0 * days as f64, d: 1.0, dd: 0.0 }
     }
 
-    /// The semi-major axis for which the time between two nodes is `period`.
+    /// The semi-major axis for which the time between two nodes is `period`. NaN if there is none, for eccentricities close to 1, where Orekit never
+    /// returns (NEW-7 in docs/UPSTREAM-FINDINGS.md).
     fn semi_major_axis(&self, period: f64, i: f64) -> f64 {
         let e = self.eccentricity;
         let si = sin_cos(i).0;
@@ -114,7 +115,7 @@ impl Almanac {
         let along = e * cos(self.perigee) + 1.0;
         let square = along * along;
         let (mut kepler, mut last) = (period, 0.0);
-        loop {
+        for _ in 0..10_000 {
             let t = kepler * (1.0 / (2.0 * ICD_PI));
             let a = cbrt(t * t * MU);
             let flattening = 1.0 / (a * open * (1.0 / RADIUS));
@@ -124,6 +125,7 @@ impl Almanac {
             if (a - last).abs() <= 0.01 || a.is_nan() { return a; }
             last = a;
         }
+        f64::NAN
     }
 }
 

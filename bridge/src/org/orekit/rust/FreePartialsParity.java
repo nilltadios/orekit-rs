@@ -231,13 +231,13 @@ public final class FreePartialsParity {
                     AtomicInteger left = new AtomicInteger();
                     int at = place;
                     List<Callable<Case>> cases = IntStream.range(0, n).filter(i -> i % 4 == at && (ForceParity.ONE < 0 || i == ForceParity.ONE)).mapToObj(i -> (Callable<Case>) () ->
-                        one(w, new SplittableRandom(7_000_003L * i + 1_000_000_007L * series + 3), i, endless, left)).toList();
+                        one(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 3), i, endless, left)).toList();
                     ThreeBodyParity.compare("derivatives " + FreeManeuverParity.PLACES[place], FreeMotionParity.run(cases));
                     System.out.println("     " + left + " left out, whose derivatives the port refuses");
                 }
                 // for some kinds of forces no arc could be drawn whose derivatives the port knows
                 if (List.of("", ONLY_SHOOTING).contains(only)) ThreeBodyParity.compare("multiple shooting with manoeuvres", FreeMotionParity.run(IntStream.range(0, n / 2).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).mapToObj(i -> (Callable<Case>) () ->
-                    shooting(w, new SplittableRandom(7_000_003L * i + 1_000_000_007L * series + 4), i, endless)).toList()));
+                    shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 4), i, endless)).toList()));
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
                     + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often or a correction makes an arc very long");
             }

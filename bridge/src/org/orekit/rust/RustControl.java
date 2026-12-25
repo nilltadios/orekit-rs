@@ -44,6 +44,8 @@ public final class RustControl {
         EventDetectionSettings detection, double minStep, double maxStep, int threads) {
         public Settings { if (!bodies.isEmpty() && ephemeris == null) throw new IllegalArgumentException("bodies need an ephemeris"); }
 
+        Settings with(Cost other) { return new Settings(mu, ephemeris, bodies, oblateness, other, massFlowRateFactor, detection, minStep, maxStep, threads); }
+
         private MemorySegment write(SegmentAllocator arena) {
             MemorySegment s = arena.allocate(SETTINGS, 8);
             s.set(ADDRESS, 0, ephemeris == null ? MemorySegment.NULL : ephemeris.handle);

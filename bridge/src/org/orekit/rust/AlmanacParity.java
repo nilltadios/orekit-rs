@@ -47,7 +47,7 @@ public final class AlmanacParity {
     }
 
     static void glonass(RustContext ctx, Frame itrf, int n) {
-        SplittableRandom r = new SplittableRandom(3);
+        SplittableRandom r = Seeds.random(3);
         Count fixed = new Count(), inertial = new Count();
         for (int i = 0; i < n; i++) {
             GLONASSAlmanac a = almanac(r, i);
@@ -67,6 +67,10 @@ public final class AlmanacParity {
                 inertial.compare(what, RustInterpolation.array(orekit.propagateOrbit(date).getPVCoordinates()), RustInterpolation.array(here[k]));
             }
         }
+        // for this eccentricity Orekit looks for the semi-major axis for ever (NEW-7), Rust gives no numbers
+        AbsoluteDate date = new AbsoluteDate(2024, 1, 1, TimeScalesFactory.getUTC());
+        for (double x : RustInterpolation.array(RustAlmanacs.glonass(ctx, List.of(new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0, 0.96, 0, 0, 0, 0, 0)), List.of(date), false)[0][0]))
+            fixed.compare("almanac without a semi-major axis", new double[] {Double.NaN}, new double[] {x});
         fixed.report("GLONASS almanacs, Earth-fixed");
         inertial.report("GLONASS almanacs in GCRF");
     }
@@ -78,7 +82,7 @@ public final class AlmanacParity {
     }
 
     static void intelsat(RustContext ctx, Frame itrf, AbsoluteDate start, int n) {
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         Count fixed = new Count(), inertial = new Count();
         for (int i = 0; i < n; i++) {
             AbsoluteDate epoch = start.shiftedBy(some(r, 3e8));
@@ -141,13 +145,18 @@ public final class AlmanacParity {
     }
 
     static void averaged(RustContext ctx, AbsoluteDate start, int n, Theory theory, UnnormalizedSphericalHarmonicsProvider field) {
-        SplittableRandom r = new SplittableRandom(theory.ordinal());
+        SplittableRandom r = Seeds.random(theory.ordinal());
         Count there = new Count(), back = new Count();
         double[][] limits = {{1e-12, 100}, {1e-9, 100}, {1e-13, 7}};
         for (double[] limit : limits) {
             List<AbsoluteDate> dates = new ArrayList<>();
             List<Both> orbits = new ArrayList<>();
             for (int i = 0; i < n; i++) { dates.add(start.shiftedBy(some(r, 1e8))); orbits.add(osculating(r, theory, dates.get(i))); }
+            // just above the Earth with the mass that belongs to the orbit, and below with that of the model
+            if (theory == Theory.SGP4) {
+                Orbit o = new EquinoctialOrbit(6378137, 1e-3, 2e-3, 0.1, 0.2, 0.3, PositionAngleType.TRUE, TEME, dates.getLast(), Constants.EIGEN5C_EARTH_MU);
+                orbits.set(n - 1, new Both(o, Row.of(o)));
+            }
             var orekit = converter(theory, field, limit[0], (int) limit[1]);
             double[][] mean = IntStream.range(0, n).parallel().mapToObj(i -> InterpolationParity.tried(6, () -> orekit.convertToAveraged(orbits.get(i).orbit()).getAveragedElements().toArray())).toArray(double[][]::new);
             double[][] got = RustAveraged.toMean(ctx, theory, field, limit[0], (int) limit[1], dates, orbits.stream().map(Both::row).toList());

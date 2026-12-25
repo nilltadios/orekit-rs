@@ -61,9 +61,8 @@ pub extern "C" fn orekit_rs_ccsds_encounter(ctx: &Context, file: &File, plane: i
 
 fn side(plane: i32) -> Plane { if plane == 0 { Plane::Default } else { Plane::Valsecchi } }
 
-fn numbers(passage: Option<Passage>, radius: f64, zero: f64, evaluations: u32) -> [f64; 8] {
+fn numbers(p: Passage, radius: f64, zero: f64, evaluations: u32) -> [f64; 8] {
     let mut out = [f64::NAN; 8];
-    let Some(p) = passage else { return out };
     if let Some(e) = p.encounter(radius, zero) {
         out[..4].copy_from_slice(&[e.x, e.y, e.sigma_x, e.sigma_y]);
         if let Some(p) = e.patera(|f| trapezoid(f, evaluations)) { out[7] = p.value; }

@@ -21,7 +21,8 @@ public final class AnalyticalParity {
     static final double[] C = {Constants.EIGEN5C_EARTH_C20, Constants.EIGEN5C_EARTH_C30, Constants.EIGEN5C_EARTH_C40, Constants.EIGEN5C_EARTH_C50, Constants.EIGEN5C_EARTH_C60};
     static final double CRITICAL = Math.acos(Math.sqrt(0.2));
     static final Frame FRAME = FramesFactory.getGCRF();
-    static final int ORBITS = 6000, DATES = 43;
+    static final int DATES = 43;
+    static int ORBITS = 6000;
     static long failures = 0;
 
     /** What Orekit gives for one orbit; states are null where it throws. */
@@ -119,7 +120,7 @@ public final class AnalyticalParity {
     }
 
     static void compare(boolean circular, PropagationType type, boolean drag, double tolerance, int limit) {
-        SplittableRandom r = new SplittableRandom(type.ordinal() + (drag ? 10 : 0) + limit);
+        SplittableRandom r = Seeds.random(type.ordinal() + (drag ? 10 : 0) + limit);
         AbsoluteDate epoch = AbsoluteDate.J2000_EPOCH;
         List<Orbit> orbits = new ArrayList<>();
         double[] m2 = new double[ORBITS];
@@ -168,6 +169,7 @@ public final class AnalyticalParity {
     }
 
     public static void main(String[] args) {
+        if (args.length > 0) ORBITS = Integer.parseInt(args[0]);
         Setup.orekitData();
         for (boolean circular : new boolean[] {false, true}) {
             for (PropagationType type : PropagationType.values()) compare(circular, type, false, 0, -1);

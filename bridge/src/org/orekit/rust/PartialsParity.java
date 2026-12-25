@@ -93,10 +93,19 @@ public final class PartialsParity {
         double[][] want;
     }
 
-    static Satellite draw(World w, Case c, SplittableRandom r, int i, double mu, double longest) {
+    static Satellite draw(World w, Case c, SplittableRandom r, int i, double mu, double longest) { return draw(w, c, r, i, mu, longest, false); }
+
+    /** An odd one has elements without derivatives, or an engine so weak that the square of its thrust is zero. */
+    static Satellite draw(World w, Case c, SplittableRandom r, int i, double mu, double longest, boolean odd) {
         Satellite s = new Satellite();
         AbsoluteDate start = w.date.shiftedBy(r.nextDouble() * 1e6);
         s.orbit = PropagationParity.orbit(r, start, mu);
+        CartesianOrbit usual = s.orbit;
+        if (odd && c.type != OrbitParamsType.CARTESIAN) {
+            // above the equator
+            double a = s.orbit.getPosition().getNorm(), v = Math.sqrt(mu / a);
+            s.orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(a, 0, 0), new Vector3D(0.1 * v, 1.05 * v, 0)), ManeuverParity.GCRF, start, mu);
+        }
         if (c.has("near the Moon")) {
             // 15,000 to 60,000 km from it, with up to 1 km/s
             PVCoordinates moon = CelestialBodyFactory.getMoon().getPVCoordinates(start, ManeuverParity.GCRF);
@@ -104,20 +113,20 @@ public final class PartialsParity {
                 moon.getVelocity().add(ManeuverParity.vector(r).normalize().scalarMultiply(1000 * r.nextDouble()))), ManeuverParity.GCRF, start, mu);
         }
         double span = (i % 3 == 0 ? -1 : 1) * r.nextDouble() * longest * c.haste();
-        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(s.orbit, c.type, c.angle);
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 2 == 0 ? 0.01 : 10).getTolerances(c.type == OrbitParamsType.CARTESIAN ? s.orbit : usual, c.type, c.angle);
         s.job = new RustPropagation.Job(s.orbit.getDate(), s.orbit.getPVCoordinates(), 500, tol, s.orbit.getDate().shiftedBy(span), c.has("sunlight") ? c.lightness() * (1 + 20 * r.nextDouble()) : 0, 1.3,
             c.has("drag") ? c.lightness() * (1 + 5 * r.nextDouble()) : 0, 2.2);
         s.dates = r.doubles(SAMPLES).sorted().mapToObj(x -> s.orbit.getDate().shiftedBy(x * span)).toList();
         if (c.has("thrust")) for (int k = 0; k < 2; k++) {
             LOFType[] axes = {LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED};
-            AttitudeProvider law = switch ((i + k) % 5) {
+            AttitudeProvider law = switch (odd ? 0 : (i + k) % 5) {
                 case 0 -> new FrameAlignedProvider(ManeuverParity.GCRF);
                 case 1 -> new NadirPointing(ManeuverParity.GCRF, w.earth);
                 case 2 -> new BodyCenterPointing(ManeuverParity.GCRF, w.earth);
                 default -> ManeuverParity.local(axes[r.nextInt(axes.length)], r);
             };
             AbsoluteDate from = s.orbit.getDate().shiftedBy(r.nextDouble() * span);
-            double duration = 1000 * r.nextDouble(), thrust = (i + k) % 11 == 0 ? 0 : 20 * r.nextDouble(), isp = 300;
+            double duration = 1000 * r.nextDouble(), thrust = odd ? 1e-200 : (i + k) % 11 == 0 ? 0 : 20 * r.nextDouble(), isp = 300;
             Vector3D direction = ManeuverParity.vector(r);
             s.burns.add(new ConstantThrustManeuver(from, duration, thrust, isp, law, direction, "burn " + k));
             s.maneuvers.add(Maneuver.burn(from, duration, thrust, isp, direction, Law.of(law), Control3DVectorCostType.TWO_NORM));
@@ -214,12 +223,13 @@ public final class PartialsParity {
 
     static boolean differ(double x, double y) { return Double.doubleToLongBits(x) != Double.doubleToLongBits(y); }
 
-    static void compare(World w, Case c, int sats, double longest) throws Exception {
+    static void compare(World w, Case c, int drawn, double longest) throws Exception {
+        int sats = drawn + 1;
         var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
         double mu = c.mu(field.getMu());
-        SplittableRandom r = new SplittableRandom(c.name.hashCode());
+        SplittableRandom r = Seeds.random(c.name.hashCode());
         List<Satellite> all = new ArrayList<>();
-        for (int i = 0; i < sats; i++) all.add(draw(w, c, r, i, mu, longest));
+        for (int i = 0; i < sats; i++) all.add(draw(w, c, r, i, mu, longest, i == drawn));
         List<Parameter> parameters = c.parameters();
         var refused = new java.util.concurrent.atomic.AtomicInteger();
         all.parallelStream().forEach(s -> {
@@ -280,7 +290,7 @@ public final class PartialsParity {
     static void differences(World w, Case c, int sats, double longest, double accuracy) throws Exception {
         var field = GravityFieldFactory.getConstantNormalizedProvider(Math.max(c.degree, 2), Math.max(c.degree, 2), w.date);
         double mu = c.mu(field.getMu()), worst = 0, raw = 0;
-        SplittableRandom r = new SplittableRandom(c.name.hashCode());
+        SplittableRandom r = Seeds.random(c.name.hashCode());
         List<Parameter> parameters = c.parameters();
         for (int i = 0; i < sats; i++) {
             Satellite s = draw(w, c, r, i, mu, longest);
@@ -346,7 +356,7 @@ public final class PartialsParity {
 
     /** A covariance propagated by Orekit's provider, about each set of variables. */
     static void propagated(World w, int sats) {
-        SplittableRandom r = new SplittableRandom(77);
+        SplittableRandom r = Seeds.random(77);
         Case c = new Case("covariance", 8);
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, w.date);
         double mu = field.getMu();
@@ -394,7 +404,7 @@ public final class PartialsParity {
         for (OrbitParamsType type : SETS) for (PositionAngleType angle : PositionAngleType.values()) kinds.add(new RustCovariance.Representation(type, angle));
         int variables = kinds.size();
         for (LOFType frame : LOFType.values()) kinds.add(new RustCovariance.Representation(frame));
-        SplittableRandom r = new SplittableRandom(8);
+        SplittableRandom r = Seeds.random(8);
         double mu = Constants.EIGEN5C_EARTH_MU;
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
         List<CartesianOrbit> orbits = new ArrayList<>();

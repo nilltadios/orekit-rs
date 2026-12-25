@@ -30,8 +30,9 @@ const TOLERANCE: f64 = 1e-10;
 /// Orthogonal columns shorter than this do not count.
 const RANK: f64 = f64::MIN_POSITIVE;
 
-/// Coefficients of the polynomial of a degree closest to `values` at `times`.
+/// Coefficients of the polynomial of a degree closest to `values` at `times`. There must be at least one.
 pub fn fit_polynomial(times: &[f64], values: &[f64], degree: usize) -> Result<Vec<f64>, Stopped> {
+    if times.is_empty() { return Err(Stopped::NotFinite); }
     let powers: Vec<Vec<f64>> = std::iter::successors(Some(vec![1.0; times.len()]), |last| Some(last.iter().zip(times).map(|(p, t)| p * t).collect())).take(degree + 1).collect();
     let sample = |_, p: &[f64]| {
         let curve = Polynomial::new(p.to_vec());

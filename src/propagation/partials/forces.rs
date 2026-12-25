@@ -105,7 +105,7 @@ impl<'a, const P: usize> Partials<'a, P> {
         if let Force::Engine(e) = model {
             // Orekit does not ask for the others, for which an engine without thrust gives NaN
             let flow = e.flow_varied(&x);
-            for (k, parameter) in self.parameters.iter().enumerate() { if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k] += flow.d[6 + k]; } }
+            for (k, p) in self.parameters.iter().enumerate() { if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k] += flow.d[6 + k]; } }
         }
     }
 }

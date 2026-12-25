@@ -133,7 +133,7 @@ public final class SeveralEstimationParity {
         }
 
         List<Effect> correct(ObservedMeasurement<?> m, OneAxisEllipsoid earth) {
-            var r = new SplittableRandom(seed);
+            var r = Seeds.random(seed);
             Supplier<Antenna> antenna = () -> new Antenna(new Vector3D(r.nextDouble(), r.nextDouble(), r.nextDouble()), null, Rotation.IDENTITY);
             List<Effect> effects = sorts.isEmpty() ? null : CorrectionParity.correct(r, m, sorts, earth, antenna.get(), antenna.get(), CorrectionParity.known(r));
             return effects == null ? List.of() : effects;
@@ -263,7 +263,7 @@ public final class SeveralEstimationParity {
 
         /** The same with dates and durations of burns to be found, or null if there are no burns. */
         Case timed(int i) {
-            var r = new SplittableRandom(7000 + i);
+            var r = Seeds.random(7000 + i);
             int common = r.nextInt(6);
             List<Craft> all = crafts.stream().map(c -> c.timed(r, common)).toList();
             if (!all.stream().allMatch(c -> c.own() > 0) || all.stream().allMatch(c -> Arrays.stream(c.timings).allMatch(x -> x == 0))) return null;
@@ -691,7 +691,7 @@ public final class SeveralEstimationParity {
                 // some orbits come too close to the Earth to be followed
                 for (int seed = 0; ; seed++) {
                     try {
-                        Case c = make(new SplittableRandom(1000L * i + seed), i, start, earth, scenes);
+                        Case c = make(Seeds.random(1000L * i + seed), i, start, earth, scenes);
                         if (c != null) return c;
                     } catch (OrekitException e) { }
                 }

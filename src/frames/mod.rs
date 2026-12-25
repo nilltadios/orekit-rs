@@ -145,7 +145,8 @@ impl Earth {
         let c = Convention::FrameTransform;
         let polar = self.tirf_to_itrf(date, e);
         let spin = self.cirf_to_tirf(date, e);
-        Spin { rotation: self.gcrf_to_cirf(date, e, grid).compose(spin.rotation.compose(polar, c), c), rate: polar.apply(spin.rate) }
+        // the rate of the polar motion, zero, makes a negative zero positive
+        Spin { rotation: self.gcrf_to_cirf(date, e, grid).compose(spin.rotation.compose(polar, c), c), rate: Vector3::ZERO + polar.apply(spin.rate) }
     }
 }
 

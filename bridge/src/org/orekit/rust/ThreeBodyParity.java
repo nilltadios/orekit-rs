@@ -181,7 +181,7 @@ public final class ThreeBodyParity {
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 6000;
         Path data = Setup.orekitData();
-        SplittableRandom r = new SplittableRandom(29);
+        SplittableRandom r = Seeds.random(29);
         TimeScale tdb = TimeScalesFactory.getTDB();
         List<Case> cases = new ArrayList<>();
 

@@ -88,7 +88,7 @@ public final class BurnEstimationParity {
     }
 
     private static void compare(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases, long series) {
-        long[] seeds = new SplittableRandom(900 + series).longs(cases).toArray();
+        long[] seeds = Seeds.random(900 + series).longs(cases).toArray();
         long[] bad = new long[3], all = new long[3], none = new long[3], how = new long[6];
         // why Rust gives no fit: codes of RustEstimation
         Map<Integer, Integer> why = new TreeMap<>();

@@ -94,7 +94,7 @@ public final class WindUpParity {
     }
 
     static long atStations(PrintStream out, RustContext ctx, OneAxisEllipsoid earth, int n, AbsoluteDate start, boolean turned) {
-        var r = new SplittableRandom(turned ? 1 : 0);
+        var r = Seeds.random(turned ? 1 : 0);
         var shared = new AbstractWindUp<?>[1];
         List<Case> all = new ArrayList<>();
         Two two = null;
@@ -110,7 +110,7 @@ public final class WindUpParity {
     }
 
     static long atSatellites(PrintStream out, RustContext ctx, OneAxisEllipsoid earth, int n, AbsoluteDate start, Way way) {
-        var r = new SplittableRandom(10 + way.ordinal());
+        var r = Seeds.random(10 + way.ordinal());
         var shared = new AbstractWindUp<?>[1];
         List<Pair> all = new ArrayList<>();
         Two two = null;
@@ -129,7 +129,7 @@ public final class WindUpParity {
     /** The other measurements, whose value it must not change. */
     static long unchanged(PrintStream out, RustContext ctx, OneAxisEllipsoid earth, AbsoluteDate start) {
         List<Measurement> without = new ArrayList<>(), with = new ArrayList<>();
-        var r = new SplittableRandom(20);
+        var r = Seeds.random(20);
         for (Kind kind : Kind.values()) if (kind != Kind.PHASE) for (int i = 0; i < 20; i++) {
             Measurement m = ground(r, i, start, earth, kind, false, true, true).rust();
             without.add(m);
@@ -147,12 +147,12 @@ public final class WindUpParity {
         Supplier<List<ForceModel>> forces = () -> EstimationParity.forces("", earth, field, mu, 0, 0);
         try (RustGravity g = degree == 0 ? null : new RustGravity(field, start)) {
             var settings = new RustPropagation.Settings(g, null, Set.of(), false, null, 4, mu, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
-            var r = new SplittableRandom(30 + degree);
+            var r = Seeds.random(30 + degree);
             List<EstimationParity.Case> cases = new ArrayList<>();
             while (cases.size() < n) {
                 int i = cases.size();
                 // some orbits come too close to the Earth to be followed
-                try { cases.add(EstimationParity.make(r, i, start, mu, earth, forces.get(), 0, () -> new Turning(new SplittableRandom(i)))); } catch (OrekitException e) { }
+                try { cases.add(EstimationParity.make(r, i, start, mu, earth, forces.get(), 0, () -> new Turning(Seeds.random(i)))); } catch (OrekitException e) { }
             }
             long[][] sum = new long[4][4];
             var results = IntStream.range(0, n).parallel().mapToObj(i -> EstimationParity.compared(ctx, settings, cases.get(i), name + ", ", i, 0, forces)).toList();

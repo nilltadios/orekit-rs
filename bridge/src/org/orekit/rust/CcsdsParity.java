@@ -87,7 +87,7 @@ public final class CcsdsParity {
     }
 
     static RustContext ctx;
-    static SplittableRandom random = new SplittableRandom(11), other = new SplittableRandom(12);
+    static SplittableRandom random = Seeds.random(11), other = Seeds.random(12);
     static long compared, differ;
     static String first = "";
     /** For messages with rarer time systems, see {@link MessageTimesParity}. */
@@ -1117,7 +1117,8 @@ public final class CcsdsParity {
             s.append('\n');
         }
         for (Ordering ordering : Ordering.values()) {
-            s.append(ordering == Ordering.LTM ? "TRAJ_STOP\n" : "").append("COV_START\nCOV_TYPE = " + type.name() + "\nCOV_ORDERING = " + ordering + "\n");
+            // a date for the frame of a box that nobody names
+            s.append(ordering == Ordering.LTM ? "TRAJ_STOP\nPHYS_START\nOEB_PARENT_FRAME_EPOCH = 2017-01-01T00:00:00\nPHYS_STOP\n" : "").append("COV_START\nCOV_TYPE = " + type.name() + "\nCOV_ORDERING = " + ordering + "\n");
             given = units.get();
             if (!given.isEmpty()) s.append("COV").append(given);
             int values = ordering == Ordering.LTM || ordering == Ordering.UTM ? n * (n + 1) / 2 : n * n;

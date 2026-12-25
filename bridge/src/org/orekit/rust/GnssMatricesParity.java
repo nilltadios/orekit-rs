@@ -107,7 +107,7 @@ public final class GnssMatricesParity {
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation");
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 20;
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         GnssParity.itrf = new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF");
         long failures = 0;
         try (RustContext ctx = new RustContext(data)) {

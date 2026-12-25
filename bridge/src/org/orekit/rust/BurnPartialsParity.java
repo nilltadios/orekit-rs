@@ -74,7 +74,7 @@ public final class BurnPartialsParity {
     private static double entry(SplittableRandom r) { return r.nextInt(12) == 0 ? 0 : (r.nextDouble() - 0.5) * Math.pow(10, r.nextInt(-3, 4)); }
 
     private static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases, long series) {
-        long[] seeds = new SplittableRandom(700 + set.ordinal() + 10 * series).longs(cases).toArray();
+        long[] seeds = Seeds.random(700 + set.ordinal() + 10 * series).longs(cases).toArray();
         // values and differences of: states, matrices with and without the mass, parameters, dates of burns, last states without matrices
         long[] bad = new long[6], all = new long[6], how = new long[10];
         IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {

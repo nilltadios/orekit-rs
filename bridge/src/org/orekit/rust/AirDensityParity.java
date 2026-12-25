@@ -66,7 +66,7 @@ public final class AirDensityParity {
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, utc), to = new AbsoluteDate(2028, 1, 1, utc);
         try (RustContext context = new RustContext(data); RustWeather weather = new RustWeather(context, Setup.weather(data));
              RustEphemeris bodies = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), from, to)) {
-            int n = 20_000;
+            int n = args.length > 0 ? Integer.parseInt(args[0]) : 20_000;
             // where the models change their formulas, and next to it
             double[] steps = {90e3, 100e3, 105e3, 120e3, 125e3, 200e3, 240e3, 300e3, 500e3, 600e3, 800e3, 1000e3, 1500e3, 2000e3};
             GeodeticPoint[] points = c.points(n, 85e3, 1.1e6);
@@ -111,7 +111,7 @@ public final class AirDensityParity {
                 System.out.printf("     %d of them too low for the model%n", Arrays.stream(want).filter(w -> Double.isNaN(w[0])).count());
 
                 // the models by themselves, at one date: Orekit gets the angles, Rust also finds them from positions
-                int k = 2000;
+                int k = Math.min(n, 2000);
                 AbsoluteDate date = dates.get(7);
                 GeodeticPoint noon = earth.transform(sun.getPosition(date, body), body, date);
                 GeodeticPoint[] g = new GeodeticPoint[k];

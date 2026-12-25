@@ -23,7 +23,7 @@ public final class TimeParity {
         long failures = 0;
         try (RustContext ctx = new RustContext(data)) {
             for (int k = 0; k < scales.length; k++) {
-                SplittableRandom r = new SplittableRandom(k);
+                SplittableRandom r = Seeds.random(k);
                 List<AbsoluteDate> dates = new ArrayList<>(n);
                 for (int i = 0; i < n; i++) {
                     TimeOffset frac = new TimeOffset(0L, r.nextLong(1_000_000_000_000_000_000L));

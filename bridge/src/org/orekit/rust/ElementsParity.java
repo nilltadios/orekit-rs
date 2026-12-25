@@ -26,7 +26,7 @@ public final class ElementsParity {
     static final OrbitParamsType[] SETS = {OrbitParamsType.EQUINOCTIAL, OrbitParamsType.CIRCULAR, OrbitParamsType.KEPLERIAN};
     static final double MU = Constants.EIGEN5C_EARTH_MU;
     static final AbsoluteDate DATE = AbsoluteDate.J2000_EPOCH;
-    static final int N = 30_000;
+    static int N = 30_000;
     static long failures = 0;
 
     static void report(String name, long bad, long n, String more) {
@@ -113,7 +113,7 @@ public final class ElementsParity {
     static double[][] rows(IntFunction<double[]> f) { return IntStream.range(0, N).mapToObj(f).toArray(double[][]::new); }
 
     static void conversions() {
-        SplittableRandom r = new SplittableRandom(11);
+        SplittableRandom r = Seeds.random(11);
         double[][] states = rows(i -> state(r, i));
         double[][] moves = rows(i -> { double[] s = Arrays.copyOf(states[i], 7); s[6] = i % 100 == 0 ? 0 : (i % 3 == 0 ? 1 : i % 3 == 1 ? 1e3 : 1e6) * (2 * r.nextDouble() - 1); return s; });
         compare("position and velocity shifted", moves, 12, (x, y) -> RustElements.shift(OrbitParamsType.CARTESIAN, MU, PositionAngleType.TRUE, N, x, y), s -> {
@@ -167,7 +167,7 @@ public final class ElementsParity {
      */
     static void propagation(World w, OrbitParamsType set, PositionAngleType angle, boolean forces, int sats) {
         double mu = w.field.getMu();
-        SplittableRandom r = new SplittableRandom(set.ordinal() * 10 + angle.ordinal());
+        SplittableRandom r = Seeds.random(set.ordinal() * 10 + angle.ordinal());
         List<RustPropagation.Job> jobs = new ArrayList<>();
         List<Orbit> orbits = new ArrayList<>();
         List<List<AbsoluteDate>> dates = new ArrayList<>();
@@ -219,7 +219,9 @@ public final class ElementsParity {
     }
 
     public static void main(String[] args) throws Throwable {
+        // arguments: number of propagations of each kind, number of conversions
         int sats = args.length > 0 ? Integer.parseInt(args[0]) : 16;
+        if (args.length > 1) N = Integer.parseInt(args[1]);
         Path data = Setup.orekitData();
         conversions();
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());

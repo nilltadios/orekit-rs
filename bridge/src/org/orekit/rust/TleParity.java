@@ -42,7 +42,7 @@ public final class TleParity {
 
     /** What is read of the lines, with other numbers in them. */
     static long fields(RustContext ctx, int perKind, UTCScale utc) {
-        SplittableRandom r = new SplittableRandom(41);
+        SplittableRandom r = Seeds.random(41);
         List<TLE> tles = new ArrayList<>();
         for (int i = 0; i < 4 * perKind; i++) tles.add(dressed(Satellites.random(1 + i % Satellites.LIMITS, r, utc), r, utc));
         long bad = 0;
@@ -90,7 +90,7 @@ public final class TleParity {
     static long generation(Path data, int n, UTCScale utc, Frame teme) throws Exception {
         long failures = 0;
         for (int kind = 1; kind < KINDS; kind++) {
-            SplittableRandom r = new SplittableRandom(100 + kind);
+            SplittableRandom r = Seeds.random(100 + kind);
             List<TLE> templates = new ArrayList<>();
             List<TimeStampedPVCoordinates> states = new ArrayList<>();
             while (states.size() < n) {
@@ -140,7 +140,7 @@ public final class TleParity {
         try (RustContext ctx = new RustContext(data)) {
             failures += fields(ctx, perKind, utc);
             for (int kind = 0; kind < KINDS; kind++) {
-                SplittableRandom r = new SplittableRandom(kind);
+                SplittableRandom r = Seeds.random(kind);
                 List<TLE> tles = new ArrayList<>();
                 if (kind == 0) tles = Satellites.bundled(utc); else for (int i = 0; i < perKind; i++) tles.add(Satellites.random(kind, r, utc));
                 long bad = 0, rejected = 0, deep = 0, points = 0;

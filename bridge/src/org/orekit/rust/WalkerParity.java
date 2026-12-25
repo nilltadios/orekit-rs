@@ -36,7 +36,7 @@ public final class WalkerParity {
 
     public static void main(String[] args) {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 6000;
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         List<Case> regular = new ArrayList<>(), spare = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             int p = 1 + r.nextInt(8), t = p * (1 + r.nextInt(6)) + (i % 13 == 12 ? 1 : 0), f = r.nextInt(-3, p + 1);

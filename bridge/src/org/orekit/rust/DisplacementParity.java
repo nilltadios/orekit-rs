@@ -93,7 +93,7 @@ public final class DisplacementParity {
 
     /** Sites anywhere, with altitudes, and with amplitudes that are zero, of very different sizes or very small. */
     static void madeUp(EnvironmentCheck c, RustContext ctx, OneAxisEllipsoid earth, Frame itrf, Path file, List<AbsoluteDate> dates, List<BodiesElements> elements, Vector3D[] points) throws Exception {
-        SplittableRandom r = new SplittableRandom(11);
+        SplittableRandom r = Seeds.random(11);
         StringBuilder text = new StringBuilder("$$ Ocean loading displacement\n$$ END HEADER\n");
         int k = 60, m = dates.size();
         for (int i = 0; i < k; i++) {
@@ -130,11 +130,12 @@ public final class DisplacementParity {
         FundamentalNutationArguments arguments = iers.getNutationArguments(TimeScalesFactory.getUT1(iers, true));
         var sun = CelestialBodyFactory.getSun();
         var moon = CelestialBodyFactory.getMoon();
-        plates(c, 100, 200, utc);
-        earthquakes(c, 300, 60, utc, Path.of(System.getProperty("orekit.repo"), "src/test/resources"));
+        int scale = args.length > 0 ? Integer.parseInt(args[0]) : 1;
+        plates(c, 100 * scale, 200, utc);
+        earthquakes(c, 300 * scale, 60, utc, Path.of(System.getProperty("orekit.repo"), "src/test/resources"));
         double sunRatio = Constants.JPL_SSD_SUN_EARTH_PLUS_MOON_MASS_RATIO, moonRatio = Constants.JPL_SSD_EARTH_MOON_MASS_RATIO;
 
-        int n = 40, m = 500;
+        int n = 40, m = 500 * scale;
         List<AbsoluteDate> dates = c.dates(m, 1991, 2025, utc);
         List<BodiesElements> elements = dates.stream().map(arguments::evaluateAll).toList();
         Vector3D[] points = new Vector3D[n];
@@ -152,7 +153,7 @@ public final class DisplacementParity {
                 RustDisplacement.solid(ctx, bodies, Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, sunRatio, moonRatio, remove, m, epochs, n, p, out, 3);
                 c.compare("solid tides" + (remove ? " without the permanent deformation" : ""), n * m, out, i -> row(java.displacement(elements.get(i / n), itrf, points[i % n])));
                 // with other masses and another radius
-                SplittableRandom r = new SplittableRandom(7);
+                SplittableRandom r = Seeds.random(7);
                 for (int k = 0; k < 6; k++) {
                     double radius = 6.3e6 + 1e5 * r.nextDouble(), ofSun = sunRatio * (0.5 + r.nextDouble()), ofMoon = moonRatio * (0.5 + r.nextDouble());
                     TidalDisplacement other = new TidalDisplacement(radius, ofSun, ofMoon, sun, moon, iers, remove);

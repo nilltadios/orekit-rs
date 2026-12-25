@@ -165,10 +165,12 @@ public final class ControlParity {
 
     /** All rates of change, the Hamiltonian, the cost and the functions that tell when the control changes. */
     static void equations(World w, Kind kind, int n) {
-        SplittableRandom r = new SplittableRandom(kind.ordinal());
+        SplittableRandom r = Seeds.random(kind.ordinal());
         long bad = 0, count = 0, thrusting = 0;
         for (int i = 0; i < 32; i++) {
-            Setting s = new Setting(w, FORCES.get(i % 4), settings(w, FORCES.get(i % 4), kind, r, i % 8 > 3));
+            Settings drawn = settings(w, FORCES.get(i % 4), kind, r, i % 8 > 3);
+            // a penalty without weight, with and without the mass: a barrier then gives 0 / 0 where the engine should be off
+            Setting s = new Setting(w, FORCES.get(i % 4), i == 27 || i == 31 ? drawn.with(new Cost(kind, drawn.cost().thrust(), 0)) : drawn);
             List<Problem> all = IntStream.range(0, n).mapToObj(k -> draw(w, s.rust, r, k, 1)).toList();
             List<Rates> got = RustControl.rates(w.ctx, s.rust, all.stream().map(p -> p.orbit.getDate()).toList(), all.stream().map(p -> p.state).toList());
             var provider = s.provider().buildAdditionalDerivativesProvider();
@@ -208,7 +210,7 @@ public final class ControlParity {
 
     /** Paths with the states at dates in between. */
     static void paths(World w, Kind kind, int n, double longest) {
-        SplittableRandom r = new SplittableRandom(100 + kind.ordinal());
+        SplittableRandom r = Seeds.random(100 + kind.ordinal());
         long bad = 0, count = 0;
         var refused = new AtomicInteger();
         var switches = new AtomicInteger();
@@ -247,7 +249,7 @@ public final class ControlParity {
 
     /** Searches that start near and far from a solution. */
     static void shooting(World w, Kind kind, int n, double longest) {
-        SplittableRandom r = new SplittableRandom(200 + kind.ordinal());
+        SplittableRandom r = Seeds.random(200 + kind.ordinal());
         long bad = 0, count = 0;
         int refused = 0, reached = 0, turns = 0;
         long tries = 0;
@@ -255,7 +257,8 @@ public final class ControlParity {
             Setting s = new Setting(w, FORCES.get(i % 4), settings(w, FORCES.get(i % 4), kind, r, i > 3));
             boolean massless = s.rust.massFlowRateFactor() == 0;
             double[] scales = i % 2 == 0 ? new double[] {1, 1, 1, 1, 1, 1, 1} : IntStream.range(0, 7).mapToDouble(k -> Math.pow(10, 2 - 4 * r.nextDouble())).toArray();
-            Search how = new Search(new double[] {10, 0.01, i % 4 < 2 ? 1e-10 : 1e3}, 2 + r.nextInt(7), scales, i % 2 == 0 ? new double[] {1, 1} : new double[] {1e4, 10}, i % 3 == 0 ? 1 : 0.5 + r.nextDouble(), i % 2 == 0 ? 1e-11 : 0);
+            // one of them ends right after the first path
+            Search how = new Search(new double[] {10, 0.01, i % 4 < 2 ? 1e-10 : 1e3}, Math.min(2 + r.nextInt(7), i == 4 ? 2 : 9), scales, i % 2 == 0 ? new double[] {1, 1} : new double[] {1e4, 10}, i % 3 == 0 ? 1 : 0.5 + r.nextDouble(), i % 2 == 0 ? 1e-11 : 0);
             List<Problem> found = IntStream.range(0, n).mapToObj(k -> draw(w, s.rust, r, k, longest)).toList(), guesses = new ArrayList<>();
             List<PVCoordinates> targets = new ArrayList<>();
             List<RustControl.Path> flown = RustControl.propagate(w.ctx, s.rust, found.stream().map(Problem::job).toList(), List.of());
@@ -267,7 +270,18 @@ public final class ControlParity {
                 if (Double.isNaN(end[0])) end = p.state;
                 // mostly within the first step
                 if (kind == Kind.FUEL && k % 3 == 1) switchSoon(guess, s.rust.massFlowRateFactor(), Math.copySign(0.05 * r.nextDouble(), p.end.durationFrom(p.orbit.getDate())));
-                guesses.add(new Problem(p.orbit, guess, p.end, p.accuracy));
+                CartesianOrbit from = p.orbit;
+                // Orekit gives the start back with another sign of zero once it has tried another one; some of these searches lead to numbers beyond all bounds
+                if (k == 5) { guess[5] = -0.0; from = new CartesianOrbit(new PVCoordinates(p.orbit.getPosition(), new Vector3D(guess[3], guess[4], guess[5])), GCRF, p.orbit.getDate(), s.rust.mu()); }
+                // in the plane z = 0, also with another sign, which stays so to the end if the path goes back
+                AbsoluteDate until = p.end;
+                if (k == 4) {
+                    guess[2] = guess[5] = -0.0;
+                    guess[9] = guess[12] = 0;
+                    until = p.orbit.getDate().shiftedBy(-Math.abs(p.end.durationFrom(p.orbit.getDate())));
+                    from = new CartesianOrbit(new PVCoordinates(new Vector3D(guess[0], guess[1], guess[2]), new Vector3D(guess[3], guess[4], guess[5])), GCRF, p.orbit.getDate(), s.rust.mu());
+                }
+                guesses.add(new Problem(from, guess, until, p.accuracy));
                 targets.add(new PVCoordinates(new Vector3D(end[0], end[1], end[2]), new Vector3D(end[3], end[4], end[5])));
             }
             Shot[] want = IntStream.range(0, n).parallel().mapToObj(k -> {
@@ -295,7 +309,7 @@ public final class ControlParity {
 
     /** Lambert transfers corrected for a gravity field and other bodies. */
     static void lambert(World w, OrbitParamsType type, int n) throws Exception {
-        SplittableRandom r = new SplittableRandom(300 + type.ordinal());
+        SplittableRandom r = Seeds.random(300 + type.ordinal());
         var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, w.date);
         double mu = field.getMu();
         long bad = 0, count = 0;
@@ -351,7 +365,7 @@ public final class ControlParity {
     }
 
     static void speed(World w) {
-        SplittableRandom r = new SplittableRandom(9);
+        SplittableRandom r = Seeds.random(9);
         Settings base = settings(w, FORCES.get(1), Kind.FUEL, r, false);
         Setting s = new Setting(w, FORCES.get(1), new Settings(base.mu(), base.ephemeris(), base.bodies(), null, base.cost(), base.massFlowRateFactor(), base.detection(), 0.001, 1000, 1));
         Search how = Search.of(10, 0.01, 6);

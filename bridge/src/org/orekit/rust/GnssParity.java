@@ -25,7 +25,7 @@ import static java.lang.foreign.ValueLayout.*;
 /** Compares broadcast orbits, clocks and RINEX navigation files with Orekit, bit for bit; then the speed. */
 public final class GnssParity {
     static final Frame GCRF = FramesFactory.getGCRF();
-    static SplittableRandom R = new SplittableRandom(11);
+    static SplittableRandom R = Seeds.random(11);
     static Frame itrf;
     static RustContext ctx;
     static Arena arena;

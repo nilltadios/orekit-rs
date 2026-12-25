@@ -115,12 +115,13 @@ public final class MovingFramesParity {
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 3000;
         Path data = Setup.orekitData();
-        SplittableRandom r = new SplittableRandom(31);
+        SplittableRandom r = Seeds.random(31);
         AbsoluteDate from = new AbsoluteDate(1995, 1, 1, TDB), to = new AbsoluteDate(2030, 1, 1, TDB);
 
         try (RustContext context = new RustContext(data)) {
             Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
             TransformProvider cirf = ExactEarth.peel(itrf.getParent().getParent()), earth = new ExactEarth(false), path = moving();
+            long last = 0;
             for (boolean shifting : new boolean[] {false, true}) {
                 var table = new BodyFramesParity.Table();
                 for (int k = 0; k < n / 15; k++) {
@@ -137,9 +138,10 @@ public final class MovingFramesParity {
                         : new InterpolatingTransformProvider(raw, c, a, points, step, slots, span, gap);
                     var dates = walk(r, from.shiftedBy(2e8 + 6e8 * r.nextDouble()), 60, step, FastMath.max(gap, 10 * step), 1e7);
                     for (AbsoluteDate d : dates) {
-                        // slots are thrown away by the milliseconds in which they were made
-                        for (long now = System.currentTimeMillis(); System.currentTimeMillis() == now;) Thread.onSpinWait();
+                        // slots are thrown away by the milliseconds in which they were made; the clock of the computer can also be set back
+                        while (System.currentTimeMillis() <= last) Thread.onSpinWait();
                         Transform t = provider.getTransform(d);
+                        last = System.currentTimeMillis();
                         table.orekit().add(BodyFramesParity.join(t.getRotation(), t.getRotationRate(), t.getRotationAcceleration(), t.getTranslation(), t.getVelocity(), t.getAcceleration()));
                     }
                     table.dates().addAll(dates);

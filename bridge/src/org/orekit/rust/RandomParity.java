@@ -15,7 +15,7 @@ public final class RandomParity {
     }
 
     static long generator(int n) {
-        var r = new SplittableRandom(1);
+        var r = Seeds.random(1);
         long values = 0, before = bad;
         for (int i = 0; i < n; i++) {
             // seeds as one long number, and as words, often more than there is room for: of the last one that is used only one bit matters
@@ -45,7 +45,7 @@ public final class RandomParity {
     }
 
     static long errors(int n) {
-        var r = new SplittableRandom(2);
+        var r = Seeds.random(2);
         long values = 0, before = bad;
         int none = 0, fewer = 0;
         for (int i = 0; i < n; i++) {

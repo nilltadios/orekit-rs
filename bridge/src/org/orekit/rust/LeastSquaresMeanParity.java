@@ -108,7 +108,7 @@ public final class LeastSquaresMeanParity {
     static Orbit cartesian(Orbit o) { return new CartesianOrbit(o.getPVCoordinates(), o.getFrame(), o.getDate(), o.getMu()); }
 
     static void tleDerivatives(RustContext ctx, int n, int kind, UTCScale utc) {
-        SplittableRandom r = new SplittableRandom(80 + kind);
+        SplittableRandom r = Seeds.random(80 + kind);
         TLE[] tles = Stream.generate(() -> Satellites.random(kind, r, utc)).limit(n).toArray(TLE[]::new);
         List<Orbit> means = Arrays.stream(tles).map(t -> cartesian(new KeplerianOrbit(Math.cbrt(TLEPropagator.getMU() / (t.getMeanMotion() * t.getMeanMotion())), t.getE(), t.getI(), t.getPerigeeArgument(), t.getRaan(), t.getMeanAnomaly(), PositionAngleType.MEAN,
             TEME, t.getDate(), TLEPropagator.getMU()))).toList();
@@ -116,7 +116,7 @@ public final class LeastSquaresMeanParity {
     }
 
     static void tles(RustContext ctx, int n, int kind, UTCScale utc) {
-        SplittableRandom r = new SplittableRandom(60 + kind);
+        SplittableRandom r = Seeds.random(60 + kind);
         Orbit[] orbits = new Orbit[n];
         TLE[] templates = new TLE[n];
         SplittableRandom[] randoms = new SplittableRandom[n];
@@ -141,7 +141,7 @@ public final class LeastSquaresMeanParity {
     }
 
     static void dsst(RustContext ctx, int n, String name, MeanElementsParity.World world) {
-        SplittableRandom r = new SplittableRandom(name.hashCode());
+        SplittableRandom r = Seeds.random(name.hashCode());
         var set = world.settings(name);
         List<RustMeanElements.Job> jobs = r.ints(n, 0, 2).mapToObj(k -> {
             var m = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));

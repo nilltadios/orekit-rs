@@ -211,7 +211,7 @@ public final class StateChangeParity {
         int n = 10, m = 1440, changes = 4;
         double[] best = {1e9, 1e9, 1e9, 1e9};
         for (int turn = 0; turn < 4; turn++) for (int i = 0; i < n; i++) try (Arena arena = Arena.ofConfined()) {
-            SplittableRandom r = new SplittableRandom(i);
+            SplittableRandom r = Seeds.random(i);
             // the orbit of a usual navigation satellite
             Pair s = pair(ctx, model, r, model.ordinal() < 4 ? null : GnssParity.random(0, false), utc);
             List<SpacecraftState> states = new ArrayList<>();
@@ -257,9 +257,9 @@ public final class StateChangeParity {
                 int own = model.ordinal() < 4 ? cases : Math.max(1, cases / 3);
                 // the random messages come from one common source of numbers, first those of the other frame
                 if (model == Model.NAVIGATION_EME2000 && args.length > 2 && args[2].length() > 10) IntStream.range(0, own).forEach(i -> GnssParity.random(i % 4 == 0 ? 0 : i % 5, i % 4 != 0 && i % 3 == 0));
-                List<GNSSOrbitalElements<?>> messages = IntStream.range(0, own).<GNSSOrbitalElements<?>>mapToObj(i -> model.ordinal() < 4 ? null : i % 4 == 0 ? GnssMatricesParity.edge(new SplittableRandom(i)) : GnssParity.random(i % 5, i % 3 == 0)).toList();
+                List<GNSSOrbitalElements<?>> messages = IntStream.range(0, own).<GNSSOrbitalElements<?>>mapToObj(i -> model.ordinal() < 4 ? null : i % 4 == 0 ? GnssMatricesParity.edge(Seeds.random(i)) : GnssParity.random(i % 5, i % 3 == 0)).toList();
                 IntStream.range(EventParity.ONE < 0 ? 0 : EventParity.ONE, EventParity.ONE < 0 ? own : EventParity.ONE + 1).parallel().forEach(i -> {
-                    try { one(ctx, model, new SplittableRandom(1_000_003L * model.ordinal() + i + 1_000_000_007L * series), messages.get(i), utc, n, "case " + i); }
+                    try { one(ctx, model, Seeds.random(1_000_003L * model.ordinal() + i + 1_000_000_007L * series), messages.get(i), utc, n, "case " + i); }
                     catch (RuntimeException | Error e) { synchronized (n) { if (n.bad++ == 0) { n.first = "case " + i + ": " + e; e.printStackTrace(); } } }
                 });
                 bad += n.bad;

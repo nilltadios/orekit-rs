@@ -66,7 +66,7 @@ pub struct Outcome<const N: usize> {
     /// Where integration ended, before the requested end if an event stopped it.
     pub t: f64,
     pub y: [f64; N],
-    /// Slope there, as interpolated if an event stopped the integration.
+    /// Slope there, as interpolated if an event stopped the integration. Not numbers if it had to end where it started.
     pub slope: [f64; N],
     /// Number of calls to `slope`.
     pub calls: u32,
@@ -153,6 +153,8 @@ impl<const N: usize> Step<N> {
             let p = (1..7).fold(f[0] * d[0], |p, j| p + f[j] * d[j]);
             for (y, k) in y.iter_mut().zip(&self.k[*s]) { *y += p * k; }
         }
+        // Hipparchus also adds the stages without weight, which shows only at the ends, in the sign of a zero
+        if since == 0.0 || left == 0.0 { for k in &self.k[1..5] { for (y, k) in y.iter_mut().zip(k) { *y += 0.0 * k; } } }
         (t, y)
     }
     /// Slope of the interpolated state, once `at` was called for this step.

@@ -188,7 +188,7 @@ public final class FreeEventParity {
                     long[] count = new long[4];
                     int at = place;
                     List<Callable<Case>> cases = IntStream.range(0, n).filter(i -> i % 4 == at && (ForceParity.ONE < 0 || i == ForceParity.ONE)).mapToObj(i -> (Callable<Case>) () ->
-                        one(w, new SplittableRandom(7_000_003L * i + 1_000_000_007L * series + 2), i, endless, count)).toList();
+                        one(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 2), i, endless, count)).toList();
                     ThreeBodyParity.compare("events " + FreeManeuverParity.PLACES[place], FreeMotionParity.run(cases));
                     System.out.printf("     %,d propagations, %,d events, %,d stopped, %,d fail in Orekit%n", count[0], count[1], count[2], count[3]);
                 }

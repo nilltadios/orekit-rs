@@ -33,9 +33,9 @@ public final class FrameParity {
                 PVCoordinates pv = t.transformPVCoordinates(new PVCoordinates(in[i][0], in[i][1]));
                 double[] p = pv.getPosition().toArray(), v = pv.getVelocity().toArray();
                 synchronized (bad) {
-                    for (int j = 0; j < 7; j++) if (want[j] != out.getAtIndex(JAVA_DOUBLE, 7L * i + j) && bad[0]++ == 0)
+                    for (int j = 0; j < 7; j++) if (!MathParity.identical(want[j], out.getAtIndex(JAVA_DOUBLE, 7L * i + j)) && bad[0]++ == 0)
                         first[0] = " first: " + dates.get(i) + " value " + j + " java=" + want[j] + " rust=" + out.getAtIndex(JAVA_DOUBLE, 7L * i + j);
-                    for (int j = 0; j < 6; j++) if ((j < 3 ? p[j] : v[j - 3]) != moved.getAtIndex(JAVA_DOUBLE, 6L * i + j)) bad[1]++;
+                    for (int j = 0; j < 6; j++) if (!MathParity.identical(j < 3 ? p[j] : v[j - 3], moved.getAtIndex(JAVA_DOUBLE, 6L * i + j))) bad[1]++;
                 }
             });
             failures += bad[0] + bad[1];
@@ -52,7 +52,7 @@ public final class FrameParity {
         for (boolean tides : new boolean[] {false, true}) {
             Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, !tides);
             ExactEarth exact = new ExactEarth(tides);
-            SplittableRandom r = new SplittableRandom(tides ? 2 : 1);
+            SplittableRandom r = Seeds.random(tides ? 2 : 1);
             List<AbsoluteDate> dates = new ArrayList<>();
             AbsoluteDate start = new AbsoluteDate(1965, 1, 1, utc), span = new AbsoluteDate(2035, 1, 1, utc);
             for (int i = 0; i < n; i++) switch (i % 4) {
@@ -91,7 +91,7 @@ public final class FrameParity {
                 }
                 {
                     double worst = 0;
-                    for (int i = 0; i < 400; i++) worst = Math.max(worst, Rotation.distance(
+                    for (int i = 0; i < Math.min(400, n); i++) worst = Math.max(worst, Rotation.distance(
                         FramesFactory.getNonInterpolatingTransform(gcrf, itrf, dates.get(i)).getRotation(), new Rotation(want[i][0], want[i][1], want[i][2], want[i][3], false)));
                     System.out.printf("INFO FramesFactory.getNonInterpolatingTransform differs by up to %.1e rad on 400 dates%n", worst);
                 }
@@ -103,7 +103,7 @@ public final class FrameParity {
                     String first = "";
                     for (int i = 0; i < n; i++) for (int j = from[g]; j < from[g + 1]; j++) {
                         double got = j < 7 ? out.getAtIndex(JAVA_DOUBLE, 7L * i + j) : moved[(j - 7) / 6].getAtIndex(JAVA_DOUBLE, 6L * i + (j - 7) % 6);
-                        if (got != want[i][j]) {
+                        if (!MathParity.identical(got, want[i][j])) {
                             worst = Math.max(worst, Math.abs(got - want[i][j]));
                             if (bad++ == 0) first = "  first: " + dates.get(i).toString(utc) + " value " + j + " java=" + want[i][j] + " rust=" + got;
                         }

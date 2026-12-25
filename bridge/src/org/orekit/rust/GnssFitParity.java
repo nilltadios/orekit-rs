@@ -108,7 +108,7 @@ public final class GnssFitParity {
 
     /** Usual satellites, wild orbits, and almost circular or equatorial ones. */
     static List<GNSSOrbitalElements<?>> messages(int n, long series) {
-        SplittableRandom r = new SplittableRandom(77 + series);
+        SplittableRandom r = Seeds.random(77 + series);
         return IntStream.range(0, n).<GNSSOrbitalElements<?>>mapToObj(i -> dressed(r, i % 4 == 0 ? GnssMatricesParity.edge(r) : GnssParity.random(r.nextInt(5), i % 4 == 1))).toList();
     }
 
@@ -266,7 +266,7 @@ public final class GnssFitParity {
             }
             // a satellite that rushes outwards on hyperbolas, some of which Orekit cannot compute
             if (i % 25 == 7) {
-                double x = Math.pow(10, 5 + 5 * new SplittableRandom(i).nextDouble());
+                double x = Math.pow(10, 5 + 5 * Seeds.random(i).nextDouble());
                 all.get(7).setValue(x);
                 rust.set(7, x, false);
             }
@@ -305,7 +305,7 @@ public final class GnssFitParity {
     static long all(String name, int cases, long seed, List<GNSSOrbitalElements<?>> messages, One one) {
         Count n = new Count(name);
         IntStream.range(0, cases).filter(i -> ONE < 0 || i == ONE).parallel().forEach(i -> {
-            try { one.run(i, new SplittableRandom(seed + 1_000_003L * i), messages.get(i), n); }
+            try { one.run(i, Seeds.random(seed + 1_000_003L * i), messages.get(i), n); }
             catch (RuntimeException | Error e) { n.add(i, e.toString(), 0, 0, Arrays.stream(e.getStackTrace()).limit(6).map(Object::toString).collect(Collectors.joining("\n    "))); }
         });
         return n.report();

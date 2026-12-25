@@ -54,7 +54,7 @@ public final class ManeuverParity {
     }
 
     static void attitudes(RustContext ctx, OneAxisEllipsoid earth, AbsoluteDate date) {
-        SplittableRandom r = new SplittableRandom(5);
+        SplittableRandom r = Seeds.random(5);
         List<AttitudeProvider> laws = new ArrayList<>(List.of(new FrameAlignedProvider(GCRF), new FrameAlignedProvider(FramesFactory.getEME2000()),
             new FrameAlignedProvider(new Rotation(0.1, 0.2, -0.3, 0.9, true), GCRF), new NadirPointing(GCRF, earth), new BodyCenterPointing(GCRF, earth)));
         for (LOFType type : LOFType.values()) { laws.add(new LofOffset(GCRF, type)); laws.add(local(type, r)); }
@@ -188,13 +188,13 @@ public final class ManeuverParity {
         // Orekit is slow with all forces
         int most = forces ? 500 : MOST;
         Frame body = earth.getBodyFrame();
-        SplittableRandom seeds = new SplittableRandom(series * 100 + set.ordinal() * 10L + (forces ? 1 : 0));
+        SplittableRandom seeds = Seeds.random(series * 100 + set.ordinal() * 10L + (forces ? 1 : 0));
         long[] seed = seeds.longs(cases).toArray();
         long[] bad = new long[3], events = new long[2];
         int[] failed = new int[2];
         AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         IntStream.range(0, cases).parallel().forEach(i -> {
-            SplittableRandom r = new SplittableRandom(seed[i]);
+            SplittableRandom r = Seeds.random(seed[i]);
             AbsoluteDate start = date.shiftedBy(r.nextDouble() * 1e6);
             CartesianOrbit first = PropagationParity.orbit(r, start, mu), o = first;
             // sometimes with the ascending node about half a turn from the origin, where its angle jumps

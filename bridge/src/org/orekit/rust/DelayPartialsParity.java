@@ -213,7 +213,7 @@ public final class DelayPartialsParity {
         List<AbsoluteDate> dates = new ArrayList<>();
         double[][] satellites = new double[n][];
         Vector3D[] places = new Vector3D[n];
-        SplittableRandom close = new SplittableRandom(48);
+        SplittableRandom close = Seeds.random(48);
         for (int i = 0; i < n; i++) {
             // in the day of the maps, some at or halfway between their dates, a few outside
             dates.add(start.shiftedBy(i % 9 == 0 ? 1800 * c.random.nextInt(-2, 54) : i % 9 == 1 ? c.uniform(-3600, 93600) : c.uniform(0, 86400)));

@@ -517,7 +517,7 @@ public final class FrameTreeParity {
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 600;
         Path data = Setup.orekitData();
-        SplittableRandom r = new SplittableRandom(41);
+        SplittableRandom r = Seeds.random(41);
         TimeScale tdb = TimeScalesFactory.getTDB(), utc = TimeScalesFactory.getUTC();
         AbsoluteDate start = new AbsoluteDate(1995, 1, 1, tdb), end = new AbsoluteDate(2030, 1, 1, tdb);
         EOPHistory history = FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true);

@@ -119,7 +119,7 @@ impl Orbit {
     pub fn new(variables: Variables, values: [f64; 6], mu: f64) -> Option<Self> {
         if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, Vector3::ZERO, mu); }
         // the anomaly of a hyperbola, which Orekit cannot always find
-        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] <= 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
+        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] < 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
         Self::with_rates(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu)
     }
 
@@ -171,7 +171,10 @@ impl Orbit {
                     x + d.y * extra.y + d.z * extra.z
                 });
                 let dual = |i: usize| Dual { v: values[i], d: rates[i] };
-                rates[5] = turn(variables.with_angle(Mean), values[0] < 0.0, [dual(1), dual(1), dual(2)], Dual { v: mean, d: rates[5] }, variables.angle()?)?.d;
+                let x = turn(variables.with_angle(Mean), values[0] < 0.0, [dual(1), dual(1), dual(2)], Dual { v: mean, d: rates[5] }, variables.angle()?)?;
+                // on a hyperbola, what is not a number never ends Orekit's iteration
+                if variables.same_set(Variables::Keplerian(Mean)) && values[0] < 0.0 && x.v.is_nan() { return None; }
+                rates[5] = x.d;
             }
         }
         Some(Self { mu, variables, values, rates, position, velocity, acceleration: Some(a), memory: None, forced })
@@ -223,7 +226,7 @@ impl Orbit {
     /// Two-body mean motion (rad/s).
     pub fn mean_motion(&self) -> f64 { mean_motion(self.semi_major_axis(), self.mu) }
 
-    pub(super) fn semi_major_axis(&self) -> f64 {
+    pub(crate) fn semi_major_axis(&self) -> f64 {
         if self.variables != Variables::Cartesian { return self.values[0]; }
         let r = self.position.norm();
         r / (2.0 - r * self.velocity.norm_sq() / self.mu)
@@ -366,17 +369,22 @@ impl Orbit {
 
     /// The orbit `dt` seconds later, if the acceleration by other forces stays the same.
     pub fn shifted(&self, dt: f64) -> Option<Self> {
-        // Orekit rounds the time to attoseconds, but not for Cartesian orbits
-        self.shifted_by(if self.variables == Variables::Cartesian { dt } else { TimeOffset::from_f64(dt).to_f64() })
+        // Orekit rounds the time to attoseconds, but not for Cartesian orbits. A negative time that rounds to none is -1 s and a
+        // whole second of attoseconds then, which is not zero for it.
+        if self.variables == Variables::Cartesian { return self.shifted_by(dt); }
+        let t = TimeOffset::from_f64(dt);
+        self.moved(t.to_f64(), t == TimeOffset::ZERO)
     }
 
     /// The same without rounding the time, as Orekit does if it is exact.
-    pub(crate) fn shifted_by(&self, dt: f64) -> Option<Self> {
+    pub(crate) fn shifted_by(&self, dt: f64) -> Option<Self> { self.moved(dt, dt == 0.0) }
+
+    fn moved(&self, dt: f64, still: bool) -> Option<Self> {
         let mu = self.mu;
-        if dt == 0.0 {
-            // Orekit makes a new orbit, from the elements even if this one was not
+        if still {
+            // Orekit makes a new orbit, from the elements even if this one was not, and refuses hyperbolas then
             if let (Variables::Cartesian, Some(a)) = (self.variables, self.acceleration) { return Self::from_motion(self.variables, self.position, self.velocity, a, mu); }
-            return Some(Self::accept(self.variables, self.values, self.rates, mu));
+            return Self::with_rates(self.variables, self.values, self.rates, mu);
         }
         let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?;
         if !self.forced { return Some(ahead); }

@@ -57,7 +57,7 @@ public final class CcsdsFramesParity {
         "MARS", "JUPITER", "SATURN", "URANUS", "NEPTUNE", "PLUTO", "SOLAR SYSTEM BARYCENTER", "SOLAR_SYSTEM_BARYCENTER", "SSB", "EARTH MOON BARYCENTER", "EARTH-MOON BARYCENTER", "EARTH BARYCENTER", "EMB", "CERES", "Earth", "EARTH_MOON");
     static final double MU = CcsdsParity.MU;
 
-    static SplittableRandom r = new SplittableRandom(23);
+    static SplittableRandom r = Seeds.random(23);
     static World world;
     static DataContext exact;
     static AbsoluteDate from, to;
