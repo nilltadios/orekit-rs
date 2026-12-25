@@ -334,6 +334,37 @@ public final class FieldFrameParity {
         each("frames on moving things", kind, work.stream().map(Work::tree).toList(), work.stream().map(Work::asked).toList());
     }
 
+    /** Satellites that are nowhere at some date, on orbits around the center of mass of two bodies: the samples for that center must be those of the later questions alone. */
+    private void missing(FieldKind<?> kind, World world, List<Known> known, List<AbsoluteDate> centers, int n) {
+        SplittableRandom own = new SplittableRandom(79);
+        List<RustFrameTree> trees = new ArrayList<>();
+        List<List<Asked>> questions = new ArrayList<>();
+        for (int k = 0; k < n; k++) {
+            RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false));
+            AbsoluteDate near = centers.get(own.nextInt(centers.size()));
+            Center[] p = PAIRS[own.nextInt(PAIRS.length)];
+            Pair gcrf = known.get(0).in(tree), center = new Pair(new TwoBodiesBaryFrame(BodyFramesParity.body(p[0]), BodyFramesParity.body(p[1])), tree.barycenter(world.ephemeris, p[0], p[1]));
+            Orbit orbit = null;
+            for (int i = 0; i < 10000 && orbit == null; i++) {
+                // so close to a parabola that Kepler's equation is not solved for each date
+                double e = 1 + Math.pow(10, own.nextDouble(-15.5, -13));
+                Orbit some = new CartesianOrbit(new KeplerianOrbit(own.nextDouble(6e6, 4e7) / (1 - e), e, own.nextDouble(0, 3), own.nextDouble(0, 6), own.nextDouble(0, 6), own.nextDouble(-0.1, 0.1), PositionAngleType.TRUE,
+                    center.orekit(), near.shiftedBy(own.nextDouble(-3000, 3000)), Constants.EIGEN5C_EARTH_MU));
+                try { some.getPosition(near, center.orekit()); } catch (OrekitException none) { orbit = some; }
+            }
+            Pair satellite = new Pair(new ExtendedPositionProviderAdapter(gcrf.orekit(), new Flying(orbit), "satellite"), tree.atOrbit(gcrf.rust(), null, center.rust(), orbit, "satellite"));
+            List<Asked> asked = new ArrayList<>();
+            for (int i = 0; i < 6; i++) {
+                double[] shift = new double[kind.size];
+                if (k % 2 == 1) for (int j = 1; j < shift.length; j++) shift[j] = own.nextDouble(-1, 1);
+                asked.add(new Asked((k / 2 + i / 2) % 3, gcrf, i % 2 == 0 ? satellite : center, i % 2 == 0 ? near : near.shiftedBy(own.nextDouble(-1e6, 1e6)), shift));
+            }
+            trees.add(tree);
+            questions.add(asked);
+        }
+        each("satellites that are nowhere", kind, trees, questions);
+    }
+
     /** Many questions to each of some trees. */
     private void each(String name, FieldKind<?> kind, List<RustFrameTree> trees, List<List<Asked>> asked) {
         // what is kept depends on the order within one tree only
@@ -372,7 +403,6 @@ public final class FieldFrameParity {
         each("changes to a peer", kind, trees, questions);
     }
 
-    /** Frames of the conventions of 1996, whose nutation has terms that are too small to show often. */
     /** Dates at which the y coordinate of the pole of 1996 is zero, while x is positive. */
     private static List<AbsoluteDate> crossings() {
         TimeVectorFunction pole = IERSConventions.IERS_1996.getXYSpXY2Function();
@@ -390,6 +420,7 @@ public final class FieldFrameParity {
         return all;
     }
 
+    /** Frames of the conventions of 1996, whose nutation has terms that are too small to show often. */
     private void old(FieldKind<?> kind, RustFrameTree tree, World world, List<AbsoluteDate> dates, int n) {
         List<Pair> frames = new ArrayList<>();
         for (Frame f : List.of(FramesFactory.getCIRF(IERSConventions.IERS_1996, true), FramesFactory.getTOD(IERSConventions.IERS_1996, true)))
@@ -489,7 +520,7 @@ public final class FieldFrameParity {
         FieldFrameParity p = new FieldFrameParity();
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());
-        boolean far = parts.stream().anyMatch(List.of("bodies", "moving", "poles", "states")::contains);
+        boolean far = parts.stream().anyMatch(List.of("bodies", "moving", "missing", "poles", "states")::contains);
         List<AbsoluteDate> wide = EarthFramesParity.dates(3000, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true)), special = wide.subList(0, 300);
         try (World world = new World(data, far ? new AbsoluteDate(1995, 1, 1, TimeScalesFactory.getTDB()) : start, far ? new AbsoluteDate(2030, 1, 1, TimeScalesFactory.getTDB()) : start.shiftedBy(86400)); RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
             List<Known> known = world.earth();
@@ -516,6 +547,7 @@ public final class FieldFrameParity {
                 if (parts.contains("bodies")) { p.bodies(kind, world, tree, bodies, earth, centers, n); p.places(kind, world, centers, n); }
                 if (parts.contains("poles")) p.poles(kind, world, centers, n);
                 if (parts.contains("moving")) p.moving(kind, world, all, centers, n);
+                if (parts.contains("moving") || parts.contains("missing")) p.missing(kind, world, known, centers, n);
                 if (parts.contains("peers")) p.peers(kind, world, known, wide, n);
                 if (parts.contains("states")) p.states(kind, tree, earth, bodies, centers, n);
                 if (parts.contains("searches")) p.searches(kind, 20 * n);
