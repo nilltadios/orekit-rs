@@ -443,7 +443,7 @@ public final class EventParity {
         });
         // with a function of the velocity, whose sign an impulse can change at once
         KINDS.put(ENABLED_TURN, w -> {
-            Both b = KINDS.get(List.of("apside", "highest latitude", "extreme longitude").get(w.r.nextInt(3))).apply(w), when = KINDS.get(plain.get(w.r.nextInt(plain.size()))).apply(w);
+            Both b = KINDS.get(pick(w, List.of("apside", "highest latitude", "extreme longitude"))).apply(w), when = KINDS.get(plain.get(w.r.nextInt(plain.size()))).apply(w);
             return new Both(h -> { EventDetector e = when.java.apply(h); return new EventEnablingPredicateFilter(w.s, b.java.apply(h), (state, d, g) -> e.g(state) > 0); }, b.rust.when(when.rust));
         });
     }
