@@ -5683,4 +5683,52 @@ try FieldEncounter $m "let other_in_ref = same_frame_position(self.other.positio
 try FieldEncounter $m "let alpha_c = T::from(5.864);" "let alpha_c = T::from(5.865);"
 try FieldEncounter $m "let sigma_v = (sigma_sq_normal - mat_t_mul(&b, &off_plane)[0][0]).sqrt();" "let sigma_v = sigma_sq_normal.sqrt();"
 try FieldEncounter $m "if !self.reference.at.is_close_to(&self.other.at, DEFAULT_TCA_TOLERANCE) {" "if false {"
+# encounters with derivatives: branches that had no error yet
+m=src/lof/field.rs
+try FieldEncounter $m "    if has_zero_field {
+        FieldTransform::PLAIN_IDENTITY.transform_position(p)" "    if true {
+        FieldTransform::PLAIN_IDENTITY.transform_position(p)"
+try FieldEncounter $m "    if has_zero_field {
+        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)" "    if true {
+        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)"
+try FieldEncounter $m "    if has_zero_field {
+        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)" "    if false {
+        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)"
+try FieldEncounter $m "if pv.acceleration.0.iter().all(|c| c.is_zero()) {" "if false {"
+try FieldEncounter $m "if pv.acceleration.0.iter().all(|c| c.is_zero()) {" "if pv.acceleration.0.iter().all(|c| c.value() == 0.0) {"
+try FieldEncounter $m "if px.is_zero() && py.is_zero() {" "if px.value() == 0.0 && py.value() == 0.0 {"
+try FieldEncounter $m ".by(pv.position.norm_sq().inverse())" ".by(pv.position.norm().square().inverse())"
+try FieldEncounter $m "return Some(FieldTransform::IDENTITY);" "return Some(FieldTransform::PLAIN_IDENTITY);"
+try FieldEncounter $m "let p_inv = -rp;" "let p_inv = -self.place.position;"
+try FieldEncounter $m "[pv.position, pv.momentum()], [minus_k(), minus_j()]" "[pv.position, pv.momentum()], [minus_k(), plus_j()]"
+try FieldEncounter $m "[pv.velocity, pv.momentum()], [plus_i(), plus_j()]" "[pv.velocity, pv.momentum()], [plus_i(), plus_k()]"
+try FieldEncounter $m "Triple([-m.0[1], m.0[0], T::ZERO]), m]" "Triple([m.0[1], -m.0[0], T::ZERO]), m]"
+try FieldEncounter $m "[pv.velocity, pv.momentum()], [plus_j(), plus_k()]" "[pv.velocity, pv.momentum()], [plus_i(), plus_k()]"
+try FieldEncounter $m "[pv.position, east(pv)], [plus_k(), plus_i()]" "[pv.position, east(pv)], [plus_k(), plus_j()]"
+try FieldEncounter $m "[pv.position, east(pv)], [minus_k(), plus_j()]" "[pv.position, east(pv)], [plus_k(), plus_j()]"
+m=src/collision/field/encounter.rs
+try FieldEncounter $m "if in_vars == target {" "if false {"
+try FieldEncounter $m "                if lof_in == lof_out {
+                    return Some(*self);
+                }" ""
+try FieldEncounter $m "let d_o_d_c = orbit.convert(target)?.jacobian(out_angle)?;" "let d_o_d_c = orbit.convert(target)?.jacobian(in_angle)?;"
+try FieldEncounter $m "jacobian_by_elements(in_angle)" "jacobian_by_elements(out_angle)"
+try FieldEncounter $m "let tca = reference.at;" "let tca = other.at;"
+try FieldEncounter $m "other_covariance, reference_radius + other_radius" "other_covariance, other_radius + other_radius"
+try FieldEncounter $m "let recurrent = (((sx2 - sy2) * 0.5).powi(2) + cross.square()).sqrt();" "let recurrent = (((sx2 - sy2) * 0.5).square() + cross.square()).sqrt();"
+try FieldEncounter $m "Real::abs(cross).value() > zero_threshold" "cross.value() > zero_threshold"
+try FieldEncounter $m "Real::abs(cross).value() > zero_threshold" "Real::abs(cross).value() >= zero_threshold"
+try FieldEncounter $m "T::from(FRAC_PI_2)" "T::ZERO"
+try FieldEncounter $m "(recurrent.powi(2) + 1.0)" "(recurrent.square() + 1.0)"
+try FieldEncounter $m "let inv = FieldLu::new(diag)?.inverse();" "let inv = [[diag[0][0].inverse(), T::ZERO], [T::ZERO, diag[1][1].inverse()]];"
+try FieldEncounter $m "((recurrent + 1.0).sqrt() + recurrent.sqrt())" "(recurrent + 1.0).sqrt()"
+try FieldEncounter $m "sigma_x: diag[0][0].sqrt(), sigma_y: diag[1][1].sqrt()" "sigma_x: diag[1][1].sqrt(), sigma_y: diag[0][0].sqrt()"
+try FieldEncounter $m "Plane::Default => Triple::fixed(Vector3::PLUS_K)" "Plane::Default => Triple::fixed(Vector3::PLUS_J)"
+try FieldEncounter $m "Representation::Inertial(_) => c2," "Representation::Inertial(Variables::Cartesian) => c2,"
+try FieldEncounter $m "if dv_norm_sq == 0.0 {" "if false {"
+try FieldEncounter $m "if y_axis.norm_sq() == 0.0 {" "if false {"
+try FieldEncounter $m "FieldCovarianceFrame::Encounter(_) => None," "FieldCovarianceFrame::Encounter(_) => Some(Representation::Local(TNW)),"
+try FieldEncounter $m "const WGS84_EARTH_MU: f64 = 3.986004418e14;" "const WGS84_EARTH_MU: f64 = 3.986004415e14;"
+try FieldEncounter $m "make_orbit(conj.places[1])" "make_orbit(conj.places[0])"
+try FieldEncounter $m "fixed_lof(&conj.covariances[1]" "fixed_lof(&conj.covariances[0]"
 exit $missed
