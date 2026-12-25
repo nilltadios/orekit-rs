@@ -4567,6 +4567,69 @@ public final class UpstreamFindings {
 
     private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
 
+    static void fieldCollisionMethods() {
+        // NEW-1: Laas2015 swaps lowerLimit and upperLimit when u0 - l0 <= absoluteAccuracy.
+        var laasLoose = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015(1e-3, 37_000);
+        var plainLaas = laasLoose.compute(50.0, 0.0, 100.0, 200.0, 10.0);
+        var fieldLaas = laasLoose.compute(new Binary64(50.0), new Binary64(0.0), new Binary64(100.0), new Binary64(200.0), new Binary64(10.0));
+        System.out.printf("NEW-1 Laas2015 early return: plain lower=%.6e upper=%.6e; field lower=%.6e upper=%.6e%n",
+            plainLaas.getLowerLimit(), plainLaas.getUpperLimit(), fieldLaas.getLowerLimit().getReal(), fieldLaas.getUpperLimit().getReal());
+
+        // NEW-2: AbstractShortTermEncounter1DNumerical2DPOCMethod.compute(T,...) ignores the integrator from Patera2005().
+        var pateraDefault = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
+        var pateraPlain = pateraDefault.compute(40.0, 15.0, 1.0, 1.0, 39.0);
+        var pateraField = pateraDefault.compute(new Binary64(40.0), new Binary64(15.0), new Binary64(1.0), new Binary64(1.0), new Binary64(39.0));
+        var pateraCustom = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005(
+            new org.hipparchus.analysis.integration.TrapezoidIntegrator(1e-1, 1e-15, 2, 64), 50_000);
+        var pateraCustomPlain = pateraCustom.compute(10.0, 5.0, 20.0, 40.0, 5.0);
+        var pateraCustomField = pateraCustom.compute(new Binary64(10.0), new Binary64(5.0), new Binary64(20.0), new Binary64(40.0), new Binary64(5.0));
+        System.out.printf("NEW-2 Patera2005() (40,15,1,1,39): plain=%.6e field=%.6e; custom(rel=0.1,min=2): plain=%.12e field=%.12e%n",
+            pateraPlain.getValue(), pateraField.getValue().getReal(), pateraCustomPlain.getValue(), pateraCustomField.getValue().getReal());
+
+        // NEW-3: Patera2005 special-case branch (|miss - radius| <= 0.1) uses 1/720 instead of 1/120 for the 5th Taylor term.
+        var pateraOut = pateraDefault.compute(10.101, 0.0, 6.0, 6.0, 10.0);
+        var pateraIn = pateraDefault.compute(9.899, 0.0, 6.0, 6.0, 10.0);
+        String pateraSpec;
+        try {
+            pateraSpec = String.format("%.12e", pateraDefault.compute(10.0, 0.0, 6.0, 6.0, 10.0).getValue());
+        } catch (RuntimeException e) {
+            pateraSpec = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+        var pateraMidOut = pateraDefault.compute(10.101, 0.0, 15.0, 15.0, 10.0).getValue();
+        var pateraMidSpec = pateraDefault.compute(10.0, 0.0, 15.0, 15.0, 10.0).getValue();
+        var pateraMidIn = pateraDefault.compute(9.899, 0.0, 15.0, 15.0, 10.0).getValue();
+        System.out.printf("NEW-3 Patera2005 sigma=6: xm=10.101 -> %.12e, xm=10.0 -> %s, xm=9.899 -> %.12e; sigma=15: 10.101=%.12e, 10.0=%.12e, 9.899=%.12e%n",
+            pateraOut.getValue(), pateraSpec, pateraIn.getValue(), pateraMidOut, pateraMidSpec, pateraMidIn);
+
+        // NEW-4: Alfano2005 caps M at 10,000 for Field vs 100,000 for plain double.
+        var alfano = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Alfano2005();
+        var alfPlain = alfano.compute(0.0, 0.0, 0.005, 50.0, 50.0);
+        var alfField = alfano.compute(new Binary64(0.0), new Binary64(0.0), new Binary64(0.005), new Binary64(50.0), new Binary64(50.0));
+        System.out.printf("NEW-4 Alfano2005 high M: plain=%.15e, field=%.15e, diff=%.3e%n",
+            alfPlain.getValue(), alfField.getValue().getReal(), alfPlain.getValue() - alfField.getValue().getReal());
+
+        // NEW-5: Hipparchus Erf.erf(T) gives zero derivative at 0, causing a jump in Alfano2005's derivative at ym == radius.
+        Gradient xmG = Gradient.constant(1, 10.0), sxG = Gradient.constant(1, 25.0), syG = Gradient.constant(1, 35.0), rG = Gradient.constant(1, 8.0);
+        double dMinus = alfano.compute(xmG, Gradient.variable(1, 0, 8.0 - 1e-6), sxG, syG, rG).getValue().getPartialDerivative(0);
+        double dExact = alfano.compute(xmG, Gradient.variable(1, 0, 8.0), sxG, syG, rG).getValue().getPartialDerivative(0);
+        double dPlus  = alfano.compute(xmG, Gradient.variable(1, 0, 8.0 + 1e-6), sxG, syG, rG).getValue().getPartialDerivative(0);
+        double dErf0  = org.hipparchus.special.Erf.erf(Gradient.variable(1, 0, 0.0)).getPartialDerivative(0);
+        System.out.printf("NEW-5 Erf'(0)=%.6e; Alfano2005 dP/dym at ym=r-1e-6: %.6e, ym=r: %.6e, ym=r+1e-6: %.6e%n", dErf0, dMinus, dExact, dPlus);
+
+        // NEW-6: FieldSimpsonIntegrator with minimalIterationCount=1 throws NPE; with >=2 repeats stage 0.
+        String simpson1;
+        try {
+            new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), 1, 64)
+                .integrate(100, x -> x, Binary64.ZERO, Binary64.ONE);
+            simpson1 = "succeeded";
+        } catch (RuntimeException e) {
+            simpson1 = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+        var simpson2 = new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), 2, 64);
+        simpson2.integrate(100, x -> x, Binary64.ZERO, Binary64.ONE);
+        System.out.printf("NEW-6 FieldSimpsonIntegrator(minIter=1): %s; (minIter=2) evaluations=%d (expected 3)%n", simpson1, simpson2.getEvaluations());
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4673,6 +4736,7 @@ public final class UpstreamFindings {
         clockOfASatellite();
         geodeticTrajectories();
         segmentWithoutData();
+        fieldCollisionMethods();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

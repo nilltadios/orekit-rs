@@ -55,10 +55,10 @@ estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseR
   ShapiroInterSatelliteRangeModifier ShapiroModel=.7 ShapiroOneWayGNSSPhaseModifier ShapiroOneWayGNSSRangeModifier ShapiroPhaseModifier ShapiroRangeModifier TDOAIonosphericDelayModifier=.8
   TDOAModifierUtil=.8 TDOATroposphericDelayModifier=.8 TurnAroundRangeIonosphericDelayModifier=.8 TurnAroundRangeTroposphericDelayModifier=.8
 estimation/sequential: KalmanEstimator=.8 UnscentedKalmanEstimator=.8 UnscentedKalmanEstimatorBuilder=.6 UnscentedKalmanModel=.8 AbstractKalmanEstimator=.6 KalmanModel=.8 AbstractKalmanEstimationCommon=.6 KalmanEstimatorUtil=.6 KalmanEstimatorBuilder=.6 ConstantProcessNoise UnivariateProcessNoise SemiAnalyticalKalmanEstimator SemiAnalyticalKalmanEstimatorBuilder=.6 SemiAnalyticalKalmanModel=.7 SemiAnalyticalUnscentedKalmanEstimator SemiAnalyticalUnscentedKalmanEstimatorBuilder=.6 SemiAnalyticalUnscentedKalmanModel=.7 SemiAnalyticalMeasurementHandler MeasurementDecorator RtsSmoother=.8 PhysicalEstimatedState
-ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfriend1999=.5 Alfriend1999=.6 Alfriend1999Max=.6 Chan1997=.5 Laas2015=.5 Patera2005=.5 ShortTermEncounter2DDefinition=.9 ShortTermEncounter2DPOCMethodType
-  AbstractShortTermEncounter2DPOCMethod=.5 AbstractShortTermEncounter1DNumerical2DPOCMethod=.3
+ssa/collision/shorttermencounter/probability/twod: Alfano2005 AbstractAlfriend1999 Alfriend1999 Alfriend1999Max Chan1997 Laas2015 Patera2005 ShortTermEncounter2DDefinition=.9 ShortTermEncounter2DPOCMethodType
+  AbstractShortTermEncounter2DPOCMethod=.5 AbstractShortTermEncounter1DNumerical2DPOCMethod=.4
 frames/encounter: DefaultEncounterLOF=.5 ValsecchiEncounterFrame=.5 EncounterLOF=.3 EncounterLOFType=.6
-ssa/metrics: ProbabilityOfCollision
+ssa/metrics: ProbabilityOfCollision FieldProbabilityOfCollision
 estimation/iod: IodGibbs=.8 IodHerrickGibbs=.6 IodLaplace=.8 IodGauss=.8 IodGooding=.7 ConstantRangeGuess GaussRangeGuess GoodingDefaultRangeGuess ProjectionRangeGuess CommonPerpendicularRangeGuess SmallValueRangeGuess
 propagation/semianalytical/dsst: DSSTPropagator=.6 DSSTHarvester=.8 DSSTStateTransitionMatrixGenerator=.8 DSSTIntegrableJacobianColumnGenerator=.8 DSSTGradientConverter=.8
 propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTesseral=.45 DSSTTesseralContext=.8 DSSTThirdBody=.4 DSSTThirdBodyDynamicContext=.6 DSSTThirdBodyStaticContext=.8 DSSTGravityContext=.7

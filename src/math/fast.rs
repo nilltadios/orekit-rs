@@ -541,6 +541,25 @@ pub fn log10(x: f64) -> f64 {
     RB * lnb + RB * lna + RA * lnb + RA * lna
 }
 
+pub fn log1p(x: f64) -> f64 {
+    if x == -1.0 { return f64::NEG_INFINITY; }
+    if x == f64::INFINITY { return f64::INFINITY; }
+    if x > 1e-6 || x < -1e-6 {
+        let xpa = 1.0 + x;
+        let xpb = -(xpa - 1.0 - x);
+        if xpa == 0.0 { return f64::NEG_INFINITY; }
+        if xpa < 0.0 || xpa.is_nan() { return f64::NAN; }
+        if xpa == f64::INFINITY { return f64::INFINITY; }
+        let (hi0, hi1) = log_pair::<true>(xpa);
+        let fx1 = xpb / xpa;
+        let epsilon = 0.5 * fx1 + 1.0;
+        epsilon * fx1 + hi1 + hi0
+    } else {
+        let y = (x * (1.0 / 3.0) - 0.5) * x + 1.0;
+        y * x
+    }
+}
+
 /// A double with its 26/27-bit split, used for accurate integer powers.
 #[derive(Clone, Copy)]
 struct Split { full: f64, high: f64, low: f64 }

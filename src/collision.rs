@@ -1,5 +1,7 @@
 //! Probability that two satellites collide while they pass each other quickly, so that their relative motion is a straight line: the methods of
 //! Orekit's `ssa.collision.shorttermencounter.probability.twod`.
+pub mod field;
+
 use crate::ccsds::{Cdm, Object, Value};
 use crate::covariance::{convert, Place, Representation};
 use crate::frames::{Earth, EarthFrame, ItrfVersion, Spin, Transform};
