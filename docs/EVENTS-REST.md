@@ -28,8 +28,8 @@ Propagation tests are separate and include searches in both directions and searc
 
 ## In progress
 
-- FreeEventParity and KeplerParity are pending.
-- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. The first `tools/check-event-tests.sh` run caught 14 of 16. The slope filter now catches its error. Losing an enabling filter reset went undetected with the expanded detector list in NumericalEventParity 8000 5. This needs a regression case. Run deliberate errors only in a clean checkout.
+- KeplerParity passed. FreeEventParity passed its first three groups, then stalled in Rust in case 591. The isolated case uses a direct view detector during a backward propagation in the Earth-Moon barycentric frame.
+- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. The first `tools/check-event-tests.sh` run caught 14 of 16. The slope filter now catches its error. Losing an enabling filter reset went undetected with the expanded detector list in NumericalEventParity 8000 5. Commit 4efd071 adds 100 checks around impulses. The expanded quick run passed 1,098 propagations with 955 manoeuvres and 2,476 events. The deliberate error is being repeated. All 17 newly added small errors were detected including the separate opposition rerun. The older mutations are still running. Run deliberate errors only in a clean checkout.
 
 ## Scope
 
