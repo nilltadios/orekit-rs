@@ -195,6 +195,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldOrbit ]] && cases="200 coordinates"
   [[ $test == FieldOrbit && $1 =~ orbits|field_lu|plain ]] && cases="300 orbits"
   [[ $test == FieldOrbit && $1 =~ interpolation|absolute|spans ]] && cases="300 interpolation,frames,spans"
+  [[ $test == FieldEncounter ]] && cases=60
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -5435,4 +5436,28 @@ try FieldCollision $m "(r_sq_over_two_sigma_sq * (-1.0 / 720.0) + 1.0 / 24.0)" "
 try FieldCollision src/math/special.rs "if x.value() >= (a + 1.0).value() {" "if x.value() >= (a + 2.0).value() {"
 try FieldCollision src/math/field_lu.rs "for i in 0..N { d = d * self.factors[i][i]; }" "for i in 0..N - 1 { d = d * self.factors[i][i]; }"
 try FieldCollision src/math/fast.rs "let xpa = 1.0 + x;" "let xpa = 1.0001 + x;"
+unset CASES
+m=src/lof/field.rs
+try FieldEncounter $m "let rot_acc = Triple::sum_of([1.0, 1.0, -1.0], [o_dot2, r2.apply(o_dot1), o2.cross(r2.apply(o1))]);" "let rot_acc = Triple::sum_of([1.0, 1.0, 1.0], [o_dot2, r2.apply(o_dot1), o2.cross(r2.apply(o1))]);"
+try FieldEncounter $m "let v_inv = cross_p - rv;" "let v_inv = cross_p + rv;"
+try FieldEncounter $m "let a_inv = Triple::sum_of([-1.0, 2.0, 1.0, -1.0], [ra, cross_v, cross_dot_p, cross_cross_p]);" "let a_inv = Triple::sum_of([-1.0, -2.0, 1.0, -1.0], [ra, cross_v, cross_dot_p, cross_cross_p]);"
+try FieldEncounter $m "let transformed_v = self.turn.rotation.apply(pv.velocity + self.place.velocity) - cross_p;" "let transformed_v = self.turn.rotation.apply(pv.velocity + self.place.velocity) + cross_p;"
+try FieldEncounter $m "jac[3][i] = oz * m[1][i] - oy * m[2][i];" "jac[3][i] = oz * m[1][i] + oy * m[2][i];"
+try FieldEncounter $m "if px.is_zero() && py.is_zero() {" "if false {"
+try FieldEncounter $m "if self.inertial || self.axes == Axes::Eqw {" "if self.inertial {"
+try FieldEncounter $m "let rate = r.apply(momentum).by(pv.position.norm_sq().inverse());" "let rate = Triple::ZERO;"
+m=src/collision/field/encounter.rs
+try FieldEncounter $m "let y_axis = z_axis.cross(self.other.position - origin.position);" "let y_axis = (self.other.position - origin.position).cross(z_axis);"
+try FieldEncounter $m "let x_axis = origin.velocity.cross(self.other.velocity).unit()?;" "let x_axis = self.other.velocity.cross(origin.velocity).unit()?;"
+try FieldEncounter $m "Plane::Valsecchi => [[T::ONE, T::ZERO, T::ZERO], [T::ZERO, T::ZERO, T::ONE]]," "Plane::Valsecchi => [[T::ONE, T::ZERO, T::ZERO], [T::ZERO, T::ONE, T::ZERO]],"
+try FieldEncounter $m "let d_o_d_i = mat_mul(&d_o_d_c, &d_c_d_i);" "let d_o_d_i = mat_mul(&d_c_d_i, &d_o_d_c);"
+try FieldEncounter $m "FieldCovarianceFrame::Inertial(_) => Some(*self)," "FieldCovarianceFrame::Inertial(_) => self.change_type(orbit, Variables::Cartesian),"
+try FieldEncounter $m "if !reference.at.is_close_to(&other.at, tca_tolerance) {" "if false {"
+try FieldEncounter $m "let eig_x = (sx2 + sy2) * 0.5 - recurrent;" "let eig_x = (sx2 + sy2) * 0.5 + recurrent;"
+try FieldEncounter $m "else if (sx2 - sy2).value() > 0.0 {" "else if false {"
+try FieldEncounter $m "(recurrent - correlation.sign() * (recurrent.powi(2) + 1.0).sqrt()).atan()" "(recurrent + correlation.sign() * (recurrent.powi(2) + 1.0).sqrt()).atan()"
+try FieldEncounter $m "let other_in_ref = same_frame_position(self.other.position()?, self.other.at.has_zero_field());" "let other_in_ref = same_frame_position(self.other.place()?.position, self.other.at.has_zero_field());"
+try FieldEncounter $m "let alpha_c = T::from(5.864);" "let alpha_c = T::from(5.865);"
+try FieldEncounter $m "let sigma_v = (sigma_sq_normal - mat_t_mul(&b, &off_plane)[0][0]).sqrt();" "let sigma_v = sigma_sq_normal.sqrt();"
+try FieldEncounter $m "if !self.reference.at.is_close_to(&self.other.at, DEFAULT_TCA_TOLERANCE) {" "if false {"
 exit $missed

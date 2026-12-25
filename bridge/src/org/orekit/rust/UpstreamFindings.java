@@ -4630,6 +4630,72 @@ public final class UpstreamFindings {
         System.out.printf("NEW-6 FieldSimpsonIntegrator(minIter=1): %s; (minIter=2) evaluations=%d (expected 3)%n", simpson1, simpson2.getEvaluations());
     }
 
+    static void fieldEncounter() {
+        // NEW-7: FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix()
+        // evaluates sqrt(((sx2 - sy2)/2)^2 + cross^2) at 0 for isotropic projected covariance, giving NaN derivatives.
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        FieldAbsoluteDate<Gradient> tca = FieldAbsoluteDate.getJ2000Epoch(field);
+        var o1 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(field, new Vector3D(0, -7.0e6, 0)),
+            new FieldVector3D<>(field, new Vector3D(7500, 0, 0))), gcrf, tca, Gradient.constant(1, mu));
+        var o2 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(field, new Vector3D(20, -7.0e6, 0)),
+            new FieldVector3D<>(field, new Vector3D(7500, 0, 7500))), gcrf, tca, Gradient.constant(1, mu));
+        Gradient sigma = Gradient.variable(1, 0, 50.0);
+        Gradient var = sigma.square();
+        Gradient[][] mIso = MathArrays.buildArray(field, 6, 6);
+        for (int i = 0; i < 3; i++) mIso[i][i] = var;
+        for (int i = 3; i < 6; i++) mIso[i][i] = Gradient.constant(1, 1.0);
+        var cIso = new FieldStateCovariance<>(new Array2DRowFieldMatrix<>(field, mIso, false), tca, gcrf,
+            OrbitParamsType.CARTESIAN, PositionAngleType.MEAN);
+        var defIso = new org.orekit.ssa.collision.shorttermencounter.probability.twod.FieldShortTermEncounter2DDefinition<>(
+            o1, cIso, o2, cIso, Gradient.constant(1, 10.0), org.orekit.frames.encounter.EncounterLOFType.DEFAULT, 1e-6);
+        var chan = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Chan1997();
+        var projIso = defIso.computeProjectedCombinedPositionalCovarianceMatrix();
+        var diagIso = defIso.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix();
+        var pIso = chan.compute(defIso, 1e-15).getValue();
+        // Compare against finite difference with respect to sigma
+        double h = 1e-3;
+        var pPlus = chan.compute(20.0, 0.0, Math.sqrt(2) * (50.0 + h), Math.sqrt(2) * (50.0 + h), 10.0).getValue();
+        var pMinus = chan.compute(20.0, 0.0, Math.sqrt(2) * (50.0 - h), Math.sqrt(2) * (50.0 - h), 10.0).getValue();
+        double fd = (pPlus - pMinus) / (2 * h);
+        System.out.printf("NEW-7 isotropic covariance sigma=50 m (proj=[%.1f,%.1f;%.1f]): eigX=%.1f (d=%s), Chan1997 P=%.6e (dP/dsigma=%s, finite diff=%.6e)%n",
+            projIso.getEntry(0, 0).getReal(), projIso.getEntry(1, 1).getReal(), projIso.getEntry(0, 1).getReal(),
+            diagIso.getEntry(0, 0).getReal(), diagIso.getEntry(0, 0).getPartialDerivative(0),
+            pIso.getReal(), pIso.getPartialDerivative(0), fd);
+
+        // NEW-8: FieldShortTermEncounter2DDefinition.toEncounter() hardcodes EncounterLOFType.DEFAULT and tcaTolerance=1e-6.
+        var bField = Binary64Field.getInstance();
+        FieldAbsoluteDate<Binary64> bTca = FieldAbsoluteDate.getJ2000Epoch(bField);
+        var bo1 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(bField, new Vector3D(7.0e6, 0, 0)),
+            new FieldVector3D<>(bField, new Vector3D(0, 7500, 100))), gcrf, bTca, new Binary64(mu));
+        var bo2 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(bField, new Vector3D(7.0e6 + 20, 15, 0)),
+            new FieldVector3D<>(bField, new Vector3D(0, -7500, 200))), gcrf, bTca, new Binary64(mu));
+        var bc = Fieldifier.fieldify(bField, new StateCovariance(MatrixUtils.createRealIdentityMatrix(6).scalarMultiply(100.0), AbsoluteDate.J2000_EPOCH, LOFType.QSW_INERTIAL));
+        var valDef = new org.orekit.ssa.collision.shorttermencounter.probability.twod.FieldShortTermEncounter2DDefinition<>(
+            bo1, bc, bo2, bc, new Binary64(10.0), org.orekit.frames.encounter.EncounterLOFType.VALSECCHI, 1e-6);
+        String beforeFrame = valDef.getEncounterFrame().getClass().getSimpleName();
+        String afterFrame = valDef.toEncounter().getEncounterFrame().getClass().getSimpleName();
+
+        var bo2Shift = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(bField, new Vector3D(7.0e6 + 20, 15, 0)),
+            new FieldVector3D<>(bField, new Vector3D(0, -7500, 200))), gcrf, bTca.shiftedBy(5e-4), new Binary64(mu));
+        var tolDef = new org.orekit.ssa.collision.shorttermencounter.probability.twod.FieldShortTermEncounter2DDefinition<>(
+            bo1, bc, bo2Shift, bc, new Binary64(10.0), org.orekit.frames.encounter.EncounterLOFType.DEFAULT, 1e-3);
+        String tolErr;
+        try {
+            tolDef.toEncounter();
+            tolErr = "succeeded";
+        } catch (RuntimeException e) {
+            tolErr = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+        System.out.printf("NEW-8 toEncounter(): frame %s -> %s; dt=5e-4 s with tol=1e-3 -> %s%n", beforeFrame, afterFrame, tolErr);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4737,6 +4803,7 @@ public final class UpstreamFindings {
         geodeticTrajectories();
         segmentWithoutData();
         fieldCollisionMethods();
+        fieldEncounter();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

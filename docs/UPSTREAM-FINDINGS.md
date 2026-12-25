@@ -1407,6 +1407,10 @@ same rotation has +90° in the first 1,365 calls and -90° after them (the numbe
 
 **NEW-6. Hipparchus `FieldSimpsonIntegrator` throws `NullPointerException` when `minimalIterationCount == 1` and repeats stage 0 when `minimalIterationCount >= 2`.** For `minimalIterationCount == 1`, `doIntegrate()` calls `qtrap.stage(this, 1)` before `stage(0)` while `qtrap.s` is still `null`. For `minimalIterationCount >= 2`, `iterations` starts at 0 so the first loop step runs `stage(0)` a second time, taking 5 integrand evaluations instead of 3 on `f(x) = x` over `[0, 1]`. The port copies both.
 
+**NEW-7. `FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix` gives `NaN` derivatives for an isotropic projected covariance.** It computes eigenvalues from `sqrt(((sx2 - sy2) / 2)^2 + cross^2)`, which evaluates `sqrt(0)` when `sx2 == sy2` and `cross == 0`, producing `NaN` derivatives (`0 * Infinity`) that propagate into collision probability derivatives. With isotropic GCRF Cartesian covariances of `sigma = 50 m` (differentiated with respect to `sigma`), miss distance `20 m`, and combined radius `10 m`, `eigX = 5000.0` has derivative `NaN`, and `Chan1997` gives `P = 9.561924e-3` with `dP/dsigma = NaN` (finite difference `-3.654213e-4`). The port copies this.
+
+**NEW-8. `FieldShortTermEncounter2DDefinition.toEncounter()` discards the encounter frame type and TCA tolerance.** It delegates to the 5-argument `ShortTermEncounter2DDefinition` constructor, hardcoding `EncounterLOFType.DEFAULT` and `tcaTolerance = 1e-6`. Converting a `VALSECCHI` encounter silently changes its frame from `ValsecchiEncounterFrame` to `DefaultEncounterLOF`, and converting an encounter built with `dt = 5e-4 s` and `tcaTolerance = 1e-3 s` throws `OrekitException` (`DIFFERENT_TIME_OF_CLOSEST_APPROACH`). The port copies both.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

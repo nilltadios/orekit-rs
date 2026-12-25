@@ -1,5 +1,11 @@
 //! Probability of collision with derivatives: the `Field` methods of Orekit's
 //! `ssa.collision.shorttermencounter.probability.twod` and Hipparchus' `FieldUnivariateIntegrator`s.
+pub mod encounter;
+pub use encounter::{
+    FieldCovarianceFrame, FieldEncounterLof, FieldShortTermEncounter2D, FieldStateCovariance,
+    DEFAULT_TCA_TOLERANCE, DEFAULT_ZERO_THRESHOLD,
+};
+
 use super::Method;
 use crate::math::fast;
 use crate::math::field_lu::FieldLu;
