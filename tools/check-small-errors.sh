@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -5578,5 +5578,70 @@ try Generation $m "{ *v += error; }" "{ *v -= error; }"
 try Generation $m "turns.sort_by_key(|t| t.0);" ""
 try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
 try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
+# files that are damaged or not finished, read like Orekit
+m=src/gnss/antenna.rs
+CASES="3000 - antennas"
+try DamagedFiles $m "if s.from == new.from);" "if s.from >= new.from);"
+try DamagedFiles $m "if let Some(i) = same { self.antennas.remove(i); }" ""
+try DamagedFiles $m 'self.note("a frequency given twice")?; self.pools[pool][i] = pattern;' 'self.note("a frequency given twice")?;'
+try DamagedFiles $m "let shared = left.peek().is_some_and(|next| next.1 == pool);" "let shared = false;"
+try DamagedFiles $m "if first == Some(true) || same.is_some()" "if same.is_some()"
+CASES="10 - purposely"
+try DamagedFiles $m 'self.note("no satellite")?; self.draft.serial = serial;' 'self.note("no satellite")?; self.draft.satellite = None; self.draft.serial = serial;'
+try DamagedFiles $m '"START OF FREQ RMS" => draft.in_errors = true' '"START OF FREQ RMS" => draft.in_errors = draft.in_frequency'
+m=src/gnss/observation.rs
+CASES="3000 - observations"
+try DamagedFiles $m "if self.done == 1 { self.open_epoch()?; }" "if self.done == self.expected { self.open_epoch()?; }"
+try DamagedFiles $m "self.filled = next;
+        if next < total" "self.filled = next.max(5);
+        if next < total"
+CASES="10 - purposely"
+try DamagedFiles $m "if n < 0 { l.of = 0; }" ""
+try DamagedFiles $m "(l.system, factor, l.scaled) = (letter(row.text(0, 1))?, row.integer(2, 4)?, row.integer(8, 2)?);" "(l.scaled, factor) = (row.integer(8, 2)?, row.integer(2, 4)?); letter(row.text(0, 1))?;"
+try DamagedFiles $m "self.expected += 1;
+        }" "self.expected += 2;
+        }"
+try DamagedFiles $m "column.scales.len() <= 5 || column.known < 5" "column.scales.len() < 5 || column.known < 5"
+try DamagedFiles $m "if n > 1 { State::Skip(n - 1) }" "if n > 0 { State::Skip(n - 1) }"
+try DamagedFiles $m "h.last.unwrap_or(Epoch::FUTURE_INFINITY).chronological(), date.chronological());" "h.last.filter(|l| *l == *l && !l.0.is_nan()).unwrap_or(Epoch::PAST_INFINITY).chronological(), date.chronological());"
+m=src/gnss/hatanaka.rs
+CASES="3000 - observations"
+try DamagedFiles $m "if self.old && self.out.len() < 68 { self.out.resize(68, b' '); }" "let line = self.out.iter().rposition(|&b| b == b'\\n').map_or(0, |i| i + 1); if self.old && self.out.len() < line + 68 { self.out.resize(line + 68, b' '); }"
+CASES="10 - purposely"
+try DamagedFiles $m "let n = if self.twice { self.current.len() } else { 1 };" "let n = 1;"
+try DamagedFiles $m "if self.clock.is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }" "if self.clock.take().is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }"
+m=src/gnss/clock.rs
+CASES="3000 - clocks"
+try DamagedFiles $m "n.saturating_sub(2)" "n.saturating_sub(1)"
+try DamagedFiles $m "self.lines[i as usize].date.chronological());" "self.lines[i as usize].date);"
+try DamagedFiles $m "(l.clock, l.date.chronological())" "(l.clock, l.date)"
+try DamagedFiles $m "self.all_references.between(start, end, std::mem::take(&mut self.references));" "if start < end { self.all_references.between(start, end, std::mem::take(&mut self.references)); }"
+try DamagedFiles $m "if n < 0 { return Some(State::Data); }" "if n < 1 { return Some(State::Data); }"
+CASES="10 - purposely"
+try DamagedFiles $m "values: n.min(6) as u8" "values: n.min(5) as u8"
+m=src/time/timeline.rs
+CASES="3000 - clocks"
+try DamagedFiles $m "while self.at > 0 && self.spans[self.at].0 > date" "while self.at > 0 && self.spans[self.at].0 >= date"
+try DamagedFiles $m "while last + 1 < self.spans.len() && self.end(last) <= to" "while last + 1 < self.spans.len() && self.end(last) < to"
+m=src/gnss/sinex.rs
+CASES="3000 - stations"
+try DamagedFiles $m "if first { out.before(from, None, false); }" "out.before(from, None, false);"
+try DamagedFiles $m "open.known |= 1 << block;" ""
+try DamagedFiles $m 'if raw.starts_with(last) { return Ok(State::Done); }' 'if raw.trim_end() == last { return Ok(State::Done); }'
+CASES="10 - purposely"
+try DamagedFiles $m "!contents.named(block) ||" ""
+try DamagedFiles $m "local: system == \"UNE\", known," "local: system == \"UNE\", known: true,"
+CASES="3000 - biases"
+try DamagedFiles $m "h.end = Some(self.dates.end(&self.texts[2], how)?);" ""
+try DamagedFiles $m "self.dates.start = h.start;
+                h.end" "h.end"
+try DamagedFiles $m "satellite.prn = -1; }" "}"
+m=src/gnss/almanac.rs
+CASES="3000 - almanacs"
+try DamagedFiles $m "GnssDate::new(week, limited_time(seconds), Calendar::Gps, rollover)?;
+            let mut out" "GnssDate::new(week, seconds, Calendar::Gps, rollover)?;
+            let mut out"
+try DamagedFiles $m "Some(GnssDate::new(values[12]? as i32, limited_time(values[3].unwrap_or(0.0))" "Some(GnssDate::new(values[12]? as i32, limited_time(values[3]?)"
 unset CASES
 exit $missed
