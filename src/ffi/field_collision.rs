@@ -40,8 +40,9 @@ const LOF_INTS: usize = 3;
 
 /// FieldStateCovariance inputs: orbit values (6) + rates (6) + mu (1) + shift (1) + cov (36) + other place (9).
 const COV_GIVEN: usize = 59;
-/// FieldStateCovariance outputs: changeType (1+36) + toLof (1+36) + toEncounter (1+36) + toInertial (1+36) + encToLof (1+36).
-const COV_RESULTS: usize = 5 * 37;
+/// FieldStateCovariance outputs: changeType (1+36) + toLof (1+36) + toEncounter (1+36) + toInertial (1+36) + encToLof (1+36)
+/// + encToSameEnc (1+36) + encToOtherPlane (1+36).
+const COV_RESULTS: usize = 7 * 37;
 const COV_INTS: usize = 10;
 
 /// FieldShortTermEncounter2D inputs:
@@ -212,10 +213,13 @@ fn build_covariance<T: Row>(
     cov_kind: i32,
     set_or_lof: i32,
     angle: i32,
+    other: &FieldOrbit<T>,
 ) -> Option<FieldStateCovariance<T>> {
     if cov_kind == 0 {
         let variables = Variables::from_ids(set_or_lof, angle)?;
         Some(FieldStateCovariance::in_inertial(matrix, epoch, variables))
+    } else if cov_kind == 2 {
+        Some(FieldStateCovariance::in_encounter(matrix, epoch, FieldEncounterLof::new(plane_of(set_or_lof), other.place()?)))
     } else {
         let lof = lof_of(set_or_lof)?;
         Some(FieldStateCovariance::in_lof(matrix, epoch, lof))
@@ -390,13 +394,13 @@ pub unsafe extern "C" fn orekit_rs_field_covariance(
             let [way, set, angle, src_kind, src_set_or_lof, src_angle, tgt_set, tgt_angle, tgt_lof, plane_code] = ints[i];
             let mut r = Results(row);
             let Some(orbit) = build_orbit(values, rates, mu, date, shift, way, set, angle) else {
-                for _ in 0..5 {
+                for _ in 0..COV_RESULTS / 37 {
                     put_mat::<T, 6, 6>(None, &mut r);
                 }
                 r.end();
                 continue;
             };
-            let cov = build_covariance(mat, orbit.at, src_kind, src_set_or_lof, src_angle).expect("covariance frame");
+            let cov = build_covariance(mat, orbit.at, src_kind, src_set_or_lof, src_angle, &orbit).expect("covariance frame");
             let target_vars = Variables::from_ids(tgt_set, tgt_angle).expect("target variables");
             let target_lof = lof_of(tgt_lof).expect("target LOF");
             let enc = FieldEncounterLof::new(plane_of(plane_code), other_pv);
@@ -406,6 +410,10 @@ pub unsafe extern "C" fn orekit_rs_field_covariance(
             put_mat(in_enc.map(|c| c.matrix), &mut r);
             put_mat(cov.change_frame_to_inertial(&orbit).map(|c| c.matrix), &mut r);
             put_mat(in_enc.and_then(|c| c.change_frame_to_lof(&orbit, target_lof)).map(|c| c.matrix), &mut r);
+            for plane in [plane_code, 1 - plane_code] {
+                let to = FieldEncounterLof::new(plane_of(plane), other_pv);
+                put_mat(in_enc.and_then(|c| c.change_frame_to_encounter(&orbit, to)).map(|c| c.matrix), &mut r);
+            }
             r.end();
         }
     }
@@ -435,8 +443,8 @@ fn read_encounter_def<T: Row>(
     let oth_date = Epoch(TimeOffset { seconds: dates[1][0], attos: dates[1][1] });
     let ref_orbit = build_orbit(ref_vals, ref_rates, ref_mu, ref_date, ref_shift, ints[0], ints[1], ints[2])?;
     let oth_orbit = build_orbit(oth_vals, oth_rates, oth_mu, oth_date, oth_shift, ints[6], ints[7], ints[8])?;
-    let ref_cov = build_covariance(ref_cov_mat, ref_orbit.at, ints[3], ints[4], ints[5])?;
-    let oth_cov = build_covariance(oth_cov_mat, oth_orbit.at, ints[9], ints[10], ints[11])?;
+    let ref_cov = build_covariance(ref_cov_mat, ref_orbit.at, ints[3], ints[4], ints[5], &oth_orbit)?;
+    let oth_cov = build_covariance(oth_cov_mat, oth_orbit.at, ints[9], ints[10], ints[11], &ref_orbit)?;
     FieldShortTermEncounter2D::with_radii(
         ref_orbit, ref_cov, ref_r, oth_orbit, oth_cov, oth_r, plane_of(ints[12]), tca_tolerance,
     )

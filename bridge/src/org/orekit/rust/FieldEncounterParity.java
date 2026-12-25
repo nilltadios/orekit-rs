@@ -237,10 +237,13 @@ public final class FieldEncounterParity {
     }
 
     private static <T extends CalculusFieldElement<T>> FieldStateCovariance<T> buildCov(
-        FieldKind<T> kind, double[] x, int offset, FieldAbsoluteDate<T> epoch, int covKind, int setOrLof, int angle) {
+        FieldKind<T> kind, double[] x, int offset, FieldAbsoluteDate<T> epoch, int covKind, int setOrLof, int angle,
+        FieldOrbit<T> otherOrbit) {
         FieldMatrix<T> mat = readMat(kind, x, offset, 6, 6);
         if (covKind == 0) {
             return new FieldStateCovariance<>(mat, epoch, GCRF, SETS[setOrLof], ANGLES[angle]);
+        } else if (covKind == 2) {
+            return new FieldStateCovariance<>(mat, epoch, PLANES[setOrLof].getFrame(otherOrbit.getPVCoordinates()));
         } else {
             return new FieldStateCovariance<>(mat, epoch, LOFS[setOrLof]);
         }
@@ -363,6 +366,15 @@ public final class FieldEncounterParity {
             double r = p.getNorm();
             Vector3D a = zeroAcc ? Vector3D.ZERO : p.scalarMultiply(-MU / (r * r * r))
                 .add(i % 5 == 0 ? new Vector3D(c.uniform(-0.1, 0.1), c.uniform(-0.1, 0.1), c.uniform(-0.1, 0.1)) : Vector3D.ZERO);
+            // a zero with a sign is another number for Binary64
+            if (i % 12 == 3) a = new Vector3D(-0.0, i % 24 == 3 ? 0.0 : -0.0, 0.0);
+            // standing above a pole, where only the position defines the axes
+            boolean standing = i == 10 || i == 22;
+            if (standing) {
+                p = new Vector3D(i == 10 ? -0.0 : 0.0, 0.0, 7e6);
+                v = new Vector3D(0, 0, 100);
+                a = new Vector3D(0, 0, -8);
+            }
             Vector3D p2 = zeroMiss ? p : p.add(new Vector3D(c.uniform(-1000, 1000), c.uniform(-1000, 1000), c.uniform(-1000, 1000)));
             Vector3D v2 = parallelVel ? v.scalarMultiply(1.1) : v.add(new Vector3D(c.uniform(-6000, 6000), c.uniform(-6000, 6000), c.uniform(-6000, 6000)));
             Vector3D a2 = Vector3D.ZERO;
@@ -370,9 +382,9 @@ public final class FieldEncounterParity {
             double[] pArr = p.toArray(), vArr = v.toArray(), aArr = a.toArray();
             double[] p2Arr = p2.toArray(), v2Arr = v2.toArray(), a2Arr = a2.toArray();
             for (int k = 0; k < 3; k++) {
-                fillNumber(x, base + k, kind.size, pArr[k], 10.0, polar && k < 2);
-                fillNumber(x, base + 3 + k, kind.size, vArr[k], 0.1, false);
-                fillNumber(x, base + 6 + k, kind.size, aArr[k], 1e-4, zeroAcc);
+                fillNumber(x, base + k, kind.size, pArr[k], 10.0, (polar || standing) && k < 2);
+                fillNumber(x, base + 3 + k, kind.size, vArr[k], 0.1, standing && k < 2);
+                fillNumber(x, base + 6 + k, kind.size, aArr[k], 1e-4, zeroAcc || standing && k < 2);
                 fillNumber(x, base + 9 + k, kind.size, p2Arr[k], 10.0, zeroMiss);
                 fillNumber(x, base + 12 + k, kind.size, v2Arr[k], 0.1, false);
                 fillNumber(x, base + 15 + k, kind.size, a2Arr[k], 1e-4, true);
@@ -380,7 +392,7 @@ public final class FieldEncounterParity {
             }
             for (int k = 0; k < 9; k++) fillNumber(x, base + 21 + k, kind.size, c.uniform(-50, 50), 1.0, false);
 
-            int lofA = polar ? (i == 0 ? 15 : 16) : (equatorial ? 12 : i % LOFS.length);
+            int lofA = polar || standing ? (i == 0 || standing ? 15 : 16) : (equatorial ? 12 : i % LOFS.length);
             int lofB = i % 7 == 0 ? lofA : (lofA + 1 + (i % (LOFS.length - 1))) % LOFS.length;
             int plane = i % 2;
             ints[i * LOF_INTS] = lofA;
@@ -509,10 +521,10 @@ public final class FieldEncounterParity {
             FieldOrbit<T> orbit = null;
             try { orbit = buildOrbit(kind, itemX, 0, absDates[i], ints[io], ints[io + 1], ints[io + 2]); } catch (RuntimeException ignored) { }
             if (orbit == null) {
-                for (int k = 0; k < 5; k++) { wantList.add(kind.field.getZero()); putNan(wantList, kind, 36); }
+                for (int k = 0; k < COV_RESULTS / 37; k++) { wantList.add(kind.field.getZero()); putNan(wantList, kind, 36); }
             } else {
                 FieldOrbit<T> orb = orbit;
-                FieldStateCovariance<T> cov = buildCov(kind, itemX, 14, orb.getDate(), ints[io + 3], ints[io + 4], ints[io + 5]);
+                FieldStateCovariance<T> cov = buildCov(kind, itemX, 14, orb.getDate(), ints[io + 3], ints[io + 4], ints[io + 5], orb);
                 FieldPVCoordinates<T> otherPv = readPV(kind, itemX, 50);
                 OrbitParamsType tgtType = SETS[ints[io + 6]];
                 PositionAngleType tgtAngle = ANGLES[ints[io + 7]];
@@ -530,6 +542,12 @@ public final class FieldEncounterParity {
                 putMatOpt(wantList, kind, 6, 6, () -> {
                     if (inEncHolder[0] == null) throw new IllegalStateException();
                     return inEncHolder[0].changeCovarianceFrame(orb, tgtLof).getMatrix();
+                });
+                // to the frame in which it is, which changes nothing, and to that of the other plane
+                EncounterLOF turned = PLANES[1 - ints[io + 9]].getFrame(otherPv);
+                for (EncounterLOF to : List.of(enc, turned)) putMatOpt(wantList, kind, 6, 6, () -> {
+                    if (inEncHolder[0] == null) throw new IllegalStateException();
+                    return inEncHolder[0].changeCovarianceFrame(orb, to).getMatrix();
                 });
             }
             double[] want = kind.row(wantList);
@@ -561,7 +579,7 @@ public final class FieldEncounterParity {
             double tcaTol = i == 8 ? 1e-3 : 1e-6;
             double dtTca = switch (i) {
                 case 7 -> 5e-7;   // inside 1e-6 tolerance
-                case 8 -> 5e-4;   // inside 1e-3, outside 1e-6 -> toEncounter() throws (NEW-8)!
+                case 8 -> 5e-4;   // inside 1e-3, outside 1e-6 -> toEncounter() throws (NEW-10)
                 case 9 -> 2e-6;   // outside 1e-6 -> constructor throws
                 default -> 0.0;
             };
@@ -587,9 +605,14 @@ public final class FieldEncounterParity {
             Vector3D p2 = p1.add(miss);
             Vector3D v2 = randomVel(p2, circular, false);
             if (v2.subtract(v1).getNorm() < 500.0) v2 = v2.negate();
+            // one velocity, one place, or both: no plane of the collision, but a miss distance
+            boolean sameVelocity = i % 30 == 10 || i % 30 == 25, samePlace = i % 30 == 20 || i % 30 == 25;
+            if (sameVelocity) v2 = v1;
+            if (samePlace) p2 = p1;
 
             int refWay = i % 3, refSet = i % 4, refAng = (i / 4) % 3;
             int othWay = (i + 1) % 3, othSet = (i + 2) % 4, othAng = (i / 3) % 3;
+            if (sameVelocity || samePlace) { refWay = othWay = 2; refSet = othSet = 0; }
             packOrbit(x, base, size, refWay, refSet, refAng, circular, forced, i % 3 != 0, p1, v1);
             packOrbit(x, base + 50, size, othWay, othSet, othAng, circular, forced && i % 2 == 0, i % 3 != 0, p2, v2);
 
@@ -600,6 +623,9 @@ public final class FieldEncounterParity {
             int othCovKind = i % 4 == 0 ? 0 : 1;
             int othCovSetOrLof = othCovKind == 0 ? (i / 4) % 4 : covLofs[(i + 3) % covLofs.length];
             int othCovAng = (i + 1) % 3;
+            // covariances in the frame of an encounter with the other satellite
+            if (i % 10 == 9 || i % 20 == 14) { refCovKind = 2; refCovSetOrLof = i / 10 % 2; }
+            if (i % 10 == 4) { othCovKind = 2; othCovSetOrLof = i / 20 % 2; }
             if (isotropic || tinyCov || hugeRatio) {
                 refCovKind = 1; refCovSetOrLof = 3; // QSW_INERTIAL
                 othCovKind = 1; othCovSetOrLof = 3;
@@ -693,8 +719,8 @@ public final class FieldEncounterParity {
             try {
                 FieldOrbit<T> refO = buildOrbit(kind, itemX, 0, b.refDates[i], b.ints[io], b.ints[io + 1], b.ints[io + 2]);
                 FieldOrbit<T> othO = buildOrbit(kind, itemX, 50, b.othDates[i], b.ints[io + 6], b.ints[io + 7], b.ints[io + 8]);
-                FieldStateCovariance<T> refC = buildCov(kind, itemX, 14, refO.getDate(), b.ints[io + 3], b.ints[io + 4], b.ints[io + 5]);
-                FieldStateCovariance<T> othC = buildCov(kind, itemX, 64, othO.getDate(), b.ints[io + 9], b.ints[io + 10], b.ints[io + 11]);
+                FieldStateCovariance<T> refC = buildCov(kind, itemX, 14, refO.getDate(), b.ints[io + 3], b.ints[io + 4], b.ints[io + 5], othO);
+                FieldStateCovariance<T> othC = buildCov(kind, itemX, 64, othO.getDate(), b.ints[io + 9], b.ints[io + 10], b.ints[io + 11], refO);
                 T r1 = kind.read(itemX, 100 * kind.size), r2 = kind.read(itemX, 101 * kind.size);
                 def = new FieldShortTermEncounter2DDefinition<>(refO, refC, r1, othO, othC, r2, PLANES[planeCode], tcaTol);
             } catch (RuntimeException ignored) { }
@@ -750,8 +776,6 @@ public final class FieldEncounterParity {
             if (def != null) {
                 try {
                     ShortTermEncounter2DDefinition pe = def.toEncounter();
-                    // Check if covariances can actually be combined in plain Passage
-                    pe.computeCombinedCovarianceInEncounterFrame();
                     wantPlain[0] = 1.0;
                     try {
                         Vector2D pos = pe.computeOtherPositionInRotatedCollisionPlane(zeroTol);
@@ -952,8 +976,8 @@ public final class FieldEncounterParity {
             FieldOrbit<T> rO = buildOrbit(kind, itemX, 0, b.refDates[i], b.ints[io], b.ints[io + 1], b.ints[io + 2]);
             FieldOrbit<T> oO = buildOrbit(kind, itemX, 50, b.othDates[i], b.ints[io + 6], b.ints[io + 7], b.ints[io + 8]);
             refOrbits.add(rO); othOrbits.add(oO);
-            refCovs.add(buildCov(kind, itemX, 14, rO.getDate(), b.ints[io + 3], b.ints[io + 4], b.ints[io + 5]));
-            othCovs.add(buildCov(kind, itemX, 64, oO.getDate(), b.ints[io + 9], b.ints[io + 10], b.ints[io + 11]));
+            refCovs.add(buildCov(kind, itemX, 14, rO.getDate(), b.ints[io + 3], b.ints[io + 4], b.ints[io + 5], oO));
+            othCovs.add(buildCov(kind, itemX, 64, oO.getDate(), b.ints[io + 9], b.ints[io + 10], b.ints[io + 11], rO));
             r1s.add(kind.read(itemX, 100 * kind.size)); r2s.add(kind.read(itemX, 101 * kind.size));
         }
 
