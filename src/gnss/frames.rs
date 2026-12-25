@@ -4,7 +4,7 @@
 //! Finds the frames that Orekit's `StreamMonitor` finds, without its network connection. A byte 0xD3 that starts no frame with a right checksum
 //! is skipped alone, so that a frame within a damaged one is found. Until all bytes that such a byte announces are there, up to 1029, nothing
 //! after it is looked at: frames shortly before the end of a recorded file can be missed for that reason. Frames of length zero, which some
-//! casters send to keep a connection open, are given with an empty message (in Orekit one of them ends the reading of the stream, F303).
+//! casters send to keep a connection open, are given with an empty message (in Orekit one of them ends the reading of the stream, F304).
 
 /// First byte of a frame.
 const PREAMBLE: u8 = 0xD3;

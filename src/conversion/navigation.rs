@@ -32,7 +32,7 @@ impl Factory {
         Ok(fit)
     }
 
-    /// In the inertial frame. The satellite must also have an orbit at the reference date. A velocity that is not a number, as for an eccentricity of 1 (finding F302), is no
+    /// In the inertial frame. The satellite must also have an orbit at the reference date. A velocity that is not a number, as for an eccentricity of 1 (finding F303), is no
     /// reason for Orekit to refuse the orbit.
     fn places(&self, places: &[Place], ways: &mut Ways) -> Places {
         let satellite = self.message()?;

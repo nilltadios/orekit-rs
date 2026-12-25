@@ -150,7 +150,7 @@ public final class GnssFitParity {
                 if (dated && wrong == null && r.nextInt(3) == 0) {
                     double[] by = rust.jacobians(), want = new double[72];
                     Arrays.fill(want, Double.NaN);
-                    // without this date Orekit finds no derivatives, and message.factory forgets it (finding F298)
+                    // without this date Orekit finds no derivatives, and message.factory forgets it (finding F299)
                     if (java instanceof AbstractNavigationMessageFactory<?> a) a.setTransmissionTime(java.getTimeOfEphemeris());
                     var p = tried(java::getJacobianWrtParameters);
                     var q = tried(java::getJacobianWrtCartesian);

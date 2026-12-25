@@ -112,7 +112,7 @@ shifted in time, and derivatives with an attitude towards the ground in another 
 formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of view that are not regular as events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
-differ from Orekit's in the last digits. Navigation messages are fitted to states only, not to measurements (Orekit's `BatchLSEstimator` accepts a `GNSSPropagatorBuilder`, but with wrong derivatives, finding F301),
+differ from Orekit's in the last digits. Navigation messages are fitted to states only, not to measurements (Orekit's `BatchLSEstimator` accepts a `GNSSPropagatorBuilder`, but with wrong derivatives, finding F302),
 and what only some messages have, as delays of single signals, is not kept by a factory;
 GLONASS and SBAS satellites are not fitted, because their builders in Orekit are no `PropagatorBuilder`s. GLONASS almanacs and
 Intelsat's elements give positions without attitude and mass, in GCRF or ITRF.
