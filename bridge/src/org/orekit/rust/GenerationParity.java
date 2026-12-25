@@ -270,7 +270,7 @@ public final class GenerationParity {
 
         var companion = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbits.getFirst()));
         var others = List.of(EventParity.satellite(r, EventParity.Motion.KEPLER, companion, EventParity.epoch));
-        List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
+        List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !List.of("position angle", "later or earlier", EventParity.ENABLED_TURN).contains(k)).toList();
         Map<Object, Integer> numbers = new IdentityHashMap<>();
         List<Plan> plans = new ArrayList<>();
         int count = 1 + r.nextInt(4);

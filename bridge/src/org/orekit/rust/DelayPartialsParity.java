@@ -150,6 +150,7 @@ public final class DelayPartialsParity {
         List<AbsoluteDate> dates = new ArrayList<>();
         double[][] satellites = new double[n][];
         Vector3D[] places = new Vector3D[n];
+        SplittableRandom close = new SplittableRandom(48);
         for (int i = 0; i < n; i++) {
             // in the day of the maps, some at or halfway between their dates, a few outside
             dates.add(start.shiftedBy(i % 9 == 0 ? 1800 * c.random.nextInt(-2, 54) : i % 9 == 1 ? c.uniform(-3600, 93600) : c.uniform(0, 86400)));
@@ -157,6 +158,16 @@ public final class DelayPartialsParity {
             Vector3D p = back.transformPosition(signals[i].p1());
             places[i] = back.transformPosition(signals[i].p2());
             if (i % 11 == 2 && i % 2 == 0) places[i] = p.scalarMultiply(-0.4);
+            // through a layer right above a pole or the equator, so close that only some terms count
+            if (i % 16 == 8 || i % 16 == 9) {
+                boolean pole = i % 16 == 8;
+                double side = close.nextBoolean() ? 1 : -1, turn = close.nextDouble(6);
+                Vector3D up = pole ? new Vector3D(0, 0, side) : new Vector3D(FastMath.cos(turn), FastMath.sin(turn), 0);
+                Vector3D off = pole ? new Vector3D(FastMath.cos(turn), FastMath.sin(turn), 0) : new Vector3D(0, 0, side);
+                double away = FastMath.pow(10, close.nextDouble(-7, 3));
+                places[i] = new Vector3D(pole ? 6.357e6 : AE, up, away, off);
+                p = new Vector3D(2e7, up, 3 * away, off);
+            }
             // like the position itself, or with derivatives of any size
             double size = FastMath.pow(10, c.uniform(-3, 3));
             double[][] d = {slopes(size), slopes(size), slopes(size)};

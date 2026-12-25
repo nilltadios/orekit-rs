@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, and of how plates and earthquakes move stations notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how plates and earthquakes move stations, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -4121,4 +4121,221 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
+CASES=
+m=src/geodetic.rs
+try Attitude $m "const THRESHOLD: f64 = 1.0e-4;" "const THRESHOLD: f64 = 1.1e-4;"
+try Attitude $m "let accuracy = 1.0e-14 * a;" "let accuracy = 1.0e-13 * a;"
+try Attitude $m "csncn * 1.5 * (" "csncn * 1.500001 * ("
+try Attitude $m "sn.over(cc).atan().copysign(z.value())" "sn.over(cc).atan()"
+m=src/attitude/sequence.rs
+try Attitude $m "self.later.iter().rev().find(|p| p.0 <= date)" "self.later.iter().rev().find(|p| p.0 < date)"
+try Attitude $m "if date < range[0] => law(laws[0], date)" "if date < range[0] => law(laws[1], date)"
+try Attitude $m "!forward && s.past != s.future { d.measure" "!forward && s.past > s.future { d.measure"
+try Attitude $m "if event.increasing { s.increasing } else { s.decreasing }" "if event.increasing { s.decreasing } else { s.increasing }"
+try Attitude $m "if !wanted || s.past == s.future || line.phase(date)" "if !wanted || line.phase(date)"
+try Attitude $m "line.phase(date) != Phase::Law(if forward { s.past } else { s.future })" "false"
+try Attitude $m "[(self.dates)(s.past, start), (self.dates)(s.future, end)]" "[start, end]"
+try Attitude $m "if forward { [dates[0], end] } else { [start, dates[1]] }" "dates"
+try Attitude $m "range[1].since(range[0]) < s.detector.threshold" "range[1].since(range[0]) <= 0.0"
+try Attitude $m "if s.duration == 0.0 { d.response = Response::Restart; }" "if s.duration == 0.0 { }"
+try Attitude $m "[(start, turn), (end, line.first)]" "[(start, turn), (end, Phase::Law(s.past))]"
+try Attitude $m "!(1..=3).contains(&s.conditions)" "!(1..=4).contains(&s.conditions)"
+m=src/attitude/free.rs
+try Attitude $m "if a1.cross(a2).dot(a3) > 0.0 { n3 } else { -n3 }" "n3"
+try Attitude $m "if sorted[0].0 > sorted[1].0 { sorted = swap12(sorted); }
+        if sorted[1].0" "if sorted[0].0 >= sorted[1].0 { sorted = swap12(sorted); }
+        if sorted[1].0"
+try Attitude $m "if sorted[1].0 > sorted[2].0 { sorted = swap23(sorted); }" "if sorted[1].0 >= sorted[2].0 { sorted = swap23(sorted); }"
+try Attitude $m "separatrix < sorted[1].0" "separatrix <= sorted[1].0"
+try Attitude $m "(i32 * (m2 - energy * i1) / (i1 * i2 * i3)).sqrt()" "(i32 * (m2 - energy * i1) / (i1 * (i2 * i3))).sqrt()"
+try Attitude $m "if clockwise { -rate.z } else { rate.z }" "rate.z"
+try Attitude $m "if rate.x >= 0.0 { -t / time_scale } else { t / time_scale - 0.5 * period }" "if rate.x >= 0.0 { -t / time_scale } else { t / time_scale + 0.5 * period }"
+try Attitude $m "if rate.y >= 0.0 { -t / time_scale } else { t / time_scale }" "-t / time_scale"
+try Attitude $m "min: (1.0e-6 * period).abs()" "min: 1.0e-6 * period"
+try Attitude $m "absolute: [slope * period * 1.0e-13]" "absolute: [(slope * period * 1.0e-13).abs()]"
+try Attitude $m "max: (1.0e-2 * period).abs()" "max: (2.0e-2 * period).abs()"
+try Attitude $m "if self.period > 0.0 { t > s.t1 } else { t < s.t1 }" "t > s.t1"
+try Attitude $m "s1 * t * v.cn * v.dn, s2 * t * -v.sn * v.dn" "s1 * t * -v.sn * v.dn, s2 * t * v.cn * v.dn"
+try Attitude $m "s3 * t * -self.jacobi.m * v.sn * v.cn" "s3 * t * -(self.jacobi.m * v.sn) * v.cn"
+try Attitude $m "(dt / self.period).floor() as i32 as f64" "(dt / self.period).trunc()"
+try Attitude $m "self.slope * dt + (periods * self.per_period + self.integral(dt - periods * self.period))" "self.slope * dt + periods * self.per_period + self.integral(dt - periods * self.period)"
+CASES=60
+m=src/attitude.rs
+try ForcePartials $m "if moving { line } else { sight }.cross(v)" "if moving { sight } else { line }.cross(v)"
+CASES="60 0 NDM"
+m=src/ccsds/ndm.rs
+try Ccsds $m "text.strip_prefix('\\u{feff}').unwrap_or(text)" "text"
+try Ccsds $m "Event::Start { .. } => (depth, text) = (depth + 1, None)," "Event::Start { .. } => depth += 1,"
+CASES="gravity 12"
+m=src/propagation/gravity/hessian.rs
+try Partials $m "g[1] * (yp * yp - xp * xp)" "g[1] * (xp * xp - yp * yp)"
+CASES=
+m=src/attitude/sequence.rs
+try Attitude $m "if date > range[1] => law(laws[1], date)" "if date > range[1] => law(laws[0], date)"
+m=src/frames/realizations.rs
+try EarthFrames $m "let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);" ""
+m=src/lof.rs
+try Lof $m "if m.iter().flatten().any(|c| c.value() == 0.0) {" "if false {"
+m=src/covariance.rs
+try Interpolation $m "momentum.x == 0.0 && momentum.y == 0.0" "momentum.x == 0.0 || momentum.y == 0.0"
+m=src/attitude/free.rs
+try Attitude $m "else if rate.x.abs() >= rate.y.abs() {" "else if rate.x.abs() >= 1.3 * rate.y.abs() {"
+m=src/frames/equinox.rs
+try Ground $m "Dual::constant(t / JULIAN_CENTURY)" "Dual::constant(t * inverse)"
+try Ground $m "rate: teme.apply(tod.rate)" "rate: tod.rate"
+try Ground $m "C.nutation(date, tc, true)" "C.nutation(date, tc, false)"
+m=src/lof.rs
+try Lof $m "let spin = if a == Vector3::ZERO {" "let spin = if a.x == 0.0 {"
+try Lof $m "let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+            let moving" "let at_pole = p.x == 0.0 && p.y == 0.0;
+            let moving"
+try Lof $m "let at_pole = [p.x, p.y, v.x, v.y, a.x, a.y] == [0.0; 6];
+            let moving" "let at_pole = p == v;
+            let moving"
+m=src/refraction.rs
+try Magnetic $m "if x <= middle { tol } else { -tol }" "if x < middle { -tol } else { tol }"
+try Magnetic $m "((v, fv), (w, fw)) = ((w, fw), (u, fu)); }" "((v, fv), (w, fw)) = ((u, fu), (u, fu)); }"
+m=src/orbits/keplerian_partials.rs
+try Elements $m "let ux = 1.0 / (m * m + mu * abs_a).sqrt();" "let ux = 1.0 / (m * m + mu * abs_a).sqrt() * 1.0000000000000002;"
+try Elements $m "[1.0, -e / (1.0 + r / abs_a)]" "[1.0, -e / (r / abs_a + 1.0) * 1.0000000000000004]"
+try Elements $m "[row, row.scale(epsilon * k) - de.scale(s * k / epsilon)]" "[row, row.scale(epsilon * k) - de.scale(s * (k / epsilon))]"
+m=src/math/matrix.rs
+try Attitude $m "/ (x[k] * v[k]);
+        for i in k..y.len()" "/ x[k] / v[k];
+        for i in k..y.len()"
+m=src/frames/dual.rs
+try Attitude $m "linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse)" "linear_combination([self.d, -self.v], [b.v, b.d]) * inverse * inverse"
+m=src/math/levenberg_marquardt.rs
+try Conversion $m "norm == 0.0 { FIRST_STEP } else { FIRST_STEP * norm }" "norm == 0.0 { FIRST_STEP } else { 0.5 * FIRST_STEP * norm }"
+try Conversion $m "radius = factor * f64::min(radius, 10.0 * length);" "radius = factor * radius;"
+try Conversion $m "parameter == 0.0 || ratio >= 0.75" "ratio >= 0.75"
+try Conversion $m "if s > longest { (next, longest) = (i, s); }" "if s >= longest { (next, longest) = (i, s); }"
+try Conversion $m "let alpha = if x > 0.0 { -longest.sqrt() } else { longest.sqrt() };" "let alpha = if x >= 0.0 { -longest.sqrt() } else { longest.sqrt() };"
+try Conversion $m "if excess <= 0.1 * radius { return 0.0; }" "if excess <= 0.05 * radius { return 0.0; }"
+try Conversion $m "f64::max(low, parameter + correction)" "parameter + correction"
+try Conversion $m "if x.abs() < diagonal[k].abs() {" "if x.abs() <= 0.5 * diagonal[k].abs() {"
+m=src/math/lanes.rs
+try Math $m "-g + 13.07" "-g + 13.17"
+CASES="200 one,enabled"
+m=src/events/live.rs
+try Event $m "fast::min(-f64::MIN_POSITIVE, fast::min(-g, g))" "fast::min(-g, g)"
+try Event $m "Negative if !up && g <= 0.0 => Opposite" "Negative if !up && g <= 0.0 => Same"
+try Event $m "let up = before >= 0.0;" "let up = before > 0.0;"
+try Event $m "(false, Opposite) => if up { Negative } else { Positive }" "(false, Opposite) => if up { Positive } else { Negative }"
+try Event $m "(None, (history.current() == Shape::Same) == increasing)" "(None, increasing)"
+CASES="200 later"
+try Event $m "if up >= down { fast::max(a, b) }" "if up <= down { fast::max(a, b) }"
+try Event $m "(Some(if increasing { -up } else { -down }), increasing)" "(Some(if increasing { -down } else { -up }), increasing)"
+CASES="200 longitude"
+try Event $m "g.abs() < 0.5 * PI)" "g.abs() < PI)"
+CASES="200 position"
+try Event $m "while delta.abs() >= 3.5 {" "while delta.abs() >= 3.4 {"
+try Event $m "1f64.copysign((r0 - target) * sign)" "1f64.copysign(r0 - target)"
+CASES="200 magnetic"
+try Event $m "known.as_ref().is_none_or(|k| k.0 != year)" "known.is_none()"
+try Event $m "if *below { point.altitude = 0.0; }" ""
+CASES="300 icgem"
+m=src/propagation/icgem.rs
+try GravityFile $m "if m > n || slots.is_empty() { return None; }" "if slots.is_empty() { return None; }"
+try GravityFile $m "if hour * 60 + minute > 24 * 60 { return None; }" ""
+try GravityFile $m "|| tab[0] == \"dot\") { return None; }" ") { return None; }"
+try GravityFile $m "if start.is_none() && self.varying.iter().flat_map(|v| &v.1.base).any(|t| t.reference != Some(reference)) { return None; }" ""
+try GravityFile $m "if in_header || empty ||" "if in_header ||"
+CASES=
+m=src/math/eigen.rs
+try ThreeBody $m "if iteration == 30 {" "if iteration == 31 {"
+try ThreeBody $m "let root = if self.y < self.x { -s.sqrt() } else { s.sqrt() };" "let root = s.sqrt();"
+try ThreeBody $m "(0.964, 0.964, 0.964)" "(0.964, 0.964, 0.946)"
+m=src/geodetic.rs
+try Attitude $m "k((a * e2 / g).copysign(-z.value()))" "k((a * e2 / g).copysign(z.value()))"
+CASES="0 0 OCM"
+m=src/ccsds/ocm.rs
+try Ccsds $m "\"MGO\", \"NSO\", \"UFO\"" "\"MGO\", \"UFO\""
+try Ccsds $m "!matches!(f.kind, Orbit | Spacecraft)" "!matches!(f.kind, Spacecraft)"
+try Ccsds $m "\"BACKUP\", \"STANBY\"" "\"BACKUP\", \"STANDBY\""
+CASES="0 0 OMM"
+m=src/ccsds/odm.rs
+try Ccsds $m "number(\"MEAN_MOTION\", \"rev/d\").open()" "number(\"MEAN_MOTION\", \"rev/d\")"
+CASES=60
+m=src/math/levenberg_marquardt.rs
+try Conversion $m "0.5 * slope / (slope + 0.5 * actual)" "0.5 * slope / (slope - 0.5 * actual)"
+CASES=
+try Conversion $m "if first { radius = f64::min(radius, length); }" ""
+try Conversion $m "if 0.1 * next_cost < current_cost {" "if next_cost < current_cost {"
+try Conversion $m "if longest <= RANK { rank = k; break; }" ""
+CASES="200 field"
+m=src/frames/dual.rs
+try Event $m "[-q0, q1, q2, q3]" "[-q0, q1, q2, -q3]"
+try Event $m "r0 * q0 - (r1 * q1 + r2 * q2 + r3 * q3)" "r0 * q0 - r1 * q1 - r2 * q2 - r3 * q3"
+CASES=
+m=src/frames/equinox.rs
+try EarthFrames $m "Dual { v: t * inverse, d: inverse }" "Dual { v: t / JULIAN_CENTURY, d: inverse }"
+m=src/frames/dual.rs
+try Attitude $m "Self { v: scalb(self.v, n), d: scalb(self.d, n) }" "Self { v: scalb(self.v, n), d: self.d }"
+m=src/collision.rs
+CASES="300 beta"
+m=src/events/measures.rs
+try Event $m "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v)))" "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v))) + 1e-15"
+try Event $m "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v)))" "limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v))) + 1e-12"
+CASES="500 not,and,or"
+m=src/events/live.rs
+try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Same } else { Positive } }"
+CASES="400 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "\"OBJECT_NAME\" => out.required(m, &[k.name])?," ""
+CASES=
+m=src/math/lanes.rs
+try Math $m "ax.le(Self::splat(3294198.0)).all()" "ax.le(Self::splat(3.0e15)).all()"
+try Math $m "let g = (-1.7168146928204136 * inv * inv + 8.0) * inv;" "let g = (-1.5168146928204136 * inv * inv + 8.0) * inv;"
+try Math $m "|| y.trunc() == y { return" "{ return"
+m=src/math/roots.rs
+try GnssAttitude $m "relative: 1e-14, value: 1e-15" "relative: 1e-14, value: 1e-13"
+CASES=4000
+m=src/geodetic.rs
+try DelayPartials $m "a > b + 27" "a > b + 20"
+try DelayPartials $m "k(a * a / (a * g))" "k(a * 0.9999999999999999 / g)"
+try DelayPartials $m "k(a * a * (g * g) / a)" "k(a * a / a)"
+try DelayPartials $m "if r.value() <= THRESHOLD * z.value().abs() {" "if r.value() < 0.5 * THRESHOLD * z.value().abs() {"
+CASES=20
+m=src/attitude.rs
+try Force $m "from_axes([c.0.map(|c| -c), b.0, sight.normalize().0])" "from_axes([c.0.map(|c| -c), b.0, sight.0])"
+try Force $m "let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };" "let below = Geodetic { altitude: 1e-6, ..earth.geodetic(q.apply(p)) };"
+CASES="400 position"
+m=src/events/live.rs
+try Event $m "if (delta - offset) * self.sign >= 0.0 { (-period, 0.0) } else { (0.0, period) }" "if (delta - offset) * self.sign >= 0.0 { (0.0, period) } else { (-period, 0.0) }"
+CASES="600 one,enabled"
+try Event $m "if self.changes.len() > 100 {" "if self.changes.len() > 2 {"
+CASES=100
+m=src/math/levenberg_marquardt.rs
+try Conversion $m "sum.abs() / (triangle.norms[pj] * current_cost)" "sum.abs() / triangle.norms[pj]"
+CASES=
+m=src/events/measures.rs
+try Event $m "degrees > -2.0 && degrees < 89.89" "degrees > -1.0 && degrees < 89.89"
+m=src/math/eigen.rs
+try ThreeBody $m "const MOST_ITERATIONS: u32 = 100;" "const MOST_ITERATIONS: u32 = 4;"
+CASES="250 drivers"
+m=src/events/live.rs
+try Event $m "dates.iter().find(|&&d| s.date < d)" "dates.iter().rev().find(|&&d| s.date < d)"
+try Event $m "+ gap / 2.0" "+ 1.5 * gap"
+CASES=200
+try Force $m "dates.iter().find(|&&d| s.date < d)" "dates.iter().rev().find(|&&d| s.date < d)"
+m=src/geodetic.rs
+try Force $m "sp * (0.0 + n * (g * g))" "sp * (n * g * g)"
+CASES=
+try Event $m "sp * (0.0 + n * (g * g))" "sp * (n * g * g)"
+try Event $m "let r = (n + 0.0) * cp;" "let r = n * cp * 1.0000000000000002;"
+CASES=60
+try Correction $m "normalize_angle(longitude.v, 0.0)" "normalize_angle(longitude.v, PI)"
+try Measurement $m "sp * (altitude + n * (g * g))" "sp * (altitude + n * g * g)"
+try Measurement $m "normalize_angle(longitude.v, 0.0)" "normalize_angle(longitude.v, PI)"
+try Correction $m "k(a * a / (a * g))" "k(a / g * 1.000001)"
+CASES="100 one,enabled"
+m=src/events/live.rs
+try Event $m "known = self.changes.iter().rev().find(" "known = self.changes.iter().find("
+CASES="200 one,enabled"
+try Event $m "Same if up && g <= 0.0 => Positive" "Same if up && g <= 0.0 => Negative"
+try Event $m "Positive if up && g >= 0.0 => Opposite" "Positive if up && g >= 0.0 => Same"
+try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Negative } else { Negative } }"
+CASES=
+try NumericalEvent $m "(history.latest, *before) = (None, f64::NAN);" "history.latest = None;"
 exit $missed

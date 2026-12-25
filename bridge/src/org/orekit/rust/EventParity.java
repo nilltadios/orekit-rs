@@ -286,6 +286,7 @@ public final class EventParity {
         return bad;
     }
 
+    static final String ENABLED_TURN = "turn while enabled";
     /** The same measure in both languages, for every detector. */
     static final Map<String, Function<World, Both>> KINDS = new LinkedHashMap<>();
 
@@ -440,10 +441,15 @@ public final class EventParity {
             Both b = any.apply(w), when = KINDS.get(plain.get(w.r.nextInt(plain.size()))).apply(w);
             return new Both(h -> { EventDetector e = when.java.apply(h); return new EventEnablingPredicateFilter(w.s, b.java.apply(h), (state, d, g) -> e.g(state) > 0); }, b.rust.when(when.rust));
         });
+        // with a function of the velocity, whose sign an impulse can change at once
+        KINDS.put(ENABLED_TURN, w -> {
+            Both b = KINDS.get(List.of("apside", "highest latitude", "extreme longitude").get(w.r.nextInt(3))).apply(w), when = KINDS.get(plain.get(w.r.nextInt(plain.size()))).apply(w);
+            return new Both(h -> { EventDetector e = when.java.apply(h); return new EventEnablingPredicateFilter(w.s, b.java.apply(h), (state, d, g) -> e.g(state) > 0); }, b.rust.when(when.rust));
+        });
     }
 
     /** All that can be asked at any time. */
-    static List<String> common() { return KINDS.keySet().stream().filter(k -> !k.equals("magnetic field")).toList(); }
+    static List<String> common() { return KINDS.keySet().stream().filter(k -> !k.equals("magnetic field") && !k.equals(ENABLED_TURN)).toList(); }
 
     /** One that the motion of the satellite allows. */
     static String pick(World w, List<String> names) {
@@ -641,7 +647,7 @@ public final class EventParity {
             List<Asked> all = new ArrayList<>(List.of(asked(r, s, others, from, to, kind)));
             while (!ALONE && epoch == EventParity.epoch && r.nextInt(3) == 0) {
                 if (r.nextInt(3) == 0) { Asked a = all.getFirst(); all.add(new Asked(a.kind, a.world, a.both, a.response)); continue; }
-                String more = common().get(r.nextInt(KINDS.size() - 1));
+                String more = common().get(r.nextInt(KINDS.size() - 2));
                 if (shifts(s.motion) || !(more.equals("position angle") || more.equals("later or earlier"))) all.add(asked(r, s, others, from, to, more));
             }
             c = new Case(s, others, law.java, law.rust, all, from, to);

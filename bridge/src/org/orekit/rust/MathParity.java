@@ -158,8 +158,8 @@ public final class MathParity {
         two("hypot", 2, n, 1e7, 1e7, FastMath::hypot);
         two("normalizeAngle", 3, n, 1e4, 7, MathUtils::normalizeAngle);
         one("round", 23, n, 1e5, x -> FastMath.round(x));
-        one("sin, 4 at once", 21, n, (r, i) -> lane(r, i, i % 64 < 32 ? 1e7 : 1e4), FastMath::sin);
-        one("cos, 4 at once", 22, n, (r, i) -> lane(r, i, i % 64 < 32 ? 1e7 : 1e4), FastMath::cos);
+        one("sin, 4 at once", 21, n, (r, i) -> lane(r, i, i % 256 < 4 ? 1e13 : i % 64 < 32 ? 1e7 : 1e4), FastMath::sin);
+        one("cos, 4 at once", 22, n, (r, i) -> lane(r, i, i % 256 < 4 ? 1e13 : i % 64 < 32 ? 1e7 : 1e4), FastMath::cos);
         // where the way to compute changes
         one("log, near", 7, n / 4, (r, i) -> (r.nextBoolean() ? 1.01 : 0.99) + (r.nextDouble() - 0.5) * 0.004, FastMath::log);
         one("sin, near", 0, n / 4, (r, i) -> (r.nextBoolean() ? 1 : -1) * (3294198 + (r.nextDouble() - 0.5) * 600), FastMath::sin);
@@ -181,7 +181,7 @@ public final class MathParity {
             (r.nextBoolean() ? 1 : -1) * FastMath.scalb(1 + r.nextDouble(), r.nextInt(48, 66))}, FastMath::pow);
         double[] exponent = {0};
         pairs("pow, 4 at once", 9, n, (r, i) -> {
-            if (i % 4 == 0) exponent[0] = lane(r, i, 11);
+            if (i % 4 == 0) exponent[0] = i % 256 == 64 ? FastMath.rint(lane(r, i, 11)) : lane(r, i, 11);
             return new double[] {i % 64 < 4 ? lane(r, i, 10) : FastMath.exp(lane(r, i, 47)), exponent[0]};
         }, FastMath::pow);
         geometry(n / 10);
