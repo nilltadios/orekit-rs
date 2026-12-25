@@ -17,7 +17,7 @@ const RESULTS: usize = 12;
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_field_interpolation_results(what: i32) -> usize { [RESULTS, CLOCKS][what as usize] }
 
-/// Interpolates for each of `n` items `m` samples at a date. `rules` has for each item the number of points and that of the known derivatives, `limits` the threshold
+/// Interpolates for each of `n` items `m` samples at a date. `rules` has for each item the number of points, or 0 for what is usual, and that of the known derivatives, `limits` the threshold
 /// and a tolerance for the dates of pairs. After the samples follow the derivatives of the date and a place for the polynomial of all samples.
 /// # Safety
 /// The arrays must have as many items as said: `epochs` one more than the samples, `x` two more numbers, and `out` as many numbers as the count above and three flags.
@@ -31,7 +31,7 @@ pub unsafe extern "C" fn orekit_rs_field_interpolate(kind: i32, n: usize, m: usi
             let when = |s: usize, k: usize| FieldEpoch { date: date(epochs[i * (m + 1) + s]), shift: number(k) };
             let at = when(m, m * GIVEN);
             let samples: Vec<_> = (0..m).map(|s| Stamped { value: number(s * GIVEN + 1), at: when(s, s * GIVEN) }).collect();
-            let rules_here = Interpolation { points: rules[i][0] as usize, threshold: limits[i][0] };
+            let rules_here = if rules[i][0] == 0 { Interpolation::default() } else { Interpolation { points: rules[i][0] as usize, threshold: limits[i][0] } };
             let near = Stamped::interpolate(&samples, &at, &rules_here);
             let mut h = FieldHermite::<T, 2>::with_capacity(3 * m);
             let all = samples.iter().enumerate().all(|(s, sample)| {

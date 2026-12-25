@@ -61,14 +61,14 @@ final class FieldInterpolationCases {
             List<List<AbsoluteDate>> dates = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 double step = Math.pow(10, c.uniform(-2, 5));
-                boolean even = c.random.nextBoolean();
+                boolean even = c.random.nextBoolean(), usual = c.random.nextInt(6) == 0;
                 AbsoluteDate d = AbsoluteDate.J2000_EPOCH.shiftedBy(c.uniform(-1e9, 1e9));
                 List<AbsoluteDate> row = new ArrayList<>();
                 for (int k = 0; k < m; k++) { row.add(d); d = d.shiftedBy(even ? step : step * c.uniform(0.01, 3)); }
                 // sometimes two samples at the same date
                 if (m > 1 && i % 29 == 0) { int k = 1 + c.random.nextInt(m - 1); row.set(k, row.get(k - 1)); }
                 AbsoluteDate first = row.getFirst(), last = row.getLast();
-                double span = last.durationFrom(first), threshold = i % 6 == 0 ? 0 : i % 6 == 1 ? 1e-3 : step * c.uniform(0, 1);
+                double span = last.durationFrom(first), threshold = usual ? 1e-3 : i % 6 == 0 ? 0 : step * c.uniform(0, 1);
                 double beyond = c.random.nextInt(4) == 0 ? threshold : threshold * c.uniform(0, 2);
                 row.add(switch (i % 9) {
                     case 0 -> row.get(c.random.nextInt(m));
@@ -82,7 +82,7 @@ final class FieldInterpolationCases {
                 x[i] = p.numbers(kind.size, m * GIVEN + 2, i % 2 == 0 ? 1 : 1e4);
                 boolean plain = i % 8 == 0;
                 for (int k = 0; k <= m; k++) shift(kind, x[i], k * GIVEN, plain);
-                rules[i] = new long[] {c.random.nextInt(1, m + 2), c.random.nextInt(3)};
+                rules[i] = new long[] {usual ? 0 : c.random.nextInt(1, m + 2), c.random.nextInt(3)};
                 limits[i] = new double[] {threshold, i % 3 == 0 ? 1e-9 : c.uniform(0, 2) * step};
             }
             int count = results(0), size = count * kind.size + 3;
@@ -98,7 +98,7 @@ final class FieldInterpolationCases {
                 boolean none = kind.code == 0 && date.toAbsoluteDate().getSeconds() == TimeOffset.NaN.getSeconds() && date.toAbsoluteDate().isNaN();
                 boolean near = true, all = true;
                 List<T> numbers = new ArrayList<>();
-                try { numbers.add(new TimeStampedFieldHermiteInterpolator<T>((int) rules[i][0], limits[i][0]).interpolate(date, samples).getValue()); }
+                try { numbers.add((rules[i][0] == 0 ? new TimeStampedFieldHermiteInterpolator<T>() : new TimeStampedFieldHermiteInterpolator<T>((int) rules[i][0], limits[i][0])).interpolate(date, samples).getValue()); }
                 catch (OrekitException | OrekitIllegalArgumentException e) { near = false; numbers.add(nothing); }
                 catch (MathRuntimeException e) { near = none; numbers.add(nothing); }
                 numbers.add(m > 1 ? new Parameter<T>().at(date, samples.get(0).getDate(), samples.get(1).getDate()) : nothing);
