@@ -4908,7 +4908,7 @@ try Guidance $l "base.rotation(date, around)?" "base.motion(date, around)?.rotat
 try Guidance $l "Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)" "{ let _ = (sun, s, q, ellipsoid, axes); self.motion(date, around)?.rotation }"
 try Guidance $l "l.0 <= date" "l.0 < date"
 try Guidance $l "return joined(laws, date)?.rotation(date, around)" "return joined(laws, date)?.motion(date, around).map(|m| m.rotation)"
-try Guidance $l "let Some(axes) = axes else { return Some(offset) };" "let Some(axes) = axes.filter(|_| false) else { return Some(offset) };"
+try Guidance $l "let Some(axes) = axes else { return Some(offset) };" "let Some(axes) = axes.as_ref().filter(|_| false) else { return Some(offset) };"
 m=src/propagation/ode.rs
 try Guidance $m "Place::Start => step.k[0]" "Place::Start => [f64::NAN; N]"
 try Guidance $m "Place::End => step.k[12]" "Place::End => step.k[0]"
