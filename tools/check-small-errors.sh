@@ -4467,7 +4467,7 @@ try BurnEstimation src/estimation.rs "e.burn_between(driven.dates());" "let _ = 
 try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|_| false)"
 try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|b| same(b))"
 try SeveralEstimation src/estimation/timings.rs "position(|b| b.satellite == satellite && b.burner == burner)" "position(|b| b.burner == burner)"
-try SeveralEstimation src/estimation/timings.rs "filter(move |b| b.satellite == satellite)" "filter(move |b| b.satellite <= satellite)"
+try SeveralEstimation src/estimation/timings.rs "filter(move |b| b.satellite == satellite)" "filter(move |b| b.satellite == satellite && satellite == 0)"
 try SeveralEstimation src/events/driven.rs "for d in all.iter_mut() { d.put(other, moved); }" "all[i].put(other, moved);"
 try SeveralEstimation src/events/driven.rs "for i in 0..all.len() { Self::set_one(all, i, limit, value); }" "for i in 0..all.len().min(1) { Self::set_one(all, i, limit, value); }"
 try SeveralEstimation src/estimation/filter.rs "for (k, s) in sought.iter().enumerate() { timings.set(k, s.model.parameters, &places.coefficients(k, &start)); }" ""
