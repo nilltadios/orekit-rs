@@ -152,9 +152,11 @@ public final class GravityFileParity {
                 String at = " " + l + " " + m;
                 if (l < 2 && r.nextInt(3) == 0) continue;
                 if (r.nextInt(3) == 0) { s.append("gfc" + at + two.get() + "\n"); continue; }
-                for (int k = 0; k < (spans ? dates.length - 1 : 1); k++) {
+                // some change less often, so that values with different dates of reference hold at once
+                int every = spans && r.nextInt(4) == 0 ? 2 : 1;
+                for (int k = 0; k < (spans ? dates.length - 1 : 1); k += every) {
                     // a second date of reference is refused
-                    String when = spans ? " " + dates[k] + " " + dates[k + 1] : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
+                    String when = spans ? " " + dates[k] + " " + dates[Math.min(k + every, dates.length - 1)] : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
                     s.append("gfct" + at + two.get() + when + "\n");
                     for (int j = r.nextInt(3); j > 0; j--) s.append(((spans ? r.nextInt(900) > 0 : r.nextBoolean()) ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
                     for (int j = r.nextInt(6); j > 0; j--) s.append((r.nextBoolean() ? "asin" : "acos") + at + two.get() + (spans ? when : "") + " " + periods[r.nextInt(periods.length)] + "\n");

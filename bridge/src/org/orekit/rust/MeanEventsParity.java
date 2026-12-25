@@ -20,7 +20,7 @@ import org.orekit.time.*;
 
 /**
  * Compares mean elements with event detectors, impulses and other changes of the state, and with other equations beside them, with Orekit's DSST, bit for bit: events, states on the way and at the end.
- * Arguments: number of cases for each set of forces and, if wanted, parts of their names, separated by commas, and last of all, as in kind=footprint, one kind of detectors that all have then. With -Dcase=7 only that case, with Orekit's errors.
+ * Arguments: number of cases for each set of forces and, if wanted, parts of their names, separated by commas, and last of all, as in kind=footprint, one kind of detectors that all have then, or kind=none. With -Dcase=7 only that case, with Orekit's errors.
  */
 public final class MeanEventsParity {
     static final List<String> FORCES = List.of("two bodies", "zonal 4", "J2 squared", "tesseral 4x4", "Moon", "Harris-Priester drag", "all 3x3");
@@ -75,7 +75,7 @@ public final class MeanEventsParity {
         List<String> usual = List.of("node", "apside", "altitude", "date", "dates", "latitude"), all = EventParity.common();
         boolean calm = r.nextInt(4) > 0;
         List<Tied> ties = new ArrayList<>();
-        for (int i = r.nextInt(12) == 0 ? 0 : 1 + r.nextInt(3); i > 0; i--) {
+        for (int i = r.nextInt(12) == 0 || "none".equals(only) ? 0 : 1 + r.nextInt(3); i > 0; i--) {
             String kind;
             do kind = only != null ? only : r.nextInt(3) > 0 ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new World(r, seen, others, null, null, null, null, null), all); while (kind.equals("later or earlier"));
             ties.add(ImpulseParity.tied(r, EventParity.gcrf, calm ? 4 : 6, seen, others, start.date(), job.end(), kind));

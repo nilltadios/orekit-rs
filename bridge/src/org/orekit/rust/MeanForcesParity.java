@@ -23,6 +23,8 @@ public final class MeanForcesParity {
             var lines = Files.readAllLines(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", file), StandardCharsets.ISO_8859_1).stream();
             // no pieces after June 2014
             if (name.contains("that end")) lines = lines.filter(l -> !l.contains(" 20500101.0000"));
+            // so fast that the last bit of a drift shows
+            if (name.contains("steep")) lines = lines.map(l -> l.contains("DOT") ? l.replaceFirst("E-1[01]", "E-07") : l);
             return String.join("\n", lines.toList()).concat("\n").getBytes(StandardCharsets.ISO_8859_1);
         }
 
@@ -58,7 +60,7 @@ public final class MeanForcesParity {
         new Field("trends and waves 12x12", RustGravity.Format.ICGEM, "icgem-format/eigen-6s-truncated", 12, 12, new DateComponents(2024, 3, 1)),
         new Field("pieces 3x3", RustGravity.Format.ICGEM, "icgem-format/EIGEN-6S4-v2-truncated", 3, 3, new DateComponents(2014, 6, 5)),
         new Field("pieces that end 3x2", RustGravity.Format.ICGEM, "icgem-format/EIGEN-6S4-v2-truncated", 3, 2, new DateComponents(2014, 6, 5)),
-        new Field("drifts of GRGS 8x5", RustGravity.Format.GRGS, "grgs-format/grim5-c1.txt", 8, 5, new DateComponents(2024, 3, 1)),
+        new Field("steep drifts of GRGS 8x5", RustGravity.Format.GRGS, "grgs-format/grim5-c1.txt", 8, 5, new DateComponents(2024, 3, 1)),
         new Field("drifts of SHM 5x5", RustGravity.Format.SHM, "shm-format/eigen_cg03c_coef", 5, 5, new DateComponents(2024, 3, 1)));
 
     private static Settings settings(RustEphemeris planets, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2, AbsoluteDate date) {

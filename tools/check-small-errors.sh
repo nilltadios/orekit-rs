@@ -63,7 +63,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanPartials && $2 =~ of\(some\)|s\.rule ]] && cases="30 planets"
   [[ $test == MeanPartials && $2 =~ forces.mu\),\ start ]] && cases="30 other attraction"
   # a resonance that becomes another one is rare
-  [[ $test == MeanPartials && $2 =~ NAN ]] && cases="2000 tesseral"
+  [[ $test == MeanPartials && $2 =~ NAN ]] && cases="1000 tesseral 4x4"
   # these show only in one of some hundred filters
   [[ $test == MeanEstimation && $3 =~ \ s\.mu\)$ ]] && cases="200 zonal 6,tesseral 4x4,J2 squared,Moon"
   [[ $test == MeanEstimation && $3 =~ state\),\ true ]] && cases="300 tesseral 4x4,all 6x6"
@@ -77,8 +77,8 @@ try() { # test, file, text to replace (must occur once), new text
   # detectors with a memory, and those whose checks depend on the period
   [[ $test == MeanEvents && $2 == *"watching.restart"* ]] && cases="600 two bodies,kind=turn while enabled"
   [[ $test == MeanEvents && $2 == *"elements[0]"* ]] && cases="300 two bodies,kind=adjustable interval"
-  # a mass that becomes negative
-  [[ $test == MeanEvents && $2 == *"y[6] <="* ]] && cases="400 two bodies"
+  # a mass that becomes negative, which detectors would notice
+  [[ $test == MeanEvents && $2 == *"y[6] <="* ]] && cases="600 two bodies,kind=none"
   [[ $test == MeanForces ]] && cases="12 trends,pieces,drifts of GRGS"
   [[ $test == MeanForces && $1 =~ push ]] && cases="12 NRLMSISE-00 drag"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
@@ -693,7 +693,7 @@ try MeanEvents $m "self.latest = Some((t, [elements, there?]));" "self.latest = 
 try MeanEvents $m "orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(" "orbit = orbit.through("
 try MeanEvents $m "for (s, r) in slope.iter_mut().zip(rates) { *s += r; }" "slope[..7].copy_from_slice(&rates);"
 try MeanEvents $m "w.watching.restart();" ""
-try MeanEvents $m "Some(elements[0])))" "None))"
+try MeanEvents $m "Some(elements[0])))" "Some(1.1 * elements[0])))"
 try MeanEvents $m "self.lost |= y[6] <= 0.0;" ""
 try MeanEvents $m "w.effects[event.event].is_none()" "false"
 m=src/dsst/osculating.rs
@@ -713,8 +713,8 @@ try MeanForces $m "field.at(date, |_| true);" ""
 m=src/propagation/icgem.rs
 try MeanForces $m "d * (1.0 / JULIAN_YEAR * f)" "d / JULIAN_YEAR * f"
 try MeanForces $m "t.cs.map(|x| f * x)" "t.cs"
-try MeanForces $m "find(|w| w.0 == of)" "find(|w| w.0[1] == of[1])"
-try MeanForces $m "find(|x| x.0 == reference)" "find(|_| true)"
+try GravityFile $m "find(|w| w.0 == of)" "find(|w| w.0[1] == of[1])"
+try GravityFile $m "find(|x| x.0 == reference)" "find(|_| true)"
 try MeanForces src/dsst.rs "f.at(date, |m| m == 0)" "f.at(Epoch::J2000, |m| m == 0)"
 try MeanForces src/dsst/tesseral.rs "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
         let place = Place::new(self.field.at(date, |m| m > 0)" "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
