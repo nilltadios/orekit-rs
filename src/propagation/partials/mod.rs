@@ -459,6 +459,8 @@ fn with_derivatives<const N: usize>(state: &State, matrix: &Matrix6) -> [f64; N]
     let mut y = [0.0; N];
     y[..7].copy_from_slice(state);
     y[7..43].copy_from_slice(matrix.as_flattened());
+    // Orekit solves for these zeros with the same equations as for the matrix
+    for (i, _) in matrix.iter().enumerate().filter(|(_, row)| row.iter().any(|x| x.is_nan())) { for c in (43 + i..N).step_by(6) { y[c] = f64::NAN; } }
     y
 }
 

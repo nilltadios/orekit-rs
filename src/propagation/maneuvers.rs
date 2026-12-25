@@ -45,6 +45,9 @@ pub struct Burn {
     pub(super) attitude: Attitude,
 }
 
+/// The direction of a thrust; without one, or with one whose square is too small for a number, there is no acceleration.
+fn towards(thrust: Vector3) -> Vector3 { if thrust.norm() == 0.0 { Vector3::ZERO } else { thrust.normalize() } }
+
 impl Burn {
     /// Burns for `duration` seconds from `date`, or up to `date` if `duration` is negative. `thrust` is in N, the
     /// specific impulse `isp` in s and `direction` in the satellite frame.
@@ -54,7 +57,7 @@ impl Burn {
         let gap = if start == stop { 1.0e10 } else { stop.since(start).abs().min(start.since(stop).abs()).min(1.0e10) };
         let unit = direction.normalize();
         let vector = unit.scale(thrust);
-        let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
+        let direction = towards(vector);
         Self { start, stop, gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude }
     }
 
@@ -64,7 +67,7 @@ impl Burn {
     /// The same with another thrust but the same rate of change of the mass.
     pub fn with_thrust(self, thrust: f64) -> Self {
         let vector = self.unit.scale(thrust);
-        Self { thrust: vector.norm(), direction: if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() }, nominal: thrust, ..self }
+        Self { thrust: vector.norm(), direction: towards(vector), nominal: thrust, ..self }
     }
 
     /// Positive while the engine is on.

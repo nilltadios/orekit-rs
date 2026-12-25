@@ -93,7 +93,9 @@ impl<'a> Partials<'a> {
         for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
         for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }
         if let Force::Engine(e) = model {
-            for (sum, d) in self.flow.iter_mut().zip(&e.flow_varied(&x).d[6..]) { *sum += d; }
+            let flow = e.flow_varied(&x);
+            // a thrust of zero has no derivative of its size, which must not reach the parameters of other forces
+            for (k, p) in self.parameters.iter().enumerate() { if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k] += flow.d[6 + k]; } }
         }
     }
 }

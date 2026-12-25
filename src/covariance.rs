@@ -52,9 +52,8 @@ impl Site for (Place, f64) {
 impl Site for Orbit {
     fn jacobian(&self, variables: Variables) -> Option<Matrix6> { self.jacobian(variables) }
     fn inverse_jacobian(&self, variables: Variables) -> Option<Matrix6> {
-        let m = self.jacobian(variables)?;
         // where the derivatives do not exist, Orekit goes on with an orbit without covariance
-        inverse(&m, 0.0).or_else(|| m.as_flattened().iter().any(|x| x.is_nan()).then_some([[f64::NAN; 6]; 6]))
+        inverse(&self.jacobian(variables)?, 0.0)
     }
     fn transform(&self, axes: Lof) -> Option<Transform> {
         let momentum = self.position.cross(self.velocity);

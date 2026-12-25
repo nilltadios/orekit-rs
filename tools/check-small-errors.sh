@@ -70,6 +70,8 @@ try() { # test, file, text to replace (must occur once), new text
   # an order of adding days that matters in few cases
   [[ $test == DelayPartials && $2 == *"more - first"* ]] && cases=12000
   [[ $test == Partials ]] && cases="epoch 12"
+  [[ $test == Partials && $2 =~ threshold|NAN ]] && cases="two-body 4"
+  [[ $test == Partials && $2 =~ thrust.norm ]] && cases="impulses 4"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
@@ -644,6 +646,7 @@ try ForcePartials src/propagation/partials/air.rs "Gradient { v: rho.v, d: from_
 try ForceEstimation src/forces/partials/craft.rs "if matches!(self, Self::Sphere { .. }) { 2 } else { 1 }" "2"
 try ForceEstimation src/propagation/partials/mod.rs "variation.partials.with_mass = true;" ""
 try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
+try ForceEstimation src/propagation/partials/forces.rs "if *f == force) {" "if *f == force || flow.v == 0.0) {"
 try ForceEstimation $m "self.vector(x).norm() * flow" "Gradient::constant(self.flow(x.at.date) * flow.signum().abs())"
 m=src/forces/partials/craft.rs
 try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
@@ -1494,4 +1497,8 @@ try FieldOfView src/math/sphere/arcs.rs "{ normalize_angle(phase, PI) }" "{ if p
 # signs of zero
 try Frame src/frames/mod.rs "rate: Vector3::ZERO + polar.apply(spin.rate)" "rate: polar.apply(spin.rate)"
 try EarthFrames src/frames/realizations.rs "spin: Spin::IDENTITY }.then(&Spin { rotation, rate: self.rate }.into())" "spin: Spin { rotation, rate: self.rate } }"
+# derivatives that do not exist, and a thrust whose square is zero
+try Partials src/math/matrix.rs "|d| d.abs() <= threshold)" "|d| !(d.abs() > threshold))"
+try Partials src/propagation/partials/mod.rs "{ y[c] = f64::NAN; }" "{ y[c] = 0.0; }"
+try Partials src/propagation/maneuvers.rs "if thrust.norm() == 0.0" "if thrust == Vector3::ZERO"
 exit $missed
