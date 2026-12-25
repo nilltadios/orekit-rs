@@ -19,8 +19,28 @@ public final class RustUtilities {
     private static final MethodHandle VALUES = Native.bind("orekit_rs_trend_values", FunctionDescriptor.of(JAVA_DOUBLE, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle POLYNOMIAL = Native.bind("orekit_rs_trend_polynomial", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_DOUBLE, ADDRESS));
     private static final MethodHandle NORMALIZATION = Native.bind("orekit_rs_normalization", FunctionDescriptor.of(JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_INT, ADDRESS));
+    private static final MethodHandle NUMBERS = Native.bind("orekit_rs_numbers", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_DOUBLE, ADDRESS));
+    private static final MethodHandle ROOT = Native.bind("orekit_rs_root", FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
 
     private RustUtilities() { }
+
+    /** A function of four numbers with three parts each and a plain one, whose numbers {@code ffi/utilities.rs} has; for tests. */
+    static double[] numbers(boolean partial, int what, double[] x, double e) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 3);
+            if ((int) NUMBERS.invokeExact(partial ? 1 : 0, what, arena.allocateFrom(JAVA_DOUBLE, x), e, out) != 0) throw new IllegalArgumentException("no function " + what);
+            return out.toArray(JAVA_DOUBLE);
+        } catch (RuntimeException t) { throw t; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Zeros of made-up functions, as {@code ffi/utilities.rs} says; null if there is none; for tests. */
+    static double[] root(int way, int kind, double[] shape, double[] limits, double[] accuracy, int maxCalls) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 4);
+            return (int) ROOT.invokeExact(way, kind, arena.allocateFrom(JAVA_DOUBLE, shape), arena.allocateFrom(JAVA_DOUBLE, limits), arena.allocateFrom(JAVA_DOUBLE, accuracy), maxCalls, out) == 0
+                ? out.toArray(JAVA_DOUBLE) : null;
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     /** What can be done with motions, in the order of the Rust side, which says what each needs. */
     public enum Operation { SHIFT, AFTER, WITHOUT, REVERT, BETWEEN_VECTORS, BETWEEN_PAIRS, APPLY, TO_RODRIGUES, FROM_RODRIGUES, RATE }

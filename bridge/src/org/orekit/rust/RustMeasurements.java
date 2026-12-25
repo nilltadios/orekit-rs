@@ -6,6 +6,7 @@ import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.*;
+import org.orekit.errors.*;
 import org.orekit.frames.LOFType;
 import org.orekit.rust.RustDisplacement.Move;
 import org.orekit.time.AbsoluteDate;
@@ -26,10 +27,11 @@ public final class RustMeasurements {
     private static final MethodHandle LINKS = Native.bind("orekit_rs_measure_links",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    static final int SIZE = 416;
-    private static final int LINK_SIZE = 312, TURN_SIZE = 200, EFFECT_SIZE = 240, SPAN_SIZE = 96;
+    private static final MethodHandle SHIFT = Native.bind("orekit_rs_shift_earth", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    static final int SIZE = 608;
+    private static final int LINK_SIZE = 312, TURN_SIZE = 296, EFFECT_SIZE = 208, SPAN_SIZE = 32 + RustDelayModels.SIZE;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
-    static final int PARAMETERS = 16, LINK_PARAMETERS = 7;
+    static final int PARAMETERS = 28, LINK_PARAMETERS = 7;
 
     private RustMeasurements() { }
 
@@ -46,6 +48,47 @@ public final class RustMeasurements {
     /** The counterpart of {@code PolynomialClockModel}: a clock that is ahead by {@code offset + drift t + acceleration t²} (s), {@code t} seconds after the reference. */
     public record Clock(AbsoluteDate reference, double offset, double drift, double acceleration) { }
 
+    /** An angle that is {@code offset} (rad) at a date and grows with {@code rate} (rad/s): an offset driver of {@code EstimatedEarthFrameProvider} with its reference date, and the drift driver that belongs to it. */
+    public record Drift(AbsoluteDate since, double offset, double rate) { }
+
+    /** How the Earth is turned besides its known orientation, as in {@code EstimatedEarthFrameProvider}: the prime meridian, then the pole. Without a date it throws what Orekit does. */
+    public record EarthShift(Drift meridian, Drift poleX, Drift poleY) {
+        static final int SIZE = 96;
+
+        public EarthShift {
+            check(meridian, "prime-meridian-offset");
+            check(poleX, "polar-offset-X");
+            check(poleY, "polar-offset-Y");
+        }
+        private static void check(Drift d, String name) { if (d.since == null) throw new OrekitException(OrekitMessages.NO_REFERENCE_DATE_FOR_PARAMETER, name); }
+
+        void write(Arena arena, MemorySegment o) {
+            MemorySegment dates = RustTles.epochs(arena, List.of(meridian.since, poleX.since, poleY.since));
+            int at = 0;
+            for (Drift d : List.of(meridian, poleX, poleY)) {
+                MemorySegment.copy(dates, 16L * at, o, 32L * at, 16);
+                MemorySegment.copy(new double[] {d.offset, d.rate}, 0, o, JAVA_DOUBLE, 32L * at++ + 16, 2);
+            }
+        }
+    }
+
+    /** What {@code EstimatedEarthFrameProvider} gives at a date: the change from the known frame of the Earth, that from GCRF, and UT1-TAI. */
+    public record Shifted(AngularCoordinates turn, Rotation fromGcrf, org.orekit.time.TimeOffset ut1) { }
+
+    /** Each of some shifts of the Earth at a date of its own. */
+    public static List<Shifted> shifted(RustContext c, List<AbsoluteDate> dates, List<EarthShift> shifts) {
+        int n = dates.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate((long) EarthShift.SIZE * n, 8), turns = arena.allocate(88L * n, 8), ut1 = arena.allocate(16L * n, 8);
+            for (int i = 0; i < n; i++) shifts.get(i).write(arena, in.asSlice((long) EarthShift.SIZE * i, EarthShift.SIZE));
+            SHIFT.invokeExact(c.handle, (long) n, RustTles.epochs(arena, dates), in, turns, ut1);
+            return IntStream.range(0, n).mapToObj(i -> {
+                double[] x = turns.asSlice(88L * i, 88).toArray(JAVA_DOUBLE);
+                return new Shifted(new AngularCoordinates(new Rotation(x[0], x[1], x[2], x[3], false), new Vector3D(x[4], x[5], x[6])), new Rotation(x[7], x[8], x[9], x[10], false), new org.orekit.time.TimeOffset(ut1.get(JAVA_LONG, 16L * i), ut1.get(JAVA_LONG, 16L * i + 8)));
+            }).toList();
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
     /** An antenna with its mean phase center (m) in the axes that {@code offset} leads to from the local ones, as for {@code LofOffset}, or from GCRF if these are null. A station has none, but east, north and up. */
     public record Antenna(Vector3D center, LOFType axes, Rotation offset) { }
 
@@ -53,20 +96,22 @@ public final class RustMeasurements {
      * A modifier; the numbers are explained in src/ffi/measurements.rs. What Orekit has no modifier for does not change.
      * @param model for an ionosphere, which of the numbers to be found is the content of the layer, or -1
      */
-    public record Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) {
-        private Effect(int kind, int model, LOFType[] axes, double[] given, double[] weather) { this(kind, model, axes, given, weather, null, List.of()); }
-        private static Effect of(int kind, double... given) { return new Effect(kind, 0, new LOFType[2], given, new double[0]); }
+    public record Effect(int kind, int model, LOFType[] axes, double[] given, RustDelayModels.Troposphere troposphere, RustDelayPartials.Source ionosphere, List<ZenithDelay> zenith) {
+        private static Effect of(int kind, double... given) { return new Effect(kind, 0, new LOFType[2], given, null, null, List.of()); }
 
+        public static Effect troposphere(RustDelayModels.Troposphere model) { return new Effect(0, 0, new LOFType[2], new double[0], model, null, List.of()); }
         /** The weather is altitude, pressure, temperature and pressure of water vapour (SI units), and the wavelength matters for Marini-Murray and Mendes-Pavlis. */
-        public static Effect troposphere(RustTroposphere.Model model, double micrometres, double[] weather) { return new Effect(0, model.ordinal(), new LOFType[2], new double[] {micrometres}, weather); }
+        public static Effect troposphere(RustTroposphere.Model model, double micrometres, double[] weather) {
+            return troposphere(new RustDelayModels.Troposphere(new RustDelayModels.Whole(model, micrometres, new RustDelayModels.Constant(weather))));
+        }
         /** By a delay at zenith as in {@code EstimatedModel}, or by several, in the order of time, as in {@code TimeSpanEstimatedModel}. */
-        public static Effect troposphere(List<ZenithDelay> zenith) { return new Effect(9, 0, new LOFType[2], new double[0], new double[0], null, zenith); }
+        public static Effect troposphere(List<ZenithDelay> zenith) { return new Effect(9, 0, new LOFType[2], new double[0], null, null, zenith); }
         /** AngularRadioRefractionModifier with EarthStandardAtmosphereRefraction. */
         public static Effect refraction(double pressure, double temperature) { return of(1, pressure, temperature); }
         /** The delay of signals of some frequency (Hz). Maps must stay open while the effect is used. */
         public static Effect ionosphere(RustDelayPartials.Source source, double frequency) { return ionosphere(source, frequency, -1); }
         /** The same with a layer whose content is number {@code found} of those to be found (see {@link RustEstimation.Model}), as in {@code EstimatedIonosphericModel}. */
-        public static Effect ionosphere(RustDelayPartials.Source source, double frequency, int found) { return new Effect(2, found, new LOFType[2], new double[] {frequency}, new double[0], source, List.of()); }
+        public static Effect ionosphere(RustDelayPartials.Source source, double frequency, int found) { return new Effect(2, found, new LOFType[2], new double[] {frequency}, null, source, List.of()); }
         /** ParallacticRefractionModifier. */
         public static Effect parallacticRefraction(double height, double index) { return of(3, height, index); }
         /** AberrationModifier, given the velocity of the barycenter of the solar system at the date of the measurement in its frame. */
@@ -81,28 +126,25 @@ public final class RustMeasurements {
         public static Effect antennas(Antenna own, Antenna other) {
             double[] given = Stream.of(own, other).flatMapToDouble(a -> DoubleStream.concat(DoubleStream.of(a.center.toArray()),
                 DoubleStream.of(a.offset.getQ0(), a.offset.getQ1(), a.offset.getQ2(), a.offset.getQ3()))).toArray();
-            return new Effect(8, 0, new LOFType[] {own.axes, other.axes}, given, new double[0]);
+            return new Effect(8, 0, new LOFType[] {own.axes, other.axes}, given, null, null, List.of());
         }
     }
 
     /**
-     * A whole delay at zenith (m) that a mapping function brings to the line of sight.
+     * A whole delay at zenith (m) that is brought to the line of sight.
      * @param since from when on it counts; the first one of several also counts before, and may have null here
-     * @param a coefficients for the Vienna functions
-     * @param weather for the hydrostatic part by the modified Saastamoinen model: altitude, pressure, temperature and pressure of water vapour (SI units)
+     * @param model tells the hydrostatic part of it, and the factors that bring both parts to the line of sight
      * @param found which of the numbers to be found the delay is (see {@link RustEstimation.Model}), or -1
      */
-    public record ZenithDelay(AbsoluteDate since, double delay, RustTroposphere.Mapping mapping, double[] a, double[] weather, int found) {
+    public record ZenithDelay(AbsoluteDate since, double delay, RustDelayModels.Troposphere model, int found) {
         /** A known one. */
-        public ZenithDelay(AbsoluteDate since, double delay, RustTroposphere.Mapping mapping, double[] a, double[] weather) { this(since, delay, mapping, a, weather, -1); }
+        public ZenithDelay(AbsoluteDate since, double delay, RustDelayModels.Troposphere model) { this(since, delay, model, -1); }
 
         private void write(Arena arena, MemorySegment o) {
             MemorySegment.copy(RustTles.epochs(arena, List.of(since == null ? AbsoluteDate.J2000_EPOCH : since)), 0, o, 0, 16);
             o.set(JAVA_DOUBLE, 16, delay);
-            o.set(JAVA_INT, 24, mapping.ordinal());
-            o.set(JAVA_INT, 28, found);
-            MemorySegment.copy(a, 0, o, JAVA_DOUBLE, 32, 2);
-            MemorySegment.copy(weather, 0, o, JAVA_DOUBLE, 48, weather.length);
+            o.set(JAVA_LONG, 24, found);
+            RustDelayModels.write(model, o.asSlice(32));
         }
     }
 
@@ -119,12 +161,12 @@ public final class RustMeasurements {
             o.set(JAVA_INT, 4, e.model);
             for (int k = 0; k < 2; k++) MemorySegment.copy(e.axes[k] == null ? new int[] {-1, 0} : RustAttitudes.axes(e.axes[k]), 0, o, JAVA_INT, 8 + 8 * k, 2);
             MemorySegment.copy(e.given, 0, o, JAVA_DOUBLE, 24, e.given.length);
-            MemorySegment.copy(e.weather, 0, o, JAVA_DOUBLE, 136, e.weather.length);
-            if (e.ionosphere != null) RustDelayPartials.write(arena, e.ionosphere, o.asSlice(184, RustDelayPartials.SOURCE_SIZE));
+            if (e.troposphere != null) { MemorySegment t = arena.allocate(RustDelayModels.SIZE, 8); RustDelayModels.write(e.troposphere, t); o.set(ADDRESS, 136, t); }
+            if (e.ionosphere != null) RustDelayPartials.write(arena, e.ionosphere, o.asSlice(144, RustDelayPartials.SOURCE_SIZE));
             MemorySegment spans = arena.allocate((long) SPAN_SIZE * Math.max(e.zenith.size(), 1), 8);
             for (int k = 0; k < e.zenith.size(); k++) e.zenith.get(k).write(arena, spans.asSlice((long) SPAN_SIZE * k, SPAN_SIZE));
-            o.set(ADDRESS, 224, spans);
-            o.set(JAVA_LONG, 232, e.zenith.size());
+            o.set(ADDRESS, 192, spans);
+            o.set(JAVA_LONG, 200, e.zenith.size());
         }
         list.set(JAVA_LONG, 0, all.size());
         list.set(ADDRESS, 8, data);
@@ -142,10 +184,14 @@ public final class RustMeasurements {
      * @param offsets of both stations to the east, to the north and up (m); null between satellites
      * @param effects modifiers, in their order
      * @param moves what moves each station, as for an {@code EarthBasedStation}, whose places Orekit rounds in another way than those of a {@code GroundStation}, for which it is null; empty if both are such ones
+     * @param shifts how the Earth is turned for each station that has moves, null if it is not; empty if it is for none
      * @param chosen number of each parameter for which derivatives are wanted: 0 to 2 for the clock of the satellite, 3 to 5 for that of the station and 6 to 8 for its offset, 9 to 14 for the same of the second
-     *     station, 15 for the ambiguity; between satellites 0 to 5 for the clocks and 6 for the ambiguity
+     *     station, 15 for the ambiguity, 16 to 21 for the shift of the Earth of the station (offset and drift of the prime meridian, of the pole in x, in y), 22 to 27 for the same of the second station, which Orekit
+     *     takes for the same ones because of their names; between satellites 0 to 5 for the clocks and 6 for the ambiguity
      */
-    public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, int... chosen) {
+    public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, List<EarthShift> shifts, int... chosen) {
+        /** On an Earth whose orientation is known. */
+        public Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, int... chosen) { this(clocks, offsets, effects, moves, List.of(), chosen); }
         /** With stations that nothing moves. */
         public Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, int... chosen) { this(clocks, offsets, effects, List.of(), chosen); }
         long bits() { return Arrays.stream(chosen).mapToLong(i -> 1L << i).sum(); }
@@ -180,14 +226,14 @@ public final class RustMeasurements {
     /** What the first of two satellites with states in GCRF measures; {@code date} is when the signal arrives there. The details are null for perfect clocks. */
     public record Between(Link kind, Way way, AbsoluteDate date, List<TimeStampedPVCoordinates> states, double wavelength, double ambiguity, Details details) { }
 
-    /** Two ends of a signal, and the dipoles of the emitter and the receiver, in GCRF. If the receiver is a {@code station}, its dipoles are east and north there at {@code date}; see {@link Details} for {@code moves}. */
-    public record Turn(Vector3D[] ends, Vector3D[] emitter, Vector3D[] receiver, GeodeticPoint station, AbsoluteDate date, List<Move> moves) { }
+    /** Two ends of a signal, and the dipoles of the emitter and the receiver, in GCRF. If the receiver is a {@code station}, its dipoles are east and north there at {@code date}; see {@link Details} for {@code moves} and {@code shift}, which may be null. */
+    public record Turn(Vector3D[] ends, Vector3D[] emitter, Vector3D[] receiver, GeodeticPoint station, AbsoluteDate date, List<Move> moves, EarthShift shift) { }
 
     /** Two values for each measurement, the second one zero for ranges and their rates. */
     public static double[][] values(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, false, 0); }
 
     /**
-     * The same two values, each followed by its derivatives with respect to the position and velocity of the satellite and to the 16 parameters of {@link Details}, which are zero for those not chosen.
+     * The same two values, each followed by its derivatives with respect to the position and velocity of the satellite and to the 28 parameters of {@link Details}, which are zero for those not chosen.
      * They are rounded differently, as in Orekit.
      */
     public static double[][] valuesWithDerivatives(RustContext c, OneAxisEllipsoid earth, double mu, List<Measurement> all) { return run(c, earth, mu, all, true, 0); }
@@ -247,6 +293,7 @@ public final class RustMeasurements {
                 moves += moved[2 * k + 1] = d.moves.get(k).size();
             }
             MemorySegment.copy(moved, 0, o, JAVA_INT, 400, 4);
+            if (d != null) for (int k = 0; k < d.shifts.size(); k++) if (d.shifts.get(k) != null) d.shifts.get(k).write(arena, o.asSlice(416 + (long) EarthShift.SIZE * k, EarthShift.SIZE));
             if (d == null) continue;
             d.write(arena, o, 216);
             for (int k = 0; k < d.offsets.size(); k++) if (d.offsets.get(k) != null) MemorySegment.copy(d.offsets.get(k).toArray(), 0, o, JAVA_DOUBLE, 336 + 24 * k, 3);
@@ -324,6 +371,7 @@ public final class RustMeasurements {
                 if (t.station != null) MemorySegment.copy(new double[] {t.station.getLatitude(), t.station.getLongitude(), t.station.getAltitude()}, 0, o, JAVA_DOUBLE, 168, 3);
                 o.set(JAVA_INT, 192, moves);
                 o.set(JAVA_INT, 196, t.moves == null ? -1 : t.moves.size());
+                if (t.shift != null) t.shift.write(arena, o.asSlice(200, EarthShift.SIZE));
                 if (t.moves != null) moves += t.moves.size();
             }
             var shared = all.stream().map(t -> new Details(List.of(), List.of(), List.of(), Collections.singletonList(t.moves))).toList();

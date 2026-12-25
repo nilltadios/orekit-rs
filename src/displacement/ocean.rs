@@ -1,7 +1,7 @@
 //! Ocean loading: 11 tides given for each site in a BLQ file, from which the effects of 342 are interpolated.
 use super::tables::{AMPLITUDES, MAIN, MULTIPLIERS};
 use crate::ellipsoid::Geodetic;
-use crate::frames::Earth;
+use crate::frames::{Earth, EarthShift};
 use crate::math::fast::{hypot, sin_cos, to_radians};
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
@@ -36,8 +36,8 @@ pub struct OceanMoment {
 }
 
 impl OceanMoment {
-    pub fn at(earth: &Earth, date: Epoch) -> Self {
-        let a = super::arguments(earth, date);
+    pub fn at(earth: &Earth, shift: Option<&EarthShift>, date: Epoch) -> Self {
+        let a = super::arguments(earth, shift, date);
         let sum = |g: usize, a: &[f64; 15]| {
             let m = &MULTIPLIERS[g];
             (1..6).fold(Lanes(m[0].map(f64::from)) * a[0], |s, k| s + Lanes(m[k].map(f64::from)) * a[k])

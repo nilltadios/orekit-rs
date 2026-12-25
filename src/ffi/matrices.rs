@@ -107,7 +107,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_matrices(ctx: &Context, n: usize, messag
 pub unsafe extern "C" fn orekit_rs_gnss_element_matrices(ctx: &Context, n: usize, messages: *const Broadcast, eme2000: i32, out: *mut Rows<6>, threads: i32) -> i32 {
     let Some(messages) = (unsafe { super::gnss::broadcasts(messages, n) }) else { return -1 };
     let out = unsafe { slice::from_raw_parts_mut(out, n) };
-    spread(messages, out, 1, threads.max(1) as usize, |b, out| out[0] = by_elements(b, inertial(eme2000), &ctx.earth));
+    spread(messages, out, 1, threads.max(1) as usize, |b, out| out[0] = by_elements(&(*b).into(), inertial(eme2000), &ctx.earth));
     0
 }
 

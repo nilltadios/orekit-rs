@@ -175,12 +175,13 @@ public final class ConversionParity {
             double mu = r.nextInt(4) == 0 ? Constants.WGS84_EARTH_MU : w.field.getMu(), threshold = Math.pow(10, -8 * r.nextDouble());
             int most = r.nextInt(10) == 0 ? 1 + r.nextInt(4) : 100;
             Orbit exact = new CartesianOrbit(AnalyticalParity.orbit(r, model == Model.ECKSTEIN_HECHLER, start).getPVCoordinates(), GCRF, start, mu);
-            Orbit orbit = exact.getI() > 3.1 ? exact : InterpolationParity.TYPES[r.nextInt(4)].convertType(exact);
+            // the other elements do not exist for orbits that leave the Earth, nor some of them for those opposite to its rotation
+            Orbit orbit = exact.getI() > 3.1 || !exact.isElliptical() ? exact : InterpolationParity.TYPES[r.nextInt(4)].convertType(exact);
             double[] want = InterpolationParity.tried(8, () -> {
                 var c = new LeastSquaresConverter(theory, new LevenbergMarquardtOptimizer(), threshold, most);
                 return array(c.convertToMean(orbit), c.getRMS(), c.getIterationsNb());
             });
-            Mean m = RustConversion.mean(model, field, new Place(start, orbit.getPVCoordinates(), mu), threshold, most);
+            Mean m = RustConversion.mean(w.ctx, model, field, new Place(start, orbit.getPVCoordinates(), mu), threshold, most);
             double[] got = InterpolationParity.tried(8, () -> array(theory.postprocessing(orbit, new CartesianOrbit(m.state(), GCRF, start, mu)), m.rms(), m.iterations()));
             count.compare(i + " " + orbit + ", threshold " + threshold + ", iterations " + most, want, got);
         }

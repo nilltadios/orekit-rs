@@ -290,7 +290,7 @@ fn main() {
             let offset = Rotation::from_axis_angle(Vector3::new(1.0, 2.0, 3.0), 0.3, Convention::VectorOperator);
             let local = |k: usize| Attitude::Local(Lof { axes: all_axes[k % 8], inertial: false }, offset);
             let push = Vector3::new(0.1, 0.02, -0.03);
-            let impulse = |trigger, attitude| Impulse { trigger, delta_v: push, isp: 300.0, cost: Cost::Norm, attitude };
+            let impulse = |trigger, attitude| Impulse { trigger, delta_v: push, isp: 300.0, cost: Cost::Norm, attitude, own: false };
             let maneuvers = Maneuvers { earth,
                 burns: vec![Burn::new(start.shifted(0.2 * span), 900.0, 2.0, 250.0, push, Cost::SumOfComponents, local(i)), Burn::new(start.shifted(0.6 * span), 1500.0, 1.0, 250.0, push, Cost::Norm, Attitude::Nadir(ellipsoid))],
                 impulses: vec![impulse(Trigger::Date(start.shifted(0.4 * span)), Attitude::Centre(ellipsoid)), impulse(Trigger::Node(watch), local(i + 1)), impulse(Trigger::Apside(watch), Attitude::Fixed(offset))] };
@@ -398,7 +398,7 @@ fn main() {
         let sites = Loading::parse(&grids("complete-format.blq")).unwrap();
         for _ in 0..300 {
             let (date, at) = (start.shifted(r.between(-3e7, 3e7)), place(&mut r, 1e3));
-            let (solid, ocean) = (tide.at(earth, &planets, date), OceanMoment::at(earth, date));
+            let (solid, ocean) = (tide.at(earth, None, &planets, date), OceanMoment::at(earth, None, date));
             h.vector(solid.displacement(ellipsoid.position(&at)));
             for s in &sites { h.vector(s.displacement(&ocean, &at)); }
         }
@@ -434,7 +434,7 @@ fn main() {
             let span = if i < 4 { 3e4 } else { -3e4 };
             let push = Vector3::new(0.1, 0.02, -0.03);
             let maneuvers = Maneuvers { earth, burns: vec![Burn::new(start.shifted(0.3 * span), 900.0, 2.0, 250.0, push, Cost::Norm, Attitude::Local(Lof { axes: Axes::Tnw, inertial: false }, Rotation::IDENTITY))],
-                impulses: vec![Impulse { trigger: Trigger::Date(start.shifted(0.6 * span)), delta_v: push, isp: 300.0, cost: Cost::Norm, attitude: Attitude::Centre(ellipsoid) }] };
+                impulses: vec![Impulse { trigger: Trigger::Date(start.shifted(0.6 * span)), delta_v: push, isp: 300.0, cost: Cost::Norm, attitude: Attitude::Centre(ellipsoid), own: false }] };
             let forces = Forces { maneuvers: Some(&maneuvers), drag: if i % 2 == 0 { full().drag } else { drag(Atmosphere::Nrlmsise00(Activities::Measured(&weather))) }, ..full() };
             let scale = if i % 4 == 0 { [1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6] } else { [1e-2, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-6] };
             let steps = Steps { min: 1e-6, max: 1000.0, absolute: scale, relative: [1e-14; 7] };

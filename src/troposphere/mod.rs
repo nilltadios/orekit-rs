@@ -3,14 +3,16 @@ mod delays;
 mod gpt;
 mod itu;
 mod mapping;
+mod source;
 mod tables;
 mod tabulated;
 mod vienna;
 mod weather;
-pub use delays::{slant, MendesPavlis, Model, ZenithDelay};
+pub use delays::{slant, MendesPavlis, Model};
 pub use gpt::{pressure_temperature, Climate, Gpt, Seasonal};
 pub use itu::{Itu, GRIDS};
 pub use mapping::{Mapping, Site};
+pub use source::{Air, Arrival, Coefficients, Factors, Gradients, Source, Whole, Zenith, ZenithDelay};
 pub use tabulated::Table;
 pub use vienna::ViennaGrid;
 pub use weather::{Humidity, Weather};
@@ -25,6 +27,11 @@ use std::sync::LazyLock;
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Delay { pub zenith: [f64; 2], pub slant: [f64; 2] }
+
+type G = Gradient<6>;
+
+/// a / b by the inverse, as Orekit divides numbers with derivatives.
+fn over(a: f64, b: f64) -> f64 { a * (1.0 / b) }
 
 /// Days since noon of the last day of the previous year.
 pub fn day_of_year(utc: &Utc, date: Epoch) -> f64 {

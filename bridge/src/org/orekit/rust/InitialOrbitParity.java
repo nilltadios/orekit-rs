@@ -82,7 +82,7 @@ public final class InitialOrbitParity {
                 else if (new Vector3D(want[3], want[4], want[5]).distance(truth.get(i).getVelocity()) < 0.02 * truth.get(i).getVelocity().getNorm()) close++;
                 for (int j = 0; j < (Double.isNaN(want[0]) ? 6 : 10); j++) {
                     double x = want[j], y = got[i][j];
-                    if (x != y && !(Double.isNaN(x) && Double.isNaN(y)) && bad++ < 5) System.out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", method, i, j, x, y);
+                    if (Double.doubleToLongBits(x) != Double.doubleToLongBits(y) && bad++ < 5) System.out.printf("  %s %d, value %d: Orekit %s, Rust %s%n", method, i, j, x, y);
                 }
             }
             System.out.printf("%-4s %s: %,d orbits, %,d values differ (no orbit in %,d, velocity within 2%% in %,d)%n", bad == 0 ? "PASS" : "FAIL", method, n, bad, none, close);

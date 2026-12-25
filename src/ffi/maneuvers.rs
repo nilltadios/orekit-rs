@@ -28,7 +28,7 @@ pub(super) fn attitude(id: i32, q: &[f64; 4], ellipsoid: Ellipsoid) -> Option<At
 #[repr(C)]
 pub struct Maneuver {
     satellite: usize,
-    /// Start of a burn and its duration (s), or when an impulse occurs.
+    /// Start of a burn and its duration (s), or when an impulse occurs. Instead of the duration, an impulse of kind 4 has the number of its detector.
     date: Epoch, duration: f64,
     /// Direction of thrust, or change of velocity (m/s), in the satellite frame.
     vector: Vector3,
@@ -39,13 +39,15 @@ pub struct Maneuver {
     /// Longest interval between checks and accuracy (s), for impulses at nodes and apsides.
     max_check: f64, threshold: f64,
     max_calls: u32,
-    /// 0 for a burn, or an impulse at a date (1), at nodes (2) or at apsides (3).
+    /// 0 for a burn, or an impulse at a date (1), at nodes (2), at apsides (3) or where a detector would stop the propagation (4).
     kind: i32,
     /// 0 all crossings, 1 ascending nodes or closest points, 2 the others.
     crossing: i32,
     attitude: i32,
     /// See `Cost::ALL`.
     cost: i32,
+    /// Not 0 if a burn or an impulse takes the attitude of the satellite itself, which has to be the same law.
+    own: i32,
 }
 
 /// The same as `orekit_rs_propagate`, with `count` manoeuvres. Returns -2 if one of them is not understood.
@@ -83,15 +85,16 @@ fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> 
         increasing: match m.crossing { 0 => None, 1 => Some(true), 2 => Some(false), _ => return None } };
     let trigger = match m.kind {
         0 => {
-            satellite.burns.push(Burn::new(m.date, m.duration, m.thrust, m.isp, m.vector, cost, attitude));
+            satellite.burns.push(Burn::new(m.date, m.duration, m.thrust, m.isp, m.vector, cost, attitude).in_own_attitude(m.own != 0));
             return Some(());
         }
         1 => Trigger::Date(m.date),
         2 => Trigger::Node(watch),
         3 => Trigger::Apside(watch),
+        4 => Trigger::Detector(m.duration as usize),
         _ => return None,
     };
-    satellite.impulses.push(Impulse { trigger, delta_v: m.vector, isp: m.isp, cost, attitude });
+    satellite.impulses.push(Impulse { trigger, delta_v: m.vector, isp: m.isp, cost, attitude, own: m.own != 0 });
     Some(())
 }
 

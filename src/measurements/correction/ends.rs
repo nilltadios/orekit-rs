@@ -86,8 +86,8 @@ impl Correction<'_> {
 
 /// How much faster the clock of a satellite is than on average.
 fn clock_rate(mu: f64, s: &Satellite) -> f64 {
-    let r = s.position.norm();
-    clock_rate_at(mu, s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |[orbit, _]| orbit.a), r)
+    let r = s.by_elements().0.norm();
+    clock_rate_at(mu, s.elements.map_or_else(|| r / (2.0 - r * s.velocity.norm_sq() / s.mu), |e| e.orbit.a), r)
 }
 
 fn clock_rate_at(mu: f64, a: f64, r: f64) -> f64 { -mu * (-2.0 / (C * C)) * (1.0 / a - 1.0 / r) }
@@ -98,7 +98,7 @@ pub(crate) fn mount(given: &Satellite, antenna: &Antenna, steps: impl IntoIterat
     let mut motion = Motion::still(antenna.turn);
     if let Some(local) = antenna.local { motion = motion.after(local.motion(satellite.position, satellite.velocity, satellite.acceleration)); }
     for dt in steps { (satellite, motion) = (satellite.after(dt)?, motion.shifted(dt)); }
-    Some(Station { offset: -satellite.position, rotation: motion.rotation }.inverse())
+    Some(Station { offset: -satellite.by_elements().0, rotation: motion.rotation }.inverse())
 }
 
 /// How much longer the way is between two antennas than between the origins of the axes, given how these lead to GCRF.

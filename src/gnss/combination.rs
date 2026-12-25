@@ -2,7 +2,9 @@
 //!
 //! As in Orekit, those on one signal take phases in cycles together with ranges in metres (F106), both signals need the same tracking code, every combination of two is given again with its signals exchanged if there are at
 //! least four observations of its kind, except for the first and last ones, and Melbourne-Wübbena also takes pairs of signals that do not
-//! belong together (finding F71). Types without a signal in the system of the satellite are left out; Orekit fails on them.
+//! belong together (finding F71). Types without a signal in the system of the satellite count
+//! among the first and last ones, but are combined only by the geometry-free combination of ranges; Orekit fails on the others.
+use super::custom::Measured;
 use super::observation::Observations;
 use super::ObsType;
 use crate::math::vector::linear_combination;
@@ -42,6 +44,9 @@ pub struct Combined {
 #[derive(Clone, Copy)]
 pub(super) struct Channel { place: u8, phase: bool, code: u8, /** Multiple of 10.23 MHz. */ ratio: f64, pub signal: [u8; 3] }
 
+/// Name of the signal of a type that has none in a system.
+const NO_SIGNAL: [u8; 3] = [0; 3];
+
 /// Observations of one kind in a row, in the order of their types.
 struct Values { channels: [(usize, f64); 64], n: usize }
 
@@ -49,13 +54,13 @@ struct Values { channels: [(usize, f64); 64], n: usize }
 pub(super) struct Combiner { kind: Combination, channels: Vec<Channel> }
 
 impl Combiner {
-    pub fn new(kind: Combination, system: u8, types: &[ObsType]) -> Self {
-        let channel = |(place, t): (usize, &ObsType)| {
-            let phase = match t.0[0] { b'L' => true, b'C' | b'P' => false, _ => return None };
-            let signal = t.signal(system)?;
-            Some(Channel { place: u8::try_from(place).ok()?, phase, code: t.code(), ratio: ratio(signal)?, signal: signal.as_bytes().try_into().ok()? })
+    pub fn new(kind: Combination, file: &Observations, system: u8) -> Self {
+        let channel = |(place, &t): (usize, &ObsType)| {
+            let phase = match file.measured(t)? { Measured::Phase => true, Measured::Range => false, _ => return None };
+            let (signal, ratio) = file.carrier(t, system).unwrap_or((NO_SIGNAL, f64::NAN));
+            Some(Channel { place: u8::try_from(place).ok()?, phase, code: file.code(t), ratio, signal })
         };
-        Self { kind, channels: types.iter().enumerate().filter_map(channel).collect() }
+        Self { kind, channels: file.types(system).iter().enumerate().filter_map(channel).collect() }
     }
 
     fn values(&self, row: &[f64], phase: bool) -> Values {
@@ -75,6 +80,7 @@ impl Combiner {
             for &(j, second) in v.iter().skip(1) {
                 let (a, b) = (&self.channels[i], &self.channels[j]);
                 if a.signal == b.signal || a.code != b.code { continue; }
+                if (a.signal == NO_SIGNAL || b.signal == NO_SIGNAL) && (phase || kind != Combination::GeometryFree) { continue; }
                 let frequency = frequency(kind, a.ratio, b.ratio);
                 let metres = |c: &Channel, x: f64| if phase { x * wavelength(c.ratio) } else { x };
                 let value = value(kind, a.ratio, metres(a, first), b.ratio, metres(b, second));
@@ -89,7 +95,7 @@ impl Combiner {
         for &(i, phase) in &phases.channels[..phases.n] {
             for &(j, range) in &ranges.channels[..ranges.n] {
                 let (a, b) = (&self.channels[i], &self.channels[j]);
-                if a.signal == b.signal { f(phase, range, [a, b]); }
+                if a.signal == b.signal && a.signal != NO_SIGNAL { f(phase, range, [a, b]); }
             }
         }
     }
@@ -149,8 +155,8 @@ impl Channel {
 }
 
 impl ObsType {
-    /// Of the signal it is measured on (m).
-    pub fn wavelength(&self, system: u8) -> Option<f64> { self.signal(system).and_then(ratio).map(wavelength) }
+    /// Name of the signal it is measured on, and its frequency as a multiple of 10.23 MHz.
+    pub(super) fn carrier(&self, system: u8) -> Option<([u8; 3], f64)> { let signal = self.signal(system)?; Some((signal.as_bytes().try_into().ok()?, ratio(signal)?)) }
 }
 
 /// Carrier frequency as a multiple of 10.23 MHz.
@@ -175,12 +181,15 @@ fn ratio(signal: &str) -> Option<f64> {
 }
 
 impl Observations {
+    /// Of the signal that a type is measured on (m).
+    pub(super) fn wavelength(&self, kind: ObsType, system: u8) -> Option<f64> { self.carrier(kind, system).map(|c| wavelength(c.1)) }
+
     /// Combinations in some rows. At most 64 ranges and 64 phases of a row are used.
     pub fn combine(&self, kind: Combination, rows: std::ops::Range<usize>, out: &mut Vec<Combined>) {
         let mut combiners: [Option<Combiner>; 26] = [const { None }; 26];
         for row in rows.start..rows.end.min(self.satellites.len()) {
             let system = self.satellites[row].system;
-            let combiner = combiners[(system - b'A') as usize].get_or_insert_with(|| Combiner::new(kind, system, self.types(system)));
+            let combiner = combiners[(system - b'A') as usize].get_or_insert_with(|| Combiner::new(kind, self, system));
             combiner.combine(&self.values[self.starts[row] as usize..self.starts[row + 1] as usize], row as u32, out);
         }
     }

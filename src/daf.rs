@@ -199,7 +199,7 @@ mod tests {
         for big_endian in [false, true] {
             let file = sample().write(Order { big_endian }).unwrap();
             let mut read = Daf::read(&file).unwrap();
-            assert_eq!((file.len() % RECORD, read.arrays.len(), &read.write(Order { big_endian }).unwrap() == &file), (0, 60, true));
+            assert_eq!((file.len() % RECORD, read.arrays.len(), read.write(Order { big_endian }).unwrap() == file), (0, 60, true));
             for (a, b) in read.arrays.iter_mut().zip(sample().arrays) { a.integers[4..].fill(0); assert_eq!(*a, b); }
             assert_eq!(read.comments, sample().comments);
         }

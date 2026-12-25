@@ -5,7 +5,7 @@ use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::fast::{exp, powi};
 use crate::math::gradient::{Gradient, Real};
-use crate::orbits::smooth::{anomaly, Smooth};
+use crate::orbits::smooth::{anomaly, Settling, Smooth};
 use crate::orbits::Anomaly;
 
 const MAX_ECCENTRICITY: f64 = 0.999999;
@@ -35,15 +35,16 @@ impl<const N: usize> Model<N> {
     pub fn from_osculating(start: State<N>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
         let orbit = Keplerian::from_state(start, mu);
         let theory = |mean: &Keplerian<N>| {
-            let k = Self::from_mean(*mean, field)?.osculating(0.0, Gradient::ZERO);
+            let k = Self::from_mean(*mean, field, false)?.osculating(0.0, Gradient::ZERO);
             k.check()?;
             Ok(k.equinoctial())
         };
         let mean = mean_elements(orbit, orbit.equinoctial(), field.radius, search, theory, |x| Keplerian::from_state(state(x, mu), mu))?;
-        Self::from_mean(mean, field)
+        Self::from_mean(mean, field, true)
     }
 
-    fn from_mean(mean: Keplerian<N>, field: &Zonal) -> Result<Self, Rejected> {
+    /// Without what `moves` the orbit, it holds at the start only.
+    pub fn from_mean(mean: Keplerian<N>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
         let one = Gradient::ONE;
         let (a, e) = (mean.a, mean.e);
         if e.v >= 1.0 { return Err(Rejected::TooEccentric); }
@@ -52,7 +53,6 @@ impl<const N: usize> Model<N> {
         let n = n2.sqrt();
         let n3 = n2 * n;
         let t8 = n + (one + n).inverse();
-        let n0 = (number(field.mu) / a).sqrt() / a;
 
         // gamma' of degree 2 to 5
         let q = (a / field.radius).inverse();
@@ -67,25 +67,30 @@ impl<const N: usize> Model<N> {
         let cos2 = ci2 * 3.0 - one;
 
         // secular rates
-        let l_rate = {
-            let a = (n * (n * 25.0).plus(16.0)).plus(-15.0);
-            let b = (-(n * (n * 90.0).plus(96.0))).plus(30.0);
-            let c = (n * (n * 25.0).plus(144.0)).plus(105.0);
-            y2 * n * 1.5 * (cos2 + y2 * 0.0625 * (a + ci2 * (b + ci2 * c))) + y4 * n * e2 * 0.9375 * ((ci2 * 35.0).plus(-30.0) * ci2).plus(3.0)
+        let secular = || {
+            let n0 = (number(field.mu) / a).sqrt() / a;
+            let l_rate = {
+                let a = (n * (n * 25.0).plus(16.0)).plus(-15.0);
+                let b = (-(n * (n * 90.0).plus(96.0))).plus(30.0);
+                let c = (n * (n * 25.0).plus(144.0)).plus(105.0);
+                y2 * n * 1.5 * (cos2 + y2 * 0.0625 * (a + ci2 * (b + ci2 * c))) + y4 * n * e2 * 0.9375 * ((ci2 * 35.0).plus(-30.0) * ci2).plus(3.0)
+            };
+            let g_rate = {
+                let a = ((n * 25.0).plus(24.0) * n).plus(-35.0);
+                let b = (-((n * 126.0).plus(192.0) * n)).plus(90.0);
+                let c = ((n * 45.0).plus(360.0) * n).plus(385.0);
+                let [d, e, f] = [(-9.0, 21.0), (126.0, -270.0), (-189.0, 385.0)].map(|(f, c)| (n2 * f).plus(c));
+                y2 * 1.5 * (ci2 * 5.0 - one) + y22 * 0.09375 * (a + ci2 * (b + ci2 * c)) + y4 * 0.3125 * (d + ci2 * (e + ci2 * f))
+            };
+            let h_rate = {
+                let a = ((n * 9.0).plus(12.0) * n).plus(-5.0);
+                let b = ((n * 5.0).plus(36.0) * n).plus(35.0);
+                ci * (y2 * -3.0 + y22 * 0.375 * (a - ci2 * b) + y4 * 1.25 * (n2 * 3.0).plus(-5.0) * (ci2 * 7.0).plus(-3.0))
+            };
+            let coef = (n0 * (one + l_rate) * 3.0).inverse() * -4.0;
+            (n0, [l_rate, g_rate, h_rate], [coef * a, coef * e * n2])
         };
-        let g_rate = {
-            let a = ((n * 25.0).plus(24.0) * n).plus(-35.0);
-            let b = (-((n * 126.0).plus(192.0) * n)).plus(90.0);
-            let c = ((n * 45.0).plus(360.0) * n).plus(385.0);
-            let [d, e, f] = [(-9.0, 21.0), (126.0, -270.0), (-189.0, 385.0)].map(|(f, c)| (n2 * f).plus(c));
-            y2 * 1.5 * (ci2 * 5.0 - one) + y22 * 0.09375 * (a + ci2 * (b + ci2 * c)) + y4 * 0.3125 * (d + ci2 * (e + ci2 * f))
-        };
-        let h_rate = {
-            let a = ((n * 9.0).plus(12.0) * n).plus(-5.0);
-            let b = ((n * 5.0).plus(36.0) * n).plus(35.0);
-            ci * (y2 * -3.0 + y22 * 0.375 * (a - ci2 * b) + y4 * 1.25 * (n2 * 3.0).plus(-5.0) * (ci2 * 7.0).plus(-3.0))
-        };
-        let coef = (n0 * (one + l_rate) * 3.0).inverse() * -4.0;
+        let (n0, rates, drag) = if moves { secular() } else { (Gradient::ZERO, [Gradient::ZERO; 3], [Gradient::ZERO; 2]) };
 
         // long-period terms
         let (fs12, fs13, fs14) = (y3 / y2, y4 * 10.0 / (y2 * 3.0), y5 / y2);
@@ -107,8 +112,7 @@ impl<const N: usize> Model<N> {
         let less = n3 - one;
         Ok(Self {
             mean, mean_anomaly: mean.angle(Anomaly::Mean), n0,
-            rates: [l_rate, g_rate, h_rate],
-            drag: [coef * a, coef * e * n2],
+            rates, drag,
             eta: [n, n2, n3, t8],
             y2, si, ci, sin2, cos2, e_long,
             i_long: [-(e * q1 / si), -(e * ci * q5), e2 * ci * p4 * -3.0],

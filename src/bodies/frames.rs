@@ -25,6 +25,10 @@ impl Center {
     fn track(self) -> Option<Body> {
         Some(match self { Self::Earth => return None, Self::SolarSystem => Body::EarthMoon, Self::EarthMoon => Body::Moon, _ => Body::ALL[self as usize] })
     }
+    /// As in Orekit.
+    pub(crate) fn name(self) -> &'static str {
+        ["Mercury", "Venus", "Earth-Moon barycenter", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Moon", "Sun", "Earth", "solar system barycenter"][self as usize]
+    }
     fn parent(self) -> Self {
         match self { Self::Earth | Self::Moon | Self::EarthMoon => Self::Earth, Self::SolarSystem => Self::EarthMoon, _ => Self::SolarSystem }
     }
@@ -67,10 +71,29 @@ impl BodyFrame {
         Self { center, axes: if same { BodyAxes::Icrf } else { axes } }
     }
 
+    /// Whether its axes are those of ICRF.
+    pub(crate) fn is_still(self) -> bool { self.axes == BodyAxes::Icrf }
+
     /// Whether Orekit takes the frame for an inertial one. It does so for all but those that turn with a body.
     pub fn is_inertial(self) -> bool { !matches!(self.axes, BodyAxes::Fixed | BodyAxes::Local(_)) }
 
-    fn parent(self) -> Option<Self> {
+    /// The name that Orekit gives it. It has none for a station, which is called after its body.
+    pub(crate) fn name(self) -> String {
+        let name = self.center.name();
+        match self.axes {
+            BodyAxes::Icrf if self.center == Center::Earth => "GCRF".into(),
+            BodyAxes::Icrf if self.center == Center::SolarSystem => "ICRF".into(),
+            BodyAxes::Icrf => format!("{name}/ICRF"),
+            BodyAxes::Equator => format!("{name}/inertial"),
+            BodyAxes::Fixed => format!("{name}/rotating"),
+            BodyAxes::L1(other) => format!("{name}-{}-L1", other.name()),
+            BodyAxes::L2(other) => format!("{name}-{}-L2", other.name()),
+            BodyAxes::Rotating { other, .. } => format!("{name}-{}-CR3BPBarycenter", other.name()),
+            BodyAxes::Local(_) => format!("{name}/station"),
+        }
+    }
+
+    pub(crate) fn parent(self) -> Option<Self> {
         let Self { center, axes } = self;
         Some(match axes {
             BodyAxes::Local(_) => Self::new(center, BodyAxes::Fixed),
@@ -188,6 +211,14 @@ impl Ephemeris {
         self.transform(parent, frame, at).position_velocity(p, v).1
     }
 
+    /// Position and velocity of a center in a frame along the axes of ICRF, the latter as the derivative that Orekit gets from a date with derivatives.
+    pub(crate) fn varied_in(&self, center: Center, frame: BodyFrame, at: Moment) -> (Vector3, Vector3) {
+        let leg = |center: Center| center.track().map_or([Vector3::ZERO; 2], |body| self.raw_varied(body, at).map(|u| u.scale(self.sign_and_scale(center))));
+        let [p, v] = leg(center);
+        let step = |f: BodyFrame| { let [p, v] = leg(f.center); Transform { translation: -p, velocity: -v, ..Transform::IDENTITY } };
+        between(BodyFrame { center: center.parent(), axes: BodyAxes::Icrf }, frame, BodyFrame::parent, step).position_velocity(p, v)
+    }
+
     /// Position of a center in a frame, as Orekit gives it alone.
     pub fn position_in(&self, center: Center, frame: BodyFrame, at: Moment) -> Vector3 {
         let parent = BodyFrame { center: center.parent(), axes: BodyAxes::Icrf };
@@ -209,12 +240,16 @@ impl Detail for FullTransform { fn step(e: &Ephemeris, frame: BodyFrame, at: Mom
 /// positions. The hours start at the first date that is asked for.
 pub struct LagrangeFrame { frame: BodyFrame, shifting: Shifting }
 
+/// How Orekit follows the points of two bodies.
+pub(crate) fn hourly() -> Shifting {
+    let grid = Grid { step: JULIAN_DAY / 24.0, series: 100, span: JULIAN_YEAR, gap: 30.0 * JULIAN_DAY };
+    Shifting::new(Interpolating::new(5, Conditions::VALUES, grid).expect("the grid can hold these points"))
+}
+
 impl LagrangeFrame {
     /// `None` for a frame that is not at a Lagrange point.
     pub fn new(frame: BodyFrame) -> Option<Self> {
-        let grid = Grid { step: JULIAN_DAY / 24.0, series: 100, span: JULIAN_YEAR, gap: 30.0 * JULIAN_DAY };
-        let interpolating = Interpolating::new(5, Conditions::VALUES, grid)?;
-        matches!(frame.axes, BodyAxes::L1(_) | BodyAxes::L2(_)).then(|| Self { frame, shifting: Shifting::new(interpolating) })
+        matches!(frame.axes, BodyAxes::L1(_) | BodyAxes::L2(_)).then(|| Self { frame, shifting: hourly() })
     }
 
     /// The change from the frame along the equator of the center.

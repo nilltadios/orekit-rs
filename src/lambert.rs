@@ -74,12 +74,10 @@ impl Lambert {
         let tau_min_energy = acos(sigma) + sigma * (1.0 - sigma * sigma).sqrt();
         let tau = (2.0 * mu / (s * s * s)).sqrt() * dt;
         let rho = (r[0] - r[1]) / distance;
-        let excess = tau - 2.0 / 3.0 * (1.0 - (sigma * sigma * sigma));
         let shortest = if (tau_min_energy - tau).abs() <= EPSILON { Path::MinimumEnergy } else if tau < tau_min_energy { Path::Low } else { Path::High };
-        let elliptic = excess > EPSILON;
         let mut l = Self {
             sigma, tau, gamma: (mu * s / 2.0).sqrt(), rho, zeta: (1.0 - rho * rho).sqrt(), r, radial, along, shortest,
-            max_revolutions: if elliptic { (tau / PI).floor() as u32 } else { 0 }, backward: false,
+            max_revolutions: (tau / PI).floor() as u32, backward: false,
             one_minus_sigma2: 1.0 - sigma * sigma, two_sigma3: 2.0 * sigma * sigma * sigma,
             tau_min_energy, tau_parabolic: 2.0 * (1.0 - (sigma * sigma * sigma)) / 3.0,
         };

@@ -18,15 +18,83 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Compares SGP4/SDP4 positions and velocities with Orekit, bit for bit. */
 public final class TleParity {
+    static final int KINDS = Satellites.LIMITS + 1;
+    static String name(int kind) { return kind == Satellites.LIMITS ? "near the limits" : Satellites.KINDS[kind]; }
+
+    /** The same elements with any values in the fields that the model does not use, some written with blanks for zeros. */
+    static TLE dressed(TLE t, SplittableRandom r, UTCScale utc) {
+        int launched = r.nextInt(4) == 0 ? t.getLaunchYear() : 1957 + r.nextInt(100);
+        String piece = "" + (char) ('A' + r.nextInt(26)) + (r.nextBoolean() ? "" : (char) ('A' + r.nextInt(26)));
+        TLE d = new TLE(r.nextInt(r.nextBoolean() ? 1000 : 340000), "UCS".charAt(r.nextInt(3)), launched, r.nextInt(1000), piece, r.nextInt(5), r.nextInt(10000),
+            t.getDate(), t.getMeanMotion(), (r.nextDouble() * 2 - 1) * Math.pow(10, -16 - r.nextInt(8)), (r.nextDouble() * 2 - 1) * Math.pow(10, -20 - r.nextInt(12)),
+            t.getE(), t.getI(), t.getPerigeeArgument(), t.getRaan(), t.getMeanAnomaly(), r.nextInt(100000), (r.nextDouble() * 2 - 1) * Math.pow(10, -r.nextInt(14)), utc);
+        StringBuilder one = new StringBuilder(d.getLine1()), two = new StringBuilder(d.getLine2());
+        if (r.nextBoolean()) {
+            blank(one, 24, 32);
+            blank(two, 26, 33);
+        }
+        // numbers left out, and fewer digits after a sign
+        if (r.nextInt(5) == 0) one.replace(64, 68, "    ");
+        if (r.nextInt(5) == 0) two.replace(63, 68, "     ");
+        if (r.nextInt(5) == 0) one.replace(33, 43, " " + one.substring(33, 42));
+        return new TLE(checked(one), checked(two), utc);
+    }
+
+    /** What is read of the lines, with other numbers in them. */
+    static long fields(RustContext ctx, int perKind, UTCScale utc) {
+        SplittableRandom r = Seeds.random(41);
+        List<TLE> tles = new ArrayList<>();
+        for (int i = 0; i < 4 * perKind; i++) tles.add(dressed(Satellites.random(1 + i % Satellites.LIMITS, r, utc), r, utc));
+        long bad = 0;
+        String first = "";
+        try (RustTles rust = new RustTles(ctx, tles)) {
+            double[] all = new double[12 * tles.size()];
+            rust.fields(all);
+            for (int i = 0; i < tles.size(); i++) {
+                TLE t = tles.get(i);
+                double[] want = {t.getSatelliteNumber(), t.getMeanMotion(), t.getMeanMotionFirstDerivative(), t.getMeanMotionSecondDerivative(), t.getE(), t.getI(), t.getPerigeeArgument(),
+                    t.getRaan(), t.getMeanAnomaly(), t.getBStar(), t.getElementNumber(), t.getRevolutionNumberAtEpoch()}, got = Arrays.copyOfRange(all, 12 * i, 12 * i + 12);
+                if (!Arrays.equals(want, got) && bad++ == 0) first = "\n first: " + t + "\n java=" + Arrays.toString(want) + "\n rust=" + Arrays.toString(got);
+            }
+        }
+        System.out.printf("%-4s fields of %,d element sets, %,d differ%s%n", bad == 0 ? "PASS" : "FAIL", tles.size(), bad, first);
+        return bad;
+    }
+
+    /** Writes the zeros at the start of a field as blanks. */
+    static void blank(StringBuilder line, int from, int to) { for (int i = from; i < to && line.charAt(i) == '0'; i++) line.setCharAt(i, ' '); }
+
+    static String checked(StringBuilder line) {
+        int sum = 0;
+        for (int i = 0; i < 68; i++) sum += line.charAt(i) == '-' ? 1 : Character.isDigit(line.charAt(i)) ? line.charAt(i) - '0' : 0;
+        return line.replace(68, 69, "" + sum % 10).toString();
+    }
+
+    static boolean refuses(TLEPropagator java, AbsoluteDate date) {
+        try { java.getPVCoordinates(date); return false; } catch (OrekitException e) { return true; }
+    }
+
+    /** Puts dates close to the one where the eccentricity gets too large in the place of the first ones, if there is one. */
+    static void aroundRefusal(TLEPropagator java, List<AbsoluteDate> dates) {
+        AbsoluteDate good = null, bad = null;
+        for (AbsoluteDate d : dates) if (refuses(java, d)) bad = d; else good = d;
+        if (good == null || bad == null) return;
+        for (int i = 0; i < 40; i++) {
+            AbsoluteDate middle = good.shiftedBy(bad.durationFrom(good) / 2);
+            if (refuses(java, middle)) bad = middle; else good = middle;
+            dates.set(i, middle);
+        }
+    }
+
     /** Elements for states: those of other elements, and any others. */
     static long generation(Path data, int n, UTCScale utc, Frame teme) throws Exception {
         long failures = 0;
-        for (int kind = 1; kind < Satellites.KINDS.length; kind++) {
+        for (int kind = 1; kind < KINDS; kind++) {
             SplittableRandom r = Seeds.random(100 + kind);
             List<TLE> templates = new ArrayList<>();
             List<TimeStampedPVCoordinates> states = new ArrayList<>();
             while (states.size() < n) {
-                TLE tle = Satellites.random(kind, r, utc), template = Satellites.random(kind, r, utc, tle.getDate());
+                TLE tle = Satellites.random(kind, r, utc), template = dressed(Satellites.random(kind, r, utc, tle.getDate()), r, utc);
                 AbsoluteDate date = r.nextInt(5) == 0 ? tle.getDate() : tle.getDate().shiftedBy(86400 * 60 * (r.nextDouble() - 0.1));
                 try {
                     TimeStampedPVCoordinates pv = TLEPropagator.selectExtrapolator(tle, teme).propagateOrbit(tle.getDate()).getPVCoordinates();
@@ -57,7 +125,7 @@ public final class TleParity {
                 if (!same && bad++ == 0) first = "\n java " + Arrays.toString(want) + "\n " + lines.substring(0, 69) + "\n " + lines.substring(69) + "\n rust " + Arrays.toString(got.elements()) + "\n " + got.line1() + "\n " + got.line2();
             }
             failures += bad;
-            System.out.printf("%-4s elements for states, %-15s %,d states (%,d refused by both, %,d do not fit the lines), %,d differ%s%n", bad == 0 ? "PASS" : "FAIL", Satellites.KINDS[kind], n, refused, unwritten, bad, first);
+            System.out.printf("%-4s elements for states, %-15s %,d states (%,d refused by both, %,d do not fit the lines), %,d differ%s%n", bad == 0 ? "PASS" : "FAIL", name(kind), n, refused, unwritten, bad, first);
         }
         return failures;
     }
@@ -70,7 +138,8 @@ public final class TleParity {
         Frame teme = FramesFactory.getTEME();
         long failures = 0;
         try (RustContext ctx = new RustContext(data)) {
-            for (int kind = 0; kind < Satellites.KINDS.length; kind++) {
+            failures += fields(ctx, perKind, utc);
+            for (int kind = 0; kind < KINDS; kind++) {
                 SplittableRandom r = Seeds.random(kind);
                 List<TLE> tles = new ArrayList<>();
                 if (kind == 0) tles = Satellites.bundled(utc); else for (int i = 0; i < perKind; i++) tles.add(Satellites.random(kind, r, utc));
@@ -80,8 +149,11 @@ public final class TleParity {
                     // unordered times on both sides of the epoch, some on whole resonance steps
                     List<AbsoluteDate> dates = new ArrayList<>();
                     for (int i = 0; i < n; i++) dates.add(tle.getDate().shiftedBy(i % 5 == 0 ? 43200.0 * r.nextInt(-20, 21) : (r.nextDouble() * 2 - 1) * 86400 * (i % 2 == 0 ? 30 : 2)));
+                    // Orekit refuses at once what is too eccentric at the epoch
+                    TLEPropagator java = null;
+                    try { java = TLEPropagator.selectExtrapolator(tle, teme); } catch (OrekitException e) { if (kind != Satellites.LIMITS) throw e; }
+                    if (java == null) Collections.fill(dates, tle.getDate()); else if (kind == Satellites.LIMITS) aroundRefusal(java, dates);
                     if (r.nextBoolean()) Collections.sort(dates);
-                    TLEPropagator java = TLEPropagator.selectExtrapolator(tle, teme);
                     if (java instanceof DeepSDP4) deep++;
                     try (Arena arena = Arena.ofConfined(); RustTles rust = new RustTles(ctx, List.of(tle))) {
                         MemorySegment out = arena.allocate(JAVA_DOUBLE, 6L * n);
@@ -89,7 +161,7 @@ public final class TleParity {
                         for (int i = 0; i < n; i++) {
                             points++;
                             double[] want = new double[6];
-                            try {
+                            if (java == null) { Arrays.fill(want, Double.NaN); rejected++; } else try {
                                 PVCoordinates pv = java.getPVCoordinates(dates.get(i));
                                 System.arraycopy(pv.getPosition().toArray(), 0, want, 0, 3);
                                 System.arraycopy(pv.getVelocity().toArray(), 0, want, 3, 3);
@@ -105,7 +177,7 @@ public final class TleParity {
                 }
                 failures += bad;
                 System.out.printf("%-4s %-15s %,d satellites (%,d deep space), %,d points, %,d rejected by both, %,d values differ%s%n",
-                    bad == 0 ? "PASS" : "FAIL", Satellites.KINDS[kind], tles.size(), deep, points, rejected, bad, first);
+                    bad == 0 ? "PASS" : "FAIL", name(kind), tles.size(), deep, points, rejected, bad, first);
             }
         }
         failures += generation(data, perKind, utc, teme);

@@ -63,3 +63,24 @@ impl TemeGrid {
         self.0.at(date).map_or_else(|| teme_to_gcrf_static(date), |[a, b, c, d]| Rotation::new(a, b, c, d))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At nodes of the tables, right beside them, between them and at both ends.
+    #[test]
+    fn as_exact_as_the_series() {
+        let node = Epoch::J2000_TAI.shifted(-27000.0 * STEP);
+        let (from, to) = (node.shifted(1234.5), node.shifted(24.0 * STEP));
+        let (nutation, teme) = (NutationGrid::new(from, to), TemeGrid::new(to, from));
+        let far = |a: &[f64], b: &[f64]| a.iter().zip(b).fold(0.0, |far, (x, y)| f64::max(far, if x.is_nan() { 1.0 } else { (x - y).abs() }));
+        for i in 0..160 {
+            let date = match i % 4 { 0 => node.shifted((i / 4 % 24 + 1) as f64 * STEP), 1 => from.shifted(i as f64 * 1601.7), 2 => from.shifted(i as f64 / 1e3), _ => to.shifted(-i as f64 / 7e3) };
+            assert!(far(&nutation.at(date).unwrap(), &XYS.value(&Arguments::new(date))) < 3e-18, "{i}");
+            let ([q0, rest @ ..], q) = (teme.0.at(date).unwrap(), teme_to_gcrf_static(date));
+            assert!(far(&[q0], &[q.q0]) < 1e-15 && far(&rest, &[q.q1, q.q2, q.q3]) < 3e-16, "{i}: {rest:?} {q:?}");
+        }
+        assert!(nutation.at(from.shifted(-6.0 * STEP)).is_none() && nutation.at(to.shifted(6.0 * STEP)).is_none());
+    }
+}

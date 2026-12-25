@@ -1,6 +1,6 @@
 //! Global pressure and temperature: GPT, and GPT2, GPT2w and GPT3 with their grids.
 use super::tables::PRESSURE_TEMPERATURE;
-use super::{bilinear, fields, legendre, number, Weather};
+use super::{bilinear, fields, legendre, number, over, Weather};
 use crate::ellipsoid::Geodetic;
 use crate::math::fast::{cos, exp, normalize_angle, pow, rint, sin, sin_cos, to_radians, TWO_PI};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_YEAR};
@@ -123,21 +123,27 @@ impl Gpt {
         date.since(Scale::Utc(utc).to_epoch(&DateTime { date: Date { year: year - 1, month: 12, day: 31 }, hour: 0, minute: 0, second: TimeOffset::ZERO }))
     }
 
-    /// All NaN south of the first line of the grid, where Orekit fails.
-    pub fn at(&self, utc: &Utc, date: Epoch, point: &Geodetic) -> Climate {
+    pub(super) fn has_gradients(&self) -> bool { GRADIENTS < self.version.count() }
+
+    /// `None` south of the first line of the grid, where Orekit fails.
+    fn cell(&self, point: &Geodetic) -> Option<Cell<'_>> {
         let longitude = normalize_angle(point.longitude, self.nodes[0].longitude + PI);
         let south = self.latitudes.below(point.latitude).min((self.latitudes.n - 2) as f64);
         let west = self.longitudes.below(longitude);
-        if !(south >= 0.0 && west >= 0.0 && west < self.longitudes.n as f64) { return Climate::NAN; }
+        if !(south >= 0.0 && west >= 0.0 && west < self.longitudes.n as f64) { return None; }
         let (south, west) = (south as usize, west as usize);
-        let angle = (self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI;
-        let turns = [sin_cos(angle), sin_cos(2.0 * angle)];
-
         let node = |i: usize, j: usize| &self.nodes[i * self.longitudes.n + j % self.longitudes.n];
         // in the order of `bilinear`, where x is the longitude
         let corners = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| node(south + i, west + j));
         let x = [0, 1].map(|j| node(south, west + j).longitude + if west + j == self.longitudes.n { TWO_PI } else { 0.0 });
-        let y = [corners[0].latitude, corners[1].latitude];
+        Some(Cell { corners, x, y: [corners[0].latitude, corners[1].latitude], longitude })
+    }
+
+    /// All NaN south of the first line of the grid, where Orekit fails.
+    pub fn at(&self, utc: &Utc, date: Epoch, point: &Geodetic) -> Climate {
+        let Some(Cell { corners, x, y, longitude }) = self.cell(point) else { return Climate::NAN };
+        let angle = (self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI;
+        let turns = [sin_cos(angle), sin_cos(2.0 * angle)];
         let count = self.version.count();
         let local = corners.map(|n| Local::new(n, count, turns, point.altitude));
         let mean = |f: &dyn Fn(&Local) -> f64| bilinear(x, y, [f(&local[0]), f(&local[1]), f(&local[2]), f(&local[3])], longitude, point.latitude);
@@ -156,7 +162,35 @@ impl Gpt {
             gradients: std::array::from_fn(|i| if GRADIENTS < count { mean(&|l| l.values[GRADIENTS + i] * 0.00001) } else { f64::NAN }),
         }
     }
+
+    /// The same, rounded as Orekit does next to numbers with derivatives.
+    pub(super) fn differentiable(&self, utc: &Utc, date: Epoch, point: &Geodetic) -> Climate {
+        let Some(Cell { corners, x: [x0, x1], y: [y0, y1], longitude }) = self.cell(point) else { return Climate::NAN };
+        let angle = self.since_start(utc, date) * (2.0 * PI / JULIAN_YEAR);
+        let turns = [sin_cos(angle), sin_cos(angle * 2.0)];
+        let count = self.version.count();
+        let local = corners.map(|n| Local::differentiable(n, count, turns, point.altitude));
+        let (dx0, dx1, dy0, dy1) = (longitude - x0, longitude - x1, point.latitude - y0, point.latitude - y1);
+        let mean = |f: &dyn Fn(&Local) -> f64| {
+            let [z00, z01, z10, z11] = local.each_ref().map(f);
+            over((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1, (x1 - x0) * (y1 - y0))
+        };
+        let value = |k: usize| if k < count { mean(&|l| l.values[k]) } else { f64::NAN };
+
+        let pressure = mean(&|l| l.decay * l.pressure);
+        let decrease = value(LAMBDA);
+        let vapor = if decrease.is_nan() { let q = value(Q) * 0.001; over(q * pressure, q * 0.378 + 0.622) } else { mean(&Local::differentiable_vapor) };
+        Climate {
+            weather: Weather { altitude: point.altitude, pressure: pressure * 100.0, temperature: mean(&Local::temperature), vapor: vapor * 100.0,
+                mean_temperature: value(TM), decrease },
+            a: [value(AH) * 0.001, value(AW) * 0.001],
+            gradients: std::array::from_fn(|i| value(GRADIENTS + i) * 0.00001),
+        }
+    }
 }
+
+/// The nodes around a place, the longitudes and latitudes between which it is, and its longitude in the range of the grid.
+struct Cell<'a> { corners: [&'a Node; 4], x: [f64; 2], y: [f64; 2], longitude: f64 }
 
 /// A node of the grid at one date, for one altitude.
 struct Local {
@@ -178,11 +212,26 @@ impl Local {
         Self { values, height, pressure: values[P] * 0.01, factor, decay: exp(factor) }
     }
 
+    /// The same, rounded as Orekit does next to numbers with derivatives.
+    fn differentiable(node: &Node, count: usize, [(s1, c1), (s2, c2)]: [(f64, f64); 2], altitude: f64) -> Self {
+        let mut values = [f64::NAN; LABELS.len()];
+        for (v, m) in values.iter_mut().zip(&node.models).take(count) { *v = c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4] + m[0]; }
+        let height = altitude - (node.undulation + node.height);
+        let virtual_temperature = values[T] * (values[Q] * 0.001 * 0.6077 + 1.0);
+        let factor = over(-height * (9.80665 * 28.965e-3 / 8.3143), virtual_temperature);
+        Self { values, height, pressure: values[P] * 0.01, factor, decay: exp(factor) }
+    }
+
     fn temperature(&self) -> f64 { self.values[T] + self.values[DT] * 0.001 * self.height }
 
     fn vapor(&self) -> f64 {
         let q = self.values[Q] * 0.001;
         q * self.pressure / (0.622 + 0.378 * q) * exp(self.factor * (1.0 + self.values[LAMBDA]))
+    }
+
+    fn differentiable_vapor(&self) -> f64 {
+        let q = self.values[Q] * 0.001;
+        exp(self.factor * (self.values[LAMBDA] + 1.0)) * over(self.pressure * q, q * 0.378 + 0.622)
     }
 }
 

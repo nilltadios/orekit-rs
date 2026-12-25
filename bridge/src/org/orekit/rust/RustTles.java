@@ -15,6 +15,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustTles implements AutoCloseable {
     private static final MethodHandle NEW = Native.bind("orekit_rs_tles_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_tles_free", FunctionDescriptor.ofVoid(ADDRESS));
+    private static final MethodHandle FIELDS = Native.bind("orekit_rs_tles_fields", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle RUN = Native.bind("orekit_rs_tles_propagate",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle FROM_STATES = Native.bind("orekit_rs_tles_from_states", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
@@ -33,6 +34,16 @@ public final class RustTles implements AutoCloseable {
             handle = (MemorySegment) NEW.invokeExact(context.handle, (long) size, text, bad);
             if (handle.address() == 0) throw new IllegalArgumentException("cannot parse TLE " + bad.get(JAVA_LONG, 0));
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** What was read, twelve numbers for each element set: number of the satellite, mean motion with its two derivatives, e, i, argument of perigee, node,
+     * mean anomaly, B*, number of the set and revolution. */
+    public void fields(double[] out) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment s = arena.allocate(JAVA_DOUBLE, 12L * size);
+            FIELDS.invokeExact(handle, s);
+            MemorySegment.copy(s, JAVA_DOUBLE, 0, out, 0, 12 * size);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /** Both lines, blank if there are none, and mean motion, e, i, argument of perigee, node and mean anomaly before they are rounded. */

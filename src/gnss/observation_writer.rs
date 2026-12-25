@@ -2,6 +2,7 @@
 //!
 //! As from Orekit, the observations have the dates given here, which are corrected by the offset of the receiver clock; the clock
 //! itself is only in the file if [`Observations::write`] is given one.
+use super::custom::ScaleOf;
 use super::header::FileScale;
 use super::observation::{Applied, Observations, ScaleFactor};
 use super::writer::{rounded, ReceiverClock, Writer};
@@ -27,12 +28,17 @@ impl Observations {
     /// `clock` is used unless the header says that its offset is applied. Fails if something does not fit its columns, or if the date
     /// when the file was made is not known.
     pub fn write(&self, utc: &Utc, clock: Option<ReceiverClock>) -> Result<String, String> {
+        self.write_with(utc, clock, &|system| Some((if system == b'G' { "GPS".into() } else { String::new() }, ScaleOf::known(system)?)))
+    }
+
+    /// The same with the name and time scale of the dates of a system as a program defines them. If there is none for the system of the file, that of GPS is used, and named.
+    pub fn write_with(&self, utc: &Utc, clock: Option<ReceiverClock>, scales: &dyn Fn(u8) -> Option<(String, ScaleOf)>) -> Result<String, String> {
         let h = &self.header;
-        let name = FileScale::of(h.system);
-        let scale = FileScale::named(name.unwrap_or("GPS"), utc).ok_or("unknown time scale")?;
+        let (name, scale) = match scales(h.system) { Some((_, scale)) => ("   ".to_string(), scale), None => scales(b'G').ok_or("no time scale")? };
+        let scale = scale.file(utc);
         let dates = Dates { scale, clock: clock.filter(|_| !h.clock_applied) };
         let mut w = Writer::new(4000 + 17 * self.values.len() + 60 * self.epochs.len(), 60, &self.comments);
-        self.write_header(&mut w, &dates, if name.is_some() { "   " } else { "GPS" });
+        self.write_header(&mut w, &dates, &name);
 
         let mut epoch = 0;
         while epoch < self.epochs.len() {

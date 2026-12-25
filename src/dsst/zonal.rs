@@ -19,14 +19,14 @@ impl<'a> Zonal<'a> {
         Self { field, v: v(field.degree + 1), powers, hansen: (0..=last).map(|s| hansen::Zonal::new(field.degree as i32, s as i32)).collect() }
     }
 
-    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, mu: f64, pole: Vector3) -> [T; 6] {
+    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, mu: T, pole: Vector3) -> [T; 6] {
         let c = Context::new(x, mu, self.field.radius, pole);
         rates(x, &c, &self.potential(x, &c))
     }
 
     /// Terms of the difference between osculating and mean elements: a constant one, the factor of the true less the mean longitude, and then the factors of the cosine and
     /// the sine of j times the true longitude for j = 1, 2, ...
-    pub(crate) fn short_period<T: Term>(&self, x: &Auxiliary<T>, mu: f64, pole: Vector3) -> Vec<[T; 6]> {
+    pub(crate) fn short_period<T: Term>(&self, x: &Auxiliary<T>, mu: T, pole: Vector3) -> Vec<[T; 6]> {
         let c = Context::new(x, mu, self.field.radius, pole);
         let u = self.potential(x, &c);
         let n = x.mean_motion(mu);

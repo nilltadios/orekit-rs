@@ -12,12 +12,18 @@ impl Model for Broadcast {
     fn start(&self) -> Epoch { self.toe.date }
 
     #[inline(always)]
-    fn states<const W: usize>(&self, dt: Lanes<W>) -> [[f64; 6]; W] {
+    fn states<const W: usize>(&self, dt: Lanes<W>) -> [[f64; 6]; W] { self.states_with(self.system.mu(), dt) }
+}
+
+impl Broadcast {
+    /// The states for another central attraction than the one of the system.
+    #[inline(always)]
+    pub(super) fn states_with<const W: usize>(&self, mu: f64, dt: Lanes<W>) -> [[f64; 6]; W] {
         let [a, e, i, perigee, node, anomaly] = self.elements;
         let [a_rate, i_rate, node_rate] = self.rates;
         let [dn, dn_rate] = self.motion;
         let earth_rate = self.system.earth_rate();
-        let mean_motion = (self.system.mu() / a.abs()).sqrt() / a.abs();
+        let mean_motion = (mu / a.abs()).sqrt() / a.abs();
         let beta = e * (1.0 / ((-(e * e) + 1.0).sqrt() + 1.0));
 
         let t = Dual::new(dt.map(|t| wrapped(t, self.system.cycle())), 1.0);
@@ -34,7 +40,9 @@ impl Model for Broadcast {
         let (x, y) = (cu * r, su * r);
         let (sn, cn) = (t * (node_rate - earth_rate) + (node - earth_rate * self.toe.seconds)).sin_cos();
         let p = [x * cn - y * sn * ci, x * sn + y * cn * ci, y * si];
-        from_fn(|i| from_fn(|k| if k < 3 { p[k].v.0[i] } else { p[k - 3].d.0[i] }))
+        // Orekit also differentiates the root of 1 - e^2, although e does not change
+        let rooted = e != 1.0;
+        from_fn(|i| from_fn(|k| if k < 3 { p[k].v.0[i] } else if rooted { p[k - 3].d.0[i] } else { f64::NAN }))
     }
 }
 

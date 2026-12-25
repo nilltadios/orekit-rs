@@ -91,6 +91,17 @@ fn stopping_ends_only_that_propagation() {
 }
 
 #[test]
+fn a_restart_does_not_change_the_propagations_after_it() {
+    let node = Detector::new(Measure::Node(Frame::Gcrf));
+    let restarting = Detector { response: Response::Restart, ..Detector::new(perigee()) };
+    let alone = find(&[Detector::new(perigee()), node.clone()], 2, 20.0, 1).0;
+    let found = find(&[restarting, node], 2, 20.0, 1).0;
+    let of = |all: &[Found]| all.iter().filter(|f| f.detector == 1).copied().collect::<Vec<_>>();
+    assert_eq!(of(&found).len(), 80);
+    assert_eq!(of(&found), of(&alone));
+}
+
+#[test]
 fn odd_input_does_not_panic() {
     let odd = [f64::NAN, f64::INFINITY, 0.0, -1.0];
     for x in odd {

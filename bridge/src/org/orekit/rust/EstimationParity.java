@@ -13,6 +13,7 @@ import org.hipparchus.optim.nonlinear.vector.leastsquares.*;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
 import org.orekit.errors.OrekitException;
+import org.orekit.errors.OrekitIllegalArgumentException;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.*;
@@ -68,8 +69,8 @@ public final class EstimationParity {
 
     /** Random numbers for the driver of this name: terms of clocks, offsets of stations (m), ambiguities or biases. Half of the cases and those with the most measurements know them, and all biases except in every other case. */
     static Given given(SplittableRandom r, int i, String name) {
-        // the frame of the Earth is known
-        if (name.equals("none") || name.startsWith("prime") || name.startsWith("polar")) return new Given(0, 0, 0);
+        if (name.equals("none")) return new Given(0, 0, 0);
+        if (ofEarth(name)) return shifted(Seeds.random(100L * i + name.hashCode()), i, name);
         double x = r.nextDouble() - 0.5, scale, truth, often = i % 4 < 2 || i % 8 == 6 ? 0 : 0.3;
         if (name.startsWith("bias")) {
             int k = Integer.parseInt(name.substring(5));
@@ -94,6 +95,32 @@ public final class EstimationParity {
         if (name.startsWith("zenith") || name.startsWith("content")) guess = Math.clamp(guess, 0, 1000);
         return new Given(truth, guess, wanted ? scale : 0);
     }
+
+    /** Whether this is one of the six drivers for the frame of the Earth, which are the same ones for all stations. */
+    static boolean ofEarth(String name) { return name.startsWith("prime") || name.startsWith("polar"); }
+
+    static boolean seeksEarth(Function<String, Given> number) {
+        return Stream.of("prime-meridian-offset", "prime-meridian-drift", "polar-offset-X", "polar-drift-X", "polar-offset-Y", "polar-drift-Y").anyMatch(name -> number.apply(name).scale > 0);
+    }
+
+    /** A number to be found, as in {@link Model#others}: first guess, scale, and the limits of Orekit's driver. */
+    static double[] shown(String name, Given x) {
+        boolean angle = ofEarth(name) && name.contains("offset"), delay = name.startsWith("zenith") || name.startsWith("content");
+        return new double[] {x.guess, x.scale, angle ? -Math.PI : delay ? 0 : Double.NEGATIVE_INFINITY, angle ? Math.PI : name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY};
+    }
+
+    /** How the Earth is turned: in every third case, and half of these look for some of it. Now and then the meridian is at one of its limits. */
+    static Given shifted(SplittableRandom r, int i, String name) {
+        if (i % 3 != 1) return new Given(0, 0, 0);
+        boolean offset = name.contains("offset"), wanted = i % 2 == 0 && r.nextInt(offset ? 2 : 4) == 0;
+        double scale = 1.0 / (1 << 22), x = 2 * r.nextDouble() - 1, size = offset ? 1e-5 : 1e-10;
+        double truth = i % 11 == 0 && name.startsWith("prime") && offset ? Math.copySign(Math.PI - 1e-8 * r.nextDouble(), x) : r.nextInt(4) == 0 ? 0 : size * x;
+        double guess = wanted ? truth + (offset ? 3 * scale : 1e-10) * (r.nextDouble() - 0.5) : truth;
+        return new Given(truth, offset ? Math.clamp(guess, -Math.PI, Math.PI) : guess, wanted ? scale : 0);
+    }
+
+    /** Each of them with a date of its own. */
+    static AbsoluteDate since(String name, AbsoluteDate reference) { return name.startsWith("polar") ? reference.shiftedBy(name.endsWith("X") ? -700 : 1300) : reference; }
 
     /** All that take part in measurements, with drivers of their own. */
     record World(ObservableSatellite satellite, List<GroundStation> stations, List<List<Moving>> moves, List<ObserverSatellite> others, AmbiguityCache ambiguities) {
@@ -126,6 +153,9 @@ public final class EstimationParity {
         }
 
         boolean paired() { return kind != null && kind.compareTo(Kind.TURN_AROUND_RANGE) >= 0 && kind.compareTo(Kind.PHASE) < 0; }
+
+        /** Whether the shift of the Earth moves both of two stations. */
+        boolean turned(List<List<Moving>> moves) { return paired() && moves.get(from) != null && moves.get(second) != null; }
 
         ObservedMeasurement<?> made(World w) {
             if (link != null) return MeasurementParity.received(link, w.others.get(from), w.satellite, date, value[0], sigma[0], weight[0], WAVELENGTH, w.ambiguities);
@@ -163,7 +193,7 @@ public final class EstimationParity {
             for (ParameterDriver d : m.getParametersDrivers()) {
                 if (d.getName().startsWith(CorrectionParity.KNOWN)) continue;
                 Given x = numbers.apply(d.getName());
-                d.setReferenceDate(reference);
+                d.setReferenceDate(since(d.getName(), reference));
                 d.setReferenceValue(x.guess);
                 d.setValue(truth ? x.truth : x.guess);
                 if (x.scale > 0) d.setScale(x.scale);
@@ -185,23 +215,27 @@ public final class EstimationParity {
                 if (z.found() < 0) return z;
                 String name = "zenith " + z.found();
                 ParameterDriver d = driver.apply(name);
-                return d == null ? new ZenithDelay(z.since(), z.delay(), z.mapping(), z.a(), z.weather()) : new ZenithDelay(z.since(), d.getValue(), z.mapping(), z.a(), z.weather(), names.indexOf(name));
+                return d == null ? new ZenithDelay(z.since(), z.delay(), z.model()) : new ZenithDelay(z.since(), d.getValue(), z.model(), names.indexOf(name));
             }).toList());
         }
 
         /** The same for Rust, given one that {@link #whole} made of the first guesses, and the names of all numbers to be found. */
         Observation rust(ObservedMeasurement<?> m, World w, OneAxisEllipsoid earth, AbsoluteDate reference, List<String> names) {
-            int[] found = new int[16], bias = new int[value.length];
+            int[] found = new int[RustMeasurements.PARAMETERS], bias = new int[value.length];
             Arrays.fill(found, -1);
             Arrays.fill(bias, -1);
             if (biases != null) for (int j = 0; j < bias.length; j++) bias[j] = names.indexOf(biases[j]);
             List<RustMeasurements.Clock> clocks = new ArrayList<>();
             List<Vector3D> offsets = new ArrayList<>();
+            List<EarthShift> shifts = new ArrayList<>();
             parts(w).forEach((x, first) -> {
                 List<ParameterDriver> d = x.getParametersDrivers();
-                for (int k = 0; k < d.size(); k++) if (d.get(k).isSelected()) found[first + k] = names.indexOf(d.get(k).getName());
+                for (int k = 0; k < d.size(); k++) if (d.get(k).isSelected()) found[MeasurementParity.number(first, k)] = names.indexOf(d.get(k).getName());
                 clocks.add(new RustMeasurements.Clock(reference, d.get(0).getValue(), d.get(1).getValue(), d.get(2).getValue()));
-                if (x instanceof GroundStation s) offsets.add(MeasurementParity.offset(s));
+                if (x instanceof GroundStation s) {
+                    offsets.add(MeasurementParity.offset(s));
+                    shifts.add(Moving.rust(s));
+                }
             });
             double ambiguity = 0;
             for (ParameterDriver d : m.getParametersDrivers()) if (d instanceof AmbiguityDriver) {
@@ -209,7 +243,7 @@ public final class EstimationParity {
                 if (d.isSelected()) found[15] = names.indexOf(d.getName());
             }
             var details = new Details(clocks, offsets, correct(made(w), earth).stream().map(e -> now(e, m, names)).toList(),
-                kind == null ? List.of() : paired() ? Arrays.asList(Moving.rust(w.moves.get(from)), Moving.rust(w.moves.get(second))) : Collections.singletonList(Moving.rust(w.moves.get(from))));
+                kind == null ? List.of() : paired() ? Arrays.asList(Moving.rust(w.moves.get(from)), Moving.rust(w.moves.get(second))) : Collections.singletonList(Moving.rust(w.moves.get(from))), shifts);
             Measurement station = null;
             Between other = null;
             if (kind != null) station = new Measurement(kind, twoWay, date, date, PVCoordinates.ZERO, w.stations.get(from).getBaseFrame().getPoint(), 0, GCRF.getStaticTransformTo(reference(), date).getRotation(),
@@ -278,7 +312,14 @@ public final class EstimationParity {
         var generator = p.getEphemerisGenerator();
         p.propagate(truth.getDate().shiftedBy(span * side - 10), truth.getDate().shiftedBy(span * (side + 1) + 10));
         var ephemeris = generator.getGeneratedEphemeris();
-        List<GeodeticPoint> points = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
+        List<GeodeticPoint> places = Stream.generate(() -> new GeodeticPoint(Math.asin(2 * r.nextDouble() - 1), 6.28 * r.nextDouble() - 3.14, 4000 * r.nextDouble())).limit(4).toList();
+        // those that may look for the shift of the Earth are close together below the orbit, as only a delay that both of two have shows which of them counts
+        if (i % 6 == 4) {
+            AbsoluteDate middle = truth.getDate().shiftedBy(span * (side + 0.5));
+            var below = earth.transform(ephemeris.propagate(middle).getPosition(), GCRF, middle);
+            places = places.stream().map(x -> new GeodeticPoint(0.98 * below.getLatitude() + 0.02 * x.getLatitude(), below.getLongitude() + 0.02 * x.getLongitude(), x.getAltitude())).toList();
+        }
+        List<GeodeticPoint> points = places;
         List<List<Moving>> moves = new ArrayList<>();
         for (GeodeticPoint x : points) moves.add(Moving.some(r, x, truth.getDate()));
         AbsoluteDate reference = truth.getDate().shiftedBy(1000 * r.nextDouble());
@@ -292,10 +333,18 @@ public final class EstimationParity {
         World real = new World(earth, points, moves, others), guessed = new World(earth, points, moves, others);
         // Orekit fails for positions if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
         boolean positions = real.satellite.getParametersDrivers().stream().noneMatch(d -> number.apply(d.getName()).scale > 0);
+        boolean seeksEarth = seeksEarth(number);
+        // two stations that share the Earth only show which of them counts if a delay changes what they say about it
+        boolean both = seeksEarth && i % 4 != 3 && moves.stream().filter(Objects::nonNull).count() > 1;
         for (int k = 0; k < n; k++) {
             // some of the measurements are made at the same time
             AbsoluteDate date = k % 7 == 6 ? plans.get(k - 1).date : truth.getDate().shiftedBy(span * (side + when[k]));
-            Plan plan = plan(r, i, k, date, positions);
+            Plan plan;
+            // Orekit fails if two stations of a measurement look for the same one, except for this kind (F278 in docs/UPSTREAM-FINDINGS.md)
+            do plan = plan(r, i, k, date, positions);
+            while (both && k % 5 == 0 ? plan.kind != Kind.TURN_AROUND_RANGE || !plan.turned(moves)
+                    || !(plan.sorts.contains(CorrectionParity.Sort.TROPOSPHERE) || plan.sorts.contains(CorrectionParity.Sort.IONOSPHERE))
+                : seeksEarth && plan.kind != Kind.TURN_AROUND_RANGE && plan.turned(moves));
             double[] sigma = plan.sigma;
             double[] value = plan.whole(real, earth, number, reference, true).estimateWithoutDerivatives(0, 0, new SpacecraftState[] {ephemeris.propagate(date)}).getEstimatedValue();
             for (int j = 0; j < value.length; j++) {
@@ -311,8 +360,7 @@ public final class EstimationParity {
         };
         List<ObservedMeasurement<?>> first = plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(guessed, earth, numbers::get, reference, false)).toList();
         List<String> names = first.stream().flatMap(m -> m.getParametersDrivers().stream()).filter(ParameterDriver::isSelected).map(ParameterDriver::getName).distinct().sorted().toList();
-        double[][] shown = names.stream().map(name -> new double[] {numbers.get(name).guess, numbers.get(name).scale, name.startsWith("zenith") || name.startsWith("content") ? 0 : Double.NEGATIVE_INFINITY,
-            name.startsWith("content") ? 1000 : Double.POSITIVE_INFINITY}).toArray(double[][]::new);
+        double[][] shown = names.stream().map(name -> shown(name, numbers.get(name))).toArray(double[][]::new);
         List<Observation> seen = IntStream.range(0, n).mapToObj(k -> plans.get(k).rust(first.get(k), guessed, earth, reference, names)).toList();
         double error = Math.pow(10, 4 * r.nextDouble());
         Vector3D dp = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5), dv = new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5);
@@ -332,6 +380,24 @@ public final class EstimationParity {
         return new Case(guess, mass, Math.pow(10, 2 * r.nextDouble()), i % 2 == 0 ? 0.01 : 1, i % 4 == 0 ? 1e-6 : 1e-3, java, seen, shown, coefficient,
             coefficient ? usual + r.nextDouble() - 0.5 : usual, covariance, noise, i % 3 == 2 ? growing(Seeds.random(i), sigma) : null, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT,
             r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()), planned, thrusts);
+    }
+
+    /** Positions with narrow limits for outliers: in some of these fits, the orbit tried last is rejected and leaves out another number of them than the one that is found (F288 in docs/UPSTREAM-FINDINGS.md). */
+    static Case narrow(int i, AbsoluteDate start, double mu, OneAxisEllipsoid earth) {
+        var r = Seeds.random(i);
+        CartesianOrbit truth = new CartesianOrbit(PropagationParity.orbit(r, start, mu));
+        List<Plan> plans = IntStream.range(0, 20).mapToObj(k -> new Plan(null, false, null, start.shiftedBy(300 * k), 0, 1, List.of(), 0,
+            truth.shiftedBy(300 * k).getPosition().add(new Vector3D(2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1, 2 * r.nextDouble() - 1)).toArray(), new double[] {1, 1, 1}, new double[] {1, 1, 1}, null, new Outlier(0, 0.9, false))).toList();
+        Supplier<List<ObservedMeasurement<?>>> java = () -> {
+            var w = new World(earth, List.of(), List.of());
+            return plans.stream().<ObservedMeasurement<?>>map(x -> x.whole(w, earth, y -> new Given(0, 0, 0), start, false)).toList();
+        };
+        var w = new World(earth, List.of(), List.of());
+        List<ObservedMeasurement<?>> first = java.get();
+        List<Observation> seen = IntStream.range(0, 20).mapToObj(k -> plans.get(k).rust(first.get(k), w, earth, start, List.of())).toList();
+        double[][] covariance = new double[6][6];
+        for (int j = 0; j < 6; j++) covariance[j][j] = j < 3 ? 1 : 1e-6;
+        return new Case(truth, 1000, 1, 0.01, 1e-12, java, seen, new double[0][], false, 0, covariance, new double[6][6], null, Method.LEVENBERG_MARQUARDT, new Spread(0.5, 2, 0), List.of(), new int[0]);
     }
 
     /** Polynomials of degree 2 that reach some thousandth of {@code sigma} after an hour. */
@@ -368,19 +434,31 @@ public final class EstimationParity {
     }
 
     /** State, root mean square, parameters, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
-    static double[] orekit(Case c, List<ForceModel> forces) { return orekit(c.builder(forces), c.measurements(), c.method, c.threshold); }
+    static double[] orekit(Case c, List<ForceModel> forces) {
+        return orNothing(orekit(c.builder(forces), c.measurements(), c.method, c.threshold));
+    }
+
+    /** No result also where Orekit could not say how fast the satellite turns. */
+    static double[] orNothing(double[] found) { return found == LOST ? new double[] {Double.NaN} : found; }
 
     static double[] orekit(NumericalPropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold) {
+        return orekit(builder, all, method, threshold, x -> PropagationParity.values(x.getPVCoordinates()));
+    }
+
+    static double[] orekit(PropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold, Function<SpacecraftState, double[]> values) {
         var estimator = new BatchLSEstimator(method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), builder);
         estimator.setParametersConvergenceThreshold(threshold);
         estimator.setMaxIterations(30);
         estimator.setMaxEvaluations(50);
         for (var m : all) estimator.addMeasurement(m);
+        // Orekit keeps the estimates of the last orbit it tried only, which a method may have rejected
+        List<Map.Entry<double[], Map<ObservedMeasurement<?>, EstimatedMeasurement<?>>>> tried = new ArrayList<>();
+        estimator.setObserver((iterations, evaluations, orbits, orbital, propagation, measurement, provider, evaluation) -> tried.add(Map.entry(evaluation.getPoint().toArray(), new IdentityHashMap<>(estimator.getLastEstimations()))));
         try {
             var out = new ArrayList<Double>();
             var state = estimator.estimate()[0].getInitialState();
             out.add((double) estimator.getIterationsCount());
-            for (double x : PropagationParity.values(state.getPVCoordinates())) out.add(x);
+            for (double x : values.apply(state)) out.add(x);
             out.add(state.getMass());
             out.add(estimator.getOptimum().getRMS());
             // the drivers of the measurements hold what was tried last, so the point says what was found (F95)
@@ -391,30 +469,17 @@ public final class EstimationParity {
             double[][] covariance;
             try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
-            // Orekit keeps the estimates of the last orbit it tried, which a method may have rejected; only those of the result are compared
-            double[] residuals = estimator.getOptimum().getResiduals().toArray(), tried = new double[residuals.length];
-            var estimated = estimator.getLastEstimations();
-            int row = 0;
-            for (var m : estimated.keySet()) for (int j = 0; j < m.getDimension(); j++) tried[row++] = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED ? 0
-                : 0 - m.getBaseWeight()[j] * (estimated.get(m).getEstimatedValue()[j] - m.getObservedValue()[j]) / m.getTheoreticalStandardDeviation()[j];
-            Arrays.sort(residuals);
-            Arrays.sort(tried);
-            if (!Arrays.equals(residuals, tried)) {
-                // it also divides by the number of measurements that were not outliers there (F95)
-                long kept = Arrays.stream(residuals).filter(x -> x != 0).count();
-                if (kept != Arrays.stream(tried).filter(x -> x != 0).count()) out.set(8, Math.sqrt(estimator.getOptimum().getResiduals().dotProduct(estimator.getOptimum().getResiduals()) / kept));
-                return out.stream().mapToDouble(x -> x).toArray();
-            }
+            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), point)).findFirst().orElseThrow().getValue();
             for (var m : all) {
                 boolean outlier = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED;
-                double[] value = estimator.getLastEstimations().get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
+                double[] value = estimated.get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();
                 for (int j = 0; j < 6; j++) out.add(j < value.length ? value[j] : Double.NaN);
                 for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
             return out.stream().mapToDouble(x -> x).toArray();
-        } catch (OrekitException | MathRuntimeException | NullPointerException e) {
-            rethrowUnlessLimb(e);
-            return new double[] {Double.NaN};
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) {
+            // the last one is from the shadow of the Earth for an orbit that is no longer a number
+            return lost(e) ? LOST : new double[] {Double.NaN};
         }
     }
 
@@ -423,6 +488,10 @@ public final class EstimationParity {
 
     /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */
     static final double[] LOST = {};
+
+    static boolean lost(RuntimeException e) {
+        return Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"));
+    }
 
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
     static Smoothed orekitFilter(Case c, List<ForceModel> forces, boolean unscented) {
@@ -467,9 +536,8 @@ public final class EstimationParity {
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
-        } catch (OrekitException | MathRuntimeException | NullPointerException e) {
-            rethrowUnlessLimb(e);
-            if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
+        } catch (OrekitException | MathRuntimeException e) {
+            if (lost(e)) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
             return new Smoothed(out, null);
         }
     }
@@ -562,7 +630,7 @@ public final class EstimationParity {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
         long failures = 0;
         try (RustContext ctx = new RustContext(data)) {
-            CorrectionParity.openMaps(ctx, earth, start);
+            CorrectionParity.open(ctx, earth, start);
             Moving.open(data, earth, start.shiftedBy(-10 * 86400), start.shiftedBy(30 * 86400));
             var planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), start.shiftedBy(-90 * 86400), start.shiftedBy(90 * 86400));
             for (String name : names) {
@@ -580,7 +648,9 @@ public final class EstimationParity {
                     // some orbits come too close to the Earth to be followed
                     try { cases.add(make(r, cases.size(), start, mu, earth, forces(name, earth, field, mu, area, coefficient), coefficient)); } catch (OrekitException e) { }
                 }
-                var results = IntStream.range(0, n).parallel().mapToObj(i -> {
+                // the first of these ends after a rejected orbit
+                if (degree == 0) for (int i = 67; i < 71; i++) cases.add(narrow(i, start, mu, earth));
+                var results = IntStream.range(0, cases.size()).parallel().mapToObj(i -> {
                     Case c = cases.get(i);
                     return compared(ctx, settings, c, name + ", ", i, area, () -> forces(name, earth, field, mu, area, c.first));
                 }).toList();
@@ -596,7 +666,7 @@ public final class EstimationParity {
                     for (int k = 0; k < 4; k++) for (int j = 0; j < 4; j++) sum[k][j] += x.counts[k][j];
                 }
                 long bad = Arrays.stream(sum).mapToLong(s -> s[1]).sum();
-                System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", sum[3][1] == 0 ? "PASS" : "FAIL", name, n, iterations, sum[3][0], sum[3][1], none, why, worst);
+                System.out.printf("%-4s %s: %d fits, %d iterations, %,d values, %,d differ (Orekit throws for %d, Rust says %s; largest rms %.2f)%n", sum[3][1] == 0 ? "PASS" : "FAIL", name, cases.size(), iterations, sum[3][0], sum[3][1], none, why, worst);
                 for (int k = 0; k < 3; k++) System.out.printf("%-4s %s, %s: %,d values, %,d differ (Orekit throws in %d, %,d values are missing)%n", sum[k][1] == 0 ? "PASS" : "FAIL", name, FILTERS[k], sum[k][0], sum[k][1], sum[k][3], sum[k][2]);
                 failures += bad;
                 // the others would tell nothing new

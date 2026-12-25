@@ -3,14 +3,52 @@ use super::Context;
 use crate::gnss::antenna::AntennaFile;
 use crate::gnss::clock::ClockFile;
 use crate::gnss::combination::{Combination, Combined};
+use crate::gnss::custom::{Definitions, Measured, ScaleOf, Signal, TypeOf};
 use crate::gnss::observation::{uncompress, Observations};
 use crate::gnss::sinex::{BiasFile, Sinex};
-use crate::gnss::{push_decimal, push_scientific, NavigationFile, Records};
+use crate::gnss::{push_decimal, push_scientific, NavigationFile, ObsType, ReceiverClock, Records};
 use crate::math::Vector3;
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
 
 pub enum GnssFile { Observations(Box<Observations>), Clocks(Box<ClockFile>), Antennas(AntennaFile), Stations(Box<Sinex>), Biases(Box<BiasFile>), Navigation(Box<NavigationFile>) }
+
+/// Types of observations and time scales that a program defines itself, as text with a line for each and tabs between the fields:
+/// - `type`, name in the file, own name, number of what it measures, tracking code or nothing, signals separated by commas: letter of the system, name, bits of the ratio as hexadecimal number;
+/// - `scale`, letter of a system, name, and seconds and attoseconds ahead of TAI, or `utc` or `glonass`;
+/// - `system`, name in the file, own name, and the same.
+struct Own<'a>(std::borrow::Cow<'a, str>);
+
+impl Own<'_> {
+    unsafe fn read(bytes: *const u8, len: usize) -> Option<Self> { if bytes.is_null() { None } else { Some(Self(unsafe { text(bytes, len) })) } }
+
+    /// The other fields of a line.
+    fn find(&self, table: &str, name: &str) -> Option<Vec<&str>> {
+        self.0.lines().map(|l| l.split('\t')).find_map(|mut l| (l.next()? == table && l.next()? == name).then(|| l.collect()))
+    }
+
+    fn type_of(&self, name: &str) -> Option<TypeOf> {
+        let [name, measured, code, signals] = self.find("type", name)?[..] else { return None };
+        let signal = |s: &str| {
+            let mut parts = s.split(' ');
+            let system = *parts.next()?.as_bytes().first()?;
+            Some(Signal { system, name: parts.next()?.as_bytes().try_into().ok()?, ratio: f64::from_bits(u64::from_str_radix(parts.next()?, 16).ok()?) })
+        };
+        Some(TypeOf { name: ObsType::parse(name)?, measured: Measured::from_id(measured.parse().ok()?)?, code: code.bytes().next().unwrap_or(0),
+            signals: signals.split_terminator(',').map(signal).collect::<Option<_>>()? })
+    }
+
+    fn scale(&self, table: &str, name: &str) -> Option<(String, ScaleOf)> {
+        let fields = self.find(table, name)?;
+        let scale = match fields[1..] {
+            ["utc"] => ScaleOf::Utc,
+            ["glonass"] => ScaleOf::Glonass,
+            [seconds, attos] => ScaleOf::Offset(TimeOffset { seconds: seconds.parse().ok()?, attos: attos.parse().ok()? }),
+            _ => return None,
+        };
+        Some((fields[0].to_string(), scale))
+    }
+}
 
 unsafe fn text<'a>(text: *const u8, len: usize) -> std::borrow::Cow<'a, str> { String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }) }
 
@@ -27,15 +65,21 @@ unsafe fn explain(why: &str, reason: *mut u8, room: usize) {
 
 /// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks,
 /// 2 for ANTEX, 3 for SINEX, 4 for SINEX biases (several of these two, or one, with a zero between them) and 5 for RINEX navigation files. On failure returns null and writes the reason, cut to
-/// `room` bytes and followed by a zero, to `reason`.
+/// `room` bytes and followed by a zero, to `reason`. `own` are types and scales of the program for observations and clocks, see [`Own`], or null.
 /// # Safety
-/// `bytes` must point to `len` bytes and `reason` to `room` bytes.
+/// `bytes` must point to `len` bytes, `own` to `own_len` and `reason` to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, bytes: *const u8, len: usize, reason: *mut u8, room: usize) -> *mut GnssFile {
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, bytes: *const u8, len: usize, own: *const u8, own_len: usize, reason: *mut u8, room: usize) -> *mut GnssFile {
     let (text, utc) = (unsafe { text(bytes, len) }, &ctx.earth.utc);
+    let own = unsafe { Own::read(own, own_len) };
+    let [types, scales, systems] = [&own; 3];
+    let (types, scales, systems) = (|name: &str| types.as_ref()?.type_of(name), |system: u8| scales.as_ref()?.scale("scale", (system as char).encode_utf8(&mut [0; 4])), |name: &str| systems.as_ref()?.scale("system", name));
+    let definitions = Definitions { types: &types, scales: &scales, systems: &systems };
+    let definitions = own.is_some().then_some(&definitions);
     let file = match kind {
-        0 => Observations::parse(&text, utc).map(|f| GnssFile::Observations(Box::new(f))),
-        1 => ClockFile::parse(&text, utc).map(|f| GnssFile::Clocks(Box::new(f))),
+        0 => Observations::parse_with(&text, utc, definitions).map(|f| GnssFile::Observations(Box::new(f))),
+        1 => ClockFile::parse_with(&text, utc, definitions).map(|f| GnssFile::Clocks(Box::new(f))),
         2 => AntennaFile::parse(&text).map(GnssFile::Antennas),
         3 => Sinex::parse_files(text.split('\0'), utc).map(|f| GnssFile::Stations(Box::new(f))),
         4 => BiasFile::parse_files(text.split('\0'), utc).map(|f| GnssFile::Biases(Box::new(f))),
@@ -109,17 +153,24 @@ pub extern "C" fn orekit_rs_gnss_file_set_version(file: &mut GnssFile, version: 
 
 /// Writes a RINEX file. The clock of the receiver, for observations, is a polynomial of the time (s) since a date
 /// with `terms` coefficients, or none. Returns the text, to be freed with `orekit_rs_text_free`, and its length; on failure null, and the
-/// reason, cut to `room` bytes and followed by a zero.
+/// reason, cut to `room` bytes and followed by a zero. `own` are time scales of the program for observations, see [`Own`], or null.
 /// # Safety
-/// `clock` must point to `terms` numbers and `reason` to `room` bytes.
+/// `clock` must point to `terms` numbers, `own` to `own_len` and `reason` to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gnss_file_write(ctx: &Context, file: &GnssFile, reference: &Epoch, clock: *const f64, terms: usize, length: &mut i64, reason: *mut u8,
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_gnss_file_write(ctx: &Context, file: &GnssFile, reference: &Epoch, clock: *const f64, terms: usize, own: *const u8, own_len: usize, length: &mut i64, reason: *mut u8,
     room: usize) -> *mut u8 {
     let clock = if terms == 0 { &[] } else { unsafe { slice::from_raw_parts(clock, terms) } };
     let bias = |date: Epoch| { let t = date.since(*reference); clock.iter().rev().copied().reduce(|sum, c| t * sum + c).unwrap_or(0.0) };
     let utc = &ctx.earth.utc;
     let text = match file {
-        GnssFile::Observations(f) => f.write(utc, if terms > 0 { Some(&bias) } else { None }),
+        GnssFile::Observations(f) => {
+            let clock: Option<ReceiverClock> = if terms > 0 { Some(&bias) } else { None };
+            match unsafe { Own::read(own, own_len) } {
+                Some(own) => f.write_with(utc, clock, &|system| own.scale("scale", (system as char).encode_utf8(&mut [0; 4]))),
+                None => f.write(utc, clock),
+            }
+        }
         GnssFile::Clocks(f) => f.write(utc),
         GnssFile::Navigation(f) => f.write(utc, super::gnss::last_day(ctx)),
         _ => Err("files of this kind cannot be written".into()),

@@ -13,17 +13,19 @@ use crate::magnetic::MagneticModels;
 use crate::math::sphere::{Point, Region};
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Keplerian};
-use crate::propagation::{Failure, Outcome};
+use crate::propagation::Failure;
 use crate::time::{Epoch, TimeOffset};
 use crate::tle::Sgp4;
 use std::slice;
 use std::sync::Mutex;
 
 /// What is still to be read; every method gives `None` if it makes no sense.
-pub(super) struct Reader<'a> { rest: std::slice::Iter<'a, i64>, ellipsoid: Ellipsoid }
+pub(super) struct Reader<'a> { rest: std::slice::Iter<'a, i64>, ellipsoid: Ellipsoid, ephemeris: Option<&'a Ephemeris> }
 
 impl<'a> Reader<'a> {
-    pub fn new(code: &'a [i64], ellipsoid: Ellipsoid) -> Self { Self { rest: code.iter(), ellipsoid } }
+    pub fn new(code: &'a [i64], ellipsoid: Ellipsoid) -> Self { Self { rest: code.iter(), ellipsoid, ephemeris: None } }
+    /// The same with an ephemeris, for frames of two bodies.
+    pub fn with(self, ephemeris: Option<&'a Ephemeris>) -> Self { Self { ephemeris, ..self } }
     pub fn at_end(&self) -> bool { self.rest.as_slice().is_empty() }
     pub fn int(&mut self) -> Option<i64> { self.rest.next().copied() }
     pub fn peek(&self) -> Option<i64> { self.rest.as_slice().first().copied() }
@@ -41,6 +43,12 @@ impl<'a> Reader<'a> {
     fn frame(&mut self) -> Option<Frame> {
         Some(match self.int()? {
             0 => Frame::Own, 1 => Frame::Gcrf, 2 => Frame::Teme, 3 => Frame::Itrf, 4 => Frame::Moon,
+            // the frame of a body as the caller describes it
+            -1 => {
+                let numbers = [(); 8].map(|()| self.int());
+                let f = unsafe { std::mem::transmute::<[i64; 8], super::bodies::FrameOf>(numbers.into_iter().collect::<Option<Vec<_>>>()?.try_into().ok()?) };
+                Frame::Of(super::bodies::frame(self.ephemeris?, f)?)
+            }
             id => Frame::Earth(EarthFrame::from_id(i32::try_from(id).ok()?.checked_sub(5)?)?),
         })
     }
@@ -184,8 +192,8 @@ pub unsafe extern "C" fn orekit_rs_driven_interval(length: usize, code: *const i
 }
 
 /// All detectors in a list that starts with their number, or `None` if it makes no sense.
-fn detectors(code: &[i64], ellipsoid: Ellipsoid) -> Option<Vec<Detector>> {
-    let mut reader = Reader::new(code, ellipsoid);
+fn detectors<'a>(code: &'a [i64], ellipsoid: Ellipsoid, ephemeris: Option<&'a Ephemeris>) -> Option<Vec<Detector>> {
+    let mut reader = Reader::new(code, ellipsoid).with(ephemeris);
     let detectors = reader.list(Reader::detector)?;
     reader.at_end().then_some(detectors)
 }
@@ -227,10 +235,16 @@ pub(super) type Grids = Option<(NutationGrid, TemeGrid)>;
 impl<'a> Watcher<'a> {
     /// `orbits` are those of the others.
     pub(super) unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
+        let (code, scene) = unsafe { self.scene(earth, grids, orbits) }?;
+        Some((detectors(code, scene.ellipsoid, scene.ephemeris)?, scene))
+    }
+
+    /// The scene, and the list of what to watch as it is.
+    pub(super) unsafe fn scene(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(&'a [i64], Scene<'a>)> {
         let ellipsoid = Ellipsoid { radius: self.radius, flattening: self.flattening };
         let attitude = attitude(i32::try_from(self.attitude).ok()?, &self.axes, ellipsoid)?;
         let others = unsafe { self.others.fleet(orbits) };
-        Some((detectors(unsafe { slice::from_raw_parts(self.code, self.length) }, ellipsoid)?,
+        Some((unsafe { slice::from_raw_parts(self.code, self.length) },
             Scene { earth, grids: grids.as_ref(), ellipsoid, ephemeris: self.ephemeris, others, attitude, magnetic: self.magnetic }))
     }
 }
@@ -240,9 +254,9 @@ pub(super) fn grids(fast: bool, from: Epoch, to: Epoch) -> Grids { fast.then(|| 
 /// `change` is 1 if the measure increases, 0 if it decreases, 2 at the end of a propagation that the event before has
 /// stopped and -1 if the propagation failed, at that date if it is known, else at the start.
 #[repr(C)]
-pub struct EventRow { satellite: i64, detector: i64, date: Epoch, change: i64 }
+pub struct EventRow { pub(super) satellite: i64, pub(super) detector: i64, pub(super) date: Epoch, pub(super) change: i64 }
 
-fn hand_over(rows: Vec<EventRow>, count: &mut i64) -> *mut EventRow {
+pub(super) fn hand_over(rows: Vec<EventRow>, count: &mut i64) -> *mut EventRow {
     *count = rows.len() as i64;
     Box::into_raw(rows.into_boxed_slice()) as *mut EventRow
 }
@@ -268,11 +282,11 @@ pub unsafe extern "C" fn orekit_rs_events_find(ctx: &Context, watcher: &Watcher,
 }
 
 /// Detectors that watch a batch of numerical propagations.
-pub(super) struct Watched<'a> { detectors: Vec<Detector>, scene: Scene<'a>, rough: Option<Scene<'a>>, rows: Mutex<Vec<EventRow>> }
+pub(super) struct Watched<'a> { pub detectors: Vec<Detector>, pub scene: Scene<'a>, pub rough: Option<Scene<'a>>, pub rows: Mutex<Vec<EventRow>> }
 
 impl Watched<'_> {
     /// Runs the propagation of one satellite and keeps its events.
-    pub fn follow<'b>(&'b self, satellite: usize, start: Epoch, run: impl FnOnce(Option<&mut Watching<'b>>) -> Result<Outcome<7>, Failure>) -> Result<Outcome<7>, Failure> {
+    pub fn follow<'b, T>(&'b self, satellite: usize, start: Epoch, run: impl FnOnce(Option<&mut Watching<'b>>) -> Result<T, Failure>) -> Result<T, Failure> {
         let mut watching = Watching::new(&self.scene, self.rough.as_ref(), &self.detectors).map_err(|_| Failure::Singular)?;
         let outcome = run(Some(&mut watching));
         let row = |detector, date, change| EventRow { satellite: satellite as i64, detector, date, change };

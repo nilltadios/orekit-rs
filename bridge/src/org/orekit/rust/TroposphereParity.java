@@ -1,7 +1,7 @@
 package org.orekit.rust;
 
 import java.io.IOException;
-import java.lang.foreign.MemorySegment;
+import java.lang.foreign.*;
 import java.nio.file.*;
 import java.util.*;
 import org.hipparchus.util.FastMath;
@@ -34,6 +34,43 @@ public final class TroposphereParity {
         try (var g = new RustTroposphere.ViennaGrid(mapping, file)) { return false; } catch (IOException e) { return true; }
     }
 
+    /** At the nodes of a grid and right next to them, in a file where some places are given twice. */
+    static void compareNodes(EnvironmentCheck c, RustContext context, RustTroposphere.Version version, Path file, TimeScales scales, List<AbsoluteDate> dates) throws Exception {
+        SplittableRandom r = Seeds.random(13);
+        List<String> lines = new ArrayList<>(Files.readAllLines(file));
+        for (int k = 0; k < 300; k++) {
+            String place = lines.get(r.nextInt(1, lines.size())), other = lines.get(r.nextInt(1, lines.size()));
+            lines.add(r.nextInt(1, lines.size() + 1), place.substring(0, 14) + other.substring(14));
+        }
+        Path twice = Files.createTempFile("twice", ".grd");
+        try {
+            Files.write(twice, lines);
+            DataSource source = new DataSource(twice.toFile());
+            AbstractGlobalPressureTemperature java = switch (version) {
+                case GPT2 -> new GlobalPressureTemperature2(source, scales);
+                case GPT2W -> new GlobalPressureTemperature2w(source, scales);
+                case GPT3 -> new GlobalPressureTemperature3(source, scales.getUTC());
+            };
+            GeodeticPoint[] places = new GeodeticPoint[dates.size()];
+            for (int i = 0; i < places.length; i++) {
+                double[] at = {FastMath.toRadians(5 * r.nextInt(-17, 18) + 2.5), FastMath.toRadians(5 * r.nextInt(-72, 73) + 2.5)};
+                for (int k = 0; k < 2; k++) for (int steps = r.nextInt(-3, 4); steps != 0; steps -= Integer.signum(steps)) at[k] = steps > 0 ? Math.nextUp(at[k]) : Math.nextDown(at[k]);
+                places[i] = new GeodeticPoint(at[0], at[1], r.nextDouble(0, 3000));
+            }
+            MemorySegment out = c.allocate(12L * places.length);
+            try (var grid = new RustTroposphere.Climate(version, twice)) { grid.at(context, places.length, RustTles.epochs(c.arena, dates), c.segment(places), out, 3); }
+            c.compare("weather and coefficients at nodes of " + version, places.length, c.rows(places.length, i -> out.asSlice(96L * i, 64).toArray(ValueLayout.JAVA_DOUBLE)), i -> {
+                double[] all = new double[8];
+                // right below the first latitude or longitude Orekit fails and Rust gives NaN
+                Arrays.fill(all, Double.NaN);
+                try { System.arraycopy(row(java.getWeatherParameters(places[i], dates.get(i))), 0, all, 0, 6); } catch (ArrayIndexOutOfBoundsException x) { return all; }
+                ViennaACoefficients v = java.getA(places[i], dates.get(i));
+                all[6] = v.getAh(); all[7] = v.getAw();
+                return all;
+            });
+        } finally { Files.delete(twice); }
+    }
+
     public static void main(String[] args) throws Exception {
         var data = Setup.orekitData();
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
@@ -57,8 +94,13 @@ public final class TroposphereParity {
             WaterVaporPressureProvider java = water[kind.ordinal()];
             double[][] in = new double[n][];
             for (int i = 0; i < n; i++) in[i] = new double[] {c.uniform(5e4, 1.1e5), i % 5 == 0 ? 273.15 + c.random.nextInt(0, 99) : c.uniform(200, 372), c.random.nextDouble()};
+            // the ends of the table of the steam table, beyond which there is no value
+            double[] ends = {273.15, 273.16, Math.nextDown(273.16), 372.15, Math.nextUp(372.15), Math.nextDown(372.15), 372.9, 400};
+            for (int i = 0; i < n; i += 100) in[i][1] = ends[i / 100 % ends.length];
             RustTroposphere.vaporPressure(kind, n, c.rows(n, i -> in[i]), out);
-            c.compare("water vapour pressure " + kind, n, out, i -> new double[] {java.waterVaporPressure(in[i][0], in[i][1], in[i][2])});
+            c.compare("water vapour pressure " + kind, n, out, i -> {
+                try { return new double[] {java.waterVaporPressure(in[i][0], in[i][1], in[i][2])}; } catch (org.hipparchus.exception.MathIllegalArgumentException x) { return new double[] {Double.NaN}; }
+            });
             RustTroposphere.atAltitude(kind, n, w, c.rows(n, i -> new double[] {points[i].getAltitude()}), out);
             c.compare("weather at another altitude " + kind, n, out, i -> row(new HeightDependentPressureTemperatureHumidityConverter(java).convert(weather[i], points[i].getAltitude())));
         }
@@ -132,6 +174,7 @@ public final class TroposphereParity {
 
             for (var version : RustTroposphere.Version.values()) {
                 Path file = resources.resolve("gpt-grid/" + List.of("gpt2_5.grd", "gpt2_5w.grd", "gpt3_5.grd").get(version.ordinal()));
+                compareNodes(c, context, version, file, scales, dates.subList(0, 3000));
                 DataSource source = new DataSource(file.toFile());
                 AbstractGlobalPressureTemperature java = switch (version) {
                     case GPT2 -> new GlobalPressureTemperature2(source, scales);
@@ -202,6 +245,15 @@ public final class TroposphereParity {
             for (Path f : files.filter(f -> f.getFileName().toString().contains("orrupted")).sorted().toList())
                 c.expect("refuses " + f.getFileName(), refused(folder.startsWith("vmf1") ? RustTroposphere.Mapping.VIENNA_ONE : RustTroposphere.Mapping.VIENNA_THREE, f));
         }
+        // Orekit fails if lines are missing and ignores lines too many
+        Path five = resources.resolve("vmf3-5x5-tropospheric-coefficients/VMF3_20181125.H00"), other = Files.createTempFile("other", ".H00");
+        List<String> lines = Files.readAllLines(five);
+        Files.write(other, lines.subList(0, lines.size() - 1));
+        c.expect("refuses a Vienna grid without its last line", refused(RustTroposphere.Mapping.VIENNA_THREE, other));
+        lines.add(lines.getLast());
+        Files.write(other, lines);
+        c.expect("refuses a Vienna grid with a line too many", refused(RustTroposphere.Mapping.VIENNA_THREE, other));
+        Files.delete(other);
         c.expect("refuses a GPT2 grid as GPT3", refused(RustTroposphere.Version.GPT3, resources.resolve("gpt-grid/gpt2_5.grd")));
         c.finish();
     }

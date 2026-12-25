@@ -74,8 +74,11 @@ public final class ElementsParity {
         double[] s = shape(r, i);
         boolean open = i % 7 == 0;
         double e = open ? 1 + Math.pow(10, -4 + 5 * r.nextDouble()) : s[0], perigee = 6.6e6 + 3e7 * r.nextDouble();
-        return PropagationParity.values(new KeplerianOrbit(perigee / (1 - e), e, s[1], 7 * r.nextDouble() - 3.5, 7 * r.nextDouble() - 3.5,
+        double[] state = PropagationParity.values(new KeplerianOrbit(perigee / (1 - e), e, s[1], 7 * r.nextDouble() - 3.5, 7 * r.nextDouble() - 3.5,
             open ? 0.95 * Math.acos(-1 / e) * (2 * r.nextDouble() - 1) : 14 * r.nextDouble() - 7, PositionAngleType.TRUE, FramesFactory.getGCRF(), DATE, MU).getPVCoordinates());
+        // exactly in the equator
+        if (i / 5 % 6 < 2 && i % 8 == 0) state[2] = state[5] = 0;
+        return state;
     }
 
     static PVCoordinates pv(double[] s) { return new PVCoordinates(new Vector3D(s[0], s[1], s[2]), new Vector3D(s[3], s[4], s[5])); }
@@ -101,11 +104,23 @@ public final class ElementsParity {
         }
     }
 
+    static double[] jacobian(Orbit o, PositionAngleType type) {
+        double[][] rows = new double[6][6];
+        o.getJacobianWrtCartesian(type, rows);
+        return Arrays.stream(rows).flatMapToDouble(Arrays::stream).toArray();
+    }
+
     static double[][] rows(IntFunction<double[]> f) { return IntStream.range(0, N).mapToObj(f).toArray(double[][]::new); }
 
     static void conversions() {
         SplittableRandom r = Seeds.random(11);
         double[][] states = rows(i -> state(r, i));
+        double[][] moves = rows(i -> { double[] s = Arrays.copyOf(states[i], 7); s[6] = i % 100 == 0 ? 0 : (i % 3 == 0 ? 1 : i % 3 == 1 ? 1e3 : 1e6) * (2 * r.nextDouble() - 1); return s; });
+        compare("position and velocity shifted", moves, 12, (x, y) -> RustElements.shift(OrbitParamsType.CARTESIAN, MU, PositionAngleType.TRUE, N, x, y), s -> {
+            double[] out = Arrays.copyOf(PropagationParity.values(new CartesianOrbit(pv(s), FramesFactory.getGCRF(), DATE, MU).shiftedBy(s[6]).getPVCoordinates()), 12);
+            System.arraycopy(out, 0, out, 6, 6);
+            return out;
+        });
         for (OrbitParamsType set : SETS) {
             double[][] elements = rows(i -> draw(set, r, i));
             if (set != OrbitParamsType.KEPLERIAN) {
@@ -126,6 +141,9 @@ public final class ElementsParity {
                 }, type));
                 compare(name + "from Cartesian orbits", states, 6, (x, y) -> RustElements.elementsOfOrbit(set, MU, type, N, x, y),
                     s -> elements(set, new CartesianOrbit(pv(s), FramesFactory.getGCRF(), DATE, MU), type));
+                compare(name + "partial derivatives", elements, 36, (x, y) -> RustElements.jacobian(set, false, MU, type, N, x, y), e -> jacobian(orbit(set, e, type, MU, DATE), type));
+                compare(name + "partial derivatives from Cartesian orbits", states, 36, (x, y) -> RustElements.jacobian(set, true, MU, type, N, x, y),
+                    s -> jacobian(set.convertType(new CartesianOrbit(pv(s), FramesFactory.getGCRF(), DATE, MU)), type));
                 compare(name + "shifted", shifts, 12, (x, y) -> RustElements.shift(set, MU, type, N, x, y), e -> {
                     Orbit o = orbit(set, e, type, MU, DATE).shiftedBy(e[6]);
                     double[] out = Arrays.copyOf(elements(set, o, type), 12);

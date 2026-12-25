@@ -150,38 +150,42 @@ impl Measure {
                 seen(p.delta(), air) - mask.elevation(if azimuth < 0.0 { azimuth + TWO_PI } else { azimuth })
             }
             Self::Culmination(station) => {
-                let (p, v) = s.station_motion(station).position_velocity(s.at.p, s.at.v);
+                let (p, v) = s.at.motion();
+                let (p, v) = s.station_motion(station).position_velocity(p, v);
                 elevation_rate(p, v)
             }
             Self::Night { station, sun, dusk, air } => dusk - seen(s.station(station).elevation(s.object(sun, Frame::Own)), air),
             Self::Eclipse { light, radius, by, body, umbra, margin } => {
-                let a: Angles = Sunlight::hidden(body, *radius, s.position(*by).into(), s.object(light, *by).into());
-                // Orekit refuses points inside the body
+                let p = s.position(*by);
+                let a: Angles = Sunlight::hidden(body, *radius, p.into(), s.object(light, *by).into());
+                // Orekit refuses points inside the body and those that are not numbers
                 let g = (if *umbra { a.separation - a.earth + a.sun } else { a.separation - a.earth - a.sun }) + margin;
-                if g.is_nan() { s.fail() } else { g }
+                if p.x.is_nan() { s.fail() } else { s.known(g) }
             }
             Self::Cylinder { sun, radius } => {
                 let (sun, p) = (s.object(sun, Frame::Own).normalize(), s.at.p);
                 let along = p.dot(sun);
-                if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 }
+                s.known(if along >= 0.0 { p.norm() / radius } else { (p - sun.scale(along)).norm() / radius - 1.0 })
             }
             Self::Beta { sun, frame, limit } => {
                 let (p, v) = s.position_velocity(*frame);
-                limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v)))
+                s.known(limit - (FRAC_PI_2 - s.object(sun, *frame).angle(p.cross(v))))
             }
             Self::Alignment { with, angle } => {
-                let a = s.at.p.normalize();
-                let b = s.at.p.cross(s.at.v).cross(a).normalize();
+                let (p, v) = s.at.motion();
+                let a = p.normalize();
+                let b = p.cross(v).cross(a).normalize();
                 let (sin, cos) = sin_cos(*angle);
                 let (x, y) = (Vector3::combine([cos, sin], [a, b]), Vector3::combine([sin, -cos], [a, b]));
                 let q = s.object(with, Frame::Own);
                 let beta = atan2(q.dot(y), q.dot(x));
                 let (low, high) = (-PI - beta, PI - beta);
-                if beta < low { low } else if beta < high { beta } else { high }
+                // a motion straight up or down has no plane
+                s.known(if beta < low { low } else if beta < high { beta } else { high })
             }
             Self::Separation { beacon, observer, angle } => {
                 let (b, o) = (s.object(beacon, Frame::Own), s.object(observer, Frame::Own));
-                (s.at.p - o).angle(b - o) - angle
+                s.known((s.at.p - o).angle(b - o) - angle)
             }
             Self::SeparationSeen { objects: [a, b], angle } =>
                 (s.object(a, Frame::Own) - s.at.p).angle(s.object(b, Frame::Own) - s.at.p) - angle,

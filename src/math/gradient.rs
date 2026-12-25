@@ -2,6 +2,7 @@
 //! works on them as well as on plain numbers.
 use super::fast;
 use super::quaternion::{apply, turned};
+use super::scalar::is_negative;
 use super::vector::{linear_combination, Vector3};
 use crate::frames::{dual::Timed, Spin};
 use crate::lof::Number;
@@ -19,7 +20,7 @@ impl<const N: usize> Gradient<N> {
     pub fn variable(i: usize, v: f64) -> Self { Self { v, d: from_fn(|k| if k == i { 1.0 } else { 0.0 }) } }
     /// Function of this number, given its value and derivative here.
     #[inline(always)]
-    fn compose(self, value: f64, slope: f64) -> Self { Self { v: value, d: self.d.map(|d| slope * d) } }
+    pub(crate) fn compose(self, value: f64, slope: f64) -> Self { Self { v: value, d: self.d.map(|d| slope * d) } }
 }
 
 impl<const N: usize> Add for Gradient<N> {
@@ -89,7 +90,7 @@ impl<const N: usize> Timed for Gradient<N> {
         let (s, c) = fast::sin_cos(self.v);
         (self.compose(s, c), self.compose(c, -s))
     }
-    fn copysign(self, sign: f64) -> Self { if self.v.is_sign_negative() == sign.is_sign_negative() { self } else { -self } }
+    fn copysign(self, sign: f64) -> Self { if is_negative(self.v) == is_negative(sign) { self } else { -self } }
     fn scalb(self, n: i32) -> Self { Self { v: fast::scalb(self.v, n), d: self.d.map(|d| fast::scalb(d, n)) } }
 }
 
@@ -108,6 +109,7 @@ impl<const N: usize> Gradient<N> {
     /// This number to a power with derivatives, by its logarithm.
     pub(crate) fn power(self, p: Self) -> Self { (self.log() * p).exp() }
     pub(crate) fn to_degrees(self) -> Self { Self { v: fast::to_degrees(self.v), d: self.d.map(fast::to_degrees) } }
+    pub(crate) fn to_radians(self) -> Self { Self { v: fast::to_radians(self.v), d: self.d.map(fast::to_radians) } }
     pub(crate) fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
     pub(crate) fn powi(self, n: i64) -> Self {
         if n == 0 { return Self::ONE; }
@@ -131,6 +133,8 @@ impl<const N: usize> Gradient<N> {
 
 /// Numbers with the functions that forces need.
 pub(crate) trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
+    /// Whether it has derivatives.
+    const VARIES: bool;
     fn constant(v: f64) -> Self;
     /// a[0] * b[0] + a[1] * b[1] + a[2] * b[2], compensated.
     fn combine3(a: [Self; 3], b: [Self; 3]) -> Self;
@@ -142,14 +146,15 @@ pub(crate) trait Real: Number + Div<Output = Self> + Div<f64, Output = Self> {
     fn polar(self, x: Self) -> Self;
     /// A vector after a motion, which is given for positions and for their changes.
     fn moved(u: Triple<Self>, position: impl Fn(Vector3) -> Vector3, change: impl Fn(Vector3) -> Vector3) -> Triple<Self>;
-    fn abs(self) -> Self { if self.value().is_sign_negative() { -self } else { self } }
-    fn copysign(self, sign: Self) -> Self { if self.value().is_sign_negative() == sign.value().is_sign_negative() { self } else { -self } }
+    fn abs(self) -> Self { if is_negative(self.value()) { -self } else { self } }
+    fn copysign(self, sign: Self) -> Self { if is_negative(self.value()) == is_negative(sign.value()) { self } else { -self } }
     /// The larger of this and a constant, and the smaller.
     fn at_least(self, c: f64) -> Self { if self.value() <= c { Self::constant(c) } else { self } }
     fn at_most(self, c: f64) -> Self { if self.value() > c { Self::constant(c) } else { self } }
 }
 
 impl Real for f64 {
+    const VARIES: bool = false;
     #[inline(always)] fn constant(v: f64) -> Self { v }
     #[inline(always)] fn combine3(a: [Self; 3], b: [Self; 3]) -> Self { linear_combination(a, b) }
     #[inline(always)] fn under(self, c: f64) -> Self { c / self }
@@ -160,6 +165,7 @@ impl Real for f64 {
 }
 
 impl<const N: usize> Real for Gradient<N> {
+    const VARIES: bool = true;
     #[inline(always)] fn constant(v: f64) -> Self { Self { v, d: [0.0; N] } }
     #[inline(always)]
     fn combine3([a, b, c]: [Self; 3], [x, y, z]: [Self; 3]) -> Self {

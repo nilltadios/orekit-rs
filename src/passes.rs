@@ -93,3 +93,23 @@ impl Search<'_> {
             failed.iter().map(|f| Failed { satellite: f.satellite, watch: f.detector, date: f.date }).collect())
     }
 }
+
+/// The comparison with Orekit goes past this file, straight to the detectors.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watches_become_the_detectors_that_are_compared_with_orekit() {
+        let earth = Ellipsoid::WGS84;
+        let station = Station::new(&earth, 0.84, 0.2, 600.0);
+        let shadow = |umbra, margin| Measure::Eclipse { light: Object::Body(Body::Sun), radius: 6.957e8, by: Frame::Itrf, body: earth, umbra, margin };
+        for (target, measure) in [(Target::Elevation(station, 0.09), Measure::Elevation { station, minimum: 0.09, air: None }), (Target::Umbra(0.01), shadow(true, 0.01)),
+            (Target::Penumbra(0.02), shadow(false, 0.02)), (Target::Node(Plane::Own), Measure::Node(Frame::Own)), (Target::Node(Plane::Gcrf), Measure::Node(Frame::Gcrf)),
+            (Target::Node(Plane::Itrf), Measure::Node(Frame::Itrf))] {
+            let found = Watch { target, max_check: 600.0, threshold: 1e-9, max_calls: 99 }.detector(earth);
+            let wanted = Detector { measure, interval: Interval::Constant(600.0), threshold: 1e-9, max_calls: 99, response: Response::Continue };
+            assert_eq!(format!("{found:?}"), format!("{wanted:?}"));
+        }
+    }
+}

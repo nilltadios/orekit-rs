@@ -2,11 +2,14 @@
 use super::tables::{CCIR_F2, CCIR_M3, MODIP_GALILEO, MODIP_ITU};
 use super::{Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::math::fast::{asin, atan2, cos, exp, log, pow, sin, sin_cos, to_degrees, to_radians, TWO_PI};
+use crate::math::fast::{atan2, cos, exp, log, pow, sin, sin_cos, to_degrees, to_radians, TWO_PI};
 use crate::math::vector::linear_combination;
 use crate::time::{Epoch, Scale, TimeOffset, Utc};
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, PI};
+use std::ops::{Add, Div, Mul, Sub};
+
+mod partials;
 
 /// Radius of the Earth in the model (m).
 const RE: f64 = 6371200.0;
@@ -37,7 +40,10 @@ pub struct Day {
 
 /// Coefficients for a date and an ionization level.
 #[derive(Clone, Debug)]
-struct Series { level: f64, sunspots: f64, f2: [f64; 76], m3: [f64; 49] }
+struct Series { level: f64, sunspots: f64, terms: Terms }
+
+#[derive(Clone, Debug)]
+struct Terms { f2: [f64; 76], m3: [f64; 49] }
 
 /// Sines and cosines of the first multiples of an angle.
 fn multiples<const N: usize>(angle: f64) -> [(f64, f64); N] {
@@ -78,26 +84,34 @@ fn harmonics<const N: usize>(rows: &[[f64; N]], low: f64, high: f64, turns: &[(f
 }
 
 impl Series {
-    fn new(month: usize, turns: &[(f64, f64); 6], level: f64) -> Self {
+    fn new(day: &Day, level: f64) -> Self { Self::of(day.month, &day.turns, level) }
+
+    fn of(month: usize, turns: &[(f64, f64); 6], level: f64) -> Self {
+        let sunspots = (167273.0 + (level - 63.7) * 1123.6).sqrt() - 408.99;
+        let high = sunspots * 0.01;
+        Self { level, sunspots, terms: Terms::new(month, turns, 1.0 - high, high) }
+    }
+}
+
+impl Terms {
+    /// From the shares of low and high solar activity.
+    fn new(month: usize, turns: &[(f64, f64); 6], low: f64, high: f64) -> Self {
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
-            return unsafe { Self::new_avx2(month, turns, level) };
+            return unsafe { Self::new_avx2(month, turns, low, high) };
         }
-        Self::new_impl(month, turns, level)
+        Self::new_impl(month, turns, low, high)
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn new_avx2(month: usize, turns: &[(f64, f64); 6], level: f64) -> Self { Self::new_impl(month, turns, level) }
+    fn new_avx2(month: usize, turns: &[(f64, f64); 6], low: f64, high: f64) -> Self { Self::new_impl(month, turns, low, high) }
 
     #[inline(always)]
-    fn new_impl(month: usize, turns: &[(f64, f64); 6], level: f64) -> Self {
-        let sunspots = (167273.0 + (level - 63.7) * 1123.6).sqrt() - 408.99;
-        let high = sunspots * 0.01;
-        let low = 1.0 - high;
+    fn new_impl(month: usize, turns: &[(f64, f64); 6], low: f64, high: f64) -> Self {
         let i = month - 1;
-        Self { level, sunspots, f2: harmonics(&CCIR_F2[i * 26..(i + 1) * 26], low, high, turns), m3: harmonics(&CCIR_M3[i * 18..(i + 1) * 18], low, high, turns) }
+        Self { f2: harmonics(&CCIR_F2[i * 26..(i + 1) * 26], low, high, turns), m3: harmonics(&CCIR_M3[i * 18..(i + 1) * 18], low, high, turns) }
     }
 }
 
@@ -140,12 +154,13 @@ impl Profile {
         let nm_e = 0.124 * fo_e * fo_e;
         let turns = multiples(longitude);
         let (sine, cosine) = (sin(to_radians(modip)), cos(latitude));
-        let fo_f2 = spherical(&series.f2, &[12, 12, 9, 5, 2, 1, 1, 1, 1], sine, cosine, &turns);
-        let m = spherical(&series.m3, &[7, 8, 6, 3, 2, 1, 1], sine, cosine, &turns);
+        let fo_f2 = spherical(&series.terms.f2, &[12, 12, 9, 5, 2, 1, 1, 1, 1], sine, cosine, &turns);
+        let m = spherical(&series.terms.m3, &[7, 8, 6, 3, 2, 1, 1], sine, cosine, &turns);
         let nm_f2 = 0.124 * fo_f2 * fo_f2;
         let hm_f2 = Self::hm_f2(fo_f2 / fo_e, fo_e, m);
         let fo_f1 = Self::fo_f1(fo_e, fo_f2);
-        let nm_f1 = if fo_f1 <= 0.0 && fo_e > 2.0 { 0.124 * (fo_e + 0.5) * (fo_e + 0.5) } else { 0.124 * fo_f1 * fo_f1 };
+        // Orekit has another formula for a frequency of 0, but does not use its result
+        let nm_f1 = 0.124 * fo_f1 * fo_f1;
         let hm_f1 = 0.5 * (hm_f2 + HM_E);
         let slope = 0.01 * clip_exp(-3.467 + 0.857 * log(fo_f2 * fo_f2) + 2.02 * log(m));
         let b1_bottom = 0.5 * (hm_f1 - HM_E);
@@ -164,9 +179,8 @@ impl Profile {
         let c = sl * sd + cl * cd * cos((PI / 12.0) * (12.0 - local));
         let zenith = to_degrees(atan2((1.0 - c * c).sqrt(), c));
         let effective = to_radians(join(90.0 - 0.24 * clip_exp(20.0 - 0.2 * zenith), zenith, 12.0, zenith - 86.23292796211615));
-        let season = match day.month { 1 | 2 | 11 | 12 => -1.0, 3 | 4 | 9 | 10 => 0.0, _ => 1.0 };
         let e = clip_exp(0.3 * to_degrees(latitude));
-        let k = 1.112 - 0.019 * (season * ((e - 1.0) / (e + 1.0)));
+        let k = 1.112 - 0.019 * (day.season() * ((e - 1.0) / (e + 1.0)));
         (k * k * level.sqrt() * pow(cos(effective), 0.6) + 0.49).sqrt()
     }
 
@@ -181,8 +195,7 @@ impl Profile {
     fn fo_f1(fo_e: f64, fo_f2: f64) -> f64 {
         let a = join(1.4 * fo_e, 0.0, 1000.0, fo_e - 2.0);
         let b = join(0.0, a, 1000.0, fo_e - a);
-        let f = join(b, 0.85 * b, 60.0, 0.85 * fo_f2 - b);
-        if f < 1.0E-6 { 0.0 } else { f }
+        join(b, 0.85 * b, 60.0, 0.85 * fo_f2 - b)
     }
 
     /// Amplitudes of the F2, F1 and E layers such that their sum has the wanted peaks.
@@ -217,13 +230,13 @@ impl NeQuick {
         let anomaly = to_radians(0.9856 * t - 3.289);
         let sine = 0.39782 * sin(anomaly + to_radians(1.916 * sin(anomaly) + 0.020 * sin(2.0 * anomaly) + 282.634));
         let turns = multiples(to_radians(15.0 * hours) - PI);
-        let fixed = match self.0 { Version::Itu(flux) => Some(Series::new(month, &turns, flux)), Version::Galileo(_) => None };
+        let fixed = match self.0 { Version::Itu(flux) => Some(Series::of(month, &turns, flux)), Version::Galileo(_) => None };
         Day { date, month, hours, declination: (sine, (1.0 - sine * sine).sqrt()), turns, fixed }
     }
 
     /// Electron density (per m3) at an ionization level: for Galileo the effective one, for ITU the solar flux.
     pub fn density_at_level(&self, day: &Day, level: f64, p: &Geodetic) -> f64 {
-        self.density_with(day, &Series::new(day.month, &day.turns, level), p, self.modip(p.latitude, p.longitude))
+        self.density_with(day, &Series::new(day, level), p, self.modip(p.latitude, p.longitude))
     }
 
     /// Electron density (per m3).
@@ -231,10 +244,10 @@ impl NeQuick {
         let modip = self.modip(p.latitude, p.longitude);
         match (&day.fixed, self.0) {
             (Some(series), _) => self.density_with(day, series, p, modip),
-            (None, Version::Itu(level)) => self.density_with(day, &Series::new(day.month, &day.turns, level), p, modip),
+            (None, Version::Itu(level)) => self.density_with(day, &Series::new(day, level), p, modip),
             (None, Version::Galileo(a)) => {
                 let level = if a == [0.0; 3] { 63.7 } else { (a[0] + modip * (a[1] + modip * a[2])).clamp(0.0, 400.0) };
-                self.density_with(day, &Series::new(day.month, &day.turns, level), p, modip)
+                self.density_with(day, &Series::new(day, level), p, modip)
             }
         }
     }
@@ -293,21 +306,26 @@ impl NeQuick {
         ha / ((0.041163 * x - 0.183981) * x + 1.424472)
     }
 
+    /// Columns and rows of the grid of modified dips.
+    fn cells(&self) -> (f64, f64) { match self.0 { Version::Galileo(_) => (36.0, 36.0), Version::Itu(_) => (180.0, 180.0) } }
+
+    /// A value of this grid.
+    fn node(&self, i: usize, j: usize) -> f64 { f64::from(match self.0 { Version::Galileo(_) => MODIP_GALILEO[i][j], Version::Itu(_) => modip_itu(i, j) }) / 100.0 }
+
     /// Modified dip latitude (degrees), by interpolation of third order in a grid.
     pub fn modip(&self, latitude: f64, longitude: f64) -> f64 {
         // not an angle
         if !(latitude.abs() < 10.0 && longitude.abs() < 10.0) { return f64::NAN; }
-        let (columns, rows) = match self.0 { Version::Galileo(_) => (36, 36), Version::Itu(_) => (180, 180) };
-        let x = (latitude + FRAC_PI_2) / (PI / rows as f64) + 1.0;
+        let (columns, rows) = self.cells();
+        let x = (latitude + FRAC_PI_2) / (PI / rows) + 1.0;
         if x < 1.0 { return -90.0; }
-        if x >= (rows + 1) as f64 { return 90.0; }
-        let mut y = (longitude + PI) / (TWO_PI / columns as f64) + 1.0;
-        while y < 1.0 { y += columns as f64; }
-        while y >= (columns + 1) as f64 { y -= columns as f64; }
+        if x >= rows + 1.0 { return 90.0; }
+        let mut y = (longitude + PI) / (TWO_PI / columns) + 1.0;
+        while y < 1.0 { y += columns; }
+        while y >= columns + 1.0 { y -= columns; }
         let (i, j) = (x.floor(), y.floor());
         let (dx, dy, i, j) = (x - i, y - j, i as usize, j as usize);
-        let node = |i: usize, j: usize| if columns == 36 { MODIP_GALILEO[i][j] } else { modip_itu(i, j) } as f64 / 100.0;
-        third_order(from_fn(|b| third_order(from_fn(|a| node(i + a - 1, j + b - 1)), dx)), dy)
+        third_order(from_fn(|b| third_order(from_fn(|a| self.node(i + a - 1, j + b - 1)), dx)), dy)
     }
 
     /// Electron content (TECU) between a receiver and a satellite.
@@ -372,7 +390,11 @@ impl NeQuick {
     }
 }
 
-impl Day { pub fn date(&self) -> Epoch { self.date } }
+impl Day {
+    pub fn date(&self) -> Epoch { self.date }
+
+    fn season(&self) -> f64 { match self.month { 1 | 2 | 11 | 12 => -1.0, 3 | 4 | 9 | 10 => 0.0, _ => 1.0 } }
+}
 
 /// The grid of ITU has one line less on each side than the interpolation needs: the lines beyond a pole are those
 /// before it, half a turn away, and columns repeat after a turn.
@@ -382,11 +404,17 @@ fn modip_itu(i: usize, j: usize) -> i16 {
     match i { 0 => MODIP_ITU[1][across(j)], 182 => MODIP_ITU[179][across(j)], _ => MODIP_ITU[i - 1][j - 1] }
 }
 
-fn third_order([z1, z2, z3, z4]: [f64; 4], x: f64) -> f64 {
-    if x < 5e-11 { return z2; }
+fn third_order(z: [f64; 4], x: f64) -> f64 {
+    if x < 5e-11 { return z[1]; }
     let d = 2.0 * x - 1.0;
+    let [a0, a1, a2, a3] = third_order_terms(z);
+    0.0625 * (a0 + d * (a1 + d * (a2 + d * a3)))
+}
+
+/// Coefficients of the polynomial through four values.
+fn third_order_terms<T: Copy + Add<Output = T> + Sub<Output = T> + Mul<f64, Output = T> + Div<f64, Output = T>>([z1, z2, z3, z4]: [T; 4]) -> [T; 4] {
     let (g1, g2, g3, g4) = (z3 + z2, z3 - z2, z4 + z1, (z4 - z1) / 3.0);
-    0.0625 * (9.0 * g1 - g3 + d * (9.0 * g2 - g4 + d * (g3 - g1 + d * (g4 - g2))))
+    [g1 * 9.0 - g3, g2 * 9.0 - g4, g3 - g1, g4 - g2]
 }
 
 /// The straight line from a receiver to a satellite, given by its point closest to the centre of the Earth.
@@ -430,11 +458,9 @@ impl Ray {
         };
         let turn @ (s, c) = sin_cos(latitude);
         let (sl, cl) = sin_cos(satellite.longitude - longitude);
-        let psi = if polar(latitude) { (asin(s_sat) - latitude).abs() } else {
-            let cos_psi = s * s_sat + c * c_sat * cl;
-            atan2((1.0 - cos_psi * cos_psi).sqrt(), cos_psi)
-        };
-        let (s_psi, c_psi) = sin_cos(psi);
+        // at a pole Orekit computes this angle in another way, but does not use it
+        let cos_psi = s * s_sat + c * c_sat * cl;
+        let (s_psi, c_psi) = sin_cos(atan2((1.0 - cos_psi * cos_psi).sqrt(), cos_psi));
         let azimuth = if polar(latitude) || vertical || s_psi.abs() < SMALL { (0.0, -1f64.copysign(latitude)) } else {
             (c_sat * sl / s_psi, (s_sat - s * c_psi) / (c * s_psi))
         };

@@ -60,7 +60,8 @@ public final class InterpolationParity {
         static Orbit first(SplittableRandom r, AbsoluteDate date, OrbitParamsType type) {
             boolean angles = type == OrbitParamsType.CIRCULAR || type == OrbitParamsType.EQUINOCTIAL;
             return switch (r.nextInt(12)) {
-                case 0 -> new KeplerianOrbit(7.2e6, 0, 0, 0, 0, 6 * r.nextDouble(), PositionAngleType.TRUE, GCRF, date, MU);
+                // in the equator, or with the node on the x axis
+                case 0 -> { double u = 6 * r.nextDouble(); yield new KeplerianOrbit(7.2e6, 0, u < 2 ? 0.9 : 0, 0, 0, u, PositionAngleType.TRUE, GCRF, date, MU); }
                 case 1 -> new KeplerianOrbit(4.2e7, 1e-5 * r.nextDouble(), 1e-6 * r.nextDouble(), 1, 2, 6 * r.nextDouble(), PositionAngleType.TRUE, GCRF, date, MU);
                 case 2, 3 -> angles ? PropagationParity.orbit(r, date, MU)
                     : new KeplerianOrbit(-8e6 - 1e8 * r.nextDouble(), 1.9 + r.nextDouble(), 3 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), 4 * r.nextDouble() - 2, PositionAngleType.MEAN, GCRF, date, MU);
@@ -151,7 +152,7 @@ public final class InterpolationParity {
             boolean shown = false;
             for (int j = 0; j < want.length; j++) {
                 values++;
-                if (MathParity.same(want[j], got[j])) continue;
+                if (Double.doubleToLongBits(want[j]) == Double.doubleToLongBits(got[j])) continue;
                 if (bad++ < 40 && !shown) System.out.printf("  %s, value %d: Orekit %s, Rust %s%n", what, j, want[j], got[j]);
                 shown = true;
             }

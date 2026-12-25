@@ -1,4 +1,5 @@
 //! Interpolation through samples of values and derivatives.
+use super::scalar::Scalar;
 use super::vector::linear_combination;
 use std::array::from_fn;
 
@@ -38,6 +39,16 @@ impl<const N: usize, const K: usize> Hermite<N, K> {
         v
     }
 
+    /// The same for numbers with derivatives, while the samples have none.
+    pub(crate) fn value_at<T: Scalar>(&self, x: T) -> [T; K] {
+        let (mut v, mut c) = ([T::ZERO; K], T::ONE);
+        for (top, &x0) in self.top.iter().zip(&self.x).take(self.n) {
+            for k in 0..K { v[k] = v[k] + c * top[k]; }
+            c = c * (x - x0);
+        }
+        v
+    }
+
     /// The value and the first `D - 1` derivatives at zero.
     #[inline(always)]
     pub fn at_zero<const D: usize>(&self) -> [[f64; K]; D] {
@@ -62,6 +73,67 @@ impl<const N: usize, const K: usize> Hermite<N, K> {
             for j in 0..2 { for k in 0..K { v[j][k] += top[k] * c[j]; } }
             let dx = 0.0 - x;
             c = [c[0] * dx, linear_combination([c[1], c[0]], [dx, 1.0])];
+        }
+        v
+    }
+}
+
+/// The same for samples with derivatives, as Hipparchus' `FieldHermiteInterpolator`: any number of samples of `K` values and their derivatives by `x`.
+#[derive(Clone, Debug)]
+pub struct FieldHermite<T, const K: usize> { x: Vec<T>, bottom: Vec<[T; K]>, top: Vec<[T; K]> }
+
+impl<T: Scalar, const K: usize> FieldHermite<T, K> {
+    /// `n` is the number of conditions that are likely to come.
+    pub fn with_capacity(n: usize) -> Self { Self { x: Vec::with_capacity(n), bottom: Vec::with_capacity(n), top: Vec::with_capacity(n) } }
+
+    /// Adds a sample: `rows` holds the values at `x`, then their derivatives of any order. False if there is one at the same place, after which the samples
+    /// are of no use any more.
+    pub fn add(&mut self, x: T, rows: &[[T; K]]) -> bool {
+        let mut factorial = T::ONE;
+        for (i, &row) in rows.iter().enumerate() {
+            let mut y = row;
+            if i > 1 {
+                factorial = factorial * i as f64;
+                let inverse = factorial.inverse();
+                y = y.map(|y| y * inverse);
+            }
+            let known = self.x.len() - i;
+            self.bottom.insert(known, y);
+            for (&x0, low) in self.x[..known].iter().zip(&mut self.bottom).rev() {
+                if x.same(x0) { return false; }
+                let inverse = (x - x0).inverse();
+                for (y, low) in y.iter_mut().zip(low) {
+                    *y = inverse * (*y - *low);
+                    *low = *y;
+                }
+            }
+            self.top.push(y);
+            self.x.push(x);
+        }
+        true
+    }
+
+    /// The values at `x`.
+    pub fn value(&self, x: T) -> [T; K] {
+        let (mut v, mut c) = ([T::ZERO; K], T::ONE);
+        for (top, &x0) in self.top.iter().zip(&self.x) {
+            for (v, &top) in v.iter_mut().zip(top) { *v = *v + top * c; }
+            c = c * (x - x0);
+        }
+        v
+    }
+
+    /// The values and the first `D - 1` derivatives at `x`. The last bits of the values are the same as those of [`FieldHermite::value`].
+    pub fn derivatives<const D: usize>(&self, x: T) -> [[T; K]; D] {
+        let mut v = [[T::ZERO; K]; D];
+        let mut c: [T; D] = from_fn(|j| if j == 0 { T::ONE } else { T::ZERO });
+        for (top, &x0) in self.top.iter().zip(&self.x) {
+            let dx = x - x0;
+            for j in (0..D).rev() {
+                for (v, &top) in v[j].iter_mut().zip(top) { *v = *v + top * c[j]; }
+                c[j] = c[j] * dx;
+                if j > 0 { c[j] = c[j] + T::from(j as f64) * c[j - 1]; }
+            }
         }
         v
     }

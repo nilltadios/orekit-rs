@@ -8,6 +8,7 @@ mod eckstein_hechler;
 pub mod averaged;
 pub mod glonass;
 pub mod intelsat;
+pub mod flight;
 pub mod partials;
 pub use brouwer_lyddane::BrouwerLyddane;
 pub use eckstein_hechler::{Circular, EcksteinHechler};
@@ -47,6 +48,8 @@ pub enum Rejected {
     EccentricLatitude,
     /// A matrix that has to be inverted is singular.
     Singular,
+    /// The state cannot be changed, or there are no matrices.
+    Fixed,
 }
 
 /// States (x, y, z, vx, vy, vz) by formula.

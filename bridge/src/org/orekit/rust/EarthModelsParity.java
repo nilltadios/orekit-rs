@@ -45,9 +45,16 @@ public final class EarthModelsParity {
 
     static double[] delays(TroposphericDelay d) { return new double[] {d.getZh(), d.getZw(), d.getSh(), d.getSw()}; }
 
-    static void itu(Path folder, int n) throws IOException {
+    /** Of the repository of Orekit. */
+    static byte[][] ituFiles(Path repo) throws IOException {
         byte[][] files = new byte[RustEarthModels.Itu.FILES.length][];
-        for (int i = 0; i < files.length; i++) files[i] = Files.readAllBytes(folder.resolve(RustEarthModels.Itu.FILES[i]));
+        for (int i = 0; i < files.length; i++) files[i] = Files.readAllBytes(repo.resolve("src/main/resources/assets/org/orekit/ITU-R-P.834").resolve(RustEarthModels.Itu.FILES[i]));
+        return files;
+    }
+
+    static Path table(Path repo) { return repo.resolve("src/test/resources/atmosphere/tropospheric-delay.txt"); }
+
+    static void itu(byte[][] files, int n) throws IOException {
         GeodeticPoint[] points = c.points(n, -400, 9000);
         for (int i = 0; i < n; i++) {
             // lines of the grids, and places close to them
@@ -265,8 +272,8 @@ public final class EarthModelsParity {
         c = new EnvironmentCheck(args.length > 1 ? Long.parseLong(args[1]) : 834);
         context = new RustContext(data);
         OneAxisEllipsoid earth = new OneAxisEllipsoid(AE, F, new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF"));
-        itu(repo.resolve("src/main/resources/assets/org/orekit/ITU-R-P.834"), n);
-        tables(atmosphere.resolve("tropospheric-delay.txt"), n);
+        itu(ituFiles(repo), n);
+        tables(table(repo), n);
         ionosphere(earth, n);
         byte[] january = Files.readAllBytes(atmosphere.resolve("Jan2011F10.txt")), december = Files.readAllBytes(atmosphere.resolve("Dec2010F10.txt")), november = Files.readAllBytes(atmosphere.resolve("Nov2010F10.txt")),
             october = Files.readAllBytes(resources.resolve("orbit-determination/W3B/Oct2010F10.txt"));

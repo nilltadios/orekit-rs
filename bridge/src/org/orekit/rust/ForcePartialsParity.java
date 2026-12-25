@@ -35,6 +35,9 @@ import static org.orekit.rust.ForceParity.*;
 public final class ForcePartialsParity {
     private static final int SAMPLES = 6;
 
+    /** Not the sign of zeros: where the derivatives of a force are zero, those of Orekit are often negative zeros. */
+    static boolean differ(double x, double y) { return x != y && !(Double.isNaN(x) && Double.isNaN(y)); }
+
     /** What Rust refuses is left out: shadows that turn with the Moon, and engines started by something else than dates. */
     static Both known(String kind, SplittableRandom r, Around w) {
         while (true) {
@@ -187,7 +190,7 @@ public final class ForcePartialsParity {
                         double a = k >= 6 && chosen.get(k - 6).equals("epoch") ? 0 : want[c].getPartialDerivative(k < 6 ? k : 6 + order.indexOf(chosen.get(k - 6))), b = got[i][0][k < 6 ? 6 * c + k : 18 + 3 * (k - 6) + c];
                         total++;
                         if (a == 0) zero++;
-                        if (!PartialsParity.differ(a, b)) continue;
+                        if (!differ(a, b)) continue;
                         if (wrong++ == 0) synchronized (bad) { if (bad[0] < 9000) {
                             System.out.printf("     %s %s, %s, state %d, component %d by %s: want %s got %s%n", kind, both.name(), law instanceof LofOffset ? "local " + RustManeuvers.Law.of(law) : law.getClass().getSimpleName(), i, c, k < 6 ? "coordinate " + k : chosen.get(k - 6), a, b); } }
                     }
@@ -317,7 +320,7 @@ public final class ForcePartialsParity {
                 double got = j >= 7 ? by.tangents()[0][size * k + j - 7] : k == 0 ? states.last()[0][j] : states.sampled()[0][k - 1][j];
                 int part = j < 7 ? 0 : j < 43 ? 1 : 2;
                 count[part]++;
-                if (PartialsParity.differ(want[k][j], got)) { wrong[part]++; if (first < 0) first = j; if (ONE >= 0) System.out.printf("row %d column %d: want %s got %s%n", k, j, want[k][j], got); }
+                if (differ(want[k][j], got)) { wrong[part]++; if (first < 0) first = j; if (ONE >= 0) System.out.printf("row %d column %d: want %s got %s%n", k, j, want[k][j], got); }
             }
             boolean differ = watched && !EventParity.settle(log).equals(EventParity.settle(events));
             synchronized (bad) {

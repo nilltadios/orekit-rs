@@ -152,4 +152,24 @@ mod tests {
             assert_eq!(order.iter().fold(0i64, |h, &v| h.wrapping_mul(31).wrapping_add(v as i64)), expected);
         }
     }
+
+    /// The same after every single key, for keys that collide often: two numbers of a generator, the second one times a power of two.
+    #[test]
+    fn order_is_that_of_java_after_every_key() {
+        for ([along, across, unit], count, expected) in [([32, 64, 64], 1042, -489897938012344869), ([256, 8, 1024], 1078, -2067430022358757881), ([8, 256, 16], 1060, 2251480279181982874), ([1000, 1, 1], 778, -8511252920823361743)] {
+            let (mut x, mut keys) = (1u64, Vec::new());
+            for _ in 0..1500 {
+                x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let i = (x >> 33) as i64 % along;
+                let key = i << 32 | (i ^ ((x >> 45) as i64 % across * unit)) & 0xffff;
+                if !keys.contains(&key) { keys.push(key); }
+            }
+            assert_eq!(keys.len(), count);
+            let found = (1..=count).fold(0i64, |all, n| {
+                let order = order(keys[..n].iter().copied());
+                all.wrapping_mul(31).wrapping_add(order.iter().fold(0i64, |h, &v| h.wrapping_mul(31).wrapping_add(v as i64)))
+            });
+            assert_eq!(found, expected);
+        }
+    }
 }

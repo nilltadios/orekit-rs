@@ -93,10 +93,12 @@ public final class RinexWriterParity {
     }
 
     static void observations(String name, String text, List<Double> versions) {
+        // the scales of the writer can be others than those of the reader
+        Own own = GnssFilesParity.own, other = own == null ? null : Own.random(R);
         RinexObservation java;
         String why = "";
         try { java = GnssFilesParity.Observations.java(text); } catch (RuntimeException e) { java = null; why = e.toString(); }
-        try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8))) {
+        try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, text.getBytes(StandardCharsets.UTF_8), own == null ? null : own.rust())) {
             if (java == null) { fail(name, "only Orekit cannot read it: " + why); return; }
             order(RinexObservationHeader.class.getSuperclass(), "mapTypeObs", java.getHeader(), systems(rust));
             order(RinexObservationHeader.class, "nbObsPerSat", java.getHeader(), rust.records().stream().filter(r -> r.getFirst().equals("count"))
@@ -112,12 +114,12 @@ public final class RinexWriterParity {
                 RinexObservation file = java;
                 both(name + " as version " + version, () -> {
                     StringBuilder out = new StringBuilder();
-                    try (RinexObservationWriter w = new RinexObservationWriter(out, "x")) {
+                    try (RinexObservationWriter w = other == null ? new RinexObservationWriter(out, "x") : new RinexObservationWriter(out, "x", other.scaleBuilder(), Own.SCALES)) {
                         if (clock.length > 0) w.setReceiverClockModel(new PolynomialClockModel(reference, "", clock));
                         w.writeCompleteFile(file);
                     }
                     return out.toString().getBytes(StandardCharsets.UTF_8);
-                }, () -> rust.write(ctx, reference, clock));
+                }, () -> rust.write(ctx, other == null ? null : other.rust(), reference, clock));
             }
         } catch (IOException e) { unread++; }
     }
@@ -125,7 +127,7 @@ public final class RinexWriterParity {
     static void clocks(String name, String text, List<Double> versions) {
         RinexClock java;
         try { java = GnssFilesParity.Clocks.java(text); } catch (RuntimeException e) { java = null; }
-        try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.CLOCKS, text.getBytes(StandardCharsets.UTF_8))) {
+        try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.CLOCKS, text.getBytes(StandardCharsets.UTF_8), GnssFilesParity.own == null ? null : GnssFilesParity.own.rust())) {
             if (java == null) { fail(name, "only Orekit cannot read it"); return; }
             order(RinexClockHeader.class, "systemObservationTypes", java.getHeader(), systems(rust));
             for (double version : versions) {
@@ -165,7 +167,8 @@ public final class RinexWriterParity {
         file.getComments().forEach(c -> r.add("comment", c.getLineNumber(), c.getText()));
         for (SystemTimeOffsetMessage m : file.getSystemTimeOffsets()) {
             notice(r, "time offset", m, m.getReferenceEpoch(), m.getTransmissionTime(), m.getA0(), m.getA1(), m.getA2());
-            r.add("time systems", m.getDefinedTimeSystem().getTwoLettersCode(), m.getReferenceTimeSystem().getTwoLettersCode(), m.getSbasId() == null ? "" : m.getSbasId(), m.getUtcId() == null ? "" : m.getUtcId().getId());
+            // none in a file that ends after the first line of the message
+            r.add("time systems", m.getDefinedTimeSystem() == null ? "" : m.getDefinedTimeSystem().getTwoLettersCode(), m.getReferenceTimeSystem() == null ? "" : m.getReferenceTimeSystem().getTwoLettersCode(), m.getSbasId() == null ? "" : m.getSbasId(), m.getUtcId() == null ? "" : m.getUtcId().getId());
         }
         for (EarthOrientationParameterMessage m : file.getEarthOrientationParameters())
             notice(r, "earth orientation", m, m.getReferenceEpoch(), m.getXp(), m.getXpDot(), m.getXpDotDot(), m.getYp(), m.getYpDot(), m.getYpDotDot(), m.getTransmissionTime(), m.getDut1(), m.getDut1Dot(), m.getDut1DotDot());
@@ -186,7 +189,8 @@ public final class RinexWriterParity {
     }
 
     static void notice(GnssFilesParity.Records r, String name, TypeSvMessage m, AbsoluteDate date, double... values) {
-        List<Object> all = new ArrayList<>(Arrays.asList(m.getSystem(), m.getPrn(), Objects.requireNonNullElse(m.getNavigationMessageType(), ""), Objects.requireNonNullElse(m.getNavigationMessageSubType(), ""), date));
+        List<Object> all = new ArrayList<>(Arrays.asList(m.getSystem(), m.getPrn(), Objects.requireNonNullElse(m.getNavigationMessageType(), ""), Objects.requireNonNullElse(m.getNavigationMessageSubType(), "")));
+        if (date == null) all.addAll(List.of("0", "-255")); else all.add(date);
         for (double v : values) all.add(v);
         r.add(name, all.toArray());
     }
@@ -268,7 +272,7 @@ public final class RinexWriterParity {
         } catch (IOException e) {
             unread++;
             // Orekit loses a last message without its last line, which may hold a week beyond all reason, too
-            if (java != null && !e.getMessage().endsWith("within a message") && !GnssParity.absurd(GnssParity.messages(java)) && !absurd(text + " \n")) fail(name, "only Rust cannot read it: " + e.getMessage());
+            if (java != null && !GnssParity.absurd(GnssParity.messages(java)) && !absurd(text + " \n")) fail(name, "only Rust cannot read it: " + e.getMessage());
         }
     }
 
@@ -285,6 +289,15 @@ public final class RinexWriterParity {
     static String day() {
         String zone = pick(List.of("UTC", "GPS", "LCL", "", "GMT"));
         int y = R.nextInt(1981, 2060), m = R.nextInt(1, 13), d = R.nextInt(1, 29), h = R.nextInt(24), min = R.nextInt(60), s = R.nextInt(60);
+        if (chance(6)) {
+            // other forms of dates, and years and seconds at limits
+            y = pick(List.of(1979, 1980, 1981, 1999, 2000, 2079, 2080, y));
+            if (chance(3)) s = R.nextInt(58, 64);
+            zone = pick(List.of("UTC", "GPS", "GLO", "GAL", "BDT", "QZS", "IRN", "TAI", "XYZ", ""));
+            String month = Month.getMonth(m).getCapitalizedAbbreviation();
+            return pick(List.of("%1$04d-%2$02d-%3$02d", "%1$04d%2$02d-%3$02d", "%1$04d-%2$02d%3$02d", "%1$04d%2$02d%3$02d", "%4$02d/%2$02d/%3$02d", "%3$02d-%5$s-%1$04d", "%3$d-%5$s-%4$02d", "%3$02d-%5$s-%6$03d", "%1$04d %5$s %3$d", "%1$04d-%5$s-%3$02d", "%1$04d%2$01d-%3$02d"))
+                .formatted(y, m, d, y % 100, month, R.nextInt(98, 103)) + String.format(pick(List.of(" %02d%02d%02d %s", " %02d:%02d:%02d %s")), h, min, s, zone);
+        }
         return chance(12) ? word(20) : chance(2) ? String.format("%04d%02d%02d %02d%02d%02d %s", y, m, d, h, min, s, zone)
             : String.format("%02d-%s-%02d %02d:%02d %s", d, Month.getMonth(m).getCapitalizedAbbreviation(), y % 100, h, min, zone);
     }
@@ -302,18 +315,38 @@ public final class RinexWriterParity {
 
     static String xyz(double size) { return String.format("%14.4f%14.4f%14.4f", R.nextDouble(-size, size), chance(6) ? 0.0 : R.nextDouble(-size, size), R.nextDouble(-size, size)); }
 
+    /** An event record. Orekit looks at none of its lines, so that new types or scale factors in it, which the format allows there, must not change how the epochs after it are read. */
+    static String event(boolean old, List<Character> systems) {
+        int n = R.nextInt(1, 5);
+        StringBuilder s = new StringBuilder((old ? " ".repeat(28) : ">" + " ".repeat(30)) + pick(List.of(2, 3, 4, 4, 5)) + String.format("%3d", n) + "\n");
+        for (int i = 0; i < n; i++) {
+            char c = pick(systems);
+            s.append(switch (R.nextInt(old ? 4 : 5)) {
+                case 0 -> line(old ? "event" : c + "01", "COMMENT");
+                case 1 -> old ? line("     2    L2    C1", "# / TYPES OF OBSERV") : line(c + "    2 S1C C1C", "SYS / # / OBS TYPES");
+                case 2 -> old ? line("   100     0", "OBS SCALE FACTOR") : line(c + "  100", "SYS / SCALE FACTOR");
+                case 3 -> old ? line("     1", "RCV CLOCK OFFS APPL") : line(c + " C1C  0.25000", "SYS / PHASE SHIFT");
+                // in version 3 a line that does not start like that of a satellite is an error in Orekit
+                default -> chance(20) ? line("     1", "RCV CLOCK OFFS APPL") : line(c + "", "END OF HEADER");
+            });
+        }
+        return s.toString();
+    }
+
     /** An observation file with most lines that a header can have. */
     static String randomObservations() {
         double version = pick(OBSERVATION_VERSIONS);
         boolean old = version < 3;
-        List<Character> systems = new ArrayList<>(List.of('G', 'R', 'E', 'C', 'J', 'S', 'I'));
+        Own own = GnssFilesParity.own;
+        List<Character> systems = new ArrayList<>(own != null ? Own.LETTERS : List.of('G', 'R', 'E', 'C', 'J', 'S', 'I'));
         Collections.shuffle(systems, new Random(R.nextLong()));
         char system = chance(2) ? 'M' : systems.getFirst();
         systems = systems.subList(0, system != 'M' ? 1 : R.nextInt(1, 8));
         TimeScales scales = TimeScalesFactory.getTimeScales();
-        String scaleName = switch (system) { case 'M', 'S' -> pick(List.of("GPS", "GLO", "BDT", "GAL")); case 'R' -> "GLO"; case 'C' -> "BDT"; default -> "GPS"; };
+        String scaleName = switch (system) { case 'M', 'S' -> pick(List.of("GPS", "GLO", "BDT", "GAL", "QZS", "IRN")); case 'R' -> "GLO"; case 'C' -> "BDT"; case 'E' -> pick(List.of("GPS", "GAL")); case 'J' -> pick(List.of("GPS", "QZS")); case 'I' -> pick(List.of("GPS", "IRN")); default -> "GPS"; };
+        if (own != null) scaleName = pick(List.of("GPS", "GLO", "XYZ", "   ", "GPS", "XYZ").subList(0, system == 'M' ? 5 : 6));
         TimeScale scale = scaleName.equals("GLO") ? scales.getGLONASS() : scaleName.equals("BDT") ? scales.getBDT() : scales.getGPS();
-        AbsoluteDate start = chance(4) ? new AbsoluteDate(2016, 12, 31, 23, 59, 30.0, scales.getUTC()).shiftedBy(chance(2) ? -10800 : 0) : new AbsoluteDate(R.nextInt(1995, 2030), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, chance(4) ? 59 : R.nextInt(60), scales.getGPS());
+        AbsoluteDate start = chance(4) ? new AbsoluteDate(2016, 12, 31, 23, 59, 30.0, scales.getUTC()).shiftedBy(chance(2) ? -10800 : 0) : new AbsoluteDate(chance(old ? 3 : 8) ? pick(List.of(1980, 1980, 1981, 1999, 2000, 2079)) : R.nextInt(1995, 2030), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, chance(4) ? 59 : R.nextInt(60), scales.getGPS());
         double interval = pick(List.of(1.0, 30.0, 0.1, 15.0));
         int epochs = R.nextInt(1, 6);
         StringBuilder s = new StringBuilder();
@@ -332,7 +365,7 @@ public final class RinexWriterParity {
         if (chance(3)) h.add(line(xyz(1), "ANTENNA: B.SIGHT XYZ"));
         if (chance(3)) h.add(line(xyz(1), "CENTER OF MASS: XYZ"));
         if (!old) {
-            if (chance(3)) h.add(line(String.format("%c %3s%9.4f%14.4f%14.4f", systems.getFirst(), pick(TYPES.get(systems.getFirst())), R.nextDouble(-1, 1), R.nextDouble(-1, 1), R.nextDouble(-1, 1)), "ANTENNA: PHASECENTER"));
+            if (chance(3)) h.add(line(String.format("%c %3s%9.4f%14.4f%14.4f", systems.getFirst(), pick(types(systems.getFirst())), R.nextDouble(-1, 1), R.nextDouble(-1, 1), R.nextDouble(-1, 1)), "ANTENNA: PHASECENTER"));
             if (chance(3)) h.add(line(String.format("%14.4f", R.nextDouble(-360, 360)), "ANTENNA: ZERODIR AZI"));
             if (chance(3)) h.add(line(xyz(1), "ANTENNA: ZERODIR XYZ"));
             if (chance(2)) h.add(line(pick(List.of("DBHZ", "")), "SIGNAL STRENGTH UNIT"));
@@ -353,37 +386,37 @@ public final class RinexWriterParity {
         if (chance(2)) h.add(line(String.format(Locale.US, "%10.3f", interval), "INTERVAL"));
         if (chance(2)) h.add(line(String.format("%6d", R.nextInt(2)), "RCV CLOCK OFFS APPL"));
         if (chance(2)) h.add(line(String.format("%6d%6d%6d%6d", R.nextInt(30), R.nextInt(30), R.nextInt(3000), R.nextInt(8)), "LEAP SECONDS"));
-        if (chance(3)) h.add(line(String.format("%6d", R.nextInt(60, 90)), "# OF SATELLITES"));
+        if (chance(3)) h.add(line(String.format("%6d", chance(4) ? -1 : R.nextInt(60, 90)), "# OF SATELLITES"));
         Collections.shuffle(h, new Random(R.nextLong()));
         // the first program line stays, since the format is that of the version
         Map<Character, List<String>> types = new LinkedHashMap<>();
         if (old) {
-            List<String> own = new ArrayList<>(OLD);
-            Collections.shuffle(own, new Random(R.nextLong()));
-            own = own.subList(0, R.nextInt(1, own.size()));
-            types.put(system, own);
-            StringBuilder b = new StringBuilder(String.format("%6d", own.size()));
-            for (int i = 0; i < own.size(); i++) { if (i > 0 && i % 9 == 0) b.append('\n').append("      "); b.append(String.format("%6s", own.get(i))); }
+            List<String> listed = new ArrayList<>(own != null ? own.names(true) : OLD);
+            Collections.shuffle(listed, new Random(R.nextLong()));
+            listed = listed.subList(0, R.nextInt(1, listed.size()));
+            types.put(system, listed);
+            StringBuilder b = new StringBuilder(String.format("%6d", listed.size()));
+            for (int i = 0; i < listed.size(); i++) { if (i > 0 && i % 9 == 0) b.append('\n').append("      "); b.append(String.format("%6s", listed.get(i))); }
             for (String l : b.toString().split("\n")) h.add(line(l, "# / TYPES OF OBSERV"));
-            if (chance(2)) h.add(line(String.format("%6d%6d%6s", pick(List.of(1, 10, 100, 1000)), 1, own.getFirst()), "OBS SCALE FACTOR"));
+            if (chance(2)) h.add(line(String.format("%6d%6d%6s", pick(List.of(1, 10, 100, 1000, 0, -1)), 1, listed.getFirst()), "OBS SCALE FACTOR"));
         } else for (char c : systems) {
-            List<String> own = new ArrayList<>(TYPES.get(c));
-            Collections.shuffle(own, new Random(R.nextLong()));
-            own = own.subList(0, R.nextInt(1, own.size() + 1));
-            types.put(c, own);
-            StringBuilder b = new StringBuilder(String.format("%c  %3d", c, own.size()));
-            for (int i = 0; i < own.size(); i++) { if (i > 0 && i % 13 == 0) b.append('\n').append("      "); b.append(" ").append(own.get(i)); }
+            List<String> listed = new ArrayList<>(types(c));
+            Collections.shuffle(listed, new Random(R.nextLong()));
+            listed = listed.subList(0, R.nextInt(1, listed.size() + 1));
+            types.put(c, listed);
+            StringBuilder b = new StringBuilder(String.format("%c  %3d", c, listed.size()));
+            for (int i = 0; i < listed.size(); i++) { if (i > 0 && i % 13 == 0) b.append('\n').append("      "); b.append(" ").append(listed.get(i)); }
             for (String l : b.toString().split("\n")) h.add(line(l, "SYS / # / OBS TYPES"));
         }
         if (!old) for (char c : systems) {
-            List<String> own = types.get(c);
+            List<String> listed = types.get(c);
             for (int n = R.nextInt(3); n > 0; n--) {
-                int k = R.nextInt(Math.min(own.size(), 12) + 1);
-                h.add(line(String.format("%c %4d  %2s%s", c, pick(List.of(1, 10, 100, 1000)), k == 0 ? "" : k, k == 0 ? "" : " " + String.join(" ", own.subList(0, k))), "SYS / SCALE FACTOR"));
+                int k = chance(4) ? Math.min(listed.size(), 12) : R.nextInt(Math.min(listed.size(), 12) + 1);
+                h.add(line(String.format("%c %4d  %2s%s", c, pick(List.of(1, 10, 100, 1000)), k == 0 ? "" : k, k == 0 ? "" : " " + String.join(" ", listed.subList(0, k))), "SYS / SCALE FACTOR"));
             }
             if (chance(3)) {
                 int k = R.nextInt(23);
-                StringBuilder b = new StringBuilder(String.format("%c %s %8.5f  %2s", c, chance(20) ? "   " : own.getFirst(), R.nextDouble(-1, 1), k == 0 ? "" : k));
+                StringBuilder b = new StringBuilder(String.format("%c %s %8.5f  %2s", c, chance(20) ? "   " : own != null && chance(4) ? pick(own.names(true)) + " " : listed.getFirst(), R.nextDouble(-1, 1), k == 0 ? "" : k));
                 for (int i = 0; i < k; i++) { if (i > 0 && i % 10 == 0) b.append('\n').append(" ".repeat(18)); b.append(String.format(" %c%02d", c, i + 1)); }
                 for (String l : b.toString().split("\n")) h.add(line(l, "SYS / PHASE SHIFT"));
             }
@@ -395,9 +428,12 @@ public final class RinexWriterParity {
             for (String l : b.toString().split("\n")) h.add(line(l, "PRN / # OF OBS"));
         }
         String place = "  %4d  %4d  %4d  %4d  %4d%13.7f     " + scaleName;
-        h.add(line(date(start, scale, place), "TIME OF FIRST OBS"));
+        // now and then the last date is the first one
         AbsoluteDate end = start.shiftedBy(interval * epochs);
-        if (chance(2)) h.add(line(date(end, scale, place), "TIME OF LAST OBS"));
+        boolean turned = chance(30);
+        h.add(line(date(turned ? end : start, scale, place), "TIME OF FIRST OBS"));
+        if (turned) h.add(line(date(start, scale, place), "TIME OF LAST OBS"));
+        else if (chance(2)) h.add(line(date(end, scale, place), "TIME OF LAST OBS"));
         for (int n = R.nextInt(4); n > 0; n--) h.add(R.nextInt(h.size() + 1), "");
         for (String l : h) s.append(l.isEmpty() ? line(word(60), "COMMENT") : l);
         s.append(line("", "END OF HEADER"));
@@ -405,14 +441,15 @@ public final class RinexWriterParity {
         double drift = 0;
         for (int k = 0; k < epochs; k++) {
             // near the end of a second, a minute, or in the middle
-            double inside = chance(3) ? 0 : pick(List.of(1e-7, 0.5, 0.999, 3e-7, 0.9999999));
-            AbsoluteDate date = start.shiftedBy(interval * k + (inside < 0.01 * interval ? inside : 0));
+            double inside = chance(3) ? 0 : pick(List.of(1e-7, 0.5, 0.999, 3e-7, 0.9999999, 2e-6, 1e-4));
+            // one interval back from time to time
+            AbsoluteDate date = start.shiftedBy(interval * (k > 1 && chance(9) ? k - 2 : k) + (inside < 0.01 * interval ? inside : 0));
             double offset = chance(2) ? 0 : R.nextDouble(-1e-3, 1e-3) * (chance(4) ? 1e-7 : 1);
             // the same date again, with almost the same offset of the clock
             if (previous != null && chance(5)) { date = previous; offset = drift + pick(List.of(0.0, 2e-9, -7e-9, 2e-8)); }
             previous = date;
             drift = offset;
-            if (chance(6)) s.append(old ? "                            4  1\n" : ">                              4  1\n").append(line(old ? "event" : pick(systems) + "01", "COMMENT"));
+            if (chance(6)) s.append(event(old, systems));
             List<String> satellites = new ArrayList<>();
             for (int n = R.nextInt(1, 30); n > 0; n--) satellites.add(String.format("%c%02d", pick(systems), n));
             int flag = chance(8) ? 1 : 0;
@@ -424,11 +461,13 @@ public final class RinexWriterParity {
                 }
                 if (satellites.size() <= 12 && offset != 0) s.append(" ".repeat(3 * (12 - satellites.size()))).append(String.format("%12.9f", offset));
                 s.append('\n');
-            } else s.append(date(date, scale, "> %04d %02d %02d %02d %02d%11.7f")).append(String.format("  %d%3d", flag, satellites.size())).append(offset == 0 ? "" : String.format("      %15.12f", offset)).append('\n');
+            } else s.append(date(date, scale, "> %04d %02d %02d %02d %02d%11.7f")).append(String.format("  %d%3d", flag, satellites.size())).append(offset == 0 ? "" : String.format("      %15.12f", offset))
+                // picoseconds of the date
+                .append(chance(4) ? (offset == 0 ? " ".repeat(21) : "") + String.format(" %5d", R.nextInt(100000)) : "").append('\n');
             for (String satellite : satellites) {
-                List<String> own = types.get(old ? system : satellite.charAt(0));
+                List<String> listed = types.get(old ? system : satellite.charAt(0));
                 StringBuilder b = new StringBuilder(old ? "" : satellite);
-                for (int i = 0; i < own.size(); i++) {
+                for (int i = 0; i < listed.size(); i++) {
                     if (old && i > 0 && i % 5 == 0) b.append('\n');
                     double size = pick(List.of(1.0, 60.0, 2.5e7, 1.4e8, 9e8));
                     b.append(chance(5) ? "              " : value(R.nextDouble(-size, size))).append(chance(2) ? " " : "" + R.nextInt(10)).append(chance(2) ? " " : "" + R.nextInt(10));
@@ -438,6 +477,9 @@ public final class RinexWriterParity {
         }
         return s.toString();
     }
+
+    /** The types of a system, or those that a program defines. */
+    static List<String> types(char system) { return GnssFilesParity.own != null ? GnssFilesParity.own.names(false) : TYPES.get(system); }
 
     static String oldDate(AbsoluteDate date, TimeScale scale) {
         String full = date(date, scale, "%04d %2d %2d %2d %2d%11.7f");
@@ -464,18 +506,21 @@ public final class RinexWriterParity {
         if (chance(3)) h.add(line(word(end), end, "STATION CLK REF"));
         if (chance(2)) h.add(line(String.format("%-3s  %-55s", word(3), word(55)), end, "ANALYSIS CENTER"));
         AbsoluteDate start = new AbsoluteDate(R.nextInt(1995, 2030), R.nextInt(1, 13), R.nextInt(1, 29), 23, 59, R.nextInt(60), TimeScalesFactory.getGPS());
-        String scaleName = pick(List.of("GPS", "UTC", "TAI", "GLO", "GAL", "BDT", "QZS", "IRN"));
+        String scaleName = GnssFilesParity.own != null ? pick(List.of("GPS", "PYR", "X", "")) : pick(List.of("GPS", "UTC", "TAI", "GLO", "GAL", "BDT", "QZS", "IRN"));
         List<String> body = new ArrayList<>();
-        if (version >= 3) h.add(line("   " + scaleName, end, "TIME SYSTEM ID"));
+        // without it, the system of the satellites says it
+        char only = pick(List.of('G', 'E', 'J', 'S'));
+        boolean one = version >= 3 && chance(8);
+        if (version >= 3 && !one) h.add(line("   " + scaleName, end, "TIME SYSTEM ID"));
         for (char c : List.of('G', 'E', 'R')) if (chance(2)) {
             int n = R.nextInt(1, 30), most = wide ? 14 : 13;
             StringBuilder b = new StringBuilder(String.format("%c  %3d", c, n));
-            for (int i = 0; i < n; i++) { if (i % most == 0) { if (i > 0) b.append("\n      "); if (wide) b.append("  "); } b.append(wide ? "" : " ").append(pick(TYPES.get(c))).append(wide ? " " : ""); }
+            for (int i = 0; i < n; i++) { if (i % most == 0) { if (i > 0) b.append("\n      "); if (wide) b.append("  "); } b.append(wide ? "" : " ").append(pick(types(c))).append(wide ? " " : ""); }
             for (String l : b.toString().split("\n")) h.add(line(l, end, "SYS / # / OBS TYPES"));
         }
         String place = "%04d %02d %02d %02d %02d%10.6f";
         for (int n = R.nextInt(4); n > 0; n--) {
-            AbsoluteDate a = start.shiftedBy(R.nextInt(5) * 1000.5), b = a.shiftedBy(R.nextInt(1, 5) * 1000.5);
+            AbsoluteDate a = start.shiftedBy(R.nextInt(5) * 1000.5), b = a.shiftedBy((chance(20) ? 0 : R.nextInt(1, 5)) * 1000.5);
             int k = R.nextInt(1, 4);
             h.add(line(String.format("%6d", k) + (chance(4) ? "" : " " + date(a, TimeScalesFactory.getGPS(), place) + gap + date(b, TimeScalesFactory.getGPS(), place)), end, "# OF CLK REF"));
             for (int i = 0; i < k; i++) h.add(line(String.format(wide ? "%-9s %-20s               %s" : "%-4s %-20s               %s", word(4), word(20), chance(3) ? "" : number()), end, "ANALYSIS CLK REF"));
@@ -483,7 +528,7 @@ public final class RinexWriterParity {
         List<String> names = new ArrayList<>();
         int n = R.nextInt(6);
         if (n > 0) {
-            h.add(line(String.format("%6d    IGS%02d", n, pick(List.of(5, 8, 14))), end, "# OF SOLN STA / TRF"));
+            h.add(line(String.format("%6d    %s%02d", n, chance(3) ? pick(List.of("IER", "ITR", "ITRF", "IGS", "IGB", "IGC", "SLR", "XYZ")) : "IGS", chance(3) ? pick(List.of(87, 88, 89, 90, 91, 95, 97, 0, 20)) : pick(List.of(5, 8, 14))), end, "# OF SOLN STA / TRF"));
             for (int i = 0; i < n; i++) {
                 String name = "ST" + (char) ('A' + i) + R.nextInt(10) + (wide && chance(2) ? "00XYZ" : "");
                 names.add("AR " + name);
@@ -495,7 +540,7 @@ public final class RinexWriterParity {
         StringBuilder list = new StringBuilder();
         for (int i = 0; i < n; i++) {
             if (i > 0 && i % (wide ? 16 : 15) == 0) list.append('\n');
-            String name = String.format("%c%02d", version < 3 ? 'G' : pick(List.of('G', 'E', 'J', 'S')), i + 1);
+            String name = String.format("%c%02d", version < 3 ? 'G' : one ? only : pick(List.of('G', 'E', 'J', 'S')), i + 1);
             if (chance(3)) names.add("AS " + name);
             list.append(name).append(' ');
         }
@@ -523,7 +568,7 @@ public final class RinexWriterParity {
         Map.entry("CNV2", List.of("ddii", "iidi", "dddd", "dd", "t_i")), Map.entry("INAV", List.of("diw", "dddd", "t")), Map.entry("D1", List.of("d_w_", "didd", "ti")), Map.entry("C CNV1", List.of("ddot", "iiii", "d_dd", "iiii", "t__i")),
         Map.entry("C CNV2", List.of("ddot", "iiii", "_ddd", "iiii", "t__i")), Map.entry("C CNV3", List.of("ddot", "iiii", "iiii", "t")), Map.entry("L1NV", List.of("dd_i", "iidd", "dddd", "t")));
     static final Map<Character, List<String>> MESSAGES = Map.of('G', List.of("LNAV", "CNAV", "CNV2"), 'J', List.of("LNAV", "CNAV", "CNV2"), 'I', List.of("LNAV", "L1NV"), 'E', List.of("INAV", "FNAV"), 'C', List.of("D1", "D2", "CNV1", "CNV2", "CNV3"),
-        'R', List.of("FDMA"), 'S', List.of("SBAS"));
+        'R', List.of("FDMA", "L1OC", "L3OC"), 'S', List.of("SBAS"));
     /** Messages about the whole system from version 4 on: record, type, variant, and their lines, the first after the date. */
     static final List<List<String>> NOTICES = List.of(List.of("STO", "LNAV", "", "x", "tddd"), List.of("STO", "D1D2", "", "x", "tddd"), List.of("EOP", "CNVX", "", "ddd", "_ddd", "tddd"), List.of("ION", "LNAV", "", "ddd", "dddd", "da"),
         List.of("ION", "CNVX", "", "ddd", "dddd", "dd"), List.of("ION", "D1D2", "WIDE", "ddd", "dddd", "da"), List.of("ION", "CNVX", "JAPN", "ddd", "dddd", "da"), List.of("ION", "IFNV", "", "ddd", "i"), List.of("ION", "L1NV", "KLOB", "f", "dddd", "dddd", "dddd"),
@@ -533,7 +578,7 @@ public final class RinexWriterParity {
         return switch (kind) {
             case 'd' -> number();
             case '_' -> " ".repeat(19);
-            default -> chance(30) ? " ".repeat(19) : String.format("%19.12e", switch (kind) { case 'u' -> R.nextInt(17); case 'o' -> chance(9) ? 5 : R.nextInt(4); case 'a', '1' -> R.nextInt(chance(9) ? 3 : 2); case 'w' -> week; case 't' -> seconds; case 'f' -> R.nextInt(300) + R.nextInt(10) / 10.0; default -> R.nextInt(300); } * 1.0);
+            default -> chance(30) ? " ".repeat(19) : String.format("%19.12e", switch (kind) { case 'u' -> R.nextInt(17); case 'o' -> chance(9) ? pick(List.of(4, 5)) : R.nextInt(4); case 'a', '1' -> R.nextInt(chance(9) ? 3 : 2); case 'w' -> week; case 't' -> seconds; case 'f' -> R.nextInt(300) + R.nextInt(10) / 10.0; default -> R.nextInt(300) + (chance(20) ? R.nextInt(10) / 10.0 : 0); } * 1.0);
         };
     }
 
@@ -565,7 +610,8 @@ public final class RinexWriterParity {
                 Object[] a = four.get(), b = four.get();
                 if (type.equals("GAL")) h.add(line(String.format("GAL  %12.4e%12.4e%12.4e            %s", a[0], a[1], a[2], mark), "IONOSPHERIC CORR"));
                 else h.add(line(type + "A " + String.format(small, a) + mark, "IONOSPHERIC CORR") + line(type + "B " + String.format(small, b) + mark, "IONOSPHERIC CORR"));
-                h.add(line(String.format("%-4s %17.10e%16.9e%7d %4d %5s %2d", pick(List.of("GAUT", "GPUT", "GLUT", "BDGP", "XX")), R.nextDouble(-1e-8, 1e-8), R.nextDouble(-1e-14, 1e-14), R.nextInt(604800), now.getWeekNumber(), pick(List.of("", "G12", "EGNOS")), R.nextInt(10)), "TIME SYSTEM CORR"));
+                if (chance(20)) h.add(line("  " + String.format(small, a), "ION ALPHA"));
+                h.add(line(String.format("%-4s %17.10e%16.9e%7d %4d %5s%c%2d", pick(List.of("GAUT", "GPUT", "GLUT", "BDGP", "XX")), R.nextDouble(-1e-8, 1e-8), R.nextDouble(-1e-14, 1e-14), R.nextInt(604800), now.getWeekNumber(), pick(List.of("", "G12", "EGNOS")), chance(9) ? '1' : ' ', R.nextInt(10)), "TIME SYSTEM CORR"));
             } else h.add(line(chance(3) ? String.format("%9d", R.nextInt(100)) : word(60), pick(List.of("MERGED FILE", "DOI", "LICENSE OF USE", "STATION INFORMATION"))));
         }
         // lines that hold an integer must have one
@@ -597,17 +643,23 @@ public final class RinexWriterParity {
                 s.append(String.format("> %s %c%02d %-4s %s", n.get(0), c, prn, type, variant).stripTrailing()).append('\n');
                 for (int i = 3; i < n.size(); i++) {
                     String start = i > 3 ? "    " : "    " + at;
-                    if (n.get(i).equals("x")) s.append(start).append(String.format(" %s%s               %-18s %s", pick(List.of("GP", "GL", "GA", "UT", "QZ", "BD", "IR", "SB")), pick(List.of("UT", "GP")), chance(2) ? "" : pick(List.of("WAAS", "A_SBAS", "SPAN")),
+                    if (n.get(i).equals("x")) s.append(start).append(String.format(" %s%s               %-18s %s", pick(List.of("GP", "GL", "GA", "UT", "QZ", "BD", "IR", "SB")), pick(List.of("UT", "GP")), chance(2) ? "" : pick(List.of("WAAS", "EGNOS", "MSAS", "GAGAN", "SDCM", "BDSBAS", "SACCSA", "KASS", "A_SBAS", "SPAN", "ASBAS")),
                         chance(3) ? "" : pick(List.of("UTC(USNO)", "UTC(SU)", "UTCGAL", "UTC(NTSC)", "UTC(NICT)", "UTC(CRL)", "UTC(NIST)", "UTC(NPLI)", "UTCIRN", "UTC(OP)"))).stripTrailing()).append('\n');
                     else s.append(start).append(fields(n.get(i), week, seconds)).append('\n');
                 }
                 continue;
             }
             String type = version >= 4 ? pick(MESSAGES.get(c)) : MESSAGES.get(c).getFirst();
-            if (version >= 4) s.append(String.format("> EPH %c%02d %s%n", c, prn, type));
+            // a message without a name is the same as in version 3
+            if (version >= 4) s.append(String.format("> EPH %c%02d", c, prn)).append(type.equals(MESSAGES.get(c).getFirst()) && chance(5) ? " ".repeat(R.nextInt(5)) : " " + type).append('\n');
             if (old && (c == 'G' || c == 'R')) {
                 s.append(String.format("%2d %02d %2d %2d %2d %2d%5.1f", prn, t.getDate().getYear() % 100, t.getDate().getMonth(), t.getDate().getDay(), t.getTime().getHour(), t.getTime().getMinute(), chance(3) ? R.nextInt(chance(3) ? 594 : 0, 600) / 10.0 : second)).append(fields("ddd", 0, 0)).append('\n');
             } else s.append(old ? String.format("%2d  ", prn) : String.format("%c%02d ", c, prn)).append(at).append(old ? fields("ddd", 0, 0).substring(1) : fields(c == 'S' ? "ddt" : "ddd", week, seconds)).append('\n');
+            if (c == 'R' && !type.equals("FDMA")) {
+                // read by nobody
+                for (int i = 0; i < 8; i++) s.append(indent).append(fields("dddd", 0, 0)).append('\n');
+                continue;
+            }
             if (c == 'R' || c == 'S') {
                 for (int i = 0; i < 3; i++) s.append(indent).append(String.format("%19.12e%19.12e%19.12e", R.nextDouble(-3e4, 3e4), R.nextDouble(-4, 4), R.nextInt(-3, 4) * 9.31322574615e-10)).append(field(c == 'R' && i == 2 || chance(2) ? 'i' : 'd', 0, 0)).append('\n');
                 if (c == 'R' && version > 3.045 && !chance(5)) s.append(indent).append(fields("iddi", 0, 0)).append('\n');
@@ -616,12 +668,19 @@ public final class RinexWriterParity {
             Function<Double, String> f = x -> String.format("%19.12e", x);
             List<String> later = LATER.getOrDefault(c + " " + type, LATER.get(type.equals("FNAV") ? "INAV" : type.equals("D2") ? "D1" : type));
             s.append(indent).append(field(later.getFirst().startsWith("dd") ? 'd' : 'i', 0, 0)).append(fields("dd", 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append('\n');
-            s.append(indent).append(field('d', 0, 0)).append(f.apply(R.nextDouble(0, 0.1))).append(field('d', 0, 0)).append(f.apply(R.nextDouble(5000, 6500))).append('\n');
+            // now and then an orbit outside of the limits of Orekit, which moves it to them after the fourth line, or where the file ends
+            s.append(indent).append(field('d', 0, 0)).append(f.apply(chance(50) ? -0.01 : R.nextDouble(0, 0.1))).append(field('d', 0, 0)).append(f.apply(chance(50) ? 2000 : R.nextDouble(5000, 6500))).append('\n');
             s.append(indent).append(f.apply(seconds)).append(field('d', 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append(field('d', 0, 0)).append('\n');
             s.append(indent).append(f.apply(R.nextDouble(0, 3))).append(field('d', 0, 0)).append(f.apply(R.nextDouble(-3, 3))).append(field('d', 0, 0)).append('\n');
             for (String kinds : later) s.append(indent).append(fields(kinds, week, seconds)).append('\n');
         }
         return s.toString();
+    }
+
+    /** A file that ends early, mostly after a line. */
+    static String cut(String text) {
+        int start = text.indexOf("END OF HEADER"), at = R.nextInt(start, text.length() + 1);
+        return text.substring(0, chance(4) ? at : text.indexOf('\n', Math.min(at, text.length() - 1)) + 1);
     }
 
     /** A file with one character, or one line, changed. */
@@ -721,6 +780,11 @@ public final class RinexWriterParity {
         reportFiles("observation files", 20);
         for (int i = 0; i < rounds; i++) observations("random observations " + i, randomObservations(), List.of(pick(OBSERVATION_VERSIONS), pick(OBSERVATION_VERSIONS)));
         reportFiles("random observation files", rounds / 2);
+        for (int i = 0; i < rounds; i++) { GnssFilesParity.own = Own.random(R); observations("observations with own types " + i, randomObservations(), List.of(pick(OBSERVATION_VERSIONS), pick(OBSERVATION_VERSIONS))); }
+        reportFiles("random observation files with types and scales of a program", rounds / 4);
+        for (int i = 0; i < rounds; i++) { GnssFilesParity.own = Own.random(R); clocks("clocks with own types " + i, randomClocks(), List.of(pick(CLOCK_VERSIONS), pick(CLOCK_VERSIONS))); }
+        GnssFilesParity.own = null;
+        reportFiles("random clock files with types and scales of a program", rounds / 4);
         for (Path file : GnssFilesParity.find("gnss/clock/*")) clocks(file.getFileName().toString(), GnssFilesParity.text(file), CLOCK_VERSIONS);
         reportFiles("clock files", 10);
         for (int i = 0; i < rounds; i++) clocks("random clocks " + i, randomClocks(), List.of(pick(CLOCK_VERSIONS), pick(CLOCK_VERSIONS)));
@@ -738,6 +802,9 @@ public final class RinexWriterParity {
             navigation("random navigation " + i + " damaged", damage(text), List.of(pick(NAVIGATION_VERSIONS)));
         }
         reportFiles("random navigation files", rounds / 2);
+        // short ones, so that many end within the message that is of interest
+        for (int i = 0; i < 4 * rounds; i++) navigation("random navigation " + i + " cut", cut(randomNavigation()), List.of(pick(NAVIGATION_VERSIONS)));
+        reportFiles("random navigation files that end early", rounds / 2);
         GnssFilesParity.report("contents of navigation files without orbits");
         GnssParity.report("messages of navigation files");
         failures += GnssFilesParity.failures + GnssParity.failures;

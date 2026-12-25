@@ -37,7 +37,7 @@ record Moving(StationDisplacement java, Move rust) {
     }
 
     /** Orekit reads the files again for each call. */
-    private static synchronized EOPHistory turning() {
+    static synchronized EOPHistory turning() {
         if (turning == null) turning = FramesFactory.getEOPHistory(IERS, true);
         return turning;
     }
@@ -67,16 +67,52 @@ record Moving(StationDisplacement java, Move rust) {
                     map.addValidAfter(motions.stream().filter(m -> onlyLast ? m.getEarthquakeDate().equals(d) : m.getEarthquakeDate().isBeforeOrEqualTo(d)).toList(), d, false);
                 return new Moving(new PostSeismicDeformation(station, map), Move.earthquakes(motions, onlyLast, station));
             }
-            case 2 -> {
-                double radius = Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, sun = Constants.JPL_SSD_SUN_EARTH_PLUS_MOON_MASS_RATIO, moon = Constants.JPL_SSD_EARTH_MOON_MASS_RATIO;
-                boolean remove = r.nextBoolean();
-                return new Moving(new TidalDisplacement(radius, sun, moon, CelestialBodyFactory.getSun(), CelestialBodyFactory.getMoon(), IERS, remove), Move.tides(bodies, radius, sun, moon, remove));
-            }
+            case 2 -> { return tides(r.nextBoolean()); }
             default -> {
                 int site = r.nextInt(sites.length);
                 return new Moving(sites[site], Move.ocean(ocean, site));
             }
         }
+    }
+
+    static Moving tides(boolean remove) {
+        double radius = Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, sun = Constants.JPL_SSD_SUN_EARTH_PLUS_MOON_MASS_RATIO, moon = Constants.JPL_SSD_EARTH_MOON_MASS_RATIO;
+        return new Moving(new TidalDisplacement(radius, sun, moon, CelestialBodyFactory.getSun(), CelestialBodyFactory.getMoon(), IERS, remove), Move.tides(bodies, radius, sun, moon, remove));
+    }
+
+    /** Within two days of the first or the last date for which the orientation of the Earth is known. */
+    static AbsoluteDate edge(SplittableRandom r) { return (r.nextBoolean() ? turning().getStartDate() : turning().getEndDate()).shiftedBy(4 * 86400 * (r.nextDouble() - 0.5)); }
+
+    /** The same without tides, for dates that {@link #open} has no bodies for. */
+    static List<Moving> withoutTides(List<Moving> moves) { return moves == null ? null : moves.stream().filter(m -> !(m.java instanceof TidalDisplacement)).toList(); }
+
+    /**
+     * Turns the Earth of a station, or not at all, by up to half a turn and with rates of up to a tenth of its own, and chooses some of the six drivers. Gives the same for Rust, and null for a station without such drivers.
+     * @param first the number of the first one
+     * @param taken what must not be chosen, because another station of the measurement has chosen it already; gets what is chosen here
+     */
+    static RustMeasurements.EarthShift shift(SplittableRandom r, GroundStation s, AbsoluteDate date, int first, List<Integer> chosen, Set<String> taken) {
+        if (!(s instanceof EarthBasedStation)) return null;
+        var all = s.getParametersDrivers().subList(6, 12);
+        boolean still = r.nextInt(4) == 0;
+        for (int k = 0; k < 6; k++) {
+            var d = all.get(k);
+            // that of a drift does not matter
+            d.setReferenceDate(date.shiftedBy(1e5 * (r.nextDouble() - 0.5)));
+            double size = k % 2 == 0 ? r.nextInt(20) == 0 ? Math.PI - r.nextInt(2) * 1e-6 * r.nextDouble() : Math.pow(10, -9 * r.nextDouble()) : Math.pow(10, -5 - 9 * r.nextDouble());
+            d.setValue(still || r.nextInt(4) == 0 ? 0 : r.nextBoolean() ? size : -size);
+            d.setSelected(!taken.contains(d.getName()) && r.nextInt(3) == 0);
+            if (d.isSelected()) { chosen.add(first + k); taken.add(d.getName()); }
+        }
+        return rust(s);
+    }
+
+    /** As the drivers of a station have it now, or null. */
+    static RustMeasurements.EarthShift rust(GroundStation s) {
+        if (!(s instanceof EarthBasedStation)) return null;
+        var d = s.getParametersDrivers().subList(6, 12);
+        var three = IntStream.range(0, 3).mapToObj(k -> new RustMeasurements.Drift(d.get(2 * k).getReferenceDate(), d.get(2 * k).getValue(), d.get(2 * k + 1).getValue())).toList();
+        return new RustMeasurements.EarthShift(three.get(0), three.get(1), three.get(2));
     }
 
     /** A station that is moved, or the one that never is if {@code moves} is null. */

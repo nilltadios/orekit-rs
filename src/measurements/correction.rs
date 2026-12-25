@@ -7,16 +7,16 @@ pub use atmosphere::{ByNumber, ZenithSpan};
 pub use ends::Antenna;
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
-use super::partials::{estimate, G, PARAMETERS};
+use super::partials::{estimate, G, PARAMETERS, WITHOUT_SHIFT};
 use super::passage::{passage, Case};
 use super::{Kind, Observer, Satellite};
 use crate::frames::Earth;
-use crate::ionosphere::Source;
+use crate::ionosphere;
 use crate::math::gradient::Gradient;
 use crate::math::Vector3;
 use crate::refraction::Refraction;
 use crate::time::Epoch;
-use crate::troposphere::{Model, Weather};
+use crate::troposphere;
 use atmosphere::{current, Medium, Path};
 use ends::Sort;
 
@@ -24,12 +24,12 @@ use ends::Sort;
 #[derive(Clone, Copy, Debug)]
 pub enum Correction<'a> {
     /// Delay of the signals from and to stations, but not of angles and FDOA. The weather is that of the station, or at any altitude for the modified Saastamoinen model.
-    Troposphere(Model, Weather),
+    Troposphere(troposphere::Source<'a>),
     /// The same from delays at zenith, one after the other.
-    Zenith(&'a [ZenithSpan]),
+    Zenith(&'a [ZenithSpan<'a>]),
     /// The same for the ionosphere, at some frequency (Hz), and also of ranges that the satellite measures. An azimuth and elevation change by the motion of the satellite during the delay.
     /// The last number tells which of [`Corrections::others`] the content of a layer is, if it is to be found.
-    Ionosphere(Source<'a>, f64, Option<usize>),
+    Ionosphere(ionosphere::Source<'a>, f64, Option<usize>),
     /// Of the elevation. Its derivatives stay the same.
     Refraction(Refraction),
     /// Of the right ascension and declination of a satellite, which is not as far away as the stars that it is measured against. `height` is that of the troposphere (m), `index` its index of refraction.
@@ -100,9 +100,9 @@ impl Correction<'_> {
 
     fn medium<'a>(&'a self, others: &'a [f64]) -> Option<Medium<'a>> {
         Some(match self {
-            Self::Troposphere(model, weather) => Medium::Troposphere(model, weather),
+            Self::Troposphere(source) => Medium::Troposphere(source),
             Self::Zenith(spans) => Medium::Zenith(spans, others),
-            Self::Ionosphere(source, frequency, found) => Medium::Ionosphere(match *source { Source::Layer { height, content } => Source::Layer { height, content: current(content, *found, others) }, other => other }, *frequency, *found),
+            Self::Ionosphere(source, frequency, found) => Medium::Ionosphere(match *source { ionosphere::Source::Layer { height, content } => ionosphere::Source::Layer { height, content: current(content, *found, others) }, other => other }, *frequency, *found),
             _ => return None,
         })
     }
@@ -120,8 +120,15 @@ pub fn measure_corrected(kind: Kind, earth: &Earth, observer: &Observer, satelli
 
 /// The same as [`super::measure_with_parameters`], with corrections, and the derivatives of the first value for the numbers in these that are to be found.
 pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<([[f64; 7 + PARAMETERS]; 2], ByNumber)> {
-    let (rows, _, numbers) = estimate_corrected::<{ 6 + PARAMETERS }>(kind, earth, observer, satellite, date, corrections, chosen)?;
+    let (rows, _, numbers) = estimate_chosen(kind, earth, observer, satellite, date, corrections, chosen)?;
     Some((rows.map(Gradient::row), numbers))
+}
+
+/// [`estimate_corrected`] with no more variables than these need.
+pub(crate) fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<([Gradient<{ 6 + PARAMETERS }>; 2], [f64; 2], ByNumber)> {
+    if chosen >> WITHOUT_SHIFT != 0 { return estimate_corrected(kind, earth, observer, satellite, date, corrections, chosen); }
+    let (rows, steps, numbers) = estimate_corrected::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, corrections, chosen)?;
+    Some((rows.map(Gradient::wider), steps, numbers))
 }
 
 /// The same, with the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps.
@@ -144,6 +151,7 @@ mod tests {
     use crate::ellipsoid::Ellipsoid;
     use crate::frames::Eop;
     use crate::time::Utc;
+    use crate::troposphere::{Air, Model, Source, Weather, Whole};
 
     #[test]
     fn derivatives_match_differences() {
@@ -154,7 +162,7 @@ mod tests {
         let below = Ellipsoid::WGS84.geodetic(earth.gcrf_to_itrf(Epoch::J2000, None).rotation.apply(at(state).position));
         for (away, model) in [(0.05, Model::ModifiedSaastamoinen), (0.15, Model::ModifiedSaastamoinen), (0.1, Model::marini_murray(0.532)), (-0.2, Model::mendes_pavlis(1.064))] {
             let observer = Observer::new(Ellipsoid::WGS84, below.latitude + away, below.longitude, 300.0);
-            let correction = [Correction::Troposphere(model, Weather::standard())];
+            let correction = [Correction::Troposphere(Source::Whole(Whole::Model(model, Air::Constant(Weather::standard()))))];
             for kind in [Kind::Range { two_way: true }, Kind::RangeRate { two_way: false }] {
                 let change = |s| {
                     let [with, without] = [&correction[..], &[]].map(|c| estimate_corrected::<6>(kind, &earth, &observer, &at(s), Epoch::J2000, Corrections { all: c, others: &[] }, 0).unwrap().0[0]);

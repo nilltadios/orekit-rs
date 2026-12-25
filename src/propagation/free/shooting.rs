@@ -1,7 +1,7 @@
 //! Multiple shooting: points on a trajectory and their dates are moved until the arcs between them join, as `MultipleShooter` does it.
 use super::{propagate_free_with_epoch, Free};
 use crate::math::Vector3;
-use crate::propagation::{Outcome, Steps};
+use crate::propagation::{Failure, Outcome, Steps};
 use crate::three_body::{in_order, least_change, Error};
 use crate::time::Epoch;
 
@@ -74,6 +74,8 @@ impl Shooting<'_> {
                 if dated[i] { patch.date = patch.date.shifted(-dates.next().unwrap_or(&0.0) * self.time); }
                 patch.mass = MASS;
             }
+            // Orekit finds the attitude at each of them, the last one with the law of the last arc
+            if patches.iter().enumerate().any(|(i, p)| self.arcs[i.min(self.arcs.len() - 1)].motion.unturned(p.date, p.position, p.velocity)) { return Err(Error::Lost(Failure::NotANumber(0.0))); }
         }
         Ok(())
     }

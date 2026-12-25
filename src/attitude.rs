@@ -30,6 +30,9 @@ pub enum Attitude {
 }
 
 impl Attitude {
+    /// Whether the satellite has an attitude here: some local axes do not exist for every motion.
+    pub fn is_defined(&self, p: Vector3, v: Vector3) -> bool { if let Self::Local(axes, _) = self { axes.is_defined(p, v) } else { true } }
+
     /// Rotation from the inertial frame of `p` and `v` to the satellite. `to_earth` gives the rotation from this frame
     /// to the Earth-fixed one, which only the last two laws use.
     pub fn rotation(&self, p: Vector3, v: Vector3, to_earth: impl FnOnce() -> Rotation) -> Rotation {
@@ -71,12 +74,12 @@ pub(crate) fn central(earth: &Ellipsoid, f: Vector3) -> Vector3 {
     f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar).norm())
 }
 
-fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+pub(crate) fn towards_moving(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
     let sight = target - p;
     Rotation::aligning([sight.normalize(), sight.cross(v).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J])
 }
 
-fn pointing(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
+pub(crate) fn pointing(target: Vector3, p: Vector3, v: Vector3) -> Rotation {
     let [q0, q1, q2, q3] = towards::<f64>(target.into(), p.into(), v.into(), false);
     Rotation::new(q0, q1, q2, q3)
 }

@@ -93,7 +93,7 @@ public final class GnssAttitudeParity {
                 double[] a = AttitudeParity.values(got[i]), b = values(law.java, orbits.get(i), dates.get(i));
                 if (!Arrays.equals(b, values(usual, orbits.get(i), dates.get(i)))) turning++;
                 if (Double.isNaN(b[0])) undefined++;
-                for (int j = 0; j < 10; j++) if (a[j] != b[j] && !(Double.isNaN(a[j]) && Double.isNaN(b[j]))) {
+                for (int j = 0; j < 10; j++) if (Double.doubleToLongBits(a[j]) != Double.doubleToLongBits(b[j])) {
                     if (bad++ < 3) System.out.printf("  %s, pass %d, date %d, value %d: Orekit %s, Rust %s%n", name, k, i, j, b[j], a[j]);
                 }
             }

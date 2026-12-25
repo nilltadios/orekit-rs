@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.util.*;
 import java.util.concurrent.Callable;
+import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.linear.RealMatrix;
@@ -45,8 +46,29 @@ public final class FreeMotionParity {
         return new Pair(new Frame(p.orekit().getParent(), p.orekit().getTransformProvider(), p.orekit().getName(), true), p.rust());
     }
 
+    /** All kinds of frames in which a spacecraft can move. */
+    static List<Pair> frames() throws Exception {
+        List<Pair> frames = new ArrayList<>();
+        for (Center c : List.of(Center.EARTH, Center.MOON, Center.SUN, Center.SOLAR_SYSTEM_BARYCENTER, Center.EARTH_MOON, Center.MARS, Center.JUPITER)) for (Axes a : List.of(Axes.ICRF, Axes.EQUATOR, Axes.FIXED)) frames.add(frame(c, a, c));
+        for (Axes a : List.of(Axes.L1, Axes.L2, Axes.ROTATING)) for (Center[] c : new Center[][] {{Center.EARTH, Center.MOON}, {Center.SUN, Center.EARTH_MOON}}) frames.add(frame(c[0], a, c[1]));
+        return frames;
+    }
+
+    /** Orekit takes very many steps, since an engine is switched on and off again and again. */
+    static final class Slow extends RuntimeException { }
+
     static double[] orRefusal(Callable<double[]> call) {
-        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost e) { return new double[] {1}; } });
+        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException e) { return new double[] {1}; } });
+    }
+
+    /** Nanoseconds that Orekit and the port have taken since the last output. */
+    private static final java.util.concurrent.atomic.LongAdder[] SPENT = {new java.util.concurrent.atomic.LongAdder(), new java.util.concurrent.atomic.LongAdder()};
+
+    private static double[] timed(int side, Callable<double[]> call) {
+        long from = System.nanoTime();
+        double[] result = orRefusal(call);
+        SPENT[side].add(System.nanoTime() - from);
+        return result;
     }
 
     static ForceModel model(Trip t, Pull p) {
@@ -59,7 +81,10 @@ public final class FreeMotionParity {
         };
     }
 
-    static NumericalPropagator propagator(Trip t) {
+    static NumericalPropagator propagator(Trip t) { return propagator(t, p -> { }); }
+
+    /** @param prepare what to do before the detector of the plane is added */
+    static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare) {
         double[][] tol = t.job.tolerances();
         var p = new NumericalPropagator(new DormandPrince853Integrator(t.set.minStep(), t.set.maxStep(), tol[0], tol[1]), new FrameAlignedProvider(t.frame.orekit()));
         p.setOrbitParamsType(null);
@@ -67,6 +92,7 @@ public final class FreeMotionParity {
         for (Pull pull : t.motion.pulls()) p.addForceModel(model(t, pull));
         t.others.forEach(p::addForceModel);
         if (!Double.isNaN(t.motion.central())) p.addForceModel(new NewtonianAttraction(t.motion.central()));
+        prepare.accept(p);
         Plane plane = t.motion.stop();
         if (plane != null) p.addEventDetector(new PlaneCrossingDetector(new EventDetectionSettings(plane.maxCheck(), plane.threshold(), plane.maxCalls()), (s, d, up) -> Action.STOP,
             new PlaneCrossingFunction(plane.normal(), t.frame.orekit())));
@@ -82,10 +108,17 @@ public final class FreeMotionParity {
 
     interface Reader { double[] read(SpacecraftState s); }
 
-    static Case follow(RustContext ctx, Trip t, List<AbsoluteDate> dates, Partials mode, int... parameters) {
+    static Case follow(RustContext ctx, Trip t, List<AbsoluteDate> dates, Partials mode, int... parameters) { return follow(ctx, t, p -> { }, dates, mode, parameters); }
+
+    static Case follow(RustContext ctx, Trip t, Consumer<NumericalPropagator> prepare, List<AbsoluteDate> dates, Partials mode, int... parameters) {
+        return follow(t, prepare, () -> RustFreeMotion.propagate(ctx, t.set, t.motion, t.job, dates, mode, parameters), () -> new double[0], r -> new double[0], dates, mode, Arrays.stream(parameters).mapToObj(k -> name(t, k)).toList());
+    }
+
+    /** @param more what Orekit has found besides after the propagation, as {@code same} reads it from the result of the port */
+    static Case follow(Trip t, Consumer<NumericalPropagator> prepare, Callable<Result> port, Supplier<double[]> more, Function<Result, double[]> same, List<AbsoluteDate> dates, Partials mode, List<String> parameters) {
         var job = t.job;
         Callable<double[]> orekit = () -> {
-            var p = propagator(t);
+            var p = propagator(t, prepare);
             SpacecraftState start = new SpacecraftState(new AbsolutePVCoordinates(t.frame.orekit(), job.start(), job.pv())).withMass(job.mass());
             Reader derivatives = s -> new double[0];
             if (mode == Partials.EPOCH) {
@@ -94,18 +127,17 @@ public final class FreeMotionParity {
                 derivatives = s -> s.getAdditionalState("derivatives");
             }
             // Orekit asks for an orbit to set up the columns itself
-            if (mode == Partials.PARAMETERS) for (int k : parameters) start = start.addAdditionalData(name(t, k), new double[6]);
+            if (mode == Partials.PARAMETERS) for (String name : parameters) start = start.addAdditionalData(name, new double[6]);
             p.setInitialState(start);
             if (mode == Partials.PARAMETERS) {
-                Set<String> names = Arrays.stream(parameters).mapToObj(k -> name(t, k)).collect(Collectors.toSet());
-                for (ForceModel f : p.getAllForceModels()) for (ParameterDriver d : f.getParametersDrivers()) d.setSelected(names.contains(d.getName()));
+                for (ForceModel f : p.getAllForceModels()) for (ParameterDriver d : f.getParametersDrivers()) d.setSelected(parameters.contains(d.getName()));
                 MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
                 derivatives = s -> {
                     RealMatrix m = h.getStateTransitionMatrix(s), columns = h.getParametersJacobian(s);
-                    double[] v = new double[36 + 6 * parameters.length];
+                    double[] v = new double[36 + 6 * parameters.size()];
                     for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) v[6 * i + j] = m.getEntry(i, j);
-                    for (int k = 0; k < parameters.length; k++) {
-                        int column = h.getJacobiansColumnsNames().indexOf(name(t, parameters[k]));
+                    for (int k = 0; k < parameters.size(); k++) {
+                        int column = h.getJacobiansColumnsNames().indexOf(parameters.get(k));
                         for (int i = 0; i < 6; i++) v[36 + 6 * k + i] = columns.getEntry(i, column);
                     }
                     return v;
@@ -115,23 +147,24 @@ public final class FreeMotionParity {
             List<double[]> sampled = new ArrayList<>();
             boolean forward = job.end().isAfterOrEqualTo(job.start());
             p.getMultiplexer().add(new OrekitStepHandler() {
-                int next;
+                int next, steps;
                 @Override public void handleStep(OrekitStepInterpolator i) {
                     AbsoluteDate until = i.getCurrentState().getDate();
+                    if (++steps > (mode == Partials.NONE ? 20000 : 3000)) throw new Slow();
                     while (next < dates.size() && (forward ? !dates.get(next).isAfter(until) : !dates.get(next).isBefore(until))) sampled.add(all.read(i.getInterpolatedState(dates.get(next++))));
                 }
             });
             SpacecraftState end = p.propagate(job.end());
             double[] last = all.read(end);
             while (sampled.size() < dates.size()) sampled.add(new double[last.length]);
-            return ThreeBodyParity.flat(end.getDate().durationFrom(job.start()), end.getAbsPVA().getAcceleration(), last, ThreeBodyParity.flat(sampled.toArray()));
+            return ThreeBodyParity.flat(end.getDate().durationFrom(job.start()), end.getAbsPVA().getAcceleration(), last, ThreeBodyParity.flat(sampled.toArray()), more.get());
         };
         Callable<double[]> rust = () -> {
-            Result r = RustFreeMotion.propagate(ctx, t.set, t.motion, job, dates, mode, parameters);
+            Result r = port.call();
             // Orekit gives a date, which has fewer digits
-            return ThreeBodyParity.flat(job.start().shiftedBy(r.time()).durationFrom(job.start()), Arrays.copyOfRange(r.slope(), 3, 6), r.last(), ThreeBodyParity.flat((Object[]) r.sampled()));
+            return ThreeBodyParity.flat(job.start().shiftedBy(r.time()).durationFrom(job.start()), Arrays.copyOfRange(r.slope(), 3, 6), r.last(), ThreeBodyParity.flat((Object[]) r.sampled()), same.apply(r));
         };
-        return new Case(job.start() + " for " + job.end().durationFrom(job.start()) + " s in " + t.frame.rust() + " with " + t.motion.pulls(), orRefusal(orekit), orRefusal(rust));
+        return new Case(job.start() + " for " + job.end().durationFrom(job.start()) + " s in " + t.frame.rust() + " with " + t.motion.pulls(), timed(0, orekit), timed(1, rust));
     }
 
     /** Where to stop, or null for a motion within the plane: Orekit looks for its start for ever, and the port refuses it after a while. */
@@ -187,11 +220,16 @@ public final class FreeMotionParity {
     }
 
     static List<Case> run(List<Callable<Case>> cases) {
-        return cases.parallelStream().map(c -> { try { return c.call(); } catch (Exception e) { throw new IllegalStateException(e); } }).toList();
+        List<Case> done = cases.parallelStream().map(c -> { try { return c.call(); } catch (Exception e) { throw new IllegalStateException(e); } }).toList();
+        double orekit = SPENT[0].sumThenReset() * 1e-9, port = SPENT[1].sumThenReset() * 1e-9;
+        System.out.printf("     time of all threads: Orekit %.2f s, the port %.3f s (%.0fx)%n", orekit, port, orekit / port);
+        return done;
     }
 
+    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, int arcs, int i) { return shooting(ctx, r, t, p -> { }, arcs, i); }
+
     /** Points of a trajectory between which the arcs almost join. */
-    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, int arcs, int i) {
+    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, Consumer<NumericalPropagator> prepare, int arcs, int i) {
         var job = t.job;
         double span = job.end().durationFrom(job.start()), noise = i % 5 == 0 ? 0 : 1e-5;
         List<AbsoluteDate> dates = IntStream.rangeClosed(1, arcs).mapToObj(k -> job.start().shiftedBy(span * k / arcs)).toList();
@@ -216,7 +254,7 @@ public final class FreeMotionParity {
         Callable<double[]> orekit = () -> {
             List<SpacecraftState> states = new ArrayList<>();
             for (Patch p : patches) states.add(new SpacecraftState(new AbsolutePVCoordinates(t.frame.orekit(), p.date(), p.pv())).withMass(p.mass()));
-            List<NumericalPropagator> propagators = Stream.generate(() -> propagator(t)).limit(arcs).toList();
+            List<NumericalPropagator> propagators = Stream.generate(() -> propagator(t, prepare)).limit(arcs).toList();
             var shooter = new MultipleShooter(states, propagators, propagators.stream().map(p -> new EpochDerivativesEquations("derivatives", p)).toList(), 1e-9, 4);
             shooter.setScaleLength(length);
             shooter.setScaleTime(time);
@@ -224,9 +262,16 @@ public final class FreeMotionParity {
             for (Constraint c : wanted) shooter.addConstraint(c.patch(), c.component(), c.value());
             return result(shooter.compute().stream().map(s -> new Patch(s.getDate(), s.getPVCoordinates(), s.getMass())).toList(), job.start());
         };
-        Callable<double[]> rust = () -> result(RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted,
-            length, time, 1e-9, 4), job.start());
-        return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), orRefusal(orekit), orRefusal(rust));
+        Callable<double[]> rust = () -> {
+            try {
+                return result(RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted, length, time, 1e-9, 4), job.start());
+            } catch (IllegalArgumentException e) {
+                // Orekit then has to refuse as well
+                if (RustPropagation.NO_DERIVATIVES.equals(e.getMessage())) return new double[] {1};
+                throw e;
+            }
+        };
+        return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), timed(0, orekit), timed(1, rust));
     }
 
     static double[] result(List<Patch> patches, AbsoluteDate from) {
@@ -239,12 +284,12 @@ public final class FreeMotionParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 800;
         Setup.orekitData();
         TimeScale tdb = TimeScalesFactory.getTDB();
-        AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb), to = new AbsoluteDate(2030, 1, 1, tdb);
-        List<Pair> frames = new ArrayList<>();
-        for (Center c : List.of(Center.EARTH, Center.MOON, Center.SUN, Center.SOLAR_SYSTEM_BARYCENTER, Center.EARTH_MOON, Center.MARS, Center.JUPITER)) for (Axes a : List.of(Axes.ICRF, Axes.EQUATOR, Axes.FIXED)) frames.add(frame(c, a, c));
-        for (Axes a : List.of(Axes.L1, Axes.L2, Axes.ROTATING)) for (Center[] c : new Center[][] {{Center.EARTH, Center.MOON}, {Center.SUN, Center.EARTH_MOON}}) frames.add(frame(c[0], a, c[1]));
+        AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb);
+        List<Pair> frames = frames();
         SplittableRandom r = Seeds.random(41);
-        try (var w = new PartialsParity.World(); var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), from, to)) {
+        // the planets for longer than the cases, since corrections of multiple shooting move dates by years
+        try (var w = new PartialsParity.World();
+             var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1990, 1, 1, tdb), new AbsoluteDate(2149, 1, 1, tdb))) {
             for (Partials mode : Partials.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();
                 for (int i = 0; i < (mode == Partials.NONE ? n : n / 2); i++) {

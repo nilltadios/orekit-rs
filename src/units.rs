@@ -172,14 +172,15 @@ impl Fraction {
     fn times(self, o: Self) -> Option<Self> { Self::new(self.0 as i64 * o.0 as i64, self.1 as i64 * o.1 as i64) }
 }
 
-/// The name of a unit as messages have it, such as `km**2/s`; None for `n/a`.
+/// The name of a unit as messages have it, such as `km**2/s`; None for `n/a` and for units with a factor that is no whole number.
 pub(crate) fn in_messages(text: &str) -> Option<String> {
     let mut lexer = Lexer { text, last: None, pushed: false };
     let terms = lexer.chain()?;
     if lexer.next()?.is_some() { return None; }
+    if terms.iter().any(|t| (t.scale - f64::from(t.scale.round_ties_even() as i32)).abs() > 1.0e-12) { return None; }
     let (over, times): (Vec<_>, Vec<_>) = terms.iter().partition(|t| t.power.0 < 0);
     let name = |t: &&Term| {
-        let scale = if t.scale == 1.0 { String::new() } else { t.scale.to_string() };
+        let scale = match t.scale.round_ties_even() { 1.0 => String::new(), scale => scale.to_string() };
         let base = if matches!(t.base, "°" | "◦") { "deg" } else { t.base };
         let power = match Fraction(t.power.0.abs(), t.power.1) {
             Fraction::ONE => String::new(),

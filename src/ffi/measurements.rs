@@ -1,23 +1,25 @@
 //! Measurements from stations and between satellites.
 use super::attitudes::lof;
 use super::earth_models::Given;
-use super::environment::{mapping, motions, refraction, troposphere, Motion};
+use super::environment::{motions, refraction, Motion};
+use super::troposphere::GivenTroposphere;
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::displacement::{Displacement, Loading, SolidTide};
+use crate::frames::EarthShift;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::gnss::rtcm::Ionosphere;
 use crate::gnss::sinex::PostSeismic;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
-use crate::measurements::{is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
-use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan};
-use crate::time::Epoch;
-use crate::troposphere::{Weather, ZenithDelay};
+use crate::measurements::{after_steps, is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
+use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan, PARAMETERS};
+use crate::time::{Epoch, TimeOffset};
+use crate::troposphere::ZenithDelay;
 use std::slice;
 
 /// A correction of measurements, by number:
-/// 0 the troposphere with a `model` as for `orekit_rs_troposphere`, and the wavelength in `given`;
+/// 0 the `troposphere`;
 /// 1 refraction with `model` and `given` as for `orekit_rs_refraction`;
 /// 2 the ionosphere by its `source` and the frequency (Hz), with `model` as the number of the content of a layer among those to be found, or -1;
 /// 3 parallactic refraction by the height of the troposphere and the index;
@@ -27,12 +29,12 @@ use std::slice;
 /// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1;
 /// 9 the troposphere by delays at zenith, `spans`.
 #[repr(C)]
-pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], weather: Weather, source: Given, spans: *const Span, span_count: usize }
+pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize }
 
-/// A delay at zenith (m) that counts from a date, brought to the line of sight by a `mapping` as for `orekit_rs_mapping` with the coefficients `a` of the Vienna functions.
+/// A delay at zenith (m) that counts from a date, with a model that tells its hydrostatic part and the factors that bring it to the line of sight.
 /// `found` is its number among those to be found, or -1.
 #[repr(C)]
-pub struct Span { since: Epoch, delay: f64, mapping: i32, found: i32, a: [f64; 2], weather: Weather }
+pub struct Span { since: Epoch, delay: f64, found: i64, model: GivenTroposphere }
 
 /// What moves a station, by number:
 /// 0 solid tides by an `ephemeris` that has the Sun and the Moon, `given` the constants as for `orekit_rs_solid_displacement`, and the permanent deformation removed if `flag` is not zero;
@@ -58,9 +60,9 @@ impl Move {
     }
 }
 
-/// What an [`Effect`] is made of that takes room.
+/// What an [`Effect`] is made of that takes room. It must not be used longer than what the effect points to.
 #[derive(Default)]
-struct Part { message: Option<Ionosphere>, spans: Vec<ZenithSpan> }
+struct Part { message: Option<Ionosphere>, spans: Vec<ZenithSpan<'static>> }
 
 impl Effect {
     /// `None` if something is unknown.
@@ -68,7 +70,7 @@ impl Effect {
         Some(match self.kind {
             2 => Part { message: unsafe { self.source.message() }.ok()?, ..Part::default() },
             9 => Part { spans: unsafe { slice::from_raw_parts(self.spans, self.span_count) }.iter()
-                .map(|s| Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, mapping: mapping(s.mapping)?, a: s.a, weather: s.weather }, found: usize::try_from(s.found).ok() })).collect::<Option<_>>()?, ..Part::default() },
+                .map(|s| unsafe { Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, hydrostatic: s.model.zenith(None)?, factors: s.model.factors(None)? }, found: usize::try_from(s.found).ok() }) }).collect::<Option<_>>()?, ..Part::default() },
             _ => Part::default(),
         })
     }
@@ -80,7 +82,7 @@ impl Effect {
             Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn: Rotation::new(c[3], c[4], c[5], c[6]), local: if axes < 0 { None } else { Some(lof(axes, inertial)?) } })
         };
         Some(match self.kind {
-            0 => Correction::Troposphere(troposphere(self.model, g[0])?, self.weather),
+            0 => Correction::Troposphere(unsafe { self.troposphere.as_ref()?.source(None) }?),
             1 => Correction::Refraction(refraction(self.model, g[0], g[1])?),
             2 => Correction::Ionosphere(unsafe { self.source.source(part.message.as_ref()) }?, g[0], usize::try_from(self.model).ok()),
             3 => Correction::ParallacticRefraction { height: g[0], index: g[1] },
@@ -135,10 +137,11 @@ pub(super) fn some<T>(all: &[T], [first, count]: [u32; 2]) -> &[T] { all.get(fir
 /// [`one_way`] has as 0 to 2, measured by the satellite. Kinds 4 to 8 have a `second` station; `signal` is the frequency for 8, else wavelength and ambiguity.
 /// `clocks` are those of the satellite and both stations, `offsets` how far the stations are from their places to the east, to the north and up (m). Derivatives are wanted for
 /// those of the parameters whose bits are set in `chosen`. `moves` has for each station the number of the first [`Move`] and how many there are, or -1 for one that is rounded as Orekit's `GroundStation`.
+/// `shifts` are how the Earth is turned for each of them, which does not matter for those.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], signal: [f64; 2],
-    pub(super) clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2], moves: [[i32; 2]; 2] }
+    pub(super) clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2], moves: [[i32; 2]; 2], shifts: [EarthShift; 2] }
 
 /// 0 range, 1 range rate, 2 phase.
 fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
@@ -148,9 +151,9 @@ fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
 fn vector([x, y, z]: [f64; 3]) -> Vector3 { Vector3::new(x, y, z) }
 
 /// `moves` are the number of the first one of `all` and how many, see [`Measurement`].
-fn observer<'a>(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3], all: &'a [Displacement<'a>], moves: [i32; 2]) -> Observer<'a> {
+fn observer<'a>(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3], all: &'a [Displacement<'a>], moves: [i32; 2], shift: EarthShift) -> Observer<'a> {
     let station = Observer::new(earth, latitude, longitude, altitude);
-    if moves[1] < 0 { station } else { station.moved_by(some(all, moves.map(|m| m as u32))) }
+    if moves[1] < 0 { station } else { station.moved_by(some(all, moves.map(|m| m as u32))).on_shifted_earth(shift) }
 }
 
 fn satellite(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock) -> Satellite {
@@ -164,7 +167,7 @@ impl Measurement {
     pub(super) fn two_way(&self) -> bool { self.two_way != 0 }
     pub(super) fn kind<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Option<Kind<'a>> {
         let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
-        let second = || observer(earth, self.second, all, self.moves[1]).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);
+        let second = || observer(earth, self.second, all, self.moves[1], self.shifts[1]).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);
         Some(match self.kind {
             0 => Kind::Range { two_way }, 1 => Kind::RangeRate { two_way }, 2 => Kind::AzimuthElevation { near },
             3 => Kind::RaDec { near, axes: Rotation::new(q[0], q[1], q[2], q[3]) },
@@ -179,7 +182,7 @@ impl Measurement {
     }
     /// The satellite with its state, but with the clock of the station.
     pub(super) fn sender(&self, mu: f64) -> Satellite { satellite(self.state_date, &self.state, mu, self.clocks[1]) }
-    pub(super) fn observer<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Observer<'a> { observer(earth, self.station, all, self.moves[0]).with_offset(vector(self.offsets[0])).with_clock(self.clocks[1]) }
+    pub(super) fn observer<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Observer<'a> { observer(earth, self.station, all, self.moves[0], self.shifts[0]).with_offset(vector(self.offsets[0])).with_clock(self.clocks[1]) }
 }
 
 /// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
@@ -190,7 +193,7 @@ impl Measurement {
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattening: f64, mu: f64, n: usize, items: *const Measurement, effects: &Effects,
-    out: *mut [f64; 2], partials: *mut [[f64; 23]; 2], count: usize, numbers: *mut f64) -> i32 {
+    out: *mut [f64; 2], partials: *mut [[f64; 7 + PARAMETERS]; 2], count: usize, numbers: *mut f64) -> i32 {
     let Some(parts) = (unsafe { effects.parts() }) else { return 1 };
     let Some(all) = (unsafe { effects.all(&parts) }) else { return 1 };
     for i in 0..n {
@@ -204,7 +207,7 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
             let rows = if m.chosen == 0 && corrections.all.is_empty() { measure_with_derivatives(kind, &ctx.earth, &observer, &satellite, m.date).map(|rows| (rows.map(extended), ByNumber::new())) }
                 else { measure_corrected_with_parameters(kind, &ctx.earth, &observer, &satellite, m.date, corrections, m.chosen as u32) };
             unsafe { by_number(rows.as_ref().map(|r| &r.1), numbers.add(i * count), count) };
-            unsafe { *partials.add(i) = rows.map_or([[f64::NAN; 23]; 2], |r| r.0) };
+            unsafe { *partials.add(i) = rows.map_or([[f64::NAN; 7 + PARAMETERS]; 2], |r| r.0) };
         }
     }
     0
@@ -293,9 +296,9 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
     0
 }
 
-/// Two ends of a signal and the dipoles of the antennas there, all in GCRF. With `on_ground`, those of the receiver are east and north of the `station` at `date`, which `moves` as in [`Measurement`].
+/// Two ends of a signal and the dipoles of the antennas there, all in GCRF. With `on_ground`, those of the receiver are east and north of the `station` at `date`, which `moves` and has a `shift` as in [`Measurement`].
 #[repr(C)]
-pub struct Turn { ends: [[f64; 3]; 2], dipoles: [[[f64; 3]; 2]; 2], on_ground: i64, date: Epoch, station: [f64; 3], moves: [i32; 2] }
+pub struct Turn { ends: [[f64; 3]; 2], dipoles: [[[f64; 3]; 2]; 2], on_ground: i64, date: Epoch, station: [f64; 3], moves: [i32; 2], shift: EarthShift }
 
 /// The wind-up (rad) for each of `n` signals between the same antennas, one after the other. Returns 1 for an unknown move of a station.
 /// # Safety
@@ -308,9 +311,37 @@ pub unsafe extern "C" fn orekit_rs_wind_up(ctx: &Context, radius: f64, flattenin
     for i in 0..n {
         let t = unsafe { &*items.add(i) };
         let mut dipoles = t.dipoles.map(|d| d.map(vector));
-        if t.on_ground != 0 { dipoles[1] = observer(Ellipsoid { radius, flattening }, t.station, &all.moves, t.moves).dipoles(&ctx.earth, t.date); }
+        if t.on_ground != 0 { dipoles[1] = observer(Ellipsoid { radius, flattening }, t.station, &all.moves, t.moves, t.shift).dipoles(&ctx.earth, t.date); }
         angle = wind_up(t.ends.map(vector), dipoles, angle);
         unsafe { *out.add(i) = angle };
+    }
+    0
+}
+
+/// How the Earth is turned by each of `n` shifts at a date of its own: the quaternion from the known frame of the Earth to the real one, its rate (rad/s) and the quaternion from GCRF to the real one in `turns`, and UT1-TAI with it.
+/// # Safety
+/// All pointers must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_shift_earth(ctx: &Context, n: usize, dates: *const Epoch, shifts: *const EarthShift, turns: *mut [f64; 11], ut1: *mut TimeOffset) {
+    for i in 0..n {
+        let (date, shift) = unsafe { (*dates.add(i), &*shifts.add(i)) };
+        let s = shift.spin(date);
+        let (q, w, p) = (s.rotation, s.rate, EarthShift::from_gcrf(Some(shift), &ctx.earth, date).rotation);
+        unsafe { (*turns.add(i), *ut1.add(i)) = ([q.q0, q.q1, q.q2, q.q3, w.x, w.y, w.z, p.q0, p.q1, p.q2, p.q3], shift.ut1_tai(&ctx.earth, date)) };
+    }
+}
+
+/// Moves `n` satellites on elements that other forces change twice, see `after_steps`. Each has position, velocity, acceleration and two times with their derivatives. Nine numbers come back with
+/// their derivatives: position and velocity after both, and the position after the first alone. Not numbers where Orekit throws.
+/// # Safety
+/// `input` must point to `23n` doubles and `out` to `63n`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_after_steps(mu: f64, n: usize, input: *const [f64; 23], out: *mut [[f64; 7]; 9]) -> i32 {
+    let (input, out) = unsafe { (slice::from_raw_parts(input, n), slice::from_raw_parts_mut(out, n)) };
+    for (x, o) in input.iter().zip(out) {
+        let at = |i: usize| Vector3::new(x[i], x[i + 1], x[i + 2]);
+        let step = |i: usize| std::array::from_fn(|j| x[i + j]);
+        *o = after_steps(at(0), at(3), at(6), mu, &[step(9), step(16)]);
     }
     0
 }

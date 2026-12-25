@@ -51,6 +51,12 @@ impl Lof {
         Rotation::new(q0, q1, q2, q3)
     }
 
+    /// Whether these axes exist: not if the motion is straight up or down, nor [`Axes::Eqw`] for a satellite that stays exactly above the equator. Orekit fails there.
+    pub fn is_defined(self, p: Vector3, v: Vector3) -> bool {
+        let (a, b) = directions(self.axes, p.into(), v.into(), p.x == 0.0 && p.y == 0.0);
+        a.cross(b).0.iter().map(|x| x * x).sum::<f64>() != 0.0
+    }
+
     /// Quaternion of [`Lof::rotation`], for numbers of any kind.
     pub(crate) fn quaternion<T: Number>(self, p: [T; 3], v: [T; 3]) -> [T; 4] {
         quaternion(self.axes, Axis(p), Axis(v), p[0].value() == 0.0 && p[1].value() == 0.0)
@@ -162,10 +168,11 @@ impl<T: Number> Axis<T> {
     pub fn opposite(self) -> Self { Self(self.0.map(|c| -c)) }
 }
 
-/// Quaternion from the inertial frame to the local one; `at_pole` if east is undefined.
-fn quaternion<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> [T; 4] {
+/// The two directions from which the axes are made; `at_pole` if east is undefined.
+#[inline(always)]
+fn directions<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> (Axis<T>, Axis<T>) {
     // `first` is kept, `second` is made orthogonal to it
-    let (first, second) = match axes {
+    match axes {
         Axes::Tnw | Axes::Vnc | Axes::Ntw => (v, p.cross(v)),
         Axes::Qsw | Axes::Lvlh | Axes::LvlhCcsds | Axes::Vvlh => (p, p.cross(v)),
         Axes::Eqw => {
@@ -173,7 +180,12 @@ fn quaternion<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> [
             (Axis([-m.0[1], m.0[0], T::ZERO]), m)
         }
         Axes::Enu | Axes::Ned => (p, Axis(if at_pole { [T::ZERO, T::ONE, T::ZERO] } else { [-p.0[1], p.0[0], T::ZERO] })),
-    };
+    }
+}
+
+/// Quaternion from the inertial frame to the local one; `at_pole` if east is undefined.
+fn quaternion<T: Number>(axes: Axes, p: Axis<T>, v: Axis<T>, at_pole: bool) -> [T; 4] {
+    let (first, second) = directions(axes, p, v, at_pole);
     let third = first.cross(second).normalize();
     let (first, second) = (first.normalize(), third.cross(first).normalize());
     let [x, y, z] = match axes {

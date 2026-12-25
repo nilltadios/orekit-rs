@@ -3,6 +3,7 @@
 //! Follows Orekit's reader in what it accepts and in every value. These files are refused, although Orekit reads them, because data
 //! would be lost or made up without a message: those that end within the header or a clock, those with a negative number of values,
 //! none or more than six, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
+use super::custom::{Definitions, ScaleOf};
 use super::header::{letter, FileScale, Row};
 use super::observation::{applied, Applied, Join};
 use super::rinex::{integer, number, text};
@@ -14,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 const VERSIONS: [f64; 5] = [2.00, 3.00, 3.01, 3.02, 3.04];
-/// Lines of joined files that are no more apart (s) are for the same date.
+/// A line of joined files that is no more than this (s) after another replaces it.
 const SAME_DATE: f64 = 1.0e-6;
 /// Years of the ITRF versions that a name such as IGS14 can stand for.
 const ITRF: [i32; 14] = [2020, 2014, 2008, 2005, 2000, 1997, 1996, 1994, 1993, 1992, 1991, 1990, 1989, 1988];
@@ -55,6 +56,8 @@ pub struct Header {
     pub types: Vec<(u8, Vec<ObsType>)>,
     /// Name of the time scale, empty if it is the UTC of SBAS.
     pub time_system: String,
+    /// The time scale if a program defines it, not the format.
+    pub own_scale: Option<ScaleOf>,
     /// TAI - UTC and GPS - UTC, 0 if not given.
     pub leap_seconds: [i32; 2],
     pub code_biases: Vec<Applied>,
@@ -101,8 +104,11 @@ pub struct ClockFile {
 }
 
 impl ClockFile {
-    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
-        let mut reader = Reader::new(utc);
+    pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_with(text, utc, None) }
+
+    /// Reads a file whose types of observations and time system a program defines itself. The header has the names that the program gives them.
+    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, String> {
+        let mut reader = Reader { own, ..Reader::new(utc) };
         for (i, raw) in Lines(text).enumerate() {
             reader.read(raw, i as u32 + 1).ok_or_else(|| {
                 let why = if reader.why.is_empty() { String::new() } else { format!(" ({})", reader.why) };
@@ -116,16 +122,16 @@ impl ClockFile {
         }
     }
 
-    /// Joins files into one with the clocks that all of them have, and the header of the earliest. The first line of a file replaces the last one of the file before if they have the same date.
-    /// At most `max_gap` seconds may be between two lines of a clock.
+    /// Joins files into one with the clocks that all of them have, and the header of the earliest. At most `max_gap` seconds may be between two lines of a clock.
+    /// A line replaces the one before if it is not later, usually the first one of a file and the last one of the file before.
     ///
-    /// Refused, although Orekit joins them by leaving out lines or a whole file: files that start at the same date or overlap, and those with two lines of a clock for one date
-    /// or not in the order of time.
+    /// Data are lost without a message, as in Orekit: of files that start at the same date only the first given is used, and where files overlap, the last line of the
+    /// earlier one is left out while the others of both are kept.
     pub fn splice(files: &[Self], max_gap: f64) -> Result<Self, String> {
         let start = |f: &Self| f.lines.iter().map(|l| l.date).min().unwrap_or(Epoch(TimeOffset::POS_INFINITY));
         let mut sorted: Vec<_> = files.iter().map(|f| (start(f), f)).collect();
         sorted.sort_by_key(|f| f.0);
-        if sorted.windows(2).any(|w| w[0].0 == w[1].0) { return Err("two clock files start at the same date".into()); }
+        sorted.dedup_by_key(|f| f.0);
         let first = sorted.first().ok_or("no clock files to join")?.1;
         let mut joined = Self { header: first.header.clone(), comments: first.comments.clone(), ..Self::default() };
         let header = &mut joined.header;
@@ -139,33 +145,34 @@ impl ClockFile {
         let everywhere = |name: &str| sorted.iter().all(|f| f.1.find(name).is_some());
         header.stations.retain(|s| everywhere(&s.name));
         header.satellites.retain(|s| everywhere(&s.to_string()));
-        let names: Vec<String> = header.stations.iter().map(|s| s.name.clone()).chain(header.satellites.iter().map(|s| s.to_string())).collect();
-        for name in names { joined.append(name, &sorted, max_gap)?; }
+        let stations: Vec<String> = header.stations.iter().map(|s| s.name.clone()).collect();
+        let satellites: Vec<String> = header.satellites.iter().map(|s| s.to_string()).collect();
+        for name in &stations { joined.append(name, 1 + satellites.contains(name) as usize, &sorted, max_gap)?; }
+        for name in satellites.iter().filter(|s| !stations.contains(s)) { joined.append(name, 1, &sorted, max_gap)?; }
         Ok(joined)
     }
 
-    /// Adds a clock with its lines of all files.
-    fn append(&mut self, name: String, files: &[(Epoch, &Self)], max_gap: f64) -> Result<(), String> {
-        let (clock, start) = (self.clocks.len() as u32, self.lines.len() as u32);
+    /// Adds a clock with its lines of all files, twice if a station has the name of a satellite.
+    fn append(&mut self, name: &str, times: usize, files: &[(Epoch, &Self)], max_gap: f64) -> Result<(), String> {
+        let (clock, start) = (self.clocks.len() as u32, self.lines.len());
         for (_, file) in files {
-            let index = file.find(&name).map(|i| i as u32);
-            for (i, line) in file.lines.iter().filter(|l| Some(l.clock) == index).enumerate() {
-                if let Some(last) = self.lines[start as usize..].last() {
+            let index = file.find(name).map(|i| i as u32);
+            for line in file.lines.iter().filter(|l| Some(l.clock) == index) {
+                if let Some(last) = self.lines[start..].last() {
                     let step = line.date.since(last.date);
                     if step > max_gap { return Err(format!("{name} has no data for {step} s, more than allowed")); }
-                    if step < -SAME_DATE { return Err(format!("the lines of {name} are not in the order of time, or the clock files overlap")); }
-                    if step <= SAME_DATE {
-                        if i > 0 { return Err(format!("two lines of {name} for the same date")); }
-                        self.lines.pop();
-                    }
+                    if step <= SAME_DATE { self.lines.pop(); }
                 }
                 let values = &file.values[line.start as usize..][..line.values as usize];
                 self.lines.push(ClockLine { start: self.values.len() as u32, clock, ..*line });
                 self.values.extend(values);
             }
         }
-        self.order.extend(start..self.lines.len() as u32);
-        self.clocks.push(Clock { name, lines: start..self.lines.len() as u32 });
+        if times > 1 { self.lines.extend_from_within(start..); }
+        let lines = start as u32..self.lines.len() as u32;
+        self.order.extend(lines.clone());
+        self.order[start..].sort_by_key(|&i| self.lines[i as usize].date);
+        self.clocks.push(Clock { name: name.into(), lines });
         Ok(())
     }
 
@@ -240,6 +247,7 @@ enum State {
 
 struct Reader<'a> {
     utc: &'a Utc,
+    own: Option<&'a Definitions<'a>>,
     file: ClockFile,
     state: State,
     line: u32,
@@ -259,7 +267,7 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn new(utc: &'a Utc) -> Self {
-        Self { utc, file: ClockFile::default(), state: State::Version, line: 0, why: "", scale: None, system: 0, references: Vec::new(), time: None, stations: 0, satellites: 0,
+        Self { utc, own: None, file: ClockFile::default(), state: State::Version, line: 0, why: "", scale: None, system: 0, references: Vec::new(), time: None, stations: 0, satellites: 0,
             clocks: HashMap::new(), previous: (String::new(), Epoch(TimeOffset::NAN)) }
     }
 
@@ -297,13 +305,19 @@ impl<'a> Reader<'a> {
         if version < 3.0 {
             self.file.header.system = Some(b'G');
             self.time_system("GPS")?;
+            // the scale may be another one, but not the name
+            self.file.header.time_system = "GPS".into();
         }
         Some(State::Header)
     }
 
     fn time_system(&mut self, name: &str) -> Option<()> {
-        self.scale = Some(FileScale::any(name, self.utc)?);
-        self.file.header.time_system = name.to_string();
+        let (key, scale) = match self.own {
+            Some(own) => { let (key, scale) = (own.systems)(name)?; self.file.header.own_scale = Some(scale); (key, scale.file(self.utc)) }
+            None => (name.to_string(), FileScale::any(name, self.utc)?),
+        };
+        self.scale = Some(scale);
+        self.file.header.time_system = key;
         Some(())
     }
 
@@ -380,7 +394,7 @@ impl<'a> Reader<'a> {
         if n == 0 { return Some(State::Header); }
         let list = &mut self.file.header.types;
         let i = list.iter().position(|t| t.0 == self.system).unwrap_or_else(|| { list.push((self.system, Vec::new())); list.len() - 1 });
-        for k in 0..n.min(most) { list[i].1.push(ObsType::parse(row.text(first + 4 * k, 3)).filter(ObsType::exists)?); }
+        for k in 0..n.min(most) { list[i].1.push(match self.own { Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None => ObsType::parse(row.text(first + 4 * k, 3)).filter(ObsType::exists)? }); }
         Some(if n > most { State::Types(n - most) } else { State::Header })
     }
 
@@ -411,7 +425,11 @@ impl<'a> Reader<'a> {
             // the system of all satellites, if there is only one
             let system = self.file.header.satellites.first()?.system;
             if self.file.header.satellites.iter().any(|s| s.system != system) { return None; }
-            if system == b'S' { self.scale = Some(FileScale::Utc(self.utc)); } else { self.time_system(FileScale::of(system)?)?; }
+            if system == b'S' { self.scale = Some(FileScale::Utc(self.utc)); } else {
+                let name = FileScale::of(system)?;
+                self.scale = FileScale::named(name, self.utc);
+                self.file.header.time_system = name.into();
+            }
         }
         let h = &self.file.header;
         (self.stations as i64 == h.stations.len() as i64 && self.satellites as i64 == h.satellites.len() as i64).then_some(())

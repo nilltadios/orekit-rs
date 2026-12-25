@@ -1,7 +1,8 @@
 package org.orekit.rust;
 
-import java.io.IOException;
-import java.lang.foreign.MemorySegment;
+import java.io.*;
+import java.lang.foreign.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import org.hipparchus.util.FastMath;
@@ -22,6 +23,67 @@ public final class MagneticParity {
     }
 
     interface Source { GeoMagneticField in(double year); }
+
+    /** A file with one model in the original format of WMM, or with several others, some for the same year; changes are given for all terms, also where they do not count. */
+    static String madeUp(SplittableRandom r, boolean original) {
+        StringBuilder text = new StringBuilder();
+        double epoch = r.nextInt(1890, 2110) + (r.nextBoolean() ? 0 : 0.01 * r.nextInt(100));
+        for (int k = original ? 1 : r.nextInt(1, 6); k > 0; k--) {
+            int degree = original ? 12 : r.nextInt(1, r.nextInt(5) == 0 ? 40 : 16), changing = original ? 12 : r.nextInt(3) == 0 ? 0 : r.nextInt(degree + 1), year = List.of(1900, 2000, 2015, 2016, 2100).get(r.nextInt(5));
+            if (original) {
+                int month = r.nextInt(1, 13), day = r.nextInt(1, 29);
+                epoch = year + (r.nextBoolean() ? 0 : -0.5);
+                text.append(String.format("    %.1f            WMM-X        %02d/%02d/%d%n", epoch, month, day, year));
+            } else text.append(String.format("   X%d  %.2f %d %d  0 %.2f %.2f    -1.0 600.0         X%d   0%n", k, epoch, degree, changing, epoch + 0.25 * r.nextInt(-3, 3), epoch + r.nextInt(1, 12), k));
+            for (int n = 1; n <= degree; n++) for (int m = 0; m <= n; m++) text.append(String.format(" %2d %2d %9.2f %9.2f %8.2f %8.2f", n, m, r.nextDouble(-3e4, 3e4) / n, m == 0 ? 0 : r.nextDouble(-6e3, 6e3) / n,
+                r.nextDouble(-90, 90), m == 0 ? 0 : r.nextDouble(-90, 90))).append(original ? "\n" : "                       X" + k + "  1\n");
+            if (original) text.append(("9".repeat(48) + "\n").repeat(2));
+            epoch += r.nextInt(3) == 0 ? 0 : 0.5 * r.nextInt(1, 14);
+        }
+        return text.toString();
+    }
+
+    static void madeUp(EnvironmentCheck c, GeodeticPoint[] points, MemorySegment p) throws Exception {
+        SplittableRandom r = Seeds.random(12);
+        int m = 30, refused = 0;
+        List<double[]> want = new ArrayList<>(), got = new ArrayList<>();
+        boolean same = true;
+        MemorySegment out = c.allocate(7L * m);
+        Path file = Files.createTempFile("made", ".COF");
+        try {
+            for (int k = 0; k < 400; k++) {
+                byte[] text = madeUp(r, k % 2 == 0).getBytes(StandardCharsets.UTF_8);
+                DataProvidersManager one = new DataProvidersManager();
+                one.addProvider((supported, visitor, manager) -> {
+                    try { visitor.loadData(new ByteArrayInputStream(text), "WMM.COF"); } catch (IOException | java.text.ParseException e) { throw new IllegalStateException(e); }
+                    return true;
+                });
+                var lazy = new LazyLoadedGeoMagneticFields(one);
+                // at the limits of each model and next to them
+                List<Double> years = new ArrayList<>();
+                for (GeoMagneticField f : new GeoMagneticModelParser().parse(new DataSource("WMM.COF", () -> new ByteArrayInputStream(text))))
+                    for (double y : new double[] {f.getEpoch(), f.validFrom(), f.validTo()}) years.addAll(List.of(y, Math.nextUp(y), Math.nextDown(y), y + r.nextDouble(-3, 3)));
+                Files.write(file, text);
+                try (var models = new RustMagneticField.Models(file)) {
+                    for (double year : years) {
+                        GeoMagneticField java = null;
+                        RustMagneticField rust = null;
+                        try { java = lazy.getWMM(year); } catch (OrekitException e) { refused++; }
+                        try { rust = models.in(year); } catch (IllegalArgumentException e) { }
+                        same &= (java == null) == (rust == null);
+                        if (rust != null) rust.at(m, p, out, 1);
+                        for (int i = 0; i < m && java != null && rust != null; i++) {
+                            want.add(row(java.calculateField(points[i].getLatitude(), points[i].getLongitude(), points[i].getAltitude())));
+                            got.add(out.asSlice(56L * i, 56).toArray(ValueLayout.JAVA_DOUBLE));
+                        }
+                        if (rust != null) rust.close();
+                    }
+                }
+            }
+        } finally { Files.delete(file); }
+        c.expect("made-up models: refuses the same " + refused + " years", same && refused > 0);
+        c.compare("magnetic field from made-up models", want.size(), c.rows(want.size(), got::get), want::get);
+    }
 
     public static void main(String[] args) throws Exception {
         Path data = Setup.orekitData(), earth = Path.of(System.getProperty("orekit.repo"), "src/test/resources/earth");
@@ -60,6 +122,7 @@ public final class MagneticParity {
             c.expect(source.getKey() + " refuses the same " + refused + " of " + years.size() + " years", same);
             c.compare("magnetic field from " + source.getKey(), want.length, all, i -> want[i]);
         }
+        madeUp(c, points, p);
         try (var models = new RustMagneticField.Models(earth.resolve("IGRF.COF")); var rust = models.in(2017.4)) {
             GeoMagneticField java = lazy.getIGRF(2017.4);
             EnvironmentCheck.speed("magnetic field, degree 13", n, () -> {
@@ -99,16 +162,20 @@ public final class MagneticParity {
             RustTroposphere.refraction(pressure, temperature, n, e, out);
             c.compare("refraction of light", n, out, i -> new double[] {java.getRefraction(elevations[i])});
         }
-        // the lowest elevation of the radio formula is found by a search, which every altitude takes differently
+        // the lowest elevation of the radio formula is found by a search, which every altitude takes differently, at 5497 m with a step at the edge
         int altitudes = 400 * scale, each = 50;
         double[] h = new double[altitudes];
         MemorySegment radio = c.allocate((long) altitudes * each);
+        AtmosphericRefractionModel[] models = new AtmosphericRefractionModel[altitudes];
+        var lowest = ITURP834AtmosphericRefraction.class.getDeclaredField("elev_star");
+        lowest.setAccessible(true);
         for (int k = 0; k < altitudes; k++) {
-            h[k] = k < 5 ? new double[] {0, 1e-3, 100, 3000, 9000}[k] : c.uniform(-400, 9000);
+            h[k] = k < 6 ? new double[] {0, 1e-3, 100, 3000, 9000, 5497}[k] : c.uniform(-400, 9000);
+            models[k] = new ITURP834AtmosphericRefraction(h[k]);
+            // at the lowest elevation and close to it
+            for (int i = 0; i < 9; i++) e.setAtIndex(ValueLayout.JAVA_DOUBLE, k * each + i, elevations[k * each + i] = lowest.getDouble(models[k]) + new double[] {0, 1e-17, -1e-17, 1e-9, -1e-9, 1e-7, -1e-7, 1e-4, -1e-4}[i]);
             RustTroposphere.radioRefraction(h[k], each, e.asSlice(8L * each * k), radio.asSlice(8L * each * k));
         }
-        AtmosphericRefractionModel[] models = new AtmosphericRefractionModel[altitudes];
-        for (int k = 0; k < altitudes; k++) models[k] = new ITURP834AtmosphericRefraction(h[k]);
         c.compare("refraction of radio waves", altitudes * each, radio, i -> new double[] {models[i / each].getRefraction(elevations[i])});
         c.finish();
     }

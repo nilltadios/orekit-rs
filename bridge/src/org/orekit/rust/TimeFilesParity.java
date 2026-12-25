@@ -245,6 +245,41 @@ public final class TimeFilesParity {
         }
     }
 
+    /** Dates in all forms of ISO 8601, often at the ends of years, months, weeks and days, and some with damage. */
+    static String iso(SplittableRandom r) {
+        if (r.nextInt(20) == 0) {
+            // around a leap second, given in the time of somewhere else
+            int away = r.nextInt(-840, 841), day = List.of(1972, 1981, 1999, 2006, 2015, 2017).get(r.nextInt(6));
+            var t = java.time.LocalDateTime.of(day, List.of(1981, 2015).contains(day) || day == 1972 && r.nextBoolean() ? 7 : 1, 1, 0, 0).plusMinutes(away + r.nextInt(-1, 2));
+            return t.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE) + String.format("T%02d:%02d:%02d%s%02d:%02d", t.getHour(), t.getMinute(), r.nextInt(3) * 29, away < 0 ? "-" : "+", Math.abs(away) / 60, Math.abs(away) % 60);
+        }
+        int year = switch (r.nextInt(8)) { case 0 -> r.nextInt(-3000, 9999); case 1 -> r.nextInt(1580, 1585); case 2 -> r.nextInt(-2, 3); case 3 -> r.nextInt(9998, 12000); default -> r.nextInt(1955, 2040); };
+        boolean dash = Math.abs(year) > 9999 || r.nextBoolean();
+        String y = year < 0 ? String.format("-%04d", -year) : String.format("%04d", year), separator = dash ? "-" : "";
+        int day = r.nextInt(3) == 0 ? r.nextInt(367) : r.nextBoolean() ? r.nextInt(1, 6) : r.nextInt(360, 368);
+        String date = switch (r.nextInt(3)) {
+            case 0 -> String.format("%s%02d%s%02d", separator, r.nextInt(40) == 0 ? 13 * r.nextInt(2) : r.nextInt(1, 13), separator, r.nextInt(3) == 0 ? r.nextInt(27, 33) : r.nextInt(30));
+            case 1 -> String.format("%s%03d", separator, day);
+            default -> String.format("%sW%02d%s%d", separator, r.nextInt(3) == 0 ? r.nextInt(55) : r.nextBoolean() ? r.nextInt(1, 3) : r.nextInt(51, 54), separator, r.nextInt(9));
+        };
+        StringBuilder text = new StringBuilder(y).append(date);
+        if (r.nextInt(6) > 0) {
+            String colon = r.nextBoolean() ? ":" : "";
+            boolean late = r.nextInt(4) == 0;
+            text.append(String.format("T%02d%s%02d", late ? 23 : r.nextInt(25), colon, late ? 59 : r.nextInt(61))).append(r.nextInt(20) == 0 ? "" : colon);
+            if (r.nextInt(6) > 0) text.append(String.format("%02d", late ? r.nextInt(58, 63) : r.nextInt(61)));
+            if (r.nextInt(3) > 0) { text.append(r.nextInt(5) == 0 ? ',' : '.'); for (int k = r.nextInt(6) == 0 ? r.nextInt(16, 22) : r.nextInt(10); k > 0; k--) text.append(r.nextInt(10)); }
+            switch (r.nextInt(4)) {
+                case 0 -> text.append('Z');
+                case 1 -> { text.append(String.format("%s%02d", r.nextBoolean() ? "-" : "+", r.nextInt(24))); if (r.nextInt(3) > 0) text.append(String.format("%s%02d", r.nextBoolean() ? ":" : "", r.nextInt(60))); }
+                default -> { }
+            }
+        }
+        if (r.nextInt(10) == 0) text.setCharAt(r.nextInt(text.length()), "0123456789-+:.,TWZw ".charAt(r.nextInt(20)));
+        if (r.nextInt(60) == 0) text.append("0Z- ".charAt(r.nextInt(4)));
+        return text.toString();
+    }
+
     // .Z files
 
     static byte[] orekitContent(byte[] file) throws IOException {
@@ -317,7 +352,11 @@ public final class TimeFilesParity {
         }
         Path data = Setup.orekitData();
         SCALES.getUTC();
-        try (RustContext c = new RustContext(data)) { report("time codes", IntStream.range(0, 25 * n).parallel().mapToObj(i -> code(c, Seeds.random(i)))); }
+        try (RustContext c = new RustContext(data)) {
+            report("time codes", IntStream.range(0, 25 * n).parallel().mapToObj(i -> code(c, Seeds.random(i))));
+            report("dates of ISO 8601", IntStream.range(0, 10 * n).parallel().mapToObj(i -> iso(Seeds.random(i)))
+                .map(d -> compare(d, List.of(), () -> line(new AbsoluteDate(d, SCALES.getUTC())), () -> line(RustDates.iso8601(c, d)))));
+        }
         List<byte[]> compressed = new ArrayList<>();
         for (Path f : files(".*[.]Z")) compressed.add(Files.readAllBytes(f));
         report(".Z files of the tests", compressed.parallelStream().map(f -> compare("file", List.of(), () -> orekitContent(f), () -> RustDates.uncompress(f))));

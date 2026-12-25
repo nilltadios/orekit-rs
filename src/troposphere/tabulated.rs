@@ -1,7 +1,8 @@
 //! Delay from a table by altitude and elevation.
-use super::Delay;
+use super::{over, Delay, G};
 use crate::ellipsoid::Geodetic;
 use crate::math::fast::to_radians;
+use crate::math::gradient::Real;
 use std::array::from_fn;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -52,13 +53,35 @@ impl Table {
         Delay { zenith: [self.at(h, FRAC_PI_2), 0.0], slant: [self.at(h, e), 0.0] }
     }
 
-    /// Akima's splines through 5 times 5 points.
-    fn at(&self, x: f64, y: f64) -> f64 {
-        let (Some(i), Some(j)) = (first(&self.altitudes, x), first(&self.elevations, y)) else { return f64::NAN };
-        let across = |k: usize| akima(from_fn(|n| self.altitudes[i + n]), from_fn(|n| self.delays[(i + n) * self.elevations.len() + j + k]), x);
-        akima(from_fn(|n| self.elevations[j + n]), from_fn(across), y)
+    /// The same delay along the line of sight with its derivatives, which come from the elevation. As in Orekit, NaN for a table that does not reach the zenith.
+    pub(super) fn with_derivatives(&self, point: &Geodetic, elevation: G) -> G {
+        let h = point.altitude.clamp(0.0, 5000.0);
+        let number = <G as Real>::constant;
+        if self.elevations[self.elevations.len() - 1] < FRAC_PI_2 { return number(f64::NAN); }
+        let e = if elevation.v < 0.0 { number(0.0) } else if elevation.v > PI { number(PI) } else { elevation };
+        let e = if e.v > 0.5 * PI { -e + PI } else { e };
+        let Some((k, start)) = self.piece::<true>(h, e.v) else { return number(f64::NAN) };
+        let t = e - start;
+        ((t * k[3] + k[2]) * t + k[1]) * t + k[0]
+    }
+
+    /// Delay at zenith, rounded as Orekit does next to numbers with derivatives.
+    pub(super) fn differentiable_zenith(&self, point: &Geodetic) -> f64 {
+        self.piece::<true>(point.altitude.clamp(0.0, 5000.0), FRAC_PI_2).map_or(f64::NAN, |piece| value(piece, FRAC_PI_2))
+    }
+
+    fn at(&self, x: f64, y: f64) -> f64 { self.piece::<false>(x, y).map_or(f64::NAN, |piece| value(piece, y)) }
+
+    /// The polynomial of the elevation for an altitude, of Akima's splines through 5 times 5 points, and from where on. With `D`, rounded as Orekit does next to numbers with derivatives.
+    fn piece<const D: bool>(&self, x: f64, y: f64) -> Option<([f64; 4], f64)> {
+        let (i, j) = (first(&self.altitudes, x)?, first(&self.elevations, y)?);
+        let across = |k: usize| value(akima::<false>(from_fn(|n| self.altitudes[i + n]), from_fn(|n| self.delays[(i + n) * self.elevations.len() + j + k]), x), x);
+        Some(akima::<D>(from_fn(|n| self.elevations[j + n]), from_fn(across), y))
     }
 }
+
+/// Of a polynomial, constant first, whose variable counts from `start`.
+fn value((k, start): ([f64; 4], f64), v: f64) -> f64 { let t = v - start; ((k[3] * t + k[2]) * t + k[1]) * t + k[0] }
 
 /// The first of 5 points around `v`: two before the next one up, or before `v` itself if it is a point.
 fn first(points: &[f64], v: f64) -> Option<usize> {
@@ -67,27 +90,28 @@ fn first(points: &[f64], v: f64) -> Option<usize> {
     Some(points.partition_point(|&p| p < v).saturating_sub(2).min(n - 5))
 }
 
-fn akima(x: [f64; 5], y: [f64; 5], v: f64) -> f64 {
-    let slope: [f64; 4] = from_fn(|i| (y[i + 1] - y[i]) / (x[i + 1] - x[i]));
+/// The polynomial around `v` of the spline through 5 points, and from where on.
+fn akima<const D: bool>(x: [f64; 5], y: [f64; 5], v: f64) -> ([f64; 4], f64) {
+    let divide = |a: f64, b: f64| if D { over(a, b) } else { a / b };
+    let slope: [f64; 4] = from_fn(|i| divide(y[i + 1] - y[i], x[i + 1] - x[i]));
     let (above, below) = ((slope[3] - slope[2]).abs(), (slope[1] - slope[0]).abs());
     let tiny = |w: f64| w <= f64::from_bits(1);
     let middle = if tiny(above) && tiny(below) {
-        ((x[3] - x[2]) * slope[1] + (x[2] - x[1]) * slope[2]) / (x[3] - x[1])
-    } else { (above * slope[1] + below * slope[2]) / (above + below) };
+        divide((x[3] - x[2]) * slope[1] + (x[2] - x[1]) * slope[2], x[3] - x[1])
+    } else { divide(above * slope[1] + below * slope[2], above + below) };
     // derivatives of a parabola through three points
     let parabola = |at: usize, k: usize| {
         let (t, t1, t2) = (x[at] - x[k], x[k + 1] - x[k], x[k + 2] - x[k]);
-        let a = (y[k + 2] - y[k] - (t2 / t1 * (y[k + 1] - y[k]))) / (t2 * t2 - t1 * t2);
-        let b = (y[k + 1] - y[k] - a * t1 * t1) / t1;
+        let a = divide(y[k + 2] - y[k] - (divide(t2, t1) * (y[k + 1] - y[k])), t2 * t2 - t1 * t2);
+        let b = divide(y[k + 1] - y[k] - a * t1 * t1, t1);
         2.0 * a * t + b
     };
     let d = [parabola(0, 0), parabola(1, 0), middle, parabola(3, 2), parabola(4, 2)];
     let i = x[1..4].iter().filter(|&&k| k <= v).count();
     let w = x[i + 1] - x[i];
-    let c2 = (3.0 * (y[i + 1] - y[i]) / w - 2.0 * d[i] - d[i + 1]) / w;
-    let c3 = (2.0 * (y[i] - y[i + 1]) / w + d[i] + d[i + 1]) / (w * w);
-    let t = v - x[i];
-    ((c3 * t + c2) * t + d[i]) * t + y[i]
+    let rise = y[i + 1] - y[i];
+    let [thrice, twice] = [3.0, 2.0].map(|k| if D { over(rise, w) * k } else { k * rise / w });
+    ([y[i], d[i], divide(thrice - 2.0 * d[i] - d[i + 1], w), divide(-twice + d[i] + d[i + 1], w * w)], x[i])
 }
 
 enum Token<'a> { Number(f64), Word(&'a str) }

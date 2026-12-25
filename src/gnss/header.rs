@@ -1,4 +1,5 @@
 //! What RINEX observation, clock and antenna files have in common: satellites, observation types, fields in columns.
+use super::custom::Measured;
 use super::rinex::{integer, number, real, text};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::borrow::Cow;
@@ -73,19 +74,27 @@ impl ObsType {
 
     /// The signal it is measured on, for a satellite of some system, such as `G01`.
     pub fn signal(&self, system: u8) -> Option<&'static str> {
-        self.signals()?.split(',').find(|s| s.starts_with(if system == b'C' { 'B' } else { system as char }))
+        // signals of BeiDou start with B or, for the types of old files, with C; a system of a program that has the letter B has none
+        if system == b'B' { return None; }
+        self.signals()?.split(',').find(|s| s.starts_with(system as char) || system == b'C' && s.starts_with('B'))
     }
 
     /// Tracking code, 0 if there is none.
     pub(super) fn code(&self) -> u8 {
         match self.0 {
-            [b'C', b'1'..=b'8', b' '] | [_, b'A' | b'D', b' '] | [_, _, b'E'] => b'C',
+            [b'C', b'1'..=b'8', b' '] | [_, b'A' | b'D', b' '] | [_, b'1', b'E'] => b'C',
             [_, b'B' | b'C', b' '] => b'L',
             [_, b'0', b' '] | [_, _, b'N'] => 0,
             [_, _, b' '] => b'P',
             [_, _, b'R'] => b'M',
             [_, _, code] => code,
         }
+    }
+
+    /// What it measures, by its first letter.
+    #[inline]
+    pub(super) fn measured(&self) -> Option<Measured> {
+        Some(match self.0[0] { b'C' | b'P' => Measured::Range, b'L' => Measured::Phase, b'D' => Measured::Doppler, b'S' => Measured::Strength, _ => return None })
     }
 
     /// Whether Orekit knows the type.
@@ -137,7 +146,7 @@ pub(super) fn plain(raw: &str) -> Cow<'_, str> {
 
 /// Time scale of a file.
 #[derive(Clone, Copy)]
-pub(super) enum FileScale<'a> { Gps, Beidou, Tai, Utc(&'a Utc), /** Three hours ahead of UTC. */ Glonass(&'a Utc) }
+pub(super) enum FileScale<'a> { /** This much ahead of TAI. */ Offset(TimeOffset), Gps, Beidou, Tai, Utc(&'a Utc), /** Three hours ahead of UTC. */ Glonass(&'a Utc) }
 
 impl<'a> FileScale<'a> {
     /// By the name used in RINEX observation files.
@@ -157,6 +166,7 @@ impl<'a> FileScale<'a> {
 
     pub fn epoch(self, date: &DateTime) -> Option<Epoch> {
         Some(match self {
+            Self::Offset(offset) => Scale::Tai.to_epoch(date).shifted_exact(-offset),
             Self::Gps => Scale::Gps.to_epoch(date),
             Self::Beidou => Scale::Beidou.to_epoch(date),
             Self::Tai => Scale::Tai.to_epoch(date),

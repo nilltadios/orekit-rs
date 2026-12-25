@@ -10,6 +10,7 @@ use crate::frames::{map_dates, Change, Earth, Eop, NutationGrid, Spin};
 use crate::lambert::Lambert;
 use crate::math::matrix::{inverse, IDENTITY};
 use crate::math::vector::linear_combination;
+use crate::math::lanes::Lanes;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
 use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityFormat, GravityWork, Maneuvers, Parameter, Steps, Sunlight, Variables};
@@ -38,7 +39,11 @@ mod environment;
 mod ephemeris;
 mod estimation;
 mod events;
+mod field_dates;
+mod field_interpolation;
+mod fields;
 mod fields_of_view;
+mod flights;
 mod forces;
 mod frames;
 mod free;
@@ -49,6 +54,7 @@ mod matrices;
 mod measurements;
 mod gnss_attitudes;
 mod gnss_files;
+mod gnss_fits;
 mod gnss_messages;
 mod gnss_processing;
 mod interpolation;
@@ -60,12 +66,14 @@ mod streams;
 mod tessellation;
 mod three_body;
 mod stored;
+mod tree;
 mod tides;
+mod troposphere;
 mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 51;
+pub const ABI_VERSION: i32 = 55;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -80,10 +88,19 @@ pub unsafe extern "C" fn orekit_rs_math1(op: i32, n: usize, x: *const f64, out: 
         6 => fast::exp, 7 => fast::log, 8 => fast::log10, 9 => fast::cbrt, 10 => fast::to_radians,
         11 => fast::to_degrees, 12 => |x| fast::sin_cos(x).0, 13 => |x| fast::sin_cos(x).1,
         14 => fast::rint, 15 => f64::floor, 16 => f64::ceil,
-        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh,
+        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh, 23 => |x| fast::round(x) as f64,
+        // four at a time
+        21 | 22 => |x| x,
         _ => return 1,
     };
     let (x, out) = unsafe { (slice::from_raw_parts(x, n), slice::from_raw_parts_mut(out, n)) };
+    if op == 21 || op == 22 {
+        for (o, x) in out.as_chunks_mut().0.iter_mut().zip(x.as_chunks::<4>().0) {
+            let (sin, cos) = Lanes(*x).sin_cos();
+            *o = if op == 21 { sin.0 } else { cos.0 };
+        }
+        return 0;
+    }
     for (o, &v) in out.iter_mut().zip(x) { *o = f(v); }
     0
 }
@@ -95,9 +112,18 @@ pub unsafe extern "C" fn orekit_rs_math1(op: i32, n: usize, x: *const f64, out: 
 pub unsafe extern "C" fn orekit_rs_math2(op: i32, n: usize, x: *const f64, y: *const f64, out: *mut f64) -> i32 {
     let f: fn(f64, f64) -> f64 = match op {
         0 => fast::atan2, 1 => fast::pow, 2 => fast::hypot, 3 => fast::normalize_angle,
+        4 => |x, y| fast::scalb(x, y as i32), 5 => |x, y| fast::powi(x, y as i64), 6 => fast::min, 7 => fast::max,
+        // four at a time, a power with the first exponent of the four
+        8 | 9 => |x, _| x,
         _ => return 1,
     };
     let (x, y, out) = unsafe { (slice::from_raw_parts(x, n), slice::from_raw_parts(y, n), slice::from_raw_parts_mut(out, n)) };
+    if op == 8 || op == 9 {
+        for ((o, x), y) in out.as_chunks_mut().0.iter_mut().zip(x.as_chunks::<4>().0).zip(y.as_chunks().0) {
+            *o = if op == 8 { Lanes(*x).atan2(Lanes(*y)).0 } else { Lanes(*x).pow(y[0]).0 };
+        }
+        return 0;
+    }
     for i in 0..n { out[i] = f(x[i], y[i]); }
     0
 }
@@ -227,6 +253,19 @@ pub unsafe extern "C" fn orekit_rs_tles_new(ctx: &Context, n: usize, lines: *con
         }
     }
     Box::into_raw(Box::new(models))
+}
+
+/// What was read of every element set: number of the satellite, mean motion with its two derivatives, e, i, argument of perigee, node, mean anomaly,
+/// B*, number of the set and revolution.
+/// # Safety
+/// `out` must point to an item for each element set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_tles_fields(tles: &Vec<Sgp4>, out: *mut [f64; 12]) {
+    let out = unsafe { slice::from_raw_parts_mut(out, tles.len()) };
+    for (o, t) in out.iter_mut().zip(tles.iter().map(Sgp4::tle)) {
+        *o = [f64::from(t.satellite), t.mean_motion, t.mean_motion_dot, t.mean_motion_ddot, t.e, t.i, t.pa, t.raan, t.mean_anomaly, t.bstar,
+            f64::from(t.element_number), f64::from(t.revolution)];
+    }
 }
 
 /// # Safety
@@ -425,7 +464,7 @@ impl<'a> Shared<'a> {
                 (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
             drag: self.atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
                 Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
-            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), more: None, maneuvers }
+            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), more: None, maneuvers, seen: None }
     }
 }
 

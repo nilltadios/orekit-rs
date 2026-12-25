@@ -1,14 +1,14 @@
 //! RINEX navigation files, versions 2 to 4.
 //!
 //! Follows Orekit's reader in what it accepts, except that
-//! - a file that stops in the middle of a message is an error (Orekit returns the message with default values for what is missing, finding N3),
-//!   as are a version 2 clock date without seconds and week numbers or times beyond all reason;
-//! - messages of GLONASS on L1OC and L3OC are recognized, but like in Orekit their contents are neither checked nor kept.
+//! a version 2 clock date without seconds and week numbers or times beyond all reason are errors. As there,
+//! - a file that stops in the middle of a message gives that message, with default values for what is missing (finding F32); [`Messages::unfinished`] tells;
+//! - messages of GLONASS on L1OC and L3OC are recognized, but their contents are neither checked nor given to anybody.
 use super::header::{FileScale, Program, Row};
 use super::navigation::{one_of, utc_name, Details, GlonassDetails, IonosphereCorrection, NavigationFile, Notice, SbasDetails, Subject, TimeCorrection};
 use super::{limited, limited_elements, Broadcast, Calendar, GnssDate, Lines, Message, Messages, StateMessage, System, WEEK};
 use crate::math::fast::rint;
-use crate::time::{DateTime, Epoch, Scale, TimeOffset, Utc};
+use crate::time::{DateTime, Epoch, Scale, Utc};
 
 const VERSIONS: [f64; 12] = [2.0, 2.01, 2.10, 2.11, 3.01, 3.02, 3.03, 3.04, 3.05, 4.00, 4.01, 4.02];
 /// NavIC user range accuracy (m) by index.
@@ -28,17 +28,14 @@ impl NavigationFile {
             reader.number += 1;
             reader.line(line).ok_or_else(|| format!("cannot read RINEX navigation line {}: {line}", reader.number))?;
         }
-        match std::mem::replace(&mut reader.state, State::Version) {
-            State::Between => Ok(reader.file),
-            // the fourth line came with version 3.05, and some files that claim it do not have it
-            State::Record(Record::Glonass(m, d), 3) => { reader.file.add_glonass(m, d); Ok(reader.file) }
-            State::Version | State::Header => Err("the RINEX navigation file ends within its header".into()),
-            _ => Err("the RINEX navigation file ends within a message".into()),
-        }
+        reader.finish()
     }
 
     fn add_glonass(&mut self, m: StateMessage, d: GlonassDetails) { self.messages.glonass.push(m); self.glonass.push(d); }
 }
+
+/// Where Orekit starts from: semi-major axis, eccentricity and inclination.
+const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168246, 0.0, 0.0, 0.0];
 
 struct Reader<'a> {
     utc: &'a Utc,
@@ -123,6 +120,47 @@ impl Fields<'_> {
 }
 
 impl Reader<'_> {
+    /// Gives the file, and in it what was read of a message in which it ends.
+    fn finish(mut self) -> Result<NavigationFile, String> {
+        let file = &mut self.file;
+        let (record, n) = match self.state {
+            State::Between => return Ok(self.file),
+            State::Version | State::Header => return Err("the RINEX navigation file ends within its header".into()),
+            State::First(Kind::Orbit(Family::Kepler(_), _)) => return Err("the RINEX navigation file ends before the first line of a message".into()),
+            State::First(Kind::Orbit(family, _)) => {
+                let nothing = |offset| StateMessage { prn: 0, channel: 0, date: GnssDate::NONE.date, time: 0.0, state: [[0.0; 3]; 3], clock: [offset, 0.0], health: 0.0 };
+                // GLONASS has the offset with the other sign
+                (if family == Family::Sbas { Record::Sbas(nothing(0.0), SbasDetails::default()) } else { Record::Glonass(nothing(-0.0), GlonassDetails::default()) }, 0)
+            }
+            State::First(Kind::Notice) => (Record::Notice, 0),
+            State::First(Kind::Other(n)) => (Record::Other(n), 0),
+            State::Record(record, n) => (record, n),
+        };
+        // the fourth line of GLONASS came with version 3.05, and some files that claim it do not have it
+        file.messages.unfinished = !matches!(record, Record::Glonass(..) if n == 3);
+        match record {
+            Record::Kepler(mut b, mut d) => {
+                if n < 4 { b.elements = limited_elements(b.elements).ok_or("an orbit that is not closed in the RINEX navigation file, which ends within its message")?; }
+                let civil = matches!(b.message, Message::Cnav | Message::Cnv1 | Message::Cnv2 | Message::Cnv3 | Message::L1nv);
+                if n < 6 && !civil { b.accuracy = 0.0; }
+                // the sixth line sets it to 0
+                if n < 6 && b.system == System::Navic && !civil { d.clock_issue = b.issue; }
+                // geostationary
+                if n < 5 && civil && b.system == System::Beidou { d.orbit = 1; }
+                file.messages.broadcasts.push(b);
+                file.details.push(d);
+            }
+            Record::Glonass(m, d) => file.add_glonass(m, d),
+            Record::Sbas(m, d) => { file.messages.sbas.push(m); file.sbas.push(d); }
+            Record::Notice => if let Some(notice) = file.notices.last_mut() {
+                let all = notice.subject.units().iter().flatten().filter(|u| **u != 0.0).count();
+                notice.values.resize(all, 0.0);
+            },
+            Record::Other(_) => {}
+        }
+        Ok(self.file)
+    }
+
     fn line(&mut self, raw: &str) -> Option<()> {
         let row = Row::new(raw);
         let line = &*row.plain;
@@ -248,7 +286,7 @@ impl Reader<'_> {
                     _ => Subject::Klobuchar { area: "" },
                 };
                 let given = |column| (line.len() > column).then(|| row.words(column, 4));
-                self.file.notices.push(Notice { subject, system: letter, prn: integer(line, 7, 2)?, message: given(10), variant: given(15), date: Epoch(TimeOffset::ZERO), values: Vec::new() });
+                self.file.notices.push(Notice { subject, system: letter, prn: integer(line, 7, 2)?, message: given(10), variant: given(15), date: GnssDate::NONE.date, values: Vec::new() });
                 Kind::Notice
             }
             _ => return None,
@@ -296,7 +334,7 @@ impl Reader<'_> {
                 let read = GnssDate::from_epoch(date, calendar(system));
                 let toe = GnssDate::new(read.week.try_into().ok()?, limited(read.seconds, 0.0, WEEK), calendar(system), self.rollover)?;
                 let message = message.unwrap_or(if matches!(system, System::Galileo | System::Beidou) { Message::Unnamed } else { Message::Lnav });
-                Record::Kepler(Broadcast { system, message, prn, issue: 0, toe, toc: toe, sent: GnssDate::NONE, elements: [0.0; 6], rates: [0.0; 3],
+                Record::Kepler(Broadcast { system, message, prn, issue: 0, toe, toc: toe, sent: GnssDate::NONE, elements: START, rates: [0.0; 3],
                     motion: [0.0; 2], harmonics: [[0.0; 2]; 3], clock, tgd: 0.0, delays: [0.0; 2], accuracy: f64::NAN, health: 0.0 }, Details::default())
             }
         }, 0))
@@ -526,9 +564,25 @@ G01 2021 03 05 23 59 44 7.477793842554E-04-8.412825991400E-12 0.000000000000E+00
         let [b] = file.broadcasts[..] else { panic!() };
         assert_eq!((b.system, b.message, b.prn, b.issue, b.toe.week, b.toe.seconds), (System::Gps, Message::Lnav, 1, 9, 2147, 518384.0));
         assert_eq!((b.elements[1], b.clock[0], b.tgd), (1.047585485503e-2, 7.477793842554e-4, 4.656612873077e-9));
-        for (end, _) in FILE.match_indices('\n').chain([(0, "")]) {
-            let whole = end + 1 == FILE.len() || FILE[..end].ends_with("END OF HEADER");
-            assert_eq!(read(&FILE[..end]).is_ok(), whole, "{}", &FILE[..end]);
+        for (line, (end, _)) in FILE.match_indices('\n').enumerate() {
+            let found = read(&FILE[..end]);
+            if line < 2 { assert!(found.is_err()); continue; }
+            let found = found.unwrap();
+            assert_eq!((found.broadcasts.len(), found.unfinished), ((line > 2) as usize, (3..10).contains(&line)), "{}", &FILE[..end]);
+            // what the file says, or where Orekit starts from
+            if let [cut] = found.broadcasts[..] {
+                assert_eq!(cut.elements[0], if line < 5 { 2.6e7 } else { b.elements[0] });
+                assert_eq!(cut.elements[2], if line < 7 { 56.0f64.to_radians() } else { b.elements[2] });
+                assert_eq!(cut.sent.seconds.is_nan(), line < 10);
+            }
+        }
+        assert!(read("").is_err());
+        // three lines are whole for GLONASS, and so is a fourth one from version 3.05 on
+        let mut text = FILE[..FILE.find("G01").unwrap()].replace("3.04 ", "3.05 ").replace("G: GPS    ", "R: GLONASS") + "R01 2021 02 17 22 15 00 7.514376193285D-05 0.000000000000D+00 3.384000000000D+05\n";
+        for lines in 0..=4 {
+            let found = read(&text).unwrap();
+            assert_eq!((found.glonass.len(), found.unfinished), (1, lines < 3), "{text}");
+            text += "    -1.755029345703D+04-2.402894973755D+00 9.313225746155D-10 0.000000000000D+00\n";
         }
     }
 

@@ -14,17 +14,17 @@ const MAX_POWER: usize = 22;
 const SHORT_POWERS: usize = 4;
 
 /// For orbits of about the size and shape of the first one, which decide how many terms count.
-pub struct ThirdBody { gm: f64, powers: usize, e_powers: usize, v: Vec<Vec<f64>>, hansen: Vec<hansen::ThirdBody>, jacobi: HashMap<[i32; 3], Polynomial> }
+pub struct ThirdBody { powers: usize, e_powers: usize, v: Vec<Vec<f64>>, hansen: Vec<hansen::ThirdBody>, jacobi: HashMap<[i32; 3], Polynomial> }
 
 impl ThirdBody {
     /// `body` is where the body is in the frame of the orbit at the start.
     pub fn new(gm: f64, first: &Auxiliary, body: Vector3) -> Self {
         let (powers, e_powers) = truncation(gm, first, body.norm());
-        Self { gm, powers, e_powers, v: v(MAX_POWER), hansen: (0..=e_powers).map(|s| hansen::ThirdBody::new(MAX_POWER as i32, s as i32)).collect(), jacobi: HashMap::new() }
+        Self { powers, e_powers, v: v(MAX_POWER), hansen: (0..=e_powers).map(|s| hansen::ThirdBody::new(MAX_POWER as i32, s as i32)).collect(), jacobi: HashMap::new() }
     }
 
-    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, mu: f64, body: Vector3) -> [T; 6] {
-        let c = Context::new(x, self.gm, mu, body);
+    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> [T; 6] {
+        let c = Context::new(x, gm, mu, body);
         let u = self.potential(x, &c, &self.q(&c));
         let ag = c.alpha * u.gamma - c.gamma * u.alpha;
         let bg = c.beta * u.gamma - c.gamma * u.beta;
@@ -71,8 +71,8 @@ impl ThirdBody {
 
     /// Terms of the difference between osculating and mean elements: a constant one, and then the factors of the cosine and the sine of j times the eccentric longitude
     /// for j = 1, 2, ...
-    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, mu: f64, body: Vector3) -> Vec<[T; 6]> {
-        let c = Context::new(x, self.gm, mu, body);
+    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> Vec<[T; 6]> {
+        let c = Context::new(x, gm, mu, body);
         let q = self.q(&c);
         let u = self.potential(x, &c, &q);
         let (mut fourier, by_longitude) = self.fourier(x, &c, &q);
@@ -176,13 +176,13 @@ struct Eccentric<T> { c: T, chi: T, by_k: Slopes<T>, by_h: Slopes<T>, less: Vec<
 struct Slopes<T> { b: T, c: T, chi: T }
 
 impl<T: Term> Context<T> {
-    fn new(x: &Auxiliary<T>, gm: f64, mu: f64, body: Vector3) -> Self {
+    fn new(x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> Self {
         let big_a = (x.a * mu).sqrt();
         let (r, direction) = (T::constant(body.norm()), Triple::from(body.normalize()));
         let chi = x.b.inverse();
         let chi3 = chi * (chi * chi);
         let (b_a, o_ab) = (x.b / big_a, (big_a * x.b).inverse());
-        Self { big_a, r, alpha: direction.dot(x.f), beta: direction.dot(x.g), gamma: direction.dot(x.w), size: T::either(|| r.under(gm), || (r / T::constant(gm)).inverse()), h_chi3: x.h * chi3, k_chi3: x.k * chi3,
+        Self { big_a, r, alpha: direction.dot(x.f), beta: direction.dot(x.g), gamma: direction.dot(x.w), size: T::either(|| gm / r, || (r / gm).inverse()), h_chi3: x.h * chi3, k_chi3: x.k * chi3,
             m2a_a: x.a * -2.0 / big_a, b_a, o_ab, c_2ab: -x.c * o_ab / 2.0, b_ab1: b_a / (x.b + T::ONE), chi }
     }
 }

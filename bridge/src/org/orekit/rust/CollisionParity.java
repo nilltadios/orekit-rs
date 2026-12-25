@@ -201,7 +201,7 @@ public final class CollisionParity {
             for (int i = 0; i < pairs.size(); i++) {
                 double[] want = orekit(pairs.get(i), date, plane, kind[0], kind[1]);
                 if (Double.isNaN(want[0])) none[6]++; else for (int k = 0; k < 6; k++) if (Double.isNaN(want[4 + 3 * k])) none[k]++;
-                for (int j = 0; j < 22; j++) if (!MathParity.same(want[j], got[i][j]) && bad++ < 5)
+                for (int j = 0; j < 22; j++) if (Double.doubleToLongBits(want[j]) != Double.doubleToLongBits(got[i][j]) && bad++ < 5)
                     System.out.printf("  %s %s %d, value %d: Orekit %s, Rust %s%n", kind[0], plane, i, j, want[j], got[i][j]);
             }
             System.out.printf("%-4s covariances in %s and %s, %s: %,d pairs, %,d values differ (no probability by method %s, no encounter %d)%n", bad == 0 ? "PASS" : "FAIL",

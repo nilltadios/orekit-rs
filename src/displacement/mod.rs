@@ -8,7 +8,7 @@ pub use ocean::{Loading, OceanMoment};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::poisson::Arguments;
-use crate::frames::{Conventions, Earth};
+use crate::frames::{Conventions, Earth, EarthShift};
 use crate::gnss::sinex::{Axis, PostSeismic};
 use crate::math::fast::{exp, log};
 use crate::math::Vector3;
@@ -53,24 +53,25 @@ pub enum Displacement<'a> {
 
 impl Displacement<'_> {
     /// How far (m) a point of the Earth is moved at a date, in the frame of the Earth.
-    fn at(&self, earth: &Earth, shape: &Ellipsoid, p: Vector3, date: Epoch) -> Vector3 {
+    fn at(&self, earth: &Earth, shift: Option<&EarthShift>, shape: &Ellipsoid, p: Vector3, date: Epoch) -> Vector3 {
         match *self {
-            Self::Tide(tide, ephemeris) => tide.at(earth, ephemeris, date).displacement(p),
-            Self::Ocean(site) => site.displacement(&OceanMoment::at(earth, date), &shape.geodetic(p)),
+            Self::Tide(tide, ephemeris) => tide.at(earth, shift, ephemeris, date).displacement(p),
+            // Orekit takes the place for one of the shifted Earth and asks for up, west and south where that is in the known frame (F281 in docs/UPSTREAM-FINDINGS.md)
+            Self::Ocean(site) => site.displacement(&OceanMoment::at(earth, shift, date), &shape.geodetic(shift.map_or(p, |s| s.spin(date).rotation.revert().apply(p)))),
             Self::Plate { since, velocity } => tectonic(since, velocity, date),
             Self::Earthquakes { motions, only_last, station } => post_seismic(motions, only_last, &station, date),
         }
     }
 }
 
-/// How far (m) all of them move a point that is at `p` without them.
-pub fn displacement(all: &[Displacement], earth: &Earth, shape: &Ellipsoid, p: Vector3, date: Epoch) -> Vector3 {
-    all.iter().fold(Vector3::ZERO, |sum, d| sum + d.at(earth, shape, p, date))
+/// How far (m) all of them move a point that is at `p` without them, if the Earth is turned by a `shift` besides.
+pub fn displacement(all: &[Displacement], earth: &Earth, shift: Option<&EarthShift>, shape: &Ellipsoid, p: Vector3, date: Epoch) -> Vector3 {
+    all.iter().fold(Vector3::ZERO, |sum, d| sum + d.at(earth, shift, shape, p, date))
 }
 
 /// Fundamental arguments with sidereal time and rates.
-fn arguments(earth: &Earth, date: Epoch) -> Arguments {
-    Arguments::sidereal(Conventions::Iers2010, date, earth.ut1_tai(date, &earth.eop.at(date)))
+fn arguments(earth: &Earth, shift: Option<&EarthShift>, date: Epoch) -> Arguments {
+    Arguments::sidereal(Conventions::Iers2010, date, shift.map_or_else(|| earth.ut1_tai(date, &earth.eop.at(date)), |s| s.ut1_tai(earth, date).to_f64()))
 }
 
 /// Solid tides of the Sun and the Moon.
@@ -95,9 +96,9 @@ impl SolidTide {
     }
 
     /// The ephemeris must have the Sun and the Moon at this date, else displacements are NaN.
-    pub fn at(&self, earth: &Earth, ephemeris: &Ephemeris, date: Epoch) -> SolidMoment {
-        let a = arguments(earth, date);
-        let to_fixed = earth.gcrf_to_itrf(date, None).rotation;
+    pub fn at(&self, earth: &Earth, shift: Option<&EarthShift>, ephemeris: &Ephemeris, date: Epoch) -> SolidMoment {
+        let a = arguments(earth, shift, date);
+        let to_fixed = EarthShift::from_gcrf(shift, earth, date).rotation;
         let moment = Moment::new(date);
         let body = |b, r| Attractor::new(to_fixed.apply(ephemeris.position(b, moment)), r);
         SolidMoment { bodies: [body(Body::Sun, self.ratios[0]), body(Body::Moon, self.ratios[1])], diurnal: tables::DIURNAL.value(&a), zonal: tables::ZONAL.value(&a),

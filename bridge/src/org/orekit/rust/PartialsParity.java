@@ -221,7 +221,7 @@ public final class PartialsParity {
         return new RustTides(field.getAe(), field.getMu(), c.has("solid") ? new RustTides.Solid(true, true) : null, c.has("ocean") ? new RustTides.Ocean(w.oceanFile, 10, 8, true) : null);
     }
 
-    static boolean differ(double x, double y) { return x != y && !(Double.isNaN(x) && Double.isNaN(y)); }
+    static boolean differ(double x, double y) { return Double.doubleToLongBits(x) != Double.doubleToLongBits(y); }
 
     static void compare(World w, Case c, int drawn, double longest) throws Exception {
         int sats = drawn + 1;
@@ -413,6 +413,10 @@ public final class PartialsParity {
             CartesianOrbit o = PropagationParity.orbit(r, date, mu);
             if (i % 5 == 0) o = new CartesianOrbit(new KeplerianOrbit(-2e7 * (1 + r.nextDouble()), 1.3 + r.nextDouble(), 0.1 + 2.9 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), r.nextDouble() - 0.5,
                 PositionAngleType.TRUE, ManeuverParity.GCRF, date, mu));
+            // exactly on the x axis, or in the equator
+            Vector3D p = o.getPosition(), v = o.getVelocity();
+            if (i % 40 == 7 || i % 40 == 8) o = new CartesianOrbit(new PVCoordinates(new Vector3D(p.getNorm(), 0, 0), new Vector3D(0, v.getNorm() * 0.6, v.getNorm() * 0.8)), ManeuverParity.GCRF, date, mu);
+            if (i % 40 == 17 || i % 40 == 18) o = new CartesianOrbit(new PVCoordinates(new Vector3D(p.getX(), p.getY(), 0), new Vector3D(v.getX(), v.getY(), 0)), ManeuverParity.GCRF, date, mu);
             // a known acceleration turns the local orbital frames
             if (i % 2 == 0) o = new CartesianOrbit(new TimeStampedPVCoordinates(date, o.getPosition(), o.getVelocity(), o.getPVCoordinates().getAcceleration().add(ManeuverParity.vector(r).scalarMultiply(1e-3))), o.getFrame(), mu);
             orbits.add(o);
@@ -422,6 +426,9 @@ public final class PartialsParity {
             given[i] = root.multiplyTransposed(root);
             steps[i] = new org.hipparchus.linear.Array2DRowRealMatrix(t);
         }
+        // without an acceleration, Rust takes that of two bodies as Orekit's orbits do
+        List<PVCoordinates> places = new ArrayList<>(orbits.stream().map(Orbit::getPVCoordinates).toList());
+        for (int i = 1; i < n; i += 4) places.set(i, new PVCoordinates(places.get(i).getPosition(), places.get(i).getVelocity()));
         long[] bad = new long[2], count = new long[2];
         int refused = 0;
         for (int from = 0; from < kinds.size(); from++) for (int to = 0; to < kinds.size(); to++) {
@@ -430,7 +437,7 @@ public final class PartialsParity {
             var a = kinds.get(from);
             var b = kinds.get(to);
             boolean step = (from + to) % 2 == 0;
-            RealMatrix[] got = RustCovariance.convert(orbits.stream().map(Orbit::getPVCoordinates).toList(), mu, a, b, step ? steps : null, given);
+            RealMatrix[] got = RustCovariance.convert(places, mu, a, b, step ? steps : null, given);
             for (int i = 0; i < n; i++) {
                 RealMatrix start = step ? steps[i].multiply(given[i].multiplyTransposed(steps[i])) : given[i], want = null;
                 Orbit o = orbits.get(i);
