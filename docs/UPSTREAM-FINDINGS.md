@@ -1263,6 +1263,9 @@ other than GEODETIC, there is none, and the states of geodetic trajectories befo
 **NEW-11. An AEM segment with an end of data but no start gets the attitudes of the one before.** `AemParser` makes the block for the attitudes at `DATA_START`, and does not forget it at `DATA_STOP`. If the next segment has metadata and `DATA_STOP`
 alone, both share the first block, and the second one has attitudes at dates outside of its own span. No error tells of it. The port refuses such a file.
 
+**NEW-12. The sign of an angle changes while a program runs.** For a rotation that is NaN, `Rotation.getAngles` with three different axes gives 0, ±90° and NaN, and takes the sign from that of a NaN. This depends on whether Java has compiled the code yet: one and the
+same rotation has +90° in the first 1,365 calls and -90° after them (the number differs between runs). So the same AEM with Euler angles, one of them NaN, is written in two ways. The port always writes +90°, as Java does without its compiler.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

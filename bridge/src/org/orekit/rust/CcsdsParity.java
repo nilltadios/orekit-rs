@@ -560,6 +560,16 @@ public final class CcsdsParity {
         return String.join("", outcomes);
     }
 
+    /** The second angle of an attitude that is NaN, between 0 and NaN: Java's compiler decides its sign (NEW-12), its interpreter always gives a positive one. */
+    private static final Pattern EITHER_SIGN = Pattern.compile("([ >]0\\.0(?: |</\\w+>\\s*<[^>]*>))-(90\\.0(?: |</\\w+>\\s*<[^>]*>)NaN)");
+    private static final boolean INTERPRETED = System.getProperty("java.vm.info").contains("interpreted");
+    static long eitherSign;
+
+    static String positive(String text) {
+        if (INTERPRETED || !text.contains("-90.0")) return text;
+        return EITHER_SIGN.matcher(text).replaceAll(m -> { eitherSign++; return m.group(1) + m.group(2); });
+    }
+
     static String written(Object java, RustCcsds rust, Style style, double offset) {
         String want = null, got = null, why = null;
         try { want = write(java, style, offset); } catch (IOException | RuntimeException e) { why = e.toString(); }
@@ -570,7 +580,7 @@ public final class CcsdsParity {
             if (differ++ == 0) first = "written by one only: " + why;
             return ", written by one";
         }
-        String[] a = want.split("\n", -1), b = got.split("\n", -1);
+        String[] a = positive(want).split("\n", -1), b = got.split("\n", -1);
         same("number of lines written", (long) a.length, (long) b.length);
         for (int i = 0; i < Math.min(a.length, b.length); i++) same("line written", a[i], b[i]);
         return " and written";
@@ -1270,6 +1280,7 @@ public final class CcsdsParity {
             if (differ > 0) failed++;
             System.out.printf("%s %s %s: %s; %,d values, %,d differ%s%n", differ == 0 ? "PASS" : "FAIL", change, kind, outcomes, compared, differ, differ == 0 ? "" : "; first: " + first);
         }
+        if (eitherSign > 0) System.out.println(eitherSign + " angles of attitudes that are NaN, whose sign depends on Java's compiler, were compared without it");
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
         System.exit(failed == 0 && read > 0 ? 0 : 1);
     }

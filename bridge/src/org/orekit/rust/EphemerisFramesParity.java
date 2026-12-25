@@ -131,14 +131,14 @@ public final class EphemerisFramesParity {
         for (String file : List.of("example-a-1.sp3", "example-c-1.sp3", "example-d-3.sp3", "gbm19500_large_gap.sp3", "three-hours.sp3")) for (int k = 0; k < Math.max(NAMES.size(), copies); k++) {
             String name = NAMES.get(k % NAMES.size());
             byte[] text = new String(Files.readAllBytes(folder.resolve(file)), StandardCharsets.UTF_8).replaceFirst("(?s)^(.{46}).{5}", "$1" + "%-5s".formatted(name)).getBytes(StandardCharsets.UTF_8);
-            int samples = r.nextInt(1, 9);
+            int samples = k < 8 ? k + 1 : r.nextInt(1, 9);
             String where = file + " in " + name;
             Object made = made(() -> new SP3Parser(MU, samples, n -> IGSUtils.guessFrame(exact.getFrames(), n)).parse(new DataSource(file, () -> new ByteArrayInputStream(text))));
             try (RustSp3 rust = new RustSp3(sources.contexts().getLast(), text); Trees t = Trees.make(known)) {
                 if (made instanceof String w) { answers.add(w, made(() -> rust.frame(t.tree(), sources)), where); continue; }
                 SP3 java = (SP3) made;
                 read++;
-                for (int n = 0; n < 3; n++) {
+                for (int n = 0; n < 8; n++) {
                     int number = r.nextInt(rust.satellites.size());
                     SP3Ephemeris satellite = java.getSatellites().get(rust.satellites.get(number));
                     Pair own = frame(t, satellite::getFrame, () -> rust.frame(t.tree(), sources), date(), where);

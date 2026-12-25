@@ -3,7 +3,7 @@ use super::{EphemerisFile, State, Track};
 use crate::bodies::{self, BodyAxes, BodyFrame, Ephemeris};
 use crate::ccsds::{inertial_above, Center, FrameKind, FrameName, NameError, Names};
 use crate::frames::{Conventions, Earth, EarthFrame, Frame, ItrfVersion, StaticTransform, Transform, Tree};
-use crate::sp3::Sp3;
+use crate::sp3::{Sp3, MAX_SAMPLES};
 use crate::math::Vector3;
 use crate::orbits::Orbit;
 use crate::propagation::Variables;
@@ -94,10 +94,9 @@ impl Sp3 {
     /// A satellite in a frame of a tree, interpolated through the `samples` nearest points. Fails where Orekit cannot build its propagator.
     pub fn placed(&self, tree: &Tree<'_>, frame: Frame, satellite: usize, samples: usize, mu: f64) -> Result<Placed<Sp3Track<'_>>, String> {
         let found = self.satellites.get(satellite).ok_or("no such satellite")?;
-        let (start, _) = found.span().ok_or("satellite without data")?;
-        let points = Sp3Track { file: self, satellite, samples };
-        points.at(start).ok_or_else(|| format!("no data at the start of satellite {}", found.id))?;
-        Ok(Placed { points, frames: vec![[frame, inertial_above(tree, frame)]], mu, alone: false })
+        let fewest = found.segments.iter().map(|s| s.len()).min().ok_or("satellite without data")?;
+        if samples < 1 || samples > fewest.min(MAX_SAMPLES) { return Err(format!("interpolation through {samples} points in a segment of {fewest}")); }
+        Ok(Placed { points: Sp3Track { file: self, satellite, samples }, frames: vec![[frame, inertial_above(tree, frame)]], mu, alone: false })
     }
 }
 

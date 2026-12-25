@@ -4018,6 +4018,18 @@ public final class UpstreamFindings {
             .map(p -> p.getAngularCoordinates().stream().map(a -> a.getDate().toString().substring(11, 19)).toList().toString()).toList(), text);
     }
 
+    /** Angles of the same rotation, NaN, before and after Java compiles the code. */
+    static void signOfNoAngle() {
+        var changes = new ArrayList<String>();
+        double last = 0;
+        for (int i = 0; i < 300000; i++) {
+            double angle = new Rotation(RotationOrder.YZX, RotationConvention.FRAME_TRANSFORM, 0.1, Double.NaN, 0.3).getAngles(RotationOrder.YZX, RotationConvention.FRAME_TRANSFORM)[1];
+            if (angle != last) changes.add(FastMath.toDegrees(angle) + " from call " + (i + 1) + " on");
+            last = angle;
+        }
+        System.out.println("NEW-12 second angle of one and the same rotation made from 0.1, NaN and 0.3: " + String.join(", ", changes));
+    }
+
     private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
 
     public static void main(String[] args) throws Exception {
@@ -4117,6 +4129,7 @@ public final class UpstreamFindings {
         clockOfASatellite();
         geodeticTrajectories();
         segmentWithoutData();
+        signOfNoAngle();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

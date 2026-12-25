@@ -4213,6 +4213,7 @@ try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
 try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
 try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
 try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
+unset CASES
 # frames that messages name, and what messages give in them
 m=src/ccsds/frames.rs
 try CcsdsFrames $m '"LVLH_ROTATING" => "LVLH_CCSDS"' '"LVLH_ROTATING" => "LVLH"'
@@ -4263,7 +4264,7 @@ try CcsdsFrames $m "Ok([frame, names.inertial(tree, frame)])" "Ok([frame, crate:
 try CcsdsFrames $m "if self.alone { (frame, state[0]) } else" ""
 try CcsdsFrames $m "if self.alone { (frame, state) } else" ""
 try CcsdsFrames $m "(self.frames[0][1], tree.state" "(inertial, tree.state"
-try CcsdsFrames $m "own.as_ref().unwrap_or(&self.frame)" "&self.frame"
+try CcsdsFrames $m "own.as_ref().unwrap_or(&self.frame).clone()" "self.frame.clone()"
 try CcsdsFrames $m "if own.is_some() {" "if own.is_none() {"
 try CcsdsFrames src/ephemeris/mod.rs "self.spans.partition_point(|s| s.0 <= date).saturating_sub(1)" "0"
 try CcsdsFrames src/lof.rs "if self.inertial { still } else { FullTransform" "if false { still } else { FullTransform"
@@ -4287,7 +4288,7 @@ try EphemerisFrames $m "..2010 => Conventions::Iers2003" "..2005 => Conventions:
 try EphemerisFrames $m '"EME00" | "EME2K"' '"EME00"'
 try EphemerisFrames $m 'match self.frame.as_str() { "GCRF"' 'match upper.as_str() { "GCRF"'
 try EphemerisFrames $m "frames: vec![[frame, inertial_above(tree, frame)]]" "frames: vec![[frame, frame]]"
-try EphemerisFrames $m "points.at(start).ok_or_else(|| format!(\"no data at the start of satellite {}\", found.id))?;" ""
+try EphemerisFrames $m "found.segments.iter().map(|s| s.len()).min()" "found.segments.iter().map(|s| s.len()).max()"
 try EphemerisFrames src/ephemeris/cpf.rs "1 => Frame::Tod, 2 => Frame::Mod" "1 => Frame::Mod, 2 => Frame::Tod"
 try EphemerisFrames src/ephemeris/iirv.rs "1 => Frame::Gtod" "1 => Frame::Itrf"
 try EphemerisFrames src/ephemeris/iirv.rs "7 => Frame::Sun" "7 => Frame::Gcrf"
@@ -4382,11 +4383,13 @@ try EphemerisFile $m "source: old.source, originator: old.originator.clone(), ..
 try EphemerisFile $m "find(|o| o.0 == vector)" "find(|o| o.0 >= vector)"
 try EphemerisFile $m "after[1..].chars().take(4).collect()" "after[1..].into()"
 try EphemerisFile $m "read_first(first).filter(|s| s.routing.len() == 4)" "read_first(first)"
+CASES="30 0 AEM"
 m=src/ccsds/aem.rs
 try Ccsds $m "None if rate => return Ok(true)," 'None if rate => return Err("no place".into()),'
 try Ccsds $m "let Some(order) = layout.order else { return Ok(true) };" 'let order = layout.order.ok_or("no order")?;'
 try Ccsds $m "        (self.epochs, self.values) = Default::default();" ""
 try Ccsds $m "closed: !before.series.epochs.is_empty()" "closed: false"
+CASES="30 0 ACM"
 m=src/ccsds/acm.rs
 try Ccsds $m "for k in INERTIA { if p.get(k).is_none() { p.set(k, Value::Number(0.0)); } }" ""
 try Ccsds $m "m.set(\"MAN_BEGIN_TIME\", Value::Number(0.0));" ""
@@ -4394,22 +4397,29 @@ try Ccsds $m "(Some(Block::new(&DETERMINATION)), Vec::new())" "(Some(Block::new(
 try Ccsds $m "if INERTIA.iter().any(|k| p.get(k).is_some()) { p.require(&INERTIA)?; }" ""
 try Ccsds $m "words(line).nth(fields.len())" "words(line).nth(fields.len() + 1)"
 try Ccsds $m "self.histories[part].last().filter(|_| part == 0).cloned()" "None"
+CASES="30 0 OCM"
 m=src/ccsds/ocm.rs
 try Ccsds $m "self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned()" "self.histories[part].last().cloned()"
 try Ccsds $m "is_some_and(|f| f.kind != Spacecraft) { history.metadata.clear(\"DC_BODY_FRAME\"); }" "is_some_and(|_| false) { history.metadata.clear(\"DC_BODY_FRAME\"); }"
 try Ccsds $m "for h in all { plan(part, &h.metadata)?; }" "for h in all { if part == 2 { plan(part, &h.metadata)?; } }"
+CASES="30 0 APM"
 m=src/ccsds/apm.rs
 try Ccsds $m "None => block.notes.closed = closed," "None => {}"
 try Ccsds $m "epoch: self.epoch.ok_or" "epoch: self.epoch.take().ok_or"
 try Ccsds $m "maneuvers: self.maneuvers.clone()" "maneuvers: std::mem::take(&mut self.maneuvers)"
 try Ccsds $m "out.required(s, names)?; break;" "out.others(s, names); break;"
+CASES="30 0 CDM"
 m=src/ccsds/cdm.rs
 try Ccsds $m "relative.set(\"MISS_DISTANCE\", Value::Number(0.0));" ""
 try Ccsds $m "if user.is_some() { for o in &mut self.objects { o.user = user.clone(); } }" "if user.is_some() { for o in &mut self.objects { if o.user.is_none() { o.user = user.clone(); } } }"
+CASES="30 0 NDM"
 try Ccsds src/ccsds/ndm.rs "if bytes.iter().all(|b| *b <= b' ') { return Ok(Self::default()); }" ""
+CASES="30 0 TDM"
 m=src/ccsds/tdm.rs
 try Ccsds $m "(self.comments, self.pending) = (Comments::default(), None);" "self.pending = None;"
 try Ccsds $m "(self.kinds, self.epochs, self.values) = Default::default();" ""
+CASES="30 0 OCM"
 try Ccsds src/ccsds/ocm.rs "r.open[TRAJECTORIES].is_some() || !r.histories" "!r.histories"
+CASES="30 0 CDM"
 try Ccsds src/ccsds/block.rs "if !context.known && !plain {" "if false {"
 exit $missed
