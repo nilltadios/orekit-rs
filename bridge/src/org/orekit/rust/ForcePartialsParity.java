@@ -14,6 +14,7 @@ import org.orekit.forces.*;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.NewtonianAttraction;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
+import org.orekit.forces.maneuvers.Control3DVectorCostType;
 import org.orekit.forces.maneuvers.Maneuver;
 import org.orekit.forces.radiation.*;
 import org.orekit.orbits.*;
@@ -24,6 +25,7 @@ import org.orekit.rust.RustEvents.*;
 import org.orekit.rust.RustForces.More;
 import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.time.AbsoluteDate;
+import org.orekit.time.TimeInterval;
 import org.orekit.utils.drivers.ParameterDriver;
 
 import static org.orekit.rust.ForceParity.*;
@@ -229,10 +231,22 @@ public final class ForcePartialsParity {
         };
     }
 
+    /** An engine that burns from before the edge of a shadow until after it. */
+    static Both strong(SplittableRandom r, ForceEstimationParity.Edge edge) {
+        var near = edge.burn().getFirst();
+        var burn = List.of(TimeInterval.of(near.getStartDate().shiftedBy(-30), near.getEndDate().shiftedBy(30)));
+        double thrust = uniform(r, 200, 5000);
+        Vector3D u = direction(r);
+        return new Both(RustForces.Force.engine(RustForces.Trigger.during(burn), RustForces.Thrust.basic(thrust, 3000, u, Control3DVectorCostType.TWO_NORM), null),
+            new Maneuver(null, org.orekit.forces.maneuvers.trigger.TimeIntervalsManeuverTrigger.of(burn), new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(thrust, 3000, u, Control3DVectorCostType.TWO_NORM, "basic")));
+    }
+
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
-        long[] seeds = new SplittableRandom(20 + set.ordinal()).longs(cases).toArray();
+        // some more in which a strong engine, on a satellite that points to the ground or to the centre of the Earth, burns while it meets a shadow
+        int total = cases + (cases + 9) / 10;
+        long[] seeds = new SplittableRandom(20 + set.ordinal()).longs(total).toArray();
         long[] bad = new long[3], all = new long[3], how = new long[5];
-        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+        IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
             CartesianOrbit o = PropagationParity.orbit(r, start, field.getMu());
@@ -242,12 +256,15 @@ public final class ForcePartialsParity {
             Around around = new Around(o, start, length);
             List<String> kinds = new ArrayList<>(List.of(KNOWN.get(i % KNOWN.size())));
             for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), KNOWN.get(r.nextInt(KNOWN.size())));
-            List<Both> drawn = kinds.stream().map(k -> known(k, r, around)).toList(), forces = new ArrayList<>();
-            boolean usual = r.nextBoolean() && !kinds.get(0).startsWith("sunlight"), watched = r.nextInt(3) == 0, epoch = r.nextInt(8) == 0, matrices = !watched || r.nextInt(4) > 0;
+            var edge = i < cases ? null : ForceEstimationParity.Edge.draw(r, o, length);
+            if (i >= cases && edge == null) return;
+            if (edge != null) kinds = List.of("sunlight", "strong engine");
+            List<Both> drawn = edge != null ? List.of(edge.light(r), strong(r, edge)) : kinds.stream().map(k -> known(k, r, around)).toList(), forces = new ArrayList<>();
+            boolean usual = r.nextBoolean() && !kinds.get(0).startsWith("sunlight"), watched = r.nextInt(3) == 0, epoch = i < cases && r.nextInt(8) == 0, matrices = !watched || i >= cases || r.nextInt(4) > 0;
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, usual ? 1 + 20 * r.nextDouble() : 0, 1.3, 0, 0);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
             dates.add(end);
-            AttitudeProvider law = law(r);
+            AttitudeProvider law = i < cases ? law(r) : i % 2 == 0 ? new NadirPointing(GCRF, earth) : new BodyCenterPointing(GCRF, earth);
 
             var p = PropagationParity.java(o, tol, usual ? earth.getBodyFrame() : null, field);
             p.setOrbitParamsType(set);
@@ -326,7 +343,7 @@ public final class ForcePartialsParity {
             }
         });
         String[] what = {"states", "matrices", "parameters"};
-        for (int k = 0; k < 3; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, cases), bad[k], all[k],
+        for (int k = 0; k < 3; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, total), bad[k], all[k],
             k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices)", how[0], how[1], how[2], how[3]));
     }
 
