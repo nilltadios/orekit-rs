@@ -1,6 +1,7 @@
 //! Semi-analytical propagation as by Orekit's `DSSTPropagator`: mean equinoctial elements change slowly, so their rates, averaged over an
 //! orbit, can be integrated in steps of many hours.
 mod coefficients;
+mod course;
 mod field;
 mod follow;
 mod hansen;
@@ -35,7 +36,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::f64::consts::PI;
 use field::Field;
-use osculating::ChangingTerms;
+use course::Course;
+pub use course::{Equations, Watched};
+use osculating::{ChangingTerms, Terms};
 use push::{parameter, Pushed};
 use surface::{Place, Surface};
 use term::Term;
@@ -218,7 +221,7 @@ pub type State = [f64; 7];
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind { Mean, Osculating }
 
-struct Motion<'a, 's> { averaged: Averaged<'a>, start: Epoch, short: Option<Rc<RefCell<ShortPeriods<'a>>>>, parameters: &'s [Parameter] }
+struct Motion<'a, 's> { averaged: Averaged<'a>, start: Epoch, short: Option<Rc<RefCell<Terms<'a>>>>, parameters: &'s [Parameter] }
 
 /// The elements and the mass, and then perhaps by rows how the elements change with those at the start, and by columns how they change with the parameters.
 impl<const N: usize> Problem<N> for Motion<'_, '_> {
@@ -238,14 +241,29 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     }
     /// The quadrature depends on where a force acts for the first time.
     fn every_point(&self) -> bool { self.averaged.surface.iter().any(Surface::undecided) }
-    fn accepted(&mut self, step: &mut Step<N>) {
-        let Some(short) = self.short.clone() else { return };
-        let half = (step.t1 - step.t0) / 2.0;
-        let points = [0.0, 1.0, 2.0].map(|i| {
-            let t = half * i + step.t0;
-            (self.start.shifted(t), first(&step.at(t, self).1))
-        });
-        short.replace(self.averaged.short_periods(&points.map(|(date, y)| (date, Orbit::mean(&y), y[6]))));
+    fn stepped(&mut self, step: &mut Step<N>) {
+        if self.short.is_none() { return; }
+        let points = three_points(step, self);
+        self.renew(points);
+    }
+}
+
+/// Times and states at the start, in the middle and at the end of a step.
+fn three_points<const N: usize>(step: &mut Step<N>, problem: &mut impl Problem<N>) -> [(f64, State); 3] {
+    let half = (step.t1 - step.t0) / 2.0;
+    [0.0, 1.0, 2.0].map(|i| {
+        let t = half * i + step.t0;
+        (t, first(&step.at(t, problem).1))
+    })
+}
+
+impl Motion<'_, '_> {
+    /// Makes the short-period terms of a step from its [`three_points`].
+    fn renew(&mut self, points: [(f64, State); 3]) {
+        let Some(short) = &self.short else { return };
+        let points = points.map(|(t, y)| (self.start.shifted(t), Orbit::mean(&y), y[6]));
+        let terms = self.averaged.short_periods(&points);
+        short.borrow_mut().put(points[0].0, terms);
     }
 }
 
@@ -335,22 +353,20 @@ impl<'a, const N: usize> Mean<'a, N> {
 
     pub fn state(&self) -> &[f64; N] { &self.state }
 
-    /// Goes to the end; its state is of the given kind and comes with the mean one, as do those that `output` gets.
-    fn follow(&mut self, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, &[f64; N])) -> Result<(State, [f64; N]), Failure> {
-        let (short, start, duration) = (kind == Kind::Osculating, self.motion.start, end.since(self.motion.start));
+    /// Goes to the end, or to where an event stops it; its state is of the given kind and comes with the mean one, as do those that `output` gets.
+    fn follow(&mut self, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], watched: Option<Watched<'_, 'a>>, equations: Option<&mut Equations<N>>,
+        mut output: impl FnMut(usize, &State, &[f64; N])) -> Result<(Epoch, State, [f64; N]), Failure> {
+        let (start, duration) = (self.motion.start, end.since(self.motion.start));
         let here = [(start, Orbit::mean(&first(&self.state)), self.state[6])];
-        let at_start = self.motion.averaged.short_periods(if short { &here } else { &[] });
-        let near = Rc::new(RefCell::new(at_start.clone()));
-        self.motion.short = short.then(|| near.clone());
-        let to_kind = |terms: &ShortPeriods, date, y: &[f64; N]| if short { terms.add_to(date, &Orbit::mean(&first(y)), y[6]) } else { first(y) };
+        let near = (kind == Kind::Osculating).then(|| Rc::new(RefCell::new(Terms::new(self.motion.averaged.short_periods(&here), start, duration >= 0.0))));
+        self.motion.short = near.clone();
+        let to_kind = |date, y: &[f64; N]| near.as_ref().map_or(first(y), |n| n.borrow().add_to(date, &first(y)));
         let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
-        // the terms of the first step are not used at the start if time goes backwards
-        let y = integrate(&mut self.motion, &self.state, duration, &wide(steps), &times, |i, y, _| {
-            let near = near.borrow();
-            output(i, &to_kind(if times[i] == 0.0 && duration < 0.0 { &at_start } else { &near }, wanted[i], y), y);
-        })?.y;
-        let last = to_kind(&near.borrow(), end, &y);
-        Ok((last, y))
+        let mut course = Course::new(&mut self.motion, watched, equations, duration >= 0.0);
+        let done = integrate(&mut course, &self.state, duration, &wide(steps), &times, |i, y, _| output(i, &to_kind(wanted[i], y), y));
+        let done = course.finish(done)?;
+        let date = if done.t == duration { end } else { start.shifted(done.t) };
+        Ok((date, to_kind(date, &done.y), done.y))
     }
 
     /// How the elements change, given what was integrated. The terms are those that Orekit makes for the state itself.
@@ -387,7 +403,8 @@ fn wide<const N: usize>(steps: &Steps<7>) -> Steps<N> {
 /// The mean orbit at the start and the averaged equations for it, with short-period terms if they are wanted.
 fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, state: &State, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
     let (first, averaged) = if given == Kind::Osculating {
-        let (orbit, averaged) = osculating::converted(averaged, start, Orbit::mean(state), state[6], osculating::SEARCH).ok_or(Failure::Singular)?;
+        let mut averaged = averaged;
+        let orbit = osculating::converted(&mut averaged, start, Orbit::mean(state), state[6], osculating::SEARCH).ok_or(Failure::Singular)?;
         let averaged = averaged.again(start, &orbit.state(state[6]), short);
         (orbit, averaged)
     } else { (Orbit::mean(state), averaged.again(start, state, short)) };
@@ -399,7 +416,26 @@ fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, state: &State, s
 #[allow(clippy::too_many_arguments)]
 pub fn propagate(forces: Forces, kinds: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
     let mut mean = Mean::<7>::starting(Averaged::with(forces, None, start, state), &[], kinds, start, state)?;
-    mean.follow(kinds[1], end, steps, wanted, |i, y, _| output(i, y)).map(|(state, _)| state)
+    mean.follow(kinds[1], end, steps, wanted, None, None, |i, y, _| output(i, y)).map(|(_, state, _)| state)
+}
+
+/// The same while detectors look for events, which may change the state on the way or stop the propagation: what they find is left in `watched`. Gives the date of the end too.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_watching<'a>(forces: Forces<'a>, kinds: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State), watched: Watched<'_, 'a>) -> Result<(Epoch, State), Failure> {
+    let mut mean = Mean::<7>::starting(Averaged::with(forces, None, start, state), &[], kinds, start, state)?;
+    mean.follow(kinds[1], end, steps, wanted, Some(watched), None, |i, y, _| output(i, y)).map(|(date, state, _)| (date, state))
+}
+
+/// The same with other equations beside the mean elements, as Orekit's `AdditionalDerivativesProvider`: `N` is 7 and one more for each number that they integrate, whose values at
+/// the start follow the elements and the mass in `state`. The numbers have no part in the size of the steps, and stay as they are where an event changes the state.
+#[allow(clippy::too_many_arguments)]
+pub fn propagate_with_equations<'a, const N: usize>(forces: Forces<'a>, equations: &mut Equations<N>, kinds: [Kind; 2], start: Epoch, state: &[f64; N], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
+    mut output: impl FnMut(usize, &[f64; N]), watched: Option<Watched<'_, 'a>>) -> Result<(Epoch, [f64; N]), Failure> {
+    let given = first(state);
+    let mut mean = Mean::<N>::starting(Averaged::with(forces, None, start, &given), &[], kinds, start, &given)?;
+    mean.state[7..].copy_from_slice(&state[7..]);
+    let with = |state: &State, y: &[f64; N]| std::array::from_fn(|i| if i < 7 { state[i] } else { y[i] });
+    mean.follow(kinds[1], end, steps, wanted, watched, Some(equations), |i, state, y| output(i, &with(state, y))).map(|(date, state, y)| (date, with(&state, &y)))
 }
 
 /// The most parameters that a propagation takes.
@@ -444,7 +480,7 @@ pub fn propagate_with_partials(forces: Forces, kinds: [Kind; 2], start: Epoch, s
     if !forces.have_derivatives(parameters) { return Err(Failure::NoDerivatives); }
     fn run<const N: usize>(mut mean: Mean<N>, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: &mut dyn FnMut(usize, &State, &Derivatives)) -> Result<(State, Derivatives), Failure> {
         let mut passed = Vec::with_capacity(wanted.len());
-        let (last, y) = mean.follow(kind, end, steps, wanted, |i, state, y| passed.push((i, *state, *y)))?;
+        let (_, last, y) = mean.follow(kind, end, steps, wanted, None, None, |i, state, y| passed.push((i, *state, *y)))?;
         for (i, state, y) in &passed { output(*i, state, &mean.derivatives(kind, wanted[*i], y)); }
         Ok((last, mean.derivatives(kind, end, &y)))
     }
@@ -550,6 +586,30 @@ mod tests {
         assert_eq!(da, 0.0);
         assert!((node_rate / (-size * i.cos()) - 1.0).abs() < 1e-12);
         assert!((perigee_rate / (size * (2.0 - 2.5 * i.sin().powi(2)) - size * i.cos()) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_event_changes_the_orbit_and_another_one_stops_it() {
+        use crate::events::{Detector, Effect, Fleet, Interval, Measure, Response, Scene, Watching};
+        let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
+        let scene = Scene { earth: &earth, grids: None, ellipsoid: crate::ellipsoid::Ellipsoid::WGS84, ephemeris: None, others: Fleet::NONE, attitude: crate::attitude::Attitude::Fixed(crate::math::Rotation::IDENTITY), magnetic: [None; 2] };
+        let forces = Forces { mu: 3.986e14, zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0, 2.0]);
+        let steps = Steps { min: 100.0, max: 100.0, absolute: [1.0; 7], relative: [0.0; 7] };
+        let detectors = [3000.0, 5000.0].map(|t| Detector { measure: Measure::Date(start.shifted(t)), interval: Interval::Constant(1000.0), threshold: 1e-9, max_calls: 100, response: Response::Stop });
+        let push = Vector3 { x: 10.0, y: -20.0, z: 5.0 };
+        let effects = [Some(Effect::Add { position: Vector3::ZERO, velocity: push, mass: -5.0 }), None];
+        let mut watching = Watching::new(&scene, None, &detectors).unwrap();
+        let mut clock = |_: Epoch, _: &[f64; 8]| { let mut rates = [0.0; 8]; rates[7] = 1.0; rates };
+        let (end, last) = propagate_with_equations(forces, &mut clock, [Kind::Osculating; 2], start, &state, start.shifted(9000.0), &steps, &[], |_, _| (), Some(Watched { watching: &mut watching, effects: &effects })).unwrap();
+        assert!((end.since(start) - 5000.0).abs() < 1e-8 && (last[7] - 5002.0).abs() < 1e-7);
+        assert_eq!(last[6], 495.0);
+        let mut there = first(&state);
+        there[5] += (3.986e14_f64 / 7.8e6_f64.powi(3)).sqrt() * 3000.0;
+        let [x, y, z, vx, vy, vz, _] = crate::propagation::Variables::Equinoctial(crate::orbits::Anomaly::Mean).to_cartesian(&there, 3.986e14).unwrap();
+        let (r, v) = (Vector3 { x, y, z }.norm(), Vector3 { x: vx + push.x, y: vy + push.y, z: vz + push.z }.norm());
+        assert!((last[0] * (2.0 / r - v * v / 3.986e14) - 1.0).abs() < 1e-9);
     }
 
     /// A field with some harmonics.

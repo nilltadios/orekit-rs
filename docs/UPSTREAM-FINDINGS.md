@@ -1306,6 +1306,14 @@ derivatives of the mean elements at a date and B1 and B4 those of the short-peri
 respect to a parameter by B1 B3 + B4. For a satellite 1,400 km high with J2 alone, the matrix differs after a day from differences of propagated osculating elements by up to 0.14 (elements in units of the semi-major axis); B2 + B1 B2
 differs by 2e-8. At the start, where B2 is the identity, both are the same. The port gives both.
 
+**NEW-2. Once an event has changed the state, DSST no longer updates the short-period terms.** After an event that resets the state, a `DSSTPropagator` of type OSCULATING adds the terms that were made before the event to the mean
+elements for the rest of the propagation, however long it is. A geostationary satellite with the Moon and an `ImpulseManeuver` of 0 m/s after a day is where it is without one until then, 12.9 m away from there after 2 days, 477 m after 5 and
+2,130 m after 8.
+
+**NEW-3. An impulse that ends a resonance with the Earth's rotation stops DSST with osculating elements.** With `DSSTTesseral` and a propagation of type OSCULATING, a geostationary satellite whose velocity an `ImpulseManeuver` changes by
+50 m/s ends in an `OrekitException` "sample for interpolation is empty" (degree and order 4). With 0 m/s it goes on, and so does the propagation of type MEAN with 50 m/s. The short-period terms from before the event (NEW-2) hold the same
+list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

@@ -1,0 +1,114 @@
+//! Mean elements on their way past events, which may change the state or stop the propagation, and with other equations beside them.
+use super::osculating::{converted, Orbit, SEARCH};
+use super::{first, three_points, Auxiliary, Motion, State};
+use crate::events::{Effect, Watching};
+use crate::orbits::{self, Anomaly};
+use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, Step, Variables};
+use crate::time::Epoch;
+
+/// Detectors that look for events, and for each of them what happens where it would stop the propagation, which goes on then; `None` lets it stop.
+/// They see states of the kind that is wanted. As in Orekit, the short-period terms are no longer updated once an event has changed an osculating state (NEW-2 in
+/// docs/UPSTREAM-FINDINGS.md).
+pub struct Watched<'w, 'a> { pub watching: &'w mut Watching<'a>, pub effects: &'w [Option<Effect>] }
+
+/// Gets a date, the mean elements with the mass and the numbers of its own that follow them. Gives what it adds to the rates of the mean elements and the mass, and the rates of its own
+/// numbers.
+pub type Equations<'e, const N: usize> = dyn FnMut(Epoch, &[f64; N]) -> [f64; N] + 'e;
+
+const ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
+
+pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a, 'a>, watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>,
+    /// The latest time that detectors asked for, with the elements and the position and velocity there.
+    latest: Option<(f64, [State; 2])>,
+    /// Whether there was no orbit somewhere, or no mass.
+    lost: bool }
+
+impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
+    pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
+        if let Some(w) = &mut watched { w.watching.begin(motion.averaged.forces.mu, motion.start, forward); }
+        Self { motion, watched, equations, latest: None, lost: false }
+    }
+
+    pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
+        let done = done?;
+        if self.lost || self.watched.as_ref().is_some_and(|w| w.watching.broken()) { return Err(Failure::Singular); }
+        if let Some(w) = self.watched { w.watching.end(done.t); }
+        Ok(done)
+    }
+
+    /// Elements of the kind that is wanted, and position and velocity, each with the mass.
+    fn states(&mut self, t: f64, y: &[f64; N]) -> Option<[State; 2]> {
+        if let Some((_, states)) = self.latest.filter(|l| l.0 == t) { return Some(states); }
+        let mean = first(y);
+        let elements = self.motion.short.as_ref().map_or(mean, |s| s.borrow().add_to(self.motion.start.shifted(t), &mean));
+        let there = if mean[6] > 0.0 && [&mean, &elements].iter().all(|e| Auxiliary::of(e).is_elliptic()) { ELEMENTS.to_cartesian(&elements, self.motion.averaged.forces.mu) } else { None };
+        self.lost |= there.is_none();
+        self.latest = Some((t, [elements, there?]));
+        self.latest.map(|l| l.1)
+    }
+
+    /// Something that a detector says about a state, which comes with its semi-major axis.
+    fn ask<T>(&mut self, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watching<'a>, &State, Option<f64>) -> T) -> Option<T> {
+        let [elements, there] = self.states(t, y)?;
+        self.watched.as_mut().map(|w| of(w.watching, &there, Some(elements[0])))
+    }
+
+    /// Time and state after an event.
+    fn changed(&mut self, t: f64, effect: &Effect, y: &[f64; N]) -> Option<(f64, [f64; N])> {
+        let mut y = *y;
+        if let Effect::Restart = effect { return Some((t, y)); }
+        let (start, [elements, there]) = (self.motion.start, self.states(t, &y)?);
+        let [a, ex, ey, hx, hy, longitude, mass] = elements;
+        let orbit = orbits::Orbit::new(ELEMENTS, [a, ex, ey, hx, hy, longitude], self.motion.averaged.forces.mu)?;
+        let new = self.watched.as_mut()?.watching.changed(effect, t, &there, orbit, mass)?;
+        let mut orbit = Orbit::of(&new.orbit)?;
+        if let Some(terms) = &self.motion.short {
+            let averaged = &mut self.motion.averaged;
+            orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu)?;
+            if !terms.borrow_mut().keep(averaged.tesseral.as_ref()) { return None; }
+        }
+        y[..7].copy_from_slice(&orbit.state(new.mass));
+        Some((new.date.since(start), y))
+    }
+}
+
+impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
+    const CONTROLLED: usize = 7;
+    fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
+        if y[6] <= 0.0 { self.lost = true; return [f64::NAN; N]; }
+        let Some(equations) = &mut self.equations else { return self.motion.slope(t, y) };
+        let date = self.motion.start.shifted(t);
+        let rates = self.motion.averaged.rates(date, &first(y));
+        let mut slope = equations(date, y);
+        for (s, r) in slope.iter_mut().zip(rates) { *s += r; }
+        slope
+    }
+    fn every_point(&self) -> bool { Problem::<N>::every_point(self.motion) }
+    fn stepped(&mut self, step: &mut Step<N>) {
+        self.latest = None;
+        if self.motion.short.is_none() { return; }
+        let points = three_points(step, self);
+        self.motion.renew(points);
+    }
+    fn events(&self) -> Vec<Event> { self.watched.iter().flat_map(|w| w.watching.events()).collect() }
+    fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.ask(t, y, |w, there, a| w.switch(event, t, there, a)).unwrap_or(f64::NAN) }
+    fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.sign(event, t, there, a))? }
+    fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.max_check(event, t, there, a)) }
+    fn respond(&mut self, event: &Occurrence, _: &[f64; N], action: Action) -> Action {
+        let Some(w) = &mut self.watched else { return action };
+        let action = w.watching.respond(event.event, event.t, event.increasing);
+        if action != Action::Stop || w.effects[event.event].is_none() { return action; }
+        w.watching.go_on();
+        Action::ResetDerivatives
+    }
+    fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
+        let effect = self.watched.as_ref().and_then(|w| w.effects[event.event]);
+        let new = effect.and_then(|e| self.changed(event.t, &e, y));
+        self.latest = None;
+        if let Some(w) = &mut self.watched { w.watching.restart(); }
+        // detectors look at the new state at once
+        let new = new.filter(|(t, y)| self.states(*t, y).is_some());
+        self.lost |= new.is_none();
+        new.unwrap_or((event.t, [f64::NAN; N]))
+    }
+}

@@ -4229,6 +4229,22 @@ public final class UpstreamFindings {
         }
     }
 
+    static void resonanceAfterEvent() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        for (PropagationType type : PropagationType.values()) for (double speed : new double[] {0, 50, 200}) {
+            var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(43200), type);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTTesseral(FramesFactory.getITRF(IERSConventions.IERS_2010, true), Constants.WGS84_EARTH_ANGULAR_VELOCITY,
+                GravityFieldFactory.getConstantUnnormalizedProvider(4, 4, start)));
+            p.setAttitudeProvider(new LofOffset(FramesFactory.getGCRF(), LOFType.TNW));
+            p.setInitialState(new SpacecraftState(new EquinoctialOrbit(4.2164e7, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu)), PropagationType.MEAN);
+            p.addEventDetector(new ImpulseManeuver(new DateDetector(start.shiftedBy(3600)), new Vector3D(speed, 0, 0), 300));
+            String end;
+            try { end = "semi-major axis after a day " + p.propagate(start.shiftedBy(86400)).getOrbit().getA() + " m"; } catch (RuntimeException e) { end = e.toString(); }
+            System.out.printf("NEW-3 geostationary satellite and gravity 4x4 in DSST, %s, impulse of %.0f m/s after an hour: %s%n", type, speed, end);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4240,6 +4256,7 @@ public final class UpstreamFindings {
         lessCommonForces();
         osculatingDerivatives();
         termsAfterEvents();
+        resonanceAfterEvent();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();

@@ -17,7 +17,7 @@ public final class RustMeanElements {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE_PARTIALS = Native.bind("orekit_rs_propagate_mean_partials", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle CONVERT = Native.bind("orekit_rs_convert_mean", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS));
-    private static final int JOB = 32 + 25 * 8;
+    static final int JOB = 32 + 25 * 8;
 
     private RustMeanElements() { }
 
@@ -205,7 +205,7 @@ public final class RustMeanElements {
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    private static Result result(MemorySegment jobs, MemorySegment out, int n, int m) {
+    static Result result(MemorySegment jobs, MemorySegment out, int n, int m) {
         double[][][] sampled = new double[n][m][];
         for (int i = 0; i < n; i++) for (int k = 0; k < m; k++) sampled[i][k] = out.asSlice(56L * (i * m + k), 56).toArray(JAVA_DOUBLE);
         return new Result(IntStream.range(0, n).mapToObj(i -> jobs.asSlice((long) JOB * i + 32, 56).toArray(JAVA_DOUBLE)).toArray(double[][]::new), sampled);

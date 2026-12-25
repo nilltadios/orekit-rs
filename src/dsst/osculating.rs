@@ -1,5 +1,5 @@
 //! From mean to osculating elements by the short-period terms, and back.
-use super::tesseral::turn;
+use super::tesseral::{turn, Tesseral};
 use super::term::Term;
 use super::push::{parameter, Pushed};
 use super::surface::Place;
@@ -12,8 +12,8 @@ use crate::math::gradient::Gradient;
 use crate::math::hermite::Hermite;
 use crate::math::Vector3;
 use crate::orbits::smooth::{self, Origin};
-use crate::orbits::{Anomaly, Equinoctial};
-use crate::propagation::Parameter;
+use crate::orbits::{Anomaly, Elements as _, Equinoctial};
+use crate::propagation::{Parameter, Variables};
 use crate::time::Epoch;
 use std::f64::consts::PI;
 
@@ -24,7 +24,19 @@ pub(crate) struct Orbit(Equinoctial);
 impl Orbit {
     pub fn mean(&[a, ex, ey, hx, hy, longitude, _]: &State) -> Self { Self(Equinoctial { a, ex, ey, hx, hy, longitude, kind: Anomaly::Mean }) }
 
+    /// The elements of an orbit; `None` if it has none.
+    pub fn of(orbit: &crate::orbits::Orbit) -> Option<Self> {
+        let orbit = orbit.convert(Variables::Equinoctial(Anomaly::Mean))?;
+        Some(Self(Equinoctial::new(orbit.values, orbit.variables.angle()?)))
+    }
+
     fn longitude(&self, kind: Anomaly) -> f64 { Equinoctial::convert(self.0.kind, self.0.longitude, self.0.ex, self.0.ey, kind) }
+
+    /// As a mean orbit comes back from Orekit's search for it: in the variables of the osculating one, which rounds it if these are position and velocity.
+    pub fn through(self, variables: Variables, mu: f64) -> Option<Self> {
+        let Equinoctial { a, ex, ey, hx, hy, longitude, kind } = self.0;
+        Self::of(&crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu)?.convert(variables)?)
+    }
 
     /// With the mean longitude.
     pub fn state(&self, mass: f64) -> State {
@@ -179,6 +191,46 @@ impl ChangingTerms<'_> {
     }
 }
 
+impl ShortPeriods<'_> {
+    /// Those by the Earth's gravity for these pairs alone, and all others; `None` if one is missing.
+    fn only(&self, angles: &[(i32, i32)]) -> Option<Self> {
+        let mut some = self.clone();
+        for (angle, dates) in &mut some.terms {
+            let Angle::Earth(old) = angle else { continue };
+            let places: Vec<usize> = angles.iter().map(|a| old.iter().position(|o| o == a)).collect::<Option<_>>()?;
+            for terms in dates { *terms = places.iter().flat_map(|&k| [terms[2 * k], terms[2 * k + 1]]).collect(); }
+            *old = angles.to_vec();
+        }
+        Some(some)
+    }
+}
+
+/// The terms in use on the way. Orekit chooses them by the date, so that a state where a step backwards begins belongs to the step before.
+pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, from: Epoch, forward: bool,
+    /// All of them, if they stay as they are from now on.
+    kept: Option<Box<[ShortPeriods<'a>; 2]>> }
+
+impl<'a> Terms<'a> {
+    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, kept: None } }
+
+    /// Those of a step that begins at a date.
+    pub fn put(&mut self, from: Epoch, terms: ShortPeriods<'a>) { if self.kept.is_none() { (self.from, self.before) = (from, std::mem::replace(&mut self.now, terms)); } }
+
+    /// Keeps them for all steps to come. In Orekit the terms by the Earth's gravity still follow the resonances of the new orbit: pairs that are resonant now are left out, and
+    /// false says that there are no coefficients for one that no longer is.
+    pub fn keep(&mut self, tesseral: Option<&Tesseral>) -> bool {
+        let all = self.kept.get_or_insert_with(|| Box::new([self.now.clone(), self.before.clone()]));
+        let Some(t) = tesseral else { return true };
+        let angles = t.angles();
+        let [Some(now), Some(before)] = [&all[0], &all[1]].map(|terms| terms.only(&angles)) else { return false };
+        (self.now, self.before) = (now, before);
+        true
+    }
+
+    /// Osculating elements for mean ones.
+    pub fn add_to(&self, date: Epoch, mean: &State) -> State { if self.forward || date < self.from { &self.now } else { &self.before }.add_to(date, &Orbit::mean(mean), mean[6]) }
+}
+
 impl<'a> ShortPeriods<'a> {
     /// Osculating elements for mean ones.
     pub(super) fn add_to(&self, date: Epoch, orbit: &Orbit, mass: f64) -> State { self.sum(date, orbit, orbit.state(mass)) }
@@ -217,17 +269,17 @@ pub(super) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
 /// Mean elements for osculating ones, by iteration. `None` below the Earth's surface, or if it does not converge.
 pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> {
-    Some(converted(Averaged::with(forces, None, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.0.state(osculating[6]))
+    Some(converted(&mut Averaged::with(forces, None, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.state(osculating[6]))
 }
 
 /// The same for elements with any longitude and another limit.
 pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, mass: f64, search: Search) -> Option<Equinoctial> {
     let given = Orbit(osculating);
-    Some(converted(Averaged::with(forces, None, date, &given.state(mass)), date, given, mass, search)?.0.0)
+    Some(converted(&mut Averaged::with(forces, None, date, &given.state(mass)), date, given, mass, search)?.0)
 }
 
-/// The same as an orbit, with the averaged equations it was made with.
-pub(super) fn converted<'a>(mut averaged: Averaged<'a>, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<(Orbit, Averaged<'a>)> {
+/// The same as an orbit; the averaged equations are then those for it.
+pub(super) fn converted(averaged: &mut Averaged, date: Epoch, given: Orbit, mass: f64, Search { tolerance, limit }: Search) -> Option<Orbit> {
     const RADIUS: f64 = 6378136.6;
     if given.0.a < RADIUS { return None; }
     let longitude = given.longitude(Anomaly::True);
@@ -237,12 +289,12 @@ pub(super) fn converted<'a>(mut averaged: Averaged<'a>, date: Epoch, given: Orbi
     let mut elements = [a, ex, ey, hx, hy, longitude];
     let mut mean = given;
     for _ in 0..limit {
-        averaged = averaged.again(date, &mean.state(mass), true)?;
+        if !averaged.restart(date, &mean.state(mass), true) { return None; }
         let updated = averaged.short_periods(&[(date, mean, mass)]).add_to(date, &mean, mass);
         if !Auxiliary::of(&updated).is_elliptic() { return None; }
         let updated_longitude = Orbit::mean(&updated).longitude(Anomaly::True);
         let differences = [a - updated[0], ex - updated[1], ey - updated[2], hx - updated[3], hy - updated[4], normalize_angle(longitude - updated_longitude, 0.0)];
-        if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Some((mean, averaged)); }
+        if differences.iter().zip(limits).all(|(d, limit)| d.abs() < limit) { return Some(mean); }
         for (e, d) in elements.iter_mut().zip(differences) { *e += d; }
         let [a, ex, ey, hx, hy, longitude] = elements;
         mean = Orbit(Equinoctial { a, ex, ey, hx, hy, longitude, kind: Anomaly::True });

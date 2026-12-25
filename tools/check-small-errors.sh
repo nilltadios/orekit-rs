@@ -73,6 +73,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 == *by_position* ]] && cases=100
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
+  [[ $test == MeanEvents ]] && cases="60 zonal,Moon,tesseral"
   [[ $test == MeanForces ]] && cases="12 trends,pieces,drifts of GRGS"
   [[ $test == MeanForces && $1 =~ push ]] && cases="12 NRLMSISE-00 drag"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
@@ -680,6 +681,23 @@ try MeanPartials $f "* (1.0 / push.mass) * area" "* (area / push.mass)"
 try MeanPartials $f "one / (hx2 + one + hy2)" "one / (hx2 + hy2 + one)"
 try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
+m=src/dsst/course.rs
+try MeanEvents $m "?.through(new.orbit.variables, averaged.forces.mu)?" "?"
+try MeanEvents $m ".keep(averaged.tesseral.as_ref())" ".keep(None)"
+try MeanEvents $m "self.latest = Some((t, [elements, there?]));" "self.latest = Some((t, [mean, there?]));"
+try MeanEvents $m "orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(" "orbit = orbit.through("
+try MeanEvents $m "for (s, r) in slope.iter_mut().zip(rates) { *s += r; }" "slope[..7].copy_from_slice(&rates);"
+try MeanEvents $m "w.watching.restart();" ""
+try MeanEvents $m "Some(elements[0])))" "None))"
+try MeanEvents $m "if y[6] <= 0.0 {" "if false {"
+try MeanEvents $m "w.effects[event.event].is_none()" "false"
+m=src/dsst/osculating.rs
+try MeanEvents $m "if self.forward || date < self.from { &self.now }" "if self.forward || date <= self.from { &self.now }"
+try MeanEvents $m "if self.forward || date < self.from { &self.now }" "if true { &self.now }"
+try MeanEvents $m "if self.kept.is_none() {" "{"
+try MeanEvents $m "if !averaged.restart(date, &mean.state(mass), true) { return None; }" ""
+try MeanEvents src/dsst.rs "let date = if done.t == duration { end } else { start.shifted(done.t) };" "let date = end;"
+try MeanEvents src/events/watching.rs "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward)" "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, true)"
 m=src/dsst/field.rs
 try MeanForces $m "wanted(m), |n, m" "wanted(m) && n < degree, |n, m"
 try MeanForces $m "self.outside = inside.is_err();" "self.outside = false;"
