@@ -101,7 +101,7 @@ public final class RustEphemerisFile implements AutoCloseable {
         List<Satellite> sats = new ArrayList<>();
         List<Segment> segs = new ArrayList<>();
         try (Arena arena = Arena.ofConfined()) {
-            for (String id; (id = text(0, sats.size())) != null; ) sats.add(new Satellite(id, Arrays.stream(text(1, sats.size()).split(" ")).mapToInt(Integer::parseInt).toArray()));
+            for (String id; (id = text(0, sats.size())) != null; ) sats.add(new Satellite(id, Arrays.stream(text(1, sats.size()).split(" ")).filter(n -> !n.isEmpty()).mapToInt(Integer::parseInt).toArray()));
             MemorySegment info = arena.allocate(JAVA_LONG, 8);
             while ((int) SEGMENT.invokeExact(handle, (long) segs.size(), info) != 0) {
                 long[] v = info.toArray(JAVA_LONG);

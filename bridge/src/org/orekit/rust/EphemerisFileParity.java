@@ -255,6 +255,7 @@ public final class EphemerisFileParity {
             if (s.getStop() != null) edges.add(s.getStop());
             if (!points.isEmpty()) edges.addAll(List.of(points.getFirst().getDate(), points.getLast().getDate(), points.get(random.nextInt(points.size())).getDate()));
         }
+        if (edges.isEmpty()) return List.of(AbsoluteDate.J2000_EPOCH);
         for (AbsoluteDate d : edges.subList(0, Math.min(edges.size(), n))) dates.addAll(List.of(d, d.shiftedBy(1e-18), d.shiftedBy(-1e-18)));
         AbsoluteDate from = Collections.min(edges), to = Collections.max(edges);
         for (int i = 0; i < n; i++) {
@@ -592,7 +593,10 @@ public final class EphemerisFileParity {
                     lines.set(i, l);
                 }
             }
-            default -> lines.add(at, pick("META_START", "META_STOP", "COVARIANCE_START", "COVARIANCE_STOP", "COMMENT here", ""));
+            default -> {
+                if (chance(3)) lines.removeIf(l -> l.startsWith("COVARIANCE_") && chance(2));
+                else lines.add(at, pick("META_START", "META_STOP", "COVARIANCE_START", "COVARIANCE_STOP", "COMMENT here", ""));
+            }
         }
     }
 

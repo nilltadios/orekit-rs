@@ -80,12 +80,21 @@ public final class MessageTimesParity {
             if (dated(l)) l = DATE.matcher(l).replaceAll(m -> {
                 AbsoluteDate date = new AbsoluteDate(m.group(), utc).shiftedBy(shift);
                 if (r.nextInt(20) < limit) { double x = date.durationFrom(origin); return whole ? Long.toString(Math.round(x)) : Double.toString(r.nextInt(5) == 0 ? x + r.nextDouble() : x); }
-                return shift == 0 ? m.group() : date.getComponents(utc).toStringWithoutUtcOffset();
+                return spelled(shift == 0 ? m.group() : date.getComponents(utc).toStringWithoutUtcOffset());
             });
             lines.set(i, l);
         }
         if (own) arrange(lines, system, kind == Kind.OCM || r.nextInt(20) == 0);
         return String.join("\n", lines) + "\n";
+    }
+
+    /** Seldom, a date without separators, or with an offset from UTC. */
+    static String spelled(String date) {
+        return switch (r.nextInt(60)) {
+            case 0 -> date.replaceAll("[-:]", "");
+            case 1 -> date.replace("Z", "") + List.of("+01:30", "-00:45", "+12:00").get(r.nextInt(3));
+            default -> date;
+        };
     }
 
     /** Whether the dates in the line are in the time system of the message. */
