@@ -17,28 +17,31 @@ use crate::propagation::Variables;
 use crate::propagator::*;
 use crate::time::{Date, Epoch};
 use crate::tle::Sgp4;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::slice;
 
-/// What happened.
-#[derive(Default)]
-struct Log(Vec<i64>);
+/// What happened. Handlers write to it too.
+#[derive(Clone, Default)]
+struct Log(Rc<RefCell<Vec<i64>>>);
 
 impl Log {
-    fn mark(&mut self, what: i64) { self.0.push(what); }
-    fn numbers(&mut self, all: &[f64]) { self.0.extend(all.iter().map(|x| x.to_bits() as i64)); }
-    fn vectors(&mut self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
-    fn date(&mut self, date: Epoch) { self.0.extend([date.0.seconds, date.0.attos]); }
-    fn named(&mut self, all: &Numbers) {
+    fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.borrow_mut().extend(all); }
+    fn mark(&self, what: i64) { self.put([what]); }
+    fn numbers(&self, all: &[f64]) { self.put(all.iter().map(|x| x.to_bits() as i64)); }
+    fn vectors(&self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
+    fn date(&self, date: Epoch) { self.put([date.0.seconds, date.0.attos]); }
+    fn named(&self, all: &Numbers) {
         // Orekit keeps some of them in a table without an order of its own
         let mut all: Vec<_> = all.iter().collect();
         all.sort_by_key(|n| n.0);
         self.mark(all.len() as i64);
         for (name, values) in all {
-            self.0.extend(name.bytes().map(i64::from));
+            self.put(name.bytes().map(i64::from));
             self.numbers(values);
         }
     }
-    fn state(&mut self, s: &State) {
+    fn state(&self, s: &State) {
         self.date(s.date);
         match &s.path {
             Path::Orbit(o) => {
@@ -54,7 +57,84 @@ impl Log {
         self.named(&s.data);
         self.named(&s.rates);
     }
-    fn result(&mut self, result: &Result<State, Error>) { match result { Ok(s) => { self.mark(1); self.state(s); } Err(_) => self.mark(-1) } }
+    fn result(&self, result: &Result<State, Error>) { match result { Ok(s) => { self.mark(1); self.state(s); } Err(_) => self.mark(-1) } }
+}
+
+/// A handler that writes down all that it sees, and gives up at its `fails`th step.
+struct Witness { log: Log, name: i64, parts: Vec<f64>, fails: i64 }
+
+impl Witness {
+    fn sees(&mut self) -> Result<(), Error> {
+        self.fails -= 1;
+        if self.fails == 0 { Err(Error::Handler("enough".into())) } else { Ok(()) }
+    }
+}
+
+impl StepHandler for Witness {
+    fn begin(&mut self, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(2000 + self.name); self.log.state(start); self.log.date(target); Ok(()) }
+    fn step(&mut self, step: &dyn Step) -> Result<(), Error> {
+        self.log.mark(3000 + self.name);
+        self.log.put([step.forward(), step.interpolated()[0], step.interpolated()[1]].map(i64::from));
+        let (from, to) = (step.previous()?, step.current()?);
+        for s in [from, to] { self.log.state(s); }
+        for part in &self.parts { self.log.state(&step.at(from.date.shifted(part * to.date.since(from.date)))?); }
+        self.sees()
+    }
+    fn finish(&mut self, end: &State) -> Result<(), Error> { self.log.mark(4000 + self.name); self.log.state(end); Ok(()) }
+}
+
+impl FixedStepHandler for Witness {
+    fn begin(&mut self, start: &State, target: Epoch, seconds: f64) -> Result<(), Error> { self.log.numbers(&[seconds]); StepHandler::begin(self, start, target) }
+    fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.state(state); self.sees() }
+    fn finish(&mut self, end: &State) -> Result<(), Error> { StepHandler::finish(self, end) }
+}
+
+/// A recorder that can be looked at while handlers hold it.
+#[derive(Clone)]
+struct Tape(Rc<RefCell<Recorder>>);
+
+impl StepHandler for Tape {
+    fn begin(&mut self, start: &State, target: Epoch) -> Result<(), Error> { self.0.borrow_mut().begin(start, target) }
+    fn step(&mut self, step: &dyn Step) -> Result<(), Error> { self.0.borrow_mut().step(step) }
+}
+
+#[derive(Clone)]
+enum Change { Every(Vec<f64>, i64), Fixed(f64, i64), Record(bool), Remove(usize), Clear }
+
+/// Handlers that change on the way, after so many of their calls.
+#[derive(Default)]
+struct Company { log: Log, all: Handlers<'static>, tickets: Vec<Ticket>, tapes: Vec<Tape>, plan: Vec<(i64, Change)>, calls: i64 }
+
+impl Company {
+    fn change(&mut self, change: Change) -> Result<(), Error> {
+        let name = self.tickets.len() as i64;
+        let witness = |parts, fails| Witness { log: self.log.clone(), name, parts, fails };
+        let ticket = match change {
+            Change::Every(parts, fails) => self.all.add(witness(parts, fails)),
+            Change::Fixed(seconds, fails) => self.all.every(seconds, witness(Vec::new(), fails)),
+            Change::Record(goes_on) => {
+                let tape = Tape(Rc::new(RefCell::new(Recorder { goes_on, ..Recorder::default() })));
+                self.tapes.push(tape.clone());
+                self.all.add(tape)
+            }
+            Change::Remove(k) => return self.tickets.get(k).map_or(Ok(()), |&t| self.all.remove(t)),
+            Change::Clear => return self.all.clear(),
+        }?;
+        self.tickets.push(ticket);
+        Ok(())
+    }
+    fn called(&mut self) -> Result<(), Error> {
+        let now = self.calls;
+        self.calls += 1;
+        for (_, change) in self.plan.clone().into_iter().filter(|p| p.0 == now) { self.change(change)?; }
+        Ok(())
+    }
+}
+
+impl StepHandler for Company {
+    fn begin(&mut self, start: &State, target: Epoch) -> Result<(), Error> { self.all.begin(start, target)?; self.called() }
+    fn step(&mut self, step: &dyn Step) -> Result<(), Error> { self.all.step(step)?; self.called() }
+    fn finish(&mut self, end: &State) -> Result<(), Error> { self.all.finish(end)?; self.log.mark(self.all.len() as i64); Ok(()) }
 }
 
 struct Orders<'a> { c: Reader<'a>, world: World<'a>, frames: &'a [Frame], ellipsoid: Ellipsoid }
@@ -150,9 +230,20 @@ impl<'a> Orders<'a> {
         })
     }
 
-    fn run(&mut self, log: &mut Log) -> Option<()> {
+    fn change(&mut self) -> Option<Change> {
+        Some(match self.c.int()? {
+            0 => Change::Every(self.c.list(Reader::double)?, self.c.int()?),
+            1 => Change::Fixed(self.c.double()?, self.c.int()?),
+            2 => Change::Record(self.c.flag()?),
+            3 => Change::Remove(self.size()?),
+            _ => Change::Clear,
+        })
+    }
+
+    fn run(&mut self, log: &Log) -> Option<()> {
         let mut p = match self.propagator()? { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
         let mut latest = None;
+        let mut company = Company { log: log.clone(), ..Company::default() };
         while !self.c.at_end() {
             let order = self.c.int()?;
             log.mark(1000 + order);
@@ -169,6 +260,24 @@ impl<'a> Orders<'a> {
                     let bounded = p.ephemeris()?;
                     for date in bounded.span() { log.date(date); }
                     p = bounded;
+                }
+                // with handlers, which stay for the next time
+                8 => {
+                    let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
+                    let target = self.c.date()?;
+                    for _ in 0..self.c.int()? { let change = self.change()?; company.change(change).ok()?; }
+                    company.plan.clear();
+                    for _ in 0..self.c.int()? { let call = self.c.int()?; company.plan.push((call, self.change()?)); }
+                    company.calls = 0;
+                    let along = Along { steps: Some(&mut company) };
+                    let r = match start { Some(start) => p.run(start, target, along), None => p.go(target, along) };
+                    log.result(&r);
+                    latest = r.ok().or(latest);
+                    for tape in &company.tapes {
+                        let states = &tape.0.borrow().states;
+                        log.mark(states.len() as i64);
+                        for s in states { log.state(s); }
+                    }
                 }
                 _ => return None,
             }
@@ -187,10 +296,11 @@ pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, eph
     let ellipsoid = Ellipsoid { radius: f64::from_bits(*radius as u64), flattening: f64::from_bits(*flattening as u64) };
     let Some(&ground) = usize::try_from(ground).ok().and_then(|k| tree.frames.get(k)) else { return -1 };
     let world = World { tree: &tree.tree, ground, earth: &ctx.earth, ephemeris };
-    let mut log = Log::default();
+    let log = Log::default();
     let mut orders = Orders { c: Reader::new(code, ellipsoid).with(ephemeris), world, frames: &tree.frames, ellipsoid };
-    if orders.run(&mut log).is_none() { return -1; }
-    let n = log.0.len().min(room);
-    unsafe { std::ptr::copy_nonoverlapping(log.0.as_ptr(), out, n); }
-    log.0.len() as i64
+    if orders.run(&log).is_none() { return -1; }
+    let log = log.0.borrow();
+    let n = log.len().min(room);
+    unsafe { std::ptr::copy_nonoverlapping(log.as_ptr(), out, n); }
+    log.len() as i64
 }

@@ -67,16 +67,16 @@ impl<H: FixedStepHandler> StepHandler for Every<H> {
     }
 
     fn step(&mut self, step: &dyn Step) -> Result<(), Error> {
-        let mut last = match self.last.take() { Some(last) => last, None => step.previous()?.clone() };
+        // what was handed on last stays, also where the handler or the step fails
+        let last = match &mut self.last { Some(last) => last, none => none.insert(step.previous()?.clone()) };
         let (forward, end) = (step.forward(), step.current()?.date);
         let seconds = if forward { self.seconds } else { -self.seconds };
         let mut next = last.date.shifted(seconds);
         while forward != (next > end) {
-            self.handler.step(&last)?;
-            last = step.at(next)?;
+            self.handler.step(last)?;
+            *last = step.at(next)?;
             next = next.shifted(seconds);
         }
-        self.last = Some(last);
         Ok(())
     }
 

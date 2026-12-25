@@ -100,7 +100,8 @@ public final class PropagatorParity {
         void attempt(int number, Runnable run) {
             int before = log.all.size();
             try { run.run(); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) {
-                log.all.cut(before);
+                // what handlers saw stays
+                if (number != 8) log.all.cut(before);
                 log.mark(-1);
                 stopped |= kind == Kind.NAVIGATION && number == 3 && e.getMessage().contains("is larger than the maximum");
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) if (t.getClassName().startsWith("org.orekit")) System.out.println("    > " + t); }
@@ -347,14 +348,19 @@ public final class PropagatorParity {
         };
     }
 
-    static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, Count n) throws Exception {
+    static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, boolean handlers, Count n) throws Exception {
         Script s = new Script(w, r, kind);
         List<AutoCloseable> open = new ArrayList<>();
         try (Arena arena = Arena.ofConfined()) {
             AbsoluteDate at = make(s, kind, message, arena, open, i), last = at;
             double span = r.nextInt(4) == 0 ? 1e6 : 2e4;
-            int orders = r.nextInt(1, 12);
-            for (int k = 0; k < orders; k++) switch (r.nextInt(14)) {
+            int orders = r.nextInt(1, handlers ? 6 : 12), added[] = new int[1];
+            var company = new StepHandlerParity.Company(s.log);
+            for (int k = 0; k < orders; k++) switch (handlers ? 14 + r.nextInt(5) : r.nextInt(14)) {
+                case 14 -> { s.reset(start(s, kind, date(r, last, span))); }
+                case 15 -> { if (r.nextInt(3) == 0) s.ephemeris(); else s.initial(); }
+                case 16, 17 -> { AbsoluteDate from = last; last = date(r, last, span); StepHandlerParity.with(s, company, null, from, last, span / 25, added); }
+                case 18 -> { AbsoluteDate a = date(r, at, span); last = date(r, a, span); StepHandlerParity.with(s, company, a, a, last, span / 25, added); }
                 case 0, 1, 2, 3 -> { last = date(r, last, span); s.propagate(last); }
                 case 4, 5 -> { AbsoluteDate a = r.nextInt(30) == 0 ? AbsoluteDate.PAST_INFINITY : date(r, at, span); last = date(r, a.isInfinite() ? at : a, span); s.propagate(a, last); }
                 case 6, 7 -> s.initial();
@@ -369,7 +375,10 @@ public final class PropagatorParity {
         } finally { for (AutoCloseable x : open) x.close(); }
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws Exception { compare(args, false); }
+
+    /** With handlers of steps or without. */
+    static void compare(String[] args, boolean handlers) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         ForceParity.compare((ctx, planets, field, gravity) -> {
@@ -386,7 +395,7 @@ public final class PropagatorParity {
                     // these come from one common source of random numbers
                     List<GNSSOrbitalElements<?>> messages = kind != Kind.NAVIGATION ? null : IntStream.range(0, cases).<GNSSOrbitalElements<?>>mapToObj(i -> GnssParity.random(i % 5, i % 3 == 0)).toList();
                     IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
-                        try { one(w, kind, new SplittableRandom(1_000_003L * kind.ordinal() + i + 1_000_000_007L * series), messages == null ? null : messages.get(i), i, n); }
+                        try { one(w, kind, new SplittableRandom(1_000_003L * kind.ordinal() + i + 1_000_000_007L * series), messages == null ? null : messages.get(i), i, handlers, n); }
                         catch (Exception | Error e) { synchronized (n) { if (n.bad++ == 0) { n.first = "case " + i + ": " + e; e.printStackTrace(); } } }
                     });
                     ForceParity.failures += n.bad;

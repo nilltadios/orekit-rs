@@ -89,8 +89,9 @@ impl Law {
             Self::Celestial { body, sky, pointing, phasing } => celestial(around.satellite()?, around.body(*body)?, *sky, *pointing, *phasing),
             Self::Aligned { ellipsoid, axes, directions } => {
                 let sun = sun_for(directions, around)?;
+                let satellite = around.satellite()?;
                 // two directions along one line give no attitude
-                Some(aligned(around.satellite()?, sun, ellipsoid, around.earth(), *axes, *directions)).filter(|m| !m.rotation.q0.is_nan())?
+                Some(aligned(satellite, sun, ellipsoid, around.earth(), *axes, *directions)).filter(|m| !m.rotation.q0.is_nan() || satellite.velocity.x.is_nan())?
             }
             Self::Table(table, axes) => {
                 let offset = table.at(date)?;

@@ -5616,8 +5616,28 @@ try Propagator src/propagator.rs "self.run(start, target, along)" "self.run(self
 try Propagator src/geodetic.rs "Second { v: normalize_angle(longitude.v, 0.0), ..longitude }" "longitude"
 m=src/attitude/law.rs
 try Propagator $m "axes.acceleration = axes.rate; }" "}"
-try Propagator $m ".filter(|m| !m.rotation.q0.is_nan())?" "?"
+try Propagator $m ".filter(|m| !m.rotation.q0.is_nan() || satellite.velocity.x.is_nan())?" "?"
 try Propagator src/analytical/brouwer_lyddane.rs "+ 2.0 * dt_m2.0[0]" "+ dt_m2.0[0]"
 try Propagator src/analytical/brouwer_lyddane.rs "self.rates[2] * self.n0" "self.rates[1] * self.n0"
+CASES=200
+m=src/propagator/steps.rs
+try StepHandler $m "        self.last = None;" ""
+try StepHandler $m "while forward != (next > end)" "while forward != (next >= end)"
+try StepHandler $m "if let Some(last) = &self.last { self.handler.step(last)?; }" ""
+try StepHandler $m "*last = step.at(next)?;" "*last = step.current()?.clone();"
+try StepHandler $m "handler.begin(last, *target)" "handler.begin(last, last.date)"
+try StepHandler $m "if let Some((last, _)) = &self.now { self.all[i].1.finish(last)?; }" ""
+try StepHandler $m "if let Some((last, _)) = &self.now { for (_, h) in &mut self.all { h.finish(last)?; } }" ""
+try StepHandler $m "now.0 = step.current()?.clone();" "now.0 = step.previous()?.clone();"
+try StepHandler $m "        self.now = None;" ""
+try StepHandler $m "        self.all.remove(i);" ""
+try StepHandler $m "if !self.goes_on { self.states.clear(); }" "self.states.clear();"
+try StepHandler $m "self.states.push(step.current()?.clone());" "self.states.push(step.previous()?.clone());"
+m=src/propagator/formula.rs
+try StepHandler $m "handler.begin(&first, target)?;" "handler.begin(&first, start)?;"
+try StepHandler $m "ends: [&first, &end]" "ends: [&end, &end]"
+try StepHandler $m "forward: target >= start" "forward: target > start"
+try StepHandler $m "handler.finish(&end)?;" "handler.finish(&first)?;"
+try StepHandler $m "{ self.by.state(date) }" "{ self.by.state(date.shifted(1e-6)) }"
 unset CASES
 exit $missed
