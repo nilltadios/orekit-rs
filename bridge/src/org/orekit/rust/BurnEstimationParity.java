@@ -67,6 +67,18 @@ public final class BurnEstimationParity {
         }
     }
 
+    /** The dates of the measurements, the earliest exactly where a burn starts or stops before the satellite's start, or 1 s later: a batch turns from backwards to forwards 1 s before the first measurement. */
+    private static List<AbsoluteDate> turned(List<AbsoluteDate> dates, AbsoluteDate start, List<Plan> burns, double later) {
+        var edge = burns.stream().filter(b -> b.set != 0).flatMap(b -> Stream.of(b.from, b.from.shiftedBy(b.duration))).filter(d -> d.durationFrom(start) < -100).findFirst();
+        if (edge.isEmpty()) return dates;
+        List<AbsoluteDate> all = new ArrayList<>();
+        for (int k = 0; k < dates.size(); k++) all.add(dates.get(k).isAfter(edge.get()) ? dates.get(k) : edge.get().shiftedBy(2 * k));
+        AbsoluteDate first = all.stream().min(Comparator.naturalOrder()).get();
+        all.set(all.indexOf(first), edge.get().shiftedBy(later));
+        // in the order of the time from the start of the arc
+        return dates.get(0).isAfter(dates.get(dates.size() - 1)) ? all.stream().sorted(Comparator.reverseOrder()).toList() : all.stream().sorted().toList();
+    }
+
     private static List<ForceModel> usual(boolean light, boolean air) {
         List<ForceModel> all = new ArrayList<>();
         if (light) all.add(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(12, 1.3)));
@@ -133,8 +145,7 @@ public final class BurnEstimationParity {
                 var generator = p.getEphemerisGenerator();
                 p.propagate(start.shiftedBy(length * 1.01));
                 var ephemeris = generator.getGeneratedEphemeris();
-                for (double x : r.doubles(n).map(x -> before + x * (1 - before)).sorted().toArray()) {
-                    AbsoluteDate date = start.shiftedBy(x * length);
+                for (AbsoluteDate date : turned(r.doubles(n).map(x -> before + x * (1 - before)).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList(), start, before < 0 && i % 2 == 0 ? burns : List.of(), i % 4 / 2)) {
                     if (signals && r.nextBoolean()) {
                         Kind kind = r.nextBoolean() ? Kind.RANGE : Kind.RANGE_RATE;
                         double accuracy = kind == Kind.RANGE ? noise : noise / 1000;

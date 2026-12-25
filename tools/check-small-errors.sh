@@ -119,6 +119,8 @@ try() { # test, file, text to replace (must occur once), new text
   # a sample just before the stop of a burn that ends when the propagation starts, by less than the accuracy of a date; and a shadow looked for inside the Earth
   [[ $test == BurnPartials && $3 == *"{ f.date <= date }"* ]] && cases="1300 300 596"
   [[ $test == BurnPartials && $2 =~ is_nan ]] && cases="1300 300 889"
+  # an attitude towards the Earth for a force beside the edge of a shadow
+  [[ $test == BurnPartials && $2 =~ work\.turning ]] && cases="1300 300 143"
   # parameters that Orekit refuses together, where no time passes
   [[ $test == BurnPartials && $1 =~ ffi ]] && cases="110 100 102"
   [[ $test == BurnEstimation ]] && cases=30
@@ -4163,7 +4165,7 @@ try BurnPartials src/propagation/partials/forces.rs "_ => self.add_varied::<{ 6 
 try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(parameter, Parameter::Timing(..)) { self.flow[k]"
 try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_mass && [" "let formulas = !self.with_mass && ["
 try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }" ""
-try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, date, forward, slope)[..6]),"
+try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
 try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
 try BurnEstimation src/estimation/batch.rs "self.way.try_first(&first);" "let _ = &first;"
 try BurnEstimation src/estimation/filter.rs "for tried in [&first, &values]" "for tried in [&values, &values]"

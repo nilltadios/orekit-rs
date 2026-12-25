@@ -60,8 +60,9 @@ struct Found { t: f64, date: Epoch, change: [f64; 7], flow: f64 }
 
 impl Edge {
     /// Derivatives of the state at a time, for the matrix there. A stop later by less than the accuracy of a date is still to come for what Orekit shows on the way.
-    fn at(&self, (t, date): (f64, Epoch), forward: bool, d: usize, y: &[f64]) -> [f64; 7] {
-        let Some(f) = self.found.filter(|f| if forward { f.t <= t } else { date < f.date }) else { return [0.0; 7] };
+    /// With `before`, what happens exactly then is still to come too: Orekit shows a measurement at that date before it knows the change.
+    fn at(&self, (t, date): (f64, Epoch), before: bool, forward: bool, d: usize, y: &[f64]) -> [f64; 7] {
+        let Some(f) = self.found.filter(|f| if forward { f.t <= t && !(before && f.t == t) } else { date < f.date }) else { return [0.0; 7] };
         let mut effect = from_fn(|i| if i < d { (0..d).fold(0.0, |sum, j| sum + y[7 + d * i + j] * f.change[j]) } else { 0.0 });
         if let Some(from) = self.lighter { for i in 0..6 { effect[i] += y[from + i] * f.flow; } }
         effect
@@ -73,7 +74,9 @@ impl Edge {
 enum Column { Followed(usize), Edge(usize), Sum(usize, usize), HalfDifference(usize, usize) }
 
 /// How the values that are integrated are arranged: the orbit, the matrix, the parameters that are followed, and what [`Edge::lighter`] needs.
-struct Plan { d: usize, followed: Vec<Parameter>, edges: Vec<Edge>, columns: Vec<Column>, size: usize }
+struct Plan { d: usize, followed: Vec<Parameter>, edges: Vec<Edge>, columns: Vec<Column>, size: usize,
+    /// See [`Whole::shows_end`].
+    shows_end: bool }
 
 impl Plan {
     fn new(forces: &Forces, parameters: &[Parameter], with_mass: bool, forward: bool) -> Result<Self, Failure> {
@@ -103,7 +106,7 @@ impl Plan {
         let mut size = 7 + d * d + d * followed.len();
         if !with_mass { for e in edges.iter_mut().filter(|e| e.starts == forward) { e.lighter = Some(size); size += 6; } }
         if with_mass { followed.push(Parameter::Mass); }
-        Ok(Self { d, followed, edges, columns, size })
+        Ok(Self { d, followed, edges, columns, size, shows_end: false })
     }
 
     /// Where the parameters are that are followed.
@@ -115,7 +118,9 @@ impl Plan {
 
 struct Whole<'a, 'w, 'p, const P: usize> { motion: Motion<'a, 'w>, partials: Partials<'p, P>, d: usize, first: usize, last: usize, edges: Vec<Edge>,
     /// Slope of the state at an event, as interpolated.
-    slope: State }
+    slope: State,
+    /// Whether what is wanted at the date of an event comes from before it, as for measurements in orbit determination.
+    shows_end: bool }
 
 impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     const CONTROLLED: usize = 7;
@@ -163,6 +168,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
+    fn shows_end(&self) -> bool { self.shows_end }
 }
 
 impl<const P: usize> Whole<'_, '_, '_, P> {
@@ -355,7 +361,7 @@ impl Plan {
         let mut partials = Partials::<P>::new(&self.followed, false);
         partials.with_mass = self.d == 7;
         let first = 7 + self.d * self.d;
-        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7] };
+        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shows_end: self.shows_end };
         let mut seen = Vec::new();
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
@@ -366,7 +372,7 @@ impl Plan {
 
     /// Derivatives of the integrated coordinates by the parameter with number `k`, which must be a date or duration, for the values at a time.
     fn by_date(&self, column: Column, time: (f64, Epoch), forward: bool, y: &[f64]) -> [f64; 7] {
-        let at = |k: usize| self.edges[k].at(time, forward, self.d, y);
+        let at = |k: usize| self.edges[k].at(time, self.shows_end, forward, self.d, y);
         match column {
             Column::Edge(k) => at(k),
             Column::Sum(a, b) => { let (a, b) = (at(a), at(b)); from_fn(|i| a[i] + b[i]) }
@@ -422,7 +428,7 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
     if !forces.differentiable() { return Err(Failure::NoDerivatives); }
     let matrix = crate::math::matrix::identity(7).concat();
     let (mut date, mut forward) = (start, true);
-    let mut plan = Plan::new(forces, parameters, true, forward)?;
+    let mut plan = Plan { shows_end: true, ..Plan::new(forces, parameters, true, forward)? };
     let mut y = plan.begin(state, &matrix, &[]);
     let mut slope = vec![0.0; y.len()];
     let mut show = |plan: &Plan, i: usize, time: (f64, Epoch), forward: bool, y: &[f64], slope: &[f64]| {
@@ -442,6 +448,7 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
         (y, slope) = (leg.y, leg.slope);
         for f in plan.edges.iter_mut().filter_map(|e| e.found.as_mut()) { f.t -= leg.t; }
     }
+    plan.shows_end = false;
     if wanted.is_none() { show(&plan, 0, (0.0, date), forward, &y, &slope); }
     Ok(())
 }
