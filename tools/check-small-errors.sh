@@ -104,6 +104,7 @@ PY
 m=src/attitude/moving.rs
 try Attitude $m "let jerk = Vector3::combine([-3.0 * p.dot(v) / r2," "let jerk = Vector3::combine([-3.0 * (p.dot(v) / r2),"
 try Attitude $m "let second = (linear_combination(u, w) + v[0] * v[0]" "let second = (linear_combination(u, w) - v[0] * v[0]"
+try Attitude src/attitude/sequence.rs "s.past == s.future && s.duration != 0.0" "s.past == s.future"
 try Estimation src/math/matrix.rs "let factor = 1.0 / (diagonal[k] * v[k]);" "let factor = 1.0 / diagonal[k] / v[k];"
 try Attitude $m "from_earth.rate.cross(v)]" "earth.rate.cross(v)]"
 try Attitude $m "Vector3::PLUS_K.cross(phasing).normalize()" "Vector3::PLUS_K.cross(phasing.normalize())"

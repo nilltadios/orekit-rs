@@ -81,7 +81,8 @@ impl Sequence<'_> {
         for event in search.occurrences().map_err(Failed::Lost)? {
             let (s, date) = (&self.switches[event.event], event.t);
             let wanted = if event.increasing { s.increasing } else { s.decreasing };
-            if !wanted || s.past == s.future || line.phase(date) != Phase::Law(if forward { s.past } else { s.future }) { continue; }
+            // backward, a change at once from a law to itself takes back another change at the same date
+            if !wanted || s.past == s.future && s.duration != 0.0 || line.phase(date) != Phase::Law(if forward { s.past } else { s.future }) { continue; }
             if s.duration == 0.0 {
                 if forward { line.later.push((date, Phase::Law(s.future))); } else {
                     line.later.insert(0, (date, line.first));

@@ -273,9 +273,11 @@ public final class AttitudeParity {
         Tally t = new Tally("laws that follow each other" + (atOnce ? " at once" : ""));
         List<String> kinds = EventParity.common();
         int failed = 0, refused = 0, attitude = 0, turns = 0, backward = 0, stuck = 0;
-        for (int k = 0; k < cases; k++) {
+        // in some more all laws change at the same event, the second time from the first law to itself
+        int all = cases + (atOnce ? 40 : 0);
+        for (int k = 0; k < all; k++) {
             if (ONE >= 0 && k != ONE) continue;
-            SplittableRandom r = Seeds.random((atOnce ? 100000 : 1000) + k);
+            SplittableRandom r = Seeds.random((atOnce ? 100000 : 1000) + (k < cases ? k : 1_000_000 + k - cases));
             var satellite = EventParity.satellite(r, EventParity.Motion.KEPLER, null, EventParity.epoch);
             List<EventParity.Satellite> others = List.of(EventParity.satellite(r, EventParity.Motion.KEPLER, satellite, EventParity.epoch));
             AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3)), to = from.shiftedBy((r.nextBoolean() ? 1 : -1) * (r.nextInt(3) == 0 ? 30000 : 12345.678));
@@ -293,12 +295,12 @@ public final class AttitudeParity {
             List<RustAttitudes.Switch> switches = new ArrayList<>();
             int count = r.nextInt(1, 5), first = r.nextInt(laws.size());
             List<String> chosen = new ArrayList<>();
+            EventParity.Asked a = null;
             while (switches.size() < count) {
-                EventParity.Asked a;
-                do a = EventParity.asked(r, satellite, others, from, to, kinds.get(r.nextInt(kinds.size()))); while (EventParity.attitude(a.both().java().apply(new org.orekit.propagation.events.handlers.ContinueOnEvent())));
+                if (k < cases || a == null) do a = EventParity.asked(r, satellite, others, from, to, kinds.get(r.nextInt(kinds.size()))); while (EventParity.attitude(a.both().java().apply(new org.orekit.propagation.events.handlers.ContinueOnEvent())));
                 // often from the law that the switch before leads to, so that something happens
-                int one = switches.isEmpty() ? first : r.nextInt(3) == 0 ? r.nextInt(laws.size()) : back ? switches.getLast().past() : switches.getLast().future();
-                int other = r.nextInt(12) == 0 ? one : (one + r.nextInt(1, laws.size())) % laws.size(), past = back ? other : one, future = back ? one : other;
+                int one = switches.isEmpty() || k >= cases && switches.size() == 1 ? first : r.nextInt(3) == 0 ? r.nextInt(laws.size()) : back ? switches.getLast().past() : switches.getLast().future();
+                int other = r.nextInt(12) == 0 || k >= cases && switches.size() == 1 ? one : (one + r.nextInt(1, laws.size())) % laws.size(), past = back ? other : one, future = back ? one : other;
                 chosen.add(a.kind());
                 boolean up = r.nextInt(4) > 0, down = !up || r.nextBoolean();
                 // it may also stop the propagation
@@ -313,7 +315,8 @@ public final class AttitudeParity {
             String error = null;
             var propagator = new KeplerianPropagator(satellite.orbit(), sequence, EventParity.MU);
             int[] steps = {0};
-            propagator.setStepHandler((OrekitStepInterpolator step) -> { if (++steps[0] == 20000) throw new Stuck(); });
+            int most = k < cases ? 20000 : 200;
+            propagator.setStepHandler((OrekitStepInterpolator step) -> { if (++steps[0] == most) throw new Stuck(); });
             try { propagator.propagate(from, to); }
             // two changes at the same time can go on for ever, on both sides (NEW-1)
             catch (Stuck e) { stuck++; continue; }
@@ -347,7 +350,7 @@ public final class AttitudeParity {
             }
             for (int i = 0; i < dates.size(); i++) t.add("sequence " + k + (back ? " backward" : "") + ", date " + i, error != null ? null : java(sequence, satellite.orbit(), dates.get(i)), got == null ? NOTHING : values(got[i]));
         }
-        t.end(", " + cases + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + (stuck > 0 ? stuck + " that never end left out, " : "") + attitude + " refused by Rust for events of the attitude inside of a filter");
+        t.end(", " + all + " sequences (" + backward + " backward) with " + turns + " changes, " + failed + " fail in Orekit, " + refused + " left out, " + (stuck > 0 ? stuck + " that never end left out, " : "") + attitude + " refused by Rust for events of the attitude inside of a filter");
     }
 
     static LofOffset offset(LOFType type, SplittableRandom r) {
