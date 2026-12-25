@@ -5721,7 +5721,7 @@ q=src/math/field_rotation.rs
 try FieldFrame $q "> 1.0e-30) {" "> 1.0e-3) {"
 try FieldFrame $q "if v.value() < -SAFE { -across() }" "if v.value() < -SAFE { v.asin() }"
 try FieldFrame $q "else if v.value() > SAFE { across() }" "else if v.value() > SAFE { v.asin() }"
-try FieldFrame $q "[s.atan2(z), angle * 1.0, (column[1] * -1.0).atan2(column[0])]" "[s.atan2(z), angle * 1.0, -column[1].atan2(column[0])]"
+try FieldFrame $q "[s.atan2(z), angle * 1.0, (column[1] * -1.0).atan2(column[0])]" "[s.atan2(z), angle * 1.0, -(column[1] / column[0]).atan()]"
 CASES="24 moving"
 try FieldFrame $t "Ok(tree.transform::<FieldTransform<T>>(self.from, self.to, date)?.apply_fixed([Vector3::ZERO; 3]))" "Ok(-tree.transform::<FieldTransform<T>>(self.to, self.from, date)?.place)"
 try FieldFrame $t "Ok(tree.transform::<FieldStaticTransform<T>>(self.from, self.to, date)?.position_fixed(Vector3::ZERO))" "Ok(-tree.transform::<FieldStaticTransform<T>>(self.to, self.from, date)?.translation)"
@@ -5763,11 +5763,12 @@ try FieldFrame $q "if !orbit.forced {" "if false {"
 try FieldFrame $q "FieldPlace::new(p, v)" "FieldPlace { position: p, velocity: v, acceleration: place.acceleration }"
 o=src/orbits/field.rs
 try FieldFrame $o "Some(kind) if orbit.variables.angle() != Some(kind) => orbit.with_angle(kind), _ => Some(orbit)" "_ => Some(orbit)"
-try FieldOrbit $o "self.ahead_at(at).map(|p| if at.has_zero_field() { unturned(p) } else { p })" "self.ahead_at(at)"
 # rates that are rounded differently in both
 CASES="300 states"
 try FieldFrame $q "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.position_velocity(p, v)" "self.transform::<FieldTransform<T>>(from, to, date)?.kinematic().position_velocity(p, v)"
 try FieldFrame $q "self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1" "self.state(from, to, &orbit.at, place)?.velocity"
+unset CASES
+try FieldOrbit $o "self.ahead_at(at).map(|p| if at.has_zero_field() { unturned(p) } else { p })" "self.ahead_at(at)"
 unset CASES
 # local orbital frames, ellipsoids and stations with derivatives
 l=src/lof/field.rs
