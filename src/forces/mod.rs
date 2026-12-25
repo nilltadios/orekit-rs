@@ -192,7 +192,11 @@ impl Force<'_> {
             Self::Rediffused(r) => r.acceleration(s),
             Self::Solar(e) => e.acceleration(s),
             Self::Empirical(e) => e.acceleration(s, earth),
-            Self::Engine(e) => e.acceleration(s.date, s.mass, e.attitude.as_ref().map_or(s.attitude, |law| s.turned(law, earth))),
+            Self::Engine(e) => {
+                let q = e.attitude.as_ref().map_or(s.attitude, |law| s.turned(law, earth));
+                if e.attitude.as_ref().is_some_and(|law| law.has_no_axes(q)) { return Vector3::new(f64::NAN, f64::NAN, f64::NAN); }
+                e.acceleration(s.date, s.mass, q)
+            }
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let p = ground.spin.position(s.p);
                 hull.at(s.date).pushed(s, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))
