@@ -1636,7 +1636,7 @@ try DelayPartials $m "x.v < 1.0 { return number(-90.0); }" "x.v < 1.0 { return l
 try DelayPartials $m "while y.v < 1.0 { y = y + columns; }" "if y.v < 0.0 { y = y + columns; }"
 try DelayPartials $m "if x.v < 5e-11 { return z[1]; }" ""
 try DelayPartials $m "a.v.abs() * tolerance" "a.v.abs() * 0.5 * tolerance"
-try DelayPartials $m "piece(1.0e-2, at(1.0e6), at(2.0e6))" "piece(1.0e-3, at(1.0e6), at(2.0e6))"
+try DelayPartials $m "piece(1.0e-2, at(1.0e6), at(2.0e6))" "piece(1.0e-6, at(1.0e6), at(2.0e6))"
 try DelayPartials $m "self.perigee.v < 1.0e-3" "self.perigee.v < 1.0"
 try DelayPartials $m "c_rec * c_sat * cl).at_most(1.0)" "c_rec * c_sat * cl)"
 try DelayPartials $m "if c.v < SMALL { G::ZERO }" "if false { G::ZERO }"
