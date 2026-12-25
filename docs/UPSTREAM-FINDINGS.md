@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F335
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F336
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -69,7 +69,7 @@ F226 and F227 are about matrices with forces that have parameters: the port copi
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
-F264 is about corrections of measurements with parameters: the port copies it.
+F264 is about corrections of measurements with parameters: the port copies it. F336 is about antennas of receivers: the port reads the file in the same way.
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
@@ -324,6 +324,10 @@ of latitude; at 65 and 68 degrees the work was not finished after a million node
 **F66. A satellite antenna is also given for dates when it was not in use.** `igs20-small.atx` in Orekit's tests has two for C19:
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201
 for 2016 and C102 for 2030.
+
+**F336. The phase center of a receiver from an ANTEX file is turned by a quarter turn and mirrored at a station.** `AntexLoader` keeps north, east and up of the file as x, y and z of the eccentricities, but the modifiers for phase centers
+use them in the axes of the station, where x is east and y north. With an antenna whose center is 1 m to the north, `PhaseCentersRangeModifier` changes the range to a satellite low in the east by -1.000 m, and that to one in the north by 0.000 m.
+The variations of the same pattern are changed to azimuths counted from the east when the file is read. The port gives the center as in the file, north first, and says so; whoever makes a correction of it has to swap the first two numbers.
 
 **F68. After a second earthquake, the deformation from the first one is dropped.** `ITRF2020-psd-gnss.snx` lists
 corrections of TSKB for earthquakes in 2008 and 2011. Together they are 15.74 mm one second before the second

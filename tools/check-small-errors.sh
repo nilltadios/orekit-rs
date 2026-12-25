@@ -377,7 +377,13 @@ try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotie
 try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
 m=src/measurements/correction/links.rs
 try Correction $m "Some(traced.turn.since(s.date))" "None"
-try Correction $m "axes(0, own, first)?, axes(1, other, second)?], [own.center, other.center]" "axes(1, other, second)?, axes(0, own, first)?], [own.center, other.center]"
+try Correction $m "[at(0, first)?, at(1, second)?]" "[at(0, second)?, at(1, first)?]"
+m=src/measurements/correction/ends.rs
+try Correction $m "v.at(at.rotation.apply_inverse(direction))" "v.at(at.rotation.apply(direction))"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, between)?"
+try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, -way(Vector3::ZERO, Vector3::ZERO))?"
+try Correction $m " + sender.variation(from, between)? + receiver" " + receiver"
+try Correction src/ffi/measurements.rs "[of(0), of(1)]" "[of(1), of(0)]"
 try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
 try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
 m=src/estimation/batch.rs
@@ -5479,4 +5485,43 @@ try Ccsds src/ccsds/ocm.rs "let any_trajectory = open.is_some() || " "let any_tr
 try Ccsds src/ccsds/ocm.rs "open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;" ""
 CASES="30 0 CDM"
 try Ccsds src/ccsds/block.rs "if !context.known && !plain {" "if false {"
+unset CASES
+CASES="400 4"
+m=src/measurements/correction/wind_up.rs
+try WindUp $m "passage.steps[..1]" "passage.steps[..0]"
+try WindUp $m "case.observer.clock.correct(passage.dates[1])" "passage.dates[1]"
+try WindUp $m "[self.other.at(other, &[])?, self.own.at(own, &[])?]" "[self.own.at(own, &[])?, self.other.at(other, &[])?]"
+try WindUp $m "dipoles, self.angle()" "dipoles, 0.0"
+try WindUp $m "self.angle() / TWO_PI" "self.angle() / 6.28319"
+try WindUp src/measurements/correction.rs "Self::Antennas(..) | Self::WindUp(_), Kind" "Self::Antennas(..), Kind"
+try WindUp src/measurements/correction/ends.rs "Self::WindUp(_) => matches!(sort, Sort::Cycles(_))" "Self::WindUp(_) => true"
+m=src/measurements/correction/links.rs
+try WindUp $m "&sender(satellite.date)?)? }" "&sender(ends[0].date)?)? }"
+try WindUp $m "turning.between(ends, given[0], given[1])" "turning.between(ends, given[1], given[0])"
+unset CASES
+m=src/random.rs
+CASES=20
+try Random $m "words[i - n] as i32 as i64" "words[i - n] as i64"
+try Random $m "(l >> 30)" "(l >> 29)"
+try Random $m "seed.len().min(WORDS)" "seed.len().min(WORDS - 1)"
+try Random $m "z0 ^ z1 ^ z1 << 9" "z0 ^ z1 ^ z1 << 8"
+try Random $m "v[second] &= 0x8000_0000;" "v[second] &= 0x7fff_ffff;"
+try Random $m "(high as u64) << 26" "(high as u64) << 25"
+try Random $m "self.spare = Some(size * sin);" ""
+try Random $m "Some(size * sin)" "Some(size * cos)"
+try Random $m "if left <= small {" "if left < small {"
+try Random $m "if r == 0 || order" "if order"
+try Random $m "< -small)" "< 0.0)"
+try Random $m "c[row * n + own] * c[row * n + own] * inverse_square" "e * e"
+try Random $m "> c[order[most] * (n + 1)]" ">= c[order[most] * (n + 1)]"
+try Random $m "for k in 0..n { b.swap(r * n + k, most * n + k); }" ""
+try Random $m ".take(self.rank)" ".take(self.size())"
+try Random $m "fold(mean, |sum, (r, x)| sum + r * x)" "fold(0.0, |sum, (r, x)| sum + r * x) + mean"
+CASES=400
+m=src/measurements/generation.rs
+try Generation $m "{ *v += error; }" "{ *v -= error; }"
+try Generation $m "turns.sort_by_key(|t| t.0);" ""
+try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
+try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
 exit $missed
