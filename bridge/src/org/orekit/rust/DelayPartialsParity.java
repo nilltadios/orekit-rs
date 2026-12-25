@@ -107,6 +107,17 @@ public final class DelayPartialsParity {
                     new Gradient[] {Gradient.variable(7, 6, zenith[i])}, new FieldAbsoluteDate<>(seven, dates.get(i))).getDelay()));
         }
 
+        // rounding that shows in one of a thousand lines of sight, and elevations beyond the zenith
+        List<RandomDelays.Both> special = delays.special();
+        for (int k = 0; k < special.size(); k++) {
+            var model = special.get(k);
+            RustDelayPartials.troposphere(context, model.rust(), n, epochs, s, p, MemorySegment.NULL, MemorySegment.NULL, values, out, 3);
+            compare(k == 0 ? "ITU-R P.834" : "table of delays " + k, n, out, i -> {
+                try { return row(model.java().pathDelay(sight(sights[i], 6), new FieldGeodeticPoint<>(six, points[i]), new Gradient[0], new FieldAbsoluteDate<>(six, dates.get(i))).getDelay()); }
+                catch (MathRuntimeException e) { return nothing(); }
+            });
+        }
+
         // some lines of sight for each of many models
         int m = 20;
         RandomDelays.Both[] models = new RandomDelays.Both[(n + m - 1) / m];
@@ -287,7 +298,10 @@ public final class DelayPartialsParity {
             GeodeticPoint p = awkward.points()[i];
             // around the changes from one formula to another
             double altitude = i % 11 == 3 ? 1e3 * (new double[] {90, 100, 120}[c.random.nextInt(3)] + c.random.nextInt(-1, 2) * 1e-9) : p.getAltitude();
-            places[i] = concat(new double[] {awkward.levels()[i]}, slopes(10), new double[] {p.getLatitude()}, slopes(1), new double[] {awkward.longitudes()[i]}, slopes(1), new double[] {altitude}, slopes(1e4));
+            // angles beyond a pole, or that need two turns
+            double latitude = i % 40 == 9 ? (c.random.nextBoolean() ? 1 : -1) * c.uniform(FastMath.PI / 2, 1.7) : p.getLatitude();
+            double longitude = i % 40 == 17 ? (c.random.nextBoolean() ? 1 : -1) * c.uniform(9.45, 9.99) : awkward.longitudes()[i];
+            places[i] = concat(new double[] {awkward.levels()[i]}, slopes(10), new double[] {latitude}, slopes(1), new double[] {longitude}, slopes(1), new double[] {altitude}, slopes(1e4));
             if (i % 5 == 0) Arrays.fill(places[i], 1, 7, 0);
         }
         MemorySegment epochs = RustTles.epochs(c.arena, dates), p = c.rows(n, i -> places[i]), out = c.allocate(8L * n);

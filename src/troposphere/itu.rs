@@ -160,7 +160,7 @@ impl Itu {
         let [c1, c2, phase] = if p.latitude >= 0.0 { [0.001, 0.005, 0.0] } else { [0.002, 0.007, PI] };
         let angle = |days: f64| if D { days * (TWO_PI / 365.25) } else { TWO_PI * days / 365.25 };
         let season = cos(angle(day - 28.0) + phase);
-        let c = 0.062 + ((if D { (season + 1.0) * (c2 * 0.5) } else { (season + 1.0) * c2 * 0.5 }) + c1) * (1.0 - cos(p.latitude));
+        let c = 0.062 + ((season + 1.0) * c2 * 0.5 + c1) * (1.0 - cos(p.latitude));
         let (s, k) = sin_cos(angle(day));
         let (s2, k2) = (2.0 * s * k, linear_combination([k, -s], [k, s]));
 
