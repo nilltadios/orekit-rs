@@ -19,6 +19,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians, or by those of the user; the Moon and the Sun from a short series; libration of the Moon | `src/bodies` | `BodyFramesParity`, `MovingFramesParity` |
 | Frames of two bodies: at the Lagrange points L1 and L2, with their motion as in `L1Frame` and `L2Frame`, and rotating about the center of mass; axes east, north and zenith at a station on any body, with its motion; frames along the magnetic field as in `LocalMagneticFieldFrame` | `src/bodies/pairs.rs`, `src/ground.rs`, `src/magnetic.rs` | `LocalFramesParity`, `MovingFramesParity` |
 | Interpolated changes of frame as in `InterpolatingTransformProvider` and `ShiftingTransformProvider`, the same for the same dates in the same order | `src/frames/interpolated.rs` | `MovingFramesParity` |
+| Tree of frames as with `Frame`: all frames above in their places below GCRF, and below any of them frames of the user: fixed, moving, interpolated, frozen, updated, attached later, at a station of any body, along the motion of a satellite; changes between any two of them, and positions, motions, orbits and attitudes given in one and wanted in another | `src/frames/tree.rs` | `FrameTreeParity` |
 | Circular restricted three-body problem: Lagrange points, motion with state transition matrix, halo and Lyapunov orbits (Richardson's series, differential correction, manifolds), multiple shooting | `src/three_body` | `ThreeBodyParity` |
 | Numerical propagation without a central body (`AbsolutePVCoordinates`) in the frame of any body or two bodies: attraction of any bodies, the restricted three-body problem, inertial forces, near the Earth also gravity field, sunlight, drag and tides; impulses at dates, nodes, apsides and any event and constant thrust between dates, with mass loss, in fixed or local axes of any inertial frame, towards the ground or the Earth's centre; the less common forces of the row for motion around the Earth, away from it those of sunlight, empirical ones and engines with any trigger and thrust; event detectors with handlers that continue, stop or change the state; derivatives of all this by the start, its date and parameters; multiple shooting as in `MultipleShooter`, also with manoeuvres and less common forces | `src/propagation/free.rs`, `src/propagation/free` | `FreeMotionParity`, `FreeManeuverParity`, `FreeForceParity`, `FreeEventParity`, `FreePartialsParity` |
 | Tiles and points that cover zones on the ground, along an azimuth, the track of a satellite, around a pole or in the user's directions; regions on the sphere with their union, intersection, difference and complement | `src/tessellation.rs`, `src/math/sphere.rs` | `TessellationParity` |
@@ -103,7 +104,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 Everything else in Orekit is **not** ported: accelerations
 in the analytical models, frames by their
 CCSDS names, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
-shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames for dates with derivatives, most file
+shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames for dates with derivatives, frames of the user in propagation, events and files (`frames::Tree` converts what goes in and comes out), most file
 formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of view that are not regular as events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
@@ -128,6 +129,7 @@ Matrices always start from the identity (and derivatives for the date of the sta
 durations of manoeuvres and for the gravity coefficients, are missing. As in Orekit, they ignore that an impulse may depend on the state and are only
 good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDINGS.md`). Covariances are converted for orbits in GCRF given by position and
 velocity, not between other frames.
+In the tree of frames, tides in the Earth orientation are exact, frames of a satellite follow an orbit, two-line elements or any function of the date, and a `Tree` keeps no field transforms.
 Interpolation works in the frame of its samples, whose results can then be converted, and carries no additional data that are not numbers. Covariances along a trajectory need Cartesian orbits, or orbits given by elements on which only the central body acts.
 Kept orbits have no attitude of their own but in tables, no matrices or additional data, and none are kept of mean elements or while detectors watch. At a date where
 two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
@@ -196,12 +198,12 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/check-small-errors.sh [Force]` | the same for most other parts, or only for the named one; its first lines say which |
 | `tools/check-arch.sh` | all comparisons for each x86-64 level this CPU has |
 | `tools/check-machine.sh <ssh host>` | runs the Rust code on another machine and compares the bits; it needs Rust, not Java |
-| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
+| `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `FrameTreeBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
-From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustFreeMotion`, `RustTessellation`, `RustGeometry`, `RustWalker`, `RustShapes`, `RustGravity`,
+From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustFrameTree`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustFreeMotion`, `RustTessellation`, `RustGeometry`, `RustWalker`, `RustShapes`, `RustGravity`,
 `RustTides`, `RustPropagation`, `RustForces`, `RustManeuvers`, `RustAttitudes`, `RustPartials`, `RustCovariance`, `RustInterpolation`, `RustStored`, `RustKepler`, `RustElements`, `RustAnalytical`, `RustFlights`, `RustMatrices`, `RustAlmanacs`, `RustAveraged`, `RustConversion`, `RustGround`,
 `RustMeasurements`, `RustGeneration`, `RustEstimation`, `RustInitialOrbit`, `RustCollision`, `RustCrd`, `RustMeanElements`, `RustEvents`, `RustFieldOfView`, `RustWeather`, `RustLambert`, `RustRelativeMotion`, `RustControl`, `RustSp3`, `RustOrbex`, `RustUnits`, `RustDates`, `RustData`, `RustDaf`, `RustEphemerisFile`, `RustCcsds`, `RustMessageStream`, `RustGnss`, `RustTroposphere`, `RustIonosphere`, `RustEarthModels`, `RustDelayPartials`,
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
@@ -231,6 +233,8 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | GCRF to ITRF, exact, 1 thread | 70 us/date | 19 us/date | 3.8 |
 | GCRF to true of date (TOD), IERS 2010, exact, 1 thread | 230 us/date | 32 us/date | 7 |
 | GCRF to ITRF through the equinox, IERS 2010, exact, 1 thread | 470 us/date | 32 us/date | 15 |
+| Tree of frames, GCRF to a station below exact ITRF, 1 thread (4 cores in the cloud, 2026-12-25) | 86 us/date | 26 us/date | 3.3 |
+| Same machine, local orbital frame to GCRF; 5 fixed frames of the user | 3.6; 1.3 us/date | 2.4; 1.1 us/date | 1.5; 1.2 |
 | Broadcast orbits, 32 satellites at 1,000 dates, Earth-fixed, 1 thread | 1,110 ns/point | 153 ns/point | 7 |
 | Same in GCRF with clocks, Orekit's usual frame against the exact one | 5,010 ns/point | 790 ns/point | 6 |
 | 24 GLONASS satellites, one day in steps of 60 s, 1 thread | 88 ms | 5.2 ms | 17 |

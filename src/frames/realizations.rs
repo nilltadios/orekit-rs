@@ -1,6 +1,7 @@
 //! Realizations of the International Terrestrial Reference Frame and the transformations between them.
 use super::tables::HELMERT;
-use super::{Spin, Transform};
+use super::{Chain, FullTransform, Spin, StaticTransform, Transform};
+use crate::ccsds::Motion;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::{Date, Epoch, TimeOffset};
 
@@ -22,15 +23,18 @@ impl ItrfVersion {
     pub fn year(self) -> i32 { Self::ALL[self as usize].0 }
 
     /// Change of coordinates from this realization to another.
-    pub fn to(self, other: Self, date: Epoch) -> Transform {
-        if self == other { return Transform::IDENTITY; }
+    pub fn to(self, other: Self, date: Epoch) -> Transform { self.through(other, |h| h.at(date)) }
+
+    /// The same with as much detail as `at` gives.
+    pub(super) fn through<T: Chain>(self, other: Self, at: impl Fn(&Helmert) -> T) -> T {
+        if self == other { return T::IDENTITY; }
         let direct = |a, b| HELMERT.iter().find_map(|(from, to, h)| {
-            if (*from, *to) == (a, b) { Some(h.at(date)) } else if (*from, *to) == (b, a) { Some(h.at(date).inverse()) } else { None }
+            if (*from, *to) == (a, b) { Some(at(h)) } else if (*from, *to) == (b, a) { Some(at(h).inverse()) } else { None }
         });
         // every realization is linked to the latest one
         direct(self, other).unwrap_or_else(|| {
             let (first, second) = (direct(self, Self::I2020), direct(Self::I2020, other));
-            first.unwrap_or(Transform::IDENTITY).then(&second.unwrap_or(Transform::IDENTITY))
+            first.unwrap_or(T::IDENTITY).then(&second.unwrap_or(T::IDENTITY))
         })
     }
 }
@@ -45,15 +49,26 @@ impl Helmert {
     }
 
     pub fn at(&self, date: Epoch) -> Transform {
+        let StaticTransform { translation, rotation } = self.still(date);
+        // Orekit adds the rotation to one by nothing, after which no zero is negative
+        let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);
+        Transform { translation, velocity: self.velocity, spin: Spin { rotation, rate: self.rate } }
+    }
+
+    /// The same with accelerations, which are zero.
+    pub(super) fn full(&self, date: Epoch) -> FullTransform {
+        let StaticTransform { translation, rotation } = self.still(date);
+        FullTransform { translation, velocity: self.velocity, ..FullTransform::IDENTITY }.then(&FullTransform { turn: Motion::uniform(rotation, self.rate), ..FullTransform::IDENTITY })
+    }
+
+    /// The same for positions only.
+    pub(super) fn still(&self, date: Epoch) -> StaticTransform {
         let dt = date.since(self.epoch);
         let turn = Vector3::combine([1.0, dt], [self.angles, self.rate]);
         let angle = turn.norm();
         let rotation = if angle < f64::MIN_POSITIVE { Rotation::IDENTITY } else { Rotation::from_axis_angle(turn, angle, Convention::VectorOperator) };
-        // Orekit adds the rotation to one by nothing, after which no zero is negative
-        let rotation = Rotation::IDENTITY.compose(rotation, Convention::FrameTransform);
         // the zero acceleration only decides how the sum is rounded
-        Transform { translation: Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.translation, self.velocity, Vector3::ZERO]), velocity: self.velocity,
-            spin: Spin { rotation, rate: self.rate } }
+        StaticTransform { translation: Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.translation, self.velocity, Vector3::ZERO]), rotation }
     }
 }
 

@@ -14,6 +14,8 @@ impl Second {
     pub fn vector(p: Vector3, v: Vector3, a: Vector3) -> [Self; 3] {
         [(p.x, v.x, a.x), (p.y, v.y, a.y), (p.z, v.z, a.z)].map(|(v, d, dd)| Self { v, d, dd })
     }
+    /// A polynomial, its constant term first.
+    pub fn polynomial(c: &[f64], t: Self) -> Self { c.iter().rev().fold(Self::ZERO, |p, &a| (p * t).plus(a)) }
     /// This number and a constant.
     pub fn plus(self, x: f64) -> Self { Self { v: self.v + x, ..self } }
     /// A function of this number, given its value and derivatives here.

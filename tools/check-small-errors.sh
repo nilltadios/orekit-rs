@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how plates and earthquakes move stations, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of how plates and earthquakes move stations, of trees of frames, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -1354,7 +1354,7 @@ try Interpolation $m "if h == 0.0 { sin_cos(values[4]) } else { (q[4] / h, q[3] 
 try Interpolation $m "return Some(Self::accept(self.variables, self.values, self.rates, mu));" "return Some(*self);"
 try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
 try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
-try Interpolation $m "if let Variables::Circular(kind) = self.variables {" "if let (Variables::Circular(kind), true) = (self.variables, dt < 0.0) {"
+try Interpolation $m "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?;" "let mut ahead = self.kepler_shifted(dt)?; if dt < 0.0 { ahead = ahead.with_kind_of(self)?; }"
 try Interpolation $m "(size.inverse() * self.mu).sqrt() / size" "(size.inverse() * self.mu).sqrt() * size.inverse()"
 try Interpolation $m "-(r * square(v) * (1.0 / mu) - constant(2.0))" "(constant(2.0) - r * square(v) / constant(mu))"
 m=src/interpolation.rs
@@ -4338,4 +4338,96 @@ try Event $m "Positive if up && g >= 0.0 => Opposite" "Positive if up && g >= 0.
 try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Negative } else { Negative } }"
 CASES=
 try NumericalEvent $m "(history.latest, *before) = (None, f64::NAN);" "history.latest = None;"
+CASES="200 field"
+m=src/frames/accelerated.rs
+try FrameTree $m "psi + psi_planets" "psi_planets + epsilon_planets"
+try FrameTree $m "epsilon + epsilon_planets" "epsilon"
+try FrameTree $m "(mean + (epsilon + dd_epsilon))" "((mean + epsilon) + dd_epsilon)"
+try FrameTree $m "(r1 * q2 - r2 * q1)" "(r2 * q1 - r1 * q2)"
+try FrameTree $m "about(3, chi)" "about(3, -chi)"
+try FrameTree src/frames/poisson.rs "phase.compose([s, c, -s])" "phase.compose([s, c, s])"
+try FrameTree src/frames/poisson.rs "&phase(m, &bend, planets).0" "&phase(m, &rate, planets).0"
+try FrameTree src/frames/poisson.rs "Second::polynomial(s, tc) * sin + Second::polynomial(c, tc) * cos," "sin * s[0] + cos * c[0],"
+try FrameTree src/frames/poisson.rs "None => sin * s + cos * c," "None => sin * s + cos * -c,"
+try FrameTree src/math/hermite.rs "Second { v: 0.0 - x, d: 1.0, dd: 0.0 }" "Second { v: 0.0 - x, d: 1.0, dd: 1e-18 }"
+try FrameTree src/frames/eop.rs "|h| h.second_at_zero())" "|h| h.second_at_zero().map(|s| Second { dd: 0.0, ..s }))"
+m=src/frames/realizations.rs
+try FrameTree $m "[1.0, dt, 0.5 * dt * dt]" "[1.0, dt, dt * dt * f64::NAN]"
+try FrameTree $m ".then(&FullTransform { turn: Motion::uniform(rotation, self.rate), ..FullTransform::IDENTITY })" ".then(&FullTransform { turn: Motion::still(rotation), ..FullTransform::IDENTITY })"
+m=src/frames/tree/steps.rs
+try FrameTree $m "const MOVING: bool = false;" "const MOVING: bool = true;"
+try FrameTree $m "PZ90_11.still(at.date)" "PZ90_11.still(at.date).inverse()"
+try FrameTree $m "|h| h.still(at.date)" "|h| h.still(at.date).inverse()"
+try FrameTree $m "|h| h.full(at.date)" "|h| h.still(at.date).into()"
+try FrameTree $m "EarthFrame::Tod => turn(accelerated::nutation(&at.earth.eop, at.date))," ""
+try FrameTree $m "if std::ptr::eq(instant.earth, earth) { return then(instant); }" "return then(instant);"
+try FrameTree $m "if of_data == version { raw }" "if true { raw }"
+try FrameTree $m "PLUS_K, angle, Convention::FrameTransform" "PLUS_K, angle, Convention::VectorOperator"
+try FrameTree $m "provider.kinematic(tree, date)" "provider.full(tree, date).into()"
+try FrameTree $m "Self { provider.fixed(tree, date) }" "Self { provider.full(tree, date).into() }"
+m=src/frames/tree/known.rs
+try FrameTree $m "let bare = Data::Bare(Conventions::Iers1996);" ""
+try FrameTree $m "Tod | Ecliptic | Cirf | Veis1950)" "Tod | Ecliptic | Cirf)"
+try FrameTree $m "Mod if corrected && conventions" "Mod if conventions"
+try FrameTree $m "n.parent == Some(parent) && n.way.is(&way)" "n.way.is(&way)"
+m=src/frames/tree.rs
+try FrameTree $m "| Way::Teme)" ")"
+try FrameTree $m "self.node(from).sidereal || self.node(to).sidereal" "self.node(to).sidereal"
+try FrameTree $m "depth > above &&" ""
+m=src/frames/tree/change.rs
+try FrameTree $m "let within = |f| f == frame || self.is_below(f, frame);" "let within = |f| self.is_below(f, frame);"
+try FrameTree $m "if change == FullTransform::IDENTITY { change } else { change.inverse() }" "change"
+try FrameTree $m "if change == FullTransform::IDENTITY { change } else" ""
+try FrameTree $m "parent_to_a.then(&a_to_b.then(&self.transform(b, frame, date)))" "parent_to_a.then(&a_to_b).then(&self.transform(b, frame, date))"
+try FrameTree $m "turn: Motion::still(turn.rotation), ..FullTransform::IDENTITY" "turn, ..FullTransform::IDENTITY"
+try FrameTree $m "name, self.is_inertial(reference))" "name, self.is_inertial(frame))"
+try FrameTree $m "if let Some(frame) = self.waiting(parent).frame { self.settle(child, frame); }" ""
+try FrameTree $m "for child in children { self.settle(child, frame); }" ""
+try FrameTree $m "let name = self.waiting(parent).name.clone();" "let name = self.waiting(child).name.clone();"
+try FrameTree $m "self.changes.len() > self.most" "self.changes.len() > self.most + 1"
+try FrameTree $m "*asked = self.asked;
+        self.order.insert(self.asked, date);" "*asked = self.asked; self.order.insert(self.asked, self.order.first_key_value().map_or(date, |o| *o.1));"
+try FrameTree $m "let at = self.at::<FullTransform>(from, to, date);
+            let change = self.compose(from, to, |frame| T::from(self.step_at(frame, &at)));" "let at = self.at::<T>(from, to, date);
+            let change = self.compose(from, to, |frame| self.step_at(frame, &at));"
+try FrameTree $m "T::latest(&mut kept()).put(date, change);" ""
+try FrameTree $m "filter(|p| p.to == to)" "filter(|_| from != to)"
+m=src/frames/tree/moving.rs
+try FrameTree $m "self.orbit.shifted(date.since(self.date))" "self.orbit.shifted(self.date.since(date))"
+try FrameTree $m "fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }" ""
+try FrameTree $m "if v.x.is_nan()" "if false"
+try FrameTree $m "-> Transform { tree.step(*self, date) }" "-> Transform { self.full(tree, date).into() }"
+try FrameTree $m "-> StaticTransform { tree.step(*self, date) }" "-> StaticTransform { self.full(tree, date).into() }"
+try FrameTree $m "Provider for Between<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {" "Provider for Between<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { if true { return self.raw.full(tree, date); }"
+try FrameTree $m "Provider for Continued<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {" "Provider for Continued<P> {
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { if true { return self.raw.full(tree, date); }"
+try FrameTree $m "FullTransform { turn, translation: -p, velocity: -v, acceleration: -a }" "FullTransform { turn, translation: -p, velocity: -v, acceleration: Vector3::ZERO }"
+try FrameTree $m "tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date))" "self.mover.state(tree, self.parent, date)[0]"
+try FrameTree $m "if self.axes.inertial { still } else" ""
+try FrameTree $m "tree.transform::<Transform>(self.parent, self.axes, date).spin.into()" "Transform::from(tree.transform::<FullTransform>(self.parent, self.axes, date)).spin.into()"
+try FrameTree $m "tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation" "tree.transform::<FullTransform>(self.parent, self.axes, date).turn.rotation"
+try FrameTree $m "station.frame().into(), name, false)" "station.frame().into(), name, true)"
+try FrameTree $m "frame.name(), true))" "frame.name(), false))"
+try FrameTree $m "-p.scale(ratio)" "-p.scale(1.0 - ratio)"
+try FrameTree $m "Hanging::shifted(raw, hourly())" "Hanging::by(raw)"
+try FrameTree $m "Tracking::new(self.position(from, station, date, p))" "Tracking::new(self.position_velocity(from, station, date, p, p).0)"
+try FrameTree $m "p.dot(v) / p.norm()" "p.normalize().dot(v)"
+m=src/frames/tree/states.rs
+try FrameTree $m "if from == to { p } else" ""
+try FrameTree $m "if from == to { (p, v) } else" ""
+try FrameTree $m "if from == to { state } else" ""
+try FrameTree $m "[from, to].into_iter()" "[from].into_iter()"
+try FrameTree $m "if orbit.forced { self.state" "if true { self.state"
+try FrameTree $m "[p, v, Vector3::ZERO]" "[p, v, a]"
+try FrameTree $m ".filter(|_| new.variables != orbit.variables)" ""
+try FrameTree $m "(values[5], rates[5]) = new.angle(kind)?;" "values[5] = new.angle(kind)?.0;"
+try FrameTree $m "if from == to { return attitude; }" ""
+try FrameTree $m "Convention::VectorOperator)" "Convention::FrameTransform)"
+try FrameTree $m "rate + rotation.apply(back.rate)" "rate + back.rate"
+try FrameTree $m "acceleration + rotation.apply(back.acceleration)" "acceleration"
+try FrameTree src/orbits/orbit.rs "self.extra_acceleration()?.scale(dt * dt / 2.0) + ahead" "ahead"
+try FrameTree src/orbits/orbit.rs "let ahead = self.kepler_shifted(dt)?.position;" "let ahead = self.kepler_shifted(dt)?.with_kind_of(self)?.position;"
 exit $missed

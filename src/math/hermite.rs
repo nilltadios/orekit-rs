@@ -1,5 +1,7 @@
 //! Interpolation through samples of values and derivatives.
+use super::second::Second;
 use super::vector::linear_combination;
+use crate::lof::Number;
 use std::array::from_fn;
 
 /// Newton's divided differences for up to `N` conditions on `K` values.
@@ -62,6 +64,17 @@ impl<const N: usize, const K: usize> Hermite<N, K> {
             for j in 0..2 { for k in 0..K { v[j][k] += top[k] * c[j]; } }
             let dx = 0.0 - x;
             c = [c[0] * dx, linear_combination([c[1], c[0]], [dx, 1.0])];
+        }
+        v
+    }
+
+    /// The value at zero with two derivatives, rounded in the same way.
+    pub(crate) fn second_at_zero(&self) -> [Second; K] {
+        let mut v = [Second::ZERO; K];
+        let mut c = Second::ONE;
+        for (top, x) in self.top.iter().zip(&self.x).take(self.n) {
+            for k in 0..K { v[k] = v[k] + c * top[k]; }
+            c = c * Second { v: 0.0 - x, d: 1.0, dd: 0.0 };
         }
         v
     }
