@@ -579,7 +579,7 @@ public final class EphemerisFileParity {
             case CPF -> {
                 String h2 = lines.stream().filter(l -> l.startsWith("H2 ")).findFirst().orElse("H2");
                 if (chance(4)) lines.addAll(at, List.of(pick("H7 unknown", "10", "ZZ", " 10 0", "H1 CPF")));
-                else for (int i = random.nextInt(1, 6); i > 0; i--) lines.addAll(random.nextInt(at, lines.size() + 1), List.of("00 another", h2.replace("1234567", pick("1234567", "7654321", "1111111"))));
+                else for (int i = random.nextInt(1, 6); i > 0; i--) lines.addAll(random.nextInt(at, lines.size() + 1), List.of("00 another", h2.replace("1234567", pick("1234567", "7654321", "1111111")), "00 the points follow"));
             }
             case STK -> {
                 if (chance(2)) lines.replaceAll(l -> l.startsWith("NumberOf") ? "NumberOfEphemerisPoints " + (chance(3) ? 0 : random.nextInt(30)) : l); else lines.set(at, lines.get(at) + pick(" 1.5", " x", " 1 2 3 4"));
@@ -589,6 +589,8 @@ public final class EphemerisFileParity {
                 for (int i = at; i < Math.min(lines.size(), at + 3 * random.nextInt(1, 20)); i += 3) {
                     String l = lines.get(i);
                     if (l.contains("GIIRV") && l.length() > 20) l = pick("03", "15", "XX", l.substring(0, 2)) + l.substring(2, 9) + pick("1", "0", "2") + l.substring(10) + pick("", "", "X");
+                    // later vectors may begin with GIIRV
+                    if (l.contains("GIIRV") && chance(3)) l = l.substring(l.indexOf("GIIRV"));
                     else if (l.startsWith("ITERM")) l = "ITERM " + pick("GCQU", "GAQD", "GAQD", "NONE");
                     else if (chance(6) && l.length() > 3) l = l.substring(0, l.length() - 3) + pick("000", "-01", "+25", "ABC");
                     lines.set(i, chance(30) ? pick("12", "0", "A") : l);

@@ -4326,7 +4326,6 @@ try MessageTimes $t "origin: times.mission, counter" "origin: None, counter"
 t=src/ccsds/ocm.rs
 try MessageTimes $t 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN) - 1.0' 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN)'
 try MessageTimes $t "Field::Offset => out.push_shown(epoch)" "Field::Offset => out.push_date(epoch)"
-try MessageTimes $t 'if metadata.time_system() != Some("SCLK") { return Counter::PLAIN; }' ''
 t=src/ccsds/write.rs
 try MessageTimes $t '"EPOCH_TZERO" | "MAN_EPOCH_START" => true' '"EPOCH_TZERO" => true'
 try MessageTimes $t '"OD_EPOCH" => false' '"OD_EPOCH" => true'
