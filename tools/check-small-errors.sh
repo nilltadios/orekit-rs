@@ -625,7 +625,7 @@ try ForcedShift src/measurements/partials.rs "{ e.anew() }" "{ e }"
 try ForcedShift src/measurements/partials.rs "Some(a) => e.pushed_position(a, dt)," "Some(a) => Some(e.pushed(a, dt)?.given()?.0),"
 try ForcedShift src/measurements/ellipse.rs "one / (hx2.plus(1.0) + hy2)" "(hx2.plus(1.0) + hy2).inverse()"
 try ForcedShift src/measurements/ellipse.rs "(-e2).plus(1.0).sqrt()" "((-e_cos.square()).plus(1.0) - e_sin.square()).sqrt()"
-try ForcedShift src/orbits/smooth.rs "Self { v: self.v + b, ..self }" "Self { v: self.v + b, d: self.d.map(|d| d * (1.0 + f64::EPSILON)) }"
+try ForcedShift src/orbits/smooth.rs "-> Self { self + b }" "-> Self { (self - T::from(self.value())) * (1.0 + f64::EPSILON) + (self.value() + b) }"
 try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { Some(self.extra) } else { e.extra() }" "Some(self.extra)"
 try MeanBatch src/measurements/passage.rs "if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }" "there.after(self.steps[1])"
 try MeanBatch src/measurements/correction/atmosphere.rs "if dt == 0.0 { *satellite } else { satellite.after(dt)? }" "satellite.after(dt)?"
@@ -1394,7 +1394,7 @@ try Walker src/orbits.rs "let (p, v) = k.position_velocity(mu);
 m=src/orbits/smooth.rs
 try Interpolation $m "1.0 / (3.0 * c * c)" "1.0 / (3.0 * (c * c))"
 try Interpolation $m "- (ex * s - ey * c)," "- ex * s + ey * c,"
-try Interpolation $m "self.compose(sinh(v), cosh(v))" "self.compose(sinh(v), cosh(v) * (1.0 + f64::EPSILON))"
+try Interpolation $m "self.compose(fast::sinh(self.v), fast::cosh(self.v))" "self.compose(fast::sinh(self.v), fast::cosh(self.v) * (1.0 + f64::EPSILON))"
 try Interpolation $m "open + (ex * c + ey * s) }" "open + ex * c + ey * s }"
 try Interpolation $m "f0 * f12" "f12 * (f0 * (1.0 + f64::EPSILON))"
 try Interpolation $m "e1.value() + x.value() * x.value() / 6.0 >= 0.1" "e1.value() + x.value() * x.value() / 6.0 >= 0.4"
@@ -1461,7 +1461,7 @@ m=src/propagation/mod.rs
 try Stored $m "r.event(event.t);" ""
 try Stored $m "r.cut();" ""
 m=src/orbits/orbit.rs
-try Stored $m "memory: Some([[y[1], y[2], x], [d[1], d[2], rate]])" "memory: None"
+try Stored $m "memory: Some(([y[1], y[2], x], self.angle(Anomaly::True).map(|(_, rate)| [d[1], d[2], rate])))" "memory: None"
 try Stored $m "if is_fall(p, v) { return None; }
                 let mut values" "let mut values"
 m=src/analytical/glonass.rs
