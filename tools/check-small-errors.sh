@@ -4421,7 +4421,8 @@ m=src/propagation/icgem.rs
 try GravityFile $m "if m > n || slots.is_empty() { return None; }" "if slots.is_empty() { return None; }"
 try GravityFile $m "if hour * 60 + minute > 24 * 60 { return None; }" ""
 try GravityFile $m "|| tab[0] == \"dot\") { return None; }" ") { return None; }"
-try GravityFile $m "if start.is_none() && self.varying.iter().flat_map(|v| &v.1.base).any(|t| t.reference != Some(reference)) { return None; }" ""
+try GravityFile $m "if start.is_none() && self.varying[0].1.base.first().is_some_and(|t| t.reference != Some(reference)) { return None; }" ""
+try GravityFile $m "self.varying[0].1.base.first()" "self.varying[slots[i]].1.base.first()"
 try GravityFile $m "if in_header || empty ||" "if in_header ||"
 CASES=
 m=src/math/eigen.rs
