@@ -257,7 +257,8 @@ public final class ControlParity {
             Setting s = new Setting(w, FORCES.get(i % 4), settings(w, FORCES.get(i % 4), kind, r, i > 3));
             boolean massless = s.rust.massFlowRateFactor() == 0;
             double[] scales = i % 2 == 0 ? new double[] {1, 1, 1, 1, 1, 1, 1} : IntStream.range(0, 7).mapToDouble(k -> Math.pow(10, 2 - 4 * r.nextDouble())).toArray();
-            Search how = new Search(new double[] {10, 0.01, i % 4 < 2 ? 1e-10 : 1e3}, 2 + r.nextInt(7), scales, i % 2 == 0 ? new double[] {1, 1} : new double[] {1e4, 10}, i % 3 == 0 ? 1 : 0.5 + r.nextDouble(), i % 2 == 0 ? 1e-11 : 0);
+            // one of them ends right after the first path
+            Search how = new Search(new double[] {10, 0.01, i % 4 < 2 ? 1e-10 : 1e3}, Math.min(2 + r.nextInt(7), i == 4 ? 2 : 9), scales, i % 2 == 0 ? new double[] {1, 1} : new double[] {1e4, 10}, i % 3 == 0 ? 1 : 0.5 + r.nextDouble(), i % 2 == 0 ? 1e-11 : 0);
             List<Problem> found = IntStream.range(0, n).mapToObj(k -> draw(w, s.rust, r, k, longest)).toList(), guesses = new ArrayList<>();
             List<PVCoordinates> targets = new ArrayList<>();
             List<RustControl.Path> flown = RustControl.propagate(w.ctx, s.rust, found.stream().map(Problem::job).toList(), List.of());
@@ -272,13 +273,15 @@ public final class ControlParity {
                 CartesianOrbit from = p.orbit;
                 // Orekit gives the start back with another sign of zero once it has tried another one; some of these searches lead to numbers beyond all bounds
                 if (k == 5) { guess[5] = -0.0; from = new CartesianOrbit(new PVCoordinates(p.orbit.getPosition(), new Vector3D(guess[3], guess[4], guess[5])), GCRF, p.orbit.getDate(), s.rust.mu()); }
-                // in the plane z = 0, also with another sign, which stays so to the end
+                // in the plane z = 0, also with another sign, which stays so to the end if the path goes back
+                AbsoluteDate until = p.end;
                 if (k == 4) {
                     guess[2] = guess[5] = -0.0;
                     guess[9] = guess[12] = 0;
+                    until = p.orbit.getDate().shiftedBy(-Math.abs(p.end.durationFrom(p.orbit.getDate())));
                     from = new CartesianOrbit(new PVCoordinates(new Vector3D(guess[0], guess[1], guess[2]), new Vector3D(guess[3], guess[4], guess[5])), GCRF, p.orbit.getDate(), s.rust.mu());
                 }
-                guesses.add(new Problem(from, guess, p.end, p.accuracy));
+                guesses.add(new Problem(from, guess, until, p.accuracy));
                 targets.add(new PVCoordinates(new Vector3D(end[0], end[1], end[2]), new Vector3D(end[3], end[4], end[5])));
             }
             Shot[] want = IntStream.range(0, n).parallel().mapToObj(k -> {
