@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F334
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F335
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -85,6 +85,7 @@ F310 to F319 are about orbit determination of several satellites, and with sever
 F320 is about attitude laws in propagations with forces: the port copies it.
 F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
+F335 is about checks for events near an apside: the port reports the propagation as failed.
 
 ## Affects results
 
@@ -93,7 +94,7 @@ F326 to F334 are about messages, ephemeris files and their frames: the port copi
 the rotation alone for accelerations unless a force depends on the rate of the attitude. An hour with a thrust of 10 N along X for 1000 s, on 500 kg, ends 176 m and 325 km from where the rotation of
 `getAttitude` leads. The states that the propagator gives have the attitude with the turn. The port copies this.
 
-**NEW-1. A check at periapsis can repeat forever.** Run `tools/java.sh UpstreamFindings zeroApsideInterval`.
+**F335. A check at periapsis can repeat forever.** Run `tools/java.sh UpstreamFindings zeroApsideInterval`.
 A Keplerian orbit starts at periapsis. Going back 1e-10 s with a threshold of 1e-13 s, the periapsis interval
 from `ApsideDetectionAdaptableIntervalFactory` is zero. In `EventState.nextCheck` the number of checks
 is then 2147483647. The shift of about -4.66e-20 s rounds to zero at the resolution of `AbsoluteDate`.

@@ -170,7 +170,7 @@ impl<T: Clock> EventState<T> {
                 if self.locate(i, a, b, track)? { return Ok(true); }
             } else { a = b; }
             if next.is_none() { return Ok(false); }
-            // At an apside the interval may be zero and the shift may round away (NEW-1).
+            // At an apside the interval may be zero and the shift may round away (F335).
             if here.0 == last.0 { return Err(Lost(last.0)); }
             last = here;
         }

@@ -588,7 +588,7 @@ public final class EventParity {
         });
     }
 
-    /** Orekit can repeat a zero interval forever at an apside (NEW-1). Keep the date to compare it too. */
+    /** Orekit can repeat a zero interval forever at an apside (F335). Keep the date to compare it too. */
     static final class Stalled extends RuntimeException {
         final AbsoluteDate date;
         Stalled(AbsoluteDate date) { this.date = date; }
