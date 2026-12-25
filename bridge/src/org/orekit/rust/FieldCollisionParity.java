@@ -148,7 +148,7 @@ public final class FieldCollisionParity {
                 xm = 10.0; ym = 20.0; sx = 30.0; sy = 40.0; r = -5.0;
                 intKind = 0; minIt = 0; maxIt = 10; // invalid minIt <= 0
             }
-            case 17 -> { // sigmaX > sigmaY (non-standard order) + Alfriend pivoting rows 0 and 1
+            case 17 -> { // sigmaX > sigmaY (non-standard order)
                 xm = 25.0; ym = -15.0; sx = 80.0; sy = 20.0; r = 10.0;
                 intKind = 2; minIt = 5; maxIt = 5; // invalid maxIt <= minIt
             }
@@ -247,6 +247,13 @@ public final class FieldCollisionParity {
                     case 5 -> {
                         double odd = awkward();
                         switch (c.random.nextInt(6)) { case 0 -> xm = odd; case 1 -> ym = odd; case 2 -> sx = odd; case 3 -> sy = odd; case 4 -> r = odd; default -> laasAcc = odd; }
+                    }
+                    case 6 -> { minIt = c.random.nextInt(2, 6); maxIt = minIt; relAcc = 0.5; } // would converge at once if it were allowed
+                    case 7 -> { // around the limits between the numbers of terms of Chan's method, with a large radius
+                        double v = new int[] {1, 9, 25}[c.random.nextInt(3)] + c.uniform(-0.9, 0.5);
+                        xm = sx * Math.sqrt(v) * Math.cos(angle);
+                        ym = sy * Math.sqrt(v) * Math.sin(angle);
+                        r = Math.sqrt(sx * sy) * c.uniform(1.0, 6.0);
                     }
                     default -> { }
                 }

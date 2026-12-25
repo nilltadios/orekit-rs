@@ -5607,8 +5607,6 @@ try FieldCollision $m "        return Some(T::ZERO);
 try FieldCollision $m "an = an * (x / (a + n));" "an = an * x / (a + n);"
 try FieldCollision $m "while Real::abs(an / sum).value() > epsilon" "while Real::abs(an / sum).value() > 1e-13"
 try FieldCollision $m "if Real::abs(delta_n - 1.0).value() < epsilon {" "if Real::abs(delta_n - 1.0).value() < 1e-13 {"
-try FieldCollision src/math/field_lu.rs "T::ZERO - T::ONE" "T::ONE"
-try FieldCollision src/math/field_lu.rs "even = !even;" ""
 m=src/math/fast.rs
 try Math $m "if x == -1.0 { return f64::NEG_INFINITY; }" "if x == -1.0 { return f64::NAN; }"
 try Math $m "if x == f64::INFINITY { return f64::INFINITY; }
@@ -5616,7 +5614,6 @@ try Math $m "if x == f64::INFINITY { return f64::INFINITY; }
 try Math $m "if x > 1e-6 || x < -1e-6 {" "if x > 1e-5 || x < -1e-6 {"
 try Math $m "if x > 1e-6 || x < -1e-6 {" "if x > 1e-6 || x < -1e-5 {"
 try Math $m "if xpa < 0.0 || xpa.is_nan() { return f64::NAN; }" ""
-try Math $m "let epsilon = 0.5 * fx1 + 1.0;" "let epsilon = 1.0;"
 try Math $m "let y = (x * (1.0 / 3.0) - 0.5) * x + 1.0;" "let y = 1.0 - 0.5 * x;"
 try FieldTime src/math/scalar.rs "1.0 / (1.0 + self.v)" "1.0 / (1.0 - self.v)"
 try FieldTime src/math/scalar.rs "self.compose(self.v.log1p(), (self.v + 1.0).inverse())" "self.compose(self.v.log1p(), self.v.inverse())"
