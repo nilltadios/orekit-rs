@@ -1898,8 +1898,8 @@ try StateChange $m "BrouwerLyddane::from_osculating(date, k, orbit.mu, field" "B
 try StateChange $m "keplerian(orbit)?, equinoctial, orbit.mu, field" "keplerian(orbit)?, equinoctial, field.mu, field"
 try StateChange $m "x, orbit.mu).and_then(|o| o.convert(orbit.variables));" "x, orbit.mu);"
 try StateChange $m "Theory::Navigation(..) => return self.reset_initial(state, earth)," "Theory::Navigation(..) => Path::Whole,"
-try StateChange $m "a > 0.0 || o.angle(Anomaly::Mean)" "a.abs() > 0.0 || o.angle(Anomaly::Mean)"
 m=src/gnss/refit.rs
+try StateChange $m "a > 0.0 || o.angle(Anomaly::Mean)" "a.abs() > 0.0 || o.angle(Anomaly::Mean)"
 try StateChange $m "message.elements = first_guess(&message, p, v, orbit.mu);" ""
 try StateChange $m "Self { message, mu: orbit.mu };" "Self { message, mu: self.mu };"
 try StateChange $m "earth.gcrf_to_itrf(self.message.toe.date, None)" "earth.gcrf_to_itrf(date, None)"
