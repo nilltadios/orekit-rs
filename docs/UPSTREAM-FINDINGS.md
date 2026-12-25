@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F264,
-NEW-1 to NEW-4 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
+NEW-1 to NEW-7 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
@@ -73,6 +73,7 @@ F264 is about corrections of measurements with parameters: the port copies it.
 NEW-1 is about two events at the same time, and the port copies it: such a search does not end in it either. NEW-2 is about tiles along a track: the port gives no track there. NEW-3 is about a propagation without length:
 the port gives the state at the start. NEW-4 is about sunlight on a satellite whose state is not a number: the port gives no numbers. NEW-5 is
 about mean elements over no time: `dsst::propagate` converts them, and only the bridge gives the initial state as Orekit does.
+NEW-6 is about state transition matrices over no time: the port gives the identity.
 
 ## Affects results
 
@@ -268,6 +269,14 @@ satellite, so that its estimate is not a number, stops with this error if `Solar
 **NEW-5. Over no time, `DSSTPropagator` does not convert the elements.** If the propagation ends at the date of the initial state, it returns that state, also when that holds mean elements and osculating
 ones are wanted, or the reverse. For an orbit with a semi-major axis of 7,200 km
 and J2 alone, the step from mean to osculating elements is 6,392 m after 1 ms, and nothing after 0 s.
+
+**NEW-6. Over no time, the state transition matrix can be for two kinds of elements at once.** If a `NumericalPropagator` integrates Keplerian elements, starts from a Cartesian orbit and ends at the date of that orbit,
+it returns the orbit as it was given, and the matrix of the harvester holds the derivatives of the Cartesian state by the elements instead of those of the elements by the elements. For a = 7,200 km and e = 0.01, its first two diagonal elements, for a by a and e by e,
+are both 1.0 after 1 ms, but 0.964 and 3,919,079 after 0 s; from a Keplerian orbit they are 1.0 in both cases. The port gives the identity.
+
+**NEW-7. A GLONASS almanac with an eccentricity close to 1 never gives a propagator.** `GLONASSAnalyticalPropagator.computeSma` repeats its approximation until the semi-major axis changes by at most 1 cm. For an almanac without
+corrections and with the perigee at the node, it finds one at an eccentricity of 0.95; at 0.96 it goes back and forth for ever, and `build()` was still running after 3 s. No GLONASS satellite has such an orbit, but nothing refuses
+a damaged almanac.
 
 **F178. Tiles near a pole can take forever.** For tiles of 1000 km towards north on a zone of 20 degrees around its center, 45 nodes are enough if the center is at 40 or 60 degrees
 of latitude; at 65 and 68 degrees the work was not finished after a million nodes and was stopped. The pole itself is outside these zones, so
@@ -902,6 +911,7 @@ summary record that names itself as the next one without end. Both changes to `s
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
 Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.
 The last steps are small, so the effect is too: in one fit the bias is 7.22400767e-4 in the optimum and 7.22400816e-4 by its driver. The port gives the biases and estimates of the optimum, but the covariance of Orekit.
+The root mean square divides by the number of measurements that the rejected point left in: with an `OutlierFilter` that judges one differently there, it is 1.367 instead of 1.314 in one fit. The port gives the right one.
 
 **F96. The unscented Kalman filter leaves out good measurements as outliers.** `UnscentedKalmanModel.getInnovation` takes the predicted state from the
 propagators, which `getPredictedMeasurements` left at the last sigma point, not at the mean. An `OutlierFilter` judges the measurement by the estimate from there; only afterwards is the

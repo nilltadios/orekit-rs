@@ -399,7 +399,12 @@ public final class EstimationParity {
                 : 0 - m.getBaseWeight()[j] * (estimated.get(m).getEstimatedValue()[j] - m.getObservedValue()[j]) / m.getTheoreticalStandardDeviation()[j];
             Arrays.sort(residuals);
             Arrays.sort(tried);
-            if (!Arrays.equals(residuals, tried)) return out.stream().mapToDouble(x -> x).toArray();
+            if (!Arrays.equals(residuals, tried)) {
+                // it also divides by the number of measurements that were not outliers there (F95)
+                long kept = Arrays.stream(residuals).filter(x -> x != 0).count();
+                if (kept != Arrays.stream(tried).filter(x -> x != 0).count()) out.set(8, Math.sqrt(estimator.getOptimum().getResiduals().dotProduct(estimator.getOptimum().getResiduals()) / kept));
+                return out.stream().mapToDouble(x -> x).toArray();
+            }
             for (var m : all) {
                 boolean outlier = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED;
                 double[] value = estimator.getLastEstimations().get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();

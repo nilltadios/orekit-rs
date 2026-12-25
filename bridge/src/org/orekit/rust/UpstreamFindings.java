@@ -3325,6 +3325,37 @@ public final class UpstreamFindings {
         }
     }
 
+    /** State transition matrices of propagations over no time, and over almost none. */
+    static void matricesOverNoTime() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var elements = new KeplerianOrbit(7.2e6, 0.01, 1, 2, 3, 1, PositionAngleType.TRUE, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (Orbit orbit : new Orbit[] {elements, new CartesianOrbit(elements)}) for (double length : new double[] {1e-3, 0}) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(1e-6, 1000, 1e-3, 1e-9));
+            p.setOrbitParamsType(OrbitParamsType.KEPLERIAN);
+            p.setInitialState(new SpacecraftState(orbit));
+            MatricesHarvester harvester = p.setupMatricesComputation("stm", null, null);
+            var matrix = harvester.getStateTransitionMatrix(p.propagate(start.shiftedBy(length)));
+            System.out.println("NEW-6 " + orbit.getType() + " orbit propagated in Keplerian elements over " + length + " s: derivative of a by a " + matrix.getEntry(0, 0) + ", of e by e " + matrix.getEntry(1, 1));
+        }
+    }
+
+    /** Almanacs of GLONASS for which the semi-major axis is never found. */
+    static void longGlonassOrbits() throws InterruptedException {
+        for (double e : new double[] {0.01, 0.9, 0.95, 0.96, 1}) {
+            String[] result = {"still running after 3 s"};
+            Thread run = new Thread(() -> {
+                try {
+                    var almanac = new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0, e, 0, 0, 0, 0, 0);
+                    result[0] = "a = " + new GLONASSAnalyticalPropagatorBuilder(almanac).build().getInitialState().getOrbit().getA() + " m";
+                } catch (RuntimeException x) { result[0] = x.toString(); }
+            });
+            run.setDaemon(true);
+            run.start();
+            run.join(3000);
+            System.out.println("NEW-7 GLONASS almanac with an eccentricity of " + e + ": " + result[0]);
+        }
+    }
+
     /** Regions that reach over more than half of the Earth. */
     static void wideRegions() {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
@@ -3614,9 +3645,11 @@ public final class UpstreamFindings {
         ephemerisWithoutLength();
         sunlightNowhere();
         meanElementsOverNoTime();
+        matricesOverNoTime();
         covariancesBetweenDates();
         storedOrbits();
         glonassAlmanacs();
+        longGlonassOrbits();
         shadow();
         ccsdsMessages();
         attitudeHistories();
