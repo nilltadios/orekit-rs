@@ -3943,6 +3943,8 @@ public final class UpstreamFindings {
             AbsoluteDate t = date.shiftedBy(dt);
             System.out.println("F292 velocity in ITRF " + dt + " s after the date of an orbit: Orbit.getVelocity differs from Orbit.getPVCoordinates by "
                 + Vector3D.distance(orbit.getVelocity(t, itrf), orbit.getPVCoordinates(t, itrf).getVelocity()) + " m/s");
+        }
+    }
 
     /** F293 to F297: dates with derivatives. */
     static void fieldDates() {
