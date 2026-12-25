@@ -82,6 +82,7 @@ public final class GravityFileParity {
                     if (from.getValue() == RustGravity.Format.SHM && i % 7 >= 5) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("(?i)fully normalized", "as they are     ").getBytes(StandardCharsets.ISO_8859_1);
                     if (from.getValue() == RustGravity.Format.ICGEM && i % 4 > 1) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("unnormalized", "fully_normalized").getBytes(StandardCharsets.ISO_8859_1);
                     if (from.getValue() == RustGravity.Format.SHA && i % 10 == 9) file = new String(text, StandardCharsets.ISO_8859_1).replaceFirst("\\d+\\s*\\R", r.nextInt(12) + "\n").getBytes(StandardCharsets.ISO_8859_1);
+                    if (FORMS.containsKey(from.getValue()) && i % 8 == 7) file = formed(FORMS.get(from.getValue()), text, i / 8);
                     RustGravity.Format format = from.getValue() == RustGravity.Format.EGM && i % 2 == 1 ? RustGravity.Format.EGM_WGS84 : from.getValue();
                     int degree = new int[] {60, 4, 20, 5, 2, 120}[i % 6], order = new int[] {60, 4, 0, 2, 2, 10}[i % 6];
                     AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(31557600 * (60 * r.nextDouble() - 30));
@@ -105,6 +106,25 @@ public final class GravityFileParity {
             }
         }
         return failures;
+    }
+
+    private static final String NAMES = "L M DOT CBAR SBAR SIGMA C SIGMA S";
+
+    /** Lines of files, and other forms of them, of which Orekit refuses some. */
+    private static final Map<RustGravity.Format, String[][]> FORMS = Map.of(RustGravity.Format.GRGS, new String[][] {
+        {"^ *L +M +DOT.*", " L  M\tDOT CBAR SBAR  SIGMA C SIGMA S ", NAMES + "\tLIB", NAMES + " LIB LIB", NAMES.replace("A C", "A  C"), NAMES.replace("A S", "A\tS"), NAMES.replace(" DOT", "\u00a0DOT")},
+        {"^MAXIMAL DEGREE : +(\\d+).*", "MAXIMAL DEGREE : $1", "MAXIMAL DEGREE : $1 ", "MAXIMAL\tDEGREE :  $1\t", "MAXIMAL DEGREE : +$1 x", "MAXIMAL DEGREE : $1\u00a0x", "MAXIMAL DEGREE : $1 \u00a0"},
+        {"^REFERENCE DATE : (\\d+).*", " REFERENCE\tDATE :  $1.0 ", "REFERENCE DATE : +$1.00", "REFERENCE DATE : $1.", "REFERENCE DATE :$1.00", "REFERENCE DATE : $1.00\u00a0"},
+        {"^  2  0", " 02 00", " +2  0", "  2 +0", "\t 2  0", "2   0 ", "  2\u00a0 0"},
+        {"^ +AE +1/F", "AE 1/F", "\tAE\t1/F", "\u00a0AE 1/F"},
+        {"E-10 +(0?)\\.", "E-10$1.", "E-10\t$1.", "E-10\u00a0$1."}}, RustGravity.Format.SHA, new String[][] {
+        {"(\\d+)\\s+(\\d+)\\s*$", "+$1 $2", "$1 +$2", "$1\t$2\t", "$1 $2\u00a0"},
+        {"^ *(\\d+)\\s+(\\d+)\\s", "+$1 $2 ", "$1 +$2 ", "\t$1\t$2\t", "$1\u00a0$2 ", "0$1 0$2 "}});
+
+    /** A file with one of these. */
+    static byte[] formed(String[][] all, byte[] text, int i) {
+        String[] forms = all[i % all.length];
+        return java.util.regex.Pattern.compile(forms[0], java.util.regex.Pattern.MULTILINE).matcher(new String(text, StandardCharsets.UTF_8)).replaceFirst(forms[1 + i / all.length % (forms.length - 1)]).getBytes(StandardCharsets.UTF_8);
     }
 
     /** Whether only Rust refuses a file for a good reason: SHM files with two tables and ICGEM files without normalization are not ported, and Orekit skips coefficients whose order is above the degree. */

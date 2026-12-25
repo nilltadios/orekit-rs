@@ -112,7 +112,7 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
 
 /// A number with at most one digit before its point and two in its exponent, and the text after it, which may be another number.
 fn real(text: &str) -> Option<(f64, &str)> {
-    let text = text.trim_start();
+    let text = text.trim_start_matches(blank);
     let end = text.find(['e', 'E', 'd', 'D'])? + 4;
     let (own, rest) = (text.get(..end)?, &text[end..]);
     let digits = |t: &str| t.bytes().all(|c| c.is_ascii_digit());
@@ -122,39 +122,54 @@ fn real(text: &str) -> Option<(f64, &str)> {
     Some((number(own).filter(|_| well_formed)?, rest))
 }
 
+/// What Orekit takes for a blank in files in GRGS and SHA format.
+fn blank(c: char) -> bool { c.is_ascii() && c.is_whitespace() }
+
+fn words(line: &str) -> Vec<&str> { line.split(blank).filter(|word| !word.is_empty()).collect() }
+
+/// A number without a sign.
+fn count<T: std::str::FromStr>(text: &str) -> Option<T> { text.parse().ok().filter(|_| text.bytes().all(|c| c.is_ascii_digit())) }
+
 fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, order: usize) -> Outcome<GravityFile> {
     let (mut constants, mut reference, mut table) = ((f64::NAN, f64::NAN), None, None);
     for (n, line) in lines {
-        let words = || line.split_whitespace().collect::<Vec<_>>();
         let mut read = || -> Option<()> {
             match n {
-                1 => line.trim_start().starts_with("FIELD - ").then_some(())?,
-                2 => (line.starts_with(char::is_whitespace) && words() == ["AE", "1/F", "GM", "OMEGA"]).then_some(())?,
+                1 => line.trim_start_matches(blank).starts_with("FIELD - ").then_some(())?,
+                2 => (line.starts_with(blank) && words(line) == ["AE", "1/F", "GM", "OMEGA"]).then_some(())?,
                 3 => {
                     let (radius, rest) = real(line)?;
                     let (mu, rest) = real(real(rest)?.1)?;
-                    if !real(rest)?.1.trim().is_empty() { return None; }
+                    if !real(rest)?.1.trim_matches(blank).is_empty() { return None; }
                     constants = (mu, radius);
                 }
                 4 => {
-                    let ["REFERENCE", "DATE", ":", year] = words()[..] else { return None };
+                    let ["REFERENCE", "DATE", ":", year] = words(line)[..] else { return None };
                     let (year, zeros) = year.split_once('.')?;
                     if zeros.is_empty() || zeros.bytes().any(|c| c != b'0') { return None; }
-                    reference = Some(noon(year.parse().ok()?, 1, 1)?);
+                    reference = Some(noon(count(year)?, 1, 1)?);
                 }
                 5 => {
-                    let ["MAXIMAL", "DEGREE", ":", found, _, ..] = words()[..] else { return None };
-                    table = Some(Table { reference, ..Table::new(degree.min(found.parse().ok()?), order) });
+                    let words = words(line);
+                    let ["MAXIMAL", "DEGREE", ":", found, ..] = words[..] else { return None };
+                    // something must follow, if only a blank
+                    if words.len() == 4 && !line.ends_with(blank) { return None; }
+                    table = Some(Table { reference, ..Table::new(degree.min(count(found)?), order) });
                 }
-                6 => (words().join(" ").trim_end_matches(" LIB") == "L M DOT CBAR SBAR SIGMA C SIGMA S").then_some(())?,
+                6 => {
+                    // any blanks between the columns, but one space within a name
+                    let (names, words) = (["L", "M", "DOT", "CBAR", "SBAR", "SIGMA", "C", "SIGMA", "S", "LIB"], words(line));
+                    let spaced = ["SIGMA C", "SIGMA S"].iter().all(|name| line.contains(name));
+                    (spaced && (words == names || words == names[..9])).then_some(())?
+                }
                 _ => {
-                    let (at, dot) = (|a, b| line.get(a..b)?.trim().parse::<usize>().ok(), line.get(6..9)?);
+                    let (at, dot) = (|a, b| count::<usize>(line.get(a..b)?.trim_matches(' ')), line.get(6..9)?);
                     if dot != "DOT" && dot != "   " { return None; }
                     let (c, rest) = real(&line[9..])?;
                     let (s, rest) = real(rest)?;
                     // two uncertainties, and maybe a number
                     let rest = real(real(rest)?.1)?.1;
-                    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) || !rest.trim().bytes().all(|c| c.is_ascii_digit()) { return None; }
+                    if !rest.is_empty() && !rest.starts_with(blank) || !rest.trim_matches(blank).bytes().all(|c| c.is_ascii_digit()) { return None; }
                     let (table, n, m) = (table.as_mut()?, at(0, 3)?, at(3, 6)?);
                     if table.wants(n, m)? { table.add(n, m, [c, s], dot == "DOT")?; }
                 }
@@ -191,16 +206,16 @@ fn sha<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
     let (n, header) = lines.next().ok_or("the file is empty")?;
     let value = |t: &str| real(t).filter(|(_, rest)| rest.is_empty() && !t.contains(['d', 'D'])).map(|v| v.0);
     let read = || {
-        let [mu, radius, found, orders] = header.split_whitespace().collect::<Vec<_>>()[..] else { return None };
-        Some((value(mu)?, value(radius)?, found.parse::<usize>().ok()?, orders.parse::<usize>().ok()?))
+        let [mu, radius, found, orders] = words(header)[..] else { return None };
+        Some((value(mu)?, value(radius)?, count::<usize>(found)?, count::<usize>(orders)?))
     };
     let (mu, radius, found, orders) = read().filter(|r| r.2 > 0 && r.2 <= LARGEST && r.3 > 0 && r.3 <= r.2 + 1).ok_or_else(|| cannot_read(n, header))?;
     let mut table = Table::new(found, orders);
     for (n, m, c) in [(0, 0, 1.0), (1, 0, 0.0), (1, 1, 0.0)] { table.add(n, m, [c, 0.0], false); }
     for (n, line) in lines {
         let mut read = || {
-            let [n, m, c, s, error_c, error_s] = line.split_whitespace().collect::<Vec<_>>()[..] else { return None };
-            let (n, m) = (n.parse().ok()?, m.parse().ok()?);
+            let [n, m, c, s, error_c, error_s] = words(line)[..] else { return None };
+            let (n, m) = (count(n)?, count(m)?);
             if value(error_c).and(value(error_s)).is_none() || !table.wants(n, m)? { return None; }
             table.add(n, m, [value(c)?, value(s)?], false)
         };
@@ -236,6 +251,8 @@ mod tests {
         assert!(read(GravityFormat::Egm, all) && read(GravityFormat::Sha, " .49E+13 .17E+07 2 2\n2 0 -4.8E-04 0.0E+00 .0E+00 .0E+00\n2 1 .0E+00 .0E+00 .0E+00 .0E+00\n2 2 2.4E-06 -1.4E-06 .0E+00 .0E+00\n"));
         assert!(!read(GravityFormat::Egm, &format!("{all}{all}")) && !read(GravityFormat::Egm, &all.replace("2 1", "2 3")) && !read(GravityFormat::Egm, &all.replace("2 1 0.0", "2 0 0.0")));
         assert!(!read(GravityFormat::Shm, &SHM.replace("GRCOF2 2 2", "GRCOF2 2 1")) && !read(GravityFormat::Grgs, &GRGS.replace("1997.00", "1997.50")));
+        assert!(read(GravityFormat::Grgs, &GRGS.replace(":   2     X", ": 2 ")) && !read(GravityFormat::Grgs, &GRGS.replace(":   2     X", ": 2")));
+        assert!(read(GravityFormat::Grgs, &GRGS.replace("SBAR SIGMA", "SBAR \t SIGMA")) && !read(GravityFormat::Grgs, &GRGS.replace("SIGMA S", "SIGMA  S")));
         for n in 0..GRGS.len() { let _ = (read(GravityFormat::Grgs, &GRGS[..n]), read(GravityFormat::Shm, &SHM[..n.min(SHM.len())])); }
     }
 }
