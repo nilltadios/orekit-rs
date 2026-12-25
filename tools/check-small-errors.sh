@@ -5743,7 +5743,6 @@ CASES="20 states"
 q=src/frames/tree/field_states.rs
 try FieldFrame $q "from == to && (!date.has_zero_field() || self.plain().peer(from) == Some(to))" "from == to"
 try FieldFrame $q "self.transform::<FieldStaticTransform<T>>(from, to, date)?.position(p)" "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.at_rest().position(p)"
-try FieldFrame $q "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.position_velocity(p, v)" "self.transform::<FieldTransform<T>>(from, to, date)?.kinematic().position_velocity(p, v)"
 try FieldFrame $q "self.transform::<FieldTransform<T>>(from, to, date)?.apply(place)" "self.transform::<FieldTransform<T>>(from, to, date)?.apply_fixed(place.plain())"
 try FieldFrame $q "if from == to { return Ok(stamped); }" ""
 try FieldFrame $q "self.state(from, to, &stamped.at, stamped.place)?" "self.state(from, to, &stamped.at.date.into(), stamped.place)?"
@@ -5758,6 +5757,9 @@ try FieldFrame $q "FieldPlace::new(p, v)" "FieldPlace { position: p, velocity: v
 o=src/orbits/field.rs
 try FieldFrame $o "Some(kind) if orbit.variables.angle() != Some(kind) => orbit.with_angle(kind), _ => Some(orbit)" "_ => Some(orbit)"
 try FieldOrbit $o "self.ahead_at(at).map(|p| if at.has_zero_field() { unturned(p) } else { p })" "self.ahead_at(at)"
+# rates that are rounded differently in both
+CASES="300 states"
+try FieldFrame $q "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.position_velocity(p, v)" "self.transform::<FieldTransform<T>>(from, to, date)?.kinematic().position_velocity(p, v)"
 unset CASES
 # local orbital frames, ellipsoids and stations with derivatives
 l=src/lof/field.rs
