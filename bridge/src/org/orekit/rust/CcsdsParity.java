@@ -435,8 +435,10 @@ public final class CcsdsParity {
         }
         for (var satellite : m.getSatellites().entrySet()) {
             var segments = satellite.getValue().getSegments();
-            interpolated(satellite.getKey(), segments, s -> s.getMetadata().getEndpoints(), segments.stream().flatMap(s -> dates(
-                s.getAngularCoordinates().getFirst().getDate(), s.getAngularCoordinates().getLast().getDate(), s.getStart()).stream()).toList(), rust);
+            interpolated(satellite.getKey(), segments, s -> s.getMetadata().getEndpoints(), segments.stream().flatMap(s -> {
+                var list = s.getAngularCoordinates();
+                return (list.isEmpty() ? dates(s.getStart(), s.getStop(), s.getStart()) : dates(list.getFirst().getDate(), list.getLast().getDate(), s.getStart())).stream();
+            }).toList(), rust);
         }
     }
 

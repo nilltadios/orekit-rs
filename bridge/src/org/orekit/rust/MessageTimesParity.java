@@ -5,6 +5,7 @@ import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.regex.*;
 import org.orekit.bodies.CelestialBodies;
 import org.orekit.data.DataContext;
@@ -129,6 +130,14 @@ public final class MessageTimesParity {
 
     static int find(List<String> lines, String key) { for (int i = 0; i < lines.size(); i++) if (lines.get(i).strip().matches("<?" + key + "\\b.*")) return i; return -1; }
 
+    /** An OCM whose last block has maneuvers so many seconds after EPOCH_TZERO. */
+    static Input maneuvers() {
+        Input f = CcsdsParity.orbits(OrbitElementsType.values()[r.nextInt(OrbitElementsType.values().length)]);
+        String times = r.doubles(r.nextInt(1, 9), -1e5, 1e5).sorted().mapToObj(t -> t + "\n").collect(Collectors.joining());
+        return new Input(f.kind(), f.name(), (new String(f.text(), StandardCharsets.UTF_8)
+            + "MAN_START\nMAN_ID = 1\nMAN_DEVICE_ID = ALL\nMAN_COMPOSITION = TIME_RELATIVE\n" + times + "MAN_STOP\n").getBytes(StandardCharsets.UTF_8));
+    }
+
     static int check(String what, int n, Supplier<Input> of) { return CcsdsParity.madeUp(what, n, false, () -> timed(of.get())); }
 
     /** An OEM with a date of the mission, read and written as an ephemeris file and as a message. */
@@ -164,7 +173,7 @@ public final class MessageTimesParity {
         failed += check("APM", 6 * n, CcsdsParity::attitude);
         failed += check("AEM", 9 * n, () -> CcsdsParity.attitudes(CcsdsParity.TYPES[r.nextInt(CcsdsParity.TYPES.length)]));
         failed += check("AEM in XML", 9 * n, () -> CcsdsParity.inXml(CcsdsParity.attitudes(CcsdsParity.TYPES[r.nextInt(CcsdsParity.TYPES.length)])));
-        failed += check("OCM", 6 * n, () -> CcsdsParity.orbits(OrbitElementsType.values()[r.nextInt(OrbitElementsType.values().length)]));
+        failed += check("OCM", 6 * n, MessageTimesParity::maneuvers);
         failed += check("ACM", 6 * n, () -> CcsdsParity.attitudes(AttitudeElementsType.values()[r.nextInt(AttitudeElementsType.values().length)], RateElementsType.values()[r.nextInt(RateElementsType.values().length)]));
         failed += files(3 * n);
         noTimes = false;
