@@ -109,6 +109,7 @@ impl<const N: usize> Gradient<N> {
     /// This number to a power with derivatives, by its logarithm.
     pub(crate) fn power(self, p: Self) -> Self { (self.log() * p).exp() }
     pub(crate) fn to_degrees(self) -> Self { Self { v: fast::to_degrees(self.v), d: self.d.map(fast::to_degrees) } }
+    pub(crate) fn to_radians(self) -> Self { Self { v: fast::to_radians(self.v), d: self.d.map(fast::to_radians) } }
     pub(crate) fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
     pub(crate) fn powi(self, n: i64) -> Self {
         if n == 0 { return Self::ONE; }

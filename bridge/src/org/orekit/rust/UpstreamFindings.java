@@ -705,6 +705,57 @@ public final class UpstreamFindings {
         System.out.println("F48   solver of order 5 on a straight line from -100 to 0 with its root at -1e-13: " + asked.size() + " evaluations, the low end moves each time; (1 << 32) - 1 = " + ((1 << 32) - 1));
     }
 
+    /** NeQuick for numbers with derivatives, where it works without them. */
+    static void nequickDerivatives() {
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate date = new AbsoluteDate(2019, 1, 15, utc);
+        var field = GradientField.getField(3);
+        for (int version = 0; version < 2; version++) for (int place = 0; place < 3; place++) {
+            boolean itu = version == 0, lowest = place == 1;
+            var model = itu ? new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc) : new org.orekit.models.earth.ionosphere.nequick.NeQuickGalileo(null, new double[] {80, 0, 0}, utc);
+            int n = itu ? 500 : 20, plain = 0, value = 0, slopes = 0;
+            double worst = 0;
+            String first = null;
+            for (int k = 0; k < n; k++) {
+                // a satellite right above the receiver, or below it where the straight line between them is closest to the centre of the Earth, or almost above it
+                double x = (double) k / n, r = 6571200 + 1e5 * x, a = 0.3, latitude = -1.2 + 2.4 * x;
+                var receiver = lowest ? new GeodeticPoint(FastMath.PI / 2 - a, 0, r / FastMath.cos(a) - 6371200) : new GeodeticPoint(latitude, 0.5, 100);
+                var satellite = lowest ? new GeodeticPoint(FastMath.PI / 2 - 2 * a, 0, r - 6371200) : new GeodeticPoint(latitude + (place == 2 ? 5e-8 : 0), 0.5, 2e7);
+                double content;
+                try { content = model.stec(date, receiver, satellite); } catch (ArrayIndexOutOfBoundsException e) { continue; }
+                if (Double.isNaN(content)) continue;
+                plain++;
+                String result;
+                try {
+                    Gradient g = model.stec(new FieldAbsoluteDate<>(field, date), new FieldGeodeticPoint<>(field, receiver),
+                        new FieldGeodeticPoint<>(Gradient.variable(3, 0, satellite.getLatitude()), Gradient.variable(3, 1, satellite.getLongitude()), Gradient.variable(3, 2, satellite.getAltitude())));
+                    if (!Double.isNaN(g.getValue())) { value++; worst = FastMath.max(worst, FastMath.abs(g.getValue() / content - 1)); }
+                    if (Arrays.stream(g.getGradient()).noneMatch(Double::isNaN)) slopes++;
+                    result = g.getValue() + ", derivatives " + Arrays.toString(g.getGradient());
+                } catch (ArrayIndexOutOfBoundsException e) { result = e.toString(); }
+                if (first == null) first = content + " TECU, with derivatives " + result;
+            }
+            System.out.println("NEW-" + (place + 8) + " " + model.getClass().getSimpleName() + ", " + new String[] {"satellite right above the receiver", "satellite at the lowest point of the ray", "line of sight 0.4 m from the centre of the Earth"}[place] + ": "
+                + plain + " contents, " + value + " of them also with derivatives, at most " + worst + " off, " + slopes + " derivatives that are numbers; the first: " + first);
+        }
+    }
+
+    /** Satellites straight above a receiver at a pole and next to it. */
+    static void nequickAtPoles() {
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate date = new AbsoluteDate(2019, 1, 15, utc);
+        for (var model : new org.orekit.models.earth.ionosphere.nequick.NeQuickModel[] {
+                new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc), new org.orekit.models.earth.ionosphere.nequick.NeQuickGalileo(null, new double[] {80, 0, 0}, utc)})
+            for (double pole : new double[] {90, -90}) {
+                StringBuilder s = new StringBuilder();
+                for (double latitude : new double[] {pole, pole * (1 - 1e-9), pole * (1 - 1e-3), 0}) {
+                    double angle = FastMath.toRadians(latitude);
+                    s.append(String.format(Locale.US, " %.7f: %.4f TECU;", latitude, model.stec(date, new GeodeticPoint(angle, 0.5, 100), new GeodeticPoint(angle, 0.5, 2e7))));
+                }
+                System.out.println("NEW-11 " + model.getClass().getSimpleName() + ", satellite straight above a receiver at the latitude" + s);
+            }
+    }
+
     /** Troposphere, ionosphere, geoid, activity indices, air density and ocean loading. */
     static void environment() throws Exception {
         var resources = java.nio.file.Path.of(System.getProperty("orekit.repo"), "src/test/resources");
@@ -4124,6 +4175,8 @@ public final class UpstreamFindings {
         filesTogether();
         ephemerisFiles();
         environment();
+        nequickDerivatives();
+        nequickAtPoles();
         spaceWeather();
         analytical();
         events();

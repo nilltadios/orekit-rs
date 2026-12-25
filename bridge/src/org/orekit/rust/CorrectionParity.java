@@ -8,7 +8,7 @@ import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.*;
-import org.orekit.data.DataSource;
+import org.orekit.data.*;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.estimation.measurements.modifiers.*;
@@ -91,9 +91,11 @@ public final class CorrectionParity {
         double pressure = 1e5 - 3e4 * r.nextDouble(), temperature = 260 + 40 * r.nextDouble(), micrometres = 0.4 + 0.8 * r.nextDouble();
         double[] w = {3000 * r.nextDouble(), pressure, temperature, 2000 * r.nextDouble()};
         var kinds = RustTroposphere.Model.values();
-        int which = r.nextInt(2 * kinds.length);
-        var delays = which < kinds.length ? null : zenith(r, m.getDate(), w, numbers);
-        TroposphericModel model = delays == null ? DelayPartialsParity.model(kinds[which], micrometres, w) : delays.java;
+        int which = r.nextInt(models == null ? 2 * kinds.length : 3 * kinds.length);
+        var one = which < kinds.length ? new RandomDelays.Both(DelayPartialsParity.model(kinds[which], micrometres, DelayPartialsParity.weather(w)),
+            new RustDelayModels.Troposphere(new RustDelayModels.Whole(kinds[which], micrometres, new RustDelayModels.Constant(w)))) : which < 2 * kinds.length ? null : models.troposphere(r);
+        var delays = one == null ? zenith(r, m.getDate(), w, numbers) : null;
+        TroposphericModel model = one == null ? delays.java : one.java();
         return new Both(switch (m) {
             case Range x -> new RangeTroposphericDelayModifier(model);
             case RangeRate x -> new RangeRateTroposphericDelayModifier(model, x.isTwoWay());
@@ -103,7 +105,7 @@ public final class CorrectionParity {
             case TDOA x -> new TDOATroposphericDelayModifier(model);
             case Phase x -> new PhaseTroposphericDelayModifier(model);
             default -> null;
-        }, delays == null ? Effect.troposphere(kinds[which], micrometres, w) : Effect.troposphere(delays.rust));
+        }, one == null ? Effect.troposphere(delays.rust) : Effect.troposphere(one.rust()));
     }
 
     record Zenith(TroposphericModel java, List<ZenithDelay> rust) { }
@@ -118,8 +120,12 @@ public final class CorrectionParity {
             var mapping = RustTroposphere.Mapping.values()[r.nextInt(6)];
             double[] a = {1.1e-3 + 2e-4 * r.nextDouble(), 4e-4 + 3e-4 * r.nextDouble()};
             double delay = 1.5 + 1.5 * r.nextDouble();
-            all.add(new ZenithDelay(all.isEmpty() && r.nextBoolean() ? null : since[k], delay, mapping, a, weather));
-            models.add(new EstimatedModel(new ModifiedSaastamoinenModel(DelayPartialsParity.weather(weather)), DelayPartialsParity.function(mapping, a, utc), delay));
+            var hydrostatic = new RustDelayModels.Whole(RustTroposphere.Model.MODIFIED_SAASTAMOINEN, 0, new RustDelayModels.Constant(weather));
+            var one = CorrectionParity.models != null && r.nextBoolean() ? CorrectionParity.models.estimated(r, delay)
+                : new RandomDelays.Both(new EstimatedModel(new ModifiedSaastamoinenModel(DelayPartialsParity.weather(weather)), DelayPartialsParity.function(mapping, a, utc), delay),
+                    new RustDelayModels.Troposphere(hydrostatic, new RustDelayModels.Function(mapping, a, null)));
+            all.add(new ZenithDelay(all.isEmpty() && r.nextBoolean() ? null : since[k], delay, one.rust()));
+            models.add((EstimatedModel) one.java());
         }
         TroposphericModel java = models.getLast();
         if (all.size() > 1) {
@@ -130,17 +136,24 @@ public final class CorrectionParity {
         }
         for (int k = 0; k < all.size(); k++) {
             ZenithDelay z = all.get(k);
-            all.set(k, new ZenithDelay(z.since(), z.delay(), z.mapping(), z.a(), z.weather(), numbers.number("zenith", models.get(k).getParametersDrivers().getFirst())));
+            all.set(k, new ZenithDelay(z.since(), z.delay(), z.model(), numbers.number("zenith", models.get(k).getParametersDrivers().getFirst())));
         }
         return new Zenith(java, all);
     }
 
     static RustIonosphere.Maps maps;
     static List<IonosphericModel> javaMaps;
+    /** For more models of the troposphere, and NeQuick. */
+    static RandomDelays models;
+    static List<IonosphericModel> javaNeQuick;
+    static RustContext context;
 
-    /** Maps of the ionosphere for the 120 days after {@code start}. Without a call of this there are no comparisons with maps. */
-    static void openMaps(RustContext context, OneAxisEllipsoid earth, AbsoluteDate start) throws IOException {
+    /** What takes long to read, with maps of the ionosphere for the 120 days after {@code start}. Without a call of this there are no comparisons with it. */
+    static void open(RustContext made, OneAxisEllipsoid earth, AbsoluteDate start) throws IOException {
+        context = made;
+        models = new RandomDelays(Path.of(System.getProperty("orekit.repo")), DataContext.getDefault().getTimeScales(), 1);
         TimeScale utc = TimeScalesFactory.getUTC();
+        javaNeQuick = Arrays.stream(DelayPartialsParity.NEQUICK).<IonosphericModel>map(k -> DelayPartialsParity.nequick(earth, k, utc)).toList();
         Path file = Files.createTempFile("maps", ".24i");
         try {
             try (Writer out = Files.newBufferedWriter(file)) {
@@ -160,6 +173,8 @@ public final class CorrectionParity {
         } finally { Files.delete(file); }
     }
 
+    static void close() { maps.close(); models.close(); }
+
     static Both ionosphere(SplittableRandom r, ObservedMeasurement<?> m, OneAxisEllipsoid earth, Numbers numbers) {
         double[] alpha = {4e-8 * (r.nextDouble() - 0.2), 4e-8 * (r.nextDouble() - 0.5), 1e-7 * (r.nextDouble() - 0.5), 1e-7 * (r.nextDouble() - 0.5)};
         double[] beta = {2e5 * r.nextDouble(), 2e5 * (r.nextDouble() - 0.5), 3e5 * (r.nextDouble() - 0.5), 3e5 * (r.nextDouble() - 0.5)};
@@ -168,7 +183,12 @@ public final class CorrectionParity {
         if (maps == null && which > 4) which = 0;
         IonosphericModel model;
         RustDelayPartials.Source source;
-        if (which < 3) {
+        if (context != null && r.nextInt(16) == 0) {
+            // that of Galileo takes Orekit a tenth of a second
+            int k = r.nextInt(r.nextInt(10) == 0 ? javaNeQuick.size() : 4);
+            model = javaNeQuick.get(k);
+            source = new RustDelayPartials.NeQuick(context, DelayPartialsParity.NEQUICK[k]);
+        } else if (which < 3) {
             model = new KlobucharIonoModel(earth, alpha, beta);
             source = new RustDelayPartials.Klobuchar(DoubleStream.concat(Arrays.stream(alpha), Arrays.stream(beta)).toArray());
         } else if (which == 3) {
@@ -179,8 +199,11 @@ public final class CorrectionParity {
         } else if (which == 4) {
             byte[] message = EarthModelsParity.message(r);
             model = null;
-            // a few numbers stand for missing ones, with which Orekit fails
-            while (model == null) try { model = DelayPartialsParity.vtec(earth, message); } catch (NullPointerException e) { message = EarthModelsParity.message(r); }
+            // a few numbers stand for missing ones, with which Orekit fails; random harmonics of high degrees give delays of minutes to years
+            while (model == null) try {
+                var read = DelayPartialsParity.ssr(message);
+                if (read.getData().stream().allMatch(d -> d.getSphericalHarmonicsDegree() <= 4)) model = new SsrVtecIonosphericModel(earth, read); else message = EarthModelsParity.message(r);
+            } catch (NullPointerException e) { message = EarthModelsParity.message(r); }
             source = new RustDelayPartials.Message(message);
         } else {
             model = javaMaps.get(which - 5);
@@ -292,7 +315,9 @@ public final class CorrectionParity {
     static long compareNumbers(PrintStream out, String name, int n, double[][] got, IntFunction<ObservedMeasurement<?>> measurement, IntFunction<SpacecraftState[]> states) {
         if (IntStream.range(0, n).noneMatch(i -> measurement.apply(i).getParametersDrivers().stream().anyMatch(d -> d.getName().startsWith(KNOWN)))) return 0;
         return compare(out, name + ", by the numbers of delays", NUMBERS, 1, got, i -> {
-            var e = measurement.apply(i).estimate(0, 0, states.apply(i));
+            EstimatedMeasurement<?> e;
+            // compared before
+            try { e = measurement.apply(i).estimate(0, 0, states.apply(i)); } catch (RuntimeException fails) { return got[i]; }
             double[] row = new double[NUMBERS];
             for (var d : measurement.apply(i).getParametersDrivers()) if (d.isSelected() && d.getName().startsWith(KNOWN)) row[Integer.parseInt(d.getName().substring(KNOWN.length()))] = e.getParameterDerivatives(d)[0];
             return row;
@@ -364,10 +389,10 @@ public final class CorrectionParity {
                     });
                 }
             }
-            openMaps(ctx, earth, start);
+            open(ctx, earth, start);
             Moving.open(data, earth, start.shiftedBy(-86400), start.shiftedBy(120 * 86400));
             failures = inOrder(jobs);
-            maps.close();
+            close();
             Moving.close();
         }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");

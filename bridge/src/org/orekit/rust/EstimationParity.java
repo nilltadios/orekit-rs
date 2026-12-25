@@ -215,7 +215,7 @@ public final class EstimationParity {
                 if (z.found() < 0) return z;
                 String name = "zenith " + z.found();
                 ParameterDriver d = driver.apply(name);
-                return d == null ? new ZenithDelay(z.since(), z.delay(), z.mapping(), z.a(), z.weather()) : new ZenithDelay(z.since(), d.getValue(), z.mapping(), z.a(), z.weather(), names.indexOf(name));
+                return d == null ? new ZenithDelay(z.since(), z.delay(), z.model()) : new ZenithDelay(z.since(), d.getValue(), z.model(), names.indexOf(name));
             }).toList());
         }
 
@@ -618,7 +618,7 @@ public final class EstimationParity {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
         long failures = 0;
         try (RustContext ctx = new RustContext(data)) {
-            CorrectionParity.openMaps(ctx, earth, start);
+            CorrectionParity.open(ctx, earth, start);
             Moving.open(data, earth, start.shiftedBy(-10 * 86400), start.shiftedBy(30 * 86400));
             var planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), start.shiftedBy(-90 * 86400), start.shiftedBy(90 * 86400));
             for (String name : names) {

@@ -42,7 +42,7 @@ pub(super) fn fill_with<T: Send, M>(out: &mut [T], threads: i32, new: impl Fn() 
 /// `p` must be null or point to `n` values.
 unsafe fn optional<'a, T>(p: *const T, n: usize) -> Option<&'a [T]> { (!p.is_null()).then(|| unsafe { slice::from_raw_parts(p, n) }) }
 
-fn humidity(kind: i32) -> Option<Humidity> { [Humidity::Cipm2007, Humidity::Wang1988, Humidity::NbsNrc].get(usize::try_from(kind).ok()?).copied() }
+pub(super) fn humidity(kind: i32) -> Option<Humidity> { [Humidity::Cipm2007, Humidity::Wang1988, Humidity::NbsNrc].get(usize::try_from(kind).ok()?).copied() }
 
 pub(super) fn mapping(kind: i32) -> Option<Mapping> {
     [Mapping::Niell, Mapping::Global, Mapping::Chao, Mapping::RevisedChao, Mapping::ViennaOne, Mapping::ViennaThree].get(usize::try_from(kind).ok()?).copied()
@@ -264,7 +264,7 @@ pub unsafe extern "C" fn orekit_rs_ionex(maps: &Ionex, radius: f64, flattening: 
 }
 
 /// NeQuick for Galileo (0, with three coefficients) or as published by ITU (1, with the solar flux).
-fn nequick(version: i32, parameters: &[f64; 3]) -> Option<NeQuick> {
+pub(super) fn nequick(version: i32, parameters: &[f64; 3]) -> Option<NeQuick> {
     match version { 0 => Some(NeQuick(Version::Galileo(*parameters))), 1 => Some(NeQuick(Version::Itu(parameters[0]))), _ => None }
 }
 

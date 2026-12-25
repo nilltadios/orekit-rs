@@ -19,9 +19,13 @@ pub(crate) fn coordinates<T: Timed>(earth: &Ellipsoid, p: [T; 3]) -> [T; 3] {
     [latitude, p[1].atan2(p[0]), altitude]
 }
 
-/// Latitude, longitude and altitude with the angles in their usual ranges.
+/// Latitude, longitude and altitude with the angles in their usual ranges. Beyond a pole the longitude is that on the other side.
 pub(crate) fn normalized<const N: usize>([mut latitude, mut longitude, altitude]: [Gradient<N>; 3]) -> [Gradient<N>; 3] {
     latitude.v = normalize_angle(latitude.v, PI / 2.0);
+    if latitude.v > PI / 2.0 {
+        latitude = Gradient { v: PI - latitude.v, d: latitude.d.map(|d| -d) };
+        longitude.v += PI;
+    }
     longitude.v = normalize_angle(longitude.v, 0.0);
     [latitude, longitude, altitude]
 }

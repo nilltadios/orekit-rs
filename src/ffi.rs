@@ -68,6 +68,7 @@ mod three_body;
 mod stored;
 mod tree;
 mod tides;
+mod troposphere;
 mod units;
 use tides::TideModels;
 
