@@ -2,8 +2,9 @@
 //! from those for plain numbers.
 use super::{Anomaly, A, B};
 use crate::frames::dual::{Dual, Timed};
-use crate::math::fast::{asinh, cbrt, cosh, sinh, sinh_cosh, tanh};
-use crate::math::gradient::{Gradient, Real, Triple};
+use crate::math::fast;
+use crate::math::gradient::{Real, Triple};
+use crate::math::scalar::Scalar;
 use std::f64::consts::{PI, TAU};
 
 /// Numbers for which an iteration can tell when to end.
@@ -16,23 +17,25 @@ pub(crate) trait Settling: Timed {
 
 /// Numbers with first derivatives.
 pub(crate) trait Smooth: Settling {
-    /// A function of this number, given its value and derivative here.
-    fn compose(self, value: f64, slope: f64) -> Self;
     /// self / b
     fn over_plain(self, b: f64) -> Self;
-    fn cbrt(self) -> Self { let c = cbrt(self.value()); self.compose(c, 1.0 / (3.0 * c * c)) }
-    fn tanh(self) -> Self { let t = tanh(self.value()); self.compose(t, 1.0 - t * t) }
-    fn sinh_cosh(self) -> (Self, Self) {
-        let (s, c) = sinh_cosh(self.value());
-        (self.compose(s, c), self.compose(c, s))
-    }
-    fn sinh(self) -> Self { let v = self.value(); self.compose(sinh(v), cosh(v)) }
-    fn asinh(self) -> Self { let v = self.value(); self.compose(asinh(v), 1.0 / (v * v + 1.0).sqrt()) }
+    fn cbrt(self) -> Self;
+    fn tanh(self) -> Self;
+    fn sinh_cosh(self) -> (Self, Self);
+    fn sinh(self) -> Self;
+    fn asinh(self) -> Self;
 }
 
 impl Smooth for Dual {
-    fn compose(self, v: f64, slope: f64) -> Self { Self { v, d: self.d * slope } }
     fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
+    fn cbrt(self) -> Self { let c = fast::cbrt(self.v); self.compose(c, 1.0 / (3.0 * c * c)) }
+    fn tanh(self) -> Self { let t = fast::tanh(self.v); self.compose(t, 1.0 - t * t) }
+    fn sinh_cosh(self) -> (Self, Self) {
+        let (s, c) = fast::sinh_cosh(self.v);
+        (self.compose(s, c), self.compose(c, s))
+    }
+    fn sinh(self) -> Self { self.compose(fast::sinh(self.v), fast::cosh(self.v)) }
+    fn asinh(self) -> Self { self.compose(fast::asinh(self.v), 1.0 / (self.v * self.v + 1.0).sqrt()) }
 }
 
 impl Settling for Dual {
@@ -43,16 +46,20 @@ impl Settling for Dual {
     }
 }
 
-impl<const N: usize> Smooth for Gradient<N> {
-    fn compose(self, v: f64, slope: f64) -> Self { Self { v, d: self.d.map(|d| slope * d) } }
-    fn over_plain(self, b: f64) -> Self { self / b }
+impl<T: Scalar> Settling for T {
+    fn size(self) -> f64 { Scalar::size(self) }
+    fn is_small(self, base: Self, threshold: f64) -> bool { Scalar::is_small(self, base, threshold) }
+    // leaves derivatives of -0.0
+    fn plus(self, b: f64) -> Self { self + b }
 }
 
-impl<const N: usize> Settling for Gradient<N> {
-    fn size(self) -> f64 { self.size() }
-    fn is_small(self, base: Self, threshold: f64) -> bool { self.is_small(base, threshold) }
-    // leaves derivatives of -0.0
-    fn plus(self, b: f64) -> Self { Self { v: self.v + b, ..self } }
+impl<T: Scalar> Smooth for T {
+    fn over_plain(self, b: f64) -> Self { self / b }
+    fn cbrt(self) -> Self { Scalar::cbrt(self) }
+    fn tanh(self) -> Self { Scalar::tanh(self) }
+    fn sinh_cosh(self) -> (Self, Self) { Scalar::sinh_cosh(self) }
+    fn sinh(self) -> Self { Scalar::sinh(self) }
+    fn asinh(self) -> Self { Scalar::asinh(self) }
 }
 
 /// The two sets of elements whose angle starts from a fixed direction; they add terms in a different order.
@@ -100,15 +107,17 @@ fn argument_from_mean<T: Settling>(origin: Origin, ex: T, ey: T, mean: T) -> Opt
     None
 }
 
-/// Converts an anomaly; above an eccentricity of 1 the orbit is hyperbolic.
-pub(crate) fn anomaly<T: Smooth>(from: Anomaly, x: T, e: T, to: Anomaly) -> T {
+/// Converts an anomaly; above an eccentricity of 1 the orbit is hyperbolic. Not a number if the equation of a hyperbola cannot be solved.
+pub(crate) fn anomaly<T: Smooth>(from: Anomaly, x: T, e: T, to: Anomaly) -> T { anomaly_on(e.value() > 1.0, from, x, e, to).unwrap_or(T::constant(f64::NAN)) }
+
+/// The same for an ellipse or, if it is open, a hyperbola; `None` if its equation cannot be solved.
+pub(crate) fn anomaly_on<T: Smooth>(open: bool, from: Anomaly, x: T, e: T, to: Anomaly) -> Option<T> {
     use Anomaly::*;
-    if from == to { return x; }
-    let open = e.value() > 1.0;
+    if from == to { return Some(x); }
     let beta = || e.over((-e.square()).plus(1.0).root().plus(1.0));
     let eccentric = match from {
         Eccentric => x,
-        Mean if open => hyperbolic_from_mean(e, x),
+        Mean if open => hyperbolic_from_mean(e, x)?,
         Mean => eccentric_from_mean(e, x),
         True => {
             let (s, c) = x.sin_cos();
@@ -116,7 +125,7 @@ pub(crate) fn anomaly<T: Smooth>(from: Anomaly, x: T, e: T, to: Anomaly) -> T {
                 else { let beta = beta(); x - (beta * s).over((beta * c).plus(1.0)).atan() * 2.0 }
         }
     };
-    match to {
+    Some(match to {
         Eccentric => eccentric,
         Mean if open => e * eccentric.sinh() - eccentric,
         Mean => eccentric - e * eccentric.sin_cos().0,
@@ -126,7 +135,7 @@ pub(crate) fn anomaly<T: Smooth>(from: Anomaly, x: T, e: T, to: Anomaly) -> T {
             let beta = beta();
             eccentric + (beta * s).over(-(beta * c).plus(-1.0)).atan() * 2.0
         }
-    }
+    })
 }
 
 fn eccentric_from_mean<T: Smooth>(e: T, mean: T) -> T {
@@ -171,9 +180,10 @@ fn minus_e_sin<T: Smooth>(e: T, x: T) -> T {
     }
 }
 
-fn hyperbolic_from_mean<T: Smooth>(e: T, mean: T) -> T {
+fn hyperbolic_from_mean<T: Smooth>(e: T, mean: T) -> Option<T> {
     let l = mean.over(e);
-    if l.value() == 0.0 { return T::ZERO; }
+    // with derivatives, it is not zero
+    if l.size() == 0.0 { return Some(T::ZERO); }
     let g = e.inverse();
     let g1 = T::ONE - g;
     let cl = l.square().plus(1.0).root();
@@ -198,7 +208,8 @@ fn hyperbolic_from_mean<T: Smooth>(e: T, mean: T) -> T {
                 term = term * square;
                 let last = x;
                 x = x - term.over(T::constant(odd));
-                if x.value() == last.value() || x.value().is_nan() { break; }
+                if x.value() == last.value() { break; }
+                if x.value().is_nan() { return None; }
             }
             (x - l, (s0.over(s2.plus(1.0)) + g1).over(s2))
         };
@@ -209,7 +220,7 @@ fn hyperbolic_from_mean<T: Smooth>(e: T, mean: T) -> T {
         let fd = fd + ds * (fdd + ds * 0.5 * fddd);
         s = next - f.over(fd);
     }
-    s.asinh()
+    Some(s.asinh())
 }
 
 /// Newton's method for a change of eccentric anomaly.
@@ -243,7 +254,10 @@ fn hyperbola_ahead<T: Smooth>(s0: T, c0: T, mean: T) -> Option<T> {
 }
 
 /// Two-body motion with numbers that carry derivatives.
-pub(crate) fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, dt: f64) -> Option<(Triple<T>, Triple<T>)> {
+pub(crate) fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, dt: f64) -> Option<(Triple<T>, Triple<T>)> { kepler_ahead_by(p, v, mu, |n| n * dt) }
+
+/// The same for a time that `ahead` multiplies the mean motion by.
+pub(crate) fn kepler_ahead_by<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, ahead: impl Fn(T) -> T) -> Option<(Triple<T>, Triple<T>)> {
     let r = p.norm();
     let a = r / (-(r * v.norm_sq() / mu)).plus(2.0);
     let open = a.value() < 0.0;
@@ -251,7 +265,7 @@ pub(crate) fn kepler_ahead<T: Real + Smooth>(p: Triple<T>, v: Triple<T>, mu: T, 
     let sigma = p.dot(v) / mu.sqrt();
     let c0 = (-(r / a)).plus(1.0);
     let s0 = sigma / size.sqrt();
-    let mean = (mu / (size * size * size)).sqrt() * dt;
+    let mean = ahead((mu / (size * size * size)).sqrt());
     let (s, c) = if open { hyperbola_ahead(s0, c0, mean)?.sinh_cosh() } else { ellipse_ahead(s0, c0, mean)?.sin_cos() };
     let rest = (-c).plus(1.0);
     let f = (-(a / r * rest)).plus(1.0);

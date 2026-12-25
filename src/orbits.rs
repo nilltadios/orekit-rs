@@ -3,6 +3,7 @@ mod argument;
 pub(crate) mod cartesian;
 mod circular;
 mod equinoctial;
+pub mod field;
 mod keplerian_partials;
 pub mod walker;
 mod orbit;

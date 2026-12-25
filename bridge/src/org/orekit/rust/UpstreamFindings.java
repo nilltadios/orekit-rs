@@ -4434,6 +4434,53 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Coordinates and values that change at dates, with derivatives. */
+    static void fieldOrbits() {
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        var date = new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH).shiftedBy(org.hipparchus.analysis.differentiation.Gradient.variable(1, 0, 0.0));
+        var spin = new org.orekit.utils.FieldAngularCoordinates<>(field, new org.orekit.utils.AngularCoordinates(Rotation.IDENTITY, Vector3D.PLUS_K));
+        var turn = new org.orekit.utils.TimeStampedFieldAngularCoordinates<>(date, spin.getRotation(), spin.getRotationRate(), spin.getRotationAcceleration());
+        java.util.function.Function<FieldAbsoluteDate<org.hipparchus.analysis.differentiation.Gradient>, Double> slope = d -> d.durationFrom(AbsoluteDate.J2000_EPOCH).getPartialDerivative(0);
+        System.out.println("NEW-1 derivative of the date of angular coordinates by a parameter: " + slope.apply(turn.getDate()) + "; after addOffset " + slope.apply(turn.addOffset(spin).getDate())
+            + ", shiftedBy(10) " + slope.apply(turn.shiftedBy(10.0).getDate()) + ", revert " + slope.apply(turn.revert().getDate()));
+        // two directions that are parallel but for 1e-11 rad, seen in a frame that turns by 1e-3 rad/s; velocities with an error of 1e-13 m/s
+        PVCoordinates u1 = new PVCoordinates(Vector3D.PLUS_I, Vector3D.ZERO), u2 = new PVCoordinates(new Vector3D(1, 1e-11, 0), Vector3D.ZERO);
+        PVCoordinates v1 = new PVCoordinates(Vector3D.PLUS_I, new Vector3D(0, -1e-3, 0), new Vector3D(-1e-6, 0, 0)), v2 = new PVCoordinates(new Vector3D(1, 1e-11, 0), new Vector3D(1e-14, -1e-3, 1e-13), new Vector3D(-1e-6, -1e-17, 0));
+        System.out.println("NEW-2 rate from two nearly parallel directions, tolerance 1e-9: AngularCoordinates " + new org.orekit.utils.AngularCoordinates(u1, u2, v1, v2, 1e-9).getRotationRate());
+        java.util.function.Function<PVCoordinates, org.orekit.utils.FieldPVCoordinates<org.hipparchus.analysis.differentiation.Gradient>> with = pv -> new org.orekit.utils.FieldPVCoordinates<>(field, pv);
+        try { System.out.println("NEW-2 the same with FieldAngularCoordinates " + new org.orekit.utils.FieldAngularCoordinates<>(with.apply(u1), with.apply(u2), with.apply(v1), with.apply(v2), 1e-9).getRotationRate().toVector3D()); }
+        catch (org.hipparchus.exception.MathRuntimeException e) { System.out.println("NEW-2 the same with FieldAngularCoordinates: " + e.getMessage()); }
+        for (boolean same : new boolean[] {true, false}) {
+            var map = new org.orekit.utils.FieldTimeSpanMap<>("first", field);
+            map.addValidAfter("later", new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH), false);
+            map.addValidBefore("before", same ? new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH) : date, false);
+            System.out.println("NEW-3 addValidBefore at the date of a change, " + (same ? "the same" : "other") + " derivatives: a second before it holds \"" + map.get(date.shiftedBy(-1.0)) + "\"");
+        }
+        var start = new FieldAbsoluteDate<>(field, AbsoluteDate.J2000_EPOCH);
+        var last = new org.orekit.utils.FieldTimeSpanMap<>("a", field);
+        last.addValidAfter("b", start.shiftedBy(100.0), false);
+        last.addValidBetween("c", start, start.shiftedBy(10.0));
+        System.out.println("NEW-4 a change 10 s long before the last one of a FieldTimeSpanMap: getLastSpan gives \"" + last.getLastSpan().getData() + "\", which ends " + last.getLastSpan().getEnd().durationFrom(start).getReal()
+            + " s after its start; the last one is \"" + last.get(FieldAbsoluteDate.getFutureInfinity(field)) + "\"");
+        // the limits for old values count from it
+        for (boolean between : new boolean[] {true, false}) {
+            var limited = new org.orekit.utils.FieldTimeSpanMap<>("a", field);
+            limited.addValidAfter("b", start.shiftedBy(100.0), false);
+            limited.addValidAfter("c", start.shiftedBy(200.0), false);
+            limited.configureExpunge(4, Double.POSITIVE_INFINITY, org.orekit.utils.ExpungePolicy.EXPUNGE_LATEST);
+            if (between) limited.addValidBetween("d", start, start.shiftedBy(10.0));
+            else { limited.addValidAfter("d", start, false); limited.addValidAfter("a", start.shiftedBy(10.0), false); }
+            StringBuilder left = new StringBuilder();
+            for (var span = limited.getFirstSpan(); span != null; span = span.next()) left.append(span.getData());
+            System.out.println("NEW-4 with at most four spans, without the latest ones, after " + (between ? "addValidBetween: " : "the same change by addValidAfter: ") + left);
+        }
+        var map = new org.orekit.utils.FieldTimeSpanMap<>("a", field);
+        map.addValidAfter("b", start, false);
+        map.addValidAfter("c", start.shiftedBy(1.0), false);
+        map.addValidBetween("d", FieldAbsoluteDate.getPastInfinity(field), FieldAbsoluteDate.getFutureInfinity(field));
+        System.out.println("NEW-5 one value for ever in a FieldTimeSpanMap that had three: getSpansNumber " + map.getSpansNumber() + ", another one after the first " + map.getFirstSpan().next());
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4535,6 +4582,7 @@ public final class UpstreamFindings {
         effectsAndParts();
         treeOfFrames();
         fieldDates();
+        fieldOrbits();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
