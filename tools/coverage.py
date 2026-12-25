@@ -6,7 +6,7 @@ a class is an estimate, by hand, of the share of it that is ported; the rest cou
 import collections, pathlib, re, sys
 
 PORTED = """
-time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale SatelliteClockScale=.9 UTCScale=.7 UT1Scale
+time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel UTCTAIHistoryFilesLoader UTCTAIBulletinAFilesLoader AGILeapSecondFilesLoader UtcTaiOffsetLoader LazyLoadedTimeScales=.2 CcsdsSegmentedTimeCode CcsdsUnsegmentedTimeCode AbstractCcsdsTimeCode
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
   RapidDataAndPredictionColumnsLoader=.7 LazyLoadedEop=.5 StaticTransform=.5 KinematicTransform=.6 Transform=.8 OriginTransformProvider=.5 LOFType=.8 LOF=.6 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.7 TopocentricTransformProvider=.5
