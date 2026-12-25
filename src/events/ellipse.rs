@@ -115,7 +115,7 @@ impl Ellipse {
 }
 
 impl Field {
-    /// A direction on the boundary close to another one, or `None` for polygons: the closest one, except where [`Ellipse::project`] says otherwise.
+    /// A direction on the boundary close to another one, or `None` for regular polygons or an empty boundary: the closest one, except where [`Ellipse::project`] says otherwise.
     pub fn project(&self, sight: Vector3) -> Option<Vector3> {
         match self {
             Self::Circle { centre, .. } => {
@@ -123,6 +123,7 @@ impl Field {
                 Some(self.boundary()?(atan2(sight.dot(y), sight.dot(x))))
             }
             Self::Ellipse { shape, .. } => Some(shape.project(sight)),
+            Self::Region(shape) => shape.project(sight),
             Self::Polygon { .. } => None,
         }
     }
@@ -137,7 +138,7 @@ impl Field {
                 Some(Box::new(move |angle| { let (s, c) = sin_cos(angle); Vector3::combine([c, s, 1.0], scaled) }))
             }
             Self::Ellipse { shape, .. } => Some(Box::new(|angle| shape.at(angle))),
-            Self::Polygon { .. } => None,
+            Self::Polygon { .. } | Self::Region(_) => None,
         }
     }
 

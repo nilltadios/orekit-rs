@@ -198,12 +198,32 @@ impl Track for Flight<'_, '_> {
 impl Response {
     /// What to do about an event of this direction.
     pub(super) fn to(self, increasing: bool) -> Action {
-        let stop = match self { Self::Restart => return Action::ResetDerivatives, Self::Continue => false, Self::Stop => true, Self::StopIncreasing => increasing, Self::StopDecreasing => !increasing };
-        if stop { Action::Stop } else { Action::Continue }
+        match self {
+            Self::Stop => Action::Stop,
+            Self::StopIncreasing | Self::StopIncreasingElseRestart if increasing => Action::Stop,
+            Self::StopDecreasing | Self::StopDecreasingElseRestart if !increasing => Action::Stop,
+            Self::Restart | Self::StopIncreasingElseRestart | Self::StopDecreasingElseRestart => Action::ResetDerivatives,
+            _ => Action::Continue,
+        }
     }
 }
 
 impl Search<'_> {
+    /// Initial value and check interval of each detector for a single satellite.
+    pub fn sample(&self) -> Option<Vec<[f64; 2]>> {
+        if self.fleet.len() != 1 { return None; }
+        let shared = Shared { dates: Vec::new(), skies: Vec::new(), rough: Vec::new() };
+        let mut satellite = Satellite::new(self, &shared, None);
+        satellite.select(0);
+        let view = satellite.view(self.from);
+        let forward = self.to >= self.from;
+        let values = self.detectors.iter().map(|d| {
+            let mut live = Live::new(&d.measure, forward, Some(&view));
+            [live.value(&view), d.interval.at(&view, forward)]
+        }).collect();
+        view.broken.get().is_none().then_some(values)
+    }
+
     /// Finds all events, sorted by satellite and, unless they are searched together, by detector. Within that they are in
     /// the order of the search. Fails if a detector cannot be used for these satellites.
     pub fn run(&self, threads: usize) -> Result<(Vec<Found>, Vec<Failed>), &'static str> {
@@ -318,7 +338,7 @@ impl Measure {
             Self::Not(m) | Self::Slope { of: m, .. } | Self::Shifted { of: m, .. } => m.glides(),
             Self::Enabled { of, when } => of.glides() || when.glides(),
             Self::All(m) | Self::Any(m) => m.iter().any(Self::glides),
-            _ => matches!(self, Self::LatitudeRate | Self::LongitudeRate),
+            _ => matches!(self, Self::LatitudeRate | Self::LongitudeRate | Self::SeparationRate { .. }),
         }
     }
 

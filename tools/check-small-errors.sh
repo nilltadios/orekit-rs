@@ -890,6 +890,33 @@ m=src/propagation/partials/forces.rs
 try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
 try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
 try ForceEstimation $m "Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass)" "Gradient::constant(-norm.v) / Gradient::<1>::variable(0, mass)"
+# Check switching functions even far from a crossing.
+CASES="1000 extreme 0 samples"
+try Event src/events/scene.rs "(1.0 / (1.0 - sp * sp * e2).sqrt()) * earth.radius" "earth.radius / (1.0 - sp * sp * e2).sqrt()"
+try Event src/events/measures.rs "dot.over(product)" "dot.over(Dual::constant(product.v))"
+try Event src/events/measures.rs "if dot.v >= 0.0 { rate } else { -rate }" "rate"
+try Event src/bodies.rs "Dual { v: x, d: 2.0 } * (1.0 / self.duration)" "Dual { v: x / self.duration, d: 2.0 / self.duration }"
+CASES="500 radio 0 samples"
+try Event src/ffi/events.rs "Some(Refraction::itu_p834(self.double()?))" "Some(Refraction::itu_p834(self.double()? + 0.01))"
+CASES="500 polygon 0 samples"
+try Event src/events/measures.rs "Self::Region(shape) => shape.offset(sight, radius)" "Self::Region(shape) => shape.offset(sight, -radius)"
+try Event src/ffi/events.rs "with_cap(&region, cap, margin)" "with_cap(&region, cap, -margin)"
+CASES="500 planet 0 samples"
+try Event src/events/scene.rs "return e.position_in((*b).into(), frame, Moment::new(self.date));" "return e.position(*b, Moment::new(self.date));"
+CASES="500 adaptive 0 samples"
+try Event src/events/live.rs "(TAU - m) / n" "(TAU + m) / n"
+try Event src/events/live.rs "(m - PI) / n" "(m + PI) / n"
+try Event src/events/live.rs "delta / (spin + vp / rp)" "delta / (spin + vp / rp * 1.001)"
+# At an apside the checks may stop advancing. Compare the date of the failure as well.
+CASES="250 adaptive"
+JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=67" try Event src/propagation/events.rs "if here.0 == last.0 { return Err(Lost(last.0)); }" "if here.0 == last.0 { return Err(Lost(to.0)); }"
+CASES="500 handlers"
+try Event src/events/handlers.rs "e.change != Change::Stopped" "true"
+try Event src/events/handlers.rs "n.wrapping_add(1)" "n.wrapping_add(2)"
+try Event src/events/handlers.rs "self.events.iter().rev().find" "self.events.iter().find"
+try Event src/events/handlers.rs "(true, true) => Self::Stop" "(true, true) => Self::Continue"
+try Event src/events/handlers.rs "(true, false) if restart(false)" "(true, false) if false"
+unset CASES
 m=src/events/driven.rs
 try Event $m "if limit == Limit::Duration { fast::max(value, 0.0) } else { value }" "value"
 try Event $m "self.value(limit) - old" "value - old"
@@ -3980,9 +4007,9 @@ try Maneuver $m "f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radi
 try Maneuver $m "let b = c.cross(sight).normalize();" "let b = c.cross(sight);"
 CASES="200 elevation,highest,ground"
 m=src/events/measures.rs
-try Event $m "degrees > -2.0 && degrees < 89.89" "degrees > -2.1 && degrees < 89.89"
-try Event $m "10.3 / (degrees + 5.11)" "10.3 / (degrees + 5.12)"
-try Event $m "(pressure / 101000.0) * (283.0 / temperature)" "pressure * 283.0 / (101000.0 * temperature)"
+try Event src/refraction.rs "e > -2.0 && e < 89.89" "e > -2.1 && e < 89.89"
+try Event src/refraction.rs "10.3 / (e + 5.11)" "10.3 / (e + 5.12)"
+try Event src/refraction.rs "(pressure / 101000.0) * (283.0 / temperature)" "pressure * 283.0 / (101000.0 * temperature)"
 CASES="200 elevation"
 try Event $m "points.insert(0, [last[0] - TWO_PI, last[1]]);" "points.insert(0, [last[0] - TWO_PI, first[1]]);"
 try Event $m "el0 + (azimuth - az0) * (el1 - el0) / (az1 - az0)" "el0 + (azimuth - az0) / (az1 - az0) * (el1 - el0)"
@@ -4036,7 +4063,7 @@ CASES="200 apside,node,altitude,extreme"
 try Event $m "if a > 0.0 { 2.0" "if a > 1.0e8 { 2.0"
 CASES="200 altitude,node,latitude"
 m=src/events/search.rs
-try Event $m "Self::StopIncreasing => increasing" "Self::StopIncreasing => !increasing"
+try Event src/events/search.rs "Self::StopIncreasing | Self::StopIncreasingElseRestart if increasing" "Self::StopIncreasing | Self::StopIncreasingElseRestart if !increasing"
 CASES=2000
 m=src/tessellation/java_map.rs
 try Tessellation $m "if x == inner { x = p; root = self.rotate(root, p, left); }" ""
@@ -4465,7 +4492,7 @@ m=src/math/levenberg_marquardt.rs
 try Conversion $m "sum.abs() / (triangle.norms[pj] * current_cost)" "sum.abs() / triangle.norms[pj]"
 CASES=
 m=src/events/measures.rs
-try Event $m "degrees > -2.0 && degrees < 89.89" "degrees > -1.0 && degrees < 89.89"
+try Event src/refraction.rs "e > -2.0 && e < 89.89" "e > -1.0 && e < 89.89"
 m=src/math/eigen.rs
 try ThreeBody $m "const MOST_ITERATIONS: u32 = 100;" "const MOST_ITERATIONS: u32 = 4;"
 CASES="250 drivers"

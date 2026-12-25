@@ -84,7 +84,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Laser ranging data (CRD, versions 1 and 2) with the weather at any time of a pass, and its records written | `src/crd.rs` | `CrdParity` |
 | First orbits from three positions (Gibbs, Herrick-Gibbs) or three directions (Laplace, Gauss, Gooding) | `src/estimation/initial.rs` | `InitialOrbitParity` |
 | Rise and set over many stations, eclipses, node crossings, for two-line elements and Keplerian orbits | `src/passes.rs` | `GroundParity` |
-| Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard refraction, extrema, night), eclipses by the Earth or Moon (umbra, penumbra, cylinder), beta angle, position angle, alignment, angular separation, distance, closest approach, direct view, strength of the magnetic field, regions on the ground and fields of view that see part of one, intervals whose limits are adjusted, circular, elliptical and regular polygonal fields of view of satellites and stations; and, or, not, shifter, slope filter, enabling predicate; stopping | `src/events` | `EventParity` |
+| Event detectors on two-line elements, Keplerian, Brouwer-Lyddane and Eckstein-Hechler orbits: apsides, nodes and planes, latitude, longitude, altitude and their extrema, dates, elevation (minimum, mask, standard or ITU-R P.834 refraction, extrema, night), eclipses by the Earth, Moon or planets (umbra and penumbra), cylindrical shadow, beta angle, position angle, alignment, angular separation and its extrema, distance, closest approach, direct view, strength of the magnetic field, regions on the ground and fields of view that see part of one, intervals whose limits are adjusted, circular, elliptical and polygonal fields of view of satellites and stations, including holes and separate parts; and, or, not, shifter, slope filter, enabling predicate; checks by period, apsides and elevation; combined responses, counts, records, last occurrence and event logs | `src/events` | `EventParity` |
 | The same except position angle and shifter in numerical propagation, also with manoeuvres | `src/events/watching.rs` | `NumericalEventParity` |
 | Constant thrust between dates, impulses at dates, nodes and apsides, with mass loss, in numerical propagation | `src/propagation/maneuvers.rs` | `ManeuverParity` |
 | Attitude laws for thrust directions: fixed, local orbital axes with an offset, towards the ground or the Earth's centre | `src/attitude.rs` | `ManeuverParity` |
@@ -112,9 +112,9 @@ with Hipparchus 5.0. Orekit itself is not modified.
 Everything else in Orekit is **not** ported: accelerations
 in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
 shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames for dates with derivatives, frames of the user in propagation, events and files (`frames::Tree` converts what goes in and comes out), most file
-formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of view that are not regular as events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
-than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
-stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
+formats (Orekit itself cannot write STK and ORBEX files). Angular separation extrema use bodies and stations in GCRF or TEME.
+Ring-shaped fields use spherical polygons with holes, as in Orekit. Checks by apside and elevation require an orbit.
+Handlers work on returned lists of satellite, detector, date and direction. They do not store full or reset states, secondary trajectories or Java callbacks. An impulse along the propagator's own attitude, if that points to the ground, can
 differ from Orekit's in the last digits. Navigation messages are fitted to states only, not to measurements (Orekit's `BatchLSEstimator` accepts a `GNSSPropagatorBuilder`, but with wrong derivatives, finding F302),
 and what only some messages have, as delays of single signals, is not kept by a factory;
 GLONASS and SBAS satellites are not fitted, because their builders in Orekit are no `PropagatorBuilder`s. GLONASS almanacs and
@@ -220,6 +220,10 @@ From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `Rust
 `RustMagneticField`, `RustGeoid`, `RustAirDensity`, `RustDensityGradient`, `RustClock`, `RustDisplacement`, `RustGnssFiles`, `RustGnssProcessing`, `RustGnssAttitudes`, `RustGnssMessages`, `RustGpsSubFrames` and `RustUtilities` in `bridge/`, next to
 normal Orekit code.
 Run with `--enable-native-access=ALL-UNNAMED -Dorekit.rs.lib=<path to liborekit_rs.so>`.
+
+For direct checks even where a detector has no zero, run
+`JAVA_OPTS="-Xmx2g -Dsamples=true" tools/java.sh EventParity 20000 "extreme separation,radio,polygon,planet,adaptive,handlers"`.
+This compares initial values and check intervals and exercises the handlers. The ordinary run compares event dates in both directions, including searches that start or end at earlier events.
 
 ## Exact and fast
 

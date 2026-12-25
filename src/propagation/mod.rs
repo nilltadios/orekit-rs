@@ -375,18 +375,19 @@ impl Problem<7> for Motion<'_, '_> {
         w.sign(k, t, &y, a)
     }
     fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
+        let (variables, state) = (self.variables, y);
         if let Some(k) = self.turning(event) {
             let Some((y, a)) = self.cartesian(y) else { return Some(f64::NAN) };
-            return self.guide.as_mut().map(|g| g.watching.max_check(k, t, &y, a));
+            return self.guide.as_mut().map(|g| g.watching.max_check(k, t, &y, a, variables, state));
         }
         let event = match self.watched(event) {
-            Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a)),
+            Ok(k) => return self.seen(y).map(|(w, y, a)| w.max_check(k, t, &y, a, variables, state)),
             Err(event) => event,
         };
         if self.plane(event).is_some() { return None; }
         let source = self.source(event);
         if let Source::Burn(m, i) = source { return Some(m.burn_check(i, self.start.shifted(t), self.forward)); }
-        self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a)))
+        self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a, variables, state)))
     }
     fn show(&mut self, slope: impl FnOnce() -> State) { if self.guide.is_some() { self.slope = slope(); } }
     fn respond(&mut self, event: &Occurrence, y: &State, action: Action) -> Action {

@@ -23,6 +23,8 @@ pub struct Watching<'a> {
     /// Whether the latest event stops the propagation.
     stopping: bool,
     live: Vec<Live<'a>>,
+    /// Optional limit on consecutive zeros, for the same stopping rule as FreeEventParity.patient.
+    zeros: Option<(usize, Vec<usize>)>,
     /// The latest dates.
     skies: [[Sky; 2]; 3], oldest: usize,
     broken: Cell<Option<Epoch>>,
@@ -40,16 +42,17 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, stopping: false, live: Vec::new(),
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, stopping: false, live: Vec::new(), zeros: None,
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), turned: None, alone: None })
     }
 
     /// Prepares for a satellite without a central body in another frame.
     pub(crate) fn within(&mut self, seen: Seen<'a>) -> Result<(), &'static str> {
         self.own = seen.own();
+        if self.detectors.iter().any(|d| d.interval.needs_orbit()) { return Err("the check interval requires an orbit"); }
         if self.own != Frame::Gcrf {
             if self.scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
-            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("the extrema of latitude and longitude need GCRF"); }
+            if self.detectors.iter().any(|d| d.measure.glides()) { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
             self.rough = None;
         }
         if !seen.fits(&self.scene.attitude) { return Err("the attitude does not fit its frame"); }
@@ -89,7 +92,21 @@ impl<'a> Watching<'a> {
         (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: self.own, seen: self.seen.as_ref(), mu: self.mu, at, facing: None, whole: None, frozen: false, turned: self.turned, alone: self.alone, rough: rough.is_some(), broken }, &mut self.live)
     }
 
-    pub(crate) fn switch(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 { self.value(k, self.start.shifted(t), y, a) }
+    pub(crate) fn limit_zeros(&mut self, limit: usize) {
+        self.zeros = Some((limit, vec![0; self.detectors.len()]));
+    }
+
+    pub(crate) fn switch(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
+        let g = self.value(k, self.start.shifted(t), y, a);
+        if let Some((limit, counts)) = &mut self.zeros {
+            counts[k] = if g == 0.0 { counts[k] + 1 } else { 0 };
+            if counts[k] >= *limit {
+                self.broken.set(Some(self.start.shifted(t)));
+                return f64::NAN;
+            }
+        }
+        g
+    }
 
     pub(crate) fn value(&mut self, k: usize, date: Epoch, y: &State, a: Option<f64>) -> f64 {
         let frozen = self.frozen(k);
@@ -103,12 +120,23 @@ impl<'a> Watching<'a> {
         self.ignored.set(None);
         let (view, live) = self.view(self.start.shifted(t), y, a, rough);
         let g = live[k].value(&View { frozen, ..view });
-        (g.abs() > 0.0 && self.ignored.get().is_none()).then_some(g)
+        if g.abs() > 0.0 && self.ignored.get().is_none() {
+            if let Some((_, counts)) = &mut self.zeros { counts[k] = 0; }
+            Some(g)
+        } else { None }
     }
 
-    pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
+    pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>, variables: crate::propagation::Variables, state: &State) -> f64 {
         let (interval, forward) = (&self.detectors[k].interval, self.forward);
-        interval.constant().unwrap_or_else(|| interval.at(&self.view(self.start.shifted(t), y, a, None).0, forward))
+        if let Some(limit) = interval.constant() { return limit; }
+        let (mut view, _) = self.view(self.start.shifted(t), y, a, None);
+        if a.is_some() && interval.needs_orbit() {
+            let values = std::array::from_fn(|i| state[i]);
+            let orbit = crate::orbits::Orbit::accept(variables, values, [0.0; 6], view.mu);
+            view.whole = Some(&orbit);
+            return interval.at(&view, forward);
+        }
+        interval.at(&view, forward)
     }
 
     pub(crate) fn respond(&mut self, k: usize, t: f64, increasing: bool) -> Action {
