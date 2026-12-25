@@ -712,7 +712,8 @@ public final class CcsdsParity {
             s.append('\n');
         }
         for (Ordering ordering : Ordering.values()) {
-            s.append(ordering == Ordering.LTM ? "TRAJ_STOP\n" : "").append("COV_START\nCOV_TYPE = " + type.name() + "\nCOV_ORDERING = " + ordering + "\n");
+            // a date for the frame of a box that nobody names
+            s.append(ordering == Ordering.LTM ? "TRAJ_STOP\nPHYS_START\nOEB_PARENT_FRAME_EPOCH = 2017-01-01T00:00:00\nPHYS_STOP\n" : "").append("COV_START\nCOV_TYPE = " + type.name() + "\nCOV_ORDERING = " + ordering + "\n");
             int values = ordering == Ordering.LTM || ordering == Ordering.UTM ? n * (n + 1) / 2 : n * n;
             for (int i = 0; i < 3; i++) s.append(10 * i).append(random.doubles(values, -1, 1).mapToObj(v -> " " + v).collect(Collectors.joining())).append('\n');
             s.append("COV_STOP\n");

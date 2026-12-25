@@ -41,6 +41,7 @@ try "$c AEM" src/ccsds/aem.rs "*v /= unit" "*v *= 1.0 / unit"
 try "$c APM" src/ccsds/apm.rs "(\"IXY\", \"I12\")" "(\"IXY\", \"I21\")"
 try "$c OCM" src/ccsds/ocm.rs "push_value(&mut out.text, v / u.scale)" "push_value(&mut out.text, v * (1.0 / u.scale))"
 try "$c OCM" src/ccsds/write.rs "if second < 10.0" "if second <= 10.0"
+try "$c OCM" src/ccsds/ocm.rs "is_none_or(|f| !matches!(f.kind, Orbit | Spacecraft))" "is_some_and(|f| !matches!(f.kind, Orbit | Spacecraft))"
 try "$c ACM" src/ccsds/acm.rs "push_value(&mut out.text, v / scale)" "push_value(&mut out.text, v * (1.0 / scale))"
 try "$c NDM" src/ccsds/ndm.rs "self.messages.iter().try_for_each(" "self.messages.iter().rev().try_for_each("
 exit $missed
