@@ -1,6 +1,7 @@
 package org.orekit.rust;
 
 import java.lang.foreign.*;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.*;
 import java.nio.file.Path;
 import java.util.*;
@@ -140,12 +141,16 @@ public final class EarthFramesParity {
         return dates.subList(0, n);
     }
 
+    /** By the only constructor that takes these, as Java lists constructors in any order. */
     private static TransformProvider make(String kind, Object... args) throws Exception {
-        for (Constructor<?> c : Class.forName("org.orekit.frames." + kind).getDeclaredConstructors()) if (c.getParameterCount() == 3) {
-            c.setAccessible(true);
-            return (TransformProvider) c.newInstance(args);
-        }
-        throw new IllegalStateException(kind);
+        List<Constructor<?>> fit = Arrays.stream(Class.forName("org.orekit.frames." + kind).getDeclaredConstructors()).filter(c -> takes(c.getParameterTypes(), args)).toList();
+        if (fit.size() != 1) throw new IllegalStateException(kind + ": " + fit.size() + " constructors take " + Arrays.toString(args) + ": " + fit);
+        fit.getFirst().setAccessible(true);
+        return (TransformProvider) fit.getFirst().newInstance(args);
+    }
+
+    private static boolean takes(Class<?>[] types, Object[] args) {
+        return types.length == args.length && IntStream.range(0, args.length).allMatch(i -> args[i] == null ? !types[i].isPrimitive() : MethodType.methodType(types[i]).wrap().returnType().isInstance(args[i]));
     }
 
     /** Orekit offers frames without corrections for 1996 only, but has the parts for the others. */
