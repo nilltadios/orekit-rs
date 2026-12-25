@@ -3,6 +3,7 @@ use super::Context;
 use crate::frames::Spin;
 use crate::gnss::{clocks, glonass, propagate, Broadcast, Messages, StateMessage, System};
 use crate::math::{Rotation, Vector3};
+use crate::reading::Reading;
 use crate::time::{Date, Epoch, Scale};
 use std::slice;
 
@@ -11,15 +12,17 @@ const LAST_MESSAGE: i32 = 10;
 
 /// Reads a file; `format` is 0 for RINEX navigation files, 1 for YUMA and 2 for SEM almanacs. `rollover`, in days since 2000-01-01, says how to read week numbers below one cycle; `i32::MIN`
 /// stands for the last day of the Earth orientation data. On failure returns null and writes the reason, cut to `room` bytes and
-/// followed by a zero, to `reason`.
+/// followed by a zero, to `reason`. `how` says how to read and takes the problems, null to read strictly.
 /// # Safety
 /// `text` must point to `len` bytes and `reason` to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_gnss_read(ctx: &Context, format: i32, text: *const u8, len: usize, rollover: i32, reason: *mut u8, room: usize) -> *mut Messages {
+pub unsafe extern "C" fn orekit_rs_gnss_read(ctx: &Context, format: i32, text: *const u8, len: usize, rollover: i32, reason: *mut u8, room: usize, how: Option<&mut Reading>) -> *mut Messages {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
     let utc = &ctx.earth.utc;
     let rollover = if rollover == i32::MIN { last_day(ctx) } else { Some(rollover) };
-    match match format { 0 => Messages::rinex(&text, utc, rollover), 1 => Messages::yuma(&text, rollover), _ => Messages::sem(&text, rollover) } {
+    match match format { 0 => Messages::rinex(&text, utc, rollover), 1 => Messages::read_yuma(&text, rollover, how), _ => Messages::read_sem(&text, rollover, how) } {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => {
             let reason = unsafe { slice::from_raw_parts_mut(reason, room) };

@@ -1,9 +1,9 @@
 //! ANTEX files: phase centers of satellite and receiver antennas, and how they vary with direction.
 //!
-//! Follows Orekit's reader in what it accepts and in every value. These files are refused, although Orekit reads them, because data would
-//! be lost or made up without a message: those that end within an antenna, antennas and frequencies that are not finished or given
-//! twice, two antennas of a satellite from the same date, frequencies without phase center or with missing directions, and anything outside an
-//! antenna.
+//! Follows Orekit's reader in what it accepts and in every value. Data would be lost or made up without a message in these files, which are refused, or read like
+//! Orekit with [`AntennaFile::read`]: those that end within an antenna, antennas and frequencies that are not finished or given twice, two antennas of a satellite from the
+//! same date, frequencies without phase center or with missing directions, and anything outside an antenna. Refused either way, although Orekit reads them:
+//! numbers of satellites beyond 32,767, and more directions than such a file can have (10 million, and one more for each byte).
 //!
 //! An antenna is found by its time of validity. Orekit instead gives the last antenna added after some date, also when that is not valid any
 //! more, and a wrong one if the file is not in the order of time (finding F66).
@@ -11,6 +11,7 @@ use super::header::{as_java, letter, FileScale, Row};
 use super::{Lines, Records, SatId};
 use crate::math::fast::{normalize_angle, to_radians};
 use crate::math::Vector3;
+use crate::reading::{Noted, Reading};
 use crate::time::{DateTime, Epoch, TimeOffset};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -46,7 +47,7 @@ pub struct Pattern {
 
 /// Variations (m) by zenith or nadir angle, and by azimuth if there is more than one row. Angles in radians.
 #[derive(Clone, Debug)]
-pub struct Variations { start: f64, step: f64, azimuth_step: f64, columns: usize, values: Vec<f64> }
+pub struct Variations { start: f64, step: f64, azimuth_step: Option<f64>, columns: usize, values: Vec<f64> }
 
 #[derive(Clone, Debug, Default)]
 pub struct AntennaFile { pub antennas: Vec<Antenna> }
@@ -60,16 +61,16 @@ impl Pattern {
 
 impl Variations {
     /// The same for all azimuths: `values` at the angle `start` from the z axis and then after each `step`.
-    pub fn by_angle(start: f64, step: f64, values: Vec<f64>) -> Self { Self { start, step, azimuth_step: f64::NAN, columns: values.len(), values } }
+    pub fn by_angle(start: f64, step: f64, values: Vec<f64>) -> Self { Self { start, step, azimuth_step: None, columns: values.len(), values } }
 
     /// With such a row of `columns` values for the azimuth 0 and then after each `azimuth_step`, counted from the x axis to the y axis, up to the full turn.
-    pub fn by_direction(start: f64, step: f64, azimuth_step: f64, columns: usize, values: Vec<f64>) -> Self { Self { start, step, azimuth_step, columns, values } }
+    pub fn by_direction(start: f64, step: f64, azimuth_step: f64, columns: usize, values: Vec<f64>) -> Self { Self { start, step, azimuth_step: Some(azimuth_step), columns, values } }
 
     /// Correction (m) of the distance to a source in some direction, in the frame of the antenna, which is east, north and up for a receiver. None if the direction is zero or there is a single angle.
     pub fn at(&self, direction: Vector3) -> Option<f64> {
         let v = self;
-        // all zero
-        if v.values.is_empty() { return Some(0.0); }
+        // all zero, or a table without angles
+        if v.values.is_empty() { return if v.azimuth_step.is_none() { Some(0.0) } else { None }; }
         if direction.norm() == 0.0 { return None; }
         let (polar, azimuth) = (FRAC_PI_2 - direction.delta(), direction.alpha());
         let index = |x: f64, n: usize| (x.floor() as i32).min(n as i32 - 2).max(0) as usize;
@@ -81,28 +82,29 @@ impl Variations {
             Some(((polar - below) * row.get(j + 1)? + (above - polar) * row[j]) / v.step)
         };
         let rows = v.values.len() / v.columns;
-        if v.azimuth_step.is_nan() { return row(0); }
+        let Some(azimuth_step) = v.azimuth_step else { return row(0) };
         let azimuth = normalize_angle(azimuth, PI);
-        let i = index(azimuth / v.azimuth_step, rows);
+        let i = index(azimuth / azimuth_step, rows);
         if i + 1 >= rows { return None; }
-        let before = i as f64 * v.azimuth_step;
-        let after = before + v.azimuth_step;
+        let before = i as f64 * azimuth_step;
+        let after = before + azimuth_step;
         let (low, high) = (row(i)?, row(i + 1)?);
-        Some(((azimuth - before) * high + (after - azimuth) * low) / v.azimuth_step)
+        Some(((azimuth - before) * high + (after - azimuth) * low) / azimuth_step)
     }
 }
 
 impl AntennaFile {
-    pub fn parse(text: &str) -> Result<Self, String> {
-        let mut reader = Reader::default();
-        for (i, raw) in Lines(text).enumerate() {
-            reader.line(raw).ok_or_else(|| {
-                let why = if reader.why.is_empty() { String::new() } else { format!(" ({})", reader.why) };
-                format!("cannot read ANTEX line {}{why}: {raw}", i + 1)
-            })?;
+    pub fn parse(text: &str) -> Result<Self, String> { Self::read(text, &mut Reading::strict()) }
+
+    /// Reads a file strictly or like Orekit, see [`crate::reading`].
+    pub fn read(text: &str, how: &mut Reading) -> Result<Self, String> {
+        let mut reader = Reader { how, line: 0, left: 10_000_000 + text.len(), open: false, draft: Draft::default(), pools: Vec::new(), antennas: Vec::new() };
+        for raw in Lines(text) {
+            reader.line += 1;
+            if reader.line(raw).is_err() { return Err(format!("cannot read ANTEX line {}{}: {raw}", reader.line, reader.how.why())); }
         }
-        if reader.antenna.is_some() { return Err("the ANTEX file ends within an antenna".into()); }
-        Ok(Self { antennas: reader.antennas })
+        if reader.open && reader.note("the file ends within an antenna").is_err() { return Err("the ANTEX file ends within an antenna".into()); }
+        Ok(reader.finish())
     }
 
     /// The antenna of a satellite at a date; if there are several, the one with the latest start.
@@ -133,157 +135,234 @@ impl AntennaFile {
     }
 }
 
-/// The antenna being read, and the frequency within it.
-struct Draft { kind: Option<String>, sinex_code: String, serial: String, satellite: Option<(SatId, i32, String)>, times: [Epoch; 2], polar: [f64; 3], azimuth_step: f64,
-    patterns: Option<Vec<Pattern>>, frequency: Option<Frequency>, errors: bool }
+/// The antenna being read, and the frequency within it. As in Orekit, each line only sets what it is about, whatever was read before.
+struct Draft {
+    kind: Option<String>,
+    sinex_code: String,
+    serial: String,
+    for_satellite: bool,
+    satellite: Option<(SatId, i32, String)>,
+    times: [Epoch; 2],
+    polar: [f64; 3],
+    azimuth_step: f64,
+    /// Which of the lists of patterns it has.
+    pool: Option<usize>,
+    signal: Option<&'static str>,
+    center: [f64; 3],
+    /// The variations without azimuth.
+    single: Vec<f64>,
+    table: Option<Table>,
+    in_frequency: bool,
+    in_errors: bool,
+    /// Whether the frequency has its phase center, and its variations without azimuth.
+    given: [bool; 2],
+}
 
-struct Frequency { signal: String, center: Option<[f64; 3]>, columns: usize, values: Vec<f64>, /** Rows not read yet. */ missing: Vec<bool>, by_azimuth: bool }
+/// Variations by azimuth, and which rows were given.
+struct Table { columns: usize, values: Vec<f64>, given: Vec<bool> }
 
-#[derive(Default)]
-struct Reader { antennas: Vec<Antenna>, antenna: Option<Draft>, /** Why a file was refused, if Orekit reads it. */ why: &'static str }
+impl Default for Draft {
+    fn default() -> Self {
+        Self { kind: None, sinex_code: String::new(), serial: String::new(), for_satellite: false, satellite: None, times: [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY)],
+            polar: [f64::NAN; 3], azimuth_step: f64::NAN, pool: None, signal: None, center: [0.0; 3], single: Vec::new(), table: None, in_frequency: false, in_errors: false, given: [false; 2] }
+    }
+}
+
+struct Reader<'a> {
+    how: &'a mut Reading,
+    line: u32,
+    /// How many more directions there may be, so that a short file cannot ask for any amount of memory.
+    left: usize,
+    /// Between the start and the end of an antenna.
+    open: bool,
+    draft: Draft,
+    /// Patterns, in lists that two antennas share if the second one does not have a start.
+    pools: Vec<Vec<Pattern>>,
+    antennas: Vec<(Antenna, Option<usize>)>,
+}
+
+/// Fails if Orekit refuses the line too, or at the problem noted last.
+type Outcome<T> = Result<T, Noted>;
 
 /// Fields must not be blank here.
-fn real(row: &Row, start: usize, width: usize) -> Option<f64> { as_java(row.text(start, width)) }
-fn integer(row: &Row, start: usize, width: usize) -> Option<i32> { row.text(start, width).parse().ok() }
+fn real(row: &Row, start: usize, width: usize) -> Outcome<f64> { as_java(row.text(start, width)).ok_or(Noted) }
+fn integer(row: &Row, start: usize, width: usize) -> Outcome<i32> { row.text(start, width).parse().or(Err(Noted)) }
 
 /// Rounds halves up, as Java does.
 fn round(x: f64) -> i32 { (x + 0.5).floor() as i64 as i32 }
 
-impl Reader {
-    fn line(&mut self, raw: &str) -> Option<()> {
+impl Reader<'_> {
+    fn note(&mut self, what: &'static str) -> Outcome<()> { self.how.note(self.line, what) }
+
+    fn line(&mut self, raw: &str) -> Outcome<()> {
         let row = &Row::new(raw);
-        let label = row.label(60)?;
+        let label = row.label(60).ok_or(Noted)?;
         match label {
-            "COMMENT" | "PCV TYPE / REFANT" | "END OF HEADER" | "METH / BY / # / DATE" => return Some(()),
-            "ANTEX VERSION / SYST" => return ((real(row, 0, 8)? - 1.4).abs() <= 0.001 && letter(row.text(20, 1)).is_some()).then_some(()),
+            "COMMENT" | "PCV TYPE / REFANT" | "END OF HEADER" | "METH / BY / # / DATE" => return Ok(()),
+            "ANTEX VERSION / SYST" => return if (real(row, 0, 8)? - 1.4).abs() <= 0.001 && letter(row.text(20, 1)).is_some() { Ok(()) } else { Err(Noted) },
             "START OF ANTENNA" => {
-                if self.antenna.is_some() { return self.refuse("an unfinished antenna"); }
-                self.antenna = Some(Draft { kind: None, sinex_code: String::new(), serial: String::new(), satellite: None, polar: [f64::NAN; 3], azimuth_step: f64::NAN,
-                    times: [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY)], patterns: None, frequency: None, errors: false });
-                return Some(());
+                if self.open { self.note("an unfinished antenna")?; }
+                (self.draft, self.open) = (Draft::default(), true);
+                return Ok(());
             }
             _ => {}
         }
-        let Some(antenna) = &mut self.antenna else { return self.refuse("outside an antenna") };
-        let done = label == "END OF ANTENNA";
-        if let Err(why) = if done { antenna.check() } else { antenna.line(row, label) } { self.why = why; return None; }
-        if done {
-            let antenna = self.antenna.take()?.finish()?;
-            let start = |a: &Antenna| match &a.owner { Owner::Satellite(s) => Some((s.satellite, s.from)), Owner::Receiver(_) => None };
-            if start(&antenna).is_some_and(|s| self.antennas.iter().any(|a| start(a) == Some(s))) { return self.refuse("two antennas of a satellite from the same date"); }
-            self.antennas.push(antenna);
-        }
-        Some(())
-    }
-
-    fn refuse<T>(&mut self, why: &'static str) -> Option<T> { self.why = why; None }
-}
-
-/// Without a reason if Orekit refuses the line too.
-type Outcome<T> = Result<T, &'static str>;
-const SAME: &str = "";
-
-impl Draft {
-    fn line(&mut self, row: &Row, label: &str) -> Outcome<()> {
-        let angle = |start| real(row, start, 6).map(to_radians).ok_or(SAME);
+        if !self.open { self.note("outside an antenna")?; }
+        let angle = |start| real(row, start, 6).map(to_radians);
+        let draft = &mut self.draft;
         match label {
-            "TYPE / SERIAL NO" => {
-                if self.kind.is_some() { return Err("two types of an antenna"); }
-                let kind = row.words(0, 20);
-                if SATELLITES.contains(&kind.as_str()) {
-                    let code = row.text(20, 20);
-                    self.satellite = Some((SatId::parse(code).filter(|s| s.system != b'M').ok_or(SAME)?, integer(row, 41, 9).ok_or(SAME)?, row.words(50, 10)));
-                } else { self.serial = row.words(20, 20); }
-                self.kind = Some(kind);
-            }
-            "DAZI" => self.azimuth_step = angle(2)?,
-            "ZEN1 / ZEN2 / DZEN" => self.polar = [angle(2)?, angle(8)?, angle(14)?],
+            "TYPE / SERIAL NO" => self.kind(row)?,
+            "DAZI" => draft.azimuth_step = angle(2)?,
+            "ZEN1 / ZEN2 / DZEN" => draft.polar = [angle(2)?, angle(8)?, angle(14)?],
             "# OF FREQUENCIES" => {
-                if integer(row, 0, 6).ok_or(SAME)? < 0 { return Err(SAME); }
-                if self.patterns.replace(Vec::new()).is_some_and(|p| !p.is_empty()) { return Err("lost frequencies"); }
+                if integer(row, 0, 6)? < 0 { return Err(Noted); }
+                if draft.pool.is_some_and(|p| !self.pools[p].is_empty()) { self.note("lost frequencies")?; }
+                self.draft.pool = Some(self.pools.len());
+                self.pools.push(Vec::new());
             }
-            "VALID FROM" => self.times[0] = date(row).ok_or(SAME)?,
-            "VALID UNTIL" => self.times[1] = date(row).ok_or(SAME)?,
-            "SINEX CODE" => self.sinex_code = row.words(0, 10),
+            "VALID FROM" => draft.times[0] = date(row)?,
+            "VALID UNTIL" => draft.times[1] = date(row)?,
+            "SINEX CODE" => draft.sinex_code = row.words(0, 10),
             "START OF FREQUENCY" => self.start(row)?,
-            "NORTH / EAST / UP" => if !self.errors {
-                let mm = |start| real(row, start, 10).map(|x| x * MM).ok_or(SAME);
-                let center = [mm(0)?, mm(10)?, mm(20)?];
-                self.frequency.as_mut().ok_or("a phase center outside a frequency")?.center = Some(center);
+            "NORTH / EAST / UP" => if !draft.in_errors {
+                draft.center = [real(row, 0, 10)? * MM, real(row, 10, 10)? * MM, real(row, 20, 10)? * MM];
+                draft.given[0] = true;
+                if !draft.in_frequency { self.note("a phase center outside a frequency")?; }
             },
             "END OF FREQUENCY" => self.end(row)?,
-            "START OF FREQ RMS" => self.errors = true,
-            "END OF FREQ RMS" => self.errors = false,
-            _ if self.frequency.is_some() => self.values(row)?,
-            _ => if !self.errors { return Err(SAME); }
+            "START OF FREQ RMS" => draft.in_errors = true,
+            "END OF FREQ RMS" => draft.in_errors = false,
+            "END OF ANTENNA" => self.finish_antenna()?,
+            _ if draft.in_frequency => draft.values(row)?,
+            _ => if !draft.in_errors { return Err(Noted); }
         }
+        Ok(())
+    }
+
+    fn kind(&mut self, row: &Row) -> Outcome<()> {
+        if self.draft.kind.is_some() { self.note("two types of an antenna")?; }
+        let kind = row.words(0, 20);
+        let (code, serial) = (row.text(20, 20), row.words(20, 20));
+        if !SATELLITES.contains(&kind.as_str()) { self.draft.serial = serial; }
+        else {
+            self.draft.for_satellite = true;
+            // without a system that exists, a satellite named before stays
+            if letter(code).is_none() { self.note("no satellite")?; self.draft.serial = serial; }
+            else { self.draft.satellite = Some((SatId::parse(code).filter(|s| s.system != b'M').ok_or(Noted)?, integer(row, 41, 9)?, row.words(50, 10))); }
+        }
+        self.draft.kind = Some(kind);
         Ok(())
     }
 
     fn start(&mut self, row: &Row) -> Outcome<()> {
-        let signal = row.text(3, 3);
-        if !SIGNALS.split(' ').any(|s| s == signal) { return Err(SAME); }
-        if self.errors { return Err("unfinished errors of a frequency"); }
-        if self.frequency.is_some() { return Err("an unfinished frequency"); }
-        let columns = 1 + round((self.polar[1] - self.polar[0]) / self.polar[2]) as i64;
-        let by_azimuth = self.azimuth_step > 0.001;
-        let rows = if by_azimuth { 1 + round(2.0 * PI / self.azimuth_step) as i64 } else { 1 };
-        if columns < 0 { return Err(SAME); }
-        if self.polar[2].is_nan() || columns == 0 || columns.saturating_mul(rows) > MOST as i64 { return Err("a frequency without a list of angles"); }
-        let (columns, rows) = (columns as usize, rows as usize);
-        self.frequency = Some(Frequency { signal: signal.into(), center: None, columns, values: vec![0.0; rows * columns], missing: vec![true; rows], by_azimuth });
-        Ok(())
-    }
-
-    /// Variations for one azimuth, or without any.
-    fn values(&mut self, row: &Row) -> Outcome<()> {
-        let f = self.frequency.as_mut().ok_or(SAME)?;
-        let words = || row.plain.split(|c: char| c.is_ascii_whitespace() || c == '\x0b').filter(|w| !w.is_empty());
-        if words().count() != f.columns + 1 { return Err(SAME); }
-        let first = words().next().ok_or(SAME)?;
-        let rows = f.missing.len();
-        if first == "NOAZI" && f.by_azimuth { return if words().skip(1).all(|w| as_java(w).is_some()) { Ok(()) } else { Err(SAME) }; }
-        let k = if first == "NOAZI" { 0 } else {
-            let azimuth = as_java(first).filter(|_| f.by_azimuth).ok_or(SAME)?;
-            let k = round(to_radians((if azimuth <= 90.0 { 90.0 } else { 450.0 }) - azimuth) / self.azimuth_step);
-            usize::try_from(k).ok().filter(|&k| k < rows).ok_or(SAME)?
-        };
-        for (v, word) in f.values[k * f.columns..].iter_mut().zip(words().skip(1)) { *v = as_java(word).ok_or(SAME)? * MM; }
-        f.missing[k] = false;
-        if k == 0 && f.by_azimuth { f.values.copy_within(..f.columns, (rows - 1) * f.columns); f.missing[rows - 1] = false; }
+        let name = row.text(3, 3);
+        let signal = SIGNALS.split(' ').find(|s| *s == name).ok_or(Noted)?;
+        if self.draft.in_errors { self.note("unfinished errors of a frequency")?; }
+        if self.draft.in_frequency { self.note("an unfinished frequency")?; }
+        let draft = &mut self.draft;
+        let columns = round((draft.polar[1] - draft.polar[0]) / draft.polar[2]).wrapping_add(1);
+        let by_azimuth = draft.azimuth_step > 0.001;
+        let rows = if by_azimuth { round(2.0 * PI / draft.azimuth_step) as usize + 1 } else { 1 };
+        let columns = usize::try_from(columns).or(Err(Noted))?;
+        let nothing = columns == 0 || draft.polar[2].is_nan();
+        let directions = columns.saturating_mul(rows);
+        self.left = self.left.checked_sub(directions).ok_or_else(|| self.how.refuse(self.line, "more directions than such a file can have"))?;
+        if directions > MOST { self.note("a frequency with too many directions")?; }
+        let draft = &mut self.draft;
+        draft.signal = Some(signal);
+        draft.single = vec![0.0; columns];
+        draft.in_frequency = true;
+        draft.given = [false; 2];
+        if by_azimuth { draft.table = Some(Table { columns, values: vec![0.0; rows * columns], given: vec![false; rows] }); }
+        if nothing { self.note("a frequency without a list of angles")?; }
         Ok(())
     }
 
     fn end(&mut self, row: &Row) -> Outcome<()> {
-        let f = self.frequency.take().filter(|f| f.signal == row.text(3, 3)).ok_or(SAME)?;
-        let patterns = self.patterns.as_mut().ok_or(SAME)?;
-        if patterns.iter().any(|p| p.signal == f.signal) { return Err("a frequency given twice"); }
-        if f.missing.contains(&true) { return Err("a frequency with missing directions"); }
-        let center = f.center.ok_or("a frequency without phase center")?;
-        let zero = !f.by_azimuth && f.values.iter().all(|&v| v == 0.0);
-        let variations = Variations { start: self.polar[0], step: self.polar[2], azimuth_step: if f.by_azimuth { self.azimuth_step } else { f64::NAN }, columns: f.columns,
-            values: if zero { Vec::new() } else { f.values } };
-        patterns.push(Pattern { signal: f.signal, center, variations });
-        Ok(())
-    }
-
-    fn check(&self) -> Outcome<()> {
-        if self.frequency.is_some() || self.errors { return Err("an unfinished frequency"); }
-        if self.kind.is_none() { return Err("an antenna without type"); }
-        if self.patterns.is_none() { return Err("an antenna without frequencies"); }
-        Ok(())
-    }
-
-    fn finish(self) -> Option<Antenna> {
-        let owner = match self.satellite {
-            Some((satellite, code, cospar)) => Owner::Satellite(SatelliteAntenna { satellite, code, cospar, from: self.times[0], until: self.times[1] }),
-            None => Owner::Receiver(self.serial),
+        let draft = &mut self.draft;
+        let signal = draft.signal.take().filter(|s| *s == row.text(3, 3)).ok_or(Noted)?;
+        let pool = draft.pool.ok_or(Noted)?;
+        let (single, table) = (std::mem::take(&mut draft.single), draft.table.take());
+        draft.in_frequency = false;
+        let ([start, _, step], center, azimuth_step) = (draft.polar, draft.center, Some(draft.azimuth_step));
+        let missing = match &table { Some(t) => t.given.contains(&false), None => !draft.given[1] };
+        if !std::mem::take(&mut draft.given[0]) { self.note("a frequency without phase center")?; }
+        if missing { self.note("a frequency with missing directions")?; }
+        let variations = match table {
+            Some(Table { columns, values, .. }) => Variations { start, step, azimuth_step, columns, values },
+            None => Variations { start, step, azimuth_step: None, columns: single.len(), values: if single.iter().all(|&v| v == 0.0) { Vec::new() } else { single } },
         };
-        Some(Antenna { kind: self.kind?, sinex_code: self.sinex_code, owner, patterns: self.patterns? })
+        let pattern = Pattern { signal: signal.into(), center, variations };
+        if let Some(i) = self.pools[pool].iter().position(|p| p.signal == signal) { self.note("a frequency given twice")?; self.pools[pool][i] = pattern; }
+        else { self.pools[pool].push(pattern); }
+        Ok(())
+    }
+
+    fn finish_antenna(&mut self) -> Outcome<()> {
+        if self.draft.in_frequency || self.draft.in_errors { self.note("an unfinished frequency")?; }
+        if self.draft.kind.is_none() { self.note("an antenna without type")?; }
+        if self.draft.pool.is_none() { self.note("an antenna without frequencies")?; }
+        self.open = false;
+        let d = &self.draft;
+        let owner = if d.for_satellite {
+            let (satellite, code, cospar) = d.satellite.clone().ok_or(Noted)?;
+            Owner::Satellite(SatelliteAntenna { satellite, code, cospar, from: d.times[0], until: d.times[1] })
+        } else { Owner::Receiver(d.serial.clone()) };
+        let antenna = Antenna { kind: d.kind.clone().unwrap_or_default(), sinex_code: d.sinex_code.clone(), owner, patterns: Vec::new() };
+        let pool = d.pool;
+        if let Owner::Satellite(new) = &antenna.owner {
+            let mut others = self.antennas.iter().enumerate().filter(|(_, (a, _))| matches!(&a.owner, Owner::Satellite(s) if s.satellite == new.satellite));
+            let start = |a: &Antenna| matches!(&a.owner, Owner::Satellite(s) if s.from == new.from);
+            // Orekit lets the first one hold also before its start, so that another one does not take its place
+            let first = others.next().map(|(_, (a, _))| start(a));
+            let same = others.find(|(_, (a, _))| start(a)).map(|(i, _)| i);
+            if first == Some(true) || same.is_some() { self.note("two antennas of a satellite from the same date")?; }
+            if let Some(i) = same { self.antennas.remove(i); }
+        }
+        self.antennas.push((antenna, pool));
+        Ok(())
+    }
+
+    fn finish(mut self) -> AntennaFile {
+        let mut antennas = Vec::with_capacity(self.antennas.len());
+        let mut left = self.antennas.into_iter().peekable();
+        while let Some((mut antenna, pool)) = left.next() {
+            let shared = left.peek().is_some_and(|next| next.1 == pool);
+            if let Some(pool) = pool { antenna.patterns = if shared { self.pools[pool].clone() } else { std::mem::take(&mut self.pools[pool]) }; }
+            antennas.push(antenna);
+        }
+        AntennaFile { antennas }
     }
 }
 
-fn date(row: &Row) -> Option<Epoch> {
+impl Draft {
+    /// Variations for one azimuth, or without any.
+    fn values(&mut self, row: &Row) -> Outcome<()> {
+        let words = || row.plain.split(|c: char| c.is_ascii_whitespace() || c == '\x0b').filter(|w| !w.is_empty());
+        if words().count() != self.single.len() + 1 { return Err(Noted); }
+        let first = words().next().ok_or(Noted)?;
+        if first == "NOAZI" {
+            for (v, word) in self.single.iter_mut().zip(words().skip(1)) { *v = as_java(word).ok_or(Noted)? * MM; }
+            self.given[1] = true;
+            return Ok(());
+        }
+        let azimuth = as_java(first).ok_or(Noted)?;
+        let table = self.table.as_mut().ok_or(Noted)?;
+        let k = usize::try_from(round(to_radians((if azimuth <= 90.0 { 90.0 } else { 450.0 }) - azimuth) / self.azimuth_step)).or(Err(Noted))?;
+        *table.given.get_mut(k).ok_or(Noted)? = true;
+        // the table may be that of an unfinished frequency with other angles
+        if table.columns > self.single.len() { return Err(Noted); }
+        for (v, word) in table.values[k * table.columns..][..table.columns].iter_mut().zip(words().skip(1)) { *v = as_java(word).ok_or(Noted)? * MM; }
+        if k == 0 {
+            let last = table.given.len() - 1;
+            table.values.copy_within(..table.columns, last * table.columns);
+            table.given[last] = true;
+        }
+        Ok(())
+    }
+}
+
+fn date(row: &Row) -> Outcome<Epoch> {
     let i = |k: usize| integer(row, 6 * k, 6);
-    FileScale::Gps.epoch(&DateTime::new(i(0)?, i(1)?, i(2)?, i(3)?, i(4)?, real(row, 30, 13)?)?)
+    DateTime::new(i(0)?, i(1)?, i(2)?, i(3)?, i(4)?, real(row, 30, 13)?).and_then(|d| FileScale::Gps.epoch(&d)).ok_or(Noted)
 }

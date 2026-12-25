@@ -160,7 +160,7 @@ Observation types, satellite systems and time scales of a program have names of 
 for writing navigation files, which Orekit can take from a function too, are those of the format. Event records in observation files are listed, but changes of the header in them have no
 effect, neither in Orekit nor here, and they are not written. Orekit gives nothing of the navigation messages L1OC and L3OC of GLONASS, so there is nothing of them here.
 A navigation file that ends within a message gives that message with values that Orekit makes up (F32); `Messages::unfinished` tells.
-Other files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
+Damaged and unfinished GNSS files (ANTEX, RINEX observations and clocks, Hatanaka compression, SINEX, biases, YUMA, SEM) that Orekit reads while losing or inventing data are refused by `parse`; `read` with `Reading::like_orekit()` gives the data that Orekit gives, and a list of what is wrong (table in `docs/PORTING.md`).
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
 Integer ambiguities are fixed at values, not in the parameters of an estimation, which has none; other orders of candidates than by distance are missing. The client of casters (NTRIP) and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
 Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (F101 to F103 and F106 to F109).
@@ -168,7 +168,7 @@ Smoothers give smoothed ranges, not the histories of their filters. All of these
 Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (F139 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
 and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit skips a table, and gravity files in SHM format with two tables. Ways through points are Earth-fixed, and trends start their fit from given coefficients.
 
-Earth orientation from SINEX: files without the pole, the length of day or UT1-UTC are refused (Orekit takes 0). With several estimates the last day is wrong, as in Orekit (F205 in `docs/UPSTREAM-FINDINGS.md`). Several bias files read as one must have the same time system. SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused.
+Earth orientation from SINEX: files without the pole, the length of day or UT1-UTC are refused (Orekit takes 0). With several estimates the last day is wrong, as in Orekit (F205 in `docs/UPSTREAM-FINDINGS.md`). Several bias files read as one must have the same time system, or be read like Orekit. SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused.
 
 Files with data are searched for in folders, archives and single files, not on the class path or a network. Where Orekit skips a damaged file or archive because it found others, Rust gives an error.
 Joined clock files lose data as in Orekit: of those that start at the same date only the first given is used, and where files overlap, lines of both are kept but one, so that the clock has no value next to dates that come twice (F220 in the part on units, times and compressed files in `docs/UPSTREAM-FINDINGS.md`).

@@ -10,6 +10,7 @@ mod leaps;
 mod offset;
 mod scales;
 mod spans;
+mod timeline;
 mod unit;
 pub use calendar::{Date, DateTime};
 pub use clock_scales::{ClockScale, SatelliteClock};
@@ -20,6 +21,7 @@ pub use interpolation::{time_parameter, Dated, Interpolation, Paired, Stamped};
 pub use offset::TimeOffset;
 pub use scales::{Leap, Scale, Utc};
 pub use spans::FieldSpans;
+pub use timeline::Timeline;
 pub use unit::Unit;
 
 pub const JULIAN_DAY: f64 = 86400.0;
@@ -36,6 +38,12 @@ impl Epoch {
     /// 2000-01-01T12:00:00 TAI, the origin of the internal count.
     pub const J2000_TAI: Self = Self(TimeOffset::ZERO);
     pub const J2000: Self = Self(TimeOffset::new(-33, 816_000_000_000_000_000));
+
+    pub const PAST_INFINITY: Self = Self(TimeOffset::NEG_INFINITY);
+    pub const FUTURE_INFINITY: Self = Self(TimeOffset::POS_INFINITY);
+
+    /// For sorting as in Orekit, where a date that is not a number is the greatest.
+    pub fn chronological(self) -> (bool, Self) { (self.0.is_nan(), self) }
 
     #[inline] pub fn shifted(self, dt: f64) -> Self { Self(self.0 + TimeOffset::from_f64(dt)) }
     #[inline] pub fn shifted_exact(self, dt: TimeOffset) -> Self { Self(self.0 + dt) }

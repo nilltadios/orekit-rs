@@ -49,17 +49,18 @@ public final class RustGnssFiles implements AutoCloseable {
     public enum Combination { GEOMETRY_FREE, IONOSPHERE_FREE, NARROW_LANE, WIDE_LANE, MELBOURNE_WUBBENA, PHASE_MINUS_CODE, GRAPHIC }
 
     private static final MethodHandle READ = Native.bind("orekit_rs_gnss_file_read",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_gnss_file_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle DESCRIBE = Native.bind("orekit_rs_gnss_file_describe", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_gnss_file_table", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS));
-    private static final MethodHandle HATANAKA = Native.bind("orekit_rs_hatanaka", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+    private static final MethodHandle HATANAKA = Native.bind("orekit_rs_hatanaka", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle OFFSETS = Native.bind("orekit_rs_clock_offsets",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle VARIATIONS = Native.bind("orekit_rs_antenna_variations",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FIND = Native.bind("orekit_rs_antenna_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_BYTE, JAVA_INT, JAVA_LONG, JAVA_LONG));
     private static final MethodHandle SINEX_FIND = Native.bind("orekit_rs_sinex_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG));
+    private static final MethodHandle CHANGES = Native.bind("orekit_rs_sinex_like_orekit", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle EOP = Native.bind("orekit_rs_context_sinex",
         FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle SPLICE = Native.bind("orekit_rs_clock_splice", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, JAVA_DOUBLE, ADDRESS, JAVA_LONG));
@@ -125,11 +126,14 @@ public final class RustGnssFiles implements AutoCloseable {
     public RustGnssFiles(RustContext context, Kind kind, byte[] file) throws IOException { this(context, kind, file, null); }
 
     /** Reads a file of observations or clocks with types and time scales of the program; {@code own} may be null. */
-    public RustGnssFiles(RustContext context, Kind kind, byte[] file, Definitions own) throws IOException {
+    public RustGnssFiles(RustContext context, Kind kind, byte[] file, Definitions own) throws IOException { this(context, kind, file, own, null); }
+
+    /** Reads a file as {@code how} says, which gets the problems; strictly if it is null. */
+    public RustGnssFiles(RustContext context, Kind kind, byte[] file, Definitions own, RustReading how) throws IOException {
         String reason = null;
         try (Arena local = Arena.ofConfined()) {
             MemorySegment text = local.allocate(400);
-            handle = (MemorySegment) READ.invokeExact(context.handle, kind.ordinal(), local.allocateFrom(JAVA_BYTE, file), (long) file.length, table(own, local), length(own), text, text.byteSize());
+            handle = (MemorySegment) READ.invokeExact(context.handle, kind.ordinal(), local.allocateFrom(JAVA_BYTE, file), (long) file.length, table(own, local), length(own), text, text.byteSize(), RustReading.handle(how));
             if (handle.address() == 0) reason = text.getString(0, StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (reason != null) { arena.close(); throw new IOException(reason); }
@@ -249,6 +253,37 @@ public final class RustGnssFiles implements AutoCloseable {
     /** Index among the {@code bias} records of a series of the one for a date, -1 if there is none. */
     public int findBias(int series, AbsoluteDate date) { return find(0, series, date); }
 
+    /** From this date on, Orekit gives the entry with this index, or none if it is -1. */
+    public record Change(AbsoluteDate date, int entry) { }
+
+    /** What Orekit gives at which dates, which can be other {@code eccentricity} records than those of {@link #findEccentricity}. */
+    public List<Change> orekitEccentricities(int station) { return changes(0, station); }
+
+    /** The same for the {@code antenna} records of {@link #findStationAntenna}. */
+    public List<Change> orekitStationAntennas(int station) { return changes(1, station); }
+
+    /** The same for the {@code bias} records of {@link #findBias}. */
+    public List<Change> orekitBiases(int series) { return changes(0, series); }
+
+    /** Negative attoseconds stand for a date that is no finite number. */
+    private static AbsoluteDate date(long seconds, long attos) {
+        if (attos >= 0) return new AbsoluteDate(new TimeOffset(seconds, attos));
+        return seconds == 0 ? new AbsoluteDate(TimeOffset.NaN) : seconds < 0 ? AbsoluteDate.PAST_INFINITY : AbsoluteDate.FUTURE_INFINITY;
+    }
+
+    private List<Change> changes(int table, int item) {
+        for (long room = 100; ; ) {
+            try (Arena local = Arena.ofConfined()) {
+                MemorySegment out = local.allocate(24 * room, 8);
+                long n = (long) CHANGES.invokeExact(handle, table, (long) item, out, room);
+                if (n > room) { room = n; continue; }
+                List<Change> all = new ArrayList<>();
+                for (long i = 0; i < n; i++) all.add(new Change(date(out.getAtIndex(JAVA_LONG, 3 * i), out.getAtIndex(JAVA_LONG, 3 * i + 1)), (int) out.getAtIndex(JAVA_LONG, 3 * i + 2)));
+                return all;
+            } catch (Throwable t) { throw new IllegalStateException(t); }
+        }
+    }
+
     private int find(int table, int item, AbsoluteDate date) {
         try { return (int) SINEX_FIND.invokeExact(handle, table, (long) item, date.getSeconds(), date.getAttoSeconds()); } catch (Throwable t) { throw new IllegalStateException(t); }
     }
@@ -293,12 +328,15 @@ public final class RustGnssFiles implements AutoCloseable {
     }
 
     /** The plain text of a Hatanaka compressed observation file. */
-    public static byte[] uncompress(byte[] file) throws IOException {
+    public static byte[] uncompress(byte[] file) throws IOException { return uncompress(file, null); }
+
+    /** The same, read as {@code how} says, or strictly if it is null. */
+    public static byte[] uncompress(byte[] file, RustReading how) throws IOException {
         for (long room = Math.max(400, 8L * file.length); ; ) {
             try (Arena local = Arena.ofConfined()) {
                 MemorySegment out = local.allocate(room);
                 long n;
-                try { n = (long) HATANAKA.invokeExact(local.allocateFrom(JAVA_BYTE, file), (long) file.length, out, room); } catch (Throwable t) { throw new IllegalStateException(t); }
+                try { n = (long) HATANAKA.invokeExact(local.allocateFrom(JAVA_BYTE, file), (long) file.length, out, room, RustReading.handle(how)); } catch (Throwable t) { throw new IllegalStateException(t); }
                 if (n < 0) throw new IOException(out.getString(0, StandardCharsets.UTF_8));
                 if (n <= room) return out.asSlice(0, n).toArray(JAVA_BYTE);
                 room = n;

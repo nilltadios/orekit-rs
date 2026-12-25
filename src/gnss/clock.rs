@@ -1,8 +1,8 @@
 //! RINEX clock files, versions 2.00 to 3.04: clocks of satellites and stations, and their interpolation.
 //!
-//! Follows Orekit's reader in what it accepts and in every value. These files are refused, although Orekit reads them, because data
-//! would be lost or made up without a message: those that end within the header or a clock, those with a negative number of values,
-//! none or more than six, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
+//! Follows Orekit's reader in what it accepts and in every value. Data would be lost or made up without a message in these files, which are refused, or read like
+//! Orekit with [`ClockFile::read`]: those that end within the header or a clock, those with a negative number of values or
+//! none, negative counts, dates without seconds, and reference clocks whose time ends before it starts.
 use super::custom::{Definitions, ScaleOf};
 use super::header::{letter, FileScale, Row};
 use super::observation::{applied, Applied, Join};
@@ -10,7 +10,8 @@ use super::rinex::{integer, number, text};
 use super::{Lines, ObsType, Program, Records, SatId};
 use crate::ephemeris::window;
 use crate::math::hermite::Hermite;
-use crate::time::{DateTime, Epoch, TimeOffset, Utc};
+use crate::reading::Reading;
+use crate::time::{Epoch, TimeOffset, Timeline, Utc};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -84,7 +85,7 @@ pub struct ClockLine {
     /// Index of the clock.
     pub clock: u32,
     pub kind: ClockKind,
-    /// Number of values, 1 to 6: bias (s), its sigma, rate, its sigma, acceleration (1/s) and its sigma.
+    /// Number of values, up to 6: bias (s), its sigma, rate, its sigma, acceleration (1/s) and its sigma.
     pub values: u8,
 }
 
@@ -107,19 +108,19 @@ impl ClockFile {
     pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_with(text, utc, None) }
 
     /// Reads a file whose types of observations and time system a program defines itself. The header has the names that the program gives them.
-    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, String> {
+    pub fn parse_with(text: &str, utc: &Utc, own: Option<&Definitions>) -> Result<Self, String> { Self::read(text, utc, own, &mut Reading::strict()) }
+
+    /// Reads a file strictly or like Orekit, see [`crate::reading`].
+    pub fn read(text: &str, utc: &Utc, own: Option<&Definitions>, how: &mut Reading) -> Result<Self, String> {
         let mut reader = Reader { own, ..Reader::new(utc) };
-        for (i, raw) in Lines(text).enumerate() {
-            reader.read(raw, i as u32 + 1).ok_or_else(|| {
-                let why = if reader.why.is_empty() { String::new() } else { format!(" ({})", reader.why) };
-                format!("cannot read RINEX clock line {}{why}: {raw}", i + 1)
-            })?;
+        for raw in Lines(text) {
+            reader.line += 1;
+            if reader.read(raw, how).is_none() { return Err(format!("cannot read RINEX clock line {}{}: {raw}", reader.line, how.why())); }
         }
-        match reader.state {
-            State::Data => Ok(reader.finish()),
-            State::More(_) => Err("the RINEX clock file ends within a clock".into()),
-            _ => Err("the RINEX clock file ends within its header".into()),
-        }
+        let what = match reader.state { State::Data => return Ok(reader.finish()), State::More(_) => "the file ends within a clock", _ => "the file ends within its header" };
+        if reader.note(how, what).is_none() { return Err(what.replace("the file", "the RINEX clock file")); }
+        if let State::More(_) = reader.state { reader.drop_line(); }
+        Ok(reader.finish())
     }
 
     /// Joins files into one with the clocks that all of them have, and the header of the earliest. At most `max_gap` seconds may be between two lines of a clock.
@@ -135,13 +136,14 @@ impl ClockFile {
         let first = sorted.first().ok_or("no clock files to join")?.1;
         let mut joined = Self { header: first.header.clone(), comments: first.comments.clone(), ..Self::default() };
         let header = &mut joined.header;
-        header.references.clear();
+        let mut references = Timeline::always(Vec::new());
         for (_, file) in &sorted {
             let spans = &file.header.references;
             for (i, (start, list)) in spans.iter().enumerate().filter(|s| !s.1.1.is_empty()) {
-                add_span(&mut header.references, *start, spans.get(i + 1).map_or(Epoch(TimeOffset::POS_INFINITY), |s| s.0), list.clone());
+                references.between(*start, spans.get(i + 1).map_or(Epoch::FUTURE_INFINITY, |s| s.0), list.clone());
             }
         }
+        header.references = given(references);
         let everywhere = |name: &str| sorted.iter().all(|f| f.1.find(name).is_some());
         header.stations.retain(|s| everywhere(&s.name));
         header.satellites.retain(|s| everywhere(&s.to_string()));
@@ -171,7 +173,7 @@ impl ClockFile {
         if times > 1 { self.lines.extend_from_within(start..); }
         let lines = start as u32..self.lines.len() as u32;
         self.order.extend(lines.clone());
-        self.order[start..].sort_by_key(|&i| self.lines[i as usize].date);
+        self.order[start..].sort_by_key(|&i| self.lines[i as usize].date.chronological());
         self.clocks.push(Clock { name: name.into(), lines });
         Ok(())
     }
@@ -182,7 +184,8 @@ impl ClockFile {
     /// line, after the last one, if there are too few, or if two of those used have the same date.
     pub fn offset(&self, clock: usize, samples: usize, date: Epoch) -> Option<[f64; 3]> {
         let range = &self.clocks.get(clock)?.lines;
-        let lines = window(&self.order[range.start as usize..range.end as usize], samples.max(1), date, |&i| self.lines[i as usize].date)?;
+        let (order, at) = (&self.order[range.start as usize..range.end as usize], |&i: &u32| self.lines[i as usize].date);
+        let lines = if date.0.is_nan() || at(order.last()?).0.is_nan() { unknown(order, samples.max(1), date, at)? } else { window(order, samples.max(1), date, at)? };
         match lines.len() {
             ..=5 => self.interpolate::<16>(lines, date),
             ..=21 => self.interpolate::<64>(lines, date),
@@ -202,7 +205,7 @@ impl ClockFile {
             let v = &self.values[line.start as usize..][..line.values as usize];
             let [rate, acceleration] = [2, 4].map(|k| v.get(k).copied().unwrap_or(f64::NAN));
             let rows = if rate.is_nan() { 1 } else if acceleration.is_nan() { 2 } else { 3 };
-            h.add(x, &[[v[0]], [rate], [0.5 * acceleration]][..rows]);
+            h.add(x, &[[v.first().copied().unwrap_or(0.0)], [rate], [0.5 * acceleration]][..rows]);
         }
         Some(h.at_zero::<3>().map(|[v]| v))
     }
@@ -238,8 +241,8 @@ impl ClockFile {
 enum State {
     Version,
     Header,
-    /// A list of observation types goes on, with this many.
-    Types(usize),
+    /// A list of observation types goes on.
+    Types,
     Data,
     /// This many values of a clock are to come.
     More(usize),
@@ -251,12 +254,13 @@ struct Reader<'a> {
     file: ClockFile,
     state: State,
     line: u32,
-    /// Why a file was refused, if Orekit reads it.
-    why: &'static str,
     scale: Option<FileScale<'a>>,
     system: u8,
-    /// Reference clocks not yet in the header, and their time.
+    /// Number of types to come of a list; one below zero, which is an error, stays.
+    types: i32,
+    /// Reference clocks not yet in the header, their time, and all others.
     references: Vec<Reference>,
+    all_references: Timeline<Vec<Reference>>,
     time: Option<(Epoch, Epoch)>,
     stations: i32,
     satellites: i32,
@@ -267,20 +271,22 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn new(utc: &'a Utc) -> Self {
-        Self { utc, own: None, file: ClockFile::default(), state: State::Version, line: 0, why: "", scale: None, system: 0, references: Vec::new(), time: None, stations: 0, satellites: 0,
-            clocks: HashMap::new(), previous: (String::new(), Epoch(TimeOffset::NAN)) }
+        let mut file = ClockFile::default();
+        file.header.version = f64::NAN;
+        Self { utc, own: None, file, state: State::Version, line: 0, scale: None, system: 0, types: 0, references: Vec::new(), all_references: Timeline::always(Vec::new()), time: None,
+            stations: 0, satellites: 0, clocks: HashMap::new(), previous: ("\n".into(), Epoch(TimeOffset::NAN)) }
     }
 
-    /// Refuses a file that Orekit reads.
-    fn refuse<T>(&mut self, why: &'static str) -> Option<T> { self.why = why; None }
+    /// Notes something that Orekit reads with a loss; `None` if that ends the reading.
+    fn note(&self, how: &mut Reading, what: &'static str) -> Option<()> { how.note(self.line, what).ok() }
 
-    fn read(&mut self, raw: &str, line: u32) -> Option<()> {
-        self.line = line;
+    fn read(&mut self, raw: &str, how: &mut Reading) -> Option<()> {
         self.state = match self.state {
             State::Version => self.version(&Row::new(raw))?,
-            State::Header => self.header(&Row::new(raw))?,
-            State::Types(n) => { let row = Row::new(raw); if row.label(self.label())? != "SYS / # / OBS TYPES" { return None; } self.types(&row, n)? }
-            State::Data => self.data(&Row::new(raw))?,
+            State::Header => self.header(&Row::new(raw), how)?,
+            State::Types => { let row = Row::new(raw); if row.label(self.label())? != "SYS / # / OBS TYPES" { return None; } self.types(&row)? }
+            State::Data => self.data(&Row::new(raw), how)?,
+            State::More(n) if n > 4 => return None,
             State::More(n) => self.values(&Row::new(raw).plain, if self.newest() { 3 } else { 0 }, n, 4)?,
         };
         Some(())
@@ -321,7 +327,7 @@ impl<'a> Reader<'a> {
         Some(())
     }
 
-    fn header(&mut self, row: &Row) -> Option<State> {
+    fn header(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         let (end, name, newest) = (self.label(), self.name(), self.newest());
         let h = &mut self.file.header;
         match row.label(end)? {
@@ -331,10 +337,10 @@ impl<'a> Reader<'a> {
             }
             "COMMENT" => self.file.comments.push((self.line, row.words(0, 60))),
             "SYS / # / OBS TYPES" => {
-                self.system = letter(row.text(0, 1))?;
-                let n = row.integer(3, 3)?;
-                if n < 0 { return self.refuse("a negative count"); }
-                return self.types(row, n as usize);
+                if self.types == 0 { (self.system, self.types) = (letter(row.text(0, 1))?, row.integer(3, 3)?); }
+                // Orekit ignores this list and all after it
+                if self.types < 0 { self.note(how, "a negative count")?; }
+                return self.types(row);
             }
             "TIME SYSTEM ID" => self.time_system(row.text(3, 3))?,
             "LEAP SECONDS" => h.leap_seconds[0] = row.integer(0, 6)?,
@@ -357,7 +363,7 @@ impl<'a> Reader<'a> {
             "STATION CLK REF" => h.external_reference = row.words(0, end),
             "ANALYSIS CENTER" => h.center = [row.words(0, 3), row.words(5, end - 5)],
             "# OF CLK REF" => {
-                self.add_references()?;
+                self.add_references(how)?;
                 self.time = Some(self.time_of_references(row.text(7, end - 7))?);
             }
             "ANALYSIS CLK REF" => {
@@ -383,19 +389,21 @@ impl<'a> Reader<'a> {
                 let satellite = SatId::parse(code)?;
                 if !h.satellites.contains(&satellite) { h.satellites.push(satellite); }
             },
-            "END OF HEADER" => { self.end_of_header()?; return Some(State::Data); }
+            "END OF HEADER" => { self.end_of_header(how)?; return Some(State::Data); }
             _ => return None,
         }
         Some(State::Header)
     }
 
-    fn types(&mut self, row: &Row, n: usize) -> Option<State> {
+    fn types(&mut self, row: &Row) -> Option<State> {
         let (first, most) = if self.newest() { (8, 14) } else { (7, 13) };
-        if n == 0 { return Some(State::Header); }
+        if self.types <= 0 { return Some(State::Header); }
         let list = &mut self.file.header.types;
         let i = list.iter().position(|t| t.0 == self.system).unwrap_or_else(|| { list.push((self.system, Vec::new())); list.len() - 1 });
-        for k in 0..n.min(most) { list[i].1.push(match self.own { Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None => ObsType::parse(row.text(first + 4 * k, 3)).filter(ObsType::exists)? }); }
-        Some(if n > most { State::Types(n - most) } else { State::Header })
+        let n = self.types.min(most);
+        for k in 0..n as usize { list[i].1.push(match self.own { Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None => ObsType::parse(row.text(first + 4 * k, 3)).filter(ObsType::exists)? }); }
+        self.types -= n;
+        Some(if self.types > 0 { State::Types } else { State::Header })
     }
 
     fn time_of_references(&mut self, text: &str) -> Option<(Epoch, Epoch)> {
@@ -406,21 +414,21 @@ impl<'a> Reader<'a> {
         let mut date = || {
             let mut i = || words.next()?.parse::<i32>().ok();
             let (year, month, day, hour, minute) = (i()?, i()?, i()?, i()?, i()?);
-            scale.epoch(&DateTime::new(year, month, day, hour, minute, words.next()?.parse().ok()?)?)
+            scale.calendar([year, month, day, hour, minute], words.next()?.parse().ok()?)
         };
         Some((date()?, date()?))
     }
 
-    fn add_references(&mut self) -> Option<()> {
+    fn add_references(&mut self, how: &mut Reading) -> Option<()> {
         if self.references.is_empty() { return Some(()); }
         let (start, end) = self.time?;
-        if start >= end { return self.refuse("reference clocks whose time ends before it starts"); }
-        add_span(&mut self.file.header.references, start, end, std::mem::take(&mut self.references));
+        if start >= end { self.note(how, "reference clocks whose time ends before it starts")?; }
+        self.all_references.between(start, end, std::mem::take(&mut self.references));
         Some(())
     }
 
-    fn end_of_header(&mut self) -> Option<()> {
-        self.add_references()?;
+    fn end_of_header(&mut self, how: &mut Reading) -> Option<()> {
+        self.add_references(how)?;
         if self.scale.is_none() {
             // the system of all satellites, if there is only one
             let system = self.file.header.satellites.first()?.system;
@@ -435,7 +443,7 @@ impl<'a> Reader<'a> {
         (self.stations as i64 == h.stations.len() as i64 && self.satellites as i64 == h.satellites.len() as i64).then_some(())
     }
 
-    fn data(&mut self, row: &Row) -> Option<State> {
+    fn data(&mut self, row: &Row, how: &mut Reading) -> Option<State> {
         let line: &str = &row.plain;
         let kind = ClockKind::parse(line.get(..2)?)?;
         let (width, start) = if self.newest() { (9, 13) } else { (4, 8) };
@@ -443,16 +451,19 @@ impl<'a> Reader<'a> {
         if date != self.previous.0 {
             let i = |k: usize, width| integer(date, k, width);
             let second = number(&text(date, 16, 10).replace('D', "E")).unwrap_or(f64::NAN);
-            if second.is_nan() && text(date, 16, 10).is_empty() { return self.refuse("a date without seconds"); }
-            let calendar = DateTime::new(i(0, 4)?, i(4, 4)?, i(7, 3)?, i(10, 3)?, i(13, 3)?, second)?;
-            self.previous = (date.to_string(), self.scale?.epoch(&calendar)?);
+            if second.is_nan() && !text(date, 16, 10).is_empty() { return None; }
+            if second.is_nan() { self.note(how, "a date without seconds")?; }
+            let epoch = self.scale?.calendar([i(0, 4)?, i(4, 4)?, i(7, 3)?, i(10, 3)?, i(13, 3)?], second)?;
+            self.previous = (date.to_string(), epoch);
         }
         let n = integer(line, start + 27, 2)?;
-        if n < 1 { return self.refuse("a clock without values"); }
-        if n > 6 { return self.refuse("a clock with more than six values"); }
+        if n < 1 { self.note(how, "a clock without values")?; }
+        if n < 0 { return Some(State::Data); }
+        // Orekit fails at the next line only
+        if n > 6 { self.note(how, "a clock with more than six values")?; }
         let clock = self.clock(row, width);
         let first = self.file.values.len().try_into().ok()?;
-        self.file.lines.push(ClockLine { date: self.previous.1, start: first, clock, kind, values: n as u8 });
+        self.file.lines.push(ClockLine { date: self.previous.1, start: first, clock, kind, values: n.min(6) as u8 });
         self.values(line, start + 32, n as usize, 2)
     }
 
@@ -478,10 +489,19 @@ impl<'a> Reader<'a> {
         Some(if n > most { State::More(n - most) } else { State::Data })
     }
 
+    /// Takes back the last line, and its clock if that has no other.
+    fn drop_line(&mut self) {
+        let file = &mut self.file;
+        let Some(line) = file.lines.pop() else { return };
+        file.values.truncate(line.start as usize);
+        if line.clock as usize + 1 == file.clocks.len() && file.lines.iter().all(|l| l.clock != line.clock) { file.clocks.pop(); }
+    }
+
     fn finish(self) -> ClockFile {
         let mut file = self.file;
+        file.header.references = given(self.all_references);
         file.order = (0..file.lines.len() as u32).collect();
-        file.order.sort_by_key(|&i| { let l = &file.lines[i as usize]; (l.clock, l.date) });
+        file.order.sort_by_key(|&i| { let l = &file.lines[i as usize]; (l.clock, l.date.chronological()) });
         let mut start = 0;
         for (i, clock) in file.clocks.iter_mut().enumerate() {
             let end = start + file.order[start as usize..].partition_point(|&l| file.lines[l as usize].clock as usize == i) as u32;
@@ -491,15 +511,20 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Lets `list` hold between two dates, whatever was there before.
-fn add_span(spans: &mut Vec<(Epoch, Vec<Reference>)>, start: Epoch, end: Epoch, list: Vec<Reference>) {
-    let after = spans.iter().rev().find(|s| s.0 <= end).map_or(Vec::new(), |s| s.1.clone());
-    let mut later = spans.split_off(spans.partition_point(|s| s.0 < start));
-    later.retain(|s| s.0 > end);
-    if spans.is_empty() && start.0 != TimeOffset::NEG_INFINITY { spans.push((Epoch(TimeOffset::NEG_INFINITY), Vec::new())); }
-    spans.push((start, list));
-    if end.0 != TimeOffset::POS_INFINITY { spans.push((end, after)); }
-    spans.append(&mut later);
+/// The lines that Orekit uses around a date if that or some of theirs, which are the last ones, are no numbers: its search then stops before the last one, unless a later one has a date.
+fn unknown(order: &[u32], samples: usize, date: Epoch, at: impl Fn(&u32) -> Epoch) -> Option<&[u32]> {
+    let n = order.len();
+    let after = if date.0.is_nan() { n } else { order.iter().position(|i| !at(i).0.is_nan() && at(i) > date).unwrap_or(n) };
+    if after == 0 || n < samples { return None; }
+    let i = if after < n { after - 1 } else { n.saturating_sub(2) };
+    let end = (i.saturating_sub((samples - 1) / 2) + samples).min(n);
+    Some(&order[end - samples..end])
+}
+
+/// Reference clocks as they are in the header; nothing if there are none.
+fn given(references: Timeline<Vec<Reference>>) -> Vec<(Epoch, Vec<Reference>)> {
+    let spans = references.into_spans();
+    if spans.len() == 1 && spans[0].1.is_empty() { Vec::new() } else { spans }
 }
 
 /// Whether Orekit finds a frame for the name; only those with a year can fail.

@@ -5,13 +5,18 @@
 //! in the time before they are valid (finding F69). Its dates are kept, which are wrong by a second after a leap second in the middle of a
 //! year (finding F67).
 //!
-//! These files are refused, although Orekit reads them, because data would be lost or made up without a message: those that end within a
+//! Data would be lost or made up without a message in these files, which are refused, or read like Orekit with [`Sinex::read`] and [`BiasFile::read`]: those that end within a
 //! block or without a last line, positions, velocities and other groups of values that are not complete, values that mix stations, times
-//! that end before they start, blocks named with special characters, and units other than metres and those needed for angles and time.
+//! that end before they start, and units other than metres and those needed for angles and time. As Orekit gives eccentricities, antennas and biases also at other times, or loses
+//! some, there is [`Station::eccentricities_like_orekit`] and the like.
+//!
+//! Refused either way are blocks named with other special characters than points, which Orekit takes for regular expressions.
 use super::header::{as_java, letter, FileScale, Row};
 use super::{Lines, Records, SatId};
 use crate::math::fast::to_radians;
-use crate::time::{Date, DateTime, Epoch, TimeOffset, Utc};
+use crate::reading::{Noted, Reading};
+use crate::time::{Epoch, TimeOffset, Timeline, Utc};
+use crate::units::Unit;
 use std::collections::HashMap;
 
 const DAY: f64 = 86400.0;
@@ -31,9 +36,9 @@ fn find<T>(entries: &[T], date: Epoch, span: impl Fn(&T) -> Span) -> Option<usiz
 #[derive(Clone, Debug)]
 pub struct Solution { pub point: String, pub number: String, pub epoch: Epoch, pub position: Option<[f64; 3]>, pub velocity: Option<[f64; 3]> }
 
-/// From the marker to the antenna (m), in the directions up, north and east or along the axes x, y and z.
+/// From the marker to the antenna (m), in the directions up, north and east (`local`) or along the axes x, y and z. Other axes are not `known`, which only happens in files read like Orekit.
 #[derive(Clone, Debug)]
-pub struct Eccentricity { pub span: Span, pub local: bool, pub offset: [f64; 3] }
+pub struct Eccentricity { pub span: Span, pub local: bool, pub known: bool, pub offset: [f64; 3] }
 
 /// Antenna of a station, with the phase center for each signal (up, north and east, m).
 #[derive(Clone, Debug)]
@@ -58,14 +63,32 @@ pub struct Station {
     pub eccentricities: Vec<Eccentricity>,
     pub antennas: Vec<SiteAntenna>,
     pub post_seismic: Vec<PostSeismic>,
+    /// The solutions whose position and velocity came last in the file.
+    pub last: [Option<usize>; 2],
 }
 
 impl Station {
     /// The last position in the file and its date, which is what Orekit gives.
-    pub fn position(&self) -> Option<(Epoch, [f64; 3])> { self.solutions.iter().rev().find_map(|s| Some((s.epoch, s.position?))) }
-    pub fn velocity(&self) -> Option<[f64; 3]> { self.solutions.iter().rev().find_map(|s| s.velocity) }
+    pub fn position(&self) -> Option<(Epoch, [f64; 3])> { let s = &self.solutions[self.last[0]?]; Some((s.epoch, s.position?)) }
+    pub fn velocity(&self) -> Option<[f64; 3]> { self.solutions[self.last[1]?].velocity }
     pub fn eccentricity(&self, date: Epoch) -> Option<&Eccentricity> { Some(&self.eccentricities[find(&self.eccentricities, date, |e| e.span)?]) }
     pub fn antenna(&self, date: Epoch) -> Option<&SiteAntenna> { Some(&self.antennas[find(&self.antennas, date, |a| a.span)?]) }
+
+    /// Index of the eccentricity that Orekit gives at each date.
+    pub fn eccentricities_like_orekit(&self) -> Timeline<Option<usize>> { like_orekit(self.eccentricities.iter().map(|e| e.span)) }
+    /// Index of the antenna that Orekit gives at each date.
+    pub fn antennas_like_orekit(&self) -> Timeline<Option<usize>> { like_orekit(self.antennas.iter().map(|a| a.span)) }
+}
+
+/// Orekit only looks at the first start: each entry holds back to the one before (finding F69).
+fn like_orekit(spans: impl Iterator<Item = Span>) -> Timeline<Option<usize>> {
+    let mut out = Timeline::always(None);
+    for (i, Span { from, until }) in spans.enumerate() {
+        let first = out.spans().len() == 1;
+        out.before(until, Some(i), false);
+        if first { out.before(from, None, false); }
+    }
+    out
 }
 
 /// Phase center of a satellite (m), along its axes x, y and z. The number is that of the space vehicle, not the PRN (finding F70).
@@ -106,6 +129,14 @@ impl BiasSeries {
     pub fn at(&self, date: Epoch) -> Option<f64> { Some(self.biases[self.find(date)?].value) }
     /// Index of the bias for a date.
     pub fn find(&self, date: Epoch) -> Option<usize> { self.biases.iter().rposition(|b| b.span.from <= date && date < b.span.until) }
+
+    /// Index of the bias that Orekit gives at each date. Differs from [`Self::find`] only where one starts in the infinite past or ends in the infinite future: Orekit then forgets all others
+    /// on that side; and where a time ends before it starts.
+    pub fn like_orekit(&self) -> Timeline<Option<usize>> {
+        let mut out = Timeline::always(None);
+        for (i, b) in self.biases.iter().enumerate() { out.between(b.span.from, b.span.until, Some(i)); }
+        out
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -121,10 +152,12 @@ pub struct BiasFile {
     pub series: Vec<BiasSeries>,
 }
 
-/// Without a reason if Orekit refuses the line too.
-type Outcome<T> = Result<T, &'static str>;
-const SAME: &str = "";
+type Outcome<T> = Result<T, Noted>;
+/// Orekit refuses the file too.
+const SAME: Noted = Noted;
 const INCOMPLETE: &str = "values that are not complete";
+const BACKWARDS: &str = "a time that ends before it starts";
+const NO_START: &str = "the start of a file that does not give it";
 
 /// Text in columns, `SAME` if the line ends before them.
 fn text<'a>(row: &'a Row, start: usize, width: usize) -> Outcome<&'a str> { if row.plain.len() < start { Err(SAME) } else { Ok(row.text(start, width)) } }
@@ -137,41 +170,54 @@ fn integer(row: &Row, start: usize, width: usize) -> Outcome<i32> { text(row, st
 fn vector(row: &Row, start: usize, width: usize) -> Outcome<[f64; 3]> { Ok([real(row, start, width)?, real(row, start + width + 1, width)?, real(row, start + 2 * width + 2, width)?]) }
 
 /// A number with its unit, in radians and seconds; cycles are kept.
-fn with_unit(row: &Row, unit: usize, start: usize) -> Outcome<f64> {
+fn with_unit(row: &Row, unit: usize, start: usize, how: &mut Reading) -> Outcome<f64> {
     let name = text(row, unit, 4)?;
     let value = real(row, start, 21)?;
-    let (prefix, base) = match name { "s" | "as" | "cyc" | "rad" => (1.0, name), _ => {
-        let factor = match name.as_bytes().first() { Some(b'm') => 1.0e-3, Some(b'n') => 1.0e-9, Some(b'p') => 1.0e-12, _ => return Err("a unit that is not supported") };
-        (factor, &name[1..])
-    } };
-    let base = match base { "s" | "cyc" | "rad" => 1.0, "as" => 1.0 / 60.0 * (1.0 / 60.0 * to_radians(1.0)), _ => return Err("a unit that is not supported") };
-    Ok(value * (prefix * base))
+    let (prefix, base) = match (name, name.as_bytes().first()) {
+        ("s" | "as" | "cyc" | "rad", _) => (1.0, name),
+        (_, Some(b'm')) => (1.0e-3, &name[1..]),
+        (_, Some(b'n')) => (1.0e-9, &name[1..]),
+        (_, Some(b'p')) => (1.0e-12, &name[1..]),
+        _ => (1.0, ""),
+    };
+    Ok(match base {
+        "s" | "cyc" | "rad" => value * (prefix * 1.0),
+        "as" => value * (prefix * (1.0 / 60.0 * (1.0 / 60.0 * to_radians(1.0)))),
+        _ => { how.here("a unit that is not supported")?; Unit::parse(name).ok_or(SAME)?.to_si(value) }
+    })
 }
 
 struct Dates<'a> { scale: FileScale<'a>, start: Option<Epoch> }
 
 impl Dates<'_> {
     /// Year, day and second. All zero stands for the start of the file, or for no end.
-    fn parse(&self, s: &str, start: bool) -> Outcome<Option<Epoch>> {
+    fn parse(&self, s: &str, start: bool, how: &mut Reading) -> Outcome<Option<Epoch>> {
         let parts: Vec<&str> = s.trim_end_matches(':').split(':').collect();
         let n = |s: &str| s.parse::<i32>().map_err(|_| SAME);
         let [year, day, second] = parts[..] else {
-            // Orekit also reads calendar dates here, which do not fit
-            return Err(if s.split_ascii_whitespace().count() == 6 { "a calendar date" } else { SAME });
+            let [year, month, day, hour, minute, second] = s.split_ascii_whitespace().collect::<Vec<_>>()[..] else { return Err(SAME) };
+            how.here("a calendar date")?;
+            return self.scale.calendar([n(year)?, n(month)?, n(day)?, n(hour)?, n(minute)?], as_java(second).ok_or(SAME)?).map(Some).ok_or(SAME);
         };
         let (year, day, second) = (n(year)?, n(day)?, n(second)?);
-        if (year, day, second) == (0, 0, 0) { return Ok(if start { self.start } else { Some(Epoch(TimeOffset::POS_INFINITY)) }); }
+        if (year, day, second) == (0, 0, 0) { return Ok(if start { self.start } else { Some(Epoch::FUTURE_INFINITY) }); }
         let year = if year > 50 && year < 100 { 1900 + year } else if year < 100 { 2000 + year } else { year };
-        let first = DateTime { date: Date::new(year, 1, 1).ok_or(SAME)?, hour: 0, minute: 0, second: TimeOffset::new(0, 0) };
-        let first = self.scale.epoch(&first).ok_or(SAME)?;
+        let first = self.scale.calendar([year, 1, 1, 0, 0], 0.0).ok_or(SAME)?;
         Ok(Some(first.shifted(DAY * (day.wrapping_sub(1)) as f64).shifted(second as f64)))
     }
 
-    fn end(&self, s: &str) -> Outcome<Epoch> { self.parse(s, false)?.ok_or(SAME) }
+    fn end(&self, s: &str, how: &mut Reading) -> Outcome<Epoch> { self.parse(s, false, how)?.ok_or(SAME) }
 
-    fn span(&self, from: &str, until: &str) -> Outcome<Span> {
-        let span = Span { from: self.parse(from, true)?.ok_or("the start of a file that does not give it")?, until: self.end(until)? };
-        if span.from < span.until { Ok(span) } else { Err("a time that ends before it starts") }
+    /// From one date to another. An unknown start, which is no date in Orekit, is an error if `needed`, or else the infinite past.
+    fn span(&self, from: &str, until: &str, needed: bool, how: &mut Reading) -> Outcome<Span> {
+        let from = match self.parse(from, true, how)? {
+            Some(date) => date,
+            None if needed && !how.is_strict() => return Err(SAME),
+            None => { how.here(NO_START)?; Epoch::PAST_INFINITY }
+        };
+        let span = Span { from, until: self.end(until, how)? };
+        if span.from >= span.until { how.here(BACKWARDS)?; }
+        Ok(span)
     }
 }
 
@@ -199,53 +245,95 @@ fn first_line<'a>(line: &'a str, kind: &str) -> Option<(f64, [&'a str; 3])> {
 }
 
 /// What the lines of a block mean.
-trait Contents { fn line(&mut self, block: usize, row: &Row) -> Outcome<()>; fn leave(&mut self) -> Outcome<()>; fn header(&mut self, version: f64, dates: [&str; 3]) -> Outcome<()>; }
+trait Contents {
+    /// Whether the lines of a block have names, of which most are ignored.
+    fn named(&self, block: usize) -> bool;
+    /// False if the line has another name.
+    fn line(&mut self, block: usize, row: &Row, how: &mut Reading) -> Outcome<bool>;
+    fn leave(&mut self, how: &mut Reading) -> Outcome<()>;
+    fn header(&mut self, version: f64, dates: [&str; 3], how: &mut Reading) -> Outcome<()>;
+}
+
+/// Blocks that Orekit did not leave in the files read before, because these ended: by number, and the name of another one.
+#[derive(Default)]
+struct Open { known: u32, other: Option<String> }
+
+/// Whether a line ends the block of this name, which Orekit takes for a regular expression.
+fn closes(line: &str, name: &str) -> bool {
+    line.strip_prefix('-').is_some_and(|l| l == name || name.contains('.') && l.chars().count() == name.chars().count() && l.chars().zip(name.chars()).all(|(a, b)| a == b || b == '.'))
+}
 
 /// Reads the blocks named in `known`, and leaves out the others.
-fn blocks(file: &str, kind: &str, last: &str, known: &[&str], contents: &mut impl Contents) -> Result<(), String> {
+fn blocks(file: &str, kind: &str, last: &str, known: &[&str], open: &mut Open, contents: &mut impl Contents, how: &mut Reading) -> Result<(), String> {
     #[derive(PartialEq)]
-    enum State<'a> { First, Outside, Inside(Option<usize>, &'a str), Done }
+    enum State { First, Outside, Inside(usize), Other, Done }
     let mut state = State::First;
-    for (i, raw) in Lines(file).enumerate() {
+    let mut lines = 0;
+    for raw in Lines(file) {
+        lines += 1;
+        how.at(lines);
         if raw.is_empty() || raw.starts_with('*') { continue; }
         let mut step = || -> Outcome<State> {
             let bare = raw.trim_end_matches(' ');
             match state {
-                State::First => { let row = Row::new(raw); let (version, dates) = first_line(&row.plain, kind).ok_or(SAME)?; contents.header(version, dates)?; Ok(State::Outside) }
-                State::Outside => {
-                    if raw.starts_with(last) { return Ok(State::Done); }
-                    let name = bare.strip_prefix('+').filter(|n| !n.is_empty()).ok_or(SAME)?;
-                    if name.contains(|c: char| ".+*?()[]{}|^$\\".contains(c)) { return Err("a block name with special characters"); }
-                    Ok(State::Inside(known.iter().position(|&k| k == name), name))
+                State::First => {
+                    let row = Row::new(raw);
+                    let (version, dates) = first_line(&row.plain, kind).ok_or(SAME)?;
+                    contents.header(version, dates, how)?;
+                    Ok(State::Outside)
                 }
-                State::Inside(block, name) => {
-                    if bare.strip_prefix('-') == Some(name) { if block.is_some() { contents.leave()?; } return Ok(State::Outside); }
-                    if let Some(block) = block {
-                        if raw.starts_with('-') { return Err("a line of data that starts with a minus sign"); }
-                        if raw.starts_with('+') { return Err("an unfinished block"); }
-                        contents.line(block, &Row::new(raw))?;
+                State::Outside => {
+                    let name = bare.strip_prefix('+').filter(|n| !n.is_empty());
+                    let block = name.and_then(|name| known.iter().position(|&k| k == name)).filter(|k| open.known >> k & 1 == 0);
+                    if let Some(block) = block { return Ok(State::Inside(block)); }
+                    if let Some(k) = (0..known.len()).find(|k| open.known >> k & 1 == 1 && closes(bare, known[*k])) { open.known &= !(1 << k); return Ok(State::Outside); }
+                    if let Some(name) = &open.other { return Ok(if closes(bare, name) { open.other = None; State::Outside } else { State::Other }); }
+                    if raw.starts_with(last) { return Ok(State::Done); }
+                    let name = name.ok_or(SAME)?;
+                    if name.contains(|c: char| "+*?()[]{}|^$\\".contains(c)) { return Err(how.refuse(lines as u32, "a block name with special characters")); }
+                    if name.contains('.') { how.here("a block name with special characters")?; }
+                    if known.contains(&name) { how.here("a block that Orekit ignores because it did not end in the file before")?; }
+                    open.other = Some(name.into());
+                    Ok(State::Other)
+                }
+                State::Inside(block) => {
+                    if closes(bare, known[block]) { contents.leave(how)?; return Ok(State::Outside); }
+                    if raw.starts_with('-') {
+                        how.here("a line of data that starts with a minus sign")?;
+                        if !contents.named(block) || !contents.line(block, &Row::new(raw), how)? { return Err(SAME); }
+                        return Ok(State::Inside(block));
                     }
-                    Ok(State::Inside(block, name))
+                    if raw.starts_with('+') { how.here("an unfinished block")?; }
+                    contents.line(block, &Row::new(raw), how)?;
+                    Ok(State::Inside(block))
+                }
+                State::Other => {
+                    if open.other.as_ref().is_some_and(|name| closes(bare, name)) { open.other = None; return Ok(State::Outside); }
+                    Ok(State::Other)
                 }
                 State::Done => Err(SAME),
             }
         };
-        state = step().map_err(|why| format!("cannot read SINEX line {}{}: {raw}", i + 1, if why.is_empty() { String::new() } else { format!(" ({why})") }))?;
+        state = step().map_err(|_| format!("cannot read SINEX line {lines}{}: {raw}", how.why()))?;
     }
-    if state == State::Done { Ok(()) } else { Err("the SINEX file ends within a block or without a last line".into()) }
+    if state != State::Done && how.note(lines as u32, "the file ends within a block or without a last line").is_err() { return Err("the SINEX file ends within a block or without a last line".into()); }
+    if let State::Inside(block) = state { open.known |= 1 << block; }
+    Ok(())
 }
 
-/// Coordinates that come one by one.
-#[derive(Default)]
-struct Pending { of: Option<(usize, [String; 2])>, values: [Option<f64>; 3] }
+/// Coordinates that come one by one. As in Orekit they are complete when their sum is a number, and go to the station of the last one.
+struct Pending { of: Option<(Option<usize>, [String; 2])>, values: [f64; 3] }
+
+impl Default for Pending { fn default() -> Self { Self { of: None, values: [f64::NAN; 3] } } }
 
 impl Pending {
     /// All three, once they are complete.
-    fn add(&mut self, of: (usize, [String; 2]), axis: usize, value: f64) -> Outcome<Option<[f64; 3]>> {
-        if self.of.as_ref().is_some_and(|o| *o != of) || self.values[axis].is_some() || value.is_nan() { return Err(INCOMPLETE); }
+    fn add(&mut self, of: (Option<usize>, [String; 2]), axis: usize, value: f64, how: &mut Reading) -> Outcome<Option<[f64; 3]>> {
+        if self.of.as_ref().is_some_and(|o| *o != of) || !self.values[axis].is_nan() || value.is_nan() { how.here(INCOMPLETE)?; }
         self.of = Some(of);
-        self.values[axis] = Some(value);
-        let [Some(x), Some(y), Some(z)] = self.values else { return Ok(None) };
+        self.values[axis] = value;
+        let [x, y, z] = self.values;
+        if (x + y + z).is_nan() { return Ok(None); }
         *self = Self::default();
         Ok(Some([x, y, z]))
     }
@@ -261,29 +349,49 @@ struct Reader<'a> {
     file: Sinex,
     index: HashMap<String, usize>,
     centers: HashMap<AntennaKey, Vec<(&'static str, [f64; 3])>>,
-    /// Phase centers for Galileo, which take three lines.
-    galileo: Option<(AntennaKey, Vec<[f64; 3]>)>,
+    /// Phase centers for Galileo, which take three lines. If they are not complete, Orekit puts those for GPS after them.
+    pending: Option<(AntennaKey, Vec<(&'static str, [f64; 3])>)>,
     position: Pending,
     velocity: Pending,
-    /// Amplitude or relaxation time without the other: station, name of the type without its first letter, value.
-    motion: Option<(usize, String, f64, bool)>,
+    /// Amplitude and relaxation time, NaN if not given yet, with the station and the name of the type without its first letter.
+    motion: ([f64; 2], Option<(Option<usize>, String)>),
 }
+
+const NO_MOTION: ([f64; 2], Option<(Option<usize>, String)>) = ([f64::NAN; 2], None);
 
 impl Sinex {
     pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_files([text], utc) }
 
     /// Reads several files into one. Where they differ, the later one counts, also for the version and the date of creation; the time covered is that of all.
-    pub fn parse_files<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc) -> Result<Self, String> {
-        let header = Header { version: f64::NAN, created: Epoch(TimeOffset::NAN), start: None, end: None };
+    pub fn parse_files<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc) -> Result<Self, String> { Self::read(texts, utc, &mut Reading::strict()) }
+
+    /// Reads several files into one, strictly or like Orekit, see [`crate::reading`]. Orekit loses blocks of a file after one that ends within the same block.
+    pub fn read<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
+        let header = Header { version: 0.0, created: Epoch(TimeOffset::NAN), start: None, end: None };
         let file = Self { header, stations: Vec::new(), satellites: Vec::new(), orientation: Vec::new() };
-        let mut reader = Reader { dates: Dates { scale: FileScale::Utc(utc), start: None }, file, index: HashMap::new(), centers: HashMap::new(), galileo: None,
-            position: Pending::default(), velocity: Pending::default(), motion: None };
-        for text in texts { blocks(text, "SNX", "%ENDSNX", &BLOCKS, &mut reader)?; }
-        for antenna in reader.file.stations.iter_mut().flat_map(|s| &mut s.antennas) {
-            // the same antenna, or one like it: any serial number, no radome
-            let key = |radome: &str, serial: &str| reader.centers.get(&[antenna.name.clone(), radome.into(), serial.into()]);
-            let centers = key(&antenna.radome, &antenna.serial).or_else(|| key(&antenna.radome, "-----")).or_else(|| key("NONE", &antenna.serial)).or_else(|| key("NONE", "-----"));
-            antenna.centers = centers.ok_or_else(|| format!("the SINEX file has no phase center for the antenna {} {} {}", antenna.name, antenna.radome, antenna.serial))?.clone();
+        let mut reader = Reader { dates: Dates { scale: FileScale::Utc(utc), start: None }, file, index: HashMap::new(), centers: HashMap::new(), pending: None,
+            position: Pending::default(), velocity: Pending::default(), motion: NO_MOTION };
+        let mut open = Open::default();
+        for text in texts {
+            (reader.position, reader.velocity, reader.motion) = (Pending::default(), Pending::default(), NO_MOTION);
+            blocks(text, "SNX", "%ENDSNX", &BLOCKS, &mut open, &mut reader, how)?;
+        }
+        for station in &mut reader.file.stations {
+            let used = station.antennas_like_orekit();
+            let used: Vec<usize> = used.spans().iter().filter_map(|s| s.1).collect();
+            // Orekit looks for the first antenna
+            if used.is_empty() && !station.antennas.is_empty() { return Err(format!("the SINEX file has no antenna of {} that is there at any time", station.code)); }
+            for (i, antenna) in station.antennas.iter_mut().enumerate() {
+                // the same antenna, or one like it: any serial number, no radome
+                let key = |radome: &str, serial: &str| reader.centers.get(&[antenna.name.clone(), radome.into(), serial.into()]);
+                let centers = key(&antenna.radome, &antenna.serial).or_else(|| key(&antenna.radome, "-----")).or_else(|| key("NONE", &antenna.serial)).or_else(|| key("NONE", "-----"));
+                match centers {
+                    Some(centers) => antenna.centers = centers.clone(),
+                    // Orekit does not look for those of an antenna that is there at no time
+                    None if !used.contains(&i) && how.note(0, "no phase center for an antenna that Orekit loses").is_ok() => {}
+                    None => return Err(format!("the SINEX file has no phase center for the antenna {} {} {}", antenna.name, antenna.radome, antenna.serial)),
+                }
+            }
         }
         Ok(reader.file)
     }
@@ -302,6 +410,7 @@ impl Sinex {
         self.header.describe(&mut r);
         for s in &self.stations {
             r.add("station", &[&s.code]);
+            for (what, last) in [("last position", s.last[0]), ("last velocity", s.last[1])] { r.maybe(what, &last.map(|i| i as i32)); }
             for [name, domes] in &s.points { r.add("point", &[name, domes]); }
             for s in &s.solutions {
                 r.add("solution", &[&s.point, &s.number, &s.epoch]);
@@ -309,7 +418,7 @@ impl Sinex {
                 r.maybe("velocity", &s.velocity);
             }
             for ([point, number], span) in &s.epochs { r.add("epochs", &[point, number, &span.from, &span.until]); }
-            for e in &s.eccentricities { r.add("eccentricity", &[&if e.local { "UNE" } else { "XYZ" }, &e.offset, &e.span.from, &e.span.until]); }
+            for e in &s.eccentricities { r.add("eccentricity", &[&if !e.known { "" } else if e.local { "UNE" } else { "XYZ" }, &e.offset, &e.span.from, &e.span.until]); }
             for a in &s.antennas {
                 r.add("antenna", &[&a.name, &a.radome, &a.serial, &a.span.from, &a.span.until]);
                 for (signal, center) in &a.centers { r.add("center", &[signal, center]); }
@@ -327,13 +436,13 @@ impl Sinex {
 
 impl Header {
     /// Reads the first line of the next file, and tells which of the dates of creation, start and end now come from it.
-    fn add(&mut self, version: f64, [created, start, end]: [&str; 3], dates: &mut Dates) -> Outcome<[bool; 3]> {
+    fn add(&mut self, version: f64, [created, start, end]: [&str; 3], dates: &mut Dates, how: &mut Reading) -> Outcome<[bool; 3]> {
         self.version = version;
-        self.created = dates.end(created)?;
-        let from = dates.parse(start, true)?;
+        self.created = dates.end(created, how)?;
+        let from = dates.parse(start, true, how)?;
         let earlier = self.start.is_none() || from < self.start;
         if earlier { (self.start, dates.start) = (from, from); }
-        let until = dates.parse(end, true)?;
+        let until = dates.parse(end, true, how)?;
         let later = self.end.is_none() || until.ok_or(SAME)? > self.end.ok_or(SAME)?;
         if later { self.end = until; }
         Ok([true, earlier, later])
@@ -347,25 +456,23 @@ impl Header {
 }
 
 impl Reader<'_> {
-    fn station(&mut self, row: &Row, start: usize) -> Outcome<usize> { self.index.get(&words(row, start, 4)?).copied().ok_or("a station without a name") }
-    fn span(&self, row: &Row) -> Outcome<Span> { self.dates.span(text(row, 16, 12)?, text(row, 29, 12)?) }
-
-    fn galileo(&mut self, row: &Row, key: AntennaKey) -> Outcome<()> {
-        let (of, mut centers) = self.galileo.take().unwrap_or_else(|| (key.clone(), Vec::new()));
-        if of != key { return Err(INCOMPLETE); }
-        centers.push(vector(row, 28, 6)?);
-        if !text(row, 49, 6)?.is_empty() { centers.push(vector(row, 49, 6)?); }
-        match centers.len() {
-            ..5 => self.galileo = Some((key, centers)),
-            5 => for (signal, center) in ["E01", "E05", "E06", "E07", "E08"].into_iter().zip(centers) { self.center(&key, signal, center); },
-            _ => return Err("more phase centers than signals"),
-        }
-        Ok(())
+    fn station(&self, row: &Row, start: usize) -> Outcome<Option<usize>> { Ok(self.index.get(&words(row, start, 4)?).copied()) }
+    /// The station of a line, and its time.
+    fn station_and_span(&self, row: &Row, first: impl Fn(&Station) -> bool, how: &mut Reading) -> Outcome<(usize, Span)> {
+        let Some(station) = self.station(row, 1)? else { return Err(how.refuse(how.line(), "a station without a name")) };
+        Ok((station, self.dates.span(text(row, 16, 12)?, text(row, 29, 12)?, first(&self.file.stations[station]), how)?))
     }
 
-    fn center(&mut self, key: &AntennaKey, signal: &'static str, center: [f64; 3]) {
+    /// Adds the phase center of the next signal, and gives them to the antenna once they are complete.
+    fn center(&mut self, key: &AntennaKey, center: [f64; 3], signals: &[&'static str], how: &mut Reading) -> Outcome<()> {
+        let (of, mut centers) = self.pending.take().unwrap_or_else(|| (key.clone(), Vec::new()));
+        if of != *key || centers.last().is_some_and(|c| c.0 != signals[centers.len() - 1]) { how.here(INCOMPLETE)?; }
+        // too many for GPS in Orekit's list
+        centers.push((*signals.get(centers.len()).ok_or(SAME)?, center));
+        if centers.len() < signals.len() { self.pending = Some((key.clone(), centers)); return Ok(()); }
         let list = self.centers.entry(key.clone()).or_default();
-        match list.iter_mut().find(|c| c.0 == signal) { Some(c) => c.1 = center, None => list.push((signal, center)) }
+        for (signal, center) in centers { match list.iter_mut().find(|c| c.0 == signal) { Some(c) => c.1 = center, None => list.push((signal, center)) } }
+        Ok(())
     }
 
     fn satellite(&mut self, row: &Row) -> Outcome<()> {
@@ -389,24 +496,26 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn estimate(&mut self, row: &Row) -> Outcome<()> {
+    fn estimate(&mut self, row: &Row, how: &mut Reading) -> Outcome<bool> {
         let name = text(row, 7, 6)?;
         if let Some(k) = ORIENTATION.iter().position(|&n| n == name) {
-            let date = self.dates.end(text(row, 27, 12)?)?;
-            let value = with_unit(row, 40, 47)?;
+            let date = self.dates.end(text(row, 27, 12)?, how)?;
+            let value = with_unit(row, 40, 47, how)?;
             let list = &mut self.file.orientation;
             let i = list.iter().position(|o| o.date == date).unwrap_or_else(|| { list.push(Orientation { date, values: [f64::NAN; 8] }); list.len() - 1 });
             list[i].values[k] = value;
-            return Ok(());
+            return Ok(true);
         }
         if let Some((kind, axis)) = name.split_at_checked(3).filter(|(_, a)| matches!(*a, "X" | "Y" | "Z")) && matches!(kind, "STA" | "VEL") {
-            let (value, station, epoch) = self.value(row)?;
+            let (value, station, epoch) = self.value(row, how)?;
             let moving = kind == "VEL";
-            if !(if moving { ["m/y", "m/yr"].contains(&text(row, 40, 4)?) } else { text(row, 40, 4)? == "m" }) { return Err("a unit that is not supported"); }
+            if !(if moving { ["m/y", "m/yr"].contains(&text(row, 40, 4)?) } else { text(row, 40, 4)? == "m" }) { how.here("a unit that is not supported")?; }
             let names = [words(row, 19, 2)?, words(row, 22, 4)?];
+            if station.is_none() { how.here("a station without a name")?; }
             let (pending, value) = if moving { (&mut self.velocity, value / YEAR) } else { (&mut self.position, value) };
-            let Some(vector) = pending.add((station, names.clone()), (axis.as_bytes()[0] - b'X') as usize, value)? else { return Ok(()) };
-            let list = &mut self.file.stations[station].solutions;
+            let Some(vector) = pending.add((station, names.clone()), (axis.as_bytes()[0] - b'X') as usize, value, how)? else { return Ok(true) };
+            let station = &mut self.file.stations[station.ok_or(SAME)?];
+            let list = &mut station.solutions;
             let taken = |s: &Solution| if moving { s.velocity.is_some() } else { s.position.is_some() };
             let i = list.iter().rposition(|s| s.point == names[0] && s.number == names[1] && !taken(s)).unwrap_or_else(|| {
                 let [point, number] = names;
@@ -414,32 +523,40 @@ impl Reader<'_> {
                 list.len() - 1
             });
             if moving { list[i].velocity = Some(vector); } else { list[i].position = Some(vector); list[i].epoch = epoch; }
-            return Ok(());
+            station.last[moving as usize] = Some(i);
+            return Ok(true);
         }
         let motion = name.strip_prefix(['A', 'T']).filter(|n| matches!(*n, "EXP_E" | "LOG_E" | "EXP_N" | "LOG_N" | "EXP_U" | "LOG_U"));
-        if let Some(motion) = motion { return self.motion(row, name.starts_with('A'), motion); }
-        Ok(())
+        if let Some(motion) = motion { self.motion(row, name.starts_with('A'), motion, how)?; }
+        Ok(motion.is_some())
     }
 
     /// An estimate, the station it is for and its date.
-    fn value(&mut self, row: &Row) -> Outcome<(f64, usize, Epoch)> { Ok((real(row, 47, 22)?, self.station(row, 14)?, self.dates.end(text(row, 27, 12)?)?)) }
+    fn value(&self, row: &Row, how: &mut Reading) -> Outcome<(f64, Option<usize>, Epoch)> { Ok((real(row, 47, 22)?, self.station(row, 14)?, self.dates.end(text(row, 27, 12)?, how)?)) }
 
-    fn motion(&mut self, row: &Row, is_amplitude: bool, motion: &str) -> Outcome<()> {
-        let (value, station, date) = self.value(row)?;
-        let value = if is_amplitude { value } else { value * YEAR };
-        let Some((of, name, first, was_amplitude)) = self.motion.take() else { self.motion = Some((station, motion.into(), value, is_amplitude)); return Ok(()) };
-        if of != station || name != motion || was_amplitude == is_amplitude || (first + value).is_nan() { return Err(INCOMPLETE); }
-        let (amplitude, relaxation) = if is_amplitude { (value, first) } else { (first, value) };
+    fn motion(&mut self, row: &Row, is_amplitude: bool, motion: &str, how: &mut Reading) -> Outcome<()> {
+        let (value, station, date) = self.value(row, how)?;
+        if station.is_none() { how.here("a station without a name")?; }
+        let of = (station, motion.to_string());
+        let (values, before) = &mut self.motion;
+        let place = &mut values[!is_amplitude as usize];
+        if before.as_ref().is_some_and(|b| *b != of) || !place.is_nan() || value.is_nan() { how.here(INCOMPLETE)?; }
+        *place = if is_amplitude { value } else { value * YEAR };
+        *before = Some(of);
+        let [amplitude, relaxation] = *values;
+        if (amplitude + relaxation).is_nan() { return Ok(()); }
+        self.motion = NO_MOTION;
         let axis = match &motion[4..] { "E" => Axis::East, "N" => Axis::North, _ => Axis::Up };
-        self.file.stations[station].post_seismic.push(PostSeismic { axis, logarithmic: motion.starts_with("LOG"), date, amplitude, relaxation });
+        self.file.stations[station.ok_or(SAME)?].post_seismic.push(PostSeismic { axis, logarithmic: motion.starts_with("LOG"), date, amplitude, relaxation });
         Ok(())
     }
 }
 
 impl Contents for Reader<'_> {
-    fn header(&mut self, version: f64, dates: [&str; 3]) -> Outcome<()> { self.file.header.add(version, dates, &mut self.dates).map(|_| ()) }
+    fn header(&mut self, version: f64, dates: [&str; 3], how: &mut Reading) -> Outcome<()> { self.file.header.add(version, dates, &mut self.dates, how).map(|_| ()) }
+    fn named(&self, block: usize) -> bool { block == 7 }
 
-    fn line(&mut self, block: usize, row: &Row) -> Outcome<()> {
+    fn line(&mut self, block: usize, row: &Row, how: &mut Reading) -> Outcome<bool> {
         match block {
             0 => {
                 let (code, domes) = (words(row, 1, 4)?, words(row, 9, 9)?);
@@ -448,31 +565,35 @@ impl Contents for Reader<'_> {
                 self.file.stations[i].points.push([words(row, 6, 2)?, domes]);
             }
             1 => {
-                let (station, span) = (self.station(row, 1)?, self.span(row)?);
+                let (station, span) = self.station_and_span(row, |s| s.antennas.is_empty(), how)?;
                 self.file.stations[station].antennas.push(SiteAntenna { span, name: words(row, 42, 16)?, radome: words(row, 58, 4)?, serial: words(row, 63, 5)?, centers: Vec::new() });
             }
             2 | 3 => {
                 let key = [words(row, 1, 16)?, words(row, 17, 4)?, words(row, 22, 5)?];
-                if block == 3 { return self.galileo(row, key); }
-                let (first, second) = (vector(row, 28, 6)?, vector(row, 49, 6)?);
-                self.center(&key, "G01", first);
-                self.center(&key, "G02", second);
+                let first = vector(row, 28, 6)?;
+                let signals: &[_] = if block == 2 { &["G01", "G02"] } else { &["E01", "E05", "E06", "E07", "E08"] };
+                self.center(&key, first, signals, how)?;
+                if block == 2 || !text(row, 49, 6)?.is_empty() { self.center(&key, vector(row, 49, 6)?, signals, how)?; }
             }
             4 => {
-                let (station, span) = (self.station(row, 1)?, self.span(row)?);
+                let (station, span) = self.station_and_span(row, |s| s.eccentricities.is_empty(), how)?;
                 let system = text(row, 42, 3)?;
                 let offset = vector(row, 46, 8)?;
-                if !matches!(system, "UNE" | "XYZ") { return Err("eccentricities along unknown axes"); }
-                self.file.stations[station].eccentricities.push(Eccentricity { span, local: system == "UNE", offset });
+                let known = matches!(system, "UNE" | "XYZ");
+                if !known { how.here("eccentricities along unknown axes")?; }
+                self.file.stations[station].eccentricities.push(Eccentricity { span, local: system == "UNE", known, offset });
             }
             5 => self.satellite(row)?,
-            6 => { let (station, span) = (self.station(row, 1)?, self.span(row)?); self.file.stations[station].epochs.push(([words(row, 6, 2)?, words(row, 9, 4)?], span)); }
-            _ => self.estimate(row)?,
+            6 => { let (station, span) = self.station_and_span(row, |_| false, how)?; self.file.stations[station].epochs.push(([words(row, 6, 2)?, words(row, 9, 4)?], span)); }
+            _ => return self.estimate(row, how),
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn leave(&mut self) -> Outcome<()> { if self.position.of.is_some() || self.velocity.of.is_some() || self.motion.is_some() || self.galileo.is_some() { Err(INCOMPLETE) } else { Ok(()) } }
+    fn leave(&mut self, how: &mut Reading) -> Outcome<()> {
+        if self.position.of.is_some() || self.velocity.of.is_some() || self.motion.1.is_some() || self.pending.is_some() { how.here(INCOMPLETE)?; }
+        Ok(())
+    }
 }
 
 struct BiasReader<'a> { utc: &'a Utc, dates: Dates<'a>, texts: [String; 3], file: BiasFile, /** By type of bias, satellite, station and signals. */ index: HashMap<(bool, SatId, [String; 3]), usize> }
@@ -481,11 +602,16 @@ impl BiasFile {
     pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> { Self::parse_files([text], utc) }
 
     /// Reads several files into one, like [`Sinex::parse_files`]. All must have the same time system.
-    pub fn parse_files<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc) -> Result<Self, String> {
-        let header = Header { version: f64::NAN, created: Epoch(TimeOffset::NAN), start: None, end: None };
+    pub fn parse_files<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc) -> Result<Self, String> { Self::read(texts, utc, &mut Reading::strict()) }
+
+    /// Reads several files into one, strictly or like Orekit, see [`crate::reading`]. Files with different time systems are for the second way: Orekit takes the system of the file
+    /// before for the first line of the next one, and in the end that of the last one for the dates of all first lines.
+    pub fn read<'a>(texts: impl IntoIterator<Item = &'a str>, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
+        let header = Header { version: 0.0, created: Epoch(TimeOffset::NAN), start: None, end: None };
         let file = Self { header, sampling: None, spacing: None, method: String::new(), mode: None, time_system: None, series: Vec::new() };
         let mut reader = BiasReader { utc, dates: Dates { scale: FileScale::Utc(utc), start: None }, texts: Default::default(), file, index: HashMap::new() };
-        for text in texts { blocks(text, "BIA", "%=ENDBIA", &["BIAS/DESCRIPTION", "BIAS/SOLUTION"], &mut reader)?; }
+        let mut open = Open::default();
+        for text in texts { blocks(text, "BIA", "%=ENDBIA", &["BIAS/DESCRIPTION", "BIAS/SOLUTION"], &mut open, &mut reader, how)?; }
         Ok(reader.file)
     }
 
@@ -508,7 +634,7 @@ impl BiasFile {
 }
 
 impl BiasReader<'_> {
-    fn description(&mut self, row: &Row) -> Outcome<()> {
+    fn description(&mut self, row: &Row, how: &mut Reading) -> Outcome<bool> {
         match text(row, 1, 39)? {
             "OBSERVATION_SAMPLING" => self.file.sampling = Some(integer(row, 41, 12)?).filter(|&n| n != -1),
             "PARAMETER_SPACING" => self.file.spacing = Some(integer(row, 41, 12)?).filter(|&n| n != -1),
@@ -521,32 +647,32 @@ impl BiasReader<'_> {
                     "S" => Some(FileScale::Utc(self.utc)),
                     _ => letter(name).filter(|_| name.len() == 1).and_then(FileScale::of).and_then(|n| FileScale::named(n, self.utc)),
                 };
-                if !self.file.series.is_empty() && self.file.time_system.as_deref() != Some(name) { return Err("a time system after dates"); }
+                if !self.file.series.is_empty() && self.file.time_system.as_deref() != Some(name) { how.here("a time system after dates")?; }
                 self.dates.scale = scale.ok_or(SAME)?;
                 self.file.time_system = Some(name.into());
                 // the first line is in this scale too
                 let h = &mut self.file.header;
-                h.start = self.dates.parse(&self.texts[1], true)?;
+                h.start = self.dates.parse(&self.texts[1], true, how)?;
                 self.dates.start = h.start;
-                h.end = Some(self.dates.end(&self.texts[2])?);
-                h.created = self.dates.end(&self.texts[0])?;
+                h.end = Some(self.dates.end(&self.texts[2], how)?);
+                h.created = self.dates.end(&self.texts[0], how)?;
             }
-            _ => {}
+            _ => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
-    fn solution(&mut self, row: &Row) -> Outcome<()> {
+    fn solution(&mut self, row: &Row, how: &mut Reading) -> Outcome<bool> {
         let kind = text(row, 1, 3)?;
-        if !matches!(kind, "DSB" | "OSB") { return Ok(()); }
-        let satellite = SatId::parse(text(row, 11, 3)?).ok_or(SAME)?;
+        if !matches!(kind, "DSB" | "OSB") { return Ok(false); }
+        let mut satellite = SatId::parse(text(row, 11, 3)?).ok_or(SAME)?;
         let station = words(row, 15, 9)?;
         let signals = [words(row, 25, 4)?, words(row, 30, 4)?];
-        let value = with_unit(row, 65, 70)?;
+        let value = with_unit(row, 65, 70, how)?;
         if signals[0].is_empty() { return Err(SAME); }
         let value = if signals[0].starts_with('C') { SPEED_OF_LIGHT } else { 1.0 } * value;
-        let span = self.dates.span(text(row, 35, 14)?, text(row, 50, 14)?)?;
-        if !station.is_empty() && satellite.prn != -1 { return Err("a bias of both a satellite and a station"); }
+        let span = self.dates.span(text(row, 35, 14)?, text(row, 50, 14)?, true, how)?;
+        if !station.is_empty() && satellite.prn != -1 { how.here("a bias of both a satellite and a station")?; satellite.prn = -1; }
         let differential = kind == "DSB";
         let [signal, other] = signals;
         let other = differential.then_some(other);
@@ -554,17 +680,18 @@ impl BiasReader<'_> {
         let i = *self.index.entry(key).or_insert(self.file.series.len());
         if i == self.file.series.len() { self.file.series.push(BiasSeries { satellite, station, signal, other, biases: Vec::new() }); }
         self.file.series[i].biases.push(Bias { span, value });
-        Ok(())
+        Ok(true)
     }
 }
 
 impl Contents for BiasReader<'_> {
-    fn header(&mut self, version: f64, texts: [&str; 3]) -> Outcome<()> {
-        let used = self.file.header.add(version, texts, &mut self.dates)?;
+    fn header(&mut self, version: f64, texts: [&str; 3], how: &mut Reading) -> Outcome<()> {
+        let used = self.file.header.add(version, texts, &mut self.dates, how)?;
         for ((old, new), used) in self.texts.iter_mut().zip(texts).zip(used) { if used { *old = new.into(); } }
         Ok(())
     }
 
-    fn line(&mut self, block: usize, row: &Row) -> Outcome<()> { if block == 0 { self.description(row) } else { self.solution(row) } }
-    fn leave(&mut self) -> Outcome<()> { Ok(()) }
+    fn named(&self, _: usize) -> bool { true }
+    fn line(&mut self, block: usize, row: &Row, how: &mut Reading) -> Outcome<bool> { if block == 0 { self.description(row, how) } else { self.solution(row, how) } }
+    fn leave(&mut self, _: &mut Reading) -> Outcome<()> { Ok(()) }
 }

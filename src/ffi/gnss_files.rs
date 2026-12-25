@@ -4,10 +4,11 @@ use crate::gnss::antenna::AntennaFile;
 use crate::gnss::clock::ClockFile;
 use crate::gnss::combination::{Combination, Combined};
 use crate::gnss::custom::{Definitions, Measured, ScaleOf, Signal, TypeOf};
-use crate::gnss::observation::{uncompress, Observations};
+use crate::gnss::observation::{uncompress_as, Observations};
 use crate::gnss::sinex::{BiasFile, Sinex};
 use crate::gnss::{push_decimal, push_scientific, NavigationFile, ObsType, ReceiverClock, Records};
 use crate::math::Vector3;
+use crate::reading::Reading;
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
 
@@ -53,7 +54,7 @@ impl Own<'_> {
 unsafe fn text<'a>(text: *const u8, len: usize) -> std::borrow::Cow<'a, str> { String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }) }
 
 /// Copies as much of a text as fits, and returns its whole length.
-unsafe fn give(from: &str, out: *mut u8, room: usize) -> i64 {
+pub(super) unsafe fn give(from: &str, out: *mut u8, room: usize) -> i64 {
     unsafe { std::ptr::copy_nonoverlapping(from.as_ptr(), out, from.len().min(room)); }
     from.len() as i64
 }
@@ -65,12 +66,15 @@ unsafe fn explain(why: &str, reason: *mut u8, room: usize) {
 
 /// Reads a file; `kind` is 0 for RINEX observations, plain or Hatanaka compressed, 1 for RINEX clocks,
 /// 2 for ANTEX, 3 for SINEX, 4 for SINEX biases (several of these two, or one, with a zero between them) and 5 for RINEX navigation files. On failure returns null and writes the reason, cut to
-/// `room` bytes and followed by a zero, to `reason`. `own` are types and scales of the program for observations and clocks, see [`Own`], or null.
+/// `room` bytes and followed by a zero, to `reason`. `own` are types and scales of the program for observations and clocks, see [`Own`], or null. `how` says how to read and takes the problems, null to read strictly.
 /// # Safety
 /// `bytes` must point to `len` bytes, `own` to `own_len` and `reason` to `room` bytes.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, bytes: *const u8, len: usize, own: *const u8, own_len: usize, reason: *mut u8, room: usize) -> *mut GnssFile {
+pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, bytes: *const u8, len: usize, own: *const u8, own_len: usize, reason: *mut u8, room: usize,
+    how: Option<&mut Reading>) -> *mut GnssFile {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
     let (text, utc) = (unsafe { text(bytes, len) }, &ctx.earth.utc);
     let own = unsafe { Own::read(own, own_len) };
     let [types, scales, systems] = [&own; 3];
@@ -78,11 +82,11 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
     let definitions = Definitions { types: &types, scales: &scales, systems: &systems };
     let definitions = own.is_some().then_some(&definitions);
     let file = match kind {
-        0 => Observations::parse_with(&text, utc, definitions).map(|f| GnssFile::Observations(Box::new(f))),
-        1 => ClockFile::parse_with(&text, utc, definitions).map(|f| GnssFile::Clocks(Box::new(f))),
-        2 => AntennaFile::parse(&text).map(GnssFile::Antennas),
-        3 => Sinex::parse_files(text.split('\0'), utc).map(|f| GnssFile::Stations(Box::new(f))),
-        4 => BiasFile::parse_files(text.split('\0'), utc).map(|f| GnssFile::Biases(Box::new(f))),
+        0 => Observations::read(&text, utc, definitions, how).map(|f| GnssFile::Observations(Box::new(f))),
+        1 => ClockFile::read(&text, utc, definitions, how).map(|f| GnssFile::Clocks(Box::new(f))),
+        2 => AntennaFile::read(&text, how).map(GnssFile::Antennas),
+        3 => Sinex::read(text.split('\0'), utc, how).map(|f| GnssFile::Stations(Box::new(f))),
+        4 => BiasFile::read(text.split('\0'), utc, how).map(|f| GnssFile::Biases(Box::new(f))),
         5 => NavigationFile::parse(&text, utc, super::gnss::last_day(ctx)).map(|f| GnssFile::Navigation(Box::new(f))),
         _ => Err("unknown kind of file".into()),
     };
@@ -209,12 +213,15 @@ pub unsafe extern "C" fn orekit_rs_format(width: i32, precision: i32, n: usize, 
 }
 
 /// Uncompresses a Hatanaka compressed file into `out`, cut to `room` bytes. Returns the length of the whole text, or -1 after writing the
-/// reason, followed by a zero, to `out`.
+/// reason, followed by a zero, to `out`. `how` is as for `orekit_rs_gnss_file_read`; its problems from before are forgotten.
 /// # Safety
 /// `bytes` must point to `len` bytes and `out` to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_hatanaka(bytes: *const u8, len: usize, out: *mut u8, room: usize) -> i64 {
-    match uncompress(&unsafe { text(bytes, len) }) {
+pub unsafe extern "C" fn orekit_rs_hatanaka(bytes: *const u8, len: usize, out: *mut u8, room: usize, how: Option<&mut Reading>) -> i64 {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
+    how.clear();
+    match uncompress_as(&unsafe { text(bytes, len) }, how) {
         Ok(text) => unsafe { give(&text, out, room) },
         Err(why) => { unsafe { explain(&why, out, room); } -1 }
     }
@@ -270,6 +277,22 @@ pub extern "C" fn orekit_rs_sinex_find(file: &GnssFile, table: i32, item: usize,
         _ => None,
     };
     found.map_or(-1, |i| i as i32)
+}
+
+/// Which entry Orekit gives from which date on, for the same tables: seconds, attoseconds and index, -1 for none. Writes at most `room` of them, and returns how many there are.
+/// # Safety
+/// `out` must have space for 3 * `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sinex_like_orekit(file: &GnssFile, table: i32, item: usize, out: *mut i64, room: usize) -> i64 {
+    let found = match file {
+        GnssFile::Stations(f) => f.stations.get(item).map(|s| if table == 0 { s.eccentricities_like_orekit() } else { s.antennas_like_orekit() }),
+        GnssFile::Biases(f) => f.series.get(item).map(|s| s.like_orekit()),
+        _ => None,
+    };
+    let spans = found.map_or(Vec::new(), |t| t.into_spans());
+    let out = unsafe { slice::from_raw_parts_mut(out.cast::<[i64; 3]>(), room) };
+    for (o, (date, i)) in out.iter_mut().zip(&spans) { *o = [date.0.seconds, date.0.attos, i.map_or(-1, |i| i as i64)]; }
+    spans.len() as i64
 }
 
 /// Index of the antenna of a satellite at a date, -1 if there is none.

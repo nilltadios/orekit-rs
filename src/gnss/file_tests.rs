@@ -1,4 +1,5 @@
 //! Small files of each kind, whole and damaged.
+use crate::reading::Reading;
 use super::antenna::AntennaFile;
 use super::clock::ClockFile;
 use super::combination::Combination;
@@ -160,14 +161,20 @@ fn damage(text: &str, mut read: impl FnMut(&str)) {
 #[test]
 fn damaged_files_do_not_panic() {
     let utc = &utc();
-    for text in [observations() + PLAIN, compressed()] {
-        damage(&text, |t| if let Ok(file) = Observations::parse(t, utc) {
-            file.describe();
-            file.combine(Combination::MelbourneWubbena, 0..usize::MAX, &mut Vec::new());
-        });
+    // what is read strictly has no problems, and is the same when reading like Orekit
+    fn both<T>(read: impl Fn(&mut Reading) -> Result<T, String>, describe: impl Fn(&T) -> String) {
+        let (mut strict, mut lenient) = (Reading::strict(), Reading::like_orekit());
+        let (first, second) = (read(&mut strict).map(|f| describe(&f)), read(&mut lenient).map(|f| describe(&f)));
+        if let Ok(first) = first { assert_eq!((Ok(first), lenient.problems()), (second, &[][..])); } else { assert!(second.is_err() || !lenient.problems().is_empty()); }
     }
-    damage(&clocks(), |t| if let Ok(file) = ClockFile::parse(t, utc) { file.describe(); for i in 0..file.clocks.len() { file.offset(i, 2, gps(1, 0, 5)); } });
-    damage(&antennas(), |t| if let Ok(file) = AntennaFile::parse(t) { file.describe(); if let Some(p) = file.pattern(0) { p.variation(Vector3::new(1.0, 2.0, 3.0)); } });
-    damage(STATIONS, |t| if let Ok(file) = Sinex::parse(t, utc) { file.describe(); });
-    damage(BIASES, |t| if let Ok(file) = BiasFile::parse(t, utc) { file.describe(); });
+    for text in [observations() + PLAIN, compressed()] {
+        damage(&text, |t| both(|how| Observations::read(t, utc, None, how), |file| {
+            file.combine(Combination::MelbourneWubbena, 0..usize::MAX, &mut Vec::new());
+            file.describe().0
+        }));
+    }
+    damage(&clocks(), |t| both(|how| ClockFile::read(t, utc, None, how), |file| { for i in 0..file.clocks.len() { file.offset(i, 2, gps(1, 0, 5)); } file.describe().0 }));
+    damage(&antennas(), |t| both(|how| AntennaFile::read(t, how), |file| { if let Some(p) = file.pattern(0) { p.variation(Vector3::new(1.0, 2.0, 3.0)); } file.describe().0 }));
+    damage(STATIONS, |t| both(|how| Sinex::read([t], utc, how), |file| file.describe().0));
+    damage(BIASES, |t| both(|how| BiasFile::read([t], utc, how), |file| file.describe().0));
 }

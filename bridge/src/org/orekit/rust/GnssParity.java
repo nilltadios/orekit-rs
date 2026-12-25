@@ -362,6 +362,15 @@ public final class GnssParity {
         report("files with other references for the week number");
     }
 
+    /** An almanac as Orekit reads it. */
+    static List<GPSAlmanac> almanacs(boolean sem, byte[] text) throws IOException, java.text.ParseException {
+        var context = DataContext.getDefault();
+        if (sem) { SEMParser p = new SEMParser(null, context.getDataProvidersManager(), context.getTimeScales(), GCRF, itrf); p.loadData(new ByteArrayInputStream(text), "x"); return p.getAlmanacs(); }
+        YUMAParser p = new YUMAParser(null, context.getDataProvidersManager(), context.getTimeScales(), GCRF, itrf);
+        p.loadData(new ByteArrayInputStream(text), "x");
+        return p.getAlmanacs();
+    }
+
     /** Almanacs: the files of Orekit's tests, and the same with lines swapped, removed or damaged. */
     static void almanacs(Path folder, int rounds) throws IOException {
         int accepted = 0, refused = 0;
@@ -390,9 +399,7 @@ public final class GnssParity {
                 String why = "", damage = "";
                 for (int i = 0; i < lines.size() && round > 0; i++) if (!original.contains(lines.get(i))) damage += "[" + lines.get(i) + "]";
                 try {
-                    var context = DataContext.getDefault();
-                    if (sem) { SEMParser p = new SEMParser(null, context.getDataProvidersManager(), context.getTimeScales(), GCRF, itrf); p.loadData(new ByteArrayInputStream(text), "x"); java = p.getAlmanacs(); }
-                    else { YUMAParser p = new YUMAParser(null, context.getDataProvidersManager(), context.getTimeScales(), GCRF, itrf); p.loadData(new ByteArrayInputStream(text), "x"); java = p.getAlmanacs(); }
+                    java = almanacs(sem, text);
                     if (java.isEmpty()) java = null;
                 } catch (RuntimeException | IOException | java.text.ParseException e) { why = e.toString(); }
                 try (RustGnss rust = new RustGnss(ctx, sem ? RustGnss.Format.SEM : RustGnss.Format.YUMA, text, null)) {

@@ -135,7 +135,7 @@ impl<'a> Row<'a> {
     /// Year, month, day, hour and minute in columns of six characters, and seconds.
     pub fn date(&self, scale: FileScale) -> Option<Epoch> {
         let i = |k: usize| self.integer(6 * k, 6);
-        scale.epoch(&DateTime::new(i(0)?, i(1)?, i(2)?, i(3)?, i(4)?, self.real(30, 13)?)?)
+        scale.calendar([i(0)?, i(1)?, i(2)?, i(3)?, i(4)?], self.real(30, 13)?)
     }
 }
 
@@ -162,6 +162,13 @@ impl<'a> FileScale<'a> {
     /// The name of the scale that goes with a satellite system.
     pub fn of(system: u8) -> Option<&'static str> {
         Some(match system { b'G' => "GPS", b'E' => "GAL", b'J' => "QZS", b'I' => "IRN", b'C' => "BDT", b'R' => "GLO", _ => return None })
+    }
+
+    /// A calendar date, which has to exist; no date at all without seconds, as in Orekit.
+    pub fn calendar(self, [year, month, day, hour, minute]: [i32; 5], second: f64) -> Option<Epoch> {
+        let date = DateTime::new(year, month, day, hour, minute, if second.is_nan() { 0.0 } else { second })?;
+        // Orekit cannot convert a time from GLONASS that is no number
+        if second.is_nan() { if let Self::Glonass(_) = self { None } else { Some(Epoch(TimeOffset::NAN)) } } else { self.epoch(&date) }
     }
 
     pub fn epoch(self, date: &DateTime) -> Option<Epoch> {

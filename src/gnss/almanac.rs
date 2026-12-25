@@ -1,8 +1,9 @@
 //! Almanacs: rough orbits and clocks of all satellites, in the YUMA and SEM formats.
 //!
-//! Like Orekit, this takes any text line without a colon in a YUMA file for a comment. Unlike it, an incomplete last entry of a YUMA
-//! file is an error (finding F32), as is a file without entries.
+//! Like Orekit, this takes any text line without a colon in a YUMA file for a comment. An incomplete last entry of a YUMA
+//! file (finding F32) and a file without entries are errors, or read as Orekit does with [`Messages::read_yuma`] and [`Messages::read_sem`].
 use super::{limited_elements, Broadcast, Calendar, GnssDate, Lines, Message, Messages, System};
+use crate::reading::Reading;
 
 /// As the interface document gives it.
 #[allow(clippy::approx_constant)]
@@ -23,14 +24,21 @@ fn entry(prn: i32, health: i32, toe: GnssDate, toc: GnssDate, elements: [f64; 6]
     })
 }
 
+const NONE: &str = "an almanac without entries";
+
 fn trimmed(s: &str) -> &str { s.trim_matches(|c: char| c <= ' ') }
 
 impl Messages {
     /// Reads a YUMA almanac; `rollover` is as for [`Messages::rinex`].
-    pub fn yuma(text: &str, rollover: Option<i32>) -> Result<Self, String> {
+    pub fn yuma(text: &str, rollover: Option<i32>) -> Result<Self, String> { Self::read_yuma(text, rollover, &mut Reading::strict()) }
+
+    /// Reads a YUMA almanac strictly or like Orekit, see [`crate::reading`].
+    pub fn read_yuma(text: &str, rollover: Option<i32>, how: &mut Reading) -> Result<Self, String> {
         let mut out = Self::default();
         let mut fields: Vec<(String, &str)> = Vec::new();
+        let mut last = 0;
         for (i, line) in Lines(text).enumerate() {
+            last = i as u32 + 1;
             // empty parts at the end do not count
             let mut parts = trimmed(line).trim_end_matches(':').split(':');
             if let (Some(key), Some(value), None) = (parts.next(), parts.next(), parts.next()) {
@@ -40,19 +48,25 @@ impl Messages {
             out.broadcasts.push(yuma_entry(&fields, rollover).ok_or_else(|| format!("cannot read the YUMA almanac entry that ends at line {}", i + 1))?);
             fields.clear();
         }
-        if !fields.is_empty() || out.broadcasts.is_empty() { return Err("the YUMA almanac ends within an entry, or has none".into()); }
+        let what = if !fields.is_empty() { "the file ends within an entry" } else { NONE };
+        if (!fields.is_empty() || out.broadcasts.is_empty()) && how.note(last, what).is_err() { return Err("the YUMA almanac ends within an entry, or has none".into()); }
         Ok(out)
     }
 
     /// Reads a SEM almanac.
-    pub fn sem(text: &str, rollover: Option<i32>) -> Result<Self, String> {
+    pub fn sem(text: &str, rollover: Option<i32>) -> Result<Self, String> { Self::read_sem(text, rollover, &mut Reading::strict()) }
+
+    /// Reads a SEM almanac strictly or like Orekit, see [`crate::reading`].
+    pub fn read_sem(text: &str, rollover: Option<i32>, how: &mut Reading) -> Result<Self, String> {
         let mut lines = Lines(text);
         let mut read = || -> Option<Vec<Broadcast>> {
             let mut tokens = || Some(trimmed(lines.next()?).split([' ', '\t', '\x0b', '\x0c']).filter(|t| !t.is_empty()).collect::<Vec<_>>());
             let count: i32 = tokens()?.first()?.parse().ok()?;
             let date = tokens()?;
             let (week, seconds) = (date.first()?.parse().ok()?, real(date.get(1)?)?);
-            let toe = GnssDate::new(week, seconds, Calendar::Gps, rollover)?;
+            // a time outside the week chooses the cycle, but is then brought into the week
+            let week = GnssDate::new(week, seconds, Calendar::Gps, rollover)?.week.try_into().ok()?;
+            let toe = GnssDate::new(week, limited_time(seconds), Calendar::Gps, rollover)?;
             let mut out = Vec::new();
             for _ in 0..count {
                 tokens()?;
@@ -67,7 +81,7 @@ impl Messages {
             Some(out)
         };
         match read() {
-            Some(broadcasts) if !broadcasts.is_empty() => Ok(Self { broadcasts, ..Self::default() }),
+            Some(broadcasts) if !broadcasts.is_empty() || how.note(1, NONE).is_ok() => Ok(Self { broadcasts, ..Self::default() }),
             _ => Err("cannot read the SEM almanac".into()),
         }
     }

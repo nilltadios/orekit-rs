@@ -27,7 +27,7 @@ public final class RustGnss implements AutoCloseable {
     static final List<String> TYPES = List.of("", "LNAV", "CNAV", "CNV1", "CNV2", "CNV3", "INAV", "FNAV", "D1", "D2", "L1NV");
 
     private static final MethodHandle READ = Native.bind("orekit_rs_gnss_read",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_gnss_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle MESSAGES = Native.bind("orekit_rs_gnss_messages", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_gnss_states",
@@ -49,13 +49,16 @@ public final class RustGnss implements AutoCloseable {
     public RustGnss(RustContext context, byte[] file) throws IOException { this(context, Format.RINEX, file, null); }
 
     /** Reads a file; {@code rollover} is the counterpart of {@link GNSSDate#setRolloverReference}, or null for the same as Orekit. */
-    public RustGnss(RustContext context, Format format, byte[] file, DateComponents rollover) throws IOException {
+    public RustGnss(RustContext context, Format format, byte[] file, DateComponents rollover) throws IOException { this(context, format, file, rollover, null); }
+
+    /** Reads a file as {@code how} says, which gets the problems; strictly if it is null. */
+    public RustGnss(RustContext context, Format format, byte[] file, DateComponents rollover, RustReading how) throws IOException {
         MemorySegment[] kinds = new MemorySegment[3];
         String reason = null;
         try (Arena local = Arena.ofConfined()) {
             MemorySegment text = local.allocate(400);
             MemorySegment handle = (MemorySegment) READ.invokeExact(context.handle, format.ordinal(), local.allocateFrom(JAVA_BYTE, file), (long) file.length,
-                rollover == null ? Integer.MIN_VALUE : rollover.getJ2000Day(), text, text.byteSize());
+                rollover == null ? Integer.MIN_VALUE : rollover.getJ2000Day(), text, text.byteSize(), RustReading.handle(how));
             if (handle.address() == 0) reason = text.getString(0, StandardCharsets.UTF_8);
             else {
                 for (int kind = 0; kind < 3; kind++) {

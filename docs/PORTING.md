@@ -50,6 +50,75 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 
+## Damaged and unfinished files
+
+Orekit reads many damaged files without a message, but loses or makes up data. The port has one reader for each kind of file, which works in two ways (`src/reading.rs`):
+
+- `parse(text, ..)` reads strictly: such a file is an error. This is the usual way.
+- `read(text, .., &mut Reading)` does what the `Reading` says. `Reading::strict()` is the way of `parse`. With `Reading::like_orekit()` the result is exactly what Orekit gives, and
+  `Reading::problems()` lists what was lost, skipped or made up, each with its line. A file has problems if and only if reading strictly refuses it.
+
+In a reader, `how.note(line, what)?` marks each such place. When reading strictly it ends the reading with an error that names the problem; otherwise the problem is noted, and the code after it does
+what Orekit does. A place where Orekit throws an exception is an error without a note. Where Orekit's result is of no use (`null`, a later `NullPointerException`, reading without end) or
+where a number in the file asks for any amount of memory, `how.refuse(line, what)` gives the error for both ways. The check of a condition that good files never meet must not cost time per value.
+Where the port offers something better than Orekit from the same data (valid times of antennas, eccentricities and biases), that stays, and another function gives what Orekit gives.
+
+Java has the same with `RustReading.strict()` and `likeOrekit()`, which is given to the constructor of a reader. `DamagedFilesParity` reads files with random damage and files with each problem
+of this table made on purpose with both, and compares everything that Orekit gives; files read strictly must have no problems, and all others that Orekit reads must have some.
+
+What the readers refuse when reading strictly, and what Orekit does. "Both ways" are errors also when reading like Orekit.
+
+| Files | Problem | Orekit |
+|---|---|---|
+| ANTEX | the file ends within an antenna | loses the antenna |
+| | an antenna that starts within another one | loses the first one |
+| | lines outside an antenna | reads them for an antenna that never comes, except its end, which adds an antenna without a type |
+| | an unfinished frequency, or its errors (RMS) | goes on with the values of the next one; errors that do not end take the phase center away |
+| | no phase center in a frequency | takes that of the frequency before, or zero |
+| | a phase center outside of a frequency | takes it for the next frequency without one |
+| | directions without values | takes 0 |
+| | a frequency given twice | keeps the last one |
+| | no line with the number of frequencies, or two of them | shares the frequencies with the antenna before, or loses those before the line; the first antenna has none (`null`) |
+| | an antenna without type, with two, or a satellite antenna without satellite | leaves an antenna without type out, uses the last type, and the satellite of the type before |
+| | no list of angles | takes one direction for all, whose angle is not a number |
+| | two antennas of a satellite from the same date | keeps the last one |
+| | more than 10,000 directions in a frequency | reads them |
+| | *Both ways:* more than 10 million directions in the file (and one for each byte); satellite numbers beyond 32,767 | reads them, if there is enough memory |
+| RINEX observations | the file ends within its header or an epoch (F59) | gives what was read, also part of an epoch |
+| | an epoch or event record without lines (F60) | skips the next line, or takes it for the epoch; in version 2 those observations have no satellite |
+| | a negative count of lines, types or satellites | takes it for no line or an empty list |
+| | scale factors for more than 12 types, or for none in version 2 (F61, F62) | does not apply them |
+| | a date without seconds | gives a date that is not a number |
+| | a list in the header that does not end, or is interrupted by other lists | loses it, or puts it at the system of the other list |
+| | no type in version 2, or values beyond the last type | gives epochs without values, or loses them |
+| | *Both ways:* a program that gives two types the same name | keeps them apart |
+| Hatanaka | the file ends after the line of an epoch | gives an epoch without observations |
+| | no clock offset after an epoch that has one | repeats it |
+| | a clock offset after an event record in version 1 | writes it at the wrong place, where it is lost or read with other digits |
+| | a satellite twice in an epoch | gives the last values for both |
+| | a negative number of lines of an event | goes on with the next line |
+| | values beyond the last type | loses them |
+| | *Both ways:* a blank third line (F64) | never ends |
+| RINEX clocks | the file ends within its header or a clock | gives what was read; the values of the last clock are missing |
+| | a clock with less than one or more than six values | gives 0, or fails at the next line, if there is one |
+| | a date without seconds | gives a date that is not a number |
+| | a negative number of types | ignores this list and all after it |
+| | reference clocks whose time ends before it starts | gives them at some dates, depending on what was asked before |
+| SINEX | the file ends within a block or without a last line | gives what was read, and ignores a block of that name in the next file |
+| | a block within a block | takes the lines of both for the first one |
+| | coordinates, velocities, corrections or phase centers that are not complete, or of several stations | puts them together from different stations, or loses them |
+| | a time that ends before it starts, or does not start (F69) | gives the entry at some other dates |
+| | a unit that is not supported (all but m, m/y, s, as, cyc and rad) | takes the number as it is, or converts it |
+| | calendar dates, lines that start with a minus sign, unknown axes of eccentricities | reads them as far as it can; the axes are `null` |
+| | an antenna without phase center that is lost for another reason | does not miss it |
+| | estimates of a station that is not in the list of stations | loses them, if the last coordinate has one |
+| | a bias of both a satellite and a station | takes it for all satellites of the system at this station |
+| | a time system after dates, also that of the file before | reads the later dates in this one, and those of the first line again |
+| | a block name with a point | takes it for any character |
+| | *Both ways:* a block name with other special characters | takes it for a regular expression |
+| YUMA and SEM | the file ends within an entry, or has none | loses the entry, or gives none |
+| | *Both ways:* a week beyond 1,000,000 or a time beyond 10¹² s | gives some date |
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
