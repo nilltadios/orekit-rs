@@ -47,29 +47,31 @@ fn change(state: &mut [u8], line: &[u8]) {
 }
 
 /// What is known about one satellite: its observations up to the last one given, and their flags. The number of types may be wrong, so there is no room for them before they come.
-struct Satellite { code: [u8; 3], types: usize, numbers: Vec<Option<Differences>>, flags: Vec<u8> }
+/// There are none for an unknown system, whose first line is an error.
+struct Satellite { code: [u8; 3], types: Option<usize>, numbers: Vec<Option<Differences>>, flags: Vec<u8> }
 
 impl Satellite {
     /// Takes a line of differences. False if it has values beyond the last type, which are lost.
-    fn accept(&mut self, line: &[u8]) -> Option<bool> {
+    fn accept(&mut self, line: &[u8]) -> Result<bool, Fault> {
+        let types = self.types.ok_or(Fault::Java)?;
         let mut k = 0;
-        for i in 0..self.types {
-            let Some(&first) = line.get(k) else { self.numbers.truncate(i); return Some(true) };
+        for i in 0..types {
+            let Some(&first) = line.get(k) else { self.numbers.truncate(i); return Ok(true) };
             if i == self.numbers.len() { self.numbers.push(None); }
             let number = &mut self.numbers[i];
             if first == b' ' { *number = None; } else {
                 if first.is_ascii_digit() && line.get(k + 1) == Some(&b'&') { *number = Some(Differences::new(first - b'0')); k += 2; }
                 let end = line[k..].iter().position(|&b| b == b' ').map_or(line.len(), |n| k + n);
-                number.as_mut()?.accept(whole(&line[k..end])?);
+                number.as_mut().ok_or(Fault::Java)?.accept(whole(&line[k..end]).ok_or(Fault::Own)?);
                 k = end;
             }
             k += 1;
         }
-        let Some(changes) = line.get(k..) else { return Some(true) };
-        let most = changes.len().min(2 * self.types);
+        let Some(changes) = line.get(k..) else { return Ok(true) };
+        let most = changes.len().min(2 * types);
         if self.flags.len() < most { self.flags.resize(most.next_multiple_of(2), b' '); }
         change(&mut self.flags, changes);
-        Some(changes[most..].iter().all(|&b| b <= b' '))
+        Ok(changes[most..].iter().all(|&b| b <= b' '))
     }
 
     fn write(&self, old: bool, out: &mut Vec<u8>) {
@@ -82,7 +84,7 @@ impl Satellite {
             }
         }
         // the lines of the types after the last one given
-        if old { for _ in self.numbers.len().max(1).div_ceil(5)..self.types.div_ceil(5) { out.push(b'\n'); } }
+        if old { for _ in self.numbers.len().max(1).div_ceil(5)..self.types.unwrap_or(0).div_ceil(5) { out.push(b'\n'); } }
         out.push(b'\n');
     }
 }
@@ -110,24 +112,40 @@ pub(super) struct Hatanaka<'a> {
     /// Uncompressed lines not yet given, and where the next one starts.
     out: Vec<u8>,
     at: usize,
+    /// What the last error is in Orekit.
+    pub fault: Fault,
+}
+
+/// How Orekit refuses a file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Fault {
+    /// With an exception of its own at the end of the file, or for another reason: this leaves out the file.
+    End,
+    Own,
+    /// With one of Java, which ends a search for files.
+    Java,
 }
 
 /// Whether the first line of a file is that of a compressed one.
 pub(super) fn is_compressed(file: &str) -> bool { Lines(file).next().is_some_and(|l| text(&plain(l), 60, 20) == "CRINEX VERS   / TYPE") }
 
 impl<'a> Hatanaka<'a> {
-    pub fn new(file: &'a str) -> Result<Self, String> {
+    pub fn new(file: &'a str) -> Result<Self, (&'static str, Fault)> {
         let mut lines = Lines(file);
         let (first, second) = (plain(lines.next().unwrap_or("")), plain(lines.next().unwrap_or("")));
-        let version = as_java(text(&first, 0, 9)).map_or(0, |v| (100.0 * v).round_ties_even() as i32);
-        if !matches!(version, 100 | 300) || text(&second, 60, 18) != "CRINEX PROG / DATE" { return Err("not a supported Hatanaka compressed file".into()); }
-        Ok(Self { lines, old: version == 100, in_header: true, types: [0; 26], most_satellites: 500, epoch: Vec::new(), list: Vec::new(), clock: None,
-            satellites: Vec::new(), current: Vec::new(), given: 0, twice: false, line: 2, out: Vec::new(), at: 0 })
+        let version = as_java(text(&first, 0, 9)).map(|v| (100.0 * v).round_ties_even() as i32);
+        if !matches!(version, Some(100 | 300)) || text(&first, 60, 20) != "CRINEX VERS   / TYPE" || text(&second, 60, 18) != "CRINEX PROG / DATE" {
+            // without a second line Orekit does not read the version
+            let fault = if Lines(file).nth(1).is_none() { Fault::End } else if version.is_some() || text(&first, 0, 9).is_empty() { Fault::Own } else { Fault::Java };
+            return Err(("not a supported Hatanaka compressed file", fault));
+        }
+        Ok(Self { lines, old: version == Some(100), in_header: true, types: [0; 26], most_satellites: 500, epoch: Vec::new(), list: Vec::new(), clock: None,
+            satellites: Vec::new(), current: Vec::new(), given: 0, twice: false, line: 2, out: Vec::new(), at: 0, fault: Fault::Java })
     }
 
     /// The next uncompressed line, without trailing blanks; `Ok(None)` at the end.
     pub fn next_line(&mut self, how: &mut Reading) -> Result<Option<&str>, String> {
-        if self.at >= self.out.len() {
+        while self.at >= self.out.len() {
             self.out.clear();
             self.at = 0;
             let left = self.lines.0;
@@ -144,12 +162,20 @@ impl<'a> Hatanaka<'a> {
         std::str::from_utf8(trimmed(&rest[..end])).map(Some).map_err(|e| e.to_string())
     }
 
-    fn next(&mut self) -> Option<&'a str> { self.line += 1; self.lines.next() }
+    fn next(&mut self) -> Option<&'a str> {
+        self.line += 1;
+        let line = self.lines.next();
+        if line.is_none() { self.fault = Fault::End; }
+        line
+    }
 
     /// Uncompresses a header line, an epoch line or the lines of a satellite, each followed by a line feed; false at the end.
     fn section(&mut self, how: &mut Reading) -> Option<bool> {
         if self.given < self.current.len() { self.satellite(how)?; return Some(true); }
-        if self.lines.0.is_empty() { return if self.in_header && self.line > 2 { None } else { Some(false) }; }
+        if self.lines.0.is_empty() {
+            self.fault = Fault::End;
+            return if self.in_header && self.line > 2 { None } else { Some(false) };
+        }
         let line = self.next()?;
         if self.in_header { self.header(line)?; } else { self.epoch(line, how)?; }
         Some(true)
@@ -208,12 +234,22 @@ impl<'a> Hatanaka<'a> {
             clock = plain(self.next()?);
         };
         if let Some(changes) = line.as_bytes().get(width..) { change(&mut self.list, changes); }
+        let list = self.list.get(..3 * n)?;
+        if clock.is_empty() {
+            if self.clock.is_some() { how.note(self.line, "a missing clock offset in the compressed file").ok()?; }
+        } else if clock.len() > 2 && clock.as_bytes()[1] == b'&' {
+            let mut d = Differences::new((clock.as_bytes()[0] as char).to_digit(10)? as u8);
+            d.accept(clock[2..].parse().ok()?);
+            self.clock = Some(d);
+        } else {
+            if self.clock.is_none() { self.fault = Fault::Own; }
+            self.clock.as_mut()?.accept(clock.parse().ok()?);
+        }
         // Orekit cannot go on after an epoch without satellites
         if n == 0 && !self.lines.0.is_empty() { return None; }
         self.given = 0;
         self.current.clear();
         self.twice = false;
-        let list = self.list.get(..3 * n)?;
         let ends = self.lines.0.is_empty();
         if ends && n > 0 { how.note(self.line, "the compressed file ends within an epoch").ok()?; }
         for code in list.chunks_exact(3).take(if ends { 0 } else { n }) {
@@ -227,22 +263,12 @@ impl<'a> Hatanaka<'a> {
                     i
                 }
                 None => {
-                    let types = self.types[(letter(std::str::from_utf8(code).ok()?)? - b'A') as usize];
+                    let types = letter(std::str::from_utf8(code).ok()?).map(|letter| self.types[(letter - b'A') as usize]);
                     self.satellites.push(Satellite { code: code.try_into().ok()?, types, numbers: Vec::new(), flags: Vec::new() });
                     self.satellites.len() - 1
                 }
             });
         }
-        if clock.is_empty() {
-            if self.clock.is_some() { how.note(self.line, "a missing clock offset in the compressed file").ok()?; }
-        } else if clock.len() > 2 && clock.as_bytes()[1] == b'&' {
-            let mut d = Differences::new((clock.as_bytes()[0] as char).to_digit(10)? as u8);
-            d.accept(clock[2..].parse().ok()?);
-            self.clock = Some(d);
-        } else {
-            self.clock.as_mut()?.accept(clock.parse().ok()?);
-        }
-
         self.out.extend_from_slice(&self.epoch);
         let list = if self.old { &self.list[..3 * n] } else { &[] };
         self.out.extend_from_slice(&list[..list.len().min(36)]);
@@ -266,9 +292,16 @@ impl<'a> Hatanaka<'a> {
         let n = if self.twice { self.current.len() } else { 1 };
         for i in self.given..self.given + n {
             let line = plain(self.next()?);
-            if !self.satellites[self.current[i]].accept(line.as_bytes())? { how.note(self.line, "values beyond the last type in the compressed file").ok()?; }
+            let all = self.satellites[self.current[i]].accept(line.as_bytes());
+            // Orekit reads the lines of all satellites first
+            if let Err(fault) = all { self.fault = if Lines(self.lines.0).take(self.current.len() - 1 - i).count() < self.current.len() - 1 - i { Fault::End } else { fault }; }
+            if !all.ok()? { how.note(self.line, "values beyond the last type in the compressed file").ok()?; }
         }
-        for &i in &self.current[self.given..self.given + n] { self.satellites[i].write(self.old, &mut self.out); }
+        for (k, &i) in self.current[self.given..self.given + n].iter().enumerate() {
+            // without types, Orekit writes one empty line for all satellites in version 1
+            let nothing = self.old && self.satellites[i].types == Some(0);
+            if !nothing || self.given + k == 0 { self.satellites[i].write(self.old, &mut self.out); }
+        }
         self.given += n;
         Some(())
     }

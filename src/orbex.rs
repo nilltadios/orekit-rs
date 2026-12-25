@@ -1,13 +1,18 @@
 //! Orbits, clocks and attitudes of satellites from ORBEX files.
 //!
-//! Orekit skips records that it cannot read, such as those with a number like `1.0e-5` or a velocity with flags, forgets a velocity without a position and a
-//! clock rate without a clock, and takes a file that ends early for a whole one. Here all these are errors.
+//! Orekit skips records and dates that it cannot read, such as those with a number like `1.0e-5` or a velocity with flags, forgets a velocity without a position and a
+//! clock rate without a clock, keeps the last of values given twice, and takes a file that ends early for a whole one. Such files are refused, or read like
+//! Orekit with [`Orbex::read`].
+//!
+//! Orekit takes the names of blocks for regular expressions: like Orekit, a point stands for any character, and names with other special characters are refused.
 use crate::units::Unit;
 use crate::ephemeris::number;
-use crate::gnss::SatId;
+use crate::gnss::sinex::{closes, special};
+use crate::gnss::{Lines, SatId};
 use crate::math::Rotation;
+use crate::reading::Reading;
 use crate::sp3::Clock;
-use crate::time::{Epoch, Utc};
+use crate::time::{Epoch, TimeOffset, Utc};
 
 type Outcome<T = ()> = Result<T, String>;
 
@@ -49,6 +54,7 @@ const PREFIXES: [(&str, &str); 20] = [("YOTTA", "Y"), ("ZETTA", "Z"), ("EXA", "E
 struct Now { position: Option<[f64; 3]>, velocity: Option<[f64; 3]>, clock: Option<f64>, rate: Option<f64>, attitude: Option<[f64; 4]> }
 
 struct Reader<'u> {
+    how: &'u mut Reading,
     file: Orbex,
     utc: &'u Utc,
     /// The date that is being read and the number of satellites announced for it.
@@ -59,19 +65,29 @@ struct Reader<'u> {
 }
 
 impl Orbex {
-    pub fn parse(text: &str, utc: &Utc) -> Outcome<Self> {
-        let mut reader = Reader { file: Self::default(), utc, date: None, now: Vec::new(), units: [None; 4] };
+    pub fn parse(text: &str, utc: &Utc) -> Outcome<Self> { Self::read(text, utc, &mut Reading::strict()) }
+
+    /// Reads a file strictly or like Orekit, see [`crate::reading`].
+    pub fn read(text: &str, utc: &Utc, how: &mut Reading) -> Outcome<Self> {
+        let mut reader = Reader { how, file: Self::default(), utc, date: None, now: Vec::new(), units: [None; 4] };
         let mut block = None;
+        let mut started = false;
         let mut ended = false;
-        for (i, line) in text.lines().enumerate() {
-            if i > 1 && (line.is_empty() || line.starts_with('*')) { continue; }
+        for (i, line) in Lines(text).enumerate() {
+            reader.how.at(i + 1);
+            if line.is_empty() || line.starts_with('*') {
+                if i < 2 { reader.lose("not the first lines of an ORBEX file").map_err(|e| format!("line {}: {e}: {line}", i + 1))?; }
+                continue;
+            }
+            started |= i == 1;
             let read = match (i, block) {
                 (0, _) => reader.first(line),
                 (1, _) => line.starts_with("%%").then_some(()).ok_or_else(|| "not the second line of an ORBEX file".into()),
+                _ if !started => Err("not the second line of an ORBEX file".into()),
                 _ if ended => Err("text after the end".into()),
                 (_, None) if line.starts_with("%END_ORBEX") => { ended = true; Ok(()) }
-                (_, None) => { block = line.strip_prefix('+').map(|b| b.trim_end_matches(' ')).filter(|b| !b.is_empty()); block.map(|_| ()).ok_or_else(|| "a line outside of all blocks".into()) }
-                (_, Some(name)) if line.strip_prefix('-').is_some_and(|b| b.trim_end_matches(' ') == name) => { block = None; Ok(()) }
+                (_, None) => { block = line.strip_prefix('+').map(|b| b.trim_end_matches(' ')).filter(|b| !b.is_empty()); reader.enter(block) }
+                (_, Some(name)) if reader.leaves(line.trim_end_matches(' '), name) => { block = None; Ok(()) }
                 (_, Some("FILE/DESCRIPTION")) => reader.describe(line),
                 (_, Some("SATELLITE/ID_AND_DESCRIPTION")) => reader.satellite(line),
                 (_, Some("EPHEMERIS/DATA")) => reader.data(line),
@@ -79,7 +95,7 @@ impl Orbex {
             };
             read.map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
         }
-        if !ended { return Err("the file has no %END_ORBEX".into()); }
+        if !ended { reader.lose("the file has no %END_ORBEX")?; }
         reader.close()?;
         Ok(reader.file)
     }
@@ -89,6 +105,19 @@ impl Orbex {
 }
 
 impl Reader<'_> {
+    /// Notes what gets lost in this line, or stops there.
+    fn lose(&mut self, what: &'static str) -> Outcome { self.how.here(what).map_err(|_| what.into()) }
+
+    fn leaves(&self, line: &str, name: &str) -> bool { if self.how.is_strict() { line.strip_prefix('-') == Some(name) } else { closes(line, name) } }
+
+    fn enter(&mut self, block: Option<&str>) -> Outcome {
+        let name = block.ok_or("a line outside of all blocks")?;
+        if self.how.is_strict() { return Ok(()); }
+        if special(name) { self.how.refuse(self.how.line(), "a block name with special characters"); return Err("a block name with special characters".into()); }
+        if name.contains('.') { self.lose("a block name with special characters")?; }
+        Ok(())
+    }
+
     fn first(&mut self, line: &str) -> Outcome {
         let rest = line.strip_prefix("%=ORBEX").filter(|r| r.starts_with(blank)).ok_or("not an ORBEX file")?.trim_start_matches(blank);
         let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(rest.len());
@@ -100,7 +129,8 @@ impl Reader<'_> {
         let part = |from: usize, to: usize| line.chars().skip(from).take(to - from).collect::<String>().trim_matches(|c| c <= ' ').to_string();
         let name = *NAMES.iter().find(|n| **n == part(1, 20)).ok_or("unknown name")?;
         if line.chars().count() < 21 { return Err("no value".into()); }
-        if self.file.get(name).is_some() || self.date.is_some() { return Err("a name that is there twice or after the data".into()); }
+        let old = self.file.description.iter().position(|d| d.0 == name);
+        if old.is_some() || self.date.is_some() { self.lose("a name that is there twice or after the data")?; }
         let value = part(21, 120);
         match name {
             "TIME_SYSTEM" => self.clock(&value).scale().map(|_| ()).ok_or("unknown time system")?,
@@ -108,23 +138,39 @@ impl Reader<'_> {
             "LIST_OF_REC_TYPES" => if value.is_empty() || value.split_whitespace().any(|v| v != "TIME_TAG" && RECORDS.iter().all(|r| r.0 != v)) { return Err("unknown kind of record".into()); },
             _ => if let Some(i) = UNITS.iter().position(|u| *u == name) { self.units[i] = Some(unit(&value).ok_or("unknown unit")?); },
         }
-        self.file.description.push((name, value));
+        if matches!(name, "CREATION_DATE" | "START_TIME" | "END_TIME") {
+            let new = self.described_date(name, &value)?;
+            // of several starts and ends, the earliest and the latest count
+            let keeps = match name { "START_TIME" => self.file.start.is_some_and(|d| new.chronological() >= d.chronological()), "END_TIME" => self.file.end.is_some_and(|d| new.chronological() <= d.chronological()), _ => false };
+            if keeps { return Ok(()); }
+        }
+        match old { Some(i) => self.file.description[i].1 = value, None => self.file.description.push((name, value)) }
         // the time system can come after dates
-        let text = |name| self.file.get(name);
-        let clock = self.clock(text("TIME_SYSTEM").unwrap_or("UTC"));
-        let date = |name, length| text(name).map(|t| {
-            let t = if length > 0 { t.get(..length)? } else { t };
-            date(&clock, &t.split_whitespace().collect::<Vec<_>>())
-        }).map_or(Ok(None), |d| d.map(Some).ok_or(format!("cannot read {name}")));
-        let dates = (date("CREATION_DATE", 0)?, date("START_TIME", 32)?, date("END_TIME", 32)?);
+        let date = |name| self.file.get(name).map(|t| self.described_date(name, t)).transpose();
+        let dates = (date("CREATION_DATE")?, date("START_TIME")?, date("END_TIME")?);
         (self.file.created, self.file.start, self.file.end) = dates;
+        // read here, as this is there for all three names
+        let odd = |name| self.file.get(name).is_some_and(|t| t.contains(':'));
+        if ["CREATION_DATE", "START_TIME", "END_TIME"].into_iter().any(odd) { self.lose("a date by the day of the year")?; }
+        if [self.file.created, self.file.start, self.file.end].into_iter().flatten().any(|d| d.0.is_nan()) { self.lose("a date that is not a number")?; }
         Ok(())
+    }
+
+    fn described_date(&self, name: &str, text: &str) -> Outcome<Epoch> {
+        let clock = self.clock(self.file.get("TIME_SYSTEM").unwrap_or("UTC"));
+        let read = || {
+            let text = if name == "CREATION_DATE" { text } else { text.get(..32)? };
+            if let [year, day, second] = text.trim_end_matches(':').split(':').collect::<Vec<_>>()[..] { return day_of_year(&clock, year.parse().ok()?, day.parse().ok()?, second.parse().ok()?); }
+            date(&clock, &text.split_whitespace().collect::<Vec<_>>())
+        };
+        read().ok_or(format!("cannot read {name}"))
     }
 
     fn clock(&self, name: &str) -> Clock<'_> { Clock { utc: self.utc, name: Some(name.into()), first: None } }
 
     fn satellite(&mut self, line: &str) -> Outcome {
         let (id, rest) = line.strip_prefix(' ').and_then(identifier).ok_or("not a satellite")?;
+        let id = SatId::parse(id).ok_or("not a satellite")?;
         let description = if rest.is_empty() { "" } else { rest.strip_prefix("    ").ok_or("not a satellite")? };
         if self.file.satellites.iter().any(|s| s.id == id) { return Err("a satellite that is there twice".into()); }
         self.file.satellites.push(Satellite { id, description: description.into(), orbit: Vec::new(), clock: Vec::new(), attitude: Vec::new() });
@@ -134,10 +180,10 @@ impl Reader<'_> {
     fn data(&mut self, line: &str) -> Outcome {
         if let Some(rest) = line.strip_prefix("##") {
             let words: Vec<&str> = rest.split(blank).filter(|w| !w.is_empty()).collect();
-            let &[.., count] = &words[..] else { return Err("not a date".into()) };
             // Orekit skips other lines, and takes the records after them for the date before
             let digits = words.len() == 7 && rest.starts_with(blank) && words[0].len() == 4 && words.iter().enumerate().all(|(i, w)| w.bytes().all(|c| c.is_ascii_digit() || i == 5 && matches!(c, b'-' | b'.')));
-            if !digits { return Err("not a date".into()); }
+            if !digits { return self.lose("not a date"); }
+            let count = words[6];
             self.close()?;
             let clock = self.clock(self.file.get("TIME_SYSTEM").unwrap_or("UTC"));
             self.date = Some((date(&clock, &words[..6]).ok_or("not a date")?, count.parse().map_err(|_| "not a date")?));
@@ -145,7 +191,9 @@ impl Reader<'_> {
         }
         if line.starts_with('-') { return Err("the end of another block".into()); }
         let Some((kind, counts)) = RECORDS.iter().find(|r| line.strip_prefix(' ').is_some_and(|l| l.starts_with(r.0))) else { return Ok(()) };
-        let (id, values) = record(line, counts).ok_or("cannot read the record")?;
+        let Some((id, count, words)) = record(line) else { return self.lose("cannot read the record") };
+        let id = SatId::parse(id).ok_or("unknown satellite")?;
+        let values = words.into_iter().map(number).collect::<Option<Vec<f64>>>().filter(|v| v.len() == count && counts.contains(&count)).ok_or("other values than the record must have")?;
         if self.date.is_none() { return Err("a record without a date".into()); }
         let scaled = |i: usize, n: usize| self.units[n].map(|u| values[i] * u).ok_or_else(|| format!("{} is missing", UNITS[n]));
         let vector = |n| Ok::<_, String>([scaled(0, n)?, scaled(1, n)?, scaled(2, n)?]);
@@ -160,16 +208,17 @@ impl Reader<'_> {
             _ => new.attitude = Some([values[0], values[1], values[2], values[3]]),
         }
         let i = self.now.iter().position(|n| n.0 == id).unwrap_or_else(|| { self.now.push((id, Now::default())); self.now.len() - 1 });
-        self.now[i].1.join(new)
+        if self.now[i].1.join(new) { self.lose("a value that is there twice")?; }
+        Ok(())
     }
 
     /// Ends what belongs to one date.
     fn close(&mut self) -> Outcome {
         let (date, announced) = self.date.unwrap_or((Epoch::J2000, 0));
         if self.now.len() != announced { return Err(format!("{} satellites instead of {announced} at the last date", self.now.len())); }
-        for (id, now) in self.now.drain(..) {
+        for (id, now) in std::mem::take(&mut self.now) {
+            if now.velocity.is_some() && now.position.is_none() || now.rate.is_some() && now.clock.is_none() { self.lose("a rate without its value")?; }
             let s = self.file.satellites.iter_mut().find(|s| s.id == id).ok_or_else(|| format!("unknown satellite {id}"))?;
-            if now.velocity.is_some() && now.position.is_none() || now.rate.is_some() && now.clock.is_none() { return Err(format!("{id} has a rate without its value")); }
             if let Some(position) = now.position { s.orbit.push(State { date, position, velocity: now.velocity }); }
             if let Some(offset) = now.clock { s.clock.push(Offset { date, offset, rate: now.rate }); }
             // the file has the rotation from the satellite to the frame
@@ -181,30 +230,24 @@ impl Reader<'_> {
 }
 
 impl Now {
-    fn join(&mut self, new: Self) -> Outcome {
-        fn put<T>(old: &mut Option<T>, new: Option<T>) -> Outcome {
-            if old.is_some() && new.is_some() { return Err("a value that is there twice".into()); }
-            if new.is_some() { *old = new; }
-            Ok(())
-        }
-        put(&mut self.position, new.position)?;
-        put(&mut self.velocity, new.velocity)?;
-        put(&mut self.clock, new.clock)?;
-        put(&mut self.rate, new.rate)?;
-        put(&mut self.attitude, new.attitude)
+    /// Takes the new values; true if one of them was there already.
+    fn join(&mut self, new: Self) -> bool {
+        fn put<T>(old: &mut Option<T>, new: Option<T>) -> bool { new.is_some_and(|new| old.replace(new).is_some()) }
+        put(&mut self.position, new.position) | put(&mut self.velocity, new.velocity) | put(&mut self.clock, new.clock) | put(&mut self.rate, new.rate)
+            | put(&mut self.attitude, new.attitude)
     }
 }
 
 fn blank(c: char) -> bool { c == ' ' || c == '\t' }
 
-/// A satellite and the text after it.
-fn identifier(text: &str) -> Option<(SatId, &str)> {
-    let id = text.get(..3).filter(|t| t.as_bytes()[1..].iter().all(u8::is_ascii_digit))?;
-    Some((SatId::parse(id)?, &text[3..]))
+/// What looks like the name of a satellite, and the text after it.
+fn identifier(text: &str) -> Option<(&str, &str)> {
+    text.get(..3).filter(|t| t.as_bytes()[0].is_ascii_alphabetic() && t.as_bytes()[1..].iter().all(u8::is_ascii_digit))?;
+    Some(text.split_at(3))
 }
 
-/// Satellite and values of a record with one of the allowed counts of values.
-fn record(line: &str, counts: &[usize]) -> Option<(SatId, Vec<f64>)> {
+/// Satellite, number of values and values of a record. None for lines that Orekit does not take for records.
+fn record(line: &str) -> Option<(&str, usize, Vec<&str>)> {
     let (id, mut rest) = identifier(line[4..].strip_prefix(blank)?)?;
     if line[1..].starts_with('P') {
         let flags = rest.get(..13)?.bytes().zip(*b"    EP  MP   ").all(|(c, flag)| c == b' ' || c == flag);
@@ -212,16 +255,26 @@ fn record(line: &str, counts: &[usize]) -> Option<(SatId, Vec<f64>)> {
         rest = &rest[13..];
     }
     let mut words = rest.strip_prefix(blank)?.split(blank).filter(|w| !w.is_empty());
-    let count = words.next().filter(|w| w.len() == 1)?.parse().ok()?;
-    let values = words.map(|w| if w.bytes().all(|c| c.is_ascii_digit() || c == b'-' || c == b'.') { number(w) } else { None }).collect::<Option<Vec<f64>>>()?;
-    (counts.contains(&count) && values.len() == count).then_some((id, values))
+    let count = words.next().filter(|w| w.len() == 1 && w.as_bytes()[0].is_ascii_digit())?.parse().ok()?;
+    let values: Vec<&str> = words.collect();
+    (!values.is_empty() && values.iter().all(|w| w.bytes().all(|c| c.is_ascii_digit() || c == b'-' || c == b'.'))).then_some((id, count, values))
 }
 
 /// Year, month, day, hour, minute and second.
 fn date(clock: &Clock, words: &[&str]) -> Option<Epoch> {
     let &[year, month, day, hour, minute, second] = words else { return None };
     let day: i32 = day.parse().ok().filter(|d| *d > 0)?;
-    clock.epoch(([year.parse().ok()?, month.parse().ok()?, day, hour.parse().ok()?, minute.parse().ok()?], number(second)?))
+    let (calendar, second) = ([year.parse().ok()?, month.parse().ok()?, day, hour.parse().ok()?, minute.parse().ok()?], number(second)?);
+    // without a number for the seconds it is no date at all, but the rest must fit; Orekit cannot convert it from the time of GLONASS
+    if second.is_nan() { return clock.epoch((calendar, 0.0)).filter(|_| clock.name.as_deref() != Some("GLO")).map(|_| Epoch(TimeOffset::NAN)); }
+    clock.epoch((calendar, second))
+}
+
+/// Year, day in it and second; years before 100 are those from 1951 to 2050. All zero stands for no end.
+fn day_of_year(clock: &Clock, year: i32, day: i32, second: i32) -> Option<Epoch> {
+    if (year, day, second) == (0, 0, 0) { return Some(Epoch::FUTURE_INFINITY); }
+    let year = if (51..100).contains(&year) { 1900 + year } else if year < 100 { 2000 + year } else { year };
+    Some(clock.epoch(([year, 1, 1, 0, 0], 0.0))?.shifted(86400.0 * (day as f64 - 1.0)).shifted(second as f64))
 }
 
 /// Factor to SI units of a unit in words, such as `METERS/SEC`.

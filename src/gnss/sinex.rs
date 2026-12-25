@@ -259,9 +259,12 @@ trait Contents {
 struct Open { known: u32, other: Option<String> }
 
 /// Whether a line ends the block of this name, which Orekit takes for a regular expression.
-fn closes(line: &str, name: &str) -> bool {
+pub(crate) fn closes(line: &str, name: &str) -> bool {
     line.strip_prefix('-').is_some_and(|l| l == name || name.contains('.') && l.chars().count() == name.chars().count() && l.chars().zip(name.chars()).all(|(a, b)| a == b || b == '.'))
 }
+
+/// Whether the name of a block has another meaning as a regular expression, other than by points.
+pub(crate) fn special(name: &str) -> bool { name.contains(|c: char| "+*?()[]{}|^$\\".contains(c)) }
 
 /// Reads the blocks named in `known`, and leaves out the others.
 fn blocks(file: &str, kind: &str, last: &str, known: &[&str], open: &mut Open, contents: &mut impl Contents, how: &mut Reading) -> Result<(), String> {
@@ -290,7 +293,7 @@ fn blocks(file: &str, kind: &str, last: &str, known: &[&str], open: &mut Open, c
                     if let Some(name) = &open.other { return Ok(if closes(bare, name) { open.other = None; State::Outside } else { State::Other }); }
                     if raw.starts_with(last) { return Ok(State::Done); }
                     let name = name.ok_or(SAME)?;
-                    if name.contains(|c: char| "+*?()[]{}|^$\\".contains(c)) { return Err(how.refuse(lines as u32, "a block name with special characters")); }
+                    if special(name) { return Err(how.refuse(lines as u32, "a block name with special characters")); }
                     if name.contains('.') { how.here("a block name with special characters")?; }
                     if known.contains(&name) { how.here("a block that Orekit ignores because it did not end in the file before")?; }
                     open.other = Some(name.into());

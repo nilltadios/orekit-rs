@@ -13,12 +13,13 @@ import org.orekit.utils.IERSConventions;
 /** Compares the files with data that Rust finds with those of Orekit, by place and content: in the folders of Orekit's tests, in random trees of folders, archives and compressed files, and in damaged ones. */
 public final class DataParity {
     /** Orekit skips the rest of a damaged archive, and a file that it cannot uncompress, if there are others. */
-    static final List<String> DAMAGED = List.of(".zip: ", "not a supported Hatanaka");
+    static final List<String> DAMAGED = List.of(".zip: ", ".zip!/", "not a supported Hatanaka");
 
-    static byte[] orekit(List<Path> places, String ending, boolean all) {
+    static byte[] orekit(List<Path> places, String ending, boolean all) { return orekit(places, ending, all, new CrdParity.Lines()); }
+
+    static byte[] orekit(List<Path> places, String ending, boolean all, CrdParity.Lines l) {
         DataProvidersManager manager = new DataProvidersManager();
         for (Path p : places) manager.addProvider(Files.isDirectory(p) ? new DirectoryCrawler(p.toFile()) : p.toString().endsWith(".zip") ? new ZipJarCrawler(p.toFile()) : new FilesListCrawler(p.toFile()));
-        CrdParity.Lines l = new CrdParity.Lines();
         manager.feed("(?s).*" + Pattern.quote(ending), new DataLoader() {
             @Override public boolean stillAcceptsData() { return all || l.all.isEmpty(); }
             @Override public void loadData(InputStream input, String path) throws IOException {
@@ -86,16 +87,39 @@ public final class DataParity {
 
     /** A file with its name: plain, compressed, or an archive. */
     static Map.Entry<String, byte[]> file(SplittableRandom r, int depth) throws IOException {
-        if (depth < 3 && r.nextInt(4) == 0) return Map.entry(pick(r, List.of("a.zip", "B.zip", "c.jar", ".zip")), archive(r, depth));
+        if (depth < 3 && r.nextInt(4) == 0) return Map.entry(pick(r, List.of("a.zip", "B.zip", "c.jar", ".zip")), depth == 0 && damage > 0 && r.nextInt(100) < 2 * damage ? damaged(r, archive(r, 2)) : archive(r, depth));
         String name = pick(r, NAMES);
+        // how much of a damaged file Java hands on depends on its buffers if one is in another, and files of observations are read here: see DamagedFilesParity.observations
+        if (damage > 0 && name.endsWith("d")) name = "zimm0320.19o";
         byte[] content = name.endsWith("d") ? HATANAKA : content(r);
         for (int k = r.nextInt(3); k > 0; k--) {
             // Orekit cannot read the gzip file in a .gz.Z
-            boolean unix = r.nextInt(3) == 0 && content.length > 0 && !name.endsWith(".gz");
+            boolean unix = r.nextInt(3) == 0 && content.length > 0 && (damage > 0 || !name.endsWith(".gz"));
             name += unix ? ".Z" : ".gz";
             content = unix ? TimeFilesParity.compressed(content, r.nextInt(9, 17), r, 0) : zipped(r, content);
         }
-        return Map.entry(name, content);
+        return Map.entry(name, damage > 0 && r.nextInt(100) < damage ? depth == 0 && name.matches("[^.]*([.][^.]*)?|.*all[.](gz|Z)") ? damaged(r, content) : Arrays.copyOf(content, r.nextInt(content.length + 1)) : content);
+    }
+
+    /** How many of 100 files get damaged: by other bytes only where one layer has to be uncompressed, as it depends on the sizes of Java's buffers what it hands on from inner ones. */
+    static int damage;
+
+    /** Other bytes, or fewer. Archives get no line ends, which no pattern for names fits. */
+    static byte[] damaged(SplittableRandom r, byte[] content) {
+        if (content.length == 0 || r.nextInt(6) == 0) return Arrays.copyOf(content, r.nextInt(content.length + 1));
+        byte[] copy = content.clone();
+        for (int k = r.nextInt(1, 4); k > 0; k--) copy[r.nextBoolean() ? r.nextInt(Math.min(copy.length, 60)) : r.nextInt(copy.length)] = (byte) r.nextInt(14, 256);
+        return copy;
+    }
+
+    /** Like {@link #orekit(List, String, boolean)}, with a last line if there is an exception after files. */
+    static byte[] orekitSoFar(List<Path> places, String ending, boolean all) {
+        CrdParity.Lines found = new CrdParity.Lines();
+        try { return orekit(places, ending, all, found); } catch (RuntimeException e) {
+            if (found.all.isEmpty()) throw e;
+            found.add("error");
+            return found.all.toString().getBytes(StandardCharsets.UTF_8);
+        }
     }
 
     /** Archives with sizes of 8 bytes by the program {@code zip}, and with sizes of 4 and 8 bytes after each file by Python. */

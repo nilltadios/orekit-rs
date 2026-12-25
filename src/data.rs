@@ -2,11 +2,14 @@
 //!
 //! They are found by their names: in folders and the folders in them, in ZIP archives and the archives in them, and compressed ones (`.gz`, `.Z`, Hatanaka).
 //!
-//! Orekit skips a file that it cannot read if it finds another one with the wanted data. Here such a file is an error.
-use crate::compress::uncompress;
-use crate::gnss::observation::uncompress as uncompress_hatanaka;
+//! Orekit skips a file or archive that it cannot read if it finds another one with the wanted data. Here such a file is an error, or left out like in Orekit: see [`Data::read`].
+//! What Java hands on of a damaged file that is compressed twice, or compressed in an archive, depends on the sizes of its buffers, and it goes on after the damage in a Hatanaka file
+//! from a damaged archive or `.Z` file. Both only matter if what is read there is wrong too: such files are left out with the others in their place or archive.
+use crate::compress::{uncompress_into, MOST_BITS};
+use crate::gnss::observation::{uncompress_or_fault, Fault};
 use crate::frames::{Conventions, Earth, Eop, EopFormat, ItrfVersions};
-use crate::inflate::{gunzip, Archive};
+use crate::inflate::{gunzip_into, Archive};
+use crate::reading::Reading;
 use std::borrow::Cow;
 use std::fs;
 use crate::time::{Utc, JULIAN_DAY};
@@ -20,6 +23,8 @@ pub struct DataFile {
     /// Where the file is; for one in an archive the path of the archive, `!/` and the path in it.
     pub path: String,
     pub content: Vec<u8>,
+    /// Why there is no more content, if the file or its archive is damaged. Only [`Data::read`] like Orekit gives such files.
+    pub damage: Option<String>,
 }
 
 impl DataFile { pub fn text(&self) -> Cow<'_, str> { String::from_utf8_lossy(&self.content) } }
@@ -45,14 +50,23 @@ impl Data {
     }
 
     /// Hands files over one after the other, in the order of [`Data::find`], until `more` says that it needs no more.
-    pub fn visit(&self, wanted: impl Fn(&str) -> bool, more: impl FnMut(DataFile) -> bool) -> Outcome<()> {
-        let mut search = Search { wanted, more, found: false, done: false };
-        for root in &self.roots {
-            let name = root.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-            search.path(root.clone(), &name)?;
-            if search.found { break; }
-        }
-        Ok(())
+    pub fn visit(&self, wanted: impl Fn(&str) -> bool, mut more: impl FnMut(DataFile) -> bool) -> Outcome<()> {
+        self.read(wanted, &mut Reading::strict(), |_| Ok(()), |file, ()| more(file))
+    }
+
+    /// Reads files, in the order of [`Data::find`], and hands them over with what was read, until `more` says that it needs no more.
+    ///
+    /// Strictly, a file that cannot be read is an error. Like Orekit ([`Reading::like_orekit`]), it is left out, and with it the rest of the files in its place, or in its archive, if it
+    /// cannot be uncompressed. The following places are searched too if a place has no other file with a wanted name. The result is an error only if there is none at all; `more`
+    /// may have got files before. A place that is an archive is one like those in a folder.
+    pub fn read<T>(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, mut parse: impl FnMut(&DataFile) -> Outcome<T>, more: impl FnMut(DataFile, T) -> bool) -> Outcome<()> {
+        // the content of a damaged file is of no use
+        let parse = |file: &DataFile| match &file.damage { Some(why) => Err(Stop::Place(why.clone())), None => parse(file).map_err(Stop::File) };
+        self.search(wanted, how, parse, more)
+    }
+
+    fn search<T>(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, parse: impl FnMut(&DataFile) -> Result<T, Stop>, keep: impl FnMut(DataFile, T) -> bool) -> Outcome<()> {
+        Search { wanted, parse, keep, how, done: false }.places(&self.roots)
     }
 }
 
@@ -100,52 +114,166 @@ fn orientation(name: &str, conventions: Conventions) -> Option<EopFormat> {
     (["eopc04", "bulletina", "bulletinb"].iter().any(|s| name.starts_with(s)) && name.ends_with(".csv")).then_some(EopFormat::Csv)
 }
 
-struct Search<W, M> { wanted: W, more: M, found: bool, done: bool }
+/// Why a file or place is left out. Orekit has two kinds of exceptions: one leaves out the file, one also those that would follow in its place or archive.
+pub(crate) enum Stop {
+    File(String),
+    Place(String),
+    /// Nothing is read any more.
+    All(String),
+}
 
-impl<W: Fn(&str) -> bool, M: FnMut(DataFile) -> bool> Search<W, M> {
-    fn path(&mut self, path: PathBuf, name: &str) -> Outcome<()> {
+struct Search<'h, W, P, K> { wanted: W, parse: P, keep: K, how: &'h mut Reading, done: bool }
+
+/// Whether a file was used.
+type Used = Result<bool, Stop>;
+
+impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(DataFile, T) -> bool> Search<'_, W, P, K> {
+    fn places(&mut self, roots: &[PathBuf]) -> Outcome<()> {
+        let mut last = None;
+        for root in roots {
+            let name = root.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+            match self.path(root.clone(), &name) { Ok(true) => return Ok(()), Ok(false) => {} Err(Stop::All(why)) => return Err(why), Err(Stop::File(why) | Stop::Place(why)) => last = Some(why) }
+        }
+        last.map_or(Ok(()), Err)
+    }
+
+    /// Notes why something is left out; the search ends if it is strict.
+    fn stop(&mut self, why: Stop) -> Stop {
+        let (Stop::File(text) | Stop::Place(text) | Stop::All(text)) = &why;
+        let text = text.clone();
+        match self.how.note(0, text.clone()) { Ok(()) => why, Err(_) => Stop::All(text) }
+    }
+
+    fn path(&mut self, path: PathBuf, name: &str) -> Used {
         let at = path.to_string_lossy().into_owned();
-        if path.is_dir() {
-            let entries = fs::read_dir(&path).and_then(|all| all.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()).map_err(|e| format!("{at}: {e}"))?;
-            let mut entries: Vec<_> = entries.into_iter().map(|p| (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), p)).collect();
-            // as Java compares texts
-            entries.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-            for (name, path) in entries { if !self.done { self.path(path, &name)?; } }
-            return Ok(());
+        if !path.is_dir() {
+            let content = fs::read(&path).map_err(|e| format!("{at}: {e}"));
+            if !is_archive(name) { return self.file(name, at, || content.map(|c| (c, None))); }
+            // a damaged archive does not keep those beside it from being read
+            let used = match content { Ok(content) => self.archive(&at, &content, None), Err(why) => Err(self.stop(Stop::Place(why))) };
+            return used.map_err(|e| if let Stop::Place(why) = e { Stop::File(why) } else { e });
         }
-        self.file(name, at.clone(), || fs::read(&path).map_err(|e| format!("{at}: {e}")))
+        let entries = fs::read_dir(&path).and_then(|all| all.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()).map_err(|e| self.stop(Stop::File(format!("{at}: {e}"))))?;
+        let mut entries: Vec<_> = entries.into_iter().map(|p| (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), p)).collect();
+        // as Java compares texts
+        entries.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+        let mut all = All::default();
+        for (name, path) in entries { if !self.done { let used = self.path(path, &name); all.add(used)?; } }
+        all.used()
     }
 
-    fn file(&mut self, name: &str, path: String, content: impl FnOnce() -> Outcome<Vec<u8>>) -> Outcome<()> {
-        if name.ends_with(".zip") || name.ends_with(".jar") { return self.archive(&path, &content()?); }
+    /// `content` gives the bytes of the file, and why there are no more if it is damaged.
+    fn file(&mut self, name: &str, path: String, content: impl FnOnce() -> Outcome<(Vec<u8>, Option<String>)>) -> Used {
         let (filters, name) = filters(name);
-        if !(self.wanted)(&name) { return Ok(()); }
-        let mut content = content()?;
-        for filter in filters { content = filter(&content).map_err(|e| format!("{path}: {e}"))?; }
-        (self.found, self.done) = (true, !(self.more)(DataFile { name, path, content }));
-        Ok(())
+        if !(self.wanted)(&name) { return Ok(false); }
+        let (mut content, mut damage) = content().map_err(|e| self.stop(Stop::Place(e)))?;
+        // whether Java's readers of text lose the last part of 8192 characters: not if they know that there is nothing after it
+        let mut parts = true;
+        for (i, filter) in filters.iter().enumerate() {
+            let mut out = Vec::with_capacity(4 * content.len());
+            // Orekit cannot read a gzip file from a .Z file
+            let end = if !self.how.is_strict() && i > 0 && matches!((&filters[i - 1], filter), (Filter::Unix, Filter::Gzip)) { Err(Stop::Place("a gzip file in a .Z file".into())) } else { {
+                if *filter == Filter::Hatanaka && damage.is_some() { cut(&mut content, parts); }
+                let mut own = if self.how.is_strict() { Reading::strict() } else { Reading::like_orekit() };
+                let end = filter.apply(&content, &mut out, damage.is_some(), &mut own, &mut parts);
+                if !self.how.is_strict() { for p in own.problems() { _ = self.how.note(p.line, format!("{path}: {}", p.what)); } }
+                end
+            } };
+            content = out;
+            match end {
+                Err(Stop::Place(why)) => { damage.get_or_insert(why); }
+                Err(Stop::File(why)) => return Err(self.stop(Stop::File(format!("{path}: {why}")))),
+                Err(Stop::All(why)) => return Err(self.stop(Stop::All(format!("{path}: {why}")))),
+                // what is damaged after the end of a gzip file is not read
+                Ok(()) => if *filter == Filter::Gzip && !self.how.is_strict() && let Some(why) = damage.take() { _ = self.how.note(0, format!("{path}: {why}, after the end of the content")); }
+            }
+        }
+        // the lines of a Hatanaka file have been cut before
+        if damage.is_some() && filters.last() != Some(&Filter::Hatanaka) { cut(&mut content, parts); }
+        let file = DataFile { name, path, content, damage };
+        let read = match &file.damage {
+            // the damage comes after what can be read, and is the reason if that can be read
+            Some(why) if !self.how.is_strict() => (self.parse)(&file).and_then(|_| Err(Stop::Place(why.clone()))),
+            Some(why) => Err(Stop::Place(why.clone())),
+            None => (self.parse)(&file),
+        };
+        match read {
+            Ok(read) => { self.done = !(self.keep)(file, read); Ok(true) }
+            Err(Stop::File(why)) => Err(self.stop(Stop::File(format!("{}: {why}", file.path)))),
+            Err(Stop::Place(why)) => Err(self.stop(Stop::Place(format!("{}: {why}", file.path)))),
+            Err(Stop::All(why)) => Err(self.stop(Stop::All(format!("{}: {why}", file.path)))),
+        }
     }
 
-    fn archive(&mut self, path: &str, archive: &[u8]) -> Outcome<()> {
-        for entry in Archive::new(archive) {
-            let entry = entry.map_err(|e| format!("{path}: {e}"))?;
+    /// `damage` says why the archive ends if it is one in a damaged archive.
+    fn archive(&mut self, path: &str, archive: &[u8], damage: Option<String>) -> Used {
+        let mut all = All::default();
+        for entry in if self.how.is_strict() { Archive::new(archive) } else { Archive::like_java(archive) } {
+            let entry = entry.map_err(|e| self.stop(Stop::Place(format!("{path}: {e}"))))?;
+            let at = format!("{path}!/{}", entry.name);
+            if entry.two_sizes { _ = self.how.note(0, format!("{at}: two sizes")); }
             let name = entry.name.rsplit('/').next().unwrap_or_default();
-            if !entry.name.ends_with('/') && !self.done { self.file(name, format!("{path}!/{}", entry.name), || Ok(entry.content))?; }
+            if !entry.name.ends_with('/') && !self.done {
+                let used = if is_archive(name) { self.archive(&at, &entry.content, entry.damage.clone()) } else { self.file(name, at.clone(), || Ok((entry.content, entry.damage.clone()))) };
+                all.add(used)?;
+            }
+            if let Some(why) = entry.damage { return Err(self.stop(Stop::Place(format!("{at}: {why}")))); }
         }
-        Ok(())
+        if let Some(why) = damage { return Err(self.stop(Stop::Place(format!("{path}: {why}")))); }
+        all.used()
     }
 }
 
-type Filter = fn(&[u8]) -> Outcome<Vec<u8>>;
+/// What came of several files: an error only if none was used.
+#[derive(Default)]
+struct All { used: bool, last: Option<String> }
+
+impl All {
+    fn add(&mut self, used: Used) -> Result<(), Stop> {
+        match used { Ok(used) => self.used |= used, Err(Stop::File(why)) => self.last = Some(why), Err(why) => return Err(why) }
+        Ok(())
+    }
+
+    fn used(self) -> Used { match self.last { Some(why) if !self.used => Err(Stop::File(why)), _ => Ok(self.used) } }
+}
+
+fn is_archive(name: &str) -> bool { name.ends_with(".zip") || name.ends_with(".jar") }
+
+/// Leaves the whole lines that Orekit reads of a damaged file, without the last part of 8192 characters if it is lost.
+fn cut(content: &mut Vec<u8>, parts: bool) {
+    const PART: usize = 8192;
+    if parts {
+        let starts: Vec<usize> = (0..content.len()).filter(|&i| content[i] & 0xC0 != 0x80).collect();
+        if let Some(&end) = starts.get(starts.len() / PART * PART) { content.truncate(end); }
+    }
+    content.truncate(content.iter().rposition(|b| matches!(b, b'\n' | b'\r')).map_or(0, |i| i + 1));
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Filter { Gzip, Unix, Hatanaka }
+
+impl Filter {
+    fn apply(self, file: &[u8], out: &mut Vec<u8>, damaged: bool, how: &mut Reading, parts: &mut bool) -> Result<(), Stop> {
+        *parts = self != Self::Unix;
+        match self {
+            Self::Gzip => gunzip_into(file, out).map_err(|(why, whole)| { *parts = !whole; Stop::Place(why) }),
+            Self::Unix => uncompress_into(file, out, how).map_err(match file { _ if damaged && file.len() < 3 => Stop::Place, [0x1F, 0x9D] => Stop::All, [0x1F, 0x9D, settings, ..] if settings & 0x1F > MOST_BITS => Stop::All, [0x1F, 0x9D, ..] => Stop::Place, _ => Stop::File }),
+            Self::Hatanaka => {
+                let text = uncompress_or_fault(&String::from_utf8_lossy(file), how).map_err(|(why, fault)| if fault == Fault::Java { Stop::All(why) } else if damaged && fault == Fault::End { Stop::Place(why) } else { Stop::File(why) })?;
+                *out = text.into_bytes();
+                Ok(())
+            }
+        }
+    }
+}
 
 /// How to uncompress a file with this name, and its name then.
 fn filters(name: &str) -> (Vec<Filter>, String) {
-    let (mut filters, mut name): (Vec<Filter>, _) = (Vec::new(), name.to_string());
+    let (mut filters, mut name) = (Vec::new(), name.to_string());
     loop {
-        let hatanaka = || rinex(&name);
-        let (filter, plain): (Filter, _) = if let Some(plain) = name.strip_suffix(".gz") { (gunzip, plain.to_string()) }
-            else if let Some(plain) = name.strip_suffix(".Z") { (uncompress, plain.to_string()) }
-            else if let Some(plain) = hatanaka() { (|file| uncompress_hatanaka(&String::from_utf8_lossy(file)).map(String::into_bytes), plain) }
+        let (filter, plain) = if let Some(plain) = name.strip_suffix(".gz") { (Filter::Gzip, plain.to_string()) }
+            else if let Some(plain) = name.strip_suffix(".Z") { (Filter::Unix, plain.to_string()) }
+            else if let Some(plain) = rinex(&name) { (Filter::Hatanaka, plain) }
             else { return (filters, name) };
         filters.push(filter);
         name = plain;

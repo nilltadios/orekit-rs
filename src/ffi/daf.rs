@@ -2,16 +2,18 @@
 use super::ccsds::Text;
 use super::crd::Lines;
 use crate::daf::{Daf, Order};
+use crate::reading::Reading;
 use std::slice;
 
 /// All values of a file as text, a line for the file, for its comments and for each array, or an error, to be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
 /// # Safety
 /// `file` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_daf(file: *const u8, len: usize) -> *mut Text {
-    Box::into_raw(Box::new(Daf::read(unsafe { slice::from_raw_parts(file, len) }).map(|daf| {
+pub unsafe extern "C" fn orekit_rs_daf(file: *const u8, len: usize, how: Option<&mut Reading>) -> *mut Text {
+    let mut strict = Reading::strict();
+    Box::into_raw(Box::new(Daf::read_with(unsafe { slice::from_raw_parts(file, len) }, how.unwrap_or(&mut strict)).map(|daf| {
         let mut out = Lines::default();
-        out.line("file").text(&daf.kind).text(&daf.description).whole(&[daf.doubles as i32, daf.integers as i32, daf.first_summary_record as i32, daf.last_summary_record, daf.first_free_address]);
+        out.line("file").text(&daf.kind).text(&daf.description).whole(&[daf.doubles, daf.integers, daf.first_summary_record, daf.last_summary_record, daf.first_free_address]);
         out.line("comments").text(&daf.comments);
         for a in &daf.arrays { out.line("array").text(&a.name).number(&a.doubles).whole(&a.integers).number(&a.values); }
         out.0

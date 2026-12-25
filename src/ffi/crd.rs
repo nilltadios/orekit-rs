@@ -2,6 +2,7 @@
 use super::ccsds::Text;
 use super::Context;
 use crate::orbex::Orbex;
+use crate::reading::Reading;
 use crate::crd::{Calibration, Crd, Detail, Value};
 use crate::time::{Epoch, Utc};
 use std::slice;
@@ -68,9 +69,10 @@ fn write(crd: &Crd, dates: &[Epoch], utc: &Utc) -> Result<String, String> {
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_orbex(ctx: &Context, text: *const u8, len: usize) -> *mut Text {
+pub unsafe extern "C" fn orekit_rs_orbex(ctx: &Context, text: *const u8, len: usize, how: Option<&mut Reading>) -> *mut Text {
+    let mut strict = Reading::strict();
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    Box::into_raw(Box::new(Orbex::parse(&text, &ctx.earth.utc).map(|f| write_orbex(&f))))
+    Box::into_raw(Box::new(Orbex::read(&text, &ctx.earth.utc, how.unwrap_or(&mut strict)).map(|f| write_orbex(&f))))
 }
 
 fn write_orbex(file: &Orbex) -> String {

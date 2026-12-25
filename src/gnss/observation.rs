@@ -10,6 +10,7 @@
 //!
 //! Refused either way are files where a program gives two types the same name, because types are found by name here.
 use super::custom::{Definitions, OwnTypes};
+pub(crate) use super::hatanaka::Fault;
 use super::hatanaka::{is_compressed, Hatanaka};
 use super::header::{field_real, letter, FileScale, Row};
 use super::rinex::{integer, number, text};
@@ -146,11 +147,15 @@ impl Source<'_> {
 pub fn uncompress(text: &str) -> Result<String, String> { uncompress_as(text, &mut Reading::strict()) }
 
 /// The same, strictly or like Orekit, see [`crate::reading`].
-pub fn uncompress_as(text: &str, how: &mut Reading) -> Result<String, String> {
-    let mut file = Hatanaka::new(text)?;
+pub fn uncompress_as(text: &str, how: &mut Reading) -> Result<String, String> { uncompress_or_fault(text, how).map_err(|(why, _)| why) }
+
+/// The same; an error comes with what it is in Orekit.
+pub(crate) fn uncompress_or_fault(text: &str, how: &mut Reading) -> Result<String, (String, Fault)> {
+    let mut file = Hatanaka::new(text).map_err(|(why, fault)| (why.to_string(), fault))?;
     let mut out = String::with_capacity(4 * text.len());
-    while let Some(line) = file.next_line(how)? { out.push_str(line); out.push('\n'); }
-    Ok(out)
+    loop {
+        match file.next_line(how) { Ok(Some(line)) => { out.push_str(line); out.push('\n'); } Ok(None) => return Ok(out), Err(why) => return Err((why, file.fault)) }
+    }
 }
 
 impl Observations {
@@ -161,7 +166,7 @@ impl Observations {
 
     /// Reads a file strictly or like Orekit, see [`crate::reading`]. Lines are those of the uncompressed file.
     pub fn read(text: &str, utc: &Utc, own: Option<&Definitions>, how: &mut Reading) -> Result<Self, String> {
-        let mut source = if is_compressed(text) { Source::Compressed(Box::new(Hatanaka::new(text)?)) } else { Source::Plain(Lines(text)) };
+        let mut source = if is_compressed(text) { Source::Compressed(Box::new(Hatanaka::new(text).map_err(|e| e.0)?)) } else { Source::Plain(Lines(text)) };
         let mut reader = Reader::new(utc, own);
         while let Some(raw) = source.next(how)? {
             reader.line += 1;

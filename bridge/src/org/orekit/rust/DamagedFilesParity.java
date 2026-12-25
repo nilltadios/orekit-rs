@@ -1,6 +1,6 @@
 package org.orekit.rust;
 
-import java.io.IOException;
+import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -84,17 +84,19 @@ public final class DamagedFilesParity {
     /** Reads a text on both sides, given a name for messages: 1 if both read it, 0 if both refuse it, 2 if only Rust does for a reason that is listed. */
     interface Reader { int read(String name, String text); }
 
-    static void run(String what, int rounds, Supplier<String> good, Reader reader) {
+    static void run(String what, int rounds, Supplier<String> good, Reader reader) { run(what, rounds, () -> damaged(good.get()), DamagedFilesParity::keep, reader); }
+
+    static void run(String what, int rounds, Supplier<String> damaged, BiConsumer<String, String> keep, Reader reader) {
         GnssFilesParity.R = R;
         int[] outcome = new int[3];
         long lines = 0;
         for (int i = 0; i < rounds; i++) {
-            String text = damaged(good.get());
+            String text = damaged.get();
             lines += text.lines().count();
             long before = GnssFilesParity.differ;
             try { outcome[reader.read(what + " " + i, text)]++; }
             catch (RuntimeException e) { GnssFilesParity.fail(e + " at " + Arrays.stream(e.getStackTrace()).filter(s -> s.getClassName().contains("Parity")).findFirst().orElse(null)); }
-            if (GnssFilesParity.differ > before && KEEP != null) keep(what + " " + i, text);
+            if (GnssFilesParity.differ > before && KEEP != null) keep.accept(what + " " + i, text);
         }
         report(what, outcome);
     }
@@ -150,8 +152,10 @@ public final class DamagedFilesParity {
 
     static final List<String> purposes = new ArrayList<>();
 
-    static void keep(String name, String text) {
-        try { Files.createDirectories(Path.of(KEEP)); Files.writeString(Path.of(KEEP, name.replace(' ', '-')), text); } catch (IOException e) { throw new IllegalStateException(e); }
+    static void keep(String name, String text) { keep(name, text, StandardCharsets.UTF_8); }
+
+    static void keep(String name, String text, java.nio.charset.Charset code) {
+        try { Files.createDirectories(Path.of(KEEP)); Files.writeString(Path.of(KEEP, name.replace(' ', '-')), text, code); } catch (IOException e) { throw new IllegalStateException(e); }
     }
 
     static void reportPurposes() {
@@ -223,6 +227,15 @@ public final class DamagedFilesParity {
         good = GnssFilesParity::randomBiases;
         purposely("a bias of both a satellite and a station", good, first("^( [DO]SB  .{4} )(...) .{9}", "$1G01 ABMF     "), read);
         purposely("a time system after dates", () -> GnssFilesParity.randomBiases() + "\0" + GnssFilesParity.randomBiases(), text -> text, read);
+        good = DamagedFilesParity::randomOrbex;
+        purposely("a date by the day of the year", good, first("^( CREATION_DATE +).*$", "$12020:366:86399"), DamagedFilesParity::orbex);
+        purposely("a date by the day of the year", good, first("^( CREATION_DATE +).*$", "$151:001:00000"), DamagedFilesParity::orbex);
+        purposely("a date that is not a number", good, first("^( CREATION_DATE +.*) \\S+$", "$1 NaN"), DamagedFilesParity::orbex);
+        purposely("a name that is there twice or after the data", good, before("END_TIME", " START_TIME          2019 01 01 00 00 00.000000000000 000"), DamagedFilesParity::orbex);
+        purposely("a name that is there twice or after the data", good, before("END_TIME", " START_TIME          2021 01 01 00 00 00.000000000000 000"), DamagedFilesParity::orbex);
+        purposely("a name that is there twice or after the data", good, before("END_TIME", " END_TIME            2021 01 01 00 00 00.000000000000 000"), DamagedFilesParity::orbex);
+        purposely("not the first lines of an ORBEX file", good, first("^%=.*$", ""), DamagedFilesParity::orbex);
+        purposely("not the first lines of an ORBEX file", () -> "%=ORBEX 1.0\n*\n", text -> text, DamagedFilesParity::orbex);
         reportPurposes();
         GnssFilesParity.likeOrekit = false;
     }
@@ -257,6 +270,9 @@ public final class DamagedFilesParity {
         }
         GnssFilesParity.likeOrekit = false;
         if (wanted.test("purposely")) gnssOnPurpose();
+        if (wanted.test("orbex")) run("ORBEX files", rounds, either(texts("sinex/orbex/*", 90), DamagedFilesParity::randomOrbex), DamagedFilesParity::orbex);
+        if (wanted.test("places")) places(rounds / 8);
+        if (wanted.test("arrays")) { run("array files", rounds, () -> damagedArrays(randomArrays()), DamagedFilesParity::keepBytes, DamagedFilesParity::arrays); arraysOnPurpose(); }
         if (wanted.test("almanacs")) for (var format : List.of(RustGnss.Format.YUMA, RustGnss.Format.SEM)) {
             boolean sem = format == RustGnss.Format.SEM;
             List<String> files = new ArrayList<>();
@@ -266,6 +282,208 @@ public final class DamagedFilesParity {
                 for (int n : new int[] {1, 2, 3}) files.add(sem ? n + " X\n" + text.lines().skip(1).limit(9L * n + 2).collect(Collectors.joining("\n", "", "\n")) : text.lines().limit(15L * n).collect(Collectors.joining("\n", "", "\n")));
             }
             run(format + " almanacs", rounds, () -> pick(files), (name, text) -> almanac(format, name, text));
+        }
+    }
+
+    /** A small file with few satellites, which has all kinds of records. */
+    static String randomOrbex() {
+        int satellites = R.nextInt(1, 4);
+        StringBuilder out = new StringBuilder("%=ORBEX  0.09\n%%\n+FILE/DESCRIPTION\n DESCRIPTION         made up\n CREATED_BY          nobody\n CREATION_DATE       2020 01 02 03 04 05.5\n");
+        out.append(" TIME_SYSTEM         ").append(pick(List.of("GPS", "UTC", "GLO", "TAI", "BDT"))).append("\n START_TIME          2020 01 01 00 00 00.000000000000 000\n END_TIME            2020 01 01 00 10 00.000000000000 000\n");
+        out.append(" EPOCH_INTERVAL      300\n COORD_SYSTEM        IGS14\n FRAME_TYPE          ECEF\n LIST_OF_REC_TYPES   PCS VCS ATT\n ORBIT_XYZ_UNITS     KILOMETERS\n ORBIT_VEL_UNITS     METERS/SEC\n SVCLK_UNITS         MICROSECONDS\n SVCLK_RATE_UNITS    PICOSEC/SEC\n");
+        out.append("-FILE/DESCRIPTION\n+SATELLITE/ID_AND_DESCRIPTION\n");
+        for (int s = 1; s <= satellites; s++) out.append(" G0").append(s).append(s == 2 ? "" : "    one of them").append("\n");
+        out.append("-SATELLITE/ID_AND_DESCRIPTION\n");
+        if (R.nextInt(3) == 0) out.append("+OTHER/BLOCK\n any text\n-OTHER/BLOCK\n");
+        out.append("+EPHEMERIS/DATA\n");
+        String kinds = pick(List.of("PV", "pvcr", "PVA", "pA", "PcA", "A"));
+        for (int d = 0; d < 3; d++) {
+            out.append(String.format("## 2020 01 01 00 %02d 00.000000000000 %3d%n", 5 * d, satellites));
+            for (int s = 1; s <= satellites; s++) for (char kind : kinds.toCharArray()) switch (kind) {
+                case 'P' -> out.append(String.format(" PCS G0%d    E  M     4 %s %s%n", s, numbers(3), numbers(1)));
+                case 'V' -> out.append(String.format(" VCS G0%d 4 %s %s%n", s, numbers(3), numbers(1)));
+                case 'p' -> out.append(String.format(" POS G0%d              3 %s%n", s, numbers(3)));
+                case 'v' -> out.append(String.format(" VEL G0%d 3 %s%n", s, numbers(3)));
+                case 'c' -> out.append(String.format(" CLK G0%d 1 %s%n", s, numbers(1)));
+                case 'r' -> out.append(String.format(" CRT G0%d 1 %s%n", s, numbers(1)));
+                default -> out.append(String.format(" ATT G0%d 4 %s %s%n", s, numbers(3), numbers(1)));
+            }
+        }
+        return out.append("-EPHEMERIS/DATA\n%END_ORBEX\n").toString();
+    }
+
+    static String numbers(int n) { return IntStream.range(0, n).mapToObj(i -> String.format("%.6f", R.nextDouble(-20000, 20000))).collect(Collectors.joining(" ")); }
+
+    interface Text { String read(byte[] file, RustReading how) throws IOException; }
+
+    /** The bytes of a file as text, a character for each. */
+    static final java.nio.charset.Charset BYTES = StandardCharsets.ISO_8859_1;
+
+    static String randomArrays() { return new String(DafParity.random(R), BYTES); }
+
+    static final java.nio.ByteOrder[] ORDERS = {java.nio.ByteOrder.BIG_ENDIAN, java.nio.ByteOrder.LITTLE_ENDIAN};
+
+    static java.nio.ByteBuffer numbers(byte[] file) { return java.nio.ByteBuffer.wrap(file).order(ORDERS[file[88] == 'L' ? 1 : 0]); }
+
+    /** An array file with other numbers in its first record or its summaries, other bytes, or cut off. */
+    static String damagedArrays(String text) {
+        byte[] file = text.getBytes(BYTES);
+        var numbers = numbers(file);
+        int first = 1024 * (numbers.getInt(76) - 1), size = numbers.getInt(8) + (numbers.getInt(12) + 1) / 2, count = (int) numbers.getDouble(first + 16);
+        for (int k = pick(List.of(1, 1, 1, 2, 3)); k > 0; k--) switch (R.nextInt(8)) {
+            case 0 -> file = Arrays.copyOf(file, R.nextInt(1024, file.length + 1));
+            case 1 -> { int at = pick(List.of(8, 12, 76, 80, 84)); numbers.putInt(at, whole(numbers.getInt(at))); }
+            case 2 -> { int at = first + 8 * R.nextInt(3); numbers.putDouble(at, whole((int) numbers.getDouble(at))); }
+            // the addresses of an array
+            case 3, 4 -> { int at = first + 24 + 8 * size * R.nextInt(count) + 8 * numbers.getInt(8) + 4 * (numbers.getInt(12) - 1 - R.nextInt(2)); if (at > 0 && at < first + 1020) numbers.putInt(at, whole(numbers.getInt(at))); }
+            case 5 -> file[R.nextInt(file.length)] = (byte) R.nextInt(256);
+            // comments, which can end too early, and the names of arrays
+            case 6 -> { int at = R.nextInt(Math.min(file.length, first + 2048)); if (at >= 1024) file[at] = (byte) R.nextInt(6); }
+            default -> { int at = R.nextInt(file.length), to = R.nextInt(file.length); System.arraycopy(file.clone(), at, file, to, R.nextInt(Math.min(2000, file.length - Math.max(at, to)))); }
+        }
+        return new String(file, BYTES);
+    }
+
+    static int whole(int old) { return switch (R.nextInt(8)) { case 0 -> 0; case 1 -> 1; case 2 -> -old; case 3 -> old + (1 << 22); case 4 -> old + (1 << 29) * R.nextInt(-4, 4); case 5 -> R.nextInt(); default -> old + R.nextInt(-2, 3); }; }
+
+    static int arrays(String name, String text) {
+        // Orekit would not end, or take up to 2 GB
+        try (RustReading how = RustReading.likeOrekit()) { RustDaf.text(text.getBytes(BYTES), how); } catch (IOException e) {
+            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong number of summaries, -?\\d{4,}") || e.getMessage().equals("wrong size of the summaries") && numbers(text.getBytes(BYTES)).getInt(8) > 1 << 20) { GnssFilesParity.kept.merge("not given to Orekit: " + e.getMessage().replaceFirst(",.*", ""), 1, Integer::sum); return 2; }
+        }
+        return text(name, text, BYTES, file -> new String(DafParity.text(DafParity.read(file)), StandardCharsets.UTF_8), RustDaf::text);
+    }
+
+    static void keepBytes(String name, String text) { keep(name, text, BYTES); }
+
+    /** Changes a whole number of an array file. */
+    static UnaryOperator<String> whole(int at, IntUnaryOperator change) { return text -> { byte[] file = text.getBytes(BYTES); var numbers = numbers(file); numbers.putInt(at, change.applyAsInt(numbers.getInt(at))); return new String(file, BYTES); }; }
+
+    static void arraysOnPurpose() {
+        GnssFilesParity.likeOrekit = true;
+        GnssFilesParity.R = R;
+        Supplier<String> good = DamagedFilesParity::randomArrays;
+        purposely("wrong place of the first summary", good, whole(76, n -> 0), DamagedFilesParity::arrays);
+        purposely("unknown order of bytes", good, whole(76, n -> 0).andThen(text -> text.substring(0, 88) + "MIDDLE  " + text.substring(96))::apply, DamagedFilesParity::arrays);
+        purposely("wrong place of a summary", good, whole(76, n -> n - (1 << 22)), DamagedFilesParity::arrays);
+        UnaryOperator<String> empty = text -> { byte[] file = text.getBytes(BYTES); var numbers = numbers(file); numbers.putDouble(1024 * (numbers.getInt(76) - 1) + 16, pick(List.of(0.0, 0.9, -1.0, -536870912.0))); return new String(file, BYTES); };
+        purposely("wrong size of the summaries", good, empty.andThen(whole(8, n -> pick(List.of(-9, 1000, 1 << 30))))::apply, DamagedFilesParity::arrays);
+        purposely("wrong number of summaries, less than none", good, text -> new String(negative(text.getBytes(BYTES)), BYTES), DamagedFilesParity::arrays);
+        purposely("addresses that are too large", good, text -> {
+            byte[] file = text.getBytes(BYTES);
+            var numbers = numbers(file);
+            int ends = 1024 * (numbers.getInt(76) - 1) + 24 + 8 * numbers.getInt(8) + 4 * (numbers.getInt(12) - 2), more = R.nextInt(4) << 29;
+            numbers.putInt(ends, numbers.getInt(ends) + (1 << 29)).putInt(ends + 4, numbers.getInt(ends + 4) + more);
+            return new String(file, BYTES);
+        }, DamagedFilesParity::arrays);
+        reportPurposes();
+        GnssFilesParity.likeOrekit = false;
+    }
+
+    /** So many summaries less than none that their bytes, counted with 32 bits, are none again. */
+    static byte[] negative(byte[] file) {
+        var numbers = numbers(file);
+        numbers.putDouble(1024 * (numbers.getInt(76) - 1) + 16, -536870912.0);
+        return file;
+    }
+
+    // a Hatanaka file in a damaged archive or .Z file cannot be compared: Java leaves out one of two errors there and goes on after the damage
+
+    /** Folders and archives with files of which many are damaged: which ones are used, their contents, and whether there is an error at last. */
+    static void places(int rounds) throws IOException {
+        // folders with compressed files of observations, damaged once: uncompressing them has errors that leave out one file, all files of a place, or end the search
+        run("places with Hatanaka files", 4 * rounds, () -> "", DamagedFilesParity::keep, DamagedFilesParity::hatanaka);
+        GnssFilesParity.R = R;
+        GnssFilesParity.likeOrekit = true;
+        DataParity.damage = 15;
+        int[] outcome = new int[3];
+        for (int i = 0; i < rounds; i++) {
+            Path root = Path.of("target/damaged-places/" + ProcessHandle.current().pid()).toAbsolutePath();
+            DataParity.fill(R, root.resolve("one"), 0);
+            DataParity.fill(R, root.resolve("two"), 1);
+            Files.write(root.resolve("three.zip"), DataParity.damaged(R, DataParity.archive(R, 2)));
+            List<Path> all = new ArrayList<>(List.of(root.resolve("one"), root.resolve("two"), root.resolve("three.zip")));
+            Collections.shuffle(all, new Random(i));
+            for (String ending : List.of("", ".all", "x")) for (boolean every : new boolean[] {true, false}) {
+                outcome[found("places " + i, all, ending, every)]++;
+            }
+            if (GnssFilesParity.differ > 0 && KEEP != null) { Files.move(root, Path.of(KEEP, "places-" + i)); break; }
+            DataParity.clear(root);
+        }
+        report("places", outcome);
+        GnssFilesParity.likeOrekit = false;
+    }
+
+    static int hatanaka(String name, String none) {
+        Path root = Path.of("target/damaged-places/" + ProcessHandle.current().pid()).toAbsolutePath();
+        try {
+            for (int i = R.nextInt(2, 6); i > 0; i--) {
+                Path at = root.resolve(pick(List.of("a", "b"))).resolve(pick(List.of("x", "y")));
+                Files.createDirectories(at);
+                byte[] text = R.nextInt(3) == 0 ? DataParity.HATANAKA : damaged(new String(DataParity.HATANAKA, BYTES).repeat(R.nextInt(1, 3))).getBytes(BYTES), packed;
+                String file = "zimm03" + i + "0.19d";
+                switch (R.nextInt(4)) {
+                    case 0 -> packed = text;
+                    case 1 -> { file += ".gz"; ByteArrayOutputStream out = new ByteArrayOutputStream(); try (OutputStream zip = new java.util.zip.GZIPOutputStream(out)) { zip.write(text); } packed = out.toByteArray(); }
+                    case 2 -> { file += ".Z"; packed = text.length == 0 ? text : TimeFilesParity.compressed(text, R.nextInt(9, 17), R, 0); }
+                    default -> {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                        try (var zip = new java.util.zip.ZipOutputStream(out)) { zip.putNextEntry(new java.util.zip.ZipEntry("in/" + file)); zip.write(text); zip.closeEntry(); }
+                        file = i + ".zip";
+                        packed = out.toByteArray();
+                    }
+                }
+                Files.write(at.resolve(file), R.nextInt(3) == 0 && file.endsWith(".gz") ? DataParity.damaged(R, packed) : packed);
+            }
+            List<Path> all = Stream.of("a", "b").map(root::resolve).filter(Files::exists).toList();
+            boolean every = R.nextInt(3) > 0;
+            long before = GnssFilesParity.differ;
+            int outcome = found(name, all, ".19o", every);
+            if (GnssFilesParity.differ > before && KEEP != null) Files.move(root, Path.of(KEEP, name.replace(' ', '-') + ".files")); else DataParity.clear(root);
+            return outcome;
+        } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    static int found(String name, List<Path> places, String ending, boolean every) {
+        return text(name + " " + ending + " " + every, "", BYTES, none -> new String(DataParity.orekitSoFar(places, ending, every), StandardCharsets.UTF_8),
+            (none, how) -> RustData.find(places, ending, every, how).replaceAll("(?m)^error.*$", "error"));
+    }
+
+    static int orbex(String name, String text) { return text(name, text, StandardCharsets.UTF_8, OrbexParity::orekit, (file, how) -> RustOrbex.text(GnssFilesParity.ctx, file, how)); }
+
+    /** Compares a reader whose whole result is given as text on both sides. */
+    static int text(String name, String text, java.nio.charset.Charset code, Function<byte[], String> orekit, Text rust) {
+        byte[] bytes = text.getBytes(code);
+        GnssFilesParity.context = name;
+        String java = null, why = "";
+        try { java = orekit.apply(bytes); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); } catch (OutOfMemoryError e) {
+            // up to 8 GB for the codes of a .Z file, and 2 GB for summaries of arrays
+            try (RustReading how = RustReading.likeOrekit()) {
+                try { rust.read(bytes, how); } catch (IOException refused) { if (refused.getMessage().matches("wrong (size|number) of (the )?summaries.*")) { GnssFilesParity.kept.merge("too much memory for Orekit", 1, Integer::sum); return 2; } }
+                if (how.problems().stream().noneMatch(p -> p.what().matches("(?s).*codes of (2[6-9]|3[01]) bits are not supported"))) throw e;
+            }
+            GnssFilesParity.kept.merge("too much memory for Orekit", 1, Integer::sum);
+            return 2;
+        }
+        boolean strict = true;
+        try { rust.read(bytes, null); } catch (IOException e) { strict = false; }
+        try (RustReading how = RustReading.likeOrekit()) {
+            String read = rust.read(bytes, how);
+            if (java == null) { GnssFilesParity.fail("only Orekit refuses it: " + why); return 0; }
+            // what is read from folders has no text here
+            GnssFilesParity.problems(how, strict, text.isEmpty() ? Long.MAX_VALUE : text.lines().count());
+            String[] a = java.split("[|\n]", -1), b = read.split("[|\n]", -1);
+            GnssFilesParity.compared += a.length;
+            int k = 0;
+            while (k < Math.min(a.length, b.length) && a[k].equals(b[k])) k++;
+            if (!java.equals(read)) GnssFilesParity.fail("value " + k + " after " + Arrays.toString(Arrays.copyOfRange(a, Math.max(0, k - 4), k)) + ", " + (k < a.length ? a[k] : "none") + " and " + (k < b.length ? b[k] : "none"));
+            return 1;
+        } catch (IOException e) {
+            GnssFilesParity.compared++;
+            if (java == null) { GnssFilesParity.refusal = why + "; " + e.getMessage(); return 0; }
+            for (String s : GnssFilesParity.REFUSED) if (e.getMessage().contains(s)) { GnssFilesParity.kept.merge(s, 1, Integer::sum); return 2; }
+            GnssFilesParity.fail("only Rust refuses it: " + e.getMessage());
+            return 2;
         }
     }
 
