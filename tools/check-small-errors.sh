@@ -57,7 +57,7 @@ try() { # test, file, text to replace (must occur once), new text
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push ]] && cases=400
   # these are fixed cases
-  [[ $test == Generation && $3 == *dedup* ]] && cases="400 628"
+  [[ $test == Generation && $3 == *dedup* ]] && cases="400 111"
   [[ $test == Generation && $2 == *first\[0\]* ]] && cases="400 9912"
   [[ $test == Generation && $2 == *origin.x.is_nan* ]] && cases=1
   [[ $test == Generation && $2 == *increased* ]] && cases="400 622"
