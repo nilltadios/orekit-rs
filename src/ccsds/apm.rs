@@ -100,8 +100,8 @@ struct Reader<'u> {
 }
 
 impl Apm {
-    /// Orekit leaves out angles that do not fit to the sequence of rotations, repeats the manoeuvres and the date of a
-    /// segment in the next one, and accepts messages without a date; here these are errors.
+    /// As in Orekit, angles that do not fit to the sequence of rotations are left out, and a segment has the manoeuvres of
+    /// those before it, and their date if it has none. Unlike in Orekit, a message without a date is an error.
     pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
             core: Core::new(bytes, &FORMAT, times.into()), metadata: None, open: false, comments: Comments::default(), epoch: None, blocks: Default::default(),
@@ -109,7 +109,6 @@ impl Apm {
         };
         r.read(bytes)?;
         r.end_data()?;
-        if r.segments.is_empty() { return Err("message without data".into()); }
         Ok(Self { header: r.core.finish_header(), segments: r.segments })
     }
 }
@@ -198,7 +197,7 @@ impl Pose {
             out.comments(s.comments());
             write_frames(out, s, old.then_some(["SPIN_FRAME_A", "SPIN_FRAME_B"]));
             out.required(s, &SPIN_KEYS)?;
-            if s.require(&MOMENTUM).is_ok() { out.others(s, &MOMENTUM); } else if s.require(&NUTATION).is_ok() { out.others(s, &NUTATION); }
+            for names in [&MOMENTUM, &NUTATION] { if s.present(names).is_ok() { out.required(s, names)?; break; } }
             out.exit();
         }
         if let Some(i) = &self.inertia {
@@ -249,7 +248,7 @@ impl Pose {
                 _ => (e, Sort::Euler, angles, None),
             }
         } else if let Some(s) = &self.spin {
-            let kind = if s.number("NUTATION").is_some() { Sort::Nutation } else if s.number("MOMENTUM_ALPHA").is_some() { Sort::Momentum } else { Sort::Spin };
+            let kind = if s.get("NUTATION").is_some() { Sort::Nutation } else if s.get("MOMENTUM_ALPHA").is_some() { Sort::Momentum } else { Sort::Spin };
             let more = match kind { Sort::Nutation => values(s, &NUTATION), Sort::Momentum => values(s, &MOMENTUM), _ => Vec::new() };
             (s, kind, values(s, &SPIN_KEYS), Some(more))
         } else {
@@ -321,7 +320,7 @@ impl<'u> Reader<'u> {
         self.comments.closed = true;
         if self.blocks[i].is_none() {
             let mut block = Block::new(TABLES[i]);
-            if i > 0 { Block::adopt(&mut self.blocks[i - 1], &mut block.notes)?; }
+            if i > 0 { Block::adopt(&mut self.blocks[i - 1], &mut block.notes); }
             self.blocks[i] = Some(block);
         }
         self.core.next = if !self.chain() { State::Own(PARTS) } else if i == MANEUVERS { State::Unexpected } else { State::Own(i as u8 + 1) };
@@ -331,15 +330,17 @@ impl<'u> Reader<'u> {
         let context = self.context();
         let block = self.blocks[i].as_mut().ok_or("no block is open")?;
         if t.kind == Kind::Entry && (1..=SPINS).contains(&i) && t.name.ends_with("FRAME_B") && block.table.position(t.name).is_some() { return second_frame(block, t).map(|_| true); }
-        if i == MANEUVERS && t.kind == Kind::Entry && t.name == "MAN_EPOCH_START" && block.date(t.name).is_some() { return Err("a manoeuvre would be lost".into()); }
+        let closed = block.notes.closed;
         let taken = block.take(t, &context)?;
         if taken && i == EULERS && t.kind == Kind::Entry && let Some(axis) = ["X", "Y", "Z"].iter().position(|a| t.name.strip_prefix(a).is_some_and(|r| r.starts_with('_'))) {
-            let order = block.text("EULER_ROT_SEQ").and_then(Order::new).ok_or("EULER_ROT_SEQ must come before angles, which would be lost")?;
+            let order = block.text("EULER_ROT_SEQ").and_then(Order::new);
             let names = if t.name.ends_with("RATE") { RATES } else { ANGLES };
-            let free = (0..3).find(|&k| order.axis(k) == axis && block.number(names[k]).is_none()).ok_or_else(|| format!("{} would be lost", t.name))?;
             let value = block.number(t.name).unwrap_or(f64::NAN);
-            block.set(names[free], Value::Number(value));
             block.clear(t.name);
+            match order.and_then(|o| (0..3).find(|&k| o.axis(k) == axis && block.number(names[k]).is_none())) {
+                Some(free) => block.set(names[free], Value::Number(value)),
+                None => block.notes.closed = closed,
+            }
         }
         if !taken && i == MANEUVERS && t.name != "COMMENT" { self.finish_maneuver(); }
         Ok(taken)
@@ -354,7 +355,6 @@ impl<'u> Reader<'u> {
         if let Some(q) = &quaternion {
             check_frames(q, "Q_DIR", version)?;
             q.require(&["QC", "Q1", "Q2", "Q3"])?;
-            if together(q, &["QC_DOT", "Q1_DOT", "Q2_DOT", "Q3_DOT"]).is_err() { return Err("derivatives of the quaternion would be lost".into()); }
         }
         if let Some(e) = &euler {
             check_frames(e, "EULER_DIR", version)?;
@@ -371,8 +371,7 @@ impl<'u> Reader<'u> {
         if let Some(s) = &spin {
             check_frames(s, "SPIN_DIR", version)?;
             s.require(&SPIN_KEYS)?;
-            together(s, &NUTATION)?;
-            together(s, &MOMENTUM)?;
+            for names in [&NUTATION, &MOMENTUM] { if names.iter().any(|n| s.get(n).is_some()) { s.present(names)?; } }
         }
         if let Some(i) = &inertia {
             if version >= 2.0 { i.require(&["INERTIA_REF_FRAME"])?; }
@@ -380,8 +379,8 @@ impl<'u> Reader<'u> {
         }
         for m in &self.maneuvers { m.require(&["MAN_EPOCH_START", "MAN_DURATION", "MAN_REF_FRAME", "MAN_TOR_1", "MAN_TOR_2", "MAN_TOR_3"])?; }
         let mut pose = Pose {
-            metadata, comments: std::mem::take(&mut self.comments).lines, epoch: self.epoch.take().ok_or("message without EPOCH")?, quaternion, euler, velocity, spin,
-            inertia, maneuvers: std::mem::take(&mut self.maneuvers), motion: Vec::new(),
+            metadata, comments: self.comments.lines.clone(), epoch: self.epoch.ok_or("message without EPOCH")?, quaternion, euler, velocity, spin,
+            inertia, maneuvers: self.maneuvers.clone(), motion: Vec::new(),
         };
         pose.motion = pose.compute()?.map_or(Vec::new(), |m| m.to_array().to_vec());
         Ok(pose)
@@ -413,7 +412,6 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn end_metadata(&mut self) -> Outcome { self.metadata.as_ref().ok_or("no segment is open")?.require(&["TIME_SYSTEM", "OBJECT_NAME", "OBJECT_ID"]) }
 
     fn start_data(&mut self) -> Outcome {
-        if !self.comments.lines.is_empty() { return Err("comments would be lost".into()); }
         (self.comments, self.open) = (Comments::default(), true);
         self.core.next = State::Own(PARTS);
         Ok(())
@@ -421,14 +419,13 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn end_data(&mut self) -> Outcome {
         let Some(metadata) = self.metadata.take() else {
-            let empty = self.blocks.iter().all(|b| b.is_none()) && self.maneuvers.is_empty() && self.comments.lines.is_empty();
-            return if empty { Ok(()) } else { Err("data without metadata".into()) };
+            self.blocks = Default::default();
+            return Ok(());
         };
         if !self.open { return Err("metadata without data".into()); }
         self.finish_maneuver();
         let pose = self.finish(metadata)?;
         self.segments.push(pose);
-        self.open = false;
         Ok(())
     }
 

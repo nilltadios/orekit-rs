@@ -3200,11 +3200,10 @@ try EphemerisFile $m "let id = if object_id == \"UNKNOWN\" { &object_name } else
 try EphemerisFile $m "block.without_acceleration |= n == 7;" "block.without_acceleration = n == 7;"
 try EphemerisFile $m "block.without_acceleration |= without_acceleration;" "block.without_acceleration = without_acceleration;"
 try EphemerisFile $m "[\"HERMITE\", \"LAGRANGE\", \"LINEAR\", \"PROPAGATE\"]" "[\"HERMITE\", \"LAGRANGE\", \"PROPAGATE\", \"PROPAGATE\"]"
-try EphemerisFile $m ".then_some(0.0)).ok_or(\"incomplete state vector\")" ".then_some(0.0)).or(Some(0.0)).ok_or(\"incomplete state vector\")"
-try EphemerisFile $m "(k > 5 && without_acceleration)" "(k > 5)"
+try EphemerisFile $m "if k > 5 && without_acceleration { 0.0 } else { f64::NAN }" "0.0"
 m=src/ephemeris/oem_writer.rs
 try EphemerisFile $m "if m.degree >= 0 {" "if m.degree > 0 {"
-try EphemerisFile $m "out.number(name, v / 1.0e3, unit)" "out.number(name, v * 1.0e-3, unit)"
+try EphemerisFile $m "number(out, name, v / 1.0e3, unit)" "number(out, name, v * 1.0e-3, unit)"
 try EphemerisFile $m "c.matrix[i][j] / 1.0e6, unit" "c.matrix[i][j] / 1.0e3 / 1.0e3, unit"
 try EphemerisFile $m "[\"km**2\", \"km**2/s\", \"km**2/s**2\"]" "[\"km**2\", \"km**2/s\", \"km**2/s\"]"
 try EphemerisFile $m "\"km/s**2\")];" "\"km/s2\")];"
@@ -3213,7 +3212,7 @@ try EphemerisFile $m "samples: 6, frame" "samples: 5, frame"
 try EphemerisFile $m "\"kilometers\") => self.unit = 1000.0" "\"kilometers\") => self.unit = 1.0"
 try EphemerisFile $m "\"aug\", \"sep\", \"oct\"" "\"aug\", \"oct\", \"sep\""
 m=src/ephemeris/cpf.rs
-try EphemerisFile $m "leaps.push(fields[4].parse().ok()?);" "leaps.push(0);"
+try EphemerisFile $m "let leap = fields[4].parse().ok()?;" "let leap = 0;"
 try EphemerisFile $m "last.state[1] = vector(&fields[2..5], 1.0)?;" "last.state[1] = vector(&fields[2..5], 1000.0)?;"
 try EphemerisFile $m "line[2..].split(\"00\").next()?" "line[2..]"
 try EphemerisFile $m "[1.0, 1.0e-6, 1.0e-6, 1.0, 1.0]" "[1.0, 1.0e-6, 1.0, 1.0, 1.0]"
@@ -3354,7 +3353,7 @@ try Ccsds $m "number(\"MAN_DELTA_MASS\", \"kg\")" "number(\"MAN_DELTA_MASS\", \"
 try Ccsds $m "block.flag(\"RATE_FRAME\").unwrap_or(false) == block.frame" "block.flag(\"RATE_FRAME\").unwrap_or(false) != block.frame"
 try Ccsds $m "let owner = self.quaternion.as_ref().unwrap_or(block);" "let owner = block;"
 try Ccsds $m "if angles.iter().any(|a| a.is_nan()) => (e, Sort::QuaternionEulerRates" "if angles.iter().all(|a| a.is_nan()) && false => (e, Sort::QuaternionEulerRates"
-try Ccsds $m "if s.require(&MOMENTUM).is_ok() { out.others(s, &MOMENTUM); } else if s.require(&NUTATION).is_ok()" "if s.require(&NUTATION).is_ok() { out.others(s, &NUTATION); } else if s.require(&MOMENTUM).is_ok()"
+try Ccsds $m "for names in [&MOMENTUM, &NUTATION] { if s.present" "for names in [&NUTATION, &MOMENTUM] { if s.present"
 m=src/ccsds/cdm.rs
 try Ccsds $m "number(\"RELATIVE_VELOCITY_N\", \"m/s\"), number(\"APPROACH_ANGLE\", \"°\")" "number(\"RELATIVE_VELOCITY_N\", \"km/s\"), number(\"APPROACH_ANGLE\", \"°\")"
 try Ccsds $m "number(\"APPROACH_ANGLE\", \"°\")" "number(\"APPROACH_ANGLE\", \"1\")"
@@ -3676,7 +3675,7 @@ try Ccsds $m "\"ORB_REVNUM_BASIS\" if m.get(\"ORB_REVNUM\").is_none() => {}" ""
 try Ccsds $m "== Some(\"TIME_AND_ANGLE\");
     out.enter(\"man\"" "!= Some(\"CONTINUOUS\");
     out.enter(\"man\""
-try Ccsds $m ".filter(|_| !trajectories.is_empty())" ""
+try Ccsds $m ".filter(|_| any_trajectory)" ""
 CASES="60 0 TDM"
 m=src/ccsds/tdm.rs
 try Ccsds $m "self.comments.closed = true;
@@ -4357,4 +4356,60 @@ try OcmStates $o 'fast::sin_cos(above)' 'above.sin_cos()'
 try OcmStates src/ccsds/ocm.rs 'let mu = self.given_mu;' 'let mu = self.mu;'
 try OcmStates src/ccsds/ocm.rs '(size / (1.0 - (ex * ex + ey * ey)), Anomaly::True)' '(size / (1.0 - ex * ex - ey * ey), Anomaly::True)'
 try OcmStates src/ccsds/ocm.rs 'if sense < 0.0 { return Err' 'if false { return Err'
+
+# what is missing, repeated or out of place in ephemeris files and messages
+m=src/ephemeris/oem.rs
+try EphemerisFile $m "if self.block.is_some() { self.end_data()?; }" "if self.draft.is_some() { self.end_data()?; }"
+try EphemerisFile $m "(self.matrix, self.in_covariance) = (None, false);" "self.matrix = None;"
+try EphemerisFile $m "if k > 5 && without_acceleration { 0.0 }" "if k > 5 { 0.0 }"
+try EphemerisFile $m "if j <= i { f64::NAN } else { 0.0 }" "f64::NAN"
+try EphemerisFile src/ephemeris/oem_writer.rs 'if v.is_nan() { return Err(format!("{name} is missing")); }' ''
+m=src/ephemeris/cpf.rs
+try EphemerisFile $m "if !known { continue; }" 'if !known { return Err("unknown".into()); }'
+try EphemerisFile $m "series.iter().position(|s| s.id == header.ilrs_id)" "(!series.is_empty()).then_some(0)"
+try EphemerisFile $m "series.iter_mut().find(|s| s.id == header.ilrs_id)?" "series.last_mut()?"
+try EphemerisFile $m "self.file.satellites.iter().find(|s| s.id == self.header.ilrs_id)" "self.file.satellites.first()"
+m=src/ephemeris/stk.rs
+try EphemerisFile $m "if self.announced == Some(self.count) { return Some(()); }" ""
+try EphemerisFile $m "Part::States(rows) if reader.begun &&" "Part::States(rows) if reader.count > 0 &&"
+try EphemerisFile $m "if fields[3 * rows].is_empty() { return None; }" "if fields[3 * rows - 1].is_empty() { return None; }"
+m=src/ephemeris/iirv.rs
+try EphemerisFile $m "match (n..6).find_map(" "match (n..=n).find_map("
+try EphemerisFile $m "line.char_indices().rev().nth(2).ok_or(())?" "line.char_indices().rev().nth(2).unwrap_or((0, ' '))"
+try EphemerisFile $m "sum.parse::<i32>().map_err(|_| ())? as i64 != checksum(text)" "sum.parse::<i32>().is_ok_and(|s| s as i64 != checksum(text))"
+try EphemerisFile $m "short |= n == 0 && vectors.len() == 1 && " "short |= n == 0 && "
+try EphemerisFile $m "source: old.source, originator: old.originator.clone(), ..own.clone()" "source: old.source, ..own.clone()"
+try EphemerisFile $m "find(|o| o.0 == vector)" "find(|o| o.0 >= vector)"
+try EphemerisFile $m "after[1..].chars().take(4).collect()" "after[1..].into()"
+try EphemerisFile $m "read_first(first).filter(|s| s.routing.len() == 4)" "read_first(first)"
+m=src/ccsds/aem.rs
+try Ccsds $m "None if rate => return Ok(true)," 'None if rate => return Err("no place".into()),'
+try Ccsds $m "let Some(order) = layout.order else { return Ok(true) };" 'let order = layout.order.ok_or("no order")?;'
+try Ccsds $m "        (self.epochs, self.values) = Default::default();" ""
+try Ccsds $m "closed: !before.series.epochs.is_empty()" "closed: false"
+m=src/ccsds/acm.rs
+try Ccsds $m "for k in INERTIA { if p.get(k).is_none() { p.set(k, Value::Number(0.0)); } }" ""
+try Ccsds $m "m.set(\"MAN_BEGIN_TIME\", Value::Number(0.0));" ""
+try Ccsds $m "(Some(Block::new(&DETERMINATION)), Vec::new())" "(Some(Block::new(&DETERMINATION)), std::mem::take(&mut self.sensors))"
+try Ccsds $m "if INERTIA.iter().any(|k| p.get(k).is_some()) { p.require(&INERTIA)?; }" ""
+try Ccsds $m "words(line).nth(fields.len())" "words(line).nth(fields.len() + 1)"
+try Ccsds $m "self.histories[part].last().filter(|_| part == 0).cloned()" "None"
+m=src/ccsds/ocm.rs
+try Ccsds $m "self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned()" "self.histories[part].last().cloned()"
+try Ccsds $m "is_some_and(|f| f.kind != Spacecraft) { history.metadata.clear(\"DC_BODY_FRAME\"); }" "is_some_and(|_| false) { history.metadata.clear(\"DC_BODY_FRAME\"); }"
+try Ccsds $m "for h in all { plan(part, &h.metadata)?; }" "for h in all { if part == 2 { plan(part, &h.metadata)?; } }"
+m=src/ccsds/apm.rs
+try Ccsds $m "None => block.notes.closed = closed," "None => {}"
+try Ccsds $m "epoch: self.epoch.ok_or" "epoch: self.epoch.take().ok_or"
+try Ccsds $m "maneuvers: self.maneuvers.clone()" "maneuvers: std::mem::take(&mut self.maneuvers)"
+try Ccsds $m "out.required(s, names)?; break;" "out.others(s, names); break;"
+m=src/ccsds/cdm.rs
+try Ccsds $m "relative.set(\"MISS_DISTANCE\", Value::Number(0.0));" ""
+try Ccsds $m "if user.is_some() { for o in &mut self.objects { o.user = user.clone(); } }" "if user.is_some() { for o in &mut self.objects { if o.user.is_none() { o.user = user.clone(); } } }"
+try Ccsds src/ccsds/ndm.rs "if bytes.iter().all(|b| *b <= b' ') { return Ok(Self::default()); }" ""
+m=src/ccsds/tdm.rs
+try Ccsds $m "(self.comments, self.pending) = (Comments::default(), None);" "self.pending = None;"
+try Ccsds $m "(self.kinds, self.epochs, self.values) = Default::default();" ""
+try Ccsds src/ccsds/ocm.rs "r.open[TRAJECTORIES].is_some() || !r.histories" "!r.histories"
+try Ccsds src/ccsds/block.rs "if !context.known && !plain {" "if false {"
 exit $missed

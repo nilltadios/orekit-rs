@@ -26,7 +26,7 @@ impl Oem {
             write_metadata(out, m);
             out.enter("data", "");
             out.comments(&m.data_comments);
-            write_points(out, &segment.points, segment.derivatives);
+            write_points(out, &segment.points, segment.derivatives)?;
             write_covariances(out, &m.covariances)?;
             out.exit();
             out.exit();
@@ -57,7 +57,7 @@ pub(crate) fn write_metadata(out: &mut Writer, m: &Metadata) {
 }
 
 /// States with their velocity, and with their acceleration if there are two derivatives.
-pub(crate) fn write_points(out: &mut Writer, points: &[Point], derivatives: usize) {
+pub(crate) fn write_points(out: &mut Writer, points: &[Point], derivatives: usize) -> Result<(), String> {
     if out.xml() { return write_states(out, points, derivatives); }
     for p in points {
         out.push_date(p.date);
@@ -67,17 +67,26 @@ pub(crate) fn write_points(out: &mut Writer, points: &[Point], derivatives: usiz
         }
         out.text.push('\n');
     }
+    Ok(())
+}
+
+/// A number in XML, where one that is missing cannot be written.
+fn number(out: &mut Writer, name: &str, v: f64, unit: &str) -> Result<(), String> {
+    if v.is_nan() { return Err(format!("{name} is missing")); }
+    out.number(name, v, unit);
+    Ok(())
 }
 
 const STATE: [([&str; 3], &str); 3] = [(["X", "Y", "Z"], "km"), (["X_DOT", "Y_DOT", "Z_DOT"], "km/s"), (["X_DDOT", "Y_DDOT", "Z_DDOT"], "km/s**2")];
 
-fn write_states(out: &mut Writer, points: &[Point], derivatives: usize) {
+fn write_states(out: &mut Writer, points: &[Point], derivatives: usize) -> Result<(), String> {
     for p in points {
         out.enter("stateVector", "");
         out.date("EPOCH", Some(p.date));
-        for ((names, unit), values) in STATE.iter().zip(&p.state[..=derivatives]) { for (name, v) in names.iter().zip(values) { out.number(name, v / 1.0e3, unit); } }
+        for ((names, unit), values) in STATE.iter().zip(&p.state[..=derivatives]) { for (name, v) in names.iter().zip(values) { number(out, name, v / 1.0e3, unit)?; } }
         out.exit();
     }
+    Ok(())
 }
 
 const COORDINATES: [&str; 6] = ["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"];
@@ -92,7 +101,7 @@ pub(crate) fn write_covariances(out: &mut Writer, covariances: &[Covariance]) ->
         if out.xml() {
             for (i, j) in (0..6).flat_map(|i| (0..=i).map(move |j| (i, j))) {
                 let unit = ["km**2", "km**2/s", "km**2/s**2"][i / 3 + j / 3];
-                out.number(&format!("C{}_{}", COORDINATES[i], COORDINATES[j]), c.matrix[i][j] / 1.0e6, unit);
+                number(out, &format!("C{}_{}", COORDINATES[i], COORDINATES[j]), c.matrix[i][j] / 1.0e6, unit)?;
             }
             out.exit();
             continue;

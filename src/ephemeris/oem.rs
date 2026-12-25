@@ -94,8 +94,7 @@ struct Reader<'u> {
 impl Oem {
     /// Reads a message. `default_degree` is used for segments without INTERPOLATION_DEGREE (Orekit's default is 1).
     ///
-    /// Data that Orekit drops or leaves undefined without a word are errors here: segments without states, incomplete
-    /// covariances and state vectors, and messages without segments.
+    /// As in Orekit, numbers that are missing in XML are NaN, and a covariance without all of its rows is left out, as are metadata without anything after them, unless they are the last ones.
     pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32) -> Result<Self, String> {
         let mut reader = Reader {
             core: Core::new(bytes, &FORMAT, times.into()), default_degree, draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false,
@@ -120,7 +119,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_metadata(&mut self) -> Outcome {
-        if self.draft.is_some() { self.end_data()?; }
+        if self.block.is_some() { self.end_data()?; }
         self.draft = Some(Draft { degree: self.default_degree, ..Draft::default() });
         self.core.next = State::Metadata;
         Ok(())
@@ -168,16 +167,14 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_data(&mut self) -> Outcome {
-        if self.block.as_ref().is_some_and(|b| !b.points.is_empty()) { return Err("the segment already has data".into()); }
         self.block = Some(Block::default());
         self.core.next = if self.core.xml { State::Own(BLOCK) } else { State::Metadata };
         Ok(())
     }
 
     fn end_data(&mut self) -> Outcome {
-        if self.matrix.take().is_some() { return Err("incomplete covariance".into()); }
-        let (m, block) = (self.draft.take().ok_or("no segment is open")?, self.block.take().unwrap_or_default());
-        if block.points.is_empty() { return Err("segment without states".into()); }
+        (self.matrix, self.in_covariance) = (None, false);
+        let (m, block) = (self.draft.take().ok_or("no segment is open")?, self.block.take().ok_or("metadata without anything after them")?);
         let ([Some(start), Some(stop), from, to], Some(object_name), Some(object_id), Some(center), Some(frame), Some(time_system)) =
             (m.dates, m.object_name, m.object_id, m.center, m.frame, m.time_system) else { return Err("unfinished metadata".into()) };
         if let Some(first) = self.metadata.first() && first.time_system != time_system {
@@ -233,7 +230,7 @@ impl Reader<'_> {
         self.core.next = State::Metadata;
         if t.name == "COVARIANCE" {
             self.in_covariance = t.kind == Kind::Start;
-            return if self.matrix.is_some() { Err("incomplete covariance".into()) } else { Ok(true) };
+            return Ok(true);
         }
         if t.kind != Kind::Raw {
             if !self.in_covariance { return Ok(false); }
@@ -252,7 +249,6 @@ impl Reader<'_> {
 
     fn end_matrix(&mut self) -> Outcome {
         let m = self.matrix.take().ok_or("no covariance is open")?;
-        if m.values.iter().flatten().any(|v| v.is_nan()) { return Err("incomplete covariance".into()); }
         let covariance = Covariance { comments: m.comments.lines, epoch: m.epoch, frame: m.frame, matrix: m.values };
         self.block.as_mut().ok_or("no segment is open")?.covariances.push(covariance);
         Ok(())
@@ -293,9 +289,9 @@ impl Reader<'_> {
             ("stateVector", _) => {
                 let v = self.vector.take().ok_or("no state vector is open")?;
                 let without_acceleration = v.values[6..].iter().all(Option::is_none);
-                let value = |k: usize| v.values[k].or((k > 5 && without_acceleration).then_some(0.0)).ok_or("incomplete state vector");
+                let missing = |k: usize| if k > 5 && without_acceleration { 0.0 } else { f64::NAN };
                 let mut point = Point { date: v.epoch.ok_or("state vector without EPOCH")?, state: [[0.0; 3]; 3] };
-                for k in 0..9 { point.state[k / 3][k % 3] = value(k)?; }
+                for k in 0..9 { point.state[k / 3][k % 3] = v.values[k].unwrap_or(missing(k)); }
                 block.points.push(point);
                 block.without_acceleration |= without_acceleration;
                 self.core.next = State::Structure;
@@ -336,13 +332,13 @@ impl Reader<'_> {
 
     fn finish(mut self) -> Result<Oem, String> {
         if self.draft.is_some() || self.block.is_some() { self.end_data()?; }
-        if self.metadata.is_empty() { return Err("message without segments".into()); }
         Ok(Oem { header: self.core.finish_header(), metadata: self.metadata, file: self.file })
     }
 }
 
 impl Matrix {
-    fn new() -> Self { Self { comments: Comments::default(), epoch: None, frame: None, values: [[f64::NAN; 6]; 6] } }
+    /// In the lower half, what is not given stays NaN.
+    fn new() -> Self { Self { comments: Comments::default(), epoch: None, frame: None, values: std::array::from_fn(|i| std::array::from_fn(|j| if j <= i { f64::NAN } else { 0.0 })) } }
 
     fn set(&mut self, i: usize, j: usize, value: f64) {
         self.comments.closed = true;

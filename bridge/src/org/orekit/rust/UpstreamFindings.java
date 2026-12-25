@@ -4011,6 +4011,13 @@ public final class UpstreamFindings {
         }, head + (last ? cartesian + geodetic : geodetic + cartesian));
     }
 
+    static void segmentWithoutData() {
+        String part = "META_START\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nTIME_SYSTEM = UTC\nSTART_TIME = 2021-01-01T00:0%1$d:00\nSTOP_TIME = 2021-01-01T00:0%1$d:10\nATTITUDE_TYPE = QUATERNION\nMETA_STOP\n";
+        String text = "CCSDS_AEM_VERS = 2.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n" + part.formatted(0) + "DATA_START\n2021-01-01T00:00:00 0 0 0 1\n2021-01-01T00:00:10 0 0 1 0\nDATA_STOP\n" + part.formatted(5) + "DATA_STOP\n";
+        show("NEW-11 attitudes of two AEM segments, the second from 00:05:00 on with an end of data but no start and no lines", s -> parsers().buildAemParser().parseMessage(text(s)).getSegments().stream()
+            .map(p -> p.getAngularCoordinates().stream().map(a -> a.getDate().toString().substring(11, 19)).toList().toString()).toList(), text);
+    }
+
     private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
 
     public static void main(String[] args) throws Exception {
@@ -4109,6 +4116,7 @@ public final class UpstreamFindings {
         framesOfMessages();
         clockOfASatellite();
         geodeticTrajectories();
+        segmentWithoutData();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

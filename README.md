@@ -166,18 +166,17 @@ Limits of the delays with derivatives: NeQuick, the models of ITU-R P.834 and ta
 
 Limits of the ephemeris files: states can be converted without a frame tree to GCRF and ITRF from GCRF, ICRF, EME2000 and TEME
 around the Earth, and from the Earth-fixed frame of CPF and STK files; from any frame that an OEM, CPF, STK file, IIRV or SP3 file names, a tree converts them to any other one (`Track::placed`, `Sp3::placed`).
-Orekit has no frame for the mean equator of B1950 and the systems for JPL in an IIRV. Units in XML may be any that fit, as `m` for `km`; lines of text have none, and are in km and s. Files where Orekit skips or invents data without a message are
-refused too: OEM segments without states, incomplete covariances and state vectors, CPF lines that are unknown or in the
-wrong place, STK files whose number of points is not the announced one, IIRV with a wrong checksum, an unfinished vector or settings that change.
+Orekit has no frame for the mean equator of B1950 and the systems for JPL in an IIRV. Units in XML may be any that fit, as `m` for `km`; lines of text have none, and are in km and s. Damaged files are read as Orekit reads them:
+an OEM without some of its numbers in XML (NaN), covariances without all rows (left out), CPF lines that are unknown or in the wrong place (skipped), STK files with more or fewer points than announced, IIRV lines
+with a wrong checksum (skipped) and vectors with another type, source or originator (`Iirv::others`). Still refused: state vectors without a date, an empty covariance in XML (`null` in Orekit), and an OEM that ends after metadata, where Orekit stops with a `NullPointerException`.
 
 Limits of the other CCSDS messages: dates in UT1 and GMST need Earth orientation data, and those in MET, MRT and SCLK the date of the mission, except in OCM and ACM, which have `EPOCH_TZERO` (`Times`; TDM and CDM have none, as in Orekit). Messages in the clock of a satellite are not read as they were written, just as in Orekit (NEW-8). Frames and centres are given
 by name, and attitudes from the outer frame that a message names; `Names` makes frames of a tree from the names, always the same one for the same names, and converts. ICRF alone, MCI and other
 centres than the Earth need an ephemeris. States of an OCM become coordinates, with interpolation between them, only if they are Cartesian, Keplerian,
 equinoctial or geodetic (`Ocm::orbits`); Orekit cannot convert other elements either. Geodetic ones need the ellipsoid of the body, which Orekit forgets if the last trajectory has other elements (NEW-10). Attitudes of an ACM are those of the line before, turned on with its rate, and
-NaN without rates (F126 in `docs/UPSTREAM-FINDINGS.md`). Refused, although Orekit reads them with data missing, repeated or made up: messages without
-data; TDM, AEM, OCM and ACM that end within a segment; blocks that would replace or drop earlier ones; OPM with an unfinished manoeuvre;
-incomplete attitudes in an AEM; APM without `EPOCH`; CDM without `MISS_DISTANCE` or with user-defined parameters in several objects;
-keys after the first line of a table in an OCM or ACM; ACM with manoeuvres without `MAN_BEGIN_TIME`, incomplete moments of inertia or more columns than announced. A message without `CREATION_DATE` cannot be written, where
+NaN without rates (F126 in `docs/UPSTREAM-FINDINGS.md`). Messages with missing or repeated parts
+are read as Orekit reads them: parts without end are left out, a missing `MISS_DISTANCE`, `MAN_BEGIN_TIME` or moment of inertia is 0, and manoeuvres of an APM segment are also in those after it; the start of each source file lists what happens.
+Still refused, because Orekit's result cannot be used: APM and attitudes without `EPOCH`, CDM without objects, OCM and ACM without metadata, an AEM segment with an end of data but no start (NEW-11), and keys that change the columns of a table in an OCM or ACM after its first line. A message without `CREATION_DATE` cannot be written, where
 Orekit puts in the present time, nor XML with `&` or `<` in a text, which Orekit does not escape. Writing does not keep all of a message, just as in Orekit (F85).
 Messages written piece by piece, or from other files, copy what Orekit does wrong there (F248 to F251): XML of a streamed OCM is not valid, and its dates are in UTC. Header and metadata come from a message with `CREATION_DATE`; an OCM has one kind
 of elements, not those that Orekit does not support either, and orbital elements only in the frames by name that do not turn.

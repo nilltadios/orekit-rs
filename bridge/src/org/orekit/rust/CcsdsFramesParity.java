@@ -480,6 +480,9 @@ public final class CcsdsFramesParity {
         files.removeIf(f -> f.kind() == RustCcsds.Kind.NDM || f.text().length > 300_000);
         Map<RustCcsds.Kind, int[]> read = new EnumMap<>(RustCcsds.Kind.class);
         BiConsumer<RustCcsds.Kind, Input> one = (kind, f) -> { int[] c = read.computeIfAbsent(kind, k -> new int[2]); c[0]++; if (compare(f, known)) c[1]++; };
+        // a second segment, whose GM becomes that of the message
+        for (Input f : List.copyOf(files)) if (f.kind() == RustCcsds.Kind.OMM && f.name().endsWith("xml"))
+            files.add(new Input(f.kind(), f.name() + " twice", new String(f.text(), StandardCharsets.UTF_8).replaceFirst("(?s)(<segment>.*</segment>)", "$1$1").replaceFirst("(<GM[^>]*>)[\\d.]+", "$1398600.4").getBytes(StandardCharsets.UTF_8)));
         for (Input f : files) {
             one.accept(f.kind(), f);
             for (int i = 0; i < Math.max(2, n / 6); i++) one.accept(f.kind(), new Input(f.kind(), f.name(), CcsdsParity.rewritten(f.text())));

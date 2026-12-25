@@ -106,13 +106,14 @@ pub enum Value {
 }
 
 /// What dates are given in: the time system and, if dates may be a count from an event, the date of that event, and what the clock of a satellite shows there.
+/// Without metadata before the data, `known` is false.
 #[derive(Clone, Copy)]
-pub struct Context<'u> { pub times: Times<'u>, pub system: Option<&'static str>, pub origin: Option<Epoch>, pub counter: Counter }
+pub struct Context<'u> { pub times: Times<'u>, pub system: Option<&'static str>, pub origin: Option<Epoch>, pub counter: Counter, pub known: bool }
 
 impl<'u> Context<'u> {
     /// For dates that may count from that of the mission; `metadata` have the time system.
     pub fn mission(times: Times<'u>, metadata: Option<&Block>) -> Self {
-        Self { times, system: metadata.and_then(Block::time_system), origin: times.mission, counter: Counter::PLAIN }
+        Self { times, system: metadata.and_then(Block::time_system), origin: times.mission, counter: Counter::PLAIN, known: metadata.is_some() }
     }
 
     pub fn clock(&self) -> Outcome<Clock<'u>> { self.times.clock(self.system.ok_or("TIME_SYSTEM must come before dates")?, self.origin, self.counter) }
@@ -154,6 +155,9 @@ impl Block {
         if t.kind != Kind::Entry { return Ok(true); }
         self.next = i + 1;
         let slot = if let Type::Same(other) = keys[i].kind { self.table.position(other).unwrap_or(i) } else { i };
+        let plain = matches!(keys[slot].kind, Type::Text | Type::Upper | Type::Free | Type::TextList | Type::UpperList | Type::FreeList | Type::Integer | Type::Integers(_) | Type::Character
+            | Type::Flag | Type::Choice(_) | Type::Choices(_) | Type::Maneuverable);
+        if !context.known && !plain { return Err(format!("{} without metadata", t.name)); }
         let value = read(t, keys[slot].kind, || self.table.unit(slot), context).map_err(|e| if e.contains(t.name) { e } else { format!("{e} for {}", t.name) })?;
         // a list of nothing but commas is the same as none
         let none = match &value { Value::Texts(v) => v.is_empty() && !matches!(keys[slot].kind, Type::Units), Value::Choices(v) => v.is_empty(), Value::Centers(v) => v.is_empty(), _ => false };
@@ -213,15 +217,12 @@ impl Block {
         }))
     }
 
-    /// Takes the comments of the block before if that turned out to have nothing else. Orekit also does so if it has only
-    /// values after which comments could follow, which are lost then; here that is an error.
-    pub(super) fn adopt(previous: &mut Option<Self>, notes: &mut Comments) -> Outcome {
-        let Some(block) = previous.as_mut().filter(|b| !b.notes.closed) else { return Ok(()) };
-        // a new block can have default values
-        if block.next > 0 && block.entries().next().is_some() { return Err(format!("the values of the block {} would be lost", block.table.name)); }
+    /// Takes the comments of the block before if that turned out to have nothing else. As in Orekit, values after which
+    /// comments could follow do not count, and are lost then.
+    pub(super) fn adopt(previous: &mut Option<Self>, notes: &mut Comments) {
+        let Some(block) = previous.as_mut().filter(|b| !b.notes.closed) else { return };
         if !notes.closed { notes.lines.append(&mut block.notes.lines); }
         *previous = None;
-        Ok(())
     }
 
     /// The values of some keys, NaN where there is none.

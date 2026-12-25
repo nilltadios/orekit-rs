@@ -1260,6 +1260,9 @@ and written as what the clock shows, 1060. The port copies both.
 **NEW-10. Geodetic trajectories of an OCM lose their ellipsoid if another kind comes last.** At the end of the file, `OcmParser.finalizeData` makes all trajectories again, all with the ellipsoid that the last one needs. If that has elements
 other than GEODETIC, there is none, and the states of geodetic trajectories before it end in a `NullPointerException`. The same trajectories in another order can be converted. The port converts both.
 
+**NEW-11. An AEM segment with an end of data but no start gets the attitudes of the one before.** `AemParser` makes the block for the attitudes at `DATA_START`, and does not forget it at `DATA_STOP`. If the next segment has metadata and `DATA_STOP`
+alone, both share the first block, and the second one has attitudes at dates outside of its own span. No error tells of it. The port refuses such a file.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

@@ -161,7 +161,7 @@ impl<'u> Stream<'u> {
     pub fn points(&mut self, points: &[Point], accelerations: bool) -> Result<(), String> {
         self.check_open()?;
         match &mut self.kind {
-            Kind::Orbits(_) => oem_writer::write_points(&mut self.out, points, if accelerations { 2 } else { 1 }),
+            Kind::Orbits(_) => oem_writer::write_points(&mut self.out, points, if accelerations { 2 } else { 1 })?,
             Kind::Trajectories(t) => for p in points {
                 let elements = t.elements(p)?;
                 ocm::write_line(&mut self.out, p.date, &elements[..t.units.len()], &t.units);

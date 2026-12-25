@@ -1,7 +1,7 @@
 //! Ephemeris files: orbits given as tables of positions, read and interpolated with the results of Orekit.
 //!
-//! [`Oem`] reads CCSDS orbit ephemeris messages, [`Cpf`] laser-ranging predictions, [`Stk`] STK `.e` files and [`Iirv`] interrange vectors. Files
-//! from which Orekit silently drops or invents data are refused here; `bridge/` lists those cases.
+//! [`Oem`] reads CCSDS orbit ephemeris messages, [`Cpf`] laser-ranging predictions, [`Stk`] STK `.e` files and [`Iirv`] interrange vectors. Damaged
+//! files give what Orekit makes of them; the start of each source file says what is left out.
 mod cpf;
 mod decimal;
 mod frames;

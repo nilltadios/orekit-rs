@@ -63,16 +63,14 @@ struct Reader<'u> {
 struct Entry { epoch: Option<Epoch>, values: [f64; 8] }
 
 impl Aem {
-    /// Orekit drops comments between attitudes and a last segment without DATA_STOP, and leaves attitudes with missing
-    /// numbers undefined; here these are errors.
+    /// As in Orekit, comments between attitudes in XML and a last segment without DATA_STOP are left out, attitudes with missing
+    /// numbers are NaN, and of two data sections of a segment the last one counts.
     pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
             core: Core::new(bytes, &FORMAT, times.into()), metadata: None, layout: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
             entry: None, segments: Vec::new(),
         };
         r.read(bytes)?;
-        if r.metadata.is_some() || r.open { return Err("the last segment is incomplete".into()); }
-        if r.segments.is_empty() { return Err("message without data".into()); }
         Ok(Self { header: r.core.finish_header(), segments: r.segments })
     }
 
@@ -325,7 +323,6 @@ impl Reader<'_> {
     }
 
     fn push(&mut self, epoch: Epoch, values: &[f64]) -> Outcome {
-        if values.iter().any(|v| v.is_nan()) { return Err("incomplete attitude".into()); }
         let motion = self.layout()?.motion(values)?.to_array();
         self.epochs.push(epoch);
         self.values.extend_from_slice(&motion[..self.width]);
@@ -339,7 +336,15 @@ impl Reader<'_> {
 
     fn line(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
-        if t.name == "COMMENT" { return Ok(self.comments.add(t)); }
+        if t.name == "COMMENT" {
+            if self.open { return Ok(self.comments.add(t)); }
+            // Orekit adds it to the segment before if that has no attitudes
+            let before = self.segments.last_mut().ok_or("a comment before the data")?;
+            let mut comments = Comments { lines: std::mem::take(&mut before.comments), closed: !before.series.epochs.is_empty() };
+            let added = comments.add(t);
+            before.comments = comments.lines;
+            return Ok(added);
+        }
         if t.kind != Kind::Raw { return Ok(false); }
         let units = self.layout()?.kind.units();
         let mut words = words(t.content);
@@ -356,7 +361,7 @@ impl Reader<'_> {
 
     fn part(&mut self, t: &Token) -> Outcome<bool> {
         match (t.name, t.kind) {
-            ("COMMENT", _) => if !self.comments.add(t) { return Err("a comment would be lost".into()); },
+            ("COMMENT", _) => { self.comments.add(t); }
             ("attitudeState", Kind::Start) => {
                 self.entry = Some(Entry { epoch: None, values: [f64::NAN; 8] });
                 self.core.next = State::Own(ENTRY);
@@ -395,8 +400,12 @@ impl Reader<'_> {
             Place::Rate(i) => if layout.kind == Sort::QuaternionRate { i + 1 } else { i },
             Place::Around(axis, rate) => {
                 let first = if !rate { 0 } else if with_quaternion { 4 } else { 3 };
-                let order = layout.order.ok_or_else(|| format!("{} would be lost without EULER_ROT_SEQ", t.name))?;
-                (0..3).filter(|&i| order.axis(i) == axis).map(|i| first + i).find(|&i| values[i].is_nan()).ok_or_else(|| format!("{} would be lost", t.name))?
+                let Some(order) = layout.order else { return Ok(true) };
+                match (0..3).filter(|&i| order.axis(i) == axis).map(|i| first + i).find(|&i| values[i].is_nan()) {
+                    Some(i) => i,
+                    None if rate => return Ok(true),
+                    None => return Err(format!("no place for {}", t.name)),
+                }
             }
         };
         values[i] = value;
@@ -469,20 +478,19 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_data(&mut self) -> Outcome {
-        if !self.epochs.is_empty() || !self.comments.lines.is_empty() { return Err("data would be lost".into()); }
         (self.comments, self.open, self.layout) = (Comments::default(), true, None);
+        (self.epochs, self.values) = Default::default();
         self.core.next = if self.core.xml { State::Own(PARTS) } else { State::Metadata };
         Ok(())
     }
 
     fn end_data(&mut self) -> Outcome {
         // Orekit ignores the end of data that belong to nothing
-        if self.metadata.is_none() && self.comments.lines.is_empty() {
+        if self.metadata.is_none() {
             self.open = false;
             return Ok(());
         }
         if !self.open { return Err("end of data without start".into()); }
-        if self.epochs.is_empty() { return Err("segment without attitudes".into()); }
         let layout = self.layout()?;
         let metadata = self.metadata.take().ok_or("data without metadata")?;
         let series = Series::new(std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);

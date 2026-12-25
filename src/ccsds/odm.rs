@@ -197,7 +197,7 @@ struct Reader<'u> {
 }
 
 impl Opm {
-    /// Orekit forgets a manoeuvre without epoch, frame or velocity change at the end of the message; here that is an error.
+    /// Orekit forgets a manoeuvre without epoch, frame or velocity change at the end of the message, and so does the port.
     pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
         let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OPM, &OPM_PARTS)?;
         Ok(Self { header, segments, mu })
@@ -307,7 +307,6 @@ impl<'u> Reader<'u> {
         };
         r.read(bytes)?;
         r.end_data()?;
-        if r.segments.is_empty() { return Err("message without data".into()); }
         let mu = r.mu()?;
         Ok((r.core.finish_header(), r.segments, mu))
     }
@@ -334,10 +333,10 @@ impl<'u> Reader<'u> {
     }
 
     /// Comments found where nothing else followed belong to the next block. This does not go for the state vector.
-    fn comments_before(&mut self, n: usize) -> Outcome<Comments> {
+    fn comments_before(&mut self, n: usize) -> Comments {
         let mut moved = Comments::default();
-        if n > 0 && self.parts[n - 1] != "stateVector" { Block::adopt(&mut self.blocks[n - 1], &mut moved)?; }
-        Ok(moved)
+        if n > 0 && self.parts[n - 1] != "stateVector" { Block::adopt(&mut self.blocks[n - 1], &mut moved); }
+        moved
     }
 
     fn context(&self) -> Context<'u> {
@@ -346,7 +345,7 @@ impl<'u> Reader<'u> {
 
     /// The part after the last one: values that are not part of the standard.
     fn user(&mut self, t: &Token) -> Outcome<bool> {
-        if self.user.is_none() { self.user = Some(User { notes: self.comments_before(self.parts.len() - 1)?, values: Vec::new() }); }
+        if self.user.is_none() { self.user = Some(User { notes: self.comments_before(self.parts.len() - 1), values: Vec::new() }); }
         let user = self.user.get_or_insert_default();
         user.take(t)
     }
@@ -359,7 +358,6 @@ impl<'u> Reader<'u> {
         let mut block = |name: &str| self.parts.iter().position(|p| *p == name).and_then(|i| blocks.get_mut(i)?.take());
         let (state, mut elements) = (block("stateVector"), block(if omm { "meanElements" } else { "keplerianElements" }));
         let (spacecraft, tle, mut covariance) = (block("spacecraftParameters"), block("tleParameters"), block("covarianceMatrix"));
-        if let Some(m) = block("maneuverParameters") && (m.entries().next().is_some() || !m.comments().is_empty()) { return Err("incomplete manoeuvre".into()); }
         let owner = if omm { &elements } else { &state };
         let epoch = owner.as_ref().and_then(|b| b.date("EPOCH")).ok_or("EPOCH is missing")?;
         if let Some(s) = &state { s.require(&["X", "Y", "Z", "X_DOT", "Y_DOT", "Z_DOT"])?; }
@@ -469,7 +467,7 @@ impl<'u> Parser<'u> for Reader<'u> {
                 self.start_data()?;
             }
             let mut block = self.new_block(i);
-            block.notes = self.comments_before(i)?;
+            block.notes = self.comments_before(i);
             self.blocks[i] = Some(block);
         }
         self.core.next = if self.core.xml { State::Own(BLOCKS) } else if last { State::Unexpected } else { State::Own(n + 1) };

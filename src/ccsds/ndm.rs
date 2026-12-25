@@ -57,6 +57,7 @@ impl Ndm {
     /// Every message in the file is read as if it were alone.
     pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
         let times = times.into();
+        if bytes.iter().all(|b| *b <= b' ') { return Ok(Self::default()); }
         if !is_xml(bytes) { return Err("a message with several others has to be XML".into()); }
         let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8")?;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);

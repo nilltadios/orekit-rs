@@ -25,6 +25,8 @@ struct Reader<'u> {
     points: Vec<Point>,
     last: Option<Point>,
     count: usize,
+    /// Whether there was a line with a point, even if it was left out.
+    begun: bool,
     segments: Vec<Segment>,
 }
 
@@ -36,11 +38,10 @@ impl Stk {
     /// Reads a file. Orekit leaves the choice of frames to the caller; here the coordinate systems ICRF and Inertial are
     /// taken as GCRF, J2000 as EME2000, and Fixed as ITRF. To have others, give them to [`super::Track::placed`].
     ///
-    /// Unlike in Orekit, the number of points must be the announced one, and lines cannot have more columns than
-    /// expected.
+    /// As in Orekit, points beyond the announced number are left out, there can be fewer, and columns after the usual ones are not looked at.
     pub fn parse(text: &str, utc: &Utc) -> Result<Self, String> {
         let mut reader = Reader { utc, epoch: None, announced: None, samples: 6, frame: Frame::Itrf, unit: 1.0, boundaries: HashSet::new(),
-            points: Vec::new(), last: None, count: 0, segments: Vec::new() };
+            points: Vec::new(), last: None, count: 0, begun: false, segments: Vec::new() };
         let (mut version, mut part) = (String::new(), Part::Version);
         for (i, full) in text.lines().enumerate() {
             let line = without_comment(full);
@@ -51,7 +52,7 @@ impl Stk {
                 Part::Begin => is("BEGIN Ephemeris").then_some(Part::Keywords),
                 Part::Boundaries if !reader.boundaries.is_empty() && is("END SegmentBoundaryTimes") => Some(Part::Keywords),
                 Part::Boundaries => reader.boundary(line).map(|_| part),
-                Part::States(rows) if reader.count > 0 && is("END Ephemeris") => {
+                Part::States(rows) if reader.begun && is("END Ephemeris") => {
                     return reader.finish(rows - 1).map(|file| Self { version, file });
                 }
                 Part::States(rows) => reader.state(line, rows).map(|_| part),
@@ -114,12 +115,15 @@ impl Reader<'_> {
     }
 
     fn state(&mut self, line: &str, rows: usize) -> Option<()> {
-        let mut fields = [""; 11];
+        let mut fields = [""; 10];
         for (f, word) in fields.iter_mut().zip(words(line)) { *f = word; }
-        if fields[3 * rows].is_empty() || !fields[3 * rows + 1].is_empty() { return None; }
+        if fields[3 * rows].is_empty() { return None; }
         let time = number(fields[0])?;
-        let mut point = Point { date: self.epoch?.shifted(time), state: [[0.0; 3]; 3] };
-        for (k, row) in point.state.iter_mut().take(rows).enumerate() { *row = vector(&fields[3 * k + 1..3 * k + 4], self.unit)?; }
+        let mut state = [[0.0; 3]; 3];
+        for (k, row) in state.iter_mut().take(rows).enumerate() { *row = vector(&fields[3 * k + 1..3 * k + 4], self.unit)?; }
+        self.begun = true;
+        if self.announced == Some(self.count) { return Some(()); }
+        let point = Point { date: self.epoch?.shifted(time), state };
         if !point.date.is_finite() { return None; }
         self.add(point, self.boundaries.contains(&time.to_bits()), rows - 1);
         Some(())
@@ -144,7 +148,6 @@ impl Reader<'_> {
     }
 
     fn finish(mut self, derivatives: usize) -> Result<EphemerisFile, String> {
-        if let Some(n) = self.announced && n != self.count { return Err(format!("{} points in the STK file instead of {n}", self.count)); }
         self.end_segment(derivatives);
         let segments = self.segments;
         Ok(EphemerisFile { satellites: vec![Satellite { id: String::new(), segments: (0..segments.len()).collect() }], segments })

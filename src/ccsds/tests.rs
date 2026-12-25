@@ -47,8 +47,9 @@ fn orbit_with_a_manoeuvre() -> Outcome {
     assert!(a[0] == 1.0 && a[1].is_nan() && a[2].is_nan());
     let text = m.write(&utc())?;
     assert!(text.contains("X                  = 7000.0\n") && text.contains("MAN_EPOCH_IGNITION = 2020-01-01T01:00:00.000\n"), "{text}");
-    let unfinished = opm().replace("MAN_DV_3 = 0\n", "");
-    assert!(Opm::parse(unfinished.as_bytes(), &utc(), Defaults { mu: 3.986e14, mass: 1000.0 }).is_err());
+    // an unfinished manoeuvre at the end is left out
+    let unfinished = Opm::parse(opm().replace("MAN_DV_3 = 0\n", "").as_bytes(), &utc(), Defaults { mu: 3.986e14, mass: 1000.0 })?;
+    assert_eq!(unfinished.segments[0].maneuvers.len(), 0);
     Ok(())
 }
 
@@ -82,7 +83,7 @@ fn observations() -> Outcome {
     let m = Tdm::parse(tdm().as_bytes(), &utc())?;
     assert_eq!(m.segments[0].values, [1500.0, std::f64::consts::PI]);
     assert!(m.write(&utc())?.contains("ANGLE_1                       = 2020-01-01T00:00:00.500 180.0\n"));
-    assert!(Tdm::parse(tdm().replace("DATA_STOP\n", "").as_bytes(), &utc()).is_err());
+    assert_eq!(Tdm::parse(tdm().replace("DATA_STOP\n", "").as_bytes(), &utc())?.segments.len(), 0);
     assert!(Tdm::parse(tdm().replace("UNITS = km", "UNITS = mi").as_bytes(), &utc()).is_err());
     Ok(())
 }
@@ -116,8 +117,9 @@ fn history_of_an_attitude() -> Outcome {
     let turned = m.attitude(start.shifted(5.0))?.ok_or("no attitude")?;
     assert!((turned.rotation.angle().to_degrees() - 5.0).abs() < 1e-12, "{turned:?}");
     assert_eq!((m.attitudes[0].epochs[1], m.maneuvers[0].number("MAN_BEGIN_TIME")), (start.shifted(10.0), Some(60.0)));
-    assert!(Acm::parse(acm().replace("MAN_BEGIN_TIME = 60\n", "").as_bytes(), &utc()).is_err());
-    assert!(Acm::parse(acm().replace("10 10 0 0 0 0 1", "10 10 0 0 0 0 1 2").as_bytes(), &utc()).is_err());
+    // what is missing is 0, and what is too much is left out
+    let other = Acm::parse(acm().replace("MAN_BEGIN_TIME = 60\n", "").replace("10 10 0 0 0 0 1", "10 10 0 0 0 0 1 2").as_bytes(), &utc())?;
+    assert_eq!((other.maneuvers[0].number("MAN_BEGIN_TIME"), &other.attitudes[0].values), (Some(0.0), &m.attitudes[0].values));
     Ok(())
 }
 

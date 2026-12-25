@@ -51,8 +51,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class CcsdsParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU, MASS = 1234.5;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("is not supported", "incomplete manoeuvre", "message without data", "would be lost", "MISS_DISTANCE is missing", "the last segment is incomplete", "data without metadata", "segment without attitudes", "attitude without EPOCH", "incomplete attitude", "end of data without start", "message without EPOCH",
-        "user-defined parameters in more than one object", "MAN_BEGIN_TIME is missing", "moments of inertia would be made up", "has to be XML", "needs all of");
+    static final List<String> STRICTER = List.of("is not supported", "message without data", "data without metadata", "attitude without EPOCH", "end of data without start", "message without EPOCH");
 
     record Input(Kind kind, String name, byte[] text) { }
 
@@ -294,6 +293,7 @@ public final class CcsdsParity {
 
     /** States from the mean elements of an OMM with the SGP4 model. */
     static void sgp4(Omm m, RustCcsds rust) {
+        if (m.getSegments().isEmpty()) return;
         List<AbsoluteDate> dates = IntStream.range(0, 20).mapToObj(i -> m.getDate().shiftedBy(3000.0 * (i - 5))).toList();
         List<PVCoordinates> states = null;
         try {
