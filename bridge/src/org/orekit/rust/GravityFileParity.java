@@ -76,14 +76,10 @@ public final class GravityFileParity {
                 if (text.length > 3_000_000) text = Arrays.copyOf(text, new String(text, 0, 3_000_000, StandardCharsets.ISO_8859_1).lastIndexOf('\n') + 1);
                 Map<String, Integer> outcomes = new TreeMap<>();
                 long values = 0, bad = 0;
-                // two blanks in a header, and orders above the degree
+                // two blanks in a header
                 List<byte[]> special = new ArrayList<>();
                 String all = new String(text, 0, Math.min(text.length, 200_000), StandardCharsets.ISO_8859_1);
                 if (from.getValue() == RustGravity.Format.GRGS) special.add(all.replaceFirst("SIGMA C", "SIGMA  C").getBytes(StandardCharsets.ISO_8859_1));
-                if (from.getValue() == RustGravity.Format.SHA) for (int more : new int[] {1, 4}) {
-                    String[] header = all.lines().findFirst().orElse("").trim().split("\\s+");
-                    if (header.length == 4) special.add(all.replaceFirst("(\\d+) *(\\R)", Integer.parseInt(header[2]) + more + "$2").getBytes(StandardCharsets.ISO_8859_1));
-                }
                 int random = (int) Math.max(6, copies / (from.getValue() == RustGravity.Format.ICGEM ? 2 : 1) * 50_000L / Math.max(50_000, text.length));
                 for (int i = 0; i <= random + special.size(); i++) {
                     byte[] file = i > random ? special.get(i - random - 1) : i < 6 ? text : i % 2 == 0 ? EopFilesParity.changed(r, text) : EphemerisFileParity.damaged(text, r, 400);

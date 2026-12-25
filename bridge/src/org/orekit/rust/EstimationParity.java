@@ -479,6 +479,7 @@ public final class EstimationParity {
             return out.stream().mapToDouble(x -> x).toArray();
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) {
             // the last one is from the shadow of the Earth for an orbit that is no longer a number
+            rethrowUnlessLimb(e);
             return lost(e) ? LOST : new double[] {Double.NaN};
         }
     }

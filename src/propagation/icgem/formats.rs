@@ -208,7 +208,7 @@ fn sha<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
         read().ok_or_else(|| cannot_read(n, line))?;
     }
     let file = table.finish(mu, radius)?;
-    Ok(GravityFile { degree: found.min(degree), order: orders.min(order).min(degree), ..file })
+    Ok(GravityFile { degree: found.min(degree), order: orders.min(found).min(order).min(degree), ..file })
 }
 
 #[cfg(test)]
