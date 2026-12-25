@@ -4154,6 +4154,7 @@ try GnssFiles $m "if a.signal == b.signal && a.signal != NO_SIGNAL { f(phase" "i
 try GnssFiles src/gnss/header.rs "if system == b'B' { return None; }" ""
 unset CASES
 try GnssProcessing src/gnss/smoothing.rs "file.measured(o.kind) != Some(Measured::Range)" "o.kind.measured() != Some(Measured::Range)"
+unset CASES
 # files that end within a message
 m=src/gnss/rinex.rs
 try RinexWriter $m "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168246, 0.0, 0.0, 0.0];" "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168245, 0.0, 0.0, 0.0];"
@@ -4173,6 +4174,7 @@ try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if false {"
 try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if b.sent.seconds.is_nan() {"
 try RinexWriter src/gnss/date.rs "week: i64::MIN," "week: 0,"
 try RinexWriter $m ".any(|d| d.0.is_nan())" ".any(|_| false)"
+unset CASES
 m=src/gnss/frames.rs
 try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize) << 8"
 try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize & 0x01) << 8"
