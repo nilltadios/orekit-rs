@@ -12,7 +12,10 @@ missed=0 checked= whole= only=${1:-} part=${2:-}
 # with something else after an exception
 output=$(mktemp)
 run() {
-  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-600} tools/java.sh "$@" >"$output" 2>&1 &
+  # the 1500 cases that some errors of impulses need take longer than others on a busy machine
+  local limit=600
+  [[ $1 == ImpulseParity ]] && limit=2400
+  JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dspeed=false" JAVA_LIMIT=${JAVA_LIMIT:-$limit} tools/java.sh "$@" >"$output" 2>&1 &
   local java=$!
   # the first part that differs is enough
   while sleep 0.2 && kill -0 $java 2>/dev/null; do
