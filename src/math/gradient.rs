@@ -197,9 +197,9 @@ impl Triple<Gradient<4>> {
     }
 }
 
-/// Vector of numbers of one kind.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Triple<T>(pub [T; 3]);
+/// Vector of numbers of one kind; see also [`super::field_vector`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Triple<T>(pub [T; 3]);
 
 impl<T: Real> From<Vector3> for Triple<T> { #[inline(always)] fn from(v: Vector3) -> Self { Self([v.x, v.y, v.z].map(T::constant)) } }
 
@@ -217,6 +217,7 @@ impl<const N: usize> Triple<Gradient<N>> {
     }
 }
 
+#[expect(private_bounds)]
 impl<T: Real> Triple<T> {
     #[inline(always)] pub fn scale(self, a: T) -> Self { Self(self.0.map(|c| c * a)) }
     #[inline(always)] pub fn norm_sq(self) -> T { let [x, y, z] = self.0; x.square() + y.square() + z.square() }

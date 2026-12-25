@@ -240,6 +240,14 @@ fn sum<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (T, T)) 
     T::sum::<ARRAYS>(&few[..n])
 }
 
+/// The same for [`Scalar::weighted`].
+fn weighted<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (f64, T)) -> T {
+    const FEW: usize = 4;
+    if n > FEW { return T::weighted::<ARRAYS>(&(0..n).map(pair).collect::<Vec<_>>()); }
+    let few: [(f64, T); FEW] = std::array::from_fn(|i| if i < n { pair(i) } else { (0.0, T::ZERO) });
+    T::weighted::<ARRAYS>(&few[..n])
+}
+
 /// What both kinds have from the parts they are made of.
 macro_rules! scalar_by_parts { ($($part:ident)*) => {
     fn same(self, b: Self) -> bool { true $(&& self.$part.same(b.$part))* }
@@ -249,7 +257,7 @@ macro_rules! scalar_by_parts { ($($part:ident)*) => {
     fn to_radians(self) -> Self { Self { $($part: self.$part.to_radians()),* } }
     fn remainder_of(self, b: f64) -> Self { Self { v: self.v.remainder_of(b), ..self } }
     fn weighted<const ARRAYS: bool>(pairs: &[(f64, Self)]) -> Self {
-        Self { $($part: T::weighted::<ARRAYS>(&pairs.iter().map(|&(a, b)| (a, b.$part)).collect::<Vec<_>>())),* }
+        Self { $($part: weighted::<T, ARRAYS>(pairs.len(), |i| (pairs[i].0, pairs[i].1.$part))),* }
     }
 }; }
 
