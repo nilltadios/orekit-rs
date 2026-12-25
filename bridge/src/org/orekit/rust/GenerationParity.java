@@ -388,6 +388,34 @@ public final class GenerationParity {
         return compare(t, "a rounded date", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(clock), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
     }
 
+    /** A thin layer that delays waves of 1 Hz by thousands of years, and so takes the satellite back to a date at which the tides of the station have no Sun and no Moon. */
+    static Result takenBack(Tools t) throws Exception {
+        AbsoluteDate from = EventParity.epoch, to = from.shiftedBy(100);
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 2e6), new Vector3D(-1000, 7000, 1500)), GCRF, from, EventParity.MU);
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(10).getTolerances(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        var propagator = PropagationParity.java(orbit, tol, null, t.field);
+        propagator.setAttitudeProvider(new org.orekit.attitudes.FrameAlignedProvider(GCRF));
+        var generator = new Generator();
+        ObservableSatellite satellite = generator.addPropagator(propagator, "sat");
+        GeodeticPoint below = EventParity.earth.transform(orbit.getPosition(), GCRF, from), point = new GeodeticPoint(below.getLatitude() + 0.05, below.getLongitude(), 100);
+        Moving tides = Moving.tides(false);
+        GroundStation station = Moving.station(EventParity.earth, point, "station", List.of(tides));
+        var perfect = MeasurementParity.set(satellite, from, 0, 0, 0);
+        var clock = MeasurementParity.set(station, from, 0, 0, 0, 0, 0, 0);
+        double content = 100, height = 4e5, frequency = 1;
+        var builder = new AngularAzElBuilder(station, new double[] {1, 1}, new double[] {1, 1}, satellite);
+        builder.addModifier(new org.orekit.estimation.measurements.modifiers.AngularIonosphericDelayModifier(new org.orekit.models.earth.ionosphere.EstimatedIonosphericModel(EventParity.earth,
+            new org.orekit.models.earth.ionosphere.SingleLayerModelMappingFunction(height), content), frequency));
+        List<Part> parts = List.of(part(Kind.AZIMUTH_ELEVATION, from, point, null, new Details(Arrays.asList(perfect, clock, null), List.of(MeasurementParity.offset(station)),
+            List.of(Effect.ionosphere(new RustDelayPartials.Layer(content, height), frequency)), List.of(Moving.rust(List.of(tides))))));
+        var rhythm = new Rhythm(0, 50, 0, -1);
+        Map<Object, Integer> numbers = new IdentityHashMap<>();
+        add(generator, 0, builder, java(rhythm, t.scales), null, numbers);
+        var other = EventParity.satellite(new SplittableRandom(1), EventParity.Motion.KEPLER, new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(orbit)), EventParity.epoch);
+        Result r = compare(t, "a satellite taken back", generator, List.of(new RustPropagation.Job(from, orbit.getPVCoordinates(), 500, tol, to)), List.of(perfect), List.of(new Plan(rhythm, parts, null, 0, true)), new long[0], numbers, from, to, false, List.of(other));
+        return r.wrong == null && r.error == null ? new Result("Orekit measures a satellite that it takes back beyond its bodies", r.rows, null) : r;
+    }
+
     private static Part part(Kind kind, AbsoluteDate date, GeodeticPoint station, GeodeticPoint second, Details d) {
         return Part.station(0, new Measurement(kind, false, date, date, PVCoordinates.ZERO, station, 0, Rotation.IDENTITY, second, second != null ? new double[] {FREQUENCY} : new double[] {WAVELENGTH, 0}, d));
     }
@@ -440,9 +468,9 @@ public final class GenerationParity {
                 java.util.EnumSet.allOf(RustEphemeris.Body.class), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
                 Moving.open(data, EventParity.earth, epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400));
                 var t = new Tools(ctx, planets, gravity, field, scales);
-                List<Result> all = (only < 0 ? IntStream.concat(IntStream.range(-1, cases), RARE.stream().mapToInt(i -> i).filter(i -> i >= cases)) : IntStream.of(only)).parallel().mapToObj(i -> {
+                List<Result> all = (only < 0 ? IntStream.concat(IntStream.range(-2, cases), RARE.stream().mapToInt(i -> i).filter(i -> i >= cases)) : IntStream.of(only)).parallel().mapToObj(i -> {
                     try {
-                        try { return i < 0 ? rounded(t) : one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
+                        try { return i == -2 ? takenBack(t) : i < 0 ? rounded(t) : one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
                         catch (Unexpected e) { e.getCause().printStackTrace(); return one(t, i, 9_000_011L * i + epoch.hashCode(), epoch); }
                     } catch (Exception | Error e) { e.printStackTrace(); return new Result("case " + i + ": " + e, 0, null); }
                 }).toList();
