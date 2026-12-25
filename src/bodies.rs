@@ -5,6 +5,7 @@ pub mod moon;
 pub mod poles;
 pub mod sun;
 pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
+pub(crate) use frames::hourly;
 pub use poles::Pole;
 
 use crate::math::gradient::{Gradient, Real, Triple};

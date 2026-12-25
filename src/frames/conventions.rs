@@ -26,6 +26,9 @@ pub(super) struct Nutation {
 }
 
 impl Conventions {
+    pub const ALL: [Self; 3] = [Self::Iers1996, Self::Iers2003, Self::Iers2010];
+    pub fn year(self) -> i32 { [1996, 2003, 2010][self as usize] }
+
     pub fn from_year(year: i32) -> Option<Self> {
         Some(match year { 1996 => Self::Iers1996, 2003 => Self::Iers2003, 2010 => Self::Iers2010, _ => return None })
     }

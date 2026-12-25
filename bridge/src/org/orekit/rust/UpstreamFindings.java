@@ -614,6 +614,13 @@ public final class UpstreamFindings {
 
         try { navigation(gps.replaceFirst("(?m)^ *18 .*LEAP SECONDS.*$", "    18")); }
         catch (RuntimeException e) { System.out.println("F38   RINEX file with a header line of 6 characters: " + e); }
+
+        // issue of data 17 for the first satellite
+        String navic = Files.readString(folder.resolve("Example_NavIC_Rinex304.n")).replaceFirst("(?m)^     0.000000000000D[+]00 1.590625", "     1.700000000000D+01 1.590625");
+        for (int lines : new int[] {15, 9}) {
+            var m = navigation(String.join("\n", navic.lines().limit(lines).toList())).getNavICLegacyNavigationMessages().values().iterator().next().getFirst();
+            System.out.println("F305 NavIC message with issue of data 17, " + (lines == 15 ? "whole" : "cut after its second line") + ": getIODE " + m.getIODE() + ", getIODC " + m.getIODC());
+        }
     }
 
     /** The angular velocity of a change of frame against the rotation half a step before and after. */
@@ -722,6 +729,57 @@ public final class UpstreamFindings {
         List<Double> asked = new ArrayList<>();
         new BracketingNthOrderBrentSolver(0, 1e-11, 0, 5).solveInterval(200, x -> { asked.add(x); return -5e7 * (x + 1e-13); }, -100, 0);
         System.out.println("F48   solver of order 5 on a straight line from -100 to 0 with its root at -1e-13: " + asked.size() + " evaluations, the low end moves each time; (1 << 32) - 1 = " + ((1 << 32) - 1));
+    }
+
+    /** NeQuick for numbers with derivatives, where it works without them. */
+    static void nequickDerivatives() {
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate date = new AbsoluteDate(2019, 1, 15, utc);
+        var field = GradientField.getField(3);
+        for (int version = 0; version < 2; version++) for (int place = 0; place < 3; place++) {
+            boolean itu = version == 0, lowest = place == 1;
+            var model = itu ? new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc) : new org.orekit.models.earth.ionosphere.nequick.NeQuickGalileo(null, new double[] {80, 0, 0}, utc);
+            int n = itu ? 500 : 20, plain = 0, value = 0, slopes = 0;
+            double worst = 0;
+            String first = null;
+            for (int k = 0; k < n; k++) {
+                // a satellite right above the receiver, or below it where the straight line between them is closest to the centre of the Earth, or almost above it
+                double x = (double) k / n, r = 6571200 + 1e5 * x, a = 0.3, latitude = -1.2 + 2.4 * x;
+                var receiver = lowest ? new GeodeticPoint(FastMath.PI / 2 - a, 0, r / FastMath.cos(a) - 6371200) : new GeodeticPoint(latitude, 0.5, 100);
+                var satellite = lowest ? new GeodeticPoint(FastMath.PI / 2 - 2 * a, 0, r - 6371200) : new GeodeticPoint(latitude + (place == 2 ? 5e-8 : 0), 0.5, 2e7);
+                double content;
+                try { content = model.stec(date, receiver, satellite); } catch (ArrayIndexOutOfBoundsException e) { continue; }
+                if (Double.isNaN(content)) continue;
+                plain++;
+                String result;
+                try {
+                    Gradient g = model.stec(new FieldAbsoluteDate<>(field, date), new FieldGeodeticPoint<>(field, receiver),
+                        new FieldGeodeticPoint<>(Gradient.variable(3, 0, satellite.getLatitude()), Gradient.variable(3, 1, satellite.getLongitude()), Gradient.variable(3, 2, satellite.getAltitude())));
+                    if (!Double.isNaN(g.getValue())) { value++; worst = FastMath.max(worst, FastMath.abs(g.getValue() / content - 1)); }
+                    if (Arrays.stream(g.getGradient()).noneMatch(Double::isNaN)) slopes++;
+                    result = g.getValue() + ", derivatives " + Arrays.toString(g.getGradient());
+                } catch (ArrayIndexOutOfBoundsException e) { result = e.toString(); }
+                if (first == null) first = content + " TECU, with derivatives " + result;
+            }
+            System.out.println("F" + (place + 306) + " " + model.getClass().getSimpleName() + ", " + new String[] {"satellite right above the receiver", "satellite at the lowest point of the ray", "line of sight 0.4 m from the centre of the Earth"}[place] + ": "
+                + plain + " contents, " + value + " of them also with derivatives, at most " + worst + " off, " + slopes + " derivatives that are numbers; the first: " + first);
+        }
+    }
+
+    /** Satellites straight above a receiver at a pole and next to it. */
+    static void nequickAtPoles() {
+        UTCScale utc = TimeScalesFactory.getUTC();
+        AbsoluteDate date = new AbsoluteDate(2019, 1, 15, utc);
+        for (var model : new org.orekit.models.earth.ionosphere.nequick.NeQuickModel[] {
+                new org.orekit.models.earth.ionosphere.nequick.NeQuickItu(null, 150, utc), new org.orekit.models.earth.ionosphere.nequick.NeQuickGalileo(null, new double[] {80, 0, 0}, utc)})
+            for (double pole : new double[] {90, -90}) {
+                StringBuilder s = new StringBuilder();
+                for (double latitude : new double[] {pole, pole * (1 - 1e-9), pole * (1 - 1e-3), 0}) {
+                    double angle = FastMath.toRadians(latitude);
+                    s.append(String.format(Locale.US, " %.7f: %.4f TECU;", latitude, model.stec(date, new GeodeticPoint(angle, 0.5, 100), new GeodeticPoint(angle, 0.5, 2e7))));
+                }
+                System.out.println("F309 " + model.getClass().getSimpleName() + ", satellite straight above a receiver at the latitude" + s);
+            }
     }
 
     /** Troposphere, ionosphere, geoid, activity indices, air density and ocean loading. */
@@ -1882,6 +1940,15 @@ public final class UpstreamFindings {
         var clocks = Stream.of(lines.subList(0, lines.size() - 30), lines).map(l -> GnssFilesParity.Clocks.java(String.join("\n", l) + "\n")).toList();
         System.out.println("F220 lines of part-1.clk without the last 30: " + clocks.get(0).getTotalNumberOfDataLines() + ", with them: " + clocks.get(1).getTotalNumberOfDataLines()
             + ", of both files joined: " + org.orekit.files.rinex.clock.RinexClock.splice(clocks, 1e6).getTotalNumberOfDataLines());
+        // two files with some lines in common
+        int body = lines.indexOf(lines.stream().filter(l -> l.contains("END OF HEADER")).findFirst().orElseThrow()) + 1, many = lines.size() - body;
+        var parts = Stream.of(lines.subList(body, body + many * 2 / 3), lines.subList(body + many / 3, lines.size()))
+            .map(l -> GnssFilesParity.Clocks.java(String.join("\n", lines.subList(0, body)) + "\n" + String.join("\n", l) + "\n")).toList();
+        var both = org.orekit.files.rinex.clock.RinexClock.splice(parts, 1e6);
+        String clock = both.getClockData().keySet().stream().sorted().findFirst().orElseThrow();
+        System.out.println("F220 lines of " + clock + " in two files that overlap: " + parts.get(0).getClockData().get(clock).size() + " and " + parts.get(1).getClockData().get(clock).size()
+            + ", joined: " + both.getClockData().get(clock).size() + ", at " + both.getClockData().get(clock).stream().map(l -> l.getDate()).distinct().count() + " dates; interpolated at one of those that come twice: "
+            + attempt(() -> both.extractClockModel(clock, 4).getOffset(parts.get(1).getEarliestEpoch().shiftedBy(1)).getBias()));
         Map<String, byte[]> files = new LinkedHashMap<>(Map.of("UTC-TAI.history", Files.readAllBytes(data.resolve("UTC-TAI.history"))));
         byte[] xml = Files.readAllBytes(days.resolve("yearly/finals2000A.2002.xml"));
         for (String name : List.of("finals2000A.2002.xml", ":finals2000A.2002.xml")) {
@@ -2403,12 +2470,16 @@ public final class UpstreamFindings {
     }
 
     /** RTCM message of bits, a number for each width. */
-    static org.orekit.gnss.metric.messages.ParsedMessage rtcm(long... widthsAndValues) {
+    static byte[] bits(long... widthsAndValues) {
         StringBuilder bits = new StringBuilder();
         for (int i = 0; i < widthsAndValues.length; i += 2)
             for (int k = (int) widthsAndValues[i] - 1; k >= 0; k--) bits.append(widthsAndValues[i + 1] >>> k & 1);
         byte[] bytes = new byte[bits.length() / 8 + 1];
         for (int i = 0; i < bits.length(); i++) if (bits.charAt(i) == '1') bytes[i / 8] |= (byte) (0x80 >> i % 8);
+        return bytes;
+    }
+
+    static org.orekit.gnss.metric.messages.ParsedMessage rtcm(byte[] bytes) {
         var message = new org.orekit.gnss.metric.parser.ByteArrayEncodedMessage(bytes);
         message.start();
         return new org.orekit.gnss.metric.parser.RtcmMessagesParser(List.of(0), DataContext.getDefault().getTimeScales(), FramesFactory.getGCRF(), FramesFactory.getGCRF()).parse(message, false);
@@ -2416,10 +2487,32 @@ public final class UpstreamFindings {
 
     /** Observations of two satellites on one signal, with rough ranges of 70 and 80 ms. */
     static List<org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmCellData> two(int number, int first, int second, long fineRate) {
+        return ((org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmMessage<?>) rtcm(encoded(number, first, second, fineRate))).getData();
+    }
+
+    static byte[] encoded(int number, int first, int second, long fineRate) {
         // the header, masks, whole milliseconds, the rest of the satellites' fields, and those of the signals
-        var message = rtcm(12, number, 12, 1, 30, 0, 1, 0, 3, 0, 7, 0, 2, 0, 2, 0, 1, 0, 3, 0, 64, 1L << 64 - first | 1L << 64 - second, 32, 1L << 30, 2, 3,
+        return bits(12, number, 12, 1, 30, 0, 1, 0, 3, 0, 7, 0, 2, 0, 2, 0, 1, 0, 3, 0, 64, 1L << 64 - first | 1L << 64 - second, 32, 1L << 30, 2, 3,
             8, 70, 8, 80, 8, 0, 20, 0, 28, 0, 40, 0, 48, 0, 20, 0, 2, 0, 20, 0, 15, fineRate, 15, 0);
-        return ((org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmMessage<?>) message).getData();
+    }
+
+    /** Three frames for Orekit's reader of streams, the second one a frame without a message or with a field without data. The bytes come from this program, not from a caster. */
+    static void streams() {
+        byte[] whole = GnssMessageParity.frame(encoded(1077, 1, 2, 0));
+        Map<String, byte[]> middle = new LinkedHashMap<>();
+        middle.put("a third one like them", whole);
+        middle.put("a frame of length 0 (D3 00 00 47 EA 4B)", GnssMessageParity.frame(new byte[0]));
+        middle.put("one without a fine rate (DF404 = 100000000000000)", GnssMessageParity.frame(encoded(1077, 1, 2, 1 << 14)));
+        middle.forEach((what, frame) -> {
+            var all = new java.io.ByteArrayOutputStream();
+            for (byte[] f : List.of(whole, frame, whole)) all.writeBytes(f);
+            int[] n = {0};
+            var monitor = CannedStream.monitor(all.toByteArray(), most -> most, org.orekit.gnss.metric.ntrip.Type.RTCM, true);
+            monitor.addObserver(0, (mountPoint, message) -> n[0]++);
+            String end = "ends without an exception";
+            try { monitor.run(); } catch (RuntimeException e) { end = "ends with a " + e.getClass().getSimpleName() + " of its thread"; }
+            System.out.println("F304 stream with two RTCM frames and between them " + what + ": " + n[0] + " messages, StreamMonitor.run " + end + ", getException: " + (monitor.getException() == null ? null : monitor.getException().getMessage()));
+        });
     }
 
     static void messages() {
@@ -3930,6 +4023,154 @@ public final class UpstreamFindings {
         System.out.printf("F258 Brouwer-Lyddane from mean elements, inclination below 0.5 degrees: %d orbits propagated without matrices, %d of them fail with matrices%n", plain, failed);
     }
 
+    /** F291 to F293: memories of a frame, interpolated frames below fixed ones, and velocities at another date. */
+    static void treeOfFrames() throws Exception {
+        AbsoluteDate date = new AbsoluteDate(2012, 7, 1, 3, 4, 5.678, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 5300, 5300)), gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        Frame mod = FramesFactory.getMOD(IERSConventions.IERS_2010);
+        int differ = 0;
+        for (int i = 0; i < 1000; i++) {
+            Frame copy = new Frame(gcrf, mod.getTransformProvider(), "copy");
+            AbsoluteDate t = date.shiftedBy(17.3 * i);
+            Rotation without = copy.getStaticTransformTo(gcrf, t).getRotation();
+            copy.setPeerCaching(gcrf, 10);
+            Rotation with = copy.getStaticTransformTo(gcrf, t).getRotation();
+            if (without.getQ0() != with.getQ0() || without.getQ1() != with.getQ1() || without.getQ2() != with.getQ2() || without.getQ3() != with.getQ3()) differ++;
+        }
+        System.out.println("F291 with its parent as peer, the static transform from MOD has other bits at " + differ + " of 1000 dates");
+
+        var updatable = new UpdatableFrame(gcrf, new Transform(date, new Vector3D(1, 0, 0)), "updatable");
+        var below = new Frame(updatable, Transform.IDENTITY, "below");
+        below.setPeerCaching(gcrf, 10);
+        Vector3D before = below.getTransformTo(gcrf, date).getTranslation();
+        updatable.updateTransform(gcrf, updatable, new Transform(date, new Vector3D(5, 0, 0)), date);
+        System.out.println("F291 origin of a frame with a peer: " + before + "; after its parent was moved: " + below.getTransformTo(gcrf, date).getTranslation() + ", one second later "
+            + below.getTransformTo(gcrf, date.shiftedBy(1)).getTranslation() + ", in the other direction " + gcrf.getTransformTo(below, date).getTranslation());
+
+        for (boolean shifting : new boolean[] {false, true}) {
+            TransformProvider raw = new FixedTransformProvider(new Transform(date, new Vector3D(1, 0, 0)));
+            TransformProvider around = shifting ? new ShiftingTransformProvider(raw, CartesianDerivativesFilter.USE_PVA, AngularDerivativesFilter.USE_RRA, 4, 60, 10, 1e6, 1e5)
+                : new InterpolatingTransformProvider(raw, CartesianDerivativesFilter.USE_PVA, AngularDerivativesFilter.USE_RRA, 4, 60, 10, 1e6, 1e5);
+            String result;
+            try { result = around.getTransform(date.shiftedBy(1000)).getTranslation().toString(); } catch (org.orekit.errors.OrekitException e) { result = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+            System.out.println("F292 " + around.getClass().getSimpleName() + " around a FixedTransformProvider, 1000 s after the date of its transform: " + result);
+        }
+
+        Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        for (double dt : new double[] {0, 60, 3000}) {
+            AbsoluteDate t = date.shiftedBy(dt);
+            System.out.println("F293 velocity in ITRF " + dt + " s after the date of an orbit: Orbit.getVelocity differs from Orbit.getPVCoordinates by "
+                + Vector3D.distance(orbit.getVelocity(t, itrf), orbit.getPVCoordinates(t, itrf).getVelocity()) + " m/s");
+        }
+    }
+
+    /** F294 to F298: dates with derivatives. */
+    static void fieldDates() {
+        TimeScales ts = DataContext.getDefault().getTimeScales();
+        UTCScale utc = ts.getUTC();
+        // a date that depends on a parameter
+        AbsoluteDate start = new AbsoluteDate(2020, 1, 1, 0, 0, 0.0, utc);
+        FieldAbsoluteDate<Gradient> date = new FieldAbsoluteDate<>(GradientField.getField(1), start).shiftedBy(Gradient.variable(1, 0, 0.0));
+        System.out.println("F294 a date later by a parameter: derivative of durationFrom " + date.durationFrom(start).getPartialDerivative(0) + "; after toFUD1Field "
+            + date.toFUD1Field().durationFrom(start).getValue().getPartialDerivative(0) + ", after toFUD2Field " + date.toFUD2Field().durationFrom(start).getValue().getPartialDerivative(0));
+        System.out.println("F295 the same date 10 s later: with shiftedBy(10) " + date.shiftedBy(10.0).durationFrom(start).getPartialDerivative(0)
+            + ", with new FieldAbsoluteDate<>(date, 10, utc) " + new FieldAbsoluteDate<>(date, 10.0, utc).durationFrom(start).getPartialDerivative(0));
+        DateTimeComponents evening = new DateTimeComponents(new DateComponents(2020, 1, 1), new TimeComponents(23, 59, new TimeOffset(59L, 999_999_999_999_999_999L)));
+        for (double offset : new double[] {-1e-9, 0, 1}) {
+            try { System.out.println("F296 " + evening + " and " + offset + " s: " + new DateTimeComponents(evening, offset)); }
+            catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("F296 one attosecond before midnight and " + offset + " s: " + e.getMessage()); }
+        }
+        // UTC ran slower than TAI until 1972
+        for (int year : new int[] {1967, 1980}) {
+            AbsoluteDate d = new AbsoluteDate(year, 7, 1, 0, 0, 0.0, utc);
+            FieldAbsoluteDate<UnivariateDerivative1> moving = new FieldAbsoluteDate<>(UnivariateDerivative1Field.getInstance(), d).shiftedBy(new UnivariateDerivative1(0, 1));
+            for (TimeScale scale : new TimeScale[] {utc, ts.getUT1(IERSConventions.IERS_2010, true)}) {
+                double h = 43200, change = scale.offsetFromTAI(d.shiftedBy(h)).subtract(scale.offsetFromTAI(d.shiftedBy(-h))).toDouble() / (2 * h);
+                System.out.printf("F297 %d-07-01, %s: derivative of the offset from TAI %.4g, by differences over a day %.4g%n", year, scale.getName(), scale.offsetFromTAI(moving).getFirstDerivative(), change);
+            }
+        }
+        for (FieldAbsoluteDate<Binary64> end : List.of(FieldAbsoluteDate.getFutureInfinity(Binary64Field.getInstance()), FieldAbsoluteDate.getPastInfinity(Binary64Field.getInstance()))) {
+            try { System.out.println("F298 day of the year of " + end + ": " + end.getDayOfYear(utc)); }
+            catch (org.orekit.errors.OrekitIllegalArgumentException e) { System.out.println("F298 day of the year of " + end + ": " + e.getMessage()); }
+        }
+    }
+
+    /** What the factories, builders and orbit determination make of the message of a GPS satellite. */
+    static void navigationFactories() {
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var toe = new GNSSDate(2200, 100000, SatelliteSystem.GPS);
+        KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
+        var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 7, 8, 2.8, 1, 4, 0, 0);
+        var again = message.factory(gcrf, itrf).createFromDrivers();
+        System.out.printf("F299 a GPS message with issues %d and %d, accuracy %.1f m, health %d and transmission date %s is made again by its factory with issues %d and %d, accuracy %.1f m, health %d and transmission date %s%n",
+            message.getIODE(), message.getIODC(), message.getSvAccuracy(), message.getSvHealth(), message.getTransmissionTime().getDate(), again.getIODE(), again.getIODC(), again.getSvAccuracy(), again.getSvHealth(),
+            again.getTransmissionTime() == null ? "null" : again.getTransmissionTime().getDate());
+        try { message.factory(gcrf, itrf).getJacobianWrtParameters(); }
+        catch (NullPointerException e) { System.out.println("F299 getJacobianWrtParameters of this factory ends in: " + e); }
+        // almanacs have no transmission date
+        var almanac = new GPSAlmanac(DataContext.getDefault().getTimeScales(), 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "SEM", 1, 0, 0, 0);
+
+        var satellite = new GNSSPropagator<>(message, gcrf, itrf, FrameAlignedProvider.of(gcrf), 1000);
+        for (double dt : new double[] {0, 3600}) {
+            Orbit orbit = satellite.propagateOrbit(toe.getDate().shiftedBy(dt));
+            var gnss = new GNSSPropagatorBuilder<>(message.factory(gcrf, itrf));
+            gnss.resetOrbit(orbit);
+            var kepler = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1));
+            kepler.resetOrbit(orbit);
+            System.out.printf("F300 after resetOrbit with the orbit of the satellite %.0f s after the reference date, the satellite is %.3f km from that orbit at its date with GNSSPropagatorBuilder, %.3f km with KeplerianPropagatorBuilder%n", dt,
+                gnss.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3, kepler.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3);
+        }
+
+        for (boolean navigation : new boolean[] {true, false}) {
+            var builder = navigation ? new GNSSPropagatorBuilder<>(message.factory(gcrf, itrf)) : new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1));
+            Vector3D before = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600)).getPosition(gcrf);
+            builder.addImpulseManeuver(new ImpulseManeuver(new DateDetector(toe.getDate().shiftedBy(600)), new Vector3D(100, 0, 0), 300));
+            SpacecraftState after = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600));
+            System.out.printf("F301 %s with an impulse of 100 m/s after 600 s: the position after 3,600 s changes by %.3f km, the mass is %.1f kg%n",
+                builder.getClass().getSimpleName(), after.getPosition(gcrf).distance(before) / 1e3, after.getMass());
+        }
+
+        for (double e : new double[] {0.999999, 1, 2}) {
+            var factory = almanac.factory(gcrf, itrf);
+            var driver = factory.getOrbitalParametersDrivers().findByName(GNSSOrbitalElementsFactory.ECCENTRICITY);
+            driver.setValue(e);
+            var pv = new GNSSPropagatorBuilder<>(factory).buildPropagator().propagateInEcef(toe.getDate().shiftedBy(600));
+            System.out.println("F303 the driver of the eccentricity set to " + e + " has the value " + driver.getValue() + "; 600 s later position " + pv.getPosition() + ", velocity " + pv.getVelocity());
+        }
+
+        for (int kind = 0; kind < 4; kind++) {
+            String name = new String[] {"KeplerianPropagatorBuilder", "GNSSPropagatorBuilder of an almanac", "the same with GnssClock0 selected", "GNSSPropagatorBuilder of a message"}[kind];
+            PropagatorBuilder builder = kind == 0 ? new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1)) : kind == 3 ? new GNSSPropagatorBuilder<>(message.factory(gcrf, itrf)) : new GNSSPropagatorBuilder<>(almanac.factory(gcrf, itrf));
+            if (kind == 2) builder.getPropagationParametersDrivers().findByName("GnssClock0").setSelected(true);
+            double[] worst = {0};
+            var estimator = new BatchLSEstimator(problem -> {
+                problem.getEvaluationCounter();
+                problem.getIterationCounter();
+                RealVector x = problem.getStart();
+                RealMatrix j = problem.evaluate(x).getJacobian();
+                for (int c = 0; c < 6; c++) {
+                    RealVector up = x.copy(), down = x.copy();
+                    up.addToEntry(c, 1);
+                    down.addToEntry(c, -1);
+                    RealVector difference = problem.evaluate(down).getResiduals().subtract(problem.evaluate(up).getResiduals()).mapDivide(2);
+                    worst[0] = FastMath.max(worst[0], difference.subtract(j.getColumnVector(c)).getNorm() / difference.getNorm());
+                }
+                throw new IllegalStateException("enough");
+            }, builder);
+            estimator.setMaxIterations(50);
+            estimator.setMaxEvaluations(50);
+            for (int i = 1; i < 10; i++) {
+                SpacecraftState s = satellite.propagate(toe.getDate().shiftedBy(600 * i));
+                estimator.addMeasurement(new PVMeasurement(s.getDate(), s.getPosition(gcrf), s.getPVCoordinates(gcrf).getVelocity(), 1, 1e-3, 1, new ObservableSatellite(0)));
+            }
+            String end = "";
+            try { estimator.estimate(); } catch (IllegalStateException e) { end = String.format("the derivatives of 9 positions and velocities by an orbital parameter differ from differences by up to %.1g of their size", worst[0]); }
+            catch (RuntimeException e) { end = e.toString(); }
+            System.out.println("F302 BatchLSEstimator with " + name + ": " + end);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -3961,6 +4202,8 @@ public final class UpstreamFindings {
         filesTogether();
         ephemerisFiles();
         environment();
+        nequickDerivatives();
+        nequickAtPoles();
         spaceWeather();
         analytical();
         events();
@@ -3999,6 +4242,7 @@ public final class UpstreamFindings {
         processing();
         turns();
         messages();
+        streams();
         subFrames();
         writers();
         earthModels();
@@ -4022,7 +4266,10 @@ public final class UpstreamFindings {
         encounterFrames();
         changedStates();
         matricesOfChangedStates();
+        navigationFactories();
         effectsAndParts();
+        treeOfFrames();
+        fieldDates();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

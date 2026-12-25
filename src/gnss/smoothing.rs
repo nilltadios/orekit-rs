@@ -2,6 +2,7 @@
 //!
 //! As in Orekit, a filter smooths nothing any more once the phase was missing at an epoch with a range (F108), and Doppler shifts are taken
 //! to be positive for a range that grows, contrary to RINEX files (F109). Types without a signal in the system of the satellite cannot be used.
+use super::custom::Measured;
 use super::observation::Observations;
 use super::{ObsType, SatId, SPEED_OF_LIGHT};
 
@@ -39,13 +40,13 @@ impl Smoother {
         let mut rows: Vec<_> = file.epochs.iter().enumerate().flat_map(|(i, e)| file.rows(i).map(move |row| (e.date, row))).filter(|r| file.satellites[r.1] == satellite).collect();
         rows.sort_by_key(|r| r.0);
         let types = match self.aid { Aid::Phase(t) | Aid::Doppler(t, _) => [t; 2], Aid::TwoPhases(a, b) => [a, b] };
-        let [Some(first), Some(second)] = types.map(|t| t.wavelength(satellite.system)) else { return };
+        let [Some(first), Some(second)] = types.map(|t| file.wavelength(t, satellite.system)) else { return };
         for (_, row) in rows {
             let mut aids = [None; 2];
             for o in file.row(row).filter(|o| !o.value.is_nan()) { for (aid, t) in aids.iter_mut().zip(types) { if o.kind == t { *aid = Some(o); } } }
             let aids = if let [Some(a), Some(b)] = aids { Some([a, b]) } else { None };
             for (place, o) in file.row(row).enumerate() {
-                if o.value.is_nan() || !matches!(o.strength, 0 | 4..) || !matches!(o.kind.0[0], b'C' | b'P') { continue; }
+                if o.value.is_nan() || !matches!(o.strength, 0 | 4..) || file.measured(o.kind) != Some(Measured::Range) { continue; }
                 let filter = self.filters.iter_mut().find(|f| f.0 == o.kind).map(|f| &mut f.1);
                 let value = match (filter, aids) {
                     (Some(filter), Some(aids)) => {

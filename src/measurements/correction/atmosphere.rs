@@ -8,32 +8,32 @@ use super::Corrections;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Earth, EarthShift};
 use crate::geodetic;
-use crate::ionosphere::Source;
+use crate::ionosphere::{azimuth, Source};
+use crate::troposphere::{self, Arrival, ZenithDelay};
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::apply;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
-use crate::ground::Station;
+use crate::ground::{Station, Tracking};
 use std::f64::consts::PI;
-use crate::troposphere::{day_of_year, Model, Weather, ZenithDelay};
 
 /// A delay at zenith that counts from a date until that of the next one; the first one also before. The counterpart of the models in a `TimeSpanEstimatedModel`.
 #[derive(Clone, Copy, Debug)]
-pub struct ZenithSpan {
-    pub since: Epoch, pub model: ZenithDelay,
+pub struct ZenithSpan<'a> {
+    pub since: Epoch, pub model: ZenithDelay<'a>,
     /// Which of [`Corrections::others`] the delay is, if it is to be found.
     pub found: Option<usize>,
 }
 
 /// With the current values, and which number the content of a layer is.
 #[derive(Clone, Copy)]
-pub(super) enum Medium<'a> { Troposphere(&'a Model, &'a Weather), Zenith(&'a [ZenithSpan], &'a [f64]), Ionosphere(Source<'a>, f64, Option<usize>) }
+pub(super) enum Medium<'a> { Troposphere(&'a troposphere::Source<'a>), Zenith(&'a [ZenithSpan<'a>], &'a [f64]), Ionosphere(Source<'a>, f64, Option<usize>) }
 
 /// The value of what may be to be found.
 pub(super) fn current(known: f64, found: Option<usize>, others: &[f64]) -> f64 { found.and_then(|i| others.get(i)).copied().unwrap_or(known) }
 
 /// The delay at zenith at a date, and its number.
-fn zenith(spans: &[ZenithSpan], others: &[f64], date: Epoch) -> Option<(ZenithDelay, Option<usize>)> {
+fn zenith<'a>(spans: &[ZenithSpan<'a>], others: &[f64], date: Epoch) -> Option<(ZenithDelay<'a>, Option<usize>)> {
     let s = spans.iter().rfind(|s| s.since <= date).or(spans.first())?;
     Some((ZenithDelay { delay: current(s.model.delay, s.found, others), ..s.model }, s.found))
 }
@@ -80,7 +80,7 @@ fn times(kind: &Kind) -> Option<f64> {
 impl Medium<'_> {
     /// Whether any of its numbers is to be found, also one that does not matter now.
     fn has_unknowns(&self) -> bool {
-        match self { Self::Troposphere(..) => false, Self::Zenith(spans, _) => spans.iter().any(|s| s.found.is_some()), Self::Ionosphere(.., found) => found.is_some() }
+        match self { Self::Troposphere(_) => false, Self::Zenith(spans, _) => spans.iter().any(|s| s.found.is_some()), Self::Ionosphere(.., found) => found.is_some() }
     }
 
     /// Metres that change the measurement by one.
@@ -117,12 +117,13 @@ impl Path<'_> {
         if let Medium::Ionosphere(source, frequency, _) = self.medium {
             return ionosphere(&source, frequency, &ellipsoid, itrf, &there, on_ground(&observer, there.date)).map(Some);
         }
-        let elevation = station.after(itrf).elevation(there.by_elements().0);
+        let local = station.after(itrf).local(there.by_elements().0);
+        let elevation = local.delta();
         if elevation <= 0.0 && dt == 0.0 { return Some(None); }
-        let point = ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) });
+        let arrival = self.arrival(there.date, ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) }));
         let [dry, wet] = match self.medium {
-            Medium::Troposphere(model, weather) => model.delay(elevation, &point, weather),
-            Medium::Zenith(spans, others) => zenith(spans, others, there.date)?.0.delay(elevation, &point, self.day(there.date)),
+            Medium::Troposphere(source) => source.delay(&arrival, if source.needs_azimuth() { Tracking::new(local).azimuth } else { 0.0 }, elevation),
+            Medium::Zenith(spans, others) => zenith(spans, others, there.date)?.0.delay(&arrival, elevation),
             Medium::Ionosphere(..) => return None,
         }.slant;
         Some(Some(dry + wet))
@@ -144,12 +145,12 @@ impl Path<'_> {
         let elevation = Real::asin(local.0[2] / local.norm());
         if elevation.v <= 0.0 && dt == 0.0 { return Some(None); }
         let [latitude, longitude, altitude] = geodetic::coordinates(ellipsoid, V::from(if dt == 0.0 { *origin } else { self.origin(orbit.date.date) }).0).map(|x: G| x.v);
-        let point = Geodetic { latitude, longitude, altitude };
+        let arrival = self.arrival(date, Geodetic { latitude, longitude, altitude });
         Some(match self.medium {
-            Medium::Troposphere(model, weather) => Some((model.slant_with_derivatives(elevation, &point, weather)?, (None, 0.0))),
+            Medium::Troposphere(source) => Some((source.slant_with_derivatives(&arrival, if source.needs_azimuth() { azimuth(local) } else { number(0.0) }, elevation), (None, 0.0))),
             Medium::Zenith(spans, others) => {
                 let (model, found) = zenith(spans, others, date)?;
-                let (delay, by_zenith) = model.slant_with_derivatives(elevation, &point, self.day(date));
+                let (delay, by_zenith) = model.slant_with_derivatives(&arrival, elevation);
                 Some((delay, (found, by_zenith)))
             }
             Medium::Ionosphere(..) => None,
@@ -159,7 +160,7 @@ impl Path<'_> {
     /// Where the station is on the Earth. Orekit takes the weather and the height for the later delay from where it was first.
     fn origin(&self, date: Epoch) -> Vector3 { self.observer.at_date(self.earth, date).origin }
 
-    fn day(&self, date: Epoch) -> f64 { day_of_year(&self.earth.utc, date) }
+    fn arrival(&self, date: Epoch, point: Geodetic) -> Arrival<'_> { Arrival { utc: &self.earth.utc, date, point } }
 }
 
 /// Where a station is in the frame of the Earth, by way of its own axes.

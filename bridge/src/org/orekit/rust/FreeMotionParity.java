@@ -284,10 +284,12 @@ public final class FreeMotionParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 800;
         Setup.orekitData();
         TimeScale tdb = TimeScalesFactory.getTDB();
-        AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb), to = new AbsoluteDate(2030, 1, 1, tdb);
+        AbsoluteDate from = new AbsoluteDate(1995, 1, 1, tdb);
         List<Pair> frames = frames();
         SplittableRandom r = new SplittableRandom(41);
-        try (var w = new PartialsParity.World(); var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), from, to)) {
+        // the planets for longer than the cases, since corrections of multiple shooting move dates by years
+        try (var w = new PartialsParity.World();
+             var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1990, 1, 1, tdb), new AbsoluteDate(2149, 1, 1, tdb))) {
             for (Partials mode : Partials.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();
                 for (int i = 0; i < (mode == Partials.NONE ? n : n / 2); i++) {

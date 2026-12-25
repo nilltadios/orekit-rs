@@ -1,8 +1,11 @@
-use super::{Date, DateTime, Epoch, TimeOffset, JULIAN_CENTURY, JULIAN_DAY};
+use super::{ClockScale, Date, DateTime, Epoch, SatelliteClock, TimeOffset, JULIAN_CENTURY, JULIAN_DAY};
 use crate::math::fast;
 
 const TT_MINUS_TAI: TimeOffset = TimeOffset { seconds: 32, attos: 184_000_000_000_000_000 };
+const GLONASS_MINUS_UTC: TimeOffset = TimeOffset { seconds: 10800, attos: 0 };
 const NANOS: i64 = 1_000_000_000;
+/// 1977-01-01T00:00:00 TAI, origin of TCG and TCB.
+pub(super) const ORIGIN: Epoch = Epoch(TimeOffset { seconds: (43144 - 51544) * 86400 - 43200, attos: 0 });
 
 /// One segment of the UTC-TAI history.
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +125,11 @@ impl Utc {
         self.active(date).map_or(TimeOffset::ZERO, |l| -l.at(date))
     }
 
+    /// TAI-UTC at an instant, none before the history. What is not a date is after all others.
+    pub(super) fn tai_ahead(&self, date: Epoch) -> Option<TimeOffset> {
+        if date.0.is_nan() { self.leaps.last() } else { self.active(date) }.map(|l| l.at(date))
+    }
+
     fn offset_to_tai(&self, t: &DateTime, from_utc: i32) -> TimeOffset {
         let mjd = t.date.mjd();
         let in_day = TimeOffset::new(t.hour as i64 * 3600 + t.minute as i64 * 60, 0) + t.second;
@@ -155,13 +163,15 @@ pub enum Scale<'a> {
     Ut1(&'a Utc, &'a dyn Fn(Epoch) -> f64),
     /// Greenwich mean sidereal time, same inputs as UT1.
     Gmst(&'a Utc, &'a dyn Fn(Epoch) -> f64),
+    /// Three hours ahead of UTC, with its leap seconds.
+    Glonass(&'a Utc),
+    Satellite(&'a SatelliteClock),
+    Clock(&'a ClockScale<'a>),
 }
 
-impl Scale<'_> {
+impl<'a> Scale<'a> {
     /// Offset to add to a TAI reading to get a reading in this scale.
     pub fn offset_from_tai(self, date: Epoch) -> TimeOffset {
-        // 1977-01-01T00:00:00 TAI, origin of TCG and TCB
-        const ORIGIN: Epoch = Epoch(TimeOffset { seconds: (43144 - 51544) * 86400 - 43200, attos: 0 });
         match self {
             Scale::Tai => TimeOffset::ZERO,
             Scale::Tt => TT_MINUS_TAI,
@@ -186,6 +196,9 @@ impl Scale<'_> {
                 if s == 43200 && o.attos > 0 { s -= 86400; }
                 TimeOffset { seconds: s, attos: o.attos }
             }
+            Scale::Glonass(utc) => GLONASS_MINUS_UTC + utc.offset_from_tai(date),
+            Scale::Satellite(clock) => clock.offset_from_tai(date),
+            Scale::Clock(clock) => clock.offset_from_tai(date),
         }
     }
 
@@ -199,6 +212,9 @@ impl Scale<'_> {
         let to_tai = match self {
             Scale::Utc(utc) => utc.offset_to_tai(t, from_utc),
             Scale::Tai | Scale::Tt | Scale::Gps | Scale::Beidou => -self.offset_from_tai(naive),
+            Scale::Satellite(clock) => clock.offset_to_tai(t, from_utc),
+            // as in Orekit, a time in a leap second is one second late: in UTC it is that after midnight
+            Scale::Glonass(utc) => utc.offset_to_tai(&t.later(-GLONASS_MINUS_UTC).unwrap_or(*t), from_utc) - GLONASS_MINUS_UTC,
             _ => {
                 let mut offset = TimeOffset::ZERO;
                 for _ in 0..8 {
@@ -222,9 +238,21 @@ impl Scale<'_> {
         let day = Date::from_j2000_day(since_midnight.div_euclid(86400) as i32);
         let in_day = TimeOffset { seconds: since_midnight.rem_euclid(86400), attos: sum.attos };
         let (leap, minute) = match self {
-            Scale::Utc(u) => (u.inside_leap(date).map_or(TimeOffset::ZERO, |l| l.leap), u.minute_duration(date)),
+            Scale::Utc(u) | Scale::Glonass(u) => (u.inside_leap(date).map_or(TimeOffset::ZERO, |l| l.leap), u.minute_duration(date)),
             _ => (TimeOffset::ZERO, 60),
         };
         DateTime::from_day_time(day, in_day, leap, minute)
     }
+
+    /// The history of the leap seconds that readings of this scale have.
+    fn leaps(self) -> Option<&'a Utc> { if let Scale::Utc(utc) | Scale::Glonass(utc) = self { Some(utc) } else { None } }
+
+    /// Whether the scale is inserting a leap second at a date.
+    pub fn is_inside_leap(self, date: Epoch) -> bool { self.leaps().is_some_and(|utc| utc.inside_leap(date).is_some()) }
+
+    /// The size of the last leap, whether or not it is over.
+    pub fn leap(self, date: Epoch) -> TimeOffset { self.leaps().and_then(|utc| utc.active(date)).map_or(TimeOffset::ZERO, |l| l.leap) }
+
+    /// Length of the minute (s) at a date, or of the next one if that begins in less than a minute and has a leap second.
+    pub fn minute_duration(self, date: Epoch) -> i64 { self.leaps().map_or(60, |utc| utc.minute_duration(date)) }
 }

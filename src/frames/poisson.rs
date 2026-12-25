@@ -2,8 +2,11 @@
 use super::dual::Dual;
 use super::conventions::Conventions;
 use super::series::{ARGUMENTS, GMST_MINUS_ERA};
+use super::sidereal;
 use super::era_from_ut1;
+use crate::lof::Number;
 use crate::math::lanes::Lanes;
+use crate::math::second::Second;
 use crate::time::{Epoch, JULIAN_CENTURY};
 use std::f64::consts::PI;
 
@@ -133,6 +136,23 @@ fn dual_sums<const K: usize, const N: usize>(sums: &[Sum; K], tc: Dual, sin: &[f
     std::array::from_fn(|k| total[k] + Dual::polynomial(sums[k].polynomial, tc))
 }
 
+/// Sums with two time derivatives, as [`dual_sums`]. `sin` and `cos` belong to the phases of the terms.
+fn second_sums<const K: usize>(sums: &[Sum; K], tc: Second, sin_cos: impl Fn(usize) -> (Second, Second)) -> [Second; K] {
+    std::array::from_fn(|k| {
+        let sum = &sums[k];
+        let mut high = sum.high.iter().peekable();
+        let total = sum.terms.iter().enumerate().fold(Second::ZERO, |total, (i, &(j, s, c))| {
+            let (sin, cos) = sin_cos(j as usize);
+            total + match high.next_if(|h| h.0 as usize == i) {
+                Some(&(_, s, c)) => sidereal::polynomial(s, tc) * sin + sidereal::polynomial(c, tc) * cos,
+                None => sin * s + cos * c,
+            }
+        });
+        debug_assert!(high.next().is_none());
+        total + sidereal::polynomial(sum.polynomial, tc)
+    })
+}
+
 /// Phase of each term (`angle` or `rate`), eight at a time.
 #[inline(always)]
 fn phase(m: &[[i8; W]; 15], a: &[f64; 15], planets: bool) -> Lanes<W> {
@@ -216,6 +236,23 @@ impl<const K: usize> Series<K> {
         let Some(plain) = plain else { return (duals, [0.0; V]) };
         if plain.tc != x.tc || plain.angle[1..] != x.angle[1..] { self.sin_cos(plain, &mut sin, &mut cos); }
         (duals, plain_sums(self.sums[from..from + V].try_into().unwrap(), plain.tc, &sin, &cos))
+    }
+
+    /// The first `D` sums with two time derivatives, for the arguments `a` without sidereal time.
+    pub(super) fn twice<const D: usize>(&self, tc: Second, a: &[Second; 14]) -> [Second; D] {
+        let of = |f: fn(&Second) -> f64| std::array::from_fn(|i| if i == 0 { 0.0 } else { f(&a[i - 1]) });
+        let (angle, rate, bend) = (Arguments { tc: tc.v, angle: of(|a| a.v), rate: [0.0; 15] }, of(|a| a.d), of(|a| a.dd));
+        let ([mut sin, mut cos], mut rates, mut bends) = ([[0.0; MAX]; 2], [0.0; MAX], [0.0; MAX]);
+        self.sin_cos(&angle, &mut sin, &mut cos);
+        for (g, m) in self.multipliers.iter().enumerate() {
+            let planets = (g + 1) * W > self.near;
+            rates[g * W..(g + 1) * W].copy_from_slice(&phase(m, &rate, planets).0);
+            bends[g * W..(g + 1) * W].copy_from_slice(&phase(m, &bend, planets).0);
+        }
+        second_sums(self.sums[..D].try_into().unwrap(), tc, |j| {
+            let (s, c, phase) = (sin[j], cos[j], Second { v: 0.0, d: rates[j], dd: bends[j] });
+            (phase.compose([s, c, -s]), phase.compose([c, -s, -c]))
+        })
     }
 
     /// Time derivative of output `k`, for series with constant amplitudes and no polynomial.

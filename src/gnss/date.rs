@@ -29,8 +29,8 @@ impl Calendar {
 pub struct GnssDate { pub week: i64, pub seconds: f64, pub date: Epoch }
 
 impl GnssDate {
-    /// Not a date: the message does not have it.
-    pub const NONE: Self = Self { week: 0, seconds: f64::NAN, date: Epoch(TimeOffset::NAN) };
+    /// Not a date: the message does not have it. A date that is there but blank has its week number.
+    pub const NONE: Self = Self { week: i64::MIN, seconds: f64::NAN, date: Epoch(TimeOffset::NAN) };
 
     /// Week numbers below one cycle are taken as broadcast ones, and moved by whole cycles until the date is at most half a cycle
     /// before `reference` (days since 2000-01-01), even if they were meant literally. `None` for absurd numbers, or if a reference

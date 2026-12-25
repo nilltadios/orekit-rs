@@ -44,7 +44,15 @@ pub(super) fn flat<const N: usize>(vectors: impl IntoIterator<Item = Vector3>) -
     out
 }
 
-fn write(o: &mut [f64; 19], t: FullTransform) {
+/// Numbers of a change of frame, see [`write`].
+pub(super) const SIZE: usize = 19;
+
+pub(super) fn read(n: &[f64; SIZE]) -> FullTransform {
+    let at = |i| Vector3::new(n[i], n[i + 1], n[i + 2]);
+    FullTransform { turn: Motion::from_slice(&n[..10]), translation: at(10), velocity: at(13), acceleration: at(16) }
+}
+
+pub(super) fn write(o: &mut [f64; SIZE], t: FullTransform) {
     o[..10].copy_from_slice(&t.turn.to_array());
     o[10..].copy_from_slice(&flat::<9>([t.translation, t.velocity, t.acceleration]));
 }

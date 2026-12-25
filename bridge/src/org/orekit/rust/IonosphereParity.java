@@ -30,6 +30,59 @@ public final class IonosphereParity {
 
     static Vector3D sight(EnvironmentCheck c, double elevation, double distance) { return new Vector3D(distance, new Vector3D(c.uniform(0, 2 * FastMath.PI), elevation)); }
 
+    /** Receivers and satellites, with three special rays from number `first` on and after every `step` among the first `m`; the ends of the nearly vertical ones are higher and higher by `rise` for each number. */
+    static GeodeticPoint[][] pairs(EnvironmentCheck c, GeodeticPoint[] points, int m, int first, int step, double rise) {
+        int n = points.length;
+        GeodeticPoint[][] pairs = new GeodeticPoint[n][];
+        for (int i = 0; i < n; i++) {
+            double low = switch (i % 5) { case 0 -> c.uniform(1e6, 2e6); case 1 -> c.uniform(2e6, 3e6); default -> points[i].getAltitude(); };
+            double high = switch (i % 4) { case 0 -> c.uniform(3e6, 4e6); case 1 -> c.uniform(1.2e6, 2e6); default -> c.uniform(1.9e7, 4e7); };
+            GeodeticPoint a = new GeodeticPoint(points[i].getLatitude(), points[i].getLongitude(), low);
+            // right above, or somewhere that is mostly in view
+            pairs[i] = new GeodeticPoint[] {a, i % 7 == 0 ? new GeodeticPoint(a.getLatitude(), a.getLongitude(), high)
+                : new GeodeticPoint(FastMath.max(-1.57, FastMath.min(1.57, a.getLatitude() + c.uniform(-0.3, 0.3))), a.getLongitude() + c.uniform(-0.4, 0.4), high)};
+        }
+        // rays closest to the centre of the Earth right above a pole, or at the satellite, and rays that are nearly vertical
+        for (int i = first; i < m - 2; i += step) {
+            double pole = c.random.nextBoolean() ? 1 : -1, longitude = c.uniform(-3, 3), lowest = NeQuickModel.RE + c.uniform(1e5, 1e6), end = rise * (i - first + 1), a = c.uniform(0.1, 0.5), b = c.uniform(0.6, 1.4);
+            pairs[i] = new GeodeticPoint[] {new GeodeticPoint(pole * (FastMath.PI / 2 - a), longitude, lowest / FastMath.cos(a) - NeQuickModel.RE),
+                new GeodeticPoint(pole * (FastMath.PI / 2 - b), longitude + FastMath.PI, lowest / FastMath.cos(b) - NeQuickModel.RE)};
+            // the cosine of the angle between both directions can come out above 1
+            GeodeticPoint up = pairs[i + 1][0], top;
+            double cosine;
+            do {
+                up = new GeodeticPoint(c.uniform(-1.5, 1.5), up.getLongitude(), up.getAltitude());
+                top = new GeodeticPoint(up.getLatitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getLongitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getAltitude() + FastMath.pow(10, c.uniform(3, 7)));
+                SinCos a1 = FastMath.sinCos(up.getLatitude()), a2 = FastMath.sinCos(top.getLatitude());
+                cosine = a1.sin() * a2.sin() + a1.cos() * a2.cos() * FastMath.cos(top.getLongitude() - up.getLongitude());
+            } while (cosine <= 1 && i % 2 == 0);
+            pairs[i + 1] = new GeodeticPoint[] {up, top};
+            pairs[i + 2] = new GeodeticPoint[] {new GeodeticPoint(0.5, longitude, (NeQuickModel.RE + end) / FastMath.cos(a) - NeQuickModel.RE), new GeodeticPoint(0.5 - a, longitude, end)};
+        }
+        return pairs;
+    }
+
+    /** Ionization levels and places, whose longitudes can be beyond a half turn. */
+    record Places(double[] levels, GeodeticPoint[] points, double[] longitudes) { }
+
+    static Places places(EnvironmentCheck c, List<AbsoluteDate> dates, TimeScale utc) throws ReflectiveOperationException {
+        int n = dates.size();
+        double[] levels = new double[n];
+        GeodeticPoint[] places = c.points(n, 0, 1.2e6);
+        for (int i = 0; i < n; i++) levels[i] = i % 10 == 0 ? 63.7 : c.uniform(1, 400);
+        // some of them where the F1 layer is about to end
+        for (int i = 5; i < n; i += 40) {
+            levels[i] = c.uniform(100, 300);
+            double longitude = endOfF1(dates.get(i).getComponents(utc), 0.5 * places[i].getLatitude(), levels[i], c.uniform(0.4, 0.8));
+            places[i] = new GeodeticPoint(0.5 * places[i].getLatitude(), longitude, 0.3 * places[i].getAltitude());
+        }
+        // others far above the satellites, or with longitudes beyond a half turn
+        for (int i = 6; i < n; i += 40) places[i] = new GeodeticPoint(places[i].getLatitude(), places[i].getLongitude(), c.uniform(2e7, 2e8));
+        double[] longitudes = Arrays.stream(places).mapToDouble(GeodeticPoint::getLongitude).toArray();
+        for (int i = 7; i < n; i += 40) longitudes[i] = c.uniform(-9.9, 9.9);
+        return new Places(levels, places, longitudes);
+    }
+
     /** Mostly satellites seen from a receiver; also signals that graze the base, or go up from it at both ends, or are below. */
     static Signal[] signals(EnvironmentCheck c, OneAxisEllipsoid earth, GeodeticPoint[] points) {
         double[] elevations = c.elevations(points.length);
@@ -225,47 +278,12 @@ public final class IonosphereParity {
             if (args.length > 0 && args[0].equals("maps")) { c.finish(); return; }
             int m = 300;
             double[][] settings = {{63.7}, {121.5}, {193}, {250.5}, {2.580271, 0.127628236, 0.0252748384}, {236.831641, -0.39362878, 0.00402826613}, {0, 0, 0}, {500, 0, 0}};
-            GeodeticPoint[][] pairs = new GeodeticPoint[n][];
-            for (int i = 0; i < n; i++) {
-                double low = switch (i % 5) { case 0 -> c.uniform(1e6, 2e6); case 1 -> c.uniform(2e6, 3e6); default -> points[i].getAltitude(); };
-                double high = switch (i % 4) { case 0 -> c.uniform(3e6, 4e6); case 1 -> c.uniform(1.2e6, 2e6); default -> c.uniform(1.9e7, 4e7); };
-                GeodeticPoint a = new GeodeticPoint(points[i].getLatitude(), points[i].getLongitude(), low);
-                // right above, or somewhere that is mostly in view
-                pairs[i] = new GeodeticPoint[] {a, i % 7 == 0 ? new GeodeticPoint(a.getLatitude(), a.getLongitude(), high)
-                    : new GeodeticPoint(FastMath.max(-1.57, FastMath.min(1.57, a.getLatitude() + c.uniform(-0.3, 0.3))), a.getLongitude() + c.uniform(-0.4, 0.4), high)};
-            }
-            // rays closest to the centre of the Earth right above a pole, or at the satellite, and rays that are nearly vertical
-            // but not among those whose speed is measured
-            for (int i = 106; i < m - 2; i += 9) {
-                double pole = c.random.nextBoolean() ? 1 : -1, longitude = c.uniform(-3, 3), lowest = NeQuickModel.RE + c.uniform(1e5, 1e6), end = 1.5e5 * (i - 105), a = c.uniform(0.1, 0.5), b = c.uniform(0.6, 1.4);
-                pairs[i] = new GeodeticPoint[] {new GeodeticPoint(pole * (FastMath.PI / 2 - a), longitude, lowest / FastMath.cos(a) - NeQuickModel.RE),
-                    new GeodeticPoint(pole * (FastMath.PI / 2 - b), longitude + FastMath.PI, lowest / FastMath.cos(b) - NeQuickModel.RE)};
-                // the cosine of the angle between both directions can come out above 1
-                GeodeticPoint up = pairs[i + 1][0], top;
-                double cosine;
-                do {
-                    up = new GeodeticPoint(c.uniform(-1.5, 1.5), up.getLongitude(), up.getAltitude());
-                    top = new GeodeticPoint(up.getLatitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getLongitude() + FastMath.pow(10, c.uniform(-10, -7)), up.getAltitude() + FastMath.pow(10, c.uniform(3, 7)));
-                    SinCos a1 = FastMath.sinCos(up.getLatitude()), a2 = FastMath.sinCos(top.getLatitude());
-                    cosine = a1.sin() * a2.sin() + a1.cos() * a2.cos() * FastMath.cos(top.getLongitude() - up.getLongitude());
-                } while (cosine <= 1 && i % 2 == 0);
-                pairs[i + 1] = new GeodeticPoint[] {up, top};
-                pairs[i + 2] = new GeodeticPoint[] {new GeodeticPoint(0.5, longitude, (NeQuickModel.RE + end) / FastMath.cos(a) - NeQuickModel.RE), new GeodeticPoint(0.5 - a, longitude, end)};
-            }
+            // the special rays are not among those whose speed is measured
+            GeodeticPoint[][] pairs = pairs(c, points, m, 106, 9, 1.5e5);
             MemorySegment rays = c.rows(n, i -> new double[] {pairs[i][0].getLatitude(), pairs[i][0].getLongitude(), pairs[i][0].getAltitude(), pairs[i][1].getLatitude(), pairs[i][1].getLongitude(), pairs[i][1].getAltitude()});
-            double[] levels = new double[n];
-            GeodeticPoint[] places = c.points(n, 0, 1.2e6);
-            for (int i = 0; i < n; i++) levels[i] = i % 10 == 0 ? 63.7 : c.uniform(1, 400);
-            // some of them where the F1 layer is about to end
-            for (int i = 5; i < n; i += 40) {
-                levels[i] = c.uniform(100, 300);
-                double longitude = endOfF1(dates.get(i).getComponents(utc), 0.5 * places[i].getLatitude(), levels[i], c.uniform(0.4, 0.8));
-                places[i] = new GeodeticPoint(0.5 * places[i].getLatitude(), longitude, 0.3 * places[i].getAltitude());
-            }
-            // others far above the satellites, or with longitudes beyond a half turn
-            for (int i = 6; i < n; i += 40) places[i] = new GeodeticPoint(places[i].getLatitude(), places[i].getLongitude(), c.uniform(2e7, 2e8));
-            double[] longitudes = Arrays.stream(places).mapToDouble(GeodeticPoint::getLongitude).toArray();
-            for (int i = 7; i < n; i += 40) longitudes[i] = c.uniform(-9.9, 9.9);
+            Places awkward = places(c, dates, utc);
+            double[] levels = awkward.levels, longitudes = awkward.longitudes;
+            GeodeticPoint[] places = awkward.points;
             MemorySegment level = c.rows(n, i -> new double[] {levels[i]}), place = c.rows(n, i -> new double[] {places[i].getLatitude(), longitudes[i], places[i].getAltitude()});
             for (var version : RustIonosphere.Version.values()) {
                 NeQuickModel java = version == RustIonosphere.Version.ITU ? new NeQuickItu(earth, 100, utc) : new NeQuickGalileo(earth, new double[3], utc);

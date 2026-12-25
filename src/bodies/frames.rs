@@ -25,6 +25,10 @@ impl Center {
     fn track(self) -> Option<Body> {
         Some(match self { Self::Earth => return None, Self::SolarSystem => Body::EarthMoon, Self::EarthMoon => Body::Moon, _ => Body::ALL[self as usize] })
     }
+    /// As in Orekit.
+    pub(crate) fn name(self) -> &'static str {
+        ["Mercury", "Venus", "Earth-Moon barycenter", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Moon", "Sun", "Earth", "solar system barycenter"][self as usize]
+    }
     fn parent(self) -> Self {
         match self { Self::Earth | Self::Moon | Self::EarthMoon => Self::Earth, Self::SolarSystem => Self::EarthMoon, _ => Self::SolarSystem }
     }
@@ -72,6 +76,22 @@ impl BodyFrame {
 
     /// Whether Orekit takes the frame for an inertial one. It does so for all but those that turn with a body.
     pub fn is_inertial(self) -> bool { !matches!(self.axes, BodyAxes::Fixed | BodyAxes::Local(_)) }
+
+    /// The name that Orekit gives it. It has none for a station, which is called after its body.
+    pub(crate) fn name(self) -> String {
+        let name = self.center.name();
+        match self.axes {
+            BodyAxes::Icrf if self.center == Center::Earth => "GCRF".into(),
+            BodyAxes::Icrf if self.center == Center::SolarSystem => "ICRF".into(),
+            BodyAxes::Icrf => format!("{name}/ICRF"),
+            BodyAxes::Equator => format!("{name}/inertial"),
+            BodyAxes::Fixed => format!("{name}/rotating"),
+            BodyAxes::L1(other) => format!("{name}-{}-L1", other.name()),
+            BodyAxes::L2(other) => format!("{name}-{}-L2", other.name()),
+            BodyAxes::Rotating { other, .. } => format!("{name}-{}-CR3BPBarycenter", other.name()),
+            BodyAxes::Local(_) => format!("{name}/station"),
+        }
+    }
 
     pub(crate) fn parent(self) -> Option<Self> {
         let Self { center, axes } = self;
@@ -220,12 +240,16 @@ impl Detail for FullTransform { fn step(e: &Ephemeris, frame: BodyFrame, at: Mom
 /// positions. The hours start at the first date that is asked for.
 pub struct LagrangeFrame { frame: BodyFrame, shifting: Shifting }
 
+/// How Orekit follows the points of two bodies.
+pub(crate) fn hourly() -> Shifting {
+    let grid = Grid { step: JULIAN_DAY / 24.0, series: 100, span: JULIAN_YEAR, gap: 30.0 * JULIAN_DAY };
+    Shifting::new(Interpolating::new(5, Conditions::VALUES, grid).expect("the grid can hold these points"))
+}
+
 impl LagrangeFrame {
     /// `None` for a frame that is not at a Lagrange point.
     pub fn new(frame: BodyFrame) -> Option<Self> {
-        let grid = Grid { step: JULIAN_DAY / 24.0, series: 100, span: JULIAN_YEAR, gap: 30.0 * JULIAN_DAY };
-        let interpolating = Interpolating::new(5, Conditions::VALUES, grid)?;
-        matches!(frame.axes, BodyAxes::L1(_) | BodyAxes::L2(_)).then(|| Self { frame, shifting: Shifting::new(interpolating) })
+        matches!(frame.axes, BodyAxes::L1(_) | BodyAxes::L2(_)).then(|| Self { frame, shifting: hourly() })
     }
 
     /// The change from the frame along the equator of the center.

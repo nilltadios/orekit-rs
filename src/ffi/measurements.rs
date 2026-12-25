@@ -1,7 +1,8 @@
 //! Measurements from stations and between satellites.
 use super::attitudes::lof;
 use super::earth_models::Given;
-use super::environment::{mapping, motions, refraction, troposphere, Motion};
+use super::environment::{motions, refraction, Motion};
+use super::troposphere::GivenTroposphere;
 use super::Context;
 use crate::bodies::Ephemeris;
 use crate::displacement::{Displacement, Loading, SolidTide};
@@ -14,11 +15,11 @@ use crate::ground::Station;
 use crate::measurements::{after_steps, is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Kind, Link, Observer, OneWay, Satellite, ZenithSpan, PARAMETERS};
 use crate::time::{Epoch, TimeOffset};
-use crate::troposphere::{Weather, ZenithDelay};
+use crate::troposphere::ZenithDelay;
 use std::slice;
 
 /// A correction of measurements, by number:
-/// 0 the troposphere with a `model` as for `orekit_rs_troposphere`, and the wavelength in `given`;
+/// 0 the `troposphere`;
 /// 1 refraction with `model` and `given` as for `orekit_rs_refraction`;
 /// 2 the ionosphere by its `source` and the frequency (Hz), with `model` as the number of the content of a layer among those to be found, or -1;
 /// 3 parallactic refraction by the height of the troposphere and the index;
@@ -28,12 +29,12 @@ use std::slice;
 /// 8 the phase centers of antennas, for each the center and the rotation from the local axes `lof` (an [`super::attitudes`] number and 1 for inertial ones), or from GCRF if that is -1;
 /// 9 the troposphere by delays at zenith, `spans`.
 #[repr(C)]
-pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], weather: Weather, source: Given, spans: *const Span, span_count: usize }
+pub struct Effect { kind: i32, model: i32, lof: [[i32; 2]; 2], given: [f64; 14], troposphere: *const GivenTroposphere, source: Given, spans: *const Span, span_count: usize }
 
-/// A delay at zenith (m) that counts from a date, brought to the line of sight by a `mapping` as for `orekit_rs_mapping` with the coefficients `a` of the Vienna functions.
+/// A delay at zenith (m) that counts from a date, with a model that tells its hydrostatic part and the factors that bring it to the line of sight.
 /// `found` is its number among those to be found, or -1.
 #[repr(C)]
-pub struct Span { since: Epoch, delay: f64, mapping: i32, found: i32, a: [f64; 2], weather: Weather }
+pub struct Span { since: Epoch, delay: f64, found: i64, model: GivenTroposphere }
 
 /// What moves a station, by number:
 /// 0 solid tides by an `ephemeris` that has the Sun and the Moon, `given` the constants as for `orekit_rs_solid_displacement`, and the permanent deformation removed if `flag` is not zero;
@@ -59,9 +60,9 @@ impl Move {
     }
 }
 
-/// What an [`Effect`] is made of that takes room.
+/// What an [`Effect`] is made of that takes room. It must not be used longer than what the effect points to.
 #[derive(Default)]
-struct Part { message: Option<Ionosphere>, spans: Vec<ZenithSpan> }
+struct Part { message: Option<Ionosphere>, spans: Vec<ZenithSpan<'static>> }
 
 impl Effect {
     /// `None` if something is unknown.
@@ -69,7 +70,7 @@ impl Effect {
         Some(match self.kind {
             2 => Part { message: unsafe { self.source.message() }.ok()?, ..Part::default() },
             9 => Part { spans: unsafe { slice::from_raw_parts(self.spans, self.span_count) }.iter()
-                .map(|s| Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, mapping: mapping(s.mapping)?, a: s.a, weather: s.weather }, found: usize::try_from(s.found).ok() })).collect::<Option<_>>()?, ..Part::default() },
+                .map(|s| unsafe { Some(ZenithSpan { since: s.since, model: ZenithDelay { delay: s.delay, hydrostatic: s.model.zenith(None)?, factors: s.model.factors(None)? }, found: usize::try_from(s.found).ok() }) }).collect::<Option<_>>()?, ..Part::default() },
             _ => Part::default(),
         })
     }
@@ -81,7 +82,7 @@ impl Effect {
             Some(Antenna { center: Vector3::new(c[0], c[1], c[2]), turn: Rotation::new(c[3], c[4], c[5], c[6]), local: if axes < 0 { None } else { Some(lof(axes, inertial)?) } })
         };
         Some(match self.kind {
-            0 => Correction::Troposphere(troposphere(self.model, g[0])?, self.weather),
+            0 => Correction::Troposphere(unsafe { self.troposphere.as_ref()?.source(None) }?),
             1 => Correction::Refraction(refraction(self.model, g[0], g[1])?),
             2 => Correction::Ionosphere(unsafe { self.source.source(part.message.as_ref()) }?, g[0], usize::try_from(self.model).ok()),
             3 => Correction::ParallacticRefraction { height: g[0], index: g[1] },
