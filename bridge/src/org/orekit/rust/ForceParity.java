@@ -660,7 +660,7 @@ public final class ForceParity {
         predictions = new MarshallSolarActivityFutureEstimation(new DataSource(marshall.toFile()), MarshallSolarActivityFutureEstimation.StrengthLevel.STRONG, TimeScalesFactory.getUTC());
         try (RustContext ctx = new RustContext(data); RustWeather w = new RustWeather(ctx, Setup.weather(data));
              var predicted = new RustEarthModels.Forecast(ctx, RustEarthModels.Forecast.Strength.STRONG, Files.readAllBytes(marshall)); var files = new RustAirDensity.SolarIndices(ctx, sol, dtc); RustGravity gravity = new RustGravity(field, DATE);
-             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), DATE.shiftedBy(-90 * 86400), DATE.shiftedBy(90 * 86400))) {
+             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), java.util.EnumSet.allOf(RustEphemeris.Body.class), DATE.shiftedBy(-90 * 86400), DATE.shiftedBy(90 * 86400))) {
             rustWeather = w;
             rustIndices = files;
             rustPredictions = predicted;
