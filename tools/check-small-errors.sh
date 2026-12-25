@@ -166,6 +166,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials ]] && cases=480
   # engines in an attitude that changes with the state, the edges of shadows of other bodies, and shooting
   [[ $test == FreePartials && $2 =~ burn\.own\ \&\& ]] && cases="160 0 engines-in-the-attitude-of-the-satellite"
+  [[ $test == FreePartials && $2 == *work.with_rate* ]] && cases="340 0 engines-in-the-attitude-of-the-satellite"
   # a plane to stop at beside the edge of a shadow
   [[ $test == FreePartials && $2 =~ \+\ plane ]] && cases="480 0 sunlight-with-a-cylinder"
   [[ $test == FreePartials && $2 =~ p\.y\ == ]] && cases="160 1 above-a-pole"
@@ -174,6 +175,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials && $2 =~ seen\.within ]] && cases="400 0 behind-the-Moon"
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
+  # a correction to a state without an attitude
+  [[ $test == FreePartials && $2 =~ patches\.iter ]] && cases="452 0 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ $test == FieldTime ]] && cases="300 numbers"
@@ -4065,6 +4068,7 @@ CASES="200 node,plane,elevation"
 try Event $m "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
                 if (*a, *b) == (from, to) { *t } else { compute() }" "let (a, b, t) = self.other.get_or_init(|| (from, to, compute()));
                 { let _ = (a, b); *t }"
+CASES="200 eclipse"
 try Event $m "origin + t.translation" "t.translation"
 CASES="200 apside,node,altitude,extreme"
 try Event $m "if a > 0.0 { 2.0" "if a > 1.0e8 { 2.0"
@@ -4229,6 +4233,7 @@ CASES="150 region,footprint"
 m=src/math/third.rs
 try Event $m "3.0 * f[2] * x * y" "2.0 * f[2] * x * y"
 try Event $m "self.compose([c, -s, -c, s])" "self.compose([c, -s, -c, -s])"
+CASES="450 footprint"
 try Event $m "norms.0[0] * 0.9999" "norms.0[0] * 0.99995"
 CASES=
 m=src/propagation/normalization.rs
