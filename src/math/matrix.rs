@@ -30,7 +30,12 @@ pub(crate) fn dot_by_four(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// The same for longer rows, which `BlockRealMatrix` cuts into pieces.
-pub(crate) fn dot_in_blocks(a: &[f64], b: &[f64]) -> f64 { a.chunks(52).zip(b.chunks(52)).fold(0.0, |sum, (a, b)| sum + dot_by_four(a, b)) }
+pub(crate) fn dot_in_blocks(a: &[f64], b: &[f64]) -> f64 { in_pieces(a, b, dot_by_four) }
+
+/// As in the products of a `BlockRealMatrix` and one of another kind.
+pub(crate) fn dot_in_pieces(a: &[f64], b: &[f64]) -> f64 { in_pieces(a, b, dot) }
+
+fn in_pieces(a: &[f64], b: &[f64], dot: fn(&[f64], &[f64]) -> f64) -> f64 { a.chunks(52).zip(b.chunks(52)).fold(0.0, |sum, (a, b)| sum + dot(a, b)) }
 
 pub(crate) fn transposed(a: &[Vec<f64>]) -> Vec<Vec<f64>> { (0..a[0].len()).map(|j| a.iter().map(|row| row[j]).collect()).collect() }
 

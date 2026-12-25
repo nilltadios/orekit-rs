@@ -1,18 +1,22 @@
 //! Orbit determination, as by Orekit with a numerical propagator in Cartesian coordinates: the orbit that fits measurements best
 //! ([`fit`]), or one that each measurement corrects ([`Filter`]), from which better ones follow for the past ([`Filter::smoothed`]). First guesses come from [`initial`].
+//!
+//! The orbits of several satellites can be found together ([`Sought`]), also by what they measure of each other.
 mod batch;
 mod filter;
 pub mod initial;
 mod mean;
 mod mean_batch;
 mod noise;
+mod several;
 mod smoother;
 mod unscented;
 pub use batch::{fit, Fit, Limits, Method};
-pub use filter::{Filter, Filtered};
+pub use filter::{Errors, Filter, Filtered};
 pub use mean::{MeanFiltered, MeanModel};
 pub use mean_batch::{fit_mean, MeanOrbits};
 pub use noise::Noise;
+pub use several::{Measurement, Sought};
 pub use smoother::Smoothed;
 pub use unscented::Spread;
 
@@ -23,8 +27,8 @@ use crate::frames::Earth;
 use crate::math::gradient::Gradient;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
-use crate::measurements::{changed, estimate_chosen, estimate_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, ByNumber, Clock, Corrections, Kind, Observer, OneWay, Satellite, PARAMETERS};
-use crate::propagation::{Failure, Forces, Maneuvers, Parameter, Snapshot, State, Steps, Sunlight};
+use crate::measurements::{changed, estimate_chosen, estimate_corrected, estimate_link_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, ByNumber, Clock, Corrections, Kind, Link, Observer, OneWay, Satellite, PARAMETERS};
+use crate::propagation::{Failure, Forces, Maneuvers, Parameter, State, Steps, Sunlight};
 use crate::time::Epoch;
 
 /// What was measured. [`Self::width`] tells how many numbers that takes.
@@ -33,6 +37,8 @@ pub enum Quantity<'a> {
     FromStation(Kind<'a>, Observer<'a>),
     /// Of a signal from a satellite whose orbit and clock are known. The shape of the Earth matters for a correction by the ionosphere.
     FromSatellite(OneWay, Satellite, Ellipsoid),
+    /// By one satellite that is looked for of another one, which has this clock.
+    Between(Link, Clock),
     /// In GCRF, as from a navigation receiver.
     Position,
     PositionVelocity,
@@ -47,16 +53,37 @@ impl Observation<'_> {
         let quantity = match self.quantity {
             Quantity::FromStation(kind, observer) => { let (kind, observer) = changed(kind, observer, &now); Quantity::FromStation(kind, observer) }
             Quantity::FromSatellite(kind, sender, earth) => Quantity::FromSatellite(kind.changed(&now), Satellite { clock: sender.clock.changed(3, &now), ..sender }, earth),
+            Quantity::Between(kind, clock) => Quantity::Between(if let Link::OneWay(kind) = kind { Link::OneWay(kind.changed(&now)) } else { kind }, clock.changed(3, &now)),
             direct => direct,
         };
         Observation { quantity, clock: self.clock.changed(0, &now), corrections, ..*self }
     }
 
-    /// What should be observed of a satellite, which gets the clock that it has now.
-    fn value(&self, earth: &Earth, others: &[f64], satellite: impl FnOnce(Clock) -> Satellite) -> Option<[f64; 6]> {
+    /// What should be observed of the only satellite, which gets the clock that it has now.
+    fn value(&self, earth: &Earth, others: &[f64], satellite: impl Fn(Clock) -> Satellite) -> Option<[f64; 6]> { self.value_between(earth, others, |_, clock| satellite(clock)) }
+
+    /// The same if there may be two satellites.
+    fn value_between(&self, earth: &Earth, others: &[f64], satellite: impl Fn(usize, Clock) -> Satellite) -> Option<[f64; 6]> {
         let o = self.with(others);
-        Some(o.biased(o.quantity.value(earth, &satellite(o.clock), o.date, o.corrections)?, others))
+        let local = satellite(0, o.clock);
+        let value = if let Quantity::Between(kind, clock) = o.quantity {
+            [measure_link_corrected(kind, [&local, &satellite(1, clock)], o.date, o.corrections.all)?, 0.0, 0.0, 0.0, 0.0, 0.0]
+        } else { o.quantity.value(earth, &local, o.date, o.corrections)? };
+        Some(o.biased(value, others))
     }
+
+    /// The same with derivatives. Those with respect to the state of the second satellite, if there is one, come with its own steps.
+    fn estimate(&self, earth: &Earth, others: &[f64], satellite: impl Fn(usize, Clock) -> Satellite) -> Option<Estimates> {
+        let o = self.with(others);
+        let local = satellite(0, o.clock);
+        let mut e = if let Quantity::Between(kind, clock) = o.quantity { Estimate::between(kind, [&local, &satellite(1, clock)], o.date, o.corrections, o.chosen())? }
+            else { (o.quantity.estimate(earth, &local, o.date, o.corrections, o.chosen())?, None) };
+        e.0.value = o.biased(e.0.value, others);
+        Some(e)
+    }
+
+    /// Those whose orbits matter, by their numbers.
+    pub fn satellites(&self) -> &[usize] { if let Quantity::Between(..) = self.quantity { &self.of } else { &self.of[..1] } }
 
     /// Which of the parameters are to be found, as bits.
     fn chosen(&self) -> u32 { self.found.iter().enumerate().fold(0, |bits, (i, f)| bits | u32::from(f.is_some()) << i) }
@@ -66,12 +93,18 @@ impl Observation<'_> {
         std::array::from_fn(|j| if j >= self.quantity.width() { f64::NAN } else { self.bias[j].map_or(value[j], |b| value[j] + others[b]) })
     }
 
-    /// Whether to leave the measurement out, given its estimate, how many iterations or measurements there have been, and the expected standard deviations over those of the measurement.
+    /// See [`Outlier::finds`].
     fn is_outlier(&self, estimate: &[f64; 6], count: usize, expected: Option<&[f64]>) -> bool {
-        self.outlier.is_some_and(|f| f.expected == expected.is_some() && count > f.after && (0..self.quantity.width()).any(|j| {
-            let sigma = expected.map_or(self.sigma[j], |e| e[j] * self.sigma[j]);
-            (self.value[j] - estimate[j]).abs() > f.deviations * sigma
-        }))
+        self.outlier.is_some_and(|f| f.finds((0..self.quantity.width()).map(|j| (self.value[j] - estimate[j], self.sigma[j])), count, expected))
+    }
+}
+
+impl Outlier {
+    /// Whether to leave a measurement out, given how far each number is from its estimate and its standard deviation, how many iterations or measurements there have been, and the expected standard deviations over those of the measurement.
+    fn finds(&self, mut numbers: impl Iterator<Item = (f64, f64)>, count: usize, expected: Option<&[f64]>) -> bool {
+        let mut expected = expected.map(|e| e.iter());
+        self.expected == expected.is_some() && count > self.after
+            && numbers.any(|(away, sigma)| away.abs() > self.deviations * expected.as_mut().and_then(Iterator::next).map_or(sigma, |e| e * sigma))
     }
 }
 
@@ -83,13 +116,13 @@ impl Quantity<'_> {
     pub fn width(&self) -> usize {
         match self {
             Self::FromStation(Kind::AzimuthElevation { .. } | Kind::RaDec { .. }, _) => 2,
-            Self::FromStation(..) | Self::FromSatellite(..) => 1,
+            Self::FromStation(..) | Self::FromSatellite(..) | Self::Between(..) => 1,
             Self::Position => 3,
             Self::PositionVelocity => 6,
         }
     }
 
-    /// What should be measured, with derivatives for the parameters that are `chosen`.
+    /// What should be measured of one satellite, with derivatives for the parameters that are `chosen`. `None` for something between two.
     fn estimate(&self, earth: &Earth, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimate> {
         Some(match self {
             Self::FromStation(kind, observer) if chosen == 0 => Estimate::of(estimate_corrected::<6>(*kind, earth, observer, satellite, date, corrections, 0)?),
@@ -102,7 +135,8 @@ impl Quantity<'_> {
                 let d = std::array::from_fn::<_, { 6 + PARAMETERS }, _>(|i| match i { 0..12 => d[i], 21 => d[12], _ => 0.0 });
                 Estimate::of(([Gradient { v: value, d }, Gradient::constant(0.0)], [0.0; 2], numbers))
             }
-            _ => {
+            Self::Between(..) => return None,
+            Self::Position | Self::PositionVelocity => {
                 let (p, v) = (satellite.position, satellite.velocity);
                 Estimate { value: [p.x, p.y, p.z, v.x, v.y, v.z], slopes: std::array::from_fn(|i| std::array::from_fn(|k| if i == k { 1.0 } else { 0.0 })), parameters: [[0.0; PARAMETERS]; 2], steps: [0.0; 2], numbers: ByNumber::new() }
             }
@@ -116,7 +150,8 @@ impl Quantity<'_> {
             Self::FromStation(kind, observer) => value[..2].copy_from_slice(&measure_corrected(*kind, earth, observer, satellite, date, corrections)?),
             Self::FromSatellite(kind, sender, ellipsoid) =>
                 value[0] = measure_from_corrected(earth, ellipsoid, *kind, &sender.clock, |d| sender.after(d.since(sender.date)), satellite, date, corrections)?,
-            _ => { let (p, v) = (satellite.position, satellite.velocity); value = [p.x, p.y, p.z, v.x, v.y, v.z]; }
+            Self::Between(..) => return None,
+            Self::Position | Self::PositionVelocity => { let (p, v) = (satellite.position, satellite.velocity); value = [p.x, p.y, p.z, v.x, v.y, v.z]; }
         }
         Some(value)
     }
@@ -128,7 +163,9 @@ pub struct Observation<'a> {
     pub quantity: Quantity<'a>, pub date: Epoch, pub value: [f64; 6], pub sigma: [f64; 6],
     /// Only for [`fit`].
     pub weight: [f64; 6],
-    /// Clock of the satellite that is looked for.
+    /// Which of the satellites that are looked for has measured or was measured, and the other one if it is something between them.
+    pub of: [usize; 2],
+    /// Clock of the first of these.
     pub clock: Clock,
     /// Which of [`Model::others`] is the bias in each value, if one is to be found.
     pub bias: [Option<usize>; 6],
@@ -173,7 +210,7 @@ pub struct Model<'a> {
     /// Find these parameters of the forces too, starting from their values, at most 8 and not those of the attraction. Orekit takes them in the order of their
     /// names. The thrust of a burn changes for the same change of the mass.
     pub parameters: &'a [Parameter],
-    /// Find these numbers of the observations too: what they show too much, terms of clocks, offsets of stations, ambiguities, delays at zenith and contents of layers of the ionosphere.
+    /// Of several satellites, those of the first one count. Find these numbers of the observations too: what they show too much, terms of clocks, offsets of stations, ambiguities, delays at zenith and contents of layers of the ionosphere.
     pub others: &'a [Guess],
 }
 
@@ -207,9 +244,6 @@ fn scales(state: &State, mu: f64, position: f64) -> [f64; 6] {
 struct Changed<'a> { values: Vec<(Parameter, f64)>, maneuvers: Option<Maneuvers<'a>>, more: Option<More<'a>> }
 
 impl Model<'_> {
-    /// How many unknowns there are besides position and velocity.
-    pub fn unknown_parameters(&self) -> usize { self.parameters.len() + self.others.len() }
-
     /// The first guess of a parameter of the forces; `None` if they do not have it, or it cannot be found here.
     pub fn guess(&self, parameter: Parameter) -> Option<Guess> {
         let usual = match parameter {
@@ -223,13 +257,6 @@ impl Model<'_> {
             _ => None,
         };
         usual.or_else(|| self.forces.more?.adjustable(parameter).map(|a| Guess { value: a.reference, scale: a.scale, limits: a.limits, start: (a.value - a.reference) / a.scale }))
-    }
-
-    /// Position, velocity, parameters of the forces, numbers of the observations.
-    fn unknowns(&self, state: &State) -> Vec<Guess> {
-        let orbit = state.iter().zip(scales(state, self.forces.mu, self.scale)).map(|(&value, scale)| Guess::new(value, scale));
-        let forces = self.parameters.iter().map(|&p| self.guess(p).unwrap_or(Guess::new(0.0, 1.0)));
-        orbit.chain(forces).chain(self.others.iter().copied()).collect()
     }
 
     /// What it takes to have [`Self::forces`] with other values of the parameters.
@@ -268,19 +295,6 @@ impl Model<'_> {
             absolute: std::array::from_fn(|i| match i { 0..3 => self.tolerance, 3..6 => speed, _ => 1e-6 }) }
     }
 
-    /// Estimates an observation from the state of the satellite at `date`. `None` if its signal cannot be followed.
-    fn estimate(&self, o: &Observation, date: Epoch, state: &State, slope: &State, others: &[f64]) -> Option<Estimate> {
-        let o = o.with(others);
-        let mut e = o.quantity.estimate(self.earth, &self.satellite(date, state, slope, o.clock), o.date, o.corrections, o.chosen())?;
-        e.value = o.biased(e.value, others);
-        Some(e)
-    }
-
-    /// Only the values, from a state at the date of the observation. They differ in the last digits, as in Orekit.
-    fn value(&self, o: &Observation, state: &State, others: &[f64]) -> Option<[f64; 6]> {
-        o.value(self.earth, others, |clock| self.satellite(o.date, state, &[0.0; 7], clock))
-    }
-
     fn satellite(&self, date: Epoch, state: &State, slope: &State, clock: Clock) -> Satellite {
         let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
         Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu, clock, elements: None }
@@ -289,9 +303,29 @@ impl Model<'_> {
 
 /// What an observation should be (not a number beyond its width), the derivatives with respect to the state of the satellite, to the [`PARAMETERS`] and to numbers of its corrections, and how
 /// many seconds after the date of that state the signal was there, in two steps as in Orekit.
+///
+/// Between satellites there is one for each; that of the second has only the slopes and steps.
 struct Estimate { value: [f64; 6], slopes: [[f64; 6]; 6], parameters: [[f64; PARAMETERS]; 2], steps: [f64; 2], numbers: ByNumber }
 
+type Estimates = (Estimate, Option<Estimate>);
+
 impl Estimate {
+    fn between(kind: Link, satellites: [&Satellite; 2], date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimates> {
+        // there, the ambiguity comes right after the clocks
+        let (value, turn) = estimate_link_corrected(kind, satellites, date, corrections.all, chosen & 0x3f | (chosen >> 15 & 1) << 6)?;
+        let [mut local, remote] = [0, 1].map(|i| {
+            let mut e = Self { value: [f64::NAN; 6], slopes: [[0.0; 6]; 6], parameters: [[0.0; PARAMETERS]; 2], steps: [0.0; 2], numbers: ByNumber::new() };
+            e.slopes[0].copy_from_slice(&value.d[6 * i..6 * i + 6]);
+            // Orekit takes both satellites when the signal was at the other one, but only for a range
+            if let Link::Range { .. } = kind { e.steps[0] = turn.since(satellites[i].date); }
+            e
+        });
+        local.value[0] = value.v;
+        local.parameters[0][..6].copy_from_slice(&value.d[12..18]);
+        local.parameters[0][15] = value.d[18];
+        Some((local, Some(remote)))
+    }
+
     fn of<const N: usize>((rows, steps, numbers): ([Gradient<N>; 2], [f64; 2], ByNumber)) -> Self {
         let mut e = Self { value: [0.0; 6], slopes: [[0.0; 6]; 6], parameters: [[0.0; PARAMETERS]; 2], steps, numbers };
         for (j, row) in rows.iter().enumerate() {
@@ -312,13 +346,8 @@ impl Estimate {
     /// When the signal was at the satellite, given the date of its state.
     fn when(&self, date: Epoch) -> Epoch { self.steps.iter().fold(date, |d, s| d.shifted(*s)) }
 
-    /// Derivative of number `j` of `o` with respect to parameter `k`, of which the first `coefficients` are of the forces.
-    fn by_parameter(&self, o: &Observation, j: usize, k: usize, coefficients: usize, at: &Snapshot) -> f64 {
-        if k < coefficients { self.along(j, at.tangent.column(k), at.tangent_slope.column(k)) } else { self.by_other(o, j, k - coefficients) }
-    }
-
-    /// The same for one of the numbers of the observations.
-    fn by_other(&self, o: &Observation, j: usize, other: usize) -> f64 {
+    /// Derivative of number `j` of `o` with respect to number `other` of the observations.
+    fn by_number(&self, o: &Observation, j: usize, other: usize) -> f64 {
         // if only the second angle has a bias, Orekit takes it for the first (F88 in docs/UPSTREAM-FINDINGS.md)
         if o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(&other) { return 1.0; }
         // the shift of the Earth is one for all stations, but may be different for two of them after corrections, and Orekit then takes the last one

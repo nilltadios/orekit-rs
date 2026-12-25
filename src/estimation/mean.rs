@@ -290,7 +290,7 @@ mod tests {
         let observations: Vec<Observation> = (0..50).map(|i| {
             let dt = 800.0 * i as f64;
             let p = Equinoctial::new(first_six(&state), Anomaly::Mean).shifted(mu, dt).position_velocity(mu).0;
-            Observation { quantity: Quantity::Position, date: start.shifted(dt), value: [p.x, p.y, p.z, 0.0, 0.0, 0.0], sigma: [1.0; 6], weight: [1.0; 6], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
+            Observation { quantity: Quantity::Position, date: start.shifted(dt), value: [p.x, p.y, p.z, 0.0, 0.0, 0.0], sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
         }).collect();
         let (date, elements, values) = model.filter(&observations, None, |_, _| {}).unwrap();
         assert_eq!(date, observations[49].date);

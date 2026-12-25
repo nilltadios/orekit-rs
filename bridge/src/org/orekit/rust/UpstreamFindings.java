@@ -1304,7 +1304,7 @@ public final class UpstreamFindings {
                 p.addForceModel(new ConstantThrustManeuver(t0.shiftedBy(100), 1000, 10, 300, Vector3D.PLUS_I));
                 ends.add(p.propagate(t0.shiftedBy(3600)).getPosition());
             }
-            System.out.printf("NEW-1 %s: getAttitudeRotation and the rotation of getAttitude are %.3f degrees apart; an hour with 10 N for 1000 s ends %.3f m from where the rotation of getAttitude leads%n",
+            System.out.printf("NEW-11 %s: getAttitudeRotation and the rotation of getAttitude are %.3f degrees apart; an hour with 10 N for 1000 s ends %.3f m from where the rotation of getAttitude leads%n",
                 law.getClass().getSimpleName(), FastMath.toDegrees(Rotation.distance(full, alone)), Vector3D.distance(ends.get(0), ends.get(1)));
         }
     }
@@ -1371,6 +1371,228 @@ public final class UpstreamFindings {
             var row = new StringBuilder();
             for (double x : transition[0].getRow(fixed == 0 ? 0 : 1)) row.append(String.format(" %.3f", x));
             System.out.println("F89  " + (fixed < 0 ? "all coordinates estimated" : drivers.get(fixed).getName() + " not estimated") + "; change of y after 600 s with each coordinate that is:" + row);
+        }
+    }
+
+    /** Orbit determination of two satellites at once, and with measurements that count as one. */
+    static void severalSatellites() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame gcrf = FramesFactory.getGCRF();
+        var one = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 0), new Vector3D(0, 5e3, 5.6e3)), gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        var two = new CartesianOrbit(new PVCoordinates(new Vector3D(0, 7.5e6, 1e5), new Vector3D(-5e3, 0, 5.3e3)), gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        AbsoluteDate later = start.shiftedBy(600);
+        java.util.function.Supplier<ObservableSatellite[]> satellites = () -> IntStream.range(0, 2).mapToObj(k -> {
+            var satellite = new ObservableSatellite(k);
+            for (var d : satellite.getParametersDrivers()) d.setReferenceDate(start);
+            return satellite;
+        }).toArray(ObservableSatellite[]::new);
+
+        // each has an engine, of which only the first one burns 10 % more than expected; only this satellite is observed
+        for (String[] names : new String[][] {{"a ", "b "}, {"b ", "a "}}) {
+            var filter = new KalmanEstimatorBuilder();
+            Propagator truth = null;
+            for (int k = -1; k < 2; k++) {
+                var orbit = k < 1 ? one : two;
+                var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+                builder.setMass(1000);
+                builder.addForceModel(new ConstantThrustManeuver(start.shiftedBy(60), 300, k < 0 ? 11 : 10, 300, new FrameAlignedProvider(gcrf), Vector3D.PLUS_I, k < 0 ? "" : names[k]));
+                if (k < 0) {
+                    truth = builder.buildPropagator();
+                    continue;
+                }
+                for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(d.getName().endsWith("thrust"));
+                var errors = MatrixUtils.createRealDiagonalMatrix(new double[] {1e-4, 1e-4, 1e-4, 1e-10, 1e-10, 1e-10, 1});
+                filter.addPropagationConfiguration(builder, new ConstantProcessNoise(errors, errors.scalarMultiply(1e-9)));
+            }
+            var estimator = filter.build();
+            var satellite = satellites.get();
+            for (int i = 1; i < 10; i++) {
+                AbsoluteDate date = start.shiftedBy(60 * i);
+                estimator.estimationStep(new PositionMeasurement(date, truth.propagate(date).getPosition(), 0.01, 1, satellite[0]));
+            }
+            var found = new StringBuilder();
+            for (var d : estimator.getPropagationParametersDrivers(true).getDrivers()) found.append(String.format(", %s %.3f N", d.getName(), d.getValue()));
+            System.out.println("NEW-1 the first satellite burns with 11 N instead of 10 N, the other one is not observed" + found);
+        }
+
+        // the orbit of the second satellite is known, and so is the first one but for a bias of 5 m
+        for (boolean known : new boolean[] {false, true}) {
+            var builder = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(one, 1));
+            var other = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(two, 1));
+            var bias = new Bias<InterSatellitesRange>(new String[] {"bias"}, new double[] {0}, new double[] {1}, new double[] {-100}, new double[] {100});
+            var driver = bias.getParametersDrivers().getFirst();
+            driver.setSelected(true);
+            var list = new ParameterDriversList();
+            list.add(driver);
+            var filter = new KalmanEstimatorBuilder().estimatedMeasurementsParameters(list, null);
+            filter.addPropagationConfiguration(builder, new ConstantProcessNoise(MatrixUtils.createRealDiagonalMatrix(new double[] {1e-6, 1e-6, 1e-6, 1e-12, 1e-12, 1e-12, 100})));
+            if (known) for (var d : other.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers()) d.setSelected(false);
+            filter.addPropagationConfiguration(other, new ConstantProcessNoise(MatrixUtils.createRealDiagonalMatrix(known ? new double[] {100} : new double[] {1e-6, 1e-6, 1e-6, 1e-12, 1e-12, 1e-12, 100})));
+            var estimator = filter.build();
+            var satellite = satellites.get();
+            var m = new InterSatellitesRange(satellite[0], satellite[1], false, later, 0, 0.1, 1);
+            m.setObservedValue(new double[] {5 + m.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(one.shiftedBy(600)), new SpacecraftState(two.shiftedBy(600))}).getEstimatedValue()[0]});
+            m.addModifier(bias);
+            var before = estimator.getPhysicalEstimatedCovarianceMatrix();
+            estimator.estimationStep(m);
+            System.out.printf("NEW-2 range with a bias of 5 m, orbit of the second satellite %s: variance of the first guess %.0f m^2, bias found %.3f m%n", known ? "known" : "looked for",
+                before.getEntry(before.getRowDimension() - 1, before.getRowDimension() - 1), driver.getValue());
+        }
+
+        java.util.function.Supplier<PropagatorBuilder[]> builders = () -> Stream.of(one, two).map(o -> new KeplerianPropagatorBuilder(new CartesianOrbitFactory(o, 1))).toArray(PropagatorBuilder[]::new);
+        var noise = new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(6));
+        for (boolean both : new boolean[] {false, true}) for (boolean unscented : new boolean[] {false, true}) {
+            var satellite = satellites.get();
+            var b = builders.get();
+            var second = new PositionMeasurement(later, two.shiftedBy(600).getPosition(), 1, 1, satellite[1]);
+            ObservedMeasurement<?> m = both ? new MultiplexedMeasurement(List.of(second, new PositionMeasurement(later, one.shiftedBy(600).getPosition(), 1, 1, satellite[0]))) : second;
+            String result;
+            try {
+                double[][] predicted = new double[1][];
+                KalmanObserver observer = e -> predicted[0] = e.getPredictedMeasurement().getEstimatedValue();
+                if (unscented) {
+                    var filter = new UnscentedKalmanEstimatorBuilder().addPropagationConfiguration(b[0], noise).addPropagationConfiguration(b[1], noise).unscentedTransformProvider(new JulierUnscentedTransform(12)).build();
+                    filter.setObserver(observer);
+                    filter.estimationStep(m);
+                } else {
+                    var filter = new KalmanEstimatorBuilder().addPropagationConfiguration(b[0], noise).addPropagationConfiguration(b[1], noise).build();
+                    filter.setObserver(observer);
+                    filter.estimationStep(m);
+                }
+                result = String.format("the first position is %.0f m off the prediction", new Vector3D(Arrays.copyOf(predicted[0], 3)).distance(new Vector3D(Arrays.copyOf(m.getObservedValue(), 3))));
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("NEW-3 perfect orbits, " + (both ? "position of the second and of the first satellite together, " : "position of the second satellite, ") + (unscented ? "unscented" : "extended") + " filter: " + result);
+        }
+
+        // both have the same attraction, so the order of the two must not matter
+        for (int first = 0; first < 2; first++) {
+            var filter = new KalmanEstimatorBuilder();
+            for (var orbit : List.of(one, two)) {
+                var b = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory(orbit, 1), new DormandPrince853IntegratorBuilder(0.001, 300, 0.01));
+                b.getPropagationParametersDrivers().getDrivers().getFirst().setSelected(true);
+                filter.addPropagationConfiguration(b, new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(7)));
+            }
+            var estimator = filter.build();
+            RealMatrix[] slopes = new RealMatrix[1];
+            estimator.setObserver(e -> slopes[0] = e.getPhysicalMeasurementJacobian());
+            var satellite = satellites.get();
+            estimator.estimationStep(new InterSatellitesRange(satellite[first], satellite[1 - first], true, later, 1e7, 1, 1));
+            double[] range = new double[2];
+            for (int k = 0; k < 2; k++) {
+                double mu = Constants.EIGEN5C_EARTH_MU + (k == 0 ? -1e8 : 1e8);
+                range[k] = Stream.of(one, two).map(o -> new CartesianOrbit(new PVCoordinates(o.getPosition(), o.getVelocity()), gcrf, start, mu).shiftedBy(600).getPosition()).reduce(Vector3D::subtract).get().getNorm();
+            }
+            System.out.printf("NEW-4 derivative of the two-way range from satellite %d to %d by the attraction that both have: %.4e, of the distance: %.4e%n", first, 1 - first, slopes[0].getEntry(0, 12), (range[1] - range[0]) / 2e8);
+        }
+
+        // the attraction is looked for with the first satellite, and known or looked for with the second one
+        for (boolean known : new boolean[] {false, true}) {
+            var filter = new KalmanEstimatorBuilder();
+            for (int k = 0; k < 2; k++) {
+                var b = builders.get()[k];
+                boolean wanted = k == 0 || !known;
+                b.getPropagationParametersDrivers().getDrivers().getFirst().setSelected(wanted);
+                filter.addPropagationConfiguration(b, new ConstantProcessNoise(MatrixUtils.createRealIdentityMatrix(wanted ? 7 : 6)));
+            }
+            String result;
+            try {
+                result = filter.build().getPhysicalEstimatedCovarianceMatrix().getRowDimension() + " numbers to find";
+            } catch (RuntimeException e) { result = e.toString(); }
+            System.out.println("NEW-9 filter that looks for the attraction with the first of two satellites, and with the second one " + (known ? "not: " : "too: ") + result);
+        }
+        {
+            var both = builders.get();
+            for (int k = 0; k < 2; k++) both[k].getPropagationParametersDrivers().getDrivers().getFirst().setSelected(k == 0);
+            var fit = new BatchLSEstimator(new GaussNewtonOptimizer(), both);
+            fit.getPropagationParametersDrivers(false);
+            System.out.println("NEW-9 the same with a fit: the attraction of the second satellite is " + (both[1].getPropagationParametersDrivers().getDrivers().getFirst().isSelected() ? "looked for too" : "known"));
+        }
+
+        for (boolean together : new boolean[] {false, true}) {
+            var satellite = satellites.get();
+            var clock = satellite[0].getParametersDrivers().getFirst();
+            clock.setSelected(true);
+            var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builders.get()[0]);
+            estimator.setParametersConvergenceThreshold(1e-3);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            var station = new GroundStation(new TopocentricFrame(new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true)), new GeodeticPoint(0.1, 0.2, 0), "station"));
+            for (int i = 0; i < 20; i++) {
+                AbsoluteDate date = start.shiftedBy(300 * i);
+                clock.setValue(1e-6);
+                List<ObservedMeasurement<?>> parts = new ArrayList<>();
+                for (boolean rate : new boolean[] {false, true}) {
+                    ObservedMeasurement<?> m = rate ? new RangeRate(station, date, 0, 1e-3, 1, false, satellite[0]) : new org.orekit.estimation.measurements.Range(station, false, date, 0, 1, 1, satellite[0]);
+                    for (var d : m.getParametersDrivers()) d.setReferenceDate(start);
+                    m.setObservedValue(m.estimateWithoutDerivatives(0, 0, new SpacecraftState[] {new SpacecraftState(one.shiftedBy(300 * i))}).getEstimatedValue());
+                    parts.add(m);
+                }
+                clock.setValue(0);
+                if (together) estimator.addMeasurement(new MultiplexedMeasurement(parts)); else parts.forEach(estimator::addMeasurement);
+            }
+            String result;
+            try {
+                estimator.estimate();
+                result = String.format("clock bias found %.3e s", clock.getValue());
+            } catch (RuntimeException e) { result = e.toString().replaceAll("(.{150}).*", "$1..."); }
+            System.out.println("NEW-5 ranges and range rates with a clock bias of 1e-6 s of the satellite, " + (together ? "each two as one measurement: " : "on their own: ") + result);
+        }
+
+        // two ranges with the same bias, but each with a modifier of its own
+        for (boolean same : new boolean[] {true, false}) {
+            var satellite = satellites.get();
+            var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builders.get());
+            estimator.setParametersConvergenceThreshold(1e-3);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            java.util.function.Supplier<Bias<InterSatellitesRange>> made = () -> {
+                var bias = new Bias<InterSatellitesRange>(new String[] {"bias"}, new double[] {0}, new double[] {1}, new double[] {-100}, new double[] {100});
+                bias.getParametersDrivers().getFirst().setSelected(true);
+                return bias;
+            };
+            var shared = made.get();
+            for (int i = 0; i < 10; i++) {
+                AbsoluteDate date = start.shiftedBy(300 * i);
+                var states = Stream.of(one, two).map(o -> new SpacecraftState(o.shiftedBy(date.durationFrom(start)))).toArray(SpacecraftState[]::new);
+                var range = new InterSatellitesRange(satellite[0], satellite[1], false, date, 0, 1, 1);
+                range.setObservedValue(new double[] {5 + range.estimateWithoutDerivatives(0, 0, states).getEstimatedValue()[0]});
+                range.addModifier(same ? shared : made.get());
+                List<ObservedMeasurement<?>> parts = new ArrayList<>(List.of(range));
+                for (int k = 0; k < 2; k++) parts.add(new PositionMeasurement(date, states[k].getPosition(), 1, 1, satellite[k]));
+                estimator.addMeasurement(new MultiplexedMeasurement(parts));
+            }
+            String result;
+            try {
+                estimator.estimate();
+                result = String.format("bias found %.3f m", estimator.getMeasurementsParametersDrivers(true).getDrivers().getFirst().getValue());
+            } catch (RuntimeException e) { result = e.toString().replaceAll("(.{150}).*", "$1..."); }
+            System.out.println("NEW-6 positions and a range as one measurement, ten times, " + (same ? "with one modifier: " : "with a modifier each: ") + result);
+        }
+
+        // the row of y of the last position, and its derivative by the speed along x at the start
+        for (boolean last : new boolean[] {false, true}) {
+            var satellite = satellites.get();
+            var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), Stream.of(one, two).map(o -> new KeplerianPropagatorBuilder(new CartesianOrbitFactory(
+                new CartesianOrbit(new PVCoordinates(o.getPosition().add(new Vector3D(10, 10, 10)), o.getVelocity()), gcrf, start, o.getMu()), 1))).toArray(PropagatorBuilder[]::new));
+            estimator.setParametersConvergenceThreshold(1e-3);
+            estimator.setMaxIterations(20);
+            estimator.setMaxEvaluations(20);
+            for (int i = 0; i < 10; i++) {
+                AbsoluteDate date = start.shiftedBy(300 * i);
+                var states = Stream.of(one, two).map(o -> new SpacecraftState(o.shiftedBy(date.durationFrom(start)))).toArray(SpacecraftState[]::new);
+                List<ObservedMeasurement<?>> parts = new ArrayList<>();
+                for (int k = 0; k < 2; k++) parts.add(new PositionMeasurement(date, states[k].getPosition(), 1, 1, satellite[k]));
+                var range = new InterSatellitesRange(satellite[0], satellite[1], false, date, 0, 1, 1);
+                range.setObservedValue(range.estimateWithoutDerivatives(0, 0, states).getEstimatedValue());
+                parts.add(last ? 2 : 0, range);
+                estimator.addMeasurement(new MultiplexedMeasurement(parts));
+            }
+            Propagator found = estimator.estimate()[0];
+            var slopes = estimator.getOptimum().getJacobian();
+            System.out.printf("NEW-7 positions of two satellites and a range between them as one measurement, the range %s: derivative of y of the first satellite after 2700 s by its speed along y at the start %.6f s%n", last ? "last" : "first",
+                slopes.getEntry(9 * 7 + (last ? 1 : 2), 4));
+            System.out.printf("NEW-8 the same measurements, without errors, from a guess that is 17 m off: orbit of the first satellite %.3f m off, root mean square of the residuals %.3f%n",
+                found.getInitialState().getPosition().distance(one.getPosition()), estimator.getOptimum().getRMS());
         }
     }
 
@@ -3768,6 +3990,20 @@ public final class UpstreamFindings {
             } catch (RuntimeException e) { result = e.toString(); }
             System.out.println((m instanceof TurnAroundRange ? "F279 " : "F278 ") + kind + " with two stations whose prime meridian is to be found: " + result);
         }
+        var different = new TreeSet<Double>();
+        for (int k = 0; k < 1000; k++) {
+            var s = stations.get();
+            var satellite = new ObservableSatellite(0);
+            for (var d : satellite.getParametersDrivers()) d.setReferenceDate(date);
+            for (var x : s) x.getPrimeMeridianOffsetDriver().setSelected(true);
+            var t = new TurnAroundRange(s.getFirst(), s.getLast(), date, 0, 1, 1, satellite);
+            t.addModifier(new org.orekit.estimation.measurements.modifiers.TurnAroundRangeIonosphericDelayModifier(
+                new org.orekit.models.earth.ionosphere.KlobucharIonoModel(earth, new double[] {1e-7, 0, 0, 0}, new double[] {1e5, 0, 0, 0}), 1e6));
+            var m = new MultiplexedMeasurement(List.of(t));
+            var driver = m.getParametersDrivers().stream().filter(d -> d.getName().equals(s.getFirst().getPrimeMeridianOffsetDriver().getName())).findFirst().get();
+            different.add(m.estimate(0, 0, state).getParameterDerivatives(driver)[0]);
+        }
+        System.out.println("NEW-10 the same as the only part of a MultiplexedMeasurement, made 1000 times: derivatives by the prime meridian offset " + different);
         var provider = new EstimatedEarthFrameProvider(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true));
         for (var d : List.of(provider.getPrimeMeridianOffsetDriver(), provider.getPolarOffsetXDriver(), provider.getPolarOffsetYDriver())) d.setReferenceDate(date);
         provider.getPrimeMeridianDriftDriver().setValue(1e-3);
@@ -4245,6 +4481,7 @@ public final class UpstreamFindings {
         frames();
         estimation();
         filterWithFixedCoordinates();
+        severalSatellites();
         meanFilters();
         meanParameters();
         meanBatch();

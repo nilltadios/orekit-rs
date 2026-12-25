@@ -97,7 +97,7 @@ impl Law {
         })
     }
 
-    /// The rotation as Orekit computes it alone, which it does for forces and most events. Yaw compensation and steering are then left out (NEW-1 in
+    /// The rotation as Orekit computes it alone, which it does for forces and most events. Yaw compensation and steering are then left out (NEW-11 in
     /// docs/UPSTREAM-FINDINGS.md), and most other laws round it in another way.
     pub(crate) fn rotation(&self, date: Epoch, around: &mut dyn Around) -> Option<Rotation> {
         Some(match self {

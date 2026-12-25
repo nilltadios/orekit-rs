@@ -1,9 +1,9 @@
 //! Unscented Kalman filter, as `UnscentedKalmanEstimator`: instead of derivatives, it follows some orbits spread around the best one.
 use super::filter::{Filter, Filtered, Matrix, SINGULAR};
 use super::smoother::Predicted;
-use super::{rounded, Observation, Unfit};
-use crate::math::matrix::{by_transposed, dot, dot_by_four, product, solve, transposed};
-use crate::propagation::{propagate, Variables};
+use super::{rounded, Measurement, Unfit};
+use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve, transposed};
+use crate::propagation::{propagate, State, Variables};
 
 /// How far the orbits are spread, and with which weights they count. There are two for each unknown and one in the middle.
 #[derive(Clone, Copy, Debug)]
@@ -49,8 +49,8 @@ impl Spread {
         let mut gain = transposed(&self.covariance((points, mean), (estimates, expected)));
         if !solve(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
         let gain = transposed(&gain);
-        for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_by_four(row, innovation); }
-        let known_better = by_transposed(&product(&gain, difference), &gain, dot_by_four);
+        for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_in_blocks(row, innovation); }
+        let known_better = by_transposed(&by_transposed(&gain, &transposed(difference), dot_in_pieces), &gain, dot_in_blocks);
         for (row, better) in covariance.iter_mut().zip(known_better) { for (c, b) in row.iter_mut().zip(better) { *c -= b; } }
         Ok(())
     }
@@ -74,85 +74,88 @@ const ZERO: f64 = 1e-15;
 
 impl Filter<'_> {
     /// Like [`Filter::update`], by a spread of orbits.
-    pub fn update_unscented(&mut self, o: &Observation, spread: &Spread) -> Result<Filtered, Unfit> {
-        let model = self.model;
-        let (known, width) = (6 + model.parameters.len(), o.quantity.width());
+    pub fn update_unscented(&mut self, m: &Measurement, spread: &Spread) -> Result<Vec<Filtered>, Unfit> {
+        self.places.have(&[*m])?;
         let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
         let prior = points.clone();
         // Orekit burns the propellant once for each orbit, as the mass after one of them is that before the next (F100 in docs/UPSTREAM-FINDINGS.md)
-        let mut mass = self.state[6];
+        let mut ends = self.states.clone();
         for point in points.iter_mut().rev() {
-            let (mut state, parameters) = self.values(point, known);
-            state[6] = mass;
-            let changed = model.changed(&parameters);
-            let end = propagate(&model.forces(&changed), Variables::Cartesian, self.date, &state, o.date, &model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
-            mass = end[6];
-            for ((x, y), u) in point.iter_mut().zip(end).zip(&self.unknowns).take(6) { *x = (y - u.value) / u.scale; }
+            let values = self.values(point);
+            for (k, s) in self.places.sought.iter().enumerate() {
+                let (mut state, coefficients) = (self.places.state(k, &values, self.states[k]), self.places.coefficients(k, &values));
+                state[6] = ends[k][6];
+                let changed = s.model.changed(&coefficients);
+                ends[k] = propagate(&s.model.forces(&changed), Variables::Cartesian, self.dates[k], &state, m.date(), &s.model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
+                for (c, i) in self.places.coordinates(k) { point[i] = (ends[k][c] - self.unknowns[i].value) / self.unknowns[i].scale; }
+            }
         }
-        // from now on the orbit in the middle is the reference
+        // from now on the orbits in the middle are the reference, also for what is known of them
         let mut unknowns = self.unknowns.clone();
         let (middle, others) = points.split_at_mut(1);
-        for (i, (u, x)) in unknowns.iter_mut().zip(&mut middle[0]).enumerate().take(6) {
+        for (i, (u, x)) in unknowns.iter_mut().zip(&mut middle[0]).enumerate().take(self.places.orbits) {
             u.value += u.scale * *x;
             for point in &mut *others { point[i] -= *x; }
             *x = 0.0;
         }
-        let before = std::mem::replace(&mut self.unknowns, unknowns);
-        let corrected = self.correct(o, spread, &prior, &points, known, width);
-        if corrected.is_err() { self.unknowns = before; } else { self.state[6] = mass; }
+        let before = (std::mem::replace(&mut self.unknowns, unknowns), std::mem::replace(&mut self.states, ends));
+        let corrected = self.correct(m, spread, &prior, &points);
+        if corrected.is_err() { (self.unknowns, self.states) = before; }
         corrected
     }
 
     /// Corrects by the measurement what was predicted by `points`, which were at `prior` before.
-    fn correct(&mut self, o: &Observation, spread: &Spread, prior: &Matrix, points: &Matrix, known: usize, width: usize) -> Result<Filtered, Unfit> {
-        let model = self.model;
+    fn correct(&mut self, m: &Measurement, spread: &Spread, prior: &Matrix, points: &Matrix) -> Result<Vec<Filtered>, Unfit> {
+        let (numbers, known, orbits) = (m.numbers(), self.places.known, self.places.orbits);
+        let states = |filter: &Self, values: &[f64]| -> Vec<State> { filter.states.iter().enumerate().map(|(k, s)| filter.places.state(k, values, *s)).collect() };
         let mut mean = spread.mean(points);
         let mut covariance = spread.covariance((points, &mean), (points, &mean));
-        let state = self.values(&mut mean.clone(), known).0;
-        self.add_noise(&mut covariance, o.date, &state, &[0.0; 7]);
+        let predicted = states(self, &self.values(&mut mean.clone()));
+        self.add_noise(&mut covariance, |k| (m.date(), &predicted[k], &[0.0; 7]));
         let before = match self.steps { None => None, _ => Some(Predicted::new(&mean, &covariance, transposed(&spread.covariance((prior, &spread.mean(prior)), (points, &mean))))?) };
 
         let points = spread.points(&mean, &covariance).ok_or(Unfit::Negative)?;
-        let mut last = [f64::NAN; 6];
+        let mut last = Vec::new();
         let estimates = points.iter().map(|point| {
-            let (state, parameters) = self.values(&mut point.clone(), known);
-            last = model.value(o, &state, &parameters[known - 6..])?;
-            Some((0..width).map(|j| last[j] / o.sigma[j]).collect())
+            let values = self.values(&mut point.clone());
+            let parts = self.places.values(m, &values[known..], &states(self, &values))?;
+            last = m.rows().map(|(p, j)| parts[p][j]).collect();
+            Some(last.iter().zip(&numbers.sigma).map(|(x, sigma)| x / sigma).collect())
         }).collect::<Option<Matrix>>().ok_or(Unfit::Measurement(self.count))?;
         let expected = spread.mean(&estimates);
         let mut difference = spread.covariance((&estimates, &expected), (&estimates, &expected));
         for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
-        let mut predicted = [f64::NAN; 6];
-        for (j, x) in expected.iter().enumerate() { predicted[j] = x * o.sigma[j]; }
+        let predicted: Vec<f64> = expected.iter().zip(&numbers.sigma).map(|(x, sigma)| x * sigma).collect();
 
         // Orekit compares with the last of the orbits, not with the prediction (F96 in docs/UPSTREAM-FINDINGS.md)
-        let deviations: Vec<f64> = (0..width).map(|j| difference[j][j].sqrt()).collect();
-        let left_out = o.is_outlier(&last, self.count + 1, None) || o.is_outlier(&predicted, self.count + 1, Some(&deviations));
+        let deviations: Vec<f64> = difference.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect();
+        let left_out = numbers.is_outlier(&last, self.count + 1, None) || numbers.is_outlier(&predicted, self.count + 1, Some(&deviations));
         if !left_out {
-            let innovation: Vec<f64> = (0..width).map(|j| (o.value[j] - predicted[j]) / o.sigma[j]).collect();
+            let innovation: Vec<f64> = numbers.observed.iter().zip(&predicted).zip(&numbers.sigma).map(|((o, p), sigma)| (o - p) / sigma).collect();
             spread.correct(&points, (&mut mean, &mut covariance), (&estimates, &expected, &difference), &innovation)?;
         }
 
-        let (state, parameters) = self.values(&mut mean, known);
-        let corrected = model.value(o, &state, &parameters[known - 6..]).unwrap_or([f64::NAN; 6]);
-        (self.point, self.covariance, self.state, self.parameters) = (mean, covariance, state, parameters);
-        (self.date, self.count) = (o.date, self.count + 1);
-        self.record(before, left_out, dot);
-        Ok(Filtered { predicted, corrected, left_out })
+        let mut values = self.values(&mut mean);
+        self.states = states(self, &values);
+        let corrected = self.places.values(m, &values[known..], &self.states);
+        (self.point, self.covariance, self.parameters) = (mean, covariance, values.split_off(orbits));
+        self.dates.fill(m.date());
+        self.count += 1;
+        self.record(before, left_out);
+        let mut parts = vec![Filtered { predicted: [f64::NAN; 6], corrected: [f64::NAN; 6], left_out }; m.parts().len()];
+        for ((p, j), x) in m.rows().zip(predicted) { parts[p].predicted[j] = x; }
+        if let Some(corrected) = corrected { for (part, c) in parts.iter_mut().zip(corrected) { part.corrected = c; } }
+        Ok(parts)
     }
 
-    /// The state and the parameters for scaled unknowns, which are rounded. Of the parameters, the first `known` - 6 are of the forces.
-    fn values(&self, point: &mut [f64], known: usize) -> ([f64; 7], Vec<f64>) {
-        let mut values: Vec<f64> = point.iter_mut().zip(&self.unknowns).enumerate().map(|(i, (x, u))| {
+    /// The unknowns for scaled ones, which are rounded.
+    fn values(&self, point: &mut [f64]) -> Vec<f64> {
+        point.iter_mut().zip(&self.unknowns).enumerate().map(|(i, (x, u))| {
             let given = *x;
             *x = rounded(given, u);
             // Orekit rounds once more when it makes a propagator
-            u.at(if i < known { *x } else { given })
-        }).collect();
-        let parameters = values.split_off(6);
-        let mut state = self.state;
-        state[..6].copy_from_slice(&values);
-        (state, parameters)
+            u.at(if i < self.places.known { *x } else { given })
+        }).collect()
     }
 }
 

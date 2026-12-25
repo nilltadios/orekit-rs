@@ -16,7 +16,7 @@ public final class RustPropagation {
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE_MANEUVERS = Native.bind("orekit_rs_propagate_maneuvers", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
-    private static final int JOB = 32 + 25 * 8;
+    static final int JOB = 32 + 25 * 8;
     static final int SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4 + 16;
 
     /**
@@ -121,6 +121,21 @@ public final class RustPropagation {
     /** What runs the propagations. Its result is negative if it refuses the settings (-1), the manoeuvres (-2), the parameters (-3), the forces (-4) or their derivatives (-5). */
     interface Call { long run(MemorySegment settings, long n, MemorySegment jobs, long m, MemorySegment epochs, MemorySegment out, MemorySegment calls) throws Throwable; }
 
+    /** A job as Rust reads it. */
+    static void write(Arena arena, Job j, MemorySegment o) {
+        MemorySegment.copy(RustTles.epochs(arena, List.of(j.start, j.end)), 0, o, 0, 32);
+        double[] p = j.pv.getPosition().toArray(), v = j.pv.getVelocity().toArray();
+        MemorySegment.copy(p, 0, o, JAVA_DOUBLE, 32, 3);
+        MemorySegment.copy(v, 0, o, JAVA_DOUBLE, 56, 3);
+        o.set(JAVA_DOUBLE, 80, j.mass);
+        MemorySegment.copy(j.tolerances[0], 0, o, JAVA_DOUBLE, 88, 7);
+        MemorySegment.copy(j.tolerances[1], 0, o, JAVA_DOUBLE, 144, 7);
+        o.set(JAVA_DOUBLE, 200, j.area);
+        o.set(JAVA_DOUBLE, 208, j.reflection);
+        o.set(JAVA_DOUBLE, 216, j.dragArea);
+        o.set(JAVA_DOUBLE, 224, j.dragCoefficient);
+    }
+
     /** The settings as Rust reads them. */
     static MemorySegment write(Arena arena, Settings set) {
         MemorySegment t = arena.allocate(SETTINGS, 8);
@@ -145,21 +160,7 @@ public final class RustPropagation {
         if (!set.forces.isEmpty() && set.forces.size() != n) throw new IllegalArgumentException("one list of forces per job");
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment s = arena.allocate((long) JOB * n, 8), calls = arena.allocate(JAVA_LONG), out = arena.allocate(56L * n * m, 8), t = write(arena, set);
-            for (int i = 0; i < n; i++) {
-                Job j = jobs.get(i);
-                MemorySegment o = s.asSlice((long) JOB * i, JOB);
-                MemorySegment.copy(RustTles.epochs(arena, List.of(j.start, j.end)), 0, o, 0, 32);
-                double[] p = j.pv.getPosition().toArray(), v = j.pv.getVelocity().toArray();
-                MemorySegment.copy(p, 0, o, JAVA_DOUBLE, 32, 3);
-                MemorySegment.copy(v, 0, o, JAVA_DOUBLE, 56, 3);
-                o.set(JAVA_DOUBLE, 80, j.mass);
-                MemorySegment.copy(j.tolerances[0], 0, o, JAVA_DOUBLE, 88, 7);
-                MemorySegment.copy(j.tolerances[1], 0, o, JAVA_DOUBLE, 144, 7);
-                o.set(JAVA_DOUBLE, 200, j.area);
-                o.set(JAVA_DOUBLE, 208, j.reflection);
-                o.set(JAVA_DOUBLE, 216, j.dragArea);
-                o.set(JAVA_DOUBLE, 224, j.dragCoefficient);
-            }
+            for (int i = 0; i < n; i++) write(arena, jobs.get(i), s.asSlice((long) JOB * i, JOB));
             MemorySegment epochs = RustTles.epochs(arena, dates);
             long failed = call.run(t, n, s, m, epochs, out, calls);
             if (failed < 0) throw new IllegalArgumentException(failed == -1 ? "unknown variables" : failed == -2 ? "unknown manoeuvre" : failed == -5 ? NO_DERIVATIVES : failed == -4 ? "unknown force, or no ephemeris for it" : "unknown or too many parameters");

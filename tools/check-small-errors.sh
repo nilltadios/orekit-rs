@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of how plates and earthquakes move stations, of trees of frames, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of how plates and earthquakes move stations, of trees of frames, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -72,6 +72,13 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 == *by_position* ]] && cases=100
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
+  [[ $test == SeveralEstimation ]] && cases=12
+  # kinds of cases that are rare, which the comparison looks for
+  [[ $test == SeveralEstimation && $2 == *"own > 0"* ]] && cases="400 idle"
+  [[ $test == SeveralEstimation && $2 == *"sought[0].start"* ]] && cases="400 later"
+  [[ $test == SeveralEstimation && $2 =~ row\[p.column\]|pictures\[k\] ]] && cases="400 shared"
+  [[ $test == SeveralEstimation && $2 == *"transposed(covariance)"* ]] && cases="400 many"
+  [[ $test == SeveralEstimation && $2 == *"if self.in_blocks"* ]] && cases="400 nine"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
@@ -360,9 +367,9 @@ try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::s
 m=src/estimation/batch.rs
 try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
-try Estimation $m "o.date.since(estimate.when(at.date()))" "o.date.since(at.date())"
+try Estimation $m "when: estimates[0].0.when(at[0].1.date)" "when: at[0].1.date"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
-try Estimation $m "distance(first) <= distance(last)" "distance(first) >= distance(last)"
+try Estimation $m "distance(earliest) <= distance(latest)" "distance(earliest) >= distance(latest)"
 try Estimation $m "next.sort_by_key(|n| n.0);" ""
 m=src/estimation.rs
 try Estimation $m "let speed = mu * position / (v.norm() * p.norm_sq());" "let speed = mu * position / v.norm() / p.norm_sq();"
@@ -371,20 +378,20 @@ try Estimation $m "o.bias[..o.quantity.width()].iter().flatten().nth(j) == Some(
 try Estimation src/forces/partials/mod.rs "const COEFFICIENT: f64 = 0.125;" "const COEFFICIENT: f64 = 0.1;"
 m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
-try Estimation $m "(self.value[j] - predicted[j]) / self.sigma[j]" "(self.value[j] - predicted[j]) * (1.0 / self.sigma[j])"
-try Estimation $m "&rest, dot_by_four)" "&rest, dot)"
-try Estimation $m "model.steps(&self.state)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
+try Estimation $m "(o - p) / s)" "(o - p) * (1.0 / s))"
+try Estimation $m "&rest, dot_in_blocks)" "&rest, dot)"
+try Estimation $m "model.steps(&self.states[k])" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
 try Estimation $m "if self.is_outlier(predicted, count, None)" "if self.is_outlier(predicted, count - 1, None)"
-try Estimation src/estimation/unscented.rs "o.is_outlier(&last, self.count + 1, None)" "o.is_outlier(&predicted, self.count + 1, None)"
+try Estimation src/estimation/unscented.rs "numbers.is_outlier(&last, self.count + 1, None)" "numbers.is_outlier(&predicted, self.count + 1, None)"
 try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "(1.0 - alpha * alpha)"
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
 try Estimation src/estimation/unscented.rs "for point in &mut *others { point[i] -= *x; }" ""
-try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.state)"
+try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.states[k])"
 try Estimation src/estimation/smoother.rs "if let (true, Some(b)) = (left_out, &mut before) { b.point.clone_from(&self.point); }" ""
 try Estimation src/estimation/smoother.rs "(true, Some(b))" "(false, Some(b))"
-try Estimation src/estimation/filter.rs "if left_out { dot } else { dot_by_four }" "dot_by_four"
-try Estimation src/estimation/unscented.rs "            state[6] = mass;" ""
+try Estimation src/estimation/filter.rs "self.in_blocks = !left_out;" "self.in_blocks = true;"
+try Estimation src/estimation/unscented.rs "                state[6] = ends[k][6];" ""
 try Estimation src/estimation.rs "const THRUST: f64 = 0.03125;" "const THRUST: f64 = 0.03;"
 try Estimation src/propagation/maneuvers.rs "nominal: thrust, ..self }" "nominal: thrust, flow: self.flow * thrust / self.nominal, ..self }"
 m=src/measurements/correction/atmosphere.rs
@@ -409,7 +416,7 @@ m=src/troposphere/delays.rs
 try Estimation src/troposphere/weather.rs "(pow(x, 5.225 - 1.0) * x)" "(pow(x, 5.225) * x)"
 try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "((sine + number(0.02)) * a / number(b)).inverse()"
 try Estimation $m "(number(a2) / (sine + number(a3)) + sine)" "(number(a2) / (sine + number(a2)) + sine)"
-try Estimation src/estimation.rs "e[j] * self.sigma[j]" "e[j]"
+try Estimation src/estimation.rs "|e| e * sigma)" "|e| *e)"
 m=src/math/levenberg_marquardt.rs
 try Estimation $m "const FIRST_STEP: f64 = 100.0;" "const FIRST_STEP: f64 = 10.0;"
 try Estimation $m "0.1 * radius || low == 0.0" "0.05 * radius || low == 0.0"
@@ -533,7 +540,7 @@ try MeanEstimation $m "self.count + 1, Some(&deviations)" "self.count, Some(&dev
 try MeanEstimation $m "acceleration: orbit.acceleration(mu, &nominal.rates)" "acceleration: orbit.acceleration(mu, &[0.0; 6])"
 try MeanEstimation $m "nominal.elements[i] + correction[i] + nominal.terms[i])" "nominal.elements[i] + (correction[i] + nominal.terms[i]))"
 m=src/estimation/noise.rs
-try MeanEstimation $m "d * d" "d * d * (1.0 + f64::EPSILON)"
+try MeanEstimation $m "let d = deviations[i].value(dt); d * d };" "let d = deviations[i].value(dt); d * d * (1.0 + f64::EPSILON) };"
 try Estimation $m "row[i] = variance(i)" "row[i] = variance(0)"
 try MeanEstimation src/dsst.rs "averaged.again(start, &first(&self.state), false)" "averaged.again(start, &first(&self.state), true)"
 try MeanEstimation src/measurements.rs "again: Some(again)" "again: Some(orbit)"
@@ -635,9 +642,9 @@ try MeanBatch src/dsst/osculating.rs "if dates.last() == Some(date)" "if false"
 few="40 zonal 6 in equal steps"
 try MeanBatch src/dsst/follow.rs "start = if done.t == span { end } else { start.shifted(done.t) };" "start = end;"
 few="30 all 4x4 of other attraction with parameters"
-try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, state)" "Averaged::with(Forces { mu, ..forces }, None, start, state)"
+try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)" "Averaged::with(Forces { mu, ..forces }, None, start, &state)"
 few="60 zonal 6 of other attraction,zonal 6 of other attraction with parameters,Moon with parameters"
-try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, state)" "Averaged::with(forces, Some(mu), start, state)"
+try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)" "Averaged::with(forces, Some(mu), start, &state)"
 try MeanBatch $m "scales(state, forces.mu, *scale)" "scales(state, attraction(forces), *scale)"
 try MeanBatch $m "averaged.set(p, value);" ""
 few=
@@ -4921,4 +4928,40 @@ try Guidance $m "self.work.turned = self.guided(y, None," "let slope = self.slop
             self.work.turned = self.guided(y, Some(&slope),"
 try Guidance src/propagation/maneuvers.rs "(None, _) => work.turned.unwrap_or(Rotation::IDENTITY)" "(None, _) => Rotation::IDENTITY"
 try Guidance src/propagation/events.rs "for i in 0..states.len() { if states[i].search(i," "for i in (0..states.len()).rev() { if states[i].search(i,"
+unset CASES
+m=src/estimation/several.rs
+try SeveralEstimation $m "names.iter().filter(|n| *n < name)" "names.iter().take_while(|n| *n != name)"
+try SeveralEstimation $m "Place { value: orbits + names.iter().take_while(|n| *n != name)" "Place { value: orbits + names.iter().filter(|n| *n < name)"
+try SeveralEstimation $m "if !all.contains(&k) { all.push(k); }" "if !all.contains(&k) { all.insert(0, k); }"
+try SeveralEstimation $m "Self::Together(_, outlier) => *outlier" "Self::Together(all, _) => all[0].outlier"
+try SeveralEstimation $m "if own > 0 { each(k) } else { Vec::new() }" "each(k)"
+try SeveralEstimation $m "map(|p| p.column)" "map(|p| p.value)"
+try SeveralEstimation $m "for (k, s) in self.sought.iter().enumerate() {
+            let own" "for (k, s) in self.sought.iter().enumerate().rev() {
+            let own"
+try SeveralEstimation $m ".rev().find_map(" ".find_map("
+try SeveralEstimation $m "{ second.steps = steps; }" "{ let _ = second; }"
+try SeveralEstimation $m "of[of[i]]" "of[i]"
+try SeveralEstimation $m "e.1.as_ref().filter(|_| o.of[1] == k)" "None"
+try SeveralEstimation $m "for s in sought { for (&p, name)" "for s in sought.iter().rev() { for (&p, name)"
+m=src/estimation/batch.rs
+try SeveralEstimation $m "e.columns[i][last] += weight" "e.columns[i][last] = weight"
+try SeveralEstimation $m "unknowns, sought[0].start," "unknowns, sought[sought.len() - 1].start,"
+try SeveralEstimation $m "self.used = e.more.rows.iter().filter(|r| !e.more.left_out[r.0]).count();" "self.used = e.more.rows.len();"
+m=src/estimation/filter.rs
+try SeveralEstimation $m ".filter(|p| p.0 < width)" ""
+try SeveralEstimation $m "{ row[p.column] = e" "{ row[p.column] += e"
+try SeveralEstimation $m "iter().zip(&pictures[k].columns) {" "iter().zip(&pictures[k].columns).filter(|_| e.is_some()) {"
+try SeveralEstimation $m "if self.in_blocks { dot_in_pieces } else { dot }" "dot"
+try SeveralEstimation $m "&transposed(covariance), dot_in_pieces" "&transposed(covariance), dot"
+try SeveralEstimation $m "&transposed(sight), dot_in_pieces" "&transposed(sight), dot"
+try SeveralEstimation $m "noise.after(date.since(self.dates[k])" "noise.after(date.since(self.dates[0])"
+try SeveralEstimation $m "after(&o.noise, self.dates.len() - 1)" "after(&o.noise, 0)"
+try SeveralEstimation src/estimation/noise.rs "let d = deviations[i].value(dt); d * d } else" "let d = deviations[i].value(dt); d } else"
+try SeveralEstimation src/estimation/unscented.rs "&transposed(difference), dot_in_pieces" "&transposed(difference), crate::math::matrix::dot"
+try SeveralEstimation src/estimation/smoother.rs "if in_blocks { dot_in_blocks } else { dot_in_pieces }" "dot_in_blocks"
+m=src/estimation.rs
+try SeveralEstimation $m "if let Link::Range { .. } = kind { e.steps[0]" "{ e.steps[0]"
+try SeveralEstimation $m "local.parameters[0][15] = value.d[18];" ""
+try SeveralEstimation $m "else { kind }, clock.changed(3, &now))" "else { kind }, clock)"
 exit $missed

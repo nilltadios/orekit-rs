@@ -12,12 +12,18 @@ pub enum Noise<'a> {
     Constant(&'a [Vec<f64>]),
     /// As `UnivariateProcessNoise`: standard deviations by the number of seconds since the measurement before, of position and velocity in a local orbital frame and then of the parameters.
     Growing(Lof, &'a [Polynomial]),
+    /// The same for parameters only.
+    Drifting(&'a [Polynomial]),
 }
 
 impl Noise<'_> {
     /// After `dt` seconds, for an orbit now at `place`. `change` has the derivatives of the elements that the covariance is about, if it is not about position and velocity.
     pub(super) fn after(&self, dt: f64, place: &Place, mu: f64, change: Option<&Matrix6>) -> Matrix {
-        let (axes, deviations) = match self { Self::Constant(matrix) => return matrix.to_vec(), Self::Growing(axes, deviations) => (axes, deviations) };
+        let (axes, deviations) = match self {
+            Self::Constant(matrix) => return matrix.to_vec(),
+            Self::Growing(axes, deviations) => (axes, deviations),
+            Self::Drifting(deviations) => return (0..deviations.len()).map(|i| (0..deviations.len()).map(|j| if i == j { let d = deviations[i].value(dt); d * d } else { 0.0 }).collect()).collect(),
+        };
         let variance = |i: usize| { let d = deviations[i].value(dt); d * d };
         let mut all = vec![vec![0.0; deviations.len()]; deviations.len()];
         for (i, row) in all.iter_mut().enumerate().skip(6) { row[i] = variance(i); }
