@@ -1194,6 +1194,7 @@ try Almanac $m "3.0 * (rate - m1)" "3.0 * rate"
 try Almanac $m "* size * 1000.0" "* (size * 1000.0)"
 try Almanac $m "- c2 * (lat_c * lat_s)" "- c2 * lat_c * lat_s"
 m=src/analytical/averaged.rs
+try Almanac $m "Some(orbit.semi_major_axis())" "None"
 try Almanac $m "(MU / (a * a * a)).sqrt()" "(MU / a).sqrt() / a"
 try Almanac $m "if let Some(x) = found {" "if let (Some(x), false) = (found, true) {"
 try Almanac $m ".convert(orbit.variables)?;

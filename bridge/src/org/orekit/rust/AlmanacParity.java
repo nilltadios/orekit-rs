@@ -152,6 +152,11 @@ public final class AlmanacParity {
             List<AbsoluteDate> dates = new ArrayList<>();
             List<Both> orbits = new ArrayList<>();
             for (int i = 0; i < n; i++) { dates.add(start.shiftedBy(some(r, 1e8))); orbits.add(osculating(r, theory, dates.get(i))); }
+            // just above the Earth with the mass that belongs to the orbit, and below with that of the model
+            if (theory == Theory.SGP4) {
+                Orbit o = new EquinoctialOrbit(6378137, 1e-3, 2e-3, 0.1, 0.2, 0.3, PositionAngleType.TRUE, TEME, dates.getLast(), Constants.EIGEN5C_EARTH_MU);
+                orbits.set(n - 1, new Both(o, Row.of(o)));
+            }
             var orekit = converter(theory, field, limit[0], (int) limit[1]);
             double[][] mean = IntStream.range(0, n).parallel().mapToObj(i -> InterpolationParity.tried(6, () -> orekit.convertToAveraged(orbits.get(i).orbit()).getAveragedElements().toArray())).toArray(double[][]::new);
             double[][] got = RustAveraged.toMean(ctx, theory, field, limit[0], (int) limit[1], dates, orbits.stream().map(Both::row).toList());

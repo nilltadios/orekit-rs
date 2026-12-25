@@ -14,8 +14,14 @@ impl Tle {
 
     /// Elements whose position (m) and velocity (m/s) in TEME are these at `epoch`; the drag term and the numbers of the element set come from `template`. Drag has no effect at the epoch itself.
     pub fn from_state(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
+        Self::from_orbit(template, epoch, None, p, v, utc, search)
+    }
+
+    /// The same for an orbit whose semi-major axis is `a` with its own gravitational coefficient. That is what Orekit compares with the radius of the Earth.
+    pub(crate) fn from_orbit(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
         let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
         let given = kepler(p, v)?;
+        if a.unwrap_or(given.a) < 6378135.0 { return Err(Rejected::BelowReferenceRadius); }
         let theory = |mean: Keplerian| {
             let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch).map_err(|_| Rejected::TooEccentric)?;
             let r = p.norm();
@@ -23,7 +29,7 @@ impl Tle {
             let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok_or(Rejected::NotElliptic)?;
             Ok([r / (2.0 - r * v.norm_sq() / MU), e.ex, e.ey, -w.y / (1.0 + w.z), w.x / (1.0 + w.z), e.longitude])
         };
-        let mean = mean_elements(given, equinoctial(&given), 6378135.0, search, theory, |x| {
+        let mean = mean_elements(given, equinoctial(&given), 0.0, search, theory, |x| {
             let (p, v) = state(x, MU);
             Keplerian::from_state(p, v, MU, Anomaly::Eccentric).expect("Keplerian elements describe any orbit")
         })?;

@@ -212,7 +212,7 @@ impl Orbit {
     /// Two-body mean motion (rad/s).
     pub fn mean_motion(&self) -> f64 { mean_motion(self.semi_major_axis(), self.mu) }
 
-    fn semi_major_axis(&self) -> f64 {
+    pub(crate) fn semi_major_axis(&self) -> f64 {
         if self.variables != Variables::Cartesian { return self.values[0]; }
         let r = self.position.norm();
         r / (2.0 - r * self.velocity.norm_sq() / self.mu)

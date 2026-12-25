@@ -66,7 +66,7 @@ impl Theory<'_> {
                 Some([c.a, c.ex, c.ey, c.i, c.node, c.mean_latitude()])
             }
             Self::Sgp4(utc) => {
-                let t = Tle::from_state(&tle(date, 0.0, [0.0; 6], utc), date, orbit.position, orbit.velocity, utc, search).ok()?;
+                let t = Tle::from_orbit(&tle(date, 0.0, [0.0; 6], utc), date, Some(orbit.semi_major_axis()), orbit.position, orbit.velocity, utc, search).ok()?;
                 Some([cbrt(MU / (t.mean_motion * t.mean_motion)), t.e, t.i, t.pa, t.raan, t.mean_anomaly])
             }
             Self::Dsst(forces) => {
