@@ -151,8 +151,17 @@ public final class MeanElementsParity {
                     var p = new DSSTPropagator(new DormandPrince853Integrator(s.minStep(), s.maxStep(), j.tolerances()[0], j.tolerances()[1]), wanted);
                     for (var m : models.apply(j)) p.addForceModel(m);
                     p.setInitialState(new SpacecraftState(orbit(j.start())).withMass(j.start().mass()), given);
+                    double[][] seen = new double[20][];
+                    boolean[] back = {false};
+                    p.setStepHandler(step -> {
+                        AbsoluteDate from = step.getPreviousState().getDate(), to = step.getCurrentState().getDate();
+                        if (to.isAfter(from) != j.end().isAfter(j.start().date())) { back[0] = true; return; }
+                        for (int k = 0; k < 20; k++) if (dates.get(i).get(k).isBetweenOrEqualTo(from, to)) seen[k] = elements(step.getInterpolatedState(dates.get(i).get(k)).getOrbit());
+                    });
                     var generator = p.getEphemerisGenerator();
                     want[i][20] = elements(p.propagate(j.end()).getOrbit());
+                    // after a tiny step back at the end, the ephemeris has wrong short-period terms (NEW-8)
+                    if (back[0]) { System.arraycopy(seen, 0, want[i], 0, 20); return; }
                     var ephemeris = generator.getGeneratedEphemeris();
                     for (int k = 0; k < 20; k++) want[i][k] = elements(ephemeris.propagate(dates.get(i).get(k)).getOrbit());
                 } catch (RuntimeException e) { for (double[] w : want[i]) Arrays.fill(w, Double.NaN); }

@@ -3356,6 +3356,35 @@ public final class UpstreamFindings {
         }
     }
 
+    /** A last step that goes back by a rounding error, after which the ephemeris takes its short-period terms for the whole step before. */
+    static void stepsBack() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()).shiftedBy(0.123456789);
+        var orbit = new EquinoctialOrbit(new KeplerianOrbit(8e6, 0.05, 1, 0.5, 1.5, 0.3, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(orbit, OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
+        var r = new SplittableRandom(1);
+        int shown = 0;
+        for (int k = 0; shown < 2 && k < 3000; k++) {
+            var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new DormandPrince853Integrator(100 / 3.0, 432000, tolerances[0], tolerances[1]), PropagationType.OSCULATING);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(GravityFieldFactory.getUnnormalizedProvider(2, 0)));
+            p.setInitialState(new SpacecraftState(orbit), PropagationType.MEAN);
+            var middle = new ArrayList<SpacecraftState>();
+            double[] length = {0};
+            p.setStepHandler(step -> {
+                length[0] = step.getCurrentState().durationFrom(step.getPreviousState());
+                middle.add(step.getInterpolatedState(step.getPreviousState().getDate().shiftedBy(length[0] / 2)));
+            });
+            var generator = p.getEphemerisGenerator();
+            p.propagate(start.shiftedBy(200000 * r.nextDouble()));
+            boolean back = length[0] < 0;
+            if (!back && k > 0) continue;
+            if (back) shown++;
+            // the middle of the last step that is not tiny
+            SpacecraftState there = middle.get(middle.size() - (back ? 2 : 1));
+            System.out.println("NEW-8 propagation " + k + ", last step of " + length[0] + " s: in the middle of the " + (back ? "one before" : "last one") + ", the ephemeris is " +
+                Vector3D.distance(there.getPosition(), generator.getGeneratedEphemeris().propagate(there.getDate()).getPosition()) + " m from the step interpolator");
+        }
+    }
+
     /** Regions that reach over more than half of the Earth. */
     static void wideRegions() {
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
@@ -3650,6 +3679,7 @@ public final class UpstreamFindings {
         storedOrbits();
         glonassAlmanacs();
         longGlonassOrbits();
+        stepsBack();
         shadow();
         ccsdsMessages();
         attitudeHistories();

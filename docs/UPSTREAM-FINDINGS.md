@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F264,
-NEW-1 to NEW-7 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
+NEW-1 to NEW-8 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
@@ -73,7 +73,8 @@ F264 is about corrections of measurements with parameters: the port copies it.
 NEW-1 is about two events at the same time, and the port copies it: such a search does not end in it either. NEW-2 is about tiles along a track: the port gives no track there. NEW-3 is about a propagation without length:
 the port gives the state at the start. NEW-4 is about sunlight on a satellite whose state is not a number: the port gives no numbers. NEW-5 is
 about mean elements over no time: `dsst::propagate` converts them, and only the bridge gives the initial state as Orekit does.
-NEW-6 is about state transition matrices over no time: the port gives the identity. NEW-7 is about GLONASS almanacs with an eccentricity close to 1: the port gives no numbers.
+NEW-6 is about state transition matrices over no time: the port gives the identity. NEW-7 is about GLONASS almanacs with an eccentricity close to 1: the port gives no numbers. NEW-8 is about
+the ephemeris of a DSST propagation: the port gives the states between the steps as the step handler of Orekit sees them.
 
 ## Affects results
 
@@ -269,6 +270,10 @@ satellite, so that its estimate is not a number, stops with this error if `Solar
 **NEW-5. Over no time, `DSSTPropagator` does not convert the elements.** If the propagation ends at the date of the initial state, it returns that state, also when that holds mean elements and osculating
 ones are wanted, or the reverse. For an orbit with a semi-major axis of 7,200 km
 and J2 alone, the step from mean to osculating elements is 6,392 m after 1 ms, and nothing after 0 s.
+
+**NEW-8. The ephemeris of a DSST propagation can have wrong short-period terms in its last long step.** Where the last step passes the end by a rounding error, the integrator adds a step that goes back by it. The coefficients of that tiny step then
+replace those of the step before, as `createSlot` adds them with `addValidBefore`. With J2 alone and a last step of -1.1e-13 s, the position in the middle of the step before is 0.35 m from the one that the step handler gave there; without a step back
+there is no difference. Two of the first 2,569 propagations with random lengths have such a step.
 
 **NEW-6. Over no time, the state transition matrix can be for two kinds of elements at once.** If a `NumericalPropagator` integrates Keplerian elements, starts from a Cartesian orbit and ends at the date of that orbit,
 it returns the orbit as it was given, and the matrix of the harvester holds the derivatives of the Cartesian state by the elements instead of those of the elements by the elements. For a = 7,200 km and e = 0.01, its first two diagonal elements, for a by a and e by e,
