@@ -8,7 +8,7 @@ import org.orekit.attitudes.*;
 import org.orekit.attitudes.transitions.models.*;
 import org.orekit.attitudes.transitions.providers.AttitudeTransitionProvider;
 import org.orekit.bodies.*;
-import org.orekit.forces.maneuvers.Maneuver;
+import org.orekit.forces.maneuvers.*;
 import org.orekit.forces.maneuvers.trigger.IntervalEventTrigger;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
 import org.orekit.frames.*;
@@ -233,7 +233,7 @@ public final class GuidanceParity {
         }
     }
 
-    static void one(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, long seed, Count[] counts) throws Exception {
+    static void one(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, boolean prompted, long seed, Count[] counts) throws Exception {
         SplittableRandom r = new SplittableRandom(seed);
         int mode = MODE < 0 ? i % MODES.length : MODE;
         double mu = EventParity.MU, length = (r.nextInt(5) < 2 ? -1 : 1) * uniform(r, 500, r.nextInt(4) == 0 ? 25000 : 8000);
@@ -289,10 +289,27 @@ public final class GuidanceParity {
         }
         List<EventParity.Asked> asked = new ArrayList<>();
         while (r.nextInt(3) == 0) asked.add(r.nextInt(3) == 0 ? looking(r, satellite, start, end) : asked(r, satellite, start, end, r.nextBoolean() ? null : special.get(r.nextInt(special.size()))));
+        Count n = counts[prompted ? MODES.length : mode];
+        // impulses whenever a detector would stop the propagation, in the attitude of the laws or in another
+        Map<Integer, EventDetector> prompts = new HashMap<>();
+        List<RustManeuvers.Maneuver> prompting = new ArrayList<>();
+        List<Event> log = new ArrayList<>();
+        if (prompted) {
+            for (int left = 1 + r.nextInt(2); left > 0; left--) {
+                var a = r.nextInt(3) == 0 ? looking(r, satellite, start, end) : asked(r, satellite, start, end, r.nextInt(4) > 0 ? null : special.get(r.nextInt(special.size())));
+                int k = asked.size();
+                asked.add(new EventParity.Asked(a.kind(), a.world(), a.both(), RustEvents.Response.STOP));
+                Vector3D change = ManeuverParity.vector(r).scalarMultiply(Math.pow(10, 2 * r.nextDouble() - 1));
+                double isp = 200 + 200 * r.nextDouble();
+                var cost = Control3DVectorCostType.values()[r.nextInt(3)];
+                var override = r.nextInt(4) == 0 ? new LofOffset(GCRF, LOFType.values()[r.nextInt(LOFType.values().length)]) : null;
+                prompts.put(k, new ImpulseManeuver(EventParity.recording(asked.get(k), k, log, new boolean[1]), override, ManeuverParity.limited(change, 200), isp, cost));
+                prompting.add(RustManeuvers.Maneuver.atEvents(k, change, isp, override == null ? RustManeuvers.Law.SATELLITE : RustManeuvers.Law.of(override), cost));
+            }
+        }
         List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
 
         double[][] states = new double[SAMPLES + 1][], attitudes = new double[SAMPLES + 1][];
-        List<Event> log = new ArrayList<>();
         boolean[] ended = {false};
         String error = null;
         long[] seen = {0};
@@ -302,7 +319,7 @@ public final class GuidanceParity {
             p.setPositionAngleType(angle);
             for (var f : forces) p.addForceModel(f.java());
             for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
-            for (int k = 0; k < asked.size(); k++) p.addEventDetector(EventParity.recording(asked.get(k), k, log, ended));
+            for (int k = 0; k < asked.size(); k++) p.addEventDetector(prompts.containsKey(k) ? prompts.get(k) : EventParity.recording(asked.get(k), k, log, ended));
             p.setAttitudeProvider(limited(java));
             int[] next = {0}, steps = {0};
             p.getMultiplexer().add(interpolator -> {
@@ -320,7 +337,7 @@ public final class GuidanceParity {
         } catch (RuntimeException e) {
             // Hipparchus wraps it in others
             if (Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).anyMatch(ManeuverParity.Endless.class::isInstance)) {
-                synchronized (counts[mode]) { counts[mode].long_++; }
+                synchronized (n) { n.long_++; }
                 if (EventParity.VERBOSE) System.out.println("case " + i + " is long");
                 return;
             }
@@ -329,7 +346,6 @@ public final class GuidanceParity {
         }
         if (java instanceof AttitudeParity.Shown s) for (var span = s.laws().getFirstSpan(); span != null; span = span.next()) seen[0]++;
         if (java instanceof AttitudeParity.ShownSwitcher s) for (var span = s.laws().getFirstSpan(); span != null; span = span.next()) seen[0]++;
-        Count n = counts[mode];
         // Orekit cannot compute the motion of the nadir for some orbits, as in EventParity
         if (error != null && error.contains("is larger than the maximum (0)")) { synchronized (n) { n.refused++; } return; }
 
@@ -339,7 +355,7 @@ public final class GuidanceParity {
         try (var guidance = new RustGuidance(laws.stream().map(Both::rust).toList(), first, changes, SAMPLES)) {
             Scene scene = new Scene(t.ctx(), ForceParity.earth, t.planets()).with(new RustManeuvers.Law(0, Rotation.IDENTITY));
             Watched got = RustEvents.propagate(scene, settings.with(List.of(RustForces.More.of(guidance, forces.stream().map(ForceParity.Both::rust).toList()))), List.of(job),
-                List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList()), asked.stream().map(EventParity.Asked::rust).toList(), dates);
+                List.of(Stream.concat(maneuvers.stream().map(ManeuverParity.Both::rust), prompting.stream()).toList()), asked.stream().map(EventParity.Asked::rust).toList(), dates);
             double[] last = got.result().last()[0];
             if (error != null) { if (!Double.isNaN(last[0])) wrong = ": only Orekit fails"; }
             else if (Double.isNaN(last[0])) wrong = ": only Rust fails";
@@ -362,10 +378,10 @@ public final class GuidanceParity {
             if (error != null) n.failed++;
             n.changes += Math.max(0, seen[0] - 1);
             n.events += log.size();
-            n.maneuvers += maneuvers.size();
+            n.maneuvers += maneuvers.size() + prompting.size();
             if (wrong != null || EventParity.ONE >= 0) {
                 String text = "case " + i + ", " + set + " " + angle + " for " + length + " s, laws " + laws.stream().map(Both::name).toList() + " from " + first + " " + about + ", forces " + forces.stream().map(f -> f.name() + " " + f.java().getClass().getSimpleName()).toList()
-                    + ", " + maneuvers.size() + " manoeuvres, detectors " + asked.stream().map(EventParity.Asked::kind).toList() + wrong + (error == null ? "" : " (" + error + ")");
+                    + ", " + maneuvers.size() + " manoeuvres, detectors " + asked.stream().map(EventParity.Asked::kind).toList() + (prompted ? " with impulses at " + prompts.keySet() : "") + wrong + (error == null ? "" : " (" + error + ")");
                 if (wrong != null && n.bad++ == 0) n.first = text;
                 if (EventParity.VERBOSE || EventParity.ONE >= 0) System.out.println(text);
             }
@@ -407,7 +423,7 @@ public final class GuidanceParity {
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         if (args.length > 2) MODE = Integer.parseInt(args[2]);
         ForceParity.compare((ctx, planets, field, gravity) -> {
-            Count[] counts = Stream.generate(Count::new).limit(MODES.length).toArray(Count[]::new);
+            Count[] counts = Stream.generate(Count::new).limit(MODES.length + 1).toArray(Count[]::new);
             var tools = new EventParity.Tools(ctx, planets, List.of());
             // says which propagation does not end
             Map<Integer, Long> running = new java.util.concurrent.ConcurrentHashMap<>();
@@ -416,16 +432,17 @@ public final class GuidanceParity {
             });
             watch.setDaemon(true);
             watch.start();
-            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
+            // some more in which detectors give impulses
+            IntStream.range(only < 0 ? 0 : only, only < 0 ? cases + cases / 5 : only + 1).parallel().forEach(i -> {
                 running.put(i, System.nanoTime());
-                try { one(tools, field, gravity, i, 9_000_011L * i + 1_000_000_007L * series, counts); }
+                try { one(tools, field, gravity, i, i >= cases, 9_000_011L * i + 1_000_000_007L * series, counts); }
                 catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
                 finally { running.remove(i); }
             });
-            for (int m = 0; m < MODES.length; m++) {
+            for (int m = 0; m <= MODES.length; m++) {
                 Count n = counts[m];
                 ForceParity.failures += n.bad;
-                System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d without motion of the nadir and %,d with too many steps or impulses left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", MODES[m],
+                System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d without motion of the nadir and %,d with too many steps or impulses left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", (m < MODES.length ? MODES[m] : "impulses at events"),
                     n.cases, n.backward, n.failed, n.refused, n.long_, n.changes, n.maneuvers, n.events, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
             if (only < 0) axes(tools);
