@@ -372,6 +372,33 @@ public final class GuidanceParity {
         }
     }
 
+    /** Local axes along motions that do not define them all: straight up, also over the pole, and exactly above the equator. Orekit then ends, and so must this; the last orbit has all axes. */
+    static void axes(EventParity.Tools t) throws Exception {
+        AbsoluteDate start = ForceParity.DATE, end = start.shiftedBy(600);
+        double[][] motions = {{8e6, 0, 0, 3000, 0, 0}, {0, 0, 8e6, 0, 0, 3000}, {8e6, 0, 0, 0, 7100, 0}, {5e6, 6e6, 1e6, -4000, 3000, 5000}};
+        int failed = 0, bad = 0;
+        for (double[] m : motions) for (LOFType type : LOFType.values()) {
+            var o = new CartesianOrbit(new PVCoordinates(new Vector3D(m[0], m[1], m[2]), new Vector3D(m[3], m[4], m[5])), GCRF, start, EventParity.MU);
+            double[][] tol = {{10, 10, 10, 1e-2, 1e-2, 1e-2, 1e-3}, new double[7]};
+            double[] x = {Double.NaN}, y = {Double.NaN};
+            try {
+                var p = PropagationParity.java(o, tol, null, null);
+                p.setAttitudeProvider(new LofOffset(GCRF, type));
+                SpacecraftState s = p.propagate(end);
+                x = EstimationParity.join(ManeuverParity.result(s), AttitudeParity.values(s.getAttitude().getOrientation()));
+            } catch (RuntimeException e) { failed++; }
+            try (var guidance = new RustGuidance(Provider.of(Law.local(type, Rotation.IDENTITY)), 0)) {
+                Scene scene = new Scene(t.ctx(), ForceParity.earth, t.planets()).with(new RustManeuvers.Law(0, Rotation.IDENTITY));
+                double[] last = RustEvents.propagate(scene, ForceParity.settings(t.planets(), null, EventParity.MU).with(List.of(RustForces.More.of(guidance, List.of()))),
+                    List.of(new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, 0, 1.3, 0, 0)), List.of(List.of()), List.of(), List.of()).result().last()[0];
+                if (!Double.isNaN(last[0])) y = EstimationParity.join(last, AttitudeParity.values(guidance.attitudes()[0]));
+            }
+            if (x.length != y.length || !same(x, y)) { if (bad++ == 0) System.out.println("  first: " + type + " " + Arrays.toString(m) + "\n  java=" + Arrays.toString(x) + "\n  rust=" + Arrays.toString(y)); }
+        }
+        ForceParity.failures += bad;
+        System.out.printf("%-4s laws along local axes: %d motions (%d without such axes), %d differ%n", bad == 0 ? "PASS" : "FAIL", motions.length * LOFType.values().length, failed, bad);
+    }
+
     private static boolean same(double[] a, double[] b) { return IntStream.range(0, a.length).allMatch(k -> MathParity.same(a[k], b[k])); }
 
     public static void main(String[] args) throws Exception {
@@ -400,6 +427,7 @@ public final class GuidanceParity {
                 System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d without motion of the nadir and %,d with too many steps or impulses left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", n.bad == 0 ? "PASS" : "FAIL", MODES[m],
                     n.cases, n.backward, n.failed, n.refused, n.long_, n.changes, n.maneuvers, n.events, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
             }
+            if (only < 0) axes(tools);
         });
     }
 }

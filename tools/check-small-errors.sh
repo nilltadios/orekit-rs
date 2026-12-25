@@ -4899,6 +4899,7 @@ try Guidance $g "turning.path.is_some().then_some(there)" "None"
 try Guidance $g "self.add(Phase::Law(next), other);" ""
 try Guidance $g "matches!(c.ahead(forward), Some(Duration::Asked(_)))" "false"
 l=src/attitude/law.rs
+try Guidance $l "around.satellite().filter(|s| axes.is_defined(s.position, s.velocity))" "around.satellite()"
 try Guidance $l "rate: offset.apply(axes.rate)," "rate: offset.apply(axes.rate) + Vector3::ZERO,"
 try Guidance $l "Self::Turning(start, _) => start.shifted(date.since(*start))," ""
 try Guidance $l "Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date))," ""

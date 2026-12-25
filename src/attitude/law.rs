@@ -67,7 +67,7 @@ impl Law {
             Self::Fixed(q) => Motion::still(*q),
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
-                let s = around.satellite()?;
+                let s = along(*axes, around)?;
                 let axes = axes.motion(s.position, s.velocity, s.acceleration);
                 Motion { rotation: offset.compose(axes.rotation, Convention::VectorOperator), rate: offset.apply(axes.rate), acceleration: offset.apply(axes.acceleration) }
             }
@@ -89,7 +89,7 @@ impl Law {
             Self::Table(table, axes) => {
                 let offset = table.at(date)?;
                 let Some(axes) = axes else { return Some(offset) };
-                let s = around.satellite()?;
+                let s = along(*axes, around)?;
                 offset.after(axes.motion(s.position, s.velocity, s.acceleration))
             }
             Self::Joined(laws) => return joined(laws, date)?.motion(date, around),
@@ -101,7 +101,7 @@ impl Law {
     /// docs/UPSTREAM-FINDINGS.md), and most other laws round it in another way.
     pub(crate) fn rotation(&self, date: Epoch, around: &mut dyn Around) -> Option<Rotation> {
         Some(match self {
-            Self::Local(axes, offset) => { let s = around.satellite()?; Attitude::Local(*axes, *offset).rotation(s.position, s.velocity, || Rotation::IDENTITY) }
+            Self::Local(axes, offset) => { let s = along(*axes, around)?; Attitude::Local(*axes, *offset).rotation(s.position, s.velocity, || Rotation::IDENTITY) }
             Self::Spinning { base, start, axis, rate } => {
                 let turn = Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform);
                 base.rotation(date, around)?.compose(turn, Convention::FrameTransform)
@@ -119,6 +119,9 @@ impl Law {
         })
     }
 }
+
+/// The satellite, if it has these axes: Orekit fails for one that has not, as straight up.
+fn along(axes: Lof, around: &mut dyn Around) -> Option<State> { around.satellite().filter(|s| axes.is_defined(s.position, s.velocity)) }
 
 fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }
 
