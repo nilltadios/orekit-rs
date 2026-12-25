@@ -123,6 +123,20 @@ impl<T: Scalar> FieldRotation<T> {
         [[on(q1), (q12 + q03) * 2.0, (q13 - q02) * 2.0], [(q12 - q03) * 2.0, on(q2), (q23 + q01) * 2.0], [(q13 + q02) * 2.0, (q23 - q01) * 2.0, on(q3)]]
     }
 
+    /// The angles of three turns about x, y and z, each about the axes as the turns before have left them, that make this rotation of a frame.
+    pub fn angles_xyz(self) -> [T; 3] {
+        const SAFE: f64 = 0.999;
+        let (Triple(column), Triple([v, y, z])) = (self.apply_fixed(Vector3::PLUS_I), self.apply_inverse_fixed(Vector3::PLUS_K));
+        let s = y * -1.0;
+        if !((s.square() + z.square()).value() > 1.0e-30) {
+            let Triple(middle) = self.apply_fixed(Vector3::PLUS_J);
+            return [T::ZERO, crate::frames::dual::Timed::copysign(T::from(std::f64::consts::PI) * 0.5, (v * 1.0).value()), (middle[0] * 1.0).atan2(middle[1])];
+        }
+        let across = || (y.square() + z.square()).sqrt().acos();
+        let angle = if v.value() < -SAFE { -across() } else if v.value() > SAFE { across() } else { v.asin() };
+        [s.atan2(z), angle * 1.0, (column[1] * -1.0).atan2(column[0])]
+    }
+
     /// The angle of the turn from one rotation to another.
     pub fn distance(self, r: Self) -> T { self.compose_inverse(r, Convention::VectorOperator).angle() }
 }

@@ -2,6 +2,8 @@
 use super::field_frames::{epoch, put_change};
 use super::fields::{for_kind, Results, Row};
 use super::tree::{Growing, Moving};
+use super::bodies::{center, frame, FrameOf};
+use crate::bodies::Ephemeris;
 use crate::coordinates::{FieldPlace, FieldTurn, Triple};
 use crate::frames::{FieldKinematicTransform, FieldProvider, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, FullTransform};
 use crate::math::scalar::Scalar;
@@ -67,4 +69,34 @@ pub unsafe extern "C" fn orekit_rs_field_tree_changes(tree: &Growing, kind: i32,
         }
     }
     unsafe { for_kind!(kind, all(tree, n, asked, dates, shifts, out)) }
+}
+
+/// Numbers for a body: its position, its velocity, and both with its acceleration, each as Orekit gives it alone.
+const PLACE: usize = 15;
+
+/// Numbers of a change of frame (0) and of a body (1).
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_field_tree_count(what: i32) -> usize { [CHANGE, PLACE][what as usize] }
+
+/// Places of bodies in the frames of others at dates with derivatives, for `n` dates; none where the ephemeris ends. Returns -1 for something unknown.
+/// # Safety
+/// `centers` and `frames` must point to `n` items, `dates` and `shifts` as for [`orekit_rs_field_tree_changes`], `out` to 15 numbers for each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_field_body_places(ephemeris: &Ephemeris, kind: i32, n: usize, centers: *const i32, frames: *const FrameOf, dates: *const [i64; 2], shifts: *const f64, out: *mut f64) -> i32 {
+    unsafe fn all<T: Row>(e: &Ephemeris, n: usize, asked: &[(crate::bodies::Center, crate::bodies::BodyFrame)], dates: *const [i64; 2], shifts: *const f64, out: *mut f64) {
+        let (dates, shifts) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(shifts, n * T::SIZE)) };
+        for (((&(center, frame), &date), shift), out) in asked.iter().zip(dates).zip(shifts.chunks_exact(T::SIZE)).zip(unsafe { slice::from_raw_parts_mut(out, n * PLACE * T::SIZE) }.chunks_exact_mut(PLACE * T::SIZE)) {
+            let date = FieldEpoch::from(epoch(date)).shifted_by(T::read(shift));
+            let mut r = Results(out);
+            match (e.field_position_in(center, frame, &date), e.field_velocity_in(center, frame, &date), e.field_state_in(center, frame, &date)) {
+                (Some(p), Some(v), Some(s)) => for u in [p, v, s.position, s.velocity, s.acceleration] { for c in u.0 { r.put(c); } },
+                _ => r.nothing::<T>(PLACE)
+            }
+            r.end();
+        }
+    }
+    let (centers, frames) = unsafe { (slice::from_raw_parts(centers, n), slice::from_raw_parts(frames, n)) };
+    let Some(asked) = centers.iter().zip(frames).map(|(&c, &f)| Some((center(c)?, frame(ephemeris, f)?))).collect::<Option<Vec<_>>>() else { return -1 };
+    unsafe { for_kind!(kind, all(ephemeris, n, &asked, dates, shifts, out)) }
+    0
 }

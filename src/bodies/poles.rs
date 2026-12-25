@@ -7,20 +7,33 @@ use crate::math::fast;
 use crate::math::second::Second;
 use crate::math::Vector3;
 use crate::time::{Epoch, Scale, TimeOffset, JULIAN_CENTURY, JULIAN_DAY};
+use std::ops::{Add, Mul};
 
-/// Numbers an angle can be given in: plain, or with its first or its first two derivatives.
-pub(super) trait Angle: Number {
-    /// Time since J2000 in some unit.
-    fn time(seconds: f64, unit: f64) -> Self;
+/// Numbers an angle can be given in.
+pub(super) trait Angle: Copy + Add<Output = Self> + Mul<Output = Self> + Mul<f64, Output = Self> {
     fn constant(v: f64) -> Self;
     fn plus(self, c: f64) -> Self;
     fn radians(self) -> Self;
     fn sin_cos(self) -> (Self, Self);
+}
+
+/// Such numbers for any date: plain, or with the first or the first two derivatives by time.
+pub(super) trait Clock: Angle + Number {
+    /// Time since J2000 in some unit.
+    fn time(seconds: f64, unit: f64) -> Self;
     fn root(self) -> Self { self.sqrt() }
 }
 
+impl Clock for f64 { fn time(seconds: f64, unit: f64) -> Self { seconds / unit } }
+
+impl Clock for Dual {
+    fn time(seconds: f64, unit: f64) -> Self { Self { v: seconds, d: 1.0 } * (1.0 / unit) }
+    fn root(self) -> Self { self.sqrt() }
+}
+
+impl Clock for Second { fn time(seconds: f64, unit: f64) -> Self { Self { v: seconds, d: 1.0, dd: 0.0 } * (1.0 / unit) } }
+
 impl Angle for f64 {
-    fn time(seconds: f64, unit: f64) -> Self { seconds / unit }
     fn constant(v: f64) -> Self { v }
     fn plus(self, c: f64) -> Self { self + c }
     fn radians(self) -> Self { fast::to_radians(self) }
@@ -28,16 +41,13 @@ impl Angle for f64 {
 }
 
 impl Angle for Dual {
-    fn time(seconds: f64, unit: f64) -> Self { Self { v: seconds, d: 1.0 } * (1.0 / unit) }
     fn constant(v: f64) -> Self { Self::constant(v) }
     fn plus(self, c: f64) -> Self { Self { v: self.v + c, ..self } }
     fn radians(self) -> Self { Self { v: fast::to_radians(self.v), d: fast::to_radians(self.d) } }
     fn sin_cos(self) -> (Self, Self) { self.sin_cos() }
-    fn root(self) -> Self { self.sqrt() }
 }
 
 impl Angle for Second {
-    fn time(seconds: f64, unit: f64) -> Self { Self { v: seconds, d: 1.0, dd: 0.0 } * (1.0 / unit) }
     fn constant(v: f64) -> Self { Self { v, d: 0.0, dd: 0.0 } }
     fn plus(self, c: f64) -> Self { Self { v: self.v + c, ..self } }
     fn radians(self) -> Self { Self { v: fast::to_radians(self.v), d: fast::to_radians(self.d), dd: fast::to_radians(self.dd) } }
@@ -103,10 +113,10 @@ impl Series {
     pub fn constant(angle: f64) -> Self { Self { terms: [angle, 0.0, 0.0], unit: JULIAN_CENTURY, waves: Vec::new(), wave_unit: JULIAN_DAY } }
 
     /// In radians.
-    fn at<T: Angle>(&self, seconds: f64) -> T {
-        let (t, [a, b, c]) = (T::time(seconds, self.unit), self.terms);
+    pub(super) fn at<T: Angle>(&self, time: impl Fn(f64) -> T) -> T {
+        let (t, [a, b, c]) = (time(self.unit), self.terms);
         let sum = (t * (t * c).plus(b)).plus(a);
-        let t = T::time(seconds, self.wave_unit);
+        let t = time(self.wave_unit);
         self.waves.iter().fold(sum, |sum, w| {
             let (s, c) = line((w.start, w.rate), t).radians().sin_cos();
             sum + s * w.sine + c * w.cosine
@@ -126,8 +136,8 @@ pub struct Pole {
 }
 
 impl Pole {
-    fn vectors<T: Angle>(&self, seconds: f64) -> [[T; 3]; 2] {
-        let direction = |[alpha, delta]: &[Series; 2]| direction([alpha.at::<T>(seconds), delta.at::<T>(seconds)]);
+    fn vectors<T: Clock>(&self, seconds: f64) -> [[T; 3]; 2] {
+        let direction = |[alpha, delta]: &[Series; 2]| direction([alpha, delta].map(|a| a.at(|unit| T::time(seconds, unit))));
         let north = direction(&self.north);
         [north, self.node.as_ref().map_or_else(|| node(north), direction)]
     }
@@ -135,11 +145,11 @@ impl Pole {
 
 impl Ephemeris {
     /// Quaternion of the change from ICRF to axes along the equator of a body.
-    pub(super) fn equator<T: Angle>(&self, center: Center, at: Moment) -> [T; 4] { equator(center, self.pole_of(center), at) }
+    pub(super) fn equator<T: Clock>(&self, center: Center, at: Moment) -> [T; 4] { equator(center, self.pole_of(center), at) }
 
     /// Angle of the prime meridian of a body from the node (rad), or zero for a point that is not a body.
     pub fn prime_meridian(&self, center: Center, at: Moment) -> f64 {
-        self.pole_of(center).map_or_else(|| prime_meridian(center, at), |p| p.meridian.at(since_j2000(at)))
+        self.pole_of(center).map_or_else(|| prime_meridian(center, at), |p| p.meridian.at(|unit| since_j2000(at) / unit))
     }
 
     /// The prime meridian now, and its rate over the next ten seconds.
@@ -150,77 +160,91 @@ impl Ephemeris {
 }
 
 /// Seconds of TDB since the instant J2000.
-fn since_j2000(at: Moment) -> f64 {
+pub(super) fn since_j2000(at: Moment) -> f64 {
     let epoch = Epoch::J2000;
     (at.tdb - (epoch.0 + Scale::Tdb.offset_from_tai(epoch))).to_f64()
 }
 
-/// Right ascension and declination (rad) of the north pole, and right ascension of the node, of a body that has them.
-fn angles<T: Angle>(center: Center, seconds: f64) -> Option<[T; 2]> {
-    let t = T::time(seconds, JULIAN_CENTURY);
-    let still = |alpha: f64, delta: f64| [alpha, delta].map(|a| T::constant(fast::to_radians(a)));
+/// Right ascension and declination (degrees) of the north pole of a body whose axis stays where it is.
+pub(super) fn still(center: Center) -> Option<[f64; 2]> {
+    Some(match center {
+        Center::Sun => [286.13, 63.87],
+        Center::Venus => [272.76, 67.16],
+        Center::Uranus => [257.311, -15.175],
+        Center::Pluto => [132.993, -6.163],
+        _ => return None,
+    })
+}
+
+/// Right ascension and declination (rad) of the north pole of a body that has one, by the time since J2000 in some unit.
+pub(super) fn angles<T: Angle>(center: Center, time: impl Fn(f64) -> T) -> Option<[T; 2]> {
+    if let Some(angles) = still(center) { return Some(angles.map(|a| T::constant(fast::to_radians(a)))); }
+    let t = time(JULIAN_CENTURY);
     let moving = |alpha: Line, delta: Line| [line(alpha, t).radians(), line(delta, t).radians()];
     Some(match center {
-        Center::Sun => still(286.13, 63.87),
         Center::Mercury => moving((281.0103, -0.0328), (61.4155, -0.0049)),
-        Center::Venus => still(272.76, 67.16),
         Center::Earth => moving((0.0, -0.641), (90.0, -0.557)),
         Center::Moon => {
-            let d = T::time(seconds, JULIAN_DAY);
+            let d = time(JULIAN_DAY);
             [sines(line((269.9949, 0.0031), t), MOON_ALPHA, d).radians(), cosines(line((66.5392, 0.0130), t), MOON_DELTA, d).radians()]
         }
         Center::Mars => [sines(line((317.269202, -0.10927547), t), MARS_ALPHA, t).radians(), cosines(line((54.432516, -0.05827105), t), MARS_DELTA, t).radians()],
         Center::Jupiter => [sines(line((268.056595, -0.006499), t), JUPITER_ALPHA, t).radians(),
             cosines(line((64.495303, 0.002413), t), JUPITER_DELTA, t).radians()],
         Center::Saturn => moving((40.589, -0.036), (83.537, -0.004)),
-        Center::Uranus => still(257.311, -15.175),
         Center::Neptune => {
             let (s, c) = line(NEPTUNE, t).radians().sin_cos();
             [(s * 0.70).plus(299.36).radians(), (c * -0.51).plus(43.46).radians()]
         }
-        Center::Pluto => still(132.993, -6.163),
-        Center::EarthMoon | Center::SolarSystem => return None,
+        _ => return None,
     })
 }
+
+/// Right ascension of the node of the Earth's equator, which the report gives (rad).
+pub(super) fn node_of_earth<T: Angle>(time: impl Fn(f64) -> T) -> T { (time(JULIAN_CENTURY) * -0.641).plus(90.0).radians() }
 
 /// Angle of the prime meridian from the node (rad), or zero for a point that is not a body.
 pub fn prime_meridian(center: Center, at: Moment) -> f64 {
     let seconds = since_j2000(at);
-    let (d, t) = (seconds / JULIAN_DAY, seconds / JULIAN_CENTURY);
-    fast::to_radians(match center {
+    meridian(center, |unit| seconds / unit).unwrap_or(0.0)
+}
+
+/// The same by the time since J2000 in some unit; none for a point that is not a body.
+pub(super) fn meridian<T: Angle>(center: Center, time: impl Fn(f64) -> T) -> Option<T> {
+    let (d, century) = (time(JULIAN_DAY), || time(JULIAN_CENTURY));
+    Some(match center {
         Center::Sun => line((84.176, 14.1844000), d),
         Center::Mercury => sines(line((329.5988, 6.1385108), d), MERCURY, d),
         Center::Venus => line((160.20, -1.4813688), d),
         Center::Earth => line((190.147, 360.9856235), d),
-        Center::Moon => sines(d * (d * -1.4e-12 + 13.17635815) + 38.3213, MOON_W, d),
-        Center::Mars => sines(line((176.049863, 350.891982443297), d), MARS_W, t),
+        Center::Moon => sines((d * (d * -1.4e-12).plus(13.17635815)).plus(38.3213), MOON_W, d),
+        Center::Mars => sines(line((176.049863, 350.891982443297), d), MARS_W, century()),
         Center::Jupiter => line((284.95, 870.5360000), d),
         Center::Saturn => line((38.90, 810.7939024), d),
         Center::Uranus => line((203.81, -501.1600928), d),
-        Center::Neptune => d * 541.1397757 + fast::sin(fast::to_radians(line(NEPTUNE, t))) * -0.48 + 249.978,
+        Center::Neptune => (d * 541.1397757 + line(NEPTUNE, century()).radians().sin_cos().0 * -0.48).plus(249.978),
         Center::Pluto => line((302.695, 56.3625225), d),
-        Center::EarthMoon | Center::SolarSystem => return 0.0,
-    })
+        Center::EarthMoon | Center::SolarSystem => return None,
+    }.radians())
 }
 
-fn direction<T: Angle>([alpha, delta]: [T; 2]) -> [T; 3] {
+pub(super) fn direction<T: Angle>([alpha, delta]: [T; 2]) -> [T; 3] {
     let ((sa, ca), (sd, cd)) = (alpha.sin_cos(), delta.sin_cos());
     [ca * cd, sa * cd, sd]
 }
 
 /// Unit vectors along the rotation axis and towards the node of the equator with that of ICRF, except that the node of the Earth is
 /// the one given by the report. `None` for a point that is not a body.
-fn pole_and_node<T: Angle>(center: Center, seconds: f64) -> Option<[[T; 3]; 2]> {
-    let pole = direction(angles::<T>(center, seconds)?);
+fn pole_and_node<T: Clock>(center: Center, seconds: f64) -> Option<[[T; 3]; 2]> {
+    let pole = direction(angles(center, |unit| T::time(seconds, unit))?);
     if center == Center::Earth {
-        let alpha = (T::time(seconds, JULIAN_CENTURY) * -0.641).plus(90.0).radians();
-        return Some([pole, direction([alpha, T::constant(0.0)])]);
+        return Some([pole, direction([node_of_earth(|unit| T::time(seconds, unit)), T::constant(0.0)])]);
     }
     Some([pole, node(pole)])
 }
 
 /// Where the equator of a pole ascends through that of ICRF.
-fn node<T: Angle>(pole: [T; 3]) -> [T; 3] { cross([Vector3::PLUS_K.x, Vector3::PLUS_K.y, Vector3::PLUS_K.z].map(T::constant), pole) }
+fn node<T: Clock>(pole: [T; 3]) -> [T; 3] { cross([Vector3::PLUS_K.x, Vector3::PLUS_K.y, Vector3::PLUS_K.z].map(|c| <T as Angle>::constant(c)), pole) }
 
 /// The direction of the north pole and that of the node, which need not have the length 1.
 pub fn pole(center: Center, at: Moment) -> [Vector3; 2] {
@@ -232,13 +256,13 @@ fn cross<T: Number>(a: [T; 3], b: [T; 3]) -> [T; 3] {
     [T::combine([a[1], -a[2]], [b[2], b[1]]), T::combine([a[2], -a[0]], [b[0], b[2]]), T::combine([a[0], -a[1]], [b[1], b[0]])]
 }
 
-fn normalize<T: Angle>(a: [T; 3]) -> [T; 3] {
+fn normalize<T: Clock>(a: [T; 3]) -> [T; 3] {
     let inverse = (a[0].square() + a[1].square() + a[2].square()).root().inverse();
     a.map(|c| c * inverse)
 }
 
 /// Quaternion of the change from ICRF to axes with z along the pole and x towards the node.
-pub(super) fn equator<T: Angle>(center: Center, given: Option<&Pole>, at: Moment) -> [T; 4] {
+pub(super) fn equator<T: Clock>(center: Center, given: Option<&Pole>, at: Moment) -> [T; 4] {
     let seconds = since_j2000(at);
     let Some([pole, node]) = given.map(|p| p.vectors(seconds)).or_else(|| pole_and_node::<T>(center, seconds)) else { return [1.0, 0.0, 0.0, 0.0].map(T::constant) };
     let y = normalize(cross(pole, node));

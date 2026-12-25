@@ -5,17 +5,21 @@ import java.util.*;
 import java.util.stream.IntStream;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.exception.MathRuntimeException;
-import org.hipparchus.geometry.euclidean.threed.FieldVector3D;
+import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.util.FastMath;
+import org.orekit.bodies.CelestialBody;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.rust.FieldCoordinateCases.Results;
 import org.orekit.rust.FrameTreeParity.*;
+import org.orekit.rust.RustBodyFrames.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
 /**
  * Compares changes between the frames of a tree at dates with derivatives with Orekit bit for bit: the value and every derivative, for all types of numbers. These are the
- * steps to the frames of the Earth with all conventions and data, any two of them, and random trees with frames of the user and interpolated ones. Then the speed.
+ * steps to the frames of the Earth with all conventions and data, any two of them, random trees with frames of the user and interpolated ones, the bodies and their frames,
+ * also with poles of the user, frames on moving things, and frames with a memory of the changes to their peer. Then the speed.
  */
 public final class FieldFrameParity {
     private static final int SIZE = RustFrameTree.SIZE;
@@ -49,8 +53,8 @@ public final class FieldFrameParity {
                     default -> FieldTransformParity.put(r, a.what == 2 ? from.getTransformTo(to, date) : step.getTransform(date));
                 }
             });
-        } catch (OrekitInternalError e) {
-            // no start is good for all samples of an interpolation
+        } catch (OrekitInternalError | OrekitIllegalStateException e) {
+            // no start is good for all samples of an interpolation, or the first date that is asked for lies beyond the ephemeris
             for (int i = 0; i < SIZE; i++) r.put(Double.NaN);
         }
         return r.row(SIZE);
@@ -146,6 +150,203 @@ public final class FieldFrameParity {
         report("interpolated frames, " + kind.name, got.toArray(double[][]::new), Arrays.stream(orekit).flatMap(Arrays::stream).toArray(double[][]::new));
     }
 
+    /** Pairs of which the first is the heavier one. */
+    private static final Center[][] PAIRS = {{Center.SUN, Center.EARTH}, {Center.EARTH, Center.MOON}, {Center.SUN, Center.JUPITER}, {Center.EARTH_MOON, Center.MOON}, {Center.SUN, Center.MERCURY}};
+
+    /** The transforms to L1 and L2 as they are without interpolation. */
+    private static List<Known> points(World world) throws ReflectiveOperationException {
+        List<Known> all = new ArrayList<>();
+        for (Center[] p : PAIRS) for (boolean beyond : new boolean[] {false, true}) {
+            CelestialBody one = BodyFramesParity.body(p[0]), two = BodyFramesParity.body(p[1]);
+            Frame made = beyond ? new L2Frame(one, two) : new L1Frame(one, two);
+            Object raw = made.getTransformProvider();
+            for (String name : List.of("interpolatingProvider", "rawProvider")) {
+                var field = raw.getClass().getDeclaredField(name);
+                field.setAccessible(true);
+                raw = field.get(raw);
+            }
+            TransformProvider provider = (TransformProvider) raw;
+            BodyFrame f = new BodyFrame(p[0], beyond ? Axes.L2 : Axes.L1, p[1]);
+            all.add(new Known(new Frame(made.getParent(), provider, "point"), tree -> tree.body(world.ephemeris, f)));
+        }
+        return all;
+    }
+
+    /** Where the ephemeris is read: not everywhere, because Orekit reads it anew for each hundred days. */
+    private List<AbsoluteDate> centers() {
+        TimeScale tdb = TimeScalesFactory.getTDB();
+        List<AbsoluteDate> centers = new ArrayList<>(List.of(AbsoluteDate.J2000_EPOCH, new AbsoluteDate(2016, 12, 31, 23, 59, 60.5, TimeScalesFactory.getUTC())));
+        for (int i = 0; i < 3; i++) centers.add(new AbsoluteDate(1996, 1, 1, tdb).shiftedBy(86400.0 * r.nextInt(12000)));
+        return centers;
+    }
+
+    /** Close to a date; now and then where one polynomial of the ephemeris follows another. */
+    private AbsoluteDate close(AbsoluteDate center) {
+        if (r.nextInt(6) > 0) return center.shiftedBy(r.nextInt(8) == 0 ? 0 : 1e6 * (r.nextDouble() - 0.5));
+        AbsoluteDate block = new AbsoluteDate(1999, 12, 24, TimeScalesFactory.getTDB());
+        return block.shiftedBy(4 * 86400.0 * Math.rint(center.durationFrom(block) / (4 * 86400)) + (r.nextInt(3) - 1) * 1e-3);
+    }
+
+    /** Frames of bodies among each other and with those of the Earth. */
+    private void bodies(FieldKind<?> kind, World world, RustFrameTree tree, List<Pair> bodies, List<Pair> earth, List<AbsoluteDate> centers, int n) {
+        List<Asked> asked = new ArrayList<>();
+        for (int k = 0; k < 1 + n / 10; k++) for (Pair p : bodies) asked.add(new Asked(3 + (asked.size() + k) % 3, p, p, close(any(centers)), shift(kind, r.nextInt(5))));
+        for (int i = 0; i < 5 * n; i++) { Pair to = any(bodies, 0); asked.add(new Asked(i % 3, i % 20 == 0 ? to : i % 4 == 0 ? any(earth, 0) : any(bodies, 0), to, close(any(centers)), shift(kind, i))); }
+        // beyond the ephemeris
+        for (int i = 0; i < 6; i++) asked.add(new Asked(i, earth.get(0), any(bodies, 0), new AbsoluteDate(i % 2 == 0 ? 1200 : 3500, 1, 1, TimeScalesFactory.getTDB()), shift(kind, i / 2)));
+        each("frames of bodies", kind, tree, asked);
+    }
+
+    /** Positions, velocities and accelerations of the bodies in each other's frames. */
+    private void places(FieldKind<?> kind, World world, List<AbsoluteDate> centers, int n) {
+        List<Center> who = new ArrayList<>();
+        List<BodyFrame> where = new ArrayList<>();
+        List<AbsoluteDate> dates = new ArrayList<>();
+        List<double[]> shifts = new ArrayList<>();
+        for (int i = 0; i < 5 * n; i++) {
+            Center c = Center.values()[i % 13];
+            who.add(c);
+            // the frames that the ephemeris gives them in, or any
+            Center above = switch (c) { case EARTH, MOON, EARTH_MOON -> Center.EARTH; case SOLAR_SYSTEM_BARYCENTER -> Center.EARTH_MOON; default -> Center.SOLAR_SYSTEM_BARYCENTER; };
+            where.add(r.nextInt(3) == 0 ? new BodyFrame(above, Axes.ICRF) : new BodyFrame(Center.values()[r.nextInt(13)], List.of(Axes.ICRF, Axes.EQUATOR, Axes.FIXED).get(r.nextInt(3))));
+            dates.add(close(any(centers)));
+            shifts.add(shift(kind, r.nextInt(5)));
+        }
+        report("places of bodies, " + kind.name, RustBodyFrames.places(world.ephemeris, kind, who, where, dates, shifts),
+            IntStream.range(0, who.size()).parallel().mapToObj(i -> place(kind, BodyFramesParity.body(who.get(i)), BodyFramesParity.frame(where.get(i)), dates.get(i), shifts.get(i))).toArray(double[][]::new));
+    }
+
+    private static <T extends CalculusFieldElement<T>> double[] place(FieldKind<T> kind, CelestialBody body, Frame frame, AbsoluteDate from, double[] shift) {
+        FieldAbsoluteDate<T> date = FieldCoordinateCases.at(kind, from, kind.read(shift, 0));
+        Results<T> r = new Results<>(kind);
+        r.vector(body.getPosition(date, frame));
+        r.vector(body.getVelocity(date, frame));
+        r.place(body.getPVCoordinates(date, frame));
+        return r.row(RustBodyFrames.PLACE);
+    }
+
+    /** Bodies with poles of the user, some of which let the orbit of another body cross the equator at right angles. */
+    private void poles(FieldKind<?> kind, World world, List<AbsoluteDate> centers, int n) throws Exception {
+        List<double[]> got = new ArrayList<>(), want = new ArrayList<>();
+        TimeScale tdb = TimeScalesFactory.getTDB();
+        try (RustEphemeris ephemeris = new RustEphemeris(Setup.ephemeris(world.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1995, 1, 1, tdb), new AbsoluteDate(2030, 1, 1, tdb))) {
+            for (int k = 0; k < n; k++) {
+                // Orekit's barycenters may have poles too, but not those of the port
+                Center c = Center.values()[r.nextInt(12)];
+                if (c == Center.EARTH_MOON) continue;
+                Center o = c == Center.SUN ? Center.JUPITER : c == Center.EARTH ? Center.MOON : Center.SUN;
+                AbsoluteDate date = close(any(centers));
+                CelestialBody body = BodyFramesParity.body(c), other = BodyFramesParity.body(o);
+                boolean steep = k % 2 == 1;
+                Pole pole;
+                if (steep) {
+                    Vector3D h = other.getPVCoordinates(date, body.getIcrfAlignedFrame()).getMomentum().normalize();
+                    double off = switch (r.nextInt(4)) { case 0 -> 0; case 1 -> FastMath.pow(10, -16 * r.nextDouble()); case 2 -> 0.05 * r.nextDouble(); default -> 1e-15 * r.nextDouble(); };
+                    Vector3D x = new Vector3D(r.nextBoolean() ? 1 : -1, new Vector3D(1, h, off, ShapesParity.unit(r)).normalize());
+                    Vector3D z = new Rotation(x, 7 * r.nextDouble(), RotationConvention.VECTOR_OPERATOR).applyTo(x.orthogonal());
+                    Series[] north = MovingFramesParity.towards(z);
+                    pole = new Pole(north[0], north[1], MovingFramesParity.still(0), MovingFramesParity.towards(x));
+                } else pole = new Pole(MovingFramesParity.series(r, 720, 1), MovingFramesParity.series(r, 180, 1), MovingFramesParity.series(r, 720, 1000),
+                    r.nextBoolean() ? new Series[0] : new Series[] {MovingFramesParity.series(r, 720, 1), MovingFramesParity.series(r, 180, 1)});
+                CelestialBody turned = MovingFramesParity.turned(body, new MovingFramesParity.UserPole(pole));
+                RustBodyFrames.setPole(ephemeris, c, pole);
+                try (RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
+                    Pair equator = new Pair(turned.getInertiallyOrientedFrame(), tree.body(ephemeris, new BodyFrame(c, Axes.EQUATOR))), end = steep
+                        ? new Pair(new CR3BPRotatingFrame(0.1, turned, other), tree.body(ephemeris, new BodyFrame(c, Axes.ROTATING, o, 0.1, new double[5])))
+                        : new Pair(turned.getBodyOrientedFrame(), tree.body(ephemeris, new BodyFrame(c, Axes.FIXED)));
+                    List<Asked> asked = new ArrayList<>();
+                    for (int what = 0; what < 6; what++) asked.add(new Asked(what, equator, what > 2 && r.nextBoolean() ? equator : end, date, shift(kind, r.nextInt(3))));
+                    Collections.addAll(got, rust(kind, tree, asked));
+                    for (Asked a : asked) want.add(orekit(kind, a));
+                }
+            }
+        }
+        report("poles of the user, " + kind.name, got.toArray(double[][]::new), want.toArray(double[][]::new));
+    }
+
+    /** Frames at the origin of others or turned as they are, on the points of two bodies, and any others below them. */
+    private void moving(FieldKind<?> kind, World world, List<Known> known, List<AbsoluteDate> centers, int n) {
+        record Work(RustFrameTree tree, List<Asked> asked) { }
+        List<Work> work = new ArrayList<>();
+        for (int k = 0; k < n; k++) {
+            RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false));
+            AbsoluteDate near = any(centers);
+            List<Pair> frames = new ArrayList<>(List.of(known.get(0).in(tree)));
+            for (int i = 0; i < 6; i++) {
+                Pair parent = r.nextInt(3) == 0 ? known.get(r.nextInt(known.size())).in(tree) : any(frames, 0), other = r.nextBoolean() ? known.get(r.nextInt(known.size())).in(tree) : any(frames, 0);
+                String name = "frame " + i;
+                boolean inertial = r.nextBoolean();
+                frames.add(switch (r.nextInt(6)) {
+                    case 0, 1 -> new Pair(new ExtendedPositionProviderAdapter(parent.orekit(), new FrameAdapter(other.orekit()), name), tree.atOrigin(parent.rust(), null, other.rust(), name));
+                    case 2 -> new Pair(new Frame(parent.orekit(), new AngularTransformProvider(parent.orekit(), other.orekit()), name, inertial), tree.turned(parent.rust(), other.rust(), name, inertial));
+                    case 3 -> {
+                        Center[] p = PAIRS[r.nextInt(PAIRS.length)];
+                        CelestialBody one = BodyFramesParity.body(p[0]), two = BodyFramesParity.body(p[1]);
+                        yield switch (r.nextInt(3)) {
+                            case 0 -> new Pair(new L1Frame(one, two), tree.lagrange(world.ephemeris, new BodyFrame(p[0], Axes.L1, p[1])));
+                            case 1 -> new Pair(new L2Frame(one, two), tree.lagrange(world.ephemeris, new BodyFrame(p[0], Axes.L2, p[1])));
+                            default -> new Pair(new TwoBodiesBaryFrame(one, two), tree.barycenter(world.ephemeris, p[0], p[1]));
+                        };
+                    }
+                    case 4 -> other.orekit().getParent() == null ? other : new Pair(new Frame(parent.orekit(), other.orekit().getTransformProvider(), name, inertial), tree.like(parent.rust(), other.rust(), name, inertial));
+                    default -> FrameTreeParity.hang(r, tree, parent, near, name);
+                });
+            }
+            List<Asked> asked = new ArrayList<>();
+            for (int i = 0; i < 12; i++) asked.add(new Asked(r.nextInt(6), any(frames, 0), any(frames, 1), close(near), shift(kind, r.nextInt(5))));
+            work.add(new Work(tree, asked));
+        }
+        each("frames on moving things", kind, work.stream().map(Work::tree).toList(), work.stream().map(Work::asked).toList());
+    }
+
+    /** Many questions to each of some trees. */
+    private void each(String name, FieldKind<?> kind, List<RustFrameTree> trees, List<List<Asked>> asked) {
+        // what is kept depends on the order within one tree only
+        double[][][] orekit = asked.stream().parallel().map(w -> w.stream().map(a -> orekit(kind, a)).toArray(double[][]::new)).toArray(double[][][]::new);
+        List<double[]> got = new ArrayList<>();
+        for (int i = 0; i < trees.size(); i++) { Collections.addAll(got, rust(kind, trees.get(i), asked.get(i))); trees.get(i).close(); }
+        report(name + ", " + kind.name, got.toArray(double[][]::new), Arrays.stream(orekit).flatMap(Arrays::stream).toArray(double[][]::new));
+    }
+
+    /** Frames that keep the changes to another one, for dates that come again with the same derivatives or with others. */
+    private void peers(FieldKind<?> kind, World world, List<Known> known, List<AbsoluteDate> dates, int n) {
+        List<RustFrameTree> trees = new ArrayList<>();
+        List<List<Asked>> questions = new ArrayList<>();
+        for (int k = 0; k < n; k++) {
+            RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false));
+            AbsoluteDate near = any(dates);
+            List<Pair> frames = new ArrayList<>(List.of(known.get(0).in(tree)));
+            for (int i = 0; i < 4; i++) frames.add(FrameTreeParity.hang(r, tree, r.nextBoolean() ? known.get(r.nextInt(known.size())).in(tree) : any(frames, 0), near, "frame " + i));
+            // those of FramesFactory stay as they are
+            Pair from = any(frames, 1), to = r.nextBoolean() ? any(frames, 0) : known.get(r.nextInt(known.size())).in(tree);
+            int size = r.nextInt(4);
+            from.orekit().setPeerCaching(to.orekit(), size);
+            tree.peer(from.rust(), to.rust(), size);
+            Pair below = new Pair(new ExtendedPositionProviderAdapter(frames.getFirst().orekit(), new FrameAdapter(from.orekit()), "below"), tree.atOrigin(frames.getFirst().rust(), null, from.rust(), "below"));
+            List<Asked> asked = new ArrayList<>();
+            for (int i = 0; i < 12; i++) {
+                if (i > 0 && r.nextInt(3) == 0) { Asked a = asked.get(r.nextInt(i)); asked.add(new Asked(r.nextInt(3), a.from, a.to, a.date, a.shift)); continue; }
+                double[] shift = shift(kind, r.nextInt(5));
+                if (r.nextInt(3) == 0) for (int j = 1; j < shift.length; j++) if (shift[j] == 0) shift[j] = -0.0;
+                boolean other = r.nextInt(4) == 0;
+                asked.add(new Asked(r.nextInt(3), other ? to : from, other ? below : to, r.nextBoolean() ? near : any(dates), shift));
+            }
+            trees.add(tree);
+            questions.add(asked);
+        }
+        each("changes to a peer", kind, trees, questions);
+    }
+
+    /** Frames of the conventions of 1996, whose nutation has terms that are too small to show often. */
+    private void old(FieldKind<?> kind, RustFrameTree tree, World world, List<AbsoluteDate> dates, int n) {
+        List<Pair> frames = new ArrayList<>();
+        for (Frame f : List.of(FramesFactory.getCIRF(IERSConventions.IERS_1996, true), FramesFactory.getTOD(IERSConventions.IERS_1996, true)))
+            frames.add(new Pair(world.exact.get(f), tree.earth(world.context(IERSConventions.IERS_1996, false), (f == FramesFactory.getCIRF(IERSConventions.IERS_1996, true) ? RustEarthFrames.Name.CIRF : RustEarthFrames.Name.TOD).ordinal())));
+        List<Asked> asked = new ArrayList<>();
+        for (int i = 0; i < 100 * n; i++) { Pair p = frames.get(i % 2); asked.add(new Asked(3 + i % 3, p, p, any(dates), shift(kind, 1 + i % 4))); }
+        each("nutation of 1996", kind, tree, asked);
+    }
+
     private void speed(FieldKind<?> kind, RustFrameTree tree, String name, Pair from, Pair to, AbsoluteDate start) {
         for (int what = 0; what < 3; what += 2) {
             List<Asked> asked = new ArrayList<>();
@@ -156,14 +357,19 @@ public final class FieldFrameParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "trees", "tables");
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "moving", "peers");
         FieldFrameParity p = new FieldFrameParity();
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());
+        boolean far = parts.stream().anyMatch(List.of("bodies", "moving", "poles")::contains);
         List<AbsoluteDate> wide = EarthFramesParity.dates(3000, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true)), special = wide.subList(0, 300);
-        try (World world = new World(data, start, start.shiftedBy(86400)); RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
+        try (World world = new World(data, far ? new AbsoluteDate(1995, 1, 1, TimeScalesFactory.getTDB()) : start, far ? new AbsoluteDate(2030, 1, 1, TimeScalesFactory.getTDB()) : start.shiftedBy(86400)); RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
             List<Known> known = world.earth();
             List<Pair> earth = known.stream().map(k -> k.in(tree)).toList();
+            List<Known> all = new ArrayList<>(known);
+            if (far) { all.addAll(world.bodies()); all.addAll(points(world)); }
+            List<Pair> bodies = all.subList(known.size(), all.size()).stream().map(k -> k.in(tree)).toList();
+            List<AbsoluteDate> centers = p.centers();
             for (FieldKind<?> kind : FieldOrbitParity.kinds()) {
                 List<Asked> asked = new ArrayList<>();
                 // all dates at which something changes, in turn
@@ -178,6 +384,11 @@ public final class FieldFrameParity {
                 }
                 if (parts.contains("trees")) p.trees(kind, world, known, wide, n);
                 if (parts.contains("tables")) p.tables(kind, world, known, wide, n);
+                if (parts.contains("old")) p.old(kind, tree, world, wide, n);
+                if (parts.contains("bodies")) { p.bodies(kind, world, tree, bodies, earth, centers, n); p.places(kind, world, centers, n); }
+                if (parts.contains("poles")) p.poles(kind, world, centers, n);
+                if (parts.contains("moving")) p.moving(kind, world, all, centers, n);
+                if (parts.contains("peers")) p.peers(kind, world, known, wide, n);
             }
             if (args.length == 0) for (FieldKind<?> kind : FieldOrbitParity.kinds()) if (kind.size > 1) {
                 Pair gcrf = earth.get(0);

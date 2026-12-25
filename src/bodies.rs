@@ -1,9 +1,11 @@
 //! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files), and frames that turn with them.
+pub(crate) mod field;
 mod frames;
 mod pairs;
 pub mod moon;
 pub mod poles;
 pub mod sun;
+pub use field::{FieldMoment, FieldStep};
 pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
 pub(crate) use frames::hourly;
 pub use poles::Pole;

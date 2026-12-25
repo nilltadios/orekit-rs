@@ -1,7 +1,7 @@
 //! Frames at things that move, and changes of frame that are interpolated between exact ones.
-use super::field::Kind;
+use super::field::{Kind, Route};
 use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
-use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Ephemeris, LagrangeFrame, Moment};
+use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Detail, Ephemeris, LagrangeFrame, Moment};
 use crate::frames::{Interpolating, Motion, Shifting};
 use crate::ground::{Station, Tracking};
 use crate::lof::Lof;
@@ -18,6 +18,8 @@ pub trait Path {
     fn motion(&self, date: Epoch) -> [Vector3; 3];
     /// The position alone, for changes of frame without rates. It may be rounded otherwise, or be known where the motion is not.
     fn position(&self, date: Epoch) -> Vector3 { self.motion(date)[0] }
+    #[doc(hidden)]
+    fn route(&self) -> Route { Route::Plain }
 }
 
 impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
@@ -27,9 +29,17 @@ impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
 /// Something that moves along a path that is given in one frame of the tree.
 pub struct Mover<P> { pub frame: Frame, pub path: P }
 
-impl Mover<fn(Epoch) -> [Vector3; 3]> {
+/// Always at the origin of the frame.
+pub struct Origin;
+
+impl Path for Origin {
+    fn motion(&self, _: Epoch) -> [Vector3; 3] { [Vector3::ZERO; 3] }
+    fn route(&self) -> Route { Route::Origin }
+}
+
+impl Mover<Origin> {
     /// The origin of a frame.
-    pub fn origin(frame: Frame) -> Self { Self { frame, path: |_| [Vector3::ZERO; 3] } }
+    pub fn origin(frame: Frame) -> Self { Self { frame, path: Origin } }
 }
 
 impl<P: Path> Mover<P> {
@@ -95,6 +105,7 @@ impl<P: Path> Provider for Centered<P> {
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
         StaticTransform { translation: -tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date)), rotation: Rotation::IDENTITY }
     }
+    fn kind(&self) -> Kind<'_> { Kind::Centered { parent: self.parent, frame: self.mover.frame, way: self.mover.path.route() } }
 }
 
 /// Moves and turns with a satellite.
@@ -119,6 +130,26 @@ impl Provider for Turned {
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
         StaticTransform { rotation: tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation, translation: Vector3::ZERO }
     }
+    fn kind(&self) -> Kind<'_> { Kind::Turned { parent: self.parent, axes: self.axes } }
+}
+
+/// Hangs as a frame of a body does.
+struct OfBody<'e> { ephemeris: &'e Ephemeris, frame: BodyFrame }
+
+impl Provider for OfBody<'_> {
+    fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform { StaticTransform::step(self.ephemeris, self.frame, Moment::new(date)).into() }
+    fn kind(&self) -> Kind<'_> { Kind::Body(self.ephemeris, self.frame) }
+}
+
+/// Moved to the center of mass of two bodies, without its motion.
+struct Balanced<'e> { ephemeris: &'e Ephemeris, primary: Center, secondary: Center, ratio: f64 }
+
+impl Provider for Balanced<'_> {
+    fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform {
+        let [p, ..] = self.ephemeris.state_in(self.secondary, BodyFrame::new(self.primary, BodyAxes::Equator), Moment::new(date));
+        FullTransform { translation: -p.scale(self.ratio), ..FullTransform::IDENTITY }
+    }
+    fn kind(&self) -> Kind<'_> { Kind::Barycenter(self.ephemeris, self.primary, self.secondary) }
 }
 
 impl<'a> Tree<'a> {
@@ -146,21 +177,16 @@ impl<'a> Tree<'a> {
     /// A frame at a Lagrange point with its motion, the counterpart of `L1Frame` and `L2Frame`; `None` for other frames. Each call makes a new
     /// one, because its results depend on the dates that it was asked for before.
     pub fn lagrange(&mut self, ephemeris: &'a Ephemeris, frame: BodyFrame) -> Option<Frame> {
-        let kept = Mutex::new(LagrangeFrame::new(frame)?);
+        LagrangeFrame::new(frame)?;
         let parent = self.body(ephemeris, frame.parent()?);
-        Some(self.moving(parent, move |date: Epoch| locked(&kept).step(ephemeris, Moment::new(date)), frame.name(), true))
+        Some(self.hang(parent, Hanging::shifted(OfBody { ephemeris, frame }, hourly()), frame.name(), true))
     }
 
     /// The center of mass of two bodies with the axes along the equator of the first: the counterpart of `TwoBodiesBaryFrame`. Each call makes a new
     /// frame, see [`Tree::lagrange`].
     pub fn barycenter(&mut self, ephemeris: &'a Ephemeris, primary: Center, secondary: Center) -> Frame {
-        let equator = BodyFrame::new(primary, BodyAxes::Equator);
-        let parent = self.body(ephemeris, equator);
-        let ratio = ephemeris.mass_ratio(primary, secondary);
-        let raw = move |date: Epoch| {
-            let [p, ..] = ephemeris.state_in(secondary, equator, Moment::new(date));
-            FullTransform { translation: -p.scale(ratio), ..FullTransform::IDENTITY }
-        };
+        let parent = self.body(ephemeris, BodyFrame::new(primary, BodyAxes::Equator));
+        let raw = Balanced { ephemeris, primary, secondary, ratio: ephemeris.mass_ratio(primary, secondary) };
         self.hang(parent, Hanging::shifted(raw, hourly()), format!("{}-{}-Barycenter", primary.name(), secondary.name()), true)
     }
 

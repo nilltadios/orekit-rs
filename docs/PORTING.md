@@ -53,6 +53,11 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
   plain one made `fixed`, as in Orekit, whose last bits differ; `step` never does this, and neither do the samples of interpolated frames. It has its own samples of these, because Orekit has some for each kind of numbers, so keep one `FieldTree` as long as its results are to be
   those of one `Frame`. A frame that hangs by a closure or a `Provider` of the user needs its counterpart by `give`, or there is an error. To let a new `Provider` of the library work with derivatives, add what it does to `Kind`.
 - The steps of the Earth are in `src/frames/earth/field.rs`, in the order of Orekit's `Field` versions. Rates of precession and nutation have no derivatives by parameters, because `toFUD2Field` loses them (F294).
+- Orekit's transform from a frame to itself hands back what it is given, while one that is applied can change the sign of a zero, and it is a plain identity made `fixed`, so applied, at dates without derivatives. What moves
+  coordinates to a frame that may be their own needs this distinction (`given_in` in `src/bodies/field.rs`).
+- Bodies are in `src/bodies/field.rs`: `Ephemeris::field_state_in`, `field_position_in` and `field_velocity_in` are the three `getPVCoordinates`, `getPosition` and `getVelocity` of a `CelestialBody`, whose last bits differ from each other. Where the
+  ephemeris ends or no axes can be found, a tree answers `FrameError::Undefined`. Poles and meridians (`src/bodies/poles.rs`) take a time that may have derivatives.
+- Frames with a memory of the changes to a peer have one of their own for each `FieldTree`. Its changes are made of full steps, even for dates without derivatives, so their last bits differ from those without a peer.
 - What has derivatives cannot change its frame yet. `FrameError::NotConverted` is where `FieldTransform` belongs: `FieldOrbit::in_frame`, and `in_frame`, `place_at` and `position_at` of `FieldAbsolute`.
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.

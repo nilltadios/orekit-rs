@@ -89,6 +89,8 @@ pub enum FrameError {
     NoOrbit,
     /// Name of a frame whose change is known at plain dates only.
     NoDerivatives(String),
+    /// Name of a frame that is not defined at the date: beyond the ephemeris, or where the bodies do not span its axes.
+    Undefined(String),
     /// Name of a frame between whose samples nothing can be interpolated.
     NotInterpolated(String),
 }
@@ -105,6 +107,7 @@ impl fmt::Display for FrameError {
             Self::NotInertial(frame) => write!(f, "non pseudo-inertial frame \"{frame}\""),
             Self::NoOrbit => write!(f, "no orbit of this kind through the position and velocity"),
             Self::NoDerivatives(frame) => write!(f, "the change to frame {frame} is not known at dates with derivatives"),
+            Self::Undefined(frame) => write!(f, "frame {frame} is not defined at this date"),
             Self::NotInterpolated(frame) => write!(f, "the change to frame {frame} cannot be interpolated"),
         }
     }
