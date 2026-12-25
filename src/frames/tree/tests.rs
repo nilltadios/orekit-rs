@@ -66,3 +66,20 @@ fn a_frame_that_does_not_move_can_be_interpolated() {
     let p = tree.position(Tree::GCRF, between, Epoch::J2000.shifted(1234.5), Vector3::ZERO);
     assert!((p - shift.translation).norm() < 1e-12);
 }
+
+#[test]
+fn frames_after_one_that_is_not_defined_are_not_asked() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    let asked = AtomicU32::new(0);
+    let mut tree = Tree::new(&utc());
+    let above = tree.moving(Tree::GCRF, |_: Epoch| { asked.fetch_add(1, Relaxed); FullTransform::IDENTITY }, "above", false);
+    let nowhere = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+    let lost = tree.moving(above, move |_: Epoch| FullTransform { translation: nowhere, ..FullTransform::IDENTITY }, "lost", false);
+    // no finite axes either, which would be those of some frame on the way
+    let t: StaticTransform = tree.transform(Tree::GCRF, lost, Epoch::J2000);
+    assert!(t.translation.x.is_nan() && t.rotation.q0.is_nan() && asked.load(Relaxed) == 0);
+    let back: FullTransform = tree.transform(lost, Tree::GCRF, Epoch::J2000);
+    assert!(back.translation.x.is_nan() && back.turn.rotation.q0.is_nan() && asked.load(Relaxed) == 0);
+    tree.transform::<StaticTransform>(Tree::GCRF, above, Epoch::J2000);
+    assert_eq!(asked.load(Relaxed), 1);
+}

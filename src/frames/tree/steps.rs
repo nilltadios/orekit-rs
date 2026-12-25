@@ -12,6 +12,9 @@ use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 use std::cell::OnceCell;
 
+pub(super) const UNKNOWN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+pub(super) const UNTURNED: Rotation = Rotation::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+
 /// A change of frame that depends on the date. Transforms with less detail are those with all of it, cut, unless they are given too.
 pub trait Provider {
     /// The change from the frame above. `tree` serves those that depend on other frames, which must not be below this one.
@@ -63,6 +66,9 @@ pub trait Level: Detail + sealed::Sealed {
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self;
     #[doc(hidden)]
     fn latest(kept: &mut Kept) -> &mut Latest<Self>;
+    /// No numbers at all.
+    #[doc(hidden)]
+    const UNDEFINED: Self;
     /// Whether there are no numbers.
     #[doc(hidden)]
     fn is_undefined(&self) -> bool;
@@ -77,6 +83,7 @@ mod sealed {
 
 impl Level for StaticTransform {
     const MOVING: bool = false;
+    const UNDEFINED: Self = Self { translation: UNKNOWN, rotation: UNTURNED };
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.fixed }
     fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.fixed(tree, date) }
@@ -92,6 +99,7 @@ impl Level for StaticTransform {
 
 impl Level for Transform {
     const MOVING: bool = true;
+    const UNDEFINED: Self = Self { translation: UNKNOWN, velocity: UNKNOWN, spin: Spin { rotation: UNTURNED, rate: UNKNOWN } };
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.kinematic }
     fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.spin.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.kinematic(tree, date) }
@@ -100,6 +108,7 @@ impl Level for Transform {
 
 impl Level for FullTransform {
     const MOVING: bool = true;
+    const UNDEFINED: Self = Self { translation: UNKNOWN, velocity: UNKNOWN, acceleration: UNKNOWN, turn: Motion { rotation: UNTURNED, rate: UNKNOWN, acceleration: UNKNOWN } };
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.full }
     fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.turn.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.full(tree, date) }

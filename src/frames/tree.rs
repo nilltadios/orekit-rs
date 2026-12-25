@@ -195,14 +195,15 @@ impl<'a> Tree<'a> {
     pub fn step<T: Level>(&self, frame: Frame, date: Epoch) -> T { self.step_at(frame, &At::new::<T>(date, self.node(frame).sidereal)) }
 
     /// Puts any kind of changes together, given those from each frame above. Where one of them is not defined, Orekit throws an exception and does not look at the
-    /// frames after it. The one without numbers stands for those here, so that their tables of samples stay as they are.
+    /// frames after it. Neither are they asked here, so that their tables of samples stay as they are, and none of the result is a number.
     fn compose<T: Level>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T {
-        let undefined = Cell::new(None);
-        between(from, to, |f| self.parent(f), |f| undefined.get().unwrap_or_else(|| {
+        let undefined = Cell::new(false);
+        between(from, to, |f| self.parent(f), |f| {
+            if undefined.get() { return T::UNDEFINED; }
             let change = step(f);
-            if change.is_undefined() { undefined.set(Some(change)); }
+            if change.is_undefined() { undefined.set(true); }
             change
-        }))
+        })
     }
 }
 

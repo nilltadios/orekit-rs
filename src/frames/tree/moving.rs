@@ -1,5 +1,6 @@
 //! Frames at things that move, and changes of frame that are interpolated between exact ones.
 use super::field::{Kind, Route};
+use super::steps::{UNKNOWN, UNTURNED};
 use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
 use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Detail, Ephemeris, LagrangeFrame, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
@@ -10,8 +11,6 @@ use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
 use crate::time::Epoch;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-
-const UNKNOWN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 
 /// The way of something that moves, as seen from one frame. A function that gives the motion for a date is one, and so can be any propagation.
 pub trait Path {
@@ -109,7 +108,7 @@ impl<P: Path> Provider for Centered<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {
         let [p, v, a] = self.mover.state(tree, self.parent, date);
         // Orekit stops where there is no motion, even if only the axes are wanted
-        let turn = if v.x.is_nan() { Motion::uniform(Rotation::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN), UNKNOWN) } else { FullTransform::IDENTITY.turn };
+        let turn = if v.x.is_nan() { Motion::uniform(UNTURNED, UNKNOWN) } else { FullTransform::IDENTITY.turn };
         FullTransform { turn, translation: -p, velocity: -v, acceleration: -a }
     }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
