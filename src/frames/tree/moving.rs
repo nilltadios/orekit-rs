@@ -44,7 +44,15 @@ impl Mover<Origin> {
 }
 
 impl<P: Path> Mover<P> {
-    fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] { tree.state(self.frame, to, date, self.path.motion(date)) }
+    /// Without a motion there is no change of frame either, as in Orekit, so that tables of samples on the way stay as they are.
+    fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] {
+        let motion = self.path.motion(date);
+        if motion.iter().all(|v| v.x.is_nan()) { motion } else { tree.state(self.frame, to, date, motion) }
+    }
+    fn position(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> Vector3 {
+        let position = self.path.position(date);
+        if position.x.is_nan() { position } else { tree.position(self.frame, to, date, position) }
+    }
 }
 
 /// The way along an orbit from a date on.
@@ -105,7 +113,7 @@ impl<P: Path> Provider for Centered<P> {
         FullTransform { turn, translation: -p, velocity: -v, acceleration: -a }
     }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
-        StaticTransform { translation: -tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date)), rotation: Rotation::IDENTITY }
+        StaticTransform { translation: -self.mover.position(tree, self.parent, date), rotation: Rotation::IDENTITY }
     }
     fn kind(&self) -> Kind<'_> { Kind::Centered { parent: self.parent, frame: self.mover.frame, way: self.mover.path.route() } }
 }

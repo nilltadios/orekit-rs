@@ -367,12 +367,32 @@ public final class FieldFrameParity {
     }
 
     /** Frames of the conventions of 1996, whose nutation has terms that are too small to show often. */
+    /** Dates at which the y coordinate of the pole of 1996 is zero, while x is positive. */
+    private static List<AbsoluteDate> crossings() {
+        TimeVectorFunction pole = IERSConventions.IERS_1996.getXYSpXY2Function();
+        EOPHistory corrections = FramesFactory.getEOPHistory(IERSConventions.IERS_1996, true);
+        java.util.function.ToDoubleFunction<AbsoluteDate> y = d -> pole.value(d)[1] + corrections.getNonRotatingOriginNutationCorrection(d)[1];
+        List<AbsoluteDate> all = new ArrayList<>();
+        AbsoluteDate from = new AbsoluteDate(2001, 1, 1, TimeScalesFactory.getTAI());
+        for (int day = 0; day < 8000; day++) {
+            AbsoluteDate a = from.shiftedBy(86400.0 * day), b = a.shiftedBy(86400.0);
+            double first = y.applyAsDouble(a);
+            if (first * y.applyAsDouble(b) > 0) continue;
+            while (b.durationFrom(a) > 1e-3) { AbsoluteDate middle = a.shiftedBy(b.durationFrom(a) / 2); if (first * y.applyAsDouble(middle) > 0) a = middle; else b = middle; }
+            all.add(a);
+        }
+        return all;
+    }
+
     private void old(FieldKind<?> kind, RustFrameTree tree, World world, List<AbsoluteDate> dates, int n) {
         List<Pair> frames = new ArrayList<>();
         for (Frame f : List.of(FramesFactory.getCIRF(IERSConventions.IERS_1996, true), FramesFactory.getTOD(IERSConventions.IERS_1996, true)))
             frames.add(new Pair(world.exact.get(f), tree.earth(world.context(IERSConventions.IERS_1996, false), (f == FramesFactory.getCIRF(IERSConventions.IERS_1996, true) ? RustEarthFrames.Name.CIRF : RustEarthFrames.Name.TOD).ordinal())));
+        List<AbsoluteDate> crossings = crossings();
         List<Asked> asked = new ArrayList<>();
         for (int i = 0; i < 100 * n; i++) { Pair p = frames.get(i % 2); asked.add(new Asked(3 + i % 3, p, p, any(dates), shift(kind, 1 + i % 4))); }
+        // where the pole crosses the x axis the frame hardly turns, and the smallest terms show
+        for (int i = 0; i < 100 * n; i++) asked.add(new Asked(3 + i % 3, frames.getFirst(), frames.getFirst(), any(crossings).shiftedBy(c.uniform(-1, 1)), shift(kind, i % 4)));
         each("nutation of 1996", kind, tree, asked);
     }
 

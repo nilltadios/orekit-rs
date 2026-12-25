@@ -26,10 +26,11 @@ pub use change::{Hanging, Orphan};
 pub use field::{FieldLevel, FieldProvider, FieldTree};
 pub use moving::{on_orbit, Mover, OrbitPath, Path};
 pub use steps::{Level, Provider};
-use super::{between, Chain, Conventions, Earth, EarthFrame, Eop, FullTransform, Interpolating, Shifting, StaticTransform, Transform};
+use super::{between, Conventions, Earth, EarthFrame, Eop, FullTransform, Interpolating, Shifting, StaticTransform, Transform};
 use crate::bodies::{BodyFrame, Ephemeris};
 use crate::time::{Epoch, Utc};
 use change::{Peer, Waiting};
+use std::cell::Cell;
 use std::fmt;
 use steps::At;
 
@@ -193,8 +194,16 @@ impl<'a> Tree<'a> {
     /// The change from the frame above to this one; none for GCRF.
     pub fn step<T: Level>(&self, frame: Frame, date: Epoch) -> T { self.step_at(frame, &At::new::<T>(date, self.node(frame).sidereal)) }
 
-    /// Puts any kind of changes together, given those from each frame above.
-    pub(crate) fn compose<T: Chain>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T { between(from, to, |f| self.parent(f), step) }
+    /// Puts any kind of changes together, given those from each frame above. Where one of them is not defined, Orekit throws an exception and does not look at the
+    /// frames after it. The one without numbers stands for those here, so that their tables of samples stay as they are.
+    fn compose<T: Level>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T {
+        let undefined = Cell::new(None);
+        between(from, to, |f| self.parent(f), |f| undefined.get().unwrap_or_else(|| {
+            let change = step(f);
+            if change.is_undefined() { undefined.set(Some(change)); }
+            change
+        }))
+    }
 }
 
 #[cfg(test)]

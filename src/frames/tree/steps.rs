@@ -63,6 +63,9 @@ pub trait Level: Detail + sealed::Sealed {
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self;
     #[doc(hidden)]
     fn latest(kept: &mut Kept) -> &mut Latest<Self>;
+    /// Whether there are no numbers.
+    #[doc(hidden)]
+    fn is_undefined(&self) -> bool;
 }
 
 mod sealed {
@@ -75,6 +78,7 @@ mod sealed {
 impl Level for StaticTransform {
     const MOVING: bool = false;
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.fixed }
+    fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.fixed(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
         let step = |f| { let Transform { translation, spin, .. } = at.step(f); Self { translation, rotation: spin.rotation } };
@@ -89,6 +93,7 @@ impl Level for StaticTransform {
 impl Level for Transform {
     const MOVING: bool = true;
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.kinematic }
+    fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.spin.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.kinematic(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self { at.step(frame) }
 }
@@ -96,6 +101,7 @@ impl Level for Transform {
 impl Level for FullTransform {
     const MOVING: bool = true;
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.full }
+    fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.turn.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.full(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
         let turn = |turn| Self { turn, ..Self::IDENTITY };
