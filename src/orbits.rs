@@ -263,9 +263,9 @@ impl Elements for Keplerian {
         let (a, e) = (self.a, self.e);
         if a * (1.0 - e) < 0.0 || e < 0.0 { return true; }
         if a > 0.0 { return false; }
-        // from a mean anomaly that is not a number, Orekit's iteration does not end
+        // from a mean anomaly that is not a number, Orekit's iteration does not end on a hyperbola
         let truth = self.angle(Anomaly::True);
-        1.0 + e * fast::cos(truth) <= 0.0 || self.kind == Anomaly::Mean && truth.is_nan()
+        1.0 + e * fast::cos(truth) <= 0.0 || a < 0.0 && self.kind == Anomaly::Mean && truth.is_nan()
     }
 
     fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {

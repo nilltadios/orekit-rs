@@ -206,6 +206,12 @@ public final class InterpolationParity {
                 for (OrbitParamsType to : TYPES) for (PositionAngleType angle : ANGLES) for (double dt : new double[] {0, 1e-20, -1e-20, 60, -492.5, Double.POSITIVE_INFINITY}) converted(count, "corners, pushed " + push, one, to, angle, dt);
             }
         }
+        // a search for elements can pass such an orbit, whose anomaly is not a number later
+        double[] nothing = {0, 0, 1.2, 0.5, 3, -0.7};
+        for (PositionAngleType from : ANGLES) {
+            List<Both> one = List.of(new Both(Track.alone(OrbitParamsType.KEPLERIAN, nothing, from, start), new Row(OrbitParamsType.KEPLERIAN, from, false, false, MU, nothing, null, null)));
+            for (PositionAngleType angle : ANGLES) for (double dt : new double[] {0, 60}) converted(count, "corners, without size", one, OrbitParamsType.KEPLERIAN, angle, dt);
+        }
         count.report("orbits at corners");
     }
 

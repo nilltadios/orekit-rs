@@ -1105,6 +1105,7 @@ try Interpolation $m "return Self::with_rates(self.variables, self.values, self.
 try Interpolation $m "t == TimeOffset::ZERO" "t.to_f64() == 0.0"
 try Interpolation $m "&& values[0] < 0.0 && x.v.is_nan()" "&& false"
 try Interpolation src/orbits.rs "self.kind == Anomaly::Mean && truth.is_nan()" "false"
+try Interpolation src/orbits.rs "a < 0.0 && self.kind == Anomaly::Mean" "self.kind == Anomaly::Mean"
 try Interpolation src/orbits/smooth.rs "if l.size() == 0.0" "if l.value() == 0.0"
 try Interpolation $m "if self.forced { self.angle(Anomaly::True)? }" "if self.forced { self.angle(Anomaly::True).unwrap_or_default() }"
 try Interpolation $m "extra + ahead.position.scale(-mu / (r2 * r2.sqrt()))" "extra + p.scale(-mu / (r2 * r2.sqrt()))"
