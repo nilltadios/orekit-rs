@@ -4321,9 +4321,9 @@ try FieldTime $m "Some(h.value_at(date.shift))" "Some(h.value_at(date.shift).map
 try FieldTime $m "sin * s + cos * c
 " "cos * c + sin * s * 1.000000000000001
 "
-try FieldTime $m "(T::ZERO - rate * c) * sin + (rate * s + 0.0) * cos" "(rate * s) * cos - (rate * c) * sin"
+try FieldTime $m "(T::ZERO - rate * c) * sin + (rate * s + 0.0) * cos" "(T::ZERO - rate * c) * sin + (rate * cos) * s"
 try FieldTime $m "arguments_at(date, 32.184)" "arguments_at(date, 0.0)"
-try FieldTime $m "if m[i] == 0.0 { sum } else { sum + x[i] * m[i] }" "sum + x[i] * (m[i] + 0.0)"
+try FieldTime $m "(1..6).fold(x[0] * m[0]" "(0..5).fold(x[5] * m[5]"
 m=src/math/hermite.rs
 try FieldTime $m "v[k] = v[k] + c * top[k];" "v[k] = v[k] + T::from(top[k] * c.value());"
 try FieldTime $m "let inverse = factorial.inverse();
