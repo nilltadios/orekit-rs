@@ -158,7 +158,7 @@ public final class MeanEventsParity {
         long bad = 0;
         boolean compared = false;
         try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
+            EnumSet.allOf(RustEphemeris.Body.class), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
             var t = new Tools(ctx, planets, List.of());
             var world = new MeanElementsParity.World(EventParity.epoch, EventParity.itrf, EventParity.earth, planets, null, new org.orekit.models.earth.atmosphere.HarrisPriester(EventParity.sun, EventParity.earth), null);
             for (String name : FORCES) {

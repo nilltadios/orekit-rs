@@ -10,6 +10,7 @@ mod driven;
 mod ellipse;
 mod field_of_view;
 mod flying;
+mod handlers;
 mod live;
 mod measures;
 pub(crate) mod moon;
@@ -24,9 +25,10 @@ pub use driven::{Driven, Limit};
 pub use ellipse::{Beyond, Ellipse};
 pub use field_of_view::FieldOfView;
 pub use flying::{fly, fly_all, Effect, Flown, Watch};
+pub use handlers::EventsLogger;
 pub use measures::{Field, Mask, Refraction};
 pub use polygon::Polygon;
-pub use scene::{Angle, Fleet, Frame, Object, Scene};
+pub use scene::{Angle, Fleet, Frame, Object, Provider, Scene};
 pub use search::{Failed, Found, Search};
 pub use watching::Watching;
 pub use zone::{Cap, Footprint, Zone};
@@ -58,13 +60,21 @@ pub enum Interval {
     Period { limit: f64, share: f64 },
     /// Just past the next of these dates, which are in order; `gap` is the shortest time between two of them.
     Dates { dates: Vec<Epoch>, gap: f64 },
+    /// Time to the next apside in the direction of propagation.
+    Apside(Apside),
+    /// Fine checks between two elevations, coarser ones away from the horizon.
+    Elevation { station: Station, lower: f64, upper: f64, fine: f64 },
     /// The shortest of several.
     Shortest(Vec<Interval>),
 }
 
+/// Which changes of the distance from the attracting body to check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Apside { Either, Periapsis, Apoapsis }
+
 /// Whether to go on after an event. A restart goes on from the orbit at the event, which changes only by rounding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing, Restart }
+pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing, Restart, StopIncreasingElseRestart, StopDecreasingElseRestart }
 
 /// What happened: the measure became positive or negative, or the propagation was stopped by the event before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +126,9 @@ pub enum Measure {
     Alignment { with: Object, angle: f64 },
     /// Angle between the satellite and a beacon seen by an observer, less a limit (`AngularSeparationDetector`).
     Separation { beacon: Object, observer: Object, angle: f64 },
+    /// Rate of separation as seen by an observer (ExtremumAngularSeparationDetector).
+    /// Use celestial bodies or stations in GCRF or TEME.
+    SeparationRate { beacon: Provider, observer: Provider },
     /// Angle between two objects seen from the satellite, less a limit (`AngularSeparationFromSatelliteDetector`).
     SeparationSeen { objects: [Object; 2], angle: f64 },
     /// Less a limit (`RelativeDistanceDetector`).

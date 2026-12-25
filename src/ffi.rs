@@ -1,7 +1,6 @@
 //! C interface used by the Java bridge (`bridge/`).
 //!
 //! Conventions: arrays are caller-allocated `f64` buffers; a non-zero return value is an error.
-mod ground;
 use crate::atmosphere::{msis::Seasons, Activities, Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
@@ -40,6 +39,9 @@ mod environment;
 mod ephemeris;
 mod estimation;
 mod events;
+mod field_coordinates;
+mod field_orbits;
+mod field_samples;
 mod field_dates;
 mod field_interpolation;
 mod fields;
@@ -53,12 +55,15 @@ mod gnss;
 mod maneuvers;
 mod matrices;
 mod mean_events;
+mod names;
 mod measurements;
 mod gnss_attitudes;
 mod gnss_files;
 mod gnss_fits;
 mod gnss_messages;
 mod gnss_processing;
+mod ground;
+mod guidance;
 mod interpolation;
 mod partials;
 mod utilities;
@@ -75,7 +80,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 56;
+pub const ABI_VERSION: i32 = 59;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

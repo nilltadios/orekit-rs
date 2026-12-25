@@ -19,12 +19,14 @@ impl<T> Spans<T> {
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> { std::iter::once(&mut self.first).chain(self.later.iter_mut().map(|s| &mut s.1)) }
 
     /// Finds the dates of the changes, as Orekit does to restart the integration there (`EventDetectorsProvider`).
-    pub fn detector(&self) -> Option<Detector> {
-        const LONGEST: f64 = 1.0e10;
-        let dates: Vec<Epoch> = self.later.iter().map(|s| s.0).collect();
-        let gap = dates.windows(2).fold(LONGEST, |gap, d| gap.min(d[1].since(d[0]).abs()).min(d[0].since(d[1]).abs()));
-        let measure = Measure::Dates(Dates::new(&dates, gap / 2.0)?);
-        let interval = if dates.len() < 2 { Interval::Constant(LONGEST) } else { Interval::Dates { dates, gap } };
-        Some(Detector { measure, interval, threshold: 1.0e-10, max_calls: 100, response: Response::Continue })
-    }
+    pub fn detector(&self) -> Option<Detector> { corners(&self.later.iter().map(|s| s.0).collect::<Vec<_>>()) }
+}
+
+/// Finds dates, which are in order.
+pub(crate) fn corners(dates: &[Epoch]) -> Option<Detector> {
+    const LONGEST: f64 = 1.0e10;
+    let gap = dates.windows(2).fold(LONGEST, |gap, d| gap.min(d[1].since(d[0]).abs()).min(d[0].since(d[1]).abs()));
+    let measure = Measure::Dates(Dates::new(dates, gap / 2.0)?);
+    let interval = if dates.len() < 2 { Interval::Constant(LONGEST) } else { Interval::Dates { dates: dates.to_vec(), gap } };
+    Some(Detector { measure, interval, threshold: 1.0e-10, max_calls: 100, response: Response::Continue })
 }

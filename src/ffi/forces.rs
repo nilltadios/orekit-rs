@@ -2,7 +2,7 @@
 use super::events::Reader;
 use super::maneuvers::attitude;
 use crate::attitude::Attitude;
-use super::{Context, Settings};
+use super::{guidance, Context, Settings};
 use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Activities, Atmosphere, Forecast, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
@@ -13,6 +13,7 @@ use crate::math::{Rotation, Vector3};
 use crate::propagation::{of_force, Cost};
 use crate::time::Epoch;
 use std::slice;
+use std::sync::Arc;
 
 /// Reads forces; `None` if the list makes no sense, or an ephemeris or space weather is missing.
 struct Forces<'a> { code: Reader<'a>, ephemeris: Option<&'a Ephemeris>, weather: Option<&'a SpaceWeather>, ellipsoid: Ellipsoid }
@@ -184,12 +185,13 @@ impl<'a> Forces<'a> {
         attitude(id, &[c.double()?, c.double()?, c.double()?, c.double()?], self.ellipsoid)
     }
 
-    /// The attitude of a satellite, as for manoeuvres, and its forces.
+    /// The attitude of a satellite, as for manoeuvres, or -1 and what guides it, and its forces.
     fn more(&mut self, ctx: &'a Context) -> Option<More<'a>> {
-        let attitude = self.law()?;
+        let guidance = if self.code.peek() == Some(-1) { self.code.int(); Some(Arc::new(guidance::read(&mut self.code, self.ellipsoid)?)) } else { None };
+        let attitude = if guidance.is_some() { Attitude::Fixed(Rotation::IDENTITY) } else { self.law()? };
         let n = self.code.int()?;
         let forces = (0..n).map(|_| self.force()).collect::<Option<_>>()?;
-        Some(More { forces, scene: Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] } })
+        Some(More { forces, scene: Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] }, guidance })
     }
 
     /// The forces on each of `n` satellites.
@@ -226,7 +228,7 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
     states: *const [f64; 7], out: *mut Vector3) -> i64 {
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     if all.is_empty() { return 0; }
-    let More { forces, scene } = &all[0];
+    let More { forces, scene, guidance: None } = &all[0] else { return -4 };
     let mut seasons = Seasons::default();
     if forces.is_empty() { return 0; }
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len())) };
@@ -249,7 +251,8 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
     count: usize, parameters: *const i32, out: *mut f64) -> i64 {
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     let Some(parameters) = (unsafe { super::partials::read(count, parameters) }) else { return -3 };
-    let Some(More { forces, scene }) = all.first().filter(|m| !m.forces.is_empty()) else { return 0 };
+    let Some(More { forces, scene, guidance }) = all.first().filter(|m| !m.forces.is_empty()) else { return 0 };
+    if guidance.is_some() { return -5; }
     if !forces.iter().all(Force::differentiable) { return -5; }
     let size = 18 + 3 * count;
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len() * size)) };

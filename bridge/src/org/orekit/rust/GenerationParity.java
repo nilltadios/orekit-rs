@@ -215,8 +215,8 @@ public final class GenerationParity {
 
     record NumericalPropagatorAndDetector(Propagator p, org.orekit.propagation.events.EventDetector detector, boolean positive) { }
 
-    /** Cases for what is too rare for others: a filter of events that tells its handler another direction than its own, an azimuth just beyond half a turn from that before, and a satellite taken back by years to a date without tides. */
-    static final List<Integer> RARE = List.of(622, 4249, 4979);
+    /** Cases for what is too rare for others: a filter of events that tells its handler another direction than its own, an azimuth just beyond half a turn from that before, a satellite taken back by years to a date without tides, and an event exactly at the end, after which Orekit takes a step without length. */
+    static final List<Integer> RARE = List.of(622, 2179, 4249, 4979);
 
     static Result one(Tools t, int i, long seed, AbsoluteDate epoch) throws Exception {
         var r = new SplittableRandom(seed);
@@ -365,7 +365,7 @@ public final class GenerationParity {
             if (a.plan != b.plan() && !twin || !a.date.equals(b.date()) || !Arrays.equals(a.values, b.values()))
                 return new Result(where + "\n  number " + k + " of " + want.size() + " and " + got.size() + "\n  java " + a.plan + " " + a.date + " " + Arrays.toString(a.values) + "\n  rust " + b.plan() + " " + b.date() + " " + Arrays.toString(b.values()), want.size(), null);
         }
-        return new Result(want.size() == got.size() ? null : where + ": java has " + want.size() + ", rust " + got.size(), want.size(), null);
+        return new Result(want.size() == got.size() ? null : where + ": java has " + want.size() + ", rust " + got.size() + "; from " + from + " to " + to + "\n    last in Orekit " + want.stream().skip(FastMath.max(0, want.size() - 3)).map(x -> x.plan + " " + x.date).toList() + "\n    last in Rust " + got.stream().skip(FastMath.max(0, got.size() - 3)).map(x -> x.plan() + " " + x.date()).toList(), want.size(), null);
     }
 
     public static void main(String[] args) throws Exception {
@@ -380,7 +380,7 @@ public final class GenerationParity {
             EventParity.epoch = epoch;
             var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, epoch);
             try (RustContext ctx = new RustContext(data); RustGravity gravity = new RustGravity(field, epoch); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-                Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
+                java.util.EnumSet.allOf(RustEphemeris.Body.class), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
                 Moving.open(data, EventParity.earth, epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400));
                 var t = new Tools(ctx, planets, gravity, field, scales);
                 List<Result> all = (only < 0 ? IntStream.concat(IntStream.range(-1, cases), RARE.stream().mapToInt(i -> i).filter(i -> i >= cases)) : IntStream.of(only)).parallel().mapToObj(i -> {
@@ -393,7 +393,7 @@ public final class GenerationParity {
                 Map<String, Long> why = all.stream().filter(x -> x.error != null).collect(Collectors.groupingBy(x -> x.error.replaceAll("[-0-9.,E]+", "#"), TreeMap::new, Collectors.counting()));
                 bad += wrong;
                 System.out.printf("%-4s from %s: %,d cases, %,d measurements, %,d cases differ; Orekit throws %s%n", wrong == 0 ? "PASS" : "FAIL", epoch, all.size(), rows, wrong, why);
-                all.stream().filter(x -> x.wrong != null).limit(5).forEach(x -> System.out.println("  " + x.wrong));
+                all.stream().filter(x -> x.wrong != null).limit(12).forEach(x -> System.out.println("  " + x.wrong));
             }
         }
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " CASES WHOSE VALUES DIFFER");

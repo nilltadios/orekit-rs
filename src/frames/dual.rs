@@ -25,7 +25,7 @@ impl Dual {
         Self { v: self.v * inverse, d: linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse) }
     }
     /// A function of this number, given its value and derivative here.
-    fn compose(self, v: f64, d: f64) -> Self { Self { v, d: self.d * d } }
+    pub(crate) fn compose(self, v: f64, d: f64) -> Self { Self { v, d: self.d * d } }
     pub fn square(self) -> Self { self.compose(self.v * self.v, 2.0 * self.v) }
     pub fn sqrt(self) -> Self { let s = self.v.sqrt(); self.compose(s, 1.0 / (2.0 * s)) }
     pub fn asin(self) -> Self { self.compose(asin(self.v), 1.0 / (1.0 - self.v * self.v).sqrt()) }

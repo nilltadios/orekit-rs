@@ -10,6 +10,7 @@ use crate::time::Epoch;
 pub type Inertia = (f64, Vector3);
 
 /// How a rigid body turns, by Euler's equations. The angle about the angular momentum is integrated once over a period.
+#[derive(Clone)]
 pub struct TorqueFree {
     start: Epoch,
     /// When the body is on the major axis of its polhode.

@@ -15,8 +15,6 @@ const ORBIT: [&str; 22] = ["EQW_INERTIAL", "LVLH_ROTATING", "LVLH_INERTIAL", "LV
     "RSW_ROTATING", "RSW_INERTIAL", "RSW", "RIC", "RTN", "QSW", "TNW_ROTATING", "TNW_INERTIAL", "TNW", "SEZ_ROTATING", "SEZ_INERTIAL", "VNC_ROTATING", "VNC_INERTIAL"];
 const EQUIPMENT: [&str; 17] = ["ACC", "ACTUATOR", "AST", "CSS", "DSS", "ESA", "GYRO_FRAME", "GYRO", "IMU_FRAME", "INSTRUMENT", "MTA", "RW", "SA",
     "SC_BODY", "SENSOR", "STARTRACKER", "TAM"];
-const BODIES: [&str; 18] = ["SUN", "MERCURY", "VENUS", "EARTH", "MOON", "MARS", "JUPITER", "SATURN", "URANUS", "NEPTUNE", "PLUTO", "SOLAR SYSTEM BARYCENTER", "SSB",
-    "EARTH MOON BARYCENTER", "EARTH-MOON BARYCENTER", "EARTH BARYCENTER", "EMB", "SOLAR_SYSTEM_BARYCENTER"];
 
 impl FrameName {
     /// A name of a kind that is not allowed here stays as it is.
@@ -29,7 +27,12 @@ impl FrameName {
     }
 }
 
-impl Center { pub fn new(name: &str) -> Self { Self { name: name.to_string(), known: BODIES.contains(&name) } } }
+impl Center {
+    pub fn new(name: &str) -> Self {
+        let center = Self { name: name.to_string(), known: false };
+        Self { known: center.body().is_some(), ..center }
+    }
+}
 
 fn equipment(name: &str) -> Option<String> {
     let equipment = EQUIPMENT.iter().find(|e| name.starts_with(*e))?;

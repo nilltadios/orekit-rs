@@ -1,6 +1,7 @@
 //! All values of a message as text, used to hand them to other languages: `[section]`, `#comment` or `KEY=type:value`.
 //! Numbers are given by their bits.
 use super::block::{Block, Value};
+use super::times::Times;
 use super::names::{Center, FrameKind};
 use super::write::{Style, Writer};
 use super::{Header, User};
@@ -20,8 +21,10 @@ pub trait Message {
     /// The message as `KEY = value` text, the same as Orekit writes with its default settings.
     fn write(&self, utc: &Utc) -> Result<String, String> { self.write_as(Style::TEXT, utc) }
     /// The same bytes as Orekit writes, in the text format or in XML.
-    fn write_as(&self, style: Style, utc: &Utc) -> Result<String, String> {
-        let mut out = Writer::new(style, utc);
+    fn write_as(&self, style: Style, utc: &Utc) -> Result<String, String> { self.write_with(style, utc.into()) }
+    /// The same for messages in rarer time systems, or with dates that count from that of a mission.
+    fn write_with(&self, style: Style, times: Times) -> Result<String, String> {
+        let mut out = Writer::new(style, times);
         self.put(&mut out)?;
         out.finish()
     }

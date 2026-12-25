@@ -136,9 +136,9 @@ impl GravityFile {
             // one value at a time
             let overlaps = |t: &Term| match (t.span, span) { (Some(a), Some(b)) => a.0 < b.1 && b.0 < a.1, _ => true };
             if v.base.iter().any(overlaps) { return None; }
-            // one date holds for a whole file without spans
+            // one date holds for a whole file without spans, so all values before have that of the first
             let reference = match start { Some(start) => start, None => date(extra.first()?)? };
-            if start.is_none() && self.varying.iter().flat_map(|v| &v.1.base).any(|t| t.reference != Some(reference)) { return None; }
+            if start.is_none() && self.varying[0].1.base.first().is_some_and(|t| t.reference != Some(reference)) { return None; }
             self.varying[slots[i]].1.base.push(Term { cs, reference: Some(reference), span, rate: 0.0 });
             return Some(());
         }

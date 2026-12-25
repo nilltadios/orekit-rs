@@ -60,6 +60,7 @@ impl<'a> Free<'a> {
     /// engines, empirical accelerations and sunlight among the less common forces.
     pub fn new(ephemeris: &'a Ephemeris, frame: BodyFrame, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, &'static str> {
         let near_earth = others.gravity.is_some() || others.bodies.is_some_and(|(_, b)| !b.is_empty()) || others.relativity || others.sunlight.is_some() || others.drag.is_some() || others.tides.is_some();
+        if others.more.is_some_and(|m| m.guidance.is_some()) { return Err("laws that follow each other need an orbit"); }
         if others.more.is_some_and(|m| !m.forces.iter().all(Force::anywhere)) && frame != BodyFrame::GCRF { return Err("most less common forces need GCRF"); }
         if near_earth && frame != BodyFrame::GCRF { return Err("forces near the Earth need GCRF"); }
         if pulls.iter().any(|p| matches!(p, Pull::Inertial(from) if !from.is_inertial())) { return Err("inertial forces need an inertial frame to refer to"); }
@@ -72,9 +73,9 @@ impl<'a> Free<'a> {
     /// Sets the frame in which attitude laws are given, which is GCRF at first. Local axes need an inertial one, and laws that look at the Earth need GCRF.
     pub fn set_laws(&mut self, laws: BodyFrame) -> Result<(), &'static str> {
         let seen = Seen { ephemeris: self.ephemeris, frame: self.frame, laws };
-        let all = self.others.maneuvers.iter().flat_map(|m| m.burns.iter().map(|b| &b.attitude).chain(m.impulses.iter().map(|i| &i.attitude)));
+        let all = self.others.maneuvers.iter().flat_map(|m| m.burns.iter().map(|b| &b.attitude).chain(m.impulses.iter().map(|i| &i.attitude))).flatten();
         let more = self.others.more.iter().flat_map(|m| m.forces.iter().filter_map(Force::law).chain([&m.scene.attitude]));
-        if !all.into_iter().chain(more).all(|law| seen.fits(law)) { return Err("the attitudes do not fit their frame"); }
+        if !all.chain(more).all(|law| seen.fits(law)) { return Err("the attitudes do not fit their frame"); }
         self.others.seen = Some(seen);
         Ok(())
     }
@@ -86,7 +87,7 @@ impl<'a> Free<'a> {
         // at the edge of a shadow too it takes the rates of the satellite's own attitude, and those of the point below from five positions, since the state has no acceleration
         let rates = whole || forces().any(|f| f.has_edge(self.frame));
         let own = |law: &Attitude| known(law) && !(rates && matches!(law, Attitude::Nadir(_)));
-        self.others.maneuvers.is_none_or(|m| m.burns.iter().all(|b| if b.own { own(&b.attitude) } else { known(&b.attitude) }))
+        self.others.maneuvers.is_none_or(|m| m.burns.iter().all(|b| b.attitude.as_ref().is_some_and(|law| if b.own { own(law) } else { known(law) })))
             && self.others.more.is_none_or(|m| m.differentiable() && (!m.oriented() || own(&m.scene.attitude)))
             && forces().all(|f| match f {
                 // Orekit asks for an orbit
@@ -99,7 +100,7 @@ impl<'a> Free<'a> {
 
     /// The attitude law of the satellite itself, if a force or an engine goes by it.
     fn law(&self) -> Option<&Attitude> {
-        self.others.more.map(|m| &m.scene.attitude).or_else(|| self.others.maneuvers.iter().flat_map(|m| &m.burns).find(|b| b.own).map(|b| &b.attitude))
+        self.others.more.map(|m| &m.scene.attitude).or_else(|| self.others.maneuvers.iter().flat_map(|m| &m.burns).find(|b| b.own).and_then(|b| b.attitude.as_ref()))
     }
 
     /// Whether axes that follow the orbit have no direction at a state, for example in a motion straight away from the centre.

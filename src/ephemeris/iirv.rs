@@ -2,9 +2,15 @@
 use super::{EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::time::{Date, DateTime, Scale, TimeOffset, Utc};
 
-/// A message with states of one satellite, all with the same settings.
+/// A message with states of one satellite.
 #[derive(Clone, Debug)]
-pub struct Iirv { pub settings: Settings, pub vectors: Vec<Vector>, pub file: EphemerisFile }
+pub struct Iirv {
+    pub settings: Settings,
+    pub vectors: Vec<Vector>,
+    /// The numbers and settings of vectors whose message type, source or originator are not those of the first one.
+    pub others: Vec<(usize, Settings)>,
+    pub file: EphemerisFile,
+}
 
 /// What is the same in all vectors of a message. The default is that of Orekit's builder.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,29 +63,40 @@ impl Default for Settings {
 const BREAK: &str = "\r\r\n\n";
 
 impl Iirv {
-    /// Reads a file whose first vector is in the given year. Orekit skips lines with a wrong checksum and drops a vector that
-    /// is not complete; here these are errors, as are settings that change.
+    /// Reads a file whose first vector is in the given year. As in Orekit, lines that fit nowhere (such as those with a wrong
+    /// checksum) are skipped, and so is a last vector that is not complete; a line in the place of an earlier one is an error.
     pub fn parse(text: &str, year: i32, samples: i64, utc: &Utc) -> Result<Self, String> {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(&text).split('\n').collect();
         if text.is_empty() { return Err("the file has no data".into()); }
-        if let Some(i) = (0..lines.len()).find(|i| i % 3 > 0 && !lines[*i].is_empty()) { return Err(format!("there are no line breaks after line {}", i / 3 + 1)); }
-        let lines: Vec<&str> = lines.into_iter().step_by(3).collect();
-        let mut found: Option<Settings> = None;
-        let mut vectors: Vec<Vector> = Vec::with_capacity(lines.len() / 6);
-        for (i, part) in lines.chunks(6).enumerate() {
-            let &[first, second, third, fourth, fifth, last] = part else { return Err("the last vector is incomplete".into()) };
-            let (mut settings, vector) = read(first, [second, third, fourth, fifth], last).map_err(|n| format!("cannot read line {n} of vector {}", i + 1))?;
-            if let Some(old) = &found {
-                // later vectors can leave out what comes before GIIRV, but then all of them do
-                if is_short(first) { settings = Settings { message_type: old.message_type.clone(), message_id: old.message_id, source: old.source, class: old.class, ..settings }; }
-                if settings != *old || is_short(first) != is_short(lines[6]) { return Err(format!("the settings of vector {} are others", i + 1)); }
+        if let Some(i) = lines.chunks_exact(3).position(|c| c[1..] != ["", ""]) { return Err(format!("there are no line breaks after line {}", i + 1)); }
+        let (mut settings, mut vectors): (Vec<Settings>, Vec<Vector>) = (Vec::new(), Vec::new());
+        let (mut part, mut short) = ([""; 6], false);
+        let mut n = 0;
+        for (i, line) in lines.into_iter().step_by(3).enumerate() {
+            match (n..6).find_map(|k| fits(k, line).map(|fits| fits.then_some(k)).transpose()) {
+                None => continue,
+                Some(Ok(k)) if k == n => part[n] = line,
+                _ => return Err(format!("line {} is in a wrong place or cannot be read", i + 1)),
             }
-            if vectors.last().is_some_and(|v| vector.sequence != v.sequence + 1) { return Err(format!("vector {} has a wrong number", i + 1)); }
-            found.get_or_insert(settings);
+            // the second vector shows whether later ones have only GIIRV and what follows it
+            short |= n == 0 && vectors.len() == 1 && line.starts_with("GIIRV");
+            n = (n + 1) % 6;
+            if n > 0 { continue; }
+            let [first, second, third, fourth, fifth, last] = part;
+            let (own, vector) = read(first, [second, third, fourth, fifth], last).map_err(|n| format!("cannot read line {n} of vector {}", vectors.len() + 1))?;
+            let old = settings.first().unwrap_or(&own).clone();
+            let own = if short { Settings { message_type: old.message_type.clone(), message_id: old.message_id, source: old.source, class: old.class, origin: old.origin,
+                routing: old.routing.clone(), ..own } } else { own };
+            let same = Settings { message_type: old.message_type.clone(), source: old.source, originator: old.originator.clone(), ..own.clone() };
+            if same != old { return Err(format!("the settings of vector {} are others", vectors.len() + 1)); }
+            if vectors.last().is_some_and(|v| vector.sequence != v.sequence + 1) { return Err(format!("vector {} has a wrong number", vectors.len() + 1)); }
+            settings.push(own);
             vectors.push(vector);
         }
-        Self::new(found.unwrap_or_default(), vectors, year, samples, utc)
+        let first = settings.first().ok_or("a message without vectors")?.clone();
+        let others = settings.into_iter().enumerate().filter(|(_, s)| *s != first).collect();
+        Ok(Self { others, ..Self::new(first, vectors, year, samples, utc)? })
     }
 
     fn new(settings: Settings, vectors: Vec<Vector>, mut year: i32, samples: i64, utc: &Utc) -> Result<Self, String> {
@@ -95,10 +112,10 @@ impl Iirv {
             points.push(Point { date, state: [v.position.map(|x| x as f64), v.velocity, [0.0; 3]] });
         }
         let [Some(first), Some(last)] = [points.first(), points.last()].map(|p| p.map(|p| p.date)) else { return Err("a message without vectors".into()) };
-        let frame = match settings.coordinates { 6 => Frame::Eme2000, n => Frame::Other(COORDINATES[n as usize - 1].into()) };
+        let frame = match settings.coordinates { 1 => Frame::Gtod, 6 => Frame::Eme2000, 7 => Frame::Sun, n => Frame::Other(COORDINATES[n as usize - 2].into()) };
         let satellites = vec![Satellite { id: format!("{:02}", settings.vehicle_id), segments: vec![0] }];
         let segments = vec![Segment::new(frame, [first, last], samples, 1, points)];
-        Ok(Self { settings, vectors, file: EphemerisFile { segments, satellites } })
+        Ok(Self { settings, vectors, others: Vec::new(), file: EphemerisFile { segments, satellites } })
     }
 
     /// Makes a message of states, which must be in the frame that the settings name. As in Orekit, a time of day that is rounded
@@ -117,30 +134,46 @@ impl Iirv {
         Self::new(settings, vectors, Scale::Utc(utc).to_date_time(first.date).date.year, samples, utc)
     }
 
+    fn settings_of(&self, vector: usize) -> &Settings { self.others.iter().find(|o| o.0 == vector).map_or(&self.settings, |o| &o.1) }
+
     /// The same bytes as Orekit writes, with what comes before GIIRV in all vectors or only in the first one. Orekit fails for a
     /// message with a coordinate of 0 that it did not make itself.
     pub fn write(&self, all: bool) -> String {
-        self.vectors.iter().enumerate().flat_map(|(i, v)| lines(&self.settings, v, all || i == 0)).fold(String::new(), |text, line| text + &line + BREAK)
+        self.vectors.iter().enumerate().flat_map(|(i, v)| lines(self.settings_of(i), v, all || i == 0)).fold(String::new(), |text, line| text + &line + BREAK)
     }
 }
 
-/// The settings, then sequence, day, time and satellite of each vector.
+/// The settings, then sequence, day, time and satellite of each vector, with its message type, source and originator.
 impl std::fmt::Display for Iirv {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let s = &self.settings;
         write!(f, "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", s.message_type, s.message_id, s.source, s.class, s.origin, s.routing, s.vector_type, s.data_source, s.coordinates, s.support_id, s.vehicle_id, s.originator)?;
-        for v in &self.vectors {
-            let b = &v.satellite;
-            write!(f, "\n{}|{}|{}|{}|{}|{}|{}", v.sequence, v.day_of_year, clock(v), b.mass, b.area, b.drag, b.reflectivity)?;
+        for (i, v) in self.vectors.iter().enumerate() {
+            let (b, own) = (&v.satellite, self.settings_of(i));
+            write!(f, "\n{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", v.sequence, v.day_of_year, clock(v), b.mass, b.area, b.drag, b.reflectivity, own.message_type, own.source, own.originator)?;
         }
         Ok(())
     }
 }
 
-const COORDINATES: [&str; 7] = ["GTOD", "B1950", "heliocentric B1950", "JPL 1", "JPL 2", "EME2000", "heliocentric J2000"];
+/// The coordinate systems from 2 on that Orekit has no frame for.
+const COORDINATES: [&str; 4] = ["Geocentric mean of 1950.0 (B1950.0)", "B1950.0", "Reserved for JPL", "Reserved for JPL"];
 
-/// Whether a first line starts with GIIRV.
-fn is_short(line: &str) -> bool { line.len() == 10 }
+/// Whether a line can be the one with this number (from 0) of a vector. An error where Orekit fails: for less than three
+/// characters, and for digits in front of a checksum that is not a number.
+fn fits(number: usize, line: &str) -> Result<bool, ()> {
+    let (cut, _) = line.char_indices().rev().nth(2).ok_or(())?;
+    let (text, sum) = line.split_at(cut);
+    Ok(match number {
+        0 => read_first(line).is_some(),
+        5 => read_last(line).is_some(),
+        _ if !text.bytes().all(|c| matches!(c, b'0'..=b'9' | b'-' | b' ')) => false,
+        _ if sum.parse::<i32>().map_err(|_| ())? as i64 != checksum(text) || whole(sum).is_none() => false,
+        1 => text.len() == 25 && read_second(text, &mut Settings::default()).is_some(),
+        2 | 3 => text.len() == 39 && (0..3).all(|i| signed(&text[13 * i..13 * (i + 1)]).is_some_and(|(_, digits)| whole(digits).is_some())),
+        _ => text.len() == 25 && read_body(text).is_some(),
+    })
+}
 
 /// Digits only.
 fn whole(text: &str) -> Option<i64> { if text.bytes().all(|c| c.is_ascii_digit()) { text.parse().ok() } else { None } }
@@ -166,7 +199,7 @@ fn read(first: &str, middle: [&str; 4], last: &str) -> Result<(Settings, Vector)
         if whole(sum) != Some(checksum(text)) { return Err(i + 2); }
         contents[i] = text;
     }
-    let mut settings = read_first(first).ok_or(1_usize)?;
+    let mut settings = read_first(first).filter(|s| s.routing.len() == 4).ok_or(1_usize)?;
     let mut vector = read_second(contents[0], &mut settings).ok_or(2_usize)?;
     for i in 0..3 {
         let (sign, position) = signed(&contents[1][13 * i..13 * (i + 1)]).ok_or(3_usize)?;
@@ -175,16 +208,18 @@ fn read(first: &str, middle: [&str; 4], last: &str) -> Result<(Settings, Vector)
         vector.velocity[i] = sign * decimal(velocity, 3).ok_or(4_usize)?;
     }
     vector.satellite = read_body(contents[3]).ok_or(5_usize)?;
-    settings.originator = last.strip_prefix("ITERM ").filter(|o| matches!(*o, "GCQU" | "GAQD")).ok_or(6_usize)?.into();
+    settings.originator = read_last(last).ok_or(6_usize)?.into();
     Ok((settings, vector))
 }
 
-/// Orekit takes the first two characters as the type of the message even if they are those of GIIRV.
+fn read_last(line: &str) -> Option<&str> { line.strip_prefix("ITERM ").filter(|o| matches!(*o, "GCQU" | "GAQD")) }
+
+/// Orekit takes the first two characters as the type of the message even if they are those of GIIRV, and only the first four of the site.
 fn read_first(line: &str) -> Option<Settings> {
     let name = |c: char| c.is_ascii_alphanumeric() || c == ' ';
     let (before, after) = line.split_once("GIIRV").filter(|_| line.is_ascii())?;
-    let settings = Settings { message_type: line[..2].into(), origin: after.chars().next()?, routing: after[1..].into(), ..Settings::default() };
-    if after.len() != 5 || !after.chars().all(|c| c.is_ascii_uppercase() || c == ' ') { return None; }
+    let settings = Settings { message_type: line[..2].into(), origin: after.chars().next()?, routing: after[1..].chars().take(4).collect(), ..Settings::default() };
+    if after.len() < 2 || !after.chars().all(|c| c.is_ascii_uppercase() || c == ' ') { return None; }
     if before.is_empty() { return Some(settings); }
     if before.len() != 12 || !before[..2].chars().all(name) || !before[9..10].chars().all(name) || !matches!(&before[10..], "10" | "15") { return None; }
     Some(Settings { message_id: whole(&before[2..9])?, source: before[9..].chars().next()?, class: whole(&before[10..])?, ..settings })

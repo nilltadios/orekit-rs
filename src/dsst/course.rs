@@ -95,7 +95,10 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.ask(t, y, |w, there, a| w.switch(event, t, there, a)).unwrap_or(f64::NAN) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.sign(event, t, there, a))? }
     /// Without an orbit the propagation fails, so there is nothing more to look for.
-    fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.ask(t, y, |w, there, a| w.max_check(event, t, there, a)).or(Some(f64::INFINITY)) }
+    fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> {
+        let Some([elements, there]) = self.states(t, y) else { return Some(f64::INFINITY) };
+        self.watched.as_mut().map(|w| w.watching.max_check(event, t, &there, Some(elements[0]), ELEMENTS, &elements))
+    }
     fn respond(&mut self, event: &Occurrence, _: &[f64; N], action: Action) -> Action {
         let Some(w) = &mut self.watched else { return action };
         let action = w.watching.respond(event.event, event.t, event.increasing);

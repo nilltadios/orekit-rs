@@ -11,11 +11,11 @@ import static java.lang.foreign.ValueLayout.*;
 /**
  * Orbit and attitude ephemerides written as OEM, OCM or AEM in Rust with the bytes of Orekit: piece by piece while they are computed, like StreamingOemWriter,
  * StreamingOcmWriter and StreamingAemWriter, or whole from files, like EphemerisOemWriter, EphemerisOcmWriter and AttitudeWriter. Header and metadata come
- * from another message, the template: from its first segment, or from the metadata of an OCM and of its first trajectory, if it has one. After an error the message is lost.
+ * from another message, the template: from its first segment, or from the metadata of an OCM and of its first trajectory, if it has one. The date of the mission is that of the template. After an error the message is lost.
  */
 public final class RustMessageStream implements AutoCloseable {
     private static final MethodHandle NEW = Native.bind("orekit_rs_stream_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_stream_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle START = Native.bind("orekit_rs_stream_start", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle POINTS = Native.bind("orekit_rs_stream_points", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_INT));
@@ -24,7 +24,7 @@ public final class RustMessageStream implements AutoCloseable {
     private static final MethodHandle TAKE = Native.bind("orekit_rs_stream_take", FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final MethodHandle CLOSE = Native.bind("orekit_rs_stream_close", FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final MethodHandle WHOLE = Native.bind("orekit_rs_stream_whole",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_DOUBLE));
 
     private MemorySegment handle;
 
@@ -42,7 +42,7 @@ public final class RustMessageStream implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
             MemorySegment dates = first == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_LONG, first.getSeconds(), first.getAttoSeconds(), last.getSeconds(), last.getAttoSeconds());
-            handle = (MemorySegment) NEW.invokeExact(context.handle, template.handle(), style.ordinal(), arena.allocateFrom(JAVA_DOUBLE, radius, flattening), dates, message, message.byteSize(), length);
+            handle = (MemorySegment) NEW.invokeExact(context.handle, template.handle(), style.ordinal(), arena.allocateFrom(JAVA_DOUBLE, radius, flattening), template.mission(arena), dates, message, message.byteSize(), length);
             if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != null) throw new IOException(error);
@@ -130,7 +130,7 @@ public final class RustMessageStream implements AutoCloseable {
 
     private static byte[] whole(RustContext context, RustCcsds template, MemorySegment message, MemorySegment other, RustCcsds.Style style, double radius, double flattening, double mu) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
-            return RustCcsds.take((MemorySegment) WHOLE.invokeExact(context.handle, template.handle(), message, other, style.ordinal(), arena.allocateFrom(JAVA_DOUBLE, radius, flattening), mu));
+            return RustCcsds.take((MemorySegment) WHOLE.invokeExact(context.handle, template.handle(), message, other, style.ordinal(), arena.allocateFrom(JAVA_DOUBLE, radius, flattening), template.mission(arena), mu));
         } catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

@@ -27,6 +27,16 @@ impl<'a> Tree<'a> {
         self.known(parent, Way::Body(ephemeris, frame), || frame.name(), frame.is_inertial())
     }
 
+    /// Whether it is GCRF or a frame of the Earth from above, other than an ITRF brought to one realization.
+    pub(crate) fn is_predefined(&self, frame: Frame) -> bool {
+        frame == Self::GCRF || matches!(self.node(frame).way, Way::Teme | Way::Earth(..)) && self.realization(frame).is_none()
+    }
+
+    /// The realization to which an ITRF was brought.
+    pub(crate) fn realization(&self, frame: Frame) -> Option<ItrfVersion> {
+        if let Way::Earth(_, EarthFrame::Realization(version)) = self.node(frame).way { Some(version) } else { None }
+    }
+
     fn place(&mut self, data: Data<'a>, frame: EarthFrame) -> Frame {
         use EarthFrame::*;
         let (conventions, corrected) = match data { Data::Bare(c) => (c, false), Data::Given(e) => (e.eop.conventions, true) };
