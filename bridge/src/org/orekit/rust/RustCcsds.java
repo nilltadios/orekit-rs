@@ -70,7 +70,8 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_ccsds_table", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_ccsds_attitude", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
-    private static final MethodHandle STATES = Native.bind("orekit_rs_ccsds_states", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle STATES = Native.bind("orekit_rs_ccsds_states", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS));
+    private static final MethodHandle SATELLITE = Native.bind("orekit_rs_ccsds_satellite", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle SGP4 = Native.bind("orekit_rs_ccsds_sgp4", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
     private static final MethodHandle PART = Native.bind("orekit_rs_ccsds_part", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));
@@ -236,16 +237,25 @@ public final class RustCcsds implements AutoCloseable {
         if (error != 0) throw new IllegalArgumentException("no attitudes for " + satellite);
     }
 
-    /** Positions, velocities and accelerations (SI) of trajectory number {@code i} of an OCM, NaN where Orekit refuses the elements. */
-    public double[][] states(int i) {
+    /** Positions, velocities and accelerations (SI) of trajectory number {@code i} of an OCM, NaN where Orekit refuses the elements; radius and flattening of the body are for geodetic coordinates. */
+    public double[][] states(int i, double radius, double flattening) {
         try (Arena arena = Arena.ofConfined()) {
             int rows = (int) table(i).rows();
             MemorySegment out = arena.allocate(72L * rows, 8);
-            if ((int) STATES.invokeExact(handle, (long) i, out) != 0) throw new IllegalArgumentException("no trajectory " + i);
+            if ((int) STATES.invokeExact(handle, (long) i, radius, flattening, out) != 0) throw new IllegalArgumentException("no trajectory " + i);
             double[][] states = new double[rows][9];
             for (int k = 0; k < rows; k++) MemorySegment.copy(out, JAVA_DOUBLE, 72L * k, states[k], 0, 9);
             return states;
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** The name of the satellite of an OCM. */
+    public String satellite() {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(10_000);
+            long n = (long) SATELLITE.invokeExact(handle, out, out.byteSize());
+            return new String(out.asSlice(0, n).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     @Override public void close() {

@@ -108,7 +108,7 @@ impl std::fmt::Display for Frame {
 }
 
 impl Segment {
-    fn new(frame: Frame, [start, stop]: [Epoch; 2], samples: i64, derivatives: usize, points: Vec<Point>) -> Self {
+    pub(crate) fn new(frame: Frame, [start, stop]: [Epoch; 2], samples: i64, derivatives: usize, points: Vec<Point>) -> Self {
         let sorted = (!points.is_sorted_by_key(|p| p.date)).then(|| {
             let mut sorted = points.clone();
             sorted.sort_by_key(|p| p.date);

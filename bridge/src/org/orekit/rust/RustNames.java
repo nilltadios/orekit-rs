@@ -39,7 +39,7 @@ public final class RustNames implements AutoCloseable {
     private static final MethodHandle ATTITUDES = Native.bind("orekit_rs_names_attitudes",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle STATES = Native.bind("orekit_rs_names_states",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
 
     /** An orbit and the number of its frame. */
     public record Placed(RustInterpolation.Row orbit, int frame) { }
@@ -158,10 +158,13 @@ public final class RustNames implements AutoCloseable {
     }
 
     /** States of a satellite of an OEM, or with {@code alone} of one segment, in a frame of the tree; NaN outside of the data and for what is not wanted. */
-    public double[][] states(RustCcsds message, boolean alone, int i, double mu, int to, Wanted what, List<AbsoluteDate> dates) {
+    public double[][] states(RustCcsds message, boolean alone, int i, double mu, int to, Wanted what, List<AbsoluteDate> dates) { return states(message, alone, i, mu, Double.NaN, Double.NaN, to, what, dates); }
+
+    /** The same also for an OCM and its trajectories, whose geodetic coordinates need the size of the body. */
+    public double[][] states(RustCcsds message, boolean alone, int i, double mu, double radius, double flattening, int to, Wanted what, List<AbsoluteDate> dates) {
         return call(arena -> {
             MemorySegment out = arena.allocate(JAVA_DOUBLE, 9L * dates.size());
-            tree.checked((int) STATES.invokeExact(handle, tree.handle, message.handle(), alone ? 1 : 0, (long) i, mu, to, what.ordinal(), (long) dates.size(), RustTles.epochs(arena, dates), out));
+            tree.checked((int) STATES.invokeExact(handle, tree.handle, message.handle(), alone ? 1 : 0, (long) i, mu, radius, flattening, to, what.ordinal(), (long) dates.size(), RustTles.epochs(arena, dates), out));
             return rows(out, dates.size(), 9);
         });
     }

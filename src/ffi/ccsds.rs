@@ -1,13 +1,16 @@
 //! CCSDS messages.
 use super::Context;
-use super::ephemeris::Kind;
+use super::ephemeris::{copy_text, Kind};
 use crate::ccsds::{Defaults, Dump, File, Motion, Style, Times, ROOTS};
+use crate::ellipsoid::Ellipsoid;
 use crate::math::Vector3;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::slice;
 
 /// What the dates of messages need, with the date of the mission, if there is one.
+pub(super) fn ellipsoid(radius: f64, flattening: f64) -> Option<Ellipsoid> { (!radius.is_nan()).then_some(Ellipsoid { radius, flattening }) }
+
 pub(super) fn times<'a>(ctx: &'a Context, mission: Option<&Epoch>) -> Times<'a> { Times { mission: mission.copied(), ..(&ctx.earth).into() } }
 
 /// Text or an error message on its way to the caller, who asks for its length first.
@@ -139,10 +142,18 @@ pub unsafe extern "C" fn orekit_rs_ccsds_attitude(file: &File, name: *const u8, 
 /// # Safety
 /// `out` must have room for as many lines as the table has.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_ccsds_states(file: &File, i: usize, out: *mut [f64; 9]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_ccsds_states(file: &File, i: usize, radius: f64, flattening: f64, out: *mut [f64; 9]) -> i32 {
     let File::Ocm(ocm) = file else { return 1 };
     let Some(trajectory) = ocm.trajectories.get(i) else { return 1 };
-    let out = unsafe { slice::from_raw_parts_mut(out, trajectory.epochs.len()) };
-    for (line, o) in out.iter_mut().enumerate() { *o = ocm.state(trajectory, line).unwrap_or([f64::NAN; 9]); }
+    let (out, body) = (unsafe { slice::from_raw_parts_mut(out, trajectory.epochs.len()) }, ellipsoid(radius, flattening));
+    for (line, o) in out.iter_mut().enumerate() { *o = ocm.state(trajectory, line, body).unwrap_or([f64::NAN; 9]); }
     0
+}
+
+/// The name of the satellite of an OCM, as `copy_text`; -1 for other messages.
+/// # Safety
+/// `out` must point to `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ccsds_satellite(file: &File, out: *mut u8, room: usize) -> i64 {
+    if let File::Ocm(ocm) = file { unsafe { copy_text(ocm.satellite(), out, room) as i64 } } else { -1 }
 }

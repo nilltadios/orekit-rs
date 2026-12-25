@@ -3,11 +3,13 @@ use super::block::{after, choice, date, free, integer, number, text, upper, Bloc
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::{Center, FrameName};
+use super::ocm_states::geodetic;
 use super::odm::User;
 use super::times::{Counter, Times};
 use super::token::*;
 use crate::units::Unit;
 use super::write::{push_value, Writer};
+use crate::ellipsoid::Ellipsoid;
 use crate::ephemeris::push_number;
 use super::Header;
 use crate::math::Vector3;
@@ -213,8 +215,8 @@ impl Ocm {
 
     /// Position (m), velocity and acceleration of a line of a trajectory, along the axes of TRAJ_REF_FRAME. As Orekit does,
     /// this takes the gravitational parameter that was given to the reader, not the one in the message, and sets what the
-    /// message does not say to zero. Only for Cartesian, Keplerian and equinoctial elements.
-    pub fn state(&self, trajectory: &History, line: usize) -> Result<[f64; 9], String> {
+    /// message does not say to zero. Only for Cartesian, Keplerian, equinoctial and geodetic elements, the last ones on the ellipsoid given.
+    pub fn state(&self, trajectory: &History, line: usize, body: Option<Ellipsoid>) -> Result<[f64; 9], String> {
         let e = trajectory.row(line).ok_or("no such line")?;
         let kind = trajectory.metadata.text("TRAJ_TYPE").unwrap_or_default();
         match (kind, e) {
@@ -228,6 +230,7 @@ impl Ocm {
                 let (a, sort) = if kind == "EQUINOCTIAL" { (size, Anomaly::Mean) } else { (size / (1.0 - (ex * ex + ey * ey)), Anomaly::True) };
                 self.orbit(Equinoctial::new([a, ex, ey, hx, hy, longitude], sort))
             }
+            ("GEODETIC", &[a, b, c, d, e, f]) => Ok(geodetic([a, b, c, d, e, f], body.ok_or("geodetic coordinates need the size of the body")?)),
             _ => Err(format!("elements of type {kind} are not supported")),
         }
     }

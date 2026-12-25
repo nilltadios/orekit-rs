@@ -4002,6 +4002,15 @@ public final class UpstreamFindings {
         show("NEW-9 the same message as Orekit writes it, read again", s -> parsers().buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks().size() + " trajectories", again);
     }
 
+    static void geodeticTrajectories() {
+        String head = "CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nEPOCH_TZERO = 2021-01-01T00:00:00\nMETA_STOP\n";
+        String geodetic = "TRAJ_START\nTRAJ_REF_FRAME = ITRF2014\nTRAJ_TYPE = GEODETIC\n0 10 20 0 90 500 7\nTRAJ_STOP\n", cartesian = "TRAJ_START\nTRAJ_TYPE = CARTPV\n0 7000 0 0 0 7 0\nTRAJ_STOP\n";
+        for (boolean last : new boolean[] {true, false}) show("NEW-10 an OCM whose geodetic trajectory comes " + (last ? "last" : "first") + ", its position", s -> {
+            var blocks = parsers().withMu(Constants.EIGEN5C_EARTH_MU).withEquatorialRadius(Constants.WGS84_EARTH_EQUATORIAL_RADIUS).withFlattening(Constants.WGS84_EARTH_FLATTENING).buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks();
+            return (last ? blocks.getLast() : blocks.getFirst()).getCoordinates().getFirst().getPosition().toString();
+        }, head + (last ? cartesian + geodetic : geodetic + cartesian));
+    }
+
     private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
 
     public static void main(String[] args) throws Exception {
@@ -4099,6 +4108,7 @@ public final class UpstreamFindings {
         treeOfFrames();
         framesOfMessages();
         clockOfASatellite();
+        geodeticTrajectories();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

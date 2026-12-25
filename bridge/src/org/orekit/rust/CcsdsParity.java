@@ -11,6 +11,7 @@ import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Rotation;
 import org.orekit.attitudes.*;
+import org.orekit.bodies.OneAxisEllipsoid;
 import org.orekit.data.DataSource;
 import org.orekit.files.ccsds.definitions.*;
 import org.orekit.files.ccsds.ndm.*;
@@ -31,7 +32,7 @@ import org.orekit.files.ccsds.ndm.odm.opm.ManeuverKey;
 import org.orekit.files.ccsds.section.*;
 import org.orekit.files.ccsds.utils.generation.*;
 import org.orekit.files.general.AttitudeEphemerisFile;
-import org.orekit.frames.Frame;
+import org.orekit.frames.*;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
 import org.orekit.rust.RustCcsds.Kind;
 import org.orekit.rust.RustCcsds.Section;
@@ -329,20 +330,20 @@ public final class CcsdsParity {
 
     static void tables(Ocm m, RustCcsds rust) {
         OcmData d = m.getData();
+        var body = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getGCRF());
         int i = 0;
         for (var b : d.getTrajectoryBlocks()) {
             RustCcsds.Table table = rust.table(i);
             same("number of states", (long) b.getTrajectoryStates().size(), table.rows());
-            double[][] states = rust.states(i++);
+            double[][] states = rust.states(i++, Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING);
             for (int k = 0; k < states.length; k++) {
                 var state = b.getTrajectoryStates().get(k);
                 same("date of state", state.getDate(), table.date(k));
                 same("number of elements", (long) state.getElements().length, (long) table.width());
                 for (int j = 0; j < table.width(); j++) same("element " + j, state.getElements()[j], table.value(k, j));
-                if (state.getType() == OrbitElementsType.GEODETIC) continue;
                 double[] want = new double[9];
                 try {
-                    PVCoordinates pv = state.toCartesian(null, (double) field(b, "mu"));
+                    PVCoordinates pv = state.toCartesian(body, (double) field(b, "mu"));
                     want = Stream.of(pv.getPosition(), pv.getVelocity(), pv.getAcceleration()).flatMapToDouble(v -> Arrays.stream(v.toArray())).toArray();
                 } catch (RuntimeException e) { Arrays.fill(want, Double.NaN); }
                 for (int j = 0; j < 9; j++) same("coordinate " + j + " of state of type " + state.getType().name(), want[j], states[k][j]);
@@ -1221,6 +1222,9 @@ public final class CcsdsParity {
 
     public static void main(String[] args) throws Exception {
         start();
+        // dates in UT1 and GMST
+        ctx = new RustContext(Setup.orekitData(), true);
+        data = MessageTimesParity.exact();
         int copies = args.length > 0 ? Integer.parseInt(args[0]) : 60;
         List<Input> files = files();
         if (args.length > 2) files.removeIf(f -> !f.kind.name().equals(args[2]));

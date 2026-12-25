@@ -31,6 +31,7 @@ import org.orekit.frames.*;
 import org.orekit.models.earth.GeoMagneticFields;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
+import org.orekit.propagation.analytical.*;
 import org.orekit.propagation.covariance.StateCovariance;
 import org.orekit.rust.BodyFramesParity.Table;
 import org.orekit.rust.CcsdsParity.Input;
@@ -289,9 +290,17 @@ public final class CcsdsFramesParity {
                     case STATE -> numbers(p.getPVCoordinates(d, target.orekit()));
                     case POSITION -> { System.arraycopy(p.getPosition(d, target.orekit()).toArray(), 0, want, 0, 3); yield want; }
                     case VELOCITY -> { System.arraycopy(p.getVelocity(d, target.orekit()).toArray(), 0, want, 3, 3); yield want; }
-                    case ORBIT -> numbers(p.propagate(d).getOrbit().getPVCoordinates());
+                    case ORBIT -> numbers(orbit(p, d).getPVCoordinates());
                 }, rows[k]);
             }
+        }
+    }
+
+    /** The orbit at a date. Orekit propagates from the start of the data, where it fails if several states have that date; then the orbit at the date alone counts. */
+    static Orbit orbit(BoundedPropagator p, AbsoluteDate d) {
+        try { return p.propagate(d).getOrbit(); } catch (org.orekit.errors.OrekitException e) {
+            BoundedPropagator one = p instanceof AggregateBoundedPropagator all && all.getPropagatorsMap().get(d) != null ? all.getPropagatorsMap().get(d) : p;
+            return ((AbstractAnalyticalPropagator) one).propagateOrbit(d);
         }
     }
 
@@ -448,15 +457,18 @@ public final class CcsdsFramesParity {
         kinds.report();
     }
 
-    public static void main(String[] args) throws Exception {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 60;
-        CcsdsParity.start();
-        Path data = Setup.orekitData();
+    static void prepare(Path data) throws Exception {
         TimeScale tdb = TimeScalesFactory.getTDB();
         from = new AbsoluteDate(1995, 1, 1, tdb).shiftedBy(86400);
         to = new AbsoluteDate(2030, 1, 1, tdb).shiftedBy(-86400);
         world = new World(data, from.shiftedBy(-86400), to.shiftedBy(86400));
         exact = exact();
+    }
+
+    public static void main(String[] args) throws Exception {
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 60;
+        CcsdsParity.start();
+        prepare(Setup.orekitData());
         List<Known> earth = world.earth(), known = new ArrayList<>(earth);
         known.addAll(world.bodies());
         names(known);

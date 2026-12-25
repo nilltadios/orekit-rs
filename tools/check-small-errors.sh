@@ -120,6 +120,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == CcsdsFrames ]] && cases=30
   [[ $test == EphemerisFrames ]] && cases=28
   [[ $test == MessageTimes ]] && cases=60
+  [[ $test == OcmStates ]] && cases=600
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == FreeManeuver ]] && cases=600
   [[ $test == FreeForce ]] && cases=120
@@ -4337,4 +4338,23 @@ t=src/ccsds/stream.rs
 try MessageTimes $t "out.mission_time(m.time_system)?;" 'out.mission_time("UTC")?;'
 t=src/ephemeris/oem_writer.rs
 try MessageTimes $t "out.mission_time(m.time_system)?;" 'out.mission_time("UTC")?;'
+
+# orbits between the lines of an OCM
+o=src/ccsds/ocm_states.rs
+try OcmStates $o 'Some("CARTP") => 0' 'Some("CARTP") => 1'
+try OcmStates $o 'Some("CARTPVA") => 2' 'Some("CARTPVA") => 1'
+try OcmStates $o 'Some("CARTPVA") => 2, _ => 1' 'Some("CARTPVA") => 2, _ => 2'
+try OcmStates $o 'unwrap_or(3) as i64 + 1' 'unwrap_or(3) as i64'
+try OcmStates $o '(t.epochs.first(), t.epochs.last())' '(t.epochs.iter().min(), t.epochs.iter().max())'
+try OcmStates $o '"OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"' '"OBJECT_NAME", "OBJECT_DESIGNATOR", "INTERNATIONAL_DESIGNATOR"'
+try OcmStates $o 'unwrap_or("UNKNOWN")' 'unwrap_or_default()'
+try OcmStates $o 'names.states(tree, &self.trajectories[trajectory].metadata)' 'names.states(tree, &self.trajectories[0].metadata)'
+try OcmStates $o 'Ok([frame, names.inertial(tree, frame)])' 'Ok([frame, frame])'
+try OcmStates $o 'Geodetic::normalized(latitude, longitude, altitude)' 'Geodetic { latitude, longitude, altitude }'
+try OcmStates $o '[speed * cb * sa, speed * cb * ca, speed * sb]' '[speed * (cb * sa), speed * (cb * ca), speed * sb]'
+try OcmStates $o '[speed * cb * sa, speed * cb * ca, speed * sb], [g.east(), g.north(), g.zenith()]' '[speed * cb * ca, speed * cb * sa, speed * sb], [g.north(), g.east(), g.zenith()]'
+try OcmStates $o 'fast::sin_cos(above)' 'above.sin_cos()'
+try OcmStates src/ccsds/ocm.rs 'let mu = self.given_mu;' 'let mu = self.mu;'
+try OcmStates src/ccsds/ocm.rs '(size / (1.0 - (ex * ex + ey * ey)), Anomaly::True)' '(size / (1.0 - ex * ex - ey * ey), Anomaly::True)'
+try OcmStates src/ccsds/ocm.rs 'if sense < 0.0 { return Err' 'if false { return Err'
 exit $missed

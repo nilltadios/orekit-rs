@@ -1,6 +1,7 @@
 //! The frames that messages name for the C interface, and what messages give in them. Frames are the numbers of a tree, see `super::tree`; functions that
 //! return one of them, or 0 if all went well, return -1 after an error, whose text the tree keeps.
 use super::bodies::{write, SIZE};
+use super::ccsds::ellipsoid;
 use super::covariance::{representation, Kind};
 use super::ephemeris::{copy_text, Kind as EphemerisKind};
 use super::interpolation::Row;
@@ -206,17 +207,29 @@ pub unsafe extern "C" fn orekit_rs_names_attitudes(names: &Names<'static>, tree:
     0
 }
 
-/// States of an OEM in a frame of the tree at `n` dates, see [`give`]: those of a satellite, or, with `alone`, of one segment.
+/// States of an OEM or OCM in a frame of the tree at `n` dates, see [`give`]: those of a satellite, or, with `alone`, of one segment or trajectory. Radius and flattening are for geodetic coordinates in an OCM, or NaN.
 /// # Safety
 /// `dates` and `out` must point to `n` items.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_names_states(names: &mut Names<'static>, tree: &mut Growing, file: &File, alone: i32, i: usize, mu: f64, to: i32, what: i32, n: usize, dates: *const Epoch,
+pub unsafe extern "C" fn orekit_rs_names_states(names: &mut Names<'static>, tree: &mut Growing, file: &File, alone: i32, i: usize, mu: f64, radius: f64, flattening: f64, to: i32, what: i32, n: usize, dates: *const Epoch,
     out: *mut [Vector3; 3]) -> i32 {
-    let File::Oem(oem) = file else { return tree.fail("not an OEM") };
-    let track = match if alone != 0 { oem.file.only(i) } else { oem.file.track(i) } { Ok(t) => t, Err(e) => return tree.fail(e) };
-    let placed = track.placed(&mut tree.tree, |tree, i| oem.frames(names, tree, i), mu);
-    unsafe { give(tree, placed, to, what, n, dates, out) }
+    match file {
+        File::Oem(oem) => {
+            let track = match if alone != 0 { oem.file.only(i) } else { oem.file.track(i) } { Ok(t) => t, Err(e) => return tree.fail(e) };
+            let placed = track.placed(&mut tree.tree, |tree, i| oem.frames(names, tree, i), mu);
+            unsafe { give(tree, placed, to, what, n, dates, out) }
+        }
+        File::Ocm(ocm) => {
+            // of a trajectory alone, only that one is there
+            let (only, first) = if alone != 0 { (Some(i), i) } else { (None, 0) };
+            let orbits = match ocm.orbits(ellipsoid(radius, flattening), only) { Ok(o) => o, Err(e) => return tree.fail(e) };
+            let track = match if alone != 0 { orbits.only(0) } else { orbits.track(0) } { Ok(t) => t, Err(e) => return tree.fail(e) };
+            let placed = track.placed(&mut tree.tree, |tree, i| ocm.frames(names, tree, first + i), mu);
+            unsafe { give(tree, placed, to, what, n, dates, out) }
+        }
+        _ => tree.fail("neither an OEM nor an OCM"),
+    }
 }
 
 /// What the frames of an ephemeris file are made of.
