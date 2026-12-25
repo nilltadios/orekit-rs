@@ -601,6 +601,7 @@ try Force $m "!(stop > 0.0)" "true"
 try Force $m "return if now == 0.0 {" "return if false {"
 try Force $m "if now == 0.0 { return g(0, later(0)) > 0.0 && forward; }" ""
 m=src/forces/small.rs
+try Force $m "if y[0].is_nan() && !matches!(self.variables, Variables::Keplerian(_)) { return None; }" ""
 try Force $m "-1.5 * (mu / a).sqrt() / (a * a)" "-1.5 * mean_motion(a, mu) / a"
 try Force $m "let dt = 1.0e-5 /" "let dt = 1.0e-4 /"
 try Force $m "self.drift * (by[0][3] * dt - self.along(&first))" "self.drift * by[0][3] * dt - self.drift * self.along(&first)"

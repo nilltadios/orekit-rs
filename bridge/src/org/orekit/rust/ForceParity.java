@@ -400,8 +400,10 @@ public final class ForceParity {
         SplittableRandom r = Seeds.random(set.ordinal());
         long[] bad = new long[2];
         int states = 40, failed = 0;
-        for (int c = 0; c < cases; c++) {
+        for (int c = 0; c <= cases; c++) {
             CartesianOrbit o = PropagationParity.orbit(r, DATE.shiftedBy(uniform(r, 0, 1e6)), Constants.EIGEN5C_EARTH_MU);
+            // the last one above the equator, where not all elements have derivatives
+            if (c == cases) o = new CartesianOrbit(new PVCoordinates(new Vector3D(206014.17340670925, -6770948.72670211, 0), new Vector3D(7685.47660610593, 202.78733587134403, 0)), GCRF, DATE, Constants.EIGEN5C_EARTH_MU);
             AttitudeProvider law = law(r);
             Attitude attitude = new Attitude(o.getDate(), GCRF, law.getAttitudeRotation(o, o.getDate(), GCRF), Vector3D.ZERO, Vector3D.ZERO);
             Vector3D dv = direction(r).scalarMultiply(FastMath.pow(10, uniform(r, -3, 1)));
@@ -435,8 +437,8 @@ public final class ForceParity {
                 for (int j = 0; j < 6; j++) for (int k = 0; k < 4; k++) if (!MathParity.same(by[j][k], got.derivatives()[i][j][k])) bad[1]++;
             }
         }
-        report("small impulse in " + set + " elements", bad[0], 7L * states * cases, String.format(" (%d fail in Orekit)", failed));
-        report("small impulse in " + set + " elements, derivatives", bad[1], 24L * states * cases, "");
+        report("small impulse in " + set + " elements", bad[0], 7L * states * (cases + 1), String.format(" (%d fail in Orekit)", failed));
+        report("small impulse in " + set + " elements, derivatives", bad[1], 24L * states * (cases + 1), "");
     }
 
     static Search search(EventDetectionSettings s, Search usual) {
