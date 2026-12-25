@@ -158,6 +158,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreeForce && $2 =~ self\.free\.is_some ]] && cases="60 0 engine-by-events"
   # a first trial step that ends inside the Earth, and a point of an arc at which the satellite moves straight away from the centre
   [[ $test == FreeForce && $2 =~ ddy ]] && cases="200 0"
+  [[ $test == FreeForce && $2 == *has_no_axes* ]] && cases="687 0"
   [[ $test == FreeEvent ]] && cases=400
   # speeds of bodies, and attitudes in other frames than that of the motion
   [[ $test == FreeEvent && $2 =~ state_in ]] && cases="1600 0 closest-approach"
@@ -4952,7 +4953,9 @@ try Guidance $m "if frozen { guide.rotation(date, orbit, world) }" "if true { gu
 try Guidance $m "attitude.map(|a| a.shifted(dt).rotation)" "None"
 try Guidance $m "self.watchers[i].as_ref().is_none_or(|w| w.frozen(k))" "true"
 try Guidance src/propagation/ode.rs "error.is_nan() || lost" "error.is_nan()"
-try Guidance src/propagation/maneuvers.rs "if burn.thrust == 0.0 { Vector3::ZERO }" "if false { Vector3::ZERO }"
+try Guidance src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none { Vector3::ZERO }" "if false { Vector3::ZERO }"
+try FreeManeuver src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none {" "if burn.thrust == 0.0 {"
+try FreeForce src/forces/mod.rs "is_some_and(|law| law.has_no_axes(q))" "is_some_and(|_| false)"
 # without this a propagation does not end
 JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
 try Guidance $m "if self.guide.is_some() { return None; }" ""
