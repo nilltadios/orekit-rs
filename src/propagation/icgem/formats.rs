@@ -1,5 +1,5 @@
 //! Gravity field files in the SHM format of GFZ, the GRGS format, and those of the EGM and SHA models.
-use super::{index, number, GravityFile, Term, Varying};
+use super::{blank, index, number, wanted, words, GravityFile, Term, Varying};
 use crate::propagation::normalization::factors;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
 
@@ -26,8 +26,7 @@ struct Table { degree: usize, order: usize, plain: bool, values: Vec<[f64; 2]>, 
 impl Table {
     fn new(degree: usize, order: usize) -> Self { Self { degree, order: order.min(degree), plain: false, values: vec![[f64::NAN; 2]; index(degree + 1, 0)], drifts: Vec::new(), reference: None } }
 
-    /// Whether to read a coefficient; nothing if there is no such one.
-    fn wants(&self, n: usize, m: usize) -> Option<bool> { (m <= n).then_some(n <= self.degree && m <= self.order) }
+    fn wanted(&self, n: i32, m: i32) -> Option<(usize, usize)> { wanted(n, m, self.degree, self.order) }
 
     /// Adds a coefficient or its drift, which must be wanted.
     fn add(&mut self, n: usize, m: usize, cs: [f64; 2], drift: bool) -> Option<()> {
@@ -81,18 +80,17 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
     if !first.starts_with("FIRST ") || first.get(49..56) != Some("SHM    ") { return Err("not a gravity field file in SHM format".into()); }
     let (mut constants, mut table) = (None, None);
     for (n, line) in lines.filter(|l| l.1.len() >= 6) {
-        let tab: Vec<&str> = if line.starts_with(char::is_whitespace) { continue } else { line.split_whitespace().collect() };
+        let tab: Vec<&str> = if line.starts_with(blank) { continue } else { words(line) };
         let mut read = || -> Option<()> {
             match tab[0] {
                 "EARTH" => constants = Some((number(tab.get(1)?)?, number(tab.get(2)?)?)),
                 "SHM" => {
                     if table.is_some() { return None; }
-                    table = Some(Table { plain: !line.to_lowercase().contains("fully normalized"), ..Table::new(degree.min(tab.get(1)?.parse().ok()?), order) });
+                    table = Some(Table { plain: !line.to_lowercase().contains("fully normalized"), ..Table::new(degree.min(tab.get(1)?.parse::<i32>().ok()?.try_into().ok()?), order) });
                 }
                 "GRCOF2" | "GRCOEF" | "GRDOTA" => {
                     let (table, drift) = (table.as_mut()?, tab[0] == "GRDOTA");
-                    let (n, m) = (tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?);
-                    if !table.wants(n, m)? { return Some(()); }
+                    let Some((n, m)) = table.wanted(tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?) else { return Some(()) };
                     table.add(n, m, [number(tab.get(3)?)?, number(tab.get(4)?)?], drift)?;
                     if drift {
                         let part = |a, b| tab.get(7)?.get(a..b)?.parse::<i32>().ok();
@@ -122,21 +120,19 @@ fn real(text: &str) -> Option<(f64, &str)> {
     Some((number(own).filter(|_| well_formed)?, rest))
 }
 
-/// What Orekit takes for a blank in files in GRGS and SHA format.
-fn blank(c: char) -> bool { c.is_ascii() && c.is_whitespace() }
-
-fn words(line: &str) -> Vec<&str> { line.split(blank).filter(|word| !word.is_empty()).collect() }
-
 /// A number without a sign.
-fn count<T: std::str::FromStr>(text: &str) -> Option<T> { text.parse().ok().filter(|_| text.bytes().all(|c| c.is_ascii_digit())) }
+fn count(text: &str) -> Option<i32> { text.parse().ok().filter(|_| text.bytes().all(|c| c.is_ascii_digit())) }
 
 fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, order: usize) -> Outcome<GravityFile> {
     let (mut constants, mut reference, mut table) = ((f64::NAN, f64::NAN), None, None);
     for (n, line) in lines {
+        let words = || words(line);
         let mut read = || -> Option<()> {
+            // only one more column than these nine words
+            if n == 6 && words().len() > 10 { return None; }
             match n {
                 1 => line.trim_start_matches(blank).starts_with("FIELD - ").then_some(())?,
-                2 => (line.starts_with(blank) && words(line) == ["AE", "1/F", "GM", "OMEGA"]).then_some(())?,
+                2 => (line.starts_with(blank) && words() == ["AE", "1/F", "GM", "OMEGA"]).then_some(())?,
                 3 => {
                     let (radius, rest) = real(line)?;
                     let (mu, rest) = real(real(rest)?.1)?;
@@ -144,34 +140,29 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, order:
                     constants = (mu, radius);
                 }
                 4 => {
-                    let ["REFERENCE", "DATE", ":", year] = words(line)[..] else { return None };
+                    let ["REFERENCE", "DATE", ":", year] = words()[..] else { return None };
                     let (year, zeros) = year.split_once('.')?;
                     if zeros.is_empty() || zeros.bytes().any(|c| c != b'0') { return None; }
                     reference = Some(noon(count(year)?, 1, 1)?);
                 }
                 5 => {
-                    let words = words(line);
+                    let words = words();
                     let ["MAXIMAL", "DEGREE", ":", found, ..] = words[..] else { return None };
                     // something must follow, if only a blank
                     if words.len() == 4 && !line.ends_with(blank) { return None; }
-                    table = Some(Table { reference, ..Table::new(degree.min(count(found)?), order) });
+                    table = Some(Table { reference, ..Table::new(degree.min(count(found)? as usize), order) });
                 }
-                6 => {
-                    // any blanks between the columns, but one space within a name
-                    let (names, words) = (["L", "M", "DOT", "CBAR", "SBAR", "SIGMA", "C", "SIGMA", "S", "LIB"], words(line));
-                    let spaced = ["SIGMA C", "SIGMA S"].iter().all(|name| line.contains(name));
-                    (spaced && (words == names || words == names[..9])).then_some(())?
-                }
+                6 => (words().join(" ").trim_end_matches(" LIB") == "L M DOT CBAR SBAR SIGMA C SIGMA S" && ["SIGMA C", "SIGMA S"].iter().all(|s| line.contains(s))).then_some(())?,
                 _ => {
-                    let (at, dot) = (|a, b| count::<usize>(line.get(a..b)?.trim_matches(' ')), line.get(6..9)?);
+                    let (at, dot) = (|a, b| count(line.get(a..b)?.trim_matches(' ')), line.get(6..9)?);
                     if dot != "DOT" && dot != "   " { return None; }
                     let (c, rest) = real(&line[9..])?;
                     let (s, rest) = real(rest)?;
                     // two uncertainties, and maybe a number
                     let rest = real(real(rest)?.1)?.1;
                     if !rest.is_empty() && !rest.starts_with(blank) || !rest.trim_matches(blank).bytes().all(|c| c.is_ascii_digit()) { return None; }
-                    let (table, n, m) = (table.as_mut()?, at(0, 3)?, at(3, 6)?);
-                    if table.wants(n, m)? { table.add(n, m, [c, s], dot == "DOT")?; }
+                    let table = table.as_mut()?;
+                    if let Some((n, m)) = table.wanted(at(0, 3)?, at(3, 6)?) { table.add(n, m, [c, s], dot == "DOT")?; }
                 }
             }
             Some(())
@@ -184,12 +175,14 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, order:
 fn egm<'a>(lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, order: usize) -> Outcome<Table> {
     let mut rows: Vec<(usize, usize, [f64; 2])> = Vec::new();
     for (n, line) in lines.filter(|l| l.1.len() >= 15) {
-        let tab: Vec<&str> = line.split_whitespace().collect();
         let mut read = || {
-            let [n, m, c, s, _, _] = tab[..] else { return None };
-            let (n, m) = (n.parse().ok()?, m.parse().ok()?);
+            let [n, m, c, s, _, _] = words(line)[..] else { return None };
+            let [n, m] = [n, m].map(|x| x.parse::<i32>().ok().and_then(|x| usize::try_from(x).ok()));
+            let (n, m) = (n?, m?);
+            if n > degree || m > order { return Some(()); }
+            // Orekit makes room for such a coefficient until there is no memory left
             if m > n { return None; }
-            if n <= degree && m <= order { rows.push((n, m, [number(c)?, number(s)?])); }
+            rows.push((n, m, [number(c)?, number(s)?]));
             Some(())
         };
         read().ok_or_else(|| cannot_read(n, line))?;
@@ -207,16 +200,17 @@ fn sha<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, degree: usize, ord
     let value = |t: &str| real(t).filter(|(_, rest)| rest.is_empty() && !t.contains(['d', 'D'])).map(|v| v.0);
     let read = || {
         let [mu, radius, found, orders] = words(header)[..] else { return None };
-        Some((value(mu)?, value(radius)?, count::<usize>(found)?, count::<usize>(orders)?))
+        Some((value(mu)?, value(radius)?, count(found)? as usize, count(orders)? as usize))
     };
+    // Orekit reads an order one above the degree, and fails with larger ones
     let (mu, radius, found, orders) = read().filter(|r| r.2 > 0 && r.2 <= LARGEST && r.3 > 0 && r.3 <= r.2 + 1).ok_or_else(|| cannot_read(n, header))?;
     let mut table = Table::new(found, orders);
     for (n, m, c) in [(0, 0, 1.0), (1, 0, 0.0), (1, 1, 0.0)] { table.add(n, m, [c, 0.0], false); }
     for (n, line) in lines {
         let mut read = || {
             let [n, m, c, s, error_c, error_s] = words(line)[..] else { return None };
-            let (n, m) = (count(n)?, count(m)?);
-            if value(error_c).and(value(error_s)).is_none() || !table.wants(n, m)? { return None; }
+            let (n, m) = table.wanted(count(n)?, count(m)?)?;
+            value(error_c).and(value(error_s))?;
             table.add(n, m, [value(c)?, value(s)?], false)
         };
         read().ok_or_else(|| cannot_read(n, line))?;

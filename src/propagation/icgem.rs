@@ -30,6 +30,17 @@ impl Term {
 
 fn index(n: usize, m: usize) -> usize { n * (n + 1) / 2 + m }
 
+/// What Java takes for a blank.
+fn blank(c: char) -> bool { c.is_ascii() && c.is_whitespace() }
+
+fn words(line: &str) -> Vec<&str> { line.split(blank).filter(|word| !word.is_empty()).collect() }
+
+/// Degree and order of a coefficient that is wanted. Orekit skips all others without a message, also those that do not exist.
+fn wanted(n: i32, m: i32, degree: usize, order: usize) -> Option<(usize, usize)> {
+    let (n, m) = (usize::try_from(n).ok()?, usize::try_from(m).ok()?);
+    (m <= n && n <= degree && m <= order).then_some((n, m))
+}
+
 fn number(s: &str) -> Option<f64> { s.replace(['D', 'd'], "E").parse().ok() }
 
 /// yyyymmdd (meaning noon) or yyyymmdd.hhmm, in terrestrial time.
@@ -53,7 +64,7 @@ impl GravityFile {
         for (i, line) in text.split(|&b| b == b'\n').enumerate() {
             // headers may hold names in any encoding
             let line = String::from_utf8_lossy(line);
-            let tab: Vec<&str> = line.split_whitespace().collect();
+            let tab = words(&line);
             let Some(&key) = tab.first() else { continue };
             let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, &mut slots) } else {
                 match key {
@@ -88,7 +99,7 @@ impl GravityFile {
             "norm" if value != "fully_normalized" => return None,
             "radius" => self.radius = number(value)?,
             "max_degree" => {
-                self.degree = self.degree.min(value.parse().ok()?);
+                self.degree = self.degree.min(value.parse::<i32>().ok()?.try_into().ok()?);
                 self.order = self.order.min(self.degree);
                 self.constant = vec![[f64::NAN; 2]; index(self.degree + 1, 0)];
                 *slots = vec![usize::MAX; self.constant.len()];
@@ -103,9 +114,8 @@ impl GravityFile {
     }
 
     fn coefficient(&mut self, tab: &[&str], version: f64, sigmas: usize, slots: &mut [usize], rates: &mut Vec<f64>) -> Option<()> {
-        let (n, m): (usize, usize) = (tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?);
-        if n > self.degree || m > self.order { return Some(()); }
-        if m > n || slots.is_empty() { return None; }
+        let Some((n, m)) = wanted(tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?, self.degree, self.order) else { return Some(()) };
+        if slots.is_empty() { return None; }
         let i = index(n, m);
         let cs = [number(tab.get(3)?)?, number(tab.get(4)?)?];
         if tab[0] == "gfc" {
@@ -149,11 +159,14 @@ impl GravityFile {
         Some(())
     }
 
-    /// (C, S) by degree and order as they are at `date`, or an error if the file does not cover it.
+    /// (C, S) by degree and order as they are at `date`, or an error if the file does not cover it. As in Orekit, a coefficient without a value then is zero
+    /// if others have one.
     pub fn at(&self, date: Epoch) -> Result<impl Fn(usize, usize) -> [f64; 2] + use<>, String> {
         let mut now = self.constant.clone();
+        let missing = |(_, v): &(usize, Varying)| !v.base.iter().any(|t| t.holds(date));
+        if !self.varying.is_empty() && self.varying.iter().all(missing) { return Err("the gravity field file does not cover this date".into()); }
         for (i, v) in &self.varying {
-            let base = v.base.iter().find(|t| t.holds(date)).ok_or("the gravity field file does not cover this date")?;
+            let Some(base) = v.base.iter().find(|t| t.holds(date)) else { continue };
             let since = |t: &Term| date.since(t.reference.or(base.reference).unwrap());
             let mut cs = base.cs;
             // a later trend replaces an earlier one

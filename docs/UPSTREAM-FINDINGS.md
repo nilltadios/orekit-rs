@@ -86,6 +86,7 @@ F320 is about attitude laws in propagations with forces: the port copies it.
 F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
+NEW-1 and NEW-2 are about gravity files: the port copies both, but refuses the EGM files of NEW-1.
 
 ## Affects results
 
@@ -462,6 +463,15 @@ in orekit-data, is in the older 1.0 format and is not affected.
 
 **F10. Dates outside every interval of an ICGEM 2.0 file end in a `NullPointerException`** from
 `PiecewiseSphericalHarmonics.onDate(...).getRawCnm`, with nothing that points to the date or the file.
+
+**NEW-1. Gravity file readers skip coefficients that cannot exist, without a message.** If a line gives C31 as C13, `GRGSFormatReader`,
+`SHMFormatReader` and `ICGEMFormatReader` ignore it, because `Flattener.withinRange` is also false for an order above the degree. The last two
+ignore negative degrees and orders as well. C31 is then 0 if missing coefficients are allowed; otherwise the error is that C31 is missing, and
+says nothing of the line. `EGMFormatReader` ends in an `OutOfMemoryError` for such a line (with 2 GB): it doubles the size of its tables until the coefficient fits,
+which it never does.
+
+**NEW-2. A coefficient of an ICGEM 2.0 gravity file is 0 at dates for which only other coefficients have values.** With C20 given from 2000 to 2005 and
+C30 from 2000 to 2010, C20 is -4.8e-4 in 2004 and 0 in 2006, without a message. If no coefficient has a value, the same request ends in an exception (F10).
 
 **F11. Monthly space weather predictions are held constant instead of interpolated.**
 `CssiSpaceWeatherData` interpolates after the "last daily predicted date", since only monthly values exist there. The
