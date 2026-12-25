@@ -900,6 +900,30 @@ public final class EventParity {
         return new Asked("extreme separation", w, both, Response.CONTINUE);
     }
 
+    /** A short interval starting at a check. The shift by the threshold rounds up to the next attosecond. */
+    static void closeDates(Tools t, Count n) throws Exception {
+        var s = satellite(new SplittableRandom(17), Motion.KEPLER, null, epoch);
+        double threshold = 1.0000000000006e-6;
+        var settings = new EventDetectionSettings(300, threshold, 100);
+        for (int direction : new int[] {-1, 1}) {
+            var end = epoch.shiftedBy(direction * 600);
+            var w = new World(null, s, List.of(), List.of(), epoch, end, settings, Interval.constant(300));
+            var first = epoch.shiftedBy(direction * 300);
+            var date = new Both(h -> new SingleDateDetector(new SingleDateEventFunction(first), settings, h), Measure.date(first));
+            var at = new Asked("date", w, date, Response.CONTINUE);
+            for (double width : new double[] {threshold, 2 * threshold, 300}) {
+                var second = first.shiftedBy(direction * width);
+                var a = direction > 0 ? first : second;
+                var b = direction > 0 ? second : first;
+                var interval = new Both(h -> new TimeIntervalDetector(settings, h, TimeInterval.of(a, b)), Measure.between(a, b));
+                var between = new Asked("time interval", w, interval, Response.CONTINUE);
+                for (var all : List.of(List.of(between), List.of(at, between), List.of(between, at), List.of(at, at, between))) {
+                    check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), all, epoch, end), n, "interval of " + width);
+                }
+            }
+        }
+    }
+
     /** The decreasing crossing is half a microsecond before the first check. An increasing filter must hide it. */
     static void justBeforeCheck(Tools t, Count n) throws Exception {
         var s = satellite(new SplittableRandom(7), Motion.KEPLER, null, epoch);
@@ -964,6 +988,7 @@ public final class EventParity {
                 if (Stream.of(only.split(",", -1)).noneMatch(kind::startsWith)) continue;
                 if (Boolean.getBoolean("samples") || args.length > 3 && args[3].equals("samples")) { bad += samples(t, kind, cases, series); continue; }
                 Count n = new Count();
+                if (kind.equals("time interval") && ONE < 0) closeDates(t, n);
                 if (kind.equals("one direction") && ONE < 0) justBeforeCheck(t, n);
                 long began = System.nanoTime();
                 IntStream.range(ONE < 0 ? 0 : ONE, ONE < 0 ? cases : ONE + 1).parallel().forEach(i -> {
