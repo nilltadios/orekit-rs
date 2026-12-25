@@ -8,7 +8,7 @@ use crate::math::Vector3;
 use crate::time::Epoch;
 
 /// For orbits whose eccentricity is about that of the first one, which decides how many terms count.
-pub struct Zonal<'a> { field: Field<'a>, v: Vec<Vec<f64>>, powers: usize, hansen: Vec<hansen::Zonal> }
+pub struct Zonal<'a> { pub(super) field: Field<'a>, v: Vec<Vec<f64>>, powers: usize, hansen: Vec<hansen::Zonal> }
 
 /// The averaged potential and its derivatives.
 struct Potential<T> { value: T, a: T, k: T, h: T, alpha: T, beta: T, gamma: T }

@@ -4171,6 +4171,64 @@ public final class UpstreamFindings {
         }
     }
 
+    /** J2 alone in DSST from mean elements to osculating ones. */
+    private static DSSTPropagator withJ2(double[] mean, AbsoluteDate start) {
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        Frame gcrf = FramesFactory.getGCRF();
+        var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(3600), PropagationType.OSCULATING);
+        p.addForceModel(new DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(6378137, mu, TideSystem.UNKNOWN, new double[][] {{1}, {0}, {-1.0826e-3}}, new double[][] {{0}, {0}, {0}})));
+        p.setInitialState(new SpacecraftState(new EquinoctialOrbit(mean[0], mean[1], mean[2], mean[3], mean[4], mean[5], PositionAngleType.MEAN, gcrf, start, mu)), PropagationType.MEAN);
+        return p;
+    }
+
+    /** Derivatives of osculating elements in DSST, against differences. */
+    static void osculatingDerivatives() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH, end = start.shiftedBy(86400);
+        double[] mean = {7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0};
+        var p = withJ2(mean, start);
+        var harvester = (org.orekit.propagation.semianalytical.dsst.DSSTHarvester) p.setupMatricesComputation("stm", null, null);
+        SpacecraftState last = p.propagate(end);
+        // the mean state at the end, whose terms the harvester needs
+        SpacecraftState there = DSSTPropagator.computeMeanState(last, p.getAttitudeProvider(), p.getAllForceModels());
+        harvester.initializeFieldShortPeriodTerms(there);
+        harvester.updateFieldShortPeriodTerms(there);
+        harvester.setReferenceState(there);
+        RealMatrix given = harvester.getStateTransitionMatrix(last), whole = harvester.getB2(last).add(harvester.getB1().multiply(harvester.getB2(last)));
+        double[] worst = new double[2];
+        for (int k = 0; k < 6; k++) {
+            double step = k == 0 ? 10 : 1e-6;
+            double[][] moved = new double[2][6];
+            for (int side = 0; side < 2; side++) {
+                double[] other = mean.clone();
+                other[k] += side == 0 ? -step : step;
+                OrbitParamsType.EQUINOCTIAL.mapOrbitToArray(withJ2(other, start).propagate(end).getOrbit(), PositionAngleType.MEAN, moved[side], null);
+            }
+            for (int i = 0; i < 6; i++) {
+                double real = (moved[1][i] - moved[0][i]) / (2 * step), size = (i == 0 ? mean[0] : 1) / (k == 0 ? mean[0] : 1);
+                worst[0] = Math.max(worst[0], Math.abs(given.getEntry(i, k) - real) / size);
+                worst[1] = Math.max(worst[1], Math.abs(whole.getEntry(i, k) - real) / size);
+            }
+        }
+        System.out.printf("NEW-1 osculating elements of DSST after a day: getStateTransitionMatrix is off by up to %.2g, B2 + B1 B2 by %.2g%n", worst[0], worst[1]);
+    }
+
+    /** Osculating states in DSST after an event that changes nothing. */
+    static void termsAfterEvents() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        for (double days : new double[] {0.9, 2, 5, 8}) {
+            Vector3D[] at = new Vector3D[2];
+            for (int k = 0; k < 2; k++) {
+                var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(43200), PropagationType.OSCULATING);
+                p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody(CelestialBodyFactory.getMoon(), mu));
+                p.setInitialState(new SpacecraftState(new EquinoctialOrbit(4.2164e7, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu)), PropagationType.MEAN);
+                if (k == 1) p.addEventDetector(new ImpulseManeuver(new DateDetector(start.shiftedBy(86400)), Vector3D.ZERO, 300));
+                at[k] = p.propagate(start.shiftedBy(days * 86400)).getPosition();
+            }
+            System.out.printf("NEW-2 geostationary satellite and Moon in DSST, osculating, impulse of 0 m/s after a day: %.1f days after the start it is %.3g m from where it is without%n", days, at[1].distance(at[0]));
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4180,6 +4238,8 @@ public final class UpstreamFindings {
         separately("damagedArrays");
         infiniteStages();
         lessCommonForces();
+        osculatingDerivatives();
+        termsAfterEvents();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();

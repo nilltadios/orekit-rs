@@ -5,6 +5,7 @@ import java.util.function.Function;
 import java.util.stream.*;
 import org.hipparchus.analysis.differentiation.Gradient;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
+import org.hipparchus.ode.DenseOutputModel;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.bodies.*;
@@ -66,7 +67,7 @@ public final class MeanPartialsParity {
         return which == 0 ? all : which == 1 ? List.of() : List.of(all.get(r.nextInt(all.size())));
     }
 
-    /** Matrices from one start to 6 dates and the end, by propagation from mean or osculating elements. */
+    /** Matrices from one start to 6 dates and the end, by propagation from and to mean or osculating elements. */
     static long propagations(RustContext ctx, Settings set, String name, Function<Job, List<DSSTForceModel>> models, AbsoluteDate date, int n, SplittableRandom r) {
         record Case(Job job, List<AbsoluteDate> dates, List<String> parameters, Settings set) { }
         List<Case> cases = new ArrayList<>();
@@ -76,14 +77,18 @@ public final class MeanPartialsParity {
             double[][] tolerances = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
             Job job = MeanElementsParity.job(r, m, span, tolerances, name);
             cases.add(new Case(job, DoubleStream.concat(DoubleStream.of(0), r.doubles(5).sorted()).mapToObj(x -> m.date().shiftedBy(x * span)).toList(), parameters(models.apply(job), i % 3, r),
-                set.elements(i % 4 == 3 ? PropagationType.OSCULATING : PropagationType.MEAN, PropagationType.MEAN)));
+                set.elements(i % 4 > 1 ? PropagationType.OSCULATING : PropagationType.MEAN, i % 2 == 0 ? PropagationType.OSCULATING : PropagationType.MEAN)));
         }
         double[][][][] want = new double[n][7][6][];
         IntStream.range(0, n).parallel().forEach(i -> {
             Case c = cases.get(i);
             Job j = c.job;
             try {
-                var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]), PropagationType.MEAN);
+                var integrator = new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]);
+                // the mean elements, which Orekit does not give from a propagation to osculating ones
+                var mean = new DenseOutputModel();
+                integrator.addStepHandler(mean);
+                var p = new DSSTPropagator(integrator, c.set.wanted());
                 for (var m : models.apply(j)) if (!(m instanceof DSSTNewtonianAttraction)) p.addForceModel(m);
                 p.setInitialState(new SpacecraftState(MeanElementsParity.orbit(j.start())).withMass(j.start().mass()), c.set.given());
                 // among them the central attraction, which the propagator adds only now
@@ -95,11 +100,19 @@ public final class MeanPartialsParity {
                 for (int k = 0; k < 7; k++) {
                     var s = k == 6 ? last : ephemeris.propagate(c.dates.get(k));
                     double[] elements = MeanElementsParity.elements(s.getOrbit());
+                    if (c.set.wanted() == PropagationType.OSCULATING) {
+                        double[] y = mean.getInterpolatedState(k == 6 ? mean.getFinalTime() : s.getDate().durationFrom(j.start().date())).getPrimaryState();
+                        var here = new SpacecraftState(MeanElementsParity.orbit(new Mean(s.getDate(), y, y[6]))).withMass(y[6]);
+                        harvester.initializeFieldShortPeriodTerms(here);
+                        harvester.updateFieldShortPeriodTerms(here);
+                        harvester.setReferenceState(here);
+                    }
                     var matrix = harvester.getStateTransitionMatrix(s);
                     var columns = harvester.getParametersJacobian(s);
                     for (int l = 0; l < 6; l++) want[i][k][l] = EstimationParity.join(new double[] {elements[l]}, matrix.getRow(l), columns == null ? new double[0] : columns.getRow(l));
+                    if (c.set.wanted() == PropagationType.OSCULATING) for (int l = 0; l < 6; l++) want[i][k][l] = EstimationParity.join(want[i][k][l], harvester.getB1().getRow(l), columns == null ? new double[0] : harvester.getB4().getRow(l));
                 }
-            } catch (RuntimeException e) { for (double[][] w : want[i]) for (int l = 0; l < 6; l++) Arrays.fill(w[l] = new double[7 + c.parameters.size()], Double.NaN); }
+            } catch (RuntimeException e) { for (double[][] w : want[i]) for (int l = 0; l < 6; l++) Arrays.fill(w[l] = new double[1 + (6 + c.parameters.size()) * (c.set.wanted() == PropagationType.OSCULATING ? 2 : 1)], Double.NaN); }
         });
         long bad = 0, failed = 0;
         for (int i = 0; i < n; i++) {
@@ -108,7 +121,8 @@ public final class MeanPartialsParity {
             if (Double.isNaN(want[i][6][0][0])) failed++;
             String where = null;
             for (int k = 0; k < 7; k++) for (int l = 0; l < 6; l++) {
-                double[] rust = EstimationParity.join(new double[] {(k == 6 ? got.result().last()[0] : got.result().sampled()[0][k])[l]}, (k == 6 ? got.last()[0] : got.sampled()[0][k])[l]);
+                double[][] own = k == 6 ? got.last()[0] : got.sampled()[0][k], terms = got.terms() == null ? null : k == 6 ? got.terms().last()[0] : got.terms().sampled()[0][k];
+                double[] rust = EstimationParity.join(new double[] {(k == 6 ? got.result().last()[0] : got.result().sampled()[0][k])[l]}, (terms == null ? own : RustMeanElements.added(own, terms))[l], terms == null ? new double[0] : terms[l]);
                 for (int m = 0; m < rust.length; m++) if (!MathParity.same(want[i][k][l][m], rust[m])) { bad++; if (where == null) where = "output " + k + ", element " + l + ", value " + m + ": java " + want[i][k][l][m] + ", rust " + rust[m]; }
             }
             if (where != null) System.out.println("  " + c.parameters + " " + where);
@@ -173,7 +187,7 @@ public final class MeanPartialsParity {
         try (RustContext ctx = new RustContext(data);
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400))) {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, body);
-            for (String name : List.of("two bodies", "zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20", "sunlight", "Harris-Priester drag", "all 8x8", "all 2x2 with planets")) {
+            for (String name : List.of("two bodies", "zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20", "sunlight", "Harris-Priester drag", "all 8x8", "all 2x2 with planets", "all 4x4 of other attraction")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(name::contains)) continue;
                 compared = true;
                 var world = new MeanElementsParity.World(date, body, earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);

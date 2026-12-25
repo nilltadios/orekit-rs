@@ -155,18 +155,31 @@ public final class RustMeanElements {
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    /** Mean elements, and their derivatives with respect to those at the start and to the parameters, at the end and, by satellite and date, between. */
-    public record Changes(Result result, double[][][] last, double[][][][] sampled) { }
+    /**
+     * Mean or osculating elements, and derivatives of the mean ones with respect to those at the start and to the parameters, at the end and, by satellite and date, between.
+     * @param terms the same for the derivatives of the short-period terms with respect to the mean elements at the same date and to the parameters, or null for mean elements
+     */
+    public record Changes(Result result, double[][][] last, double[][][][] sampled, Changes terms) { }
 
-    /** As {@link #propagate} to mean elements, with derivatives. */
+    /** The derivatives of osculating elements as {@code DSSTHarvester} gives them: the sum of those of the mean elements and of the terms. */
+    public static double[][] added(double[][] mean, double[][] terms) {
+        return IntStream.range(0, 6).mapToObj(i -> IntStream.range(0, mean[i].length).mapToDouble(k -> mean[i][k] + terms[i][k]).toArray()).toArray(double[][]::new);
+    }
+
+    /** As {@link #propagate}, with derivatives. */
     public static Changes propagate(RustContext c, Settings set, List<Job> jobs, List<AbsoluteDate> dates, List<String> parameters) {
-        int n = jobs.size(), m = dates.size(), count = parameters.size();
+        int n = jobs.size(), m = dates.size(), count = parameters.size(), kinds = set.wanted == PropagationType.OSCULATING ? 2 : 1;
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment all = writeJobs(arena, jobs), out = arena.allocate(56L * n * m, 8), last = arena.allocate(JAVA_DOUBLE, (long) n * (36 + 6 * count)), partials = arena.allocate(JAVA_DOUBLE, (long) n * m * (36 + 6 * count));
+            MemorySegment all = writeJobs(arena, jobs), out = arena.allocate(56L * n * m, 8), last = arena.allocate(JAVA_DOUBLE, (long) kinds * n * (36 + 6 * count)), partials = arena.allocate(JAVA_DOUBLE, (long) kinds * n * m * (36 + 6 * count));
             long failed = (long) PROPAGATE_PARTIALS.invokeExact(c.handle, set.write(arena), (long) n, all, (long) m, RustTles.epochs(arena, dates), out, (long) count, parameters(arena, parameters), last, partials);
             if (failed < 0) throw new IllegalArgumentException("parameters " + parameters);
-            return new Changes(result(all, out, n, m), IntStream.range(0, n).mapToObj(i -> matrix(last, i, count)).toArray(double[][][]::new),
-                IntStream.range(0, n).mapToObj(i -> IntStream.range(0, m).mapToObj(k -> matrix(partials, (long) i * m + k, count)).toArray(double[][][]::new)).toArray(double[][][][]::new));
+            Changes changes = null;
+            for (int kind = kinds - 1; kind >= 0; kind--) {
+                int own = kind;
+                changes = new Changes(result(all, out, n, m), IntStream.range(0, n).mapToObj(i -> matrix(last, (long) kinds * i + own, count)).toArray(double[][][]::new),
+                    IntStream.range(0, n).mapToObj(i -> IntStream.range(0, m).mapToObj(k -> matrix(partials, kinds * ((long) i * m + k) + own, count)).toArray(double[][][]::new)).toArray(double[][][][]::new), changes);
+            }
+            return changes;
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 

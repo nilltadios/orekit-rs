@@ -20,10 +20,12 @@ impl Harmonics {
 }
 
 /// A field with its coefficients at the date that was asked for last.
-pub(super) struct Field<'a> { now: Cow<'a, Harmonics>, date: Option<Epoch> }
+pub(super) struct Field<'a> { now: Cow<'a, Harmonics>, date: Option<Epoch>,
+    /// Whether the file has none for that date.
+    pub outside: bool }
 
 impl<'a> Field<'a> {
-    pub fn new(field: &'a Harmonics) -> Self { Self { now: Cow::Borrowed(field), date: None } }
+    pub fn new(field: &'a Harmonics) -> Self { Self { now: Cow::Borrowed(field), date: None, outside: false } }
 
     /// The field at a date, with the coefficients of those orders that are wanted. They are not numbers outside the dates of the file.
     pub fn at(&mut self, date: Epoch, wanted: impl Fn(usize) -> bool) -> &Harmonics {
@@ -32,7 +34,8 @@ impl<'a> Field<'a> {
             let now = self.now.to_mut();
             let (degree, order) = (now.degree, now.order);
             let inside = file.varying_at(date, |n, m| n <= degree && m <= order && wanted(m), |n, m, [c, s]| (now.c[n][m], now.s[n][m]) = (c, s));
-            if inside.is_err() { for row in now.c.iter_mut().chain(&mut now.s) { row.fill(f64::NAN); } }
+            self.outside = inside.is_err();
+            if self.outside { for row in now.c.iter_mut().chain(&mut now.s) { row.fill(f64::NAN); } }
             self.date = Some(date);
         }
         &self.now

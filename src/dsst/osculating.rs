@@ -180,8 +180,6 @@ impl ChangingTerms<'_> {
 }
 
 impl<'a> ShortPeriods<'a> {
-    pub(super) fn none(earth: Option<&'a Earth>) -> Self { Self { earth, dates: Vec::new(), terms: Vec::new() } }
-
     /// Osculating elements for mean ones.
     pub(super) fn add_to(&self, date: Epoch, orbit: &Orbit, mass: f64) -> State { self.sum(date, orbit, orbit.state(mass)) }
 

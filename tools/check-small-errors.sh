@@ -61,6 +61,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
   [[ $test == MeanPartials && $1 =~ surface|push|roots ]] && cases="100 sunlight,drag"
   [[ $test == MeanPartials && $2 =~ of\(some\)|s\.rule ]] && cases="30 planets"
+  [[ $test == MeanPartials && $2 =~ forces.mu\),\ start ]] && cases="30 other attraction"
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases="2000 tesseral"
   # these show only in one of some hundred filters
@@ -73,6 +74,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEstimation && $2 =~ elements\[2\]|ellipse\(found ]] && cases="40 extended: Harris-Priester drag"
   [[ $test == MeanBatch ]] && cases=40
   [[ $test == MeanForces ]] && cases="12 trends,pieces,drifts of GRGS"
+  [[ $test == MeanForces && $1 =~ push ]] && cases="12 NRLMSISE-00 drag"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
@@ -656,6 +658,9 @@ try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[
 try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
 try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
 try MeanPartials $f "*gm, parameters), central(mu), e.position(*b, moment))); }" "*gm, parameters), T::constant(mu), e.position(*b, moment))); }"
+try MeanPartials $f "&mean.derivatives(kind, wanted[*i], y)" "&mean.derivatives(kind, end, y)"
+try MeanPartials $f "averaged.changing_terms(date, &state, parameters).partials(date, &state)" "averaged.changing_terms(date, &state, &[]).partials(date, &state)"
+try MeanPartials $f "Some(forces.mu), start, state);" "None, start, state);"
 f=src/dsst/surface.rs
 try MeanPartials $f "|| one - (beta2 + m2 * (h2 + one)))" "|| one - beta2 - m2 * (h2 + one))"
 try MeanPartials $f "|| (x.a * x.b / light.radius).inverse())" "|| T::constant(light.radius) / (x.a * x.b))"
@@ -677,7 +682,8 @@ try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
 m=src/dsst/field.rs
 try MeanForces $m "wanted(m), |n, m" "wanted(m) && n < degree, |n, m"
-try MeanForces $m "if inside.is_err()" "if false"
+try MeanForces $m "self.outside = inside.is_err();" "self.outside = false;"
+try MeanForces src/dsst/push.rs "Instant::from(push.date), p.0" "Instant::from(push.date), v.0"
 try MeanForces $m "self.date = Some(date);" "self.date.get_or_insert(date);"
 m=src/dsst/zonal.rs
 try MeanForces $m "field.at(date, |_| true);" ""

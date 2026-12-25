@@ -5,6 +5,7 @@ use crate::math::matrix::Matrix6;
 use crate::propagation::{integrate, Failure, Parameter, Steps};
 use crate::time::Epoch;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// The satellite at a date.
 pub(crate) struct Passing<'s> {
@@ -45,11 +46,11 @@ impl<'a> Averaged<'a> {
             y[..7].copy_from_slice(&state);
             self = self.again(start, &state, short).ok_or(Failure::Singular)?;
             let here = [(start, mean, y[6])];
-            let near = RefCell::new(self.short_periods(if short { &here } else { &[] }));
+            let near = Rc::new(RefCell::new(self.short_periods(if short { &here } else { &[] })));
             let osculating = |date: Epoch, y: &[f64; N]| if short { near.borrow().add_to(date, &Orbit::mean(&first(y)), y[6]) } else { first(y) };
             let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
             let span = end.since(start);
-            let mut motion = Motion { averaged: self, start, short: short.then_some(&near), parameters };
+            let mut motion = Motion { averaged: self, start, short: short.then(|| near.clone()), parameters };
             let done = integrate(&mut motion, &y, span, &wide(steps), &times, |i, y, slope| {
                 let (date, slope) = (start.shifted(times[i]), slope());
                 output(i, Passing { date, state: osculating(date, y), rates: first(&slope), changes: [y, &slope] });

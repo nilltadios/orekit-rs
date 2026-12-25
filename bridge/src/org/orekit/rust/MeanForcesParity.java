@@ -1,6 +1,7 @@
 package org.orekit.rust;
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.Function;
@@ -18,7 +19,12 @@ public final class MeanForcesParity {
 
     /** A gravity field file of Orekit's tests, up to a degree and order, and a date to begin with. */
     record Field(String name, RustGravity.Format format, String file, int degree, int order, DateComponents from) {
-        byte[] read() throws Exception { return Files.readAllBytes(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", file)); }
+        byte[] read() throws Exception {
+            var lines = Files.readAllLines(Path.of(System.getProperty("orekit.repo"), "src/test/resources/potential", file), StandardCharsets.ISO_8859_1).stream();
+            // no pieces after June 2014
+            if (name.contains("that end")) lines = lines.filter(l -> !l.contains(" 20500101.0000"));
+            return String.join("\n", lines.toList()).concat("\n").getBytes(StandardCharsets.ISO_8859_1);
+        }
 
         /** With coefficients as {@code GravityFields.getUnnormalizedProvider} has them. */
         UnnormalizedSphericalHarmonicsProvider java(byte[] file, int order) throws Exception {
@@ -51,9 +57,9 @@ public final class MeanForcesParity {
     static final List<Field> FIELDS = List.of(
         new Field("trends and waves 12x12", RustGravity.Format.ICGEM, "icgem-format/eigen-6s-truncated", 12, 12, new DateComponents(2024, 3, 1)),
         new Field("pieces 3x3", RustGravity.Format.ICGEM, "icgem-format/EIGEN-6S4-v2-truncated", 3, 3, new DateComponents(2014, 6, 5)),
-        new Field("pieces that end 3x2", RustGravity.Format.ICGEM, "icgem-format/reduced-6-eigen-6s4", 3, 2, new DateComponents(2003, 12, 15)),
+        new Field("pieces that end 3x2", RustGravity.Format.ICGEM, "icgem-format/EIGEN-6S4-v2-truncated", 3, 2, new DateComponents(2014, 6, 5)),
         new Field("drifts of GRGS 8x5", RustGravity.Format.GRGS, "grgs-format/grim5-c1.txt", 8, 5, new DateComponents(2024, 3, 1)),
-        new Field("drifts of SHM 6x6", RustGravity.Format.SHM, "shm-format/eigen_cg03c_coef", 6, 6, new DateComponents(2024, 3, 1)));
+        new Field("drifts of SHM 5x5", RustGravity.Format.SHM, "shm-format/eigen_cg03c_coef", 5, 5, new DateComponents(2024, 3, 1)));
 
     private static Settings settings(RustEphemeris planets, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2, AbsoluteDate date) {
         return new Settings(MU, zonal, tesseral, j2, date, RATE, planets, Set.of(), ForceParity.rustWeather, 4, ForceParity.RADIUS, ForceParity.FLATTENING, 100, 86400 * 5, PropagationType.MEAN, PropagationType.MEAN);

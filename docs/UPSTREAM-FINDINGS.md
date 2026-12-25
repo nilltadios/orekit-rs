@@ -1301,6 +1301,11 @@ burnt. There is no error.
 **F303. With an eccentricity of 1, `GNSSPropagator` gives a velocity that is not a number.** `GNSSOrbitalElementsFactory` allows eccentricities from 0 to 1 and takes 1 for anything larger, which fits that start far away do try. The position is then a usual one, and the
 velocity NaN, without an error. The port copies this.
 
+**NEW-1. The derivatives of osculating elements from DSST leave out how the short-period terms change with the start.** `DSSTHarvester.getStateTransitionMatrix` gives B2 + B1 and `getParametersJacobian` B3 + B4, where B2 and B3 are the
+derivatives of the mean elements at a date and B1 and B4 those of the short-period terms with respect to the mean elements at that same date and to the parameters. With respect to the elements at the start the terms change by B1 B2, and with
+respect to a parameter by B1 B3 + B4. For a satellite 1,400 km high with J2 alone, the matrix differs after a day from differences of propagated osculating elements by up to 0.14 (elements in units of the semi-major axis); B2 + B1 B2
+differs by 2e-8. At the start, where B2 is the identity, both are the same. The port gives both.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

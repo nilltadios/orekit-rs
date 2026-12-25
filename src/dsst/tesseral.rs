@@ -15,7 +15,7 @@ use std::f64::consts::TAU;
 /// For orbits of about the size and shape of the first one, which decide what is in resonance and how many terms count. Results are not
 /// numbers if the degree is too high for exact fractions.
 pub struct Tesseral<'a> {
-    field: Field<'a>,
+    pub(super) field: Field<'a>,
     /// Turning rate of the Earth (rad/s).
     rate: f64,
     e_powers: i32,
