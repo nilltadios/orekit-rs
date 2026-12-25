@@ -7,7 +7,7 @@ use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, S
 use crate::time::Epoch;
 
 /// Detectors that look for events, and for each of them what happens where it would stop the propagation, which goes on then; `None` lets it stop.
-/// They see states of the kind that is wanted. As in Orekit, the short-period terms are no longer updated once an event has changed an osculating state (NEW-2 in
+/// They see states of the kind that is wanted. As in Orekit, the short-period terms are no longer updated once an event has changed an osculating state (F342 in
 /// docs/UPSTREAM-FINDINGS.md).
 pub struct Watched<'w, 'a> { pub watching: &'w mut Watching<'a>, pub effects: &'w [Option<Effect>] }
 

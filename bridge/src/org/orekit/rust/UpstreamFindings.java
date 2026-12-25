@@ -4558,7 +4558,7 @@ public final class UpstreamFindings {
                 worst[1] = Math.max(worst[1], Math.abs(whole.getEntry(i, k) - real) / size);
             }
         }
-        System.out.printf("NEW-1 osculating elements of DSST after a day: getStateTransitionMatrix is off by up to %.2g, B2 + B1 B2 by %.2g%n", worst[0], worst[1]);
+        System.out.printf("F341 osculating elements of DSST after a day: getStateTransitionMatrix is off by up to %.2g, B2 + B1 B2 by %.2g%n", worst[0], worst[1]);
     }
 
     /** Osculating states in DSST after an event that changes nothing. */
@@ -4574,7 +4574,7 @@ public final class UpstreamFindings {
                 if (k == 1) p.addEventDetector(new ImpulseManeuver(new DateDetector(start.shiftedBy(86400)), Vector3D.ZERO, 300));
                 at[k] = p.propagate(start.shiftedBy(days * 86400)).getPosition();
             }
-            System.out.printf("NEW-2 geostationary satellite and Moon in DSST, osculating, impulse of 0 m/s after a day: %.1f days after the start it is %.3g m from where it is without%n", days, at[1].distance(at[0]));
+            System.out.printf("F342 geostationary satellite and Moon in DSST, osculating, impulse of 0 m/s after a day: %.1f days after the start it is %.3g m from where it is without%n", days, at[1].distance(at[0]));
         }
     }
 
@@ -4590,7 +4590,7 @@ public final class UpstreamFindings {
             p.addEventDetector(new ImpulseManeuver(new DateDetector(start.shiftedBy(3600)), new Vector3D(speed, 0, 0), 300));
             String end;
             try { end = "semi-major axis after a day " + p.propagate(start.shiftedBy(86400)).getOrbit().getA() + " m"; } catch (RuntimeException e) { end = e.toString(); }
-            System.out.printf("NEW-3 geostationary satellite and gravity 4x4 in DSST, %s, impulse of %.0f m/s after an hour: %s%n", type, speed, end);
+            System.out.printf("F343 geostationary satellite and gravity 4x4 in DSST, %s, impulse of %.0f m/s after an hour: %s%n", type, speed, end);
         }
     }
 
