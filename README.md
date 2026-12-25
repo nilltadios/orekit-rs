@@ -297,6 +297,9 @@ satellites by `EventBench`, those of CCSDS messages (the best of at least ten ru
 because it evaluates 1,312 nutation terms at every date it needs. Searches for events look for sign changes with interpolated frames and compute exact ones only around
 events and where a sign is in doubt, which gives the same bits. Use `fast` unless matching bits matter.
 
+Orbits with derivatives (on a shared Xeon, 1 thread, printed by `FieldOrbitParity`): everything the comparison asks of one orbit, with its conversions, shifts and Jacobians, takes 166 us in Orekit and 20 us in Rust without parameters, 345 and
+98 us with six, 640 and 296 us with twenty; interpolation between four orbits 39 and 10 us with six.
+
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 
 The observations of that day take 82 MB as Java objects and 18 MB in Rust, the clocks 29 and 8 MB (heap after garbage collection against

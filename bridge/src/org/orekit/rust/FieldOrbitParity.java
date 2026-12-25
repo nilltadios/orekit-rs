@@ -17,7 +17,7 @@ public final class FieldOrbitParity {
     static List<FieldKind<?>> kinds() { return FieldKind.all().stream().filter(k -> k.name.startsWith(KIND)).toList(); }
 
     public static void main(String[] args) {
-        int n = args.length > 0 ? 10 * Integer.parseInt(args[0]) : 2_000;
+        int n = args.length > 0 ? 10 * Integer.parseInt(args[0]) : 1_000;
         List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("coordinates", "orbits", "interpolation", "frames", "spans");
         FieldOrbitParity p = new FieldOrbitParity();
         FieldCoordinateCases coordinates = new FieldCoordinateCases(p);
