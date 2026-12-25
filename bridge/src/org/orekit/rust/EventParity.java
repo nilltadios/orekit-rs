@@ -402,7 +402,10 @@ public final class EventParity {
         KINDS.put("adjustable interval", w -> {
             // the comparison of the drivers has those that are refused
             Adjusted a = java.util.stream.Stream.generate(() -> adjusted(w.r, w::date, w.to.durationFrom(w.from))).filter(x -> !x.refused).findFirst().orElseThrow();
-            return new Both(h -> a.java.withDetectionSettings(w.s).withHandler(h), a.rust.now().detector().measure());
+            Measure measure = a.rust.now().detector().measure();
+            // an engine that this switches would have Orekit find derivatives by these dates, which no comparison asks for
+            for (ParameterDriver d : a.drivers()) d.setSelected(false);
+            return new Both(h -> a.java.withDetectionSettings(w.s).withHandler(h), measure);
         });
         KINDS.put("position angle", w -> {
             var type = new OrbitParamsType[] {OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL}[w.r.nextInt(3)];

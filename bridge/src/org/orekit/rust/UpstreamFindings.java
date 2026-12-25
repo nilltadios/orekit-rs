@@ -124,6 +124,32 @@ public final class UpstreamFindings {
         return times.get(2) / ((12 - 2 * Math.sqrt(6)) / 135);
     }
 
+    /** y' = -y^3 from 1, whose slope becomes infinite in a step that is much too long. */
+    static void infiniteStages() {
+        int[] ends = new int[3];
+        String first = null;
+        for (int i = 0; i < 1000; i++) {
+            double h = Math.pow(10, 0.003 * i);
+            List<Double> slopes = new ArrayList<>();
+            var integrator = new DormandPrince853Integrator(1e-9, 1e3, 1e-10, 1e-10);
+            integrator.setInitialStepSize(h);
+            try {
+                integrator.integrate(new OrdinaryDifferentialEquation() {
+                    public int getDimension() { return 1; }
+                    public double[] computeDerivatives(double t, double[] y) { double slope = -y[0] * y[0] * y[0]; slopes.add(slope); return new double[] {slope}; }
+                }, new ODEState(0, new double[] {1}), 2e3);
+                ends[0]++;
+            } catch (MathRuntimeException e) {
+                // the last 15 slopes are those of the step, after the one at its start
+                var step = slopes.subList(slopes.size() - 15, slopes.size());
+                boolean unused = step.subList(0, 11).stream().allMatch(Double::isFinite);
+                ends[unused ? 1 : 2]++;
+                if (unused && first == null) first = "first step of " + h + " s: " + e.getMessage();
+            }
+        }
+        System.out.println("F290 y' = -y^3 with 1000 different first steps: " + ends[0] + " reach the end, " + ends[1] + " stop though only slopes with weight 0 are infinite, " + ends[2] + " stop for others; " + first);
+    }
+
     /** Gravity field files in ICGEM 2.0 format, whose terms are valid between dates. */
     static void gravityFile() throws Exception {
         String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.3986004415E+15\nradius 0.6378136460E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
@@ -3984,6 +4010,7 @@ public final class UpstreamFindings {
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
         separately("damagedArrays");
+        infiniteStages();
         lessCommonForces();
         sharedSolarIndices();
         empiricalAccelerations();
