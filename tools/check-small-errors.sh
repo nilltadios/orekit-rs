@@ -97,6 +97,11 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Matrices ]] && cases=400
   [[ $test == TleMatrices ]] && cases=100
   [[ $test == GnssMatrices ]] && cases=6
+  [[ $test == GnssFit ]] && cases="3000 200"
+  # one in some hundred fits looks at such a hyperbola at the reference date alone
+  [[ $test == GnssFit && $2 == *"satellite.message.toe.date)?"* ]] && cases="1 3000"
+  # a hyperbola without a solution of Kepler's equation in one case of 20000
+  [[ $test == GnssFit && $2 == *"orbit_at(toe"* ]] && cases="14000 1"
   [[ $test == Covariance ]] && cases=60
   [[ $test == StateChange ]] && cases=1000
   [[ $test == Impulse ]] && cases=100
@@ -1760,6 +1765,36 @@ try GnssMatrices $m "[x.d[i], x.v, y.d[i], y.v]" "[x.d[i], x.v, y.d[i], x.v]"
 try GnssMatrices $m "self.chain(s, (s + s).inverse())" "self.chain(s, s.inverse())"
 m=src/analytical/partials/mod.rs
 try GnssMatrices $m "if date != last {" "if date != last || date == start.date {"
+m=src/gnss/factory.rs
+try GnssFit $m "correction(\"GnssDeltaN0Dot\", -46)" "correction(\"GnssDeltaN0Dot\", -45)"
+try GnssFit $m "of(\"GnssEccentricity\", 1.0e-8, -24" "of(\"GnssEccentricity\", 1.0e-7, -24"
+try GnssFit $m "correction(\"GnssClock0\", -26)" "correction(\"GnssClock0\", -27)"
+try GnssFit $m "[a, n, n, i, node," "[a, n, m.motion[1], i, node,"
+try GnssFit $m "self.values[k] = limited(value, least, most);" "self.values[k] = limited(value, least, f64::INFINITY);"
+try GnssFit $m "        self.references[k] = value;" "        self.references[k] = self.values[k];"
+try GnssFit $m "GnssDate::new(week, self.values[TIME], self.calendar, self.rollover)" "GnssDate::new(week, self.values[TIME], self.calendar, None)"
+try GnssFit $m "if self.message.toc.seconds.is_nan() { self.message.toc = toe; }" "self.message.toc = toe;"
+try GnssFit $m "        self.mu = orbit.mu;
+" ""
+try GnssFit $m "Some(Orbiting { message, mu: self.mu })" "Some(Orbiting::from(message))"
+try GnssFit $m "if message.accuracy.is_nan() { factory.message.accuracy = f64::NAN; }" "factory.message.health = message.health;"
+try GnssFit $m "orbit.variables.angle() && turned" "orbit.variables.angle() && false && turned"
+try GnssFit $m "        satellite.orbit_at(toe, &self.frame.from_earth(earth, toe))?;" ""
+m=src/gnss/partials.rs
+try GnssFit $m "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu," "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu * 1.0f64.next_up(),"
+m=src/gnss/orbit.rs
+try GnssFit $m "let rooted = e != 1.0;" "let rooted = true;"
+m=src/conversion/navigation.rs
+try GnssFit $m "v.norm().is_nan() || " ""
+try GnssFit $m "(6, self.kinds()[k].name)" "(k, \"\")"
+try GnssFit $m "(self.values()[k] - u.first) / u.scale" "0.0"
+try GnssFit $m "let (p, v) = stopped.position_velocity(p, v); [p, v]" "[p, v]"
+try GnssFit $m "        for (&k, &x) in free.iter().zip(&fit.values) { self.set(k, x); }
+" ""
+try GnssFit $m "        at(satellite.message.toe.date)?;
+" ""
+m=src/conversion.rs
+try GnssFit $m "self.search(start, &few, &mut model)?" "self.search(&vec![0.0; unknowns.len()], &few, &mut model)?"
 m=src/covariance/along.rs
 try Covariance $m "(Own::Cartesian(Some(q)), Variables::Equinoctial(kind)) => converted(q, mu, kind)," "(Own::Cartesian(Some(_)), Variables::Equinoctial(_)) => variables.jacobian_from_cartesian(p, v, mu)?,"
 try Covariance $m "Vector3::PLUS_K.angle(self.position.cross(self.velocity))" "2.0 * q.hx.hypot(q.hy).atan()"

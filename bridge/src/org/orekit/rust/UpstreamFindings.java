@@ -3977,6 +3977,81 @@ public final class UpstreamFindings {
         }
     }
 
+    /** What the factories, builders and orbit determination make of the message of a GPS satellite. */
+    static void navigationFactories() {
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var toe = new GNSSDate(2200, 100000, SatelliteSystem.GPS);
+        KeplerianOrbit k = new KeplerianOrbit(26560e3, 0.01, 0.96, 0.4, 1.0, 0.3, PositionAngleType.MEAN, gcrf, toe.getDate(), GNSSConstants.GPS_MU);
+        var message = new GPSLegacyNavigationMessage(DataContext.getDefault().getTimeScales(), "LNAV", 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 7, 8, 2.8, 1, 4, 0, 0);
+        var again = message.factory(gcrf, itrf).createFromDrivers();
+        System.out.printf("NEW-1 a GPS message with issues %d and %d, accuracy %.1f m, health %d and transmission date %s is made again by its factory with issues %d and %d, accuracy %.1f m, health %d and transmission date %s%n",
+            message.getIODE(), message.getIODC(), message.getSvAccuracy(), message.getSvHealth(), message.getTransmissionTime().getDate(), again.getIODE(), again.getIODC(), again.getSvAccuracy(), again.getSvHealth(),
+            again.getTransmissionTime() == null ? "null" : again.getTransmissionTime().getDate());
+        try { message.factory(gcrf, itrf).getJacobianWrtParameters(); }
+        catch (NullPointerException e) { System.out.println("NEW-1 getJacobianWrtParameters of this factory ends in: " + e); }
+        // almanacs have no transmission date
+        var almanac = new GPSAlmanac(DataContext.getDefault().getTimeScales(), 1, toe, k, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "SEM", 1, 0, 0, 0);
+
+        var satellite = new GNSSPropagator<>(message, gcrf, itrf, FrameAlignedProvider.of(gcrf), 1000);
+        for (double dt : new double[] {0, 3600}) {
+            Orbit orbit = satellite.propagateOrbit(toe.getDate().shiftedBy(dt));
+            var gnss = new GNSSPropagatorBuilder<>(message.factory(gcrf, itrf));
+            gnss.resetOrbit(orbit);
+            var kepler = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1));
+            kepler.resetOrbit(orbit);
+            System.out.printf("NEW-2 after resetOrbit with the orbit of the satellite %.0f s after the reference date, the satellite is %.3f km from that orbit at its date with GNSSPropagatorBuilder, %.3f km with KeplerianPropagatorBuilder%n", dt,
+                gnss.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3, kepler.buildPropagator().propagateOrbit(orbit.getDate()).getPosition().distance(orbit.getPosition()) / 1e3);
+        }
+
+        for (boolean navigation : new boolean[] {true, false}) {
+            var builder = navigation ? new GNSSPropagatorBuilder<>(message.factory(gcrf, itrf)) : new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1));
+            Vector3D before = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600)).getPosition(gcrf);
+            builder.addImpulseManeuver(new ImpulseManeuver(new DateDetector(toe.getDate().shiftedBy(600)), new Vector3D(100, 0, 0), 300));
+            SpacecraftState after = builder.buildPropagator().propagate(toe.getDate().shiftedBy(3600));
+            System.out.printf("NEW-3 %s with an impulse of 100 m/s after 600 s: the position after 3,600 s changes by %.3f km, the mass is %.1f kg%n",
+                builder.getClass().getSimpleName(), after.getPosition(gcrf).distance(before) / 1e3, after.getMass());
+        }
+
+        for (double e : new double[] {0.999999, 1, 2}) {
+            var factory = almanac.factory(gcrf, itrf);
+            var driver = factory.getOrbitalParametersDrivers().findByName(GNSSOrbitalElementsFactory.ECCENTRICITY);
+            driver.setValue(e);
+            var pv = new GNSSPropagatorBuilder<>(factory).buildPropagator().propagateInEcef(toe.getDate().shiftedBy(600));
+            System.out.println("NEW-5 the driver of the eccentricity set to " + e + " has the value " + driver.getValue() + "; 600 s later position " + pv.getPosition() + ", velocity " + pv.getVelocity());
+        }
+
+        for (int kind = 0; kind < 4; kind++) {
+            String name = new String[] {"KeplerianPropagatorBuilder", "GNSSPropagatorBuilder of an almanac", "the same with GnssClock0 selected", "GNSSPropagatorBuilder of a message"}[kind];
+            PropagatorBuilder builder = kind == 0 ? new KeplerianPropagatorBuilder(new CartesianOrbitFactory(new CartesianOrbit(satellite.propagateOrbit(toe.getDate())), 1)) : kind == 3 ? new GNSSPropagatorBuilder<>(message.factory(gcrf, itrf)) : new GNSSPropagatorBuilder<>(almanac.factory(gcrf, itrf));
+            if (kind == 2) builder.getPropagationParametersDrivers().findByName("GnssClock0").setSelected(true);
+            double[] worst = {0};
+            var estimator = new BatchLSEstimator(problem -> {
+                problem.getEvaluationCounter();
+                problem.getIterationCounter();
+                RealVector x = problem.getStart();
+                RealMatrix j = problem.evaluate(x).getJacobian();
+                for (int c = 0; c < 6; c++) {
+                    RealVector up = x.copy(), down = x.copy();
+                    up.addToEntry(c, 1);
+                    down.addToEntry(c, -1);
+                    RealVector difference = problem.evaluate(down).getResiduals().subtract(problem.evaluate(up).getResiduals()).mapDivide(2);
+                    worst[0] = FastMath.max(worst[0], difference.subtract(j.getColumnVector(c)).getNorm() / difference.getNorm());
+                }
+                throw new IllegalStateException("enough");
+            }, builder);
+            estimator.setMaxIterations(50);
+            estimator.setMaxEvaluations(50);
+            for (int i = 1; i < 10; i++) {
+                SpacecraftState s = satellite.propagate(toe.getDate().shiftedBy(600 * i));
+                estimator.addMeasurement(new PVMeasurement(s.getDate(), s.getPosition(gcrf), s.getPVCoordinates(gcrf).getVelocity(), 1, 1e-3, 1, new ObservableSatellite(0)));
+            }
+            String end = "";
+            try { estimator.estimate(); } catch (IllegalStateException e) { end = String.format("the derivatives of 9 positions and velocities by an orbital parameter differ from differences by up to %.1g of their size", worst[0]); }
+            catch (RuntimeException e) { end = e.toString(); }
+            System.out.println("NEW-4 BatchLSEstimator with " + name + ": " + end);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4068,6 +4143,7 @@ public final class UpstreamFindings {
         encounterFrames();
         changedStates();
         matricesOfChangedStates();
+        navigationFactories();
         effectsAndParts();
         treeOfFrames();
         fieldDates();

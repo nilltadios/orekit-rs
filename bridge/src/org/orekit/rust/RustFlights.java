@@ -167,7 +167,7 @@ public final class RustFlights implements AutoCloseable {
     /** Null for a state that is no orbit. */
     private static RustAnalytical.Status reason(int status) { return status < 0 ? null : RustAnalytical.Status.values()[status]; }
 
-    private static MemorySegment rows(Arena arena, List<SpacecraftState> states) { return rows(arena, states, states.stream().map(SpacecraftState::getOrbit).toList()); }
+    static MemorySegment rows(Arena arena, List<SpacecraftState> states) { return rows(arena, states, states.stream().map(SpacecraftState::getOrbit).toList()); }
 
     private static MemorySegment rows(Arena arena, List<SpacecraftState> states, List<Orbit> orbits) {
         MemorySegment out = arena.allocate(ROW * states.size(), 8);

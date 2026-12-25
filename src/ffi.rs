@@ -54,6 +54,7 @@ mod matrices;
 mod measurements;
 mod gnss_attitudes;
 mod gnss_files;
+mod gnss_fits;
 mod gnss_messages;
 mod gnss_processing;
 mod interpolation;
