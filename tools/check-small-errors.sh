@@ -5744,7 +5744,7 @@ try FieldFrame $t "|frame| self.step_at::<FieldTransform<T>>(frame, &at).map(L::
 try FieldFrame $t "let key = (date.date, format!(\"{:?}\", date.shift.addendum()));" "let key = (date.date, String::new());"
 CASES="40 old"
 try FieldFrame $e "let sin2 = T::combine([sin1, cos1], [cos1, sin1]);" "let sin2 = (node * 2.0).sin();"
-try FieldFrame $e "((f - d + node) * 2.0).sin_cos()" "((f - d) * 2.0 + node * 2.0).sin_cos()"
+try FieldFrame $e "((f - d + node) * 2.0).sin_cos()" "((f + node - d) * 2.0).sin_cos()"
 try FieldFrame $e "t2 * (cos1 * s(0.00006) + sin1 * s(0.00204) + cos_fd * s(0.00016))" "t2 * (cos1 * s(0.00006) - sin1 * s(0.00204) + cos_fd * s(0.00016))"
 try FieldFrame $e "((t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) * t + s(0.00385)) * t" "(t * s(-0.07259) + sin1 * s(0.00074) + sin_fd * s(0.00006)) * (t * t) + t * s(0.00385)"
 # places and orbits in other frames
