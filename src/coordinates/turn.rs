@@ -204,14 +204,13 @@ fn least_squares<T: Scalar, const M: usize, const N: usize>(q: &mut [[T; M]; N],
         let norm = v[k..].iter().fold(T::ZERO, |sum, c| sum + c.square()).sqrt();
         let a = if v[k].value() > 0.0 { -norm } else { norm };
         diagonal[k] = a;
-        if a.is_zero() { continue; }
+        if a.value() == 0.0 { return None; }
         v[k] = v[k] - a;
         for column in rest {
             let alpha = (k..M).fold(T::ZERO, |sum, i| sum - column[i] * v[i]) / (a * v[k]);
             for i in k..M { column[i] = column[i] - alpha * v[i]; }
         }
     }
-    if diagonal.iter().any(|d| d.value().abs() <= 0.0) { return None; }
     for (k, v) in q.iter().enumerate() {
         let dot = (k..M).fold(T::ZERO, |sum, i| sum + y[i] * v[i]) / (diagonal[k] * v[k]);
         for i in k..M { y[i] = y[i] + dot * v[i]; }

@@ -220,18 +220,30 @@ final class FieldCoordinateCases {
             if (i % 5 == 0) x[(at[2 + c.random.nextInt(2)] + c.random.nextInt(9)) * size] += p.special(w[6] * 3);
             if (i % 20 == 6) for (int k = 0; k < 18; k++) if (k % 9 > 2) x[(at[2] + k) * size] = x[(at[0] + k) * size] = 0.0;
         }
-        if (i % 11 == 0) nearlyParallel(kind, x, at);
+        if (i % 11 == 0) nearlyParallel(kind, x, at, w);
     }
 
     /** Pairs of directions that decompose to a matrix without inverse, although they span a plane. */
-    private void nearlyParallel(FieldKind<?> kind, double[] x, int[] at) {
+    private void nearlyParallel(FieldKind<?> kind, double[] x, int[] at, double[] w) {
         int size = kind.size;
         double[] v = {c.random.nextInt(1, 4), c.random.nextInt(-3, 4), c.random.nextInt(-3, 4)};
         int k = c.random.nextInt(3);
         for (int a = 0; a < 4; a++) for (int i = 0; i < 9; i++) if (i < 3 || a != 0 && a != 1 || c.random.nextInt(3) == 0) x[(at[a] + i) * size] = i < 3 ? v[i] : 0.0;
         for (int a = 1; a < 4; a += 2) x[(at[a] + k) * size] = Math.nextUp(v[k]);
         if (c.random.nextBoolean()) for (int a = 0; a < 2; a++) for (int i = 3; i < 9; i++) x[(at[a] + i) * size] = c.random.nextInt(3) == 0 ? p.special(1e-9) : 0.0;
-        // a rate across both, which explains what is left
+        // a rate across both, which explains all there is, also where one of them is so short that it may not have any
+        if (c.random.nextInt(3) == 0) {
+            double rate = c.random.nextInt(1, 1000), length = v[0] * v[0] + v[1] * v[1] + v[2] * v[2], square = rate * rate * (v[0] * v[0] + v[1] * v[1]) / length;
+            int small = c.random.nextInt(4);
+            for (int a = 0; a < 4; a++) {
+                double scale = small == a % 2 ? 0x1p-17 : 1;
+                for (int i = 0; i < 9; i++) for (int j = 1; j < size; j++) if (i > 2) x[(at[a] + i) * size + j] = 0;
+                double[] still = {-v[1] * rate, v[0] * rate, 0, -v[0] * square, -v[1] * square, -v[2] * square};
+                for (int i = 0; i < 9; i++) x[(at[a] + i) * size] = scale * (i < 3 ? x[(at[a] + i) * size] : a < 2 ? still[i - 3] : 0);
+            }
+            if (small < 2) w[6] = 1e-4;
+            return;
+        }
         if (c.random.nextInt(3) == 0) for (int a = 0; a < 2; a++) { x[(at[a] + 3) * size] = -v[1]; x[(at[a] + 4) * size] = v[0]; x[(at[a] + 5) * size] = 0; }
     }
 
