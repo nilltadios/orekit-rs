@@ -23,6 +23,8 @@ pub struct Watching<'a> {
     /// Whether the latest event stops the propagation.
     stopping: bool,
     live: Vec<Live<'a>>,
+    /// Optional limit on consecutive zeros, for the same stopping rule as FreeEventParity.patient.
+    zeros: Option<(usize, Vec<usize>)>,
     /// The latest dates.
     skies: [[Sky; 2]; 3], oldest: usize,
     broken: Cell<Option<Epoch>>,
@@ -36,7 +38,7 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, stopping: false, live: Vec::new(),
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, stopping: false, live: Vec::new(), zeros: None,
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None) })
     }
 
@@ -85,7 +87,23 @@ impl<'a> Watching<'a> {
         (View { scene, sky: &self.skies[k][rough.is_some() as usize], date, own: self.own, seen: self.seen.as_ref(), mu: self.mu, at, facing: None, whole: None, frozen: false, rough: rough.is_some(), broken }, &mut self.live)
     }
 
+    pub(crate) fn limit_zeros(&mut self, limit: usize) {
+        self.zeros = Some((limit, vec![0; self.detectors.len()]));
+    }
+
     pub(crate) fn switch(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
+        let g = self.exact(k, t, y, a);
+        if let Some((limit, counts)) = &mut self.zeros {
+            counts[k] = if g == 0.0 { counts[k] + 1 } else { 0 };
+            if counts[k] >= *limit {
+                self.broken.set(Some(self.start.shifted(t)));
+                return f64::NAN;
+            }
+        }
+        g
+    }
+
+    fn exact(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> f64 {
         let frozen = self.detectors[k].measure.frozen();
         let (view, live) = self.view(t, y, a, None);
         live[k].value(&View { frozen, ..view })
@@ -97,7 +115,10 @@ impl<'a> Watching<'a> {
         self.ignored.set(None);
         let (view, live) = self.view(t, y, a, rough);
         let g = live[k].value(&View { frozen, ..view });
-        (g.abs() > 0.0 && self.ignored.get().is_none()).then_some(g)
+        if g.abs() > 0.0 && self.ignored.get().is_none() {
+            if let Some((_, counts)) = &mut self.zeros { counts[k] = 0; }
+            Some(g)
+        } else { None }
     }
 
     pub(crate) fn max_check(&mut self, k: usize, t: f64, y: &State, a: Option<f64>, variables: crate::propagation::Variables, state: &State) -> f64 {
