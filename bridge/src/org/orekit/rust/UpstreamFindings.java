@@ -173,6 +173,44 @@ public final class UpstreamFindings {
         }
     }
 
+    /** C20 until 2005 and C30 until 2010. */
+    static void missingInterval() throws Exception {
+        String text = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n"
+            + "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 3 0 9e-7 0 20000101.0000 20100101.0000\n";
+        for (int year : new int[] {2004, 2006}) {
+            var now = gravity(text).onDate(new AbsoluteDate(year, 1, 1, TimeScalesFactory.getTT()));
+            System.out.println("NEW-2 in " + year + " C20 = " + now.getRawCnm(2, 0) + ", C30 = " + now.getRawCnm(3, 0));
+        }
+    }
+
+    /** Files of degree 3 in which the line of C31 has degree and order exchanged. */
+    static void exchangedOrder() throws Exception {
+        StringBuilder grgs = new StringBuilder("FIELD - X\n AE 1/F GM OMEGA\n0.637D+070.298D+030.398D+150.729D-04\nREFERENCE DATE : 1997.00\nMAXIMAL DEGREE : 3 X\n L  M DOT CBAR SBAR SIGMA C SIGMA S\n");
+        StringBuilder shm = new StringBuilder(String.format("%-49sSHM    %n", "FIRST ") + "EARTH 0.398D+15 0.637D+07\nSHM 3 3 1.00 fully normalized\n"), egm = new StringBuilder();
+        StringBuilder icgem = new StringBuilder("product_type gravity_field\nformat icgem1.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n");
+        for (int n = 0; n < 4; n++) for (int m = 0; m <= n; m++) {
+            int a = n == 3 && m == 1 ? 1 : n, b = n == 3 && m == 1 ? 3 : m;
+            grgs.append(String.format("%3d%3d    .100E-05 .000E+00 .1E-11 .0E+00%n", a, b));
+            shm.append("GRCOF2 " + a + " " + b + " 0.1D-05 0.0D+00 0.0 0.0\n");
+            icgem.append("gfc " + a + " " + b + " 0.1E-05 0.0E+00\n");
+            egm.append(a + " " + b + " 0.1E-05 0.0E+00 0.0 0.0\n");
+        }
+        for (boolean missing : new boolean[] {true, false}) {
+            Map<PotentialCoefficientsReader, StringBuilder> files = new LinkedHashMap<>();
+            files.put(new GRGSFormatReader("x", missing), grgs);
+            files.put(new SHMFormatReader("x", missing), shm);
+            files.put(new ICGEMFormatReader("x", missing), icgem);
+            files.put(new EGMFormatReader("x", missing), egm);
+            files.forEach((reader, text) -> {
+                String what = "NEW-1 " + reader.getClass().getSimpleName() + ", missing coefficients " + (missing ? "allowed" : "refused") + ", C31 given as C13: ";
+                try {
+                    reader.loadData(new java.io.ByteArrayInputStream(text.toString().getBytes()), "x");
+                    System.out.println(what + reader.getProvider(true, 3, 3).onDate(AbsoluteDate.J2000_EPOCH).getRawCnm(3, 1));
+                } catch (Exception | OutOfMemoryError e) { System.out.println(what + e); }
+            });
+        }
+    }
+
     static RawSphericalHarmonicsProvider gravity(String text) throws Exception {
         ICGEMFormatReader reader = new ICGEMFormatReader("x", true);
         reader.loadData(new java.io.ByteArrayInputStream(text.getBytes()), "x");
@@ -4627,6 +4665,8 @@ public final class UpstreamFindings {
         maneuvers();
         yawUnderThrust();
         gravityFile();
+        exchangedOrder();
+        missingInterval();
         tides();
         gnss();
         frames();

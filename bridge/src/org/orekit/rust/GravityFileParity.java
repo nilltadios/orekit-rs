@@ -61,7 +61,10 @@ public final class GravityFileParity {
             reader.setMaxParseDegree(degree);
             reader.setMaxParseOrder(order);
             reader.loadData(new ByteArrayInputStream(file), "file");
-            return RustGravity.copy((NormalizedSphericalHarmonicsProvider) wrap(reader.getProvider(true, Math.min(degree, reader.getMaxAvailableDegree()), Math.min(order, reader.getMaxAvailableOrder()))), date);
+            var field = (NormalizedSphericalHarmonicsProvider) wrap(reader.getProvider(true, Math.min(degree, reader.getMaxAvailableDegree()), Math.min(order, reader.getMaxAvailableOrder())));
+            // ends in an exception at a date without any values, also for a file of degree 1, of which nothing is compared (F10)
+            field.onDate(date).getNormalizedCnm(0, 0);
+            return RustGravity.copy(field, date);
         } catch (Exception e) { refusal = String.valueOf(e); return null; }
     }
 
@@ -82,6 +85,7 @@ public final class GravityFileParity {
                     if (from.getValue() == RustGravity.Format.SHM && i % 7 >= 5) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("(?i)fully normalized", "as they are     ").getBytes(StandardCharsets.ISO_8859_1);
                     if (from.getValue() == RustGravity.Format.ICGEM && i % 4 > 1) file = new String(file, StandardCharsets.ISO_8859_1).replaceFirst("unnormalized", "fully_normalized").getBytes(StandardCharsets.ISO_8859_1);
                     if (from.getValue() == RustGravity.Format.SHA && i % 10 == 9) file = new String(text, StandardCharsets.ISO_8859_1).replaceFirst("\\d+\\s*\\R", r.nextInt(12) + "\n").getBytes(StandardCharsets.ISO_8859_1);
+                    if (FORMS.containsKey(from.getValue()) && i % 8 == 7) file = formed(FORMS.get(from.getValue()), text, i / 8);
                     RustGravity.Format format = from.getValue() == RustGravity.Format.EGM && i % 2 == 1 ? RustGravity.Format.EGM_WGS84 : from.getValue();
                     int degree = new int[] {60, 4, 20, 5, 2, 120}[i % 6], order = new int[] {60, 4, 0, 2, 2, 10}[i % 6];
                     AbsoluteDate date = AbsoluteDate.J2000_EPOCH.shiftedBy(31557600 * (60 * r.nextDouble() - 30));
@@ -91,7 +95,7 @@ public final class GravityFileParity {
                     String why = "";
                     try { got = RustGravity.read(format, file, degree, order, date); } catch (IllegalArgumentException e) { why = e.getMessage(); }
                     outcomes.merge(want == null ? got == null ? "refused by both" : "refused by Orekit only" : got == null ? "refused by Rust only" : "read by both", 1, Integer::sum);
-                    if (want == null && got == null || got == null && (i >= 6 || format == RustGravity.Format.ICGEM) && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
+                    if (want == null && got == null || got == null && stricter(why, new String(file, StandardCharsets.UTF_8))) continue;
                     // an order above the degree means nothing
                     boolean same = want != null && got != null && want.ae() == got.ae() && want.mu() == got.mu() && want.degree() == got.degree() && Math.min(want.order(), want.degree()) == got.order();
                     if (want != null) values += want.cs().length;
@@ -107,14 +111,39 @@ public final class GravityFileParity {
         return failures;
     }
 
-    /** Whether only Rust refuses a file for a good reason: SHM files with two tables and ICGEM files without normalization are not ported, and Orekit skips coefficients whose order is above the degree. */
+    private static final String NAMES = "L M DOT CBAR SBAR SIGMA C SIGMA S";
+
+    /** Lines of files, and other forms of them, of which Orekit refuses some. */
+    private static final Map<RustGravity.Format, String[][]> FORMS = Map.of(RustGravity.Format.GRGS, new String[][] {
+        {"^ *L +M +DOT.*", " L  M\tDOT CBAR SBAR  SIGMA C SIGMA S ", NAMES + "\tLIB", NAMES + " LIB LIB", NAMES.replace("A C", "A  C"), NAMES.replace("A S", "A\tS"), NAMES.replace(" DOT", "\u00a0DOT")},
+        {"^MAXIMAL DEGREE : +(\\d+).*", "MAXIMAL DEGREE : $1", "MAXIMAL DEGREE : $1 ", "MAXIMAL\tDEGREE :  $1\t", "MAXIMAL DEGREE : +$1 x", "MAXIMAL DEGREE : $1\u00a0x", "MAXIMAL DEGREE : $1 \u00a0", "MAXIMAL DEGREE : 99999999999 x"},
+        {"^REFERENCE DATE : (\\d+).*", " REFERENCE\tDATE :  $1.0 ", "REFERENCE DATE : +$1.00", "REFERENCE DATE : $1.", "REFERENCE DATE :$1.00", "REFERENCE DATE : $1.00\u00a0"},
+        {"^  2  0", " 02 00", " +2  0", "  2 +0", "\t 2  0", "2   0 ", "  2\u00a0 0", "  2  3", "  1  2"},
+        {"^ +AE +1/F", "AE 1/F", "\tAE\t1/F", "\u00a0AE 1/F"},
+        {"E-10 +(0?)\\.", "E-10 12.", "E-10$1.", "E-10\t$1.", "E-10\u00a0$1."}}, RustGravity.Format.SHA, new String[][] {
+        {"(\\d+)\\s+(\\d+)\\s*$", "+$1 $2", "$1 +$2", "$1\t$2\t", "$1 $2\u00a0"},
+        {"^ *(\\d+)\\s+(\\d+)\\s", "+$1 $2 ", "$1 +$2 ", "\t$1\t$2\t", "$1\u00a0$2 ", "0$1 0$2 ", "$1 9 "}},
+        // coefficients that do not exist, which Orekit skips
+        RustGravity.Format.SHM, new String[][] {
+        {"^GRCO(F2|EF).*", "$0\nGRCOF2 2 3", "$0\nGRCOEF 3 -1", "$0\nGRCOF2 -3 1", "$0\nGRCOF2 +3 +5", "$0\nGRDOTA 1 2", "$0\nGRCOF2 99999999999 1", "$0\nGRCOF2 3", "$0\nGRCOF2 1\u00a01 2"},
+        {"^SHM +(\\d+) ", "SHM +$1 ", "SHM 99999999999 ", "SHM -$1 ", "SHM\u00a0$1 ", "SHM\t$1\t"},
+        // a value again after a zero, and a drift without normalization whose last digit counts next to C20
+        {"^GRCOF2( +2 +1) .*", "GRCOF2$1 0.0 0.0\n$0", "GRCOF2$1 0.0 0.1\n$0", "GRCOF2$1 -0.0 0.0\n$0", "$0\n$0"},
+        {"(?s)fully normalized(.*?\\n)GRDOTA( +2 +0) +\\S+", "as they are     $1GRDOTA$2 0.123456789012D-03", "as they are     $1GRDOTA$2 -.765432109876D-04", "fully normalized$1GRDOTA$2 0.987654321098D-03"}}, RustGravity.Format.EGM, new String[][] {
+        {"^ *2 +0 .*", "$0\n 3 200 0.1 0.1 0.0 0.0", "$0\n 200 300 0.1 0.1 0.0 0.0", "$0\n -3 1 0.1 0.1 0.0 0.0", "$0\n 3 -1 0.1 0.1 0.0 0.0", "$0\n 99999999999 1 0.1 0.1 0.0 0.0", "$0\n 200 +1 0.1 0.1 0.0 0.0", "$0\n 200 1 0.1\u00a00.1 0.0 0.0"}}, RustGravity.Format.ICGEM, new String[][] {
+        {"^gfc[ \\t].*", "$0\ngfc 2 3", "$0\ngfc 3 -1", "$0\ngfc -3 1", "$0\ngfc +3 +5", "$0\ngfct 1 2", "$0\ntrnd 1 2", "$0\ngfc 99999999999 1", "$0\ngfc 3", "$0\ngfc 1\u00a01 2"},
+        {"^max_degree\\s+(\\d+)", "max_degree +$1", "max_degree 99999999999", "max_degree -$1", "max_degree\u00a0$1"}});
+
+    /** A file with one of these. */
+    static byte[] formed(String[][] all, byte[] text, int i) {
+        String[] forms = all[i % all.length];
+        return java.util.regex.Pattern.compile(forms[0], java.util.regex.Pattern.MULTILINE).matcher(new String(text, StandardCharsets.UTF_8)).replaceFirst(forms[1 + i / all.length % (forms.length - 1)]).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Whether only Rust refuses a file for a known reason: SHM files with two tables and ICGEM files without normalization are not ported. */
     static boolean stricter(String why, String text) {
-        // where another coefficient has values, Orekit takes zero for one without any
-        if (!why.startsWith("cannot read line ")) return why.startsWith("there is no") || why.startsWith("there are no") || why.endsWith("does not cover this date");
-        String line = why.replaceFirst("cannot read line \\d+: ", "");
-        if (line.startsWith("SHM ") || line.matches("norm\\s+unnormalized")) return true;
-        String[] tab = line.replaceFirst("^(GRCOF2|GRCOEF|GRDOTA|gfct?|trnd|dot|asin|acos)", "").replaceFirst("DOT", " ").trim().split("\\s+");
-        return tab.length > 1 && tab[0].matches("\\d+") && tab[1].matches("\\d+") && Integer.parseInt(tab[1]) > Integer.parseInt(tab[0]);
+        String line = why.replaceFirst("^cannot read line \\d+: ", "");
+        return line.startsWith("SHM ") && text.lines().filter(l -> l.startsWith("SHM ")).count() > 1 || line.matches("norm\\s+unnormalized");
     }
 
     /** Whether a term of an ICGEM 2.0 file has other dates than the values that it changes, or some that are not in order. */
@@ -153,11 +182,14 @@ public final class GravityFileParity {
                 if (l < 2 && r.nextInt(3) == 0) continue;
                 if (r.nextInt(3) == 0) { s.append("gfc" + at + two.get() + "\n"); continue; }
                 for (int k = 0; k < (spans ? dates.length - 1 : 1); k++) {
+                    int before = s.length();
                     // a second date of reference is refused
                     String when = spans ? " " + dates[k] + " " + dates[k + 1] : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
                     s.append("gfct" + at + two.get() + when + "\n");
                     for (int j = r.nextInt(3); j > 0; j--) s.append(((spans ? r.nextInt(900) > 0 : r.nextBoolean()) ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
                     for (int j = r.nextInt(6); j > 0; j--) s.append((r.nextBoolean() ? "asin" : "acos") + at + two.get() + (spans ? when : "") + " " + periods[r.nextInt(periods.length)] + "\n");
+                    // in some files a part of the coefficients has no values in one of the periods
+                    if (spans && i % 7 == 3 && (l + m) % 2 == 1 && k == i / 7 % (dates.length - 1)) s.setLength(before);
                 }
                 // a constant part besides
                 if (r.nextInt(4) == 0) s.append("gfc" + at + two.get() + "\n");
