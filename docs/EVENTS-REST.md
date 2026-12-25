@@ -24,8 +24,8 @@ Propagation tests are separate and include searches in both directions and searc
 
 ## In progress
 
-- The full comparisons are being repeated after adding the failure check. The first full run stalled during the two periapsis searches above.
-- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. A separate `tools/check-event-tests.sh` run is in progress. Run deliberate errors only in a clean checkout.
+- The release comparison has passed all four adaptive interval groups. Through adaptive elevation, the first 43 propagation groups compared 20,386 searches and 66,466 events with zero differences. The first full run stalled during the two periapsis searches above.
+- `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. The first runs with correct arguments missed the reversed rate near angular opposition and a small change to the slope filter at a decreasing crossing. Both need additional cases and repeat checks. Run deliberate errors only in a clean checkout.
 
 ## Scope
 
