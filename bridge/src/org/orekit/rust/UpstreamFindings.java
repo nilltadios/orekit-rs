@@ -4129,7 +4129,7 @@ public final class UpstreamFindings {
         clockOfASatellite();
         geodeticTrajectories();
         segmentWithoutData();
-        signOfNoAngle();
+        separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);
