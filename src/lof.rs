@@ -1,4 +1,6 @@
 //! Local orbital frames, whose axes follow the position and velocity of a satellite.
+pub mod field;
+
 use crate::ccsds::Motion;
 use crate::frames::dual::{Dual, DualRotation};
 use crate::frames::{FullTransform, Spin, Transform};
