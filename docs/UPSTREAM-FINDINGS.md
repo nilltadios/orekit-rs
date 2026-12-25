@@ -78,6 +78,8 @@ F278 to F282 are about stations on an Earth whose prime meridian and pole are lo
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
 F290 to F292 are about frames of the user: the port copies F290, interpolates the frames of F291, and has no function as in F292.
 F293 to F297 are about dates with derivatives: the port copies F293, F294 and F296, has no date where F295 ends in an exception, and minus infinity for F297.
+F298 to F302 are about messages of navigation satellites as parameters: the port copies F298 (but gives the derivatives for all), F299 and F302, and has no impulses (F300) and no orbit determination (F301) there.
+F305 to F308 are about NeQuick: the port copies F305, F307 and F308, and gives NaN for F306.
 
 ## Affects results
 
