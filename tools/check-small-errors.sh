@@ -5694,7 +5694,7 @@ try FieldFrame $b "(d * d).inverse() * ratio + square - d * square * (1.0 + rati
 try FieldFrame $b "}, distance * (1.0 - near), distance, 1.0)" "}, distance * (1.0 - near * 1.01), distance, 1.0)"
 try FieldFrame $b "Some(r / distance)" "Some(r * distance.inverse())"
 try FieldFrame $b "Vector3::new(0.0, 0.0, -1.0)]" "Vector3::PLUS_K]"
-try FieldFrame $b "translation: -along(orbit.position.norm() * ratio), rotation" "translation: along(-(orbit.position.norm() * ratio)), rotation"
+try FieldFrame $b "translation: -along(orbit.position.norm() * ratio), rotation" "translation: -along(orbit.position.times(ratio).norm()), rotation"
 try FieldFrame $b "rate: whole(rate), acceleration: whole(acceleration) };" "rate: whole(turning_rate(turning)), acceleration: whole(acceleration) };
         fn turning_rate<T: Scalar>(q: FieldRotation<Derivative2<T>>) -> Triple<T> { FieldTurn::from(q).rate }"
 try FieldFrame $b "position, velocity: whole(velocity), acceleration: whole(faster) }" "position, velocity: whole(velocity), acceleration: Triple::ZERO }"
