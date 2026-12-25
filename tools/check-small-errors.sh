@@ -583,7 +583,7 @@ try ForcedShift src/measurements/partials.rs "Some(a) => e.pushed_position(a, dt
 try ForcedShift src/measurements/ellipse.rs "one / (hx2.plus(1.0) + hy2)" "(hx2.plus(1.0) + hy2).inverse()"
 try ForcedShift src/measurements/ellipse.rs "(-e2).plus(1.0).sqrt()" "((-e_cos.square()).plus(1.0) - e_sin.square()).sqrt()"
 try ForcedShift src/orbits/smooth.rs "Self { v: self.v + b, ..self }" "Self { v: self.v + b, d: self.d.map(|d| d * (1.0 + f64::EPSILON)) }"
-try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { self.extra } else { e.extra()? }" "self.extra"
+try MeanBatch src/measurements/partials.rs "if self.extra.is_some() { Some(self.extra) } else { e.extra() }" "Some(self.extra)"
 try MeanBatch src/measurements/passage.rs "if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }" "there.after(self.steps[1])"
 try MeanBatch src/measurements/correction/atmosphere.rs "if dt == 0.0 { *satellite } else { satellite.after(dt)? }" "satellite.after(dt)?"
 try MeanBatch src/measurements/correction/atmosphere.rs "elevation(there.by_elements().0)" "elevation(there.position)"
