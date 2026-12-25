@@ -5734,7 +5734,8 @@ try FieldEncounter $m "FieldCovarianceFrame::Encounter(e) => plain_transform_cov
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(e) => plain_transform_covariance(&e.plain_transform(other)?.inverse().jacobian(), &c2)," "FieldCovarianceFrame::Encounter(_) => return None,"
 try FieldEncounter $m "Rotation::aligning([unit(origin.velocity.cross(velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])" "Rotation::aligning([unit(velocity.cross(origin.velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])"
 # the frame in which a covariance is already
-try FieldEncounter $m "if enc_in == enc_out {" "if false {"
+try FieldEncounter $m "FieldCovarianceFrame::Encounter(_) if same =>" "FieldCovarianceFrame::Encounter(_) if false =>"
+try FieldEncounter $m "FieldCovarianceFrame::Encounter(_) if same =>" "FieldCovarianceFrame::Encounter(e) if e == enc_out =>"
 try FieldEncounter $m "const WGS84_EARTH_MU: f64 = 3.986004418e14;" "const WGS84_EARTH_MU: f64 = 3.986004415e14;"
 try FieldEncounter $m "make_orbit(conj.places[1])" "make_orbit(conj.places[0])"
 try FieldEncounter $m "fixed_lof(&conj.covariances[1]" "fixed_lof(&conj.covariances[0]"

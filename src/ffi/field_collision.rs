@@ -41,8 +41,8 @@ const LOF_INTS: usize = 3;
 /// FieldStateCovariance inputs: orbit values (6) + rates (6) + mu (1) + shift (1) + cov (36) + other place (9).
 const COV_GIVEN: usize = 59;
 /// FieldStateCovariance outputs: changeType (1+36) + toLof (1+36) + toEncounter (1+36) + toInertial (1+36) + encToLof (1+36)
-/// + encToSameEnc (1+36) + encToOtherPlane (1+36).
-const COV_RESULTS: usize = 7 * 37;
+/// + encToSameEnc (1+36) + encToEqualEnc (1+36) + encToOtherPlane (1+36).
+const COV_RESULTS: usize = 8 * 37;
 const COV_INTS: usize = 10;
 
 /// FieldShortTermEncounter2D inputs:
@@ -406,13 +406,13 @@ pub unsafe extern "C" fn orekit_rs_field_covariance(
             let enc = FieldEncounterLof::new(plane_of(plane_code), other_pv);
             put_mat(cov.change_type(&orbit, target_vars).map(|c| c.matrix), &mut r);
             put_mat(cov.change_frame_to_lof(&orbit, target_lof).map(|c| c.matrix), &mut r);
-            let in_enc = cov.change_frame_to_encounter(&orbit, enc);
+            let in_enc = cov.change_frame_to_encounter(&orbit, enc, false);
             put_mat(in_enc.map(|c| c.matrix), &mut r);
             put_mat(cov.change_frame_to_inertial(&orbit).map(|c| c.matrix), &mut r);
             put_mat(in_enc.and_then(|c| c.change_frame_to_lof(&orbit, target_lof)).map(|c| c.matrix), &mut r);
-            for plane in [plane_code, 1 - plane_code] {
+            for (plane, same) in [(plane_code, true), (plane_code, false), (1 - plane_code, false)] {
                 let to = FieldEncounterLof::new(plane_of(plane), other_pv);
-                put_mat(in_enc.and_then(|c| c.change_frame_to_encounter(&orbit, to)).map(|c| c.matrix), &mut r);
+                put_mat(in_enc.and_then(|c| c.change_frame_to_encounter(&orbit, to, same)).map(|c| c.matrix), &mut r);
             }
             r.end();
         }

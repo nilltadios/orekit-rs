@@ -221,17 +221,16 @@ impl<T: Scalar> FieldStateCovariance<T> {
 
     /// Changes the covariance frame to an encounter frame, matching `FieldStateCovariance.changeCovarianceFrame(orbit, encounterFrame)`.
     ///
-    /// Nothing changes if it is in that frame already. Orekit asks whether both are one object; here frames with equal values are one frame.
-    pub fn change_frame_to_encounter(&self, orbit: &FieldOrbit<T>, enc_out: FieldEncounterLof<T>) -> Option<Self> {
+    /// Nothing changes if the covariance is already in this very frame, which the caller must say with `same`: Orekit asks whether both are
+    /// one object. To a frame that was only made from the same state, it converts the covariance, which rounds.
+    pub fn change_frame_to_encounter(&self, orbit: &FieldOrbit<T>, enc_out: FieldEncounterLof<T>, same: bool) -> Option<Self> {
         match self.frame {
+            FieldCovarianceFrame::Encounter(_) if same => Some(*self),
             FieldCovarianceFrame::Local(lof_in) => {
                 let jac = enc_out.transform_from_lof(lof_in, orbit.place()?)?.pv_jacobian();
                 Some(Self::in_encounter(transform_covariance(&jac, &self.matrix), self.epoch, enc_out))
             }
             FieldCovarianceFrame::Encounter(enc_in) => {
-                if enc_in == enc_out {
-                    return Some(*self);
-                }
                 let pv = orbit.place()?;
                 let jac = enc_in.transform_to_inertial(pv)?.compose(enc_out.transform_from_inertial(pv)?).pv_jacobian();
                 Some(Self::in_encounter(transform_covariance(&jac, &self.matrix), self.epoch, enc_out))
@@ -382,7 +381,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// `computeCombinedCovarianceInEncounterFrame()`.
     pub fn combined_covariance_in_encounter(&self) -> Option<FieldStateCovariance<T>> {
-        self.combined_covariance_in_tnw()?.change_frame_to_encounter(&self.reference, self.encounter_frame)
+        self.combined_covariance_in_tnw()?.change_frame_to_encounter(&self.reference, self.encounter_frame, false)
     }
 
     /// `computeProjectedCombinedPositionalCovarianceMatrix()`.

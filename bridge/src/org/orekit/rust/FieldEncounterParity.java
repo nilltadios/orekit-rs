@@ -488,7 +488,8 @@ public final class FieldEncounterParity {
             for (int k = 0; k < 3; k++) {
                 fillNumber(x, base + 50 + k, kind.size, p2a[k], 5.0, false);
                 fillNumber(x, base + 53 + k, kind.size, v2a[k], 0.1, false);
-                fillNumber(x, base + 56 + k, kind.size, 0.0, 0.0, true);
+                // an unknown acceleration, which the frame of the encounter does not need
+                fillNumber(x, base + 56 + k, kind.size, i % 10 == 7 ? Double.NaN : 0.0, 0.0, true);
             }
 
             ints[i * COV_INTS] = way;
@@ -543,9 +544,9 @@ public final class FieldEncounterParity {
                     if (inEncHolder[0] == null) throw new IllegalStateException();
                     return inEncHolder[0].changeCovarianceFrame(orb, tgtLof).getMatrix();
                 });
-                // to the frame in which it is, which changes nothing, and to that of the other plane
-                EncounterLOF turned = PLANES[1 - ints[io + 9]].getFrame(otherPv);
-                for (EncounterLOF to : List.of(enc, turned)) putMatOpt(wantList, kind, 6, 6, () -> {
+                // to the frame in which it is, which changes nothing, to an equal one, which rounds, and to that of the other plane
+                EncounterLOF equal = PLANES[ints[io + 9]].getFrame(otherPv), turned = PLANES[1 - ints[io + 9]].getFrame(otherPv);
+                for (EncounterLOF to : List.of(enc, equal, turned)) putMatOpt(wantList, kind, 6, 6, () -> {
                     if (inEncHolder[0] == null) throw new IllegalStateException();
                     return inEncHolder[0].changeCovarianceFrame(orb, to).getMatrix();
                 });
