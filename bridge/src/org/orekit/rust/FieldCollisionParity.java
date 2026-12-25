@@ -48,16 +48,21 @@ public final class FieldCollisionParity {
 
     private record Case(double[] x, double[] doubles, int[] ints) { }
 
+    private static final double[] AWKWARD = {0.0, -0.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 1e-170, -1e-170, 1e170, -1.0, 1.0, Double.MIN_VALUE};
+
+    private double awkward() { return AWKWARD[c.random.nextInt(AWKWARD.length)]; }
+
     /** Fills a row of 5 field numbers with values [xm, ym, sx, sy, r] and varied derivatives. */
     private double[] pack(int kindSize, double xm, double ym, double sx, double sy, double r, boolean zeroDerivs) {
         double[] row = new double[GIVEN * kindSize];
         double[] vals = {xm, ym, sx, sy, r};
         double scale = Math.pow(10, c.uniform(-3, 2));
+        boolean odd = !zeroDerivs && c.random.nextInt(15) == 0;
         for (int k = 0; k < GIVEN; k++) {
             row[k * kindSize] = vals[k];
             if (!zeroDerivs) {
                 for (int d = 1; d < kindSize; d++) {
-                    row[k * kindSize + d] = c.random.nextInt(5) == 0 ? 0.0 : c.uniform(-scale, scale);
+                    row[k * kindSize + d] = odd && c.random.nextInt(6) == 0 ? awkward() : c.random.nextInt(5) == 0 ? 0.0 : c.uniform(-scale, scale);
                 }
             }
         }
@@ -221,18 +226,30 @@ public final class FieldCollisionParity {
                 if (miss < 0) miss = 0;
                 xm = miss * Math.cos(angle);
                 ym = miss * Math.sin(angle);
-                // Keep Alfano's M reasonable on random cases so tests stay fast while edge cases test M=10000
+                // Most random cases keep Alfano's M small, so that the comparison is fast; the others reach any M up to its limit
                 double minDenom = Math.min(Math.min(sx, sy), Math.hypot(xm, ym));
-                if (r * 5.0 / minDenom > 800.0) r = minDenom * c.uniform(0.1, 40.0);
+                if (r * 5.0 / minDenom > 800.0 && c.random.nextInt(100) != 0) r = minDenom * c.uniform(0.1, 40.0);
 
                 laasAcc = Math.pow(10, -c.random.nextInt(5, 31));
-                laasTerms = new int[] {3, 10, 50, 500, 37_000}[c.random.nextInt(5)];
+                laasTerms = c.random.nextInt(8) == 0 ? c.random.nextInt(-2, 7) : new int[] {3, 10, 50, 500, 37_000}[c.random.nextInt(5)];
                 intKind = c.random.nextInt(4);
                 relAcc = Math.pow(10, -c.random.nextInt(3, 9));
                 absAcc = Math.pow(10, -c.random.nextInt(8, 16));
                 minIt = c.random.nextInt(2, 6);
                 maxIt = intKind == 3 ? c.random.nextInt(minIt + 1, 20) : c.random.nextInt(minIt + 1, 25);
                 maxEval = new int[] {30, 200, 2000, 50_000}[c.random.nextInt(4)];
+                switch (c.random.nextInt(40)) {
+                    case 0 -> { minIt = 1; maxIt = c.random.nextInt(2, 10); } // Simpson's rule fails, the others work
+                    case 1 -> { minIt = c.random.nextInt(-1, 4); maxIt = c.random.nextInt(-1, 6); } // some are invalid
+                    case 2 -> maxIt = c.random.nextInt(30, 67); // some are above the limits, which are 32 and 64
+                    case 3 -> maxEval = c.random.nextInt(-2, 12); // between the evaluations of the first stages
+                    case 4 -> { if (c.random.nextBoolean()) relAcc = awkward(); else absAcc = awkward(); maxEval = 2000; }
+                    case 5 -> {
+                        double odd = awkward();
+                        switch (c.random.nextInt(6)) { case 0 -> xm = odd; case 1 -> ym = odd; case 2 -> sx = odd; case 3 -> sy = odd; case 4 -> r = odd; default -> laasAcc = odd; }
+                    }
+                    default -> { }
+                }
             }
         }
         return new Case(pack(kindSize, xm, ym, sx, sy, r, zeroDerivs), new double[] {laasAcc, relAcc, absAcc}, new int[] {laasTerms, intKind, minIt, maxIt, maxEval});
@@ -301,8 +318,8 @@ public final class FieldCollisionParity {
         int count = Math.max(n, special.length);
         double[][] rows = new double[count][kind.size];
         for (int i = 0; i < count; i++) {
-            rows[i][0] = i < special.length ? special[i] : c.uniform(-10.0, 10.0);
-            for (int d = 1; d < kind.size; d++) rows[i][d] = c.random.nextInt(5) == 0 ? 0.0 : c.uniform(-2.0, 2.0);
+            rows[i][0] = i < special.length ? special[i] : i % 4 == 0 ? (c.random.nextBoolean() ? 1 : -1) * Math.pow(10, c.uniform(-200, 1.7)) : c.uniform(-10.0, 10.0);
+            for (int d = 1; d < kind.size; d++) rows[i][d] = i % 15 == 0 && c.random.nextInt(6) == 0 ? awkward() : c.random.nextInt(5) == 0 ? 0.0 : c.uniform(-2.0, 2.0);
         }
         MemorySegment xs = c.rows(count, i -> rows[i]);
         MemorySegment out = c.allocate((long) count * 2 * kind.size);
@@ -366,7 +383,7 @@ public final class FieldCollisionParity {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 300;
         FieldCollisionParity p = new FieldCollisionParity();
         for (FieldKind<?> kind : kinds()) {
-            p.compareErf(kind, Math.min(n, 200));
+            p.compareErf(kind, Math.max(n, 200));
             p.compareMethods(kind, n);
         }
         if (args.length == 0) {
