@@ -171,6 +171,9 @@ impl J2Effect {
         Self::new(date, orbit, &with, before, field)
     }
 
+    pub(crate) fn date(&self) -> Epoch { self.date }
+    pub(crate) fn before(&self) -> bool { self.before }
+
     /// The orbit with the effect, on which only the central body then acts.
     pub fn apply(&self, date: Epoch, orbit: &Orbit) -> Option<Orbit> {
         if date <= self.date && !self.before { return Some(*orbit); }

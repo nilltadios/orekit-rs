@@ -48,11 +48,13 @@ impl<'a> Common<'a> {
         state
     }
 
+    /// The attitude for a path that the law gets by itself.
+    pub fn attitude_alone(&self, date: Epoch, path: Path) -> Result<Motion, Error> { self.attitude(date, &path.alone().ok_or(Error::Model(date))?) }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }
 }
 
 /// The attitude that a law gives in a frame to a satellite that is on this path at this date.
-pub(super) fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> Result<Motion, Error> {
+fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> Result<Motion, Error> {
     law.motion(date, &mut Here { world, frame, date, path }).ok_or(Error::Attitude(date))
 }
 

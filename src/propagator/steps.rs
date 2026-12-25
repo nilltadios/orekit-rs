@@ -157,7 +157,7 @@ impl StepHandler for Recorder {
 
 /// A state that is worked out at most once.
 #[derive(Default)]
-pub(super) struct Once(OnceCell<Result<State, Error>>);
+pub(crate) struct Once(OnceCell<Result<State, Error>>);
 
 impl Once {
     pub fn get(&self, find: impl FnOnce() -> Result<State, Error>) -> Result<&State, Error> { self.0.get_or_init(find).as_ref().map_err(Error::clone) }

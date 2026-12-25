@@ -2,7 +2,6 @@
 use crate::attitude::{central, pointing, towards_moving, Attitude};
 use crate::bodies::{Body, BodyFrame, Detail, Ephemeris, Moment};
 use crate::events::Frame;
-use crate::ellipsoid::Geodetic;
 use crate::frames::{between, Chain, FullTransform, Spin, StaticTransform, Transform};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
@@ -76,8 +75,7 @@ impl Seen<'_> {
             Attitude::Nadir(earth) => {
                 // the position alone comes from another change of frame than that with the velocity
                 let q = to_earth();
-                let below = earth.position(&Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(change.position(p))) });
-                pointing(q.apply_inverse(below), place, v).compose(change.rotation, Convention::VectorOperator)
+                pointing(q.apply_inverse(earth.below(q.apply(change.position(p)))), place, v).compose(change.rotation, Convention::VectorOperator)
             }
             Attitude::Centre(earth) => {
                 let q = to_earth();

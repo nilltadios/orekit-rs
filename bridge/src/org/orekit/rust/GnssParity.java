@@ -412,10 +412,13 @@ public final class GnssParity {
     }
 
     /** Orekit's data, but the frame of GLONASS results stands in for the inertial one, so that they come out as they are. */
-    static DataContext glonassContext() {
+    static DataContext glonassContext() { return glonassContext(FramesFactory.getEME2000()); }
+
+    /** Orekit's data with another frame PZ-90.11. */
+    static DataContext glonassContext(Frame ground) {
         DataContext usual = DataContext.getDefault();
         Frames frames = (Frames) java.lang.reflect.Proxy.newProxyInstance(Frames.class.getClassLoader(), new Class<?>[] {Frames.class},
-            (proxy, method, a) -> method.getName().equals("getPZ9011") ? FramesFactory.getEME2000() : method.invoke(usual.getFrames(), a));
+            (proxy, method, a) -> method.getName().equals("getPZ9011") ? ground : method.invoke(usual.getFrames(), a));
         return new DataContext() {
             public TimeScales getTimeScales() { return usual.getTimeScales(); }
             public Frames getFrames() { return frames; }

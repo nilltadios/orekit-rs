@@ -3,7 +3,7 @@ use super::osculating::{converted, Orbit, SEARCH};
 use super::{first, three_points, Auxiliary, Motion, State};
 use crate::events::{Effect, Watching};
 use crate::orbits::{self, Anomaly};
-use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, Step, Variables};
+use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, Recording, Step, Variables};
 use crate::time::Epoch;
 
 /// Detectors that look for events, and for each of them what happens where it would stop the propagation, which goes on then; `None` lets it stop.
@@ -21,12 +21,14 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
     /// The latest time that detectors asked for, with the elements and the position and velocity there.
     latest: Option<(f64, [State; 2])>,
     /// Whether there was no orbit somewhere, or no mass.
-    lost: bool }
+    pub(super) lost: bool,
+    /// Keeps the steps.
+    pub(super) recording: Option<Recording<N>> }
 
 impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
         if let Some(w) = &mut watched { w.watching.begin(motion.averaged.forces.mu, motion.start, forward); }
-        Self { motion, watched, equations, latest: None, lost: false }
+        Self { motion, watched, equations, latest: None, lost: false, recording: None }
     }
 
     pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
@@ -100,13 +102,20 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         self.watched.as_mut().map(|w| w.watching.max_check(event, t, &there, Some(elements[0]), ELEMENTS, &elements))
     }
     fn respond(&mut self, event: &Occurrence, _: &[f64; N], action: Action) -> Action {
+        if let Some(r) = &mut self.recording { r.event(event.t); }
         let Some(w) = &mut self.watched else { return action };
         let action = w.watching.respond(event.event, event.t, event.increasing);
         if action != Action::Stop || w.effects[event.event].is_none() { return action; }
         w.watching.go_on();
         Action::ResetDerivatives
     }
+    fn accepted(&mut self, step: &mut Step<N>) {
+        let Some(mut recording) = self.recording.take() else { return };
+        recording.accept(step, self);
+        self.recording = Some(recording);
+    }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
+        if let Some(r) = &mut self.recording { r.cut(); }
         let effect = self.watched.as_ref().and_then(|w| w.effects[event.event]);
         let new = effect.and_then(|e| self.changed(event.t, &e, y));
         self.latest = None;

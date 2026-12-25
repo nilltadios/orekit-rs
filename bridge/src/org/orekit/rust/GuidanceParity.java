@@ -73,6 +73,15 @@ public final class GuidanceParity {
         };
     }
 
+    /** The first two of them, which are the same in any frame. */
+    static Both plain(SplittableRandom r, AbsoluteDate start, double length, Frame frame) {
+        Rotation q = AttitudeParity.rotation(r);
+        if (r.nextBoolean()) return of("fixed", Law.fixed(q), new FrameAlignedProvider(q, frame));
+        AbsoluteDate date = start.shiftedBy(uniform(r, -0.5, 1.5) * length);
+        var m = new AngularCoordinates(q, AttitudeParity.vector(r).scalarMultiply(1e-2), r.nextBoolean() ? Vector3D.ZERO : AttitudeParity.vector(r).scalarMultiply(1e-7));
+        return of("constant rate", Law.fixedRate(date, m), new FixedRate(new Attitude(date, frame, m)));
+    }
+
     /** The same relative to another inertial frame. Laws that look at the Earth do that in GCRF in any case. */
     static Both law(SplittableRandom r, AbsoluteDate start, double length, Frame frame) {
         OneAxisEllipsoid earth = ForceParity.earth;
@@ -224,7 +233,7 @@ public final class GuidanceParity {
     }
 
     /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). */
-    private static AttitudeProvider limited(AttitudeProvider law) {
+    static AttitudeProvider limited(AttitudeProvider law) {
         int[] calls = {0};
         return new AttitudeProvider() {
             void count() { if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }

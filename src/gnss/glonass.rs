@@ -5,9 +5,10 @@ use crate::analytical::spread;
 use crate::math::fast::{atan2, cos, sin_cos};
 use crate::math::Vector3;
 use crate::orbits::{convert_anomaly, Anomaly};
+use crate::propagation::{classical, Problem, Recording, Step};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 
-const MU: f64 = 3.986004418e14;
+pub(crate) const MU: f64 = 3.986004418e14;
 const J2: f64 = 1.08262575e-3;
 const RADIUS: f64 = 6378136.0;
 const EARTH_RATE: f64 = 7.2921151467e-5;
@@ -205,11 +206,7 @@ fn integrate(pull: &mut Pull, days: &mut Days, start: Epoch, mut y: State, end: 
     if past(h) { h = end; }
     let mut k0 = slope(pull, days, start, &y);
     loop {
-        let mut stage = |after: f64, k: &State, scale: f64| slope(pull, days, start.shifted(after), &std::array::from_fn(|j| y[j] + h * (k[j] * scale)));
-        let k1 = stage(t + h * 0.5, &k0, 0.5);
-        let k2 = stage(t + h * 0.5, &k1, 0.5);
-        let k3 = stage(t + h, &k2, 1.0);
-        y = std::array::from_fn(|j| y[j] + h * (1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j]));
+        y = classical(t, &y, h, k0, |t, y| slope(pull, days, start.shifted(t), y)).0;
         if y.iter().any(|x| x.is_nan()) { return bad; }
         t += h;
         if (t - end).abs() < ulp { return y; }
@@ -217,3 +214,31 @@ fn integrate(pull: &mut Pull, days: &mut Days, start: Epoch, mut y: State, end: 
         if past(t + h) { h = end - t; }
     }
 }
+
+/// A satellite on its way from a date, with a mass that does not change.
+pub(crate) struct Course<'a> { days: Days<'a>, pull: Pull, start: Epoch, pub recording: Option<Recording<7>> }
+
+impl<'a> Course<'a> {
+    pub fn new(message: &StateMessage, utc: &'a Utc, settings: &Settings, start: Epoch, keep: bool) -> Self {
+        let mut days = Days::new(utc, message.date);
+        Self { pull: Pull::new(message, settings, &mut days), days, start, recording: keep.then(Recording::default) }
+    }
+}
+
+impl Problem<7> for Course<'_> {
+    fn slope(&mut self, t: f64, &[x, y, z, vx, vy, vz, _]: &[f64; 7]) -> [f64; 7] {
+        let [a, b, c, d, e, f] = slope(&mut self.pull, &mut self.days, self.start.shifted(t), &[x, y, z, vx, vy, vz]);
+        [a, b, c, d, e, f, 0.0]
+    }
+    fn accepted(&mut self, step: &mut Step<7>) {
+        let Some(mut recording) = self.recording.take() else { return };
+        recording.accept(step, self);
+        self.recording = Some(recording);
+    }
+}
+
+/// Inertial position and velocity when the message was sent.
+pub(crate) fn sent(message: &StateMessage, utc: &Utc) -> State { initial(message, &mut Days::new(utc, message.date)) }
+
+/// Earth-fixed ones for inertial ones at a date.
+pub(crate) fn fixed(message: &StateMessage, utc: &Utc, date: Epoch, state: &State) -> State { to_fixed(message, &mut Days::new(utc, date), date, state) }

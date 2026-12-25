@@ -205,16 +205,35 @@ impl ShortPeriods<'_> {
     }
 }
 
+/// The terms of all steps of a propagation.
+pub(crate) struct Slots<'a> { forward: bool, first: ShortPeriods<'a>, steps: Vec<(Epoch, ShortPeriods<'a>)> }
+
+impl<'a> Slots<'a> {
+    pub(super) fn new(first: ShortPeriods<'a>, forward: bool) -> Self { Self { forward, first, steps: Vec::new() } }
+
+    /// Osculating elements for mean ones.
+    pub fn add_to(&self, date: Epoch, mean: &State) -> State {
+        let begun = self.steps.partition_point(|s| if self.forward { s.0 <= date } else { s.0 > date });
+        begun.checked_sub(1).map_or(&self.first, |i| &self.steps[i].1).add_to(date, &Orbit::mean(mean), mean[6])
+    }
+}
+
 /// The terms in use on the way. Orekit chooses them by the date, so that a state where a step backwards begins belongs to the step before.
 pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, from: Epoch, forward: bool,
     /// All of them, if they stay as they are from now on.
-    kept: Option<Box<[ShortPeriods<'a>; 2]>> }
+    kept: Option<Box<[ShortPeriods<'a>; 2]>>,
+    /// Those of all steps, with the dates where these begin, if they are wanted later.
+    pub all: Option<Slots<'a>> }
 
 impl<'a> Terms<'a> {
-    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, kept: None } }
+    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, kept: None, all: None } }
 
     /// Those of a step that begins at a date.
-    pub fn put(&mut self, from: Epoch, terms: ShortPeriods<'a>) { if self.kept.is_none() { (self.from, self.before) = (from, std::mem::replace(&mut self.now, terms)); } }
+    pub fn put(&mut self, from: Epoch, terms: ShortPeriods<'a>) {
+        if self.kept.is_some() { return; }
+        if let Some(all) = &mut self.all { all.steps.push((from, terms.clone())); }
+        (self.from, self.before) = (from, std::mem::replace(&mut self.now, terms));
+    }
 
     /// Keeps them for all steps to come. In Orekit the terms by the Earth's gravity still follow the resonances of the new orbit: pairs that are resonant now are left out, and
     /// false says that there are no coefficients for one that no longer is.

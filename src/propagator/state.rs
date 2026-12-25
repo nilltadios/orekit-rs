@@ -55,6 +55,8 @@ impl State {
     pub fn orbit(&self) -> Option<&Orbit> { match &self.path { Path::Orbit(orbit) => Some(orbit), Path::Free(_) => None } }
     pub fn position(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.position, Path::Free(s) => s.position } }
     pub fn velocity(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.velocity, Path::Free(s) => s.velocity } }
+    /// Position and velocity in a frame.
+    pub fn position_velocity_in(&self, tree: &Tree, frame: Frame) -> (Vector3, Vector3) { tree.position_velocity(self.frame, frame, self.date, self.position(), self.velocity()) }
     /// Position, velocity and acceleration; `None` for an orbit whose elements give no acceleration.
     pub fn motion(&self) -> Option<attitude::State> { self.path.motion() }
 
@@ -97,6 +99,8 @@ impl State {
 }
 
 impl Path {
+    /// What a law sees that is given an orbit alone and not the propagator: Orekit then shifts the orbit by nothing.
+    pub(super) fn alone(&self) -> Option<Self> { Some(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0)?), free => *free }) }
     pub(super) fn motion(&self) -> Option<attitude::State> {
         match self {
             Self::Orbit(o) => Some(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration()? }),

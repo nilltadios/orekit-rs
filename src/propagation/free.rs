@@ -117,6 +117,8 @@ impl<'a> Free<'a> {
             || self.pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) || self.others.more.is_some_and(|m| !m.forces.iter().all(Force::by_position)))
     }
 
+    pub(crate) fn others(&self) -> &Forces<'a> { &self.others }
+
     /// Whether detectors can watch this motion.
     pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen)) }
 
@@ -270,7 +272,7 @@ pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, 
 }
 
 impl<'a, 'w> Motion<'a, 'w> {
-    fn free(free: &'a Free<'a>, start: Epoch, forward: bool, state: &State, mut watching: Watched<'w, 'a>) -> Result<Self, Failure> {
+    pub(super) fn free(free: &'a Free<'a>, start: Epoch, forward: bool, state: &State, mut watching: Watched<'w, 'a>) -> Result<Self, Failure> {
         if let (Some(w), Some(seen)) = (&mut watching, free.others.seen) {
             w.within(seen).map_err(|_| Failure::Singular)?;
             w.begin(f64::NAN, start, forward);

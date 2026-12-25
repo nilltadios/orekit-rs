@@ -203,7 +203,7 @@ impl Orbit {
         Some((x, turn(self.variables, self.values[0] < 0.0, [dual(1), dual(1), dual(2)], dual(5), kind)?.d))
     }
 
-    fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
+    pub(crate) fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
         let x = with_elements!(self.variables, self.values, k => k.angle(kind), return None);
         (!x.is_nan() || self.variables.angle() == Some(kind) || self.converges()).then_some(x)
     }

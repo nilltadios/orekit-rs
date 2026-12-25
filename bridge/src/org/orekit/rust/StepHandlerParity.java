@@ -104,7 +104,7 @@ public final class StepHandlerParity {
                 @Override public void handleStep(OrekitStepInterpolator i) { company.handleStep(i); }
                 @Override public void finish(SpacecraftState x) { if (!over[0]) company.finish(x); }
             });
-            s.attempt(8, () -> s.went(start == null ? s.p.propagate(target) : s.p.propagate(start, target)));
+            s.attempt(8, () -> s.went(s.forget(() -> start == null ? s.p.propagate(target) : s.p.propagate(start, target))));
             over[0] = true;
             s.p.getMultiplexer().clear();
             // after a failure Orekit's propagator still has the state where that was, and would begin handlers there that are added next

@@ -15,6 +15,9 @@ use std::f64::consts::{FRAC_PI_2, PI};
 #[repr(C)]
 pub struct Ellipsoid { pub radius: f64, pub flattening: f64 }
 
+/// Orekit normalizes a longitude twice for the point below a satellite. That turns the numbers next to -pi, which only the first time gives, to the other side.
+pub(crate) fn again(longitude: f64) -> f64 { if longitude < -3.0 { normalize_angle(longitude, 0.0) } else { longitude } }
+
 /// Geodetic coordinates (rad, m).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
@@ -69,6 +72,12 @@ impl Ellipsoid {
         let far = c / (a * near);
         let start = (close - p).dot(d);
         Some(Vector3::combine([1.0, if (near - start).abs() < (far - start).abs() { near } else { far }], [p, d]))
+    }
+
+    /// The point of the surface right below an Earth-fixed position.
+    pub fn below(&self, p: Vector3) -> Vector3 {
+        let Geodetic { latitude, longitude, .. } = self.geodetic(p);
+        self.position(&Geodetic { latitude, longitude: again(longitude), altitude: 0.0 })
     }
 
     /// Geodetic coordinates of an Earth-fixed position, by Fukushima's iteration (2006).

@@ -1,0 +1,100 @@
+//! Motion that is stored: what an integrated propagation leaves behind, tables, and several of them joined or corrected.
+use super::formula::{Analytical, Formula, Point};
+use super::{Bounded, Error, Path, World};
+use crate::attitude::{self, Law};
+use crate::frames::Frame;
+use crate::math::{Rotation, Vector3};
+use crate::orbits::Orbit;
+use crate::dsst::Slots;
+use crate::propagation::{Recording, Variables};
+use crate::stored::Stored;
+use crate::time::Epoch;
+use std::sync::Arc;
+
+/// A formula that holds only between two dates.
+pub trait Limited: Formula {
+    fn span(&self) -> [Epoch; 2];
+}
+
+impl<'a, F: Limited + Clone + 'a> Bounded<'a> for Analytical<'a, F> {
+    fn span(&self) -> [Epoch; 2] { self.formula().span() }
+    fn copy(&self) -> Box<dyn Bounded<'a> + 'a> { Box::new(self.clone()) }
+}
+
+/// How far (s) the steps are extrapolated.
+const BEYOND: f64 = 1.0;
+
+/// All steps of an integration of position, velocity or elements, and mass (`IntegratedEphemeris`).
+#[derive(Clone)]
+pub struct Kept<'a> {
+    start: Epoch, span: [Epoch; 2],
+    /// The elements that were integrated, with their central attraction, unless there is no central body.
+    about: Option<(Variables, f64)>,
+    recording: Arc<Recording<7>>,
+    /// What makes osculating elements of mean ones.
+    short: Option<Arc<Slots<'a>>> }
+
+impl<'a> Kept<'a> {
+    /// From the start to the time `t` after it, which is the date `end` unless something ended it before.
+    pub(super) fn new(start: Epoch, t: f64, end: Epoch, about: Option<(Variables, f64)>, mut recording: Recording<7>, short: Option<Slots<'a>>) -> Self {
+        let last = if end.since(start) == t { end } else { start.shifted(t) };
+        let span = if t < 0.0 { [last, start] } else { [start, last] };
+        recording.ready(span[0].since(start));
+        Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new) }
+    }
+}
+
+/// Position, velocity and mass, or elements, as they are integrated, with what they are about.
+pub(super) fn path(about: Option<(Variables, f64)>, y: &[f64; 7], slope: &[f64; 7]) -> Option<Path> {
+    let first = |x: &[f64; 7]| std::array::from_fn(|i| x[i]);
+    Some(match about {
+        Some((variables, mu)) => Path::Orbit(Orbit::with_rates(variables, first(y), first(slope), mu)?),
+        None => Path::Free(attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::new(slope[3], slope[4], slope[5]) }),
+    })
+}
+
+impl Formula for Kept<'_> {
+    /// The part of the way where the latest date was.
+    type Memory = Option<usize>;
+    const ANEW: bool = true;
+    fn start(&self) -> Epoch { self.span[0] }
+    fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
+        if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }
+        let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
+        let y = match &self.short { Some(short) => short.add_to(date, &y), None => y };
+        if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
+        let path = path(self.about, &y, &slope).ok_or(Error::Model(date))?;
+        Ok(Point { mass_rate: slope[6], facing: Some(path.alone().ok_or(Error::Model(date))?), ..Point::new(path, y[6]) })
+    }
+}
+
+impl Limited for Kept<'_> { fn span(&self) -> [Epoch; 2] { self.span } }
+
+impl<'a> Analytical<'a, Kept<'a>> {
+    pub(super) fn kept(world: World<'a>, frame: Frame, law: Law, kept: Kept<'a>, data: &super::Numbers) -> Result<Self, Error> { Self::with_numbers(world, frame, kept, law, data) }
+}
+
+/// States from a table or anything else that is [`Stored`], as `Ephemeris` gives them: with its own attitudes until the propagator gets a law.
+#[derive(Clone)]
+pub struct Listed { table: Arc<dyn Stored + Send + Sync>, turns: bool }
+
+impl Formula for Listed {
+    type Memory = ();
+    const ANEW: bool = true;
+    fn start(&self) -> Epoch { self.table.span().0 }
+    fn at(&self, date: Epoch, _: World, _: Frame, _: &mut ()) -> Result<Point, Error> {
+        let there = self.table.at(date).ok_or(Error::Outside(date))?;
+        Ok(Point { mass_rate: there.mass_rate, attitude: self.turns.then_some(there.attitude), ..Point::new(Path::Orbit(there.orbit), there.mass) })
+    }
+    fn turned(&mut self) { self.turns = false; }
+}
+
+impl Limited for Listed { fn span(&self) -> [Epoch; 2] { self.table.span().into() } }
+
+impl<'a> Analytical<'a, Listed> {
+    /// The orbits must be in this frame. Without a law the attitudes are those of the table.
+    pub fn stored(world: World<'a>, frame: Frame, table: Arc<dyn Stored + Send + Sync>, law: Option<Law>) -> Result<Self, Error> {
+        let turns = law.is_none();
+        Self::with_numbers(world, frame, Listed { table, turns }, law.unwrap_or(Law::Fixed(Rotation::IDENTITY)), &super::Numbers::default())
+    }
+}

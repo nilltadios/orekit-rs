@@ -3,17 +3,21 @@
 use super::events::Reader;
 use super::guidance::law;
 use super::tree::Growing;
-use super::Context;
+use super::maneuvers::{collect, Maneuver};
+use super::dsst as mean;
+use super::free::{read, FreeOf};
+use super::{forces, stored, Context, Job, Settings, Shared};
 use crate::analytical::flight::Theory;
 use crate::analytical::{glonass, intelsat, Zonal};
 use crate::attitude::{Law, Motion};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::Frame;
-use crate::gnss::{Broadcast, StateMessage};
-use crate::math::Vector3;
+use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
+use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
-use crate::propagation::Variables;
+use crate::forces::More;
+use crate::propagation::{Forces, Maneuvers, Steps, Variables};
 use crate::propagator::*;
 use crate::time::{Date, Epoch};
 use crate::tle::Sgp4;
@@ -137,7 +141,40 @@ impl StepHandler for Company {
     fn finish(&mut self, end: &State) -> Result<(), Error> { self.all.finish(end)?; self.log.mark(self.all.len() as i64); Ok(()) }
 }
 
-struct Orders<'a> { c: Reader<'a>, world: World<'a>, frames: &'a [Frame], ellipsoid: Ellipsoid }
+/// The forces on a satellite that is propagated numerically, and how: these are read before the orders.
+enum Numerics<'a> { None, Orbits(Numerical<'a>), Mean(mean::Shared<'a>, &'a mean::Settings<'a>, &'a mean::Job), Free(&'a Context, Numerical<'a>, &'a FreeOf<'a>) }
+
+struct Numerical<'a> { set: &'a Settings<'a>, job: &'a Job, shared: Shared<'a>, more: Vec<More<'a>>, maneuvers: Vec<Maneuvers<'a>> }
+
+impl<'a> Numerics<'a> {
+    unsafe fn read(ctx: &'a Context, c: &mut Reader) -> Option<Self> {
+        Some(match c.int()? {
+            0 => Self::None,
+            1 => Self::Orbits(unsafe { Numerical::read(ctx, c) }?),
+            2 => {
+                let (set, job) = unsafe { ((c.int()? as usize as *const mean::Settings).as_ref()?, (c.int()? as usize as *const mean::Job).as_ref()?) };
+                Self::Mean(unsafe { mean::Shared::new(ctx, set) }, set, job)
+            }
+            3 => Self::Free(ctx, unsafe { Numerical::read(ctx, c) }?, unsafe { (c.int()? as usize as *const FreeOf).as_ref() }?),
+            _ => return None,
+        })
+    }
+}
+
+impl<'a> Numerical<'a> {
+    /// The addresses are those of settings, a job and its manoeuvres.
+    unsafe fn read(ctx: &'a Context, c: &mut Reader) -> Option<Self> {
+        let [set, job, count, maneuvers] = [c.int()? as usize, c.int()? as usize, c.int()? as usize, c.int()? as usize];
+        let (set, job) = unsafe { ((set as *const Settings).as_ref()?, (job as *const Job).as_ref()?) };
+        let maneuvers = collect(ctx, set, 1, if count == 0 { &[] } else { unsafe { slice::from_raw_parts(maneuvers as *const Maneuver, count) } })?;
+        let more = unsafe { forces::read(ctx, set, 1) }?;
+        Some(Self { set, job, shared: Shared::new(ctx, set, slice::from_ref(job), &more)?, more, maneuvers })
+    }
+    fn forces(&self) -> Forces<'_> { Forces { more: self.more.first(), ..self.shared.forces(self.job, self.maneuvers.first()) } }
+    fn steps(&self) -> Steps<7> { Steps { min: self.set.min_step, max: self.set.max_step, absolute: self.job.absolute, relative: self.job.relative } }
+}
+
+struct Orders<'a> { c: Reader<'a>, world: World<'a>, frames: &'a [Frame], ellipsoid: Ellipsoid, numerics: &'a Numerics<'a> }
 
 impl<'a> Orders<'a> {
     fn size(&mut self) -> Option<usize> { usize::try_from(self.c.int()?).ok() }
@@ -169,7 +206,7 @@ impl<'a> Orders<'a> {
         let mut fails = false;
         let mut state = if self.c.flag()? {
             let (date, frame) = (self.c.date()?, self.frame()?);
-            let path = Path::Orbit(self.orbit()?);
+            let path = if self.c.flag()? { Path::Free(crate::attitude::State { position: self.c.vector()?, velocity: self.c.vector()?, acceleration: self.c.vector()? }) } else { Path::Orbit(self.orbit()?) };
             Some(State::new(date, frame, path, self.motion()?, self.c.double()?))
         } else { latest.clone() };
         for _ in 0..self.c.int()? {
@@ -184,8 +221,10 @@ impl<'a> Orders<'a> {
                 // another velocity
                 _ => {
                     let kick = self.c.vector()?;
-                    if let Some(s) = &mut state && let Path::Orbit(o) = &s.path {
-                        match o.acceleration().and_then(|a| Orbit::from_motion(o.variables, o.position, o.velocity + kick, a, o.mu)) { Some(new) => s.path = Path::Orbit(new), None => fails = true }
+                    match state.as_mut().map(|s| &mut s.path) {
+                        Some(Path::Orbit(o)) => match o.acceleration().and_then(|a| Orbit::from_motion(o.variables, o.position, o.velocity + kick, a, o.mu)) { Some(new) => *o = new, None => fails = true },
+                        Some(Path::Free(s)) => s.velocity = s.velocity + kick,
+                        None => (),
                     }
                 }
             }
@@ -226,7 +265,58 @@ impl<'a> Orders<'a> {
                 let elements = intelsat::Elements { epoch, mean: [x[0], x[1], x[2]], longitude: [[x[3], x[4]], [x[5], x[6]]], latitude: [[x[7], x[8]], [x[9], x[10]]] };
                 boxed(Analytical::of(world, frame, Fixed { motion: elements, mass }, law))
             }
+            8 => {
+                let Numerics::Orbits(n) = self.numerics else { return None };
+                Ok(Box::new(Integrated::numerical(world, n.forces(), Variables::from_ids(n.set.variables, n.set.angle)?, n.steps(), law)))
+            }
+            9 => {
+                let Numerics::Mean(shared, set, job) = self.numerics else { return None };
+                let [given, wanted] = set.kinds();
+                let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
+                Ok(Box::new(Integrated::mean(world, Averaging::new(shared.forces(job), steps, given, wanted), law)))
+            }
+            10 => self.bounded()?.map(|b| b as _),
+            11 => {
+                let reference = if self.c.flag()? { self.bounded()?.map(|b| b as _) } else { self.propagator()? };
+                let (count, changes) = (self.size()?, self.size()?);
+                let changes = if count == 0 { &[] } else { unsafe { slice::from_raw_parts(changes as *const stored::Change, count) } };
+                let effects: Option<Vec<_>> = changes.iter().map(|c| Some(c.effect()?.on_states())).collect();
+                match (reference, effects) { (Ok(reference), Some(effects)) => boxed(Analytical::adapted(reference, effects)), (Err(why), _) => Err(why), (_, None) => Err(Error::Path) }
+            }
+            12 => {
+                let Numerics::Free(ctx, n, of) = self.numerics else { return None };
+                Ok(Box::new(Integrated::free(world, frame, unsafe { read(ctx, n.set, of, n.forces()) }?, n.steps(), law)))
+            }
+            13 => {
+                let (ground, date, time) = (self.frame()?, self.c.date()?, self.c.double()?);
+                let mut state = [[0.0; 3]; 3];
+                for x in state.as_flattened_mut() { *x = self.c.double()?; }
+                let settings = glonass_forces::Settings { step: self.c.double()?, moon: self.c.double()?, sun: self.c.double()? };
+                let message = StateMessage { prn: 0, channel: 0, date, time, state, clock: [0.0; 2], health: 0.0 };
+                Integrated::glonass(world, frame, ground, message, settings, law, mass).map(|p| Box::new(p) as _)
+            }
             _ => return None,
+        })
+    }
+
+    /// Something stored, several of these, or what a propagator by formula leaves.
+    fn bounded(&mut self) -> Option<Result<Box<dyn Bounded<'a> + 'a>, Error>> {
+        let world = self.world;
+        Some(match self.c.int()? {
+            0 => {
+                let table = unsafe { self.at::<stored::Handle>() }?.0.clone();
+                let law = self.c.flag()?.then_some(Law::Fixed(Rotation::IDENTITY));
+                Analytical::stored(world, self.frames[0], table, law).map(|p| Box::new(p) as _)
+            }
+            1 => {
+                let parts: Option<Vec<_>> = (0..self.c.int()?).map(|_| self.bounded()).collect();
+                parts?.into_iter().collect::<Result<Vec<_>, _>>().and_then(|parts| Analytical::joined(world, parts)).map(|p| Box::new(p) as _)
+            }
+            _ => {
+                let made = self.propagator()?;
+                let (from, to) = (self.c.date()?, self.c.date()?);
+                made.and_then(|mut p| { p.run(from, to, Along::default())?; p.ephemeris().ok_or(Error::NoState) })
+            }
         })
     }
 
@@ -257,10 +347,16 @@ impl<'a> Orders<'a> {
                 6 => p.set_law(self.law()?),
                 // what the last propagation leaves takes the place of the propagator
                 7 => {
-                    let bounded = p.ephemeris()?;
-                    for date in bounded.span() { log.date(date); }
-                    p = bounded;
+                    match p.ephemeris() {
+                        Some(bounded) => {
+                            for date in bounded.span() { log.date(date); }
+                            p = bounded;
+                        }
+                        None => log.mark(-1),
+                    }
                 }
+                // keeps the way for that
+                9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); log.result(&r); latest = r.ok().or(latest); }
                 // with handlers, which stay for the next time
                 8 => {
                     let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
@@ -269,7 +365,7 @@ impl<'a> Orders<'a> {
                     company.plan.clear();
                     for _ in 0..self.c.int()? { let call = self.c.int()?; company.plan.push((call, self.change()?)); }
                     company.calls = 0;
-                    let along = Along { steps: Some(&mut company) };
+                    let along = Along { steps: Some(&mut company), ..Along::default() };
                     let r = match start { Some(start) => p.run(start, target, along), None => p.go(target, along) };
                     log.result(&r);
                     latest = r.ok().or(latest);
@@ -297,7 +393,9 @@ pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, eph
     let Some(&ground) = usize::try_from(ground).ok().and_then(|k| tree.frames.get(k)) else { return -1 };
     let world = World { tree: &tree.tree, ground, earth: &ctx.earth, ephemeris };
     let log = Log::default();
-    let mut orders = Orders { c: Reader::new(code, ellipsoid).with(ephemeris), world, frames: &tree.frames, ellipsoid };
+    let mut c = Reader::new(code, ellipsoid).with(ephemeris);
+    let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
+    let mut orders = Orders { c, world, frames: &tree.frames, ellipsoid, numerics: &numerics };
     if orders.run(&log).is_none() { return -1; }
     let log = log.0.borrow();
     let n = log.len().min(room);

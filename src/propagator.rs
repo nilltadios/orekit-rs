@@ -32,10 +32,21 @@
 //! ```
 mod common;
 mod formula;
+mod glonass;
+mod integrated;
+mod joined;
+mod kept;
+mod mean;
 mod state;
 mod steps;
 pub use formula::{Adopted, Analytical, Fixed, Formula, Glonass, Point, Sbas};
+pub use glonass::FromMessage;
+pub use integrated::{Arrived, Coasting, Dynamics, Integrated, Leg, Numerical};
+pub use joined::{Adapted, Effect, Joined};
+pub use kept::{Kept, Limited, Listed};
+pub use mean::Averaging;
 pub use state::{Numbers, Path, State};
+pub(crate) use steps::Once;
 pub use steps::{Each, Every, FixedStepHandler, Handlers, Recorder, Step, StepHandler, Ticket};
 
 use crate::analytical::Rejected;
@@ -43,6 +54,7 @@ use crate::attitude::Law;
 use crate::bodies::Ephemeris;
 use crate::frames::{Earth, Frame, FrameError, Tree};
 use crate::math::Vector3;
+use crate::propagation::Failure;
 use crate::time::Epoch;
 use std::fmt;
 
@@ -52,7 +64,11 @@ pub struct World<'a> { pub tree: &'a Tree<'a>, pub ground: Frame, pub earth: &'a
 
 /// What goes along with one propagation. All of it is lent for the time of the propagation.
 #[derive(Default)]
-pub struct Along<'c> { pub steps: Option<&'c mut (dyn StepHandler + 'c)> }
+pub struct Along<'c> {
+    pub steps: Option<&'c mut (dyn StepHandler + 'c)>,
+    /// Whether [`Propagator::ephemeris`] is wanted afterwards: integrated propagators then keep all steps, the others can always give it.
+    pub keep: bool,
+}
 
 /// A satellite that can be brought to any date. `'a` is how long its [`World`] lives.
 pub trait Propagator<'a>: Send {
@@ -83,16 +99,15 @@ pub trait Propagator<'a>: Send {
     /// Position in a frame at a date, to which it goes.
     fn position(&mut self, date: Epoch, frame: Frame) -> Result<Vector3, Error> { Ok(self.propagate(date)?.position_in(self.world().tree, frame)) }
     /// Position and velocity in a frame at a date, to which it goes.
-    fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> {
-        let state = self.propagate(date)?;
-        Ok(self.world().tree.position_velocity(state.frame, frame, state.date, state.position(), state.velocity()))
-    }
+    fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> { Ok(self.propagate(date)?.position_velocity_in(self.world().tree, frame)) }
 }
 
 /// A propagator that knows the motion only between two dates (`BoundedPropagator`).
 pub trait Bounded<'a>: Propagator<'a> {
     /// The first and the last date.
     fn span(&self) -> [Epoch; 2];
+    /// Another one of these.
+    fn copy(&self) -> Box<dyn Bounded<'a> + 'a>;
 }
 
 /// Why there is no state.
@@ -109,6 +124,8 @@ pub enum Error {
     Fixed,
     /// The model gives no state at this date.
     Model(Epoch),
+    /// A date outside of what is stored.
+    Outside(Epoch),
     /// There is no attitude at this date, or the law needs an ephemeris that is not there.
     Attitude(Epoch),
     /// A state in another frame than that of the propagator, which has this name.
@@ -116,6 +133,10 @@ pub enum Error {
     Frame(FrameError),
     /// The wrong kind of path: an orbit where there is no central body, or none where there is one.
     Path,
+    /// The integration did not come to its end.
+    Integration(Failure),
+    /// A mass that is not above zero.
+    Mass(f64),
     /// What a handler said.
     Handler(String),
 }
@@ -128,10 +149,13 @@ impl fmt::Display for Error {
             Self::Rejected(why) => write!(f, "the model cannot take this state: {why:?}"),
             Self::Fixed => write!(f, "reset state not allowed"),
             Self::Model(date) => write!(f, "no state at {date:?}"),
+            Self::Outside(date) => write!(f, "nothing is stored for {date:?}"),
             Self::Attitude(date) => write!(f, "no attitude at {date:?}"),
             Self::OtherFrame(name) => write!(f, "the state is not in the frame {name} of the propagator"),
             Self::Frame(why) => why.fmt(f),
             Self::Path => write!(f, "an orbit is needed where there is a central body, and none where there is none"),
+            Self::Integration(why) => write!(f, "the integration failed: {why:?}"),
+            Self::Mass(mass) => write!(f, "the mass of the spacecraft is not positive: {mass} kg"),
             Self::Handler(why) => f.write_str(why),
         }
     }
@@ -140,4 +164,5 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl From<Rejected> for Error { fn from(why: Rejected) -> Self { if why == Rejected::Fixed { Self::Fixed } else { Self::Rejected(why) } } }
+impl From<Failure> for Error { fn from(why: Failure) -> Self { Self::Integration(why) } }
 impl From<FrameError> for Error { fn from(why: FrameError) -> Self { Self::Frame(why) } }

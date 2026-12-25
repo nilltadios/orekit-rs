@@ -170,7 +170,7 @@ pub struct Maneuvers<'a> {
 
 impl Maneuvers<'_> {
     /// Whether any of them needs the attitude of the satellite, which is that of [`Guidance`](crate::attitude::Guidance).
-    pub(super) fn follow_the_satellite(&self) -> bool { self.burns.iter().any(|b| b.attitude.is_none()) || self.impulses.iter().any(|i| i.attitude.is_none()) }
+    pub(crate) fn follow_the_satellite(&self) -> bool { self.burns.iter().any(|b| b.attitude.is_none()) || self.impulses.iter().any(|i| i.attitude.is_none()) }
     pub(super) fn firing(&self, start: Epoch, forward: bool) -> Vec<Firing> { self.burns.iter().map(|b| Firing::new(b, start, forward)).collect() }
     pub(super) fn impulse_events(&self) -> impl Iterator<Item = Event> { self.impulses.iter().map(Impulse::event) }
     pub(super) fn burn_events(&self) -> impl Iterator<Item = Event> {

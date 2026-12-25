@@ -1,6 +1,6 @@
 //! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
-use super::common::{attitude, Common};
-use super::{Along, Bounded, Error, Path, Propagator, State, Step, World};
+use super::common::Common;
+use super::{Along, Bounded, Error, Numbers, Path, Propagator, State, Step, World};
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
 use crate::analytical::{glonass, intelsat, Model};
 use crate::attitude::{self, Law, Motion};
@@ -17,7 +17,7 @@ use crate::tle::{ResonanceCursor, Sgp4};
 use std::cell::Cell;
 
 /// Where a formula says that a satellite is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Point {
     pub path: Path,
     /// In kg, and its rate in kg/s.
@@ -26,10 +26,12 @@ pub struct Point {
     pub attitude: Option<Motion>,
     /// What the law sees if that is another path.
     pub facing: Option<Path>,
+    /// Further numbers and their rates.
+    pub data: Numbers, pub rates: Numbers,
 }
 
 impl Point {
-    pub fn new(path: Path, mass: f64) -> Self { Self { path, mass, mass_rate: 0.0, attitude: None, facing: None } }
+    pub fn new(path: Path, mass: f64) -> Self { Self { path, mass, mass_rate: 0.0, attitude: None, facing: None, data: Numbers::default(), rates: Numbers::default() } }
 }
 
 /// What the initial state is after a reset, whether that succeeded or not.
@@ -49,12 +51,20 @@ pub enum Adopted {
 pub trait Formula: Send {
     /// What can be used again at the next date, whatever that is.
     type Memory: Default + Send;
+    /// Whether the initial state is worked out each time it is asked for, with the law of that moment.
+    const ANEW: bool = false;
     /// The date of its own initial state.
     fn start(&self) -> Epoch;
     /// The satellite at a date, in the frame of the propagator.
     fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut Self::Memory) -> Result<Point, Error>;
     /// Starts anew from a state.
     fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Error::Fixed)) }
+    /// The initial state, if that is somebody else's.
+    fn initial(&self) -> Option<Option<State>> { None }
+    /// A position, and a velocity if that is wanted too, if these are found without going there.
+    fn aside(&self, _date: Epoch, _frame: Frame, _moving: bool) -> Option<Result<(Vector3, Vector3), Error>> { None }
+    /// Another law was given to the propagator.
+    fn turned(&mut self) {}
     /// Another mass, for a formula whose new initial state is its own.
     fn weigh(&mut self, _mass: f64) {}
     /// Changes the motion from a state on, or before it, up to the next change.
@@ -68,10 +78,12 @@ pub struct Analytical<'a, F: Formula> {
     memory: Cell<F::Memory>,
     /// From where to where the last propagation went.
     last: [Epoch; 2],
+    /// Whether only the path and the mass of the formula count.
+    bare: bool,
 }
 
 impl<F: Formula + Clone> Clone for Analytical<'_, F> {
-    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last } }
+    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last, bare: self.bare } }
 }
 
 const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY)];
@@ -79,9 +91,19 @@ const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS
 impl<'a, F: Formula> Analytical<'a, F> {
     /// With the initial state that the formula gives where it starts. Its states must be in this frame.
     pub fn of(world: World<'a>, frame: Frame, formula: F, law: Law) -> Result<Self, Error> {
-        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER };
+        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false };
         let own = new.own()?;
         new.common.set(own);
+        Ok(new)
+    }
+
+    /// The same for a formula that holds only between two dates, with numbers that stay as they are.
+    pub(super) fn with_numbers(world: World<'a>, frame: Frame, formula: F, law: Law, data: &Numbers) -> Result<Self, Error> {
+        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false };
+        let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or(Error::NoState)?, None => new.state(new.formula.start())? };
+        for (name, values) in data.iter() { first.data.put(name.clone(), values); }
+        new.common.set(first);
+        new.common.begin();
         Ok(new)
     }
 
@@ -91,7 +113,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
     fn own(&self) -> Result<State, Error> {
         let (date, Common { world, frame, .. }) = (self.formula.start(), &self.common);
         let point = self.formula.at(date, *world, *frame, &mut F::Memory::default())?;
-        let attitude = match point.attitude { Some(known) => known, None => first_attitude(&self.common, date, point.facing.unwrap_or(point.path))? };
+        let attitude = match point.attitude { Some(known) => known, None => self.common.attitude_alone(date, point.facing.unwrap_or(point.path))? };
         Ok(State { mass_rate: point.mass_rate, ..State::new(date, *frame, point.path, attitude, point.mass) })
     }
 
@@ -119,19 +141,18 @@ impl<'a, F: Formula> Analytical<'a, F> {
         let mut memory = self.memory.take();
         let point = self.formula.at(date, world, frame, &mut memory);
         self.memory.set(memory);
-        let point = point?;
+        let point = match (point?, self.bare) {
+            (point, false) => point,
+            // Orekit asks for an orbit here
+            (Point { path: Path::Free(_), .. }, _) => return Err(Error::Path),
+            (point, true) => Point { facing: point.facing, ..Point::new(point.path, point.mass) },
+        };
         let attitude = match point.attitude { Some(known) => known, None => self.common.attitude(date, &point.facing.unwrap_or(point.path))? };
-        Ok(self.common.complete(State { mass_rate: point.mass_rate, ..State::new(date, frame, point.path, attitude, point.mass) }))
+        Ok(self.common.complete(State { mass_rate: point.mass_rate, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) }))
     }
 
     /// States at several dates, one after the other, without the calls through an interface and without a start.
     pub fn states(&self, dates: &[Epoch], mut each: impl FnMut(usize, Result<State, Error>)) { for (i, &date) in dates.iter().enumerate() { each(i, self.state(date)); } }
-}
-
-/// The attitude that a law gives to an orbit alone, as Orekit's constructors ask for it.
-fn first_attitude(common: &Common, date: Epoch, path: Path) -> Result<Motion, Error> {
-    let again = match path { Path::Orbit(o) => Path::Orbit(o.shifted(0.0).ok_or(Error::Model(date))?), free => free };
-    attitude(&common.law, common.world, common.frame, date, &again)
 }
 
 /// The way of one propagation from the last event, or from its start, to its end.
@@ -148,8 +169,11 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     fn world(&self) -> World<'a> { self.common.world }
     fn frame(&self) -> Frame { self.common.frame }
     fn law(&self) -> &Law { &self.common.law }
-    fn set_law(&mut self, law: Law) { self.common.law = law; }
-    fn initial(&self) -> Option<State> { self.common.initial() }
+    fn set_law(&mut self, law: Law) {
+        self.common.law = law;
+        self.formula.turned();
+    }
+    fn initial(&self) -> Option<State> { if let Some(theirs) = self.formula.initial() { theirs } else if F::ANEW { self.state(self.formula.start()).ok() } else { self.common.initial() } }
     fn start(&self) -> Option<Epoch> { self.common.start }
 
     fn reset(&mut self, state: &State) -> Result<(), Error> {
@@ -179,6 +203,15 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         if end.position().x.is_nan() { Err(Error::Model(end.date)) } else { Ok(end) }
     }
 
+    fn position(&mut self, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
+        if let Some(there) = self.formula.aside(date, frame, false) { return Ok(there?.0); }
+        Ok(self.propagate(date)?.position_in(self.common.world.tree, frame))
+    }
+    fn position_velocity(&mut self, date: Epoch, frame: Frame) -> Result<(Vector3, Vector3), Error> {
+        if let Some(there) = self.formula.aside(date, frame, true) { return there; }
+        Ok(self.propagate(date)?.position_velocity_in(self.common.world.tree, frame))
+    }
+
     /// Between the dates of the last propagation, or without limits before the first one. It gives states outside of its span too.
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
         let [a, b] = self.last;
@@ -186,7 +219,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     }
 }
 
-/// What [`Analytical`] leaves behind: a copy of it, with a law, a start and numbers of its own. As in Orekit a new state is kept here even if the formula refuses it, though the initial state
+/// What [`Analytical`] leaves behind: a copy of it, with a law, a start and numbers of its own, which knows neither rates of the mass nor stored attitudes. As in Orekit a new state is kept here even if the formula refuses it, though the initial state
 /// that it shows is that of the copy.
 #[derive(Clone)]
 struct View<'a, F: Formula + Clone> { of: Analytical<'a, F>, own: Common<'a>, last: [Epoch; 2], span: [Epoch; 2] }
@@ -196,7 +229,9 @@ impl<'a, F: Formula + Clone + 'a> View<'a, F> {
     fn with<T>(&mut self, act: impl FnOnce(&mut Analytical<'a, F>) -> T) -> T {
         std::mem::swap(&mut self.of.common, &mut self.own);
         std::mem::swap(&mut self.of.last, &mut self.last);
+        self.of.bare = true;
         let done = act(&mut self.of);
+        self.of.bare = false;
         std::mem::swap(&mut self.of.common, &mut self.own);
         std::mem::swap(&mut self.of.last, &mut self.last);
         done
@@ -222,7 +257,10 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
     }
 }
 
-impl<'a, F: Formula + Clone + 'a> Bounded<'a> for View<'a, F> { fn span(&self) -> [Epoch; 2] { self.span } }
+impl<'a, F: Formula + Clone + 'a> Bounded<'a> for View<'a, F> {
+    fn span(&self) -> [Epoch; 2] { self.span }
+    fn copy(&self) -> Box<dyn Bounded<'a> + 'a> { Box::new(self.clone()) }
+}
 
 /// Two-body motion, Brouwer-Lyddane, Eckstein-Hechler, two-line elements and navigation satellites, also with small effects or joined.
 impl Formula for Flight {
@@ -257,9 +295,9 @@ impl<'a> Analytical<'a, Flight> {
     pub fn new(world: World<'a>, frame: Frame, theory: Theory, date: Epoch, orbit: &Orbit, law: Law, mass: f64) -> Result<Self, Error> {
         let common = Common::new(world, frame, law);
         let adopted = if let Theory::Kepler(_) = theory { Adopted::Fitted } else { Adopted::Given };
-        let given = State::new(date, frame, Path::Orbit(*orbit), first_attitude(&common, date, Path::Orbit(*orbit))?, mass);
+        let given = State::new(date, frame, Path::Orbit(*orbit), common.attitude_alone(date, Path::Orbit(*orbit))?, mass);
         let formula = Flight::new(theory, &flight::State { date, orbit: *orbit, mass })?;
-        let mut new = Self { common, formula, memory: Cell::default(), last: EVER };
+        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false };
         new.adopt(adopted, &given)?;
         Ok(new)
     }

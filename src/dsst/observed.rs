@@ -1,0 +1,54 @@
+//! Mean elements on their way with a handler of steps, as Orekit shows them (`DSSTPropagator`).
+use super::course::Course;
+use super::osculating::{converted, Slots, Terms, SEARCH};
+use super::{Averaged, Forces, Motion, Orbit, State};
+use crate::propagation::{observed::{accompany, Pace}, Recording, Steps};
+use crate::propagator::{self, Error, StepHandler};
+use crate::time::Epoch;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// One propagation. What the equations have decided about bodies, sunlight and drag stays in `averaged` for the next one, as in Orekit.
+pub(crate) struct Way<'x, 'a> { pub forces: Forces<'a>, pub averaged: &'x mut Option<Averaged<'a>>, pub from: Epoch, pub target: Epoch, pub steps: &'x Steps<7>,
+    /// Whether the orbit at the start is osculating, and whether the states on the way are.
+    pub osculating: [bool; 2],
+    pub keep: bool }
+
+/// Makes a state of a date and elements of the wanted kind, and the rates of the mean ones.
+pub(crate) type Seen<'x> = dyn Fn(Epoch, &State, &State) -> Result<propagator::State, Error> + 'x;
+
+/// What is left of it: the time, the state at the end, and all steps with their short-period terms if they are wanted.
+pub(crate) type Gone<'a> = (f64, propagator::State, Option<(Recording<7>, Option<Slots<'a>>)>);
+
+pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>) -> Result<Gone<'a>, Error> {
+    let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep } = way;
+    let (end, nothing) = (target.since(from), || Error::Model(from));
+    let mut mean = Orbit::of(orbit).ok_or_else(nothing)?;
+    let averaged = place.get_or_insert_with(|| Averaged::with(forces, None, from, &mean.state(mass)));
+    if given { mean = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, forces.mu)).ok_or_else(nothing)?; }
+    let y = mean.state(mass);
+    if !averaged.restart(from, &y, short) { return Err(nothing()); }
+    let terms = short.then(|| {
+        let first = averaged.short_periods(&[(from, mean, mass)]);
+        let all = keep.then(|| Slots::new(first.clone(), end >= 0.0));
+        let mut terms = Terms::new(first, from, end >= 0.0);
+        terms.all = all;
+        Rc::new(RefCell::new(terms))
+    });
+    let of_kind = |date: Epoch, y: &State| terms.as_ref().map_or(*y, |t| t.borrow().add_to(date, y));
+    let mut motion = Motion { averaged: place.take().expect("it was made above"), start: from, short: terms.clone(), parameters: &[] };
+    let done = {
+        let mut course = Course::<7>::new(&mut motion, None, None, end >= 0.0);
+        course.recording = keep.then(Recording::default);
+        let show = |t: f64, y: &State, slope: &State| { let date = from.shifted(t); see(date, &of_kind(date, y), slope) };
+        accompany(course, &show, handler, from, &y, end, Pace::Free(steps), |c| c.lost).and_then(|(done, mut course)| {
+            let recording = course.recording.take();
+            Ok((course.finish(done)?, recording))
+        })
+    };
+    *place = Some(motion.averaged);
+    let (done, recording) = done?;
+    let date = if done.t == end { target } else { from.shifted(done.t) };
+    let last = see(date, &of_kind(date, &done.y), &done.slope)?;
+    Ok((done.t, last, recording.map(|r| (r, terms.and_then(|t| t.borrow_mut().all.take())))))
+}

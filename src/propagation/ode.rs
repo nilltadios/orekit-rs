@@ -69,7 +69,9 @@ pub struct Outcome<const N: usize> {
 
 /// An accepted step.
 #[derive(Clone)]
-pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool }
+pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool,
+    /// Whether it is a step of the classical Runge-Kutta method, with its four slopes first and that at the end where the other method has it.
+    classical: bool }
 
 type At<const N: usize> = (f64, [f64; N]);
 
@@ -109,6 +111,8 @@ impl<const N: usize> Step<N> {
         }
         self.dense = true;
     }
+    /// The slopes at the start and at the end.
+    pub(crate) fn slopes(&self) -> [[f64; N]; 2] { [self.k[0], self.k[12]] }
     fn end_slope(&mut self, problem: &mut impl Problem<N>) {
         self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
         self.dense = false;
@@ -126,6 +130,18 @@ impl<const N: usize> Step<N> {
         let length = self.t1 - self.t0;
         let (since, left) = (t - self.t0, self.t1 - t);
         let theta = since / length;
+        if self.classical {
+            let four = theta * 4.0;
+            let (mut y, c) = if theta <= 0.5 {
+                let (four, s) = (theta * theta * 4.0, since / 6.0);
+                (self.y0, [s * (four - theta * 9.0 + 6.0), s * (theta * 6.0 - four), s * (four - theta * 3.0)])
+            } else {
+                let s = left / 6.0;
+                (self.y1, [s * (theta * (-four + 5.0) - 1.0), s * (theta * (four - 2.0) - 2.0), s * (theta * (-four - 1.0) - 1.0)])
+            };
+            self.add_four(&mut y, c);
+            return (t, y);
+        }
         let eta = 1.0 - theta;
         // start from the nearer end
         let (mut y, f) = if theta <= 0.5 {
@@ -149,11 +165,19 @@ impl<const N: usize> Step<N> {
         }
         (t, y)
     }
+    /// Adds the slopes of the classical method, of which the two in the middle have the same weight.
+    fn add_four(&self, y: &mut [f64; N], [a, b, c]: [f64; 3]) { for (k, w) in self.k.iter().zip([a, b, b, c]) { for (y, k) in y.iter_mut().zip(k) { *y += w * k; } } }
     /// Slope of the interpolated state, once `at` was called for this step.
     pub(crate) fn rates(&self, t: f64) -> [f64; N] {
         if !self.dense || self.is_point() { return self.k[12]; }
         let length = self.t1 - self.t0;
         let theta = (t - self.t0) / length;
+        if self.classical {
+            let (rest, turned) = (1.0 - theta, 1.0 - theta * 2.0);
+            let mut rates = [0.0; N];
+            self.add_four(&mut rates, [rest * turned, theta * rest * 2.0, -theta * turned]);
+            return rates;
+        }
         let (twice, square) = (2.0 * theta, theta * theta);
         let f = [
             1.0 - twice, theta * (2.0 - 3.0 * theta), twice * (theta * (twice - 3.0) + 1.0), square * (theta * (5.0 * theta - 8.0) + 3.0),
@@ -183,9 +207,9 @@ pub struct Recording<const N: usize> {
 }
 
 impl<const N: usize> Recording<N> {
-    pub(super) fn event(&mut self, t: f64) { self.marks.push(t); }
-    pub(super) fn cut(&mut self) { self.cut = true; }
-    pub(super) fn accept(&mut self, step: &mut Step<N>, problem: &mut impl Problem<N>) {
+    pub(crate) fn event(&mut self, t: f64) { self.marks.push(t); }
+    pub(crate) fn cut(&mut self) { self.cut = true; }
+    pub(crate) fn accept(&mut self, step: &mut Step<N>, problem: &mut impl Problem<N>) {
         if !step.is_point() && !step.dense { step.prepare(problem); }
         let mut from = step.t0;
         for to in self.marks.drain(..).chain((!std::mem::take(&mut self.cut)).then_some(step.t1)) {
@@ -198,9 +222,15 @@ impl<const N: usize> Recording<N> {
     fn span(&self) -> Option<(f64, f64)> { Some((self.pieces.first()?.0, self.pieces.last()?.1)) }
 
     /// State and slope at a time, extrapolated outside.
-    pub fn at(&self, t: f64) -> Option<([f64; N], [f64; N])> {
-        let step = &self.steps[self.pieces[self.find(t)?].2];
-        Some((if step.is_point() { step.y1 } else { step.inside(t).1 }, step.rates(t)))
+    pub fn at(&self, t: f64) -> Option<([f64; N], [f64; N])> { Some(self.of(self.find(t)?, t)) }
+    fn of(&self, piece: usize, t: f64) -> ([f64; N], [f64; N]) {
+        let step = &self.steps[self.pieces[piece].2];
+        (if step.is_point() { step.y1 } else { step.inside(t).1 }, step.rates(t))
+    }
+    /// The same if the search was somewhere else before, as in Orekit after each question.
+    pub(crate) fn at_from(&self, t: f64, near: &mut Option<usize>) -> Option<([f64; N], [f64; N])> {
+        *near = Some(self.find_from(near.unwrap_or(self.near), t)?);
+        near.map(|piece| self.of(piece, t))
     }
 
     /// Starts the search as Orekit does, which first asks for the earliest time.
@@ -210,7 +240,8 @@ impl<const N: usize> Recording<N> {
     }
 
     /// The piece with a time. Where pieces meet, which one that is depends on the search, so it takes the way of Hipparchus.
-    fn find(&self, t: f64) -> Option<usize> {
+    fn find(&self, t: f64) -> Option<usize> { self.find_from(self.near, t) }
+    fn find_from(&self, near: usize, t: f64) -> Option<usize> {
         let (start, end) = self.span()?;
         let forward = end >= start;
         let before = |x: f64, y: f64| if forward { x < y } else { x > y };
@@ -220,7 +251,7 @@ impl<const N: usize> Recording<N> {
         if side(low) <= 0 { return Some(low); }
         if side(high) >= 0 { return Some(high); }
         let (mut t_low, mut t_high) = (middle(low), middle(high));
-        let mut i = self.near;
+        let mut i = near;
         while high - low > 5 {
             match side(i) {
                 -1 => (high, t_high) = (i, middle(i)),
@@ -267,7 +298,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, classical: false };
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
@@ -335,6 +366,41 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
         if past_end(t + next) { next = end - t; }
         (step.t0, step.y0, step.k[0]) = (t, y, slope);
+    }
+}
+
+/// One step of the classical Runge-Kutta method from the time `t`, with the slope there: the state at its end and all four slopes.
+#[inline(always)]
+pub(crate) fn classical<const N: usize>(t: f64, y: &[f64; N], h: f64, k0: [f64; N], mut slope: impl FnMut(f64, &[f64; N]) -> [f64; N]) -> ([f64; N], [[f64; N]; 4]) {
+    let mut stage = |after: f64, k: &[f64; N], scale: f64| slope(after, &std::array::from_fn(|j| y[j] + h * (k[j] * scale)));
+    let k1 = stage(t + h * 0.5, &k0, 0.5);
+    let k2 = stage(t + h * 0.5, &k1, 0.5);
+    let k3 = stage(t + h, &k2, 1.0);
+    (std::array::from_fn(|j| y[j] + h * (1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j])), [k0, k1, k2, k3])
+}
+
+/// Integrates from 0 to `end` with the classical Runge-Kutta method in steps of the same length, except for the last one. Nothing looks for events.
+pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, length: f64) -> Result<Outcome<N>, Failure> {
+    let ulp = end.abs().next_up() - end.abs();
+    // the limit on the number of steps is not in Orekit, which goes on for ever
+    let steps = end.abs() / length;
+    if steps.is_nan() || steps > 1e8 || end.abs() < 1000.0 * ulp { return Err(Failure::StepTooSmall(end.abs())); }
+    let past = |t: f64| if end > 0.0 { t >= end } else { t <= end };
+    let mut problem = Counted { problem, calls: 0 };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, classical: true };
+    if past(step.h) { step.h = end; }
+    step.k[0] = problem.slope(0.0, y0);
+    loop {
+        let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
+        step.k[..4].copy_from_slice(&four);
+        (step.t1, step.y1) = (step.t0 + step.h, y1);
+        if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
+        step.k[12] = problem.slope(step.t1, &y1);
+        problem.stepped(&mut step);
+        problem.accepted(&mut step);
+        if (step.t1 - end).abs() < ulp { return Ok(Outcome { t: step.t1, y: y1, slope: step.k[12], calls: problem.calls, events: Vec::new() }); }
+        (step.t0, step.y0, step.k[0]) = (step.t1, y1, step.k[12]);
+        if past(step.t0 + step.h) { step.h = end - step.t0; }
     }
 }
 

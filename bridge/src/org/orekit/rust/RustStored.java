@@ -25,7 +25,7 @@ public final class RustStored implements AutoCloseable {
     private static final MethodHandle COVARIANCES = Native.bind("orekit_rs_stored_covariances", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_stored_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final long CHANGE = 456;
-    private final MemorySegment handle;
+    final MemorySegment handle;
 
     private interface Make { MemorySegment run(Arena arena) throws Throwable; }
 
@@ -89,19 +89,24 @@ public final class RustStored implements AutoCloseable {
     /** This orbit with the drift by J2 that each change causes. */
     public RustStored with(List<Change> changes) {
         return new RustStored(arena -> {
-            MemorySegment all = arena.allocate(CHANGE * changes.size(), 8);
-            for (int i = 0; i < changes.size(); i++) {
-                Change c = changes.get(i);
-                MemorySegment o = all.asSlice(CHANGE * i, CHANGE);
-                MemorySegment.copy(RustTles.epochs(arena, List.of(c.date)), 0, o, 0, 16);
-                MemorySegment.copy(RustInterpolation.write(arena, List.of(c.without, c.with == null ? c.without : c.with)), 0, o, 16, 2 * RustInterpolation.ROW);
-                double[] v = c.impulse == null ? new double[3] : c.impulse.toArray();
-                MemorySegment.copy(new double[] {v[0], v[1], v[2], c.radius, c.mu, c.j2}, 0, o, JAVA_DOUBLE, 400, 6);
-                o.set(JAVA_INT, 448, c.before ? 1 : 0);
-                o.set(JAVA_INT, 452, c.with == null ? 1 : 0);
-            }
+            MemorySegment all = write(arena, changes);
             return (MemorySegment) ADAPTED.invokeExact(handle, (long) changes.size(), all);
         });
+    }
+
+    static MemorySegment write(Arena arena, List<Change> changes) {
+        MemorySegment all = arena.allocate(CHANGE * changes.size(), 8);
+        for (int i = 0; i < changes.size(); i++) {
+            Change c = changes.get(i);
+            MemorySegment o = all.asSlice(CHANGE * i, CHANGE);
+            MemorySegment.copy(RustTles.epochs(arena, List.of(c.date)), 0, o, 0, 16);
+            MemorySegment.copy(RustInterpolation.write(arena, List.of(c.without, c.with == null ? c.without : c.with)), 0, o, 16, 2 * RustInterpolation.ROW);
+            double[] v = c.impulse == null ? new double[3] : c.impulse.toArray();
+            MemorySegment.copy(new double[] {v[0], v[1], v[2], c.radius, c.mu, c.j2}, 0, o, JAVA_DOUBLE, 400, 6);
+            o.set(JAVA_INT, 448, c.before ? 1 : 0);
+            o.set(JAVA_INT, 452, c.with == null ? 1 : 0);
+        }
+        return all;
     }
 
     /** The earliest and the latest date. */

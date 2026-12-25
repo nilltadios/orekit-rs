@@ -65,11 +65,13 @@ public final class FrameTreeParity {
         RustContext context(IERSConventions c, boolean tides) { return contexts.get(c + " " + tides); }
 
         /** The same frame, with all those above it, without interpolation and without a memory of tides. */
-        Frame exact(Frame f, EarthFramesParity.Exact parts) {
+        Frame exact(Frame f, EarthFramesParity.Exact parts) { return exact(f, parts, exact); }
+
+        static Frame exact(Frame f, EarthFramesParity.Exact parts, Map<Frame, Frame> exact) {
             if (f.getParent() == null) return f;
             Frame done = exact.get(f);
             if (done == null) {
-                Frame parent = exact(f.getParent(), parts);
+                Frame parent = exact(f.getParent(), parts, exact);
                 TransformProvider p = parts.provider(f);
                 exact.put(f, done = p == f.getTransformProvider() && parent == f.getParent() ? f : like(f, parent, p));
             }
