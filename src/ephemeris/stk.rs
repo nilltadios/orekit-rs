@@ -117,7 +117,6 @@ impl Reader<'_> {
     fn state(&mut self, line: &str, rows: usize) -> Option<()> {
         let mut fields = [""; 10];
         for (f, word) in fields.iter_mut().zip(words(line)) { *f = word; }
-        if fields[3 * rows].is_empty() { return None; }
         let time = number(fields[0])?;
         let mut state = [[0.0; 3]; 3];
         for (k, row) in state.iter_mut().take(rows).enumerate() { *row = vector(&fields[3 * k + 1..3 * k + 4], self.unit)?; }

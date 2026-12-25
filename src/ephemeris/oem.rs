@@ -174,7 +174,7 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn end_data(&mut self) -> Outcome {
         (self.matrix, self.in_covariance) = (None, false);
-        let (m, block) = (self.draft.take().ok_or("no segment is open")?, self.block.take().ok_or("metadata without anything after them")?);
+        let (m, block) = (self.draft.take().ok_or("no segment is open")?, self.block.take().ok_or("no data after the metadata")?);
         let ([Some(start), Some(stop), from, to], Some(object_name), Some(object_id), Some(center), Some(frame), Some(time_system)) =
             (m.dates, m.object_name, m.object_id, m.center, m.frame, m.time_system) else { return Err("unfinished metadata".into()) };
         if let Some(first) = self.metadata.first() && first.time_system != time_system {
@@ -331,6 +331,7 @@ impl Reader<'_> {
     }
 
     fn finish(mut self) -> Result<Oem, String> {
+        if self.draft.is_some() && self.block.is_none() { return Err("metadata at the end of the message".into()); }
         if self.draft.is_some() || self.block.is_some() { self.end_data()?; }
         Ok(Oem { header: self.core.finish_header(), metadata: self.metadata, file: self.file })
     }

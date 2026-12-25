@@ -4373,7 +4373,7 @@ try EphemerisFile $m "self.file.satellites.iter().find(|s| s.id == self.header.i
 m=src/ephemeris/stk.rs
 try EphemerisFile $m "if self.announced == Some(self.count) { return Some(()); }" ""
 try EphemerisFile $m "Part::States(rows) if reader.begun &&" "Part::States(rows) if reader.count > 0 &&"
-try EphemerisFile $m "if fields[3 * rows].is_empty() { return None; }" "if fields[3 * rows - 1].is_empty() { return None; }"
+try EphemerisFile $m "*row = vector(&fields[3 * k + 1..3 * k + 4], self.unit)?;" "*row = vector(&fields[3 * k + 1..3 * k + 4], self.unit).unwrap_or_default();"
 m=src/ephemeris/iirv.rs
 try EphemerisFile $m "match (n..6).find_map(" "match (n..=n).find_map("
 try EphemerisFile $m "line.char_indices().rev().nth(2).ok_or(())?" "line.char_indices().rev().nth(2).unwrap_or((0, ' '))"

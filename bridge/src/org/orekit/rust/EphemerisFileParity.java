@@ -35,7 +35,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class EphemerisFileParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("state vector without EPOCH", "no covariance is open", "metadata without anything after them", "is not supported");
+    static final List<String> STRICTER = List.of("state vector without EPOCH", "no covariance is open", "metadata at the end of the message", "is not supported");
     /** Year of the first vector of an IIRV. */
     static final int YEAR = 2024;
 
@@ -578,10 +578,11 @@ public final class EphemerisFileParity {
             // points of another satellite: everything may follow a comment
             case CPF -> {
                 String h2 = lines.stream().filter(l -> l.startsWith("H2 ")).findFirst().orElse("H2");
-                lines.addAll(at, chance(4) ? List.of(pick("H7 unknown", "10", "ZZ", " 10 0", "H1 CPF")) : List.of("00 another", h2.replace("1234567", pick("1234567", "7654321", "1111111"))));
+                if (chance(4)) lines.addAll(at, List.of(pick("H7 unknown", "10", "ZZ", " 10 0", "H1 CPF")));
+                else for (int i = random.nextInt(1, 6); i > 0; i--) lines.addAll(random.nextInt(at, lines.size() + 1), List.of("00 another", h2.replace("1234567", pick("1234567", "7654321", "1111111"))));
             }
             case STK -> {
-                if (chance(2)) lines.replaceAll(l -> l.startsWith("NumberOf") ? "NumberOfEphemerisPoints " + random.nextInt(30) : l); else lines.set(at, lines.get(at) + pick(" 1.5", " x", " 1 2 3 4"));
+                if (chance(2)) lines.replaceAll(l -> l.startsWith("NumberOf") ? "NumberOfEphemerisPoints " + (chance(3) ? 0 : random.nextInt(30)) : l); else lines.set(at, lines.get(at) + pick(" 1.5", " x", " 1 2 3 4"));
             }
             case IIRV -> {
                 // other types, sources, routings and ends, and checksums that are wrong
