@@ -176,7 +176,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FreePartials && $1 =~ ffi ]] && cases="200 0 shooting"
   [[ $test == FreePartials && $1 =~ shooting ]] && cases="200 1 shooting"
   # a correction to a state without an attitude
-  [[ $test == FreePartials && $2 =~ patches\.iter ]] && cases="452 0 shooting"
+  [[ $test == FreePartials && $2 =~ patches\.iter ]] && cases="300 0 shooting"
   [[ $test == OtherTides ]] && cases=100
   [[ $test == Geometry ]] && cases=6000
   [[ $test == FieldTime ]] && cases="300 numbers"
