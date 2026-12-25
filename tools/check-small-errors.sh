@@ -5557,4 +5557,68 @@ try FieldCollision $m "(r_sq_over_two_sigma_sq * (-1.0 / 720.0) + 1.0 / 24.0)" "
 try FieldCollision src/math/special.rs "if x.value() >= (a + 1.0).value() {" "if x.value() >= (a + 2.0).value() {"
 try FieldCollision src/math/field_lu.rs "for i in 0..N { d = d * self.factors[i][i]; }" "for i in 0..N - 1 { d = d * self.factors[i][i]; }"
 try FieldCollision src/math/fast.rs "let xpa = 1.0 + x;" "let xpa = 1.0001 + x;"
+try FieldCollision $m "Self::Romberg => 32," "Self::Romberg => 33,"
+try FieldCollision $m "delta <= rlimit || delta <= self.absolute_accuracy" "delta <= rlimit"
+try FieldCollision $m "delta <= rlimit || delta <= self.absolute_accuracy" "delta <= self.absolute_accuracy"
+try FieldCollision $m "let t = trapezoid_stage(&mut s, &mut eval, lower, upper, i)?;
+                    if i >= self.min_iterations" "let t = trapezoid_stage(&mut s, &mut eval, lower, upper, i)?;
+                    if i > self.min_iterations"
+try FieldCollision $m "if iters.count >= self.min_iterations && converged(olds, s)" "if iters.count > self.min_iterations && converged(olds, s)"
+try FieldCollision $m "let t = (oldt + sum * spacing) * 0.5;
+                    if i >= self.min_iterations" "let t = (oldt + sum * spacing) * 0.5;
+                    if i > self.min_iterations"
+try FieldCollision $m "if i >= self.min_iterations && converged(olds, s)" "if i > self.min_iterations && converged(olds, s)"
+try FieldCollision $m "iters.increment()?;
+                    for j in" "if i < self.max_iterations { iters.increment()?; }
+                    for j in"
+try FieldCollision $m "if ur <= 0.01 || vr <= 1.0 {" "if ur <= 0.02 || vr <= 1.0 {"
+try FieldCollision $m "ur > 0.01 && ur <= 1.0 ||" "ur > 0.01 && ur <= 1.5 ||"
+try FieldCollision $m "vr > 1.0 && vr <= 9.0" "vr > 1.0 && vr <= 8.0"
+try FieldCollision $m "ur > 1.0 && ur <= 25.0 ||" "ur > 1.0 && ur <= 35.0 ||"
+try FieldCollision $m "vr > 9.0 && vr <= 25.0" "vr > 9.0 && vr <= 20.0"
+try FieldCollision $m "if u0_temp.value() > 1.0 { T::ONE } else { u0_temp }" "u0_temp"
+try FieldCollision $m "if u0.value() - l0.value() <= accuracy {" "if u0.value() - l0.value() <= 0.5 * accuracy {"
+try FieldCollision $m "n1.max(n2).wrapping_sub(1)" "n1.wrapping_sub(1)"
+try FieldCollision $m "n1.max(n2).wrapping_sub(1)" "n2.wrapping_sub(1)"
+try FieldCollision $m "n1.max(n2).wrapping_sub(1)" "n1.max(n2)"
+try FieldCollision $m ".min(max_terms)" ""
+try FieldCollision $m "n_max.clamp(0, 4)" "n_max.clamp(1, 4)"
+try FieldCollision $m "for &term in &initial[..init_limit] {
+            sum = sum + term;
+            if sum.value() > LAAS_SCALING_THRESHOLD {" "for &term in &initial[..init_limit] {
+            sum = sum + term;
+            if false {"
+try FieldCollision $m "for _ in 0..n_max - 4 {
+            if sum.value() > LAAS_SCALING_THRESHOLD {" "for _ in 0..n_max - 4 {
+            if false {"
+try FieldCollision $m "const LOWER_LIMIT: i32 = 10;" "const LOWER_LIMIT: i32 = 12;"
+try FieldCollision $m "fast::min(sigma_x, (xm * xm + ym * ym).sqrt())" "sigma_x"
+try FieldCollision $m "field_erf((radius - ym) / root_two_sy)?" "field_erf((radius - ym) / sigma_y)?"
+try FieldCollision $m "if miss_distance > radius_real + PATERA_EQUALITY_THRESHOLD {" "if miss_distance > radius_real + 0.05 {"
+try FieldCollision $m "if miss_distance < radius_real - PATERA_EQUALITY_THRESHOLD {" "if miss_distance < radius_real - 0.05 {"
+m=src/math/special.rs
+try FieldCollision $m "if x.value().abs() > 40.0 {" "if false {"
+try FieldCollision $m "if x.value() > 0.0 { T::ONE } else { -T::ONE }" "T::ONE"
+try FieldCollision $m "Some(if x.value() < 0.0 { -ret } else { ret })" "Some(ret)"
+try FieldCollision $m "        return Some(T::ZERO);
+    }
+    if x.value() >= (a" "    }
+    if x.value() >= (a"
+try FieldCollision $m "an = an * (x / (a + n));" "an = an * x / (a + n);"
+try FieldCollision $m "while Real::abs(an / sum).value() > epsilon" "while Real::abs(an / sum).value() > 1e-13"
+try FieldCollision $m "if Real::abs(delta_n - 1.0).value() < epsilon {" "if Real::abs(delta_n - 1.0).value() < 1e-13 {"
+try FieldCollision src/math/field_lu.rs "T::ZERO - T::ONE" "T::ONE"
+try FieldCollision src/math/field_lu.rs "even = !even;" ""
+m=src/math/fast.rs
+try Math $m "if x == -1.0 { return f64::NEG_INFINITY; }" "if x == -1.0 { return f64::NAN; }"
+try Math $m "if x == f64::INFINITY { return f64::INFINITY; }
+    if x > 1e-6" "if x > 1e-6"
+try Math $m "if x > 1e-6 || x < -1e-6 {" "if x > 1e-5 || x < -1e-6 {"
+try Math $m "if x > 1e-6 || x < -1e-6 {" "if x > 1e-6 || x < -1e-5 {"
+try Math $m "if xpa < 0.0 || xpa.is_nan() { return f64::NAN; }" ""
+try Math $m "let epsilon = 0.5 * fx1 + 1.0;" "let epsilon = 1.0;"
+try Math $m "let y = (x * (1.0 / 3.0) - 0.5) * x + 1.0;" "let y = 1.0 - 0.5 * x;"
+try FieldTime src/math/scalar.rs "1.0 / (1.0 + self.v)" "1.0 / (1.0 - self.v)"
+try FieldTime src/math/scalar.rs "self.compose(self.v.log1p(), (self.v + 1.0).inverse())" "self.compose(self.v.log1p(), self.v.inverse())"
+try FieldTime src/math/scalar.rs "fn log1p(self) -> Self { let i = (self.v + 1.0).inverse(); self.compose([self.v.log1p(), i, -(i * i)]) }" "fn log1p(self) -> Self { let i = (self.v + 1.0).inverse(); self.compose([self.v.log1p(), i, i * i]) }"
 exit $missed
