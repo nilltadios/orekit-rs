@@ -968,9 +968,33 @@ public final class CcsdsParity {
         }
     }
 
-    /** A message in which some lines that start or end a block come twice, the second time perhaps a few lines away. */
+    /** A message whose blocks have no lines with data, and lack some entries. */
+    static byte[] emptied(byte[] file) {
+        String text = new String(file, StandardCharsets.UTF_8);
+        if (text.contains("</")) return file;
+        int missing = random.nextInt(1, 60);
+        return text.lines().filter(l -> l.contains("=") ? random.nextInt(60) >= missing / 10 : l.strip().matches("[A-Z]+_(START|STOP)|COMMENT.*|")).collect(Collectors.joining("\n", "", "\n")).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A message in which some lines that start or end a block come twice, the second time perhaps a few lines away; in XML a whole segment
+     * comes twice, the second time without some entries. In a CDM, both objects may have parameters defined by the user.
+     */
     static byte[] repeated(byte[] file) {
         List<String> lines = new ArrayList<>(new String(file, StandardCharsets.UTF_8).lines().toList());
+        int start = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().equals("<segment>")).findFirst().orElse(-1);
+        int end = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().equals("</segment>")).findFirst().orElse(-1);
+        if (start >= 0 && end > start) {
+            List<String> again = new ArrayList<>(lines.subList(start, end + 1));
+            boolean dates = random.nextBoolean();
+            again.removeIf(l -> l.contains("</") && !l.strip().startsWith("</") && (dates && key(l).equals("EPOCH") || random.nextInt(60) == 0));
+            lines.addAll(end + 1, again);
+        }
+        int[] objects = IntStream.range(0, lines.size()).filter(i -> lines.get(i).matches("OBJECT *=.*")).toArray();
+        if (objects.length > 1) {
+            if (random.nextBoolean()) lines.add("USER_DEFINED_OF_THE_SECOND = 2");
+            if (random.nextBoolean()) lines.add(objects[1], "USER_DEFINED_OF_THE_FIRST = 1");
+        }
         for (int n = random.nextInt(1, 4); n > 0; n--) {
             int[] marks = IntStream.range(0, lines.size()).filter(i -> lines.get(i).strip().matches("[A-Z]+_(START|STOP)")).toArray();
             if (marks.length == 0) break;
@@ -1019,6 +1043,8 @@ public final class CcsdsParity {
                 case 5 -> {
                     // without the units of some entries, or with one that is not a number among several
                     for (int i : entries) {
+                        // a frame that is not one of a spacecraft
+                        if (key(lines.get(i)).equals("DC_BODY_FRAME") && random.nextBoolean()) lines.set(i, lines.get(i).replaceFirst("SENSOR_\\d+", one(List.of("TNW_INERTIAL", "GCRF", "X"))));
                         if (random.nextInt(4) == 0) lines.set(i, lines.get(i).replaceAll("(?<=\\d) *\\[[^\\]]*\\]$| units *= *[\"'][^\"']*[\"']", ""));
                         if (random.nextInt(6) == 0) lines.set(i, lines.get(i).replaceFirst("(?<=[ >])-?\\d\\S*(?= +-?\\d\\S* +-?\\d)", "NaN"));
                     }
@@ -1290,12 +1316,12 @@ public final class CcsdsParity {
             List<Input> xml = xml();
             failed += madeUp("messages with several others", 5 * copies, () -> several(xml));
         }
-        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed", "repeated")) {
+        for (Kind kind : Kind.values()) for (String change : List.of("damaged", "renumbered", "rewritten", "mixed", "repeated", "emptied")) {
             compared = differ = 0;
             int shown = 0;
             Map<String, Integer> outcomes = new TreeMap<>();
             for (Input f : change.equals("rewritten") || change.equals("mixed") ? readable : files) for (int i = 0; f.kind == kind && i < (change.equals("rewritten") ? copies + 2 >> 1 : change.equals("mixed") ? 2 * copies : copies); i++) {
-                Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); case "repeated" -> repeated(f.text); default -> rewritten(f.text); });
+                Input d = new Input(f.kind, f.name, switch (change) { case "damaged" -> EphemerisFileParity.damaged(f.text, random, 400); case "renumbered" -> renumbered(f.text); case "mixed" -> mixed(f.kind, f.text); case "repeated" -> repeated(f.text); case "emptied" -> emptied(f.text); default -> rewritten(f.text); });
                 long before = differ;
                 if (args.length > 1) differ = 0;
                 String outcome = compare(d);

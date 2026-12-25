@@ -582,7 +582,7 @@ impl<'u> Reader<'u> {
         } else {
             if part < TABLES {
                 let again = || self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned();
-                let history = self.open[part].take().map(|o| o.0).or_else(again).ok_or("end of data without start")?;
+                let history = self.open[part].take().map(|o| o.0).or_else(again).ok_or("a block ends that has not begun")?;
                 check_body(&history.metadata)?;
                 self.histories[part].push(history);
             }

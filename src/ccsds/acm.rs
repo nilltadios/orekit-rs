@@ -358,7 +358,7 @@ impl<'u> Reader<'u> {
     }
 
     fn stop(&mut self, part: usize) -> Outcome {
-        const NO_START: &str = "end of data without start";
+        const NO_START: &str = "a block ends that has not begun";
         if part < TABLES {
             let again = || self.histories[part].last().filter(|_| part == 0).cloned();
             let history = self.open[part].take().map(|o| o.0).or_else(again).ok_or(NO_START)?;
