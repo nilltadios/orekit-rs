@@ -65,7 +65,7 @@ F208 to F212 are about simulated measurements: the port copies F209, gives an er
 threads that could wait as in F212.
 F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it does not estimate parameters of measurements there.
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
-F226 and F227 are about matrices with forces that have parameters: the port copies both.
+F226 and F227 are about matrices with forces that have parameters: the port copies F226, but leaves every force its own values (F227), so matrices never change its orbits.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
@@ -786,7 +786,7 @@ On a low orbit with `HarrisPriester`, the derivative of x after 6000 s by the fi
 The port copies this.
 
 **F227. Asking for matrices can change the orbit.** When matrices are computed, `NumericalPropagator` joins all parameters with the same name, also those that are not selected, and gives them one value. Two forces of the same kind, such as sunlight on a body
-with a reflection coefficient of 1.9 and on a sail with 1.1, then both get the first coefficient. With areas of 10 and 100 m2 the position after a day is 8.6 m from that of the same propagator without matrices, though no parameter is selected. The port copies this.
+with a reflection coefficient of 1.9 and on a sail with 1.1, then both get the first coefficient. With areas of 10 and 100 m2 the position after a day is 8.6 m from that of the same propagator without matrices, though no parameter is selected. The port does not copy this: each force keeps its own values, and the comparisons leave out forces whose parameters have the same name and different values.
 
 **F228. `GeographicZoneDetector` cannot be made for some regions that reach over more than half of the Earth.** Its constructor asks Hipparchus for the smallest cap around the region
 (`SphericalPolygonsSet.getEnclosingCap`), which ends in a `NullPointerException` in `RegionFactory.recurseComplement`. The union of a pentagon of 40° around 10° N 0° E with one of 30° around 30° S

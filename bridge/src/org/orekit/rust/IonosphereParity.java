@@ -5,6 +5,7 @@ import java.lang.foreign.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.*;
+import java.util.stream.IntStream;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
@@ -289,6 +290,9 @@ public final class IonosphereParity {
                 RustIonosphere.nequickDensity(context, version, n, epochs, level, place, out, 3);
                 c.compare("NeQuick density " + version, n, out, i -> new double[] {java.electronDensity(dates.get(i).getComponents(utc), levels[i], places[i].getLatitude(), longitudes[i], places[i].getAltitude())});
             }
+            // none of the rays from above, on which Orekit can fail
+            int[] timed = IntStream.range(0, m).filter(i -> i % 15 < 1 || i % 15 > 3).limit(100).toArray();
+            MemorySegment timedEpochs = RustTles.epochs(c.arena, Arrays.stream(timed).mapToObj(dates::get).toList()), timedRays = c.rows(timed.length, i -> { var ray = pairs[timed[i]]; return new double[] {ray[0].getLatitude(), ray[0].getLongitude(), ray[0].getAltitude(), ray[1].getLatitude(), ray[1].getLongitude(), ray[1].getAltitude()}; });
             for (double[] k : settings) {
                 var version = k.length == 1 ? RustIonosphere.Version.ITU : RustIonosphere.Version.GALILEO;
                 NeQuickModel java = k.length == 1 ? new NeQuickItu(earth, k[0], utc) : new NeQuickGalileo(earth, k, utc);
@@ -300,11 +304,11 @@ public final class IonosphereParity {
                 double frequency = k.length == 1 ? L1 : 1e6 * c.uniform(100, 3000);
                 RustIonosphere.nequickPath(context, version, k, AE, F, frequency, m, epochs, paths, out, 4);
                 c.compare("NeQuick along paths " + version + " " + Arrays.toString(k), m, out, i -> new double[] {signals[i].delay(java, dates.get(i), frequency)});
-                if (k[0] == 193 || k[0] == 236.831641) EnvironmentCheck.speed("NeQuick content " + version, 100, () -> {
+                if (k[0] == 193 || k[0] == 236.831641) EnvironmentCheck.speed("NeQuick content " + version, timed.length, () -> {
                     double sum = 0;
-                    for (int i = 0; i < 100; i++) try { sum += java.stec(dates.get(i), pairs[i][0], pairs[i][1]); } catch (ArrayIndexOutOfBoundsException e) { sum++; }
+                    for (int i : timed) sum += java.stec(dates.get(i), pairs[i][0], pairs[i][1]);
                     if (sum == 0) throw new IllegalStateException();
-                }, () -> RustIonosphere.nequick(context, version, k, 100, epochs, rays, out, 1));
+                }, () -> RustIonosphere.nequick(context, version, k, timed.length, timedEpochs, timedRays, out, 1));
             }
         }
         c.finish();
