@@ -18,13 +18,14 @@ Propagation tests are separate and include searches in both directions and searc
 ## Completed checks
 
 - The release build at c15228e passed. All 171 Rust tests passed, including the zero-interval regression test. Clippy completed with 32 warnings on unchanged lines.
+- EventParity compared 23,312 searches with 75,295 events, 7,934 searches starting or ending at an event and 2,881 tangent cases. It reported 5,048 stops, 61 failures on both sides and three cases left out for attitude by the existing harness. Zero differences. The separate adjustable-interval driver comparison had 10,000 cases, 154 refused by both sides, 14,167 events and zero differences. All 250 additional handler cases agreed.
 - NumericalEventParity compared 998 propagations with 855 manoeuvres and 2,430 events. Both sides stopped 311 times and failed 20 times. No differences.
 - The Java-only reproduction `tools/java.sh UpstreamFindings zeroApsideInterval` shows four identical dates and intervals, all zero. See NEW-1 in [the findings](UPSTREAM-FINDINGS.md). Rust reports failure at that date. The comparison checks the date too.
 - Repeating the boundary checks gave 486 periapsis searches with 2,649 events and 482 apoapsis searches with 2,296 events. All agreed, including two stalled periapsis searches. The slow apoapsis case advanced by 211 attoseconds per check and finished normally.
 
 ## In progress
 
-- The release comparison has passed all four adaptive interval groups. Through adaptive elevation, the first 43 propagation groups compared 20,386 searches and 66,466 events with zero differences. The first full run stalled during the two periapsis searches above.
+- The comparisons of related modules are running.
 - `tools/check-small-errors.sh Event` is being repeated after 309664d. The previous script passed several arguments as one in altered runs, so an exception could look like detection. Those results do not count. The first runs with correct arguments missed the reversed rate near angular opposition and a small change to the slope filter at a decreasing crossing. Both need additional cases and repeat checks. Run deliberate errors only in a clean checkout.
 
 ## Scope
