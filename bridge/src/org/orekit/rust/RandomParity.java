@@ -20,7 +20,7 @@ public final class RandomParity {
         for (int i = 0; i < n; i++) {
             // seeds as one long number, and as words up to more than there is room for
             long whole = i < 4 ? new long[] {0, 1, -1, Long.MIN_VALUE}[i] : r.nextLong();
-            int[] seed = i % 2 == 0 || i < 4 ? new int[] {(int) (whole >>> 32), (int) whole} : r.ints(1 + r.nextInt(i % 20 == 1 ? 700 : 5)).toArray();
+            int[] seed = i % 2 == 0 || i < 4 ? new int[] {(int) (whole >>> 32), (int) whole} : r.ints(i % 20 == 5 ? r.nextInt(625, 700) : 1 + r.nextInt(5)).toArray();
             for (Kind kind : Kind.values()) {
                 var java = i % 2 == 0 || i < 4 ? new Well19937a(whole) : new Well19937a(seed);
                 double[] want = new double[1500];

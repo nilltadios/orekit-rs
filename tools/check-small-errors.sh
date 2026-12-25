@@ -4874,7 +4874,7 @@ unset CASES
 m=src/random.rs
 CASES=20
 try Random $m "words[i - n] as i32 as i64" "words[i - n] as i64"
-try Random $m "(l >> 30)" "(l as u64 >> 30) as i64"
+try Random $m "(l >> 30)" "(l >> 29)"
 try Random $m "seed.len().min(WORDS)" "seed.len().min(WORDS - 1)"
 try Random $m "z0 ^ z1 ^ z1 << 9" "z0 ^ z1 ^ z1 << 8"
 try Random $m "v[second] &= 0x8000_0000;" "v[second] &= 0x7fff_ffff;"
