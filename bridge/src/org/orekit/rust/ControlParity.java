@@ -272,6 +272,12 @@ public final class ControlParity {
                 CartesianOrbit from = p.orbit;
                 // Orekit gives the start back with another sign of zero once it has tried another one; some of these searches lead to numbers beyond all bounds
                 if (k == 5) { guess[5] = -0.0; from = new CartesianOrbit(new PVCoordinates(p.orbit.getPosition(), new Vector3D(guess[3], guess[4], guess[5])), GCRF, p.orbit.getDate(), s.rust.mu()); }
+                // in the plane z = 0, also with another sign, which stays so to the end
+                if (k == 4) {
+                    guess[2] = guess[5] = -0.0;
+                    guess[9] = guess[12] = 0;
+                    from = new CartesianOrbit(new PVCoordinates(new Vector3D(guess[0], guess[1], guess[2]), new Vector3D(guess[3], guess[4], guess[5])), GCRF, p.orbit.getDate(), s.rust.mu());
+                }
                 guesses.add(new Problem(from, guess, p.end, p.accuracy));
                 targets.add(new PVCoordinates(new Vector3D(end[0], end[1], end[2]), new Vector3D(end[3], end[4], end[5])));
             }

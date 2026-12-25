@@ -61,8 +61,8 @@ impl Shooting {
             let correction = self.correction(&end)?;
             for (l, c) in next[7..].iter_mut().zip(correction) { *l += c; }
             if next[7].is_nan() { break; }
-            // the first one was followed already
-            if iteration == 1 { (shot.start, shot.iterations) = (current, 1); } else { (shot, path) = fly(current, iteration)?; }
+            // the first one was followed already, but for the sign of a zero
+            if iteration == 1 && current.map(f64::to_bits) == state.map(f64::to_bits) { shot.iterations = 1; } else { (shot, path) = fly(current, iteration)?; }
         }
         Ok(shot)
     }

@@ -876,6 +876,7 @@ try Control $m "        ends.push(outcome.t);
 try Control src/control/jet.rs "self.compose(v, -v.square()) * c" "self.compose(v * c, -v.square() * c)"
 try Control src/control/jet.rs "- self.v * b.d[i]) * square" "- self.v * b.d[i]) * inverse * inverse"
 m=src/control/shooting.rs
+try Control $m "iteration == 1 && current.map(f64::to_bits) == state.map(f64::to_bits) { shot" "iteration == 1 { shot.start = current; shot"
 try Control $m "for iteration in 1..self.max_iterations" "for iteration in 1..=self.max_iterations"
 try Control $m "next.map(|x| 0.0 + x)" "next"
 try Control $m "        Ok(y)" "        if y.iter().any(|y| y.v.is_nan()) { Err(Failure::NotANumber(from)) } else { Ok(y) }"
