@@ -49,8 +49,19 @@ Use a clean checkout for the deliberate errors. The totals include focused repea
 
 - All 16 changes in `tools/check-event-tests.sh` produced differences. The original run caught 14. The added decreasing crossing at 765d50a caught the slope error in one of 401 searches. Enabling a detector briefly around an impulse at 4efd071 caught the omitted reset in 17 searches in NumericalEventParity 8000 5.
 - Before 309664d, the small-error script passed several arguments as one during altered runs, so an exception could look like detection. Those results do not count.
-- The corrected `tools/check-small-errors.sh Event` has completed 50 of 52 changes. Two root solver checks remain. Focused repeats caught the four initial misses. All 17 new changes produced numerical differences, including one at opposition. The three older date changes produced 23 differences for rounding the shift, two for tied stops and 12 for a crossing after touching zero.
+- The corrected `tools/check-small-errors.sh Event` was interrupted after 51 results. Running the last change separately with `tools/check-small-errors.sh Event 'if points > 2 && to - from != points'` caught 70 differences. Across those 52 checks, 46 produced numerical differences, two reached the script's limit and four were missed. Focused repeats caught the four misses, bringing the total with numerical differences to 50 of 52. All 17 new changes produced numerical differences, including one at opposition. The three older date changes produced 23 differences for rounding the shift, two for tied stops and 12 for a crossing after touching zero.
 - Two older changes reached the script's limit in tessellation and backward time interpolation. The script counted them as failures. Neither produced a numerical result.
+
+Each number below is the count of differing cases for one new deliberate error. Counts from different errors can include the same case.
+
+| Rule changed | Differing cases |
+| --- | ---: |
+| Station position, separation derivative denominator, sign at opposition, ephemeris time | 168, 830, 1, 104 |
+| Refraction altitude | 500 |
+| Angular radius and polygon margin | 248, 1,000 |
+| Position of the occulting planet in its frame | 500 |
+| Forward periapsis, backward apoapsis, elevation interval, date of stalled check | 194, 196, 285, 1 |
+| Stop marker, counter, last occurrence, stop priority, restart on the other slope | 308, 448, 168, 202, 11 |
 
 ## Scope
 
