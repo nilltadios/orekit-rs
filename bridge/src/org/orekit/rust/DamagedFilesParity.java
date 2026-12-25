@@ -250,7 +250,7 @@ public final class DamagedFilesParity {
             run("observation files", rounds, either(plain, RinexWriterParity::randomObservations), reader);
             // Orekit never returns from a compressed file with a blank third line (finding F64)
             run("compressed observation files", rounds, either(compact, () -> GnssFilesParity.Observations.compressed(RinexWriterParity.randomObservations())),
-                (name, text) -> GnssFilesParity.compact(text) && text.lines().skip(2).findFirst().map(l -> l.replace(" ", "").isEmpty()).orElse(false) ? 0 : reader.read(name, text));
+                (name, text) -> GnssFilesParity.compact(text) && endless(text) ? 0 : reader.read(name, text));
         }
         if (wanted.test("clocks")) {
             var kind = new GnssFilesParity.Kind<RinexClock>(RustGnssFiles.Kind.CLOCKS, GnssFilesParity.Clocks::java, GnssFilesParity.Clocks::compare);
@@ -271,7 +271,11 @@ public final class DamagedFilesParity {
         GnssFilesParity.likeOrekit = false;
         if (wanted.test("purposely")) gnssOnPurpose();
         if (wanted.test("orbex")) run("ORBEX files", rounds, either(texts("sinex/orbex/*", 90), DamagedFilesParity::randomOrbex), DamagedFilesParity::orbex);
+        for (var format : RustEarthFrames.EopFormat.values()) if (wanted.test(format.name())) DamagedEarth.orientation(format, rounds);
+        for (var format : RustDates.LeapFormat.values()) if (wanted.test("LEAPS_" + format.name())) DamagedEarth.leaps(format, rounds);
+        if (wanted.test("purposely")) DamagedEarth.onPurpose();
         if (wanted.test("places")) places(rounds / 8);
+        if (wanted.test("earth")) DamagedEarth.places(rounds / 4);
         if (wanted.test("arrays")) { run("array files", rounds, () -> damagedArrays(randomArrays()), DamagedFilesParity::keepBytes, DamagedFilesParity::arrays); arraysOnPurpose(); }
         if (wanted.test("almanacs")) for (var format : List.of(RustGnss.Format.YUMA, RustGnss.Format.SEM)) {
             boolean sem = format == RustGnss.Format.SEM;
@@ -414,13 +418,17 @@ public final class DamagedFilesParity {
         GnssFilesParity.likeOrekit = false;
     }
 
+    /** Whether a compressed file has a blank third line, for which Orekit never ends (finding F64). */
+    static boolean endless(String text) { return text.lines().skip(2).findFirst().map(l -> l.replace(" ", "").isEmpty()).orElse(false); }
+
     static int hatanaka(String name, String none) {
         Path root = Path.of("target/damaged-places/" + ProcessHandle.current().pid()).toAbsolutePath();
         try {
             for (int i = R.nextInt(2, 6); i > 0; i--) {
                 Path at = root.resolve(pick(List.of("a", "b"))).resolve(pick(List.of("x", "y")));
                 Files.createDirectories(at);
-                byte[] text = R.nextInt(3) == 0 ? DataParity.HATANAKA : damaged(new String(DataParity.HATANAKA, BYTES).repeat(R.nextInt(1, 3))).getBytes(BYTES), packed;
+                byte[] text = DataParity.HATANAKA, packed;
+                if (R.nextInt(3) > 0) { String damaged; do damaged = damaged(new String(DataParity.HATANAKA, BYTES).repeat(R.nextInt(1, 3))); while (endless(damaged)); text = damaged.getBytes(BYTES); }
                 String file = "zimm03" + i + "0.19d";
                 switch (R.nextInt(4)) {
                     case 0 -> packed = text;

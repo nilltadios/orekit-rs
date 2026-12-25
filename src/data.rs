@@ -7,7 +7,7 @@
 //! from a damaged archive or `.Z` file. Both only matter if what is read there is wrong too: such files are left out with the others in their place or archive.
 use crate::compress::{uncompress_into, MOST_BITS};
 use crate::gnss::observation::{uncompress_or_fault, Fault};
-use crate::frames::{Conventions, Earth, Eop, EopFormat, ItrfVersions};
+use crate::frames::{Conventions, Days, Earth, EopFormat, ItrfVersions};
 use crate::inflate::{gunzip_into, Archive};
 use crate::reading::Reading;
 use std::borrow::Cow;
@@ -62,10 +62,11 @@ impl Data {
     pub fn read<T>(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, mut parse: impl FnMut(&DataFile) -> Outcome<T>, more: impl FnMut(DataFile, T) -> bool) -> Outcome<()> {
         // the content of a damaged file is of no use
         let parse = |file: &DataFile| match &file.damage { Some(why) => Err(Stop::Place(why.clone())), None => parse(file).map_err(Stop::File) };
-        self.search(wanted, how, parse, more)
+        self.search(wanted, how, parse, more).map_err(Stop::why)
     }
 
-    fn search<T>(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, parse: impl FnMut(&DataFile) -> Result<T, Stop>, keep: impl FnMut(DataFile, T) -> bool) -> Outcome<()> {
+    /// The error is [`Stop::All`] if nothing else is to be read either.
+    fn search<T>(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, parse: impl FnMut(&DataFile) -> Result<T, Stop>, keep: impl FnMut(DataFile, T) -> bool) -> Result<(), Stop> {
         Search { wanted, parse, keep, how, done: false }.places(&self.roots)
     }
 }
@@ -73,28 +74,84 @@ impl Data {
 /// Reads leap seconds and Earth orientation from the files with the usual names, as Orekit does by default.
 impl Data {
     /// Leap seconds from the first file of `tai-utc.dat`, or else of `UTC-TAI.history`, or else of `LeapSecond.dat`.
-    pub fn utc(&self) -> Outcome<Utc> {
-        type Format = (&'static str, fn(&str) -> Outcome<Utc>);
-        let formats: [Format; 3] = [("tai-utc.dat", Utc::parse_tai_utc_dat), ("UTC-TAI.history", Utc::parse_history), ("LeapSecond.dat", Utc::parse_agi)];
-        for (name, parse) in formats { if let Some(file) = self.first(|n| n == name)? { return parse(&file.text()).map_err(|e| format!("{}: {e}", file.path)); } }
+    pub fn utc(&self) -> Outcome<Utc> { self.read_utc(&mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, which goes on with the next file of the same name if one cannot be read, but not with those of the next name.
+    pub fn read_utc(&self, how: &mut Reading) -> Outcome<Utc> {
+        type Format = (&'static str, fn(&str, &mut Reading) -> Outcome<Utc>);
+        let formats: [Format; 3] = [("tai-utc.dat", Utc::read_tai_utc_dat), ("UTC-TAI.history", Utc::read_history), ("LeapSecond.dat", Utc::read_agi)];
+        for (name, read) in formats {
+            let mut found = None;
+            self.each(|n| n == name, how, |file, how| Stop::of(read(&file.text(), how), how, file.damage.as_deref()), |_, utc| { found = Some(utc); false }).map_err(Stop::why)?;
+            if let Some(utc) = found { return Ok(utc); }
+        }
         Err("there is no file with leap seconds".into())
     }
 
     /// Leap seconds, and the Earth orientation of all files `finals`, `eopc04`, `bulletina` and `bulletinb` for some conventions, with the last published values for each day.
     /// `itrf-versions.conf` says for which realization of the ITRF they are. No more than five days may be missing at once.
     ///
-    /// Without such files the result is an error; Orekit goes on without Earth orientation. As in Orekit, files with names like `finals2000A.daily.xml` are not used: [`Eop::parse_files`] can read them.
-    pub fn earth(&self, conventions: Conventions, tides: bool) -> Outcome<Earth> {
-        let (utc, versions) = (self.utc()?, self.first(|n| n == "itrf-versions.conf")?);
-        let versions = versions.map_or(Ok(ItrfVersions::default()), |file| ItrfVersions::parse(&file.text()).map_err(|e| format!("{}: {e}", file.path)))?;
-        let mut files = Vec::new();
+    /// Without such files the result is an error. As in Orekit, files with names like `finals2000A.daily.xml` are not used: [`Eop::parse_files`](crate::frames::Eop::parse_files) can read them.
+    pub fn earth(&self, conventions: Conventions, tides: bool) -> Outcome<Earth> { self.read_earth(conventions, tides, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, which leaves out files that it cannot read, all of a kind if it can read none of them, and all but those of EOP C04 without a good
+    /// `itrf-versions.conf`. If there are none at all, there is no Earth orientation: the pole does not move, and UT1 is UTC.
+    pub fn read_earth(&self, conventions: Conventions, tides: bool, how: &mut Reading) -> Outcome<Earth> {
+        let utc = self.read_utc(how)?;
+        let (versions, mut last) = match self.itrf_versions(how) { Ok(versions) => (Some(versions), None), Err(Stop::All(why)) => return Err(why), Err(why) => { let why = why.why(); if how.is_strict() { return Err(why); } (None, Some(why)) } };
+        let none = ItrfVersions::default();
+        let mut days = Days::new(&utc, conventions, versions.as_ref().unwrap_or(&none));
         for format in [EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA, EopFormat::Csv] {
-            files.extend(self.find(|n| orientation(n, conventions) == Some(format))?.into_iter().map(|file| (format, file.text().into_owned(), file.path)));
+            if versions.is_none() && format != EopFormat::C04 { continue; }
+            let start = days.len();
+            let read = self.each(|n| orientation(n, conventions) == Some(format), how, |file, how| {
+                let start = days.len();
+                // the parser of Java does not leave out wrong characters
+                let valid = if format == EopFormat::Xml { std::str::from_utf8(&file.content).map_or_else(|e| e.valid_up_to(), |s| s.len()) } else { file.content.len() };
+                let read = days.add(format, &file.path, &String::from_utf8_lossy(&file.content[..valid]), how);
+                let read = Stop::of(read, how, file.damage.as_deref().or((valid < file.content.len()).then_some("characters that are not UTF-8")));
+                if read.is_err() { days.truncate(start); }
+                read
+            }, |_, ()| true);
+            match read { Ok(()) => {} Err(Stop::All(why)) => return Err(why), Err(why) if how.is_strict() => return Err(why.why()), Err(why) => { days.truncate(start); last = Some(why.why()); } }
         }
-        if files.is_empty() { return Err("there is no file with Earth orientation".into()); }
-        let eop = Eop::parse_files(files.iter().map(|(format, text, path)| (*format, path.as_str(), text.as_str())), &utc, conventions, tides, &versions)?;
+        if days.len() == 0 {
+            if let Some(why) = last { return Err(why); }
+            how.must(0, "there is no file with Earth orientation")?;
+        }
+        let eop = days.finish(tides)?;
         if let Some(gap) = eop.entries().windows(2).find(|w| w[1].date.since(w[0].date) > 5.0 * JULIAN_DAY) { return Err(format!("there is no Earth orientation between {:?} and {:?}", gap[0].date, gap[1].date)); }
         Ok(Earth { utc, eop })
+    }
+
+    /// Orekit keeps the lines before one that it cannot read, but uses them only if there was a file without any lines before.
+    fn itrf_versions(&self, how: &mut Reading) -> Result<ItrfVersions, Stop> {
+        let (versions, mut empty, mut wrong) = (std::cell::RefCell::new(ItrfVersions::default()), false, None);
+        self.each(|n| n == "itrf-versions.conf", how, |file, how| {
+            let mut versions = versions.borrow_mut();
+            let read = Stop::of(versions.add(&file.text()), how, file.damage.as_deref());
+            let Err(why) = read else { empty = true; return Ok(()) };
+            if versions.is_empty() { return Err(why); }
+            let why = why.why();
+            if empty { how.must(0, why).map_err(Stop::File)?; return Ok(()); }
+            wrong = Some(format!("{}: {why}", file.path));
+            Err(Stop::All(why))
+        }, |_, ()| versions.borrow().is_empty()).map_err(|e| wrong.take().map_or(e, Stop::File))?;
+        Ok(versions.into_inner())
+    }
+
+    /// Reads files with the way of reading that the reader of each needs.
+    fn each<T>(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, mut read: impl FnMut(&DataFile, &mut Reading) -> Result<T, Stop>, more: impl FnMut(DataFile, T) -> bool) -> Result<(), Stop> {
+        let mut noted = how.another();
+        let read = |file: &DataFile| {
+            let mut own = noted.another();
+            let read = read(file, &mut own);
+            noted.take(own, &file.path);
+            read
+        };
+        let end = self.search(wanted, how, read, more);
+        if !how.is_strict() { how.append(noted); }
+        end
     }
 }
 
@@ -122,19 +179,29 @@ pub(crate) enum Stop {
     All(String),
 }
 
+impl Stop {
+    /// What a reader gives for a file, which may be damaged after its content.
+    fn of<T>(read: Outcome<T>, how: &Reading, damage: Option<&str>) -> Result<T, Self> {
+        if let Some(why) = damage && !how.before_end(&read) { return Err(Self::Place(why.into())); }
+        read.map_err(|why| if how.ends() { Self::All(why) } else { Self::File(why) })
+    }
+
+    fn why(self) -> String { let (Self::File(why) | Self::Place(why) | Self::All(why)) = self; why }
+}
+
 struct Search<'h, W, P, K> { wanted: W, parse: P, keep: K, how: &'h mut Reading, done: bool }
 
 /// Whether a file was used.
 type Used = Result<bool, Stop>;
 
 impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(DataFile, T) -> bool> Search<'_, W, P, K> {
-    fn places(&mut self, roots: &[PathBuf]) -> Outcome<()> {
+    fn places(&mut self, roots: &[PathBuf]) -> Result<(), Stop> {
         let mut last = None;
         for root in roots {
             let name = root.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-            match self.path(root.clone(), &name) { Ok(true) => return Ok(()), Ok(false) => {} Err(Stop::All(why)) => return Err(why), Err(Stop::File(why) | Stop::Place(why)) => last = Some(why) }
+            match self.path(root.clone(), &name) { Ok(true) => return Ok(()), Ok(false) => {} Err(Stop::All(why)) => return Err(Stop::All(why)), Err(Stop::File(why) | Stop::Place(why)) => last = Some(why) }
         }
-        last.map_or(Ok(()), Err)
+        last.map_or(Ok(()), |why| Err(Stop::File(why)))
     }
 
     /// Notes why something is left out; the search ends if it is strict.
@@ -192,10 +259,9 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
         if damage.is_some() && filters.last() != Some(&Filter::Hatanaka) { cut(&mut content, parts); }
         let file = DataFile { name, path, content, damage };
         let read = match &file.damage {
-            // the damage comes after what can be read, and is the reason if that can be read
-            Some(why) if !self.how.is_strict() => (self.parse)(&file).and_then(|_| Err(Stop::Place(why.clone()))),
-            Some(why) => Err(Stop::Place(why.clone())),
-            None => (self.parse)(&file),
+            Some(why) if self.how.is_strict() => Err(Stop::Place(why.clone())),
+            // the damage comes after what can be read
+            _ => (self.parse)(&file),
         };
         match read {
             Ok(read) => { self.done = !(self.keep)(file, read); Ok(true) }

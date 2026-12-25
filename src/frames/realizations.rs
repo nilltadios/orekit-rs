@@ -2,6 +2,7 @@
 use super::tables::HELMERT;
 use super::{Chain, FullTransform, Spin, StaticTransform, Transform};
 use crate::ccsds::Motion;
+use crate::gnss::Lines;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::{Date, Epoch, TimeOffset};
 
@@ -82,23 +83,39 @@ struct Validity { prefix: String, days: std::ops::Range<i32>, version: ItrfVersi
 
 impl ItrfVersions {
     pub fn parse(text: &str) -> Result<Self, String> {
+        let mut all = Self::default();
+        all.add(text)?;
+        Ok(all)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool { self.0.is_empty() }
+
+    /// Adds the lines of a file, after an error only those before it.
+    pub(crate) fn add(&mut self, text: &str) -> Result<(), String> {
         let day = |s: &str, open: i32| -> Option<i32> {
             if s.bytes().all(|c| c == b'-') { return Some(open); }
-            let mut f = s.split('-').map(|p| p.parse::<i32>().ok());
-            Some(Date::new(f.next()??, f.next()??, f.next()??)?.mjd())
+            let parts: Vec<&str> = s.split('-').collect();
+            let [year, month, day] = parts[..] else { return None };
+            if [year, month, day].map(str::len) != [4, 2, 2] || parts.iter().any(|p| !p.bytes().all(|c| c.is_ascii_digit())) { return None; }
+            Some(Date::new(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?.mjd())
         };
         let version = |s: &str| {
             let year = s.get(..4).filter(|p| p.eq_ignore_ascii_case("itrf")).and(s.get(4..))?;
-            ItrfVersion::from_year(year.strip_prefix(['-', '_']).unwrap_or(year).parse().ok()?)
+            let digits = year.strip_prefix(['-', '_', ' ']).unwrap_or(year);
+            ItrfVersion::from_year(Some(digits).filter(|d| (2..5).contains(&d.len()) && d.bytes().all(|c| c.is_ascii_digit()))?.parse().ok()?)
         };
         let line = |l: &str| -> Option<Validity> {
-            let f: Vec<&str> = l.split_whitespace().collect();
-            let [prefix, from, to, itrf] = f[..] else { return None };
-            if prefix.contains(['/', '\\']) { return None; }
-            Some(Validity { prefix: prefix.into(), days: day(from, i32::MIN)?..day(to, i32::MAX)?, version: version(itrf)? })
+            // the version may have a blank in it
+            let mut rest = l;
+            let [prefix, from, to] = std::array::from_fn(|_| { let (word, after) = rest.split_once(char::is_whitespace).unwrap_or((rest, "")); rest = after.trim_start(); word });
+            if prefix.contains(['/', '\\']) || to.is_empty() { return None; }
+            Some(Validity { prefix: prefix.into(), days: day(from, i32::MIN)?..day(to, i32::MAX)?, version: version(rest)? })
         };
-        let lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('#'));
-        lines.map(|(n, l)| line(l).ok_or_else(|| format!("ITRF versions line {}: cannot parse {l:?}", n + 1))).collect::<Result<_, _>>().map(Self)
+        for (n, l) in (1..).zip(Lines(text)) {
+            let l = l.trim();
+            if !l.is_empty() && !l.starts_with('#') { self.0.push(line(l).ok_or_else(|| format!("ITRF versions line {n}: cannot parse {l:?}"))?); }
+        }
+        Ok(())
     }
 
     /// A lookup for the days of one file. An answer is kept as long as it is valid, as in Orekit; ITRF 2014 is the default.

@@ -863,10 +863,14 @@ public final class GnssFilesParity {
             List<EOPEntry> days = new ArrayList<>();
             long[] want = null;
             try { java.getEopLoader(itrf).fillHistory(c.getNutationCorrectionConverter(scales), days); want = EopFilesParity.flat(new EOPHistory(c, 3, days, true, scales).getEntries()); } catch (RuntimeException e) { }
-            try (RustContext made = rust.earthOrientation(ctx, c, false, itrf)) {
+            boolean strict = false;
+            if (likeOrekit) try (RustContext made = rust.earthOrientation(ctx, c, false, itrf)) { strict = true; } catch (IOException e) { }
+            try (RustReading how = likeOrekit ? RustReading.likeOrekit() : null; RustContext made = rust.earthOrientation(ctx, c, false, itrf, how)) {
                 histories++;
                 check("history", want == null ? null : Arrays.toString(want), Arrays.toString(RustEarthFrames.entries(made)));
+                if (likeOrekit) problems(how, strict, 0);
             } catch (IOException e) {
+                if (likeOrekit) { if (want != null && REFUSED.stream().noneMatch(e.getMessage()::contains)) fail("history: " + e.getMessage()); return; }
                 if (want != null && !e.getMessage().contains("is missing") && !e.getMessage().contains("what time it covers")) fail("history: " + e.getMessage());
             }
         }
@@ -1119,14 +1123,14 @@ public final class GnssFilesParity {
     static final Map<String, Integer> problems = new TreeMap<>();
     /** The last errors of both. */
     static String refusal;
-    static final List<String> REFUSED = List.of("two types with the same name", "a block name with special characters", "more directions than such a file can have");
+    static final List<String> REFUSED = List.of("two types with the same name", "a block name with special characters", "more directions than such a file can have", "fewer than four days");
 
     /** There are problems in those files that are not read strictly, and only there. */
     static void problems(RustReading how, boolean strict, long lines) {
         List<RustReading.Problem> found = how.problems();
         // the strict way reads these, which Orekit cannot
         if (found.stream().noneMatch(p -> p.what().endsWith("a gzip file in a .Z file"))) check("problems of a file that is " + (strict ? "" : "not ") + "read strictly, " + found, !strict, !found.isEmpty());
-        found.stream().map(RustReading.Problem::what).distinct().map(p -> p.replaceFirst("(?s)^/.*: ", "a file: ")).forEach(p -> problems.merge(p, 1, Integer::sum));
+        found.stream().map(RustReading.Problem::what).distinct().map(p -> p.replaceFirst("(?s)^(/.*?|\\S+\\.\\S+): ", "").replaceFirst("(?s)(cannot read|are not separated).*", "$1 ...")).forEach(p -> problems.merge(p, 1, Integer::sum));
         if (found.stream().anyMatch(p -> p.line() > lines)) fail("a problem beyond the last line: " + found);
     }
 

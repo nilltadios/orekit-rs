@@ -22,12 +22,16 @@ public final class EopFilesParity {
     static final List<String> MISREAD = List.of("thousandths of a second", "which Orekit misreads");
     /** Reasons why only Rust refuses files: Orekit loses or invents data there without a message. */
     static final List<String> STRICTER = List.of("thousandths of a second", "before the date of publication", "there are no final values", "there is no column", "which Orekit misreads", "no line between two tables", "final values are missing", "has no length", "but no other values", "fewer than four days",
-        "consistent dates", "has the date", "cannot read", "wrong value of", "unexpected end", "are not separated");
-    static final String[] LOADERS = {"BulletinAFilesLoader", "BulletinBFilesLoader", "EopXmlLoader", "EopCsvFilesLoader"};
+        "consistent dates", "has the date", "cannot read", "wrong value of", "unexpected end", "are not separated", "comes before its date", "outside of a time series", "a date that is not one", "not ASCII");
+    static final String[] LOADERS = {"BulletinAFilesLoader", "BulletinBFilesLoader", "EopXmlLoader", "EopCsvFilesLoader", "RapidDataAndPredictionColumnsLoader", "EopC04FilesLoader"};
     static final TimeScales SCALES = DataContext.getDefault().getTimeScales();
 
     /** The history by Orekit, or null if it fails. */
-    static List<EOPEntry> orekit(byte[] versions, IERSConventions c, EopFormat format, Map<String, byte[]> files) throws Exception {
+    static List<EOPEntry> orekit(byte[] versions, IERSConventions c, EopFormat format, Map<String, byte[]> files) {
+        try { return read(versions, c, format, files); } catch (RuntimeException e) { return null; }
+    }
+
+    static List<EOPEntry> read(byte[] versions, IERSConventions c, EopFormat format, Map<String, byte[]> files) {
         DataProvidersManager manager = new DataProvidersManager();
         manager.addProvider((supported, visitor, m) -> {
             Map<String, byte[]> all = new LinkedHashMap<>(files);
@@ -39,13 +43,17 @@ public final class EopFilesParity {
             }
             return loaded;
         });
-        var constructor = Class.forName("org.orekit.frames." + LOADERS[format.ordinal()]).getDeclaredConstructor(String.class, DataProvidersManager.class, Supplier.class);
-        constructor.setAccessible(true);
-        List<EOPEntry> history = new ArrayList<>();
+        EopHistoryLoader loader;
         try {
-            ((EopHistoryLoader) constructor.newInstance("^(?!itrf).*$", manager, (Supplier<TimeScale>) SCALES::getUTC)).fillHistory(c.getNutationCorrectionConverter(SCALES), history);
-            return new EOPHistory(c, 3, history, true, SCALES).getEntries();
-        } catch (RuntimeException e) { return null; }
+            var constructor = Class.forName("org.orekit.frames." + LOADERS[format.ordinal()]).getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            List<Object> arguments = new ArrayList<>(List.of("^(?!itrf).*$", manager, (Supplier<TimeScale>) SCALES::getUTC));
+            if (format == EopFormat.FINALS) arguments.addFirst(c != IERSConventions.IERS_1996);
+            loader = (EopHistoryLoader) constructor.newInstance(arguments.toArray());
+        } catch (ReflectiveOperationException e) { throw new LinkageError(LOADERS[format.ordinal()], e); }
+        List<EOPEntry> history = new ArrayList<>();
+        loader.fillHistory(c.getNutationCorrectionConverter(SCALES), history);
+        return new EOPHistory(c, 3, history, true, SCALES).getEntries();
     }
 
     static long[] flat(List<EOPEntry> days) {

@@ -28,7 +28,7 @@ pub use conventions::Conventions;
 pub use earth::EarthFrame;
 pub use eop::{Eop, EopEntry, EopValues};
 pub use eop_files::EopFormat;
-pub(crate) use eop_files::{row as bulletin_row, Row};
+pub(crate) use eop_files::{dated, row, Days};
 pub use equinox::{gcrf_to_eme2000, gcrf_to_teme, teme_to_gcrf, teme_to_gcrf_static};
 pub use grid::{NutationGrid, TemeGrid};
 pub use interpolated::{Conditions, Grid, Interpolating, Shifting};

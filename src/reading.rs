@@ -34,6 +34,10 @@ pub struct Reading {
     line: u32,
     /// Whether the last problem is an error either way.
     refused: bool,
+    /// Whether the last error is one of Java, and not of Orekit: a search for files ends there, and does not go on with the next file.
+    ends: bool,
+    /// Whether the rest of the file is not looked at, so that it does not matter if it is damaged.
+    enough: bool,
 }
 
 impl Reading {
@@ -70,6 +74,35 @@ impl Reading {
         self.refused = true;
         self.problems.push(Problem { line, what: what.into() });
         Noted
+    }
+
+    /// Like [`Self::note`], for readers whose errors are texts.
+    pub(crate) fn must(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), String> {
+        self.note(line as u32, what).map_err(|_| self.problems.last().map_or(String::new(), Problem::to_string))
+    }
+
+    /// An error of Java and not of Orekit, which ends a search for files.
+    pub(crate) fn end(&mut self, line: usize, why: impl Into<Cow<'static, str>>) -> String {
+        self.ends = true;
+        Problem { line: line as u32, what: why.into() }.to_string()
+    }
+
+    pub(crate) fn ends(&self) -> bool { self.ends }
+
+    pub(crate) fn enough(&mut self) { self.enough = true; }
+
+    /// Whether the reader was done, or found an error, before the end of the file. Errors at the end do not name a line.
+    pub(crate) fn before_end<T>(&self, read: &Result<T, String>) -> bool { self.enough || read.as_ref().is_err_and(|why| why.contains("line ")) }
+
+    /// One of the same way for another file.
+    pub(crate) fn another(&self) -> Self { Self { lenient: self.lenient, ..Self::default() } }
+
+    pub(crate) fn append(&mut self, other: Self) { self.ends |= other.ends; self.problems.extend(other.problems); }
+
+    /// Takes the problems of a file, with its name before them.
+    pub(crate) fn take(&mut self, other: Self, name: &str) {
+        self.ends |= other.ends;
+        self.problems.extend(other.problems.into_iter().map(|p| Problem { what: format!("{name}: {}", p.what).into(), ..p }));
     }
 
     /// The problem that ended the reading, in brackets after a blank; empty if it is not one of those that are noted.

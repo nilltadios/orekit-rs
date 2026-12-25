@@ -11,7 +11,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Leap seconds, binary time codes of CCSDS and {@code .Z} files, read by Rust. */
 public final class RustDates {
-    private static final MethodHandle LEAPS = Native.bind("orekit_rs_leaps", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS));
+    private static final MethodHandle LEAPS = Native.bind("orekit_rs_leaps", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle CODE = Native.bind("orekit_rs_time_code", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle UNCOMPRESS = Native.bind("orekit_rs_uncompress", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
 
@@ -25,11 +25,14 @@ public final class RustDates {
      * {@code offset} for each of {@code dates}. Only for Bulletins A there may be several files, with a zero character after each but the last.
      * @throws IOException if the file cannot be read; other than Orekit, this does not skip lines that it does not understand
      */
-    public static String leaps(LeapFormat format, byte[] file, List<AbsoluteDate> dates) throws IOException {
+    public static String leaps(LeapFormat format, byte[] file, List<AbsoluteDate> dates) throws IOException { return leaps(format, file, dates, null); }
+
+    /** The same as {@code how} says, or strictly if it is null. */
+    public static String leaps(LeapFormat format, byte[] file, List<AbsoluteDate> dates, RustReading how) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment d = arena.allocate(JAVA_LONG, 2L * dates.size());
             for (int i = 0; i < dates.size(); i++) put(d, i, dates.get(i));
-            return text((MemorySegment) LEAPS.invokeExact(format.ordinal(), arena.allocateFrom(JAVA_BYTE, file), (long) file.length, (long) dates.size(), d));
+            return text((MemorySegment) LEAPS.invokeExact(format.ordinal(), arena.allocateFrom(JAVA_BYTE, file), (long) file.length, (long) dates.size(), d, RustReading.handle(how)));
         } catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

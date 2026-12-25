@@ -41,6 +41,7 @@ pub mod measurements;
 pub mod orbex;
 pub mod orbits;
 pub mod passes;
+mod pattern;
 pub mod propagation;
 pub mod random;
 pub mod reading;

@@ -21,7 +21,7 @@ pub mod glonass;
 #[cfg(test)]
 mod file_tests;
 mod hatanaka;
-mod header;
+pub(crate) mod header;
 mod navigation;
 mod navigation_writer;
 pub mod observation;

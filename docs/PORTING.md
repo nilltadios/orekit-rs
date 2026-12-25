@@ -118,6 +118,44 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | *Both ways:* a block name with other special characters | takes it for a regular expression |
 | YUMA and SEM | the file ends within an entry, or has none | loses the entry, or gives none |
 | | *Both ways:* a week beyond 1,000,000 or a time beyond 10¹² s | gives some date |
+| ORBEX | other first two lines than `%=ORBEX` and `%%`, or no first line at all | gives an empty file, or none of the header |
+| | no `%END_ORBEX` | gives what was read |
+| | a record or a date of a number form that its patterns do not know, such as `1.0e-5` | skips the record; the ones after a date belong to the date before |
+| | a value given twice, a rate without its value, a velocity without a position | keeps the last value; forgets the rate or the velocity (F138) |
+| | a name of the header twice, or after the data | keeps the last one, which also changes the dates that are read after it |
+| | a date by the day of the year, or one whose seconds are not a number | reads the wrong day; gives a date that is not a number |
+| | a block name with a point | takes it for any character |
+| | *Both ways:* a block name with other special characters | takes it for a regular expression |
+| SPICE arrays (DAF) | an unknown order of bytes | takes the numbers for big-endian ones |
+| | a first or last summary record that is not there, less than no summaries, summaries of a wrong size without arrays | gives no arrays |
+| | addresses beyond 2²⁸ numbers | counts with 32 bits, and reads from another place |
+| | *Both ways:* summary records in a circle; arrays that take 100 MB more than the file | never ends; takes the memory |
+| Folders and archives | a file that cannot be read or uncompressed | leaves it out if there is another one with a wanted name, and with it all files after it in the same place or archive if Java had the error; an error of a number or a date in some readers ends the search |
+| | `.gz` with something wrong after its end; `.Z` without block mode, with codes of 17 to 28 bits, or with a reset in the middle of a group; two sizes of an entry in an archive | reads them |
+| | a `.gz` file in a `.Z` file | cannot read it, but the port can: like Orekit only if told so |
+| | *Both ways:* `.Z` with codes of 29 bits or more | takes more than 4 GB of memory, or fails |
+| Leap seconds | a line that does not have the usual form | skips it: a leap second is missing |
+| | numbers without a blank between them | takes as many digits as it can for the first one |
+| | a line after the last one of `UTC-TAI.history` | reads it if it is a last one too |
+| | an offset so large that the leaps are not in order | gives an offset that depends on the way of searching |
+| | two tables of a Bulletin A without a line between them | skips the second one |
+| EOP, Bulletin A | a table before the date of publication | takes the date of the file before, or none: other values replace the ones there or not |
+| | two tables without a line between them | skips the second one |
+| EOP, Bulletins A and B | year, month and day that are not separated | takes as many digits as it can for the first ones, if the day fits |
+| EOP, Bulletin B | no final values, or not all of the days that the first section names | gives the days that are there |
+| EOP, XML | another unit than the usual one (F139) | does not look at it: values are wrong by 1000 |
+| | a day without `timeSeries` around it | has zeros for the missing values, and other values replace them or not |
+| | the number of the day before its date | gives the values the date of the day before |
+| | a `date` that has not three parts | takes the date of the day before |
+| EOP, CSV | values in thousandths of a second (F139) | takes them for seconds: values are too large by 1000 |
+| | `dX` without `dY`, but with `dPsi` and `dEpsilon` | gives a `dY` that is not a number |
+| EOP, `finals` | characters that are not ASCII outside of the values | reads the line |
+| EOP C04 | values before the line with the series | gives days without a version of the ITRF (`null`); the port gives ITRF 2014, as Orekit does for files that say nothing |
+| `itrf-versions.conf` | a wrong line | keeps the lines before it, but uses them only if there was a file without lines before; otherwise leaves out all files but those of EOP C04 |
+| All EOP | a file that cannot be read | leaves out all files of this format in this place, and all of this format if none can be read |
+| | no files at all | gives an Earth without orientation: the pole does not move, and UT1 is UTC |
+| | *Both ways:* one to three days | has them, but fails for every date between them |
+| EOP from SINEX | no pole, length of day or UT1-UTC | takes 0 |
 
 ## Checking
 

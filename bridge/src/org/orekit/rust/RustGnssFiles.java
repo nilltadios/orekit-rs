@@ -62,7 +62,7 @@ public final class RustGnssFiles implements AutoCloseable {
     private static final MethodHandle SINEX_FIND = Native.bind("orekit_rs_sinex_find", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG));
     private static final MethodHandle CHANGES = Native.bind("orekit_rs_sinex_like_orekit", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle EOP = Native.bind("orekit_rs_context_sinex",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle SPLICE = Native.bind("orekit_rs_clock_splice", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, JAVA_DOUBLE, ADDRESS, JAVA_LONG));
     private static final MethodHandle COMBINE = Native.bind("orekit_rs_combinations",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG));
@@ -159,10 +159,13 @@ public final class RustGnssFiles implements AutoCloseable {
      * Earth orientation of a SINEX file with stations, as from {@code Sinex.getEopLoader}, with the leap seconds of {@code leaps}.
      * @throws IOException if there is none, or if the pole, the length of day or UT1-UTC is missing, for which Orekit takes 0
      */
-    public RustContext earthOrientation(RustContext leaps, IERSConventions c, boolean tides, ITRFVersion itrf) throws IOException {
+    public RustContext earthOrientation(RustContext leaps, IERSConventions c, boolean tides, ITRFVersion itrf) throws IOException { return earthOrientation(leaps, c, tides, itrf, null); }
+
+    /** The same as {@code how} says, or strictly if it is null. */
+    public RustContext earthOrientation(RustContext leaps, IERSConventions c, boolean tides, ITRFVersion itrf, RustReading how) throws IOException {
         try (Arena local = Arena.ofConfined()) {
             MemorySegment message = local.allocate(400), length = local.allocate(JAVA_LONG);
-            MemorySegment made = (MemorySegment) EOP.invokeExact(leaps.handle, handle, Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, itrf.getYear(), message, message.byteSize(), length);
+            MemorySegment made = (MemorySegment) EOP.invokeExact(leaps.handle, handle, Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, itrf.getYear(), message, message.byteSize(), length, RustReading.handle(how));
             if (made.address() == 0) throw new IOException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8));
             return new RustContext(made);
         } catch (IOException | RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
