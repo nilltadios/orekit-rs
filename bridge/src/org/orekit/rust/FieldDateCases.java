@@ -103,6 +103,11 @@ final class FieldDateCases {
             integers[9] = r.nextInt(-500, 4000);
             integers[10] = r.nextInt(7);
             integers[11] = i % 9 == 0 ? r.nextLong() : r.nextLong(-1_000_000, 1_000_000);
+            // the largest numbers of days, hours and minutes that fit, towards the epoch
+            if (i % 27 == 1) {
+                long size = UNITS[(int) (integers[10] %= 3)].toSeconds(1), limit = (Long.MAX_VALUE - size / 2) / size + (i % 2 == 0 ? 0 : 1);
+                integers[11] = dates[0].getSeconds() > 0 ? -limit : limit;
+            }
             integers[12] = r.nextInt(4) == 0 ? 0 : r.nextInt(-900, 900);
             // binary time codes: mostly the length that the preamble asks for, sometimes without the agreed epoch
             int first8 = (r.nextInt(5) == 0 ? r.nextInt(256) : r.nextBoolean() ? 0x10 : 0x20) & 0x7F | r.nextInt(16) | (r.nextInt(3) == 0 ? 0x80 : 0), second8 = r.nextInt(128);
