@@ -5,7 +5,7 @@ without any Rust code. Nothing has been reported upstream. The port copies the b
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
-F30 to F38 are about satellite navigation: the port copies F30, F31 and F33 to F37 and avoids F32 and F38.
+F30 to F38 are about satellite navigation: the port copies F30 to F37 (and marks a file as in F32 as unfinished) and avoids F38.
 F39 to F44 are about frames: the port copies F40, F41, F43 (as a frame that is not a number) and F44; F39 and F42 do not
 arise in it.
 F45 to F48 are about manoeuvres and root finding: the port copies F45, F46 and F48, and at the date of an impulse it always
@@ -27,6 +27,7 @@ F101 to F109 are about integer ambiguities and GNSS observations: the port copie
 all ambiguities of a covariance or none (F105).
 F110 to F112 are about attitudes of navigation satellites: the port copies them.
 F113 and F114 are about messages of receivers and correction services: a field without data is not a number in the port (F113), which copies F114.
+NEW-6 is about streams of such messages: the port gives the frames after both kinds. NEW-7 is about navigation files: the port copies it.
 F115 to F118 are about subframes of GPS: the port copies them.
 F119 to F125 are about less common forces and torque-free attitudes: the port copies F119, F120 and F122 to F124, has no table that threads share (F121),
 and gives an attitude that is not a number where Orekit fails (F125).
@@ -58,7 +59,7 @@ F188 to F195 are about measurements and their corrections: the port copies F188,
 concern ways of calling that it does not have.
 F196 to F206 are about units, times, compressed files, SINEX and SPICE files: the port copies F198, F203, F204 and F205 and points as in F196, refuses the numbers of
 F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197 and F201.
-F220 to F222 are about files that are read together: the port refuses those of F220 and the damaged ones of F222, and, as Orekit, does not use those of F221, but says so if there are no others.
+F220 to F222 are about files that are read together: the port copies F220, refuses the damaged ones of F222, and, as Orekit, does not use those of F221, but says so if there are no others.
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
@@ -730,6 +731,13 @@ Doppler shift, ends in a `NullPointerException`, also for the other satellite. T
 **F114. Satellites with reserved numbers get the data of each other.** `Rtcm1077` and the like look up satellites by their numbers, and those from reserved bits of the mask all have the number -1.
 For bits 53 and 54 of an RTCM message 1097 with rough ranges of 0.07 s and 0.08 s, both have 0.08 s.
 
+**NEW-6. One frame can end the reading of a stream.** `StreamMonitor` gives the messages of three RTCM frames in a row. If the second one has the length zero and a right checksum (D3 00 00 47 EA 4B), it stops there: one message,
+and `getException` says that the end of the encoded message was reached, also if unknown types are ignored. If the second one is an RTCM message 1077 without a fine rate (F113), `run` ends in a `NullPointerException`: one message again, but
+`getException`, and so `NtripClient.checkException`, gives nothing.
+
+**NEW-7. NavIC legacy messages in RINEX files have the issue of data 0 for the clock.** `NavICLnavParser.parseLine01` sets it to that of the ephemeris, since NavIC has one for both, but `parseLine06` replaces it by the last field of the seventh line, which is a spare one there.
+A message with issue 17 in `Example_NavIC_Rinex304.n` gives 17 for `getIODE` and 0 for `getIODC`; the same file cut after the second line of the message gives 17 for both.
+
 **F115. Numbers in GPS subframes have the wrong sign.** `SubFrame.getField` returns the bits of a field as an `int`: fields of less than 32 bits are never negative, though IS-GPS-200 has many of them in two's
 complement, and those of 32 bits always are signed, also the square root of the semi-major axis and the eccentricity. `SubFrame2.getSqrtA` is -3038.4 for a satellite with 5153.6, and `getCrs` is 2028 m
 for -20 m; `SubFrame3.getOmegaDot` is 5.98e-6 rad/s for -8e-9 rad/s. The same holds for the clock in `SubFrame1`, the harmonic terms, the almanac, and the ionosphere and UTC in `SubFrame4D`.
@@ -790,7 +798,9 @@ but they are copies of the first one, as the list has grown by then. For `cod208
 on the last two, and 101.379 mas in the seconds before the end, the value of the first. 12 h before the end it is 99.406 mas.
 
 **F220. Joined clock files can lack data.** `RinexClock.splice` keeps only one of two files that start at the same date, such as those of two analysis centres or of stations and satellites: they are in a `TreeSet`
-sorted by that date. `part-1.clk` without its last 30 lines, joined with the whole file, gives the former, without a message.
+sorted by that date. `part-1.clk` without its last 30 lines, joined with the whole file, gives the former, without a message. Of files that overlap, all lines are kept
+but one per clock, neither sorted nor without repeated dates: two parts of `part-1.clk` with 7 lines each for the station CHPI, joined, have 13 of them at 11 dates, and its clock model ends in an exception
+("duplicated abscissa") next to those that come twice.
 
 **F221. XML files with rapid data and predictions are not found.** The default names in `FramesFactory`, `^(:finals2000A|eopc04_\\d\\d_IAU2000)\\..*\\.xml$` and the one for 1980, begin with `(:` instead of `(?:`,
 so they fit `:finals2000A.daily.xml` but not `finals2000A.daily.xml`. A folder with that file and leap seconds only gives a history without any days, and no error.

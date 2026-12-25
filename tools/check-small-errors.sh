@@ -89,6 +89,12 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == GnssFiles ]] && cases=20
+  [[ $test == GnssFiles && $1 =~ clock ]] && cases="60 clocks"
+  # types, signals and time scales of a program
+  [[ $test == GnssFiles && $2 =~ own_type|Some\(own\)|own\.names|other\ ==\ t|GPS..into ]] && cases="60 own"
+  [[ $test == RinexWriter && $2 =~ own_scale|b.C.\ =\>|scales\( ]] && cases=600
+  # a blank time of transmission in week 0 is rare, and so are files that end after one certain line
+  [[ $test == RinexWriter && $2 =~ NONE\.week|i64::MIN|if\ n\ \<\ [45] ]] && cases=1200
   [[ $test == Data ]] && cases=300
   [[ $test == Daf ]] && cases=2000
   [[ $test == Units ]] && cases=50000
@@ -1582,6 +1588,11 @@ try GnssFiles $m "step <= SAME_DATE" "step < 0.0"
 try GnssFiles $m "step > max_gap" "step >= max_gap"
 try GnssFiles $m "header.satellites.retain(|s| everywhere(&s.to_string()));" ""
 try GnssFiles $m "filter(|s| !s.1.1.is_empty())" "filter(|_| true)"
+try GnssFiles $m "sorted.dedup_by_key(|f| f.0);" ""
+try GnssFiles $m "sorted.dedup_by_key(|f| f.0);" "sorted.reverse(); sorted.dedup_by_key(|f| f.0); sorted.reverse();"
+try GnssFiles $m "if step <= SAME_DATE { self.lines.pop(); }" "if step.abs() <= SAME_DATE { self.lines.pop(); }"
+try GnssFiles $m "1 + satellites.contains(name) as usize" "1"
+try GnssFiles $m "self.order[start..].sort_by_key(|&i| self.lines[i as usize].date);" ""
 m=src/data.rs
 try Data $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "a.0.cmp(&b.0)"
 try Data $m "if search.found { break; }" ""
@@ -2945,7 +2956,7 @@ try Gnss $m "(t - end).abs() < ulp" "(t - end).abs() <= ulp"
 try Gnss $m "if past(t + h) { h = end - t; }" "if past(t + 0.999 * h) { h = end - t; }"
 try Gnss $m "1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j]" "1.0 / 6.0 * (k0[j] + 2.0 * k1[j] + 2.0 * k2[j] + k3[j])"
 m=src/gnss/rinex.rs
-try Gnss $m "State::Record(Record::Glonass(m, d), 3) => { reader.file.add_glonass(m, d); Ok(reader.file) }" "State::Record(Record::Glonass(..), 3) => Ok(reader.file),"
+try Gnss $m "Record::Glonass(m, d) => file.add_glonass(m, d)," "Record::Glonass(..) => {}"
 try Gnss $m "State::Record(Record::Glonass(m, d), 3) => { self.file.add_glonass(m, d); self.start(&row)? }" "State::Record(Record::Glonass(..), 3) => self.start(&row)?,"
 try Gnss $m "let shift = (family == Family::Glonass) as usize;" "let shift = 0;"
 try Gnss $m "let scale = if shift == 1 { Scale::Utc(self.utc) } else { Scale::Gps };" "let scale = Scale::Gps;"
@@ -4707,4 +4718,58 @@ try FieldTime $m "acceleration: self.acceleration - b.acceleration" "acceleratio
 try FieldTime $m "bias: -self.bias, rate: -self.rate, acceleration: -self.acceleration" "bias: T::ZERO - self.bias, rate: -self.rate, acceleration: -self.acceleration"
 try FieldTime $m "Gradient::variable(i, v)" "Gradient::variable(i, v) * 2.0"
 try FieldTime $m "(*start, clock.as_ref().map(|c| c.vary(indices)))" "(*start, clock.as_ref().map(|c| c.map(&Gradient::constant)))"
+unset CASES
+c=src/gnss/custom.rs
+try GnssFiles $c "Some(other) => *other == t, None => { self.types.push(t); true }" "Some(_) => true, None => { self.types.push(t); true }"
+try GnssFiles $c "self.own_type(kind).map(|t| t.measured)" "kind.measured()"
+try GnssFiles $c "self.own_type(kind).map_or(0, |t| t.code)" "kind.code()"
+try GnssFiles $c "self.own_type(kind)?.signals.iter().find(|s| s.system == system)" "self.own_type(kind)?.signals.iter().find(|s| s.system >= system)"
+m=src/gnss/observation.rs
+try GnssFiles $m "Some(own) if h.system != MIXED => Some((own.scales)(h.system)?.1.file(self.utc))," "Some(own) => Some((own.scales)(h.system)?.1.file(self.utc)),"
+try GnssFiles $m "Some(own) => (own.types)(&name)?.name, None" "Some(own) => { (own.types)(&name)?; ObsType::parse(&name)? } None"
+try GnssFiles $m "own.names.push((*system, found.iter().map(|t| t.name).collect()));" "own.names.push((*system, types.clone()));"
+m=src/gnss/clock.rs
+try GnssFiles $m "self.file.header.time_system = \"GPS\".into();" ""
+try GnssFiles $m "Some(own) => (own.types)(row.text(first + 4 * k, 3))?.name, None" "Some(own) => { (own.types)(row.text(first + 4 * k, 3))?; ObsType::parse(row.text(first + 4 * k, 3))? } None"
+try RinexWriter src/gnss/clock_writer.rs "if let Some(scale) = h.own_scale { scale.file(utc) } else if" "if"
+try RinexWriter src/gnss/observation_writer.rs "None => scales(b'G').ok_or(\"no time scale\")? };" "None => (\"   \".to_string(), scales(b'G').ok_or(\"no time scale\")?.1) };"
+try RinexWriter $c "b'C' => Self::Offset(TimeOffset { seconds: -33, attos: 0 })," "b'C' => Self::Offset(TimeOffset { seconds: -19, attos: 0 }),"
+CASES="20 combinations"
+m=src/gnss/combination.rs
+try GnssFiles $m ".unwrap_or((NO_SIGNAL, f64::NAN));" "?;"
+try GnssFiles $m "(phase || kind != Combination::GeometryFree)" "true"
+try GnssFiles $m "if a.signal == b.signal && a.signal != NO_SIGNAL { f(phase" "if a.signal == b.signal { f(phase"
+try GnssFiles src/gnss/header.rs "if system == b'B' { return None; }" ""
+unset CASES
+try GnssProcessing src/gnss/smoothing.rs "file.measured(o.kind) != Some(Measured::Range)" "o.kind.measured() != Some(Measured::Range)"
+unset CASES
+# files that end within a message
+m=src/gnss/rinex.rs
+try RinexWriter $m "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168246, 0.0, 0.0, 0.0];" "const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168245, 0.0, 0.0, 0.0];"
+try RinexWriter $m "if n < 4 { b.elements = limited_elements(b.elements)" "if n < 3 { b.elements = limited_elements(b.elements)"
+try RinexWriter $m "if n < 6 && !civil { b.accuracy = 0.0; }" "if n < 6 { b.accuracy = 0.0; }"
+try RinexWriter $m "if n < 6 && !civil { b.accuracy = 0.0; }" "if n < 7 && !civil { b.accuracy = 0.0; }"
+try RinexWriter $m "if n < 5 && civil && b.system == System::Beidou { d.orbit = 1; }" ""
+try RinexWriter $m "if n < 5 && civil && b.system == System::Beidou { d.orbit = 1; }" "if n < 6 && civil && b.system == System::Beidou { d.orbit = 1; }"
+try RinexWriter $m "notice.values.resize(all, 0.0);" "notice.values.resize(all.max(1) - 1, 0.0);"
+try RinexWriter $m "date: GnssDate::NONE.date, values: Vec::new() });" "date: Epoch(crate::time::TimeOffset::ZERO), values: Vec::new() });"
+try RinexWriter $m "State::First(Kind::Notice) => (Record::Notice, 0)," "State::First(Kind::Notice) => return Err(String::new()),"
+CASES=1
+try Gnss $m "Record::Glonass(nothing(-0.0)" "Record::Glonass(nothing(0.0)"
+unset CASES
+m=src/gnss/navigation_writer.rs
+try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if false {"
+try RinexWriter $m "if b.sent.week == GnssDate::NONE.week {" "if b.sent.seconds.is_nan() {"
+try RinexWriter src/gnss/date.rs "week: i64::MIN," "week: 0,"
+try RinexWriter $m ".any(|d| d.0.is_nan())" ".any(|_| false)"
+unset CASES
+m=src/gnss/frames.rs
+try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize) << 8"
+try GnssMessage $m "(high as usize & 0x03) << 8" "(high as usize & 0x01) << 8"
+try GnssMessage $m "if checksum(frame) == 0 { self.used" "{ self.used"
+try GnssMessage $m "            self.used += 1;" "            self.used += rest.len().min(3);"
+try GnssMessage $m "if *rest.first()? == PREAMBLE {" "if *rest.first()? | 1 == PREAMBLE {"
+try GnssMessage $m "let frame = rest.get(..end + TAIL)?;" "let Some(frame) = rest.get(..end + TAIL) else { self.used += 1; continue };"
+try GnssMessage $m "Some(&frame[HEAD..end])" "Some(&frame[HEAD..end + (end == HEAD) as usize])"
+try GnssMessage src/ffi/gnss_messages.rs "frames.used() - 3 - message.len()" "frames.used() - 2 - message.len()"
 exit $missed

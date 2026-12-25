@@ -63,11 +63,11 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | OEM, OCM and AEM written piece by piece while orbits and attitudes are computed, or whole from the data of other files, with the same bytes | `src/ccsds/stream.rs` | `MessageStreamParity` |
 | Broadcast orbits and clocks of GPS, Galileo, BeiDou, QZSS, NavIC and SBAS; GLONASS by numerical integration (Earth-fixed) | `src/gnss` | `GnssParity` |
 | RINEX navigation files 2.0 to 4.02 (the orbits and clocks in them), YUMA and SEM almanacs | `src/gnss` | `GnssParity` |
-| RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases, also from several files, and Earth orientation from them; several clock files joined into one | `src/gnss` | `GnssFilesParity` |
+| RINEX observation files 2.00 to 4.02, plain or Hatanaka compressed, and combinations of two frequencies; RINEX clock files 2.00 to 3.04 with interpolation; ANTEX antennas with their variations; SINEX stations and biases, also from several files, and Earth orientation from them; several clock files joined into one; observation and clock files with types of observations, satellite systems and time scales of a program | `src/gnss` | `GnssFilesParity` |
 | Writing RINEX navigation files 2.00 to 4.02, observation files 2.00 to 4.02 and clock files 2.00 to 3.04, with the same bytes; the ionosphere, time offsets and Earth orientation in navigation files | `src/gnss/navigation.rs`, `navigation_writer.rs`, `observation_writer.rs`, `clock_writer.rs` | `RinexWriterParity` |
 | Integer ambiguities (LAMBDA, modified LAMBDA, bootstrapping, ratio test or an own one), all or some of them, with the corrections of the other parameters; cycle slips (geometry-free, phase minus code), ranges smoothed by phases or Doppler shifts (Hatch), combinations of phase and range on one signal, dilution of precision | `src/gnss/ambiguity.rs`, `slips.rs`, `smoothing.rs`, `combination.rs`, `dop.rs` | `GnssProcessingParity`, `GnssFilesParity` |
 | Attitudes of navigation satellites (GPS IIA, IIR, IIF, GLONASS, Galileo, BeiDou, others) with their turns near noon and midnight of the orbit | `src/gnss/attitude.rs` | `GnssAttitudeParity` |
-| Messages of receivers and correction services: RTCM 3 (ephemerides, MSM7 observations, orbit and clock corrections) and IGS SSR (also biases, yaw, accuracy, ionosphere) | `src/gnss/rtcm.rs` | `GnssMessageParity` |
+| Messages of receivers and correction services: RTCM 3 (ephemerides, MSM7 observations, orbit and clock corrections) and IGS SSR (also biases, yaw, accuracy, ionosphere), alone or in the frames of a stream | `src/gnss/rtcm.rs`, `frames.rs` | `GnssMessageParity` |
 | Subframes of the navigation message of GPS on L1 C/A | `src/gnss/subframe.rs` | `GpsSubFrameParity` |
 | Dormand-Prince 8(5,3) in GCRF, events, output at chosen dates; integrates Cartesian coordinates | `src/propagation` | `PropagationParity` |
 | The same, integrating equinoctial (Orekit's default), circular or Keplerian elements | `src/propagation` | `ElementsParity` |
@@ -112,8 +112,7 @@ shifted in time, and derivatives with an attitude towards the ground in another 
 formats (Orekit itself cannot write STK and ORBEX files), polygonal fields of view that are not regular as events, extrema of the angular separation, refraction of ITU-R P.834, doughnut-shaped fields of view, bodies other
 than the Earth and Moon that hide the light from detectors, check intervals that adapt to the orbit except for a share of the period, and event handlers other than
 stopping and continuing (events are returned as a list, to be counted there). An impulse along the propagator's own attitude, if that points to the ground, can
-differ from Orekit's in the last digits. From navigation files, the GLONASS L1OC and L3OC messages are skipped, and an unfinished message is an error, where Orekit fills
-it up with defaults. Navigation messages are fitted to states only, not to measurements (Orekit's `BatchLSEstimator` accepts a `GNSSPropagatorBuilder`, but with wrong derivatives, finding NEW-4),
+differ from Orekit's in the last digits. Navigation messages are fitted to states only, not to measurements (Orekit's `BatchLSEstimator` accepts a `GNSSPropagatorBuilder`, but with wrong derivatives, finding NEW-4),
 and what only some messages have, as delays of single signals, is not kept by a factory;
 GLONASS and SBAS satellites are not fitted, because their builders in Orekit are no `PropagatorBuilder`s. GLONASS almanacs and
 Intelsat's elements give positions without attitude and mass, in GCRF or ITRF.
@@ -152,11 +151,13 @@ below the lowest altitude of a model are NaN, where Orekit throws an exception. 
 
 Clock models are not used by measurements or orbit determination yet: their terms are numbers, not parameters with names, limits, or values that change over time.
 
-Of the observation, clock, antenna and station files, these parts are not there:
-observation types, signals and time systems defined by the user, and changes of the header in event records (skipped, or refused where Orekit fails).
-Files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
+Observation types, satellite systems and time scales of a program have names of at most three characters, different types have different names, and scales with a constant offset from TAI, UTC or that of GLONASS. The scales
+for writing navigation files, which Orekit can take from a function too, are those of the format. Event records in observation files are listed, but changes of the header in them have no
+effect, neither in Orekit nor here, and they are not written. Orekit gives nothing of the navigation messages L1OC and L3OC of GLONASS, so there is nothing of them here.
+A navigation file that ends within a message gives that message with values that Orekit makes up (F32); `Messages::unfinished` tells.
+Other files that Orekit reads while losing or inventing data are refused, mostly unfinished ones; the start of each source file lists them.
 Antennas, eccentricities and biases are only given when they are valid, unlike in Orekit.
-Integer ambiguities are fixed at values, not in the parameters of an estimation, which has none; other orders of candidates than by distance and phase wind-up are missing. Navigation messages L1OC and L3OC of GLONASS are recognized but skipped, as Orekit drops what they say. Messages of receivers are read from bytes without their frames; the client of casters (NTRIP), and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
+Integer ambiguities are fixed at values, not in the parameters of an estimation, which has none; other orders of candidates than by distance and phase wind-up are missing. The client of casters (NTRIP) and delays by the electron content of IGS messages are missing. Subframes of GPS have the wrong signs and units that Orekit gives them (F115 to F118); use RTCM messages or RINEX files for orbits.
 Smoothers give smoothed ranges, not the histories of their filters. All of these copy errors of Orekit (F101 to F103 and F106 to F109).
 
 Limits of the files with Earth orientation: XML and CSV files with units that Orekit misreads by a factor of 1000 are refused (F139 in `docs/UPSTREAM-FINDINGS.md`): those of Bulletin B
@@ -164,8 +165,8 @@ and of EOP C04 in XML and of Bulletins A and B in CSV. So are files where Orekit
 
 Earth orientation from SINEX: files without the pole, the length of day or UT1-UTC are refused (Orekit takes 0). With several estimates the last day is wrong, as in Orekit (F205 in `docs/UPSTREAM-FINDINGS.md`). Several bias files read as one must have the same time system. SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused.
 
-Files with data are searched for in folders, archives and single files, not on the class path or a network. Where Orekit skips a damaged file or archive because it found others, Rust gives an error;
-clock files that start at the same date or overlap are not joined (F220 in the part on units, times and compressed files in `docs/UPSTREAM-FINDINGS.md`).
+Files with data are searched for in folders, archives and single files, not on the class path or a network. Where Orekit skips a damaged file or archive because it found others, Rust gives an error.
+Joined clock files lose data as in Orekit: of those that start at the same date only the first given is used, and where files overlap, lines of both are kept but one, so that the clock has no value next to dates that come twice (F220 in the part on units, times and compressed files in `docs/UPSTREAM-FINDINGS.md`).
 
 Units with numbers of more than 31 bits are refused, and so are files with leap seconds that have a line which cannot be read; Orekit takes other numbers, and skips the line. A point
 in a unit is a multiplication, as in Orekit: `2.5m` is 10 m. `.Z` files made with `compress -C`, or with `-b` below 16 and a cleared table, cannot be read by either.

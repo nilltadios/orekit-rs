@@ -588,6 +588,13 @@ public final class UpstreamFindings {
 
         try { navigation(gps.replaceFirst("(?m)^ *18 .*LEAP SECONDS.*$", "    18")); }
         catch (RuntimeException e) { System.out.println("F38   RINEX file with a header line of 6 characters: " + e); }
+
+        // issue of data 17 for the first satellite
+        String navic = Files.readString(folder.resolve("Example_NavIC_Rinex304.n")).replaceFirst("(?m)^     0.000000000000D[+]00 1.590625", "     1.700000000000D+01 1.590625");
+        for (int lines : new int[] {15, 9}) {
+            var m = navigation(String.join("\n", navic.lines().limit(lines).toList())).getNavICLegacyNavigationMessages().values().iterator().next().getFirst();
+            System.out.println("NEW-7 NavIC message with issue of data 17, " + (lines == 15 ? "whole" : "cut after its second line") + ": getIODE " + m.getIODE() + ", getIODC " + m.getIODC());
+        }
     }
 
     /** The angular velocity of a change of frame against the rotation half a step before and after. */
@@ -1856,6 +1863,15 @@ public final class UpstreamFindings {
         var clocks = Stream.of(lines.subList(0, lines.size() - 30), lines).map(l -> GnssFilesParity.Clocks.java(String.join("\n", l) + "\n")).toList();
         System.out.println("F220 lines of part-1.clk without the last 30: " + clocks.get(0).getTotalNumberOfDataLines() + ", with them: " + clocks.get(1).getTotalNumberOfDataLines()
             + ", of both files joined: " + org.orekit.files.rinex.clock.RinexClock.splice(clocks, 1e6).getTotalNumberOfDataLines());
+        // two files with some lines in common
+        int body = lines.indexOf(lines.stream().filter(l -> l.contains("END OF HEADER")).findFirst().orElseThrow()) + 1, many = lines.size() - body;
+        var parts = Stream.of(lines.subList(body, body + many * 2 / 3), lines.subList(body + many / 3, lines.size()))
+            .map(l -> GnssFilesParity.Clocks.java(String.join("\n", lines.subList(0, body)) + "\n" + String.join("\n", l) + "\n")).toList();
+        var both = org.orekit.files.rinex.clock.RinexClock.splice(parts, 1e6);
+        String clock = both.getClockData().keySet().stream().sorted().findFirst().orElseThrow();
+        System.out.println("F220 lines of " + clock + " in two files that overlap: " + parts.get(0).getClockData().get(clock).size() + " and " + parts.get(1).getClockData().get(clock).size()
+            + ", joined: " + both.getClockData().get(clock).size() + ", at " + both.getClockData().get(clock).stream().map(l -> l.getDate()).distinct().count() + " dates; interpolated at one of those that come twice: "
+            + attempt(() -> both.extractClockModel(clock, 4).getOffset(parts.get(1).getEarliestEpoch().shiftedBy(1)).getBias()));
         Map<String, byte[]> files = new LinkedHashMap<>(Map.of("UTC-TAI.history", Files.readAllBytes(data.resolve("UTC-TAI.history"))));
         byte[] xml = Files.readAllBytes(days.resolve("yearly/finals2000A.2002.xml"));
         for (String name : List.of("finals2000A.2002.xml", ":finals2000A.2002.xml")) {
@@ -2377,12 +2393,16 @@ public final class UpstreamFindings {
     }
 
     /** RTCM message of bits, a number for each width. */
-    static org.orekit.gnss.metric.messages.ParsedMessage rtcm(long... widthsAndValues) {
+    static byte[] bits(long... widthsAndValues) {
         StringBuilder bits = new StringBuilder();
         for (int i = 0; i < widthsAndValues.length; i += 2)
             for (int k = (int) widthsAndValues[i] - 1; k >= 0; k--) bits.append(widthsAndValues[i + 1] >>> k & 1);
         byte[] bytes = new byte[bits.length() / 8 + 1];
         for (int i = 0; i < bits.length(); i++) if (bits.charAt(i) == '1') bytes[i / 8] |= (byte) (0x80 >> i % 8);
+        return bytes;
+    }
+
+    static org.orekit.gnss.metric.messages.ParsedMessage rtcm(byte[] bytes) {
         var message = new org.orekit.gnss.metric.parser.ByteArrayEncodedMessage(bytes);
         message.start();
         return new org.orekit.gnss.metric.parser.RtcmMessagesParser(List.of(0), DataContext.getDefault().getTimeScales(), FramesFactory.getGCRF(), FramesFactory.getGCRF()).parse(message, false);
@@ -2390,10 +2410,32 @@ public final class UpstreamFindings {
 
     /** Observations of two satellites on one signal, with rough ranges of 70 and 80 ms. */
     static List<org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmCellData> two(int number, int first, int second, long fineRate) {
+        return ((org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmMessage<?>) rtcm(encoded(number, first, second, fineRate))).getData();
+    }
+
+    static byte[] encoded(int number, int first, int second, long fineRate) {
         // the header, masks, whole milliseconds, the rest of the satellites' fields, and those of the signals
-        var message = rtcm(12, number, 12, 1, 30, 0, 1, 0, 3, 0, 7, 0, 2, 0, 2, 0, 1, 0, 3, 0, 64, 1L << 64 - first | 1L << 64 - second, 32, 1L << 30, 2, 3,
+        return bits(12, number, 12, 1, 30, 0, 1, 0, 3, 0, 7, 0, 2, 0, 2, 0, 1, 0, 3, 0, 64, 1L << 64 - first | 1L << 64 - second, 32, 1L << 30, 2, 3,
             8, 70, 8, 80, 8, 0, 20, 0, 28, 0, 40, 0, 48, 0, 20, 0, 2, 0, 20, 0, 15, fineRate, 15, 0);
-        return ((org.orekit.gnss.metric.messages.rtcm.msm.RtcmMsmMessage<?>) message).getData();
+    }
+
+    /** Three frames for Orekit's reader of streams, the second one a frame without a message or with a field without data. The bytes come from this program, not from a caster. */
+    static void streams() {
+        byte[] whole = GnssMessageParity.frame(encoded(1077, 1, 2, 0));
+        Map<String, byte[]> middle = new LinkedHashMap<>();
+        middle.put("a third one like them", whole);
+        middle.put("a frame of length 0 (D3 00 00 47 EA 4B)", GnssMessageParity.frame(new byte[0]));
+        middle.put("one without a fine rate (DF404 = 100000000000000)", GnssMessageParity.frame(encoded(1077, 1, 2, 1 << 14)));
+        middle.forEach((what, frame) -> {
+            var all = new java.io.ByteArrayOutputStream();
+            for (byte[] f : List.of(whole, frame, whole)) all.writeBytes(f);
+            int[] n = {0};
+            var monitor = CannedStream.monitor(all.toByteArray(), most -> most, org.orekit.gnss.metric.ntrip.Type.RTCM, true);
+            monitor.addObserver(0, (mountPoint, message) -> n[0]++);
+            String end = "ends without an exception";
+            try { monitor.run(); } catch (RuntimeException e) { end = "ends with a " + e.getClass().getSimpleName() + " of its thread"; }
+            System.out.println("NEW-6 stream with two RTCM frames and between them " + what + ": " + n[0] + " messages, StreamMonitor.run " + end + ", getException: " + (monitor.getException() == null ? null : monitor.getException().getMessage()));
+        });
     }
 
     static void messages() {
@@ -4120,6 +4162,7 @@ public final class UpstreamFindings {
         processing();
         turns();
         messages();
+        streams();
         subFrames();
         writers();
         earthModels();

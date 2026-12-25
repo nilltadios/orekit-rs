@@ -103,6 +103,7 @@ pub type ReceiverClock<'a> = &'a dyn Fn(Epoch) -> f64;
 impl FileScale<'_> {
     pub fn reading(self, date: Epoch) -> DateTime {
         match self {
+            Self::Offset(offset) => Scale::Tai.to_date_time(date.shifted_exact(offset)),
             Self::Gps => Scale::Gps.to_date_time(date),
             Self::Beidou => Scale::Beidou.to_date_time(date),
             Self::Tai => Scale::Tai.to_date_time(date),
@@ -114,6 +115,7 @@ impl FileScale<'_> {
     /// The reading of a clock that should follow this scale. It has no leap seconds: they show as a repeated second.
     pub fn reading_of(self, clock: ReceiverClock, date: Epoch) -> DateTime {
         let offset = match self {
+            Self::Offset(offset) => offset,
             Self::Gps => Scale::Gps.offset_from_tai(date),
             Self::Beidou => Scale::Beidou.offset_from_tai(date),
             Self::Tai => TimeOffset::ZERO,

@@ -233,7 +233,7 @@ public final class GnssProcessingParity {
             for (Track t : got) {
                 String name = SatelliteSystem.parseSatelliteSystem("" + t.system()).name() + " - " + t.prn();
                 CycleSlipDetectorResults w = want.stream().filter(x -> x.getSatelliteName().equals(name)).findFirst().orElse(null);
-                GnssSignal signal = PredefinedGnssSignal.valueOf(t.signal());
+                GnssSignal signal = Own.signal(own, t.signal());
                 compared += 3;
                 if (w == null || !t.begin().equals(w.getBeginDate(signal)) || !t.end().equals(w.getEndDate(signal)) || !t.slips().equals(w.getCycleSlipMap().get(signal))) {
                     fail(where + t + " and " + (w == null ? null : w.getBeginDate(signal) + " " + w.getEndDate(signal) + " " + w.getCycleSlipMap().get(signal))); return;
@@ -297,7 +297,7 @@ public final class GnssProcessingParity {
     /** @param longest file to read, in characters */
     static void files(int rounds, int longest) throws IOException {
         SplittableRandom r = new SplittableRandom(5);
-        record File(String name, RinexObservation java, String text) { }
+        record File(String name, RinexObservation java, String text, Own own) { }
         List<File> files = new ArrayList<>();
         int skipped = 0;
         for (Path p : find("**{.[0-9][0-9]o,.[0-9][0-9]d,.[0-9][0-9]o.Z,.[0-9][0-9]d.Z,.crx,.crx.gz}")) {
@@ -307,15 +307,18 @@ public final class GnssProcessingParity {
             for (int i = 0; i < rounds && !compact(text) && text.length() < 600_000 && text.stripLeading().startsWith("3"); i++) texts.add(disturbed(text, r));
             for (int i = 0; i < texts.size(); i++) {
                 RinexObservation java;
+                // every other one with signals of a program
+                own = i % 2 == 0 ? null : Own.like(r);
                 try { java = Observations.java(texts.get(i)); } catch (RuntimeException e) { continue; }
                 if (java.getObservationDataSets().isEmpty()) continue;
                 if (unknown(java.getObservationDataSets())) { skipped++; continue; }
-                files.add(new File(p.getFileName() + (i == 0 ? "" : " disturbed " + i), java, texts.get(i)));
+                files.add(new File(p.getFileName() + (i == 0 ? "" : " disturbed " + i), java, texts.get(i), own));
             }
         }
         System.out.printf("     %d files; %d more have types without a signal, on which Orekit fails%n", files.size(), skipped);
         for (int step = 0; step < 3; step++) {
-            for (File f : files) try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, f.text.getBytes(StandardCharsets.UTF_8))) {
+            for (File f : files) try (RustGnssFiles rust = new RustGnssFiles(ctx, RustGnssFiles.Kind.OBSERVATIONS, f.text.getBytes(StandardCharsets.UTF_8), f.own == null ? null : f.own.rust())) {
+                own = f.own;
                 context = f.name;
                 if (step == 2) { for (int i = 0; i < 3; i++) Smoothing.all(f.java, rust, r); continue; }
                 for (int i = 0; i < 5; i++) Slips.compare(f.java.getObservationDataSets(), rust, step == 0 ? -1 : r.nextInt(5), new double[] {30, 31, 100, 1000}[r.nextInt(4)], Math.pow(10, 3 * r.nextDouble() - 1.5), 1 + r.nextInt(10));
