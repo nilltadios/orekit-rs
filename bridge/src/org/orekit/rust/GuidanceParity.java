@@ -381,13 +381,14 @@ public final class GuidanceParity {
             var o = new CartesianOrbit(new PVCoordinates(new Vector3D(m[0], m[1], m[2]), new Vector3D(m[3], m[4], m[5])), GCRF, start, EventParity.MU);
             double[][] tol = {{10, 10, 10, 1e-2, 1e-2, 1e-2, 1e-3}, new double[7]};
             double[] x = {Double.NaN}, y = {Double.NaN};
+            var law = new LofOffset(GCRF, type);
             try {
                 var p = PropagationParity.java(o, tol, null, null);
-                p.setAttitudeProvider(new LofOffset(GCRF, type));
+                p.setAttitudeProvider(law);
                 SpacecraftState s = p.propagate(end);
                 x = EstimationParity.join(ManeuverParity.result(s), AttitudeParity.values(s.getAttitude().getOrientation()));
             } catch (RuntimeException e) { failed++; }
-            try (var guidance = new RustGuidance(Provider.of(Law.local(type, Rotation.IDENTITY)), 0)) {
+            try (var guidance = new RustGuidance(Provider.of(Law.local(type, law.getOffset())), 0)) {
                 Scene scene = new Scene(t.ctx(), ForceParity.earth, t.planets()).with(new RustManeuvers.Law(0, Rotation.IDENTITY));
                 double[] last = RustEvents.propagate(scene, ForceParity.settings(t.planets(), null, EventParity.MU).with(List.of(RustForces.More.of(guidance, List.of()))),
                     List.of(new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, 0, 1.3, 0, 0)), List.of(List.of()), List.of(), List.of()).result().last()[0];
