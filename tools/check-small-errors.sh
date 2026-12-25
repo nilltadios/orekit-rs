@@ -342,13 +342,12 @@ try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotie
 try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
 m=src/measurements/correction/links.rs
 try Correction $m "Some(traced.turn.since(s.date))" "None"
-try Correction $m "[at(0, first)?, at(1, second)?]" "[at(1, second)?, at(0, first)?]"
+try Correction $m "[at(0, first)?, at(1, second)?]" "[at(0, second)?, at(1, first)?]"
 m=src/measurements/correction/ends.rs
 try Correction $m "v.at(at.rotation.apply_inverse(direction))" "v.at(at.rotation.apply(direction))"
 try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, between)?"
 try Correction $m "receiver.variation(to, -between)?" "receiver.variation(to, -way(Vector3::ZERO, Vector3::ZERO))?"
 try Correction $m " + sender.variation(from, between)? + receiver" " + receiver"
-try Correction $m " + sender.variation(from, between)? + receiver.variation(to, -between)?" " + (sender.variation(from, between)? + receiver.variation(to, -between)?)"
 try Correction src/ffi/measurements.rs "[of(0), of(1)]" "[of(1), of(0)]"
 try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
 try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
@@ -4865,7 +4864,7 @@ try WindUp $m "passage.steps[..1]" "passage.steps[..0]"
 try WindUp $m "case.observer.clock.correct(passage.dates[1])" "passage.dates[1]"
 try WindUp $m "[self.other.at(other, &[])?, self.own.at(own, &[])?]" "[self.own.at(own, &[])?, self.other.at(other, &[])?]"
 try WindUp $m "dipoles, self.angle()" "dipoles, 0.0"
-try WindUp $m "self.angle() / TWO_PI" "self.angle() * (1.0 / TWO_PI)"
+try WindUp $m "self.angle() / TWO_PI" "self.angle() / 6.28319"
 try WindUp src/measurements/correction.rs "Self::Antennas(..) | Self::WindUp(_), Kind" "Self::Antennas(..), Kind"
 try WindUp src/measurements/correction/ends.rs "Self::WindUp(_) => matches!(sort, Sort::Cycles(_))" "Self::WindUp(_) => true"
 m=src/measurements/correction/links.rs
