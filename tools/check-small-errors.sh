@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -143,6 +143,10 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
+  [[ $test == CcsdsFrames ]] && cases=30
+  [[ $test == EphemerisFrames ]] && cases=28
+  [[ $test == MessageTimes ]] && cases=60
+  [[ $test == OcmStates ]] && cases=600
   [[ $test == FreeMotion ]] && cases=400
   [[ $test == FreeManeuver ]] && cases=600
   [[ $test == FreeForce ]] && cases=120
@@ -3340,7 +3344,7 @@ try EphemerisFile $m "if low_exact && even {" "if false {"
 try EphemerisFile $m "if (0..7).contains(&exponent) {" "if (0..8).contains(&exponent) {"
 try EphemerisFile $m "if value.is_infinite() { return out.push_str(\"Infinity\"); }" "if value.is_infinite() { return out.push_str(\"Inf\"); }"
 m=src/ephemeris/mod.rs
-try EphemerisFile $m "Ok(i) => spans[i].1 = segment," "Ok(_) => {}"
+try EphemerisFile $m "Ok(i) => hidden.push(std::mem::replace(&mut spans[i].1, number))," "Ok(_) => {}"
 try EphemerisFile $m "text.strip_suffix(['d', 'D', 'f', 'F'])" "text.strip_suffix(['d', 'D', 'f'])"
 try EphemerisFile $m "|| c == '.') =>" ") =>"
 m=src/ephemeris/oem.rs
@@ -3348,11 +3352,10 @@ try EphemerisFile $m "let id = if object_id == \"UNKNOWN\" { &object_name } else
 try EphemerisFile $m "block.without_acceleration |= n == 7;" "block.without_acceleration = n == 7;"
 try EphemerisFile $m "block.without_acceleration |= without_acceleration;" "block.without_acceleration = without_acceleration;"
 try EphemerisFile $m "[\"HERMITE\", \"LAGRANGE\", \"LINEAR\", \"PROPAGATE\"]" "[\"HERMITE\", \"LAGRANGE\", \"PROPAGATE\", \"PROPAGATE\"]"
-try EphemerisFile $m ".then_some(0.0)).ok_or(\"incomplete state vector\")" ".then_some(0.0)).or(Some(0.0)).ok_or(\"incomplete state vector\")"
-try EphemerisFile $m "(k > 5 && without_acceleration)" "(k > 5)"
+try EphemerisFile $m "if k > 5 && without_acceleration { 0.0 } else { f64::NAN }" "0.0"
 m=src/ephemeris/oem_writer.rs
 try EphemerisFile $m "if m.degree >= 0 {" "if m.degree > 0 {"
-try EphemerisFile $m "out.number(name, v / 1.0e3, unit)" "out.number(name, v * 1.0e-3, unit)"
+try EphemerisFile $m "number(out, name, v / 1.0e3, unit)" "number(out, name, v * 1.0e-3, unit)"
 try EphemerisFile $m "c.matrix[i][j] / 1.0e6, unit" "c.matrix[i][j] / 1.0e3 / 1.0e3, unit"
 try EphemerisFile $m "[\"km**2\", \"km**2/s\", \"km**2/s**2\"]" "[\"km**2\", \"km**2/s\", \"km**2/s\"]"
 try EphemerisFile $m "\"km/s**2\")];" "\"km/s2\")];"
@@ -3361,13 +3364,13 @@ try EphemerisFile $m "samples: 6, frame" "samples: 5, frame"
 try EphemerisFile $m "\"kilometers\") => self.unit = 1000.0" "\"kilometers\") => self.unit = 1.0"
 try EphemerisFile $m "\"aug\", \"sep\", \"oct\"" "\"aug\", \"oct\", \"sep\""
 m=src/ephemeris/cpf.rs
-try EphemerisFile $m "leaps.push(fields[4].parse().ok()?);" "leaps.push(0);"
+try EphemerisFile $m "let leap = fields[4].parse().ok()?;" "let leap = 0;"
 try EphemerisFile $m "last.state[1] = vector(&fields[2..5], 1.0)?;" "last.state[1] = vector(&fields[2..5], 1000.0)?;"
 try EphemerisFile $m "line[2..].split(\"00\").next()?" "line[2..]"
 try EphemerisFile $m "[1.0, 1.0e-6, 1.0e-6, 1.0, 1.0]" "[1.0, 1.0e-6, 1.0, 1.0, 1.0]"
 try EphemerisFile $m "[1.0, 1.0e-6, 1.0e-6, 1.0, 1.0].into_iter().enumerate().take(if self.version == 2 { 5 } else { 4 })" "[1.0, 1.0e-6, 1.0e-6, 1.0, 1.0].into_iter().enumerate().take(4)"
 try EphemerisFile $m "self.center_of_mass_corrected = n[17] == 1;" "self.center_of_mass_corrected = n[17] >= 1;"
-try EphemerisFile $m "1 => Frame::Other(\"true of date\".into())," ""
+try EphemerisFile $m "1 => Frame::Tod," ""
 try EphemerisFile $m "(0..86401).contains(&time.seconds)" "(0..86400).contains(&time.seconds)"
 try EphemerisFile $m "let more = time - TimeOffset::new(86399, 0);" "let more = time - TimeOffset::new(86400, 0);"
 try EphemerisFile $m "self.step = n[12];" "self.step = n[12].abs();"
@@ -3461,7 +3464,7 @@ try Ccsds $m "if text.is_empty() || text == \"n/a\" { return Ok(None); }" "if te
 try Ccsds $m "if !unit.same_dimension(&standard)" "if false && !unit.same_dimension(&standard)"
 try Ccsds $m "if line.bytes().all(|c| c <= b' ') { continue; }" "if line.is_empty() { continue; }"
 m=src/ccsds/block.rs
-try Ccsds $m "Some(origin) if !text.contains('T')" "Some(origin) if text.len() < 10"
+try Ccsds src/ccsds/times.rs "&& !text.contains('T')" "&& text.len() < 10"
 try Ccsds $m "(self.next..keys.len()).chain(0..self.next)" "(self.next..keys.len())"
 try Ccsds $m "if !notes.closed { notes.lines.append(&mut block.notes.lines); }" ""
 try Ccsds $m "let [q1, q2, q3, q0] = numbers[..]" "let [q0, q1, q2, q3] = numbers[..]"
@@ -3502,7 +3505,7 @@ try Ccsds $m "number(\"MAN_DELTA_MASS\", \"kg\")" "number(\"MAN_DELTA_MASS\", \"
 try Ccsds $m "block.flag(\"RATE_FRAME\").unwrap_or(false) == block.frame" "block.flag(\"RATE_FRAME\").unwrap_or(false) != block.frame"
 try Ccsds $m "let owner = self.quaternion.as_ref().unwrap_or(block);" "let owner = block;"
 try Ccsds $m "if angles.iter().any(|a| a.is_nan()) => (e, Sort::QuaternionEulerRates" "if angles.iter().all(|a| a.is_nan()) && false => (e, Sort::QuaternionEulerRates"
-try Ccsds $m "if s.require(&MOMENTUM).is_ok() { out.others(s, &MOMENTUM); } else if s.require(&NUTATION).is_ok()" "if s.require(&NUTATION).is_ok() { out.others(s, &NUTATION); } else if s.require(&MOMENTUM).is_ok()"
+try Ccsds $m "for names in [&MOMENTUM, &NUTATION] { if s.present" "for names in [&NUTATION, &MOMENTUM] { if s.present"
 m=src/ccsds/cdm.rs
 try Ccsds $m "number(\"RELATIVE_VELOCITY_N\", \"m/s\"), number(\"APPROACH_ANGLE\", \"°\")" "number(\"RELATIVE_VELOCITY_N\", \"km/s\"), number(\"APPROACH_ANGLE\", \"°\")"
 try Ccsds $m "number(\"APPROACH_ANGLE\", \"°\")" "number(\"APPROACH_ANGLE\", \"1\")"
@@ -3601,8 +3604,8 @@ try Ccsds $m "if format.root != \"cdm\" { self.optional" "if true { self.optiona
 try Ccsds $m "unwrap_or(\"OREKIT\")" "unwrap_or(\"orekit\")"
 try Ccsds $m "offset.abs() <= self.style.offset" "offset.abs() < self.style.offset"
 try Ccsds $m "offset.abs() <= self.style.offset" "offset <= self.style.offset"
-try Ccsds $m "key == \"EPOCH_TZERO\" || key.ends_with(\"EPOCH\") && key != \"OD_EPOCH\"" "key == \"EPOCH_TZERO\" || key.ends_with(\"EPOCH\")"
-try Ccsds $m "key == \"EPOCH_TZERO\" || key.ends_with(\"EPOCH\") && key != \"OD_EPOCH\"" "key == \"EPOCH_TZERO\""
+try Ccsds $m "\"OD_EPOCH\" => false" "\"OD_EPOCH\" => true"
+try Ccsds $m "_ => key.ends_with(\"EPOCH\")" "_ => false"
 try Ccsds $m "self.width += 3;" "self.width += 2;"
 try Ccsds $m "if second < 10.0 { \"0\" } else { \"\" }, if text.contains" "if second <= 10.0 { \"0\" } else { \"\" }, if text.contains"
 try Ccsds $m "if text.contains('.') { \"\" } else { \".0\" }" "\"\""
@@ -3672,7 +3675,6 @@ try Ccsds $m "if !rate { 0 } else if with_quaternion { 4 } else { 3 }" "if !rate
 try Ccsds $m "\"NUTATION_PHASE\" => (At(6), \"°\")" "\"NUTATION_PHASE\" => (At(5), \"°\")"
 CASES=30
 m=src/ccsds/names.rs
-try Ccsds $m "\"EARTH BARYCENTER\", \"EMB\"," "\"EARTH BARYCENTER\", \"EBM\","
 try Ccsds $m "\"SENSOR\", \"STARTRACKER\", \"TAM\"" "\"SENSOR\", \"STARTRACKERS\", \"TAM\""
 try Ccsds $m "\"SEZ_INERTIAL\", \"VNC_ROTATING\"" "\"SEZ_INERTIAL\", \"VNC_ROTATIN\""
 CASES=
@@ -3825,7 +3827,7 @@ try Ccsds $m "\"ORB_REVNUM_BASIS\" if m.get(\"ORB_REVNUM\").is_none() => {}" ""
 try Ccsds $m "== Some(\"TIME_AND_ANGLE\");
     out.enter(\"man\"" "!= Some(\"CONTINUOUS\");
     out.enter(\"man\""
-try Ccsds $m ".filter(|_| !trajectories.is_empty())" ""
+try Ccsds $m ".filter(|_| any_trajectory)" ""
 CASES="60 0 TDM"
 m=src/ccsds/tdm.rs
 try Ccsds $m "self.comments.closed = true;
@@ -3970,7 +3972,7 @@ CASES=
 m=src/propagation/icgem.rs
 try GravityFile $m "[(&v.cos, 1), (&v.sin, 0)]" "[(&v.sin, 0), (&v.cos, 1)]"
 m=src/covariance.rs
-try Interpolation $m "if axes.axes == Axes::Eqw && momentum.x == 0.0 && momentum.y == 0.0 { return None; }" ""
+try Interpolation $m "axes.axes == Axes::Eqw && momentum.x == 0.0" "false && momentum.x == 0.0"
 try Interpolation $m "if from == to { return Some(*covariance); }" ""
 m=src/attitude.rs
 try Maneuver $m "let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };" "let below = Geodetic { altitude: 1.0e-9, ..earth.geodetic(q.apply(p)) };"
@@ -4167,7 +4169,7 @@ try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "comment.is_empty(
 try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "!ndm.messages.is_empty()"
 try Ccsds $m "ndm.comments.push(normalized(&comment));" "ndm.comments.push(comment);"
 try Ccsds $m "if !ROOTS.contains(&name)" "if !ROOTS[..9].contains(&name)"
-try Ccsds $m "\"ocm\" => Ocm::parse(bytes, utc, defaults.mu)" "\"ocm\" => Ocm::parse(bytes, utc, f64::NAN)"
+try Ccsds $m "\"ocm\" => Ocm::parse(bytes, times, defaults.mu)" "\"ocm\" => Ocm::parse(bytes, times, f64::NAN)"
 try Ccsds $m "        out.comments(&self.comments);
         self.messages" "        self.messages"
 m=src/ccsds/dump.rs
@@ -5203,4 +5205,213 @@ try FieldOrbit $m "if there { *self.get_mut(k - 1) = value; } else {" "{"
 try FieldOrbit $m "if last > k { self.later.drain(k..last); }" ""
 try FieldOrbit $m "[(from, value), after]" "[(to, value), after]"
 try FieldOrbit $m "take_while(|l| l.0.is_before_or_equal_to(to))" "take_while(|l| l.0.is_before(to))"
+unset CASES
+# frames that messages name, and what messages give in them
+m=src/ccsds/frames.rs
+try CcsdsFrames $m '"LVLH_ROTATING" => "LVLH_CCSDS"' '"LVLH_ROTATING" => "LVLH"'
+try CcsdsFrames $m '"RSW_ROTATING" => "QSW"' '"RSW_ROTATING" => "QSW_INERTIAL"'
+try CcsdsFrames $m '"TNW_INERTIAL" | "TNW" => "TNW_INERTIAL"' '"TNW_INERTIAL" | "TNW" => "TNW"'
+try CcsdsFrames $m '"VNC_ROTATING" => "VNC"' '"VNC_ROTATING" => "VNC_INERTIAL"'
+try CcsdsFrames $m '"EARTH BARYCENTER" | "EMB"' '"EARTH BARYCENTER"'
+try CcsdsFrames $m "BodyFrame::new(center, axes)" "BodyFrame::new(center, BodyAxes::Icrf)"
+try CcsdsFrames $m "if name.kind != Celestial =>" "if false =>"
+try CcsdsFrames $m '"ICRF" => return self.body(tree, bodies::Center::SolarSystem' '"ICRF" => return self.body(tree, bodies::Center::Earth'
+try CcsdsFrames $m '"MCI" => return self.body(tree, bodies::Center::Mars, BodyAxes::Equator)' '"MCI" => return self.body(tree, bodies::Center::Mars, BodyAxes::Icrf)'
+try CcsdsFrames $m '"GRC" => EarthFrame::ItrfEquinox' '"GRC" => EarthFrame::Realization(ItrfVersion::I2020)'
+try CcsdsFrames $m '"WGS84" => EarthFrame::Realization(ItrfVersion::I2020)' '"WGS84" => EarthFrame::Realization(ItrfVersion::I2014)'
+try CcsdsFrames $m '"GTOD" | "TDR" => EarthFrame::Gtod' '"GTOD" | "TDR" => EarthFrame::Tod'
+try CcsdsFrames $m 'n.name != "ICRF" || n.kind != Celestial' 'true'
+try CcsdsFrames $m 'if name.name == "MCI" { Mars } else { Earth }' 'Earth'
+try CcsdsFrames $m "let origin = self.body(tree, body, BodyAxes::Icrf)?" "let origin = self.body(tree, body, BodyAxes::Equator)?"
+try CcsdsFrames $m "let inertial = tree.is_inertial(axes);" "let inertial = true;"
+try CcsdsFrames $m "m.center == center.name && m.axes == name.name" "m.axes == name.name"
+try CcsdsFrames $m "map_or(above, |m| m.twin)" "map_or(above, |m| m.frame)"
+try CcsdsFrames $m 'body.name(), tree.name(axes)' 'center.name, tree.name(axes)'
+try CcsdsFrames $m 'if celestial_frame(name).as_deref() == Some(name) { return Some(name.into()); }' ''
+try CcsdsFrames $m '"Mars/inertial" => "MCI",' ''
+try CcsdsFrames $m '_ if itrf && name.contains("Equinox") => "GRC",' ''
+try CcsdsFrames $m 'None if itrf && name.contains("CIO") => "ITRF2014",' ''
+try CcsdsFrames $m 'None if name.ends_with("/ICRF") => "ICRF",' ''
+try CcsdsFrames $m '"ICRF" => "SOLAR SYSTEM BARYCENTER".into(),' ''
+try CcsdsFrames $m '_ if tree.is_predefined(frame) => "EARTH".into(),' ''
+try CcsdsFrames $m '.filter(|n| !n.is_empty())' ''
+try CcsdsFrames $m "if frame == pivot { change } else { change.inverse() }" "change.inverse()"
+try CcsdsFrames $m "[change.inverse(), change.inverse().inverse()]" "[change.inverse(), change]"
+try CcsdsFrames $m "attitude.after(axes.motion(p, v, a))" "axes.motion(p, v, a).after(attitude)"
+try CcsdsFrames $m "Ok(tree.attitude(attitude, outer, to, date))" "Ok(attitude)"
+try CcsdsFrames $m "if !tree.is_inertial(frame) { return Err" "if false { return Err"
+try CcsdsFrames $m "self.own_mu().unwrap_or(mu)" "mu"
+try CcsdsFrames $m "(Some(k), _) if !cartesian" "(Some(k), _) if true"
+try CcsdsFrames $m '.or(self.metadata.frame("REF_FRAME")) }' '}'
+m=src/covariance/frames.rs
+try CcsdsFrames $m "if !inertial(a) && variables != Cartesian => return None," "if false => return None,"
+try CcsdsFrames $m "if a == b => (*covariance, from)" "if false => (*covariance, from)"
+try CcsdsFrames $m "let variables = if inertial(b) { variables } else { Cartesian };" ""
+try CcsdsFrames $m "(between(covariance, a, home), home) }" "(*covariance, home) }"
+try CcsdsFrames $m "let at = if inertial(b) { b } else { home };" "let at = home;"
+try CcsdsFrames $m "if at == b { c } else { between(&c, home, b) }" "c"
+try CcsdsFrames $m "&into(axes, at)?.inverse().jacobian()" "&into(axes, at)?.jacobian()"
+m=src/ephemeris/frames.rs
+try CcsdsFrames $m "Ok([frame, names.inertial(tree, frame)])" "Ok([frame, crate::frames::Tree::GCRF])"
+try CcsdsFrames $m "if self.alone { (frame, state[0]) } else" ""
+try CcsdsFrames $m "if self.alone { (frame, state) } else" ""
+try CcsdsFrames $m "(self.frames[0][1], tree.state" "(inertial, tree.state"
+try CcsdsFrames $m "own.as_ref().unwrap_or(&self.frame).clone()" "self.frame.clone()"
+try CcsdsFrames $m "if own.is_some() {" "if own.is_none() {"
+try CcsdsFrames src/ephemeris/mod.rs "self.spans.partition_point(|s| s.0 <= date).saturating_sub(1)" "0"
+try CcsdsFrames src/lof.rs "if self.inertial { still } else { FullTransform" "if false { still } else { FullTransform"
+try CcsdsFrames src/lof.rs "FullTransform { velocity: -v, acceleration: -a, ..still }" "FullTransform { velocity: -v, ..still }"
+m=src/ephemeris/frames.rs
+try EphemerisFrames $m "find(|e| e.eop.conventions == conventions)" "find(|_| true)"
+try EphemerisFrames $m "tree.uncorrected(Conventions::Iers2010, EarthFrame::Mod)" "tree.uncorrected(Conventions::Iers1996, EarthFrame::Mod)"
+try EphemerisFrames $m "from.earth(tree, EarthFrame::Tod, Conventions::Iers1996)" "from.earth(tree, EarthFrame::Tod, Conventions::Iers2010)"
+try EphemerisFrames $m "from.earth(tree, EarthFrame::Gtod, Conventions::Iers2010)" "from.earth(tree, EarthFrame::Tod, Conventions::Iers2010)"
+try EphemerisFrames $m "BodyFrame::new(bodies::Center::Sun, BodyAxes::Equator)" "BodyFrame::new(bodies::Center::Sun, BodyAxes::Icrf)"
+try EphemerisFrames $m "Self::Teme => tree.teme()" "Self::Teme => Tree::GCRF"
+try EphemerisFrames $m "Self::Eme2000 => tree.uncorrected(Conventions::Iers2010, EarthFrame::Eme2000)" "Self::Eme2000 => Tree::GCRF"
+try EphemerisFrames $m "let frame = self.segments[segment].frame.place(tree, from)?;
+        Ok([frame, inertial_above(tree, frame)])" "let frame = self.segments[segment].frame.place(tree, from)?;
+        Ok([frame, Tree::GCRF])"
+try EphemerisFrames $m '"IGC", "SLR"]' '"SLR"]'
+try EphemerisFrames $m '"IER", "ITR"' '"ITR"'
+try EphemerisFrames $m "let upper = self.frame.to_uppercase();" "let upper = self.frame.as_str();"
+try EphemerisFrames $m "..2003 => Conventions::Iers1996" "..2000 => Conventions::Iers1996"
+try EphemerisFrames $m "..2010 => Conventions::Iers2003" "..2005 => Conventions::Iers2003"
+try EphemerisFrames $m '"EME00" | "EME2K"' '"EME00"'
+try EphemerisFrames $m 'match self.frame.as_str() { "GCRF"' 'match upper.as_str() { "GCRF"'
+try EphemerisFrames $m "frames: vec![[frame, inertial_above(tree, frame)]]" "frames: vec![[frame, frame]]"
+try EphemerisFrames $m "found.segments.iter().map(|s| s.len()).min()" "found.segments.iter().map(|s| s.len()).max()"
+try EphemerisFrames src/ephemeris/cpf.rs "1 => Frame::Tod, 2 => Frame::Mod" "1 => Frame::Mod, 2 => Frame::Tod"
+try EphemerisFrames src/ephemeris/iirv.rs "1 => Frame::Gtod" "1 => Frame::Itrf"
+try EphemerisFrames src/ephemeris/iirv.rs "7 => Frame::Sun" "7 => Frame::Gcrf"
+try EphemerisFrames src/ephemeris/iirv.rs "COORDINATES[n as usize - 2]" "COORDINATES[(n as usize - 2) ^ 1]"
+try EphemerisFrames src/ephemeris/stk.rs '"trueofdate" => Frame::Tod' '"trueofdate" => Frame::Mod'
+try EphemerisFrames src/ephemeris/stk.rs '"meanofdate" => Frame::Mod' '"meanofdate" => Frame::Tod'
+try EphemerisFile src/ccsds/token.rs "let unit = t.unit.unwrap_or(standard);" "let unit = standard;"
+
+# messages in the rarer time systems, and dates that count from an event
+t=src/ccsds/times.rs
+try MessageTimes $t '"UT1" => TimeScale::Ut1(earth()?)' '"UT1" => TimeScale::Known(Scale::Utc(self.utc))'
+try MessageTimes $t '"UT1" => TimeScale::Ut1(earth()?)' '"UT1" => TimeScale::Gmst(earth()?)'
+try MessageTimes $t '"GMST" => TimeScale::Gmst(earth()?)' '"GMST" => TimeScale::Ut1(earth()?)'
+try MessageTimes $t '"SCLK" => satellite(counter)?' '"SCLK" => satellite(Counter::PLAIN)?'
+try MessageTimes $t '"MET" | "MRT" => satellite(Counter::PLAIN)?' '"MET" | "MRT" => TimeScale::Known(Scale::Utc(self.utc))'
+try MessageTimes $t '"TCG" => TimeScale::Known(Scale::Tcg)' '"TCG" => TimeScale::Known(Scale::Tt)'
+try MessageTimes $t '"TCB" => TimeScale::Known(Scale::Tcb)' '"TCB" => TimeScale::Known(Scale::Tdb)'
+try MessageTimes $t "&& !text.contains('T')" "&& !text.contains(':')"
+try MessageTimes $t "(t.minute - from_utc)" "t.minute"
+try MessageTimes $t "date.date.j2000_day() as i64 - first.date.j2000_day() as i64" "date.date.j2000_day() as i64"
+try MessageTimes $t "days as f64 + (seconds(&date, from_utc) - seconds(&first, 0)).to_f64()" "days as f64 + seconds(&date, from_utc).to_f64() - seconds(&first, 0).to_f64()"
+try MessageTimes $t "let since = (shown - counter.start) / (1.0 + counter.drift)" "let since = shown - counter.start"
+try MessageTimes $t "let since = (shown - counter.start) / (1.0 + counter.drift)" "let since = (shown - counter.start) * (1.0 - counter.drift)"
+try MessageTimes $t "TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * since)" "TimeOffset::from_f64(counter.start + counter.drift * since)"
+try MessageTimes $t "naive.shifted_exact(-(utc.offset_from_tai(origin)" "naive.shifted_exact(-(utc.offset_from_tai(naive)"
+try MessageTimes $t "utc.offset_from_tai(origin) + TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * date.since(origin))" "utc.offset_from_tai(date) + TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * date.since(origin))"
+try MessageTimes $t "TimeOffset::from_f64(counter.drift * date.since(origin))" "TimeOffset::from_f64((1.0 + counter.drift) * date.since(origin) - date.since(origin))"
+try MessageTimes $t "{ (seconds - counter.start) / (1.0 + counter.drift) }" "{ seconds }"
+try MessageTimes $t "{ (seconds - counter.start) / (1.0 + counter.drift) }" "{ seconds / (1.0 + counter.drift) }"
+try MessageTimes $t "Some(counter.start + (1.0 + counter.drift) * date.since(origin))" "Some(date.since(origin))"
+try MessageTimes $t "Some(counter.start + (1.0 + counter.drift) * date.since(origin))" "Some(counter.start + date.since(origin) + counter.drift * date.since(origin))"
+try MessageTimes $t "if seconds.is_nan()" "if false && seconds.is_nan()"
+t=src/ccsds/block.rs
+try MessageTimes $t "origin: times.mission, counter" "origin: None, counter"
+t=src/ccsds/ocm.rs
+try MessageTimes $t 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN) - 1.0' 'metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN)'
+try MessageTimes $t "Field::Offset => out.push_shown(epoch)" "Field::Offset => out.push_date(epoch)"
+t=src/ccsds/write.rs
+try MessageTimes $t '"EPOCH_TZERO" | "MAN_EPOCH_START" => true' '"EPOCH_TZERO" => true'
+try MessageTimes $t '"OD_EPOCH" => false' '"OD_EPOCH" => true'
+try MessageTimes $t '"EPOCH" => !self.counted' '"EPOCH" => true'
+try MessageTimes $t '"EPOCH" => !self.counted' '"EPOCH" => false'
+try MessageTimes $t 'matches!(format.root, "oem" | "aem" | "apm")' 'matches!(format.root, "oem" | "aem" | "apm" | "opm")'
+try MessageTimes $t "self.time_system(name, self.times.mission, Counter::PLAIN)" "self.time_system(name, None, Counter::PLAIN)"
+t=src/ccsds/stream.rs
+try MessageTimes $t "out.mission_time(m.time_system)?;" 'out.mission_time("UTC")?;'
+t=src/ephemeris/oem_writer.rs
+try MessageTimes $t "out.mission_time(m.time_system)?;" 'out.mission_time("UTC")?;'
+
+# orbits between the lines of an OCM
+o=src/ccsds/ocm_states.rs
+try OcmStates $o 'Some("CARTP") => 0' 'Some("CARTP") => 1'
+try OcmStates $o 'Some("CARTPVA") => 2' 'Some("CARTPVA") => 1'
+try OcmStates $o 'Some("CARTPVA") => 2, _ => 1' 'Some("CARTPVA") => 2, _ => 2'
+try OcmStates $o 'unwrap_or(3) as i64 + 1' 'unwrap_or(3) as i64'
+try OcmStates $o '(t.epochs.first(), t.epochs.last())' '(t.epochs.iter().min(), t.epochs.iter().max())'
+try OcmStates $o '"OBJECT_NAME", "INTERNATIONAL_DESIGNATOR", "OBJECT_DESIGNATOR"' '"OBJECT_NAME", "OBJECT_DESIGNATOR", "INTERNATIONAL_DESIGNATOR"'
+try OcmStates $o 'unwrap_or("UNKNOWN")' 'unwrap_or_default()'
+try OcmStates $o 'names.states(tree, &self.trajectories[trajectory].metadata)' 'names.states(tree, &self.trajectories[0].metadata)'
+try OcmStates $o 'Ok([frame, names.inertial(tree, frame)])' 'Ok([frame, frame])'
+try OcmStates $o 'Geodetic::normalized(latitude, longitude, altitude)' 'Geodetic { latitude, longitude, altitude }'
+try OcmStates $o '[speed * cb * sa, speed * cb * ca, speed * sb]' '[speed * (cb * sa), speed * (cb * ca), speed * sb]'
+try OcmStates $o 'Vector3::combine([speed * cb * sa, speed * cb * ca, speed * sb], [g.east(), g.north(), g.zenith()])' 'g.east().scale(speed * cb * sa) + g.north().scale(speed * cb * ca) + g.zenith().scale(speed * sb)'
+try OcmStates $o 'fast::sin_cos(above)' 'above.sin_cos()'
+try OcmStates src/ccsds/ocm.rs 'let mu = self.given_mu;' 'let mu = self.mu;'
+try OcmStates src/ccsds/ocm.rs '(size / (1.0 - (ex * ex + ey * ey)), Anomaly::True)' '(size / (1.0 - ex * ex - ey * ey), Anomaly::True)'
+try OcmStates src/ccsds/ocm.rs 'if sense < 0.0 { return Err' 'if false { return Err'
+
+# what is missing, repeated or out of place in ephemeris files and messages
+m=src/ephemeris/oem.rs
+try EphemerisFile $m "if self.block.is_some() { self.end_data()?; }" "if self.draft.is_some() { self.end_data()?; }"
+try EphemerisFile $m "(self.matrix, self.in_covariance) = (None, false);" "self.matrix = None;"
+try EphemerisFile $m "if k > 5 && without_acceleration { 0.0 }" "if k > 5 { 0.0 }"
+try EphemerisFile $m "if j <= i { f64::NAN } else { 0.0 }" "f64::NAN"
+try EphemerisFile src/ephemeris/oem_writer.rs 'if v.is_nan() { return Err(format!("{name} is missing")); }' ''
+m=src/ephemeris/cpf.rs
+try EphemerisFile $m "if !known { continue; }" 'if !known { return Err("unknown".into()); }'
+try EphemerisFile $m "series.iter().position(|s| s.id == header.ilrs_id)" "(!series.is_empty()).then_some(0)"
+try EphemerisFile $m "series.iter_mut().find(|s| s.id == header.ilrs_id)?" "series.last_mut()?"
+try EphemerisFile $m "self.file.satellites.iter().find(|s| s.id == self.header.ilrs_id)" "self.file.satellites.first()"
+m=src/ephemeris/stk.rs
+try EphemerisFile $m "if self.announced == Some(self.count) { return Some(()); }" ""
+try EphemerisFile $m "Part::States(rows) if reader.begun &&" "Part::States(rows) if reader.count > 0 &&"
+try EphemerisFile $m "*row = vector(&fields[3 * k + 1..3 * k + 4], self.unit)?;" "*row = vector(&fields[3 * k + 1..3 * k + 4], self.unit).unwrap_or_default();"
+m=src/ephemeris/iirv.rs
+try EphemerisFile $m "match (n..6).find_map(" "match (n..=n).find_map("
+try EphemerisFile $m "line.char_indices().rev().nth(2).ok_or(())?" "line.char_indices().rev().nth(2).unwrap_or((0, ' '))"
+try EphemerisFile $m "sum.parse::<i32>().map_err(|_| ())? as i64 != checksum(text)" "sum.parse::<i32>().is_ok_and(|s| s as i64 != checksum(text))"
+try EphemerisFile $m "short |= n == 0 && vectors.len() == 1 && " "short |= n == 0 && "
+try EphemerisFile $m "source: old.source, originator: old.originator.clone(), ..own.clone()" "source: old.source, ..own.clone()"
+try EphemerisFile $m "find(|o| o.0 == vector)" "find(|o| o.0 >= vector)"
+try EphemerisFile $m "after[1..].chars().take(4).collect()" "after[1..].into()"
+try EphemerisFile $m "read_first(first).filter(|s| s.routing.len() == 4)" "read_first(first)"
+CASES="30 0 AEM"
+m=src/ccsds/aem.rs
+try Ccsds $m "None if rate => return Ok(true)," 'None if rate => return Err("no place".into()),'
+try Ccsds $m "let Some(order) = layout.order else { return Ok(true) };" 'let order = layout.order.ok_or("no order")?;'
+try Ccsds $m "        (self.epochs, self.values) = Default::default();" ""
+try Ccsds $m "closed: !before.series.epochs.is_empty()" "closed: false"
+CASES="30 0 ACM"
+m=src/ccsds/acm.rs
+try Ccsds $m "for k in INERTIA { if p.get(k).is_none() { p.set(k, Value::Number(0.0)); } }" ""
+try Ccsds $m "m.set(\"MAN_BEGIN_TIME\", Value::Number(0.0));" ""
+try Ccsds $m "(Some(Block::new(&DETERMINATION)), Vec::new())" "(Some(Block::new(&DETERMINATION)), std::mem::take(&mut self.sensors))"
+try Ccsds $m "if INERTIA.iter().any(|k| p.get(k).is_some()) { p.require(&INERTIA)?; }" ""
+try Ccsds $m "words(line).nth(fields.len())" "words(line).nth(fields.len() + 1)"
+try Ccsds $m "self.histories[part].last().filter(|_| part == 0).cloned()" "None"
+CASES="30 0 OCM"
+m=src/ccsds/ocm.rs
+try Ccsds $m "self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned()" "self.histories[part].last().cloned()"
+try Ccsds $m "is_some_and(|f| f.kind != Spacecraft) { history.metadata.clear(\"DC_BODY_FRAME\"); }" "is_some_and(|_| false) { history.metadata.clear(\"DC_BODY_FRAME\"); }"
+try Ccsds $m "for h in all { plan(part, &h.metadata)?; }" "for h in all { if part == 2 { plan(part, &h.metadata)?; } }"
+CASES="30 0 APM"
+m=src/ccsds/apm.rs
+try Ccsds $m "None => block.notes.closed = closed," "None => {}"
+try Ccsds $m "epoch: self.epoch.ok_or" "epoch: self.epoch.take().ok_or"
+try Ccsds $m "maneuvers: self.maneuvers.clone()" "maneuvers: std::mem::take(&mut self.maneuvers)"
+try Ccsds $m "out.required(s, names)?; break;" "out.others(s, names); break;"
+CASES="30 0 CDM"
+m=src/ccsds/cdm.rs
+try Ccsds $m "relative.set(\"MISS_DISTANCE\", Value::Number(0.0));" ""
+try Ccsds $m "if user.is_some() { for o in &mut self.objects { o.user = user.clone(); } }" "if user.is_some() { for o in &mut self.objects { if o.user.is_none() { o.user = user.clone(); } } }"
+CASES="30 0 NDM"
+try Ccsds src/ccsds/ndm.rs "if bytes.iter().all(|b| *b <= b' ') { return Ok(Self::default()); }" ""
+CASES="30 0 TDM"
+m=src/ccsds/tdm.rs
+try Ccsds $m "(self.comments, self.pending) = (Comments::default(), None);" "self.pending = None;"
+try Ccsds $m "(self.kinds, self.epochs, self.values) = Default::default();" ""
+CASES="30 0 OCM"
+try Ccsds src/ccsds/ocm.rs "let any_trajectory = open.is_some() || " "let any_trajectory = "
+try Ccsds src/ccsds/ocm.rs "open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;" ""
+CASES="30 0 CDM"
+try Ccsds src/ccsds/block.rs "if !context.known && !plain {" "if false {"
 exit $missed

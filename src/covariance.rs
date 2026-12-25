@@ -1,8 +1,10 @@
 //! Covariance matrices of the state of a satellite: propagation with a state transition matrix, and changes of variables
 //! and local orbital frames.
 pub mod along;
+mod frames;
 mod interpolation;
 mod mapper;
+pub use frames::{change_frame, Reference};
 pub use interpolation::{Interpolator, Method, SmoothStep};
 pub use mapper::{follow, map};
 
@@ -56,12 +58,14 @@ impl Site for Orbit {
         // where the derivatives do not exist, Orekit goes on with an orbit without covariance
         inverse(&m, 0.0).or_else(|| m.as_flattened().iter().any(|x| x.is_nan()).then_some([[f64::NAN; 6]; 6]))
     }
-    fn transform(&self, axes: Lof) -> Option<Transform> {
-        let momentum = self.position.cross(self.velocity);
-        // an equatorial orbit has no node
-        if axes.axes == Axes::Eqw && momentum.x == 0.0 && momentum.y == 0.0 { return None; }
-        Some(axes.transform(self.position, self.velocity, self.acceleration()?))
-    }
+    fn transform(&self, axes: Lof) -> Option<Transform> { local(axes, [self.position, self.velocity, self.acceleration()?]) }
+}
+
+/// Change to a local orbital frame, if it exists.
+fn local(axes: Lof, [p, v, a]: [Vector3; 3]) -> Option<Transform> {
+    let momentum = p.cross(v);
+    // an equatorial orbit has no node
+    if axes.axes == Axes::Eqw && momentum.x == 0.0 && momentum.y == 0.0 { None } else { Some(axes.transform(p, v, a)) }
 }
 
 /// Converts a covariance at a place on an orbit around a body with attraction `mu`; `None` if the variables cannot describe

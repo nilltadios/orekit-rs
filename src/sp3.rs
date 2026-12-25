@@ -16,7 +16,7 @@ const UNKNOWN: i16 = i16::MIN;
 /// Stands for the accuracy of a satellite that is not in a file.
 const NO_SATELLITE: i16 = i16::MAX;
 /// Most samples used for one interpolation.
-const MAX_SAMPLES: usize = 16;
+pub(crate) const MAX_SAMPLES: usize = 16;
 
 pub struct Sp3 {
     /// Frame named in the file, such as IGS20.
@@ -59,7 +59,7 @@ pub struct Satellite {
     samples: Vec<Sample>,
     quality: Vec<Quality>,
     /// Stretches without a gap longer than the interval.
-    segments: Vec<Range<usize>>,
+    pub(crate) segments: Vec<Range<usize>>,
 }
 
 /// Position (m) and clock offset (s), then their rates.

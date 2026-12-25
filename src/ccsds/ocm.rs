@@ -3,15 +3,18 @@ use super::block::{after, choice, date, free, integer, number, text, upper, Bloc
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::{Center, FrameName};
+use super::ocm_states::geodetic;
 use super::odm::User;
+use super::times::{Counter, Times};
 use super::token::*;
 use crate::units::Unit;
 use super::write::{push_value, Writer};
+use crate::ellipsoid::Ellipsoid;
 use crate::ephemeris::push_number;
 use super::Header;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 
 #[derive(Clone, Debug)]
 pub struct Ocm {
@@ -170,8 +173,8 @@ struct Reader<'u> {
     metadata: Option<Block>,
     /// Trajectories, covariances and manoeuvres.
     histories: [Vec<History>; TABLES],
-    /// The one that is being read, with its place in `histories` and what is in its lines, once that is known.
-    open: Option<(usize, History, Vec<Field>)>,
+    /// Those that are being read, with what is in their lines, once that is known.
+    open: [Option<(History, Vec<Field>)>; TABLES],
     blocks: [Option<Block>; 3],
     user: Option<User>,
 }
@@ -190,30 +193,33 @@ pub(super) enum Field {
 }
 
 impl Ocm {
-    /// `mu` is a gravitational parameter for trajectories, NaN if not known. Orekit drops a part without end, and repeats a
-    /// trajectory with two ends; here these are errors, as are keys that come after the first line of a table.
-    pub fn parse(bytes: &[u8], utc: &Utc, mu: f64) -> Result<Self, String> {
+    /// `mu` is a gravitational parameter for trajectories, NaN if not known. As in Orekit, a part without end is left out, and a
+    /// trajectory with two ends is there twice. Keys after the first line of a table that change its columns are an error.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, histories: Default::default(), open: None, blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, histories: Default::default(), open: Default::default(), blocks: Default::default(), user: None,
         };
         r.read(bytes)?;
-        if r.open.is_some() { return Err("the last segment is incomplete".into()); }
         let metadata = r.metadata.take().ok_or("message without data")?;
+        // one without end counts too
+        let open = r.open[TRAJECTORIES].as_ref();
+        open.map_or(Ok(()), |(h, _)| check_body(&h.metadata))?;
+        let any_trajectory = open.is_some() || !r.histories[TRAJECTORIES].is_empty();
         let [trajectories, covariances, maneuvers] = r.histories;
-        for h in maneuvers.iter().filter(|h| h.epochs.is_empty()) { check_maneuver(&h.metadata)?; }
+        for (part, all) in [&trajectories, &covariances, &maneuvers].into_iter().enumerate() { for h in all { plan(part, &h.metadata)?; } }
         let [physical, perturbations, determination] = r.blocks;
         if let Some(d) = &determination { d.require(&["OD_ID", "OD_METHOD", "OD_EPOCH"])?; }
-        let parsed = perturbations.as_ref().and_then(|p| p.number("GM")).filter(|_| !trajectories.is_empty());
+        let parsed = perturbations.as_ref().and_then(|p| p.number("GM")).filter(|_| any_trajectory);
         Ok(Self {
             header: r.core.finish_header(), metadata, physical, covariances, maneuvers, perturbations, determination, user: r.user.filter(|u| !u.values.is_empty()),
-            mu: parsed.unwrap_or(if trajectories.is_empty() { f64::NAN } else { mu }), given_mu: mu, trajectories,
+            mu: parsed.unwrap_or(if any_trajectory { mu } else { f64::NAN }), given_mu: mu, trajectories,
         })
     }
 
     /// Position (m), velocity and acceleration of a line of a trajectory, along the axes of TRAJ_REF_FRAME. As Orekit does,
     /// this takes the gravitational parameter that was given to the reader, not the one in the message, and sets what the
-    /// message does not say to zero. Only for Cartesian, Keplerian and equinoctial elements.
-    pub fn state(&self, trajectory: &History, line: usize) -> Result<[f64; 9], String> {
+    /// message does not say to zero. Only for Cartesian, Keplerian, equinoctial and geodetic elements, the last ones on the ellipsoid given.
+    pub fn state(&self, trajectory: &History, line: usize, body: Option<Ellipsoid>) -> Result<[f64; 9], String> {
         let e = trajectory.row(line).ok_or("no such line")?;
         let kind = trajectory.metadata.text("TRAJ_TYPE").unwrap_or_default();
         match (kind, e) {
@@ -227,6 +233,7 @@ impl Ocm {
                 let (a, sort) = if kind == "EQUINOCTIAL" { (size, Anomaly::Mean) } else { (size / (1.0 - (ex * ex + ey * ey)), Anomaly::True) };
                 self.orbit(Equinoctial::new([a, ex, ey, hx, hy, longitude], sort))
             }
+            ("GEODETIC", &[a, b, c, d, e, f]) => Ok(geodetic([a, b, c, d, e, f], body.ok_or("geodetic coordinates need the size of the body")?)),
             _ => Err(format!("elements of type {kind} are not supported")),
         }
     }
@@ -282,7 +289,7 @@ impl Message for Ocm {
         let rows: usize = self.histories().map(|h| h.epochs.len()).sum();
         out.start(&FORMAT, WIDTH, 8000 + 150 * rows, &self.header)?;
         let zero = m.date("EPOCH_TZERO").ok_or("EPOCH_TZERO is missing")?;
-        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), Some(zero));
+        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), Some(zero), counter(m))?;
         out.enter("segment", "");
         out.enter("metadata", "META");
         write_metadata(out, m)?;
@@ -298,7 +305,7 @@ impl Message for Ocm {
             out.exit();
         }
         for c in &self.covariances { write_covariances(out, c, with_epoch(&c.metadata, "COV_REF_FRAME", "COV_FRAME_EPOCH"))?; }
-        for m in &self.maneuvers { write_maneuvers(out, m, with_epoch(&m.metadata, "MAN_REF_FRAME", "MAN_FRAME_EPOCH"), zero)?; }
+        for m in &self.maneuvers { write_maneuvers(out, m, with_epoch(&m.metadata, "MAN_REF_FRAME", "MAN_FRAME_EPOCH"))?; }
         for (b, xml, text) in [(&self.perturbations, "pert", "PERT"), (&self.determination, "od", "OD")] {
             let Some(b) = b else { continue };
             out.enter(xml, text);
@@ -315,6 +322,11 @@ impl Message for Ocm {
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
         self.histories().nth(i).map(History::columns)
     }
+}
+
+/// What the clock of the satellite shows at EPOCH_TZERO, and how fast it runs.
+fn counter(metadata: &Block) -> Counter {
+    Counter { start: metadata.number("SCLK_OFFSET_AT_EPOCH").unwrap_or(f64::NAN), drift: metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN) - 1.0 }
 }
 
 pub(super) fn write_metadata(out: &mut Writer, m: &Block) -> Outcome {
@@ -402,7 +414,7 @@ fn write_covariances(out: &mut Writer, c: &History, with_epoch: bool) -> Outcome
     Ok(())
 }
 
-fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool, zero: Epoch) -> Outcome {
+fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool) -> Outcome {
     let m = &h.metadata;
     let turning = m.text("DC_TYPE") == Some("TIME_AND_ANGLE");
     out.enter("man", "MAN");
@@ -418,7 +430,8 @@ fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool, zero: Epoch)
             if k > 0 { out.text.push(' '); }
             match *field {
                 Field::Date => out.push_rounded(epoch),
-                Field::Offset => push_number(&mut out.text, epoch.since(zero)),
+                // the clock of a satellite is read as if it showed seconds from EPOCH_TZERO, but not written so
+                Field::Offset => out.push_shown(epoch),
                 Field::Number { at, factors } => push_number(&mut out.text, row[at] / factors[0]),
                 Field::Switch { at } => out.text.push_str(if row[at] == 1.0 { "ON" } else { "OFF" }),
                 Field::Deployed => out.push_text(h.deployed.get(i).map_or("", |d| d)),
@@ -513,6 +526,13 @@ fn plan(part: usize, metadata: &Block) -> Outcome<(Vec<Field>, usize)> {
 
 fn field_unit(name: &str) -> Outcome<Option<Unit>> { read_unit(FIELD_UNITS.iter().find(|f| f.0 == name).map_or("n/a", |f| f.1)) }
 
+/// Orekit makes an ellipsoid for geodetic coordinates as soon as a trajectory ends.
+fn check_body(m: &Block) -> Outcome {
+    if m.text("TRAJ_TYPE") != Some("GEODETIC") { return Ok(()); }
+    let known = matches!(m.get("CENTER_NAME"), Some(Value::Center(c)) if c.known);
+    if known && m.frame("TRAJ_REF_FRAME").is_some_and(|f| f.kind == Celestial) { Ok(()) } else { Err("geodetic coordinates need a known body and frame".into()) }
+}
+
 fn check_maneuver(m: &Block) -> Outcome {
     m.require(&["MAN_ID", "MAN_DEVICE_ID"])?;
     let cycle = m.text("DC_TYPE");
@@ -537,7 +557,7 @@ fn check_maneuver(m: &Block) -> Outcome {
 impl<'u> Reader<'u> {
     fn context(&self) -> Context<'u> {
         let m = self.metadata.as_ref();
-        Context { utc: self.core.utc, system: m.and_then(|m| m.text("TIME_SYSTEM")).and_then(|s| read_time_system(s).ok()), origin: m.and_then(|m| m.date("EPOCH_TZERO")) }
+        Context { times: self.core.times, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: m.map_or(Counter::PLAIN, counter), known: true }
     }
 
     /// Metadata of a table with the values that hold if the message says nothing else.
@@ -557,18 +577,14 @@ impl<'u> Reader<'u> {
     fn between(&mut self, t: &Token) -> Outcome<bool> {
         let Some(part) = PARTS.iter().position(|p| *p == t.name || p.to_lowercase() == t.name) else { return Ok(false) };
         if t.kind == Kind::Start {
-            if self.open.is_some() { return Err("the data of a part without end would be lost".into()); }
-            if part < TABLES { self.open = Some((part, self.new_history(part)?, Vec::new())); } else { self.prepare(part)?; }
+            if part < TABLES { self.open[part] = Some((self.new_history(part)?, Vec::new())); } else { self.prepare(part)?; }
             self.core.next = State::Own(part as u8);
         } else {
             if part < TABLES {
-                let (open, history, _) = self.open.take().filter(|o| o.0 == part).ok_or("end of data without start")?;
-                let m = &history.metadata;
-                if m.text("TRAJ_TYPE") == Some("GEODETIC") {
-                    let known = matches!(m.get("CENTER_NAME"), Some(Value::Center(c)) if c.known);
-                    if !known || m.frame("TRAJ_REF_FRAME").is_none_or(|f| f.kind != Celestial) { return Err("geodetic coordinates need a known body and frame".into()); }
-                }
-                self.histories[open].push(history);
+                let again = || self.histories[part].last().filter(|_| part == TRAJECTORIES).cloned();
+                let history = self.open[part].take().map(|o| o.0).or_else(again).ok_or("a block ends that has not begun")?;
+                check_body(&history.metadata)?;
+                self.histories[part].push(history);
             }
             self.core.next = State::Structure;
         }
@@ -590,19 +606,19 @@ impl<'u> Reader<'u> {
         Ok(())
     }
 
-    fn history(&mut self, t: &Token) -> Outcome<bool> {
+    fn history(&mut self, part: usize, t: &Token) -> Outcome<bool> {
         let context = self.context();
-        let (part, history, fields) = self.open.as_mut().ok_or("no table is open")?;
+        let (history, fields) = self.open[part].as_mut().ok_or("no table is open")?;
         if !matches!(t.name, "" | "trajLine" | "covLine" | "manLine") || t.kind == Kind::Raw && self.core.xml {
             if history.metadata.table.position(t.name).is_none() && t.name != "COMMENT" { return Ok(false); }
-            if !history.epochs.is_empty() { return Err(format!("{} after the first line of data is not supported", t.name)); }
-            let taken = history.metadata.take(t, &context)?;
-            if t.name == "DC_BODY_FRAME" && history.metadata.frame(t.name).is_some_and(|f| f.kind != Spacecraft) { return Err("DC_BODY_FRAME would be lost".into()); }
+            let taken = history.take(t, &context, &["TRAJ_TYPE", "COV_TYPE", "COV_ORDERING", "MAN_COMPOSITION"])?;
+            // Orekit does not keep a frame that is not that of a spacecraft
+            if history.metadata.frame("DC_BODY_FRAME").is_some_and(|f| f.kind != Spacecraft) { history.metadata.clear("DC_BODY_FRAME"); }
             return Ok(taken);
         }
-        if !t.name.is_empty() && t.name != ["trajLine", "covLine", "manLine"][*part] { return Ok(false); }
+        if !t.name.is_empty() && t.name != ["trajLine", "covLine", "manLine"][part] { return Ok(false); }
         if history.epochs.is_empty() {
-            (*fields, history.width) = plan(*part, &history.metadata)?;
+            (*fields, history.width) = plan(part, &history.metadata)?;
             self.core.next = State::Own(BETWEEN);
         }
         if matches!(t.kind, Kind::Start | Kind::Stop) { return Ok(true); }
@@ -613,6 +629,15 @@ impl<'u> Reader<'u> {
 
 impl History {
     pub(super) fn new(metadata: Block) -> Self { Self { metadata, epochs: Vec::new(), values: Vec::new(), width: 0, deployed: Vec::new() } }
+
+    /// Takes a key of the metadata; after the first line, it must not change those that say what is in the lines.
+    pub(super) fn take(&mut self, t: &Token, context: &Context, shape: &[&str]) -> Outcome<bool> {
+        let found = |b: &Block| -> Vec<Option<Value>> { shape.iter().map(|k| b.get(k).cloned()).collect() };
+        let before = (!self.epochs.is_empty()).then(|| found(&self.metadata));
+        let taken = self.metadata.take(t, context)?;
+        if before.is_some_and(|b| b != found(&self.metadata)) { return Err(format!("{} after the first line of data is not supported", t.name)); }
+        Ok(taken)
+    }
 
     pub(super) fn push(&mut self, line: &str, fields: &[Field], context: &Context) -> Outcome {
         let (first, mut epoch) = (self.values.len(), None);
@@ -675,7 +700,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn own(&mut self, n: u8, t: &Token) -> Outcome<bool> {
         if n == BETWEEN { return self.between(t); }
         let part = n as usize;
-        if part < TABLES { return self.history(t); }
+        if part < TABLES { return self.history(part, t); }
         self.core.next = State::Own(BETWEEN);
         if t.kind == Kind::Raw { return Ok(false); }
         if part == USER {

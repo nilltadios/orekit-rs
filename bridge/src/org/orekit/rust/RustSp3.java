@@ -16,6 +16,9 @@ public final class RustSp3 implements AutoCloseable {
         FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_sp3_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle SPLICE = Native.bind("orekit_rs_sp3_splice", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle FRAME = Native.bind("orekit_rs_sp3_frame", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle PLACED = Native.bind("orekit_rs_sp3_placed",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
     private final MemorySegment handle;
     private final RustContext context;
     /** Satellite names in the order of the file. */
@@ -72,6 +75,20 @@ public final class RustSp3 implements AutoCloseable {
      */
     public byte[] write() throws IOException {
         try { return RustCcsds.take((MemorySegment) WRITE.invokeExact(context.handle, handle)); } catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** The frame that the file names in a tree; as in Orekit, the Earth orientation is to have tides. */
+    public int frame(RustFrameTree tree, RustEphemerisFile.Sources from) {
+        return tree.checked(RustFrameTree.call(arena -> (int) FRAME.invokeExact(handle, tree.handle, (long) from.contexts().size(), from.earths(arena))));
+    }
+
+    /** States of a satellite in a frame of the tree, as {@link RustNames#states}, from coordinates in the frame {@code from}. */
+    public double[][] states(RustFrameTree tree, int from, int satellite, int samples, double mu, int to, RustNames.Wanted what, List<org.orekit.time.AbsoluteDate> dates) {
+        return RustFrameTree.call(arena -> {
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 9L * dates.size());
+            tree.checked((int) PLACED.invokeExact(handle, tree.handle, from, (long) satellite, (long) samples, mu, to, what.ordinal(), (long) dates.size(), RustTles.epochs(arena, dates), out));
+            return RustNames.rows(out, dates.size(), 9);
+        });
     }
 
     @Override public void close() {

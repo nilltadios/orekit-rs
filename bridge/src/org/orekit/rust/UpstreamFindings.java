@@ -4481,6 +4481,92 @@ public final class UpstreamFindings {
         System.out.println("NEW-5 one value for ever in a FieldTimeSpanMap that had three: getSpansNumber " + map.getSpansNumber() + ", another one after the first " + map.getFirstSpan().next());
     }
 
+    /** NEW-6 to NEW-9: ephemerides whose segments have several frames, covariances of elements in another frame than the orbit, and centers of frames. */
+    static void framesOfMessages() {
+        StringBuilder s = new StringBuilder("CCSDS_OEM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n");
+        String[][] segments = {{"EARTH", "EME2000"}, {"EARTH", "TOD"}, {"MARS", "TOD"}};
+        for (int i = 0; i < 3; i++) {
+            s.append("META_START\nOBJECT_NAME = A\nOBJECT_ID = 2100-017A\nCENTER_NAME = " + segments[i][0] + "\nREF_FRAME = " + segments[i][1] + "\nTIME_SYSTEM = UTC\nSTART_TIME = 2021-01-0" + (i + 1) + "T00:00:00\nSTOP_TIME = 2021-01-0" + (i + 1)
+                + "T01:00:00\nMETA_STOP\n");
+            for (int k = 0; k < 2; k++) s.append("2021-01-0" + (i + 1) + "T0" + k + ":00:00 7000 " + k + "00 0 0 5 5\n");
+        }
+        Oem oem = oem(s.toString());
+        var satellite = oem.getSatellites().values().iterator().next().getPropagator();
+        Frame gcrf = FramesFactory.getGCRF();
+        for (int i = 0; i < 2; i++) {
+            AbsoluteDate t = oem.getSegments().get(i).getStart().shiftedBy(600);
+            System.out.println("NEW-6 velocity in GCRF from segment " + (i + 1) + " in " + segments[i][1] + ": getVelocity differs from getPVCoordinates by "
+                + Vector3D.distance(satellite.getVelocity(t, gcrf), satellite.getPVCoordinates(t, gcrf).getVelocity()) + " m/s");
+        }
+
+        Frame eme = FramesFactory.getEME2000();
+        AbsoluteDate date = new AbsoluteDate(2021, 1, 1, TimeScalesFactory.getUTC());
+        Frame turned = new Frame(eme, new Transform(date, new Rotation(Vector3D.PLUS_I, 0.5, RotationConvention.FRAME_TRANSFORM)), "turned", true);
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0.5, 2, 1, PositionAngleType.TRUE, eme, date, Constants.EIGEN5C_EARTH_MU);
+        // an uncertain node and nothing else, in the turned frame
+        double[][] node = new double[6][6];
+        node[4][4] = 1e-6;
+        var elements = new StateCovariance(new org.hipparchus.linear.Array2DRowRealMatrix(node), date, turned, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE);
+        // the same with the orbit in the frame of the covariance
+        var given = elements.changeCovarianceFrame(orbit, eme).changeCovarianceType(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        var right = elements.changeCovarianceFrame(orbit.inFrame(turned), eme).changeCovarianceType(orbit, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        System.out.println("NEW-7 deviations of the position from a covariance of elements in a turned frame, with the orbit in EME2000: " + deviations(given.getMatrix()) + ", with it in the turned frame: " + deviations(right.getMatrix()));
+
+        for (Frame f : List.of(FramesFactory.getITRF(IERSConventions.IERS_2010, true), FramesFactory.getITRF(ITRFVersion.ITRF_2014, IERSConventions.IERS_2010, true)))
+            System.out.println("NEW-8 center of " + f + ": " + org.orekit.files.ccsds.definitions.CenterName.guessCenter(f));
+
+        var mars = oem.getSegments().get(2);
+        AbsoluteDate t = mars.getStart();
+        Vector3D p = mars.getCoordinates().getFirst().getPosition();
+        System.out.println("NEW-9 frame around Mars is the same when asked for again: " + (mars.getFrame() == mars.getFrame()) + "; a point in the one, seen from the other, is moved by "
+            + Vector3D.distance(p, mars.getFrame().getStaticTransformTo(mars.getFrame(), t).transformPosition(p)) + " m");
+    }
+
+    /** NEW-10 and NEW-11: messages whose dates are those of the clock of a satellite, or count from an event. */
+    static void clockOfASatellite() {
+        String ocm = "CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nEPOCH_TZERO = 2021-01-01T00:00:00\nTIME_SYSTEM = SCLK\nSCLK_OFFSET_AT_EPOCH = 1000\nSCLK_SEC_PER_SI_SEC = 1\nMETA_STOP\n"
+            + "TRAJ_START\nTRAJ_TYPE = CARTPV\n1060 7000 0 0 0 7 0\n1120 7000 420 0 0 7 0\nTRAJ_STOP\nMAN_START\nMAN_ID = M\nMAN_DEVICE_ID = T\nMAN_COMPOSITION = TIME_RELATIVE,DV_X,DV_Y,DV_Z\nMAN_UNITS = [km/s,km/s,km/s]\n60 0 0 1\nMAN_STOP\n";
+        AbsoluteDate zero = new AbsoluteDate(2021, 1, 1, TimeScalesFactory.getUTC());
+        var parser = parsers().buildOcmParser();
+        Ocm m = parser.parseMessage(text(ocm));
+        StringBuilder b = new StringBuilder();
+        try { new WriterBuilder().buildOcmWriter().writeMessage(new KvnGenerator(b, 1, "x", 1e6, 0), m); } catch (IOException e) { throw new UncheckedIOException(e); }
+        String again = b.toString();
+        System.out.println("NEW-10 the clock shows 1060 a minute after EPOCH_TZERO; read as " + m.getData().getTrajectoryBlocks().getFirst().getStart().durationFrom(zero) + " s after it, written as " + lines(b, "7000.0"));
+        System.out.println("NEW-10 a manoeuvre with TIME_RELATIVE = 60 s is read as " + m.getData().getManeuverBlocks().getFirst().getManeuvers().getFirst().getDate().durationFrom(zero) + " s after EPOCH_TZERO, and written as " + lines(b, " 1.0\n", "0.0 0.0 1.0"));
+        show("NEW-11 the same message as Orekit writes it, read again", s -> parsers().buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks().size() + " trajectories", again);
+    }
+
+    static void geodeticTrajectories() {
+        String head = "CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nEPOCH_TZERO = 2021-01-01T00:00:00\nMETA_STOP\n";
+        String geodetic = "TRAJ_START\nTRAJ_REF_FRAME = ITRF2014\nTRAJ_TYPE = GEODETIC\n0 10 20 0 90 500 7\nTRAJ_STOP\n", cartesian = "TRAJ_START\nTRAJ_TYPE = CARTPV\n0 7000 0 0 0 7 0\nTRAJ_STOP\n";
+        for (boolean last : new boolean[] {true, false}) show("NEW-12 an OCM whose geodetic trajectory comes " + (last ? "last" : "first") + ", its position", s -> {
+            var blocks = parsers().withMu(Constants.EIGEN5C_EARTH_MU).withEquatorialRadius(Constants.WGS84_EARTH_EQUATORIAL_RADIUS).withFlattening(Constants.WGS84_EARTH_FLATTENING).buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks();
+            return (last ? blocks.getLast() : blocks.getFirst()).getCoordinates().getFirst().getPosition().toString();
+        }, head + (last ? cartesian + geodetic : geodetic + cartesian));
+    }
+
+    static void segmentWithoutData() {
+        String part = "META_START\nOBJECT_NAME = A\nOBJECT_ID = 2020-001A\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nTIME_SYSTEM = UTC\nSTART_TIME = 2021-01-01T00:0%1$d:00\nSTOP_TIME = 2021-01-01T00:0%1$d:10\nATTITUDE_TYPE = QUATERNION\nMETA_STOP\n";
+        String text = "CCSDS_AEM_VERS = 2.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n" + part.formatted(0) + "DATA_START\n2021-01-01T00:00:00 0 0 0 1\n2021-01-01T00:00:10 0 0 1 0\nDATA_STOP\n" + part.formatted(5) + "DATA_STOP\n";
+        show("NEW-13 attitudes of two AEM segments, the second from 00:05:00 on with an end of data but no start and no lines", s -> parsers().buildAemParser().parseMessage(text(s)).getSegments().stream()
+            .map(p -> p.getAngularCoordinates().stream().map(a -> a.getDate().toString().substring(11, 19)).toList().toString()).toList(), text);
+    }
+
+    /** Angles of the same rotation, NaN, before and after Java compiles the code. */
+    static void signOfNoAngle() {
+        var changes = new ArrayList<String>();
+        double last = 0;
+        for (int i = 0; i < 300000; i++) {
+            double angle = new Rotation(RotationOrder.YZX, RotationConvention.FRAME_TRANSFORM, 0.1, Double.NaN, 0.3).getAngles(RotationOrder.YZX, RotationConvention.FRAME_TRANSFORM)[1];
+            if (angle != last) changes.add(FastMath.toDegrees(angle) + " from call " + (i + 1) + " on");
+            last = angle;
+        }
+        System.out.println("NEW-14 second angle of one and the same rotation made from 0.1, NaN and 0.3: " + String.join(", ", changes));
+    }
+
+    private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4583,6 +4669,11 @@ public final class UpstreamFindings {
         treeOfFrames();
         fieldDates();
         fieldOrbits();
+        framesOfMessages();
+        clockOfASatellite();
+        geodeticTrajectories();
+        segmentWithoutData();
+        separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

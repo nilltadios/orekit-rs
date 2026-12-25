@@ -3,13 +3,14 @@ use super::block::{date, free, integer, upper, Block, Context, Key, Table, Type,
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
+use super::times::Times;
 use super::token::*;
 use super::turn::{Kind as Sort, Layout, Motion, Order, Series, KINDS, MOST_CONDITIONS};
 use crate::units::Unit;
 use super::write::Writer;
 use super::Header;
 use crate::ephemeris::push_number;
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 use std::borrow::Cow;
 
 #[derive(Clone, Debug)]
@@ -62,16 +63,14 @@ struct Reader<'u> {
 struct Entry { epoch: Option<Epoch>, values: [f64; 8] }
 
 impl Aem {
-    /// Orekit drops comments between attitudes and a last segment without DATA_STOP, and leaves attitudes with missing
-    /// numbers undefined; here these are errors.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    /// As in Orekit, comments between attitudes in XML and a last segment without DATA_STOP are left out, attitudes with missing
+    /// numbers are NaN, and of two data sections of a segment the last one counts.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, layout: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, layout: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
             entry: None, segments: Vec::new(),
         };
         r.read(bytes)?;
-        if r.metadata.is_some() || r.open { return Err("the last segment is incomplete".into()); }
-        if r.segments.is_empty() { return Err("message without data".into()); }
         Ok(Self { header: r.core.finish_header(), segments: r.segments })
     }
 
@@ -79,7 +78,10 @@ impl Aem {
     /// outer frame of the segment to the axes of the spacecraft, but for messages that give rotations in the other direction
     /// Orekit inverts them once too often. Fails for an unknown satellite or if there are too few attitudes; None outside
     /// of their dates.
-    pub fn attitude(&self, satellite: &str, date: Epoch) -> Result<Option<Motion>, String> {
+    pub fn attitude(&self, satellite: &str, date: Epoch) -> Result<Option<Motion>, String> { self.used(satellite, date)?.at(date) }
+
+    /// The segment from which the attitude of a satellite is taken at a date.
+    pub fn used(&self, satellite: &str, date: Epoch) -> Result<&Attitudes, String> {
         let mut found: Option<(Epoch, &Attitudes)> = None;
         for s in self.segments.iter().filter(|s| s.satellite() == satellite) {
             let start = s.check()?;
@@ -87,7 +89,7 @@ impl Aem {
             let better = |old: Epoch| match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new };
             if found.is_none_or(|(old, _)| better(old)) { found = Some((start, s)); }
         }
-        found.ok_or("no such satellite")?.1.at(date)
+        Ok(found.ok_or("no such satellite")?.1)
     }
 }
 
@@ -133,9 +135,7 @@ impl Attitudes {
     }
 
     /// The frame that is not that of the satellite.
-    pub(super) fn outer(&self) -> Option<&FrameName> {
-        self.metadata.frame(if self.metadata.frame("REF_FRAME_A").is_some_and(|f| f.kind == Spacecraft) { "REF_FRAME_B" } else { "REF_FRAME_A" })
-    }
+    pub fn outer(&self) -> Option<&FrameName> { outer(&self.metadata) }
 
     /// First and last date for which the attitudes are meant.
     pub(super) fn span(&self) -> [Option<Epoch>; 2] { [self.start(), self.metadata.date("USEABLE_STOP_TIME").or(self.metadata.date("STOP_TIME"))] }
@@ -213,7 +213,7 @@ impl Attitudes {
     pub(super) fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
         let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
         check_metadata(m, version)?;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.mission_time(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?)?;
         out.enter("metadata", "META");
         out.comments(m.comments());
         out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
@@ -256,10 +256,16 @@ impl Attitudes {
         self.start().ok_or_else(|| "START_TIME is missing".into())
     }
 
-    fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
+    /// The attitude at a date from this segment alone, see [`Aem::attitude`].
+    pub fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
         let found = self.series.at(date, self.samples() as usize, self.layout.kind.has_rates())?;
         Ok(found.map(|m| if self.layout.to_body { m } else { m.revert() }))
     }
+}
+
+/// Of both frames of an attitude, the one that is not that of the satellite.
+pub(super) fn outer(block: &Block) -> Option<&FrameName> {
+    block.frame(if block.frame("REF_FRAME_A").is_some_and(|f| f.kind == Spacecraft) { "REF_FRAME_B" } else { "REF_FRAME_A" })
 }
 
 /// Reads the key REF_FRAME_B, of which the kinds of frames depend on the other frame.
@@ -317,7 +323,6 @@ impl Reader<'_> {
     }
 
     fn push(&mut self, epoch: Epoch, values: &[f64]) -> Outcome {
-        if values.iter().any(|v| v.is_nan()) { return Err("incomplete attitude".into()); }
         let motion = self.layout()?.motion(values)?.to_array();
         self.epochs.push(epoch);
         self.values.extend_from_slice(&motion[..self.width]);
@@ -326,13 +331,20 @@ impl Reader<'_> {
     }
 
     fn date(&self, text: &str) -> Outcome<Epoch> {
-        let system = self.metadata.as_ref().and_then(|m| m.text("TIME_SYSTEM")).ok_or("TIME_SYSTEM must come before dates")?;
-        read_date(text, scale(system, self.core.utc))
+        Context::mission(self.core.times, self.metadata.as_ref()).date(text)
     }
 
     fn line(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
-        if t.name == "COMMENT" { return Ok(self.comments.add(t)); }
+        if t.name == "COMMENT" {
+            if self.open { return Ok(self.comments.add(t)); }
+            // Orekit adds it to the segment before if that has no attitudes
+            let before = self.segments.last_mut().ok_or("a comment before the data")?;
+            let mut comments = Comments { lines: std::mem::take(&mut before.comments), closed: !before.series.epochs.is_empty() };
+            let added = comments.add(t);
+            before.comments = comments.lines;
+            return Ok(added);
+        }
         if t.kind != Kind::Raw { return Ok(false); }
         let units = self.layout()?.kind.units();
         let mut words = words(t.content);
@@ -349,7 +361,7 @@ impl Reader<'_> {
 
     fn part(&mut self, t: &Token) -> Outcome<bool> {
         match (t.name, t.kind) {
-            ("COMMENT", _) => if !self.comments.add(t) { return Err("a comment would be lost".into()); },
+            ("COMMENT", _) => { self.comments.add(t); }
             ("attitudeState", Kind::Start) => {
                 self.entry = Some(Entry { epoch: None, values: [f64::NAN; 8] });
                 self.core.next = State::Own(ENTRY);
@@ -388,8 +400,12 @@ impl Reader<'_> {
             Place::Rate(i) => if layout.kind == Sort::QuaternionRate { i + 1 } else { i },
             Place::Around(axis, rate) => {
                 let first = if !rate { 0 } else if with_quaternion { 4 } else { 3 };
-                let order = layout.order.ok_or_else(|| format!("{} would be lost without EULER_ROT_SEQ", t.name))?;
-                (0..3).filter(|&i| order.axis(i) == axis).map(|i| first + i).find(|&i| values[i].is_nan()).ok_or_else(|| format!("{} would be lost", t.name))?
+                let Some(order) = layout.order else { return Ok(true) };
+                match (0..3).filter(|&i| order.axis(i) == axis).map(|i| first + i).find(|&i| values[i].is_nan()) {
+                    Some(i) => i,
+                    None if rate => return Ok(true),
+                    None => return Err(format!("no place for {}", t.name)),
+                }
             }
         };
         values[i] = value;
@@ -453,7 +469,7 @@ impl<'u> Parser<'u> for Reader<'u> {
         self.layout = None;
         let metadata = self.metadata.as_mut().ok_or("no metadata")?;
         if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t).map(|_| true); }
-        let context = Context { utc: self.core.utc, system: metadata.text("TIME_SYSTEM").and_then(|s| read_time_system(s).ok()), origin: None };
+        let context = Context::mission(self.core.times, Some(metadata));
         metadata.take(t, &context)
     }
 
@@ -462,20 +478,19 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_data(&mut self) -> Outcome {
-        if !self.epochs.is_empty() || !self.comments.lines.is_empty() { return Err("data would be lost".into()); }
         (self.comments, self.open, self.layout) = (Comments::default(), true, None);
+        (self.epochs, self.values) = Default::default();
         self.core.next = if self.core.xml { State::Own(PARTS) } else { State::Metadata };
         Ok(())
     }
 
     fn end_data(&mut self) -> Outcome {
         // Orekit ignores the end of data that belong to nothing
-        if self.metadata.is_none() && self.comments.lines.is_empty() {
+        if self.metadata.is_none() {
             self.open = false;
             return Ok(());
         }
         if !self.open { return Err("end of data without start".into()); }
-        if self.epochs.is_empty() { return Err("segment without attitudes".into()); }
         let layout = self.layout()?;
         let metadata = self.metadata.take().ok_or("data without metadata")?;
         let series = Series::new(std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
