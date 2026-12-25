@@ -326,6 +326,8 @@ impl Message for Ocm {
 
 /// What the clock of the satellite shows at EPOCH_TZERO, and how fast it runs.
 fn counter(metadata: &Block) -> Counter {
+    // not needed for the other time systems; looking for it for every line would take a while
+    if metadata.time_system() != Some("SCLK") { return Counter::PLAIN; }
     Counter { start: metadata.number("SCLK_OFFSET_AT_EPOCH").unwrap_or(f64::NAN), drift: metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN) - 1.0 }
 }
 
