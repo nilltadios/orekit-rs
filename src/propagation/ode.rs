@@ -55,7 +55,9 @@ pub trait Problem<const N: usize> {
     fn shows_end(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
-    /// Called with each step that is accepted, before the output inside it.
+    /// Called with each step that is accepted, before events are looked for in it.
+    fn stepped(&mut self, _step: &mut Step<N>) {}
+    /// The same after that, before the output inside it.
     fn accepted(&mut self, _step: &mut Step<N>) {}
 }
 
@@ -293,7 +295,9 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 step.prepare(&mut problem);
             }
             // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
-            let lost = every_point && step.k[12..].iter().flatten().any(|r| !r.is_finite());
+            if every_point { for i in 0..N { if step.k[12..].iter().any(|k| !k[i].is_finite()) { step.y1[i] = f64::NAN; } } }
+            // what the error is not controlled for may be without a number, as the derivatives of an engine without thrust
+            let lost = step.y1[..P::CONTROLLED].iter().any(|y| y.is_nan());
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
@@ -305,11 +309,15 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         // where the next step starts: the end of this one, unless an event says otherwise
         let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
         let (mut stop, mut restarted, mut until) = (false, false, step.t1);
+        let lost = |Lost(t): Lost<f64>| Failure::Event(t);
+        if !started {
+            let from = (step.t0, (step.y0, Place::Start));
+            for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step: &mut step, problem: &mut problem }).map_err(lost)?; }
+        }
+        problem.stepped(&mut step);
         if !events.is_empty() {
             let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
             let mut track = Stretch { step: &mut step, problem: &mut problem };
-            let lost = |Lost(t): Lost<f64>| Failure::Event(t);
-            if !started { for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut track).map_err(lost)?; } }
             let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(lost)?;
             if let Some((action, (te, (ye, _)))) = action {
                 (t, y, until) = (te, ye, te);
@@ -356,6 +364,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn shows_end(&self) -> bool { self.problem.shows_end() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
+    fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }
 

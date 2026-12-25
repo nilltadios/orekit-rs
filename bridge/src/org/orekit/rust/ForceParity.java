@@ -149,23 +149,29 @@ public final class ForceParity {
 
     static final List<String> MODELS = List.of("Harris-Priester", "NRLMSISE-00", "JB2006", "JB2008", "JB2008 from files", "DTM2000", "DTM2000 from space weather", "exponential", "NRLMSISE-00 with predictions", "DTM2000 with predictions");
 
+    /** One atmosphere for both sides. */
+    record Sky(Air rust, Atmosphere java) { }
+
     static Both drag(String model, Hull hull, DragSensitive java, SplittableRandom r) {
+        Sky air = sky(model, r);
+        return new Both(model, Force.drag(air.rust, hull), new DragForce(air.java, java), air.rust);
+    }
+
+    static Sky sky(String model, SplittableRandom r) {
         double[] nine = r.doubles(9, 70, 220).toArray(), four = {uniform(r, 70, 220), uniform(r, 70, 220), uniform(r, 0, 9), uniform(r, 0, 9)};
         double exponent = uniform(r, 2, 6), rho = uniform(r, 1e-13, 1e-10), h = uniform(r, 2e5, 5e5), scale = uniform(r, 3e4, 9e4);
-        record One(Air rust, Atmosphere java) { }
-        One air = switch (model) {
-            case "Harris-Priester" -> new One(Air.harrisPriester(exponent), new HarrisPriester(sun, earth, exponent));
-            case "NRLMSISE-00" -> new One(Air.nrlmsise00(), new NRLMSISE00(weather, sun, earth));
-            case "JB2006" -> new One(Air.jb2006(nine), new JB2006(new Always(nine), sun, earth));
-            case "JB2008" -> new One(Air.jb2008(nine), new JB2008(new Always(nine), sun, earth));
-            case "JB2008 from files" -> new One(Air.jb2008(rustIndices), new JB2008(indices.get(), sun, earth));
-            case "DTM2000" -> new One(Air.dtm2000(four), new DTM2000(new Always(four), sun, earth));
-            case "DTM2000 from space weather" -> new One(Air.dtm2000(), new DTM2000(weather, sun, earth));
-            case "NRLMSISE-00 with predictions" -> new One(Air.nrlmsise00(rustPredictions), new NRLMSISE00(predictions, sun, earth));
-            case "DTM2000 with predictions" -> new One(Air.dtm2000(rustPredictions), new DTM2000(predictions, sun, earth));
-            default -> new One(Air.exponential(rho, h, scale), new SimpleExponentialAtmosphere(earth, rho, h, scale));
+        return switch (model) {
+            case "Harris-Priester" -> new Sky(Air.harrisPriester(exponent), new HarrisPriester(sun, earth, exponent));
+            case "NRLMSISE-00" -> new Sky(Air.nrlmsise00(), new NRLMSISE00(weather, sun, earth));
+            case "JB2006" -> new Sky(Air.jb2006(nine), new JB2006(new Always(nine), sun, earth));
+            case "JB2008" -> new Sky(Air.jb2008(nine), new JB2008(new Always(nine), sun, earth));
+            case "JB2008 from files" -> new Sky(Air.jb2008(rustIndices), new JB2008(indices.get(), sun, earth));
+            case "DTM2000" -> new Sky(Air.dtm2000(four), new DTM2000(new Always(four), sun, earth));
+            case "DTM2000 from space weather" -> new Sky(Air.dtm2000(), new DTM2000(weather, sun, earth));
+            case "NRLMSISE-00 with predictions" -> new Sky(Air.nrlmsise00(rustPredictions), new NRLMSISE00(predictions, sun, earth));
+            case "DTM2000 with predictions" -> new Sky(Air.dtm2000(rustPredictions), new DTM2000(predictions, sun, earth));
+            default -> new Sky(Air.exponential(rho, h, scale), new SimpleExponentialAtmosphere(earth, rho, h, scale));
         };
-        return new Both(model, Force.drag(air.rust, hull), new DragForce(air.java, java), air.rust);
     }
 
     static AttitudeProvider law(SplittableRandom r) {

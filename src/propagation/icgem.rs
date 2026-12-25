@@ -15,6 +15,10 @@ pub struct GravityFile {
     /// (C, S) by `index`, NaN where the file has none.
     constant: Vec<[f64; 2]>,
     varying: Varying,
+    /// Drifts per year by `index`, if they come from a table.
+    drifts: Vec<[f64; 2]>,
+    /// Whether the coefficients are normalized, as they were in the file.
+    normalized: bool,
 }
 
 /// The time-varying parts of coefficients: `containers` holds for each time which `parts` the coefficients have then, by `index`. Several containers may have the same part.
@@ -129,6 +133,9 @@ impl Varying {
 
 fn index(n: usize, m: usize) -> usize { n * (n + 1) / 2 + m }
 
+/// Degree and order.
+fn place(i: usize) -> (usize, usize) { let n = (0..).find(|n| index(n + 1, 0) > i).unwrap(); (n, i - index(n, 0)) }
+
 /// What Java takes for a blank.
 fn blank(c: char) -> bool { c.is_ascii() && c.is_whitespace() }
 
@@ -155,7 +162,7 @@ fn date(s: &str) -> Option<Epoch> {
 impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.
     pub fn parse(text: &[u8], degree: usize, order: usize) -> Result<Self, String> {
-        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Varying::default() };
+        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Varying::default(), drifts: Vec::new(), normalized: true };
         let (mut version, mut sigmas, mut in_header, mut empty) = (1.0, None, true, true);
         let mut rates: Vec<f64> = Vec::new();
         for (i, line) in text.split(|&b| b == b'\n').enumerate() {
@@ -266,25 +273,63 @@ impl GravityFile {
     /// if others have one.
     pub fn at(&self, date: Epoch) -> Result<impl Fn(usize, usize) -> [f64; 2] + use<>, String> {
         let mut now = self.constant.clone();
+        self.varying_at(date, |_, _| true, |n, m, cs| now[index(n, m)] = cs)?;
+        Ok(move |n, m| now[index(n, m)])
+    }
+
+    /// Gives degree, order and value (C, S) of all wanted coefficients as they are at `date`, if any of the file change with time.
+    pub(crate) fn varying_at(&self, date: Epoch, wanted: impl Fn(usize, usize) -> bool, mut put: impl FnMut(usize, usize, [f64; 2])) -> Result<(), String> {
         let Varying { spans, containers, parts } = &self.varying;
-        if let Some(spans) = spans {
-            let container = spans.list[spans.find(date)].1.ok_or("the gravity field file does not cover this date")?;
-            for (now, part) in now.iter_mut().zip(&containers[container]) {
-                let mut cs = [0.0; 2];
-                if let Some(part) = part.map(|p| &parts[p]) {
-                    let since = date.since(part.reference);
-                    cs = std::array::from_fn(|k| part.base[k] + since * part.trend[k]);
-                    for (waves, pick) in [(&part.cos, 1), (&part.sin, 0)] {
-                        for w in waves {
-                            let wave = <[f64; 2]>::from(sin_cos(date.since(w.reference) * w.rate))[pick];
-                            for k in 0..2 { cs[k] += w.cs[k] * wave; }
-                        }
+        let Some(spans) = spans else { return Ok(()) };
+        let container = &containers[spans.list[spans.find(date)].1.ok_or("the gravity field file does not cover this date")?];
+        // the terms share a few dates and rates
+        let mut times: Vec<(Epoch, f64)> = Vec::new();
+        let mut waves: Vec<([f64; 2], [f64; 2])> = Vec::new();
+        for (n, m) in (0..=self.degree).flat_map(|n| (0..=n).map(move |m| (n, m))).filter(|&(n, m)| wanted(n, m)) {
+            let mut cs = [0.0; 2];
+            if let Some(part) = container[index(n, m)].map(|p| &parts[p]) {
+                let mut since = |reference: Epoch| times.iter().find(|x| x.0 == reference).map(|x| x.1).unwrap_or_else(|| { let s = date.since(reference); times.push((reference, s)); s });
+                let time = since(part.reference);
+                cs = std::array::from_fn(|k| part.base[k] + time * part.trend[k]);
+                for (terms, pick) in [(&part.cos, 1), (&part.sin, 0)] {
+                    for t in terms {
+                        let of = [since(t.reference), t.rate];
+                        let wave = waves.iter().find(|w| w.0 == of).map(|w| w.1).unwrap_or_else(|| { let w = sin_cos(of[0] * of[1]).into(); waves.push((of, w)); w })[pick];
+                        for k in 0..2 { cs[k] += t.cs[k] * wave; }
                     }
                 }
-                for k in 0..2 { now[k] += cs[k]; }
             }
+            // one without a value at this date has its constant part, which is mostly zero
+            put(n, m, std::array::from_fn(|k| self.constant[index(n, m)][k] + cs[k]));
         }
-        Ok(move |n, m| now[index(n, m)])
+        Ok(())
+    }
+
+    /// The part of a coefficient (C, S) that does not change, which is nothing if the other part is not.
+    pub(crate) fn constant(&self, n: usize, m: usize) -> [f64; 2] { self.constant[index(n, m)] }
+
+    /// Whether there are coefficients that change with time.
+    pub fn is_varying(&self) -> bool { self.varying.spans.is_some() }
+
+    /// The field without normalization, as `GravityFields.getUnnormalizedProvider` gives it for this file. An error if the file has none, or if the degree is too high.
+    pub fn plain(mut self) -> Result<Self, String> {
+        if !self.normalized { return Err("the coefficients of this file are not normalized".into()); }
+        let factors = super::normalization::factors(self.degree, self.order).ok_or("coefficients of such a degree need normalization")?;
+        let of = |i: usize| { let (n, m) = place(i); factors[n].get(m).copied().unwrap_or(1.0) };
+        for (i, cs) in self.constant.iter_mut().enumerate() { let f = of(i); *cs = cs.map(|x| x * f); }
+        let Varying { containers, parts, .. } = &mut self.varying;
+        // each part belongs to one coefficient, though several containers may have it
+        let mut owners = vec![0; parts.len()];
+        for container in containers { for (i, part) in container.iter().enumerate() { if let Some(p) = part { owners[*p] = i; } } }
+        for (part, i) in parts.iter_mut().zip(owners) {
+            let f = of(i);
+            let waves = part.cos.iter_mut().chain(&mut part.sin).map(|w| &mut w.cs);
+            for cs in [&mut part.base, &mut part.trend].into_iter().chain(waves) { *cs = cs.map(|x| f * x); }
+            // Orekit puts the year and the factor together first
+            if let Some(drift) = self.drifts.get(i) { part.trend = drift.map(|d| d * (1.0 / JULIAN_YEAR * f)); }
+        }
+        self.normalized = false;
+        Ok(self)
     }
 
     /// The field as it is at `date`.

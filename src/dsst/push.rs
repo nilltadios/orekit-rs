@@ -1,6 +1,7 @@
 //! Accelerations by drag and sunlight at a place of the mean orbit, for plain numbers and for those with derivatives.
 use super::term::Term;
-use super::{air, State};
+use super::State;
+use crate::atmosphere::gradient::Instant;
 use crate::bodies::{Body, Moment};
 use crate::frames::Spin;
 use crate::lof::Number;
@@ -69,7 +70,7 @@ impl<const N: usize> Pushed for Gradient<N> {
         let back = spin.inverse();
         let relative = Triple::moved(fixed, |p| back.position_velocity(p, Vector3::ZERO).1) - v;
         let coefficient = known(Parameter::DragFactor, factor) * known(Parameter::DragCoefficient, coefficient);
-        let density = air::density(drag, push.date, fixed, &spin);
+        let density = drag.atmosphere.density_with_derivatives_in_gcrf(drag.earth, &drag.ellipsoid, Instant::from(push.date), p.0, &spin, &mut push.work.seasons);
         relative.scale(relative.norm() * (density * coefficient * (area / 2.0)) / Self::constant(push.mass))
     }
 }

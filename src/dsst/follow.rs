@@ -1,10 +1,11 @@
 //! Mean orbits with derivatives past the dates of measurements, as Orekit follows them in batch least squares.
-use super::osculating::{converted, SEARCH};
+use super::osculating::{converted, Terms, SEARCH};
 use super::{first, wide, Averaged, Kind, Motion, Orbit, State, FIXED};
 use crate::math::matrix::Matrix6;
 use crate::propagation::{integrate, Failure, Parameter, Steps};
 use crate::time::Epoch;
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// The satellite at a date.
 pub(crate) struct Passing<'s> {
@@ -40,16 +41,16 @@ impl<'a> Averaged<'a> {
         for (end, wanted) in [(ends[0], &[][..]), (ends[1], wanted)] {
             if start == end { continue; }
             let mut mean = Orbit::mean(&first(&y));
-            if given == Kind::Osculating { (mean, self) = converted(self, start, mean, y[6], SEARCH).ok_or(Failure::Singular)?; }
+            if given == Kind::Osculating { mean = converted(&mut self, start, mean, y[6], SEARCH).ok_or(Failure::Singular)?; }
             let state = mean.state(y[6]);
             y[..7].copy_from_slice(&state);
             self = self.again(start, &state, short).ok_or(Failure::Singular)?;
             let here = [(start, mean, y[6])];
-            let near = RefCell::new(self.short_periods(if short { &here } else { &[] }));
-            let osculating = |date: Epoch, y: &[f64; N]| if short { near.borrow().add_to(date, &Orbit::mean(&first(y)), y[6]) } else { first(y) };
+            let near = Rc::new(RefCell::new(Terms::new(self.short_periods(if short { &here } else { &[] }), start, end >= start)));
+            let osculating = |date: Epoch, y: &[f64; N]| if short { near.borrow().add_to(date, &first(y)) } else { first(y) };
             let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
             let span = end.since(start);
-            let mut motion = Motion { averaged: self, start, short: short.then_some(&near), parameters };
+            let mut motion = Motion { averaged: self, start, short: short.then(|| near.clone()), parameters };
             let done = integrate(&mut motion, &y, span, &wide(steps), &times, |i, y, slope| {
                 let (date, slope) = (start.shifted(times[i]), slope());
                 output(i, Passing { date, state: osculating(date, y), rates: first(&slope), changes: [y, &slope] });

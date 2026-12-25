@@ -153,6 +153,21 @@ fn interpolated_frames_only_spare_work() {
 }
 
 #[test]
+fn a_value_that_the_error_leaves_out_may_be_no_number() {
+    // the slope of the second value has no number after 5 s
+    struct Beside<const CONTROLLED: usize>;
+    impl<const CONTROLLED: usize> Problem<2> for Beside<CONTROLLED> {
+        const CONTROLLED: usize = CONTROLLED;
+        fn slope(&mut self, t: f64, _: &[f64; 2]) -> [f64; 2] { [1.0, if t > 5.0 { f64::NAN } else { 1.0 }] }
+        fn every_point(&self) -> bool { true }
+    }
+    let steps = Steps { min: 1e-3, max: 1.0, absolute: [1.0; 2], relative: [1.0; 2] };
+    let end = integrate(&mut Beside::<1>, &[0.0; 2], 10.0, &steps, &[], |_, _, _| {}).unwrap().y;
+    assert!((end[0] - 10.0).abs() < 1e-12 && end[1].is_nan(), "{end:?}");
+    assert!(matches!(integrate(&mut Beside::<2>, &[0.0; 2], 10.0, &steps, &[], |_, _, _| {}), Err(Failure::NotANumber(_))));
+}
+
+#[test]
 fn a_function_that_is_always_zero_is_given_up() {
     struct Still;
     impl Problem<1> for Still {
