@@ -594,6 +594,47 @@ public final class ForceParity {
         report(String.format("%s with %s angle, %d satellites", set, angle, cases), bad[0], 7L * (SAMPLES + 1) * cases, String.format(" (%d fail in Orekit)", bad[2]));
     }
 
+    /**
+     * Orbits that enter the Earth, where it has no limb: Orekit ends such propagations when it looks for the shadow, also for {@link ECOM2}, whose acceleration does not need it. No other force
+     * would end them.
+     */
+    static void entering(RustContext ctx, RustEphemeris planets, double mu, int cases) {
+        List<String> kinds = KINDS.stream().filter(k -> k.startsWith("sunlight") || k.equals("ECOM2")).toList();
+        long[] seeds = new SplittableRandom(5).longs(cases).toArray();
+        long[] bad = new long[2];
+        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+            SplittableRandom r = new SplittableRandom(seeds[i]);
+            AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
+            double low = uniform(r, 5.8e6, 6.5e6), high = uniform(r, 7e6, 2e7), length = (r.nextBoolean() ? 1 : -1) * uniform(r, 1000, 2e4);
+            var o = new CartesianOrbit(new KeplerianOrbit((low + high) / 2, (high - low) / (high + low), 3 * r.nextDouble(), 6 * r.nextDouble(), 6 * r.nextDouble(), FastMath.PI + uniform(r, -1, 1), PositionAngleType.MEAN, GCRF, start, mu));
+            var set = OrbitParamsType.values()[r.nextInt(OrbitParamsType.values().length)];
+            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.01 : 10).getTolerances(o, set, PositionAngleType.TRUE);
+            AbsoluteDate end = start.shiftedBy(length);
+            // also the force that the settings of a propagation have
+            boolean usual = i % 4 == 1;
+            Both force = usual ? null : draw(kinds.get(i % 2 == 0 ? kinds.size() - 1 : r.nextInt(kinds.size())), r, new Around(o, start, length));
+            double area = usual ? 1 + 20 * r.nextDouble() : 0;
+            var p = PropagationParity.java(o, tol, null, null);
+            p.setOrbitParamsType(set);
+            p.setPositionAngleType(PositionAngleType.TRUE);
+            p.addForceModel(usual ? new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(area, 1.3)) : force.java);
+            AttitudeProvider law = law(r);
+            p.setAttitudeProvider(law);
+            double[] want;
+            try { want = ManeuverParity.result(p.propagate(end)); } catch (RuntimeException e) { want = ElementsParity.nan(7); }
+            var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, area, 1.3, 0, 0);
+            double[] got = RustPropagation.run(ctx, settings(planets, null, mu).integrating(set, PositionAngleType.TRUE, false).with(List.of(More.of(RustManeuvers.Law.of(law), usual ? List.of() : List.of(force.rust)))), List.of(job), List.of()).last()[0];
+            long wrong = 0;
+            for (int j = 0; j < 7; j++) if (!MathParity.same(want[j], got[j])) wrong++;
+            synchronized (bad) {
+                if (wrong > 0 && bad[0] == 0) System.out.printf("     case %d, %s in %s: %.3f s, want %s got %s%n", i, usual ? "usual" : force.name, set, length, Arrays.toString(want), Arrays.toString(got));
+                bad[0] += wrong;
+                if (Double.isNaN(want[0])) bad[1]++;
+            }
+        });
+        report("sunlight on orbits that enter the Earth", bad[0], 7L * cases, String.format(" (%d of %d propagations fail in Orekit)", bad[1], cases));
+    }
+
     static RustWeather rustWeather;
 
     static RustPropagation.Settings settings(RustEphemeris planets, RustGravity gravity, double mu) {
@@ -619,7 +660,7 @@ public final class ForceParity {
         predictions = new MarshallSolarActivityFutureEstimation(new DataSource(marshall.toFile()), MarshallSolarActivityFutureEstimation.StrengthLevel.STRONG, TimeScalesFactory.getUTC());
         try (RustContext ctx = new RustContext(data); RustWeather w = new RustWeather(ctx, Setup.weather(data));
              var predicted = new RustEarthModels.Forecast(ctx, RustEarthModels.Forecast.Strength.STRONG, Files.readAllBytes(marshall)); var files = new RustAirDensity.SolarIndices(ctx, sol, dtc); RustGravity gravity = new RustGravity(field, DATE);
-             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), DATE.shiftedBy(-90 * 86400), DATE.shiftedBy(90 * 86400))) {
+             RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), java.util.EnumSet.allOf(RustEphemeris.Body.class), DATE.shiftedBy(-90 * 86400), DATE.shiftedBy(90 * 86400))) {
             rustWeather = w;
             rustIndices = files;
             rustPredictions = predicted;
@@ -641,6 +682,7 @@ public final class ForceParity {
             var settings = settings(planets, null, field.getMu());
             if (ONE < 0) accelerations(ctx, settings, cases / 5, 400);
             overlaps(ctx, settings, 20 * cases);
+            entering(ctx, planets, field.getMu(), 2 * cases);
             turning(ctx, 4000);
             for (var set : List.of(OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL)) small(ctx, set, cases);
             propagation(ctx, planets, field, gravity, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, cases);

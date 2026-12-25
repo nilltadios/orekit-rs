@@ -17,9 +17,10 @@ pub use partials::Adjustable;
 pub(crate) use partials::{Varied, COEFFICIENT};
 pub use small::{Changed, SmallImpulse};
 pub use spans::Spans;
+pub(crate) use spans::corners;
 
 use crate::atmosphere::{msis::Seasons, wind, Atmosphere};
-use crate::attitude::Attitude;
+use crate::attitude::{Attitude, Guidance};
 use crate::bodies::{Body, BodyAxes, BodyFrame, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
@@ -27,6 +28,7 @@ use crate::frames::{Earth, Spin};
 use crate::math::{Rotation, Vector3};
 use crate::propagation::{Action, Event, Parameter, Seen};
 use crate::time::Epoch;
+use std::sync::Arc;
 
 /// A satellite at one date, in GCRF or, with `seen`, in the frame of its motion without a central body. `attitude` leads from there to its own axes, if a force needs it.
 #[derive(Clone, Copy)]
@@ -77,7 +79,9 @@ pub enum Force<'a> {
 
 /// The additional forces on one satellite, and what their detectors see, with the attitude of the satellite.
 #[derive(Clone)]
-pub struct More<'a> { pub forces: Vec<Force<'a>>, pub scene: Scene<'a> }
+pub struct More<'a> { pub forces: Vec<Force<'a>>, pub scene: Scene<'a>,
+    /// Gives the attitude instead of the scene, also to all that watch the propagation.
+    pub guidance: Option<Arc<Guidance>> }
 
 /// Whether an attitude depends on the orientation of the Earth.
 fn looks_down(law: &Attitude) -> bool { matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
@@ -89,7 +93,7 @@ impl<'a> More<'a> {
     }
 
     /// Whether Orekit's derivatives of all forces are known here.
-    pub(crate) fn differentiable(&self) -> bool { self.forces.iter().all(Force::differentiable) }
+    pub(crate) fn differentiable(&self) -> bool { self.guidance.is_none() && self.forces.iter().all(Force::differentiable) }
 
     /// Changes a parameter of all forces that have it.
     pub(crate) fn adjust(&mut self, parameter: Parameter, value: f64) {
@@ -188,7 +192,11 @@ impl Force<'_> {
             Self::Rediffused(r) => r.acceleration(s),
             Self::Solar(e) => e.acceleration(s),
             Self::Empirical(e) => e.acceleration(s, earth),
-            Self::Engine(e) => e.acceleration(s.date, s.mass, e.attitude.as_ref().map_or(s.attitude, |law| s.turned(law, earth))),
+            Self::Engine(e) => {
+                let q = e.attitude.as_ref().map_or(s.attitude, |law| s.turned(law, earth));
+                if e.attitude.as_ref().is_some_and(|law| law.has_no_axes(q)) { return Vector3::new(f64::NAN, f64::NAN, f64::NAN); }
+                e.acceleration(s.date, s.mass, q)
+            }
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let p = ground.spin.position(s.p);
                 hull.at(s.date).pushed(s, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))

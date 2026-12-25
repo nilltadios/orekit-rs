@@ -4,9 +4,9 @@
 //! that was announced as the next one.
 use crate::units::Unit;
 use super::xml::{Event, Reader as Xml};
+use super::times::{Clock, Times};
 use super::Header;
 use crate::ephemeris::number;
-use crate::time::{DateTime, Epoch, Scale, Utc};
 use std::borrow::Cow;
 
 pub type Outcome<T = ()> = Result<T, String>;
@@ -47,7 +47,7 @@ pub struct Format {
 /// What the parsers of all messages have in common.
 pub struct Core<'u> {
     pub format: &'static Format,
-    pub utc: &'u Utc,
+    pub times: Times<'u>,
     pub xml: bool,
     pub current: State,
     pub next: State,
@@ -179,15 +179,12 @@ pub fn user_element<'a>(name: &'a str, attributes: &[(&str, String)]) -> Cow<'a,
 }
 
 const USER_DEFINED: &str = "USER_DEFINED";
-const TIME_SYSTEMS: [&str; 7] = ["GPS", "TAI", "TCB", "TDB", "TCG", "TT", "UTC"];
-/// Those that need the date of an event of the mission, or Earth orientation data.
-const OTHER_TIME_SYSTEMS: [&str; 5] = ["GMST", "MET", "MRT", "SCLK", "UT1"];
 
 impl<'u> Core<'u> {
-    pub fn new(bytes: &[u8], format: &'static Format, utc: &'u Utc) -> Self {
+    pub fn new(bytes: &[u8], format: &'static Format, times: Times<'u>) -> Self {
         let xml = is_xml(bytes);
         Self {
-            format, utc, xml, current: if xml { State::Structure } else { State::Header }, next: State::Unexpected,
+            format, times, xml, current: if xml { State::Structure } else { State::Header }, next: State::Unexpected,
             header: Header { version: f64::NAN, ..Header::default() }, comments: Comments::default(),
         }
     }
@@ -212,7 +209,7 @@ impl<'u> Core<'u> {
             "MESSAGE_FOR" if self.format.root != "cdm" => return Ok(false),
             "CLASSIFICATION" | "CREATION_DATE" | "ORIGINATOR" | "MESSAGE_FOR" | "MESSAGE_ID" if t.kind != Kind::Entry => return Ok(true),
             "CLASSIFICATION" => self.header.classification = value(),
-            "CREATION_DATE" => self.header.creation_date = Some(read_date(t.content, Scale::Utc(self.utc))?),
+            "CREATION_DATE" => self.header.creation_date = Some(Clock::utc(self.times.utc).read(t.content)?),
             "ORIGINATOR" => self.header.originator = value(),
             "MESSAGE_FOR" => self.header.message_for = Some(uppercase(t.content)),
             "MESSAGE_ID" => self.header.message_id = value(),
@@ -290,24 +287,6 @@ pub fn read_value(t: &Token, standard: Unit) -> Outcome<f64> {
     let unit = t.unit.unwrap_or(standard);
     if !unit.same_dimension(&standard) { return Err(format!("wrong unit for {}", t.name)); }
     Ok(read_number(t.content)? * unit.scale)
-}
-
-pub fn read_time_system(name: &str) -> Outcome<&'static str> {
-    if OTHER_TIME_SYSTEMS.contains(&name) { return Err(format!("time system {name} is not supported")); }
-    TIME_SYSTEMS.into_iter().find(|s| *s == name).ok_or_else(|| format!("unknown time system {name}"))
-}
-
-/// The scale of one of [`TIME_SYSTEMS`].
-pub fn scale<'u>(system: &str, utc: &'u Utc) -> Scale<'u> {
-    match system {
-        "GPS" => Scale::Gps, "TAI" => Scale::Tai, "TCB" => Scale::Tcb, "TDB" => Scale::Tdb, "TCG" => Scale::Tcg, "TT" => Scale::Tt,
-        _ => Scale::Utc(utc),
-    }
-}
-
-pub fn read_date(text: &str, scale: Scale) -> Outcome<Epoch> {
-    let (date, from_utc) = DateTime::parse(text).ok_or_else(|| format!("wrong date {text}"))?;
-    Ok(scale.to_epoch_from(&date, from_utc))
 }
 
 /// What Java takes as a blank: unlike `is_ascii_whitespace`, also the vertical tab.

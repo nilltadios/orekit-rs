@@ -16,6 +16,7 @@ import org.orekit.data.*;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.geometry.fov.*;
+import org.orekit.models.earth.ITURP834AtmosphericRefraction;
 import org.orekit.models.earth.EarthStandardAtmosphereRefraction;
 import org.orekit.models.earth.GeoMagneticFieldFactory.FieldModel;
 import org.orekit.orbits.*;
@@ -340,6 +341,22 @@ public final class EventParity {
             GeodeticPoint p = w.station(); Bending air = air(w); TopocentricFrame topo = w.topo(p);
             return Both.of(w.between(-0.35, 0.8), -1, x -> new Both(h -> new GroundAtNightDetector(topo, sun, x, air.java).withDetectionSettings(w.s).withHandler(h), Measure.night(p, Target.SUN, x, air.rust)));
         });
+        KINDS.put("radio refraction", w -> {
+            GeodeticPoint p = w.station();
+            TopocentricFrame topo = w.topo(p);
+            double altitude = w.r.nextBoolean() ? p.getAltitude() : w.between(-400, 9000);
+            var model = new ITURP834AtmosphericRefraction(altitude);
+            Air air = Air.ituP834(altitude);
+            switch (w.r.nextInt(3)) {
+                case 0:
+                    return Both.of(w.between(-0.35, 0.8), -1, x -> new Both(h -> new GroundAtNightDetector(topo, sun, x, model).withDetectionSettings(w.s).withHandler(h), Measure.night(p, Target.SUN, x, air)));
+                case 1:
+                    double[][] mask = Stream.generate(() -> new double[] {w.between(-7, 7), w.between(-0.3, 0.6)}).limit(1 + w.r.nextInt(8)).toArray(double[][]::new);
+                    return new Both(h -> new ElevationDetector(topo).withElevationMask(new ElevationMask(Stream.of(mask).map(double[]::clone).toArray(double[][]::new))).withRefraction(model).withDetectionSettings(w.s).withHandler(h), Measure.elevation(p, mask, air));
+                default:
+                    return Both.of(w.between(-0.3, 0.8), 1, x -> new Both(h -> new ElevationDetector(topo).withConstantElevation(x).withRefraction(model).withDetectionSettings(w.s).withHandler(h), Measure.elevation(p, x, air)));
+            }
+        });
         KINDS.put("eclipse", w -> {
             boolean umbra = w.r.nextBoolean();
             int k = w.r.nextInt(4);
@@ -362,11 +379,42 @@ public final class EventParity {
                 return umbra ? d.withUmbra() : d.withPenumbra();
             }, Measure.eclipse(Target.SUN, Constants.SUN_RADIUS, RustEvents.Frame.MOON, r, f, umbra, x)));
         });
+        KINDS.put("planet eclipse", w -> {
+            RustBodyFrames.Center by = switch (w.r.nextInt(4)) {
+                case 0 -> RustBodyFrames.Center.VENUS;
+                case 1 -> RustBodyFrames.Center.MARS;
+                case 2 -> RustBodyFrames.Center.JUPITER;
+                default -> RustBodyFrames.Center.MERCURY;
+            };
+            double radius = switch (by) { case VENUS -> 6.052e6; case MARS -> 3.396e6; case JUPITER -> 7.1492e7; default -> 2.44e6; };
+            double f = w.r.nextBoolean() ? 0 : w.between(0, 0.1);
+            OneAxisEllipsoid body = new OneAxisEllipsoid(radius, f, BodyFramesParity.body(by).getBodyOrientedFrame());
+            boolean umbra = w.r.nextBoolean(), solar = w.r.nextBoolean();
+            double size = solar ? Constants.SUN_RADIUS : Constants.MOON_EQUATORIAL_RADIUS;
+            // Large margins also give crossings for the distant planets.
+            return Both.of(w.r.nextBoolean() ? 0 : -w.between(0, Math.PI), -1, x -> new Both(h -> {
+                EclipseDetector d = new EclipseDetector(solar ? sun : moon, size, body).withMargin(x).withDetectionSettings(w.s).withHandler(h);
+                return umbra ? d.withUmbra() : d.withPenumbra();
+            }, Measure.eclipse(solar ? Target.SUN : Target.MOON, size, by, radius, f, umbra, x)));
+        });
         KINDS.put("cylindrical shadow", w -> { double r = w.between(6.3e6, 6.5e6); return new Both(h -> new CylindricalShadowEclipseDetector(sun, r, w.s, h), Measure.cylindricalShadow(Target.SUN, r)); });
         KINDS.put("beta angle", w -> { Looked f = frame(w, true); return Both.of(w.angle(1.2), 1, x -> new Both(h -> new BetaAngleDetector(x, sun, f.java).withDetectionSettings(w.s).withHandler(h), Measure.beta(Target.SUN, f.rust, x))); });
         KINDS.put("alignment", w -> { Aim a = aim(w); double x = w.angle(3.1); return new Both(h -> new AlignmentDetector(w.s, a.java, x).withHandler(h), Measure.alignment(a.rust, x)); });
         KINDS.put("angular separation", w -> { Aim a = aim(w); GeodeticPoint p = w.station(); TopocentricFrame topo = w.topo(p);
             return Both.of(w.between(0.05, 2.5), 1, x -> new Both(h -> new AngularSeparationDetector(a.java, topo, x).withDetectionSettings(w.s).withHandler(h), Measure.separation(a.rust, Target.station(p), x))); });
+        KINDS.put("extreme separation", w -> {
+            Aim a = switch (w.r.nextInt(4)) {
+                case 0 -> new Aim(sun, Target.SUN);
+                case 1 -> new Aim(moon, Target.MOON);
+                case 2 -> new Aim(venus, Target.body(RustEphemeris.Body.VENUS));
+                default -> { GeodeticPoint p = w.station(); yield new Aim(w.topo(p), Target.station(p)); }
+            };
+            GeodeticPoint p = w.station();
+            Aim b = w.r.nextBoolean() ? new Aim(w.topo(p), Target.station(p)) :
+                    a.java == moon ? new Aim(sun, Target.SUN) : new Aim(moon, Target.MOON);
+            return new Both(h -> new ExtremumAngularSeparationDetector(w.s, h, (ExtendedPositionProvider) a.java, (ExtendedPositionProvider) b.java),
+                            Measure.separationRate(a.rust, b.rust));
+        });
         KINDS.put("separation from satellite", w -> { Aim a = aim(w), b = aim(w); return Both.of(w.between(0.05, 2.5), 1, x -> new Both(h -> new AngularSeparationFromSatelliteDetector(a.java, b.java, x).withDetectionSettings(w.s).withHandler(h), Measure.separationFromSatellite(a.rust, b.rust, x))); });
         KINDS.put("distance", w -> { Aim a = w.r.nextInt(4) == 0 ? aim(w) : other(w); return Both.of(Math.pow(10, w.between(5, 7.5)), 1, x -> new Both(h -> new RelativeDistanceDetector(a.java, x).withDetectionSettings(w.s).withHandler(h), Measure.distance(a.rust, x))); });
         KINDS.put("closest approach", w -> { Aim a = w.r.nextInt(3) == 0 ? aim(w) : other(w); return new Both(h -> new ExtremumApproachDetector(a.java).withDetectionSettings(w.s).withHandler(h), Measure.approach(a.rust)); });
@@ -382,6 +430,30 @@ public final class EventParity {
             Seeing see = seeing(w, p == null ? direction(w) : new Vector3D(w.angle(3), w.between(0.5, 1.57)), half, margin);
             org.orekit.frames.Frame f = p == null ? itrf : w.topo(p);
             return new Both(h -> new GroundFieldOfViewDetector(f, see.java).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, see.rust));
+        });
+        for (boolean ground : new boolean[] {false, true}) KINDS.put(ground ? "polygon from ground" : "polygon from satellite", w -> {
+            double size = w.between(0.02, 1.2), margin = w.angle(0.05);
+            SphericalPolygonsSet zone;
+            if (w.r.nextBoolean()) {
+                S2Point centre = TessellationParity.point(w.r);
+                var outer = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, centre, size, 6 + w.r.nextInt(6), 0.25));
+                var inner = new SphericalPolygonsSet(1e-10, TessellationParity.star(w.r, centre, size * w.between(0.1, 0.5), 5, 0.2));
+                zone = TessellationParity.combine(RustTessellation.Operation.DIFFERENCE, outer, inner);
+            } else {
+                zone = region(w, size);
+            }
+            var view = new PolygonalFieldOfView(zone, margin);
+            Field field = Field.polygon(zone, margin);
+            if (ground) {
+                GeodeticPoint p = w.r.nextInt(4) == 0 ? null : w.station();
+                org.orekit.frames.Frame frame = p == null ? itrf : w.topo(p);
+                return new Both(h -> new GroundFieldOfViewDetector(frame, view).withDetectionSettings(w.s).withHandler(h), Measure.seen(p, field));
+            }
+            Aim a = aim(w);
+            double radius = w.r.nextBoolean() ? 0 : w.between(0, a.java instanceof CelestialBody ? 5e6 : 1e3);
+            boolean fully = w.r.nextBoolean();
+            var trigger = fully ? VisibilityTrigger.VISIBLE_ONLY_WHEN_FULLY_IN_FOV : VisibilityTrigger.VISIBLE_AS_SOON_AS_PARTIALLY_IN_FOV;
+            return new Both(h -> new FieldOfViewDetector(a.java, radius, trigger, view).withDetectionSettings(w.s).withHandler(h), Measure.inView(a.rust, radius, fully, field));
         });
         KINDS.put("region below", w -> {
             SphericalPolygonsSet zone = region(w, w.between(0.02, 1.2));
@@ -415,6 +487,9 @@ public final class EventParity {
         });
         List<String> leaves = List.copyOf(KINDS.keySet());
         // for other years than the rest
+        for (String kind : List.of("adaptive apside", "adaptive periapsis", "adaptive apoapsis"))
+            KINDS.put(kind, w -> new Both(h -> new ApsideDetector(w.s, h), Measure.apside()));
+        KINDS.put("adaptive elevation", w -> KINDS.get("elevation").apply(w));
         KINDS.put("magnetic field", w -> {
             int model = w.r.nextInt(2);
             boolean low = w.r.nextBoolean();
@@ -459,7 +534,7 @@ public final class EventParity {
         while (true) { String name = names.get(w.r.nextInt(names.size())); if ((shifts(w.satellite.motion) || !name.equals("position angle")) && allowed(w.satellite, name)) return name; }
     }
     /** The port has the extrema of latitude and longitude in GCRF and TEME only. */
-    static boolean allowed(Satellite s, String name) { return s.in == null || s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude"); }
+    static boolean allowed(Satellite s, String name) { return s.in == null || !name.startsWith("adaptive ") && (s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude") && !name.equals("extreme separation")); }
     /** Whether Rust can shift states of this motion, which Orekit does with the accelerations of the models. */
     static boolean shifts(Motion m) { return m == Motion.TLE || m == Motion.KEPLER; }
     /** A shifted attitude is not ported. */
@@ -488,12 +563,12 @@ public final class EventParity {
         return TessellationParity.combine(hole ? RustTessellation.Operation.DIFFERENCE : RustTessellation.Operation.UNION, zone, other);
     }
 
-    /** The points of a footprint, or nothing if Orekit cannot make them. */
+    /** The points of a footprint, or nothing if Orekit cannot make them, or Hipparchus cannot intersect its meshes. */
     private static String sampled(SphericalPolygonsSet zone, double step) {
         try {
             var points = new org.orekit.models.earth.tessellation.EllipsoidTessellator(earth, new org.orekit.models.earth.tessellation.DivertedSingularityAiming(zone), 1).sample(zone, step, step);
             return points.stream().flatMap(List::stream).map(p -> p.getLatitude() + " " + p.getLongitude()).sorted().toList().toString();
-        } catch (OrekitException e) { return ""; }
+        } catch (OrekitException | NullPointerException e) { return ""; }
     }
 
     /** A detector with its answer to events. */
@@ -513,6 +588,27 @@ public final class EventParity {
         });
     }
 
+    /** Orekit can repeat a zero interval forever at an apside (F335). Keep the date to compare it too. */
+    static final class Stalled extends RuntimeException {
+        final AbsoluteDate date;
+        Stalled(AbsoluteDate date) { this.date = date; }
+    }
+
+    static AdaptableInterval watched(AdaptableInterval interval) {
+        return new AdaptableInterval() {
+            AbsoluteDate last;
+            int repeated;
+            public double currentInterval(SpacecraftState state, boolean forward) {
+                double dt = interval.currentInterval(state, forward);
+                AbsoluteDate date = state.getDate();
+                repeated = dt == 0 && date.equals(last) ? repeated + 1 : 0;
+                if (repeated == 100) throw new Stalled(date);
+                last = date;
+                return dt;
+            }
+        };
+    }
+
     static Result java(Case c) {
         List<Event> log = new ArrayList<>();
         boolean[] stopped = {false};
@@ -522,6 +618,8 @@ public final class EventParity {
             AbsoluteDate end = p.propagate(c.from, c.to).getDate();
             if (stopped[0]) log.add(new Event(0, log.getLast().detector(), end, Change.STOPPED));
             return new Result(log, null);
+        } catch (Stalled e) {
+            return new Result(List.of(new Event(0, 0, e.date, Change.FAILED)), "repeated zero interval");
         } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException e) { if (ONE >= 0) e.printStackTrace(System.out); return new Result(List.of(new Event(0, 0, null, Change.FAILED)), e.getMessage()); }
     }
 
@@ -552,7 +650,7 @@ public final class EventParity {
         try { got = settle(rust(t, c)); } catch (IllegalArgumentException e) { got = null; }
         List<Event> events = settle(want.events);
         boolean failed = !events.isEmpty() && events.getFirst().change() == Change.FAILED;
-        boolean same = got != null && got.size() == events.size() && (failed ? got.getFirst().change() == Change.FAILED : got.equals(events));
+        boolean same = got != null && got.size() == events.size() && (failed && events.getFirst().date() == null ? got.getFirst().change() == Change.FAILED : got.equals(events));
         synchronized (n) {
             n.cases++; n.events += failed ? 0 : events.size();
             if (failed) n.failed++;
@@ -615,6 +713,33 @@ public final class EventParity {
             double share = 0.02 + 0.3 * r.nextDouble();
             java = new PeriodBasedAdaptableInterval(share, maxCheck * 3);
             rust = Interval.period(share, maxCheck * 3);
+        }
+        if (kind.startsWith("adaptive ")) {
+            switch (kind) {
+                case "adaptive apside" -> {
+                    java = ApsideDetectionAdaptableIntervalFactory.getApsideDetectionAdaptableInterval();
+                    rust = Interval.apside();
+                }
+                case "adaptive periapsis" -> {
+                    java = ApsideDetectionAdaptableIntervalFactory.getPeriapsisDetectionAdaptableInterval();
+                    rust = Interval.periapsis();
+                }
+                case "adaptive apoapsis" -> {
+                    java = ApsideDetectionAdaptableIntervalFactory.getApoapsisDetectionAdaptableInterval();
+                    rust = Interval.apoapsis();
+                }
+                default -> {
+                    GeodeticPoint p = new GeodeticPoint(r.nextDouble(-1.57, 1.57), r.nextDouble(-3.14, 3.14), r.nextDouble(-100, 5000));
+                    double lower = r.nextDouble(-0.5, 0), upper = r.nextDouble(0, 1.3), fine = r.nextDouble(10, 180);
+                    java = ElevationDetectionAdaptableIntervalFactory.getAdaptableInterval(new TopocentricFrame(earth, p, "station"), lower, upper, fine);
+                    rust = Interval.elevation(p, lower, upper, fine);
+                }
+            }
+            if (!kind.equals("adaptive elevation")) java = watched(java);
+            if (r.nextBoolean()) {
+                java = AdaptableInterval.of(maxCheck, java);
+                rust = Interval.of(maxCheck, rust);
+            }
         }
         World w = new World(r, s, others, others.stream().map(o -> o.java(new FrameAlignedProvider(o.frame()))).toList(), from, to, new EventDetectionSettings(java, threshold, 100), rust);
         return new Asked(kind, w, KINDS.get(kind).apply(w), r.nextInt(3) > 0 ? Response.CONTINUE : Response.values()[1 + r.nextInt(3)]);
@@ -705,6 +830,178 @@ public final class EventParity {
         moonFixed = moon.getBodyOrientedFrame();
     }
 
+    /** Send occurrences to the actual Orekit handlers and compare their effects with the list returned on the Rust side. */
+    static long handlers(int cases, long series) {
+        var initial = new SpacecraftState(new KeplerianOrbit(7e6, 0.01, 0.7, 0.1, 0.2, 0.3, PositionAngleType.MEAN, gcrf, epoch, MU));
+        long bad = 0;
+        for (int i = 0; i < cases; ++i) {
+            SplittableRandom r = new SplittableRandom(series + 71_051L * i);
+            int start = i % 10 == 0 ? Integer.MAX_VALUE : r.nextInt();
+            var count = new CountAndContinue(start);
+            var rising = new CountingHandler(start, Action.CONTINUE) {
+                @Override protected boolean doesCount(SpacecraftState s, EventDetector d, boolean up) { return up; }
+            };
+            var record = new RecordAndContinue();
+            var last = new RecallLastOccurrence(record);
+            var all = new EventMultipleHandler().addHandler(count).addHandler(rising).addHandler(last);
+            List<Response> handlers = new ArrayList<>();
+            for (int k = r.nextInt(6); k > 0; --k) {
+                Response response = Response.values()[r.nextInt(5)];
+                handlers.add(response);
+                all.addHandler(switch (response) {
+                    case STOP -> new StopOnEvent();
+                    case STOP_ON_INCREASING -> new StopOnIncreasing();
+                    case STOP_ON_DECREASING -> new StopOnDecreasing();
+                    case RESTART -> new ResetDerivativesOnEvent();
+                    default -> new ContinueOnEvent();
+                });
+            }
+            var logger = new EventsLogger();
+            EventDetector raw = new ApsideDetector(EventDetectionSettings.getDefaultEventDetectionSettings(), all);
+            EventDetector d = logger.monitorDetector(raw);
+            boolean forward = r.nextBoolean();
+            AbsoluteDate target = epoch.shiftedBy(forward ? 3600 : -3600);
+            d.init(initial, target);
+            var events = new ArrayList<Event>();
+            var actions = new ArrayList<Action>();
+            for (int k = 0, n = r.nextInt(9); k < n; ++k) {
+                boolean up = r.nextBoolean();
+                var state = initial.shiftedBy((forward ? 1 : -1) * (k + r.nextDouble()));
+                actions.add(d.getHandler().eventOccurred(state, d, up));
+                events.add(new Event(0, 0, state.getDate(), up ? Change.INCREASING : Change.DECREASING));
+                if (actions.getLast() == Action.STOP) { events.add(new Event(0, 0, state.getDate().shiftedBy(1e-9), Change.STOPPED)); break; }
+            }
+            var got = RustEvents.log(events, 0, 0, start, handlers);
+            var logged = logger.getLoggedEvents();
+            var recorded = record.getEvents();
+            AbsoluteDate recalled = got.last() != null ? got.last() : forward ? AbsoluteDate.PAST_INFINITY : AbsoluteDate.FUTURE_INFINITY;
+            boolean same = count.getCount() == got.count() && rising.getCount() == got.increasing() && last.getLastOccurrence().equals(recalled)
+                && recorded.size() == got.events().size() && logged.size() == recorded.size() && actions.size() == recorded.size();
+            for (int k = 0; same && k < recorded.size(); k++) {
+                var event = got.events().get(k);
+                boolean up = event.change() == Change.INCREASING;
+                Action action = switch (got.response()) {
+                    case STOP -> Action.STOP;
+                    case CONTINUE -> Action.CONTINUE;
+                    case STOP_ON_INCREASING -> up ? Action.STOP : Action.CONTINUE;
+                    case STOP_ON_DECREASING -> up ? Action.CONTINUE : Action.STOP;
+                    case STOP_INCREASING_ELSE_RESTART -> up ? Action.STOP : Action.RESET_DERIVATIVES;
+                    case STOP_DECREASING_ELSE_RESTART -> up ? Action.RESET_DERIVATIVES : Action.STOP;
+                    case RESTART -> Action.RESET_DERIVATIVES;
+                };
+                same = event.satellite() == 0 && event.detector() == 0 && recorded.get(k).getState().getDate().equals(event.date())
+                    && recorded.get(k).isIncreasing() == up && logged.get(k).getDate().equals(event.date()) && logged.get(k).isIncreasing() == up
+                    && logged.get(k).getEventDetector() == raw && logged.get(k).getAction() == action && actions.get(k) == action;
+            }
+            if (!same && bad++ == 0) System.out.println("first handler difference at " + i + " " + handlers + " " + got);
+        }
+        System.out.printf("%s handlers: %,d cases, %,d differ%n", bad == 0 ? "PASS" : "FAIL", cases, bad);
+        return bad;
+    }
+
+    /** A beacon almost opposite the satellite, where the angle comes from the cross product. */
+    static Asked opposite(Satellite s, AbsoluteDate from, AbsoluteDate to) {
+        var point = earth.transform(s.orbit.getPosition(), gcrf, from);
+        var station = new GeodeticPoint(point.getLatitude(), point.getLongitude(), 0);
+        var beacon = new GeodeticPoint(-point.getLatitude(), point.getLongitude() + Math.PI + 0.001, 0);
+        var settings = new EventDetectionSettings(300, 1e-6, 100);
+        var w = new World(null, s, List.of(), List.of(), from, to, settings, Interval.constant(300));
+        var both = new Both(h -> new ExtremumAngularSeparationDetector(settings, h, w.topo(beacon), w.topo(station)),
+                            Measure.separationRate(Target.station(beacon), Target.station(station)));
+        return new Asked("extreme separation", w, both, Response.CONTINUE);
+    }
+
+    /** A short interval starting at a check. The shift by the threshold rounds up to the next attosecond. */
+    static void closeDates(Tools t, Count n) throws Exception {
+        var s = satellite(new SplittableRandom(17), Motion.KEPLER, null, epoch);
+        double threshold = 1.0000000000006e-6;
+        var settings = new EventDetectionSettings(300, threshold, 100);
+        for (int direction : new int[] {-1, 1}) {
+            var end = epoch.shiftedBy(direction * 600);
+            var w = new World(null, s, List.of(), List.of(), epoch, end, settings, Interval.constant(300));
+            var first = epoch.shiftedBy(direction * 300);
+            var date = new Both(h -> new SingleDateDetector(new SingleDateEventFunction(first), settings, h), Measure.date(first));
+            var at = new Asked("date", w, date, Response.CONTINUE);
+            // A decreasing event at the same instant as two others.
+            var reverse = new Both(h -> new NegateDetector(date.java.apply(h)).withHandler(h).withDetectionSettings(settings), date.rust.not());
+            var stop = new Asked("not date", w, reverse, Response.STOP);
+            for (var all : List.of(List.of(at, stop, at), List.of(at, at, stop), List.of(at, stop, at, at))) {
+                check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), all, epoch, end), n, "tied dates");
+            }
+            // The function touches zero at the first date and crosses twice between checks.
+            if (direction == 1) for (double dt : new double[] {0.1, 1e-5, threshold, 1.8 * threshold, 12.3, 113.00001, 234.5}) {
+                var exit = first.shiftedBy(dt);
+                var next = exit.shiftedBy(12);
+                var back = exit.shiftedBy(25);
+                var later = new Asked("date", w, new Both(h -> new SingleDateDetector(new SingleDateEventFunction(next), settings, h), Measure.date(next)), Response.CONTINUE);
+                var touch = new Both(h -> BooleanDetector.orCombine(reverse.java.apply(h), new TimeIntervalDetector(settings, h, TimeInterval.of(first, exit)), new SingleDateDetector(new SingleDateEventFunction(back), settings, h)).withHandler(h).withDetectionSettings(settings),
+                                     Measure.or(reverse.rust, Measure.between(first, exit), Measure.date(back)));
+                var then = new Asked("or", w, touch, Response.CONTINUE);
+                for (var all : List.of(List.of(at, then, later), List.of(then, at, later), List.of(at, at, then, later))) {
+                    check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), all, epoch, end), n, "touch before " + dt);
+                }
+            }
+            for (double width : new double[] {threshold, 2 * threshold, 300}) {
+                var second = first.shiftedBy(direction * width);
+                var a = direction > 0 ? first : second;
+                var b = direction > 0 ? second : first;
+                var interval = new Both(h -> new TimeIntervalDetector(settings, h, TimeInterval.of(a, b)), Measure.between(a, b));
+                var between = new Asked("time interval", w, interval, Response.CONTINUE);
+                for (var all : List.of(List.of(between), List.of(at, between), List.of(between, at), List.of(at, at, between))) {
+                    check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), all, epoch, end), n, "interval of " + width);
+                }
+            }
+        }
+    }
+
+    /** The decreasing crossing is half a microsecond before the first check. An increasing filter must hide it. */
+    static void justBeforeCheck(Tools t, Count n) throws Exception {
+        var s = satellite(new SplittableRandom(7), Motion.KEPLER, null, epoch);
+        var end = epoch.shiftedBy(600);
+        var a = epoch.shiftedBy(-100);
+        var b = epoch.shiftedBy(300 - 5e-7);
+        var settings = new EventDetectionSettings(300, 1e-8, 100);
+        var w = new World(null, s, List.of(), List.of(), epoch, end, settings, Interval.constant(300));
+        var both = new Both(h -> new EventSlopeFilter<>(settings, new TimeIntervalDetector(settings, h, TimeInterval.of(a, b)),
+                            FilterType.TRIGGER_ONLY_INCREASING_EVENTS), Measure.between(a, b).only(true));
+        var asked = new Asked("one direction", w, both, Response.CONTINUE);
+        check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), List.of(asked), epoch, end), n, "just before first check");
+    }
+
+    /** Compare switching functions and intervals directly, even when the function never changes sign. */
+    static long samples(Tools t, String kind, int cases, long series) {
+        int count = kind.equals("extreme separation") ? cases + 1 : cases;
+        long bad = IntStream.range(0, count).parallel().filter(i -> {
+            SplittableRandom r = new SplittableRandom(1_000_003L * kind.hashCode() + i + 1_000_000_007L * series);
+            Satellite s = satellite(r, Motion.values()[r.nextInt(4)], null, epoch);
+            var others = List.of(satellite(r, Motion.KEPLER, s, epoch));
+            AbsoluteDate from = epoch.shiftedBy(86400 * r.nextDouble()), to = from.shiftedBy(r.nextBoolean() ? 86400 : -86400);
+            Asked a;
+            if (i == cases) {
+                s = new Satellite(Motion.KEPLER, null, new KeplerianOrbit(7e6, 0.01, 0.1, 0, 0, 0, PositionAngleType.MEAN, gcrf, from, MU));
+                a = opposite(s, from, to);
+            } else a = asked(r, s, others, from, to, kind);
+            try (Arena arena = Arena.ofConfined(); Models m = Models.of(t.ctx, arena, List.of(s)); Models o = Models.of(t.ctx, arena, others)) {
+                Scene scene = new Scene(t.ctx, earth, t.planets).with(o.fleet);
+                double[] got = RustEvents.sample(scene, m.fleet, List.of(a.rust()), from, to);
+                double[] want;
+                try {
+                    SpacecraftState state = s.java(new FrameAlignedProvider(s.frame())).propagate(from);
+                    EventDetector d = a.both.java.apply(new ContinueOnEvent());
+                    d.init(state, to);
+                    want = new double[] {d.g(state), d.getMaxCheckInterval().currentInterval(state, to.isAfter(from))};
+                } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | org.hipparchus.exception.MathRuntimeException ex) {
+                    want = null;
+                }
+                if (Arrays.equals(want, got)) return false;
+                if (i < 100 || VERBOSE) System.err.println(kind + " " + i + " " + s.motion + " Java " + Arrays.toString(want) + " Rust " + Arrays.toString(got));
+                return true;
+            } catch (Exception ex) { throw new IllegalStateException(kind + " " + i, ex); }
+        }).count();
+        System.out.printf("%s %s: %,d samples, %,d differ%n", bad == 0 ? "PASS" : "FAIL", kind, count, bad);
+        return bad;
+    }
+
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 250;
         String only = args.length > 1 ? args[1] : "";
@@ -713,12 +1010,16 @@ public final class EventParity {
         frames();
         epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, TimeScalesFactory.getUTC());
         try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
+            EnumSet.allOf(RustEphemeris.Body.class), epoch.shiftedBy(-5 * 86400), epoch.shiftedBy(5 * 86400))) {
             Tools t = new Tools(ctx, planets, magnetic());
             if (Stream.of(only.split(",", -1)).anyMatch("drivers"::startsWith)) bad += drivers(ctx, 40 * cases);
+            if (Stream.of(only.split(",", -1)).anyMatch("handlers"::startsWith)) bad += handlers(cases, series);
             for (String kind : KINDS.keySet()) {
                 if (Stream.of(only.split(",", -1)).noneMatch(kind::startsWith)) continue;
+                if (Boolean.getBoolean("samples") || args.length > 3 && args[3].equals("samples")) { bad += samples(t, kind, cases, series); continue; }
                 Count n = new Count();
+                if (kind.equals("time interval") && ONE < 0) closeDates(t, n);
+                if (kind.equals("one direction") && ONE < 0) justBeforeCheck(t, n);
                 long began = System.nanoTime();
                 IntStream.range(ONE < 0 ? 0 : ONE, ONE < 0 ? cases : ONE + 1).parallel().forEach(i -> {
                     long seed = 1_000_003L * kind.hashCode() + i + 1_000_000_007L * series;

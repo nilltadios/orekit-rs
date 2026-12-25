@@ -96,6 +96,16 @@ fn follow<'a>(free: &'a Free<'a>, job: &Job, [min, max]: [f64; 2], mode: i32, pa
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings, free: &FreeOf, job: &Job, mode: i32, count: usize, parameters: *const i32, dates: usize,
         epochs: *const Epoch, out: *mut f64, watcher: Option<&Watcher>, rows: &mut *mut EventRow, found: &mut i64) -> i32 {
+    unsafe { orekit_rs_free_propagate_limited(ctx, set, free, job, mode, count, parameters, dates, epochs, out, watcher, rows, found, 0) }
+}
+
+/// Like `orekit_rs_free_propagate`, with an optional limit on consecutive zeros of a detector.
+/// # Safety
+/// The same arguments and requirements as for `orekit_rs_free_propagate`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &Settings, free: &FreeOf, job: &Job, mode: i32, count: usize, parameters: *const i32, dates: usize,
+        epochs: *const Epoch, out: *mut f64, watcher: Option<&Watcher>, rows: &mut *mut EventRow, found: &mut i64, zero_limit: usize) -> i32 {
     let codes = unsafe { slice::from_raw_parts(parameters, count) };
     let parameters: Option<Vec<Parameter>> = codes.iter().map(|&p| Some(match p {
         0 => Parameter::CentralAttraction,
@@ -127,7 +137,10 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
     let width = 7 + match mode { 0 => 0, 1 => 36 + 6 * count, _ => 42 };
     let out = unsafe { slice::from_raw_parts_mut(out, width * dates + width + 8) };
     let mut run = |watching: Option<&mut _>| follow(&free, job, [set.min_step, set.max_step], mode, &parameters, wanted, out, width, watching);
-    let outcome = match &watched { None => run(None), Some(watched) => watched.follow(0, job.start, run) };
+    let outcome = match &watched { None => run(None), Some(watched) => watched.follow(0, job.start, |mut w| {
+        if zero_limit != 0 && let Some(w) = &mut w { w.limit_zeros(zero_limit); }
+        run(w)
+    }) };
     if let Some(watched) = watched { *rows = hand_over(watched.rows.into_inner().unwrap(), found); }
     match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(_) => 1 }
 }

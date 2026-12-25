@@ -1,16 +1,19 @@
 //! Attitude comprehensive messages: attitudes and covariances of one object as tables, its manoeuvres, and how its attitude was found.
-use super::block::{choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type};
+use super::aem::outer;
+use super::block::{choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type, Value};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::names::FrameName;
 use super::ocm::{names, Field, History};
 use super::odm::User;
+use super::times::{Counter, Times};
 use super::token::*;
 use super::turn::{from_angles, Motion, Order, Series};
 use crate::units::Unit;
 use super::write::{push_value, Writer};
 use super::Header;
 use crate::math::{Rotation, Vector3};
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 
 #[derive(Clone, Debug)]
 pub struct Acm {
@@ -103,8 +106,8 @@ struct Reader<'u> {
     metadata: Option<Block>,
     /// Attitudes and covariances.
     histories: [Vec<History>; TABLES],
-    /// The one that is being read, with its place in `histories` and what is in its lines, once that is known.
-    open: Option<(usize, History, Vec<Field>)>,
+    /// Those that are being read, with what is in their lines, once that is known.
+    open: [Option<(History, Vec<Field>)>; TABLES],
     maneuvers: Vec<Block>,
     maneuver: Option<Block>,
     physical: Option<Block>,
@@ -115,24 +118,27 @@ struct Reader<'u> {
 }
 
 impl Acm {
-    /// Orekit drops parts without end, those that are there twice, and columns that are too many; it reads a manoeuvre
-    /// without MAN_BEGIN_TIME as if that were 0, and missing moments of inertia as 0. Here these are errors.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    /// As in Orekit, parts without end and columns that are too many are left out, of parts that can be there only once the last
+    /// one counts, attitudes with two ends are there twice, and MAN_BEGIN_TIME and moments of inertia that are missing are 0.
+    /// Keys after the first line of a table that change its columns are an error.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, histories: Default::default(), open: None, maneuvers: Vec::new(), maneuver: None,
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, histories: Default::default(), open: Default::default(), maneuvers: Vec::new(), maneuver: None,
             physical: None, determination: None, sensors: Vec::new(), sensor: None, user: None,
         };
         r.read(bytes)?;
-        if r.open.is_some() || r.maneuver.is_some() || r.sensor.is_some() { return Err("the last segment is incomplete".into()); }
         let metadata = r.metadata.take().ok_or("message without data")?;
         let [attitudes, covariances] = r.histories;
         for h in &attitudes { attitude_units(&h.metadata)?; }
         for h in &covariances { h.metadata.require(&["COV_TYPE"])?; }
-        if let Some(p) = &r.physical {
+        if let Some(p) = &mut r.physical {
             if p.frame("CP_REF_FRAME").is_some() { p.require(&["CP"])?; }
-            if INERTIA.iter().any(|k| p.get(k).is_some()) { p.require(&INERTIA).map_err(|e| format!("{e}: moments of inertia would be made up"))?; }
+            if INERTIA.iter().any(|k| p.get(k).is_some()) { for k in INERTIA { if p.get(k).is_none() { p.set(k, Value::Number(0.0)); } } }
         }
-        for m in &r.maneuvers { check_maneuver(m)?; }
+        for m in &mut r.maneuvers {
+            if m.get("MAN_BEGIN_TIME").is_none() { m.set("MAN_BEGIN_TIME", Value::Number(0.0)); }
+            check_maneuver(m)?;
+        }
         if let Some(d) = &r.determination { check_determination(d, &r.sensors)?; }
         let motions = attitudes.iter().map(motions).collect();
         Ok(Self {
@@ -143,7 +149,10 @@ impl Acm {
 
     /// Attitude of the object as Orekit computes it: that of the last line before the date, turned on with its rate. Without
     /// rates the result is NaN. Fails if Orekit cannot convert some attitude; None outside of the dates.
-    pub fn attitude(&self, date: Epoch) -> Result<Option<Motion>, String> {
+    pub fn attitude(&self, date: Epoch) -> Result<Option<Motion>, String> { self.used(date).and_then(|i| self.attitude_of(i, date)) }
+
+    /// The number of the block from which the attitude is taken at a date.
+    pub fn used(&self, date: Epoch) -> Result<usize, String> {
         let mut found: Option<(Epoch, usize)> = None;
         for (i, series) in self.motions.iter().enumerate() {
             let start = *series.as_ref().ok_or("some attitudes cannot be converted")?.epochs.first().ok_or("no attitudes")?;
@@ -151,12 +160,19 @@ impl Acm {
             let better = |old: Epoch| match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new };
             if found.is_none_or(|(old, _)| better(old)) { found = Some((start, i)); }
         }
-        let i = found.ok_or("no attitudes")?.1;
-        let (Some(series), m) = (&self.motions[i], &self.attitudes[i].metadata) else { return Err("no attitudes".into()) };
-        let motion = series.at(date, 1, rate_type(m) != "NONE")?;
-        let known = m.frame("REF_FRAME_B").is_some_and(|f| f.kind == Spacecraft);
+        found.map(|f| f.1).ok_or_else(|| "no attitudes".into())
+    }
+
+    /// The attitude at a date from one block alone.
+    pub fn attitude_of(&self, i: usize, date: Epoch) -> Result<Option<Motion>, String> {
+        let (Some(Some(series)), Some(block)) = (self.motions.get(i), self.attitudes.get(i)) else { return Err("no attitudes".into()) };
+        let motion = series.at(date, 1, rate_type(&block.metadata) != "NONE")?;
+        let known = block.metadata.frame("REF_FRAME_B").is_some_and(|f| f.kind == Spacecraft);
         Ok(motion.map(|m| if known { m } else { m.revert() }))
     }
+
+    /// The frame from which the rotations of block `i` go to the satellite.
+    pub fn outer(&self, i: usize) -> Option<&FrameName> { outer(&self.attitudes.get(i)?.metadata) }
 
     /// The attitudes of block `i` in the order of the message; None if Orekit cannot convert some of them.
     pub fn motions(&self, i: usize) -> Option<&Series> { self.motions.get(i)?.as_ref() }
@@ -177,7 +193,7 @@ impl Message for Acm {
         let m = &self.metadata;
         let rows: usize = self.attitudes.iter().chain(&self.covariances).map(|h| h.epochs.len()).sum();
         out.start(&FORMAT, 33, 6000 + 150 * rows, &self.header)?;
-        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), m.date("EPOCH_TZERO"));
+        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), m.date("EPOCH_TZERO"), Counter::PLAIN)?;
         out.enter("segment", "");
         out.enter("metadata", "META");
         out.comments(m.comments());
@@ -197,6 +213,7 @@ impl Message for Acm {
             write_history(out, h, ["att", "ATT", "attLine"], &attitude_units(m)?, |name| name != "EULER_ROT_SEQ" || m.text("ATT_TYPE") == Some("EULER_ANGLES"));
         }
         if let Some(p) = &self.physical {
+            if INERTIA.iter().any(|k| p.get(k).is_some()) { p.require(&INERTIA)?; }
             out.enter("phys", "PHYS");
             out.block(p, |_| true);
             out.exit();
@@ -319,7 +336,7 @@ fn motions(h: &History) -> Option<Series> {
 impl<'u> Reader<'u> {
     fn context(&self) -> Context<'u> {
         let m = self.metadata.as_ref();
-        Context { utc: self.core.utc, system: m.and_then(|m| m.text("TIME_SYSTEM")).and_then(|s| read_time_system(s).ok()), origin: m.and_then(|m| m.date("EPOCH_TZERO")) }
+        Context { times: self.core.times, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: Counter::PLAIN, known: true }
     }
 
     fn between(&mut self, t: &Token) -> Outcome<bool> {
@@ -329,40 +346,38 @@ impl<'u> Reader<'u> {
     }
 
     fn start(&mut self, part: usize) -> Outcome {
-        let twice = match part { PHYS => self.physical.is_some(), AD => self.determination.is_some(), USER => self.user.is_some(), _ => false };
-        if twice || self.open.is_some() || self.maneuver.is_some() { return Err(format!("a part before {} would be lost", PARTS[part])); }
         match part {
             MAN => self.maneuver = Some(Block::new(&MANEUVER)),
             PHYS => self.physical = Some(Block::new(&PHYSICAL)),
-            AD => self.determination = Some(Block::new(&DETERMINATION)),
+            AD => (self.determination, self.sensors) = (Some(Block::new(&DETERMINATION)), Vec::new()),
             USER => self.user = Some(User::default()),
-            _ => self.open = Some((part, History::new(Block::new([&ATTITUDE, &COVARIANCE][part])), Vec::new())),
+            _ => self.open[part] = Some((History::new(Block::new([&ATTITUDE, &COVARIANCE][part])), Vec::new())),
         }
         self.core.next = State::Own(part as u8);
         Ok(())
     }
 
     fn stop(&mut self, part: usize) -> Outcome {
-        const NO_START: &str = "end of data without start";
+        const NO_START: &str = "a block ends that has not begun";
         if part < TABLES {
-            let (open, history, _) = self.open.take().filter(|o| o.0 == part).ok_or(NO_START)?;
-            self.histories[open].push(history);
+            let again = || self.histories[part].last().filter(|_| part == 0).cloned();
+            let history = self.open[part].take().map(|o| o.0).or_else(again).ok_or(NO_START)?;
+            self.histories[part].push(history);
         }
         if part == MAN { self.maneuvers.push(self.maneuver.take().ok_or(NO_START)?); }
         self.core.next = State::Structure;
         Ok(())
     }
 
-    fn history(&mut self, t: &Token) -> Outcome<bool> {
+    fn history(&mut self, part: usize, t: &Token) -> Outcome<bool> {
         let context = self.context();
-        let (part, history, fields) = self.open.as_mut().ok_or("no table is open")?;
-        if !t.name.is_empty() && t.name != LINES[*part] {
+        let (history, fields) = self.open[part].as_mut().ok_or("no table is open")?;
+        if !t.name.is_empty() && t.name != LINES[part] {
             if history.metadata.table.position(t.name).is_none() && t.name != "COMMENT" { return Ok(false); }
-            if !history.epochs.is_empty() { return Err(format!("{} after the first line of data is not supported", t.name)); }
-            return history.metadata.take(t, &context);
+            return history.take(t, &context, &["ATT_TYPE", "RATE_TYPE", "COV_TYPE"]);
         }
         if history.epochs.is_empty() {
-            let units = if *part == 0 { attitude_units(&history.metadata)? } else {
+            let units = if part == 0 { attitude_units(&history.metadata)? } else {
                 units(&COVARIANCE_TYPES, history.metadata.text("COV_TYPE").ok_or("COV_TYPE is missing")?).to_vec()
             };
             *fields = vec![Field::Date];
@@ -371,8 +386,10 @@ impl<'u> Reader<'u> {
             self.core.next = State::Own(BETWEEN);
         }
         if matches!(t.kind, Kind::Start | Kind::Stop) { return Ok(true); }
-        if words(t.content).count() > fields.len() { return Err("columns would be lost".into()); }
-        history.push(t.content, fields, &context)?;
+        // further columns are not looked at
+        let line = t.content.trim_start_matches(|c| c <= ' ');
+        let end = words(line).nth(fields.len()).map_or(line.len(), |w| w.as_ptr() as usize - line.as_ptr() as usize);
+        history.push(&line[..end], fields, &context)?;
         Ok(true)
     }
 
@@ -380,7 +397,6 @@ impl<'u> Reader<'u> {
         self.core.next = State::Own(if self.sensor.is_some() { IN_SENSOR } else { BETWEEN });
         if t.name == "SENSOR" {
             if t.kind == Kind::Start {
-                if self.sensor.is_some() { return Err("a sensor would be lost".into()); }
                 self.sensor = Some(Block::new(&SENSOR));
             }
             self.core.next = State::Own(if t.kind == Kind::Start { IN_SENSOR } else { BETWEEN });
@@ -443,7 +459,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn own(&mut self, n: u8, t: &Token) -> Outcome<bool> {
         if n == BETWEEN { return self.between(t); }
         let part = n as usize;
-        if part < TABLES { return self.history(t); }
+        if part < TABLES { return self.history(part, t); }
         self.core.next = State::Own(BETWEEN);
         if t.kind == Kind::Raw {
             if part == AD && self.sensor.is_some() { self.core.next = State::Own(IN_SENSOR); }

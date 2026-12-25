@@ -23,6 +23,9 @@ public final class RustManeuvers {
 
     /** An attitude law; its number is explained in src/ffi/maneuvers.rs. */
     public record Law(int id, Rotation rotation) {
+        /** The attitude of the satellite, which its {@link RustGuidance} gives. */
+        public static final Law SATELLITE = new Law(-1, Rotation.IDENTITY);
+
         /**
          * The counterpart of an Orekit law: FrameAlignedProvider with a frame that does not turn, LofOffset with a LOFType,
          * NadirPointing or BodyCenterPointing. The last two take the size of the Earth from the settings of the propagation.

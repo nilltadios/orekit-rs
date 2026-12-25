@@ -1,0 +1,125 @@
+//! The time systems of messages.
+use super::token::{read_number, Outcome};
+use crate::frames::Earth;
+use crate::time::{DateTime, Epoch, Scale, TimeOffset, Utc};
+
+/// What the dates of messages need. For the usual time systems the leap seconds are enough: a `&Utc` can stand for this.
+#[derive(Clone, Copy)]
+pub struct Times<'u> {
+    pub utc: &'u Utc,
+    /// For dates in UT1 and GMST. As in Orekit, it is to have tides.
+    pub earth: Option<&'u Earth>,
+    /// The date of the mission from which MET, MRT and SCLK count, and every date that is given as a number of seconds. OCM and ACM have their own one, and TDM and CDM none.
+    pub mission: Option<Epoch>,
+}
+
+impl<'u> From<&'u Utc> for Times<'u> {
+    fn from(utc: &'u Utc) -> Self { Self { utc, earth: None, mission: None } }
+}
+
+impl<'u> From<&'u Earth> for Times<'u> {
+    fn from(earth: &'u Earth) -> Self { Self { utc: &earth.utc, earth: Some(earth), mission: None } }
+}
+
+const NAMES: [&str; 12] = ["UTC", "TAI", "GPS", "TT", "TDB", "TCB", "TCG", "UT1", "GMST", "MET", "MRT", "SCLK"];
+
+pub fn read_time_system(name: &str) -> Outcome<&'static str> { NAMES.into_iter().find(|s| *s == name).ok_or_else(|| format!("unknown time system {name}")) }
+
+/// The clock of a satellite: what it shows at a date, and how fast it runs besides one second per second.
+#[derive(Clone, Copy)]
+pub struct Counter { pub start: f64, pub drift: f64 }
+
+impl Counter {
+    /// One that shows the seconds since its origin.
+    pub const PLAIN: Self = Self { start: 0.0, drift: 0.0 };
+}
+
+/// Reads and writes dates in one time system.
+#[derive(Clone, Copy)]
+pub struct Clock<'u> { scale: TimeScale<'u>, origin: Option<Epoch> }
+
+#[derive(Clone, Copy)]
+enum TimeScale<'u> {
+    Known(Scale<'u>),
+    Ut1(&'u Earth),
+    Gmst(&'u Earth),
+    /// It shows UTC at its origin, together with its count.
+    Satellite { utc: &'u Utc, origin: Epoch, counter: Counter },
+}
+
+impl<'u> Times<'u> {
+    /// The clock of a time system by its name. `origin` is the date from which it counts, and `counter` what SCLK shows there.
+    pub fn clock(&self, system: &str, origin: Option<Epoch>, counter: Counter) -> Outcome<Clock<'u>> {
+        let earth = || self.earth.ok_or_else(|| format!("dates in {system} need Earth orientation data"));
+        let satellite = |counter| match origin {
+            Some(origin) => Ok(TimeScale::Satellite { utc: self.utc, origin, counter }),
+            None => Err(format!("dates in {system} need the date from which it counts")),
+        };
+        let scale = match system {
+            "UT1" => TimeScale::Ut1(earth()?),
+            "GMST" => TimeScale::Gmst(earth()?),
+            "SCLK" => satellite(counter)?,
+            "MET" | "MRT" => satellite(Counter::PLAIN)?,
+            "GPS" => TimeScale::Known(Scale::Gps),
+            "TAI" => TimeScale::Known(Scale::Tai),
+            "TCB" => TimeScale::Known(Scale::Tcb),
+            "TDB" => TimeScale::Known(Scale::Tdb),
+            "TCG" => TimeScale::Known(Scale::Tcg),
+            "TT" => TimeScale::Known(Scale::Tt),
+            _ => TimeScale::Known(Scale::Utc(self.utc)),
+        };
+        Ok(Clock { scale, origin })
+    }
+}
+
+impl<'u> Clock<'u> {
+    /// The usual clock of a message until it names another one.
+    pub fn utc(utc: &'u Utc) -> Self { Self { scale: TimeScale::Known(Scale::Utc(utc)), origin: None } }
+
+    /// A date as a message has it: calendar and time of the day, or, if the time system has an origin, a number of seconds.
+    pub fn read(&self, text: &str) -> Outcome<Epoch> {
+        if let Some(origin) = self.origin && !text.contains('T') { return self.count(origin, text); }
+        let (date, from_utc) = DateTime::parse(text).ok_or_else(|| format!("wrong date {text}"))?;
+        Ok(self.with(|scale| scale.to_epoch_from(&date, from_utc)).unwrap_or_else(|(utc, origin, counter)| {
+            let naive = Scale::Tai.to_epoch_from(&date, from_utc);
+            let first = Scale::Utc(utc).to_date_time(origin);
+            let seconds = |t: &DateTime, from_utc: i32| TimeOffset::new(60 * (t.minute - from_utc) as i64 + 3600 * t.hour as i64, 0) + t.second;
+            let days = (date.date.j2000_day() as i64 - first.date.j2000_day() as i64) * 86400;
+            let shown = days as f64 + (seconds(&date, from_utc) - seconds(&first, 0)).to_f64();
+            let since = (shown - counter.start) / (1.0 + counter.drift);
+            naive.shifted_exact(-(utc.offset_from_tai(origin) + TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * since)))
+        }))
+    }
+
+    fn count(&self, origin: Epoch, text: &str) -> Outcome<Epoch> {
+        let seconds = read_number(text)?;
+        if seconds.is_nan() { return Err("a time that is NaN is not supported".into()); }
+        Ok(origin.shifted(if let TimeScale::Satellite { counter, .. } = self.scale { (seconds - counter.start) / (1.0 + counter.drift) } else { seconds }))
+    }
+
+    /// Calendar and time of the day of a date.
+    pub fn components(&self, date: Epoch) -> DateTime {
+        self.with(|scale| scale.to_date_time(date)).unwrap_or_else(|(utc, origin, counter)| {
+            let offset = utc.offset_from_tai(origin) + TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * date.since(origin));
+            Scale::Tai.to_date_time(date.shifted_exact(offset))
+        })
+    }
+
+    /// Seconds from the origin, as numbers stand for dates in what Orekit writes, whatever a satellite's clock shows.
+    pub fn since_origin(&self, date: Epoch) -> Option<f64> { self.origin.map(|o| date.since(o)) }
+
+    /// What the clock of a satellite shows, and seconds from the origin in all other time systems.
+    pub fn shown(&self, date: Epoch) -> Option<f64> {
+        if let TimeScale::Satellite { origin, counter, .. } = self.scale { Some(counter.start + (1.0 + counter.drift) * date.since(origin)) } else { self.since_origin(date) }
+    }
+
+    /// Uses the scale, or gives what the clock of a satellite needs.
+    fn with<T>(&self, ask: impl FnOnce(Scale) -> T) -> Result<T, (&'u Utc, Epoch, Counter)> {
+        Ok(match self.scale {
+            TimeScale::Known(scale) => ask(scale),
+            TimeScale::Ut1(earth) => ask(Scale::Ut1(&earth.utc, &|d| earth.eop.at(d).ut1_utc)),
+            TimeScale::Gmst(earth) => ask(Scale::Gmst(&earth.utc, &|d| earth.eop.at(d).ut1_utc)),
+            TimeScale::Satellite { utc, origin, counter } => return Err((utc, origin, counter)),
+        })
+    }
+}

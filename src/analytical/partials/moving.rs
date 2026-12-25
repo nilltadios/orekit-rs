@@ -69,9 +69,12 @@ impl<T: Base> Timed for Moving<T> {
 }
 
 impl<T: Base> Smooth for Moving<T> {
-    fn compose(self, _: f64, _: f64) -> Self { missing() }
     fn over_plain(self, b: f64) -> Self { self * (1.0 / b) }
     fn cbrt(self) -> Self { let c = self.v.cbrt(); self.chain(c, (c.square() * 3.0).inverse()) }
+    fn tanh(self) -> Self { missing() }
+    fn sinh_cosh(self) -> (Self, Self) { missing() }
+    fn sinh(self) -> Self { missing() }
+    fn asinh(self) -> Self { missing() }
 }
 
 impl<T: Base> Settling for Moving<T> {

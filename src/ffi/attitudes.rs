@@ -1,8 +1,10 @@
 //! Attitudes with their rate and acceleration.
-use super::events::{grids, Moving, Watcher};
+use super::events::{grids, Moving, Reader, Watcher};
 use super::Context;
-use crate::attitude::{aligned, celestial, compensated, facing, seen, sight_shifts, spinning, steered, Direction, Failed, Motion, Sequence, State, Switch, Table, Target, TorqueFree};
+use crate::attitude::{self, compensated, seen, sight_shifts, steered, Around, Direction, Failed, Motion, Sequence, State, Switch, Table, Target, TorqueFree, Yaw};
+use crate::bodies::Body;
 use crate::ellipsoid::Ellipsoid;
+use crate::frames::Spin;
 use crate::lof::{Axes, Lof};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::Elements;
@@ -20,7 +22,8 @@ pub(super) fn lof(axes: i32, inertial: i32) -> Option<Lof> { Some(Lof { axes: *A
 /// 2 towards a target; 3 the same with yaw compensation; 4 with yaw steering, `vectors[1]` being the phasing axis;
 /// 5 towards the body given with each state, with `vectors` the direction of the sky, and the two of the satellite;
 /// 6 law 1 spinning about `vectors[0]` at `rate` since `start`;
-/// 7 the axes `vectors[0]` and `vectors[1]` along the `choice` in `Direction::ALL`.
+/// 7 the axes `vectors[0]` and `vectors[1]` along the `choice` in `Direction::ALL`;
+/// 8 the constant rotation of `motion`.
 /// The target is `vectors[0]` (Earth-fixed) if `choice[0]` is 0, or below the satellite towards the centre (1) or straight down (2).
 #[repr(C)]
 pub struct Law { kind: i32, choice: [i32; 3], start: Epoch, motion: [f64; 10], vectors: [Vector3; 3], rate: f64, ellipsoid: Ellipsoid }
@@ -34,38 +37,53 @@ const NOTHING: [f64; 10] = [f64::NAN; 10];
 impl Law {
     /// Law 1.
     fn local(&self, s: State) -> Option<Motion> {
-        let q = &self.motion;
-        Some(Motion::still(Rotation::new(q[0], q[1], q[2], q[3])).after(self.lof()?.motion(s.position, s.velocity, s.acceleration)))
+        Some(Motion::still(self.rotation()).after(self.lof()?.motion(s.position, s.velocity, s.acceleration)))
     }
 
     fn lof(&self) -> Option<Lof> { lof(self.choice[0], self.choice[1]) }
 
-    /// `None` if the law is not understood; what Orekit refuses is not a number.
-    fn at(&self, ctx: &Context, date: Epoch, s: State, body: State) -> Option<Motion> {
+    fn rotation(&self) -> Rotation { Rotation::new(self.motion[0], self.motion[1], self.motion[2], self.motion[3]) }
+
+    /// The law, with the body that law 5 points at; `None` if it is not understood.
+    pub(super) fn law(&self, body: Body) -> Option<attitude::Law> {
+        use attitude::Law as L;
         let v = &self.vectors;
-        let earth = || ctx.earth.gcrf_to_itrf(date, None);
-        let nothing = || Motion::from_slice(&NOTHING);
+        let direction = |i: usize| Direction::ALL.get(usize::try_from(self.choice[i]).ok()?).copied();
         Some(match self.kind {
-            0 => Motion::from_slice(&self.motion).shifted(date.since(self.start)),
-            1 => self.local(s)?,
-            2..=4 => {
-                let target = match self.choice[0] { 0 => Target::Point(v[0]), 1 => Target::Centre(self.ellipsoid), 2 => Target::Nadir(self.ellipsoid), _ => return None };
-                let earth = earth();
-                target.state(s, earth).and_then(|t| match self.kind {
-                    2 => facing(s, t),
-                    3 => compensated(s, t, earth),
-                    _ => steered(facing(s, t)?, s, body, v[1]),
-                }).unwrap_or_else(nothing)
-            }
-            5 => celestial(s, body, v[0], v[1], v[2]),
-            6 => spinning(self.local(s)?, v[0], self.rate, date.since(self.start)),
-            7 => {
-                let direction = |i: usize| Direction::ALL.get(usize::try_from(self.choice[i]).ok()?).copied();
-                aligned(s, body, &self.ellipsoid, earth(), [v[0], v[1]], [direction(0)?, direction(1)?])
-            }
+            0 => L::Turning(self.start, Motion::from_slice(&self.motion)),
+            1 => L::Local(self.lof()?, self.rotation()),
+            2..=4 => L::Towards(match self.choice[0] { 0 => Target::Point(v[0]), 1 => Target::Centre(self.ellipsoid), 2 => Target::Nadir(self.ellipsoid), _ => return None },
+                match self.kind { 2 => Yaw::Free, 3 => Yaw::Compensated, _ => Yaw::Steered(v[1]) }),
+            5 => L::Celestial { body, sky: v[0], pointing: v[1], phasing: v[2] },
+            6 => L::Spinning { base: Box::new(L::Local(self.lof()?, self.rotation())), start: self.start, axis: v[0], rate: self.rate },
+            7 => L::Aligned { ellipsoid: self.ellipsoid, axes: [v[0], v[1]], directions: [direction(0)?, direction(1)?] },
+            8 => L::Fixed(self.rotation()),
             _ => return None,
         })
     }
+
+    /// `None` if the law is not understood; what Orekit refuses is not a number.
+    fn at(&self, ctx: &Context, date: Epoch, satellite: State, body: State) -> Option<Motion> {
+        Some(self.law(Body::Sun)?.motion(date, &mut Given { ctx, date, satellite, body }).unwrap_or_else(|| Motion::from_slice(&NOTHING)))
+    }
+
+    /// The numbers in their order, but `choice[2]` and the ellipsoid.
+    pub(super) fn read(c: &mut Reader, ellipsoid: Ellipsoid) -> Option<Self> {
+        let mut int = || i32::try_from(c.int()?).ok();
+        let (kind, choice, start) = (int()?, [int()?, int()?, 0], c.date()?);
+        let mut motion = [0.0; 10];
+        for x in &mut motion { *x = c.double()?; }
+        Some(Self { kind, choice, start, motion, vectors: [c.vector()?, c.vector()?, c.vector()?], rate: c.double()?, ellipsoid })
+    }
+}
+
+/// A satellite and a body whose states are known.
+struct Given<'a> { ctx: &'a Context, date: Epoch, satellite: State, body: State }
+
+impl Around for Given<'_> {
+    fn satellite(&mut self) -> Option<State> { Some(self.satellite) }
+    fn earth(&mut self) -> Spin { self.ctx.earth.gcrf_to_itrf(self.date, None) }
+    fn body(&mut self, _: Body) -> Option<State> { Some(self.body) }
 }
 
 /// Rotations from GCRF with their rates and accelerations (q0 to q3, then two vectors) for `n` states, not numbers where there

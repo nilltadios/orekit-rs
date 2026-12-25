@@ -1,5 +1,6 @@
 //! Numbers and dates with derivatives. The Java side names the type of the numbers by a code; each number is a row of doubles: the value and its partial derivatives,
 //! and where the number also has derivatives by one variable, the same for each of these.
+use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, Triple};
 use crate::frames::dual::Timed;
 use crate::math::gradient::{Gradient, Real};
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
@@ -116,4 +117,41 @@ pub(super) fn write_rows<T: Row, const K: usize, M>(out: &mut [f64], threads: i3
     if threads < 2 { return run(0, out); }
     let share = (out.len() / row).div_ceil(threads as usize).max(1);
     std::thread::scope(|s| for (part, out) in out.chunks_mut(share * row).enumerate() { let run = &run; s.spawn(move || run(part * share, out)); });
+}
+
+/// Numbers that are read from a row one after the other.
+pub(super) struct Numbers<'a>(pub &'a [f64]);
+
+impl Numbers<'_> {
+    pub fn next<T: Row>(&mut self) -> T {
+        let (first, rest) = self.0.split_at(T::SIZE);
+        self.0 = rest;
+        T::read(first)
+    }
+    pub fn some<T: Row, const N: usize>(&mut self) -> [T; N] { std::array::from_fn(|_| self.next()) }
+    pub fn vector<T: Row>(&mut self) -> Triple<T> { Triple(self.some()) }
+    pub fn place<T: Row>(&mut self) -> FieldPlace<T> { FieldPlace { position: self.vector(), velocity: self.vector(), acceleration: self.vector() } }
+    pub fn turn<T: Row>(&mut self) -> FieldTurn<T> { FieldTurn { rotation: FieldRotation(self.some()), rate: self.vector(), acceleration: self.vector() } }
+}
+
+/// Numbers that are written into a row one after the other.
+pub(super) struct Results<'a>(pub &'a mut [f64]);
+
+impl Results<'_> {
+    pub fn put<T: Row>(&mut self, x: T) {
+        let (first, rest) = std::mem::take(&mut self.0).split_at_mut(T::SIZE);
+        x.write(first);
+        self.0 = rest;
+    }
+    pub fn all<T: Row>(&mut self, x: impl IntoIterator<Item = T>) { for x in x { self.put(x); } }
+    pub fn vector<T: Row>(&mut self, v: Triple<T>) { self.all(v.0); }
+    pub fn place<T: Row>(&mut self, p: FieldPlace<T>) { for v in [p.position, p.velocity, p.acceleration] { self.vector(v); } }
+    pub fn turn<T: Row>(&mut self, t: FieldTurn<T>) {
+        self.all(t.rotation.0);
+        for v in [t.rate, t.acceleration] { self.vector(v); }
+    }
+    /// `n` numbers that are none, where there is no result.
+    pub fn nothing<T: Row>(&mut self, n: usize) { for _ in 0..n { self.put(T::from(f64::NAN)); } }
+    /// The end of the row, which must be full.
+    pub fn end(self) { assert!(self.0.is_empty(), "{} doubles are missing", self.0.len()); }
 }

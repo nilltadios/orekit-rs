@@ -48,7 +48,10 @@ public final class RustAttitudes {
             return new Law(kind, choice, AbsoluteDate.J2000_EPOCH, AngularCoordinates.IDENTITY, vectors, 0);
         }
 
-        /** The counterpart of FixedRate, or of FrameAlignedProvider without rate. */
+        /** FrameAlignedProvider with a frame that does not turn. */
+        public static Law fixed(Rotation rotation) { return new Law(8, new int[2], AbsoluteDate.J2000_EPOCH, new AngularCoordinates(rotation), new Vector3D[0], 0); }
+
+        /** The counterpart of FixedRate. */
         public static Law fixedRate(AbsoluteDate date, AngularCoordinates motion) { return new Law(0, new int[2], date, motion, new Vector3D[0], 0); }
 
         /** LofOffset, with {@code LofOffset.getOffset()}. */
@@ -214,7 +217,7 @@ public final class RustAttitudes {
         return all;
     }
 
-    private static AngularCoordinates[] read(MemorySegment out, int n) {
+    static AngularCoordinates[] read(MemorySegment out, int n) {
         AngularCoordinates[] result = new AngularCoordinates[n];
         for (int i = 0; i < n; i++) {
             double[] v = out.asSlice(80L * i, 80).toArray(JAVA_DOUBLE);

@@ -7,6 +7,7 @@ mod wind_up;
 pub use atmosphere::{ByNumber, ZenithSpan};
 pub use ends::Antenna;
 pub use wind_up::{Dipoles, WindUp};
+pub(crate) use links::estimate_link_corrected;
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
 use super::partials::{estimate, G, PARAMETERS, WITHOUT_SHIFT};

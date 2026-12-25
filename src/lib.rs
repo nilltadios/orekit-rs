@@ -12,6 +12,7 @@ pub mod collision;
 pub mod compress;
 pub mod control;
 pub mod conversion;
+pub mod coordinates;
 pub mod covariance;
 pub mod crd;
 pub mod daf;
