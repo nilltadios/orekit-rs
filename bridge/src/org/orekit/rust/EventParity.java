@@ -911,6 +911,25 @@ public final class EventParity {
             var first = epoch.shiftedBy(direction * 300);
             var date = new Both(h -> new SingleDateDetector(new SingleDateEventFunction(first), settings, h), Measure.date(first));
             var at = new Asked("date", w, date, Response.CONTINUE);
+            // A decreasing event at the same instant as two others.
+            var reverse = new Both(h -> new NegateDetector(date.java.apply(h)).withHandler(h).withDetectionSettings(settings), date.rust.not());
+            var stop = new Asked("not date", w, reverse, Response.STOP);
+            for (var all : List.of(List.of(at, stop, at), List.of(at, at, stop), List.of(at, stop, at, at))) {
+                check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), all, epoch, end), n, "tied dates");
+            }
+            // The function touches zero at the first date and crosses twice between checks.
+            if (direction == 1) for (double dt : new double[] {0.1, 1e-5, threshold, 1.8 * threshold, 12.3, 113.00001, 234.5}) {
+                var exit = first.shiftedBy(dt);
+                var next = exit.shiftedBy(12);
+                var back = exit.shiftedBy(25);
+                var later = new Asked("date", w, new Both(h -> new SingleDateDetector(new SingleDateEventFunction(next), settings, h), Measure.date(next)), Response.CONTINUE);
+                var touch = new Both(h -> BooleanDetector.orCombine(reverse.java.apply(h), new TimeIntervalDetector(settings, h, TimeInterval.of(first, exit)), new SingleDateDetector(new SingleDateEventFunction(back), settings, h)).withHandler(h).withDetectionSettings(settings),
+                                     Measure.or(reverse.rust, Measure.between(first, exit), Measure.date(back)));
+                var then = new Asked("or", w, touch, Response.CONTINUE);
+                for (var all : List.of(List.of(at, then, later), List.of(then, at, later), List.of(at, at, then, later))) {
+                    check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), all, epoch, end), n, "touch before " + dt);
+                }
+            }
             for (double width : new double[] {threshold, 2 * threshold, 300}) {
                 var second = first.shiftedBy(direction * width);
                 var a = direction > 0 ? first : second;
