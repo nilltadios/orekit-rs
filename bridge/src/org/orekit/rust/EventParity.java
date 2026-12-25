@@ -888,14 +888,45 @@ public final class EventParity {
         return bad;
     }
 
+    /** A beacon almost opposite the satellite, where the angle comes from the cross product. */
+    static Asked opposite(Satellite s, AbsoluteDate from, AbsoluteDate to) {
+        var point = earth.transform(s.orbit.getPosition(), gcrf, from);
+        var station = new GeodeticPoint(point.getLatitude(), point.getLongitude(), 0);
+        var beacon = new GeodeticPoint(-point.getLatitude(), point.getLongitude() + Math.PI + 0.001, 0);
+        var settings = new EventDetectionSettings(300, 1e-6, 100);
+        var w = new World(null, s, List.of(), List.of(), from, to, settings, Interval.constant(300));
+        var both = new Both(h -> new ExtremumAngularSeparationDetector(settings, h, w.topo(beacon), w.topo(station)),
+                            Measure.separationRate(Target.station(beacon), Target.station(station)));
+        return new Asked("extreme separation", w, both, Response.CONTINUE);
+    }
+
+    /** The decreasing crossing is half a microsecond before the first check. An increasing filter must hide it. */
+    static void justBeforeCheck(Tools t, Count n) throws Exception {
+        var s = satellite(new SplittableRandom(7), Motion.KEPLER, null, epoch);
+        var end = epoch.shiftedBy(600);
+        var a = epoch.shiftedBy(-100);
+        var b = epoch.shiftedBy(300 - 5e-7);
+        var settings = new EventDetectionSettings(300, 1e-8, 100);
+        var w = new World(null, s, List.of(), List.of(), epoch, end, settings, Interval.constant(300));
+        var both = new Both(h -> new EventSlopeFilter<>(settings, new TimeIntervalDetector(settings, h, TimeInterval.of(a, b)),
+                            FilterType.TRIGGER_ONLY_INCREASING_EVENTS), Measure.between(a, b).only(true));
+        var asked = new Asked("one direction", w, both, Response.CONTINUE);
+        check(t, new Case(s, List.of(s), new FrameAlignedProvider(gcrf), new Law(0, Rotation.IDENTITY), List.of(asked), epoch, end), n, "just before first check");
+    }
+
     /** Compare switching functions and intervals directly, even when the function never changes sign. */
     static long samples(Tools t, String kind, int cases, long series) {
-        long bad = IntStream.range(0, cases).parallel().filter(i -> {
+        int count = kind.equals("extreme separation") ? cases + 1 : cases;
+        long bad = IntStream.range(0, count).parallel().filter(i -> {
             SplittableRandom r = new SplittableRandom(1_000_003L * kind.hashCode() + i + 1_000_000_007L * series);
             Satellite s = satellite(r, Motion.values()[r.nextInt(4)], null, epoch);
             var others = List.of(satellite(r, Motion.KEPLER, s, epoch));
             AbsoluteDate from = epoch.shiftedBy(86400 * r.nextDouble()), to = from.shiftedBy(r.nextBoolean() ? 86400 : -86400);
-            Asked a = asked(r, s, others, from, to, kind);
+            Asked a;
+            if (i == cases) {
+                s = new Satellite(Motion.KEPLER, null, new KeplerianOrbit(7e6, 0.01, 0.1, 0, 0, 0, PositionAngleType.MEAN, gcrf, from, MU));
+                a = opposite(s, from, to);
+            } else a = asked(r, s, others, from, to, kind);
             try (Arena arena = Arena.ofConfined(); Models m = Models.of(t.ctx, arena, List.of(s)); Models o = Models.of(t.ctx, arena, others)) {
                 Scene scene = new Scene(t.ctx, earth, t.planets).with(o.fleet);
                 double[] got = RustEvents.sample(scene, m.fleet, List.of(a.rust()), from, to);
@@ -913,7 +944,7 @@ public final class EventParity {
                 return true;
             } catch (Exception ex) { throw new IllegalStateException(kind + " " + i, ex); }
         }).count();
-        System.out.printf("%s %s: %,d samples, %,d differ%n", bad == 0 ? "PASS" : "FAIL", kind, cases, bad);
+        System.out.printf("%s %s: %,d samples, %,d differ%n", bad == 0 ? "PASS" : "FAIL", kind, count, bad);
         return bad;
     }
 
@@ -933,6 +964,7 @@ public final class EventParity {
                 if (Stream.of(only.split(",", -1)).noneMatch(kind::startsWith)) continue;
                 if (Boolean.getBoolean("samples") || args.length > 3 && args[3].equals("samples")) { bad += samples(t, kind, cases, series); continue; }
                 Count n = new Count();
+                if (kind.equals("one direction") && ONE < 0) justBeforeCheck(t, n);
                 long began = System.nanoTime();
                 IntStream.range(ONE < 0 ? 0 : ONE, ONE < 0 ? cases : ONE + 1).parallel().forEach(i -> {
                     long seed = 1_000_003L * kind.hashCode() + i + 1_000_000_007L * series;
