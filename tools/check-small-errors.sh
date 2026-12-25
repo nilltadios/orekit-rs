@@ -5721,7 +5721,7 @@ q=src/math/field_rotation.rs
 try FieldFrame $q "> 1.0e-30) {" "> 1.0e-3) {"
 try FieldFrame $q "if v.value() < -SAFE { -across() }" "if v.value() < -SAFE { v.asin() }"
 try FieldFrame $q "else if v.value() > SAFE { across() }" "else if v.value() > SAFE { v.asin() }"
-try FieldFrame $q "[s.atan2(z), angle * 1.0, (column[1] * -1.0).atan2(column[0])]" "[s.atan2(z), angle * 1.0, -(column[1] / column[0]).atan()]"
+try FieldFrame $q "[s.atan2(z), angle * 1.0, (column[1] * -1.0).atan2(column[0])]" "[s.atan2(z), angle * 1.0, (column[0] / column[1]).atan()]"
 CASES="24 moving"
 try FieldFrame $t "Ok(tree.transform::<FieldTransform<T>>(self.from, self.to, date)?.apply_fixed([Vector3::ZERO; 3]))" "Ok(-tree.transform::<FieldTransform<T>>(self.to, self.from, date)?.place)"
 try FieldFrame $t "Ok(tree.transform::<FieldStaticTransform<T>>(self.from, self.to, date)?.position_fixed(Vector3::ZERO))" "Ok(-tree.transform::<FieldStaticTransform<T>>(self.to, self.from, date)?.translation)"
