@@ -1975,7 +1975,9 @@ try StateChange $m "if step.iter().any(|d| d.abs() <= 1.0e-12) { return Err(Reje
 try StateChange $m "factor *= 0.5" "factor *= 0.25"
 try StateChange $m "i - (c2 * ic + s2 * is)" "i - c2 * ic + s2 * is"
 try StateChange $m "+ message.system.earth_rate() * message.toe.seconds" ""
+CASES="1000 2 NAVIGATION_EME"
 try StateChange $m "if mismatched(message.elements[0], message.elements[1]) { return Err(Rejected::ConicMismatch); }" "if mismatched(message.elements[0], message.elements[1]) { message.elements = [f64::NAN; 6]; }"
+CASES=
 try StateChange src/ffi/flights.rs "if !self.position.x.is_nan()" "if false"
 m=src/events/flying.rs
 try Impulse $m "Self::Restart => Some(*old)," "Self::Restart => return None,"
