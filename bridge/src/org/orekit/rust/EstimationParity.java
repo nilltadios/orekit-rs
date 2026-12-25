@@ -322,7 +322,10 @@ public final class EstimationParity {
     }
 
     /** State, root mean square, parameters, covariance, then the estimates and residuals; only the number of iterations if there is no result. */
-    static double[] orekit(Case c, List<ForceModel> forces) { return orekit(c.builder(forces), c.measurements(), c.method, c.threshold); }
+    static double[] orekit(Case c, List<ForceModel> forces) {
+        double[] found = orekit(c.builder(forces), c.measurements(), c.method, c.threshold);
+        return found == LOST ? new double[] {Double.NaN} : found;
+    }
 
     static double[] orekit(NumericalPropagatorBuilder builder, List<ObservedMeasurement<?>> all, Method method, double threshold) {
         var estimator = new BatchLSEstimator(method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), builder);
@@ -361,11 +364,15 @@ public final class EstimationParity {
                 for (int j = 0; j < 6; j++) out.add(j < value.length && !outlier ? weight[j] * (value[j] - real[j]) / sigma[j] : Double.NaN);
             }
             return out.stream().mapToDouble(x -> x).toArray();
-        } catch (OrekitException | MathRuntimeException e) { return new double[] {Double.NaN}; }
+        } catch (OrekitException | MathRuntimeException e) { return lost(e) ? LOST : new double[] {Double.NaN}; }
     }
 
     /** Orekit stops here since it cannot say how fast the satellite turns, for example after a guess of 1000 km/s. Rust asks for that only if a force needs it, so these are not compared (F75). */
     static final double[] LOST = {};
+
+    static boolean lost(RuntimeException e) {
+        return Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"));
+    }
 
     /** After each measurement: state, parameters, covariance, the values as predicted and corrected. Ends where Orekit throws. */
     static Smoothed orekitFilter(Case c, List<ForceModel> forces, boolean unscented) {
@@ -411,7 +418,7 @@ public final class EstimationParity {
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
         } catch (OrekitException | MathRuntimeException e) {
-            if (Arrays.stream((e.getCause() == null ? e : e.getCause()).getStackTrace()).anyMatch(s -> s.getMethodName().equals("inverseCrossProducts"))) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
+            if (lost(e)) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
             return new Smoothed(out, null);
         }
     }

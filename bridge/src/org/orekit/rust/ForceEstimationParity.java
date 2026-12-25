@@ -4,6 +4,7 @@ import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.orekit.attitudes.*;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.measurements.*;
@@ -98,6 +99,33 @@ public final class ForceEstimationParity {
         }
     }
 
+    /**
+     * Orekit's integrator, which goes on after a step that is much too long. Hipparchus also multiplies the stages that only interpolation needs by their weights of 0, so that
+     * an infinite force there ends the propagation with "NaN appears during integration", although the step would be rejected and tried again with a shorter one (NEW-5).
+     */
+    static final class Steady extends DormandPrince853IntegratorBuilder {
+        static final java.util.concurrent.atomic.LongAdder saved = new java.util.concurrent.atomic.LongAdder();
+        Steady(double tolerance) { super(0.001, 300, tolerance); }
+        @Override protected DormandPrince853Integrator buildIntegrator(double[][] tolerances) {
+            return new DormandPrince853Integrator(getMinStep(), getMaxStep(), tolerances[0], tolerances[1]) {
+                @Override protected double estimateError(double[][] slopes, double[] from, double[] to, double h) {
+                    double error = super.estimateError(slopes, from, to, h);
+                    if (!Double.isNaN(error)) return error;
+                    double[] b = getB(), end = from.clone();
+                    for (int j = 0; j < end.length; j++) {
+                        double sum = slopes[0][j] * b[0];
+                        for (int k = 1; k < 12; k++) sum += slopes[k][j] * b[k];
+                        end[j] += h * sum;
+                    }
+                    double real = super.estimateError(slopes, from, end, h);
+                    if (!(real >= 1)) return error;
+                    saved.increment();
+                    return real;
+                }
+            };
+        }
+    }
+
     static void compare(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         // one more for every 20 meets a shadow while an engine starts or stops
         int total = cases + (cases + 19) / 20;
@@ -179,7 +207,7 @@ public final class ForceEstimationParity {
             for (int way = 0; way < 3; way++) {
                 // forces that no estimator has touched
                 World fresh = World.draw(drawn, seed, around, light, air, burn, edge);
-                var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new DormandPrince853IntegratorBuilder(0.001, 300, tolerance));
+                var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(guess, scale), new Steady(tolerance));
                 builder.setMass(500);
                 builder.setAttitudeProvider(law(new SplittableRandom(turned)));
                 for (ForceModel f : fresh.all) builder.addForceModel(f);
@@ -196,7 +224,8 @@ public final class ForceEstimationParity {
                 0.001, 300, false, 1).with(List.of(More.of(RustManeuvers.Law.of(law), w.forces.stream().map(Both::rust).toList())));
             var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, light ? 12 : 0, 1.3, air ? 10 : 0, 2.2);
             var model = new Model(chosen.stream().map(w.names.ids::get).toList(), burn == null ? List.of() : List.of(burn), new double[0][], scale, tolerance);
-            got[0] = new double[][] {EstimationParity.numbers(RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 30, 50))};
+            // a fit that Orekit gives up like this can go on for very long
+            got[0] = want[0][0] == EstimationParity.LOST ? want[0] : new double[][] {EstimationParity.numbers(RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 30, 50))};
             for (int way = 1; way < 3; way++) {
                 Smoothed s = RustEstimation.smooth(ctx, settings, job, model, way == 1 ? seen : seen.subList(0, 8), way == 1 ? null : spread, covariance, added);
                 got[way] = s.after();
@@ -227,6 +256,7 @@ public final class ForceEstimationParity {
                 if (!first.isEmpty() && Arrays.stream(bad).sum() < 100000) System.out.printf("     case %d, %s %s, parameters %s: %s%n", i, w.forces.stream().map(Both::name).toList(), (light ? "and usual sunlight" : "") + (air ? " and usual drag" : "") + (burn == null ? "" : " and a usual burn"), chosen, first);
             }
         });
+        System.out.println("steps with an infinite force that Orekit alone would not get over: " + Steady.saved.sum());
         for (int way = 0; way < WAYS.length; way++) report(WAYS[way] + " with " + parameters[0] + " parameters in " + (total - parameters[1]) + " cases", bad[way], all[way], String.format(" (Orekit throws in %d, and stops for the turning of the satellite in %d)", none[way], lost[way]));
     }
 

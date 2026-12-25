@@ -3307,6 +3307,7 @@ try Math $m "[0x3fe62a42c0000000, 0xbe20b1be62caa3b0]" "[0x3fe62a42c0000000, 0xb
 m=src/covariance.rs
 try Partials $m "if from == to { return Some(*covariance); }" ""
 try Partials $m ".inverse().then(&at.transform(to)?).jacobian()" ".then(&at.transform(to)?).jacobian()"
+CASES="60 0"
 m=src/ccsds/ndm.rs
 try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "comment.is_empty()"
 try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "!ndm.messages.is_empty()"
@@ -3318,6 +3319,7 @@ try Ccsds $m "        out.comments(&self.comments);
 m=src/ccsds/dump.rs
 try Ccsds $m "if !value.is_nan() { self.line(key, 'n', &bits(value)); }" "self.line(key, 'n', &bits(value));"
 try Ccsds $m "(\"MESSAGE_ID\", &h.message_id)" "(\"MESSAGE_ID\", &h.message_for)"
+CASES=
 m=src/math/eigen.rs
 try ThreeBody $m "((a * q + b) / size, (b * q - a) / size)" "((a * q + b) / size, (b * q + a) / size)"
 try ThreeBody $m "((b * q + a) / size, (b - a * q) / size)" "((a + b * q) / size, (b - q * a) / size * (1.0 + f64::EPSILON))"
@@ -3636,4 +3638,8 @@ try Event $m "Positive if up && g >= 0.0 => Opposite" "Positive if up && g >= 0.
 try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Negative } else { Negative } }"
 CASES=
 try NumericalEvent $m "(history.latest, *before) = (None, f64::NAN);" "history.latest = None;"
+CASES=NRLMSISE
+m=src/atmosphere/msis.rs
+try Atmosphere $m "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-MIN_TEMP.min(gamma * s3.integral(x)));" "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-(gamma * s3.integral(x)));"
+try Atmosphere $m "let x = self.zeta(alt, ZN3[0]) / span;" "let x = self.zeta(alt.max(0.0), ZN3[0]) / span;"
 exit $missed

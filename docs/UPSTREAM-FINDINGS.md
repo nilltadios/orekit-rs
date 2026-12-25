@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
 Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F239,
-NEW-1 and NEW-2 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
+NEW-1 to NEW-5 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
@@ -62,7 +62,9 @@ F213 to F219 are about Kalman filters over mean elements: the port copies them e
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
 F226 and F227 are about matrices with forces that have parameters: the port refuses the matrices of F226 and copies F227.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
-NEW-1 and NEW-2 are about models of the Earth's environment: the port gives NaN there.
+NEW-1 and NEW-2 are about models of the Earth's environment: the port gives NaN there. NEW-3 is about units in CCSDS messages: the port copies it, and refuses to
+write where Orekit fails. NEW-4 is about gravity files: the port avoids it. NEW-5 is about
+steps of an integration that are much too long: the port goes on where Hipparchus stops.
 
 ## Affects results
 
@@ -1040,6 +1042,11 @@ the factor and the base `1` of a number are put next to each other. `1000m` is w
 **NEW-4. In ICGEM 2.0 gravity files, a term that ends with its interval but begins later spoils the interval that follows.** C20 is -4.8e-4 from 2000 to 2005 and -4.9e-4 from 2005 to 2010. With a trend
 of 0 from 2003 to 2005 at the end of the file, C20 in 2006 is -4.8e-4. With the same line right after the first value, the second value is refused as a duplicate. When `ICGEMFormatReader.getActive` splits
 an interval, it calls `addValidAfter` with the end of the term, which is the start of the next interval here, and so puts a copy of the first one there. This is another error than F9.
+
+**NEW-5. `DormandPrince853Integrator` stops at some steps that it should only shorten.** Three of its stages serve only interpolation, and one is the slope at the end of the step. Their weights are 0, but
+`ExplicitRungeKuttaIntegrator.applyExternalButcherWeights` multiplies the slopes there by these weights all the same. If one of them is infinite, the state is not a number, nor is the error, and the integration ends with
+"NaN appears during integration", although the error found from the other stages is finite and larger than 1. For y' = -y^3 from 1 this happens with 143 of 1000 first steps between 1 and 1000 s. In orbit
+determination, it ended an extended Kalman filter whose satellite had come down to the ground: a step of 12 s with an error of 2948 led one of these stages 1650 km below the ground, where NRLMSISE-00 gives an infinite density.
 
 ## Wasted work (seen in the source, not timed separately)
 

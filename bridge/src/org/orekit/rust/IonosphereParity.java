@@ -235,8 +235,9 @@ public final class IonosphereParity {
                     : new GeodeticPoint(FastMath.max(-1.57, FastMath.min(1.57, a.getLatitude() + c.uniform(-0.3, 0.3))), a.getLongitude() + c.uniform(-0.4, 0.4), high)};
             }
             // rays closest to the centre of the Earth right above a pole, or at the satellite, and rays that are nearly vertical
-            for (int i = 1; i < m; i += 15) {
-                double pole = c.random.nextBoolean() ? 1 : -1, longitude = c.uniform(-3, 3), lowest = NeQuickModel.RE + c.uniform(1e5, 1e6), a = c.uniform(0.1, 0.5), b = c.uniform(0.6, 1.4);
+            // but not among those whose speed is measured
+            for (int i = 106; i < m - 2; i += 9) {
+                double pole = c.random.nextBoolean() ? 1 : -1, longitude = c.uniform(-3, 3), lowest = NeQuickModel.RE + c.uniform(1e5, 1e6), end = 1.5e5 * (i - 105), a = c.uniform(0.1, 0.5), b = c.uniform(0.6, 1.4);
                 pairs[i] = new GeodeticPoint[] {new GeodeticPoint(pole * (FastMath.PI / 2 - a), longitude, lowest / FastMath.cos(a) - NeQuickModel.RE),
                     new GeodeticPoint(pole * (FastMath.PI / 2 - b), longitude + FastMath.PI, lowest / FastMath.cos(b) - NeQuickModel.RE)};
                 // the cosine of the angle between both directions can come out above 1
@@ -249,7 +250,7 @@ public final class IonosphereParity {
                     cosine = a1.sin() * a2.sin() + a1.cos() * a2.cos() * FastMath.cos(top.getLongitude() - up.getLongitude());
                 } while (cosine <= 1 && i % 2 == 0);
                 pairs[i + 1] = new GeodeticPoint[] {up, top};
-                pairs[i + 2] = new GeodeticPoint[] {new GeodeticPoint(0.5, longitude, (NeQuickModel.RE + 1e5 * i) / FastMath.cos(a) - NeQuickModel.RE), new GeodeticPoint(0.5 - a, longitude, 1e5 * i)};
+                pairs[i + 2] = new GeodeticPoint[] {new GeodeticPoint(0.5, longitude, (NeQuickModel.RE + end) / FastMath.cos(a) - NeQuickModel.RE), new GeodeticPoint(0.5 - a, longitude, end)};
             }
             MemorySegment rays = c.rows(n, i -> new double[] {pairs[i][0].getLatitude(), pairs[i][0].getLongitude(), pairs[i][0].getAltitude(), pairs[i][1].getLatitude(), pairs[i][1].getLongitude(), pairs[i][1].getAltitude()});
             double[] levels = new double[n];
