@@ -86,7 +86,7 @@ F320 is about attitude laws in propagations with forces: the port copies it.
 F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
-NEW-1 and NEW-2 are about gravity files: the port copies both, but refuses the EGM files of NEW-1.
+NEW-1 to NEW-3 are about gravity files: the port copies NEW-1 and NEW-2, and refuses the EGM files of NEW-1 and the files of NEW-3.
 
 ## Affects results
 
@@ -472,6 +472,11 @@ which it never does.
 
 **NEW-2. A coefficient of an ICGEM 2.0 gravity file is 0 at dates for which only other coefficients have values.** With C20 given from 2000 to 2005 and
 C30 from 2000 to 2010, C20 is -4.8e-4 in 2004 and 0 in 2006, without a message. If no coefficient has a value, the same request ends in an exception (F10).
+
+**NEW-3. Whether an ICGEM 2.0 gravity file can be read depends on the order of its lines.** With C20 given from 2000 to 2005 and from 2010 to 2015, and
+C30 from 2000 to 2015, the file is read if the line of C30 comes first. If it comes last, `loadData` ends in a `NullPointerException` without the line or
+the file: `ICGEMFormatReader.getActive` takes the span from 2005 to 2010, which has no data yet, as it is, and only makes data for the spans that it splits. This
+happens whenever the dates of a line include all of a gap between those of the lines before.
 
 **F11. Monthly space weather predictions are held constant instead of interpolated.**
 `CssiSpaceWeatherData` interpolates after the "last daily predicted date", since only monthly values exist there. The

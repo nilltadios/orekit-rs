@@ -61,6 +61,8 @@ impl GravityFile {
         // which entry of `varying` holds a coefficient
         let mut slots = Vec::new();
         let mut rates: Vec<f64> = Vec::new();
+        // the times for which any coefficient has a value, in order and apart from each other
+        let mut covered = Vec::new();
         for (i, line) in text.split(|&b| b == b'\n').enumerate() {
             // headers may hold names in any encoding
             let line = String::from_utf8_lossy(line);
@@ -68,7 +70,7 @@ impl GravityFile {
             let Some(&key) = tab.first() else { continue };
             let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, &mut slots) } else {
                 match key {
-                    "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => { empty = false; file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut slots, &mut rates) }
+                    "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => { empty = false; file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut slots, &mut rates, &mut covered) }
                     _ => Some(()),
                 }
             };
@@ -113,7 +115,7 @@ impl GravityFile {
         Some(())
     }
 
-    fn coefficient(&mut self, tab: &[&str], version: f64, sigmas: usize, slots: &mut [usize], rates: &mut Vec<f64>) -> Option<()> {
+    fn coefficient(&mut self, tab: &[&str], version: f64, sigmas: usize, slots: &mut [usize], rates: &mut Vec<f64>, covered: &mut Vec<(Epoch, Epoch)>) -> Option<()> {
         let Some((n, m)) = wanted(tab.get(1)?.parse().ok()?, tab.get(2)?.parse().ok()?, self.degree, self.order) else { return Some(()) };
         if slots.is_empty() { return None; }
         let i = index(n, m);
@@ -137,6 +139,13 @@ impl GravityFile {
             // one value at a time
             let overlaps = |t: &Term| match (t.span, span) { (Some(a), Some(b)) => a.0 < b.1 && b.0 < a.1, _ => true };
             if v.base.iter().any(overlaps) { return None; }
+            if let Some((a, b)) = span {
+                // Orekit fails if a value holds for all of a gap between the times of the values before
+                let (first, last) = (covered.partition_point(|c| c.1 < a), covered.partition_point(|c| c.0 <= b));
+                if last - first > 1 { return None; }
+                let all = covered[first..last].iter().fold((a, b), |s, c| (s.0.min(c.0), s.1.max(c.1)));
+                covered.splice(first..last, [all]);
+            }
             // one date holds for a whole file without spans, so all values before have that of the first
             let reference = match start { Some(start) => start, None => date(extra.first()?)? };
             if start.is_none() && self.varying[0].1.base.first().is_some_and(|t| t.reference != Some(reference)) { return None; }
@@ -215,6 +224,9 @@ mod tests {
         assert!(GravityFile::parse(HEAD.as_bytes(), 9, 9).is_err());
         assert!(GravityFile::parse(format!("{HEAD}gfc 2 0 x 0\n").as_bytes(), 9, 9).is_err());
         assert!(GravityFile::parse(b"hello", 9, 9).is_err());
+        // a value for all of a gap between others, which Orekit reads only if it comes first
+        let (parts, whole) = ("gfct 2 0 1 0 20000101.0000 20010101.0000\ngfct 2 0 1 0 20020101.0000 20030101.0000\n", "gfct 1 0 1 0 20000101.0000 20030101.0000\n");
+        assert!(GravityFile::parse(format!("{HEAD}{whole}{parts}").as_bytes(), 9, 9).is_ok() && GravityFile::parse(format!("{HEAD}{parts}{whole}").as_bytes(), 9, 9).is_err());
         // dates in the wrong order, which Orekit reads, but they change nothing or give wrong values
         let dated = |from: &str, to: &str| GravityFile::parse(format!("{HEAD}gfct 2 0 -4.8e-4 0 {from} {to}\n").as_bytes(), 9, 9);
         assert!(dated("20000101.0000", "20050101.0000").is_ok());

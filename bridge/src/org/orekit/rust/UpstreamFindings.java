@@ -183,6 +183,17 @@ public final class UpstreamFindings {
         }
     }
 
+    /** C20 until 2005 and again from 2010, C30 all the time. */
+    static void coveredGap() throws Exception {
+        String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
+        String c20 = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 2 0 -4.9e-4 0 20100101.0000 20150101.0000\n", c30 = "gfct 3 0 9e-7 0 20000101.0000 20150101.0000\n";
+        for (String body : new String[] {c30 + c20, c20 + c30}) {
+            String what = "NEW-3 C30 in 2004, its line " + (body.endsWith(c30) ? "after" : "before") + " those of C20: ";
+            try { System.out.println(what + gravity(head + body).onDate(new AbsoluteDate(2004, 1, 1, TimeScalesFactory.getTT())).getRawCnm(3, 0)); }
+            catch (RuntimeException e) { System.out.println(what + e); }
+        }
+    }
+
     /** Files of degree 3 in which the line of C31 has degree and order exchanged. */
     static void exchangedOrder() throws Exception {
         StringBuilder grgs = new StringBuilder("FIELD - X\n AE 1/F GM OMEGA\n0.637D+070.298D+030.398D+150.729D-04\nREFERENCE DATE : 1997.00\nMAXIMAL DEGREE : 3 X\n L  M DOT CBAR SBAR SIGMA C SIGMA S\n");
@@ -4667,6 +4678,7 @@ public final class UpstreamFindings {
         gravityFile();
         exchangedOrder();
         missingInterval();
+        coveredGap();
         tides();
         gnss();
         frames();

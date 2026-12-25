@@ -181,15 +181,17 @@ public final class GravityFileParity {
                 String at = " " + l + " " + m;
                 if (l < 2 && r.nextInt(3) == 0) continue;
                 if (r.nextInt(3) == 0) { s.append("gfc" + at + two.get() + "\n"); continue; }
+                // in some files a part of the coefficients has no value in one of the periods, one for two of them, or one that ends earlier in its last year
+                int gap = i / 7 % (dates.length - 1), form = !spans || i % 7 != 3 ? 0 : (l + m) % 2 == 1 ? 1 : (i / 7 + l) % 4;
                 for (int k = 0; k < (spans ? dates.length - 1 : 1); k++) {
                     int before = s.length();
                     // a second date of reference is refused
-                    String when = spans ? " " + dates[k] + " " + dates[k + 1] : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
+                    String early = dates[k + 1].substring(0, 4) + "0101.0000", end = form == 2 && k == gap - 1 ? dates[k + 2] : form == 3 && k == gap && early.compareTo(dates[k]) > 0 ? early : dates[k + 1];
+                    String when = spans ? " " + dates[k] + " " + end : " " + dates[r.nextInt(300) == 0 ? 1 : 0];
                     s.append("gfct" + at + two.get() + when + "\n");
                     for (int j = r.nextInt(3); j > 0; j--) s.append(((spans ? r.nextInt(900) > 0 : r.nextBoolean()) ? "trnd" : "dot") + at + two.get() + (spans ? when : "") + "\n");
                     for (int j = r.nextInt(6); j > 0; j--) s.append((r.nextBoolean() ? "asin" : "acos") + at + two.get() + (spans ? when : "") + " " + periods[r.nextInt(periods.length)] + "\n");
-                    // in some files a part of the coefficients has no values in one of the periods
-                    if (spans && i % 7 == 3 && (l + m) % 2 == 1 && k == i / 7 % (dates.length - 1)) s.setLength(before);
+                    if ((form == 1 || form == 2 && k > 0) && k == gap) s.setLength(before);
                 }
                 // a constant part besides
                 if (r.nextInt(4) == 0) s.append("gfc" + at + two.get() + "\n");
