@@ -104,7 +104,7 @@ impl<'a> Filter<'a> {
             for &k in &satellites {
                 let e = about(o, estimate, k);
                 if let Some(e) = e { for (c, i) in places.coordinates(k) { row[i] = e.slopes[j][c] / sigma * unknowns[i].scale; } }
-                // Orekit replaces what another satellite with the same parameter has told, instead of adding to it (NEW-4 in docs/UPSTREAM-FINDINGS.md)
+                // Orekit replaces what another satellite with the same parameter has told, instead of adding to it (F313 in docs/UPSTREAM-FINDINGS.md)
                 for (p, by) in places.parameters(k).iter().zip(&pictures[k].columns) { row[p.column] = e.map_or(0.0, |e| e.along(j, by[0], by[1])) / sigma * unknowns[p.value].scale; }
             }
             for i in places.known..places.count { row[i] = estimate.0.by_number(o, j, i - places.known) / sigma * unknowns[i].scale; }

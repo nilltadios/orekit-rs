@@ -65,7 +65,7 @@ public final class SeveralEstimationParity {
             return all;
         }
 
-        /** The same where also parameters are looked for that others look for under the same name, as Orekit's fit does (NEW-9 in docs/UPSTREAM-FINDINGS.md). */
+        /** The same where also parameters are looked for that others look for under the same name, as Orekit's fit does (F318 in docs/UPSTREAM-FINDINGS.md). */
         Craft with(Set<String> all) {
             return new Craft(scene, area, coefficient, name, wanted || scene.usual() > 0 && all.contains(name), guess, mass, scale, tolerance, fixed, burns, thrusts, IntStream.range(0, found.size()).mapToObj(k -> found.get(k) || all.contains(thrusts.get(k))).toList());
         }
@@ -196,7 +196,7 @@ public final class SeveralEstimationParity {
         @Override public String getMeasurementType() { return "whole"; }
     }
 
-    /** Several measurements as one. Orekit has the clocks of the satellites twice in there, and knows no derivatives for one of the two (NEW-5). */
+    /** Several measurements as one. Orekit has the clocks of the satellites twice in there, and knows no derivatives for one of the two (F314). */
     static final class Several extends MultiplexedMeasurement {
         Several(List<ObservedMeasurement<?>> all) { super(all); }
         @Override public List<ParameterDriver> getParametersDrivers() { return super.getParametersDrivers().stream().filter(d -> d instanceof ParameterDriversList.DelegatingDriver).toList(); }
@@ -384,7 +384,7 @@ public final class SeveralEstimationParity {
                     Plan plan = EstimationParity.plan(r, i % 2, 1, date, positions);
                     while ((many || sure) && positions && plan.sigma().length < 6) plan = EstimationParity.plan(r, i % 2, 1, date, true);
                     // Orekit fails if two stations of a measurement look for the same one, except for this kind (F278 in docs/UPSTREAM-FINDINGS.md)
-                    // and as a part of several, what it takes for this kind changes from run to run (NEW-10)
+                    // and as a part of several, what it takes for this kind changes from run to run (F319)
                     if (seeksEarth && (together || plan.kind() != RustMeasurements.Kind.TURN_AROUND_RANGE) && plan.turned(moves)) continue;
                     part = new Part(of, plan, null, outlier(r, i));
                 }
@@ -402,7 +402,7 @@ public final class SeveralEstimationParity {
 
         // building a measurement of several changes the values of what they share, so these are set in the end
         Function<List<World>, List<List<ObservedMeasurement<?>>>> single = w -> {
-            // Orekit loses the number of a measurement of several if another one of the same name turns up later, as that of the next station, so all are brought together before (NEW-6 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit loses the number of a measurement of several if another one of the same name turns up later, as that of the next station, so all are brought together before (F315 in docs/UPSTREAM-FINDINGS.md)
             var together = new ParameterDriversList();
             return groups.stream().<List<ObservedMeasurement<?>>>map(g -> {
                 List<ObservedMeasurement<?>> all = new ArrayList<>();
@@ -540,7 +540,7 @@ public final class SeveralEstimationParity {
         AbstractKalmanEstimator estimator;
         Function<ObservedMeasurement<?>, Propagator[]> step;
         var separate = c.separate == null ? null : provider(c.separate, 0);
-        // Orekit's filters cannot be made if one satellite knows a parameter of the same name that another one looks for, so it has another name there (NEW-9 in docs/UPSTREAM-FINDINGS.md)
+        // Orekit's filters cannot be made if one satellite knows a parameter of the same name that another one looks for, so it has another name there (F318 in docs/UPSTREAM-FINDINGS.md)
         if (unscented) {
             var builder = new UnscentedKalmanEstimatorBuilder().estimatedMeasurementsParameters(parameters, separate);
             for (int k = 0; k < c.crafts.size(); k++) builder.addPropagationConfiguration(c.crafts.get(k).builder("known " + k + " "), provider(c.errors.get(k), c.crafts.get(k).own()));

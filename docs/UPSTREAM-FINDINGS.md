@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F309
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F320
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -81,12 +81,12 @@ F291 to F293 are about frames of the user: the port copies F291, interpolates th
 F294 to F298 are about dates with derivatives: the port copies F294, F295 and F297, has no date where F296 ends in an exception, and minus infinity for F298.
 F299 to F303 are about messages of navigation satellites as parameters: the port copies F299 (but gives the derivatives for all), F300 and F303, and has no impulses (F301) and no orbit determination (F302) there.
 F306 to F309 are about NeQuick: the port copies F306, F308 and F309, and gives NaN for F307.
-NEW-1 to NEW-10 are about orbit determination of several satellites, and with several measurements as one: the port copies NEW-1, NEW-4, NEW-7 and NEW-8, of NEW-2 the zeros and of NEW-3 the exchange, takes for NEW-10 one of the two, finds the clock of NEW-5, and has nothing like NEW-6 and NEW-9.
-NEW-11 is about attitude laws in propagations with forces: the port copies it.
+F310 to F319 are about orbit determination of several satellites, and with several measurements as one: the port copies F310, F313, F316 and F317, of F311 the zeros and of F312 the exchange, takes for F319 one of the two, finds the clock of F314, and has nothing like F315 and F318.
+F320 is about attitude laws in propagations with forces: the port copies it.
 
 ## Affects results
 
-**NEW-11. Forces do not see the turn of `YawCompensation` and `YawSteering`.** `getAttitude` turns the satellite around the line to the ground, but `getAttitudeRotation` is inherited from
+**F320. Forces do not see the turn of `YawCompensation` and `YawSteering`.** `getAttitude` turns the satellite around the line to the ground, but `getAttitudeRotation` is inherited from
 `GroundPointing` and gives the law without that turn. For an orbit at 620 km the two are 3.336 degrees apart for the first and 116.323 degrees for the second. `NumericalPropagator` takes
 the rotation alone for accelerations unless a force depends on the rate of the attitude. An hour with a thrust of 10 N along X for 1000 s, on 500 kg, ends 176 m and 325 km from where the rotation of
 `getAttitude` leads. The states that the propagator gives have the attitude with the turn. The port copies this.
@@ -1308,44 +1308,44 @@ burnt. There is no error.
 **F303. With an eccentricity of 1, `GNSSPropagator` gives a velocity that is not a number.** `GNSSOrbitalElementsFactory` allows eccentricities from 0 to 1 and takes 1 for anything larger, which fits that start far away do try. The position is then a usual one, and the
 velocity NaN, without an error. The port copies this.
 
-**NEW-1. A Kalman filter for several satellites corrects the wrong parameter of the forces.** `AbstractKalmanEstimationCommon` gives the propagation parameters columns in the order of their names, for the covariance, the transition matrix and the
+**F310. A Kalman filter for several satellites corrects the wrong parameter of the forces.** `AbstractKalmanEstimationCommon` gives the propagation parameters columns in the order of their names, for the covariance, the transition matrix and the
 derivatives. But the state, the scales and the correction of the drivers go through `allEstimatedPropagationParameters`, which has them in the order in which the builders bring them. These differ if a later satellite has a parameter whose name comes
 before one of an earlier satellite. If only the first of two satellites is observed, and burns with 11 N instead of 10 N, the filter finds 11.009 N if its parameter is called `a thrust` and that of the other one `b thrust`. With the names exchanged, the first
 engine stays at 10 N and that of the other satellite gets 11.729 N. The port copies this.
 
-**NEW-2. A Kalman filter forgets the errors of measurement parameters if nothing is looked for of the last satellite.** Without a provider of their own, the errors of measurement parameters come with those of each satellite, and the last one counts.
+**F311. A Kalman filter forgets the errors of measurement parameters if nothing is looked for of the last satellite.** Without a provider of their own, the errors of measurement parameters come with those of each satellite, and the last one counts.
 `AbstractKalmanEstimationCommon` does not ask the provider of a satellite of which it estimates neither orbit nor propagation parameters, and writes zeros. For a range to a satellite whose orbit is known, the first guess of a bias has the variance 0 instead of
 100 m^2, and the bias stays at 0 m instead of 5 m. The same goes for the process noise. Without any measurement parameter, the constructor asks for a matrix without rows and ends with an exception. The port copies the zeros, and does without the matrix.
 
-**NEW-3. The unscented Kalman filter takes the wrong satellites.** `UnscentedKalmanModel` picks the states of the satellites of a measurement out with `filterRelevant`, and gives them to `estimateMeasurement`, which does the same with the result. That
+**F312. The unscented Kalman filter takes the wrong satellites.** `UnscentedKalmanModel` picks the states of the satellites of a measurement out with `filterRelevant`, and gives them to `estimateMeasurement`, which does the same with the result. That
 only works if the measurement has the satellites 0, 1, ... in this order. A position of satellite 1 of two ends with an `ArrayIndexOutOfBoundsException`; the extended filter takes it. Positions of the satellites 1 and 0 as one measurement are exchanged without
 an error: with perfect orbits, the first one is 9084 km off the prediction. The port copies the exchange, and takes the right satellites where Orekit fails.
 
-**NEW-4. A Kalman filter only sees the effect of a shared parameter on one of two satellites.** For a measurement between satellites, `KalmanModel.getMeasurementMatrix` writes the derivatives by the propagation parameters of each satellite with
+**F313. A Kalman filter only sees the effect of a shared parameter on one of two satellites.** For a measurement between satellites, `KalmanModel.getMeasurementMatrix` writes the derivatives by the propagation parameters of each satellite with
 `setEntry`, so those of the second one replace those of the first one if both have the same parameter. A two-way range between two satellites changes by -4.88e-9 m per m^3/s^2 of the attraction that both have, but the matrix has -1.65e-9 or -3.24e-9, depending on
 which of the two comes last. `AbstractBatchLSModel` adds them up. The port copies this.
 
-**NEW-5. The clock of a satellite cannot be found with a `MultiplexedMeasurement`.** The list of its parameters has the drivers of the clocks of its satellites twice: as they are, from the constructor of `AbstractMeasurement`, and as delegating drivers like all
+**F314. The clock of a satellite cannot be found with a `MultiplexedMeasurement`.** The list of its parameters has the drivers of the clocks of its satellites twice: as they are, from the constructor of `AbstractMeasurement`, and as delegating drivers like all
 others. It only has derivatives for the latter, so `BatchLSEstimator` and `KalmanEstimator` end with "unsupported parameter name sat-0-clock-bias = 0.0, supported names: sat-0-clock-bias = 0.0". On their own, the same ranges and range rates show the clock bias. The
 port finds it.
 
-**NEW-6. A `MultiplexedMeasurement` loses parameters when another one has drivers of the same names.** It keeps a list of its delegating drivers, and looks for them by their names in a `ParameterDriversList` for the derivatives. If that list and another one
+**F315. A `MultiplexedMeasurement` loses parameters when another one has drivers of the same names.** It keeps a list of its delegating drivers, and looks for them by their names in a `ParameterDriversList` for the derivatives. If that list and another one
 are brought together, as by `BatchLSEstimator.addMeasurement`, one delegating driver replaces the other in the `ParameterDriversList` but not in the list of the measurement. Ten measurements, each with a `Bias` of its own but with the same name, end with
 "unsupported parameter name bias = 0.0, supported names: bias = 0.0"; with one `Bias` for all they show it. The same happens to parameters that stations have in common, such as the prime meridian. The port has no such drivers.
 
-**NEW-7. The derivatives of a `MultiplexedMeasurement` are taken at the date of its last part.** The signals of its parts were at a satellite at different dates, but `getStates` only has one state for each satellite, that of the last part that has to do with it, and the
+**F316. The derivatives of a `MultiplexedMeasurement` are taken at the date of its last part.** The signals of its parts were at a satellite at different dates, but `getStates` only has one state for each satellite, that of the last part that has to do with it, and the
 estimators take the derivatives by the first orbit and by parameters there for all parts. A position with a range after it in the same measurement gets the derivatives of the date when the signal of the range was sent: 3.953821 s instead of 3.953856 s for y by the speed
 along y 2700 s before. The port copies this.
 
-**NEW-8. `BatchLSEstimator` compares a position in a `MultiplexedMeasurement` with the orbit at another date.** From the second evaluation on, `AbstractBatchLSModel` gives a measurement the states at the date when the signal was at its first satellite, by the
+**F317. `BatchLSEstimator` compares a position in a `MultiplexedMeasurement` with the orbit at another date.** From the second evaluation on, `AbstractBatchLSModel` gives a measurement the states at the date when the signal was at its first satellite, by the
 state that the last evaluation returned. A position on its own returns the state that it got, so nothing changes. But together with a range after it, the state is that of the range, and the position is then compared with where the satellite was when the signal was
 sent. Ten times the positions of two satellites and the range between them, all without errors, give an orbit that is 239 m off and residuals of 19 standard deviations if the range comes last; with the range first the orbit is right. The Kalman filters always take the states at the date of the measurement. The port copies this.
 
-**NEW-9. A Kalman filter for several satellites cannot be made if one of them knows a parameter that another one looks for.** For the columns of each satellite, `AbstractKalmanEstimationCommon` looks up the names of all its propagation parameters, whether
+**F318. A Kalman filter for several satellites cannot be made if one of them knows a parameter that another one looks for.** For the columns of each satellite, `AbstractKalmanEstimationCommon` looks up the names of all its propagation parameters, whether
 selected or not, among those that are looked for of any satellite. A parameter that is known for this satellite then gets a column too, and the constructor reads its errors beyond the end of the matrix. Two builders with the attraction, selected in the first one
 only, end with "column index (6)". `BatchLSEstimator` instead looks for it with both satellites without a word, as `ParameterDriversList` selects all drivers of one name if one of them is selected, and starts from the value of the first one. In the port each satellite says itself what is looked for.
 
-**NEW-10. The derivatives of a `MultiplexedMeasurement` can change from run to run.** `EstimatedMeasurement` keeps the derivatives by parameters in an `IdentityHashMap`, whose order depends on where objects are in memory. `MultiplexedMeasurement` goes through it, and drivers of the
+**F319. The derivatives of a `MultiplexedMeasurement` can change from run to run.** `EstimatedMeasurement` keeps the derivatives by parameters in an `IdentityHashMap`, whose order depends on where objects are in memory. `MultiplexedMeasurement` goes through it, and drivers of the
 same name write to the same place. The two stations of a corrected turn-around range have different derivatives by the prime meridian (F279), and chance decides which one stays. With an ionospheric delay at 1 MHz, 1000 measurements made alike have two derivatives, 3.78e6 and 1.24e8 m/rad. The port takes that of the last station.
 
 ## Wasted work (seen in the source, not timed separately)

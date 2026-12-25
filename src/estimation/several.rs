@@ -82,7 +82,7 @@ pub(super) struct Places<'a> {
 
 /// Where a parameter is among the unknowns and, by the order of the names, in the matrices of a filter.
 ///
-/// Orekit takes both for the same (NEW-1 in docs/UPSTREAM-FINDINGS.md).
+/// Orekit takes both for the same (F310 in docs/UPSTREAM-FINDINGS.md).
 #[derive(Clone, Copy)]
 pub(super) struct Place { pub value: usize, pub column: usize }
 
@@ -122,7 +122,7 @@ impl<'a> Places<'a> {
 
     /// Puts together what a matrix for each satellite has about its unknowns and the numbers of the observations. The later ones replace what they have in common with those before.
     /// `others` is about the numbers of the observations only, if this is given on its own. Otherwise Orekit asks nothing about a satellite of which nothing is looked for, and takes
-    /// zeros instead (NEW-2 in docs/UPSTREAM-FINDINGS.md).
+    /// zeros instead (F311 in docs/UPSTREAM-FINDINGS.md).
     pub fn together(&self, each: impl Fn(usize) -> Vec<Vec<f64>>, others: Option<&[Vec<f64>]>) -> Vec<Vec<f64>> {
         let mut all = vec![vec![0.0; self.count]; self.count];
         for (k, s) in self.sought.iter().enumerate() {
@@ -148,7 +148,7 @@ impl<'a> Places<'a> {
             self.sought[o.of[i]].model.satellite(date, state, slope, clock)
         })).collect::<Option<Vec<_>>>()?;
         if let Measurement::Together(..) = m {
-            // Orekit remembers only when the signal of the last part was at each satellite, and takes that for all (NEW-7 in docs/UPSTREAM-FINDINGS.md)
+            // Orekit remembers only when the signal of the last part was at each satellite, and takes that for all (F316 in docs/UPSTREAM-FINDINGS.md)
             for k in m.satellites() {
                 let Some(steps) = parts.iter().zip(&all).rev().find_map(|(o, e)| about(o, e, k)).map(|e| e.steps) else { continue };
                 for (o, e) in parts.iter().zip(&mut all) {
@@ -162,7 +162,7 @@ impl<'a> Places<'a> {
     /// Only the values, from states at the date of the measurement.
     pub fn values(&self, m: &Measurement, others: &[f64], states: &[State]) -> Option<Vec<[f64; 6]>> {
         let (of, date) = (m.satellites(), m.date());
-        // Orekit picks the states out twice, which gives other satellites or none (NEW-3 in docs/UPSTREAM-FINDINGS.md); if it finds none, this takes the right ones
+        // Orekit picks the states out twice, which gives other satellites or none (F312 in docs/UPSTREAM-FINDINGS.md); if it finds none, this takes the right ones
         let twice = of.iter().all(|&k| k < of.len());
         let used = |k: usize| if twice { of.iter().position(|&x| x == k).map_or(k, |i| of[of[i]]) } else { k };
         m.parts().iter().map(|o| o.value_between(self.sought[0].model.earth, others, |i, clock| self.sought[o.of[i]].model.satellite(date, &states[used(o.of[i])], &[0.0; 7], clock))).collect()
@@ -213,7 +213,7 @@ mod tests {
                 Satellite { date, position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::ZERO, mu: forces.mu, clock: Clock::PERFECT, elements: None }
             });
             let observation = |quantity, value, of| Observation { quantity, date, value, sigma: [1.0; 6], weight: [1.0; 6], of, clock: Clock::PERFECT, bias: [None; 6], found: [None; PARAMETERS], corrections: Default::default(), outlier: None };
-            // the position comes last, as otherwise a fit takes it for that of the date when the signal was sent (NEW-8 in docs/UPSTREAM-FINDINGS.md)
+            // the position comes last, as otherwise a fit takes it for that of the date when the signal was sent (F317 in docs/UPSTREAM-FINDINGS.md)
             [observation(Quantity::Between(link, Clock::PERFECT), [measure_link(link, [&a, &b], date).unwrap(), 0.0, 0.0, 0.0, 0.0, 0.0], [0, 1]),
                 observation(Quantity::Position, [a.position.x, a.position.y, a.position.z, 0.0, 0.0, 0.0], [0; 2])]
         }).collect();

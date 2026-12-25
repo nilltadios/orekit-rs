@@ -1304,7 +1304,7 @@ public final class UpstreamFindings {
                 p.addForceModel(new ConstantThrustManeuver(t0.shiftedBy(100), 1000, 10, 300, Vector3D.PLUS_I));
                 ends.add(p.propagate(t0.shiftedBy(3600)).getPosition());
             }
-            System.out.printf("NEW-11 %s: getAttitudeRotation and the rotation of getAttitude are %.3f degrees apart; an hour with 10 N for 1000 s ends %.3f m from where the rotation of getAttitude leads%n",
+            System.out.printf("F320 %s: getAttitudeRotation and the rotation of getAttitude are %.3f degrees apart; an hour with 10 N for 1000 s ends %.3f m from where the rotation of getAttitude leads%n",
                 law.getClass().getSimpleName(), FastMath.toDegrees(Rotation.distance(full, alone)), Vector3D.distance(ends.get(0), ends.get(1)));
         }
     }
@@ -1412,7 +1412,7 @@ public final class UpstreamFindings {
             }
             var found = new StringBuilder();
             for (var d : estimator.getPropagationParametersDrivers(true).getDrivers()) found.append(String.format(", %s %.3f N", d.getName(), d.getValue()));
-            System.out.println("NEW-1 the first satellite burns with 11 N instead of 10 N, the other one is not observed" + found);
+            System.out.println("F310 the first satellite burns with 11 N instead of 10 N, the other one is not observed" + found);
         }
 
         // the orbit of the second satellite is known, and so is the first one but for a bias of 5 m
@@ -1435,7 +1435,7 @@ public final class UpstreamFindings {
             m.addModifier(bias);
             var before = estimator.getPhysicalEstimatedCovarianceMatrix();
             estimator.estimationStep(m);
-            System.out.printf("NEW-2 range with a bias of 5 m, orbit of the second satellite %s: variance of the first guess %.0f m^2, bias found %.3f m%n", known ? "known" : "looked for",
+            System.out.printf("F311 range with a bias of 5 m, orbit of the second satellite %s: variance of the first guess %.0f m^2, bias found %.3f m%n", known ? "known" : "looked for",
                 before.getEntry(before.getRowDimension() - 1, before.getRowDimension() - 1), driver.getValue());
         }
 
@@ -1461,7 +1461,7 @@ public final class UpstreamFindings {
                 }
                 result = String.format("the first position is %.0f m off the prediction", new Vector3D(Arrays.copyOf(predicted[0], 3)).distance(new Vector3D(Arrays.copyOf(m.getObservedValue(), 3))));
             } catch (RuntimeException e) { result = e.toString(); }
-            System.out.println("NEW-3 perfect orbits, " + (both ? "position of the second and of the first satellite together, " : "position of the second satellite, ") + (unscented ? "unscented" : "extended") + " filter: " + result);
+            System.out.println("F312 perfect orbits, " + (both ? "position of the second and of the first satellite together, " : "position of the second satellite, ") + (unscented ? "unscented" : "extended") + " filter: " + result);
         }
 
         // both have the same attraction, so the order of the two must not matter
@@ -1482,7 +1482,7 @@ public final class UpstreamFindings {
                 double mu = Constants.EIGEN5C_EARTH_MU + (k == 0 ? -1e8 : 1e8);
                 range[k] = Stream.of(one, two).map(o -> new CartesianOrbit(new PVCoordinates(o.getPosition(), o.getVelocity()), gcrf, start, mu).shiftedBy(600).getPosition()).reduce(Vector3D::subtract).get().getNorm();
             }
-            System.out.printf("NEW-4 derivative of the two-way range from satellite %d to %d by the attraction that both have: %.4e, of the distance: %.4e%n", first, 1 - first, slopes[0].getEntry(0, 12), (range[1] - range[0]) / 2e8);
+            System.out.printf("F313 derivative of the two-way range from satellite %d to %d by the attraction that both have: %.4e, of the distance: %.4e%n", first, 1 - first, slopes[0].getEntry(0, 12), (range[1] - range[0]) / 2e8);
         }
 
         // the attraction is looked for with the first satellite, and known or looked for with the second one
@@ -1498,14 +1498,14 @@ public final class UpstreamFindings {
             try {
                 result = filter.build().getPhysicalEstimatedCovarianceMatrix().getRowDimension() + " numbers to find";
             } catch (RuntimeException e) { result = e.toString(); }
-            System.out.println("NEW-9 filter that looks for the attraction with the first of two satellites, and with the second one " + (known ? "not: " : "too: ") + result);
+            System.out.println("F318 filter that looks for the attraction with the first of two satellites, and with the second one " + (known ? "not: " : "too: ") + result);
         }
         {
             var both = builders.get();
             for (int k = 0; k < 2; k++) both[k].getPropagationParametersDrivers().getDrivers().getFirst().setSelected(k == 0);
             var fit = new BatchLSEstimator(new GaussNewtonOptimizer(), both);
             fit.getPropagationParametersDrivers(false);
-            System.out.println("NEW-9 the same with a fit: the attraction of the second satellite is " + (both[1].getPropagationParametersDrivers().getDrivers().getFirst().isSelected() ? "looked for too" : "known"));
+            System.out.println("F318 the same with a fit: the attraction of the second satellite is " + (both[1].getPropagationParametersDrivers().getDrivers().getFirst().isSelected() ? "looked for too" : "known"));
         }
 
         for (boolean together : new boolean[] {false, true}) {
@@ -1535,7 +1535,7 @@ public final class UpstreamFindings {
                 estimator.estimate();
                 result = String.format("clock bias found %.3e s", clock.getValue());
             } catch (RuntimeException e) { result = e.toString().replaceAll("(.{150}).*", "$1..."); }
-            System.out.println("NEW-5 ranges and range rates with a clock bias of 1e-6 s of the satellite, " + (together ? "each two as one measurement: " : "on their own: ") + result);
+            System.out.println("F314 ranges and range rates with a clock bias of 1e-6 s of the satellite, " + (together ? "each two as one measurement: " : "on their own: ") + result);
         }
 
         // two ranges with the same bias, but each with a modifier of its own
@@ -1566,7 +1566,7 @@ public final class UpstreamFindings {
                 estimator.estimate();
                 result = String.format("bias found %.3f m", estimator.getMeasurementsParametersDrivers(true).getDrivers().getFirst().getValue());
             } catch (RuntimeException e) { result = e.toString().replaceAll("(.{150}).*", "$1..."); }
-            System.out.println("NEW-6 positions and a range as one measurement, ten times, " + (same ? "with one modifier: " : "with a modifier each: ") + result);
+            System.out.println("F315 positions and a range as one measurement, ten times, " + (same ? "with one modifier: " : "with a modifier each: ") + result);
         }
 
         // the row of y of the last position, and its derivative by the speed along x at the start
@@ -1589,9 +1589,9 @@ public final class UpstreamFindings {
             }
             Propagator found = estimator.estimate()[0];
             var slopes = estimator.getOptimum().getJacobian();
-            System.out.printf("NEW-7 positions of two satellites and a range between them as one measurement, the range %s: derivative of y of the first satellite after 2700 s by its speed along y at the start %.6f s%n", last ? "last" : "first",
+            System.out.printf("F316 positions of two satellites and a range between them as one measurement, the range %s: derivative of y of the first satellite after 2700 s by its speed along y at the start %.6f s%n", last ? "last" : "first",
                 slopes.getEntry(9 * 7 + (last ? 1 : 2), 4));
-            System.out.printf("NEW-8 the same measurements, without errors, from a guess that is 17 m off: orbit of the first satellite %.3f m off, root mean square of the residuals %.3f%n",
+            System.out.printf("F317 the same measurements, without errors, from a guess that is 17 m off: orbit of the first satellite %.3f m off, root mean square of the residuals %.3f%n",
                 found.getInitialState().getPosition().distance(one.getPosition()), estimator.getOptimum().getRMS());
         }
     }
@@ -4003,7 +4003,7 @@ public final class UpstreamFindings {
             var driver = m.getParametersDrivers().stream().filter(d -> d.getName().equals(s.getFirst().getPrimeMeridianOffsetDriver().getName())).findFirst().get();
             different.add(m.estimate(0, 0, state).getParameterDerivatives(driver)[0]);
         }
-        System.out.println("NEW-10 the same as the only part of a MultiplexedMeasurement, made 1000 times: derivatives by the prime meridian offset " + different);
+        System.out.println("F319 the same as the only part of a MultiplexedMeasurement, made 1000 times: derivatives by the prime meridian offset " + different);
         var provider = new EstimatedEarthFrameProvider(TimeScalesFactory.getUT1(IERSConventions.IERS_2010, true));
         for (var d : List.of(provider.getPrimeMeridianOffsetDriver(), provider.getPolarOffsetXDriver(), provider.getPolarOffsetYDriver())) d.setReferenceDate(date);
         provider.getPrimeMeridianDriftDriver().setValue(1e-3);
