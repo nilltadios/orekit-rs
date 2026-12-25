@@ -150,6 +150,19 @@ public final class DamagedFilesParity {
         purposes.add(what + " " + shown + " of " + tries);
     }
 
+    static void refused(String what, Supplier<String> good, UnaryOperator<String> change, Reader reader) { expect(0, what, good, change, reader); }
+    static void read(String what, Supplier<String> good, UnaryOperator<String> change, Reader reader) { expect(1, what, good, change, reader); }
+
+    /** Files that Orekit refuses for this change, or reads as if it were none, and so must Rust. */
+    static void expect(int outcome, String what, Supplier<String> good, UnaryOperator<String> change, Reader reader) {
+        int expected = 0;
+        for (int i = 0; i < 20; i++) if (reader.read("purposely " + what, change.apply(good.get())) == outcome) expected++;
+        if (expected == 0) GnssFilesParity.fail("no file is " + (outcome == 0 ? "refused" : "read") + " with " + what);
+        purposes.add(what + " " + expected + " of 20");
+        GnssFilesParity.problems.clear();
+        GnssFilesParity.kept.clear();
+    }
+
     static final List<String> purposes = new ArrayList<>();
 
     static void keep(String name, String text) { keep(name, text, StandardCharsets.UTF_8); }
@@ -175,6 +188,7 @@ public final class DamagedFilesParity {
         purposely("unfinished errors of a frequency", good, before("START OF FREQUENCY", header("", "START OF FREQ RMS")), read);
         purposely("a frequency without a list of angles", good, text -> text.replaceFirst("(?s)END OF ANTENNA.*", "END OF ANTENNA\n").replaceAll("(?m)^.*ZEN1 / ZEN2 / DZEN\n", "").replaceAll("(?m)^(   NOAZI|[ \\d]{6}\\.\\d)( +\\S+) [- .\\d]*$", "$1$2" + " ".repeat(60)), read);
         purposely("a frequency with too many directions", good, first("^.*DAZI$", header("    0.1", "DAZI")), read);
+        purposely("two antennas of a satellite from the same date", good, text -> text.replaceFirst("(?s)([^\n]*START OF ANTENNA.*?END OF ANTENNA *\n).*", "$1$1"), read);
         purposely("more directions than such a file can have", good, first("^.*DAZI$", header("     5.0", "DAZI")).andThen(first("^.*ZEN1 / ZEN2 / DZEN$", header("     0.0  90.00.0005", "ZEN1 / ZEN2 / DZEN"))).andThen(first("(?s)(START OF FREQUENCY *\n).*", "$1"))::apply, read);
 
         var observations = new GnssFilesParity.Kind<RinexObservation>(RustGnssFiles.Kind.OBSERVATIONS, GnssFilesParity.Observations::java, GnssFilesParity.Observations::compare);
@@ -184,6 +198,14 @@ public final class DamagedFilesParity {
         String empty = "after a record without lines, where Orekit skips one", negative = "a negative count";
         purposely(empty, good, first("^(>.{30}[01])[ \\d]{3}", "$1  0"), read);
         purposely(empty, good, first("(END OF HEADER *\n)( )", "$1" + " ".repeat(28) + "4  0\n$2"), read);
+        for (int types : new int[] {5, 6}) {
+            String file = header("     2.11           OBSERVATION DATA    G (GPS)", "RINEX VERSION / TYPE") + "\n" + header("x                   y                   20200101 000000 UTC", "PGM / RUN BY / DATE") + "\n"
+                + Stream.of("MARKER NAME", "MARKER NUMBER", "OBSERVER / AGENCY", "REC # / TYPE / VERS", "ANT # / TYPE").map(l -> header("1", l) + "\n").collect(Collectors.joining())
+                + header(" 4000000.0000  1000000.0000  4000000.0000", "APPROX POSITION XYZ") + "\n" + header("        1.0000        0.0000        0.0000", "ANTENNA: DELTA H/E/N") + "\n" + header("     1     1", "WAVELENGTH FACT L1/2") + "\n"
+                + header("     " + types + "    C1    L1    P1    P2    L2    S1".substring(0, 6 * types), "# / TYPES OF OBSERV") + "\n"
+                + header("  2005     3    24    13    10   36.0000000     GPS", "TIME OF FIRST OBS") + "\n" + header("", "END OF HEADER") + "\n 05  3 24 13 10 36.0000000  0  0\n  23629347.915\n";
+            if (types == 5) refused("a line after a record without lines", () -> file, text -> text, read); else purposely(empty, () -> file, text -> text, read);
+        }
         purposely(negative, good, first("^(>.{30}[01])[ \\d]{3}", "$1 -1"), read);
         purposely(negative, good, first("(END OF HEADER *\n)( )", "$1" + " ".repeat(28) + "4 -1\n$2"), read);
         purposely(negative, good, before("END OF HEADER", header("G   -1", "SYS / # / OBS TYPES")), read);
@@ -210,6 +232,7 @@ public final class DamagedFilesParity {
         purposely(negative, good, before("# OF CLK REF", header("G   -1", "SYS / # / OBS TYPES")), read);
         purposely(negative, good, before("# OF CLK REF", String.format("%-65s%s", "G   -1", "SYS / # / OBS TYPES")), read);
         purposely("a clock with more than six values", good, text -> text.replaceFirst("(?s)\n(A[RS] .{31,36}) \\d(   [^\n]*)\n.*$", "\n$1 7$2\n"), read);
+        read("a date that is not a number", good, first("^(A[RS] +\\S+ +\\d{4}(?: +\\d+){4}) {2,3}\\d+\\.\\d{4}", "$1    NaN "), read);
         purposely("a clock without values", good, first("^(A[RS] .{31,36}) \\d(   .*)\n", "$1 0$2\n"), read);
 
         var stations = new GnssFilesParity.Kind<Sinex>(RustGnssFiles.Kind.STATIONS, GnssFilesParity.Stations::java, GnssFilesParity.Stations::compare);
@@ -219,6 +242,8 @@ public final class DamagedFilesParity {
         purposely("a calendar date", good, first("^( [\\w]{4}  A    1 P )\\d\\d:\\d{3}:\\d{5}", "$103 3 4 5 6 7"), read);
         purposely("a line of data that starts with a minus sign", good, first("^ (.{6}STAX)", "-$1"), read);
         purposely("the start of a file that does not give it", good, first("^(%=SNX .{4} \\w{3} .{12} \\w{3} ).{12}", "$100:000:00000").andThen(first("^( (\\w{4})  A    1 P .*\n \\2  A    1 P )\\d\\d:\\d{3}:\\d{5}", "$100:000:00000"))::apply, read);
+        refused("another name in a line that starts with a minus sign", good, first("^(\\+SITE/ID *\n(?:\\*.*\n)*) ", "$1-"), read);
+        read("text after the end", good, first("^%ENDSNX.*$", "%ENDSNX and more"), read);
         purposely("eccentricities along unknown axes", good, first("^(.{42})(UNE|XYZ) ", "$1ABC "), read);
         purposely("a time that ends before it starts", good, first("^( [\\w]{4}  A    1 P .{13})\\d\\d:", "$151:"), read);
 
@@ -226,6 +251,7 @@ public final class DamagedFilesParity {
         read = (name, text) -> GnssFilesParity.both(biases, name, text, true);
         good = GnssFilesParity::randomBiases;
         purposely("a bias of both a satellite and a station", good, first("^( [DO]SB  .{4} )(...) .{9}", "$1G01 ABMF     "), read);
+        purposely("a bias of both a satellite and a station", good, first("^( [DO]SB  .{4} )(...) .{9}(.*)$", "$1G01 ABMF     $3\n$1G02 ABMF     $3"), read);
         purposely("a time system after dates", () -> GnssFilesParity.randomBiases() + "\0" + GnssFilesParity.randomBiases(), text -> text, read);
         good = DamagedFilesParity::randomOrbex;
         purposely("a date by the day of the year", good, first("^( CREATION_DATE +).*$", "$12020:366:86399"), DamagedFilesParity::orbex);
