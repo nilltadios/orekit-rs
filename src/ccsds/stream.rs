@@ -7,6 +7,7 @@ use super::names::FrameKind::{Celestial, Spacecraft};
 use super::names::{celestial_frame, FrameName};
 use super::ndm::File;
 use super::ocm::{self, Ocm};
+use super::times::Times;
 use super::token::Outcome;
 use super::turn::Motion;
 use super::write::{Style, Writer};
@@ -15,7 +16,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::ephemeris::{oem_writer, EphemerisFile, Frame, Metadata, Oem, Point};
 use crate::math::{fast, Vector3};
 use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 use crate::units::Unit;
 use std::f64::consts::FRAC_PI_2;
 
@@ -74,7 +75,7 @@ fn next_id(id: &str) -> Outcome<String> {
 impl<'u> Stream<'u> {
     /// A message to be written piece by piece. The template is an OEM or AEM, of which the first segment is used, or an OCM, of which the metadata
     /// and those of the first trajectory are used, if there is one; `body` is needed for geodetic coordinates only.
-    pub fn new(template: &File, style: Style, utc: &'u Utc, body: Option<Ellipsoid>) -> Result<Self, String> {
+    pub fn new(template: &File, style: Style, times: impl Into<Times<'u>>, body: Option<Ellipsoid>) -> Result<Self, String> {
         let (header, kind) = match template {
             File::Oem(m) => {
                 let mut metadata = m.metadata.first().ok_or("the template has no segment")?.clone();
@@ -89,12 +90,12 @@ impl<'u> Stream<'u> {
             }
             _ => return Err("the template must be an OEM, OCM or AEM".into()),
         };
-        Ok(Self { out: Writer::new(style, utc), header: header.clone(), kind, whole: false, started: false, open: false })
+        Ok(Self { out: Writer::new(style, times), header: header.clone(), kind, whole: false, started: false, open: false })
     }
 
     /// A message for data from a file, which begin and end at these dates.
-    pub fn of_file(template: &File, style: Style, utc: &'u Utc, body: Option<Ellipsoid>, dates: [Epoch; 2]) -> Result<Self, String> {
-        let mut stream = Self::new(template, style, utc, body)?;
+    pub fn of_file(template: &File, style: Style, times: impl Into<Times<'u>>, body: Option<Ellipsoid>, dates: [Epoch; 2]) -> Result<Self, String> {
+        let mut stream = Self::new(template, style, times, body)?;
         stream.whole = true;
         stream.out.schema = false;
         if let Kind::Trajectories(t) = &mut stream.kind {
@@ -119,7 +120,7 @@ impl<'u> Stream<'u> {
                 m.span = [span.start, span.stop];
                 if let Some(frame) = span.frame { m.frame = frame.into(); }
                 if let Some(degree) = degree { m.degree = degree; }
-                out.time_system(m.time_system, None);
+                out.mission_time(m.time_system)?;
                 oem_writer::write_metadata(out, m);
                 out.enter("data", "");
             }
@@ -202,7 +203,8 @@ impl<'u> Stream<'u> {
 
     /// All segments of the satellite of the template, by its OBJECT_ID, or in an OCM by its designators, from a file, as a message; `mu` (m³/s²) is needed for
     /// orbital elements only. In a file that does not name its satellite, it is that of the template. Empty if the satellite has no data, an error if the file does not have it.
-    pub fn whole(template: &File, source: Source, style: Style, utc: &'u Utc, body: Option<Ellipsoid>, mu: f64) -> Result<String, String> {
+    pub fn whole(template: &File, source: Source, style: Style, times: impl Into<Times<'u>>, body: Option<Ellipsoid>, mu: f64) -> Result<String, String> {
+        let times = times.into();
         let name = match template {
             File::Oem(m) => m.metadata.first().map(|m| m.object_id.as_str()),
             File::Aem(m) => m.segments.first().and_then(|s| s.metadata.text("OBJECT_ID")),
@@ -215,7 +217,7 @@ impl<'u> Stream<'u> {
             let segments: Vec<&Attitudes> = file.segments.iter().filter(|s| s.satellite() == name).collect();
             let (Some(first), Some(last)) = (segments.first(), segments.last()) else { return Err(unknown()) };
             let date = |d: Option<Epoch>| d.ok_or("a segment has no dates");
-            let mut stream = Self::of_file(template, style, utc, body, [date(first.span()[0])?, date(last.span()[1])?])?;
+            let mut stream = Self::of_file(template, style, times, body, [date(first.span()[0])?, date(last.span()[1])?])?;
             for s in segments {
                 let [start, stop] = s.span();
                 let frame = s.outer().filter(|f| f.kind == Celestial).and_then(|f| mapped_frame(&f.name)).ok_or("attitudes in a frame that is not known")?;
@@ -229,7 +231,7 @@ impl<'u> Stream<'u> {
         let (file, oem) = match source { Source::Oem(oem) => (&oem.file, Some(oem)), Source::Orbits(file) => (file, None), Source::Attitudes(_) => return Err(unknown()) };
         let numbers = &file.satellites.iter().find(|s| s.id == name || s.id.is_empty()).ok_or_else(unknown)?.segments;
         let (Some(&first), Some(&last)) = (numbers.first(), numbers.last()) else { return Ok(String::new()) };
-        let mut stream = Self::of_file(template, style, utc, body, [file.segments[first].start, file.segments[last].stop])?;
+        let mut stream = Self::of_file(template, style, times, body, [file.segments[first].start, file.segments[last].stop])?;
         for &i in numbers {
             let s = &file.segments[i];
             let described = oem.map(|o| &o.metadata[i]);

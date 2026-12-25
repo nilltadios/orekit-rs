@@ -3,13 +3,14 @@ use super::block::{date, free, integer, upper, Block, Context, Key, Table, Type,
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
+use super::times::Times;
 use super::token::*;
 use super::turn::{Kind as Sort, Layout, Motion, Order, Series, KINDS, MOST_CONDITIONS};
 use crate::units::Unit;
 use super::write::Writer;
 use super::Header;
 use crate::ephemeris::push_number;
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 use std::borrow::Cow;
 
 #[derive(Clone, Debug)]
@@ -64,9 +65,9 @@ struct Entry { epoch: Option<Epoch>, values: [f64; 8] }
 impl Aem {
     /// Orekit drops comments between attitudes and a last segment without DATA_STOP, and leaves attitudes with missing
     /// numbers undefined; here these are errors.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, layout: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, layout: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
             entry: None, segments: Vec::new(),
         };
         r.read(bytes)?;
@@ -214,7 +215,7 @@ impl Attitudes {
     pub(super) fn write_metadata(&self, out: &mut Writer, version: f64) -> Outcome {
         let (m, kind, old) = (&self.metadata, self.metadata.text("ATTITUDE_TYPE").unwrap_or_default(), version < 2.0);
         check_metadata(m, version)?;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.mission_time(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?)?;
         out.enter("metadata", "META");
         out.comments(m.comments());
         out.required(m, &["OBJECT_NAME", "OBJECT_ID"])?;
@@ -333,8 +334,7 @@ impl Reader<'_> {
     }
 
     fn date(&self, text: &str) -> Outcome<Epoch> {
-        let system = self.metadata.as_ref().and_then(|m| m.text("TIME_SYSTEM")).ok_or("TIME_SYSTEM must come before dates")?;
-        read_date(text, scale(system, self.core.utc))
+        Context::mission(self.core.times, self.metadata.as_ref()).date(text)
     }
 
     fn line(&mut self, t: &Token) -> Outcome<bool> {
@@ -460,7 +460,7 @@ impl<'u> Parser<'u> for Reader<'u> {
         self.layout = None;
         let metadata = self.metadata.as_mut().ok_or("no metadata")?;
         if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t).map(|_| true); }
-        let context = Context { utc: self.core.utc, system: metadata.text("TIME_SYSTEM").and_then(|s| read_time_system(s).ok()), origin: None };
+        let context = Context::mission(self.core.times, Some(metadata));
         metadata.take(t, &context)
     }
 

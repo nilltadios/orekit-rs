@@ -4,6 +4,7 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::{Center, FrameName};
 use super::odm::User;
+use super::times::{Counter, Times};
 use super::token::*;
 use crate::units::Unit;
 use super::write::{push_value, Writer};
@@ -11,7 +12,7 @@ use crate::ephemeris::push_number;
 use super::Header;
 use crate::math::Vector3;
 use crate::orbits::{Anomaly, Elements, Equinoctial, Keplerian};
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 
 #[derive(Clone, Debug)]
 pub struct Ocm {
@@ -192,9 +193,9 @@ pub(super) enum Field {
 impl Ocm {
     /// `mu` is a gravitational parameter for trajectories, NaN if not known. Orekit drops a part without end, and repeats a
     /// trajectory with two ends; here these are errors, as are keys that come after the first line of a table.
-    pub fn parse(bytes: &[u8], utc: &Utc, mu: f64) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, histories: Default::default(), open: None, blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, histories: Default::default(), open: None, blocks: Default::default(), user: None,
         };
         r.read(bytes)?;
         if r.open.is_some() { return Err("the last segment is incomplete".into()); }
@@ -282,7 +283,7 @@ impl Message for Ocm {
         let rows: usize = self.histories().map(|h| h.epochs.len()).sum();
         out.start(&FORMAT, WIDTH, 8000 + 150 * rows, &self.header)?;
         let zero = m.date("EPOCH_TZERO").ok_or("EPOCH_TZERO is missing")?;
-        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), Some(zero));
+        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), Some(zero), counter(m))?;
         out.enter("segment", "");
         out.enter("metadata", "META");
         write_metadata(out, m)?;
@@ -298,7 +299,7 @@ impl Message for Ocm {
             out.exit();
         }
         for c in &self.covariances { write_covariances(out, c, with_epoch(&c.metadata, "COV_REF_FRAME", "COV_FRAME_EPOCH"))?; }
-        for m in &self.maneuvers { write_maneuvers(out, m, with_epoch(&m.metadata, "MAN_REF_FRAME", "MAN_FRAME_EPOCH"), zero)?; }
+        for m in &self.maneuvers { write_maneuvers(out, m, with_epoch(&m.metadata, "MAN_REF_FRAME", "MAN_FRAME_EPOCH"))?; }
         for (b, xml, text) in [(&self.perturbations, "pert", "PERT"), (&self.determination, "od", "OD")] {
             let Some(b) = b else { continue };
             out.enter(xml, text);
@@ -315,6 +316,12 @@ impl Message for Ocm {
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
         self.histories().nth(i).map(History::columns)
     }
+}
+
+/// What the clock of the satellite shows at EPOCH_TZERO, and how fast it runs.
+fn counter(metadata: &Block) -> Counter {
+    if metadata.time_system() != Some("SCLK") { return Counter::PLAIN; }
+    Counter { start: metadata.number("SCLK_OFFSET_AT_EPOCH").unwrap_or(f64::NAN), drift: metadata.number("SCLK_SEC_PER_SI_SEC").unwrap_or(f64::NAN) - 1.0 }
 }
 
 pub(super) fn write_metadata(out: &mut Writer, m: &Block) -> Outcome {
@@ -402,7 +409,7 @@ fn write_covariances(out: &mut Writer, c: &History, with_epoch: bool) -> Outcome
     Ok(())
 }
 
-fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool, zero: Epoch) -> Outcome {
+fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool) -> Outcome {
     let m = &h.metadata;
     let turning = m.text("DC_TYPE") == Some("TIME_AND_ANGLE");
     out.enter("man", "MAN");
@@ -418,7 +425,8 @@ fn write_maneuvers(out: &mut Writer, h: &History, with_epoch: bool, zero: Epoch)
             if k > 0 { out.text.push(' '); }
             match *field {
                 Field::Date => out.push_rounded(epoch),
-                Field::Offset => push_number(&mut out.text, epoch.since(zero)),
+                // the clock of a satellite is read as if it showed seconds from EPOCH_TZERO, but not written so
+                Field::Offset => out.push_shown(epoch),
                 Field::Number { at, factors } => push_number(&mut out.text, row[at] / factors[0]),
                 Field::Switch { at } => out.text.push_str(if row[at] == 1.0 { "ON" } else { "OFF" }),
                 Field::Deployed => out.push_text(h.deployed.get(i).map_or("", |d| d)),
@@ -537,7 +545,7 @@ fn check_maneuver(m: &Block) -> Outcome {
 impl<'u> Reader<'u> {
     fn context(&self) -> Context<'u> {
         let m = self.metadata.as_ref();
-        Context { utc: self.core.utc, system: m.and_then(|m| m.text("TIME_SYSTEM")).and_then(|s| read_time_system(s).ok()), origin: m.and_then(|m| m.date("EPOCH_TZERO")) }
+        Context { times: self.core.times, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: m.map_or(Counter::PLAIN, counter) }
     }
 
     /// Metadata of a table with the values that hold if the message says nothing else.

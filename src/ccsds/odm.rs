@@ -1,6 +1,7 @@
 //! Messages about one orbit: OPM with a state and manoeuvres, OMM with mean elements.
 use super::block::{date, integer, number, upper, Block, Context, Key, Table, Type, Value};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
+use super::times::Times;
 use super::token::*;
 use super::dump::{Dump, Message};
 use super::write::Writer;
@@ -197,15 +198,15 @@ struct Reader<'u> {
 
 impl Opm {
     /// Orekit forgets a manoeuvre without epoch, frame or velocity change at the end of the message; here that is an error.
-    pub fn parse(bytes: &[u8], utc: &Utc, defaults: Defaults) -> Result<Self, String> {
-        let (header, segments, mu) = Reader::run(bytes, utc, defaults, &OPM, &OPM_PARTS)?;
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OPM, &OPM_PARTS)?;
         Ok(Self { header, segments, mu })
     }
 }
 
 impl Omm {
-    pub fn parse(bytes: &[u8], utc: &Utc, defaults: Defaults) -> Result<Self, String> {
-        let (header, segments, mu) = Reader::run(bytes, utc, defaults, &OMM, &OMM_PARTS)?;
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OMM, &OMM_PARTS)?;
         Ok(Self { header, segments, mu })
     }
 
@@ -242,7 +243,7 @@ impl Segment {
     /// Starts a segment; `more` are keys of only one kind of message.
     fn write_metadata(&self, out: &mut Writer, more: &[&str]) -> Outcome {
         let m = &self.metadata;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.mission_time(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?)?;
         out.enter("segment", "");
         out.enter("metadata", "");
         out.comments(m.comments());
@@ -299,9 +300,9 @@ impl Segment {
 }
 
 impl<'u> Reader<'u> {
-    fn run(bytes: &[u8], utc: &'u Utc, defaults: Defaults, format: &'static Format, parts: &'static [&'static str]) -> Outcome<(Header, Vec<Segment>, f64)> {
+    fn run(bytes: &[u8], times: Times<'u>, defaults: Defaults, format: &'static Format, parts: &'static [&'static str]) -> Outcome<(Header, Vec<Segment>, f64)> {
         let mut r = Self {
-            core: Core::new(bytes, format, utc), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
+            core: Core::new(bytes, format, times), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
             segments: Vec::new(), parsed: f64::NAN,
         };
         r.read(bytes)?;
@@ -340,8 +341,7 @@ impl<'u> Reader<'u> {
     }
 
     fn context(&self) -> Context<'u> {
-        let system = self.metadata.as_ref().and_then(|m| m.get("TIME_SYSTEM")).and_then(|v| if let Value::Choice(s) = v { Some(*s) } else { None });
-        Context { utc: self.core.utc, system, origin: None }
+        Context::mission(self.core.times, self.metadata.as_ref())
     }
 
     /// The part after the last one: values that are not part of the standard.

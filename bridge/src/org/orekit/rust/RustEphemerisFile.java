@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
+import org.orekit.time.AbsoluteDate;
 import java.util.*;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -28,14 +29,14 @@ public final class RustEphemerisFile implements AutoCloseable {
     public record Segment(long[] start, long[] stop, int points, long samples, int derivatives, int covariances, String frame) { }
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_ephemeris_file_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle IIRV = Native.bind("orekit_rs_iirv_new",
         FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ephemeris_file_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ephemeris_file_text",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_ephemeris_file_write",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle SEGMENT = Native.bind("orekit_rs_ephemeris_file_segment", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle POINTS = Native.bind("orekit_rs_ephemeris_file_points", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle COVARIANCES = Native.bind("orekit_rs_ephemeris_file_covariances", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS));
@@ -46,6 +47,7 @@ public final class RustEphemerisFile implements AutoCloseable {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
 
     private final RustContext context;
+    private final AbsoluteDate mission;
     private final MemorySegment handle;
     public final List<Satellite> satellites;
     public final List<Segment> segments;
@@ -56,12 +58,15 @@ public final class RustEphemerisFile implements AutoCloseable {
      * interpolation in a CPF (usually 10), or year of the first vector in an IIRV; not used for STK
      * @throws IOException if the file is malformed or needs something that is not supported; the message says which
      */
-    public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting) throws IOException {
-        this(context, read(context, format, file, setting));
+    public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting) throws IOException { this(context, format, file, setting, null); }
+
+    /** Reads a file; the dates of an OEM may count from that of a mission, see RustCcsds. */
+    public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting, AbsoluteDate mission) throws IOException {
+        this(context, read(context, format, file, setting, mission), mission);
     }
 
-    private static MemorySegment read(RustContext context, Format format, byte[] file, int setting) throws IOException {
-        return made((arena, message, length) -> (MemorySegment) NEW.invokeExact(context.handle, format.ordinal(), setting, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
+    private static MemorySegment read(RustContext context, Format format, byte[] file, int setting, AbsoluteDate mission) throws IOException {
+        return made((arena, message, length) -> (MemorySegment) NEW.invokeExact(context.handle, format.ordinal(), setting, RustCcsds.date(arena, mission), arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
             message, message.byteSize(), length));
     }
 
@@ -85,12 +90,13 @@ public final class RustEphemerisFile implements AutoCloseable {
      */
     public RustEphemerisFile withStates(long n, MemorySegment points) throws IOException {
         if (points.byteSize() < 88 * n) throw new IllegalArgumentException("buffer too small");
-        return new RustEphemerisFile(context, made((arena, message, length) -> (MemorySegment) IIRV.invokeExact(context.handle, handle, points, n, message, message.byteSize(), length)));
+        return new RustEphemerisFile(context, made((arena, message, length) -> (MemorySegment) IIRV.invokeExact(context.handle, handle, points, n, message, message.byteSize(), length)), null);
     }
 
     /** Takes over a file that was already read. */
-    RustEphemerisFile(RustContext context, MemorySegment handle) {
+    RustEphemerisFile(RustContext context, MemorySegment handle, AbsoluteDate mission) {
         this.context = context;
+        this.mission = mission;
         this.handle = handle;
         List<Satellite> sats = new ArrayList<>();
         List<Segment> segs = new ArrayList<>();
@@ -145,7 +151,7 @@ public final class RustEphemerisFile implements AutoCloseable {
         for (long room = 1000L * (1 + segments.size()) + 260 * points + 1000 * covariances; ; room = n) {
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment out = arena.allocate(room), length = arena.allocate(JAVA_LONG);
-                n = (long) WRITE.invokeExact(context.handle, handle, format, out, room, length);
+                n = (long) WRITE.invokeExact(context.handle, handle, format, RustCcsds.date(arena, mission), out, room, length);
                 if (n >= 0 && n <= room) return out.asSlice(0, n).toArray(JAVA_BYTE);
                 if (n < 0) message = new String(out.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
             } catch (Throwable t) { throw new IllegalStateException(t); }

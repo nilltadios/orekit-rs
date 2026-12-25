@@ -62,10 +62,10 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_ccsds_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ccsds_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS));
-    private static final MethodHandle WRITE = Native.bind("orekit_rs_ccsds_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE));
+    private static final MethodHandle WRITE = Native.bind("orekit_rs_ccsds_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS));
     private static final MethodHandle LENGTH = Native.bind("orekit_rs_ccsds_text_length", FunctionDescriptor.of(JAVA_LONG, ADDRESS));
     private static final MethodHandle TAKE = Native.bind("orekit_rs_ccsds_text_take", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS));
     private static final MethodHandle TABLE = Native.bind("orekit_rs_ccsds_table", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
@@ -78,6 +78,7 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle EPHEMERIS = Native.bind("orekit_rs_ccsds_ephemeris", FunctionDescriptor.of(ADDRESS, ADDRESS));
 
     private final RustContext context;
+    private final AbsoluteDate mission;
     final MemorySegment handle;
     /** Whether this is a message within another one, which holds it. */
     private final boolean part;
@@ -88,32 +89,44 @@ public final class RustCcsds implements AutoCloseable {
      * @param mass mass (kg) for messages that give none
      * @throws IOException if the message is malformed or needs something that is not supported; the text says which
      */
-    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass) throws IOException {
+    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass) throws IOException { this(context, kind, file, mu, mass, null); }
+
+    /**
+     * Reads a message, which may have dates in UT1 or GMST if the context includes tides, as Orekit has them there.
+     * @param mission date from which MET, MRT and SCLK and all dates that are numbers of seconds count, or null; OCM and ACM have their own one, and TDM and CDM none
+     */
+    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission) throws IOException {
         this.context = context;
+        this.mission = mission;
         this.part = false;
         String error = null;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
-            handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
+            handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, date(arena, mission), arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
                 message, message.byteSize(), length);
             if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != null) throw new IOException(error);
     }
 
-    private RustCcsds(RustContext context, MemorySegment handle) {
+    /** A date in the memory of Rust; no address if there is none. */
+    static MemorySegment date(Arena arena, AbsoluteDate date) { return date == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_LONG, date.getSeconds(), date.getAttoSeconds()); }
+
+    private RustCcsds(RustContext context, MemorySegment handle, AbsoluteDate mission) {
         this.context = context;
+        this.mission = mission;
         this.handle = handle;
         this.part = true;
     }
 
     MemorySegment handle() { return handle; }
+    MemorySegment mission(Arena arena) { return date(arena, mission); }
 
     /** The messages in an NDM, usable until that is closed; none for other messages. */
     public List<RustCcsds> messages() {
         List<RustCcsds> messages = new ArrayList<>();
         try {
-            for (MemorySegment m; (m = (MemorySegment) PART.invokeExact(handle, (long) messages.size())).address() != 0; ) messages.add(new RustCcsds(context, m));
+            for (MemorySegment m; (m = (MemorySegment) PART.invokeExact(handle, (long) messages.size())).address() != 0; ) messages.add(new RustCcsds(context, m, mission));
         } catch (Throwable t) { throw new IllegalStateException(t); }
         return messages;
     }
@@ -127,7 +140,7 @@ public final class RustCcsds implements AutoCloseable {
         MemorySegment copy;
         try { copy = (MemorySegment) EPHEMERIS.invokeExact(handle); } catch (Throwable t) { throw new IllegalStateException(t); }
         if (copy.address() == 0) throw new IllegalArgumentException("not an OEM");
-        return new RustEphemerisFile(context, copy);
+        return new RustEphemerisFile(context, copy, mission);
     }
 
     /** Takes over a text from Rust, or throws the error that is there instead. */
@@ -162,11 +175,11 @@ public final class RustCcsds implements AutoCloseable {
 
     /**
      * The message with the same bytes as Orekit writes.
-     * @param offset dates of an OCM or ACM up to this time (s) from its EPOCH_TZERO are written as seconds from it
+     * @param offset dates of an OCM or ACM up to this time (s) from its EPOCH_TZERO, or of an OPM, OMM, OEM, AEM or APM from the date of the mission, are written as seconds from it
      * @throws IOException if something is missing that must be there, or the message cannot be written in this style
      */
     public String write(Style style, double offset) throws IOException {
-        try { return new String(take((MemorySegment) WRITE.invokeExact(context.handle, handle, style.ordinal(), offset)), StandardCharsets.UTF_8); }
+        try (Arena arena = Arena.ofConfined()) { return new String(take((MemorySegment) WRITE.invokeExact(context.handle, handle, style.ordinal(), offset, mission(arena))), StandardCharsets.UTF_8); }
         catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

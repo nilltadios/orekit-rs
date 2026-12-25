@@ -4,10 +4,10 @@ use super::dump::{Dump, Message};
 use super::names::Center;
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::odm::User;
+use super::times::{Counter, Times};
 use super::token::*;
 use super::write::Writer;
 use super::Header;
-use crate::time::Utc;
 
 #[derive(Clone, Debug)]
 pub struct Cdm {
@@ -141,9 +141,9 @@ struct Reader<'u> {
 impl Cdm {
     /// Orekit takes a missing MISS_DISTANCE as zero, and gives the parameters that are not part of the standard of one
     /// object to those before it too; here a message without that distance or with several such blocks is refused.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), relative: None, first: true, complete: false, metadata: None, comments: None, blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times.into()), relative: None, first: true, complete: false, metadata: None, comments: None, blocks: Default::default(), user: None,
             objects: Vec::new(),
         };
         r.read(bytes)?;
@@ -286,7 +286,7 @@ impl Reader<'_> {
         self.complete |= n == COVARIANCE;
         if n == OTHER_COVARIANCE && !other { return Ok(false); }
         self.open(n)?;
-        let context = Context { utc: self.core.utc, system: Some("UTC"), origin: None };
+        let context = Context { times: self.core.times, system: Some("UTC"), origin: None, counter: Counter::PLAIN };
         let block = self.blocks[n as usize].as_mut().ok_or("no object is open")?;
         if t.name == "COV_CONFIDENCE_METHOD" { block.present(&["COV_CONFIDENCE"])?; }
         block.take(t, &context)
@@ -363,7 +363,7 @@ impl<'u> Parser<'u> for Reader<'u> {
         }
         if self.metadata.is_none() { self.start_metadata()?; }
         self.core.next = State::Own(if self.core.xml { PARTS } else { GENERAL });
-        let context = Context { utc: self.core.utc, system: Some("UTC"), origin: None };
+        let context = Context { times: self.core.times, system: Some("UTC"), origin: None, counter: Counter::PLAIN };
         let (relative, metadata) = (self.relative.as_mut().ok_or("no relative metadata")?, self.metadata.as_mut().ok_or("no object is open")?);
         if t.name == "COMMENT" && self.first && t.kind == Kind::Entry { return Ok(relative.notes.add(t)); }
         self.first = false;

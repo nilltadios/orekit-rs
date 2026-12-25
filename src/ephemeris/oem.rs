@@ -1,10 +1,11 @@
 //! CCSDS orbit ephemeris messages, as `KEY = value` text or XML.
 use super::{vector, EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::ccsds::names::{celestial_frame, FrameKind, FrameName};
+use crate::ccsds::times::{read_time_system, Clock, Counter, Times};
 use crate::ccsds::token::*;
 use crate::units::Unit;
 use crate::ccsds::Header;
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 
 /// An orbit ephemeris message; `metadata` describes the segments of `file` one by one.
 #[derive(Clone, Debug)]
@@ -95,9 +96,9 @@ impl Oem {
     ///
     /// Data that Orekit drops or leaves undefined without a word are errors here: segments without states, incomplete
     /// covariances and state vectors, and messages without segments.
-    pub fn parse(bytes: &[u8], utc: &Utc, default_degree: i32) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32) -> Result<Self, String> {
         let mut reader = Reader {
-            core: Core::new(bytes, &FORMAT, utc), default_degree, draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false,
+            core: Core::new(bytes, &FORMAT, times.into()), default_degree, draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false,
             metadata: Vec::new(), file: EphemerisFile::default(),
         };
         reader.read(bytes)?;
@@ -127,8 +128,8 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
-        let (utc, m) = (self.core.utc, self.draft.as_mut().ok_or("no segment is open")?);
-        let date = |system: Option<&str>| read_date(t.content, scale(system.ok_or("TIME_SYSTEM must come before dates")?, utc));
+        let (times, m) = (self.core.times, self.draft.as_mut().ok_or("no segment is open")?);
+        let date = |system: Option<&str>| clock(times, system.ok_or("TIME_SYSTEM must come before dates")?)?.read(t.content);
         let entry = t.kind == Kind::Entry;
         match t.name {
             "COMMENT" => return Ok(m.comments.add(t)),
@@ -158,7 +159,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn end_metadata(&mut self) -> Outcome {
         let m = self.draft.as_mut().ok_or("no segment is open")?;
         let system = m.time_system.ok_or("TIME_SYSTEM is missing")?;
-        if let Some(text) = &m.frame_epoch { m.frame_date = Some(read_date(text, scale(system, self.core.utc))?); }
+        if let Some(text) = &m.frame_epoch { m.frame_date = Some(clock(self.core.times, system)?.read(text)?); }
         let missing = [("OBJECT_NAME", m.object_name.is_none()), ("OBJECT_ID", m.object_id.is_none()), ("CENTER_NAME", m.center.is_none()),
             ("REF_FRAME", m.frame.is_none()), ("START_TIME", m.dates[0].is_none()), ("STOP_TIME", m.dates[1].is_none())];
         if let Some((key, _)) = missing.iter().find(|m| m.1) { return Err(format!("{key} is missing")); }
@@ -199,6 +200,9 @@ impl<'u> Parser<'u> for Reader<'u> {
 
 }
 
+/// The clock of a time system, which may count from the date of the mission.
+fn clock<'u>(times: Times<'u>, system: &str) -> Outcome<Clock<'u>> { times.clock(system, times.mission, Counter::PLAIN) }
+
 impl Reader<'_> {
     /// A line with a state.
     fn line(&mut self, t: &Token) -> Outcome<bool> {
@@ -217,7 +221,7 @@ impl Reader<'_> {
             n += 1;
         }
         if n != 7 && n != 10 { return Err(format!("{n} columns instead of 7 or 10")); }
-        let date = read_date(fields[0], scale(system, self.core.utc))?;
+        let date = clock(self.core.times, system)?.read(fields[0])?;
         let read = |k: usize| vector(&fields[3 * k + 1..3 * k + 4], 1.0e3).ok_or("wrong number");
         block.points.push(Point { date, state: [read(0)?, read(1)?, if n == 10 { read(2)? } else { [0.0; 3] }] });
         block.without_acceleration |= n == 7;
@@ -261,7 +265,7 @@ impl Reader<'_> {
             "EPOCH" | "COV_REF_FRAME" if t.kind != Kind::Entry => return Ok(true),
             "EPOCH" => {
                 let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
-                m.epoch = Some(read_date(t.content, scale(system, self.core.utc))?);
+                m.epoch = Some(clock(self.core.times, system)?.read(t.content)?);
                 m.comments.closed = true;
             }
             "COV_REF_FRAME" => {
@@ -316,7 +320,7 @@ impl Reader<'_> {
             "COMMENT" => return Ok(v.comments.add(t)),
             "EPOCH" => if t.kind == Kind::Entry {
                 let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
-                v.epoch = Some(read_date(t.content, scale(system, self.core.utc))?);
+                v.epoch = Some(clock(self.core.times, system)?.read(t.content)?);
                 v.comments.closed = true;
             },
             name => {

@@ -14,6 +14,7 @@ mod ocm;
 mod odm;
 mod stream;
 mod tdm;
+pub(crate) mod times;
 mod turn;
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,7 @@ pub use odm::{Defaults, Omm, Opm, Segment, User};
 pub(crate) use token::{frame_text, uppercase};
 pub use stream::{mapped_frame, Source, Span, Stream};
 pub use tdm::{Tdm, Track, KINDS};
+pub use times::Times;
 pub use turn::{Motion, Series};
 pub(crate) use turn::{angles_of, Order, Sample, MOST_CONDITIONS};
 pub use write::Style;

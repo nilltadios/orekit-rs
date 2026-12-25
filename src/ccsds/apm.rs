@@ -4,11 +4,12 @@ use super::block::{date, number, same, Block, Context, Key, Table, Type, Value};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
+use super::times::Times;
 use super::token::*;
 use super::turn::{Kind as Sort, Layout, Motion, Order};
 use super::write::Writer;
 use super::Header;
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 use std::borrow::Cow;
 
 /// An attitude parameter message. Orekit accepts more than one segment in XML.
@@ -101,9 +102,9 @@ struct Reader<'u> {
 impl Apm {
     /// Orekit leaves out angles that do not fit to the sequence of rotations, repeats the manoeuvres and the date of a
     /// segment in the next one, and accepts messages without a date; here these are errors.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, open: false, comments: Comments::default(), epoch: None, blocks: Default::default(),
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, open: false, comments: Comments::default(), epoch: None, blocks: Default::default(),
             maneuvers: Vec::new(), segments: Vec::new(),
         };
         r.read(bytes)?;
@@ -141,7 +142,7 @@ impl Message for Apm {
 impl Pose {
     fn write(&self, out: &mut Writer, old: bool) -> Outcome {
         let m = &self.metadata;
-        out.time_system(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?, None);
+        out.mission_time(m.text("TIME_SYSTEM").ok_or("TIME_SYSTEM is missing")?)?;
         out.enter("segment", "");
         out.enter("metadata", "");
         out.comments(m.comments());
@@ -298,7 +299,7 @@ impl<'u> Reader<'u> {
     fn chain(&self) -> bool { !self.core.xml && self.core.header.version < 2.0 }
 
     fn context(&self) -> Context<'u> {
-        Context { utc: self.core.utc, system: self.metadata.as_ref().and_then(|m| m.text("TIME_SYSTEM")).and_then(|s| read_time_system(s).ok()), origin: None }
+        Context::mission(self.core.times, self.metadata.as_ref())
     }
 
     fn read_epoch(&mut self, t: &Token) -> Outcome<bool> {

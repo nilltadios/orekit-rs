@@ -3,7 +3,7 @@ use super::oem::{Covariance, Metadata, Oem};
 pub(crate) use super::oem::FORMAT;
 use super::Point;
 use crate::ccsds::write::{push_value, Style, Writer};
-use crate::time::Utc;
+use crate::ccsds::Times;
 
 /// Keys are padded to this width.
 pub(crate) const WIDTH: usize = 20;
@@ -11,8 +11,8 @@ pub(crate) const WIDTH: usize = 20;
 impl Oem {
     /// Fails if something mandatory is missing, or not allowed in the version of the message. Orekit writes the present
     /// time where a message has no creation date; here that is an error.
-    pub fn write(&self, style: Style, utc: &Utc) -> Result<String, String> {
-        let mut out = Writer::new(style, utc);
+    pub fn write<'u>(&self, style: Style, times: impl Into<Times<'u>>) -> Result<String, String> {
+        let mut out = Writer::new(style, times);
         self.put(&mut out)?;
         out.finish()
     }
@@ -21,7 +21,7 @@ impl Oem {
         let points: usize = self.file.segments.iter().map(|s| s.points.len()).sum();
         out.start(&FORMAT, WIDTH, 1000 * (1 + self.metadata.len()) + 210 * points, &self.header)?;
         for (m, segment) in self.metadata.iter().zip(&self.file.segments) {
-            out.time_system(m.time_system, None);
+            out.mission_time(m.time_system)?;
             out.enter("segment", "");
             write_metadata(out, m);
             out.enter("data", "");

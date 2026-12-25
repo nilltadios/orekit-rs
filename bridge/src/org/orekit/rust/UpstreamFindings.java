@@ -3987,6 +3987,21 @@ public final class UpstreamFindings {
             + Vector3D.distance(p, mars.getFrame().getStaticTransformTo(mars.getFrame(), t).transformPosition(p)) + " m");
     }
 
+    /** NEW-8 and NEW-9: messages whose dates are those of the clock of a satellite, or count from an event. */
+    static void clockOfASatellite() {
+        String ocm = "CCSDS_OCM_VERS = 3.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nEPOCH_TZERO = 2021-01-01T00:00:00\nTIME_SYSTEM = SCLK\nSCLK_OFFSET_AT_EPOCH = 1000\nSCLK_SEC_PER_SI_SEC = 1\nMETA_STOP\n"
+            + "TRAJ_START\nTRAJ_TYPE = CARTPV\n1060 7000 0 0 0 7 0\n1120 7000 420 0 0 7 0\nTRAJ_STOP\nMAN_START\nMAN_ID = M\nMAN_DEVICE_ID = T\nMAN_COMPOSITION = TIME_RELATIVE,DV_X,DV_Y,DV_Z\nMAN_UNITS = [km/s,km/s,km/s]\n60 0 0 1\nMAN_STOP\n";
+        AbsoluteDate zero = new AbsoluteDate(2021, 1, 1, TimeScalesFactory.getUTC());
+        var parser = parsers().buildOcmParser();
+        Ocm m = parser.parseMessage(text(ocm));
+        StringBuilder b = new StringBuilder();
+        try { new WriterBuilder().buildOcmWriter().writeMessage(new KvnGenerator(b, 1, "x", 1e6, 0), m); } catch (IOException e) { throw new UncheckedIOException(e); }
+        String again = b.toString();
+        System.out.println("NEW-8 the clock shows 1060 a minute after EPOCH_TZERO; read as " + m.getData().getTrajectoryBlocks().getFirst().getStart().durationFrom(zero) + " s after it, written as " + lines(b, "7000.0"));
+        System.out.println("NEW-8 a manoeuvre with TIME_RELATIVE = 60 s is read as " + m.getData().getManeuverBlocks().getFirst().getManeuvers().getFirst().getDate().durationFrom(zero) + " s after EPOCH_TZERO, and written as " + lines(b, " 1.0\n", "0.0 0.0 1.0"));
+        show("NEW-9 the same message as Orekit writes it, read again", s -> parsers().buildOcmParser().parseMessage(text(s)).getData().getTrajectoryBlocks().size() + " trajectories", again);
+    }
+
     private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
 
     public static void main(String[] args) throws Exception {
@@ -4083,6 +4098,7 @@ public final class UpstreamFindings {
         effectsAndParts();
         treeOfFrames();
         framesOfMessages();
+        clockOfASatellite();
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));
         TimeOffset tiny = new TimeOffset(-1e-20);

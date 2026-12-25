@@ -90,10 +90,16 @@ public final class CcsdsParity {
     static SplittableRandom random = new SplittableRandom(11), other = new SplittableRandom(12);
     static long compared, differ;
     static String first = "";
+    /** For messages with rarer time systems, see {@link MessageTimesParity}. */
+    static AbsoluteDate mission;
+    static org.orekit.data.DataContext data;
+
+    static ParserBuilder parsers() { return (data == null ? new ParserBuilder() : new ParserBuilder(data)).withMissionReferenceDate(mission); }
+    static WriterBuilder writers() { return (data == null ? new WriterBuilder() : new WriterBuilder(data)).withMissionReferenceDate(mission); }
 
     static Object java(Input f) {
         DataSource source = new DataSource(f.name, () -> new ByteArrayInputStream(f.text));
-        ParserBuilder builder = new ParserBuilder().withMu(MU).withDefaultMass(MASS);
+        ParserBuilder builder = parsers().withMu(MU).withDefaultMass(MASS);
         return switch (f.kind) {
             case OPM -> builder.buildOpmParser().parseMessage(source);
             case OMM -> builder.buildOmmParser().parseMessage(source);
@@ -108,7 +114,7 @@ public final class CcsdsParity {
         };
     }
 
-    static RustCcsds rust(Input f) throws IOException { return new RustCcsds(ctx, f.kind, f.text, MU, MASS); }
+    static RustCcsds rust(Input f) throws IOException { return new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission); }
 
     static Expected expected(Object message) {
         Expected e = new Expected();
@@ -521,7 +527,7 @@ public final class CcsdsParity {
         };
         Generator generator = style == Style.TEXT ? new KvnGenerator(out, width, "", offset, 0)
             : new XmlGenerator(out, XmlGenerator.DEFAULT_INDENT, "", offset, style == Style.XML_WITH_UNITS, XmlGenerator.NDM_XML_V3_SCHEMA_LOCATION);
-        WriterBuilder b = new WriterBuilder();
+        WriterBuilder b = writers();
         switch (message) {
             case Opm m -> b.buildOpmWriter().writeMessage(generator, m);
             case Omm m -> b.buildOmmWriter().writeMessage(generator, m);

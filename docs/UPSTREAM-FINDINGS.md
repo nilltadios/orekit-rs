@@ -1250,6 +1250,13 @@ the center. The port copies this.
 **NEW-7. A frame around another center is a new one each time it is asked for.** `getFrame` of the metadata of a message makes a new `ModifiedFrame`, so that it is never equal to the one before, and changes between the two round: a point 7000 km from
 Mars moves by 7e-9 m. Orbits and positions of an ephemeris go through two such frames. `Names` gives the same frame for the same names, and a second one where Orekit goes through two, so that the results have the same bits.
 
+**NEW-8. An OCM with the clock of a satellite is written with other times than it is read.** In the time system SCLK, a date given as a number is what the clock shows (`SatelliteClockScale.dateAtCount`), but `AbstractGenerator` writes the seconds from
+`EPOCH_TZERO`. A state at which a clock that was 1000 s ahead shows 1060 is written with 60, which is 1000 s earlier when read again. With `TIME_RELATIVE` of a manoeuvre it is the other way round: 60 is read as 60 s after `EPOCH_TZERO`,
+and written as what the clock shows, 1060. The port copies both.
+
+**NEW-9. Orekit cannot read OCM and ACM in MET, MRT or SCLK that it has written itself.** The clock is made when `TIME_SYSTEM` is read and needs `EPOCH_TZERO`, which the writers put behind it. The reader ends in a `NullPointerException`; a file with
+`EPOCH_TZERO` first can be read. The port refuses such files too.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

@@ -6,7 +6,7 @@ a class is an estimate, by hand, of the share of it that is ported; the rest cou
 import collections, pathlib, re, sys
 
 PORTED = """
-time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale UTCScale=.7 UT1Scale
+time: AbstractTimeInterpolator=.8 TimeStampedDoubleHermiteInterpolator AbsoluteDate=.4 DateComponents=.5 DateTimeComponents=.4 TimeComponents=.4 TimeOffset=.7 TAIScale TTScale TDBScale TCGScale TCBScale GPSScale GalileoScale BDTScale GMSTScale SatelliteClockScale=.9 UTCScale=.7 UT1Scale
   UTCTAIOffset TAIUTCDatFilesLoader ConstantOffsetTimeScale OffsetModel UTCTAIHistoryFilesLoader UTCTAIBulletinAFilesLoader AGILeapSecondFilesLoader UtcTaiOffsetLoader LazyLoadedTimeScales=.2 CcsdsSegmentedTimeCode CcsdsUnsegmentedTimeCode AbstractCcsdsTimeCode
 frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvider GTODProvider EME2000Provider VEISProvider EclipticProvider EOPHistory=.8 EOPEntry PoleCorrection
   RapidDataAndPredictionColumnsLoader=.7 LazyLoadedEop=.5 StaticTransform=.5 KinematicTransform=.6 Transform=.8 OriginTransformProvider=.5 LOFType=.8 LOF=.6 HelmertTransformation ITRFVersion ITRFVersionLoader EopC04FilesLoader=.9 BulletinAFilesLoader BulletinBFilesLoader EopXmlLoader EopCsvFilesLoader EOPOrigin TopocentricFrame=.7 TopocentricTransformProvider=.5
@@ -110,13 +110,13 @@ models/earth/weather: AbstractGlobalPressureTemperature=.5 CellInterpolator Eval
 models/earth/displacement: OceanLoadingCoefficientsBlqParser OceanLoadingCoefficients OceanLoading TidalDisplacement Tide PostSeismicDeformation PsdCorrection TectonicsDisplacement
 models/earth/atmosphere: NRLMSISE00=.9 HarrisPriester AbstractSunInfluencedAtmosphere AbstractJacchiaBowmanModel DTM2000 JB2006 JB2008 SimpleExponentialAtmosphere
 models/earth/atmosphere/data: DtcDataLoader SOLFSMYDataLoader JB2008SpaceEnvironmentData=.8 CssiSpaceWeatherData CssiSpaceWeatherDataLoader AbstractSolarActivityData=.5 MarshallSolarActivityFutureEstimation MarshallSolarActivityFutureEstimationLoader
-files/sp3: SP3Writer SP3=.4 SP3Parser=.8 SP3Header=.2 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
-files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.6 OemMetadataKey=.7 OemSegment=.8 OemSatelliteEphemeris=.7 StreamingOemWriter EphemerisOemWriter
-files/ccsds/definitions: BodyFacade=.8 CelestialBodyFrame=.9 CenterName=.9 FrameFacade=.9 ModifiedFrame OrekitCcsdsFrameMapper OrbitRelativeFrame=.9 SpacecraftBodyFrame=.6 TimeSystem=.6 Units=.8 YesNoUnknown=.7
+files/sp3: SP3Writer SP3=.4 SP3Parser=.8 SP3Header=.4 SP3Coordinate SP3Ephemeris SP3Segment SP3CoordinateHermiteInterpolator SP3Utils
+files/ccsds/ndm/odm/oem: Oem=.4 OemParser=.8 OemWriter=.8 OemData=.6 OemMetadata=.8 OemMetadataKey=.7 OemSegment=.8 OemSatelliteEphemeris=.7 StreamingOemWriter EphemerisOemWriter
+files/ccsds/definitions: BodyFacade=.8 CelestialBodyFrame=.9 CenterName=.9 FrameFacade=.9 ModifiedFrame OrekitCcsdsFrameMapper OrbitRelativeFrame=.9 SpacecraftBodyFrame=.6 TimeConverter TimeSystem Units=.8 YesNoUnknown=.7
   PocMethodFacade=.4 PocMethodType=.5 OnOff=.5
 files/ccsds/section: CommentsContainer=.7 Header=.6 HeaderKey=.7 HeaderProcessingState=.8 KvnStructureKey=.7 KvnStructureProcessingState=.8 Metadata=.5 MetadataKey=.7 Section=.5 Segment=.5
   XmlStructureKey=.7 XmlStructureProcessingState=.8 AbstractWriter=.6
-files/ccsds/utils: ContextBinding=.5
+files/ccsds/utils: ContextBinding=.9
 files/ccsds/utils/generation: AbstractGenerator=.8 AbstractMessageWriter=.7 KvnGenerator=.8 XmlGenerator=.8
 files/ccsds/utils/lexical: KvnLexicalAnalyzer=.8 LexicalAnalyzerSelector=.7 MessageVersionXmlTokenBuilder=.8 ParseToken=.6 RegularXmlTokenBuilder=.8 UserDefinedXmlTokenBuilder=.8
   XmlLexicalAnalyzer=.7
@@ -147,15 +147,15 @@ files/ccsds/ndm/odm/ocm: ManeuverFieldType=.6 OcmData=.4 OcmDataSubStructureKey=
   OrbitManeuverHistoryMetadataKey=.7 OrbitDetermination=.6 OrbitDeterminationKey=.7 OrbitPhysicalProperties=.6 OrbitPhysicalPropertiesKey=.7 Perturbations=.6 PerturbationsKey=.7 Ordering=.5 TrajectoryState=.6 TrajectoryStateHistory=.5 TrajectoryStateHistoryMetadata=.6 TrajectoryStateHistoryMetadataKey=.7 OcmMetadataWriter=.8 OcmWriter=.8 OrbitCovarianceHistoryWriter=.8 OrbitDeterminationWriter=.8 OrbitManeuverHistoryWriter=.8 OrbitPhysicalPropertiesWriter=.8 PerturbationsWriter=.8 TrajectoryStateHistoryWriter=.8 StreamingOcmWriter EphemerisOcmWriter
 files/ccsds/ndm/tdm: IdentityConverter=.5 Observation=.6 ObservationsBlock=.6 ObservationsBlockWriter=.7 ObservationType=.6 TdmDataKey=.7 Tdm=.4 TdmMetadata=.5 TdmMetadataKey=.7
   TdmMetadataWriter=.8 TdmParser=.8 TdmWriter=.7
-files/ilrs: CPF=.4 CPFParser=.7 CPFHeader=.2 CRD=.9 CRDConfiguration=.7 CRDHeader=.8 CRDParser=.9 CPFWriter StreamingCpfWriter
-files/iirv: IIRVBuilder=.6 IIRVEphemerisFile=.7 IIRVFileWriter IIRVMessage=.7 IIRVParser IIRVSegment=.8 IIRVVector=.8 StreamingIIRVFileWriter
+files/ilrs: CPF=.6 CPFParser=.8 CPFHeader=.4 CRD=.9 CRDConfiguration=.7 CRDHeader=.8 CRDParser=.9 CPFWriter StreamingCpfWriter
+files/iirv: IIRVBuilder=.6 IIRVEphemerisFile=.9 IIRVFileWriter IIRVMessage=.7 IIRVParser IIRVSegment=.8 IIRVVector=.8 StreamingIIRVFileWriter
 files/iirv/terms: CheckSumTerm CoordinateSystemTerm CrossSectionalAreaTerm DataSourceTerm DayOfYearTerm DragCoefficientTerm IIRVTermUtils MassTerm MessageClassTerm MessageEndConstantTerm MessageIDTerm
   MessageSourceTerm MessageStartConstantTerm MessageTypeTerm OriginatorRoutingIndicatorTerm OriginIdentificationTerm PositionVectorComponentTerm RoutingIndicatorTerm SequenceNumberTerm
   SolarReflectivityCoefficientTerm SpareConstantTerm SupportIdCodeTerm TransferTypeConstantTerm VectorEpochTerm VectorTypeTerm VehicleIdCodeTerm VelocityVectorComponentTerm
 files/iirv/terms/base: DoubleValuedIIRVTerm IIRVVectorTerm=.8 LongValuedIIRVTerm StringValuedIIRVTerm ConstantValuedIIRVTerm
 files/spice/binary/daf/generic: DAF DAFArray DAFArraySummary DAFConstants DAFFileRecord DAFNameRecord DAFParser DAFSummaryRecord DAFWriter
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
-files/stk: STKEphemerisFile=.5 STKEphemerisFileParser=.8
+files/stk: STKEphemerisFile=.8 STKEphemerisFileParser=.9
 files/general: EphemerisSegmentPropagator=.8
 propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.7
 propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
@@ -180,7 +180,7 @@ files/rinex/section: CommonLabel Label RinexBaseHeader=.8 RinexClockObsBaseHeade
 utils/formatting: FastDecimalFormatter=.9 FastDoubleFormatter=.9 FastLongFormatter=.9 FastScientificFormatter=.9
 files/rinex/navigation/parsers/ephemeris: AbstractEphemerisParser AbstractNavigationParser BeidouCnv123Parser BeidouD1D2Parser CivilianLevel1NavigationParser
   CivilianLevel2NavigationParser GalileoParser GlonassFdmaParser GPSCnavParser GPSLnavParser LegacyNavigationParser NavICL1NvParser NavICLnavParser QzssCnavParser QzssLnavParser SbasParser
-gnss: YUMAParser=.9 SEMParser=.9 PredefinedObservationType DOPComputer=.9 DOP=.7
+gnss: IGSUtils=.4 YUMAParser=.9 SEMParser=.9 PredefinedObservationType DOPComputer=.9 DOP=.7
 gnss/antenna: AntexLoader Antenna FrequencyPattern OneDVariation TwoDVariation PhaseCenterVariationFunction ReceiverAntenna SatelliteAntenna SatelliteType
 files/rinex: HatanakaCompressFilter AppliedDCBS AppliedPCVS
 files/rinex/observation: RinexObservationWriter RinexObservationParser RinexObservation=.4 RinexObservationHeader=.4 ObservationData ObservationDataSet ObservationLabel PhaseShiftCorrection ScaleFactorCorrection

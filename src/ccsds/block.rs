@@ -1,9 +1,10 @@
 //! Groups of keys, each described by a table.
 use super::names::{Center, FrameKind, FrameName};
 use super::token::*;
+use super::times::{read_time_system, Clock, Counter, Times};
 use crate::units::Unit;
 use crate::math::Rotation;
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 use std::sync::OnceLock;
 
 /// What the value of a key is.
@@ -104,18 +105,19 @@ pub enum Value {
     Method(String, Option<&'static str>),
 }
 
-/// What dates are given in: the time system and, if it is a count from an event, the date of that event.
+/// What dates are given in: the time system and, if dates may be a count from an event, the date of that event, and what the clock of a satellite shows there.
 #[derive(Clone, Copy)]
-pub struct Context<'u> { pub utc: &'u Utc, pub system: Option<&'static str>, pub origin: Option<Epoch> }
+pub struct Context<'u> { pub times: Times<'u>, pub system: Option<&'static str>, pub origin: Option<Epoch>, pub counter: Counter }
 
-impl Context<'_> {
-    pub fn date(&self, text: &str) -> Outcome<Epoch> {
-        let scale = scale(self.system.ok_or("TIME_SYSTEM must come before dates")?, self.utc);
-        match self.origin {
-            Some(origin) if !text.contains('T') => after(origin, text),
-            _ => read_date(text, scale),
-        }
+impl<'u> Context<'u> {
+    /// For dates that may count from that of the mission; `metadata` have the time system.
+    pub fn mission(times: Times<'u>, metadata: Option<&Block>) -> Self {
+        Self { times, system: metadata.and_then(Block::time_system), origin: times.mission, counter: Counter::PLAIN }
     }
+
+    pub fn clock(&self) -> Outcome<Clock<'u>> { self.times.clock(self.system.ok_or("TIME_SYSTEM must come before dates")?, self.origin, self.counter) }
+
+    pub fn date(&self, text: &str) -> Outcome<Epoch> { self.clock()?.read(text) }
 }
 
 /// The date at a number of seconds from another one.
@@ -159,6 +161,8 @@ impl Block {
         self.notes.closed |= keys[i].exception == self.table.open;
         Ok(true)
     }
+
+    pub(super) fn time_system(&self) -> Option<&'static str> { if let Some(Value::Choice(s)) = self.get("TIME_SYSTEM") { Some(s) } else { None } }
 
     pub fn comments(&self) -> &[String] { &self.notes.lines }
 

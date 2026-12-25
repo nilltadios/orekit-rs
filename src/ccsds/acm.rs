@@ -6,13 +6,14 @@ use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::ocm::{names, Field, History};
 use super::odm::User;
+use super::times::{Counter, Times};
 use super::token::*;
 use super::turn::{from_angles, Motion, Order, Series};
 use crate::units::Unit;
 use super::write::{push_value, Writer};
 use super::Header;
 use crate::math::{Rotation, Vector3};
-use crate::time::{Epoch, Utc};
+use crate::time::Epoch;
 
 #[derive(Clone, Debug)]
 pub struct Acm {
@@ -119,9 +120,9 @@ struct Reader<'u> {
 impl Acm {
     /// Orekit drops parts without end, those that are there twice, and columns that are too many; it reads a manoeuvre
     /// without MAN_BEGIN_TIME as if that were 0, and missing moments of inertia as 0. Here these are errors.
-    pub fn parse(bytes: &[u8], utc: &Utc) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, utc), metadata: None, histories: Default::default(), open: None, maneuvers: Vec::new(), maneuver: None,
+            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, histories: Default::default(), open: None, maneuvers: Vec::new(), maneuver: None,
             physical: None, determination: None, sensors: Vec::new(), sensor: None, user: None,
         };
         r.read(bytes)?;
@@ -189,7 +190,7 @@ impl Message for Acm {
         let m = &self.metadata;
         let rows: usize = self.attitudes.iter().chain(&self.covariances).map(|h| h.epochs.len()).sum();
         out.start(&FORMAT, 33, 6000 + 150 * rows, &self.header)?;
-        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), m.date("EPOCH_TZERO"));
+        out.time_system(m.text("TIME_SYSTEM").unwrap_or("UTC"), m.date("EPOCH_TZERO"), Counter::PLAIN)?;
         out.enter("segment", "");
         out.enter("metadata", "META");
         out.comments(m.comments());
@@ -331,7 +332,7 @@ fn motions(h: &History) -> Option<Series> {
 impl<'u> Reader<'u> {
     fn context(&self) -> Context<'u> {
         let m = self.metadata.as_ref();
-        Context { utc: self.core.utc, system: m.and_then(|m| m.text("TIME_SYSTEM")).and_then(|s| read_time_system(s).ok()), origin: m.and_then(|m| m.date("EPOCH_TZERO")) }
+        Context { times: self.core.times, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: Counter::PLAIN }
     }
 
     fn between(&mut self, t: &Token) -> Outcome<bool> {
