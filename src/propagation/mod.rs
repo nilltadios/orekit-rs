@@ -357,7 +357,10 @@ impl Problem<7> for Motion<'_, '_> {
             let force = &more.forces[i];
             let earth = self.forces.spin_for(more, force.turns(), date, &mut self.work).rotation;
             // no event depends on the attitude
-            return force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() }, earth);
+            let g = force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() }, earth);
+            // inside the Earth Orekit finds no shadow and ends the propagation; this force has a finite value there, unlike the others with shadows
+            self.left_range |= g.is_nan() && matches!(force, Force::Solar(_));
+            return g;
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };
         let q = self.forces.to_earth_fixed(earth, date, &mut self.work).rotation;
