@@ -205,6 +205,7 @@ Needs Rust, JDK 25, a compiled Orekit checkout and an orekit-data folder; `tools
 | `tools/java.sh TleBench` (or `FrameBench`, `EarthFramesBench`, `FrameTreeBench`, `PropagationBench`, `ManeuverBench`, `PartialsBench`, `EventBench`, `CcsdsBench`, `PiecesBench`) | timings |
 | `tools/bench-process.sh` | time, CPU and memory of whole processes |
 | `tools/java.sh UpstreamFindings` | reproduces `docs/UPSTREAM-FINDINGS.md` using Java code only |
+| `tools/number-findings.sh` | gives the findings of a joined branch their numbers |
 | `tools/findings-slides.sh [--run]` | writes `docs/upstream-findings.html`, one slide per finding; stops if a number is not in the Java output |
 
 From Java, use `RustContext`, `RustTles`, `RustFrames`, `RustEarthFrames`, `RustFrameTree`, `RustEphemeris`, `RustBodyFrames`, `RustThreeBody`, `RustFreeMotion`, `RustTessellation`, `RustGeometry`, `RustWalker`, `RustShapes`, `RustGravity`,
