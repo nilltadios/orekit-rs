@@ -2444,11 +2444,12 @@ CASES=
 m=src/refraction.rs
 try Magnetic $m "elevation < lowest => at_lowest" "elevation < lowest - 1e-6 => at_lowest"
 try Magnetic $m "elevation < lowest => at_lowest" "elevation <= lowest + 1e-9 => at_lowest"
-CASES="200 date,time"
 m=src/propagation/events.rs
-try Event $m "if r.since(t).abs() > d { r.next(!self.forward) } else { r }" "r"
-try Event $m "if a.0 == b.0 {" "if false {"
+# the sign at the start of a search differs from the one before in one of these; what happens where two searches start at the same time, and the last
+# digits of a threshold, count only where a state changes: NumericalEvent looks at them
+CASES="700 time"
 try Event $m "if (a.1 > 0.0) != (again > 0.0) {" "if false {"
+CASES="200 date,time"
 try Event $m "if before.0 == after.0 {" "if false {"
 CASES=300
 try NumericalEvent $m "if r.since(t).abs() > d { r.next(!self.forward) } else { r }" "r"
