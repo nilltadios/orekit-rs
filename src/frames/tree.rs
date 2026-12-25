@@ -16,17 +16,21 @@
 //! another order rounds differently. For the same reason the three kinds of changes, [`StaticTransform`], [`Transform`] and
 //! [`FullTransform`], can differ in the last bits of what they share.
 mod change;
+mod field;
+mod field_states;
 mod known;
 mod moving;
 mod states;
 mod steps;
 pub use change::{Hanging, Orphan};
+pub use field::{FieldLevel, FieldProvider, FieldTree};
 pub use moving::{on_orbit, Mover, OrbitPath, Path};
 pub use steps::{Level, Provider};
-use super::{between, Chain, Conventions, Earth, EarthFrame, Eop, FullTransform, StaticTransform, Transform};
+use super::{between, Conventions, Earth, EarthFrame, Eop, FullTransform, Interpolating, Shifting, StaticTransform, Transform};
 use crate::bodies::{BodyFrame, Ephemeris};
 use crate::time::{Epoch, Utc};
 use change::{Peer, Waiting};
+use std::cell::Cell;
 use std::fmt;
 use steps::At;
 
@@ -85,6 +89,12 @@ pub enum FrameError {
     NotInertial(String),
     /// Orekit makes no orbit of this kind from the position and velocity.
     NoOrbit,
+    /// Name of a frame whose change is known at plain dates only.
+    NoDerivatives(String),
+    /// Name of a frame that is not defined at the date: beyond the ephemeris, or where the bodies do not span its axes.
+    Undefined(String),
+    /// Name of a frame between whose samples nothing can be interpolated.
+    NotInterpolated(String),
 }
 
 impl fmt::Display for FrameError {
@@ -98,6 +108,9 @@ impl fmt::Display for FrameError {
             Self::NotFixed(frame) => write!(f, "frame {frame} does not hang by a fixed transform"),
             Self::NotInertial(frame) => write!(f, "non pseudo-inertial frame \"{frame}\""),
             Self::NoOrbit => write!(f, "no orbit of this kind through the position and velocity"),
+            Self::NoDerivatives(frame) => write!(f, "the change to frame {frame} is not known at dates with derivatives"),
+            Self::Undefined(frame) => write!(f, "frame {frame} is not defined at this date"),
+            Self::NotInterpolated(frame) => write!(f, "the change to frame {frame} cannot be interpolated"),
         }
     }
 }
@@ -181,8 +194,17 @@ impl<'a> Tree<'a> {
     /// The change from the frame above to this one; none for GCRF.
     pub fn step<T: Level>(&self, frame: Frame, date: Epoch) -> T { self.step_at(frame, &At::new::<T>(date, self.node(frame).sidereal)) }
 
-    /// Puts any kind of changes together, given those from each frame above.
-    pub(crate) fn compose<T: Chain>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T { between(from, to, |f| self.parent(f), step) }
+    /// Puts any kind of changes together, given those from each frame above. Where one of them is not defined, Orekit throws an exception and does not look at the
+    /// frames after it. Neither are they asked here, so that their tables of samples stay as they are, and none of the result is a number.
+    fn compose<T: Level>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T {
+        let undefined = Cell::new(false);
+        between(from, to, |f| self.parent(f), |f| {
+            if undefined.get() { return T::UNDEFINED; }
+            let change = step(f);
+            if change.is_undefined() { undefined.set(true); }
+            change
+        })
+    }
 }
 
 #[cfg(test)]

@@ -22,14 +22,14 @@ impl Center {
 
     /// The body whose track in the ephemeris leads from the parent to this point, `None` for the Earth. For the solar system
     /// barycenter it leads the other way.
-    fn track(self) -> Option<Body> {
+    pub(super) fn track(self) -> Option<Body> {
         Some(match self { Self::Earth => return None, Self::SolarSystem => Body::EarthMoon, Self::EarthMoon => Body::Moon, _ => Body::ALL[self as usize] })
     }
     /// As in Orekit.
     pub(crate) fn name(self) -> &'static str {
         ["Mercury", "Venus", "Earth-Moon barycenter", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Moon", "Sun", "Earth", "solar system barycenter"][self as usize]
     }
-    fn parent(self) -> Self {
+    pub(super) fn parent(self) -> Self {
         match self { Self::Earth | Self::Moon | Self::EarthMoon => Self::Earth, Self::SolarSystem => Self::EarthMoon, _ => Self::SolarSystem }
     }
 }
@@ -59,7 +59,7 @@ pub enum BodyAxes {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BodyFrame { center: Center, axes: BodyAxes }
+pub struct BodyFrame { pub(super) center: Center, pub(super) axes: BodyAxes }
 
 impl BodyFrame {
     /// The frame aligned with ICRF at the center of the Earth.
@@ -113,7 +113,7 @@ fn quaternion([q0, q1, q2, q3]: [f64; 4]) -> Rotation { Rotation::new(q0, q1, q2
 fn meridian(angle: f64) -> Rotation { Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::FrameTransform) }
 
 impl Ephemeris {
-    fn sign_and_scale(&self, center: Center) -> f64 {
+    pub(super) fn sign_and_scale(&self, center: Center) -> f64 {
         match center { Center::SolarSystem => -1.0, Center::EarthMoon => 1.0 / (1.0 + self.earth_moon_ratio), _ => 1.0 }
     }
 

@@ -3,6 +3,7 @@ use super::super::accelerated;
 use super::super::earth::Instant;
 use super::super::tables::PZ90_11;
 use super::change::{Kept, Latest};
+use super::field::Kind;
 use super::{Data, Earth, EarthFrame, Frame, FullTransform, StaticTransform, Transform, Tree, Way};
 use crate::bodies::{Detail, Moment};
 use crate::ccsds::Motion;
@@ -10,6 +11,9 @@ use crate::frames::{Chain, Helmert, ItrfVersion, Spin};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 use std::cell::OnceCell;
+
+pub(super) const UNKNOWN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+pub(super) const UNTURNED: Rotation = Rotation::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN);
 
 /// A change of frame that depends on the date. Transforms with less detail are those with all of it, cut, unless they are given too.
 pub trait Provider {
@@ -19,6 +23,8 @@ pub trait Provider {
     fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { self.full(tree, date).into() }
     /// The same for positions only.
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { self.full(tree, date).into() }
+    #[doc(hidden)]
+    fn kind(&self) -> Kind<'_> { Kind::Plain }
 }
 
 impl<F: Fn(Epoch) -> FullTransform> Provider for F {
@@ -60,6 +66,12 @@ pub trait Level: Detail + sealed::Sealed {
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self;
     #[doc(hidden)]
     fn latest(kept: &mut Kept) -> &mut Latest<Self>;
+    /// No numbers at all.
+    #[doc(hidden)]
+    const UNDEFINED: Self;
+    /// Whether there are no numbers.
+    #[doc(hidden)]
+    fn is_undefined(&self) -> bool;
 }
 
 mod sealed {
@@ -71,7 +83,9 @@ mod sealed {
 
 impl Level for StaticTransform {
     const MOVING: bool = false;
+    const UNDEFINED: Self = Self { translation: UNKNOWN, rotation: UNTURNED };
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.fixed }
+    fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.fixed(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
         let step = |f| { let Transform { translation, spin, .. } = at.step(f); Self { translation, rotation: spin.rotation } };
@@ -85,14 +99,18 @@ impl Level for StaticTransform {
 
 impl Level for Transform {
     const MOVING: bool = true;
+    const UNDEFINED: Self = Self { translation: UNKNOWN, velocity: UNKNOWN, spin: Spin { rotation: UNTURNED, rate: UNKNOWN } };
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.kinematic }
+    fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.spin.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.kinematic(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self { at.step(frame) }
 }
 
 impl Level for FullTransform {
     const MOVING: bool = true;
+    const UNDEFINED: Self = Self { translation: UNKNOWN, velocity: UNKNOWN, acceleration: UNKNOWN, turn: Motion { rotation: UNTURNED, rate: UNKNOWN, acceleration: UNKNOWN } };
     fn latest(kept: &mut Kept) -> &mut Latest<Self> { &mut kept.full }
+    fn is_undefined(&self) -> bool { self.translation.x.is_nan() || self.turn.rotation.q0.is_nan() }
     fn given(provider: &dyn Provider, tree: &Tree<'_>, date: Epoch) -> Self { provider.full(tree, date) }
     fn earth(at: &Instant<'_>, frame: EarthFrame) -> Self {
         let turn = |turn| Self { turn, ..Self::IDENTITY };

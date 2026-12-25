@@ -128,11 +128,12 @@ impl Conventions {
     }
 }
 
+/// Whether IAU 1994 resolution C7 is in use, which it is since 1997-02-27T00:00:30 TAI.
+pub(super) fn resolution_c7_applies(date: Epoch) -> bool { date >= Epoch(crate::time::TimeOffset { seconds: -89_726_370, attos: 0 }) }
+
 /// IAU 1994 resolution C7, in use since 1997-02-27: terms of the equation of the equinoxes that depend on the Moon's node.
 pub(super) fn resolution_c7(date: Epoch, node: Dual) -> Dual {
-    /// 1997-02-27T00:00:30 TAI.
-    const START: Epoch = Epoch(crate::time::TimeOffset { seconds: -89_726_370, attos: 0 });
-    if date < START { return Dual::constant(0.0); }
+    if !resolution_c7_applies(date) { return Dual::constant(0.0); }
     node.sin_cos().0 * (0.00264 * ARC_SECOND) + (node + node).sin_cos().0 * (0.000063 * ARC_SECOND)
 }
 
@@ -150,8 +151,8 @@ fn gmst_1982(date: Epoch, ut1_tai: f64) -> (f64, f64) {
     (seconds * SCALE, rate * SCALE)
 }
 
-const X_1996: [f64; 5] = [0.0, 2004.3109 * ARC_SECOND, -0.42665 * ARC_SECOND, -0.198656 * ARC_SECOND, 0.0000140 * ARC_SECOND];
-const Y_1996: [f64; 5] = [-0.00013 * ARC_SECOND, 0.0, -22.40992 * ARC_SECOND, 0.001836 * ARC_SECOND, 0.0011130 * ARC_SECOND];
+pub(super) const X_1996: [f64; 5] = [0.0, 2004.3109 * ARC_SECOND, -0.42665 * ARC_SECOND, -0.198656 * ARC_SECOND, 0.0000140 * ARC_SECOND];
+pub(super) const Y_1996: [f64; 5] = [-0.00013 * ARC_SECOND, 0.0, -22.40992 * ARC_SECOND, 0.001836 * ARC_SECOND, 0.0011130 * ARC_SECOND];
 
 fn pole_1996(a: &Arguments) -> [f64; 3] {
     let [x, y] = XY_1996.value(a);

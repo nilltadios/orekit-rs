@@ -40,7 +40,7 @@ impl ItrfVersion {
 }
 
 /// Seven-parameter transformation without its scale, drifting linearly with time.
-pub struct Helmert { epoch: Epoch, translation: Vector3, velocity: Vector3, angles: Vector3, rate: Vector3 }
+pub struct Helmert { pub(super) epoch: Epoch, pub(super) translation: Vector3, pub(super) velocity: Vector3, pub(super) angles: Vector3, pub(super) rate: Vector3 }
 
 impl Helmert {
     /// Values at the reference epoch, in metres and radians per second.

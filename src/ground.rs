@@ -1,5 +1,7 @@
 //! Satellites seen from stations on the ground: azimuth, elevation, range and range rate, as computed by Orekit's
 //! `TopocentricFrame` below the exact Earth-fixed frame.
+mod field;
+
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{teme_to_gcrf, teme_to_gcrf_static, Chain, Earth, FullTransform, Spin, StaticTransform, Transform};
 use crate::math::fast::{atan2, sin_cos, TWO_PI};

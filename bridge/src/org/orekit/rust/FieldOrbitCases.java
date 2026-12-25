@@ -80,14 +80,16 @@ final class FieldOrbitCases {
         };
     }
 
-    private static <T extends CalculusFieldElement<T>> FieldOrbit<T> through(int set, TimeStampedFieldPVCoordinates<T> pv, T mu) {
+    static <T extends CalculusFieldElement<T>> FieldOrbit<T> through(int set, TimeStampedFieldPVCoordinates<T> pv, T mu, Frame frame) {
         return switch (set) {
-            case 1 -> new FieldKeplerianOrbit<>(pv, FRAME, mu);
-            case 2 -> new FieldCircularOrbit<>(pv, FRAME, mu);
-            case 3 -> new FieldEquinoctialOrbit<>(pv, FRAME, mu);
-            default -> new FieldCartesianOrbit<>(pv, FRAME, mu);
+            case 1 -> new FieldKeplerianOrbit<>(pv, frame, mu);
+            case 2 -> new FieldCircularOrbit<>(pv, frame, mu);
+            case 3 -> new FieldEquinoctialOrbit<>(pv, frame, mu);
+            default -> new FieldCartesianOrbit<>(pv, frame, mu);
         };
     }
+
+    private static <T extends CalculusFieldElement<T>> FieldOrbit<T> through(int set, TimeStampedFieldPVCoordinates<T> pv, T mu) { return through(set, pv, mu, FRAME); }
 
     /** The elements with another kind of angle. */
     private static <T extends CalculusFieldElement<T>> List<T> turned(int set, T[] y, PositionAngleType from, PositionAngleType to) {

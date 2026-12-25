@@ -162,7 +162,13 @@ public final class FrameTreeParity {
             @Override public Transform getTransform(AbsoluteDate d) { return dated(d, changes[0].shiftedBy(d.durationFrom(from))); }
             @Override public KinematicTransform getKinematicTransform(AbsoluteDate d) { return changes.length < 3 ? TransformProvider.super.getKinematicTransform(d) : changes[1].shiftedBy(d.durationFrom(from)); }
             @Override public StaticTransform getStaticTransform(AbsoluteDate d) { return changes.length < 3 ? TransformProvider.super.getStaticTransform(d) : changes[2].shiftedBy(d.durationFrom(from)).toStaticTransform(); }
-            @Override public <T extends CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) { throw new UnsupportedOperationException(); }
+            private <T extends CalculusFieldElement<T>> FieldTransform<T> shifted(int detail, FieldAbsoluteDate<T> d) {
+                FieldTransform<T> t = new FieldTransform<>(d.getField(), changes[detail]).shiftedBy(d.durationFrom(from));
+                return FieldTransformParity.change(d, t.getCartesian(), t.getAngular());
+            }
+            @Override public <T extends CalculusFieldElement<T>> FieldTransform<T> getTransform(FieldAbsoluteDate<T> d) { return shifted(0, d); }
+            @Override public <T extends CalculusFieldElement<T>> FieldKinematicTransform<T> getKinematicTransform(FieldAbsoluteDate<T> d) { return changes.length < 3 ? TransformProvider.super.getKinematicTransform(d) : shifted(1, d); }
+            @Override public <T extends CalculusFieldElement<T>> FieldStaticTransform<T> getStaticTransform(FieldAbsoluteDate<T> d) { return changes.length < 3 ? TransformProvider.super.getStaticTransform(d) : shifted(2, d).toStaticTransform(); }
         };
     }
 

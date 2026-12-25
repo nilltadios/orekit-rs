@@ -47,7 +47,7 @@ fn interpolate<T: Row>(what: usize, x: &mut Numbers, dates: &[[i64; 2]], choices
             let places: Vec<_> = samples.iter().map(|(at, x)| read_place(x).at(*at)).collect();
             stamped(StampedPlace::interpolate(&places, &at, &rules, derivatives), date, r);
             let places: Vec<_> = places.into_iter().map(|stamped| FieldAbsolute { frame: Frame::Gcrf, stamped }).collect();
-            stamped(FieldAbsolute::interpolate(&places, &at, &rules, derivatives).and_then(|p| p.in_frame(&Frame::Gcrf).ok()), date, r);
+            stamped(FieldAbsolute::interpolate(&places, &at, &rules, derivatives).map(|p| p.stamped), date, r);
         }
         1 => {
             let turns: Vec<_> = samples.iter().map(|(at, x)| read_turn(x).at(*at)).collect();
@@ -99,7 +99,7 @@ fn absolute<T: Row>(x: &mut Numbers, dates: &[[i64; 2]; 3], seconds: f64, r: &mu
     let (date, other_date) = (epoch(dates[0]), epoch(dates[1]));
     let (at, other) = (FieldEpoch::from(date).shifted_by(shift), FieldEpoch::from(other_date).shifted_by(other_shift));
     let [p, q, s, t] = places.map(|place| FieldAbsolute { frame: Frame::Gcrf, stamped: place.at(at) });
-    let mut put = |place: Option<FieldAbsolute<T>>| stamped(place.map(|p| p.stamped), date, r);
+    let mut put = |place: Option<FieldAbsolute<T, Frame>>| stamped(place.map(|p| p.stamped), date, r);
     put(Some(p.by(other, a)));
     put(FieldAbsolute::between(other, &p, &q));
     put(FieldAbsolute::sum(other, [a, b], [&p, &q]));
@@ -110,9 +110,9 @@ fn absolute<T: Row>(x: &mut Numbers, dates: &[[i64; 2]; 3], seconds: f64, r: &mu
     put(Some(p.shifted_exact(epoch(dates[2]).0)));
     // from an orbit of another frame, a sum is refused
     put(FieldAbsolute::sum(other, [a, b], [&p, &FieldAbsolute { frame: Frame::Itrf, ..q.clone() }]));
-    stamped(p.in_frame(&Frame::Gcrf).ok(), date, r);
-    stamped(p.place_at(&other, &Frame::Gcrf).ok(), date, r);
-    match p.position_at(&other, &Frame::Gcrf) { Ok(p) => r.vector(p), Err(_) => r.nothing::<T>(3) }
+    stamped(Some(p.stamped), date, r);
+    stamped(Some(p.place_at(&other)), date, r);
+    r.vector(p.position_at(&other));
 }
 
 /// What can be done with places in frames, for `n` items that each have numbers, two dates and an exact time, and a time.

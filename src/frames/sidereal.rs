@@ -16,7 +16,7 @@ pub(super) fn polynomial<T: Scalar>(c: &[f64], t: T) -> T { c.iter().rev().fold(
 fn polynomial_rate<T: Scalar>(c: &[f64], t: T) -> T { c.iter().enumerate().skip(1).rev().fold(T::ZERO, |p, (i, &a)| p * t + i as f64 * a) / JULIAN_CENTURY }
 
 /// Julian centuries since J2000.0.
-fn centuries<T: Scalar>(date: &FieldEpoch<T>) -> T { date.since_epoch(Epoch::J2000) / JULIAN_CENTURY }
+pub(super) fn centuries<T: Scalar>(date: &FieldEpoch<T>) -> T { date.since_epoch(Epoch::J2000) / JULIAN_CENTURY }
 
 /// Earth rotation angle at a date with derivatives, given UT1-TAI in seconds, which has none here, as in Orekit.
 pub fn earth_rotation_angle<T: Scalar>(date: &FieldEpoch<T>, ut1_tai: f64) -> T {

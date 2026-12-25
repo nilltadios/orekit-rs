@@ -51,6 +51,11 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Interpolation in time with such derivatives: the choice of samples, polynomials through values and their rates, pairs of things at the same date | `src/time/interpolation.rs`, `src/math/hermite.rs` | `FieldTimeParity` |
 | Coordinates with such derivatives, at dates that have them too: position, velocity and acceleration (`FieldPVCoordinates`), rotations with their rate and acceleration (`FieldAngularCoordinates`), places in frames (`FieldAbsolutePVCoordinates`); shifts, sums, products, inverses, interpolation | `src/coordinates.rs`, `src/coordinates`, `src/math/field_vector.rs`, `src/math/field_rotation.rs` | `FieldOrbitParity` |
 | Orbits with such derivatives in Cartesian, Keplerian, circular and equinoctial elements with all kinds of angles, also hyperbolas; the rates of the elements, shifts, conversions, Jacobians, interpolation; values that change at dates (`FieldTimeSpanMap`) | `src/orbits/field.rs`, `src/orbits/field`, `src/time/spans.rs` | `FieldOrbitParity` |
+| Changes of frame with such derivatives (`FieldStaticTransform`, `FieldKinematicTransform`, `FieldTransform`): one after the other, inverses, shifts, interpolation, what they do to positions, velocities, accelerations and lines, Jacobians; plain changes of frame for coordinates with derivatives | `src/frames/field.rs`, `src/math/field_line.rs` | `FieldTransformParity` |
+| Changes between any two frames of a tree at dates with such derivatives (`Frame.getTransformTo`, `getKinematicTransformTo` and `getStaticTransformTo` for `FieldAbsoluteDate`): all frames of the Earth with all conventions and data, frames of the user, frames that are interpolated, at the origin of another one or turned like it, on orbits, along local orbital axes, at stations, and frames that keep the changes to a peer | `src/frames/earth/field.rs`, `src/frames/interpolated/field.rs`, `src/frames/tree/field.rs`, `src/lof/field.rs` | `FieldFrameParity` |
+| Places and orbits with such derivatives in any frame of a tree, at their own or another date (`FieldOrbit.getPVCoordinates(frame)` and its relatives, `inFrame`, `FieldAbsolutePVCoordinates`) | `src/frames/tree/field_states.rs` | `FieldFrameParity` |
+| The Sun, the Moon, the planets and the barycenters at such dates: their positions, velocities and accelerations in each other's frames, all their frames, also with poles of the user, and those of two bodies (`L1Frame`, `L2Frame`, `TwoBodiesBaryFrame`, `CR3BPRotatingFrame`) | `src/bodies/field.rs` | `FieldFrameParity` |
+| Local orbital frames of satellites whose motion has such derivatives (`LOFType`, `LOF`), points and lines above ellipsoids, plane sections and the limb (`OneAxisEllipsoid`, `Ellipsoid`, `FieldEllipse`, `FieldGeodeticPoint`), azimuth, elevation, distance and its rate as seen from stations (`TopocentricFrame`) | `src/lof/field.rs`, `src/ellipsoid/field.rs`, `src/ground/field.rs` | `FieldGroundParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010), with their plate and after earthquakes; BLQ files | `src/displacement` | `DisplacementParity` |
 | Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
@@ -114,7 +119,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 
 Everything else in Orekit is **not** ported: accelerations
 in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
-shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames for dates with derivatives, frames of the user in propagation, events and files (`frames::Tree` converts what goes in and comes out), most file
+shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames of the user in propagation, events and files (`frames::Tree` converts what goes in and comes out), most file
 formats (Orekit itself cannot write STK and ORBEX files). Angular separation extrema use bodies and stations in GCRF or TEME.
 Ring-shaped fields use spherical polygons with holes, as in Orekit. Checks by apside and elevation require an orbit.
 Handlers work on returned lists of satellite, detector, date and direction. They do not store full or reset states, secondary trajectories or Java callbacks. An impulse along the propagator's own attitude, if that points to the ground, can
@@ -148,7 +153,7 @@ Kept orbits have no attitude of their own but in tables, no matrices or addition
 two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.
 
-Dates, time scales, coordinates and orbits have derivatives (`FieldAbsoluteDate`, `FieldPVCoordinates`, `FieldOrbit`), but frames, propagators and events that take them are missing. Orbits and places with derivatives therefore stay in their own frame: another one is refused with a clear error (`FrameError`). Offsets of UTC before 1972 have no derivatives, as in Orekit (F297 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
+Dates, time scales, coordinates, frames and orbits have derivatives (`FieldAbsoluteDate`, `FieldPVCoordinates`, `FieldTransform`, `FieldOrbit`), but propagators and events that take them are missing. Frames that hang by code of the user have derivatives only if that code gives them (`FieldTree::give`), and what moves along two-line elements has none: a clear error (`FrameError`) says so. Offsets of UTC before 1972 have no derivatives, as in Orekit (F297 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
 Relative motion has no versions with derivatives. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
 
 Not ported from the models of the Earth's environment: versions with derivatives, except for the density (which drag uses where Orekit does, see F226) and for the delays below.
@@ -317,6 +322,9 @@ events and where a sign is in doubt, which gives the same bits. Use `fast` unles
 
 Orbits with derivatives (on a shared Xeon, 1 thread, printed by `FieldOrbitParity`): everything the comparison asks of one orbit, with its conversions, shifts and Jacobians, takes 166 us in Orekit and 20 us in Rust without parameters, 345 and
 98 us with six, 640 and 296 us with twenty; interpolation between four orbits 39 and 10 us with six.
+
+Frames with derivatives (same machine, 1 thread, printed by `FieldFrameParity` and `FieldGroundParity`): the transform from GCRF to ITRF at a date with six parameters takes 1210 us in Orekit and 98 us in Rust, with twenty 1912 and 164 us, with time derivatives of
+second order 720 and 142 us; what a station sees of a satellite 847 and 57 us with six parameters.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 

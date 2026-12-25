@@ -114,24 +114,24 @@ pub(super) struct Peer { to: Frame, kept: Mutex<Kept> }
 pub struct Kept { pub(super) full: Latest<FullTransform>, pub(super) kinematic: Latest<Transform>, pub(super) fixed: Latest<StaticTransform> }
 
 /// The changes at the dates that were asked for last.
-pub struct Latest<T> { most: usize, asked: u64, changes: BTreeMap<Epoch, (u64, T)>, order: BTreeMap<u64, Epoch> }
+pub struct Latest<T, D = Epoch> { most: usize, asked: u64, changes: BTreeMap<D, (u64, T)>, order: BTreeMap<u64, D> }
 
-impl<T: Copy> Latest<T> {
-    fn new(most: usize) -> Self { Self { most, asked: 0, changes: BTreeMap::new(), order: BTreeMap::new() } }
+impl<T: Copy, D: Ord + Clone> Latest<T, D> {
+    pub(super) fn new(most: usize) -> Self { Self { most, asked: 0, changes: BTreeMap::new(), order: BTreeMap::new() } }
 
-    fn get(&mut self, date: Epoch) -> Option<T> {
-        let (asked, change) = self.changes.get_mut(&date)?;
+    pub(super) fn get(&mut self, date: &D) -> Option<T> {
+        let (asked, change) = self.changes.get_mut(date)?;
         self.order.remove(asked);
         self.asked += 1;
         *asked = self.asked;
-        self.order.insert(self.asked, date);
+        self.order.insert(self.asked, date.clone());
         Some(*change)
     }
 
-    fn put(&mut self, date: Epoch, change: T) {
-        if self.get(date).is_some() { return; }
+    pub(super) fn put(&mut self, date: D, change: T) {
+        if self.get(&date).is_some() { return; }
         self.asked += 1;
-        self.changes.insert(date, (self.asked, change));
+        self.changes.insert(date.clone(), (self.asked, change));
         self.order.insert(self.asked, date);
         while self.changes.len() > self.most { if let Some((_, oldest)) = self.order.pop_first() { self.changes.remove(&oldest); } }
     }
@@ -149,11 +149,17 @@ impl Tree<'_> {
 
     pub fn peer(&self, frame: Frame) -> Option<Frame> { self.node(frame).peer.as_ref().map(|p| p.to) }
 
+    /// For how many dates the changes from one frame to another are kept, if they are.
+    pub(super) fn kept_to(&self, from: Frame, to: Frame) -> Option<usize> {
+        let peer = self.node(from).peer.as_ref().filter(|p| p.to == to)?;
+        Some(peer.kept.lock().unwrap_or_else(PoisonError::into_inner).full.most)
+    }
+
     /// The change to the peer, if `to` is the one of `from`.
     pub(super) fn to_peer<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> Option<T> {
         let peer = self.node(from).peer.as_ref().filter(|p| p.to == to)?;
         let kept = || peer.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let known = T::latest(&mut kept()).get(date);
+        let known = T::latest(&mut kept()).get(&date);
         Some(known.unwrap_or_else(|| {
             // without the lock, because a provider may ask for the same frames
             let at = self.at::<FullTransform>(from, to, date);

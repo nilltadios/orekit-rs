@@ -1,6 +1,9 @@
 //! Frames at things that move, and changes of frame that are interpolated between exact ones.
+use super::field::{Kind, Route};
+use super::steps::{UNKNOWN, UNTURNED};
 use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
-use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Ephemeris, LagrangeFrame, Moment};
+use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Detail, Ephemeris, LagrangeFrame, Moment};
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Interpolating, Motion, Shifting};
 use crate::ground::{Station, Tracking};
 use crate::lof::Lof;
@@ -9,14 +12,14 @@ use crate::orbits::Orbit;
 use crate::time::Epoch;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-const UNKNOWN: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-
 /// The way of something that moves, as seen from one frame. A function that gives the motion for a date is one, and so can be any propagation.
 pub trait Path {
     /// Position, velocity and acceleration, all three `NaN` where there are none.
     fn motion(&self, date: Epoch) -> [Vector3; 3];
     /// The position alone, for changes of frame without rates. It may be rounded otherwise, or be known where the motion is not.
     fn position(&self, date: Epoch) -> Vector3 { self.motion(date)[0] }
+    #[doc(hidden)]
+    fn route(&self) -> Route<'_> { Route::Plain }
 }
 
 impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
@@ -26,13 +29,29 @@ impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
 /// Something that moves along a path that is given in one frame of the tree.
 pub struct Mover<P> { pub frame: Frame, pub path: P }
 
-impl Mover<fn(Epoch) -> [Vector3; 3]> {
+/// Always at the origin of the frame.
+pub struct Origin;
+
+impl Path for Origin {
+    fn motion(&self, _: Epoch) -> [Vector3; 3] { [Vector3::ZERO; 3] }
+    fn route(&self) -> Route<'_> { Route::Origin }
+}
+
+impl Mover<Origin> {
     /// The origin of a frame.
-    pub fn origin(frame: Frame) -> Self { Self { frame, path: |_| [Vector3::ZERO; 3] } }
+    pub fn origin(frame: Frame) -> Self { Self { frame, path: Origin } }
 }
 
 impl<P: Path> Mover<P> {
-    fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] { tree.state(self.frame, to, date, self.path.motion(date)) }
+    /// Without a motion there is no change of frame either, as in Orekit, so that tables of samples on the way stay as they are.
+    fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] {
+        let motion = self.path.motion(date);
+        if motion.iter().all(|v| v.x.is_nan()) { motion } else { tree.state(self.frame, to, date, motion) }
+    }
+    fn position(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> Vector3 {
+        let position = self.path.position(date);
+        if position.x.is_nan() { position } else { tree.position(self.frame, to, date, position) }
+    }
 }
 
 /// The way along an orbit from a date on.
@@ -43,6 +62,7 @@ impl Path for OrbitPath {
         self.orbit.shifted(date.since(self.date)).and_then(|o| Some([o.position, o.velocity, o.acceleration()?])).unwrap_or([UNKNOWN; 3])
     }
     fn position(&self, date: Epoch) -> Vector3 { self.orbit.position_after(date.since(self.date)).unwrap_or(UNKNOWN) }
+    fn route(&self) -> Route<'_> { Route::Orbit(&self.orbit, self.date) }
 }
 
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.
@@ -53,6 +73,7 @@ impl Provider for Frame {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { tree.step(*self, date) }
     fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { tree.step(*self, date) }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { tree.step(*self, date) }
+    fn kind(&self) -> Kind<'_> { Kind::Like(*self) }
 }
 
 fn locked<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> { kept.lock().unwrap_or_else(PoisonError::into_inner) }
@@ -61,12 +82,14 @@ struct Between<P> { raw: P, kept: Mutex<Interpolating> }
 
 impl<P: Provider> Provider for Between<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn kind(&self) -> Kind<'_> { Kind::Interpolated(&self.raw, &self.kept) }
 }
 
 struct Continued<P> { raw: P, kept: Mutex<Shifting> }
 
 impl<P: Provider> Provider for Continued<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn kind(&self) -> Kind<'_> { Kind::Shifted(&self.raw, &self.kept) }
 }
 
 /// The results of these depend on the dates that were asked for before, as in Orekit. A [`Frame`] as `raw` stands for its change from the one above it.
@@ -85,12 +108,13 @@ impl<P: Path> Provider for Centered<P> {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform {
         let [p, v, a] = self.mover.state(tree, self.parent, date);
         // Orekit stops where there is no motion, even if only the axes are wanted
-        let turn = if v.x.is_nan() { Motion::uniform(Rotation::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN), UNKNOWN) } else { FullTransform::IDENTITY.turn };
+        let turn = if v.x.is_nan() { Motion::uniform(UNTURNED, UNKNOWN) } else { FullTransform::IDENTITY.turn };
         FullTransform { turn, translation: -p, velocity: -v, acceleration: -a }
     }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
-        StaticTransform { translation: -tree.position(self.mover.frame, self.parent, date, self.mover.path.position(date)), rotation: Rotation::IDENTITY }
+        StaticTransform { translation: -self.mover.position(tree, self.parent, date), rotation: Rotation::IDENTITY }
     }
+    fn kind(&self) -> Kind<'_> { Kind::Centered { parent: self.parent, frame: self.mover.frame, way: self.mover.path.route() } }
 }
 
 /// Moves and turns with a satellite.
@@ -102,6 +126,7 @@ impl<P: Path> Provider for Local<P> {
         let still = FullTransform { translation: -p, turn: self.axes.motion(p, v, a), ..FullTransform::IDENTITY };
         if self.axes.inertial { still } else { FullTransform { velocity: -v, acceleration: -a, ..still } }
     }
+    fn kind(&self) -> Kind<'_> { Kind::Local { parent: self.parent, axes: self.axes, frame: self.mover.frame, way: self.mover.path.route() } }
 }
 
 /// Turns only.
@@ -115,9 +140,43 @@ impl Provider for Turned {
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform {
         StaticTransform { rotation: tree.transform::<StaticTransform>(self.parent, self.axes, date).rotation, translation: Vector3::ZERO }
     }
+    fn kind(&self) -> Kind<'_> { Kind::Turned { parent: self.parent, axes: self.axes } }
+}
+
+/// Hangs as a frame of a body does.
+struct OfBody<'e> { ephemeris: &'e Ephemeris, frame: BodyFrame }
+
+impl Provider for OfBody<'_> {
+    fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform { StaticTransform::step(self.ephemeris, self.frame, Moment::new(date)).into() }
+    fn kind(&self) -> Kind<'_> { Kind::Body(self.ephemeris, self.frame) }
+}
+
+/// Moved to the center of mass of two bodies, without its motion.
+struct Balanced<'e> { ephemeris: &'e Ephemeris, primary: Center, secondary: Center, ratio: f64 }
+
+impl Provider for Balanced<'_> {
+    fn full(&self, _: &Tree<'_>, date: Epoch) -> FullTransform {
+        let [p, ..] = self.ephemeris.state_in(self.secondary, BodyFrame::new(self.primary, BodyAxes::Equator), Moment::new(date));
+        FullTransform { translation: -p.scale(self.ratio), ..FullTransform::IDENTITY }
+    }
+    fn kind(&self) -> Kind<'_> { Kind::Barycenter(self.ephemeris, self.primary, self.secondary) }
+}
+
+/// At a point of a body.
+struct Standing { shape: Ellipsoid, point: Geodetic, station: Station }
+
+impl Provider for Standing {
+    fn full(&self, _: &Tree<'_>, _: Epoch) -> FullTransform { self.station.frame().into() }
+    fn fixed(&self, _: &Tree<'_>, _: Epoch) -> StaticTransform { self.station.frame() }
+    fn kind(&self) -> Kind<'_> { Kind::Standing(&self.shape, &self.point) }
 }
 
 impl<'a> Tree<'a> {
+    /// The same as [`Tree::station`] for a point of an ellipsoid, also with Orekit's last digits at dates with derivatives, where the transform is made anew.
+    pub fn standing(&mut self, parent: Frame, shape: Ellipsoid, point: Geodetic, name: impl Into<String>) -> Frame {
+        self.moving(parent, Standing { shape, point, station: Station::at(&shape, &point) }, name, false)
+    }
+
     /// East, north and zenith at a station, below the frame that turns with the body on which it stands: the counterpart of `TopocentricFrame`.
     pub fn station(&mut self, parent: Frame, station: &Station, name: impl Into<String>) -> Frame {
         self.fixed(parent, station.frame().into(), name, false)
@@ -142,21 +201,16 @@ impl<'a> Tree<'a> {
     /// A frame at a Lagrange point with its motion, the counterpart of `L1Frame` and `L2Frame`; `None` for other frames. Each call makes a new
     /// one, because its results depend on the dates that it was asked for before.
     pub fn lagrange(&mut self, ephemeris: &'a Ephemeris, frame: BodyFrame) -> Option<Frame> {
-        let kept = Mutex::new(LagrangeFrame::new(frame)?);
+        LagrangeFrame::new(frame)?;
         let parent = self.body(ephemeris, frame.parent()?);
-        Some(self.moving(parent, move |date: Epoch| locked(&kept).step(ephemeris, Moment::new(date)), frame.name(), true))
+        Some(self.hang(parent, Hanging::shifted(OfBody { ephemeris, frame }, hourly()), frame.name(), true))
     }
 
     /// The center of mass of two bodies with the axes along the equator of the first: the counterpart of `TwoBodiesBaryFrame`. Each call makes a new
     /// frame, see [`Tree::lagrange`].
     pub fn barycenter(&mut self, ephemeris: &'a Ephemeris, primary: Center, secondary: Center) -> Frame {
-        let equator = BodyFrame::new(primary, BodyAxes::Equator);
-        let parent = self.body(ephemeris, equator);
-        let ratio = ephemeris.mass_ratio(primary, secondary);
-        let raw = move |date: Epoch| {
-            let [p, ..] = ephemeris.state_in(secondary, equator, Moment::new(date));
-            FullTransform { translation: -p.scale(ratio), ..FullTransform::IDENTITY }
-        };
+        let parent = self.body(ephemeris, BodyFrame::new(primary, BodyAxes::Equator));
+        let raw = Balanced { ephemeris, primary, secondary, ratio: ephemeris.mass_ratio(primary, secondary) };
         self.hang(parent, Hanging::shifted(raw, hourly()), format!("{}-{}-Barycenter", primary.name(), secondary.name()), true)
     }
 

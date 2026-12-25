@@ -1,17 +1,16 @@
 //! Orbits with derivatives by whatever they depend on, as Orekit's `FieldOrbit` with its Cartesian, Keplerian, circular and equinoctial kinds. Like [`super::Orbit`] they
 //! hold the rates of their elements, and with them the acceleration by other forces than the attraction of the central body.
 //!
-//! An orbit does not know its frame. What Orekit gives in a frame is here for the frame of the orbit only.
+//! An orbit does not know its frame. What Orekit gives in a frame is here for the frame of the orbit; for others see [`FieldTree`](crate::frames::FieldTree) and its
+//! functions `orbit`, `orbit_place`, `orbit_place_at`, `orbit_velocity` and `orbit_position_at`.
 mod elements;
 mod interpolation;
 mod jacobian;
-pub use crate::coordinates::FrameError;
 pub use elements::FieldElements;
 
 use super::orbit::{is_forced, Orbit};
 use super::Anomaly;
 use crate::coordinates::{second, FieldPlace, StampedPlace, Triple};
-use crate::ephemeris::Frame;
 use crate::lof::Number;
 use crate::math::field_lu::FieldLu;
 use crate::math::scalar::{Derivative1, Scalar};
@@ -51,7 +50,7 @@ pub enum Element { SemiMajorAxis, Eccentricity, Inclination, Ex, Ey, Hx, Hy, Lon
 fn central<T: Scalar>(p: Triple<T>, mu: T) -> Triple<T> { let r2 = p.norm_sq(); p.by((r2 * r2.sqrt()).inverse() * -mu) }
 
 /// The angle `a` less whole turns, half a turn around a center at most.
-fn normalize_angle<T: Scalar>(a: T, center: T) -> T { a - ((a + PI - center) / TAU).floor() * TAU }
+pub(crate) fn normalize_angle<T: Scalar>(a: T, center: T) -> T { a - ((a + PI - center) / TAU).floor() * TAU }
 
 /// What the transform from a frame to itself makes of a vector if the date has no derivatives: other signs of zeros.
 fn unturned<T: Scalar>(v: Triple<T>) -> Triple<T> { (Triple::ZERO + v).rotate([T::ONE, T::ZERO, T::ZERO, T::ZERO]) }
@@ -589,32 +588,20 @@ impl<T: Scalar> FieldOrbit<T> {
     }
 
     /// The position at another date.
-    pub fn position_at(&self, at: &FieldEpoch<T>) -> Option<Triple<T>> {
+    pub fn position_at(&self, at: &FieldEpoch<T>) -> Option<Triple<T>> { self.ahead_at(at).map(|p| if at.has_zero_field() { unturned(p) } else { p }) }
+
+    /// The same before the change from the frame of the orbit to itself.
+    pub(crate) fn ahead_at(&self, at: &FieldEpoch<T>) -> Option<Triple<T>> {
         let dt = at.since(&self.at);
-        let mut position = if dt.is_zero() { self.position()? } else {
-            let position = self.ahead(|n| n * dt, self.at.shifted_by(dt))?.position()?;
-            if self.forced { self.extra_acceleration()?.scale(dt.square() / 2.0) + position } else { position }
-        };
-        if at.has_zero_field() { position = unturned(position); }
-        Some(position)
+        if dt.is_zero() { return self.position(); }
+        let position = self.ahead(|n| n * dt, self.at.shifted_by(dt))?.position()?;
+        Some(if self.forced { self.extra_acceleration()?.scale(dt.square() / 2.0) + position } else { position })
     }
 
-    /// The orbit in the frame `wanted`, for an orbit in the frame `own`. Only the same frame is possible yet; that Orekit then makes the orbit again from its place.
-    pub fn in_frame(&self, own: &Frame, wanted: &Frame) -> Result<Self, FrameError> {
-        if own != wanted { return Err(FrameError::NotConverted(own.clone(), wanted.clone())); }
-        let remade = || {
-            let mut place = self.place()?;
-            if !self.forced {
-                place.acceleration = Triple::ZERO;
-                if self.at.has_zero_field() {
-                    (place.position, place.velocity) = (unturned(place.position), unturned(place.velocity));
-                    place.velocity = place.velocity - Triple::ZERO.cross(place.position);
-                }
-            }
-            let orbit = Self::from_place(self.variables, place, self.at, self.mu)?;
-            match self.variables.angle() { Some(kind) if orbit.variables.angle() != Some(kind) => orbit.with_angle(kind), _ => Some(orbit) }
-        };
-        remade().ok_or(FrameError::Orbit)
+    /// An orbit of the same kind at the same date through another place, which may be this one in another frame.
+    pub(crate) fn remade(&self, place: FieldPlace<T>) -> Option<Self> {
+        let orbit = Self::from_place(self.variables, place, self.at, self.mu)?;
+        match self.variables.angle() { Some(kind) if orbit.variables.angle() != Some(kind) => orbit.with_angle(kind), _ => Some(orbit) }
     }
 }
 
@@ -676,7 +663,6 @@ mod tests {
             for i in 0..3 { assert!((place.position.0[i].d[0] - place.velocity.0[i].v).abs() < 1e-8); }
             assert_eq!(later.at.shift.d[0], 1.0);
             assert!((later.shifted(-60.0).unwrap().position().unwrap() - orbit.position().unwrap()).norm().v < 1e-6);
-            assert_eq!(orbit.in_frame(&Frame::Gcrf, &Frame::Itrf).unwrap_err(), FrameError::NotConverted(Frame::Gcrf, Frame::Itrf));
         }
     }
 

@@ -38,6 +38,7 @@ public final class RustFrameTree implements AutoCloseable {
     private static final MethodHandle ERROR = Native.bind("orekit_rs_tree_error", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle TRANSFORMS = Native.bind("orekit_rs_tree_transforms", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
 
+    private static final MethodHandle FIELD_CHANGES = Native.bind("orekit_rs_field_tree_changes", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle UPDATE = Native.bind("orekit_rs_tree_update", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FROZEN = Native.bind("orekit_rs_tree_frozen", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle PEER = Native.bind("orekit_rs_tree_peer", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG));
@@ -106,6 +107,26 @@ public final class RustFrameTree implements AutoCloseable {
         });
     }
 
+    /**
+     * Changes of frame at dates with derivatives, one after the other with one memory of what interpolated frames keep, which is empty before.
+     * @param asked 0 for static transforms, 1 for kinematic ones, 2 for full ones, or 3 more for the step to the second frame from its parent, and the two frames
+     * @param shifts what each date is shifted by
+     * @return position, velocity, acceleration, quaternion, angular velocity and acceleration, each with its derivatives; NaN after an error
+     */
+    double[][] changes(FieldKind<?> kind, int[][] asked, List<AbsoluteDate> dates, double[][] shifts) {
+        return call(arena -> {
+            int n = asked.length;
+            MemorySegment what = arena.allocate(JAVA_INT, 3L * n), ds = arena.allocate(JAVA_DOUBLE, 2L * n), xs = arena.allocate(JAVA_DOUBLE, (long) n * kind.size), out = arena.allocate(JAVA_DOUBLE, (long) n * SIZE * kind.size);
+            for (int i = 0; i < n; i++) {
+                MemorySegment.copy(asked[i], 0, what, JAVA_INT, 12L * i, 3);
+                FieldCoordinateCases.write(ds, 2L * i, dates.get(i));
+                MemorySegment.copy(shifts[i], 0, xs, JAVA_DOUBLE, 8L * i * kind.size, kind.size);
+            }
+            FIELD_CHANGES.invokeExact(handle, kind.code, (long) n, what, ds, xs, out);
+            return rows(out, n, SIZE * kind.size);
+        });
+    }
+
     /** As {@code UpdatableFrame.updateTransform}, for any frame that hangs by a fixed transform. */
     public void update(int frame, int from, int to, Transform change, AbsoluteDate date) {
         checked(call(arena -> (int) UPDATE.invokeExact(handle, frame, from, to, flat(arena, change), RustTles.epochs(arena, List.of(date)))));
@@ -152,7 +173,7 @@ public final class RustFrameTree implements AutoCloseable {
         });
     }
 
-    private static double[][] rows(MemorySegment out, int n, int size) {
+    static double[][] rows(MemorySegment out, int n, int size) {
         double[][] rows = new double[n][];
         for (int i = 0; i < n; i++) rows[i] = out.asSlice(8L * size * i, 8L * size).toArray(JAVA_DOUBLE);
         return rows;

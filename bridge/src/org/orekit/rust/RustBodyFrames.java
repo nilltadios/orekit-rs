@@ -96,6 +96,30 @@ public final class RustBodyFrames {
         return rows(dates, 15, (arena, epochs, out) -> { double gm = (double) STATES.invokeExact(ephemeris.handle, body.ordinal(), frame.write(arena), (long) dates.size(), epochs, out); });
     }
 
+    private static final MethodHandle FIELD_COUNT = Native.bind("orekit_rs_field_tree_count", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
+    private static final MethodHandle FIELD_PLACES = Native.bind("orekit_rs_field_body_places", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    /** Numbers of {@link #places}. */
+    static final int PLACE;
+    static { try { PLACE = (int) (long) FIELD_COUNT.invokeExact(1); } catch (Throwable t) { throw new ExceptionInInitializerError(t); } }
+
+    /** The results of {@code getPosition}, {@code getVelocity} and {@code getPVCoordinates} of bodies at dates with derivatives, each in a frame of its own; NaN where the ephemeris ends. */
+    static double[][] places(RustEphemeris ephemeris, FieldKind<?> kind, List<Center> bodies, List<BodyFrame> frames, List<AbsoluteDate> dates, List<double[]> shifts) {
+        int n = bodies.size();
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment who = arena.allocate(JAVA_INT, n), where = arena.allocate(64L * n, 8), ds = arena.allocate(JAVA_DOUBLE, 2L * n), xs = arena.allocate(JAVA_DOUBLE, (long) n * kind.size), out = arena.allocate(JAVA_DOUBLE, (long) n * PLACE * kind.size);
+            for (int i = 0; i < n; i++) {
+                who.setAtIndex(JAVA_INT, i, bodies.get(i).ordinal());
+                MemorySegment.copy(frames.get(i).write(arena), 0, where, 64L * i, 64);
+                FieldCoordinateCases.write(ds, 2L * i, dates.get(i));
+                MemorySegment.copy(shifts.get(i), 0, xs, JAVA_DOUBLE, 8L * i * kind.size, kind.size);
+            }
+            if ((int) FIELD_PLACES.invokeExact(ephemeris.handle, kind.code, (long) n, who, where, ds, xs, out) != 0) throw new IllegalArgumentException("unknown frame");
+            double[][] rows = new double[n][PLACE * kind.size];
+            for (int i = 0; i < n; i++) MemorySegment.copy(out, JAVA_DOUBLE, 8L * i * PLACE * kind.size, rows[i], 0, PLACE * kind.size);
+            return rows;
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
     /** Gravitational coefficient (m³/s²). */
     public static double gm(RustEphemeris ephemeris, Center body) {
         try (Arena arena = Arena.ofConfined()) {
