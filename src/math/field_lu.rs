@@ -3,12 +3,13 @@ use super::scalar::Scalar;
 use std::array::from_fn;
 
 /// A square matrix as the product of a lower and an upper triangular one, with its rows in another order.
-pub struct FieldLu<T, const N: usize> { factors: [[T; N]; N], rows: [usize; N] }
+pub struct FieldLu<T, const N: usize> { factors: [[T; N]; N], rows: [usize; N], even: bool }
 
 impl<T: Scalar, const N: usize> FieldLu<T, N> {
     /// `None` for a singular matrix.
     pub fn new(mut m: [[T; N]; N]) -> Option<Self> {
         let mut rows = from_fn(|i| i);
+        let mut even = true;
         let reduce = |m: &mut [[T; N]; N], row: usize, column: usize, n: usize| for i in 0..n { m[row][column] = m[row][column] - m[row][i] * m[i][column]; };
         for column in 0..N {
             for row in 0..column { reduce(&mut m, row, column, row); }
@@ -19,11 +20,20 @@ impl<T: Scalar, const N: usize> FieldLu<T, N> {
                 if size > largest { (largest, best) = (size, row); }
             }
             if m[best][column].is_zero() { return None; }
-            m.swap(best, column);
-            rows.swap(best, column);
+            if best != column {
+                m.swap(best, column);
+                rows.swap(best, column);
+                even = !even;
+            }
             for row in column + 1..N { m[row][column] = m[row][column] / m[column][column]; }
         }
-        Some(Self { factors: m, rows })
+        Some(Self { factors: m, rows, even })
+    }
+
+    pub fn determinant(&self) -> T {
+        let mut d = if self.even { T::ONE } else { T::ZERO - T::ONE };
+        for i in 0..N { d = d * self.factors[i][i]; }
+        d
     }
 
     pub fn solve(&self, b: [T; N]) -> [T; N] {
