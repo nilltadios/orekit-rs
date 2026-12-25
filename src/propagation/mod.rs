@@ -17,7 +17,7 @@ pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::G0;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
-pub use partials::{propagate_watching_with_partials, propagate_with_partials, Parameter, Tangent};
+pub use partials::{propagate_from_partials, propagate_watching_with_partials, propagate_with_partials, Beginning, Burner, Parameter, Tangent};
 pub(crate) use partials::{air, follow, of_force, pointing, reach, Snapshot};
 pub use sunlight::Sunlight;
 pub use variables::Variables;
@@ -72,6 +72,8 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, 
     engines: Vec<Option<maneuvers::Firing>>,
     /// Whether attitudes are taken as they come with their rates.
     with_rate: bool,
+    /// Whether those of the satellite then also see the Earth as Orekit computes it for dates with derivatives, as those of burns do.
+    turning: bool,
     /// Whether a satellite was found inside a body that hides the Sun, where Orekit ends a propagation.
     inside: bool,
     /// The attitude at the date, if laws guide the satellite.
@@ -132,8 +134,9 @@ impl Forces<'_> {
             let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() };
             if let Some(q) = work.turned { s.attitude = q; } else if more.oriented() {
                 let (law, with_rate) = (&more.scene.attitude, work.with_rate);
+                let whole = with_rate && work.turning;
                 let mut to_earth = || self.to_earth_fixed(more.scene.earth, date, work).rotation;
-                s.attitude = if self.seen.is_some() { self.attitude(law, with_rate, date, [p, v], more.scene.earth, work) } else if with_rate { let q = to_earth(); law.rotation_with_rate(p, v, [&|| q; 2]) } else { law.rotation(p, v, to_earth) };
+                s.attitude = if self.seen.is_some() || whole { self.attitude(law, with_rate, date, [p, v], more.scene.earth, work) } else if with_rate { let q = to_earth(); law.rotation_with_rate(p, v, [&|| q; 2]) } else { law.rotation(p, v, to_earth) };
             }
             for (i, force) in more.forces.iter().enumerate() {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }

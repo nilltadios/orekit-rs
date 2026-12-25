@@ -23,9 +23,9 @@ orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbi
 propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.7 CR3BPMultipleShooter STMEquations
 propagation/integration: AbstractIntegratedPropagator=.3 IntegratedEphemeris=.6
 utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
-propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
-  NumericalPropagationHarvester=.6 NumericalGradientConverter
-propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
+propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.9 StateTransitionMatrixGenerator=.9 ExtendedStateTransitionMatrixGenerator=.9 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
+  NumericalPropagationHarvester=.9 NumericalGradientConverter
+propagation: AbstractMatricesHarvester=.7 SpacecraftStateInterpolator=.6
 propagation/covariance: StateCovariance=.8 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6 StateCovarianceMatrixProvider=.6
 propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.7 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.7 AbstractAnalyticalMatricesHarvester=.7 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
 propagation/analytical/tle: TLE=.5 TLEPropagator=.7 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
@@ -72,10 +72,11 @@ propagation/conversion: NumericalPropagatorBuilder=.5 AbstractPropagatorConverte
   KeplerianPropagatorBuilder=.6 BrouwerLyddanePropagatorBuilder=.6 EcksteinHechlerPropagatorBuilder=.6 TLEPropagatorBuilder=.6 DSSTPropagatorBuilder=.5 AbstractIntegratedPropagatorBuilder=.4
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.7 AbstractImpulseManeuver=.7 ImpulseProvider=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.8
+forces/maneuvers/jacobians: TriggerDate MassDepletionDelay MedianDate Duration
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.4 SphericalConstantThrustPropulsionModel=.4
   ThrustPropulsionModel=.4
 forces/empirical: AbstractParametricAcceleration=.6 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.5 TimeSpanParametricAcceleration=.4
-forces/maneuvers/trigger: DateBasedManeuverTriggers=.6 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.3 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
+forces/maneuvers/trigger: DateBasedManeuverTriggers=.8 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.6 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
 propagation/events: EventState EventsLogger=.8 ExtremumAngularSeparationDetector=.8 AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
   AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
   ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8

@@ -45,14 +45,14 @@ pub(crate) trait Along {
 impl Along for () {}
 
 /// Sums of the derivatives of the accelerations.
-pub(super) struct Partials<'a> {
+pub(super) struct Partials<'a, const P: usize = 16> {
     parameters: &'a [Parameter],
     /// With respect to position and velocity, a row for each component.
     pub factor: [[f64; 6]; 3],
     /// With respect to the parameters.
-    pub columns: [[f64; 3]; 16],
+    pub columns: [[f64; 3]; P],
     /// How the rate of change of the mass changes with the parameters.
-    pub flow: [f64; 16],
+    pub flow: [f64; P],
     /// With respect to time.
     pub epoch: [f64; 3],
     /// Whether the shadow of the Earth is taken as if the inertial position of the satellite were Earth-fixed, which Orekit does for derivatives
@@ -67,18 +67,21 @@ pub(super) struct Partials<'a> {
     work: HessianWork,
 }
 
-impl<'a> Partials<'a> {
-    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; 16], flow: [0.0; 16], epoch: [0.0; 3], unturned, with_mass: false, whole: parameters.contains(&Parameter::Epoch), inside: false, work: HessianWork::default() } }
+impl<'a, const P: usize> Partials<'a, P> {
+    pub fn new(parameters: &'a [Parameter], unturned: bool) -> Self { Self { parameters, factor: [[0.0; 6]; 3], columns: [[0.0; 3]; P], flow: [0.0; P], epoch: [0.0; 3], unturned, with_mass: false, whole: parameters.contains(&Parameter::Epoch), inside: false, work: HessianWork::default() } }
 
     /// With the rates of attitudes.
     pub fn whole(self) -> Self { Self { whole: true, ..self } }
 
     pub fn reset(&mut self) {
         self.factor = [[0.0; 6]; 3];
-        self.columns = [[0.0; 3]; 16];
-        self.flow = [0.0; 16];
+        self.columns = [[0.0; 3]; P];
+        self.flow = [0.0; P];
         self.epoch = [0.0; 3];
     }
+
+    /// Those with respect to the last parameter.
+    pub fn last(&self) -> &[f64; 3] { &self.columns[self.parameters.len() - 1] }
 
     /// Adds an acceleration whose first `S` variables are position (and velocity), and the last one `parameter`.
     fn add<const S: usize, const N: usize>(&mut self, a: Triple<Gradient<N>>, parameter: Parameter) {
@@ -100,7 +103,9 @@ impl<'a> Partials<'a> {
         for (row, a) in self.factor.iter_mut().zip(&a) { for (sum, d) in row.iter_mut().zip(a.d) { *sum += d; } }
         for (k, column) in self.columns[..self.parameters.len()].iter_mut().enumerate() { for (sum, a) in column.iter_mut().zip(&a) { *sum += a.d[6 + k]; } }
         if let Force::Engine(e) = model {
-            for (sum, d) in self.flow.iter_mut().zip(&e.flow_varied(&x).d[6..]) { *sum += d; }
+            // Orekit does not ask for the others, for which an engine without thrust gives NaN
+            let flow = e.flow_varied(&x);
+            for (k, parameter) in self.parameters.iter().enumerate() { if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k] += flow.d[6 + k]; } }
         }
     }
 }
@@ -108,12 +113,12 @@ impl<'a> Partials<'a> {
 /// Derivatives of the acceleration by one less common force with respect to position and velocity, a row for each component, and then with respect
 /// to each parameter.
 pub(crate) fn of_force(parameters: &[Parameter], number: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) -> ([[f64; 6]; 3], [[f64; 3]; 16]) {
-    let mut partials = Partials::new(parameters, false);
+    let mut partials: Partials = Partials::new(parameters, false);
     partials.more(number, force, s, attitude, ground, seasons);
     (partials.factor, partials.columns)
 }
 
-impl Along for Partials<'_> {
+impl<const P: usize> Along for Partials<'_, P> {
     fn add_partials(&mut self, parameter: Parameter, a: impl FnOnce() -> Triple<Gradient<7>>) { self.add::<6, 7>(a(), parameter); }
     fn add_epoch(&mut self, d: impl FnOnce() -> [f64; 3]) { for (sum, d) in self.epoch.iter_mut().zip(d()) { *sum += d; } }
 
@@ -131,7 +136,12 @@ impl Along for Partials<'_> {
 
     fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
         let fixed = spin.position(p);
-        let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin);
+        let formulas = self.with_mass && [Parameter::DragCoefficient, Parameter::DragFactor].iter().all(|p| self.parameters.contains(p));
+        let (rho, density) = if formulas {
+            // as for [`Force::Air`] (F226)
+            let place = Triple::<Gradient<3>>::variables(0, p).0;
+            (air::widened(drag.atmosphere.density_with_derivatives_in_gcrf(drag.earth, &drag.ellipsoid, date.into(), place, spin, seasons)), drag.density(date, fixed, spin, seasons))
+        } else { let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin); (rho, rho.v) };
         let relative = air::wind(fixed, v, spin);
         let coefficient = Gradient::variable(6, drag.coefficient);
         let k = relative.norm() * (rho * coefficient * (drag.area / 2.0)) / Gradient::constant(mass);
@@ -145,7 +155,7 @@ impl Along for Partials<'_> {
             let k = Gradient::constant((relative.norm() * (rho * coefficient * (drag.area / 2.0))).v) / Gradient::<1>::variable(0, mass);
             relative.0.map(|c| (Gradient::constant(c.v) * k).d[0])
         });
-        drag.push(rho.v, fixed, v, mass, spin)
+        drag.push(density, fixed, v, mass, spin)
     }
 
     fn third_body(&mut self, p: Vector3, which: Option<Body>, body: Vector3, gm: f64, moving: impl FnOnce() -> Vector3) {
@@ -221,7 +231,9 @@ impl Along for Partials<'_> {
         match self.parameters.len() {
             0 | 1 => self.add_varied::<7>(i, force, s, attitude, ground, seasons),
             2..=4 => self.add_varied::<10>(i, force, s, attitude, ground, seasons),
-            _ => self.add_varied::<22>(i, force, s, attitude, ground, seasons),
+            5..=16 => self.add_varied::<22>(i, force, s, attitude, ground, seasons),
+            // so many only with matrices that have a way of their own
+            _ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons),
         }
     }
 

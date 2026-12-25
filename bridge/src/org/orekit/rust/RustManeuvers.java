@@ -25,6 +25,8 @@ public final class RustManeuvers {
     public record Law(int id, Rotation rotation) {
         /** The attitude of the satellite, which its {@link RustGuidance} gives. */
         public static final Law SATELLITE = new Law(-1, Rotation.IDENTITY);
+        /** Added to the numbers of axes that do not turn. */
+        private static final int INERTIAL = 64;
 
         /**
          * The counterpart of an Orekit law: FrameAlignedProvider with a frame that does not turn, LofOffset with a LOFType,
@@ -46,7 +48,7 @@ public final class RustManeuvers {
                         case VVLH, VVLH_INERTIAL -> LOFType.LVLH_CCSDS;
                         default -> LOFType.valueOf(type.name().replace("_INERTIAL", ""));
                     };
-                    return new Law(3 + AXES.indexOf(same), l.getOffset());
+                    return new Law(3 + AXES.indexOf(same) + (type.isQuasiInertial() ? INERTIAL : 0), l.getOffset());
                 }
                 case NadirPointing n -> { return new Law(1, Rotation.IDENTITY); }
                 case BodyCenterPointing b -> { return new Law(2, Rotation.IDENTITY); }

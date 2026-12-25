@@ -90,7 +90,7 @@ public final class RustEstimation {
 
     /**
      * What to look for besides the orbit, and how to integrate.
-     * @param parameters of the forces to find too, at most 8, starting from their values there or in the first guess; Orekit takes them in the order of their names
+     * @param parameters of the forces to find too, at most 8, or 64 with dates or durations of burns ({@link Parameter#timing}), which an unscented filter refuses; starting from their values there or in the first guess. Orekit takes them in the order of their names
      * @param maneuvers with first guesses of their thrusts
      * @param others first guess and scale of each number of the observations that is to be found, and maybe its least and largest value: biases, terms of clocks, offsets of stations, ambiguities, delays at zenith
      *     (at least 0 in Orekit) and contents of layers of the ionosphere (0 to 1000). Orekit sorts them by their names

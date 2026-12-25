@@ -4,13 +4,15 @@
 pub(crate) mod air;
 mod forces;
 pub(crate) mod pointing;
+mod whole;
+pub use whole::{propagate_from_partials, Beginning, Burner};
 pub(super) use forces::Along;
 pub(crate) use forces::of_force;
 use forces::Partials;
 
 use super::{integrate, Action, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
-use crate::events::Watching;
+use crate::events::{Limit, Watching};
 use crate::forces::{Force, Ground, More, Satellite};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -38,6 +40,9 @@ pub enum Parameter {
     Thrust(usize),
     /// Parameter `k`, in Orekit's order, of the less common force with this number alone.
     Own { force: usize, k: usize },
+    /// When an engine burns. As in Orekit, the start and the stop cannot be combined with the middle and the duration for one engine. Not
+    /// for [`propagate_with_partials`].
+    Timing(Burner, Limit),
     /// Date of the start, on which the attraction of other bodies depends since they move. If it is one of the parameters, all derivatives are
     /// those of Orekit's `EpochDerivativesEquations`: of the Cartesian state whatever the variables, and without the jumps at the
     /// edges of the Earth's shadow.
@@ -78,7 +83,7 @@ const fn tail(size: usize) -> usize { 43 + 6 * ((size - full_size(0)) / 7) }
 /// Where the matrix and each parameter start, and how many columns they have.
 fn columns(end: usize) -> impl Iterator<Item = (usize, usize)> { std::iter::once((7, 6)).chain((43..end).step_by(6).map(|c| (c, 1))) }
 
-fn orbit<const N: usize>(y: &[f64; N]) -> &State { y.first_chunk().expect("the orbit comes first") }
+fn orbit(y: &[f64]) -> &State { y.first_chunk().expect("the orbit comes first") }
 
 impl<const N: usize> Problem<N> for Variation<'_, '_> {
     const CONTROLLED: usize = 7;
@@ -128,23 +133,13 @@ impl<const N: usize> Problem<N> for Variation<'_, '_> {
         let (mut t, state) = self.motion.restart(event, orbit(y));
         let mut y = *y;
         y[..7].copy_from_slice(&state);
-        if let Some((threshold, edge)) = if self.epoch { None } else { self.motion.crossed(event.event, t, &state) } {
-            let date = self.motion.start.shifted(t);
-            // Orekit goes on from the date
-            t = date.since(self.motion.start);
-            if let Some((jump, gradient)) = self.motion.jump(threshold, edge, date, &state) {
-                let old = y;
-                let tail = if self.mass.is_some() { tail(N) } else { N };
-                for (from, width) in columns(tail) {
-                    for (i, jump) in jump[..3].iter().enumerate() {
-                        for j in 0..width {
-                            y[from + (3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + jump * gradient[k] * old[from + k * width + j]);
-                        }
-                    }
-                }
-                for (mass, (from, width)) in y[tail..].iter_mut().zip((0..6).map(|j| (7 + j, 6)).chain((43..tail).step_by(6).map(|c| (c, 1)))) {
-                    *mass += (0..6).fold(0.0, |sum, k| sum + jump[3] * gradient[k] * old[from + k * width]);
-                }
+        if let Some((date, jump)) = if self.epoch { None } else { self.motion.shadow_ends(event.event, t, &state) } {
+            t = date;
+            let old = y;
+            let tail = if self.mass.is_some() { tail(N) } else { N };
+            for (from, width) in columns(tail) { add_jump(&jump, 3, &old[from..], width, &mut y[from..]); }
+            for (mass, (from, width)) in y[tail..].iter_mut().zip((0..6).map(|j| (7 + j, 6)).chain((43..tail).step_by(6).map(|c| (c, 1)))) {
+                *mass += (0..6).fold(0.0, |sum, k| sum + jump.0[3] * jump.1[k] * old[from + k * width]);
             }
         }
         (t, y)
@@ -188,6 +183,13 @@ impl Motion<'_, '_> {
         })
     }
 
+    /// When a propagation goes on after the edge of a shadow, since Orekit goes on from the date, and [`Self::jump`] there; `None` if there is no such edge or it has no meaning.
+    fn shadow_ends(&mut self, event: usize, t: f64, state: &State) -> Option<(f64, ([f64; 4], [f64; 6]))> {
+        let (threshold, edge) = self.crossed(event, t, state)?;
+        let date = self.start.shifted(t);
+        Some((date.since(self.start), self.jump(threshold, edge, date, state).unwrap_or(([0.0; 4], [0.0; 6]))))
+    }
+
     /// What happens to the derivatives where a shadow ends, since a change of the start also changes when
     /// that is: the change of the acceleration and of the flow of propellant, and how much sooner the edge comes for a change of the state (s/m).
     ///
@@ -208,6 +210,13 @@ impl Motion<'_, '_> {
         self.work.with_rate = false;
         let [x, y, z, t] = edge.d;
         Some((std::array::from_fn(|i| after[3 + i] - before[3 + i]), [x, y, z, 0.0, 0.0, 0.0].map(|d| d * (1.0 / t))))
+    }
+}
+
+/// Adds what [`Motion::jump`] does to `width` columns of derivatives, for the first `rows` rows after the position.
+fn add_jump((jump, gradient): &([f64; 4], [f64; 6]), rows: usize, old: &[f64], width: usize, out: &mut [f64]) {
+    for (i, jump) in jump[..rows].iter().enumerate() {
+        for j in 0..width { out[(3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + jump * gradient[k] * old[k * width + j]); }
     }
 }
 
@@ -411,6 +420,9 @@ impl<'a, const N: usize> Course<'a, N> {
     }
 }
 
+/// Whether dates or durations of burns are among the parameters.
+fn timed(parameters: &[Parameter]) -> bool { parameters.iter().any(|p| matches!(p, Parameter::Timing(..))) }
+
 /// The parameters and the mass, if there are engines whose flow may change with a parameter or at the edge of a shadow.
 fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>> {
     forces.more.is_some_and(|m| m.burns()).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
@@ -421,6 +433,7 @@ fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
+    if timed(parameters) { return whole::follow(forces, parameters, start, state, &[from, to], steps, Some(wanted), output); }
     if let Some(all) = with_mass(forces, parameters) {
         return match parameters.len() {
             0..=2 => follow_with::<{ full_size(2) }>(forces, &all, start, state, [from, to], steps, wanted, output),
@@ -450,6 +463,10 @@ fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start:
 /// Follows an orbit from `start` to `end` and gives `output` the same as [`follow`], for as many parameters. If the dates are equal, the rates are zero.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, output: impl FnOnce(Epoch, Snapshot)) -> Result<(), Failure> {
+    if timed(parameters) {
+        let mut output = Some(output);
+        return whole::follow(forces, parameters, start, state, &[end], steps, None, |_, date, at| if let Some(output) = output.take() { output(date, at) });
+    }
     if let Some(all) = with_mass(forces, parameters) {
         return match parameters.len() {
             0..=2 => Course::<{ full_size(2) }>::new(forces, &all, start, state, steps).reach(end, output),

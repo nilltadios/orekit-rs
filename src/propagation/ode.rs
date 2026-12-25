@@ -16,10 +16,12 @@ pub enum Failure {
     NotANumber(f64),
     /// An event before this time could not be located.
     Event(f64),
-    /// More parameters to differentiate for than `propagate_with_partials` can take.
+    /// More parameters to differentiate for than can be taken.
     TooManyParameters,
     /// A force whose derivatives are not ported.
     NoDerivatives,
+    /// Derivatives by the start or the stop of an engine together with those by the middle or the duration, which Orekit refuses.
+    Inconsistent,
     /// A manoeuvre in the attitude of the satellite, which no laws give.
     NoAttitude,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
@@ -42,11 +44,15 @@ pub trait Problem<const N: usize> {
     fn show(&mut self, _slope: impl FnOnce() -> [f64; N]) {}
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: &Occurrence, _y: &[f64; N], action: Action) -> Action { action }
+    /// Called with the slope that is interpolated at an event before [`Self::restart`].
+    fn meets(&mut self, _slope: impl FnOnce() -> [f64; N]) where Self: Sized {}
     /// Time and state to go on from after an event that asks for a restart.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { (event.t, *y) }
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
     /// Points that serve only output or a rejected step are skipped otherwise.
     fn every_point(&self) -> bool { false }
+    /// Whether output exactly at a restart belongs to the step that ends there, and not to the next one.
+    fn shows_end(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
     /// Called with each step that is accepted, before events are looked for in it.
@@ -272,7 +278,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let mut started = false;
-    let every_point = problem.every_point();
+    let (every_point, shows_end) = (problem.every_point(), problem.shows_end());
     loop {
         // try steps until the error is acceptable
         let error = loop {
@@ -289,7 +295,9 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 step.prepare(&mut problem);
             }
             // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
-            let lost = every_point && step.k[12..].iter().flatten().any(|r| !r.is_finite());
+            if every_point { for i in 0..N { if step.k[12..].iter().any(|k| !k[i].is_finite()) { step.y1[i] = f64::NAN; } } }
+            // what the error is not controlled for may be without a number, as the derivatives of an engine without thrust
+            let lost = step.y1[..P::CONTROLLED].iter().any(|y| y.is_nan());
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
@@ -317,6 +325,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 restarted = !stop;
                 if stop { slope = track.step.rates(te); }
                 if let Some(event) = occurred.last().filter(|_| restarted) {
+                    problem.meets(|| step.rates(te));
                     (t, y) = problem.restart(event, &ye);
                     slope = problem.slope(t, &y);
                 }
@@ -325,7 +334,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         started = true;
         problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
-        while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && !restarted) {
+        while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || shows_end)) {
             let (t, y) = step.at(w, &mut problem);
             output(i, &y, &|| step.rates(t));
         }
@@ -350,8 +359,10 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.problem.max_check(event, t, y) }
     fn show(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.show(slope) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
+    fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.meets(slope) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
+    fn shows_end(&self) -> bool { self.problem.shows_end() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }

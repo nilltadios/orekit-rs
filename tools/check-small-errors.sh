@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of derivatives by the dates of burns, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -92,6 +92,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == SeveralEstimation && $2 =~ row\[p.column\]|pictures\[k\] ]] && cases="400 shared"
   [[ $test == SeveralEstimation && $2 == *"transposed(covariance)"* ]] && cases="400 many"
   [[ $test == SeveralEstimation && $2 == *"if self.in_blocks"* ]] && cases="400 nine"
+  # dates and durations of burns that are looked for
+  [[ $test == SeveralEstimation && ($1 =~ timings|driven || $2 == *"&start)"*) ]] && cases="60 dates"
   [[ $test == MeanEstimation || $test == MeanBatch ]] && [[ -n ${few:-} ]] && cases=$few
   # forces that are too weak to count
   [[ $test == MeanBatch && $2 =~ has_other|from_place ]] && cases="40 planets"
@@ -153,6 +155,20 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == ForcePartials ]] && cases=100
   [[ $test == ForceEstimation ]] && cases=120
+  # matrices with the mass, any beginning, and the dates of burns; then these in orbit determination
+  [[ $test == BurnPartials ]] && cases=120
+  # a sample just before the stop of a burn that ends when the propagation starts, by less than the accuracy of a date
+  [[ $test == BurnPartials && $3 == *"{ f.date <= date &&"* ]] && cases="1300 300 596"
+  # an attitude towards the Earth for a force beside the edge of a shadow
+  [[ $test == BurnPartials && $2 =~ work\.turning ]] && cases="1300 300 143"
+  # parameters that Orekit refuses together, where no time passes
+  [[ $test == BurnPartials && $1 =~ ffi ]] && cases="110 100 102"
+  # an engine without thrust, whose derivatives are no numbers, with elements instead of coordinates
+  [[ $test == BurnPartials && $1 =~ /ode ]] && cases="1300 0 128"
+  [[ $test == BurnEstimation ]] && cases=30
+  # a measurement exactly where a burn starts or stops, and one 1 s later, so that the propagation turns round exactly there
+  [[ $test == BurnEstimation && $2 =~ before\ \&\&|shows_end ]] && cases="80 0 76"
+  [[ $test == BurnEstimation && $2 =~ e\.found ]] && cases="80 0 6"
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere|boundary|outline ]] && cases="150 region,footprint"
   [[ $test == MovingFrames ]] && cases=1000
@@ -206,7 +222,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Guidance && $2 == *"if frozen"* ]] && cases=1600
   [[ $test == Guidance && $2 == *"watchers[i]"* ]] && cases=2000
   [[ $test == Guidance && $2 == *"self.guide.is_some() }"* ]] && cases="800 2 4"
-  [[ $test == Guidance && $2 == *"|| lost"* ]] && cases="1400 9 4"
+  [[ $test == Guidance && $2 == *"= f64::NAN"* ]] && cases="1400 9 4"
   [[ $test == Guidance && $2 == *"thrust == 0.0"* ]] && cases="3500 16 4"
   [[ $test == Guidance && $2 == *"self.left_range"* ]] && cases="1400 6 4"
   [[ $test == FieldOrbit ]] && cases="200 coordinates"
@@ -947,7 +963,7 @@ try ForcePartials $m "self.work.with_rate = true;" ""
 try ForcePartials src/math/gradient.rs "Self::from(spin.rate).0, time" "Self::from(-spin.rate).0, time"
 try ForceEstimation $m "+ by_mass[i] * m[6 + k] + extra[i]" "+ extra[i]"
 try ForceEstimation $m "matrix[6 * (3 + i) + j] += by_mass[i] * m[j];" ""
-try ForceEstimation $m "sum + jump[3] * gradient[k]" "sum + 0.0 * gradient[k]"
+try ForceEstimation $m "sum + jump.0[3] * jump.1[k]" "sum + 0.0 * jump.1[k]"
 m=src/propagation/partials/forces.rs
 try ForceEstimation $m "let factor = Gradient::<1>::variable(0, mass).inverse()" "let factor = -Gradient::<1>::variable(0, mass).inverse()"
 try ForceEstimation $m "Gradient::constant((relative.norm() * (rho" "Gradient::constant(-(relative.norm() * (rho"
@@ -1349,7 +1365,7 @@ try FreeForce src/forces/craft.rs "s.body(ephemeris, *body)" "ephemeris.position
 try FreeForce src/forces/mod.rs "|law| s.turned(law, earth)" "|law| law.rotation(s.p, s.v, || earth)"
 m=src/propagation/mod.rs
 try FreeForce $m "w.within(seen).map_err(|_| Failure::Singular)?;" ""
-try FreeForce $m "s.attitude = if self.seen.is_some() {" "s.attitude = if false {"
+try FreeForce $m "s.attitude = if self.seen.is_some() || whole {" "s.attitude = if whole {"
 try FreeForce $m "self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt]" "self.free.is_some() { Some((Vector3::combine([1.0, 0.0, 0.5 * dt * dt]"
 try FreeForce $m "self.left_range |= self.work.inside;" ""
 try FreeForce src/forces/light.rs "seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: -self.ephemeris.position(body, Moment::new(s.date)), rotation: Rotation::IDENTITY })" "seen.to(BodyFrame::new(body.into(), BodyAxes::Icrf), s.date)"
@@ -4051,7 +4067,7 @@ try Maneuver $m "(-impulse.delta_v, -1.0)" "(-impulse.delta_v, 1.0)"
 try Maneuver $m "exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp))" "exp(-sign * impulse.cost.of(delta_v) / G0 / impulse.isp)"
 try Maneuver $m "(y, kind, Anomaly::Eccentric, &[3, 4]" "(y, kind, Anomaly::Eccentric, &[4]"
 try Maneuver $m "new[5] = normalize_angle(new[5], old.angle(compared));" ""
-try Maneuver $m ".scale(burn.thrust / y[6])" ".scale(burn.thrust).scale(1.0 / y[6])"
+try Maneuver $m ".scale(self.thrust / mass)" ".scale(self.thrust).scale(1.0 / mass)"
 try Maneuver $m "-cost.of(vector) / (G0 * isp)" "-cost.of(vector) / G0 / isp"
 m=src/propagation/sunlight.rs
 try Propagation $m "SUN_RADIUS: f64 = 6.957e8" "SUN_RADIUS: f64 = 6.95e8"
@@ -4365,6 +4381,59 @@ try Event $m "tc * -S_PRIME_RATE" "tc * S_PRIME_RATE"
 try Event $m "TWO_PI * 0.7790572732640, d: ERA_1B + ERA_1A" "TWO_PI * 0.7790572732640, d: ERA_1B"
 try Event $m "(rest + whole) * ERA_1B + rest * ERA_1A" "(rest + whole) * ERA_1B + (rest + whole) * ERA_1A"
 try Event $m "DualRotation::about(1, py).then(DualRotation::about(2, px)" "DualRotation::about(2, px).then(DualRotation::about(1, py)"
+unset CASES
+m=src/propagation/partials/whole.rs
+try BurnPartials $m "from_fn(|i| if i < 6 && j < 6 { jacobian[i][j] }" "from_fn(|i| if i < 6 && j < 6 { jacobian[j][i] }"
+try BurnPartials $m "&mut rows, f64::MIN_POSITIVE) { return None; }" "&mut crate::math::matrix::identity(d), f64::MIN_POSITIVE) { return None; }"
+try BurnPartials $m "columns: found, jacobian" "columns: vec![0.0; d * count], jacobian"
+try BurnPartials $m "if forward { f.t <= t &&" "if forward { f.t < t &&"
+try BurnPartials $m "if forward { f.t <= t &&" "if forward { f.date <= date &&"
+try BurnPartials $m "else { date < f.date }" "else { date <= f.date }"
+try BurnPartials $m "effect[i] += y[from + i] * f.flow" "effect[i] -= y[from + i] * f.flow"
+try BurnPartials $m "&& (has(b, Limit::Median) || has(b, Limit::Duration))" "&& has(b, Limit::Median)"
+try BurnPartials $m "from_fn(|i| a[i] + b[i])" "from_fn(|i| 0.5 * (a[i] + b[i]))"
+try BurnPartials $m "from_fn(|i| 0.5 * (b[i] - a[i]))" "from_fn(|i| b[i] - a[i])"
+try BurnPartials $m "filter(|e| e.starts == forward)" "filter(|e| e.starts != forward)"
+try BurnPartials $m "slope[6] += self.partials.flow[k];" ""
+try BurnPartials $m ".chain((self.first..self.last).step_by(d).map(|c| (c, 1)))" ""
+try BurnPartials $m "fold(e.burner.acceleration(forces, date, &state, &mut motion.work), |sum, a| sum + a)" "fold(e.burner.acceleration(forces, date, &state, &mut motion.work), |sum, _| sum)"
+try BurnPartials $m "let ratio = -1.0 / state[6];" "let ratio = 1.0 / state[6];"
+try BurnPartials $m "let sign = if forward == starts { -1.0 } else { 1.0 };" "let sign = if starts { -1.0 } else { 1.0 };"
+try BurnPartials $m "&mut change[..d], 1.0e-10)" "&mut change[..d], 1.0e-2)"
+try BurnPartials $m "for (o, m) in out.iter_mut().zip(mass) { *o += f * m; }" "for (o, m) in out.iter_mut().zip(mass) { *o -= f * m; }"
+try BurnPartials $m "let dt = if starts { 2.0 } else { -2.0 } * threshold;" "let dt = if starts { 1.0 } else { -1.0 } * threshold;"
+try BurnPartials $m "let seen = if own.is_some() { then } else { then.shifted(0.0)? };" "let seen = then;"
+try BurnPartials $m "v.x, v.y, v.z, mass + dt * lost]" "v.x, v.y, v.z, mass]"
+try BurnPartials $m "work)?.shifted(dt).rotation)" "work)?.rotation)"
+try BurnPartials $m "Spin { rotation: earth.turning_to_itrf(false, date).now(), ..forces.to_earth_fixed(earth, date, work) }" "forces.to_earth_fixed(earth, date, work)"
+try BurnPartials $m "m.forces.iter().position(which)" "m.forces.iter().rposition(which)"
+try BurnPartials $m "motion.work.turning = true;" ""
+try BurnPartials $m "if jacobian.is_some() { turned(&y[7..7 + d * d], d, &mut out); } else { out.extend_from_slice(&y[7..7 + d * d]); }" "turned(&y[7..7 + d * d], d, &mut out);"
+try BurnPartials $m "Some(first) => Some(first.jacobian)" "Some(_) => Some(variables.jacobian(orbit(y), mu)?)"
+try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, true," "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, false,"
+try BurnPartials src/propagation/ode.rs "step.y1[..P::CONTROLLED].iter()" "step.y1.iter()"
+try BurnPartials src/ffi.rs "&& (given.is_none() || result.is_ok())" ""
+try BurnPartials src/propagation/partials/forces.rs "_ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons)," "_ => {}"
+try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(parameter, Parameter::Timing(..)) { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if matches!(parameter, Parameter::Own { force: f, .. } if *f == force) && !flow.d[6 + k].is_nan() { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_mass && [" "let formulas = !self.with_mass && ["
+try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }" ""
+try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
+try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
+try BurnEstimation src/estimation/batch.rs "self.timings.set(k, s.model.parameters, &coefficients);" ""
+try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &places.coefficients(k, &values));" ""
+try BurnEstimation $m "&& !(before && f.t == t)" ""
+try BurnEstimation $m "Plan { shows_end: true," "Plan { shows_end: false,"
+try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
+try BurnEstimation src/estimation.rs "e.burn_between(driven.dates());" "let _ = e; let _ = driven;"
+# burns of several satellites, also of the same name
+try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|_| false)"
+try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|b| same(b))"
+try SeveralEstimation src/estimation/timings.rs "position(|b| b.satellite == satellite && b.burner == burner)" "position(|b| b.burner == burner)"
+try SeveralEstimation src/estimation/timings.rs "filter(move |b| b.satellite == satellite)" "filter(move |b| b.satellite <= satellite)"
+try SeveralEstimation src/events/driven.rs "for d in all.iter_mut() { d.put(other, moved); }" "all[i].put(other, moved);"
+try SeveralEstimation src/events/driven.rs "for i in 0..all.len() { Self::set_one(all, i, limit, value); }" "for i in 0..all.len().min(1) { Self::set_one(all, i, limit, value); }"
+try SeveralEstimation src/estimation/filter.rs "for (k, s) in sought.iter().enumerate() { timings.set(k, s.model.parameters, &places.coefficients(k, &start)); }" ""
 CASES=
 m=src/geodetic.rs
 try Attitude $m "const THRESHOLD: f64 = 1.0e-4;" "const THRESHOLD: f64 = 1.1e-4;"
@@ -5046,7 +5115,7 @@ m=src/propagation/mod.rs
 try Guidance $m "if frozen { guide.rotation(date, orbit, world) }" "if true { guide.rotation(date, orbit, world) }"
 try Guidance $m "attitude.map(|a| a.shifted(dt).rotation)" "None"
 try Guidance $m "self.watchers[i].as_ref().is_none_or(|w| w.frozen(k))" "true"
-try Guidance src/propagation/ode.rs "error.is_nan() || lost" "error.is_nan()"
+try Guidance src/propagation/ode.rs "{ step.y1[i] = f64::NAN; }" "{}"
 try Guidance src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none { Vector3::ZERO }" "if false { Vector3::ZERO }"
 try FreeManeuver src/propagation/maneuvers.rs "if burn.thrust == 0.0 && !none {" "if burn.thrust == 0.0 {"
 try FreeForce src/forces/mod.rs "is_some_and(|law| law.has_no_axes(q))" "is_some_and(|_| false)"

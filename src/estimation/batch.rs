@@ -1,5 +1,6 @@
 //! Batch least squares, as `BatchLSEstimator`.
 use super::several::{about, Picture, Places};
+use super::timings::Timings;
 use super::{rounded, Guess, Measurement, Sought, Unfit};
 use crate::math::levenberg_marquardt::{minimize, Rule, Sample};
 use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve};
@@ -40,7 +41,8 @@ const SINGULAR: f64 = 1e-11;
 pub fn fit(sought: &[Sought], measurements: &[Measurement], method: Method, limits: Limits) -> Result<Fit, Unfit> {
     let (places, unknowns) = Places::new(sought);
     places.have(measurements)?;
-    search(Several { places, measurements }, unknowns, sought[0].start, measurements, method, limits)
+    let timings = Timings::new(sought, true);
+    search(Several { places, measurements, timings }, unknowns, sought[0].start, measurements, method, limits)
 }
 
 /// How to propagate orbits past the measurements.
@@ -61,7 +63,7 @@ pub(super) struct Sight<'s> {
 }
 
 /// Satellites with numerical propagation. Each goes its own way, so one can follow them one after the other.
-struct Several<'a> { places: Places<'a>, measurements: &'a [Measurement<'a>] }
+struct Several<'a> { places: Places<'a>, measurements: &'a [Measurement<'a>], timings: Timings }
 
 impl Way for Several<'_> {
     fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Option<Sight>)) -> Result<(), Unfit> {
@@ -71,9 +73,11 @@ impl Way for Several<'_> {
         for (k, s) in places.sought.iter().enumerate() {
             let dates: Vec<Epoch> = next.iter().zip(&involved).filter(|(_, of)| of.contains(&k)).map(|(n, _)| n.0).collect();
             let mut seen = Vec::with_capacity(dates.len());
+            let coefficients = places.coefficients(k, values);
+            self.timings.set(k, s.model.parameters, &coefficients);
             if !dates.is_empty() {
-                let (state, coefficients) = (places.state(k, values, s.state), places.coefficients(k, values));
-                let changed = s.model.changed(&coefficients);
+                let state = places.state(k, values, s.state);
+                let changed = s.model.changed(&coefficients, k, &self.timings);
                 follow(&s.model.forces(&changed), s.model.parameters, s.start, &state, ends, &s.model.steps(&state), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())))
                     .map_err(Unfit::Propagation)?;
             }
@@ -264,6 +268,29 @@ mod tests {
             let covariance = fit.covariance.unwrap();
             assert!((0..6).all(|i| covariance[i][i] > 0.0));
         }
+    }
+
+    #[test]
+    fn finds_when_a_burn_starts_and_stops() {
+        use crate::attitude::Attitude;
+        use crate::events::Limit;
+        use crate::math::Rotation;
+        use crate::propagation::{Burn, Burner, Cost, Maneuvers, Parameter};
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
+        let (earth, start) = (Earth { utc, eop: Eop::EMPTY }, Epoch::J2000);
+        let plan = |from: f64, to: f64| Maneuvers { burns: vec![Burn::new(start.shifted(from), to - from, 100.0, 300.0, Vector3::new(1.0, 1.0, 0.0), Cost::Norm, Attitude::Fixed(Rotation::IDENTITY))], impulses: vec![], earth: &earth };
+        let (planned, real) = (plan(1000.0, 1200.0), plan(1003.0, 1198.0));
+        let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
+        let observations: Vec<Observation> = (1..30).map(|i| {
+            let date = start.shifted(150.0 * i as f64);
+            let state = propagate(&Forces { mu: MU, maneuvers: Some(&real), ..Forces::default() }, Variables::Cartesian, start, &TRUE, date, &steps, &[], |_, _| {}).unwrap().y;
+            Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
+        }).collect();
+        let parameters = [Limit::Start, Limit::Stop].map(|limit| Parameter::Timing(Burner::Burn(0), limit));
+        let forces = Forces { mu: MU, maneuvers: Some(&planned), ..Forces::default() };
+        let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, parameters: &parameters, others: &[] };
+        let found = fit(&[Sought::alone(&model, start, TRUE)], &observations.iter().map(Measurement::One).collect::<Vec<_>>(), Method::GaussNewton, Limits { threshold: 1e-6, iterations: 20, evaluations: 30 }).unwrap();
+        for (x, real) in found.parameters.iter().zip([3.0, -2.0]) { assert!((x - real).abs() < 1e-3, "{:?}", found.parameters); }
     }
 
     #[test]

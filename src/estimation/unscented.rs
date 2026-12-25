@@ -3,7 +3,7 @@ use super::filter::{Filter, Filtered, Matrix, SINGULAR};
 use super::smoother::Predicted;
 use super::{rounded, Measurement, Unfit};
 use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve, transposed};
-use crate::propagation::{propagate, State, Variables};
+use crate::propagation::{propagate, Failure, Parameter, State, Variables};
 
 /// How far the orbits are spread, and with which weights they count. There are two for each unknown and one in the middle.
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +76,8 @@ impl Filter<'_> {
     /// Like [`Filter::update`], by a spread of orbits.
     pub fn update_unscented(&mut self, m: &Measurement, spread: &Spread) -> Result<Vec<Filtered>, Unfit> {
         self.places.have(&[*m])?;
+        // each orbit of the spread would move the dates of burns
+        if self.places.sought.iter().flat_map(|s| s.model.parameters).any(|p| matches!(p, Parameter::Timing(..))) { return Err(Unfit::Propagation(Failure::NoDerivatives)); }
         let mut points = spread.points(&self.point, &self.covariance).ok_or(Unfit::Negative)?;
         let prior = points.clone();
         // Orekit burns the propellant once for each orbit, as the mass after one of them is that before the next (F100 in docs/UPSTREAM-FINDINGS.md)
@@ -85,7 +87,7 @@ impl Filter<'_> {
             for (k, s) in self.places.sought.iter().enumerate() {
                 let (mut state, coefficients) = (self.places.state(k, &values, self.states[k]), self.places.coefficients(k, &values));
                 state[6] = ends[k][6];
-                let changed = s.model.changed(&coefficients);
+                let changed = s.model.changed(&coefficients, k, &Default::default());
                 ends[k] = propagate(&s.model.forces(&changed), Variables::Cartesian, self.dates[k], &state, m.date(), &s.model.steps(&state), &[], |_, _| {}).map_err(Unfit::Propagation)?.y;
                 for (c, i) in self.places.coordinates(k) { point[i] = (ends[k][c] - self.unknowns[i].value) / self.unknowns[i].scale; }
             }

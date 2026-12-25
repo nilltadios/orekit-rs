@@ -19,7 +19,7 @@ pub struct Sought<'a> {
 impl<'a> Sought<'a> {
     /// The only one, of which the whole orbit is to be found.
     pub fn alone(model: &'a Model<'a>, start: Epoch, state: State) -> Self {
-        const NAMES: [usize; 16] = { let mut all = [0; 16]; let mut i = 0; while i < 16 { all[i] = i; i += 1; } all };
+        const NAMES: [usize; 64] = { let mut all = [0; 64]; let mut i = 0; while i < 64 { all[i] = i; i += 1; } all };
         Self { model, start, state, found: [true; 6], names: &NAMES[..model.parameters.len()] }
     }
 

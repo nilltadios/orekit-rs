@@ -1,6 +1,7 @@
 //! Extended Kalman filter, as `KalmanEstimator`.
 use super::smoother::{unscaled, Predicted, Step};
 use super::several::{about, Numbers, Picture, Places};
+use super::timings::Timings;
 use super::{rounded, Guess, Measurement, Noise, Observation, Sought, Unfit};
 use crate::covariance::Place;
 use crate::math::matrix::{by_transposed, dot, dot_in_blocks, dot_in_pieces, identity, product, solve, transposed};
@@ -25,6 +26,7 @@ pub struct Filter<'a> {
     /// Hipparchus has two kinds of matrices, which sum up products differently: this is whether the covariance is a `BlockRealMatrix`.
     pub(super) in_blocks: bool,
     pub(super) steps: Option<Vec<Step>>,
+    timings: Timings,
 }
 
 /// The covariance of a first guess, and what each measurement adds to it at its date. The rows are the coordinates of a satellite that are looked for, the parameters of its forces and the numbers of the observations.
@@ -45,8 +47,13 @@ impl<'a> Filter<'a> {
     pub fn new(sought: &'a [Sought<'a>], errors: &'a [Errors<'a>], others: Option<Errors<'a>>) -> Self {
         let (places, unknowns) = Places::new(sought);
         let covariance = scaled(&places.together(|k| errors[k].covariance.to_vec(), others.map(|o| o.covariance)), &unknowns);
-        Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), parameters: unknowns[places.orbits..].iter().map(|u| u.at(u.start)).collect(),
-            point: unknowns.iter().map(|u| u.start).collect(), places, unknowns, covariance, count: 0, in_blocks: false, steps: None }
+        let mut timings = Timings::new(sought, false);
+        // satellites with a parameter in common start from the first guess of the first of them, which moves the burns of the others
+        let start: Vec<f64> = unknowns.iter().map(|u| u.at(u.start)).collect();
+        for (k, s) in sought.iter().enumerate() { timings.set(k, s.model.parameters, &places.coefficients(k, &start)); }
+        Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), parameters: start[places.orbits..].to_vec(),
+            point: unknowns.iter().map(|u| u.start).collect(), places, unknowns, covariance, count: 0, in_blocks: false, steps: None,
+            timings }
     }
 
     /// When each satellite is where it is: after a measurement, at the date of that.
@@ -80,7 +87,7 @@ impl<'a> Filter<'a> {
         let mut pictures = Vec::with_capacity(places.sought.len());
         for (k, s) in places.sought.iter().enumerate() {
             let coefficients: Vec<f64> = places.parameters(k).iter().map(|p| self.parameters[p.value - places.orbits]).collect();
-            let changed = s.model.changed(&coefficients);
+            let changed = s.model.changed(&coefficients, k, &self.timings);
             let mut picture = None;
             reach(&s.model.forces(&changed), s.model.parameters, self.dates[k], &self.states[k], m.date(), &s.model.steps(&self.states[k]), |date, at| picture = Some(Picture::new(date, &at, coefficients.len())))
                 .map_err(Unfit::Propagation)?;
@@ -137,6 +144,7 @@ impl<'a> Filter<'a> {
             values.push(u.at(if i < places.known { *x } else { moved }));
         }
         for (k, picture) in pictures.iter().enumerate() { (self.dates[k], self.states[k]) = (picture.date, places.state(k, &values, picture.state)); }
+        for (k, s) in places.sought.iter().enumerate() { self.timings.set(k, s.model.parameters, &places.coefficients(k, &values)); }
         self.parameters = values.split_off(places.orbits);
         self.covariance = covariance;
         self.count += 1;

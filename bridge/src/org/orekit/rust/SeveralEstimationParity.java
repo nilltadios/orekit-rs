@@ -55,19 +55,35 @@ public final class SeveralEstimationParity {
      * One of the satellites.
      * @param coefficient of drag or sunlight, 0 for none, with its {@code name} and whether to find it
      * @param burns with the names of their thrusts and whether to find them
+     * @param timings which of start, stop, median and duration of each burn to find, a bit for each
      */
-    record Craft(Scene scene, double area, double coefficient, String name, boolean wanted, CartesianOrbit guess, double mass, double scale, double tolerance, int[] fixed, List<Maneuver> burns, List<String> thrusts, List<Boolean> found) {
+    record Craft(Scene scene, double area, double coefficient, String name, boolean wanted, CartesianOrbit guess, double mass, double scale, double tolerance, int[] fixed, List<Maneuver> burns, List<String> thrusts, List<Boolean> found, int[] timings) {
+        private static final String[] TIMINGS = {"_START", "_STOP", "_MEDIAN", "_DURATION"};
+        private String timing(int burn, int k) { return thrusts.get(burn).replace("thrust", "") + TIMINGS[k]; }
+
         /** The parameters to be found, by their names. */
         SortedMap<String, Parameter> parameters() {
             var all = new TreeMap<String, Parameter>();
             if (wanted) all.put(name, scene.light() ? Parameter.REFLECTION_COEFFICIENT : Parameter.DRAG_COEFFICIENT);
-            for (int k = 0; k < burns.size(); k++) if (found.get(k)) all.put(thrusts.get(k), Parameter.thrust(k));
+            for (int k = 0; k < burns.size(); k++) {
+                if (found.get(k)) all.put(thrusts.get(k), Parameter.thrust(k));
+                for (int j = 0; j < 4; j++) if ((timings[k] >> j & 1) != 0) all.put(timing(k, j), Parameter.timing(k, RustEvents.Limit.values()[j]));
+            }
             return all;
         }
 
         /** The same where also parameters are looked for that others look for under the same name, as Orekit's fit does (F318 in docs/UPSTREAM-FINDINGS.md). */
         Craft with(Set<String> all) {
-            return new Craft(scene, area, coefficient, name, wanted || scene.usual() > 0 && all.contains(name), guess, mass, scale, tolerance, fixed, burns, thrusts, IntStream.range(0, found.size()).mapToObj(k -> found.get(k) || all.contains(thrusts.get(k))).toList());
+            return new Craft(scene, area, coefficient, name, wanted || scene.usual() > 0 && all.contains(name), guess, mass, scale, tolerance, fixed, burns, thrusts, IntStream.range(0, found.size()).mapToObj(k -> found.get(k) || all.contains(thrusts.get(k))).toList(),
+                IntStream.range(0, found.size()).map(k -> IntStream.range(0, 4).filter(j -> all.contains(timing(k, j))).map(j -> 1 << j).sum()).toArray());
+        }
+
+        /** The same with a first guess of the burns that is some seconds off, and dates and durations of them to be found: for a burn that others have too, the same as they. */
+        Craft timed(SplittableRandom r, int common) {
+            int[] sets = {1, 2, 3, 4, 8, 12, 0};
+            boolean lost = own() == 0;
+            List<Maneuver> moved = burns.stream().map(m -> Maneuver.burn(m.date().shiftedBy(4 * (r.nextDouble() - 0.5)), m.duration() + 4 * (r.nextDouble() - 0.5), m.thrust(), m.isp(), m.vector(), m.law(), m.cost())).toList();
+            return new Craft(scene, area, coefficient, name, wanted, guess, mass, scale, tolerance, fixed, moved, thrusts, found, thrusts.stream().mapToInt(x -> lost ? 0 : x.startsWith("m ") ? sets[common] : sets[r.nextInt(7)]).toArray());
         }
 
         int own() { return 6 - fixed.length + parameters().size(); }
@@ -78,7 +94,7 @@ public final class SeveralEstimationParity {
             for (ForceModel f : all) for (ParameterDriver d : f.getParametersDrivers()) if (d.getName().matches("(drag|reflection) coefficient")) d.setName(wanted ? name : known + name);
             for (int k = 0; k < burns.size(); k++) {
                 var m = burns.get(k);
-                all.add(new ConstantThrustManeuver(m.date(), m.duration(), m.thrust(), m.isp(), new org.orekit.attitudes.LofOffset(GCRF, LOFType.TNW), m.vector(), (found.get(k) ? "" : known) + thrusts.get(k).replace("thrust", "")));
+                all.add(new ConstantThrustManeuver(m.date(), m.duration(), m.thrust(), m.isp(), new org.orekit.attitudes.LofOffset(GCRF, LOFType.TNW), m.vector(), (found.get(k) || timings[k] != 0 ? "" : known) + thrusts.get(k).replace("thrust", "")));
             }
             return all;
         }
@@ -234,9 +250,26 @@ public final class SeveralEstimationParity {
         }
         int observations(int count) { return groups.subList(0, count).stream().mapToInt(g -> g.parts.size()).sum(); }
         void show() {
-            for (Craft x : crafts) System.out.printf("  %s from %s: %s, looked for %s, not %s%n", x.scene.name, x.guess.getDate(), x.name, x.parameters().keySet(), Arrays.toString(x.fixed));
+            for (Craft x : crafts) {
+                System.out.printf("  %s from %s: %s, looked for %s, not %s%n", x.scene.name, x.guess.getDate(), x.name, x.parameters().keySet(), Arrays.toString(x.fixed));
+                for (Maneuver m : x.burns) System.out.printf("    a burn from %s for %s s with %s N%n", m.date(), m.duration(), m.thrust());
+            }
             for (Group g : groups) System.out.printf("  %s %s %s %s%n", g.parts.getFirst().date(), g.together, g.outlier, g.parts.stream().map(p -> Arrays.toString(p.satellites()) + (p.pair == null ? p.plan.kind() : p.pair.link)).toList());
             System.out.printf("  errors: %s, %s, %s%n", errors.stream().map(e -> e.growing() == null ? "same" : "growing").toList(), separate == null ? "no others" : "others", method);
+        }
+
+        boolean dated() { return crafts.stream().anyMatch(x -> Arrays.stream(x.timings).anyMatch(k -> k != 0)); }
+        boolean large() { return RustEstimation.names(satellites()).size() + others.length > 64; }
+
+        /** The same with dates and durations of burns to be found, or null if there are no burns. */
+        Case timed(int i) {
+            var r = new SplittableRandom(7000 + i);
+            int common = r.nextInt(6);
+            List<Craft> all = crafts.stream().map(c -> c.timed(r, common)).toList();
+            if (!all.stream().allMatch(c -> c.own() > 0) || all.stream().allMatch(c -> Arrays.stream(c.timings).allMatch(x -> x == 0))) return null;
+            double[] last = separate != null ? new double[0] : Arrays.stream(others).mapToDouble(x -> 3 * x[1]).toArray();
+            return new Case(all, groups, java, rust, others, all.stream().map(c -> SeveralEstimationParity.errors(r, SeveralEstimationParity.sigma(c, 100, last), r.nextInt(3) == 0 && (c.fixed.length == 0 || c.fixed.length == 6), c.fixed.length == 0)).toList(),
+                separate, method, threshold, spread);
         }
 
         int filtered(boolean unscented) { return Math.min(unscented ? 6 : 15, groups.size()); }
@@ -330,7 +363,7 @@ public final class SeveralEstimationParity {
             }
             var guess = new CartesianOrbit(new PVCoordinates(new Vector3D(p), new Vector3D(v)), GCRF, truth.getDate(), mu);
             var craft = new Craft(scene, scene.light() ? 15 : scene.drag() ? 4 : 0, wanted ? coefficient + 0.2 * (r.nextDouble() - 0.5) : coefficient, shared ? what : own + what, wanted, guess, 100 + 1000 * r.nextDouble(),
-                Math.pow(10, 2 * r.nextDouble()), r.nextBoolean() ? 0.01 : 1, fixed, planned, thrusts, found);
+                Math.pow(10, 2 * r.nextDouble()), r.nextBoolean() ? 0.01 : 1, fixed, planned, thrusts, found, new int[found.size()]);
             crafts.add(craft);
             var flown = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), null, null, craft.forces(coefficient, burns, "").toArray(ForceModel[]::new));
             flown.setInitialState(new SpacecraftState(truth).withMass(craft.mass));
@@ -439,13 +472,16 @@ public final class SeveralEstimationParity {
         boolean separate = !names.isEmpty() && (i % 4 == 1 || i % 8 == 2);
         List<Errors> errors = new ArrayList<>();
         for (Craft c : crafts) {
-            double[] sigma = DoubleStream.concat(DoubleStream.concat(IntStream.range(0, 6 - c.fixed.length).mapToDouble(j -> (error + 1) * (j < 3 ? 1 : 1e-3)), c.parameters().keySet().stream().mapToDouble(p -> p.contains("coefficient") ? 0.5 : 0.3)),
-                separate ? DoubleStream.empty() : Arrays.stream(shown).mapToDouble(x -> 3 * x[1])).toArray();
-            errors.add(errors(r, sigma, r.nextInt(3) == 0 && (c.fixed.length == 0 || c.fixed.length == 6), c.fixed.length == 0));
+            errors.add(errors(r, sigma(c, error, separate ? new double[0] : Arrays.stream(shown).mapToDouble(x -> 3 * x[1]).toArray()), r.nextInt(3) == 0 && (c.fixed.length == 0 || c.fixed.length == 6), c.fixed.length == 0));
         }
         return new Case(crafts, groups, java, seen, shown, errors, separate ? errors(r, Arrays.stream(shown).mapToDouble(x -> 3 * x[1]).toArray(), r.nextInt(3) == 0, false) : null,
             r.nextInt(names.isEmpty() ? 2 : 6) == 0 ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT, i % 4 == 0 ? 1e-3 : 0.1,
             r.nextBoolean() ? new Spread(0, 0, 2 * r.nextInt(2) * r.nextDouble()) : new Spread(r.nextBoolean() ? 0.5 : 0.1 + 0.9 * r.nextDouble(), 2, r.nextInt(2) * r.nextDouble()));
+    }
+
+    /** Of the coordinates and parameters of a satellite and of other numbers. */
+    static double[] sigma(Craft c, double error, double[] others) {
+        return EstimationParity.join(IntStream.range(0, 6 - c.fixed.length).mapToDouble(j -> (error + 1) * (j < 3 ? 1 : 1e-3)).toArray(), c.parameters().keySet().stream().mapToDouble(p -> p.contains("coefficient") ? 0.5 : 0.3).toArray(), others);
     }
 
     /** With some correlation, and noise that is the same each time or grows. */
@@ -585,7 +621,8 @@ public final class SeveralEstimationParity {
         long[][] counts = new long[4][4];
         var text = new StringBuilder();
         var satellites = c.satellites();
-        for (int way = 0; way < 2; way++) {
+        // Orekit moves the burns with each orbit that its unscented filter spreads, and the port refuses that; and the dates can make more unknowns than a filter of the port sums up as Orekit does
+        for (int way = 0; way < (!c.dated() ? 2 : c.large() ? 0 : 1); way++) {
             int f = way, size = c.filtered(way == 1);
             Smoothed java = orekitFilter(c, way == 1);
             Filtered rust = RustEstimation.filter(ctx, satellites, c.rust.subList(0, c.observations(size)), c.together(size), way == 1 ? c.spread : null, c.errors, c.separate, true);
@@ -629,9 +666,10 @@ public final class SeveralEstimationParity {
     }
 
     public static void main(String[] args) throws Throwable {
-        // how many cases, and perhaps which one of them, or that only the first three of some kind are wanted
+        // how many cases, and perhaps which one of them, or that only the first three of some kind are wanted, or only those with dates of burns that are to be found, a third as many, and perhaps which one of them
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 24, only = args.length > 1 && args[1].matches("\\d+") ? Integer.parseInt(args[1]) : -1;
-        Kind kind = args.length > 1 && only < 0 ? Kind.valueOf(args[1].toUpperCase(Locale.ROOT)) : null;
+        boolean timed = args.length > 1 && args[1].equals("dates");
+        Kind kind = args.length > 1 && only < 0 && !timed ? Kind.valueOf(args[1].toUpperCase(Locale.ROOT)) : null;
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
@@ -661,11 +699,22 @@ public final class SeveralEstimationParity {
             int[] numbers = only < 0 ? IntStream.range(0, n).toArray() : new int[] {only};
             if (kind != null) numbers = IntStream.range(0, n).parallel().filter(i -> kind.has(made.apply(i))).limit(3).toArray();
             if (numbers.length == 0) throw new IllegalArgumentException("no such case");
-            var results = Arrays.stream(numbers).parallel().mapToObj(i -> {
+            var results = new ArrayList<Result>();
+            if (!timed) results.addAll(Arrays.stream(numbers).parallel().mapToObj(i -> {
                 Case c = made.apply(i);
                 if (only >= 0) c.show();
                 return compared(ctx, c, i);
-            }).toList();
+            }).toList());
+            if (only < 0 && kind == null) {
+                var dated = (args.length > 2 ? IntStream.of(Integer.parseInt(args[2])) : IntStream.range(0, 2 * n)).boxed().parallel().map(i -> Optional.ofNullable(made.apply(i).timed(i)).map(c -> Map.entry(i, c))).flatMap(Optional::stream).limit((n + 2) / 3).map(e -> {
+                    if (e.getValue().large()) System.out.println("  case " + e.getKey() + " with dates of burns has more than 64 unknowns: only the fit is compared");
+                    var x = compared(ctx, e.getValue(), e.getKey());
+                    if (!x.text.isEmpty()) synchronized (results) { System.out.println("  case " + e.getKey() + " with dates of burns"); e.getValue().show(); }
+                    return x;
+                }).toList();
+                System.out.printf("%d cases with dates and durations of burns%n", dated.size());
+                results.addAll(dated);
+            }
             long[][] sum = new long[4][4];
             int iterations = 0;
             Map<Integer, Integer> why = new TreeMap<>();

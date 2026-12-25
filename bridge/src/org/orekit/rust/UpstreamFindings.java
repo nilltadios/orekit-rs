@@ -31,6 +31,7 @@ import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.*;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.GaussNewtonOptimizer;
+import org.hipparchus.optim.nonlinear.vector.leastsquares.LeastSquaresOptimizer;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.LevenbergMarquardtOptimizer;
 import org.hipparchus.util.*;
 import org.orekit.attitudes.*;
@@ -4220,6 +4221,153 @@ public final class UpstreamFindings {
         return out;
     }
 
+    /** A satellite of 1000 kg on an orbit about 7000 km high with one or two burns; `date` and `length` are the start (s) and the duration of the first. */
+    private static NumericalPropagator burning(double date, double length, double drag, boolean later) {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e5, 2e5), new Vector3D(100, 5000, 5600)), gcrf, start, mu);
+        double[][] tolerance = ToleranceProvider.getDefaultToleranceProvider(1e-4).getTolerances(orbit, OrbitParamsType.CARTESIAN);
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 60, tolerance[0], tolerance[1]), new FrameAlignedProvider(gcrf));
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit).withMass(1000));
+        p.addForceModel(new NewtonianAttraction(mu));
+        p.addForceModel(new org.orekit.forces.maneuvers.Maneuver(null, new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers("burn", start.shiftedBy(date), length),
+            new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(400, 300, Vector3D.PLUS_J, "burn")));
+        if (later) p.addForceModel(new org.orekit.forces.maneuvers.Maneuver(null, new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers("later", start.shiftedBy(3000), 600),
+            new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(400, 300, Vector3D.PLUS_J, "later")));
+        if (drag > 0) {
+            var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
+            // the same density everywhere
+            p.addForceModel(new org.orekit.forces.drag.DragForce(new org.orekit.models.earth.atmosphere.SimpleExponentialAtmosphere(earth, drag, 0, 1e30), new org.orekit.forces.drag.IsotropicDragBuilder(10).addDragCoeff(2).build()));
+        }
+        return p;
+    }
+
+    private static NumericalPropagator selected(NumericalPropagator p, String... names) {
+        for (var force : p.getAllForceModels()) for (var driver : force.getParametersDrivers()) if (List.of(names).contains(driver.getName())) driver.setSelected(true);
+        return p;
+    }
+
+    static void burnDates() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH, end = start.shiftedBy(6000);
+        double h = 0.01;
+        // the derivative of the position by the start of a burn 1000 s after the start, whose stop stays
+        for (double t : new double[] {500, 1300, 4000, 6000}) {
+            var p = selected(burning(1000, 600, 0, false), "burn_START");
+            var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), null);
+            var generator = p.getEphemerisGenerator();
+            p.propagate(end);
+            double from = harvester.getParametersJacobian(generator.getGeneratedEphemeris().propagate(start.shiftedBy(t))).getEntry(0, 0);
+            var direct = selected(burning(1000, 600, 0, false), "burn_START");
+            var other = direct.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), null);
+            double straight = other.getParametersJacobian(direct.propagate(start.shiftedBy(t))).getEntry(0, 0);
+            double difference = (burning(1000 + h, 600 - h, 0, false).propagate(start.shiftedBy(t)).getPosition().getX() - burning(1000 - h, 600 + h, 0, false).propagate(start.shiftedBy(t)).getPosition().getX()) / (2 * h);
+            System.out.printf("NEW-1 x after %.0f s by the start of a burn after 1000 s: %.6f m/s from the generated ephemeris, %.6f m/s by propagating to that date, %.6f m/s by differences%n", t, from, straight, difference);
+        }
+        // after one burn alone, with air, and with a second one
+        for (int kind = 0; kind < 3; kind++) for (int size = 6; size < 8; size++) {
+            double drag = kind == 1 ? 1e-10 : 0;
+            boolean later = kind == 2;
+            var p = selected(burning(1000, 600, drag, later), "burn_START");
+            var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(size), null);
+            double found = harvester.getParametersJacobian(p.propagate(end)).getEntry(0, 0);
+            double difference = (burning(1000 + h, 600 - h, drag, later).propagate(end).getPosition().getX() - burning(1000 - h, 600 + h, drag, later).propagate(end).getPosition().getX()) / (2 * h);
+            System.out.printf("NEW-2 x after 6000 s by the start of a burn%s: %.6f m/s with a matrix of %d rows, %.6f m/s by differences%n", kind == 1 ? ", with drag" : later ? ", with a second burn after 3000 s" : "", found, size, difference);
+        }
+        // a stop: the propellant counts from the start of the propagation
+        for (int size = 6; size < 8; size++) {
+            var p = selected(burning(1000, 600, 0, false), "burn_STOP");
+            var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(size), null);
+            double found = harvester.getParametersJacobian(p.propagate(end)).getEntry(0, 0);
+            double difference = (burning(1000, 600 + h, 0, false).propagate(end).getPosition().getX() - burning(1000, 600 - h, 0, false).propagate(end).getPosition().getX()) / (2 * h);
+            System.out.printf("NEW-2 x after 6000 s by the stop of a burn: %.6f m/s with a matrix of %d rows, %.6f m/s by differences%n", found, size, difference);
+        }
+        for (double date : new double[] {0, 1e-6}) {
+            var p = selected(burning(date, 600, 0, false), "burn_START");
+            var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), null);
+            System.out.printf("NEW-3 x after 6000 s by the start of a burn %.0e s after the start of the propagation: %.6f m/s, %.6f m/s by a difference forward%n", date, harvester.getParametersJacobian(p.propagate(end)).getEntry(0, 0),
+                (burning(date + h, 600 - h, 0, false).propagate(end).getPosition().getX() - burning(date, 600, 0, false).propagate(end).getPosition().getX()) / h);
+        }
+        for (String chosen : new String[] {"burnthrust", "burn_START"}) {
+            var p = selected(burning(1000, 600, 0, false), chosen);
+            var columns = new DoubleArrayDictionary();
+            columns.put(chosen, new double[] {1, 0, 0, 0, 0, 0, 0});
+            var harvester = p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), columns);
+            System.out.printf("NEW-4 x after 1 s by %s, which is 1 at the start by the dictionary given: %.6f%n", chosen, harvester.getParametersJacobian(p.propagate(start.shiftedBy(1))).getEntry(0, 0));
+        }
+        // the maneuver keeps what matrices need
+        var p = selected(burning(1000, 600, 0, false), "burn_START");
+        p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(7), null);
+        p.propagate(end);
+        var next = burning(1000, 600, 0, false);
+        next.removeForceModels();
+        for (var force : p.getAllForceModels()) next.addForceModel(force);
+        String result = "goes on";
+        try { next.propagate(end); } catch (RuntimeException e) { result = "ends in " + e; }
+        System.out.println("NEW-5 a propagator without matrices, with a Maneuver that was in one with them: " + result);
+        var builder = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory((CartesianOrbit) burning(1000, 600, 0, false).getInitialState().getOrbit(), 1), new DormandPrince853IntegratorBuilder(1e-3, 60, 0.01));
+        builder.setMass(1000);
+        for (var force : burning(1000, 600, 0, false).getAllForceModels()) builder.addForceModel(force);
+        for (var driver : builder.getPropagationParametersDrivers().getDrivers()) driver.setSelected(driver.getName().equals("burn_START"));
+        var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), builder);
+        estimator.setParametersConvergenceThreshold(1e-3);
+        estimator.setMaxIterations(20);
+        estimator.setMaxEvaluations(20);
+        for (int i = 1; i < 30; i++) estimator.addMeasurement(new PositionMeasurement(start.shiftedBy(200 * i), burning(1002, 598, 0, false).propagate(start.shiftedBy(200 * i)).getPosition(), 1, 1, new ObservableSatellite(0)));
+        var found = estimator.estimate()[0];
+        double shift = estimator.getPropagationParametersDrivers(true).getDrivers().get(0).getValue();
+        result = "goes on";
+        try { found.propagate(end); } catch (RuntimeException e) { result = "ends in " + e; }
+        System.out.printf("NEW-5 BatchLSEstimator finds that a burn starts %.6f s later; the propagator it returns %s%n", shift, result);
+        // an engine by its magnitude and two angles
+        for (double thrust : new double[] {0, 1e-9}) for (int size = 6; size < 8; size++) {
+            var idle = burning(1000, 600, 0, false);
+            idle.removeForceModels();
+            var engine = new org.orekit.forces.maneuvers.propulsion.SphericalConstantThrustPropulsionModel(300, thrust, Vector3D.PLUS_J, "engine ");
+            idle.addForceModel(new org.orekit.forces.maneuvers.Maneuver(null, new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers("burn", start.shiftedBy(1000), 600), engine));
+            var magnitude = engine.getParametersDrivers().getFirst();
+            magnitude.setSelected(true);
+            var harvester = idle.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(size), null);
+            System.out.printf("NEW-6 y after 6000 s by the magnitude %s of a thrust, whose lowest value is %s: %f m/N with a matrix of %d rows%n", magnitude.getValue(), magnitude.getMinValue(), harvester.getParametersJacobian(idle.propagate(end)).getEntry(1, 0), size);
+        }
+        // two satellites with the same burn, which lasts 10 s longer than thought
+        for (String name : new String[] {"burn", "other"}) for (var way : new Object[] {new GaussNewtonOptimizer(), new LevenbergMarquardtOptimizer(), "KalmanEstimator"}) {
+            var builders = new org.orekit.propagation.conversion.NumericalPropagatorBuilder[2];
+            var triggers = new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers[2];
+            for (int k = 0; k < 2; k++) {
+                builders[k] = new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new CartesianOrbitFactory((CartesianOrbit) burning(1000, 600, 0, false).getInitialState().getOrbit(), 1), new DormandPrince853IntegratorBuilder(1e-3, 60, 1e-3));
+                builders[k].setMass(1000);
+                triggers[k] = new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers(k == 0 ? "burn" : name, start.shiftedBy(1000), 600);
+                builders[k].addForceModel(new org.orekit.forces.maneuvers.Maneuver(null, triggers[k], new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(400, 300, Vector3D.PLUS_J, "thrust " + k)));
+                for (var driver : builders[k].getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers()) driver.setSelected(false);
+                for (var driver : builders[k].getPropagationParametersDrivers().getDrivers()) driver.setSelected(driver.getName().endsWith("_DURATION"));
+            }
+            List<ObservedMeasurement<?>> seen = new ArrayList<>();
+            for (int i = 1; i < 30; i++) for (int k = 0; k < 2; k++) seen.add(new PositionMeasurement(start.shiftedBy(200 * i), burning(995, 610, 0, false).propagate(start.shiftedBy(200 * i)).getPosition(), 1, 1, new ObservableSatellite(k)));
+            String result7 = "finds";
+            if (!(way instanceof LeastSquaresOptimizer optimizer)) {
+                // the orbits belong to what a filter looks for
+                var all = new org.orekit.estimation.sequential.KalmanEstimatorBuilder();
+                for (var b : builders) {
+                    for (var driver : b.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers()) driver.setSelected(true);
+                    var spread = MatrixUtils.createRealDiagonalMatrix(new double[] {1e-6, 1e-6, 1e-6, 1e-12, 1e-12, 1e-12, 100});
+                    all.addPropagationConfiguration(b, new org.orekit.estimation.sequential.ConstantProcessNoise(spread, MatrixUtils.createRealMatrix(7, 7)));
+                }
+                all.build().processMeasurements(seen);
+            } else {
+                var both = new BatchLSEstimator(optimizer, builders);
+                both.setParametersConvergenceThreshold(1e-3);
+                both.setMaxIterations(50);
+                both.setMaxEvaluations(50);
+                seen.forEach(both::addMeasurement);
+                try { both.estimate(); } catch (OrekitException e) { result7 = "ends with \"" + e.getMessage() + "\" at"; }
+            }
+            var interval = triggers[1].getFiringIntervalDetector();
+            System.out.printf("NEW-7 burns of two satellites that last 610 s, named %s: %s %s a duration of %.3f s and burns %.3f s%n", name.equals("burn") ? "the same" : "differently", way instanceof String ? way : way.getClass().getSimpleName(), result7, interval.getDurationDriver().getValue(), interval.getStopDriver().getDate().durationFrom(interval.getStartDriver().getDate()));
+        }
+    }
+
     static void matricesOfChangedStates() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH, end = start.shiftedBy(6000);
         Vector3D p = new Vector3D(7e6, 1e5, 2e5), v = new Vector3D(100, 5000, 5600), dv = new Vector3D(0, 0.01, 0);
@@ -4849,6 +4997,7 @@ public final class UpstreamFindings {
         encounterFrames();
         changedStates();
         matricesOfChangedStates();
+        burnDates();
         navigationFactories();
         effectsAndParts();
         receiverAntennas();

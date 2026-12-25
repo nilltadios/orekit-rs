@@ -35,17 +35,25 @@ impl Driven {
     }
 
     /// A duration is not less than 0.
-    pub fn set(&mut self, limit: Limit, value: f64) {
+    pub fn set(&mut self, limit: Limit, value: f64) { Self::set_all(&mut [self], limit, value); }
+
+    /// Sets a limit of several intervals whose limits are bound to each other, as Orekit does with those of the same names: a change of one moves the others for all of them, one interval after the other.
+    pub(crate) fn set_all(all: &mut [&mut Self], limit: Limit, value: f64) { for i in 0..all.len() { Self::set_one(all, i, limit, value); } }
+
+    fn set_one(all: &mut [&mut Self], i: usize, limit: Limit, value: f64) {
         use Limit::*;
-        let delta = self.put(limit, value);
-        if !self.selected[limit as usize] { return; }
+        let delta = all[i].put(limit, value);
+        if !all[i].selected[limit as usize] { return; }
         let shares = match limit {
             Start => [(Median, 0.5 * delta), (Duration, -delta)],
             Stop => [(Median, 0.5 * delta), (Duration, delta)],
             Median => [(Start, delta), (Stop, delta)],
             Duration => [(Start, -(0.5 * delta)), (Stop, 0.5 * delta)],
         };
-        for (other, share) in shares { self.put(other, self.value(other) + share); }
+        for (other, share) in shares {
+            let moved = all[i].value(other) + share;
+            for d in all.iter_mut() { d.put(other, moved); }
+        }
     }
 
     pub fn dates(&self) -> [Epoch; 2] { [self.start.shifted(self.values[0]), self.stop.shifted(self.values[1])] }

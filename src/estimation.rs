@@ -10,6 +10,7 @@ mod mean_batch;
 mod noise;
 mod several;
 mod smoother;
+mod timings;
 mod unscented;
 pub use batch::{fit, Fit, Limits, Method};
 pub use filter::{Errors, Filter, Filtered};
@@ -22,14 +23,15 @@ pub use unscented::Spread;
 
 use crate::atmosphere::Drag;
 use crate::ellipsoid::Ellipsoid;
-use crate::forces::{More, COEFFICIENT};
+use crate::forces::{Force, More, COEFFICIENT};
 use crate::frames::Earth;
 use crate::math::gradient::Gradient;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
 use crate::measurements::{changed, estimate_chosen, estimate_corrected, estimate_link_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, ByNumber, Clock, Corrections, Kind, Link, Observer, OneWay, Satellite, PARAMETERS};
-use crate::propagation::{Failure, Forces, Maneuvers, Parameter, State, Steps, Sunlight};
+use crate::propagation::{Burner, Failure, Forces, Maneuvers, Parameter, State, Steps, Sunlight};
 use crate::time::Epoch;
+use timings::Timings;
 
 /// What was measured. [`Self::width`] tells how many numbers that takes.
 #[derive(Clone, Copy, Debug)]
@@ -208,7 +210,8 @@ pub struct Model<'a> {
     /// Size of a small change of the position (m), by which the coordinates are scaled.
     pub scale: f64,
     /// Find these parameters of the forces too, starting from their values, at most 8 and not those of the attraction. Orekit takes them in the order of their
-    /// names. The thrust of a burn changes for the same change of the mass.
+    /// names. The thrust of a burn changes for the same change of the mass. With [`Parameter::Timing`] there can be up to 64; then dates are found as seconds after the first ones,
+    /// and a filter with a spread of orbits is not possible.
     pub parameters: &'a [Parameter],
     /// Of several satellites, those of the first one count. Find these numbers of the observations too: what they show too much, terms of clocks, offsets of stations, ambiguities, delays at zenith and contents of layers of the ionosphere.
     pub others: &'a [Guess],
@@ -250,6 +253,7 @@ impl Model<'_> {
             Parameter::DragCoefficient => self.forces.drag.map(|d| Guess::new(d.coefficient, COEFFICIENT)),
             Parameter::ReflectionCoefficient => self.forces.sunlight.map(|s| Guess::new(s.0.reflection, COEFFICIENT)),
             Parameter::Thrust(i) => return Some(Guess { limits: [0.0, f64::INFINITY], ..Guess::new(self.forces.maneuvers?.burns.get(i)?.thrust(), THRUST) }),
+            Parameter::Timing(burner, limit) => return timings::guess(self.forces, burner, limit),
             Parameter::CentralAttraction | Parameter::Attraction(_) | Parameter::Pull(_) | Parameter::Epoch | Parameter::Mass => return None,
             // the usual forces have no factors, and all factors have one value
             Parameter::DragFactor if self.forces.drag.is_some() => return None,
@@ -259,8 +263,8 @@ impl Model<'_> {
         usual.or_else(|| self.forces.more?.adjustable(parameter).map(|a| Guess { value: a.reference, scale: a.scale, limits: a.limits, start: (a.value - a.reference) / a.scale }))
     }
 
-    /// What it takes to have [`Self::forces`] with other values of the parameters.
-    fn changed(&self, values: &[f64]) -> Changed<'_> {
+    /// What it takes to have [`Self::forces`] with other values of the parameters. Which of the satellites it is, is for the `timings`.
+    fn changed(&self, values: &[f64], satellite: usize, timings: &Timings) -> Changed<'_> {
         let values: Vec<_> = self.parameters.iter().copied().zip(values.iter().copied()).collect();
         let mut maneuvers = None;
         for &(p, thrust) in &values {
@@ -269,9 +273,18 @@ impl Model<'_> {
                 all.burns[i] = all.burns[i].with_thrust(thrust);
             }
         }
+        for (burner, driven) in timings.of(satellite) {
+            if let (Burner::Burn(i), Some(m)) = (burner, self.forces.maneuvers) {
+                let all: &mut Maneuvers = maneuvers.get_or_insert_with(|| m.clone());
+                all.burns[i] = all.burns[i].between(driven.dates());
+            }
+        }
         let more = self.forces.more.filter(|_| values.iter().any(|v| !matches!(v.0, Parameter::Thrust(_)))).map(|m| {
             let mut more = m.clone();
             for &(p, value) in &values { more.adjust(p, value); }
+            for (burner, driven) in timings.of(satellite) {
+                if let Burner::Engine(i) = burner && let Force::Engine(e) = &mut more.forces[i] { e.burn_between(driven.dates()); }
+            }
             more
         });
         Changed { values, maneuvers, more }
