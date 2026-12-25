@@ -27,14 +27,23 @@ public final class MeanEventsParity {
     /** How many additional numbers there are, and with how many the equations change the mean elements too. */
     static final int OWN = 3;
 
-    /** Made up. */
-    static double[] rates(double[] y, boolean pushes) {
-        double[] rates = new double[7 + OWN];
-        rates[7] = 1e-3 * y[0] * FastMath.sin(y[5]);
-        rates[8] = 1e-6 * y[7] - 1e-5 * y[1] * y[8];
-        rates[9] = y[6] * y[4];
-        if (pushes) { rates[0] = 1e-3 * y[2]; rates[1] = 1e-12 * y[9]; rates[5] = 1e-9 * y[4]; rates[6] = -3e-3; }
-        return rates;
+    /** Made up. One of the numbers may grow until it is infinite, steadily or by a rate that is infinite now and then. */
+    record Equations(boolean pushes, double growth, double bursts) {
+        double[] rates(double[] y) {
+            double[] rates = new double[7 + OWN];
+            rates[7] = 1e-3 * y[0] * FastMath.sin(y[5]);
+            rates[8] = 1e-6 * y[7] - 1e-5 * y[1] * y[8];
+            if (growth != 0) rates[8] = growth * y[8];
+            if (bursts != 0) rates[8] = FastMath.exp(bursts * FastMath.sin(y[5]));
+            rates[9] = y[6] * y[4];
+            if (pushes) { rates[0] = 1e-3 * y[2]; rates[1] = 1e-12 * y[9]; rates[5] = 1e-9 * y[4]; rates[6] = -3e-3; }
+            return rates;
+        }
+
+        static Equations random(SplittableRandom r, boolean pushes, double span) {
+            int kind = r.nextInt(6);
+            return new Equations(pushes, kind == 0 ? r.nextDouble(700, 3000) / span : 0, kind == 1 ? r.nextDouble(709.8, 740) : 0);
+        }
     }
 
     static double[] state(SpacecraftState s, boolean beside) {
@@ -44,12 +53,12 @@ public final class MeanEventsParity {
         return y;
     }
 
-    record Added(boolean pushes) implements AdditionalDerivativesProvider {
+    record Added(Equations equations) implements AdditionalDerivativesProvider {
         @Override public String getName() { return "own"; }
         @Override public int getDimension() { return OWN; }
         @Override public CombinedDerivatives combinedDerivatives(SpacecraftState s) {
-            double[] all = rates(state(s, true), pushes);
-            return new CombinedDerivatives(Arrays.copyOfRange(all, 7, 7 + OWN), pushes ? Arrays.copyOf(all, 7) : null);
+            double[] all = equations.rates(state(s, true));
+            return new CombinedDerivatives(Arrays.copyOfRange(all, 7, 7 + OWN), equations.pushes ? Arrays.copyOf(all, 7) : null);
         }
     }
 
@@ -83,7 +92,8 @@ public final class MeanEventsParity {
         }
         boolean beside = r.nextInt(3) == 0, pushes = r.nextBoolean();
         double[] own = r.doubles(OWN).toArray();
-        String story = title + " with " + name + ", " + set.given() + " to " + set.wanted() + ", " + span + " s, " + law.rust() + (beside ? pushes ? ", pushed" : ", with others" : "") + ": "
+        Equations equations = Equations.random(new SplittableRandom(~seed), pushes, span);
+        String story = title + " with " + name + ", " + set.given() + " to " + set.wanted() + ", " + span + " s, " + law.rust() + (beside ? ", " + equations : "") + ": "
             + ties.stream().map(x -> x.kind() + " " + x.asked().response() + " -> " + List.of("nothing", "restart", "new state", "impulse").get(x.how())).toList();
 
         List<Event> log = new ArrayList<>();
@@ -96,7 +106,7 @@ public final class MeanEventsParity {
             for (var m : world.models(name, job)) p.addForceModel(m);
             var first = new SpacecraftState(MeanElementsParity.orbit(start)).withMass(start.mass());
             p.setInitialState(beside ? first.addAdditionalData("own", own) : first, set.given());
-            if (beside) p.addAdditionalDerivativesProvider(new Added(pushes));
+            if (beside) p.addAdditionalDerivativesProvider(new Added(equations));
             int[] changes = {0};
             for (int i = 0; i < ties.size(); i++) p.addEventDetector(ties.get(i).java(i, log, stopped, changes));
             p.getMultiplexer().add(step -> {
@@ -128,7 +138,7 @@ public final class MeanEventsParity {
         RustMeanEvents.Outcome got;
         try (Arena arena = Arena.ofConfined(); var models = Models.of(t.ctx(), arena, others)) {
             Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(models.fleet()).with(law.rust());
-            got = RustMeanEvents.propagate(scene, set, List.of(job), dates, List.of(ties.stream().map(Tied::rust).toList()), beside ? new Beside((i, date, y) -> rates(y, pushes), new double[][] {own}) : null);
+            got = RustMeanEvents.propagate(scene, set, List.of(job), dates, List.of(ties.stream().map(Tied::rust).toList()), beside ? new Beside((i, date, y) -> equations.rates(y), new double[][] {own}) : null);
         } catch (IllegalArgumentException e) { n.bad(story + "\n  refused by Rust"); return; }
         synchronized (n) { n.java += middle - begin; n.rust += System.nanoTime() - middle; }
         boolean failed = !got.events().isEmpty() && got.events().getLast().change() == Change.FAILED;

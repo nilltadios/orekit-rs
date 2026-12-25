@@ -1122,6 +1122,8 @@ A satellite at 7000 km from the centre of the Earth, whose semi-major axis is kn
 `ExplicitRungeKuttaIntegrator.applyExternalButcherWeights` multiplies the slopes there by these weights all the same. If one of them is infinite, the state is not a number, nor is the error, and the integration ends with
 "NaN appears during integration", although the error found from the other stages is finite and larger than 1. For y' = -y^3 from 1 this happens with 143 of 1000 first steps between 1 and 1000 s. In orbit
 determination, it ended an extended Kalman filter whose satellite had come down to the ground: a step of 12 s with an error of 2948 led one of these stages 1650 km below the ground, where NRLMSISE-00 gives an infinite density.
+The stages before and the interpolation inside a step have weights of 0 too. With an equation that a user adds to a propagation (`AdditionalDerivativesProvider`), they give NaN once its rate is infinite, also where all slopes with other weights are finite;
+the integration goes on, since such numbers do not count for the error. The port copies this for mean elements, where it takes equations of the user.
 
 **F55. `JB2008` gives an infinite density within 0.2 nm above 105 km,** from 1.5e-11 to 1.7e-10 m above, when called with an altitude.
 

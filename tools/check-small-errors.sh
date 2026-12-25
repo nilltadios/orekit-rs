@@ -83,6 +83,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanEvents && $2 == *"elements[0]"* ]] && cases="300 two bodies,kind=adjustable interval"
   # a mass that becomes negative, which detectors would notice
   [[ $test == MeanEvents && $2 == *"y[6] <="* ]] && cases="600 two bodies,kind=none"
+  # numbers that grow until they are infinite
+  [[ $test == MeanEvents && $2 =~ whole|CONTROLLED ]] && cases="300 two bodies,zonal 4,Harris"
   [[ $test == MeanForces ]] && cases="12 trends,pieces,drifts of GRGS"
   [[ $test == MeanForces && $1 =~ push ]] && cases="12 NRLMSISE-00 drag"
   [[ $test == SeveralEstimation ]] && cases=12
@@ -735,6 +737,11 @@ try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
 m=src/dsst/course.rs
 try MeanEvents $m "?.through(new.orbit.variables, averaged.forces.mu)?" "?"
+try MeanEvents $m "fn whole(&self) -> bool { self.equations.is_some() }" "fn whole(&self) -> bool { false }"
+try MeanEvents src/propagation/ode.rs "if self.whole { for s in" "if false { for s in"
+try MeanEvents src/propagation/ode.rs "if self.whole { add_nothing(&mut y, &self.k[1..5]); }" ""
+try MeanEvents src/propagation/ode.rs "if step.whole { add_nothing(&mut step.y1, &step.k[12..]); }" ""
+try MeanEvents src/propagation/ode.rs "flat_map(|k| &k[..P::CONTROLLED])" "flatten()"
 try MeanEvents $m ".keep(averaged.tesseral.as_ref())" ".keep(None)"
 try MeanEvents $m "self.latest = Some((t, [elements, there?]));" "self.latest = Some((t, [mean, there?]));"
 try MeanEvents $m "orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(" "orbit = orbit.through("
