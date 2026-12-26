@@ -2375,7 +2375,6 @@ m=src/frames/eop.rs
 try EarthFrames $m '.map(|[a, _, b, _]| [a, b])' '.map(|[a, _, b, _]| [b, a])'
 m=src/frames/eop_c04.rs
 try EarthFrames $m "\"08\" => ItrfVersion::I2008" "\"08\" => ItrfVersion::I2005"
-try EarthFrames $m 'if rates { Layout::WithRates }' 'if rates && self.versions[1] != Some(ItrfVersion::I2020) { Layout::WithRates }'
 m=src/frames/realizations.rs
 try EarthFrames $m "if angle < f64::MIN_POSITIVE { Rotation::IDENTITY }" "if angle < 1.0e-12 { Rotation::IDENTITY }"
 CASES=100000
@@ -2698,7 +2697,6 @@ try Troposphere $m "let height = if height > 0.0 { height } else { 0.0 };" ""
 try Troposphere $m "pow(1.0 - height * 0.0000226, 5.225) * 100.0" "(pow(1.0 - height * 0.0000226, 5.225) * 100.0)"
 try Troposphere $m "temperature + -6.5e-3 * height + 273.15" "temperature + (273.15 - 6.5e-3 * height)"
 try Troposphere $m "Self::Gpt2 => 6, Self::Gpt2w => 8" "Self::Gpt2 => 6, Self::Gpt2w => 7"
-try Troposphere $m 'rint((max - min) / step) as usize' '((max - min) / step) as usize'
 try Troposphere $m "if self.version != Seasonal::Gpt3 { return" "if self.version == Seasonal::Gpt2 { return"
 try Troposphere $m "Date { year: year - 1, month: 12, day: 31 }, hour: 0" "Date { year, month: 1, day: 1 }, hour: 0"
 try Troposphere $m "self.nodes[0].longitude + PI" "PI"
@@ -2715,7 +2713,6 @@ try Troposphere $m "(1.0 + 0.6077 * (values[Q] * 0.001))" "(1.0 + 0.6077 * 0.001
 try Troposphere $m "self.values[T] + self.values[DT] * 0.001 * self.height" "self.values[T] + self.values[DT] * (0.001 * self.height)"
 m=src/troposphere/vienna.rs
 try Troposphere $m 'Lines(text).enumerate() {' 'Lines(text).collect::<Vec<_>>().into_iter().rev().enumerate() {'
-try Troposphere $m 'if end.is_some_and(|end| v >= end) { break; }' ''
 try Troposphere $m 'nodes[..size].rchunks(longitudes.len())' 'nodes[..size].chunks(longitudes.len())'
 try Troposphere $m "normalize_angle(longitude, PI)" "normalize_angle(longitude, 0.0)"
 try Troposphere $m 'let mut f = fields(line).skip(2);' 'let mut f = fields(line).skip(1);'
@@ -4506,7 +4503,7 @@ try GravityFile $m "words().len() > 10" "words().len() > 11"
 try GravityFile $m "if words.len() == 4 && !line.ends_with(blank) { return None; }" ""
 try GravityFile $m "if words.len() == 4 && !line.ends_with(blank) { return None; }" "if words.len() == 4 { return None; }"
 CASES="400 egm"
-try GravityFile $m 'if n > wanted.degree || m > wanted.order { return Some(()); }' ''
+try GravityFile $m 'if n > wanted.degree || m > wanted.order { return Some(()); }' 'if n > wanted.degree || m >= wanted.order { return Some(()); }'
 CASES="400 sha"
 try GravityFile $m "table.wanted(count(n)?, count(m)?)?" "table.wanted(n.parse().ok()?, m.parse().ok()?)?"
 try GravityFile $m "count(orders)? as usize" "orders.parse::<usize>().ok()?"
@@ -5705,6 +5702,7 @@ m=src/frames/eop_c04.rs
 CASES="10 - purposely"
 try DamagedFiles $m "header.itrf = Some(ItrfVersion::I2014); }" "header.itrf = Some(ItrfVersion::I2020); }"
 CASES="3000 - C04"
+try DamagedFiles src/frames/eop_c04.rs 'if rates { Layout::WithRates }' 'if rates && self.versions[1] != Some(ItrfVersion::I2020) { Layout::WithRates }'
 try DamagedFiles $m "words.len() > n || words.len() == n && rest.ends_with(' ')" "words.len() >= n"
 m=src/time/leaps.rs
 CASES="3000 - LEAPS_HISTORY"
@@ -5742,13 +5740,14 @@ CASES="3000 - GRAVITY_SHM"
 try DamagedFiles $m "if d[0].is_nan() { *d = [0.0; 2]; }" ""
 try DamagedFiles $m "Some(drifts.map_or((n, m), |d| (d.0.max(n), d.1.max(m))));" "Some((n, m));"
 try DamagedFiles $m "plain: !line.to_lowercase().contains(\"fully normalized\")" "plain: !line.contains(\"fully normalized\")"
-CASES="3000 - GRAVITY_SHA"
-try DamagedFiles $m "file.constant.truncate(index(found.min(wanted.degree) + 1, 0));" ""
+CASES="400 sha"
+try GravityFile $m 'r.3 <= r.2 + 1 &&' 'r.3 <= r.2 &&'
 m=src/troposphere/vienna.rs
 CASES="10 - purposely"
 try DamagedFiles $m "if !latitudes.is_empty() || !longitudes.is_empty() { how.at_line(n, \"a second range, which is added to the first one\")?; }" "if !latitudes.is_empty() || !longitudes.is_empty() { how.at_line(n, \"a second range, which is added to the first one\")?; latitudes.clear(); longitudes.clear(); }"
 try DamagedFiles $m "nodes[..size].rchunks(" "nodes[nodes.len() - size..].rchunks("
 CASES="3000 - VIENNA_ONE"
+try DamagedFiles $m 'if end.is_some_and(|end| v >= end) { break; }' ''
 try DamagedFiles $m "v >= end" "v > end"
 m=src/troposphere/gpt.rs
 CASES="10 - purposely"
@@ -5756,6 +5755,7 @@ try DamagedFiles $m ".filter(|w| !w.is_nan()).unwrap_or(0.0);" ".unwrap_or(0.0);
 try DamagedFiles $m "if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }" "a.min(b)"
 try DamagedFiles $m "if place.is_some_and(|p| p.replace(i).is_some())" "if place.is_some_and(|p| if p.is_none() { *p = Some(i); false } else { true })"
 CASES="3000 - GPT2W"
+try DamagedFiles src/troposphere/gpt.rs 'rint((max - min) / step) as usize' '((max - min) / step).ceil() as usize'
 try DamagedFiles $m "// the last of several lines for a place counts" "let read: Vec<Node> = read.into_iter().rev().collect();"
 m=src/ionosphere/klobuchar.rs
 CASES="3000 - KLOBUCHAR"

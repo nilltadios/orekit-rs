@@ -333,7 +333,8 @@ public final class CcsdsParity {
 
     static void observations(ObservationsBlock want, RustCcsds.Table have) {
         List<Observation> list = want.getObservations();
-        same("number of observations", (long) list.size(), have.rows());
+        same("number of observations", (long) list.size(), have == null ? null : have.rows());
+        if (have == null) return;
         for (int i = 0; i < Math.min(list.size(), have.rows()); i++) {
             Observation o = list.get(i);
             same("kind of observation", o.getType().ordinal(), (int) have.kinds().get(JAVA_BYTE, i));
@@ -622,7 +623,7 @@ public final class CcsdsParity {
             case Apm m -> attitudes(m, rust);
             case Ocm m -> tables(m, rust);
             case Acm m -> tables(m, rust);
-            case Tdm m -> { for (int i = 0; i < m.getSegments().size(); i++) if (m.getSegments().get(i).getData() == null) same("observations", 0L, rust.table(i).rows()); else observations(m.getSegments().get(i).getData(), rust.table(i)); }
+            case Tdm m -> { for (int i = 0; i < m.getSegments().size(); i++) if (m.getSegments().get(i).getData() == null) same("observations", 0L, rust.table(i) == null ? null : rust.table(i).rows()); else observations(m.getSegments().get(i).getData(), rust.table(i)); }
             case Oem m -> segments(m, rust);
             case Ndm m -> {
                 List<RustCcsds> parts = rust.messages();

@@ -167,7 +167,7 @@ final class DamagedEnvironment {
         });
         String[] names = header.substring(1).trim().split("\\s+");
         StringBuilder s = new StringBuilder(header).append("\n");
-        for (double lat : new double[] {60, 0, -60}) for (double lon : pick(List.of(new double[] {45, 135, 225, 315}, new double[] {0, 120, 240}))) {
+        for (double lat : new double[] {60, 0, -60}) for (double lon : pick(List.of(new double[] {45, 135, 225, 315}, new double[] {0, 120, 240}, new double[] {17.5, 107.5, 197.5, 287.5}))) {
             String model = "";
             for (String name : names) {
                 if (name.contains(":")) model = name;

@@ -151,7 +151,7 @@ Relative motion has no versions with derivatives. Its impulses are computed for 
 Not ported from the models of the Earth's environment: versions with derivatives, except for the density (which drag uses where Orekit does, see F226) and for the delays below.
 Predicted solar activity can only be chosen for the drag of `RustForces`. JB2006, JB2008, DTM2000 and the
 exponential model likewise, JB2006 with constant activity, and stations move with
-their displacements only in measurements, orbit determination and simulated measurements. GPT2 and its successors give NaN south of their grid, and densities
+their displacements only in measurements, orbit determination and simulated measurements. GPT2 and its successors give NaN south of their grid and in the gap of one that does not go around the Earth, and densities
 below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files of these models and of gravity fields that Orekit reads while losing or inventing data (VMF, GPT, IONEX, magnetic field, solar activity, BLQ)
 are refused by `parse`; `read` with `Reading::like_orekit()` gives the data that Orekit gives, and a list of what is wrong (table in `docs/PORTING.md`).
 
