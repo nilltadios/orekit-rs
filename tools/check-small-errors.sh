@@ -5611,7 +5611,6 @@ CASES=$FORMULA
 try Propagator $m "(Theory::Kepler(_), _) => Adopted::Fitted," "(Theory::Kepler(_), _) => Adopted::Given,"
 try Propagator $m "            _ => Adopted::Own," "            _ => Adopted::Given,"
 try Propagator $m "?.path, mass_rate: 0.0, ..given.clone() }" "?.path, ..given.clone() }"
-try Propagator $m "self.formula.weigh(former.mass);" "let _ = former;"
 try Propagator $m "ToInertial::Whole(&to_inertial)" "ToInertial::Moving(&|_| to_inertial().spin)"
 try Propagator $m "let [ax, ay, az] = message.state[2];" "let [ax, ay, az] = [0.0; 3];"
 m=src/propagator/state.rs

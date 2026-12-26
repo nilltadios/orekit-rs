@@ -460,7 +460,7 @@ impl<'a> Orders<'a> {
                 8 => {
                     let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
                     let target = self.c.date()?;
-                    for _ in 0..self.c.int()? { let change = self.change()?; company.change(change).ok()?; }
+                    for _ in 0..self.c.int()? { let change = self.change()?; if company.change(change).is_err() { log.mark(-1); } }
                     company.plan.clear();
                     for _ in 0..self.c.int()? { let call = self.c.int()?; company.plan.push((call, self.change()?)); }
                     company.calls = 0;

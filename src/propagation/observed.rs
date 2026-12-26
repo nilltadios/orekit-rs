@@ -62,7 +62,8 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 
     /// Shows the handler what follows of the step up to here.
     fn show(&mut self, to: End<N>) {
-        let from = std::mem::replace(&mut self.from, to);
+        // what follows an event begins inside of the step, even of one too short to interpolate
+        let from = std::mem::replace(&mut self.from, End { inside: true, ..to });
         if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
         let Some(step) = self.step.as_mut().filter(|_| self.failed.is_none()) else { return };
         let look = Look { show: self.show, start: self.start, forward: self.end > 0.0, ends: [from, to], states: Default::default(), within: RefCell::new((&mut self.inner, step)) };

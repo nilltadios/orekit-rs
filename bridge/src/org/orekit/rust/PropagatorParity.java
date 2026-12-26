@@ -485,7 +485,10 @@ public final class PropagatorParity {
                 double length = Math.min(1e6, next.durationFrom(at) + 100);
                 if (r.nextBoolean()) Collections.shuffle(parts, new Random(r.nextInt()));
                 return new Piece<>("joined " + parts.stream().map(Piece::what).toList(), RustEvents.code(1, parts.size(), parts.stream().flatMapToLong(p -> Arrays.stream(p.code)).toArray()),
-                    () -> new AggregateBoundedPropagator(parts.stream().map(Piece::within).toList()), middle, length);
+                    () -> new AggregateBoundedPropagator(parts.stream().map(Piece::within).toList()) {
+                        // the port refuses a part's state that is not a number
+                        @Override public SpacecraftState basicPropagate(AbsoluteDate date) { SpacecraftState s = super.basicPropagate(date); Script.numbers(s.getPosition()); return s; }
+                    }, middle, length);
             }
         }
     }
@@ -508,7 +511,9 @@ public final class PropagatorParity {
             effects.add(() -> new J2DifferentialEffect(without, with, before, radius, StoredParity.MU, StoredParity.J2));
         }
         return new Piece<>(changes.size() + " changes of " + p.what, RustEvents.code(stored, p.code, changes.size(), RustStored.write(arena, changes).address()), () -> {
-            var a = new AdapterPropagator(p.within());
+            var a = new AdapterPropagator(p.within()) {
+                @Override public SpacecraftState basicPropagate(AbsoluteDate date) { SpacecraftState s = super.basicPropagate(date); Script.numbers(s.getPosition()); return s; }
+            };
             effects.forEach(e -> a.addEffect(e.get()));
             return a;
         }, p.at, p.span);
@@ -783,7 +788,7 @@ public final class PropagatorParity {
                 int pz90 = tree.earth(versions, RustEarthFrames.Name.PZ90_11.ordinal());
                 frames.add(ground);
                 // the frames of bodies are known with the ephemeris of a shorter time
-                List<LocalFramesParity.Pair> anywhere = FreeMotionParity.frames();
+                List<LocalFramesParity.Pair> anywhere = EventParity.FRAMES.get();
                 List<Integer> numbers = new ArrayList<>();
                 for (var one : anywhere) {
                     int number = tree.body(planets, one.rust());

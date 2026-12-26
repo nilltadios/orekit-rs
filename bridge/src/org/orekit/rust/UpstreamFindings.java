@@ -4850,6 +4850,37 @@ public final class UpstreamFindings {
         mean.propagate(start.shiftedBy(86400));
         System.out.printf("NEW-13 a position from an ephemeris of DSST changes by %.3g m when its propagator has propagated a geostationary satellite%n",
             older.getPosition(start.shiftedBy(3600), FramesFactory.getGCRF()).distance(before));
+        lastSteps();
+    }
+
+    /** Mean elements whose last step makes up for the rounding of the one before, in the wrong direction. */
+    static void lastSteps() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var field = org.orekit.forces.gravity.potential.GravityFieldFactory.getUnnormalizedProvider(2, 0);
+        Orbit orbit = new EquinoctialOrbit(new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, field.getMu()));
+        SplittableRandom random = new SplittableRandom(1);
+        int found = 0, tried = 0;
+        double worst = 0, span = 0;
+        while (tried++ < 1000) {
+            double target = FastMath.exp(FastMath.log(1e4) + 5 * random.nextDouble());
+            var propagator = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new org.hipparchus.ode.nonstiff.DormandPrince853Integrator(10 + 30 * random.nextDouble(), 1e7, 10, 1e-6), org.orekit.propagation.PropagationType.OSCULATING);
+            propagator.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(field));
+            propagator.setInitialState(new SpacecraftState(orbit), org.orekit.propagation.PropagationType.MEAN);
+            boolean[] back = new boolean[1];
+            List<SpacecraftState> seen = new ArrayList<>();
+            propagator.getMultiplexer().add(i -> {
+                back[0] = !i.isForward() || i.getCurrentState().getDate().isBefore(i.getPreviousState().getDate());
+                if (!back[0]) seen.add(i.getInterpolatedState(i.getPreviousState().getDate().shiftedBy(0.5 * i.getCurrentState().getDate().durationFrom(i.getPreviousState().getDate()))));
+            });
+            var generator = propagator.getEphemerisGenerator();
+            propagator.propagate(start.shiftedBy(target));
+            if (!back[0]) continue;
+            found++;
+            SpacecraftState middle = seen.getLast();
+            double d = generator.getGeneratedEphemeris().getPosition(middle.getDate(), FramesFactory.getGCRF()).distance(middle.getPosition());
+            if (d > worst) { worst = d; span = target; }
+        }
+        System.out.printf("NEW-14 %d of %d propagations with DSST end with a step back, whose short-period terms hold in the ephemeris for the step before it: positions there change by up to %.3g m (in %.0f s)%n", found, tried - 1, worst, span);
     }
 
     public static void main(String[] args) throws Exception {

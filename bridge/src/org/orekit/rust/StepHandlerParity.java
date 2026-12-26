@@ -94,7 +94,8 @@ public final class StepHandlerParity {
             later.length, Arrays.stream(later).flatMapToLong(Arrays::stream).toArray());
         s.add((start == null ? "on" : "from " + start) + " to " + target + " with " + first + " and then " + plan, RustEvents.code(8, orders), () -> {
             s.log.mark(1008);
-            first.forEach(company::change);
+            // a normalizer that is still at work after a failure can fail once more when it is removed
+            for (Change c : first) try { company.change(c); } catch (OrekitException e) { s.log.mark(-1); }
             company.plan = plan;
             company.calls = 0;
             boolean[] over = new boolean[1];

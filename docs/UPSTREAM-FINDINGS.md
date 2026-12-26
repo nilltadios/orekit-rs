@@ -1483,6 +1483,10 @@ asks for the last step, and there is none. Propagators by formula give an epheme
 degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
 later propagations do not change an ephemeris of the port.
 
+**NEW-14. A last step backwards spoils the ephemeris of DSST with osculating elements.** The end of the last step can lie one rounding error behind the end of the propagation. Hipparchus then
+makes up for that with a step against the direction, and Orekit, which puts the short-period terms of a step where its two dates say, gives those of this one to the whole step before. They come from points less than
+a nanosecond apart. This happened in LAST; positions of a low satellite in the ephemeris moved by up to FAR m against those that handlers had seen. The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
