@@ -196,6 +196,9 @@ impl Maneuvers<'_> {
     /// The impulse that takes the place of a stop by detector `k`.
     pub(super) fn prompted(&self, k: usize) -> Option<usize> { self.impulses.iter().position(|i| i.trigger == Trigger::Detector(k)) }
 
+    /// Whether event `i` is an impulse that a detector finds, so that Orekit has only the event of that detector.
+    pub(super) fn is_found(&self, i: usize) -> bool { self.impulses.get(i).is_some_and(|i| matches!(i.trigger, Trigger::Detector(_))) }
+
     /// Zero when impulse `i` is due; `y` is Cartesian.
     pub(super) fn impulse_switch(&self, i: usize, date: Epoch, y: &State) -> f64 {
         match self.impulses[i].trigger {

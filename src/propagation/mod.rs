@@ -280,6 +280,7 @@ impl<'a> Motion<'a, '_> {
     fn turning(&self, event: usize) -> Option<usize> { event.checked_sub(self.guided_from) }
     /// Turns the satellite for the function of an event as Orekit does, even if that does not look at the attitude; false if there is no attitude.
     fn turn_for(&mut self, event: usize, date: Epoch, y: &State) -> bool {
+        if self.forces.maneuvers.is_some_and(|m| m.is_found(event)) { return true; }
         let slope = self.slope;
         let frozen = match self.watched(event) {
             Ok(k) => self.watching.as_ref().is_none_or(|w| w.frozen(k)),
@@ -457,9 +458,10 @@ impl Problem<7> for Motion<'_, '_> {
     // Orekit asks for an attitude for each detector here, and at the start for its step handler, which only shows if something remembers that
     fn begins(&mut self, t: f64, y: &State, slope: &State, again: bool) {
         let Some(guide) = self.guide.as_ref().filter(|g| g.remembers) else { return };
-        let (detectors, listens, date) = (self.guided_from + guide.watching.events().count(), guide.tells(), self.start.shifted(t));
+        let (events, listens, date) = (self.guided_from + guide.watching.events().count(), guide.tells(), self.start.shifted(t));
+        let found = self.forces.maneuvers.map_or(0, |m| (0..events).filter(|&i| m.is_found(i)).count());
         self.slope = *slope;
-        let asked = if again { (0..detectors).all(|event| self.turn_any(event, date, y)) } else { (0..detectors + usize::from(listens)).all(|_| self.attitude(date, y, Some(slope)).is_some()) };
+        let asked = if again { (0..events).all(|event| self.turn_any(event, date, y)) } else { (found..events + usize::from(listens)).all(|_| self.attitude(date, y, Some(slope)).is_some()) };
         self.left_range |= !asked;
     }
     // elements that describe no orbit end the propagation, and so do laws without an attitude
@@ -468,9 +470,8 @@ impl Problem<7> for Motion<'_, '_> {
     fn may_refuse(&self) -> bool { self.forces.more.is_some() }
     fn is_lost(&self) -> bool { self.guide.is_some() && self.left_range }
     // at once, since some laws remember what they were asked
-    fn wanted(&mut self, index: usize, t: f64, y: &State, slope: impl FnOnce() -> State) {
-        if self.guide.as_ref().is_some_and(Guide::tells) { self.left_range |= self.tell(Some(index), self.start.shifted(t), y, &slope()).is_none(); }
-    }
+    fn tells(&self) -> bool { self.guide.as_ref().is_some_and(Guide::tells) }
+    fn wanted(&mut self, index: usize, t: f64, y: &State, slope: impl FnOnce() -> State) { self.left_range |= self.tell(Some(index), self.start.shifted(t), y, &slope()).is_none(); }
     fn accepted(&mut self, step: &mut Step<7>) {
         let cut = std::mem::take(&mut self.cut);
         if let Some(ends) = self.ends.as_mut().filter(|_| !cut) { ends.push(step.t1); }

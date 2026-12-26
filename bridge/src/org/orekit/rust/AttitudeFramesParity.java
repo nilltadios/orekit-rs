@@ -62,18 +62,21 @@ public final class AttitudeFramesParity {
     private List<Known> known;
     /** All frames that may be asked for; those around the Earth; those that do not turn. */
     private List<Pair> frames, earth, still;
+    /** Those that remember what they were asked for. */
+    private List<Pair> remembering = new ArrayList<>();
     private AbsoluteDate near;
 
     private AttitudeFramesParity() { r = Seeds.random(120); }
 
-    /** Laws for one propagation around a date, in the frames of a tree without those that remember what they were asked for: Rust asks for attitudes in another order after the propagation. */
-    AttitudeFramesParity(World world, List<Known> known, RustFrameTree tree, SplittableRandom r, AbsoluteDate near) {
+    /** Laws for one propagation around a date, in the frames of a tree: only of some that remember what they were asked for, or of none of these. */
+    AttitudeFramesParity(World world, List<Known> known, RustFrameTree tree, SplittableRandom r, AbsoluteDate near, boolean remembering) {
         this.r = r;
         this.world = world;
         this.known = known;
         this.tree = tree;
         this.near = near;
-        grow(false);
+        this.remembers = remembering;
+        if (remembering) { while (!grow(true)) { } } else grow(false);
     }
 
     /** One more frame for the laws. */
@@ -84,7 +87,7 @@ public final class AttitudeFramesParity {
     /** A law that Orekit accepts. */
     Usable usable() {
         while (true) {
-            Both law = law(r.nextInt(3));
+            Both law = remembers && r.nextBoolean() ? navigation() : law(r.nextInt(3));
             try { return new Usable(law.kind, law.rust, law.orekit.call()); }
             catch (Exception e) { if (!(e instanceof RuntimeException x && expected(x))) throw new IllegalStateException(e); }
         }
@@ -98,7 +101,7 @@ public final class AttitudeFramesParity {
     private Rotation rotation() { return FrameTreeParity.rotation(r); }
 
     /** The frame in which a law works; one that must be inertial seldom is not. */
-    private Pair own(boolean inertial) { return inertial && r.nextInt(60) != 0 ? any(still) : r.nextInt(3) != 0 ? any(earth) : any(frames); }
+    private Pair own(boolean inertial) { if (remembers && r.nextBoolean()) { var all = inertial ? remembering.stream().filter(p -> p.orekit().isPseudoInertial()).toList() : remembering; if (!all.isEmpty()) return any(all); } return inertial && r.nextInt(60) != 0 ? any(still) : r.nextInt(3) != 0 ? any(earth) : any(frames); }
 
     /** Grows a tree. Some of the frames remember what they were asked for. */
     private boolean grow(boolean remembering) {
@@ -107,7 +110,7 @@ public final class AttitudeFramesParity {
         earth = new ArrayList<>(frames.subList(0, 1));
         List<Known> around = known.stream().filter(k -> !k.orekit().getName().contains("/")).toList();
         while (earth.size() < 5) earth.add(any(around).in(tree));
-        boolean remembers = false;
+        this.remembering.clear();
         for (int i = 0; i < 7; i++) {
             Pair parent = r.nextInt(3) == 0 ? any(earth) : any(frames), other = r.nextBoolean() ? any(earth) : any(frames);
             String name = "frame " + i;
@@ -135,19 +138,19 @@ public final class AttitudeFramesParity {
                 }
                 case 6, 7 -> FrameTreeParity.hang(r, tree, parent, near, name);
                 case 8 -> {
-                    remembers = true;
                     Center[] p = any(PAIRS);
                     CelestialBody one = BodyFramesParity.body(p[0]), two = BodyFramesParity.body(p[1]);
-                    yield switch (r.nextInt(3)) {
+                    Pair moving = switch (r.nextInt(3)) {
                         case 0 -> new Pair(new L1Frame(one, two), tree.lagrange(world.ephemeris, new BodyFrame(p[0], Axes.L1, p[1])));
                         case 1 -> new Pair(new L2Frame(one, two), tree.lagrange(world.ephemeris, new BodyFrame(p[0], Axes.L2, p[1])));
                         default -> new Pair(new TwoBodiesBaryFrame(one, two), tree.barycenter(world.ephemeris, p[0], p[1]));
                     };
+                    this.remembering.add(moving);
+                    yield moving;
                 }
                 default -> {
                     Pair of = any(earth);
                     if (of.orekit().getParent() == null || of.orekit().getTransformProvider() instanceof FixedTransformProvider || of.orekit().getTransformProvider() instanceof AngularTransformProvider) yield of;
-                    remembers = true;
                     int points = r.nextInt(2, 7);
                     int[] conditions = {r.nextInt(1, 4), r.nextInt(1, points > 5 ? 3 : 4)};
                     double step = Math.pow(10, uniform(1, 4)), span = step * (points + r.nextInt(1, 21)), gap = step * r.nextInt(1, 101);
@@ -159,13 +162,14 @@ public final class AttitudeFramesParity {
                     int below = earth.stream().filter(p -> p.orekit() == made.orekit().getParent()).findFirst().orElseThrow().rust();
                     Pair both = new Pair(made.orekit(), tree.interpolated(below, of.rust(), shifting, points, conditions, new double[] {step, 1, span, gap}, name, inertial));
                     earth.add(both);
+                    this.remembering.add(both);
                     yield both;
                 }
             });
         }
         still = new ArrayList<>(earth.stream().filter(p -> p.orekit().isPseudoInertial()).toList());
         still.addAll(frames.stream().filter(p -> p.orekit().isPseudoInertial()).toList());
-        return remembers;
+        return !this.remembering.isEmpty();
     }
 
     private BothMark mark() {
@@ -303,8 +307,10 @@ public final class AttitudeFramesParity {
             case 13: {
                 Both base = law(depth - 1);
                 AbsoluteDate start = close(1e4);
-                Vector3D axis = axis();
+                Vector3D any = axis();
                 double rate = uniform(-0.1, 0.1);
+                // about nothing, which fails
+                Vector3D axis = rate > 0.09 ? Vector3D.ZERO : any;
                 return new Both("spinning", () -> new SpinStabilized(base.orekit.call(), start, axis, rate), Law.spinning(base.rust, start, axis, rate));
             }
             case 14: {

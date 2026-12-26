@@ -186,9 +186,10 @@ impl Framed {
                 let s = sky.along(*axes, satellite, *inertial, date)?;
                 next(next(sky.axes(to, *inertial, date)?, axes.rotation(s.position, s.velocity)), *offset)
             }
+            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return None,
             Self::Spinning { base, start, axis, rate } => {
                 let turn = Rotation::from_axis_angle(*axis, rate * date.since(*start), Convention::FrameTransform);
-                next(base.rotation(sky, satellite, date, to)?, found(turn)?)
+                next(base.rotation(sky, satellite, date, to)?, turn)
             }
             Self::Ground(law) => law.rotation(sky, satellite, date, to)?,
             Self::Celestial { frame, body, sky: phase, pointing, phasing } => {

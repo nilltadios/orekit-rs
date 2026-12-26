@@ -28,7 +28,7 @@ import org.orekit.utils.*;
  * Compares propagations of satellites whose attitude laws work in any frame, those of {@link AttitudeFramesParity}, with Orekit, bit for bit: with forces on an orbit as in {@link GuidanceParity} and without a
  * central body in frames of any body, and on analytical models as in {@link ImpulseParity}. With forces laws follow each other, some engines and impulses have laws of their own, and detectors look at the attitude. Compared are the states, the attitudes at some dates and at the
  * end, and the events.
- * Arguments: number of propagations, a number for other random cases, and which kind alone, from 0 (5 for detectors that give impulses, 6 for motion without a central body, 7 for analytical models). With -Dcase=7 only that one.
+ * Arguments: number of propagations, a number for other random cases, and which kind alone, from 0 (4 for laws and frames that remember, 5 for detectors that give impulses, 6 for motion without a central body, 7 for analytical models). With -Dcase=7 only that one.
  */
 public final class AttitudeFlightsParity {
     private static final int SAMPLES = 4, FREE = 6, ANALYTICAL = 7;
@@ -49,7 +49,7 @@ public final class AttitudeFlightsParity {
         double length = (ahead.nextInt(5) < 2 ? -1 : 1) * ForceParity.uniform(ahead, 500, ahead.nextInt(4) == 0 ? 25000 : 8000);
         AbsoluteDate middle = ForceParity.DATE.shiftedBy(ForceParity.uniform(ahead, 0, 1e6)).shiftedBy(length / 2);
         try (RustFrameTree tree = f.tree()) {
-            var laws = new AttitudeFramesParity(f.world, f.known, tree, Seeds.random(seed + 1), middle);
+            var laws = new AttitudeFramesParity(f.world, f.known, tree, Seeds.random(seed + 1), middle, counts[0] == counts[1]);
             GuidanceParity.one(t, field, gravity, i, prompted, seed, counts, new Drawn(laws, new RustGuidance.In(tree, RustFrameTree.GCRF, FramesFactory.getGCRF())));
         }
     }
@@ -78,7 +78,7 @@ public final class AttitudeFlightsParity {
         job = new RustPropagation.Job(start, job.pv(), job.mass(), job.tolerances(), end, job.area(), job.reflection(), job.dragArea(), job.dragCoefficient());
         try (RustFrameTree tree = f.tree()) {
             var in = new RustGuidance.In(tree, tree.body(f.world.ephemeris, t.frame().rust()), t.frame().orekit());
-            var from = new AttitudeFramesParity(f.world, f.known, tree, r.split(), start.shiftedBy(length / 2));
+            var from = new AttitudeFramesParity(f.world, f.known, tree, r.split(), start.shiftedBy(length / 2), i % 40 >= 36);
             CartesianOrbit around = FreeForceParity.around(r, t);
             var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(around), t.frame());
             var others = new ArrayList<>(t.others());
@@ -192,7 +192,7 @@ public final class AttitudeFlightsParity {
                     ImpulseParity.one(t, model, r, null, utc, count, "case " + i, how == 0 ? null : (s, story) -> {
                         List<AbsoluteDate> dates = new ArrayList<>(List.of(s.start()));
                         return how == 1 ? EffectsParity.adapted(r, s, dates, story, true, made) : EffectsParity.joined(r, s, maker, dates, story, made);
-                    }, start -> new ImpulseParity.Elsewhere(new AttitudeFramesParity(frames.world, frames.known, tree, Seeds.random(seed + 1), start), tree));
+                    }, start -> new ImpulseParity.Elsewhere(new AttitudeFramesParity(frames.world, frames.known, tree, Seeds.random(seed + 1), start, i % 10 == 9), tree));
                 } catch (Exception | Error e) { synchronized (count) { if (count.first == null) e.printStackTrace(); } ImpulseParity.bad(count, "case " + i + ": " + e); }
             });
             ForceParity.failures += count.bad.sum() + made.bad;
@@ -220,11 +220,18 @@ public final class AttitudeFlightsParity {
                         try { near(frames, tools, field, gravity, i % 5 == 4 ? i / 5 % 4 : i % 5, i % 5 == 4, 9_000_011L * i + 1_000_000_007L * series + 3, counts); }
                         catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
                     });
-                    for (int m = 0; m <= GuidanceParity.MODES.length; m++) if (m != 4) {
+                    // laws and frames that remember what they were asked for, in any of these ways
+                    var remembering = Stream.generate(() -> counts[4]).limit(counts.length).toArray(GuidanceParity.Count[]::new);
+                    if (only < 0 || only == 4) IntStream.range(0, n / 5).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).parallel().forEach(i -> {
+                        GuidanceParity.number.set(i);
+                        try { near(frames, tools, field, gravity, i % 4, i % 5 == 4, 9_000_011L * i + 1_000_000_007L * series + 7, remembering); }
+                        catch (Exception | Error e) { synchronized (counts[4]) { if (counts[4].bad++ == 0) { counts[4].first = "case " + i + ": " + e; e.printStackTrace(); } } }
+                    });
+                    for (int m = 0; m <= GuidanceParity.MODES.length; m++) {
                         GuidanceParity.Count k = counts[m];
                         ForceParity.failures += k.bad;
                         System.out.printf("%-4s %s: %,d propagations (%,d backward, %,d failed, %,d with too many steps or impulses left out) with %,d changes of the law, %,d manoeuvres and %,d events, %,d propagations differ%n%s", k.bad == 0 ? "PASS" : "FAIL",
-                            m == GuidanceParity.MODES.length ? "detectors that give impulses" : m == 3 ? "one law" : GuidanceParity.MODES[m], k.cases, k.backward, k.failed, k.long_, k.changes, k.maneuvers, k.events, k.bad, k.bad == 0 ? "" : "  first: " + k.first + "\n");
+                            m == GuidanceParity.MODES.length ? "detectors that give impulses" : m == 3 ? "one law" : m == 4 ? "laws and frames that remember" : GuidanceParity.MODES[m], k.cases, k.backward, k.failed, k.long_, k.changes, k.maneuvers, k.events, k.bad, k.bad == 0 ? "" : "  first: " + k.first + "\n");
                     }
                 }
                 if (only < 0 || only == FREE) try (World w = new World()) {

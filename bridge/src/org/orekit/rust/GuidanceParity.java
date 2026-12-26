@@ -241,7 +241,7 @@ public final class GuidanceParity {
     static Limited limited(AttitudeProvider law) {
         int[] calls = {0};
         return new Limited() {
-            void count(AbsoluteDate d) { if (Double.isNaN(d.durationFrom(ForceParity.DATE))) throw new IllegalStateException("a date that is not a number"); if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
+            void count(AbsoluteDate d) { if (Double.isNaN(d.durationFrom(ForceParity.DATE))) throw new org.orekit.errors.OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "a date that is not a number"); if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
             @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { if (quiet) return new Attitude(d, f, AngularCoordinates.IDENTITY); count(d); return law.getAttitude(p, d, f); }
             @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(d); return law.getAttitudeRotation(p, d, f); }
             @Override public <T extends CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, f); }

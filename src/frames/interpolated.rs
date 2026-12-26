@@ -3,6 +3,7 @@
 //! on the order of the later ones, exactly as in Orekit.
 mod field;
 pub(super) use field::{FieldInterpolating, FieldShifting};
+use super::tree::Level;
 use super::FullTransform;
 use crate::ccsds::{Motion, Sample, MOST_CONDITIONS};
 use crate::math::hermite::Hermite;
@@ -136,6 +137,8 @@ impl Interpolating {
 
     /// The same where `make` also gives the date of the change, which can differ from the one asked for: see [`Shifting::dated`].
     pub(super) fn between(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> (Epoch, FullTransform)) -> FullTransform {
+        // there are no samples up to such a date
+        if !date.is_finite() { return FullTransform::UNDEFINED; }
         let Conditions { translation, rotation } = self.conditions;
         let points = self.kept.neighbors;
         let near = self.kept.neighbors(date, make);
@@ -174,6 +177,7 @@ impl Shifting {
 
     /// The same with the date that Orekit gives it: that of the nearest sample, moved on by a number of seconds, which rounds. It matters where this is interpolated again.
     pub(super) fn dated(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> (Epoch, FullTransform)) -> (Epoch, FullTransform) {
+        if !date.is_finite() { return (date, FullTransform::UNDEFINED); }
         let Self { interpolating, kept } = self;
         let nearest = kept.neighbors(date, &mut |t| (t, interpolating.between(t, make))).reduce(|a, b| if date.since(a.0).abs() < date.since(b.0).abs() { a } else { b });
         let &(t, f) = nearest.expect("there are two neighbors");

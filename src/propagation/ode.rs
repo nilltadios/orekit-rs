@@ -66,7 +66,9 @@ pub trait Problem<const N: usize> {
     fn stepped(&mut self, _step: &mut Step<N>) {}
     /// The same after that, before the output inside it.
     fn accepted(&mut self, _step: &mut Step<N>) {}
-    /// Called before each output with its number, time, state and slope.
+    /// Whether [`Self::wanted`] is to be called.
+    fn tells(&self) -> bool { false }
+    /// Called before each output with its number, time, state and slope, and before the response to a later event of the same step.
     fn wanted(&mut self, _index: usize, _t: f64, _y: &[f64; N], _slope: impl FnOnce() -> [f64; N]) {}
 }
 
@@ -93,7 +95,9 @@ type At<const N: usize> = (f64, [f64; N]);
 enum Place { Start, End, Inside }
 
 /// An accepted step, seen by the event search.
-struct Stretch<'a, const N: usize, P> { step: &'a mut Step<N>, problem: &'a mut P }
+struct Stretch<'a, const N: usize, P> { step: &'a mut Step<N>, problem: &'a mut P,
+    /// The times that are wanted, and how many of them the problem was told.
+    wanted: &'a [f64], told: &'a mut usize }
 
 impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     type Time = f64;
@@ -103,6 +107,11 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     fn sign(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.sign(event, at.0, &at.1.0) }
     fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.max_check(event, at.0, &at.1.0) }
     fn respond(&mut self, event: usize, at: &(f64, Self::State), increasing: bool, action: Action) -> Action {
+        while let Some(&t) = self.wanted.get(*self.told).filter(|&&t| self.problem.tells() && if self.step.h > 0.0 { t < at.0 } else { t > at.0 }) {
+            let (inside, y) = self.step.at(t, self.problem);
+            self.problem.wanted(*self.told, t, &y, || self.step.rates(inside));
+            *self.told += 1;
+        }
         self.show(at);
         self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)
     }
@@ -282,9 +291,10 @@ const ORDER: f64 = 8.0;
 /// interpolated.
 pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, steps: &Steps<N>, wanted: &[f64],
     mut output: impl FnMut(usize, &[f64; N], &dyn Fn() -> [f64; N])) -> Result<Outcome<N>, Failure> {
+    let (times, mut told) = (wanted, 0);
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
-        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { problem.wanted(i, 0.0, y0, || [f64::NAN; N]); output(i, y0, &|| [f64::NAN; N]); }
+        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { if problem.tells() { problem.wanted(i, 0.0, y0, || [f64::NAN; N]); } output(i, y0, &|| [f64::NAN; N]); }
         return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new() });
     }
     let forward = end > 0.0;
@@ -341,12 +351,12 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         let lost = |Lost(t): Lost<f64>| Failure::Event(t);
         if !started {
             let from = (step.t0, (step.y0, Place::Start));
-            for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step: &mut step, problem: &mut problem }).map_err(lost)?; }
+            for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step: &mut step, problem: &mut problem, wanted: times, told: &mut told }).map_err(lost)?; }
         }
         problem.stepped(&mut step);
         if !events.is_empty() {
             let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
-            let mut track = Stretch { step: &mut step, problem: &mut problem };
+            let mut track = Stretch { step: &mut step, problem: &mut problem, wanted: times, told: &mut told };
             let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(lost)?;
             if let Some((action, (te, (ye, _)))) = action {
                 (t, y, until) = (te, ye, te);
@@ -366,7 +376,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         // the state at a restart belongs to the next step, which may start from another one
         while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || shows_end)) {
             let (t, y) = step.at(w, &mut problem);
-            problem.wanted(i, w, &y, || step.rates(t));
+            if problem.tells() && i >= told { problem.wanted(i, w, &y, || step.rates(t)); told = i + 1; }
             output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
@@ -400,6 +410,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn is_lost(&self) -> bool { self.problem.is_lost() }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
+    fn tells(&self) -> bool { self.problem.tells() }
     fn wanted(&mut self, index: usize, t: f64, y: &[f64; N], slope: impl FnOnce() -> [f64; N]) { self.problem.wanted(index, t, y, slope) }
 }
 
