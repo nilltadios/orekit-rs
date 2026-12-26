@@ -1,4 +1,4 @@
-//! Motion without a central body, or in the frame of any body: what Orekit does with `AbsolutePVCoordinates` and no orbit type.
+//! Motion without a central body, or in the frame of any body or any other one of a tree: what Orekit does with `AbsolutePVCoordinates` and no orbit type.
 mod seen;
 mod shooting;
 mod varied;

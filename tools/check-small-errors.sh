@@ -5616,7 +5616,7 @@ unset CASES
 # propagation in other frames: other forces, events, bodies, motion without a central body, mean elements and matrices
 CASES="200 0 forces"
 try OtherFrames src/forces/mod.rs "|[up, _]| up.rotation.apply(Vector3::PLUS_K))" "|[_, down]| down.rotation.apply_inverse(Vector3::PLUS_K))"
-try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); down.inverse().rotation.apply("
+try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); crate::frames::Chain::inverse(&down).rotation.apply("
 try OtherFrames src/forces/mod.rs "|change| inertial(&change, s.p, s.v))," "|_| gravity::falling(ephemeris, s.date)),"
 try OtherFrames src/forces/mod.rs "seen.on_ground(Body::Sun, s.date, self.spin));" "seen.body(Body::Sun, s.date));"
 try OtherFrames src/forces/light.rs "seen.to_gcrf(s.date).position(s.p));" "seen.to_gcrf(s.date).rotation.apply(s.p));"
@@ -5625,7 +5625,7 @@ try OtherFrames src/forces/light.rs "Some(seen) => seen.between_shapes([all[i].p
 try OtherFrames src/propagation/free/seen.rs "translation: -self.position(body.into(), above, date, earth, &[])" "translation: self.position(body.into(), above, date, earth, &[])"
 try OtherFrames src/propagation/free/seen.rs "Some(self.way(Node::Tree(known.icrf), self.frame, date, Spin::IDENTITY, &[]))" "Some(self.way::<FullTransform>(self.frame, Node::Tree(known.icrf), date, Spin::IDENTITY, &[]).inverse())"
 CASES="210 0 events"
-try OtherFrames src/events/scene.rs "seen.station(s, self.own, false, self.date, earth).unwrap_or_else(" "Some(seen.station::<StaticTransform>(s, self.own, true, self.date, earth).unwrap().inverse()).unwrap_or_else("
+try OtherFrames src/events/scene.rs "seen.station(s, self.own, false, self.date, earth).unwrap_or_else(" "Some(crate::frames::Chain::inverse(&seen.station::<StaticTransform>(s, self.own, true, self.date, earth).unwrap())).unwrap_or_else("
 try OtherFrames src/events/scene.rs "seen.between::<StaticTransform>([self.own, to], self.date, earth).map_or_else(|| self.nowhere(), |t| t.position(self.here()))" "seen.between::<FullTransform>([self.own, to], self.date, earth).map_or_else(|| self.nowhere(), |t| Transform::from(t).position(self.here()))"
 try OtherFrames src/events/scene.rs "seen.between::<FullTransform>([self.own, to], self.date, earth).map_or_else(|| (self.nowhere(), NAN), |t| Transform::from(t).position_velocity(p, v))" "seen.between::<Transform>([self.own, to], self.date, earth).map_or_else(|| (self.nowhere(), NAN), |t| t.position_velocity(p, v))"
 try OtherFrames src/events/scene.rs "seen.from_ground::<StaticTransform>(self.date, earth).rotation.compose(" "seen.to_ground(self.date, earth).rotation.compose("

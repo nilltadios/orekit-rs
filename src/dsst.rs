@@ -1,5 +1,5 @@
 //! Semi-analytical propagation as by Orekit's `DSSTPropagator`: mean equinoctial elements change slowly, so their rates, averaged over an
-//! orbit, can be integrated in steps of many hours.
+//! orbit, can be integrated in steps of many hours. They are given in GCRF or another inertial frame of a tree.
 mod coefficients;
 mod course;
 mod field;
@@ -376,6 +376,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     /// Goes to the end, or to where an event stops it; its state is of the given kind and comes with the mean one, as do those that `output` gets.
     fn follow(&mut self, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], watched: Option<Watched<'_, 'a>>, equations: Option<&mut Equations<N>>,
         mut output: impl FnMut(usize, &State, &[f64; N])) -> Result<(Epoch, State, [f64; N]), Failure> {
+        if watched.is_some() && self.motion.averaged.forces.seen.is_some() { return Err(Failure::Frame("detectors watch mean elements in GCRF only")); }
         let (start, duration) = (self.motion.start, end.since(self.motion.start));
         let here = [(start, Orbit::mean(&first(&self.state)), self.state[6])];
         let near = (kind == Kind::Osculating).then(|| Rc::new(RefCell::new(Terms::new(self.motion.averaged.short_periods(&here), start, duration >= 0.0))));

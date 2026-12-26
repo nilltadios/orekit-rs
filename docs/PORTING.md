@@ -37,54 +37,59 @@ the Earth or one kind of frame for granted, with what Orekit does there. `state`
 `a → b` is `a.getTransformTo(b)` and its kind says which one: static (`getStaticTransformTo`), kinematic (`getKinematicTransformTo`) or full (`getTransformTo`). The three kinds, the two directions, and one change or the inverse of the
 opposite one, all differ in the last digits, so each force must ask for its own. Nothing is kept between calls unless it says so; what the port keeps for one date is only what would come out the same again.
 
-| Place in the port | Taken for granted | What Orekit does | Piece |
+| Place in the port | Taken for granted before | What Orekit does, and the port now | Shown by the part of `OtherFramesParity` |
 |---|---|---|---|
-| `propagation::Forces`, initial state | states are in GCRF | any frame; an `Orbit` in a frame that is not pseudo-inertial is refused by its constructor, an absolute state there by `NumericalPropagator.beforeIntegration` unless there are `InertialForces` | 1, 4 |
-| central attraction, `relativity` | nothing | no transform (`NewtonianAttraction`, `SchwarzschildRelativity`) | 1 |
-| gravity field | GCRF → Earth-fixed is a rotation | `HolmesFeatherstoneAttractionModel`: static `body → state` and its `getInverse()`; the position goes by the inverse, the acceleration comes back by the first as a vector | 1, 3 |
-| solid and ocean tides, potential | the same | the same model with the same two changes | 1 |
-| solid tides, place of Sun and Moon | GCRF position, then the rotation | `SolidTidesField`: `getPosition(date, body)`, whatever the state is given in | 1, 3 |
-| `bodies` | positions in GCRF | `ThirdBodyAttraction`: `getPosition(date, state)`: static change from the frame along ICRF that the body hangs below, applied to its position there | 1, 3 |
-| `sunlight`, direction | the Sun in GCRF | `SolarRadiationPressure`: `getPosition(date, state)`; no shadow at all if that is less than two radii of the Sun from the origin | 1, 3 |
-| `sunlight`, shadow and its two events | rotation of both positions | `OccultationEngine`: static `state → body` for the satellite, `sun.getPosition(date, body)` for the Sun | 1, 3 |
-| `drag`, density | the rotation, the Sun turned by it | static `state → body` for the satellite (all models), `sun.getPosition(date, body)` for the Sun | 1 |
-| `drag`, wind | the same rotation backwards | `Atmosphere.getVelocity`: kinematic `body → state`; the position goes by its `getStaticInverse()`, so it is not the one that the density has; the velocity of the point at rest comes back by the first | 1 |
-| impulses and engines of `maneuvers` | attitude and thrust in GCRF | `getAttitudeRotation(orbit, date, state)`; thrust and impulse come back by its inverse and are added in `state` | 1 |
-| `Attitude::Fixed` | axes given in GCRF | `FrameAlignedProvider`: a frame hangs below `laws`; static `state → that frame`; full with the rate | 1 |
-| `Attitude::Local` | the orbit in GCRF | `LofOffset`: position and velocity by the full `state → laws`; the rotation is that of the static `state → laws`, then the local axes, then the offset; with the rate the full change and the offset by the other convention | 1 |
-| `Attitude::Nadir` | the Earth's centre is the origin | `NadirPointing`: position and velocity by the full `state → laws`, the point below by the static `state → laws`, static `laws → body` and its `getInverse()`; the result times the static `state → laws` | 1, 3 |
-| `Attitude::Centre` | the same | `BodyCenterPointing`: static `state → body`, back by the static `body → laws` | 1, 3 |
-| `attitude::Law` (`Guidance`) | satellite, Earth and bodies in GCRF | each law in its `laws` by the full change, then `withReferenceFrame(state)`; `YawCompensation` and `YawSteering` work in `state` itself | 2 |
-| `Force::LenseThirring` | the pole turned by the inverse rotation | static `body → state`, applied to the pole as a vector | 2 |
-| `Force::DeSitter` | the velocity along GCRF | `earth.getPVCoordinates(date, sun.getInertiallyOrientedFrame())`; the velocity of the satellite is taken as it is in `state` | 2 |
-| `Force::OnlyJ2` | one rotation both ways | `J2OnlyPerturbation`: static `state → body`, back by its `getStaticInverse()`: the opposite direction of the gravity field | 2 |
-| `Force::Light`, limbs | shapes around the Earth, bodies and the Moon seen from GCRF | static `state → frame of the shape`; a sphere that is added hangs below the first pseudo-inertial frame at or above the frame of the first shape | 2, 3 |
-| `Force::Light`, cone and cylinder | Sun in GCRF | `getPosition(date, state)`, the shadow of a sphere around the origin of `state` | 2, 3 |
-| `Force::Rediffused` | Sun and latitude in GCRF | `KnockeRediffusedForceModel`: the Sun in `state`; the latitude of a cell is counted from the z axis of `state` | 2 |
-| `Force::Solar` | Sun and shadow in GCRF | `ECOM2`: the Sun in `state`; its events look at a sphere in GCRF, with the static `state → GCRF` | 2 |
-| `Force::Air` | as `drag` | as `drag`; the attitude of panels as seen from `state` | 2 |
-| `Force::Empirical` | directions along GCRF | an inertial direction is taken as it is in `state`; the others by the attitude | 2 |
-| `Force::Engine` | detectors and attitude in GCRF | as the engines of `maneuvers`, detectors as below | 2 |
-| `Force::Falling` | `InertialForces` seen from the solar system | full `reference → state`; the reference must be pseudo-inertial | 4 |
-| `craft::Panels`, pointing | target in GCRF | `PointingPanel`: `target.getPosition(date, state)` | 2 |
-| `events::Watching`, `View` | the satellite moves in GCRF or TEME | static `state → frame of the detector` for positions, full with velocities; stations by the static `state → station` | 2 |
-| `Watching`, orbital elements | elements about the origin of GCRF | elements in `state`, whose `mu` is that of the propagation | 2 |
+| `propagation::Forces`, initial state | states are in GCRF | any frame; an `Orbit` in a frame that is not pseudo-inertial is refused by its constructor, an absolute state there by `NumericalPropagator.beforeIntegration` unless there are `InertialForces` | `earth`, `free` |
+| central attraction, `relativity` | nothing | no transform (`NewtonianAttraction`, `SchwarzschildRelativity`) | `earth` |
+| gravity field | GCRF → Earth-fixed is a rotation | `HolmesFeatherstoneAttractionModel`: static `body → state` and its `getInverse()`; the position goes by the inverse, the acceleration comes back by the first as a vector | `earth`, `bodies` |
+| solid and ocean tides, potential | the same | the same model with the same two changes | `earth` |
+| solid tides, place of Sun and Moon | GCRF position, then the rotation | `SolidTidesField`: `getPosition(date, body)`, whatever the state is given in | `earth`, `bodies` |
+| `bodies` | positions in GCRF | `ThirdBodyAttraction`: `getPosition(date, state)`: static change from the frame along ICRF that the body hangs below, applied to its position there | `earth`, `bodies` |
+| `sunlight`, direction | the Sun in GCRF | `SolarRadiationPressure`: `getPosition(date, state)`; no shadow at all if that is less than two radii of the Sun from the origin | `earth`, `bodies` |
+| `sunlight`, shadow and its two events | rotation of both positions | `OccultationEngine`: static `state → body` for the satellite, `sun.getPosition(date, body)` for the Sun | `earth`, `bodies` |
+| `drag`, density | the rotation, the Sun turned by it | static `state → body` for the satellite (all models), `sun.getPosition(date, body)` for the Sun | `earth` |
+| `drag`, wind | the same rotation backwards | `Atmosphere.getVelocity`: kinematic `body → state`; the position goes by its `getStaticInverse()`, so it is not the one that the density has; the velocity of the point at rest comes back by the first | `earth` |
+| impulses and engines of `maneuvers` | attitude and thrust in GCRF | `getAttitudeRotation(orbit, date, state)`; thrust and impulse come back by its inverse and are added in `state` | `earth` |
+| `Attitude::Fixed` | axes given in GCRF | `FrameAlignedProvider`: a frame hangs below `laws`; static `state → that frame`; full with the rate | `earth` |
+| `Attitude::Local` | the orbit in GCRF | `LofOffset`: position and velocity by the full `state → laws`; the rotation is that of the static `state → laws`, then the local axes, then the offset; with the rate the full change and the offset by the other convention | `earth` |
+| `Attitude::Nadir` | the Earth's centre is the origin | `NadirPointing`: position and velocity by the full `state → laws`, the point below by the static `state → laws`, static `laws → body` and its `getInverse()`; the result times the static `state → laws` | `earth`, `bodies` |
+| `Attitude::Centre` | the same | `BodyCenterPointing`: static `state → body`, back by the static `body → laws` | `earth`, `bodies` |
+| `attitude::Law` (`Guidance`) | satellite, Earth and bodies in GCRF | each law in its `laws` by the full change, then `withReferenceFrame(state)`; `YawCompensation` and `YawSteering` work in `state` itself | refused in a tree |
+| `Force::LenseThirring` | the pole turned by the inverse rotation | static `body → state`, applied to the pole as a vector | `forces` |
+| `Force::DeSitter` | the velocity along GCRF | `earth.getPVCoordinates(date, sun.getInertiallyOrientedFrame())`; the velocity of the satellite is taken as it is in `state` | `forces` |
+| `Force::OnlyJ2` | one rotation both ways | `J2OnlyPerturbation`: static `state → body`, back by its `getStaticInverse()`: the opposite direction of the gravity field | `forces` |
+| `Force::Light`, limbs | shapes around the Earth, bodies and the Moon seen from GCRF | static `state → frame of the shape`; a sphere that is added hangs below the first pseudo-inertial frame at or above the frame of the first shape | `forces`, `bodies-forces` |
+| `Force::Light`, cone and cylinder | Sun in GCRF | `getPosition(date, state)`, the shadow of a sphere around the origin of `state` | `forces`, `bodies-forces` |
+| `Force::Rediffused` | Sun and latitude in GCRF | `KnockeRediffusedForceModel`: the Sun in `state`; the latitude of a cell is counted from the z axis of `state` | `forces` |
+| `Force::Solar` | Sun and shadow in GCRF | `ECOM2`: the Sun in `state`; its events look at a sphere in GCRF, with the static `state → GCRF` | `forces` |
+| `Force::Air` | as `drag` | as `drag`; the attitude of panels as seen from `state` | `forces` |
+| `Force::Empirical` | directions along GCRF | an inertial direction is taken as it is in `state`; the others by the attitude | `forces` |
+| `Force::Engine` | detectors and attitude in GCRF | as the engines of `maneuvers`, detectors as below | `forces` |
+| `Force::Falling` | `InertialForces` seen from the solar system | full `reference → state`; the reference must be pseudo-inertial | `forces` |
+| `craft::Panels`, pointing | target in GCRF | `PointingPanel`: `target.getPosition(date, state)` | `forces` |
+| `events::Watching`, `View` | the satellite moves in GCRF or TEME | static `state → frame of the detector` for positions, full with velocities; stations by the static `state → station` | `events`, `bodies-events` |
+| `Watching`, orbital elements | elements about the origin of GCRF | elements in `state`, whose `mu` is that of the propagation | `events`, `bodies-events` |
 | `events::Measure` with derivatives by date | GCRF or TEME | `FieldTransform` between `state` and the frame of the object | refused |
-| `Free` (`free.rs`) | frames of `BodyFrame` only; near the Earth GCRF only | the same forces as with an orbit, each with the changes above | 4 |
-| `Pull::Inertial`, `Pull::Relative` | frames of `BodyFrame` | full `reference → state`; `getPVCoordinates(date, state)` with the acceleration | 4 |
-| `Free::tides` | a body in a frame of `BodyFrame` | as the gravity field | 4 |
-| `dsst`: zonal, tesseral, pole | GCRF → Earth-fixed | `DSSTGravityContext`: static `body → state`, applied to the pole and to the axes | 5 |
-| `dsst`: third bodies, sunlight | GCRF | `getPosition(date, state)` | 5 |
-| `dsst`: drag and sunlight by averages | GCRF | the numerical force in `state` | 5 |
-| `partials`: field, tides | rotation only | the same static changes; the matrix is turned by the rotation | 5 |
-| `partials`: drag | rotation only | static `state → body`; the density is differentiated in `body`; the wind as above with `FieldTransform`s | 5 |
-| `partials`: sunlight and its edges | rotation only | positions of `state` are taken for ones in `body` (F233) | 5 |
+| `Free` (`free.rs`) | frames of `BodyFrame` only; near the Earth GCRF only | the same forces as with an orbit, each with the changes above | `free` |
+| `Pull::Inertial`, `Pull::Relative` | frames of `BodyFrame` | full `reference → state`; `getPVCoordinates(date, state)` with the acceleration | `free` |
+| `Free::tides` | a body in a frame of `BodyFrame` | as the gravity field | `free` |
+| `dsst`: zonal, tesseral, pole | GCRF → Earth-fixed | `DSSTGravityContext`: static `body → state`, applied to the pole and to the axes | `mean` |
+| `dsst`: third bodies, sunlight | GCRF | `getPosition(date, state)` | `mean` |
+| `dsst`: drag and sunlight by averages | GCRF | the numerical force in `state` | `mean` |
+| `partials`: field, tides | rotation only | the same static changes; the matrix is turned by the rotation | `matrices` |
+| `partials`: drag | rotation only | static `state → body`; the density is differentiated in `body`; the wind as above with `FieldTransform`s | `matrices` |
+| `partials`: sunlight and its edges | rotation only | positions of `state` are taken for ones in `body` (F233) | refused in a tree |
 
 Decisions that follow from it:
 
 - A propagation gets `Seen` (`src/propagation/free/seen.rs`): the frame of the state, the frame of the laws and the one fixed to the central body, among the frames of a `Tree`. `None` stands for GCRF around the Earth, whose way is as it was
   and asks no tree.
 - What is fixed to the Earth is, unless another frame is named, a frame right below GCRF that turns by `Forces`' own Earth orientation: Orekit's exact one of the comparisons, found once for each date.
+- The kind of a change is the type that `Seen` asks the tree for (`StaticTransform`, `Transform` for kinematic ones, `FullTransform`), and its direction the order of the two frames; `inverse()` stands only where Orekit has `getInverse()`
+  or `getStaticInverse()`. What several forces need at one date (`forces::Near`) is found once for it, each kind when a force first asks.
+- A turning frame without inertial forces, an orbit in a turning frame, sunlight on DSST orbits around the Sun and the shadow of the Sun itself are errors, as Orekit throws there.
+- What needs changes of frame with derivatives by the date is refused in a tree: the nadir with its rate from another frame than GCRF, the edges of shadows in matrices, and extrema of latitude, longitude and angular separation.
+- In frames that turn with a planet the comparison takes short motions only: the attraction of distant bodies about distant origins makes accelerations there that cost Orekit tens of thousands of steps.
 
 ## Numbers, dates, coordinates and orbits with derivatives
 

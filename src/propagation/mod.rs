@@ -1,4 +1,4 @@
-//! Numerical orbit propagation in Cartesian coordinates or orbital elements.
+//! Numerical orbit propagation in Cartesian coordinates or orbital elements, in GCRF or, with [`Seen`], in any inertial frame of a tree and around any body.
 pub(crate) mod dp853;
 pub(crate) mod events;
 mod free;

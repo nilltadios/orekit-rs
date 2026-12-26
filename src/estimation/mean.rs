@@ -120,6 +120,7 @@ impl MeanFilter<'_> {
         let (Some(&first), Some(&last)) = (order.first(), order.last()) else { return Err(Unfit::NoMeasurements) };
         let [first, last] = [first, last].map(|i| observations[i].date);
 
+        if model.forces.seen.is_some() { return Err(Unfit::Propagation(Failure::Frame("orbits are determined in GCRF only"))); }
         let mut mean = Mean::<N>::new(model.forces, model.parameters, model.kind, model.start, &model.state).map_err(Unfit::Propagation)?;
         self.last.1 = mean.state()[0];
         mean.advance(first, &model.steps).map_err(Unfit::Propagation)?;
