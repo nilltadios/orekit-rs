@@ -234,6 +234,8 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
         Some(free) => Motion::free(free, start, end >= 0.0, y, None),
         None => Motion::guided_by(laws, forces, variables, start, end >= 0.0, None).map(|mut m| { m.begin(y); m }),
     }?;
+    // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
+    if motion.lost() { return Err(Failure::Singular.into()); }
     motion.recording = keep.then(Recording::default);
     let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::Free(steps), Motion::lost)?;
     if motion.lost() { return Err(Failure::Singular.into()); }

@@ -256,6 +256,7 @@ impl<'a, 'w> Motion<'a, 'w> {
             });
             Some(maneuvers::Firing::starting(start, forward, on))
         }).collect();
+        self.left_range |= self.watchers.iter().flatten().any(Watching::broken);
         // Orekit gets the detectors ready again after that
         restart(&mut self.watchers);
     }
