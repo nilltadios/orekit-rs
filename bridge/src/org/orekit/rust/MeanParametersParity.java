@@ -32,11 +32,19 @@ public final class MeanParametersParity {
             var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]), set.wanted());
             for (var m : models) p.addForceModel(m);
             p.setInitialState(new SpacecraftState(MeanElementsParity.orbit(j.start(), MeanElementsParity.attraction(models))).withMass(j.start().mass()), set.given());
+            double[][] seen = new double[dates.size()][];
+            boolean[] back = {false};
+            p.setStepHandler(step -> {
+                AbsoluteDate from = step.getPreviousState().getDate(), to = step.getCurrentState().getDate();
+                if (to.isAfter(from) != j.end().isAfter(j.start().date())) { back[0] = true; return; }
+                for (int k = 0; k < seen.length; k++) if (dates.get(k).isBetweenOrEqualTo(from, to)) seen[k] = MeanElementsParity.elements(step.getInterpolatedState(dates.get(k)).getOrbit());
+            });
             var generator = p.getEphemerisGenerator();
-            var last = p.propagate(j.end());
+            want[seen.length] = MeanElementsParity.elements(p.propagate(j.end()).getOrbit());
+            // after a tiny step back at the end, the ephemeris has wrong short-period terms (F390)
+            if (back[0]) { System.arraycopy(seen, 0, want, 0, seen.length); return want; }
             var ephemeris = generator.getGeneratedEphemeris();
-            for (int k = 0; k < dates.size(); k++) want[k] = MeanElementsParity.elements(ephemeris.propagate(dates.get(k)).getOrbit());
-            want[dates.size()] = MeanElementsParity.elements(last.getOrbit());
+            for (int k = 0; k < seen.length; k++) want[k] = MeanElementsParity.elements(ephemeris.propagate(dates.get(k)).getOrbit());
         } catch (RuntimeException e) { for (double[] w : want) Arrays.fill(w, Double.NaN); }
         return want;
     }

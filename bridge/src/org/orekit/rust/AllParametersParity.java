@@ -111,6 +111,8 @@ public final class AllParametersParity {
                 central[Values.RELATIVITY] = near(r, mu);
                 java.add(new org.orekit.forces.gravity.Relativity(central[Values.RELATIVITY]));
                 kinds.count("relativity with its own attraction", central[Values.RELATIVITY] != mu);
+                // that of the orbit need not be said
+                if (central[Values.RELATIVITY] == mu) central[Values.RELATIVITY] = Double.NaN;
             }
             if (r.nextInt(3) == 0) {
                 area = uniform(r, 1, 30);
@@ -178,6 +180,17 @@ public final class AllParametersParity {
                     less.add(Force.engine(t.rust(), push.rust(), own == null ? null : RustManeuvers.Law.of(own), name, dated ? burn : null));
                     java.add(new Maneuver(own, t.java(), push.java()));
                     kinds.count(dated ? "an engine between two dates" : "an engine in intervals");
+                    // another one of the same name and kind, which is rare by chance, and whose flow then has a column with that of the first
+                    var q = new SplittableRandom(Double.doubleToLongBits(s.duration));
+                    if (q.nextBoolean()) {
+                        Pushing twin = push(q, name);
+                        while (twin.java().getClass() != push.java().getClass()) twin = push(q, name);
+                        Span when = Span.of(q, around);
+                        String called = PREFIXES.get(q.nextInt(PREFIXES.size()));
+                        less.add(Force.engine(Trigger.during(RustEvents.Driven.of(when.from, when.from.shiftedBy(when.duration)).now().detector()), twin.rust(), null, name, called));
+                        java.add(new Maneuver(null, new DateBasedManeuverTriggers(called, when.from, when.duration), twin.java()));
+                        kinds.count("two engines of the same name and kind");
+                    }
                 }
                 default -> {
                     Both f = ForcePartialsParity.known(KINDS.get(r.nextInt(KINDS.size())), r, around);
@@ -322,7 +335,7 @@ public final class AllParametersParity {
     static void run(World w, int cases) {
         var kinds = new ParametersParity.Kinds("gravity with its own attraction", "a body with its own attraction", "relativity with its own attraction", "the usual light with a factor", "the usual drag with a factor", "solid tides", "ocean tides",
             "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "a selected duration below zero", "a flow that changes the mass", "no column", "the central attraction with a column", "a body with a column",
-            "more than 8 columns", "more than 16 columns", "ECOM2", "ECOM2 selected from the start", "an engine between two dates", "an engine in intervals", "a burn", "engines or burns with a name in common", "a date or a duration with a column", "a flow with a column",
+            "more than 8 columns", "more than 16 columns", "ECOM2", "ECOM2 selected from the start", "an engine between two dates", "an engine in intervals", "two engines of the same name and kind", "a burn", "engines or burns with a name in common", "a date or a duration with a column", "a flow with a column",
             "a selected date or duration set", "the change of the density by formulas", "propagations that fail in both", "backwards", "two bodies or more");
         long[] bad = new long[6], all = new long[6];
         long[] seeds = Seeds.random(115).longs(cases).toArray();
@@ -587,7 +600,7 @@ public final class AllParametersParity {
         own.count("a Newtonian attraction that was given", given);
         own.count("a Newtonian attraction that was given, and the central attraction to be found", given && central);
         own.count("gravity", known.usualGravity);
-        own.count("relativity with its own attraction", known.relativity && known.central[Values.RELATIVITY] != mu);
+        own.count("relativity with its own attraction", known.relativity && !Double.isNaN(known.central[Values.RELATIVITY]));
         own.count("other values once joined", known.java.stream().flatMap(f -> f.getParametersDrivers().stream()).collect(Collectors.groupingBy(ParameterDriver::getName, Collectors.mapping(ParameterDriver::getValue, Collectors.toSet()))).values().stream().anyMatch(v -> v.size() > 1));
         own.count("backwards", length < 0);
         String what = "     case " + i + ", " + known.java.stream().map(f -> f.getClass().getSimpleName()).toList() + " " + names + ": ";
