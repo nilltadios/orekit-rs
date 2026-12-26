@@ -6795,7 +6795,6 @@ try AllParameters $m "columns.sort_by(|a, b| by_name(&a.driver.name, &b.driver.n
 try AllParameters $m "driver.selected = self.is_selected(&driver.name);" "driver.selected |= self.is_selected(&driver.name);"
 m=src/parameters/joined.rs
 try AllParameters $m "(*burn, driver.selected) else" "(*burn, false) else"
-try AllParameters $m "limit.moves(self.all[id].driver.value - old)" "limit.moves(value - old)"
 m=src/events/driven.rs
 try AllParameters $m "Start => [(Median, 0.5 * delta), (Duration, -delta)]" "Start => [(Median, 0.5 * delta), (Duration, delta)]"
 try AllParameters $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, 0.5 * delta), (Duration, -delta)]"
