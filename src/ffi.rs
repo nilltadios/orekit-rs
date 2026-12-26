@@ -40,6 +40,7 @@ mod ephemeris;
 mod estimation;
 mod events;
 mod field_coordinates;
+mod field_intelsat;
 mod field_orbits;
 mod field_samples;
 mod field_dates;
