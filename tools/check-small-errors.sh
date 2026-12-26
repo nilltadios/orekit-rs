@@ -5721,7 +5721,7 @@ try StepHandler $m "{ self.by.state(date) }" "{ self.by.state(date.shifted(1e-6)
 CASES="60 0 NUMERICAL,FREE,MEAN"
 m=src/propagation/observed.rs
 try StepHandler $m "std::mem::replace(&mut self.from, to)" "{ let from = self.from; self.from = End { inside: false, ..to }; from }"
-try StepHandler $m "if self.cut { self.show(End { t: done.t, y: done.y, slope: done.slope, inside: true }); }" ""
+try StepHandler $m "if self.cut { self.show(End { t: done.t, y: done.y, slope: done.slope, inside: self.within() }); }" ""
 try StepHandler $m "true) && !self.inner.is_lost()" "true)"
 try StepHandler $m "self.cut = action == Action::Stop;" ""
 try StepHandler $m "        self.cut = true;" ""
