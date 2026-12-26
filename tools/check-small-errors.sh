@@ -6288,12 +6288,12 @@ try Parameters $m "spans.after(from, number, false);" "spans.before(from, number
 try Parameters $m "held.partition_point(|s| s.0 <= Epoch::PAST_INFINITY).max(1) - 1" "0"
 try Parameters $m "s.0 <= date).max(1)" "s.0 < date).max(1)"
 try Parameters $m "self.span(date).checked_sub(self.before)" "self.span(date).checked_sub(0)"
-try Parameters $m "k.checked_sub(self.before)" "k.checked_sub(0)"
 try Parameters $m ".filter(|k| *k < self.drivers.len())" ""
 try Parameters $m "rposition(|s| s.1.is_some())" "position(|s| s.1.is_some())"
 unset CASES
 m=src/forces/drag.rs
 try ForceParameters $m "k.map(|k| k + 1)" "k.map(|k| (k + 1).min(2))"
+try ForceParameters src/parameters/sequence.rs "k.checked_sub(self.before)" "k.checked_sub(0)"
 try ForceParameters $m "d.validity).filter" "d.validity).take(2).filter"
 try ForceParameters $m "borders.sort();" "borders.sort(); borders.pop(); borders.pop();"
 try ForceParameters $m "if borders.is_empty() { None } else { corners(&borders) }" "None"
