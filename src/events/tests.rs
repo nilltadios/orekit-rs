@@ -32,6 +32,20 @@ fn perigee() -> Measure { Measure::Apside }
 fn times(found: &[Found]) -> Vec<f64> { found.iter().map(|f| f.date.since(START)).collect() }
 
 #[test]
+fn a_zero_interval_at_perigee_repeats_the_check_date() {
+    let earth = earth();
+    let orbits = [(START, orbit(0.0))];
+    let mut detector = Detector::new(perigee());
+    detector.interval = Interval::Apside(Apside::Periapsis);
+    detector.threshold = 1e-13;
+    let search = Search { fleet: Fleet::Kepler { orbits: &orbits, mu: MU }, detectors: &[detector], scene: scene(&earth),
+        from: START, to: START.shifted(-1e-10), together: true };
+    let (found, failed) = search.run(1).unwrap();
+    assert!(found.is_empty());
+    assert_eq!(failed, [Failed { satellite: 0, detector: 0, date: START }]);
+}
+
+#[test]
 fn apsides_fall_half_a_turn_apart() {
     let (found, failed) = find(&[Detector::new(perigee())], 1, 3.0, 1);
     assert!(failed.is_empty());
@@ -179,4 +193,45 @@ fn numerical_propagation_finds_the_same_events_and_stops() {
     }
     let shifted = [Detector::new(Measure::Shifted { of: Box::new(perigee()), increasing: 1.0, decreasing: 1.0, keep_date: true })];
     assert!(Watching::new(&scene, None, &shifted).is_err());
+}
+
+#[test]
+fn checks_from_perigee_depend_on_direction() {
+    let earth = earth();
+    let orbits = [(START, orbit(0.0))];
+    let detectors = [Apside::Periapsis, Apside::Apoapsis, Apside::Either].map(|which|
+        Detector { interval: Interval::Apside(which), ..Detector::new(perigee()) });
+    let at = |dt: f64| Search { fleet: Fleet::Kepler { orbits: &orbits, mu: MU }, detectors: &detectors,
+        scene: scene(&earth), from: START, to: START.shifted(dt), together: true }.sample().unwrap();
+    let (forward, backward) = (at(1.0), at(-1.0));
+    assert_eq!(forward[0][1], 2.0 * forward[1][1]);
+    assert_eq!(forward[2][1], forward[1][1]);
+    assert_eq!(backward[0][1], 0.0);
+    assert_eq!(backward[1][1], forward[1][1]);
+    assert_eq!(backward[2][1], 0.0);
+}
+
+#[test]
+fn logging_keeps_occurrences_in_propagation_order() {
+    let detectors = [Detector::new(perigee()), Detector { response: Response::Stop, ..Detector::new(perigee()) }];
+    let (events, failures) = find(&detectors, 2, -2.0, 1);
+    assert!(failures.is_empty());
+    let mut log = EventsLogger::default();
+    log.record(&events);
+    let on_first = |e: &Found| e.satellite == 0 && e.detector == 0;
+    assert_eq!(log.count(0, on_first), 4);
+    assert_eq!(log.count(i32::MAX, |e| e.satellite == 1 && e.detector == 1), i32::MIN);
+    assert_eq!(log.last(0, 0), events.iter().filter(|e| on_first(e)).map(|e| e.date).min());
+    assert_eq!(log.events().len(), 10);
+    log.clear();
+    assert_eq!(log.last(0, 0), None);
+}
+
+#[test]
+fn stopping_takes_priority_only_in_the_requested_direction() {
+    let both = Response::together(&[Response::Restart, Response::StopIncreasing]);
+    assert_eq!(both.to(true), Action::Stop);
+    assert_eq!(both.to(false), Action::ResetDerivatives);
+    assert_eq!(Response::together(&[both, Response::StopDecreasing]), Response::Stop);
+    assert_eq!(Response::together(&[]), Response::Continue);
 }

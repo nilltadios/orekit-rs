@@ -137,7 +137,7 @@ mod tests {
         let field = Zonal { radius: 6378136.3, mu: 3.986004415e14, c: [-1.0826e-3, 2.532e-6, 1.6199e-6, 2.277e-7, -5.4e-7] };
         let o = Orbit::new(Variables::Keplerian(Anomaly::Mean), [7.4e6, 0.02, 1.2, 0.5, 2.0, 3.0], field.mu).unwrap();
         let place = Place { date: Epoch::J2000, position: o.position, velocity: o.velocity, mu: field.mu };
-        let harmonics = dsst::Harmonics { mu: field.mu, radius: field.radius, degree: 2, order: 0, c: vec![vec![1.0], vec![0.0; 2], vec![field.c[0], 0.0, 0.0]], s: vec![vec![0.0; 3]; 3] };
+        let harmonics = dsst::Harmonics { mu: field.mu, radius: field.radius, degree: 2, order: 0, c: vec![vec![1.0], vec![0.0; 2], vec![field.c[0], 0.0, 0.0]], s: vec![vec![0.0; 3]; 3], varying: None };
         let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         for theory in [Theory::BrouwerLyddane(field), Theory::EcksteinHechler(field), Theory::Sgp4(&utc), Theory::Dsst(forces, 1000.0)] {

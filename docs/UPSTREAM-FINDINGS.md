@@ -1,8 +1,8 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F334
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F11 to F18 and F20 to F23,
-because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F9, F10 and F19.
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F343
+without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
+because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
 F30 to F38 are about satellite navigation: the port copies F30 to F37 (and marks a file as in F32 as unfinished) and avoids F38.
@@ -69,11 +69,11 @@ F226 and F227 are about matrices with forces that have parameters: the port copi
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
-F264 is about corrections of measurements with parameters: the port copies it.
+F264 is about corrections of measurements with parameters: the port copies it. F336 is about antennas of receivers: the port reads the file in the same way.
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
-F277 is about gravity files: the port gives the second value after the change and accepts the line.
+F277 is about gravity files: the port copies it.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
 F290 is about steps of an integration that are much too long: the port goes on where Hipparchus stops.
@@ -85,6 +85,8 @@ F310 to F319 are about orbit determination of several satellites, and with sever
 F320 is about attitude laws in propagations with forces: the port copies it.
 F321 to F325 are about coordinates with derivatives and values that change at such dates: the port copies F321 to F323, and always gives the real last value (F324) and number of values (F325).
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
+F335 is about checks for events near an apside: the port reports the propagation as failed.
+F337 to F340 are about gravity files: the port copies F337, F338 and F340, and refuses the EGM files of F337 and the files of F339.
 
 ## Affects results
 
@@ -92,6 +94,13 @@ F326 to F334 are about messages, ephemeris files and their frames: the port copi
 `GroundPointing` and gives the law without that turn. For an orbit at 620 km the two are 3.336 degrees apart for the first and 116.323 degrees for the second. `NumericalPropagator` takes
 the rotation alone for accelerations unless a force depends on the rate of the attitude. An hour with a thrust of 10 N along X for 1000 s, on 500 kg, ends 176 m and 325 km from where the rotation of
 `getAttitude` leads. The states that the propagator gives have the attitude with the turn. The port copies this.
+
+**F335. A check at periapsis can repeat forever.** Run `tools/java.sh UpstreamFindings zeroApsideInterval`.
+A Keplerian orbit starts at periapsis. Going back 1e-10 s with a threshold of 1e-13 s, the periapsis interval
+from `ApsideDetectionAdaptableIntervalFactory` is zero. In `EventState.nextCheck` the number of checks
+is then 2147483647. The shift of about -4.66e-20 s rounds to zero at the resolution of `AbsoluteDate`.
+The reproduction stops after four calls at the same date, each with interval zero.
+As for F77, the port reports the propagation as failed when the checks cannot advance.
 
 **F257. State transition matrices of the analytical models ignore the matrix they should start from.** `setupMatricesComputation` takes
 an initial matrix. With twice the identity, the derivative of x by x at the start is -2.698688 after 6,000 s from `NumericalPropagator` and
@@ -316,6 +325,10 @@ of latitude; at 65 and 68 degrees the work was not finished after a million node
 C201, valid from 5 November 2017 to 12 June 2018, and C102, valid from 14 June to 10 November 2018. `AntexLoader` gives C201
 for 2016 and C102 for 2030.
 
+**F336. The phase center of a receiver from an ANTEX file is turned by a quarter turn and mirrored at a station.** `AntexLoader` keeps north, east and up of the file as x, y and z of the eccentricities, but the modifiers for phase centers
+use them in the axes of the station, where x is east and y north. With an antenna whose center is 1 m to the north, `PhaseCentersRangeModifier` changes the range to a satellite low in the east by -1.000 m, and that to one in the north by 0.000 m.
+The variations of the same pattern are changed to azimuths counted from the east when the file is read. The port gives the center as in the file, north first, and says so; whoever makes a correction of it has to swap the first two numbers.
+
 **F68. After a second earthquake, the deformation from the first one is dropped.** `ITRF2020-psd-gnss.snx` lists
 corrections of TSKB for earthquakes in 2008 and 2011. Together they are 15.74 mm one second before the second
 earthquake and 0.00 mm one second after it, because `getPsdTimeSpanMap()` then only has the four of the second one.
@@ -454,6 +467,25 @@ in orekit-data, is in the older 1.0 format and is not affected.
 
 **F10. Dates outside every interval of an ICGEM 2.0 file end in a `NullPointerException`** from
 `PiecewiseSphericalHarmonics.onDate(...).getRawCnm`, with nothing that points to the date or the file.
+
+**F337. Gravity file readers skip coefficients that cannot exist, without a message.** If a line gives C31 as C13, `GRGSFormatReader`,
+`SHMFormatReader` and `ICGEMFormatReader` ignore it, because `Flattener.withinRange` is also false for an order above the degree. The last two
+ignore negative degrees and orders as well. C31 is then 0 if missing coefficients are allowed; otherwise the error is that C31 is missing, and
+says nothing of the line. `EGMFormatReader` ends in an `OutOfMemoryError` for such a line (with 2 GB): it doubles the size of its tables until the coefficient fits,
+which it never does.
+
+**F338. A coefficient of an ICGEM 2.0 gravity file is 0 at dates for which only other coefficients have values.** With C20 given from 2000 to 2005 and
+C30 from 2000 to 2010, C20 is -4.8e-4 in 2004 and 0 in 2006, without a message. If no coefficient has a value, the same request ends in an exception (F10).
+
+**F339. Whether an ICGEM 2.0 gravity file can be read depends on the order of its lines.** With C20 given from 2000 to 2005 and from 2010 to 2015, and
+C30 from 2000 to 2015, the file is read if the line of C30 comes first. If it comes last, `loadData` ends in a `NullPointerException` without the line or
+the file: `ICGEMFormatReader.getActive` takes the span from 2005 to 2010, which has no data yet, as it is, and only makes data for the spans that it splits. This
+happens whenever the dates of a line include all of a gap between those of the lines before.
+
+**F340. A line of an ICGEM 2.0 gravity file can change the values of other coefficients, or give them values at dates for which they have none.** C20 is 1e-6 from 1981 to 2003
+and 2e-6 from 2003 to 2013. After a line that gives C30 from 1990 to 2003, C20 in 2008 is 1e-6, without a message; if the line of C30 comes first, it is 2e-6. If C20 is only given from 1981 to
+2003, the line of C30 gives C20 and C30 values for all dates after 2003, where the file has none. The cause is that of F277: a period that begins within a span and ends with it puts a copy of that span
+in the place of the next one.
 
 **F11. Monthly space weather predictions are held constant instead of interpolated.**
 `CssiSpaceWeatherData` interpolates after the "last daily predicted date", since only monthly values exist there. The
@@ -1395,21 +1427,46 @@ alone, both share the first block, and the second one has attitudes at dates out
 **F334. The sign of an angle changes while a program runs.** For a rotation that is NaN, `Rotation.getAngles` with three different axes gives 0, ±90° and NaN, and takes the sign from that of a NaN. This depends on whether Java has compiled the code yet: one and the
 same rotation has +90° in the first 1,365 calls and -90° after them (the number differs between runs). So the same AEM with Euler angles, one of them NaN, is written in two ways. The port always writes +90°, as Java does without its compiler.
 
-**NEW-1. `Laas2015.compute` swaps the lower and upper limits when the initial bounds are within `absoluteAccuracy`.** Both the plain and `Field` overloads return `new ProbabilityOfCollision(..., u0, l0, ...)` (and `FieldProbabilityOfCollision`), passing the upper bound as `lowerLimit` and the lower bound as `upperLimit`. With `absoluteAccuracy = 1e-3` on `(50, 0, 100, 200, 10)`, both overloads give `lowerLimit = 2.203491e-3` and `upperLimit = 2.200736e-3`. The port copies this.
+**F341. The derivatives of osculating elements from DSST leave out how the short-period terms change with the start.** `DSSTHarvester.getStateTransitionMatrix` gives B2 + B1 and `getParametersJacobian` B3 + B4, where B2 and B3 are the
+derivatives of the mean elements at a date and B1 and B4 those of the short-period terms with respect to the mean elements at that same date and to the parameters. With respect to the elements at the start the terms change by B1 B2, and with
+respect to a parameter by B1 B3 + B4. For a satellite 1,400 km high with J2 alone, the matrix differs after a day from differences of propagated osculating elements by up to 0.14 (elements in units of the semi-major axis); B2 + B1 B2
+differs by 2e-8. At the start, where B2 is the identity, both are the same. The port gives both.
 
-**NEW-2. `AbstractShortTermEncounter1DNumerical2DPOCMethod.compute(T, ...)` ignores the integrator passed to the constructor.** The default `Patera2005()` constructs a trapezoid integrator with a minimum of 5 iterations, and callers can pass another integrator to `Patera2005(integrator, maxNbOfEval)`. The `Field` overload ignores it and creates a default `FieldTrapezoidIntegrator` with 3 minimum iterations. On `(40, 15, 1, 1, 39)`, `new Patera2005().compute(...)` gives `9.488273e-5` with `double` and `1.813801e-51` with `Binary64`; with a custom trapezoid integrator (`rel=0.1, minIter=2`) on `(10, 5, 20, 40, 5)`, `double` gives `1.357574932225e-2` and `Binary64` gives `1.357582225123e-2`. The port copies this.
+**F342. Once an event has changed the state, DSST no longer updates the short-period terms.** After an event that resets the state, a `DSSTPropagator` of type OSCULATING adds the terms that were made before the event to the mean
+elements for the rest of the propagation, however long it is. A geostationary satellite with the Moon and an `ImpulseManeuver` of 0 m/s after a day is where it is without one until then, 12.9 m away from there after 2 days, 477 m after 5 and
+2,130 m after 8.
 
-**NEW-3. `Patera2005`'s special-case integrand (`|miss - radius| <= 0.1`) divides its fifth Taylor term by 720 instead of 120.** Both the plain and `Field` special-case integrands expand `(1 - exp(-q)) / q` to five terms with `-q / 720` (`6!`) instead of `-q / 120` (`5!`), and evaluate the polynomial regardless of `q`. For `sigmaX = sigmaY = 6, radius = 10`, `xm = 10.101` gives `0.36738` and `xm = 9.899` gives `0.37867`, while `xm = 10.0` throws `MathIllegalArgumentException: -1.561 out of [0, 1] range`. For `sigmaX = sigmaY = 15`, `xm = 10.101` gives `0.162724`, `xm = 9.899` gives `0.164035`, and `xm = 10.0` drops to `0.162977`. The port copies this.
+**F343. An impulse that ends a resonance with the Earth's rotation stops DSST with osculating elements.** With `DSSTTesseral` and a propagation of type OSCULATING, a geostationary satellite whose velocity an `ImpulseManeuver` changes by
+50 m/s ends in an `OrekitException` "sample for interpolation is empty" (degree and order 4). With 0 m/s it goes on, and so does the propagation of type MEAN with 50 m/s. The short-period terms from before the event (F342) hold the same
+list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients.
 
-**NEW-4. `Alfano2005.compute(T, ...)` caps the development order `M` at 10,000 instead of 100,000.** `computeOrderM` uses `UPPER_LIMIT = 100000` for `double` and `upperLimit = 10000` for `Field` elements. On `(0, 0, 0.005, 50, 50)`, plain `double` gives `0.682689489717499` while `Binary64` gives `0.682689488500001` (difference `1.22e-9`). The port copies this.
+**NEW-1. `Laas2015.compute` swaps the lower and upper limits when they are closer than `absoluteAccuracy`.** Both the plain and the `Field` version then pass the upper bound as `lowerLimit` and the lower bound as `upperLimit`.
+With `absoluteAccuracy = 1e-3` on `(50, 0, 100, 200, 10)`, both give `lowerLimit = 2.203491e-3` and `upperLimit = 2.200736e-3`; with the default accuracy the limits are in the right order. The port copies this.
 
-**NEW-5. Hipparchus `Erf.erf(T)` gives zero derivatives at 0, causing a jump in `Alfano2005`'s derivatives at `ym = ±radius`.** `Erf.erf(T)` calls `Gamma.regularizedGammaP(0.5, x.square(), ...)`, which returns zero with zero derivatives whenever `x.getReal() == 0.0`, giving `Erf'(0) = 0` instead of `2/sqrt(pi)`. In `Alfano2005.compute(T, ...)` on `(10, ym, 25, 35, 8)`, `dP/dym` is `-2.084409e-4` at `ym = 8 ± 1e-6` but jumps to `-1.636657e-4` at `ym = 8`. The port copies this.
+**NEW-2. With numbers with derivatives, `Patera2005` ignores the integrator that it was made with.** `AbstractShortTermEncounter1DNumerical2DPOCMethod.compute(T, ...)` takes a new `FieldTrapezoidIntegrator` with at least 3 iterations instead (it does keep
+the limit of evaluations). The one of `new Patera2005()` has at least 5, so already the default gives something else: on `(40, 15, 1, 1, 39)`, 9.488273e-5 with `double`, which is right, and 1.813801e-51 with `Binary64`. The port copies this.
 
-**NEW-6. Hipparchus `FieldSimpsonIntegrator` throws `NullPointerException` when `minimalIterationCount == 1` and repeats stage 0 when `minimalIterationCount >= 2`.** For `minimalIterationCount == 1`, `doIntegrate()` calls `qtrap.stage(this, 1)` before `stage(0)` while `qtrap.s` is still `null`. For `minimalIterationCount >= 2`, `iterations` starts at 0 so the first loop step runs `stage(0)` a second time, taking 5 integrand evaluations instead of 3 on `f(x) = x` over `[0, 1]`. The port copies both.
+**NEW-3. `Patera2005` is wrong if the miss distance is about the combined radius and the errors are not much larger than these.** If both differ by 0.1 m or less, it replaces `(1 - exp(-q)) / q` by a series of five terms, whose last one is
+divided by 720 instead of 120, and does so for any `q`, the square of the distance along the edge of the disk in units of the errors, halved. For a radius and a miss distance of 10 m and equal errors of 15 m it gives 0.162977 instead of 0.163382 (0.163451 with 120), for 10 m
+0.247656 instead of 0.267120 (0.275000), for 8 m 0.168111 instead of 0.320777 (0.422770), and for 6 m it fails with "-1.561 out of [0, 1] range" instead of 0.373015 (with 120, the sum would be 2.96). This holds with and without derivatives. The port copies this.
 
-**NEW-7. `FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix` gives `NaN` derivatives for an isotropic projected covariance.** It computes eigenvalues from `sqrt(((sx2 - sy2) / 2)^2 + cross^2)`, which evaluates `sqrt(0)` when `sx2 == sy2` and `cross == 0`, producing `NaN` derivatives (`0 * Infinity`) that propagate into collision probability derivatives. With isotropic GCRF Cartesian covariances of `sigma = 50 m` (differentiated with respect to `sigma`), miss distance `20 m`, and combined radius `10 m`, `eigX = 5000.0` has derivative `NaN`, and `Chan1997` gives `P = 9.561924e-3` with `dP/dsigma = NaN` (finite difference `-3.654213e-4`). The port copies this.
+**NEW-4. `Alfano2005` divides the disk into at most 10,000 pairs of strips for numbers with derivatives, but 100,000 without.** On `(0, 0, 0.005, 50, 50)`, `double` gives 0.6826894897, which is right, and `Binary64` 0.6826894885. The port copies this.
 
-**NEW-8. `FieldShortTermEncounter2DDefinition.toEncounter()` discards the encounter frame type and TCA tolerance.** It delegates to the 5-argument `ShortTermEncounter2DDefinition` constructor, hardcoding `EncounterLOFType.DEFAULT` and `tcaTolerance = 1e-6`. Converting a `VALSECCHI` encounter silently changes its frame from `ValsecchiEncounterFrame` to `DefaultEncounterLOF`, and converting an encounter built with `dt = 5e-4 s` and `tcaTolerance = 1e-3 s` throws `OrekitException` (`DIFFERENT_TIME_OF_CLOSEST_APPROACH`). The port copies both.
+**NEW-5. The derivatives of Hipparchus' `Erf.erf(T)` and `Erf.erfc(T)` are zero at 0.** `Gamma.regularizedGammaP` returns a constant if the square of the argument is 0, so also for 1e-200; the slope there is 1.128379. That gives `Alfano2005` wrong derivatives where the
+second satellite is exactly one radius from the first along the longer axis: on `(10, ym, 25, 35, 8)`, the one by `ym` is -2.084409e-4 at `ym = 8 ± 1e-6`, but -1.636657e-4 at `ym = 8`. The port copies this.
+
+**NEW-6. Hipparchus' Simpson integrators fail with a minimum of one iteration.** `SimpsonIntegrator` with `minimalIterationCount = 1` gives 1/6 for the integral of x from 0 to 1, instead of 1/2, and 1/4 for that of x³ + 1, instead of 5/4: it asks for the second stage of the
+trapezoid rule before the first, which it needs. `FieldSimpsonIntegrator` throws a `NullPointerException` there. With a larger minimum both compute the first stage twice, five evaluations instead of three for x. The port has only the one with derivatives, and refuses that minimum.
+
+**NEW-7. `Laas2015` and `Chan1997` give a probability of 0 for certain collisions.** Both start from `exp(-d² / 2)`, where d is the miss distance in units of the errors, which is 0 for d above 38.6. On `(30, 20, 0.1, 0.2, 50)`, satellites 36 m apart with a combined
+radius of 50 m and errors of 0.1 m and 0.2 m, both return 0, `Laas2015` with a lower limit of 0 and an upper one of NaN, while `Alfano2005` and `Patera2005` return 1. This holds with and without derivatives. The port copies this.
+
+**NEW-8. Some methods throw an exception for certain collisions.** `ProbabilityOfCollision` and `FieldProbabilityOfCollision` accept nothing above 1, also if only rounding makes it larger: on `(1, 0, 1, 2, 90)`, `Laas2015` and `Alfano2005` fail with "1 out of [0, 1] range". The
+port copies this.
+
+**NEW-9. `FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix` gives `NaN` derivatives for an isotropic projected covariance.** It computes eigenvalues from `sqrt(((sx2 - sy2) / 2)^2 + cross^2)`, which evaluates `sqrt(0)` when `sx2 == sy2` and `cross == 0`, producing `NaN` derivatives (`0 * Infinity`) that propagate into collision probability derivatives. With isotropic GCRF Cartesian covariances of `sigma = 50 m` (differentiated with respect to `sigma`), miss distance `20 m`, and combined radius `10 m`, `eigX = 5000.0` has derivative `NaN`, and `Chan1997` gives `P = 9.561924e-3` with `dP/dsigma = NaN` (finite difference `-3.654213e-4`). The port copies this.
+
+**NEW-10. `FieldShortTermEncounter2DDefinition.toEncounter()` discards the encounter frame type and TCA tolerance.** It delegates to the 5-argument `ShortTermEncounter2DDefinition` constructor, hardcoding `EncounterLOFType.DEFAULT` and `tcaTolerance = 1e-6`. Converting a `VALSECCHI` encounter silently changes its frame from `ValsecchiEncounterFrame` to `DefaultEncounterLOF`, and converting an encounter built with `dt = 5e-4 s` and `tcaTolerance = 1e-3 s` throws `OrekitException` (`DIFFERENT_TIME_OF_CLOSEST_APPROACH`). The port copies both.
 
 **NEW-9. `FieldCWNaturalCircumnavigation` drops the inclination derivative at zero inclination.** `computeChaserOrbit` skips rotating the injection velocity around V-bar and dividing by `cos(inclination)` whenever `inclination.getReal() == 0.0`, losing `d(velocity)/d(inclination)` even when `inclination` carries a non-zero derivative. For a circular target at `a = 7000 km` and `distanceAlongVBar = 500 m`, `d(vz)/di` in QSW is `0.269503513 m/s/rad` at `i = ±1e-6 rad`, but jumps to `0` at `i = 0`. The port copies this.
 

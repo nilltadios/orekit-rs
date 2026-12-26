@@ -1,4 +1,4 @@
-//! C interface for Piece 4: field relative motion maneuvers, forced motions, maneuver computer,
+//! C interface for relative motion with derivatives: maneuvers, forced motions, maneuver computer,
 //! and natural circumnavigation (`FieldAbstractRelativeManeuver`, `FieldClohessyWiltshireManeuver`,
 //! `FieldYamanakaAnkersenManeuver`, `FieldRelativeManeuverComputer`, `FieldCWTheory`,
 //! `FieldYATheory`, `FieldCircularMotion`, `FieldLinearMotion`, `FieldTearDropMotion`,
@@ -48,7 +48,7 @@ const NAT_OUT_INTS: usize = 5;
 const NAT_OUT_DATES: usize = 2;
 const NAT_RESULTS: usize = 27;
 
-/// Sizes of inputs and results for the Piece 4 field relative-maneuver FFI functions.
+/// Sizes of inputs and results of the functions below.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_field_relative_maneuver_count(what: i32) -> usize {
     match what {
@@ -176,10 +176,9 @@ fn put_stamped_nan<T: Row>(date_slot: &mut [i64; 2], r: &mut Results<'_>) {
 }
 
 /// Writes 17 field scalars for an orbit: date shift, stored `mu`, 6 stored elements, and PV+acc (9).
-fn put_orbit<T: Row>(o: &FieldOrbit<T>, set_slot: &mut i32, angle_slot: &mut i32, date_slot: &mut [i64; 2], r: &mut Results<'_>) {
+fn put_orbit<T: Row>(o: &FieldOrbit<T>, ids: &mut [i32], date_slot: &mut [i64; 2], r: &mut Results<'_>) {
     let (s, a) = vars_ids(o.variables);
-    *set_slot = s;
-    *angle_slot = a;
+    ids.copy_from_slice(&[s, a]);
     *date_slot = date_parts(o.at.date);
     r.put(field_shift(&o.at));
     r.put(o.mu);
@@ -193,9 +192,8 @@ fn put_orbit<T: Row>(o: &FieldOrbit<T>, set_slot: &mut i32, angle_slot: &mut i32
     }
 }
 
-fn put_orbit_nan<T: Row>(set_slot: &mut i32, angle_slot: &mut i32, date_slot: &mut [i64; 2], r: &mut Results<'_>) {
-    *set_slot = -1;
-    *angle_slot = -1;
+fn put_orbit_nan<T: Row>(ids: &mut [i32], date_slot: &mut [i64; 2], r: &mut Results<'_>) {
+    ids.fill(-1);
     *date_slot = [0, 0];
     r.nothing::<T>(17);
 }
@@ -361,7 +359,7 @@ pub unsafe extern "C" fn orekit_rs_field_relative_maneuver(
                 for c in updated.place.position.0 { r.put(c); }
                 for c in updated.place.velocity.0 { r.put(c); }
                 put_stamped(prov.initial_chaser_lof(), &mut od[0], &mut r);
-                put_orbit(prov.target_orbit(), &mut oi[3], &mut oi[4], &mut od[1], &mut r);
+                put_orbit(prov.target_orbit(), &mut oi[3..=4], &mut od[1], &mut r);
 
                 if let Some(after) = after_state {
                     if let Some(ex) = prov.extract_chaser_pvt(&after) {
@@ -574,9 +572,9 @@ pub unsafe extern "C" fn orekit_rs_field_maneuver_computer(
 
             // Always inspect provider's stored target orbit after forcedManeuvers (checks FieldYATheory side effect)
             if let Some(prov) = prov_opt.as_ref() {
-                put_orbit(prov.target_orbit(), &mut oi[2], &mut oi[3], &mut od[0], &mut r);
+                put_orbit(prov.target_orbit(), &mut oi[2..=3], &mut od[0], &mut r);
             } else {
-                put_orbit_nan::<T>(&mut oi[2], &mut oi[3], &mut od[0], &mut r);
+                put_orbit_nan::<T>(&mut oi[2..=3], &mut od[0], &mut r);
             }
 
             if let Some(mut mans) = mans_opt {
@@ -694,7 +692,7 @@ pub unsafe extern "C" fn orekit_rs_field_natural_circumnavigation(
             if let Some(nat) = nat_opt {
                 oi[0] = 1;
                 oi[3] = p[5];
-                put_orbit(nat.chaser_orbit(), &mut oi[1], &mut oi[2], &mut od[0], &mut r);
+                put_orbit(nat.chaser_orbit(), &mut oi[1..=2], &mut od[0], &mut r);
                 let rel_opt = lof_of(p[1]).and_then(|out_lof| nat.chaser_relative_pv(out_lof));
                 if let Some(rel) = rel_opt {
                     oi[4] = 1;

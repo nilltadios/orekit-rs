@@ -17,6 +17,7 @@ use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
+use std::sync::Arc;
 
 mod analytical;
 mod attitudes;
@@ -42,6 +43,7 @@ mod field_collision;
 mod field_coordinates;
 mod field_orbits;
 mod field_relative;
+mod field_relative_maneuver;
 mod field_samples;
 mod field_dates;
 mod field_interpolation;
@@ -55,6 +57,7 @@ mod generation;
 mod gnss;
 mod maneuvers;
 mod matrices;
+mod mean_events;
 mod names;
 mod measurements;
 mod gnss_attitudes;
@@ -66,6 +69,7 @@ mod ground;
 mod guidance;
 mod interpolation;
 mod partials;
+mod random;
 mod utilities;
 mod relative;
 mod shapes;
@@ -80,7 +84,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 60;
+pub const ABI_VERSION: i32 = 65;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -95,7 +99,7 @@ pub unsafe extern "C" fn orekit_rs_math1(op: i32, n: usize, x: *const f64, out: 
         6 => fast::exp, 7 => fast::log, 8 => fast::log10, 9 => fast::cbrt, 10 => fast::to_radians,
         11 => fast::to_degrees, 12 => |x| fast::sin_cos(x).0, 13 => |x| fast::sin_cos(x).1,
         14 => fast::rint, 15 => f64::floor, 16 => f64::ceil,
-        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh, 23 => |x| fast::round(x) as f64,
+        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh, 24 => fast::log1p, 23 => |x| fast::round(x) as f64,
         // four at a time
         21 | 22 => |x| x,
         _ => return 1,
@@ -579,6 +583,28 @@ pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements:
     propagate_kepler(&orbits, mu, dates, unsafe { slice::from_raw_parts_mut(out, n * m) }, threads.max(1) as usize);
 }
 
+fn gravity_file(format: i32, text: &[u8], degree: usize, order: usize) -> Result<GravityFile, String> {
+    let formats = [GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
+    if format == 0 { return GravityFile::parse(text, degree, order); }
+    formats.get(format as usize - 1).ok_or("unknown format".into()).and_then(|f| GravityFile::parse_as(*f, text, degree, order))
+}
+
+/// Reads a gravity field file, `format` as below, to keep its coefficients without normalization and how they change with time. Null after an error, which is copied to `message`.
+/// # Safety
+/// `text` must point to `len` bytes and `message` to `room`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_varying_gravity_new(format: i32, text: *const u8, len: usize, degree: usize, order: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Arc<GravityFile> {
+    match gravity_file(format, unsafe { slice::from_raw_parts(text, len) }, degree, order).and_then(GravityFile::plain) {
+        Ok(file) => Box::into_raw(Box::new(Arc::new(file))),
+        Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
+    }
+}
+
+/// # Safety
+/// `file` must come from `orekit_rs_varying_gravity_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_varying_gravity_free(file: *mut Arc<GravityFile>) { drop(unsafe { Box::from_raw(file) }); }
+
 /// Reads a gravity field file; `format` is 0: ICGEM, 1: SHM, 2: GRGS, 3: EGM, 4: EGM with the constants of WGS 84, 5: SHA. `size` holds the wanted degree and order and gets those found; `constants` gets
 /// the reference radius and mu; `cs` gets (C, S) at `date`, by order and then degree from max(2, order), and must have
 /// room for the wanted size. Returns 0, or 1 after an error, which is copied to `message`.
@@ -591,9 +617,7 @@ pub unsafe extern "C" fn orekit_rs_gravity_read(format: i32, text: *const u8, le
     let (text, size, constants) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts_mut(size, 2), slice::from_raw_parts_mut(constants, 2)) };
     let cs = unsafe { slice::from_raw_parts_mut(cs, 2 * (size[0] as usize + 1) * (size[1] as usize + 1)) };
     let (degree, order) = (size[0] as usize, size[1] as usize);
-    let formats = [GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
-    let file = match format { 0 => GravityFile::parse(text, degree, order), n => formats.get(n as usize - 1).ok_or("unknown format".into()).and_then(|f| GravityFile::parse_as(*f, text, degree, order)) };
-    let (file, at) = match file.and_then(|f| { let at = f.at(*date)?; Ok((f, at)) }) {
+    let (file, at) = match gravity_file(format, text, degree, order).and_then(|f| { let at = f.at(*date)?; Ok((f, at)) }) {
         Ok(read) => read,
         Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); return 1; }
     };

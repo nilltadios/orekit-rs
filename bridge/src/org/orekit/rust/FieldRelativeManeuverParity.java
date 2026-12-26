@@ -29,7 +29,7 @@ import org.orekit.utils.*;
 import static java.lang.foreign.ValueLayout.*;
 
 /**
- * Compares Piece 4 field relative motion maneuvers, forced trajectories, maneuver computer, and
+ * Compares relative maneuvers with derivatives, forced trajectories, maneuver computer, and
  * natural circumnavigation against Orekit bit for bit across all {@link FieldKind}s, including
  * hyperbolic and exactly circular targets, signed zeros, equal dates, refused inputs, and all
  * stored fields (central attraction, exact dates, frames/LOFs, orbit types/elements, isp, vExhaust).
@@ -123,8 +123,17 @@ public final class FieldRelativeManeuverParity {
     }
 
     private static long[] dateParts(AbsoluteDate d) {
-        TimeOffset dt = d.accurateDurationFrom(AbsoluteDate.J2000_EPOCH);
-        return new long[] {dt.getSeconds(), dt.getAttoSeconds()};
+        return new long[] {d.getSeconds(), d.getAttoSeconds()};
+    }
+
+    /** Speed of the exhaust as Orekit stores it, without a way to ask for it. */
+    @SuppressWarnings("unchecked")
+    private static <T extends CalculusFieldElement<T>> T exhaust(FieldImpulseManeuver<T> m) {
+        try {
+            var field = FieldImpulseManeuver.class.getDeclaredField("vExhaust");
+            field.setAccessible(true);
+            return (T) field.get(m);
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 
     private static <T extends CalculusFieldElement<T>> T fieldShift(FieldAbsoluteDate<T> d) {
@@ -1021,7 +1030,7 @@ public final class FieldRelativeManeuverParity {
                             wantList.add(fieldShift(id));
                             putVec(wantList, im.getFieldImpulseProvider().getImpulse(null, true));
                             wantList.add(im.getIsp());
-                            wantList.add(im.getIsp().multiply(Constants.G0_STANDARD_GRAVITY));
+                            wantList.add(exhaust(im));
                         } else {
                             putNan(wantList, kind, 6);
                         }

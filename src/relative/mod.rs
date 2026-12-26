@@ -1,6 +1,7 @@
 //! Motion of a chaser close to a target in two-body motion, by Clohessy and Wiltshire for circular orbits of the target, and by Yamanaka and
 //! Ankersen for elliptic ones: where it goes, the velocities that take it from place to place, and manoeuvres.
 pub mod field;
+pub mod field_maneuver;
 mod paths;
 pub use paths::{coelliptic, football, in_frame, linear, Circle, TearDrop};
 

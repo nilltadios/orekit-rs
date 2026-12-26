@@ -56,7 +56,7 @@ public final class FieldTimeParity {
             a.linearCombination(a2, b2), a.linearCombination(a3, b3), a.linearCombination(a4, b4),
             a.linearCombination(p[0], a, p[1], b), a.linearCombination(p[0], a, p[1], b, p[2], c), a.linearCombination(p[0], a, p[1], b, p[2], c, p[3], d),
             a.linearCombination(Arrays.copyOf(p, 3), first),
-            a.square(), a.sqrt(), a.reciprocal(), kind.code == 0 ? zero.newInstance(p[0]).divide(a) : a.reciprocal().multiply(p[0]), a.cbrt(), a.rootN(n), a.rootN(2), a.rootN(3), a.exp(), a.log(), a.log10(),
+            a.square(), a.sqrt(), a.reciprocal(), kind.code == 0 ? zero.newInstance(p[0]).divide(a) : a.reciprocal().multiply(p[0]), a.cbrt(), a.rootN(n), a.rootN(2), a.rootN(3), a.exp(), a.log(), a.log10(), a.log1p(),
             a.sin(), a.cos(), sc.sin(), sc.cos(), a.tan(), a.asin(), a.acos(), a.atan(), a.atan2(b), a.sinh(), a.cosh(), sch.sinh(), sch.cosh(), a.tanh(), a.asinh(),
             a.pow(p[1]), a.pow(n), a.pow(b), kind.power(p[2], a), a.hypot(b), a.remainder(b), a.remainder(p[0]),
             a.copySign(b), a.copySign(p[0]), a.scalb(n), a.abs(), a.toDegrees(), a.toRadians(),

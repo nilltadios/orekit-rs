@@ -103,7 +103,7 @@ public final class SeveralEstimationParity {
     /** All that take part in measurements: the world of each satellite, which have all but the satellites in common. */
     static List<World> worlds(int n, OneAxisEllipsoid earth, List<GeodeticPoint> points, List<List<Moving>> moves, List<CartesianOrbit> orbits) {
         var one = new World(earth, points, moves, orbits);
-        return IntStream.range(0, n).mapToObj(k -> k == 0 ? one : new World(new ObservableSatellite(k), one.stations(), one.moves(), one.others(), one.ambiguities())).toList();
+        return IntStream.range(0, n).mapToObj(k -> k == 0 ? one : new World(new ObservableSatellite(k), one.stations(), one.moves(), one.others(), one.ambiguities(), null)).toList();
     }
 
     /** A measurement between two satellites that are looked for. */

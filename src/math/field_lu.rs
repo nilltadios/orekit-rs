@@ -51,3 +51,20 @@ impl<T: Scalar, const N: usize> FieldLu<T, N> {
         from_fn(|i| from_fn(|j| columns[j][i]))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::gradient::Gradient;
+
+    /// The numbers are those of Hipparchus. The matrices of the methods for collisions are diagonal, so their rows are never exchanged.
+    #[test]
+    fn the_sign_of_a_determinant_after_exchanged_rows() {
+        let v = [[0.1, 0.7, -0.3], [0.9, 0.2, 0.4], [-0.5, 1.1, 0.6]];
+        let m: [[Gradient<1>; 3]; 3] = from_fn(|i| from_fn(|j| Gradient { v: v[i][j], d: [0.1 * (i as f64 + 1.0) - 0.03 * j as f64] }));
+        for (rows, sign) in [([0, 1, 2], -1.0), ([1, 0, 2], 1.0), ([1, 2, 0], -1.0)] {
+            let d = FieldLu::new(rows.map(|i| m[i])).unwrap().determinant();
+            assert_eq!((d.v, d.d[0]), (sign * 0.877, sign * 0.39799999999999996), "{rows:?}");
+        }
+    }
+}

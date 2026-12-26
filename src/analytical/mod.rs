@@ -183,7 +183,7 @@ mod tests {
     fn osculating_orbits_come_back_from_the_mean_elements_of_every_theory() {
         let utc = utc();
         let c = (0..7).map(|n| (0..=n).map(|m| if m == 0 && n > 1 { EARTH.c[n - 2] } else { 0.0 }).collect::<Vec<_>>()).collect::<Vec<_>>();
-        let field = Harmonics { mu: EARTH.mu, radius: EARTH.radius, degree: 6, order: 0, s: c.iter().map(|c| vec![0.0; c.len()]).collect(), c };
+        let field = Harmonics { mu: EARTH.mu, radius: EARTH.radius, degree: 6, order: 0, s: c.iter().map(|c| vec![0.0; c.len()]).collect(), c, varying: None };
         let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
         let orbit = Orbit::new(Variables::Keplerian(Anomaly::True), [7.4e6, 0.01, 1.2, 0.4, 1.1, 0.3], EARTH.mu).unwrap();
         for theory in [Theory::BrouwerLyddane(EARTH), Theory::EcksteinHechler(EARTH), Theory::Sgp4(&utc), Theory::Dsst(forces)] {

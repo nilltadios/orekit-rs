@@ -14,7 +14,6 @@ import org.orekit.errors.*;
 import org.orekit.estimation.measurements.*;
 import org.orekit.estimation.sequential.*;
 import org.orekit.frames.*;
-import org.orekit.models.earth.atmosphere.HarrisPriester;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.conversion.*;
@@ -262,14 +261,14 @@ public final class MeanEstimationParity {
         // these tables of Hipparchus break if several threads fill them, see F93
         for (int v = 0; v <= 100; v++) for (int w = 0; w <= 100; w++) PolynomialsUtils.createJacobiPolynomial(1, v, w);
         long failures = 0;
-        try (RustContext ctx = new RustContext(data);
+        try (RustContext ctx = new RustContext(data); RustWeather weather = new RustWeather(ctx, Setup.weather(data));
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400))) {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, new Frame(GCRF, new ExactEarth(false), "exact ITRF"));
             Moving.open(data, earth, date.shiftedBy(-60 * 86400), date.shiftedBy(60 * 86400));
-            var world = new MeanElementsParity.World(date, earth.getBodyFrame(), earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);
+            var world = MeanElementsParity.World.of(date, earth, planets, weather);
             for (String title : List.of("zonal 6", "tesseral 4x4", "sunlight", "all 6x6", "extended: zonal 6", "extended: J2 squared", "extended: tesseral 4x4", "extended: Moon", "extended: all 6x6",
                 "extended: sunlight", "extended: Harris-Priester drag", "sunlight with parameters", "extended: zonal 6 with parameters", "extended: sunlight with parameters",
-                "extended: Harris-Priester drag with parameters", "extended: all 6x6 with parameters",
+                "extended: Harris-Priester drag with parameters", "extended: NRLMSISE-00 drag with parameters", "extended: all 6x6 with parameters",
                 "zonal 6 of other attraction", "extended: zonal 6 of other attraction with parameters", "extended: tesseral 4x4 of other attraction with parameters", "extended: all 4x4 of other attraction with parameters")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::contains)) continue;
                 compared = true;

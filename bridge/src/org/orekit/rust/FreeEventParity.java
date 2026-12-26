@@ -47,7 +47,8 @@ public final class FreeEventParity {
         }
     }
 
-    /** How often Orekit would never have returned. */
+    static final int ZERO_LIMIT = 2000;
+    /** How often a detector reached this limit in Orekit. */
     static final AtomicInteger waiting = new AtomicInteger();
 
     /**
@@ -61,7 +62,7 @@ public final class FreeEventParity {
             @Override public double value(SpacecraftState s) {
                 double g = inner.value(s);
                 zeros[0] = g == 0 ? zeros[0] + 1 : 0;
-                if (zeros[0] < 2000) return g;
+                if (zeros[0] < ZERO_LIMIT) return g;
                 waiting.incrementAndGet();
                 throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "a search without end");
             }
@@ -158,7 +159,7 @@ public final class FreeEventParity {
                     c.prepare(p);
                     for (int k = 0; k < watches.size(); k++) p.addEventDetector(watches.get(k).java(k, log, stopped));
                     p.getMultiplexer().add(x -> last[0] = x.getCurrentState());
-                }, () -> wanted.known(() -> RustFreeMotion.propagate(w.ctx, t.set(), motion, job, dates, scene, watches.stream().map(x -> x.asked.rust()).toList(), wanted.mode(), wanted.codes())), () -> {
+                }, () -> wanted.known(() -> RustFreeMotion.propagateLimited(w.ctx, t.set(), motion, job, dates, scene, watches.stream().map(x -> x.asked.rust()).toList(), ZERO_LIMIT, wanted.mode(), wanted.codes())), () -> {
                     if (stopped[0]) log.add(new Event(0, log.getLast().detector(), last[0].getDate(), Change.STOPPED));
                     return flat(log, job.start());
                 }, x -> flat(x.events(), job.start()), dates, wanted.mode(), wanted.names());
@@ -191,7 +192,7 @@ public final class FreeEventParity {
                     ThreeBodyParity.compare("events " + FreeManeuverParity.PLACES[place], FreeMotionParity.run(cases));
                     System.out.printf("     %,d propagations, %,d events, %,d stopped, %,d fail in Orekit%n", count[0], count[1], count[2], count[3]);
                 }
-                System.out.println(waiting + " searches that Orekit never ends, which the port refuses");
+                System.out.println(waiting + " searches reached the consecutive zero limit in Orekit");
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
                     + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often");
             }

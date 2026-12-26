@@ -46,16 +46,28 @@ pub struct Pattern {
 
 /// Variations (m) by zenith or nadir angle, and by azimuth if there is more than one row. Angles in radians.
 #[derive(Clone, Debug)]
-struct Variations { start: f64, step: f64, azimuth_step: f64, columns: usize, values: Vec<f64> }
+pub struct Variations { start: f64, step: f64, azimuth_step: f64, columns: usize, values: Vec<f64> }
 
 #[derive(Clone, Debug, Default)]
 pub struct AntennaFile { pub antennas: Vec<Antenna> }
 
 impl Pattern {
-    /// Correction (m) of the distance to a source in some direction, in the frame of the antenna. None if the direction is zero or the
-    /// pattern has a single angle.
-    pub fn variation(&self, direction: Vector3) -> Option<f64> {
-        let v = &self.variations;
+    /// See [`Variations::at`].
+    pub fn variation(&self, direction: Vector3) -> Option<f64> { self.variations.at(direction) }
+
+    pub fn variations(&self) -> &Variations { &self.variations }
+}
+
+impl Variations {
+    /// The same for all azimuths: `values` at the angle `start` from the z axis and then after each `step`.
+    pub fn by_angle(start: f64, step: f64, values: Vec<f64>) -> Self { Self { start, step, azimuth_step: f64::NAN, columns: values.len(), values } }
+
+    /// With such a row of `columns` values for the azimuth 0 and then after each `azimuth_step`, counted from the x axis to the y axis, up to the full turn.
+    pub fn by_direction(start: f64, step: f64, azimuth_step: f64, columns: usize, values: Vec<f64>) -> Self { Self { start, step, azimuth_step, columns, values } }
+
+    /// Correction (m) of the distance to a source in some direction, in the frame of the antenna, which is east, north and up for a receiver. None if the direction is zero or there is a single angle.
+    pub fn at(&self, direction: Vector3) -> Option<f64> {
+        let v = self;
         // all zero
         if v.values.is_empty() { return Some(0.0); }
         if direction.norm() == 0.0 { return None; }

@@ -213,6 +213,13 @@ public final class FreeManeuverParity {
             Vector3D direction = ManeuverParity.vector(r);
             AttitudeProvider override = r.nextBoolean() ? null : law(w, r, laws);
             var cost = r.nextInt(3) > 0 ? Control3DVectorCostType.TWO_NORM : Control3DVectorCostType.values()[r.nextInt(4)];
+            // an engine without thrust, in axes that a motion straight up or down does not have: Orekit fails all the same
+            if (k == 0 && i % 2 == 0 && laws.orekit().isPseudoInertial() && !starts(new LofOffset(laws.orekit(), LOFType.TNW), t)) {
+                override = new LofOffset(laws.orekit(), LOFType.TNW);
+                thrust = 0;
+                from = start.shiftedBy(-10);
+                duration = 20;
+            }
             all.add(engine(from, duration, thrust, isp, direction, override, common, laws, cost));
         }
         for (int k = 0; k < impulses; k++) {
@@ -240,16 +247,20 @@ public final class FreeManeuverParity {
         AttitudeProvider common = law(w, r, laws);
         // Orekit asks for the attitude of the satellite at the start even if nothing needs it, and refuses a motion straight up or down in local axes, or one over a pole (F43);
         // the port is not told that attitude
+        if (starts(common, t)) return common;
+        w.straight.incrementAndGet();
+        return new FrameAlignedProvider(laws.orekit());
+    }
+
+    /** Whether a law has a value at the start. */
+    static boolean starts(AttitudeProvider law, Trip t) {
         AbsoluteDate start = t.job().start();
         PVCoordinates pv = t.job().pv();
         try {
             for (Vector3D a : List.of(Vector3D.ZERO, new Vector3D(1e-3, 2e-3, 3e-3)))
-                common.getAttitude(new AbsolutePVCoordinates(t.frame().orekit(), start, new PVCoordinates(pv.getPosition(), pv.getVelocity(), a)), start, t.frame().orekit());
-        } catch (MathRuntimeException | org.orekit.errors.OrekitException e) {
-            w.straight.incrementAndGet();
-            return new FrameAlignedProvider(laws.orekit());
-        }
-        return common;
+                law.getAttitude(new AbsolutePVCoordinates(t.frame().orekit(), start, new PVCoordinates(pv.getPosition(), pv.getVelocity(), a)), start, t.frame().orekit());
+        } catch (MathRuntimeException | org.orekit.errors.OrekitException e) { return false; }
+        return true;
     }
 
     /** The same motion with an attitude and manoeuvres. */

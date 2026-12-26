@@ -235,7 +235,7 @@ public final class EffectsParity {
         TimeScale utc = TimeScalesFactory.getUTC();
         EventParity.epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, utc);
         try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
-            Set.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
+            java.util.EnumSet.allOf(RustEphemeris.Body.class), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
             for (Kind kind : Kind.values()) {
                 if (!kind.name().startsWith(only)) continue;
                 Count n = new Count();

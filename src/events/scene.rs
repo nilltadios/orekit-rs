@@ -128,6 +128,25 @@ pub enum Object {
     Other(usize),
 }
 
+/// A position that can be differentiated by date (ExtendedPositionProvider).
+#[derive(Clone, Copy, Debug)]
+pub enum Provider { Body(Body), Station(Station) }
+
+impl Provider {
+    /// The field version of OneAxisEllipsoid.transform multiplies by a reciprocal.
+    pub fn station(earth: &Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
+        use crate::math::fast::sin_cos;
+        let g = crate::ellipsoid::Geodetic::normalized(latitude, longitude, altitude);
+        let ((sl, cl), (sp, cp)) = (sin_cos(g.longitude), sin_cos(g.latitude));
+        let e2 = earth.flattening * (2.0 - earth.flattening);
+        let n = (1.0 / (1.0 - sp * sp * e2).sqrt()) * earth.radius;
+        let r = (n + altitude) * cp;
+        let ratio = 1.0 - earth.flattening;
+        let offset = -Vector3::new(r * cl, r * sl, sp * (altitude + n * (ratio * ratio)));
+        Self::Station(Station { offset, rotation: Station::at(earth, &g).rotation })
+    }
+}
+
 /// The world in which satellites move.
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
@@ -352,6 +371,29 @@ impl<'a> View<'a> {
         }
     }
 
+    /// Position differentiated by date. The usual velocities do not have the rounding of field positions.
+    pub fn moving(&self, object: &Provider) -> [Dual; 3] {
+        let turn = match self.own {
+            Frame::Gcrf => None,
+            Frame::Teme => Some(crate::frames::turning_to_teme(self.date)),
+            _ => return [Dual::constant(self.fail()); 3],
+        };
+        match object {
+            Provider::Body(b) => {
+                let Some(e) = self.scene.ephemeris else { return [Dual::constant(self.fail()); 3] };
+                let p = e.differentiated(*b, Moment::new(self.date));
+                turn.map_or(p, |q| q.apply(p))
+            }
+            Provider::Station(station) => {
+                let earth = self.scene.earth.turning_to_itrf(false, self.date);
+                let q = earth.then(DualRotation::constant(station.rotation));
+                let t = earth.revert().apply(geodetic::dual(station.offset, Vector3::ZERO));
+                let back = q.revert();
+                turn.map_or(back, |r| back.then(r)).apply(q.apply(t).map(|x| -x))
+            }
+        }
+    }
+
     pub fn object_motion(&self, object: &Object, frame: Frame) -> (Vector3, Vector3) {
         let to = self.frame(frame);
         let from_gcrf = || self.sky.motion(self.scene, Frame::Gcrf, to);
@@ -409,6 +451,28 @@ impl<'a> View<'a> {
     pub fn earth_fixed(&self) -> [Dual; 3] {
         let (p, v) = self.at.motion();
         self.itrf().apply(geodetic::dual(p, v))
+    }
+
+    /// Rate of the axes of the station, expressed in the inertial frame.
+    pub fn station_rate(&self, station: &Station) -> f64 {
+        let back = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(station)).inverse();
+        back.then(&self.sky.motion(self.scene, Frame::Gcrf, self.own)).spin.rate.norm()
+    }
+
+    /// Semi-major axis and eccentricity as given by the orbit itself.
+    pub fn shape(&self) -> (f64, f64) {
+        if let Some(whole) = self.whole {
+            return whole.shape().map_or_else(|| (self.fail(), self.fail()), |[a, e, _]| (a, e));
+        }
+        if let Some(k) = self.at.orbit { return (k.a, k.e); }
+        let (p, v, a) = (self.at.p, self.at.v, self.a());
+        let mu_a = self.mu * a;
+        let e = if a > 0.0 {
+            let es = p.dot(v) / mu_a.sqrt();
+            let ec = p.norm() * v.norm_sq() / self.mu - 1.0;
+            (ec * ec + es * es).sqrt()
+        } else { (1.0 - p.cross(v).norm_sq() / mu_a).sqrt() };
+        (a, e)
     }
 
     /// Semi-major axis (m).

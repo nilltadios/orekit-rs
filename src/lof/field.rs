@@ -4,6 +4,7 @@ use super::{Axes, Lof};
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, Triple};
 use crate::math::scalar::{Derivative2, Scalar};
 use crate::math::{Convention, Vector3};
+use std::any::TypeId;
 use std::array::from_fn;
 
 /// A rigid frame transform with translation, velocity, acceleration, rotation, rotation rate and rotation acceleration,
@@ -23,16 +24,8 @@ impl<T: Scalar> FieldTransform<T> {
     /// `FieldKinematicTransform.of(field, KinematicTransform.getIdentity())`.
     pub const PLAIN_IDENTITY: Self = Self { place: FieldPlace::ZERO, turn: FieldTurn::IDENTITY, identity: false };
 
-    pub fn from_translation(translation: Triple<T>) -> Self {
-        Self { place: FieldPlace { position: translation, velocity: Triple::ZERO, acceleration: Triple::ZERO }, turn: FieldTurn::IDENTITY, identity: false }
-    }
-
     pub fn from_place(place: FieldPlace<T>) -> Self {
         Self { place, turn: FieldTurn::IDENTITY, identity: false }
-    }
-
-    pub fn from_rotation(rotation: FieldRotation<T>) -> Self {
-        Self { place: FieldPlace::ZERO, turn: FieldTurn::still(rotation), identity: false }
     }
 
     pub fn from_translation_rotation(translation: Triple<T>, rotation: FieldRotation<T>) -> Self {
@@ -193,10 +186,16 @@ pub(crate) fn same_frame_place<T: Scalar>(pv: FieldPlace<T>, has_zero_field: boo
     }
 }
 
-/// East direction for `LOFType.ENU` and `LOFType.NED`.
-fn east<T: Scalar>(pv: FieldPlace<T>) -> Triple<T> {
+/// Whether Orekit's `equals` takes numbers for zero: with all their derivatives. For `Binary64` a zero with a sign is another number.
+fn are_zero<T: Scalar>(numbers: &[T]) -> bool {
+    let signed = TypeId::of::<T>() == TypeId::of::<f64>();
+    numbers.iter().all(|x| x.is_zero() && !(signed && x.value().is_sign_negative()))
+}
+
+/// East direction for `LOFType.ENU` and `LOFType.NED`: along y above a pole, if the satellite stays there.
+fn east<T: Scalar>(pv: FieldPlace<T>, above_pole: bool) -> Triple<T> {
     let [px, py, _] = pv.position.0;
-    if px.is_zero() && py.is_zero() {
+    if above_pole {
         Triple::fixed(Vector3::PLUS_J)
     } else {
         Triple([-py, px, T::ZERO])
@@ -221,6 +220,11 @@ impl Lof {
     /// Rotation from the inertial frame of `pv` to this local orbital frame, matching `LOFType.rotationFromInertial(Field, FieldPVCoordinates)`.
     /// `None` if the defining vectors are zero or collinear.
     pub fn field_rotation<T: Scalar>(self, pv: FieldPlace<T>) -> Option<FieldRotation<T>> {
+        let [px, py, _] = pv.position.0;
+        self.rotation_at(pv, px.is_zero() && py.is_zero())
+    }
+
+    fn rotation_at<T: Scalar>(self, pv: FieldPlace<T>, above_pole: bool) -> Option<FieldRotation<T>> {
         let plus_i = || Triple::fixed(Vector3::PLUS_I);
         let plus_j = || Triple::fixed(Vector3::PLUS_J);
         let plus_k = || Triple::fixed(Vector3::PLUS_K);
@@ -236,24 +240,9 @@ impl Lof {
                 FieldRotation::aligning([Triple([-m.0[1], m.0[0], T::ZERO]), m], [plus_i(), plus_k()])
             }
             Axes::Ntw => FieldRotation::aligning([pv.velocity, pv.momentum()], [plus_j(), plus_k()]),
-            Axes::Enu => FieldRotation::aligning([pv.position, east(pv)], [plus_k(), plus_i()]),
-            Axes::Ned => FieldRotation::aligning([pv.position, east(pv)], [minus_k(), plus_j()]),
+            Axes::Enu => FieldRotation::aligning([pv.position, east(pv, above_pole)], [plus_k(), plus_i()]),
+            Axes::Ned => FieldRotation::aligning([pv.position, east(pv, above_pole)], [minus_k(), plus_j()]),
         }
-    }
-
-    /// Rotation from this local orbital frame to the inertial frame, matching `LOFType.rotationToInertial`.
-    pub fn field_rotation_to_inertial<T: Scalar>(self, pv: FieldPlace<T>) -> Option<FieldRotation<T>> {
-        self.field_rotation(pv).map(FieldRotation::revert)
-    }
-
-    /// Rotation from `self` to `other`, matching `LOF.rotationFromLOFInToLOFOut(field, self, other, date, pv)`.
-    pub fn field_rotation_to<T: Scalar>(self, other: Self, pv: FieldPlace<T>) -> Option<FieldRotation<T>> {
-        if self == other {
-            return Some(FieldRotation::IDENTITY);
-        }
-        let to_inertial = self.field_rotation_to_inertial(pv)?;
-        let inertial_to_other = other.field_rotation(pv)?;
-        Some(to_inertial.compose(inertial_to_other, Convention::FrameTransform))
     }
 
     /// Transform from the inertial frame of `pv` to this local orbital frame, matching `LOF.transformFromInertial(date, pv)`.
@@ -263,7 +252,7 @@ impl Lof {
         if self.inertial || self.axes == Axes::Eqw {
             return Some(FieldTransform::from_translation_rotation(-pv.position, self.field_rotation(pv)?));
         }
-        if pv.acceleration.0.iter().all(|c| c.is_zero()) {
+        if are_zero(&pv.acceleration.0) {
             let translation = FieldTransform::from_place(-pv);
             let r = self.field_rotation(pv)?;
             let momentum = pv.momentum();
@@ -272,7 +261,8 @@ impl Lof {
             return Some(translation.compose(rotation));
         }
         let fud2_pv: FieldPlace<Derivative2<T::Part>> = map_place_part(pv).accelerating();
-        let fud2_rot = self.field_rotation(fud2_pv)?;
+        let above_pole = [pv.position, pv.velocity, pv.acceleration].iter().all(|v| are_zero(&v.0[..2]));
+        let fud2_rot = self.rotation_at(fud2_pv, above_pole)?;
         let turn: FieldTurn<T> = map_turn_whole(FieldTurn::from(fud2_rot));
         Some(FieldTransform::from_place(-pv).compose(FieldTransform::from_turn(turn)))
     }

@@ -168,7 +168,7 @@ pub fn waypoints_in_lof<T: Scalar>(
 }
 
 /// Circular forced relative motion in `QSW`, matching Orekit's `FieldCircularMotion`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct FieldCircularMotion<T> {
     pub start_date: FieldEpoch<T>,
     pub center_offset: Triple<T>,
@@ -290,7 +290,7 @@ impl<T: Scalar> FieldCircularMotion<T> {
 }
 
 /// Linear forced relative motion, matching Orekit's `FieldLinearMotion`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct FieldLinearMotion<T> {
     pub initial_pvt: StampedPlace<T>,
     pub number_of_points: i32,
@@ -340,7 +340,7 @@ impl<T: Scalar> FieldLinearMotion<T> {
 }
 
 /// Teardrop forced relative motion in `QSW`, matching Orekit's `FieldTearDropMotion`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct FieldTearDropMotion<T> {
     pub target_mean_motion: T,
     pub turn_around_distance: T,
@@ -672,7 +672,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
 
 /// Impulsive maneuver in an inertial frame, matching the output of
 /// `FieldRelativeManeuverComputer.convertToImpulseManeuver` (`FieldImpulseManeuver`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct FieldInertialImpulse<T> {
     pub date: FieldEpoch<T>,
     pub delta_v: Triple<T>,

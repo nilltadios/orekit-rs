@@ -75,8 +75,8 @@ public final class RustFreeMotion {
     public static final class Lost extends RuntimeException { Lost(String message) { super(message); } }
 
     private static final BodyFrame GCRF = new BodyFrame(Center.EARTH, Axes.ICRF);
-    private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_free_propagate",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_free_propagate_limited",
+        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle SHOOT = Native.bind("orekit_rs_free_shoot",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT));
 
@@ -97,6 +97,11 @@ public final class RustFreeMotion {
      */
     public static Result propagate(RustContext c, RustPropagation.Settings set, Motion motion, RustPropagation.Job job, List<AbsoluteDate> dates, RustEvents.Scene scene,
             List<RustEvents.Detector> detectors, Partials partials, int... parameters) {
+        return propagateLimited(c, set, motion, job, dates, scene, detectors, 0, partials, parameters);
+    }
+
+    static Result propagateLimited(RustContext c, RustPropagation.Settings set, Motion motion, RustPropagation.Job job, List<AbsoluteDate> dates, RustEvents.Scene scene,
+            List<RustEvents.Detector> detectors, long zeroLimit, Partials partials, int... parameters) {
         int width = 7 + switch (partials) { case NONE -> 0; case PARAMETERS -> 36 + 6 * parameters.length; case EPOCH -> 42; };
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(JAVA_DOUBLE, (dates.size() + 1L) * width + 8), free = arena.allocate(Motion.SIZE, 8), wanted = arena.allocate(4L * parameters.length + 4, 4);
@@ -106,7 +111,7 @@ public final class RustFreeMotion {
             MemorySegment watcher = scene == null ? MemorySegment.NULL : RustEvents.watcher(arena, scene, detectors), rows = arena.allocate(ADDRESS), count = arena.allocate(JAVA_LONG);
             List<RustEvents.Event> events = new ArrayList<>();
             RustPropagation.run(set, List.of(job), dates, (s, n, all, m, epochs, unused, calls) -> {
-                status[0] = (int) PROPAGATE.invokeExact(c.handle, s, free, all, partials.ordinal(), (long) parameters.length, wanted, m, epochs, out, watcher, rows, count);
+                status[0] = (int) PROPAGATE.invokeExact(c.handle, s, free, all, partials.ordinal(), (long) parameters.length, wanted, m, epochs, out, watcher, rows, count, zeroLimit);
                 if (rows.get(ADDRESS, 0).address() != 0) events.addAll(RustEvents.take(rows.get(ADDRESS, 0), count));
                 return 0;
             });

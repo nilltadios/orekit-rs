@@ -31,9 +31,6 @@ pub const DEFAULT_ZERO_THRESHOLD: f64 = 1e-15;
 /// `AbstractShortTermEncounter2DPOCMethod.DEFAULT_TCA_DIFFERENCE_TOLERANCE`.
 pub const DEFAULT_TCA_TOLERANCE: f64 = 1e-6;
 
-/// Attraction of the Earth in WGS84 (m^3/s^2), matching `Constants.WGS84_EARTH_MU`.
-const WGS84_EARTH_MU: f64 = 3.986004418e14;
-
 /// Transforms a 6x6 covariance matrix `C` by a 6x6 Jacobian `J`: `J * (C * J^T)`,
 /// matching Hipparchus `j.multiply(c.multiplyTransposed(j))`.
 pub fn transform_covariance<T: Scalar>(j: &[[T; 6]; 6], cov: &[[T; 6]; 6]) -> [[T; 6]; 6] {
@@ -86,11 +83,6 @@ impl<T: Scalar> FieldEncounterLof<T> {
         }
     }
 
-    /// Rotation from this encounter frame to the inertial frame.
-    pub fn rotation_to_inertial(&self, origin: FieldPlace<T>) -> Option<FieldRotation<T>> {
-        self.rotation_from_inertial(origin).map(FieldRotation::revert)
-    }
-
     /// Transform from the inertial frame to this encounter frame (quasi-inertial).
     pub fn transform_from_inertial(&self, origin: FieldPlace<T>) -> Option<FieldTransform<T>> {
         Some(FieldTransform::from_translation_rotation(-origin.position, self.rotation_from_inertial(origin)?))
@@ -114,6 +106,11 @@ impl<T: Scalar> FieldEncounterLof<T> {
         let to_inertial = self.transform_to_inertial(origin)?;
         let inertial_to_target = to.field_transform_from_inertial(origin)?;
         Some(to_inertial.compose(inertial_to_target))
+    }
+
+    /// The change from the inertial frame to this one at `origin`, without derivatives.
+    fn plain_transform(&self, origin: &Orbit) -> Option<Transform> {
+        plain_encounter_transform(self.plane, [self.other.position.plain(), self.other.velocity.plain()], origin)
     }
 
     /// Projects a 3x3 matrix expressed in this encounter frame onto the 2D collision plane: `P * (M * P^T)`.
@@ -220,8 +217,12 @@ impl<T: Scalar> FieldStateCovariance<T> {
     }
 
     /// Changes the covariance frame to an encounter frame, matching `FieldStateCovariance.changeCovarianceFrame(orbit, encounterFrame)`.
-    pub fn change_frame_to_encounter(&self, orbit: &FieldOrbit<T>, enc_out: FieldEncounterLof<T>) -> Option<Self> {
+    ///
+    /// Nothing changes if the covariance is already in this very frame, which the caller must say with `same`: Orekit asks whether both are
+    /// one object. To a frame that was only made from the same state, it converts the covariance, which rounds.
+    pub fn change_frame_to_encounter(&self, orbit: &FieldOrbit<T>, enc_out: FieldEncounterLof<T>, same: bool) -> Option<Self> {
         match self.frame {
+            FieldCovarianceFrame::Encounter(_) if same => Some(*self),
             FieldCovarianceFrame::Local(lof_in) => {
                 let jac = enc_out.transform_from_lof(lof_in, orbit.place()?)?.pv_jacobian();
                 Some(Self::in_encounter(transform_covariance(&jac, &self.matrix), self.epoch, enc_out))
@@ -324,15 +325,19 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// Creates an encounter definition from a parsed CCSDS Conjunction Data Message, lifting the states and RTN covariances
     /// to constant field elements and using `combined_radius`, matching `AbstractShortTermEncounter2DPOCMethod.compute(Cdm, T, double)`.
-    pub fn from_cdm(cdm: &Cdm, earth: &Earth, combined_radius: T, plane: Plane) -> Result<Self, &'static str> {
+    ///
+    /// `attractions` are those of the bodies that the message names as `ORBIT_CENTER` of its two objects (m^3/s^2), which Orekit takes
+    /// from the ephemerides of the planets. A message without such an entry means the Earth. The probabilities do not depend on it.
+    pub fn from_cdm(cdm: &Cdm, earth: &Earth, attractions: [f64; 2], combined_radius: T, plane: Plane) -> Result<Self, &'static str> {
         let tca = cdm.relative.date("TCA").ok_or("no time of closest approach")?;
         let conj = Conjunction::from_message(cdm, earth)?;
-        let make_orbit = |p: Place| -> Option<FieldOrbit<T>> {
-            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], WGS84_EARTH_MU)?;
+        let make_orbit = |i: usize| -> Option<FieldOrbit<T>> {
+            let p = conj.places[i];
+            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], attractions[i])?;
             FieldOrbit::fixed(&orbit, tca)
         };
-        let ref_orbit = make_orbit(conj.places[0]).ok_or("invalid primary orbit")?;
-        let other_orbit = make_orbit(conj.places[1]).ok_or("invalid secondary orbit")?;
+        let ref_orbit = make_orbit(0).ok_or("invalid primary orbit")?;
+        let other_orbit = make_orbit(1).ok_or("invalid secondary orbit")?;
         let rtn = Lof { axes: Axes::Qsw, inertial: true };
         let ref_cov = FieldStateCovariance::fixed_lof(&conj.covariances[0], tca, rtn);
         let other_cov = FieldStateCovariance::fixed_lof(&conj.covariances[1], tca, rtn);
@@ -377,7 +382,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// `computeCombinedCovarianceInEncounterFrame()`.
     pub fn combined_covariance_in_encounter(&self) -> Option<FieldStateCovariance<T>> {
-        self.combined_covariance_in_tnw()?.change_frame_to_encounter(&self.reference, self.encounter_frame)
+        self.combined_covariance_in_tnw()?.change_frame_to_encounter(&self.reference, self.encounter_frame, false)
     }
 
     /// `computeProjectedCombinedPositionalCovarianceMatrix()`.
@@ -503,63 +508,76 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
         self.encounter_parameters(zero_threshold)?.patera_with(integrator, max_eval)
     }
 
-    /// Plain encounter without derivatives, matching `FieldShortTermEncounter2DDefinition.toEncounter()`.
+    /// Plain encounter without derivatives, and the sum of the radii (m), matching `FieldShortTermEncounter2DDefinition.toEncounter()`.
     ///
-    /// As in Orekit (see `NEW-8` in `docs/UPSTREAM-FINDINGS.md`), this always uses `Plane::Default` and
-    /// `DEFAULT_TCA_TOLERANCE` regardless of `self.encounter_frame` or the original tolerance.
+    /// As in Orekit (see `NEW-10` in `docs/UPSTREAM-FINDINGS.md`), this always uses `Plane::Default` and
+    /// `DEFAULT_TCA_TOLERANCE` regardless of `self.encounter_frame` or the original tolerance: `None` if the dates differ by more.
+    ///
+    /// Orekit makes this encounter in any case, and fails only when something is asked that it does not define. Without a
+    /// plane of the collision (at one place or with one velocity), or with covariances that cannot be converted, only the
+    /// miss distance is a number, all else is `NaN` or `None`.
     pub fn to_encounter(&self) -> Option<(Passage, f64)> {
-        const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
-        const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
         if !self.reference.at.is_close_to(&self.other.at, DEFAULT_TCA_TOLERANCE) {
             return None;
         }
-        let rep = |f: FieldCovarianceFrame<T>| -> Option<Representation> {
-            match f {
-                FieldCovarianceFrame::Inertial(v) => Some(Representation::Inertial(v)),
-                FieldCovarianceFrame::Local(l) => Some(Representation::Local(l)),
-                FieldCovarianceFrame::Encounter(_) => None,
-            }
+        let (_, reference) = self.reference.plain()?;
+        let (_, other) = self.other.plain()?;
+        let (covariance, seen) = self.plain_view(&reference, &other).unwrap_or(([[f64::NAN; 3]; 3], [f64::NAN; 2]));
+        let relative = Place {
+            position: other.position - reference.position,
+            velocity: other.velocity - reference.velocity,
+            acceleration: Vector3::ZERO,
         };
-        let (_, ref_orbit) = self.reference.plain()?;
-        let (_, oth_orbit) = self.other.plain()?;
-        let c1 = self.reference_covariance.plain_matrix();
-        let c2 = self.other_covariance.plain_matrix();
-        let rep1 = rep(self.reference_covariance.frame)?;
-        let rep2 = rep(self.other_covariance.frame)?;
+        Some((Passage { covariance, seen, relative }, self.combined_radius.value()))
+    }
 
-        let inertial = match rep2 {
-            Representation::Inertial(_) => c2,
-            about => convert_at(&c2, &oth_orbit, about, CARTESIAN)?,
+    /// Covariance of the relative position and position of the other object in the default encounter frame, without derivatives.
+    fn plain_view(&self, reference: &Orbit, other: &Orbit) -> Option<([[f64; 3]; 3], [f64; 2])> {
+        const TNW: Lof = Lof { axes: Axes::Tnw, inertial: true };
+        const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
+        let (c1, c2) = (self.reference_covariance.plain_matrix(), self.other_covariance.plain_matrix());
+        let place = Place { position: reference.position, velocity: reference.velocity, acceleration: reference.acceleration()? };
+        let to_tnw = place.transform(TNW, reference.mu);
+
+        let mut combined = match self.reference_covariance.frame {
+            FieldCovarianceFrame::Inertial(v) => convert_at(&c1, reference, Representation::Inertial(v), Representation::Local(TNW))?,
+            FieldCovarianceFrame::Local(l) => convert_at(&c1, reference, Representation::Local(l), Representation::Local(TNW))?,
+            FieldCovarianceFrame::Encounter(e) => plain_transform_covariance(&e.plain_transform(reference)?.inverse().then(&to_tnw).jacobian(), &c1),
         };
-        let mut combined = convert_at(&c1, &ref_orbit, rep1, Representation::Local(TNW))?;
-        let other_tnw = convert_at(&inertial, &ref_orbit, CARTESIAN, Representation::Local(TNW))?;
+        let inertial = match self.other_covariance.frame {
+            FieldCovarianceFrame::Inertial(_) => c2,
+            FieldCovarianceFrame::Local(l) => convert_at(&c2, other, Representation::Local(l), CARTESIAN)?,
+            FieldCovarianceFrame::Encounter(e) => plain_transform_covariance(&e.plain_transform(other)?.inverse().jacobian(), &c2),
+        };
+        let other_tnw = convert_at(&inertial, reference, CARTESIAN, Representation::Local(TNW))?;
         for (c, o) in combined.as_flattened_mut().iter_mut().zip(other_tnw.as_flattened()) {
             *c += o;
         }
 
-        let a_place = Place { position: ref_orbit.position, velocity: ref_orbit.velocity, acceleration: ref_orbit.acceleration()? };
-        let (dp, dv) = (oth_orbit.position - ref_orbit.position, oth_orbit.velocity - ref_orbit.velocity);
-        let dv_norm_sq = dv.norm_sq();
-        if dv_norm_sq == 0.0 {
-            return None;
-        }
-        let z = dv.normalize();
-        let y_axis = z.cross(dp);
-        if y_axis.norm_sq() == 0.0 {
-            return None;
-        }
-        let rotation = Rotation::aligning([y_axis, z], [Vector3::PLUS_J, Vector3::PLUS_K]);
-        let to_plane = Transform { translation: -ref_orbit.position, velocity: Vector3::ZERO, spin: Spin { rotation, rate: Vector3::ZERO } };
-        let change = a_place.transform(TNW, ref_orbit.mu).inverse().then(&to_plane);
+        let to_plane = plain_encounter_transform(Plane::Default, [other.position, other.velocity], reference)?;
+        let change = to_tnw.inverse().then(&to_plane);
         let combined = plain_transform_covariance(&change.jacobian(), &combined);
-        let seen = change.position(a_place.transform(Lof { inertial: false, ..TNW }, ref_orbit.mu).position(oth_orbit.position));
-        let passage = Passage {
-            covariance: from_fn(|i| from_fn(|j| combined[i][j])),
-            seen: [seen.x, seen.y],
-            relative: Place { position: dp, velocity: dv, acceleration: Vector3::ZERO },
-        };
-        Some((passage, self.combined_radius.value()))
+        let seen = change.position(place.transform(Lof { inertial: false, ..TNW }, reference.mu).position(other.position));
+        Some((from_fn(|i| from_fn(|j| combined[i][j])), [seen.x, seen.y]))
     }
+}
+
+/// Change from the inertial frame to the encounter frame at `origin` with an object at this position and velocity, without derivatives.
+/// `None` without a relative velocity, or if it is along the line between them (`Default`) or the velocities are parallel (`Valsecchi`).
+fn plain_encounter_transform(plane: Plane, [position, velocity]: [Vector3; 2], origin: &Orbit) -> Option<Transform> {
+    let unit = |v: Vector3| if v.norm_sq() == 0.0 { None } else { Some(v.normalize()) };
+    let along = unit(velocity - origin.velocity)?;
+    let rotation = match plane {
+        Plane::Default => {
+            let y_axis = along.cross(position - origin.position);
+            if y_axis.norm_sq() == 0.0 {
+                return None;
+            }
+            Rotation::aligning([y_axis, along], [Vector3::PLUS_J, Vector3::PLUS_K])
+        }
+        Plane::Valsecchi => Rotation::aligning([unit(origin.velocity.cross(velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J]),
+    };
+    Some(Transform { translation: -origin.position, velocity: Vector3::ZERO, spin: Spin { rotation, rate: Vector3::ZERO } })
 }
 
 #[cfg(test)]

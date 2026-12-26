@@ -44,6 +44,7 @@ import org.orekit.estimation.measurements.filtering.SingleFrequencySmoother;
 import org.orekit.estimation.measurements.generation.*;
 import org.orekit.estimation.measurements.gnss.*;
 import org.orekit.estimation.measurements.modifiers.Bias;
+import org.orekit.estimation.measurements.modifiers.PhaseCentersRangeModifier;
 import org.orekit.estimation.sequential.*;
 import org.orekit.files.ccsds.ndm.*;
 import org.orekit.files.ccsds.ndm.cdm.Cdm;
@@ -170,6 +171,66 @@ public final class UpstreamFindings {
             String lines = body.equals(first + second) ? "without a trend" : body.endsWith(trend) ? "trend after all values" : "trend after its value";
             try { System.out.println("F277 C20 in 2006, " + lines + ": " + gravity(head + body).onDate(quarter.shiftedBy(6 * Constants.JULIAN_YEAR)).getRawCnm(2, 0)); }
             catch (org.orekit.errors.OrekitException e) { System.out.println("F277 " + lines + ": " + e.getMessage()); }
+        }
+    }
+
+    /** C20 until 2005 and C30 until 2010. */
+    static void missingInterval() throws Exception {
+        String text = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n"
+            + "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 3 0 9e-7 0 20000101.0000 20100101.0000\n";
+        for (int year : new int[] {2004, 2006}) {
+            var now = gravity(text).onDate(new AbsoluteDate(year, 1, 1, TimeScalesFactory.getTT()));
+            System.out.println("F338 in " + year + " C20 = " + now.getRawCnm(2, 0) + ", C30 = " + now.getRawCnm(3, 0));
+        }
+    }
+
+    /** C20 until 2005 and again from 2010, C30 all the time. */
+    static void coveredGap() throws Exception {
+        String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
+        String c20 = "gfct 2 0 -4.8e-4 0 20000101.0000 20050101.0000\ngfct 2 0 -4.9e-4 0 20100101.0000 20150101.0000\n", c30 = "gfct 3 0 9e-7 0 20000101.0000 20150101.0000\n";
+        for (String body : new String[] {c30 + c20, c20 + c30}) {
+            String what = "F339 C30 in 2004, its line " + (body.endsWith(c30) ? "after" : "before") + " those of C20: ";
+            try { System.out.println(what + gravity(head + body).onDate(new AbsoluteDate(2004, 1, 1, TimeScalesFactory.getTT())).getRawCnm(3, 0)); }
+            catch (RuntimeException e) { System.out.println(what + e); }
+        }
+    }
+
+    /** C20 until 2003, and maybe with another value afterwards, and C30 from a later date until 2003. */
+    static void replacedSpan() throws Exception {
+        String head = "product_type gravity_field\nformat icgem2.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n";
+        String first = "gfct 2 0 1e-6 0 19810101.0000 20030101.0000\n", second = "gfct 2 0 2e-6 0 20030101.0000 20130101.0000\n", c30 = "gfct 3 0 3e-6 0 19900101.0000 20030101.0000\n";
+        for (String body : new String[] {first + second, c30 + first + second, first + second + c30, first, first + c30}) {
+            String what = "F340 C20 in 2008, given until " + (body.contains(second) ? "2013" : "2003") + ", " + (!body.contains(c30) ? "without C30" : "the line of C30 " + (body.endsWith(c30) ? "last" : "first")) + ": ";
+            try { System.out.println(what + gravity(head + body).onDate(new AbsoluteDate(2008, 6, 1, TimeScalesFactory.getTT())).getRawCnm(2, 0)); }
+            catch (RuntimeException e) { System.out.println(what + e); }
+        }
+    }
+
+    /** Files of degree 3 in which the line of C31 has degree and order exchanged. */
+    static void exchangedOrder() throws Exception {
+        StringBuilder grgs = new StringBuilder("FIELD - X\n AE 1/F GM OMEGA\n0.637D+070.298D+030.398D+150.729D-04\nREFERENCE DATE : 1997.00\nMAXIMAL DEGREE : 3 X\n L  M DOT CBAR SBAR SIGMA C SIGMA S\n");
+        StringBuilder shm = new StringBuilder(String.format("%-49sSHM    %n", "FIRST ") + "EARTH 0.398D+15 0.637D+07\nSHM 3 3 1.00 fully normalized\n"), egm = new StringBuilder();
+        StringBuilder icgem = new StringBuilder("product_type gravity_field\nformat icgem1.0\nearth_gravity_constant 0.398E+15\nradius 0.637E+07\nmax_degree 3\nerrors no\nnorm fully_normalized\nend_of_head\n");
+        for (int n = 0; n < 4; n++) for (int m = 0; m <= n; m++) {
+            int a = n == 3 && m == 1 ? 1 : n, b = n == 3 && m == 1 ? 3 : m;
+            grgs.append(String.format("%3d%3d    .100E-05 .000E+00 .1E-11 .0E+00%n", a, b));
+            shm.append("GRCOF2 " + a + " " + b + " 0.1D-05 0.0D+00 0.0 0.0\n");
+            icgem.append("gfc " + a + " " + b + " 0.1E-05 0.0E+00\n");
+            egm.append(a + " " + b + " 0.1E-05 0.0E+00 0.0 0.0\n");
+        }
+        for (boolean missing : new boolean[] {true, false}) {
+            Map<PotentialCoefficientsReader, StringBuilder> files = new LinkedHashMap<>();
+            files.put(new GRGSFormatReader("x", missing), grgs);
+            files.put(new SHMFormatReader("x", missing), shm);
+            files.put(new ICGEMFormatReader("x", missing), icgem);
+            files.put(new EGMFormatReader("x", missing), egm);
+            files.forEach((reader, text) -> {
+                String what = "F337 " + reader.getClass().getSimpleName() + ", missing coefficients " + (missing ? "allowed" : "refused") + ", C31 given as C13: ";
+                try {
+                    reader.loadData(new java.io.ByteArrayInputStream(text.toString().getBytes()), "x");
+                    System.out.println(what + reader.getProvider(true, 3, 3).onDate(AbsoluteDate.J2000_EPOCH).getRawCnm(3, 1));
+                } catch (Exception | OutOfMemoryError e) { System.out.println(what + e); }
+            });
         }
     }
 
@@ -903,6 +964,31 @@ public final class UpstreamFindings {
     }
 
     static Sinex sinex(String text) { return new SinexParser(DataContext.getDefault().getTimeScales()).parse(text(text)); }
+
+    /** The antenna of a receiver whose phase center is 1 m to the north. */
+    static void receiverAntennas() throws Exception {
+        String line = "     -0.01     +0.57    +80.51", text = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/antex/igs14-small.atx")).replace(line, "%10.2f%10.2f%10.2f".formatted(1000., 0., 0.));
+        var antex = new AntexLoader(new DataSource("north.atx", () -> new ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII))), TimeScalesFactory.getGPS());
+        FrequencyPattern pattern = antex.getReceiversAntennas().stream().filter(a -> a.getType().startsWith("AERAT1675_120")).findFirst().orElseThrow().getPattern(PredefinedGnssSignal.G01);
+        System.out.println("F336  AERAT1675_120 with NORTH / EAST / UP of 1000, 0 and 0 mm: eccentricities " + pattern.getEccentricities());
+        Frame gcrf = FramesFactory.getGCRF();
+        // an Earth that does not turn
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, gcrf);
+        var frame = new TopocentricFrame(earth, new GeodeticPoint(0, 0, 0), "station");
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        for (int azimuth = 0; azimuth < 360; azimuth += 90) {
+            Vector3D p = earth.transform(frame.pointAtDistance(FastMath.toRadians(azimuth), FastMath.toRadians(1), 2e7));
+            var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(p, Vector3D.crossProduct(p, new Vector3D(1, 2, 3)).normalize().scalarMultiply(3000)), gcrf, date, Constants.EIGEN5C_EARTH_MU));
+            double[] range = new double[2];
+            for (int k = 0; k < 2; k++) {
+                var m = new Range(new GroundStation(frame), false, date, 0, 1, 1, new ObservableSatellite(0));
+                if (k == 1) m.addModifier(new PhaseCentersRangeModifier(new FrequencyPattern(pattern.getEccentricities(), null), FrequencyPattern.ZERO_CORRECTION));
+                for (var d : m.getParametersDrivers()) d.setReferenceDate(date);
+                range[k] = m.estimateWithoutDerivatives(new SpacecraftState[] {state}).getEstimatedValue()[0];
+            }
+            System.out.printf("       satellite at azimuth %3d deg, elevation 1 deg: PhaseCentersRangeModifier changes the range by %+.3f m%n", azimuth, range[1] - range[0]);
+        }
+    }
 
     static void gnssFiles() throws Exception {
         Path resources = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
@@ -4434,6 +4520,80 @@ public final class UpstreamFindings {
         }
     }
 
+    /** J2 alone in DSST from mean elements to osculating ones. */
+    private static DSSTPropagator withJ2(double[] mean, AbsoluteDate start) {
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        Frame gcrf = FramesFactory.getGCRF();
+        var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(3600), PropagationType.OSCULATING);
+        p.addForceModel(new DSSTZonal(gcrf, GravityFieldFactory.getUnnormalizedProvider(6378137, mu, TideSystem.UNKNOWN, new double[][] {{1}, {0}, {-1.0826e-3}}, new double[][] {{0}, {0}, {0}})));
+        p.setInitialState(new SpacecraftState(new EquinoctialOrbit(mean[0], mean[1], mean[2], mean[3], mean[4], mean[5], PositionAngleType.MEAN, gcrf, start, mu)), PropagationType.MEAN);
+        return p;
+    }
+
+    /** Derivatives of osculating elements in DSST, against differences. */
+    static void osculatingDerivatives() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH, end = start.shiftedBy(86400);
+        double[] mean = {7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0};
+        var p = withJ2(mean, start);
+        var harvester = (org.orekit.propagation.semianalytical.dsst.DSSTHarvester) p.setupMatricesComputation("stm", null, null);
+        SpacecraftState last = p.propagate(end);
+        // the mean state at the end, whose terms the harvester needs
+        SpacecraftState there = DSSTPropagator.computeMeanState(last, p.getAttitudeProvider(), p.getAllForceModels());
+        harvester.initializeFieldShortPeriodTerms(there);
+        harvester.updateFieldShortPeriodTerms(there);
+        harvester.setReferenceState(there);
+        RealMatrix given = harvester.getStateTransitionMatrix(last), whole = harvester.getB2(last).add(harvester.getB1().multiply(harvester.getB2(last)));
+        double[] worst = new double[2];
+        for (int k = 0; k < 6; k++) {
+            double step = k == 0 ? 10 : 1e-6;
+            double[][] moved = new double[2][6];
+            for (int side = 0; side < 2; side++) {
+                double[] other = mean.clone();
+                other[k] += side == 0 ? -step : step;
+                OrbitParamsType.EQUINOCTIAL.mapOrbitToArray(withJ2(other, start).propagate(end).getOrbit(), PositionAngleType.MEAN, moved[side], null);
+            }
+            for (int i = 0; i < 6; i++) {
+                double real = (moved[1][i] - moved[0][i]) / (2 * step), size = (i == 0 ? mean[0] : 1) / (k == 0 ? mean[0] : 1);
+                worst[0] = Math.max(worst[0], Math.abs(given.getEntry(i, k) - real) / size);
+                worst[1] = Math.max(worst[1], Math.abs(whole.getEntry(i, k) - real) / size);
+            }
+        }
+        System.out.printf("F341 osculating elements of DSST after a day: getStateTransitionMatrix is off by up to %.2g, B2 + B1 B2 by %.2g%n", worst[0], worst[1]);
+    }
+
+    /** Osculating states in DSST after an event that changes nothing. */
+    static void termsAfterEvents() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        for (double days : new double[] {0.9, 2, 5, 8}) {
+            Vector3D[] at = new Vector3D[2];
+            for (int k = 0; k < 2; k++) {
+                var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(43200), PropagationType.OSCULATING);
+                p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody(CelestialBodyFactory.getMoon(), mu));
+                p.setInitialState(new SpacecraftState(new EquinoctialOrbit(4.2164e7, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu)), PropagationType.MEAN);
+                if (k == 1) p.addEventDetector(new ImpulseManeuver(new DateDetector(start.shiftedBy(86400)), Vector3D.ZERO, 300));
+                at[k] = p.propagate(start.shiftedBy(days * 86400)).getPosition();
+            }
+            System.out.printf("F342 geostationary satellite and Moon in DSST, osculating, impulse of 0 m/s after a day: %.1f days after the start it is %.3g m from where it is without%n", days, at[1].distance(at[0]));
+        }
+    }
+
+    static void resonanceAfterEvent() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        for (PropagationType type : PropagationType.values()) for (double speed : new double[] {0, 50, 200}) {
+            var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(43200), type);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTTesseral(FramesFactory.getITRF(IERSConventions.IERS_2010, true), Constants.WGS84_EARTH_ANGULAR_VELOCITY,
+                GravityFieldFactory.getConstantUnnormalizedProvider(4, 4, start)));
+            p.setAttitudeProvider(new LofOffset(FramesFactory.getGCRF(), LOFType.TNW));
+            p.setInitialState(new SpacecraftState(new EquinoctialOrbit(4.2164e7, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu)), PropagationType.MEAN);
+            p.addEventDetector(new ImpulseManeuver(new DateDetector(start.shiftedBy(3600)), new Vector3D(speed, 0, 0), 300));
+            String end;
+            try { end = "semi-major axis after a day " + p.propagate(start.shiftedBy(86400)).getOrbit().getA() + " m"; } catch (RuntimeException e) { end = e.toString(); }
+            System.out.printf("F343 geostationary satellite and gravity 4x4 in DSST, %s, impulse of %.0f m/s after an hour: %s%n", type, speed, end);
+        }
+    }
+
     /** Coordinates and values that change at dates, with derivatives. */
     static void fieldOrbits() {
         var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
@@ -4567,71 +4727,81 @@ public final class UpstreamFindings {
 
     private static String deviations(org.hipparchus.linear.RealMatrix c) { return String.format("%.0f, %.0f and %.0f m", Math.sqrt(c.getEntry(0, 0)), Math.sqrt(c.getEntry(1, 1)), Math.sqrt(c.getEntry(2, 2))); }
 
+    /** F335. Stop after observing the same date four times. */
+    static void zeroApsideInterval() {
+        var date = AbsoluteDate.J2000_EPOCH;
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0.3, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, 3.986004415e14);
+        var p = new KeplerianPropagator(orbit);
+        var interval = org.orekit.propagation.events.intervals.ApsideDetectionAdaptableIntervalFactory.getPeriapsisDetectionAdaptableInterval();
+        class Observed extends RuntimeException { }
+        int[] calls = {0};
+        p.addEventDetector(new ApsideDetector(orbit).withThreshold(1e-13).withMaxCheck((s, forward) -> {
+            double dt = interval.currentInterval(s, forward);
+            System.out.println("F335 check " + ++calls[0] + " at " + s.getDate().durationFrom(date) + " s, interval " + dt);
+            if (calls[0] == 4) throw new Observed();
+            return dt;
+        }));
+        try { p.propagate(date.shiftedBy(-1e-10)); } catch (Observed e) { }
+    }
+
+    private static String shown(java.util.function.Supplier<Object> f) { try { return String.valueOf(f.get()); } catch (RuntimeException e) { return e.getClass().getSimpleName() + ": " + e.getMessage(); } }
+
+    /** Patera's integral on the edge of the disk with the exact factor (last 0), or with the series that Orekit takes and the last term over `last`. */
+    private static double paterasEdge(double miss, double sigma, double radius, double last) {
+        org.hipparchus.analysis.UnivariateFunction f = t -> {
+            double x = miss + radius * Math.cos(t), y = radius * Math.sin(t), q = (x * x + y * y) / (2 * sigma * sigma);
+            double factor = last == 0 ? q == 0 ? 1 : -Math.expm1(-q) / q : 1 - q * (0.5 - q * (1.0 / 6 - q * (1.0 / 24 - q / last)));
+            return radius * (miss * Math.cos(t) + radius) / (2 * sigma * sigma) * factor;
+        };
+        return new org.hipparchus.analysis.integration.IterativeLegendreGaussIntegrator(40, 1e-13, 1e-16).integrate(10_000_000, f, 0, 2 * Math.PI) / (2 * Math.PI);
+    }
+
     static void fieldCollisionMethods() {
-        // NEW-1: Laas2015 swaps lowerLimit and upperLimit when u0 - l0 <= absoluteAccuracy.
-        var laasLoose = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015(1e-3, 37_000);
-        var plainLaas = laasLoose.compute(50.0, 0.0, 100.0, 200.0, 10.0);
-        var fieldLaas = laasLoose.compute(new Binary64(50.0), new Binary64(0.0), new Binary64(100.0), new Binary64(200.0), new Binary64(10.0));
-        System.out.printf("NEW-1 Laas2015 early return: plain lower=%.6e upper=%.6e; field lower=%.6e upper=%.6e%n",
-            plainLaas.getLowerLimit(), plainLaas.getUpperLimit(), fieldLaas.getLowerLimit().getReal(), fieldLaas.getUpperLimit().getReal());
-
-        // NEW-2: AbstractShortTermEncounter1DNumerical2DPOCMethod.compute(T,...) ignores the integrator from Patera2005().
-        var pateraDefault = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
-        var pateraPlain = pateraDefault.compute(40.0, 15.0, 1.0, 1.0, 39.0);
-        var pateraField = pateraDefault.compute(new Binary64(40.0), new Binary64(15.0), new Binary64(1.0), new Binary64(1.0), new Binary64(39.0));
-        var pateraCustom = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005(
-            new org.hipparchus.analysis.integration.TrapezoidIntegrator(1e-1, 1e-15, 2, 64), 50_000);
-        var pateraCustomPlain = pateraCustom.compute(10.0, 5.0, 20.0, 40.0, 5.0);
-        var pateraCustomField = pateraCustom.compute(new Binary64(10.0), new Binary64(5.0), new Binary64(20.0), new Binary64(40.0), new Binary64(5.0));
-        System.out.printf("NEW-2 Patera2005() (40,15,1,1,39): plain=%.6e field=%.6e; custom(rel=0.1,min=2): plain=%.12e field=%.12e%n",
-            pateraPlain.getValue(), pateraField.getValue().getReal(), pateraCustomPlain.getValue(), pateraCustomField.getValue().getReal());
-
-        // NEW-3: Patera2005 special-case branch (|miss - radius| <= 0.1) uses 1/720 instead of 1/120 for the 5th Taylor term.
-        var pateraOut = pateraDefault.compute(10.101, 0.0, 6.0, 6.0, 10.0);
-        var pateraIn = pateraDefault.compute(9.899, 0.0, 6.0, 6.0, 10.0);
-        String pateraSpec;
-        try {
-            pateraSpec = String.format("%.12e", pateraDefault.compute(10.0, 0.0, 6.0, 6.0, 10.0).getValue());
-        } catch (RuntimeException e) {
-            pateraSpec = e.getClass().getSimpleName() + ": " + e.getMessage();
-        }
-        var pateraMidOut = pateraDefault.compute(10.101, 0.0, 15.0, 15.0, 10.0).getValue();
-        var pateraMidSpec = pateraDefault.compute(10.0, 0.0, 15.0, 15.0, 10.0).getValue();
-        var pateraMidIn = pateraDefault.compute(9.899, 0.0, 15.0, 15.0, 10.0).getValue();
-        System.out.printf("NEW-3 Patera2005 sigma=6: xm=10.101 -> %.12e, xm=10.0 -> %s, xm=9.899 -> %.12e; sigma=15: 10.101=%.12e, 10.0=%.12e, 9.899=%.12e%n",
-            pateraOut.getValue(), pateraSpec, pateraIn.getValue(), pateraMidOut, pateraMidSpec, pateraMidIn);
-
-        // NEW-4: Alfano2005 caps M at 10,000 for Field vs 100,000 for plain double.
+        var patera = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
         var alfano = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Alfano2005();
-        var alfPlain = alfano.compute(0.0, 0.0, 0.005, 50.0, 50.0);
-        var alfField = alfano.compute(new Binary64(0.0), new Binary64(0.0), new Binary64(0.005), new Binary64(50.0), new Binary64(50.0));
-        System.out.printf("NEW-4 Alfano2005 high M: plain=%.15e, field=%.15e, diff=%.3e%n",
-            alfPlain.getValue(), alfField.getValue().getReal(), alfPlain.getValue() - alfField.getValue().getReal());
+        var laas = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015();
+        var chan = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Chan1997();
 
-        // NEW-5: Hipparchus Erf.erf(T) gives zero derivative at 0, causing a jump in Alfano2005's derivative at ym == radius.
-        Gradient xmG = Gradient.constant(1, 10.0), sxG = Gradient.constant(1, 25.0), syG = Gradient.constant(1, 35.0), rG = Gradient.constant(1, 8.0);
-        double dMinus = alfano.compute(xmG, Gradient.variable(1, 0, 8.0 - 1e-6), sxG, syG, rG).getValue().getPartialDerivative(0);
-        double dExact = alfano.compute(xmG, Gradient.variable(1, 0, 8.0), sxG, syG, rG).getValue().getPartialDerivative(0);
-        double dPlus  = alfano.compute(xmG, Gradient.variable(1, 0, 8.0 + 1e-6), sxG, syG, rG).getValue().getPartialDerivative(0);
-        double dErf0  = org.hipparchus.special.Erf.erf(Gradient.variable(1, 0, 0.0)).getPartialDerivative(0);
-        System.out.printf("NEW-5 Erf'(0)=%.6e; Alfano2005 dP/dym at ym=r-1e-6: %.6e, ym=r: %.6e, ym=r+1e-6: %.6e%n", dErf0, dMinus, dExact, dPlus);
-
-        // NEW-6: FieldSimpsonIntegrator with minimalIterationCount=1 throws NPE; with >=2 repeats stage 0.
-        String simpson1;
-        try {
-            new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), 1, 64)
-                .integrate(100, x -> x, Binary64.ZERO, Binary64.ONE);
-            simpson1 = "succeeded";
-        } catch (RuntimeException e) {
-            simpson1 = e.getClass().getSimpleName() + ": " + e.getMessage();
+        for (double accuracy : new double[] {1e-3, 1e-30}) {
+            var loose = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015(accuracy, 37_000);
+            var plain = loose.compute(50.0, 0.0, 100.0, 200.0, 10.0);
+            var field = loose.compute(new Binary64(50.0), new Binary64(0.0), new Binary64(100.0), new Binary64(200.0), new Binary64(10.0));
+            System.out.printf("NEW-1 Laas2015 with an accuracy of %.0e: from %.6e to %.6e; with derivatives from %.6e to %.6e%n", accuracy, plain.getLowerLimit(), plain.getUpperLimit(), field.getLowerLimit().getReal(), field.getUpperLimit().getReal());
         }
-        var simpson2 = new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), 2, 64);
-        simpson2.integrate(100, x -> x, Binary64.ZERO, Binary64.ONE);
-        System.out.printf("NEW-6 FieldSimpsonIntegrator(minIter=1): %s; (minIter=2) evaluations=%d (expected 3)%n", simpson1, simpson2.getEvaluations());
+
+        Binary64[] x = {new Binary64(40.0), new Binary64(15.0), new Binary64(1.0), new Binary64(1.0), new Binary64(39.0)};
+        System.out.printf("NEW-2 Patera2005: %.6e, with derivatives %.6e, with the integrator that it should take %.6e; finely %.6e%n", patera.compute(40.0, 15.0, 1.0, 1.0, 39.0).getValue(), patera.compute(x[0], x[1], x[2], x[3], x[4]).getValue().getReal(),
+            patera.compute(x[0], x[1], x[2], x[3], x[4], new org.hipparchus.analysis.integration.FieldTrapezoidIntegrator<>(Binary64Field.getInstance(), 5, 64), 50_000).getValue().getReal(),
+            patera.compute(40.0, 15.0, 1.0, 1.0, 39.0, new org.hipparchus.analysis.integration.TrapezoidIntegrator(1e-12, 1e-30, 10, 40), 10_000_000).getValue());
+
+        for (double sigma : new double[] {15, 10, 8, 6})
+            System.out.printf("NEW-3 Patera2005 at a miss distance of 10 m, radius 10 m, errors %.0f m: %s; right is %.6f, the series gives %.6f with 720 and %.6f with 120%n", sigma, shown(() -> String.format("%.6f", patera.compute(10.0, 0.0, sigma, sigma, 10.0).getValue())),
+                paterasEdge(10, sigma, 10, 0), paterasEdge(10, sigma, 10, 720), paterasEdge(10, sigma, 10, 120));
+
+        // the density hardly changes where the disk is thinner, so that a normal distribution along y remains
+        System.out.printf("NEW-4 Alfano2005: %.10f, with derivatives %.10f; right is %.10f%n", alfano.compute(0.0, 0.0, 0.005, 50.0, 50.0).getValue(),
+            alfano.compute(new Binary64(0.0), new Binary64(0.0), new Binary64(0.005), new Binary64(50.0), new Binary64(50.0)).getValue().getReal(),
+            org.hipparchus.special.Erf.erf(Math.sqrt(0.5)) - 2 * Math.exp(-0.5) / Math.sqrt(2 * Math.PI) * 0.005 * 0.005 / (2 * 50.0 * 50.0));
+
+        for (double at : new double[] {0, 1e-200, 1e-9}) System.out.printf("NEW-5 slope of erf at %.0e: %.6f, of erfc %.6f%n", at, org.hipparchus.special.Erf.erf(Gradient.variable(1, 0, at)).getPartialDerivative(0), org.hipparchus.special.Erf.erfc(Gradient.variable(1, 0, at)).getPartialDerivative(0));
+        for (double ym : new double[] {8 - 1e-6, 8, 8 + 1e-6}) System.out.printf("NEW-5 derivative of Alfano2005 by ym at %.6f: %.6e, from differences %.6e%n", ym,
+            alfano.compute(Gradient.constant(1, 10.0), Gradient.variable(1, 0, ym), Gradient.constant(1, 25.0), Gradient.constant(1, 35.0), Gradient.constant(1, 8.0)).getValue().getPartialDerivative(0),
+            (alfano.compute(10.0, ym + 1e-3, 25.0, 35.0, 8.0).getValue() - alfano.compute(10.0, ym - 1e-3, 25.0, 35.0, 8.0).getValue()) / 2e-3);
+
+        for (int minimum : new int[] {1, 2}) {
+            var plain = new org.hipparchus.analysis.integration.SimpsonIntegrator(minimum, 64);
+            var field = new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), minimum, 64);
+            System.out.println("NEW-6 Simpson with a minimum of " + minimum + ": x " + shown(() -> plain.integrate(100, t -> t, 0, 1)) + " after " + plain.getEvaluations() + ", x^3 + 1 " + shown(() -> plain.integrate(100, t -> t * t * t + 1, 0, 1))
+                + "; with derivatives, x " + shown(() -> field.integrate(100, t -> t, Binary64.ZERO, Binary64.ONE)));
+        }
+
+        System.out.println("NEW-7 36 m apart, radius 50 m: Laas2015 " + shown(() -> { var p = laas.compute(30.0, 20.0, 0.1, 0.2, 50.0); return p.getValue() + " from " + p.getLowerLimit() + " to " + p.getUpperLimit(); }) + ", Chan1997 " + shown(() -> chan.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue())
+            + ", Alfano2005 " + shown(() -> alfano.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue()) + ", Patera2005 " + shown(() -> patera.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue()));
+        System.out.println("NEW-8 1 m apart, radius 90 m: Laas2015 " + shown(() -> laas.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()) + ", Alfano2005 " + shown(() -> alfano.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()) + ", Patera2005 " + shown(() -> patera.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()));
     }
 
     static void fieldEncounter() {
-        // NEW-7: FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix()
+        // NEW-9: FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix()
         // evaluates sqrt(((sx2 - sy2)/2)^2 + cross^2) at 0 for isotropic projected covariance, giving NaN derivatives.
         Frame gcrf = FramesFactory.getGCRF();
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -4661,12 +4831,12 @@ public final class UpstreamFindings {
         var pPlus = chan.compute(20.0, 0.0, Math.sqrt(2) * (50.0 + h), Math.sqrt(2) * (50.0 + h), 10.0).getValue();
         var pMinus = chan.compute(20.0, 0.0, Math.sqrt(2) * (50.0 - h), Math.sqrt(2) * (50.0 - h), 10.0).getValue();
         double fd = (pPlus - pMinus) / (2 * h);
-        System.out.printf("NEW-7 isotropic covariance sigma=50 m (proj=[%.1f,%.1f;%.1f]): eigX=%.1f (d=%s), Chan1997 P=%.6e (dP/dsigma=%s, finite diff=%.6e)%n",
+        System.out.printf("NEW-9 isotropic covariance sigma=50 m (proj=[%.1f,%.1f;%.1f]): eigX=%.1f (d=%s), Chan1997 P=%.6e (dP/dsigma=%s, finite diff=%.6e)%n",
             projIso.getEntry(0, 0).getReal(), projIso.getEntry(1, 1).getReal(), projIso.getEntry(0, 1).getReal(),
             diagIso.getEntry(0, 0).getReal(), diagIso.getEntry(0, 0).getPartialDerivative(0),
             pIso.getReal(), pIso.getPartialDerivative(0), fd);
 
-        // NEW-8: FieldShortTermEncounter2DDefinition.toEncounter() hardcodes EncounterLOFType.DEFAULT and tcaTolerance=1e-6.
+        // NEW-10: FieldShortTermEncounter2DDefinition.toEncounter() hardcodes EncounterLOFType.DEFAULT and tcaTolerance=1e-6.
         var bField = Binary64Field.getInstance();
         FieldAbsoluteDate<Binary64> bTca = FieldAbsoluteDate.getJ2000Epoch(bField);
         var bo1 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
@@ -4693,7 +4863,7 @@ public final class UpstreamFindings {
         } catch (RuntimeException e) {
             tolErr = e.getClass().getSimpleName() + ": " + e.getMessage();
         }
-        System.out.printf("NEW-8 toEncounter(): frame %s -> %s; dt=5e-4 s with tol=1e-3 -> %s%n", beforeFrame, afterFrame, tolErr);
+        System.out.printf("NEW-10 toEncounter(): frame %s -> %s; dt=5e-4 s with tol=1e-3 -> %s%n", beforeFrame, afterFrame, tolErr);
     }
 
     static void fieldRelativeManeuver() {
@@ -4726,9 +4896,13 @@ public final class UpstreamFindings {
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
+        zeroApsideInterval();
         separately("damagedArrays");
         infiniteStages();
         lessCommonForces();
+        osculatingDerivatives();
+        termsAfterEvents();
+        resonanceAfterEvent();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();
@@ -4762,6 +4936,10 @@ public final class UpstreamFindings {
         maneuvers();
         yawUnderThrust();
         gravityFile();
+        exchangedOrder();
+        missingInterval();
+        coveredGap();
+        replacedSpan();
         tides();
         gnss();
         frames();
@@ -4819,6 +4997,7 @@ public final class UpstreamFindings {
         matricesOfChangedStates();
         navigationFactories();
         effectsAndParts();
+        receiverAntennas();
         treeOfFrames();
         fieldDates();
         fieldOrbits();

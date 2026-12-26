@@ -7,6 +7,8 @@ use crate::time::Epoch;
 
 const ONE: Dual = Dual::constant(1.0);
 
+pub(crate) fn turning_to_teme(date: Epoch) -> DualRotation { teme_to_gcrf(date, centuries(date, true)).revert() }
+
 /// TEME to GCRF.
 fn teme_to_gcrf(date: Epoch, tc: Dual) -> DualRotation {
     const C: Conventions = Conventions::Iers1996;

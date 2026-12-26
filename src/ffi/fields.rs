@@ -67,7 +67,7 @@ pub extern "C" fn orekit_rs_field_size(kind: i32) -> usize {
 pub extern "C" fn orekit_rs_field_function_count() -> usize { FUNCTIONS }
 
 const ARGUMENTS: usize = 8;
-const FUNCTIONS: usize = 69;
+const FUNCTIONS: usize = 70;
 
 fn functions<T: Scalar>(x: &[T; ARGUMENTS], p: &[f64; 4]) -> [T; FUNCTIONS] {
     let [a, b, c, d, e, f, g, h] = *x;
@@ -81,7 +81,7 @@ fn functions<T: Scalar>(x: &[T; ARGUMENTS], p: &[f64; 4]) -> [T; FUNCTIONS] {
         T::sum::<true>(&[(a, c), (b, d)]), T::sum::<true>(&[(a, c), (b, d), (e, f)]), T::sum::<true>(&[(a, c), (b, d), (e, f), (g, h)]),
         T::weighted::<false>(&[(p[0], a), (p[1], b)]), T::weighted::<false>(&[(p[0], a), (p[1], b), (p[2], c)]), T::weighted::<false>(&[(p[0], a), (p[1], b), (p[2], c), (p[3], d)]),
         T::weighted::<true>(&[(p[0], a), (p[1], b), (p[2], c)]),
-        a.square(), a.sqrt(), a.inverse(), a.under(p[0]), a.cbrt(), a.nth_root(n), a.nth_root(2), a.nth_root(3), a.exp(), a.log(), a.log10(),
+        a.square(), a.sqrt(), a.inverse(), a.under(p[0]), a.cbrt(), a.nth_root(n), a.nth_root(2), a.nth_root(3), a.exp(), a.log(), a.log10(), a.log1p(),
         Scalar::sin(a), Scalar::cos(a), sine, cosine, a.tan(), a.asin(), a.acos(), a.atan(), a.atan2(b), a.sinh(), a.cosh(), sinh, cosh, a.tanh(), a.asinh(),
         a.pow(p[1]), a.powi(n), a.power(b), a.exponential(p[2]), a.hypot(b), a.remainder(b), a.remainder_of(p[0]),
         Real::copysign(a, b), Timed::copysign(a, p[0]), a.scalb(n), Real::abs(a), a.to_degrees(), a.to_radians(),

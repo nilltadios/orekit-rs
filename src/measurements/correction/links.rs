@@ -5,7 +5,7 @@ use super::super::partials::{Orbit, Unknowns};
 use super::super::passage::End;
 use super::super::{Clock, Satellite};
 use super::atmosphere::{collect, constant, ionosphere, ionosphere_with_derivatives, ByNumber, Medium};
-use super::ends::{longer, mount, Antenna, Sort};
+use super::ends::{longer, Sort};
 use super::{add, Correction, Corrections};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::Earth;
@@ -67,15 +67,15 @@ fn correct(kind: Link, given: [&Satellite; 2], traced: Traced, corrections: &[Co
     let start = if let Link::Range { .. } = kind { given.map(|s| Some(traced.turn.since(s.date))) } else { [None; 2] };
     for c in corrections {
         if !c.matters(sort) { continue; }
-        value += if let Correction::Antennas(own, other) = c {
-            let axes = |k: usize, antenna: &Antenna, end: &End| {
+        value += if let Correction::WindUp(turning) = c { turning.between(ends, given[0], given[1])? } else if let Correction::Antennas(own, other) = c {
+            let at = |k: usize, end: &End| {
                 let from = start[k].map_or(given[k].date, |dt| given[k].date.shifted(dt));
-                mount(given[k], antenna, start[k].into_iter().chain([end.date.since(from)]))
+                [own, other][k].mounted(given[k], start[k].into_iter().chain([end.date.since(from)]))
             };
-            let down = longer([axes(1, other, &ends[ends.len() - 2])?, axes(0, own, &ends[ends.len() - 1])?], [other.center, own.center]);
+            let down = longer([at(1, &ends[ends.len() - 2])?, at(0, &ends[ends.len() - 1])?])?;
             match (sort, ends) {
                 (Sort::Cycles(wavelength), _) => down / wavelength,
-                (_, [first, second, _]) => 0.5 * (longer([axes(0, own, first)?, axes(1, other, second)?], [own.center, other.center]) + down),
+                (_, [first, second, _]) => 0.5 * (longer([at(0, first)?, at(1, second)?])? + down),
                 _ => down,
             }
         } else { c.by_ends(sort, ends, &[*given[0], *given[1]])? };
@@ -91,9 +91,9 @@ fn correct_from((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, sender: 
             value += ionosphere(&source, frequency, ellipsoid, itrf, satellite, itrf.apply(sender(satellite.date)?.position))?;
         }
         if !c.matters(sort) { continue; }
-        value += if let Correction::Antennas(own, other) = c {
+        value += if let Correction::WindUp(turning) = c { turning.between(&ends, satellite, &sender(satellite.date)?)? } else if let Correction::Antennas(own, other) = c {
             let there = Satellite { mu: satellite.mu, ..sender(ends[0].date)? };
-            let more = longer([mount(&there, other, [0.0])?, mount(satellite, own, [ends[1].date.since(satellite.date)])?], [other.center, own.center]);
+            let more = longer([other.mounted(&there, [0.0])?, own.mounted(satellite, [ends[1].date.since(satellite.date)])?])?;
             if let Sort::Cycles(wavelength) = sort { more / wavelength } else { more }
         } else { c.by_ends(sort, &ends, &[*satellite])? };
     }

@@ -126,7 +126,7 @@ impl From<&Orbit> for Place {
 
 impl Effect {
     /// The state after it; `None` if the variables of the orbit cannot describe that.
-    fn applied(&self, old: &State, view: &View, forward: bool) -> Option<State> {
+    pub(super) fn applied(&self, old: &State, view: &View, forward: bool) -> Option<State> {
         let orbit = &old.orbit;
         match *self {
             Self::Restart => Some(*old),
