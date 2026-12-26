@@ -5835,6 +5835,12 @@ CASES="2050 0 MEAN"
 try PropagatorData src/dsst/osculating.rs "        if self.turned {" "        if false {"
 CASES="3914 11 MEAN"
 try Propagator src/propagator/integrated.rs "        self.dynamics.begins(&from);" ""
+CASES="64 22 MEAN"
+try Propagator src/dsst/osculating.rs "            if let Some(all) = &mut self.all {
+                let last" "            if let Some(all) = self.all.as_mut().filter(|_| false) {
+                let last"
+CASES="34 20 FREE"
+try Propagator src/propagation/mod.rs "for v in &mut slope[..3] { *v += 0.0; }" ""
 CASES="446 0 NAVIGATION"
 try PropagatorData src/propagator/formula.rs "return done;" "return Ok(());"
 CASES="354 5 NAVIGATION"

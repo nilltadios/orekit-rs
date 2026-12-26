@@ -532,10 +532,11 @@ public final class PropagatorParity {
         SplittableRandom r = s.r;
         AbsoluteDate at = ForceParity.DATE.shiftedBy(r.nextDouble(0, 1e6));
         s.frame = s.world.frames.getFirst();
-        s.span = 3 * 86400;
+        // most of a short way is one step
+        s.span = kept ? 86400 : 3 * 86400;
         String name = AVERAGED.get(r.nextInt(AVERAGED.size()));
         var m = MeanElementsParity.random(r, at);
-        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
+        double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : kept ? 1e4 : 10).getTolerances(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         PropagationType given = PropagationType.values()[r.nextInt(2)], wanted = PropagationType.values()[r.nextInt(2)];
         var job = MeanElementsParity.job(r, m, 1, tol, name);
         var usual = s.world.averaged.settings(name).elements(given, wanted);
