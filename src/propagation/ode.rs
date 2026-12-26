@@ -305,7 +305,6 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             if every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
-                if step.whole { add_nothing(&mut step.y1, &step.k[12..]); }
             }
             // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
             if every_point { for i in 0..N { if step.k[12..].iter().any(|k| !k[i].is_finite()) { step.y1[i] = f64::NAN; } } }
