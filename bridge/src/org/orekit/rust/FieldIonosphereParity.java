@@ -176,6 +176,8 @@ public final class FieldIonosphereParity {
             if (slowly && i % 4 == 0) Arrays.fill(x, 19 * kind.size + 1, FastMath.max(20 * kind.size - 1, 19 * kind.size + 1), 0);
             // around the changes from one formula to another, and angles beyond a pole
             p.put(kind, x, 20, 1, r.nextInt(20) == 0 ? c.uniform(FastMath.PI / 2, 1.7) : places.points()[k].getLatitude(), places.longitudes()[k]);
+            // no angle at all, which Orekit refuses
+            if (slowly && i % 4 == 1) x[(i % 8 == 1 ? 20 : 21) * kind.size] = Double.NaN;
             p.put(kind, x, 22, 1e4, r.nextInt(6) == 0 ? 1e3 * (new double[] {90, 100, 120}[r.nextInt(3)] + r.nextInt(-1, 2) * 1e-9) : places.points()[k].getAltitude());
             DoubleSupplier frequency = () -> r.nextBoolean() ? new double[] {1575.42e6, 1227.6e6, 1176.45e6}[r.nextInt(3)] : c.uniform(1e8, 1e10);
             GeodeticPoint base = signal.frame().getPoint();
