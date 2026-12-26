@@ -182,6 +182,17 @@ pub(crate) fn same_frame_only_pv<T: Scalar>(pv: FieldPlace<T>, has_zero_field: b
     }
 }
 
+/// Applies `frame.getTransformTo(frame, date).transformPVCoordinates(pv)`:
+/// when `date.hasZeroField()` is true, Orekit builds `new FieldTransform<>(field, Transform.IDENTITY)`;
+/// otherwise it returns `FieldIdentityTransform`, leaving `pv` unchanged.
+pub(crate) fn same_frame_place<T: Scalar>(pv: FieldPlace<T>, has_zero_field: bool) -> FieldPlace<T> {
+    if has_zero_field {
+        FieldTransform::PLAIN_IDENTITY.transform_place(pv)
+    } else {
+        pv
+    }
+}
+
 /// East direction for `LOFType.ENU` and `LOFType.NED`.
 fn east<T: Scalar>(pv: FieldPlace<T>) -> Triple<T> {
     let [px, py, _] = pv.position.0;
@@ -346,6 +357,27 @@ pub(crate) fn mat_t_mul<T: Scalar, const K: usize, const R: usize, const C: usiz
 /// Matrix sum `A + B`, matching Hipparchus `Array2DRowFieldMatrix.add`.
 pub(crate) fn mat_add<T: Scalar, const R: usize, const C: usize>(a: &[[T; C]; R], b: &[[T; C]; R]) -> [[T; C]; R] {
     from_fn(|r| from_fn(|c| a[r][c] + b[r][c]))
+}
+
+/// Matrix difference `A - B`, matching Hipparchus `Array2DRowFieldMatrix.subtract`.
+pub(crate) fn mat_sub<T: Scalar, const R: usize, const C: usize>(a: &[[T; C]; R], b: &[[T; C]; R]) -> [[T; C]; R] {
+    from_fn(|r| from_fn(|c| a[r][c] - b[r][c]))
+}
+
+/// Matrix scalar product `A * s`, matching Hipparchus `Array2DRowFieldMatrix.scalarMultiply`.
+pub(crate) fn mat_scale<T: Scalar, const R: usize, const C: usize>(a: &[[T; C]; R], s: T) -> [[T; C]; R] {
+    from_fn(|r| from_fn(|c| a[r][c] * s))
+}
+
+/// Matrix-vector product `M * v`, matching Hipparchus `Array2DRowFieldMatrix.operate(FieldVector)`.
+pub(crate) fn mat_vec<T: Scalar, const R: usize, const C: usize>(m: &[[T; C]; R], v: [T; C]) -> [T; R] {
+    from_fn(|row| {
+        let mut sum = T::ZERO;
+        for i in 0..C {
+            sum = sum + m[row][i] * v[i];
+        }
+        sum
+    })
 }
 
 #[cfg(test)]

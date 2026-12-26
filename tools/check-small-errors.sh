@@ -196,6 +196,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldOrbit && $1 =~ orbits|field_lu|plain ]] && cases="300 orbits"
   [[ $test == FieldOrbit && $1 =~ interpolation|absolute|spans ]] && cases="300 interpolation,frames,spans"
   [[ $test == FieldEncounter ]] && cases=60
+  [[ $test == FieldRelativeMotion ]] && cases=30
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -5460,4 +5461,24 @@ try FieldEncounter $m "let other_in_ref = same_frame_position(self.other.positio
 try FieldEncounter $m "let alpha_c = T::from(5.864);" "let alpha_c = T::from(5.865);"
 try FieldEncounter $m "let sigma_v = (sigma_sq_normal - mat_t_mul(&b, &off_plane)[0][0]).sqrt();" "let sigma_v = sigma_sq_normal.sqrt();"
 try FieldEncounter $m "if !self.reference.at.is_close_to(&self.other.at, DEFAULT_TCA_TOLERANCE) {" "if false {"
+unset CASES
+m=src/relative/field.rs
+try FieldRelativeMotion $m "let a = if qrt[minor][minor].value() > 0.0 {" "let a = if qrt[minor][minor].value() < 0.0 {"
+try FieldRelativeMotion $m "alpha = alpha / denom;" "alpha = -alpha / denom;"
+try FieldRelativeMotion $m "if d.value().abs() <= 0.0 {" "if d.value().abs() < 0.0 {"
+try FieldRelativeMotion $m "y[row][k] = y[row][k] + alpha[k] * d;" "y[row][k] = y[row][k] - alpha[k] * d;"
+try FieldRelativeMotion $m "y[i][k] = y[i][k] - y[j][k] * r_ij;" "y[i][k] = y[i][k] + y[j][k] * r_ij;"
+try FieldRelativeMotion $m "let field_shift = date.since(&target.at) - time_offset.to_f64();" "let field_shift = T::ZERO;"
+try FieldRelativeMotion $m "[cos_nt * -3.0 + 4.0, T::ZERO, T::ZERO]," "[cos_nt * -3.0 + 4.1, T::ZERO, T::ZERO],"
+try FieldRelativeMotion $m "[(cos_nt - 1.0) * 2.0 / mean_motion, (sin_nt * 4.0 - nt * 3.0) / mean_motion, T::ZERO]," "[(cos_nt - 1.0) * 2.0 / mean_motion, (sin_nt * 4.0 - nt * 2.9) / mean_motion, T::ZERO],"
+try FieldRelativeMotion $m "[T::ZERO, T::ZERO, -(sin_nt * mean_motion)]," "[T::ZERO, T::ZERO, sin_nt * mean_motion],"
+try FieldRelativeMotion $m "[sin_nt * -2.0, cos_nt * 4.0 - 3.0, T::ZERO]," "[sin_nt * -2.0, cos_nt * 4.0 - 3.1, T::ZERO],"
+try FieldRelativeMotion $m "let sub = mat_sub(&pf, &mat_mul(&cw.phi_rr, &p0));" "let sub = mat_add(&pf, &mat_mul(&cw.phi_rr, &p0));"
+try FieldRelativeMotion $m "[T::ZERO + 1.0, c * -1.0 + (c * -1.0) / rho, s + s / rho, rho.powi(2) * j * 3.0]," "[T::ZERO + 1.0, c * -1.0 + (c * -1.0) / rho, s + s / rho, rho.powi(2) * j * 2.9],"
+try FieldRelativeMotion $m "rho0 * 3.0 + e2 + -1.0," "rho0 * 3.0 + e2,"
+try FieldRelativeMotion $m "[(s_delta / rho_delta) * -1.0, c_delta / rho_delta]," "[s_delta / rho_delta, c_delta / rho_delta],"
+try FieldRelativeMotion $m "let k2_e_sin = k2 * eccentricity * sin_nu;" "let k2_e_sin = k2 * eccentricity * cos_nu;"
+try FieldRelativeMotion $m "FieldElements { variables: Variables::Keplerian(Anomaly::True), values: [a, e, i, pa, raan, true_anomaly] }," "FieldElements { variables: Variables::Keplerian(Anomaly::True), values: [a, e, i, pa, raan, T::ZERO] },"
+try FieldRelativeMotion $m "if sin_delta_nu.value() == 0.0 || det.value() == 0.0 {" "if false {"
+try FieldRelativeMotion $m "let det = d23 * d14 - d24 * d13;" "let det = d23 * d14 + d24 * d13;"
 exit $missed

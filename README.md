@@ -54,7 +54,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Displacement of stations by solid tides and ocean loading (IERS 2010), with their plate and after earthquakes; BLQ files | `src/displacement` | `DisplacementParity` |
 | Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
 | Lambert's problem, with any number of revolutions | `src/lambert.rs` | `LambertParity` |
-| Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target, ways between two places, manoeuvres along circles, lines and drops, orbits around the target | `src/relative` | `RelativeMotionParity` |
+| Relative motion by Clohessy-Wiltshire and Yamanaka-Ankersen: a chaser close to its target and ways between two places (also with derivatives), manoeuvres along circles, lines and drops, orbits around the target | `src/relative`, `src/relative/field.rs` | `RelativeMotionParity`, `FieldRelativeMotionParity` |
 | Optimal low thrust by adjoint equations: costs of time, energy and fuel, shooting for a wanted state; Lambert transfers corrected for any forces | `src/control` | `ControlParity` |
 | SP3 precise orbits and clocks, read, joined and written, also in any frame of a tree | `src/sp3.rs`, `src/ephemeris/frames.rs` | `Sp3Parity`, `EphemerisFramesParity` |
 | Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points, also in any frame of a tree; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity`, `EphemerisFramesParity` |
@@ -144,7 +144,7 @@ two steps of a propagation meet, an `IntegratedEphemeris` that was asked before 
 Keep using Java for those.
 
 Dates, time scales, coordinates, orbits, local orbital frames and encounter frames have derivatives (`FieldAbsoluteDate`, `FieldPVCoordinates`, `FieldOrbit`, `FieldTransform`, `LOFType`, `EncounterLOF`), but other frames, propagators and events that take them are missing. Orbits and places with derivatives therefore stay in their own inertial frame (converting to and from local orbital and encounter frames): another inertial frame is refused with a clear error (`FrameError`). Offsets of UTC before 1972 have no derivatives, as in Orekit (F297 in `docs/UPSTREAM-FINDINGS.md`). Dates more than ten million years away are not compared.
-Relative motion has no versions with derivatives yet (planned next on this branch: CW/YA equations, providers, rendezvous, maneuvers, forced/natural paths). Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
+Relative motion with derivatives currently covers Clohessy-Wiltshire and Yamanaka-Ankersen equations, matrices, providers and two-impulse rendezvous (`FieldClohessyWiltshire*`, `FieldYamanakaAnkersen*`); field relative manoeuvres, forced paths and natural circumnavigation orbits are planned next on this branch. Its impulses are computed for given orbits of the target; events of a propagation do not trigger them.
 
 Not ported from the models of the Earth's environment: versions with derivatives, except for the density (which drag uses where Orekit does, see F226) and for the delays below.
 Predicted solar activity can only be chosen for the drag of `RustForces`. JB2006, JB2008, DTM2000 and the
