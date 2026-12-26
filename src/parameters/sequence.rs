@@ -70,6 +70,9 @@ impl Sequence {
         [self.spans[self.before].0, self.spans.get(last + 1).map_or(Epoch::FUTURE_INFINITY, |s| s.0)]
     }
 
+    /// The number of the parameter in each span as [`Self::number`] tells it, with the date from which on it holds.
+    pub(crate) fn numbers(&self) -> impl Iterator<Item = (Epoch, Option<usize>)> { self.spans.iter().enumerate().map(|(k, s)| (s.0, k.checked_sub(self.before).filter(|n| *n < self.drivers.len()))) }
+
     /// The span at a date; at the date of a change it is the later one.
     fn span(&self, date: Epoch) -> usize { self.spans.partition_point(|s| s.0 <= date).max(1) - 1 }
 

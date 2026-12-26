@@ -11,6 +11,7 @@ import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.intervals.DateDetectionAdaptableIntervalFactory;
 import org.orekit.time.*;
 import org.orekit.utils.*;
+import org.orekit.utils.drivers.ParameterDriver;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -24,6 +25,7 @@ public final class RustForces {
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle DERIVATIVES = Native.bind("orekit_rs_force_derivatives", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle PARAMETERS = Native.bind("orekit_rs_force_parameters", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle INERTIAL = Native.bind("orekit_rs_inertial_forces", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
 
     private static final MethodHandle SMALL = Native.bind("orekit_rs_small_impulse", FunctionDescriptor.of(JAVA_INT,
@@ -65,6 +67,27 @@ public final class RustForces {
         /** IsotropicDrag with one coefficient. */
         public static Hull sphere(double area, double coefficient) { return new Hull(RustEvents.code(0, area, coefficient)); }
         public static Hull panels(Panels p) { return new Hull(RustEvents.code(3, p)); }
+        /** IsotropicDrag by IsotropicDragBuilder, with the limits of all coefficients. */
+        public static Hull along(double area, double least, double most, List<Coefficient> coefficients) { return new Hull(RustEvents.code(4, area, least, most, coefficients)); }
+        /** The same with some parameters changed. */
+        public Hull with(List<Adjusted> parameters) { return new Hull(RustEvents.code(5, this, parameters)); }
+    }
+
+    /** A drag coefficient from one date to another, of which one or both may be infinite. */
+    public record Coefficient(double value, AbsoluteDate from, AbsoluteDate to) implements RustEvents.Part {
+        @Override public long[] code() { return RustEvents.code(value, from, to); }
+    }
+
+    /** How parameter k of a hull or of the size of an acceleration, in the order of Orekit, is instead. */
+    public record Adjusted(int k, String name, boolean selected, double least, double most, double value) implements RustEvents.Part {
+        public static Adjusted of(int k, ParameterDriver d) { return new Adjusted(k, d.getName(), d.isSelected(), d.getMinValue(), d.getMaxValue(), d.getValue()); }
+        @Override public long[] code() { return RustEvents.code(k, name, selected, least, most, value); }
+    }
+
+    /** A model that takes the place of others before a date or after it, as addDragSensitiveValidBefore and the like do. */
+    public record Change<T>(boolean before, AbsoluteDate date, T value) implements RustEvents.Part {
+        @Override public long[] code() { return RustEvents.code(before, date, value); }
+        static <T> List<Change<T>> after(List<Later<T>> later) { return later.stream().map(l -> new Change<>(false, l.date, l.value)).toList(); }
     }
 
     /** A model of the density of air. */
@@ -148,18 +171,22 @@ public final class RustForces {
             return new Force(RustEvents.code(6, radius, waves(c, 2 * nB + 1, nD), c[2 * (nD + nB) + 2], waves(c, 0, nB)));
         }
         /** DragForce. */
-        public static Force drag(Air air, Hull hull) { return new Force(RustEvents.code(7, air, hull, 0, false)); }
-        /** TimeSpanDragForce. In Orekit, drivers with the same name share the value of the first one; here each hull has its own. */
-        public static Force drag(Air air, Hull first, List<Later<Hull>> later) { return new Force(RustEvents.code(7, air, first, later, true)); }
+        public static Force drag(Air air, Hull hull) { return new Force(RustEvents.code(7, air, false, hull)); }
+        /** TimeSpanDragForce with UTC. */
+        public static Force drag(Air air, Hull first, List<Later<Hull>> later) { return dragAlong(air, first, Change.after(later)); }
+        /** The same with changes one after the other. */
+        public static Force dragAlong(Air air, Hull first, List<Change<Hull>> changes) { return new Force(RustEvents.code(7, air, true, first, changes)); }
         /** Maneuver, with the attitude of the satellite or, unless it is null, another one. */
         public static Force engine(Trigger trigger, Thrust thrust, RustManeuvers.Law attitude) {
             return new Force(attitude == null ? RustEvents.code(8, trigger, thrust, false) : RustEvents.code(8, trigger, thrust, true, law(attitude)));
         }
         /** ParametricAcceleration, or TimeSpanParametricAcceleration, along a direction in GCRF or in the axes of the satellite. */
-        public static Force parametric(Vector3D direction, boolean inertial, Size first, List<Later<Size>> later) { return new Force(RustEvents.code(9, inertial ? 0 : 1, direction, first, later)); }
+        public static Force parametric(Vector3D direction, boolean inertial, Size first, List<Later<Size>> later) { return parametricAlong(direction, inertial, first, Change.after(later)); }
+        /** The same with changes one after the other. */
+        public static Force parametricAlong(Vector3D direction, boolean inertial, Size first, List<Change<Size>> changes) { return new Force(RustEvents.code(9, inertial ? 0 : 1, direction, first, changes)); }
         /** The same in the axes of another attitude. */
         public static Force parametric(Vector3D direction, RustManeuvers.Law attitude, Size first, List<Later<Size>> later) {
-            return new Force(RustEvents.code(9, 2, direction, law(attitude), first, later));
+            return new Force(RustEvents.code(9, 2, direction, law(attitude), first, Change.after(later)));
         }
         private static long[] waves(double[] c, int first, int n) {
             return RustEvents.code(c[first], IntStream.rangeClosed(1, n).mapToObj(i -> RustEvents.code(c[first + i], c[first + i + n])).toList());
@@ -173,12 +200,14 @@ public final class RustForces {
 
     /** The size (m/s2) of an empirical acceleration. Where Orekit takes null for the reference date, give the start of the propagation. */
     public record Size(long[] code) implements RustEvents.Part {
-        /** PolynomialAccelerationModel, with its parameters. As in Orekit, this is not the polynomial with these coefficients, unless there is only one. */
-        public static Size polynomial(AbsoluteDate reference, double... parameters) { return new Size(RustEvents.code(0, reference, list(parameters))); }
+        /** PolynomialAccelerationModel, with the start of the names of its parameters. As in Orekit, this is not the polynomial with these coefficients, unless there is only one. */
+        public static Size polynomial(String prefix, AbsoluteDate reference, double... parameters) { return new Size(RustEvents.code(0, prefix, reference, list(parameters))); }
         /** HarmonicAccelerationModel. */
-        public static Size harmonic(AbsoluteDate reference, double period, int multiple, double amplitude, double phase) {
-            return new Size(RustEvents.code(1, reference, period, multiple, amplitude, phase));
+        public static Size harmonic(String prefix, AbsoluteDate reference, double period, int multiple, double amplitude, double phase) {
+            return new Size(RustEvents.code(1, prefix, reference, period, multiple, amplitude, phase));
         }
+        /** The same with some parameters changed. */
+        public Size with(List<Adjusted> parameters) { return new Size(RustEvents.code(5, this, parameters)); }
     }
 
     /** When an engine burns. Detectors cannot compare the satellite with others here, and their response does not matter. */
@@ -223,6 +252,8 @@ public final class RustForces {
         }
         /** With laws that can follow each other, for one propagation. The detectors of the propagation and its manoeuvres with {@code Law.SATELLITE} see their attitude too. */
         public static More of(RustGuidance guidance, List<Force> forces) { return new More(RustEvents.code(-1, guidance.code, forces)); }
+        /** The same where all parameters of one name have the same value and selection, as Orekit makes them when it is asked for matrices. */
+        public More joined() { return new More(RustEvents.code(-2, this)); }
         /** Without panels. */
         public static More of(List<Force> forces) { return of(new RustManeuvers.Law(0, Rotation.IDENTITY), forces); }
     }
@@ -238,8 +269,38 @@ public final class RustForces {
     }
 
     private static int count(More forces) {
-        if (forces.code[0] == -1) throw new IllegalArgumentException("only for a satellite with one simple law");
+        if (forces.code[0] < 0) throw new IllegalArgumentException("only for a satellite with one simple law");
         return (int) forces.code[5];
+    }
+
+    /**
+     * The parameters of the forces of one satellite.
+     * @param columns the selected ones in the order of the columns of matrices, and their names
+     * @param drivers for each force how many it has, and what each is: name (as {@link RustEvents#code} writes it), reference, scale, least, largest and normalized value, selection, validity and, after a 1, the
+     *     reference date; doubles as their bits
+     */
+    public record Described(List<RustPartials.Parameter> columns, List<String> names, long[] drivers) { }
+
+    public static Described describe(RustContext c, RustPropagation.Settings set, More forces) {
+        try (Arena arena = Arena.ofConfined()) {
+            long[] all;
+            for (long room = 1 << 12; ; ) {
+                MemorySegment out = arena.allocate(JAVA_LONG, room);
+                long n = (long) PARAMETERS.invokeExact(c.handle, RustPropagation.write(arena, set.with(List.of(forces))), out, room);
+                if (n < 0) throw new IllegalArgumentException("unknown force, or no ephemeris or space weather for it");
+                if (n <= room) { all = out.asSlice(0, 8 * n).toArray(JAVA_LONG); break; }
+                room = n;
+            }
+            int count = (int) all[0], at = 1 + count;
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                int length = (int) all[at++];
+                var bytes = java.nio.ByteBuffer.allocate((length + 7) / 8 * 8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                while (bytes.hasRemaining()) bytes.putLong(all[at++]);
+                names.add(new String(bytes.array(), 0, length, java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return new Described(Arrays.stream(all, 1, 1 + count).mapToObj(p -> new RustPartials.Parameter((int) p)).toList(), names, Arrays.copyOfRange(all, at, all.length));
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
     /** Acceleration by each force (second index) of each state (x, y, z, vx, vy, vz, mass) in GCRF. */

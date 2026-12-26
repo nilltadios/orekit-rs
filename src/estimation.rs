@@ -29,6 +29,7 @@ use crate::math::gradient::Gradient;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
 use crate::measurements::{changed, estimate_chosen, estimate_corrected, estimate_link_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, ByNumber, Clock, Corrections, Kind, Link, Observer, OneWay, Satellite, PARAMETERS};
+use crate::parameters::Driver;
 use crate::propagation::{Burner, Failure, Forces, Maneuvers, Parameter, State, Steps, Sunlight};
 use crate::time::Epoch;
 use timings::Timings;
@@ -201,6 +202,11 @@ impl Guess {
     }
 }
 
+/// What an estimation needs of a parameter: the reference, from which changes are counted, and how far away its value is.
+impl From<&Driver> for Guess {
+    fn from(d: &Driver) -> Self { Self { value: d.reference, scale: d.scale, limits: d.limits(), start: d.normalized() } }
+}
+
 /// The forces, how to integrate, and what to look for besides the orbit.
 #[derive(Clone, Copy)]
 pub struct Model<'a> {
@@ -210,7 +216,7 @@ pub struct Model<'a> {
     /// Size of a small change of the position (m), by which the coordinates are scaled.
     pub scale: f64,
     /// Find these parameters of the forces too, starting from their values, at most 8 and not those of the attraction. Orekit takes them in the order of their
-    /// names. The thrust of a burn changes for the same change of the mass. With [`Parameter::Timing`] there can be up to 64; then dates are found as seconds after the first ones,
+    /// names, which is that of [`More::columns`]; it gives all forces the same value for a name, see [`More::join`]. The thrust of a burn changes for the same change of the mass. With [`Parameter::Timing`] there can be up to 64; then dates are found as seconds after the first ones,
     /// and a filter with a spread of orbits is not possible.
     pub parameters: &'a [Parameter],
     /// Of several satellites, those of the first one count. Find these numbers of the observations too: what they show too much, terms of clocks, offsets of stations, ambiguities, delays at zenith and contents of layers of the ionosphere.
@@ -260,7 +266,7 @@ impl Model<'_> {
             Parameter::LightFactor if self.forces.sunlight.is_some() => return None,
             _ => None,
         };
-        usual.or_else(|| self.forces.more?.adjustable(parameter).map(|a| Guess { value: a.reference, scale: a.scale, limits: a.limits, start: (a.value - a.reference) / a.scale }))
+        usual.or_else(|| self.forces.more?.adjustable(parameter).map(|a| Guess::from(&a.driver)))
     }
 
     /// What it takes to have [`Self::forces`] with other values of the parameters. Which of the satellites it is, is for the `timings`.

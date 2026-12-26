@@ -1,6 +1,7 @@
 //! Forces that few propagations need. They act after the usual ones of [`Forces`](crate::propagation::Forces) and before the
 //! engines of its manoeuvres, one at a time in the order given.
 pub mod craft;
+pub mod drag;
 pub mod empirical;
 pub mod engine;
 pub mod gravity;
@@ -10,10 +11,12 @@ pub mod small;
 mod spans;
 
 pub use craft::{Craft, Facing, Hull, Panel, Panels, Surface};
+pub use drag::{Exposed, Hulls};
 pub use empirical::{Direction, Empirical, Size};
 pub use engine::{Engine, Segment, Thrust, Trigger};
 pub use light::{Hiding, Light, Place, Rediffused, Shadow, Solar};
 pub use partials::Adjustable;
+use partials::tabled;
 pub(crate) use partials::{Varied, COEFFICIENT};
 pub use small::{Changed, SmallImpulse};
 pub use spans::Spans;
@@ -26,6 +29,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
 use crate::frames::{Earth, Spin};
 use crate::math::{Rotation, Vector3};
+use crate::parameters::{by_name, Drivers, List};
 use crate::propagation::{Action, Event, Parameter, Seen};
 use crate::time::Epoch;
 use std::sync::Arc;
@@ -69,8 +73,8 @@ pub enum Force<'a> {
     Rediffused(Rediffused<'a>),
     /// Empirical pressure of sunlight for navigation satellites (`ECOM2`).
     Solar(Solar<'a>),
-    /// Drag by any model of the air, on a sphere or on panels (`DragForce`); if that changes (`TimeSpanDragForce`), `changes` finds the dates.
-    Air { atmosphere: Atmosphere<'a>, ellipsoid: Ellipsoid, hull: Spans<Hull<'a>>, changes: Option<Detector> },
+    /// Drag by any model of the air, on a sphere or on panels (`DragForce`), which may change (`TimeSpanDragForce`).
+    Air { atmosphere: Atmosphere<'a>, ellipsoid: Ellipsoid, hull: Hulls<'a> },
     /// `ParametricAcceleration`, `TimeSpanParametricAcceleration`.
     Empirical(Empirical),
     /// An engine, which only burns in a propagation (`Maneuver`).
@@ -79,7 +83,7 @@ pub enum Force<'a> {
 
 /// The additional forces on one satellite, and what their detectors see, with the attitude of the satellite.
 #[derive(Clone)]
-pub struct More<'a> { pub forces: Vec<Force<'a>>, pub scene: Scene<'a>,
+pub struct More<'a> { pub(crate) forces: Vec<Force<'a>>, pub scene: Scene<'a>,
     /// Gives the attitude instead of the scene, also to all that watch the propagation.
     pub guidance: Option<Arc<Guidance>> }
 
@@ -87,9 +91,55 @@ pub struct More<'a> { pub forces: Vec<Force<'a>>, pub scene: Scene<'a>,
 fn looks_down(law: &Attitude) -> bool { matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
 
 impl<'a> More<'a> {
+    /// Forces with the attitude of the satellite, or what guides it. Parameters of one name that change over time get the same [`Parameter`], also if they are of several forces.
+    pub fn new(mut forces: Vec<Force<'a>>, scene: Scene<'a>, guidance: Option<Arc<Guidance>>) -> Self {
+        let mut known: Vec<(String, Parameter)> = Vec::new();
+        for (force, f) in forces.iter_mut().enumerate() {
+            for (k, a) in f.table().into_iter().flatten().enumerate() {
+                if !matches!(a.parameter, Parameter::Own { .. }) { continue; }
+                a.parameter = known.iter().find(|n| n.0 == a.driver.name).map_or(Parameter::Own { force, k }, |n| n.1);
+                known.push((a.driver.name.clone(), a.parameter));
+            }
+        }
+        Self { forces, scene, guidance }
+    }
+
+    /// The forces in their order.
+    pub fn forces(&self) -> &[Force<'a>] { &self.forces }
+
+    /// All parameters of the forces, in the order of the forces.
+    pub fn parameters(&self) -> Vec<Adjustable> { self.forces.iter().enumerate().flat_map(|(i, f)| f.adjustable(i)).collect() }
+
+    /// The selected parameters, each name once, in the order that Orekit gives the columns of its matrices. Some of those of engines have no name here, since Orekit puts that of the engine before it.
+    pub fn columns(&self) -> Vec<Adjustable> {
+        let mut all = self.parameters();
+        for i in 0..all.len() { all[i].driver.selected = all.iter().any(|a| a.driver.selected && a.parameter == all[i].parameter); }
+        all.retain(|a| a.driver.selected);
+        all.sort_by(|a, b| by_name(&a.driver.name, &b.driver.name));
+        all.dedup_by_key(|a| a.parameter);
+        all
+    }
+
+    /// Gives all parameters of one name the same value and selection, as Orekit does when it is asked for matrices or finds orbits, and not before: that of the last force that has the name, as far as the limits of all allow.
+    pub fn join(&mut self) {
+        let (mut all, mut list) = (Drivers::default(), List::default());
+        let parameters = self.parameters();
+        let named: Vec<_> = parameters.iter().filter(|a| !a.driver.name.is_empty()).map(|a| (a.parameter, all.insert(a.driver.clone()))).collect();
+        // the scales of all forces are good
+        for &(_, id) in &named { let _ = all.add(&mut list, id); }
+        let mut joined = named.iter().map(|&(p, id)| (p, &all[id]));
+        for (i, f) in self.forces.iter_mut().enumerate() {
+            let own = f.adjustable(i).iter().filter(|a| !a.driver.name.is_empty()).count();
+            for (p, driver) in joined.by_ref().take(own).collect::<Vec<_>>() {
+                f.adjust(i, p, driver.value());
+                for a in f.table().into_iter().flatten().filter(|a| a.parameter == p) { a.driver = driver.clone(); }
+            }
+        }
+    }
+
     /// The parameter of the first force that has it.
     pub(crate) fn adjustable(&self, parameter: Parameter) -> Option<Adjustable> {
-        self.forces.iter().enumerate().find_map(|(i, f)| f.adjustable(i).into_iter().find(|a| a.parameter == parameter))
+        self.parameters().into_iter().find(|a| a.parameter == parameter)
     }
 
     /// Whether Orekit's derivatives of all forces are known here.
@@ -173,7 +223,7 @@ impl Force<'_> {
         match self {
             Self::Light(l) => l.craft.turns(),
             Self::Rediffused(r) => r.craft.turns(),
-            Self::Air { hull, .. } => hull.values().any(Hull::turns),
+            Self::Air { hull, .. } => hull.turns(),
             Self::Empirical(e) => matches!(e.direction, Direction::Satellite(_)),
             Self::Engine(e) => e.attitude.is_none(),
             _ => false,
@@ -199,7 +249,10 @@ impl Force<'_> {
             }
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let p = ground.spin.position(s.p);
-                hull.at(s.date).pushed(s, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))
+                // Orekit stops with an error where there is no drag coefficient
+                let Some(shape) = hull.at(s.date) else { return Vector3::new(f64::NAN, f64::NAN, f64::NAN) };
+                let values = [shape.factor, shape.coefficient].map(|k| hull.value(k));
+                shape.hull.pushed(s, values, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))
             }
         }
     }
@@ -207,7 +260,7 @@ impl Force<'_> {
     /// The detectors that give the events, unless the force finds them by itself.
     fn detectors(&self) -> Option<&[Detector]> {
         match self {
-            Self::Air { changes, .. } => changes.as_ref().map(std::slice::from_ref),
+            Self::Air { hull, .. } => hull.changes.as_ref().map(std::slice::from_ref),
             Self::Engine(e) => Some(&e.detectors),
             _ => None,
         }
@@ -218,7 +271,7 @@ impl Force<'_> {
         match self {
             Self::Light(l) => l.events(),
             Self::Solar(e) => e.events(),
-            Self::Air { changes: Some(d), .. } => vec![Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::ResetDerivatives }],
+            Self::Air { hull: Hulls { changes: Some(d), .. }, .. } => vec![Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::ResetDerivatives }],
             Self::Engine(e) => e.events(),
             _ => Vec::new(),
         }

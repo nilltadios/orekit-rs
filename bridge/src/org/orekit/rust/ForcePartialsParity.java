@@ -12,6 +12,7 @@ import org.orekit.attitudes.*;
 import org.orekit.errors.*;
 import org.orekit.forces.*;
 import org.orekit.forces.drag.*;
+import org.orekit.forces.empirical.*;
 import org.orekit.forces.gravity.NewtonianAttraction;
 import org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider;
 import org.orekit.forces.maneuvers.Maneuver;
@@ -71,17 +72,13 @@ public final class ForcePartialsParity {
 
         void add(int force, ForceModel f) {
             int own = 0;
-            if (f instanceof TimeSpanDragForce spans) {
-                int k = 0;
-                for (var span = spans.getFirstSpan(); span != null; span = span.next(), k++) {
-                    var all = span.getData().getDragParametersDrivers();
-                    for (int j = 0; j < all.size(); j++) add(all.get(j), k == 0 ? shared(all.get(j).getName()) : Parameter.of(force, 2 * k + j));
-                }
-                return;
-            }
+            // what changes over time has the same parameters as an earlier force if the names are the same
+            boolean named = f instanceof AbstractDragForceModel || f instanceof ParametricAcceleration || f instanceof TimeSpanParametricAcceleration;
             for (ParameterDriver d : f instanceof Maneuver m ? m.getPropulsionModel().getParametersDrivers() : f.getParametersDrivers()) {
                 Parameter id = shared(d.getName());
-                add(d, id != null ? id : Parameter.of(force, own++));
+                if (id == null && named) id = ids.get(d.getName());
+                add(d, id != null ? id : Parameter.of(force, own));
+                own++;
             }
         }
 

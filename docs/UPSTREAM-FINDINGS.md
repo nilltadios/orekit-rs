@@ -1506,7 +1506,7 @@ list of harmonics as the force model, and the conversion of the new state to mea
 
 ## Parameters
 
-The port copies NEW-1. It does not copy NEW-2, where it refuses the change and leaves all as they were, nor NEW-3: the number of a common parameter always stands for the one that took its place.
+The port copies NEW-1 and NEW-4. It does not copy NEW-2, where it refuses the change and leaves all as they were, nor NEW-3: the number of a common parameter always stands for the one that took its place.
 
 **NEW-1. `getActiveDriverIndex` gives the number of another parameter after one that holds for no time.** `BaseParameterDriversSequence` makes its list from the spans that it is given, but looks for dates in a copy made with `extractRange`, from which spans
 without length are missing. For values from 0 to 10 s, from 10 to 10 s and from 10 to 20 s, the parameter at 15 s has the number 2 in the list, but `getActiveDriverIndex` says 1, and `IsotropicDrag` then takes the wrong coefficient.
@@ -1517,6 +1517,10 @@ afterwards reaches only the first.
 
 **NEW-3. A common parameter that was asked for before two lists share a name is no longer up to date.** When a parameter is added to a second list with one of the same name, one `DelegatingDriver` takes the place of the other in all lists. Whoever holds the other one
 can still change all parameters with it, but it does not get changes itself: its value, limits and selection stay as they were.
+
+**NEW-4. Models that follow each other in time get their parameters in the order of the first one.** `extractParameters` of `TimeSpanDragForce` and `TimeSpanParametricAcceleration` goes through all parameters of the force and collects those of the
+model at the date, so a model gets them in the order of the whole list and not in its own. If names occur in several models in another order, the values are exchanged without a message: a polynomial with the parameters `a` = 1e-6 and `b` = 2e-6 after one
+with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients along time, whose usual names `span-drag coefficient-0` and so on are the same in all spans, where some of them are renamed or missing.
 
 ## Wasted work (seen in the source, not timed separately)
 

@@ -62,7 +62,12 @@ In the port, `src/parameters` has them as plain values, without observers:
 - `Drivers` owns parameters that may share names, and gives them numbers. `List` is `ParameterDriversList`: adding to it joins parameters of one name, and whatever changes one of them through `Drivers` changes all, in the order in
   which Orekit's observers do it. `sort` compares names as Java does. A refused change changes nothing (NEW-2 in `docs/UPSTREAM-FINDINGS.md`).
 - `SequenceBuilder` and `Sequence` are `ParameterDriversSequenceBuilder` and `ParameterDriversSequence`. They stand on `Timeline` (`src/time/timeline.rs`), which is `TimeSpanMap`.
-- Code that is called often asks for numbers of parameters once and keeps them. Names are for the caller.
+- `Models` has models that follow each other in time, each with its own parameters (`TimeSpanDragForce`, `TimeSpanParametricAcceleration`): it gives later ones their names with dates, and `share` makes one table of all parameters and tells each model
+  which of them it takes, in Orekit's order (NEW-4).
+- Code that is called often asks for numbers of parameters once and keeps them. Names are for the caller. So a force keeps its parameters in a table (`Force::table`), with a `Parameter` for each: the usual ones by their names, others `Parameter::Own { force, k }` with the place `k`
+  in Orekit's `getParametersDrivers`. `More::new` gives parameters of one name the same `Parameter`, that of the first force. To give a force a new parameter that may change over time, put a `Driver` into such a table and read it by its number.
+- `Adjustable` is a `Parameter` with its `Driver`. `More::parameters` lists them, `More::columns` gives the selected ones in the order of Orekit's matrices, and `More::join` gives all of one name the same value, which Orekit does as soon as it is asked for matrices or
+  builds a propagator for orbit determination. Without `join` each force keeps its own values.
 
 These are all places that make drivers. "∞" stands for no limit, `x` for a value from the user, who may also change a value after the reference was set. The last column says where the port has it.
 
@@ -71,8 +76,8 @@ These are all places that make drivers. "∞" stands for no limit, `x` for a val
 | **Forces** | | | | | |
 | `NewtonianAttraction`, `HolmesFeatherstoneAttractionModel`, `Relativity`, `LenseThirringRelativity`, all DSST forces, `AbstractPropagatorBuilder` | `central attraction coefficient` | x | 2^32 | 0, ∞ | numbers `Forces::mu` and `gm`; `Parameter::CentralAttraction` |
 | `AbstractBodyAttraction`, `DeSitterRelativity`, `DSSTThirdBody` | `<body> attraction coefficient` | x | 2^32 | 0, ∞ | numbers of the ephemeris; `Parameter::Attraction` and `Pull` |
-| `IsotropicDrag`, `BoxAndSolarArraySpacecraft` | `global drag factor` | 1 | 2^-3 | 0, ∞ | `forces::Hull`; `Parameter::DragFactor` |
-| `IsotropicDrag` by `IsotropicDragBuilder`, **a sequence** | `drag coefficient` | x | 2^-3 | x | `Drag::coefficient` and `forces::Hull`, one value without limits; `Parameter::DragCoefficient` |
+| `IsotropicDrag`, `BoxAndSolarArraySpacecraft` | `global drag factor` | 1 | 2^-3 | 0, ∞ | `forces::Exposed`, in the table of `Hulls`; `Parameter::DragFactor` |
+| `IsotropicDrag` by `IsotropicDragBuilder`, **a sequence** | `drag coefficient` | x | 2^-3 | x | `forces::Exposed`, in the table of `Hulls`, complete; `Parameter::DragCoefficient` and `Own`. The usual drag `Drag::coefficient` has one value without limits |
 | `BoxAndSolarArraySpacecraft`, `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention`, `IsotropicRadiationSingleCoefficient` | `global radiation factor` | 1 | 2^-3 | 0, ∞ | `forces::Craft`; `Parameter::LightFactor` |
 | `IsotropicRadiationSingleCoefficient` | `reflection coefficient` | x | 2^-3 | x | `Sunlight::reflection` and `forces::Surface`, without limits; `Parameter::ReflectionCoefficient` |
 | `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention` | `absorption coefficient`, `reflection coefficient` | x | 2^-3 | 0, 1 | `forces::Surface`; `Parameter::Absorption`, `ReflectionCoefficient` |
@@ -80,8 +85,8 @@ These are all places that make drivers. "∞" stands for no limit, `x` for a val
 | `BasicConstantThrustPropulsionModel` | `<engine>thrust`, `<engine>flow rate` | x | 2^-5, 2^-12 | 0, ∞; ∞, 0 | `forces::Engine`, `propagation::Burn`; `Parameter::Own`, `Thrust` |
 | `ScaledConstantThrustPropulsionModel` | `<engine>TX scale factor`, `TY …`, `TZ …` | 1 | 2^-5 | ∞ | `forces::Engine`; `Parameter::Own` |
 | `SphericalConstantThrustPropulsionModel` | `<engine>thrust magnitude`, `thrust alpha`, `thrust declination` | x | 2^-5, 1, 1 | 0, ∞; ∞; ±π/2 | `forces::Engine`; `Parameter::Own` |
-| `PolynomialAccelerationModel` | `<prefix>[<i>]` | 0 | 2^-20 | ∞ | `forces::Size`; `Parameter::Own` |
-| `HarmonicAccelerationModel` | `<prefix> γ`, `<prefix> φ` | 0 | 2^-20, 2^-23 | ∞; ±2π | `forces::Size`; `Parameter::Own` |
+| `PolynomialAccelerationModel` | `<prefix>[<i>]` | 0 | 2^-20 | ∞ | `forces::Size`, in the table of `Empirical`, complete; `Parameter::Own` |
+| `HarmonicAccelerationModel` | `<prefix> γ`, `<prefix> φ` | 0 | 2^-20, 2^-23 | ∞; ±2π | the same |
 | `CR3BPForceModel` | `<system>CR3BP System Mass Ratio` | x | 2^32 | 0, ∞ | a number; no derivatives |
 | **Dates** (`DateDriver`) | | | | | |
 | `ParameterDrivenDateIntervalDetector` | `<burn>_START`, `_STOP`, `_MEDIAN` | 0 | 1 | ∞ | `events::Driven`; `Parameter::Timing` |
@@ -110,13 +115,15 @@ What changes over time, besides the sequence of `IsotropicDrag`:
 
 | Orekit | Names of the later spans | In the port |
 | --- | --- | --- |
-| `TimeSpanDragForce` | the usual ones and ` - Before <date>` or ` - After <date>`, others as they are | `forces::Spans<Hull>`; `Parameter::Own` for all but the first span |
-| `TimeSpanParametricAcceleration` | as given | `forces::Spans<Size>`, each span with its own values |
+| `TimeSpanDragForce` | the usual ones and ` - Before <date>` or ` - After <date>`, others as they are | `parameters::Models<Exposed>`, then `forces::Hulls`; `Parameter::Own` for all but the usual names |
+| `TimeSpanParametricAcceleration` | as given | `parameters::Models<Size>`, then `forces::Empirical`; `Parameter::Own` |
 | `TimeSpanEstimatedModel` | as for `TimeSpanDragForce` | slices of `ZenithSpan`, without names |
 | `AggregatedClockModel` | as given | `clocks`, without parameters |
 | `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
 
-Values, scales and limits come together in three places: `forces::Adjustable` (forces), `estimation::Guess` (orbit determination, where the caller gives those of the observations) and `gnss::factory::Kind`.
+What is left to move to `Driver`: the forces with single numbers (light, ECOM2, engines, attractions) make theirs when they are asked (`Force::dials`), without the names of ECOM2 and of engines, whose propulsion model would need Orekit's prefix, so that these are never
+joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
+limits.
 
 ## Checking
 

@@ -3,8 +3,10 @@
 //! A [`Driver`] is a plain value, and so is a [`Sequence`], which has another one for each span of time. What Orekit does with observers, which give all parameters of the same name the same value, is
 //! done here by [`Drivers`], which owns the parameters: whoever changes one of them there changes all that belong together.
 mod joined;
+mod models;
 mod sequence;
 pub use joined::{Drivers, List};
+pub use models::{Models, Shared};
 pub use sequence::{Sequence, SequenceBuilder};
 
 use crate::math::fast::{max, min};

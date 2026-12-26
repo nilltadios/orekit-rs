@@ -32,6 +32,14 @@ impl<'a> Reader<'a> {
     pub fn flag(&mut self) -> Option<bool> { Some(self.int()? != 0) }
     pub fn double(&mut self) -> Option<f64> { Some(f64::from_bits(self.int()? as u64)) }
     pub fn date(&mut self) -> Option<Epoch> { Some(Epoch(TimeOffset { seconds: self.int()?, attos: self.int()? })) }
+    /// A text: how many bytes of UTF-8 it has, and then eight of them in each number.
+    pub fn text(&mut self) -> Option<String> {
+        let n = usize::try_from(self.int()?).ok()?;
+        let mut bytes = Vec::new();
+        while bytes.len() < n { bytes.extend(self.int()?.to_le_bytes()); }
+        bytes.truncate(n);
+        String::from_utf8(bytes).ok()
+    }
     pub fn vector(&mut self) -> Option<Vector3> { Some(Vector3::new(self.double()?, self.double()?, self.double()?)) }
 
     pub fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> { (0..self.int()?).map(|_| item(self)).collect() }

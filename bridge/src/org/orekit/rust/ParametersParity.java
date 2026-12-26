@@ -52,6 +52,7 @@ public final class ParametersParity {
         Kinds(String... all) { for (String k : all) seen.put(k, 0); }
         void count(String kind) { seen.merge(kind, 1, Integer::sum); }
         void count(String kind, boolean yes) { if (yes) count(kind); }
+        void add(Kinds others) { others.seen.forEach((kind, n) -> seen.merge(kind, n, Integer::sum)); }
         boolean all() { return !seen.containsValue(0); }
         @Override public String toString() { return seen.entrySet().stream().map(e -> "%s %,d".formatted(e.getKey(), e.getValue())).collect(Collectors.joining(", ")); }
     }

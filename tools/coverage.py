@@ -77,7 +77,7 @@ forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.7 Abstr
 forces/maneuvers/jacobians: TriggerDate MassDepletionDelay MedianDate Duration
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.4 SphericalConstantThrustPropulsionModel=.4
   ThrustPropulsionModel=.4
-forces/empirical: AbstractParametricAcceleration=.6 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.5 TimeSpanParametricAcceleration=.4
+forces/empirical: AbstractParametricAcceleration=.6 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.6 TimeSpanParametricAcceleration=.6
 forces/maneuvers/trigger: DateBasedManeuverTriggers=.8 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.6 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
 propagation/events: EventState EventsLogger=.8 ExtremumAngularSeparationDetector=.8 AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
   AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
@@ -97,7 +97,7 @@ forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 Thir
   OceanTides OceanTidesField SingleBodyAbsoluteAttraction=.7 SingleBodyRelativeAttraction=.7
 forces/gravity/potential: ICGEMFormatReader SHMFormatReader Normalizer Unnormalizer GRGSFormatReader EGMFormatReader SHAFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader
   OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
-forces/drag: DragForce=.4 IsotropicDrag=.5 AbstractDragForceModel=.5 TimeSpanDragForce=.4
+forces/drag: DragForce=.6 IsotropicDrag=.7 IsotropicDragBuilder AbstractDragForceModel=.5 TimeSpanDragForce=.6
 forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.5 ConicallyShadowedLightFluxModel=.5 CylindricallyShadowedLightFluxModel=.5 AbstractSolarLightFluxModel=.5
   AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.5 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
 forces/inertia: InertialForces=.7

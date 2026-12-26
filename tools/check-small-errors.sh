@@ -5730,4 +5730,41 @@ try Parameters $m ".checked_sub(self.before)" ".checked_sub(0)"
 try Parameters $m ".filter(|k| *k < self.drivers.len())" ""
 try Parameters $m "rposition(|s| s.1.is_some())" "position(|s| s.1.is_some())"
 unset CASES
+m=src/forces/drag.rs
+try ForceParameters $m "k.map(|k| k + 1)" "k.map(|k| (k + 1).min(2))"
+try ForceParameters $m "d.validity).filter" "d.validity).skip(1).filter"
+try ForceParameters $m "borders.sort();" "borders.sort(); borders.pop();"
+try ForceParameters $m "if borders.is_empty() { None } else { corners(&borders) }" "None"
+try ForceParameters $m "shared.models[1..]" "shared.models[1..1]"
+try ForceParameters $m "factor: takes[0], coefficient: takes[k]" "factor: takes[0], coefficient: takes[0] + k"
+try ForceParameters $m "rposition(|c| c.0 <= *from).unwrap_or(0)" "position(|c| c.0 <= *from).unwrap_or(0)"
+try ForceParameters $m "take_while(|c| c.0 < end)" "take_while(|c| c.0 <= end)"
+try ForceParameters $m "take_while(|c| c.0 < end)" "take(1)"
+try ForceParameters $m "DRAG_COEFFICIENT, \"lift ratio\"" "DRAG_COEFFICIENT"
+try ForceParameters $m "&[DRAG_FACTOR, DRAG_COEFFICIENT," "&[DRAG_FACTOR,"
+m=src/parameters/models.rs
+try ForceParameters $m '" - Before "' '" - After "'
+try ForceParameters $m "self.spans.before(date, new, false)" "self.spans.before(date, new, true)"
+try ForceParameters $m "self.spans.after(date, new, false)" "self.spans.after(date, new, true)"
+try ForceParameters $m "if drivers.iter().all(|o| o.name != d.name) { drivers.push" "{ drivers.push"
+try ForceParameters $m "drivers.iter().enumerate().flat_map(|(k, d)| own.iter().filter(|o| o.name == d.name).map(move |_| k)).collect()" "own.iter().filter_map(|o| drivers.iter().position(|d| d.name == o.name)).collect()"
+try ForceParameters src/time/calendar.rs ".max(3)]" ".max(0)]"
+m=src/forces/empirical.rs
+try ForceParameters $m "sum + (sum * dt + parameter(k))" "sum * dt + parameter(k)"
+try ForceParameters $m "takes.iter().rev().fold(0.0" "takes.iter().fold(0.0"
+try ForceParameters $m "parameter(takes[0]) * fast::sin" "parameter(0) * fast::sin"
+try ForceParameters $m '[{i}]' '[{i} ]'
+try ForceParameters $m '1.0 / (1 << 23) as f64, [-TAU, TAU]' '1.0 / (1 << 23) as f64, [-TAU, 3.0]'
+m=src/forces/partials/mod.rs
+try ForceParameters $m "hull.parameters.iter().filter(|a| x.parameters.contains(&a.parameter)).count()" "hull.parameters.iter().filter(|a| x.parameters.contains(&a.parameter)).count().min(2)"
+try ForceParameters $m "let Some(shape) = hull.at(x.at.date) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };" "let Some(shape) = hull.at(x.at.date) else { return None };"
+try ForceParameters $m "|| part(shape.coefficient)" "|| Gradient::constant(hull.value(shape.coefficient))"
+try ForceParameters $m "takes.iter().rev().fold(Gradient::ZERO, |sum, &k| sum + (sum * dt + parameter(k)))" "takes.iter().rev().fold(Gradient::ZERO, |sum, &k| sum + (parameter(k) + sum * dt * 1.0000000001))"
+m=src/forces/mod.rs
+try ForceParameters $m "else { return Vector3::new(f64::NAN, f64::NAN, f64::NAN) };" "else { return Vector3::ZERO };"
+try ForceParameters $m ".map_or(Parameter::Own { force, k }, |n| n.1)" ".map_or(Parameter::Own { force, k }, |_| Parameter::Own { force, k })"
+try ForceParameters $m "all.sort_by(|a, b| by_name(&a.driver.name, &b.driver.name));" "all.sort_by(|a, b| a.driver.name.cmp(&b.driver.name));"
+try ForceParameters $m "all.dedup_by_key(|a| a.parameter);" ""
+try ForceParameters $m "all.retain(|a| a.driver.selected);" ""
+try ForceParameters $m "a.driver = driver.clone(); }" "a.driver.set(driver.value()); }"
 exit $missed

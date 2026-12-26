@@ -60,6 +60,7 @@ import org.orekit.files.rinex.navigation.*;
 import org.orekit.files.rinex.observation.*;
 import org.orekit.files.sinex.*;
 import org.orekit.files.stk.*;
+import org.orekit.forces.empirical.*;
 import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.maneuvers.*;
@@ -5057,6 +5058,20 @@ public final class UpstreamFindings {
         one.add(d);
         d.setValue(3);
         System.out.println("NEW-3 the common parameter of a second list after a first list took its only member, whose value is " + d.getValue() + ": " + held.getValue() + "; the list now has another one with " + two.getDrivers().getFirst().getValue());
+        // accelerations of 1e-6 and 2e-6 m/s2 per second, whose names come the other way round before
+        var u = Vector3D.PLUS_I;
+        var state = new SpacecraftState(new KeplerianOrbit(7e6, 0, 0, 0, 0, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), t0, Constants.EIGEN5C_EARTH_MU));
+        var early = new PolynomialAccelerationModel("early", t0, 1);
+        early.getParametersDrivers().get(0).setName("b");
+        early.getParametersDrivers().get(1).setName("a");
+        var late = new PolynomialAccelerationModel("late", t0, 1);
+        late.getParametersDrivers().get(0).setName("a");
+        late.getParametersDrivers().get(1).setName("b");
+        early.getParametersDrivers().get(0).setValue(2e-6);
+        early.getParametersDrivers().get(1).setValue(1e-6);
+        var spans = new TimeSpanParametricAcceleration(u, true, early);
+        spans.addAccelerationModelValidAfter(late, t0);
+        System.out.println("NEW-4 a model with the parameters a = 1e-6 and b = 2e-6, after one with b and a: it gets " + Arrays.toString(spans.extractParameters(spans.getParameters(), t0)) + " for them");
     }
 
     public static void main(String[] args) throws Exception {

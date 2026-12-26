@@ -3,7 +3,8 @@
 mod craft;
 mod light;
 
-use super::{Craft, Direction, Empirical, Engine, Force, Ground, Hull, Light, Place, Satellite, Shadow, Size, Surface, Thrust};
+use super::drag::{DRAG_COEFFICIENT, DRAG_FACTOR};
+use super::{Craft, Direction, Empirical, Engine, Force, Ground, Light, Place, Satellite, Shadow, Size, Surface, Thrust};
 use crate::atmosphere::msis::Seasons;
 use crate::bodies::Body;
 use crate::events::Measure;
@@ -11,9 +12,10 @@ use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::{Rotation, Vector3};
+use crate::parameters::Driver;
 use crate::propagation::{air, pointing, Parameter, C2};
 use crate::time::Epoch;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::FRAC_PI_2;
 
 /// A satellite whose position and velocity are the first six of `N` variables; the parameters of the propagation follow.
 pub(crate) struct Varied<'a, const N: usize> {
@@ -43,33 +45,44 @@ fn plus<const N: usize>(x: Gradient<N>, c: f64) -> Gradient<N> { x + Gradient::c
 /// Multiplies by a constant matrix.
 fn turned<const N: usize>(u: Triple<Gradient<N>>, turn: impl Fn(Vector3) -> Vector3) -> Triple<Gradient<N>> { Gradient::moved(u, &turn, &turn) }
 
-/// A parameter of a force. Orbit determination counts it from `reference` in steps of `scale`, and keeps it between the limits.
-#[derive(Clone, Copy, Debug)]
-pub struct Adjustable { pub parameter: Parameter, pub value: f64, pub reference: f64, pub scale: f64, pub limits: [f64; 2] }
+/// A parameter of a force: what propagations and estimations call it, and its name and numbers.
+#[derive(Clone, Debug)]
+pub struct Adjustable { pub parameter: Parameter, pub driver: Driver }
+
+/// Parameters with names, for a force that keeps them in a table. All but the usual ones get their numbers from [`More::new`](super::More::new).
+pub(super) fn tabled(drivers: Vec<Driver>) -> Vec<Adjustable> {
+    drivers.into_iter().map(|driver| Adjustable { parameter: match driver.name.as_str() {
+        DRAG_FACTOR => Parameter::DragFactor,
+        DRAG_COEFFICIENT => Parameter::DragCoefficient,
+        _ => Parameter::Own { force: 0, k: 0 },
+    }, driver }).collect()
+}
 
 /// Small change of a coefficient of drag or light, or of a factor for them.
 pub(crate) const COEFFICIENT: f64 = 0.125;
 
-const ALL: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
-const POSITIVE: [f64; 2] = [0.0, f64::INFINITY];
+const ALL: [f64; 2] = Driver::FREE;
+const POSITIVE: [f64; 2] = Driver::POSITIVE;
 
-fn dial(parameter: Parameter, value: &mut f64, scale: f64, limits: [f64; 2]) -> (Adjustable, &mut f64) {
-    (Adjustable { parameter, value: *value, reference: *value, scale, limits }, value)
+/// A number of a force as a parameter.
+fn dial<'a>(parameter: Parameter, name: &str, value: &'a mut f64, scale: f64, limits: [f64; 2]) -> (Adjustable, &'a mut f64) {
+    (Adjustable { parameter, driver: Driver::of(name, *value, scale, limits) }, value)
 }
 
 /// The same for a value that Orekit takes from the user only after it has set the reference.
-fn from(reference: f64, (a, value): (Adjustable, &mut f64)) -> (Adjustable, &mut f64) { (Adjustable { reference, ..a }, value) }
+fn from(reference: f64, (mut a, value): (Adjustable, &mut f64)) -> (Adjustable, &mut f64) { a.driver.reference = reference; (a, value) }
 
 fn craft<'a>(c: &'a mut Craft) -> Vec<(Adjustable, &'a mut f64)> {
     use Parameter::{Absorption, LightFactor, ReflectionCoefficient};
     const SHARE: [f64; 2] = [0.0, 1.0];
-    let (factor, surface) = match c { Craft::Sphere { factor, surface, .. } => (factor, Some(surface)), Craft::Panels(p) => (&mut p.factor, None) };
-    let mut all = vec![from(1.0, dial(LightFactor, factor, COEFFICIENT, POSITIVE))];
+    const REFLECTION: &str = "reflection coefficient";
+    let (factor, surface) = match c { Craft::Sphere { factor, surface, .. } => (factor, Some(surface)), Craft::Panels { factor, .. } => (factor, None) };
+    let mut all = vec![from(1.0, dial(LightFactor, "global radiation factor", factor, COEFFICIENT, POSITIVE))];
     match surface {
         None => {}
-        Some(Surface::Single { reflection }) => all.push(dial(ReflectionCoefficient, reflection, COEFFICIENT, ALL)),
+        Some(Surface::Single { reflection }) => all.push(dial(ReflectionCoefficient, REFLECTION, reflection, COEFFICIENT, ALL)),
         Some(Surface::Classical { absorption, specular } | Surface::Cnes95 { absorption, specular }) =>
-            all.extend([dial(Absorption, absorption, COEFFICIENT, SHARE), dial(ReflectionCoefficient, specular, COEFFICIENT, SHARE)]),
+            all.extend([dial(Absorption, "absorption coefficient", absorption, COEFFICIENT, SHARE), dial(ReflectionCoefficient, REFLECTION, specular, COEFFICIENT, SHARE)]),
     }
     all
 }
@@ -98,14 +111,16 @@ impl Force<'_> {
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let fixed = ground.spin.position(x.at.p);
                 // Orekit takes the state for the variables only if there are at most 8, and differentiates the formulas of the air otherwise (F226 in docs/UPSTREAM-FINDINGS.md)
-                let chosen: usize = hull.values().enumerate().map(|(span, h)| h.chosen(x, span)).sum();
+                let chosen = hull.parameters.iter().filter(|a| x.parameters.contains(&a.parameter)).count();
                 let rho = if 6 + chosen + x.with_mass as usize > 8 {
                     let place = Triple::<Gradient<3>>::variables(0, x.at.p).0;
                     air::widened(atmosphere.density_with_derivatives_in_gcrf(ground.earth, ellipsoid, x.at.date.into(), place, &ground.spin, seasons))
                 } else {
                     air::density(|p| atmosphere.density(ground.earth, ellipsoid, x.at.date, p, &ground.spin, seasons), fixed, &ground.spin)
                 };
-                hull.at(x.at.date).varied(x, hull.number(x.at.date), rho, air::wind(fixed, x.at.v, &ground.spin))
+                let Some(shape) = hull.at(x.at.date) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };
+                let part = |k: usize| x.parameter(hull.parameters[k].parameter, hull.value(k));
+                shape.hull.varied(x, part(shape.factor), || part(shape.coefficient), rho, air::wind(fixed, x.at.v, &ground.spin))
             }
         })
     }
@@ -137,41 +152,43 @@ impl Force<'_> {
         }
     }
 
+    /// The parameters that the force keeps in a table; all others are single numbers of it.
+    pub(super) fn table(&mut self) -> Option<&mut Vec<Adjustable>> {
+        match self { Self::Air { hull, .. } => Some(&mut hull.parameters), Self::Empirical(e) => Some(&mut e.parameters), _ => None }
+    }
+
     /// The parameters of force `number`, each once, in Orekit's order.
-    pub fn adjustable(&self, number: usize) -> Vec<Adjustable> { self.clone().dials(number).into_iter().map(|d| d.0).collect() }
+    pub fn adjustable(&self, number: usize) -> Vec<Adjustable> {
+        match self {
+            Self::Air { hull, .. } => hull.parameters.clone(),
+            Self::Empirical(e) => e.parameters.clone(),
+            _ => self.clone().dials(number).into_iter().map(|d| d.0).collect(),
+        }
+    }
 
     /// Changes a parameter wherever it occurs.
     pub(crate) fn adjust(&mut self, number: usize, parameter: Parameter, value: f64) {
+        if let Some(table) = self.table() { for a in table { if a.parameter == parameter { a.driver.set(value); } } return; }
         for (a, place) in self.dials(number) { if a.parameter == parameter { *place = value; } }
     }
 
-    /// The parameters and where they are.
+    /// The parameters that are numbers of the force, and where they are.
     fn dials(&mut self, number: usize) -> Vec<(Adjustable, &mut f64)> {
-        const ACCELERATION: f64 = 1.0 / (1 << 20) as f64;
         const THRUST: f64 = 0.03125;
         const ATTRACTION: f64 = (1_u64 << 32) as f64;
         // those of this force alone get their numbers at the end
         let own = Parameter::Own { force: number, k: 0 };
         let mut all = match self {
-            Self::LenseThirring { gm } => return vec![dial(Parameter::CentralAttraction, gm, ATTRACTION, POSITIVE)],
-            Self::DeSitter { gm, .. } => return vec![dial(Parameter::Attraction(Body::Sun), gm, ATTRACTION, POSITIVE)],
-            Self::OnlyJ2 { .. } | Self::Falling(_) => return Vec::new(),
+            Self::LenseThirring { gm } => return vec![dial(Parameter::CentralAttraction, "central attraction coefficient", gm, ATTRACTION, POSITIVE)],
+            Self::DeSitter { gm, .. } => return vec![dial(Parameter::Attraction(Body::Sun), "Sun attraction coefficient", gm, ATTRACTION, POSITIVE)],
+            Self::OnlyJ2 { .. } | Self::Falling(_) | Self::Air { .. } | Self::Empirical(_) => return Vec::new(),
             Self::Light(l) => return craft(&mut l.craft),
             Self::Rediffused(r) => return craft(&mut r.craft),
-            Self::Air { hull, .. } => return hull.values_mut().enumerate().flat_map(|(span, h)| {
-                let [first, second] = Hull::parameters(number, span);
-                let (factor, coefficient) = match h { Hull::Sphere { factor, coefficient, .. } => (factor, Some(coefficient)), Hull::Panels(p) => (&mut p.factor, None) };
-                std::iter::once(from(1.0, dial(first, factor, COEFFICIENT, POSITIVE))).chain(coefficient.map(|c| dial(second, c, COEFFICIENT, ALL)))
-            }).collect(),
-            Self::Solar(s) => s.parameters_mut().into_iter().map(|v| from(0.0, dial(own, v, 1.0 / (1 << 22) as f64, ALL))).collect::<Vec<_>>(),
-            Self::Empirical(e) => e.sizes.values_mut().flat_map(|size| match size {
-                Size::Polynomial { parameters, .. } => parameters.iter_mut().map(|c| from(0.0, dial(own, c, ACCELERATION, ALL))).collect::<Vec<_>>(),
-                Size::Harmonic { amplitude, phase, .. } => vec![from(0.0, dial(own, amplitude, ACCELERATION, ALL)), from(0.0, dial(own, phase, 1.0 / (1 << 23) as f64, [-TAU, TAU]))],
-            }).collect(),
+            Self::Solar(s) => s.parameters_mut().into_iter().map(|v| from(0.0, dial(own, "", v, 1.0 / (1 << 22) as f64, ALL))).collect::<Vec<_>>(),
             Self::Engine(e) => match &mut e.thrust {
-                Thrust::Basic { thrust, flow, .. } => vec![dial(own, thrust, THRUST, POSITIVE), dial(own, flow, 1.0 / 4096.0, [f64::NEG_INFINITY, 0.0])],
-                Thrust::Scaled { factors: f, .. } => [&mut f.x, &mut f.y, &mut f.z].map(|f| from(1.0, dial(own, f, THRUST, ALL))).into(),
-                Thrust::Spherical { thrust, alpha, delta, .. } => vec![dial(own, thrust, THRUST, POSITIVE), dial(own, alpha, 1.0, ALL), dial(own, delta, 1.0, [-FRAC_PI_2, FRAC_PI_2])],
+                Thrust::Basic { thrust, flow, .. } => vec![dial(own, "", thrust, THRUST, POSITIVE), dial(own, "", flow, 1.0 / 4096.0, [f64::NEG_INFINITY, 0.0])],
+                Thrust::Scaled { factors: f, .. } => [&mut f.x, &mut f.y, &mut f.z].map(|f| from(1.0, dial(own, "", f, THRUST, ALL))).into(),
+                Thrust::Spherical { thrust, alpha, delta, .. } => vec![dial(own, "", thrust, THRUST, POSITIVE), dial(own, "", alpha, 1.0, ALL), dial(own, "", delta, 1.0, [-FRAC_PI_2, FRAC_PI_2])],
                 Thrust::Profile { .. } => Vec::new(),
             },
         };
@@ -198,20 +215,16 @@ fn only_j2<const N: usize>(p: Triple<Gradient<N>>, gm: f64, radius: f64, j2: f64
 }
 
 impl Size {
-    /// `first` is the number of the first parameter.
-    fn varied<const N: usize>(&self, date: Epoch, first: usize, x: &Varied<N>) -> Gradient<N> {
+    /// The size, given parameter `k` by `parameter(k)` for each `k` that it takes.
+    fn varied<const N: usize>(&self, date: Epoch, takes: &[usize], parameter: impl Fn(usize) -> Gradient<N>) -> Gradient<N> {
         match self {
-            Self::Polynomial { reference, parameters } => {
+            Self::Polynomial { reference } => {
                 let dt = date.since(*reference);
-                parameters.iter().enumerate().rev().fold(Gradient::ZERO, |sum, (i, &c)| sum + (sum * dt + x.own(first + i, c)))
+                takes.iter().rev().fold(Gradient::ZERO, |sum, &k| sum + (sum * dt + parameter(k)))
             }
-            Self::Harmonic { reference, omega, amplitude, phase } =>
-                x.own(first, *amplitude) * plus(x.own(first + 1, *phase), date.since(*reference) * omega).sin_cos().0,
+            Self::Harmonic { reference, omega } => parameter(takes[0]) * plus(parameter(takes[1]), date.since(*reference) * omega).sin_cos().0,
         }
     }
-
-    /// How many parameters it has.
-    fn count(&self) -> usize { match self { Self::Polynomial { parameters, .. } => parameters.len(), Self::Harmonic { .. } => 2 } }
 }
 
 impl Empirical {
@@ -221,9 +234,8 @@ impl Empirical {
             Direction::Satellite(u) => Triple::from(*u).rotate_back(x.attitude),
             Direction::Following(u, law) => Triple::from(*u).rotate_back(pointing::turning(law, x.at, earth, false)),
         };
-        let k = self.sizes.number(x.at.date);
-        let first = self.sizes.values().take(k).map(Size::count).sum();
-        direction.scale(self.sizes.at(x.at.date).varied(x.at.date, first, x))
+        let (size, takes) = self.size(x.at.date);
+        direction.scale(size.varied(x.at.date, takes, |k| x.parameter(self.parameters[k].parameter, self.parameters[k].driver.value())))
     }
 }
 

@@ -12,11 +12,13 @@ impl<T> Spans<T> {
     /// `first`, and then the others, each from its date on; `None` if the dates are not in order.
     pub fn new(first: T, later: Vec<(Epoch, T)>) -> Option<Self> { later.is_sorted_by(|a, b| a.0 < b.0).then_some(Self { first, later }) }
 
+    /// All with their dates in order, of which that of the first does not matter. There must be one.
+    pub(super) fn of(mut spans: impl Iterator<Item = (Epoch, T)>) -> Self { Self { first: spans.next().expect("one value for all dates").1, later: spans.collect() } }
+
     pub fn at(&self, date: Epoch) -> &T { self.later.iter().rev().find(|s| s.0 <= date).map_or(&self.first, |s| &s.1) }
     /// The number of that value.
     pub fn number(&self, date: Epoch) -> usize { self.later.iter().rposition(|s| s.0 <= date).map_or(0, |i| i + 1) }
     pub fn values(&self) -> impl Iterator<Item = &T> { std::iter::once(&self.first).chain(self.later.iter().map(|s| &s.1)) }
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> { std::iter::once(&mut self.first).chain(self.later.iter_mut().map(|s| &mut s.1)) }
 
     /// Finds the dates of the changes, as Orekit does to restart the integration there (`EventDetectorsProvider`).
     pub fn detector(&self) -> Option<Detector> { corners(&self.later.iter().map(|s| s.0).collect::<Vec<_>>()) }

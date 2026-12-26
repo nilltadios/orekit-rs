@@ -3,7 +3,7 @@ use super::super::craft::{Craft, Facing, Hull, Panels, Surface};
 use super::{plus, Varied};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
-use crate::propagation::Parameter::{self, Absorption, DragCoefficient, DragFactor, LightFactor, ReflectionCoefficient};
+use crate::propagation::Parameter::{self, Absorption, LightFactor, ReflectionCoefficient};
 
 impl Facing<'_> {
     fn varied<const N: usize>(&self, x: &Varied<N>) -> Triple<Gradient<N>> {
@@ -19,10 +19,10 @@ impl Facing<'_> {
 }
 
 impl Panels<'_> {
-    fn lit_varied<const N: usize>(&self, x: &Varied<N>, flux: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
+    fn lit_varied<const N: usize>(&self, x: &Varied<N>, factor: f64, flux: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
         let mut force = Triple::from(crate::math::Vector3::ZERO);
         if flux.norm_sq().v < f64::MIN_POSITIVE { return force; }
-        let flux = flux.rotate(x.attitude).scale(x.parameter(LightFactor, self.factor));
+        let flux = flux.rotate(x.attitude).scale(x.parameter(LightFactor, factor));
         for panel in &self.panels {
             let normal = panel.facing.varied(x);
             let dot = normal.dot(flux);
@@ -56,7 +56,7 @@ impl Panels<'_> {
 
 impl Craft<'_> {
     pub(super) fn varied<const N: usize>(&self, x: &Varied<N>, flux: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
-        let (factor, area, surface) = match self { Self::Sphere { factor, area, surface } => (factor, area, surface), Self::Panels(p) => return p.lit_varied(x, flux) };
+        let (factor, area, surface) = match self { Self::Sphere { factor, area, surface } => (factor, area, surface), Self::Panels { factor, panels } => return panels.lit_varied(x, *factor, flux) };
         let (factor, per_mass) = (x.parameter(LightFactor, *factor), x.mass().inverse());
         let part = |parameter: Parameter, value| x.parameter(parameter, value);
         flux.scale(match *surface {
@@ -74,26 +74,14 @@ impl Craft<'_> {
 }
 
 impl Hull<'_> {
-    /// `span` is the number of this hull among those that follow each other. Only the first has parameters by the usual names.
-    pub(super) fn varied<const N: usize>(&self, x: &Varied<N>, span: usize, density: Gradient<N>, wind: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
-        let part = |k: usize, value: f64| x.parameter(Self::parameters(x.force, span)[k], value);
+    /// The drag coefficient is only for a sphere.
+    pub(super) fn varied<const N: usize>(&self, x: &Varied<N>, factor: Gradient<N>, coefficient: impl Fn() -> Gradient<N>, density: Gradient<N>, wind: Triple<Gradient<N>>) -> Triple<Gradient<N>> {
         match self {
-            Self::Sphere { factor, area, coefficient } => {
-                let k = part(0, *factor) * part(1, *coefficient);
+            Self::Sphere { area } => {
+                let k = factor * coefficient();
                 wind.scale(wind.norm() * (density * k * (area / 2.0)) / x.mass())
             }
-            Self::Panels(p) => p.blown_varied(x, part(0, p.factor), density, wind),
+            Self::Panels(p) => p.blown_varied(x, factor, density, wind),
         }
-    }
-
-    /// How many of its parameters derivatives are wanted for. Panels have no common drag coefficient.
-    pub(super) fn chosen<const N: usize>(&self, x: &Varied<N>, span: usize) -> usize {
-        let count = if matches!(self, Self::Sphere { .. }) { 2 } else { 1 };
-        Self::parameters(x.force, span)[..count].iter().filter(|p| x.parameters.contains(p)).count()
-    }
-
-    /// The factor and the drag coefficient of hull number `span` of force `force`.
-    pub(super) fn parameters(force: usize, span: usize) -> [Parameter; 2] {
-        if span == 0 { [DragFactor, DragCoefficient] } else { [0, 1].map(|i| Parameter::Own { force, k: 2 * span + i }) }
     }
 }

@@ -7,17 +7,17 @@ use std::slice;
 
 /// Numbers for the caller: doubles as their bits, dates as seconds and attoseconds, names as their length and their bytes, eight to a number.
 #[derive(Default)]
-struct Out(Vec<i64>);
+pub(super) struct Out(pub Vec<i64>);
 
 impl Out {
-    fn int(&mut self, i: i64) { self.0.push(i); }
+    pub fn int(&mut self, i: i64) { self.0.push(i); }
     fn double(&mut self, x: f64) { self.int(if x.is_nan() { f64::NAN } else { x }.to_bits() as i64); }
     fn date(&mut self, d: Epoch) { self.int(d.0.seconds); self.int(d.0.attos); }
-    fn name(&mut self, name: &str) {
+    pub fn name(&mut self, name: &str) {
         self.int(name.len() as i64);
         for part in name.as_bytes().chunks(8) { let mut eight = [0; 8]; eight[..part.len()].copy_from_slice(part); self.int(i64::from_le_bytes(eight)); }
     }
-    fn driver(&mut self, d: &Driver) {
+    pub fn driver(&mut self, d: &Driver) {
         self.name(&d.name);
         let [least, most] = d.limits();
         for x in [d.reference, d.scale, least, most, d.value(), d.normalized()] { self.double(x); }
@@ -42,10 +42,32 @@ impl Out {
             Err(Error::NeverValid) => self.int(9),
         }
     }
+    /// Writes as many numbers as there is room for, and says how many there are.
+    /// # Safety
+    /// `out` must point to `room` numbers.
+    pub unsafe fn give(&self, out: *mut i64, room: usize) -> i64 {
+        unsafe { std::ptr::copy_nonoverlapping(self.0.as_ptr(), out, self.0.len().min(room)) };
+        self.0.len() as i64
+    }
     fn place(&mut self, result: Result<usize, Error>) {
         self.done(&result);
         if let Ok(k) = result { self.int(k as i64); }
     }
+}
+
+/// Changes some of the parameters of a model.
+pub(super) fn edit(c: &mut Reader, drivers: &mut [Driver]) -> Option<()> {
+    for _ in 0..c.int()? {
+        let driver = drivers.get_mut(usize::try_from(c.int()?).ok()?)?;
+        driver.name = c.text()?;
+        driver.selected = c.flag()?;
+        // a reference may be outside the limits, and stays there as long as nothing is set
+        let (limits, value) = ([c.double()?, c.double()?], c.double()?);
+        if limits[0] != driver.limits()[0] { driver.set_least(limits[0]).ok()?; }
+        if limits[1] != driver.limits()[1] { driver.set_most(limits[1]).ok()?; }
+        if value != driver.value() { driver.set(value); }
+    }
+    Some(())
 }
 
 /// Reads what to do.
@@ -187,6 +209,5 @@ pub unsafe extern "C" fn orekit_rs_parameters(code: *const i64, n: usize, names:
         _ => None,
     };
     if done.is_none() { return -1; }
-    unsafe { std::ptr::copy_nonoverlapping(results.0.as_ptr(), out, results.0.len().min(room)) };
-    results.0.len() as i64
+    unsafe { results.give(out, room) }
 }

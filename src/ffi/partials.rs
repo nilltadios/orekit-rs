@@ -78,6 +78,20 @@ pub(super) fn parameter(p: i32) -> Option<Parameter> {
     })
 }
 
+/// The number of a parameter that forces can have; 0 for others.
+pub(super) fn number(p: Parameter) -> i32 {
+    match p {
+        Parameter::DragCoefficient => 1,
+        Parameter::ReflectionCoefficient => 2,
+        Parameter::DragFactor => -2,
+        Parameter::LightFactor => -3,
+        Parameter::Absorption => -4,
+        Parameter::Attraction(body) => -10 - body as i32,
+        Parameter::Own { force, k } => (1 << 30 | force << 16 | k) as i32,
+        _ => 0,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn propagate<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &'a [Parameter], end: Epoch, steps: &Steps<7>,
     wanted: &[Epoch], tangents: &mut [f64], mut output: impl FnMut(usize, &State), watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
