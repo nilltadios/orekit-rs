@@ -1,0 +1,110 @@
+//! What goes along with a propagation with derivatives: detectors of events and what follows from these, as `FieldEventDetector` and `FieldEventHandler`.
+use super::measures::{Interval, Live, Measure};
+use super::steps::StepHandler;
+use super::{Error, FieldState};
+use crate::frames::FieldTree;
+use crate::math::scalar::Scalar;
+use crate::propagation::events::Event as Rules;
+use crate::propagation::Action;
+use crate::time::FieldEpoch;
+
+/// What goes along with one propagation. All of it is lent for the time of the propagation.
+pub struct Along<'c, T: Scalar> { pub steps: Option<&'c mut (dyn StepHandler<T> + 'c)>, pub events: Option<Events<'c, T>> }
+
+impl<T: Scalar> Default for Along<'_, T> { fn default() -> Self { Self { steps: None, events: None } } }
+
+/// Detectors for one propagation and who hears of their events. Among events at the same date their order counts. They always start afresh, while those of Orekit remember the last event of the
+/// propagation before (finding F19).
+pub struct Events<'c, T: Scalar> { pub detectors: &'c [Detector<'c, T>], pub handler: &'c mut (dyn EventHandler<T> + 'c) }
+
+/// A function of the state whose sign changes are events.
+pub type Function<'d, T> = dyn Fn(&FieldTree<'_, T>, &FieldState<T>) -> Result<T, Error> + 'd;
+
+/// What to watch, and how.
+pub struct Detector<'d, T: Scalar> {
+    pub measure: Measure<'d, T>,
+    /// Longest interval between checks: a shorter excursion may be missed.
+    pub interval: Interval<'d, T>,
+    /// Accuracy of the date (s). Its derivatives go into those of the dates around an event.
+    pub threshold: T,
+    /// Most evaluations for one event.
+    pub max_calls: u32,
+}
+
+/// An event of one of the detectors.
+pub struct Event<'s, T> { pub detector: usize, pub state: &'s FieldState<T>, pub increasing: bool,
+    /// Whether the propagation goes forward.
+    pub forward: bool }
+
+/// What to do after an event. An error ends the propagation.
+#[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)] // there is one at a time
+pub enum Answer<T> {
+    Continue,
+    Stop,
+    /// Goes on from the same state, since the forces change.
+    Restart,
+    /// Goes on from this state.
+    Reset(FieldState<T>),
+}
+
+/// Hears of events. A function of an [`Event`] can be one too.
+pub trait EventHandler<T: Scalar> {
+    /// At the start, for each detector, with the date where the propagation is to end.
+    fn begin(&mut self, _detector: usize, _start: &FieldState<T>, _target: &FieldEpoch<T>) -> Result<(), Error> { Ok(()) }
+    fn occurred(&mut self, event: &Event<T>) -> Result<Answer<T>, Error>;
+    /// At the end, for each detector.
+    fn finish(&mut self, _detector: usize, _end: &FieldState<T>) -> Result<(), Error> { Ok(()) }
+}
+
+impl<T: Scalar, F: FnMut(&Event<T>) -> Result<Answer<T>, Error>> EventHandler<T> for F {
+    fn occurred(&mut self, event: &Event<T>) -> Result<Answer<T>, Error> { self(event) }
+}
+
+/// Detectors at work.
+pub(super) struct Watch<'c, T: Scalar> { detectors: &'c [Detector<'c, T>], live: Vec<Live<'c, 'c, T>>, handler: &'c mut (dyn EventHandler<T> + 'c), forward: bool }
+
+impl<'c, T: Scalar> Watch<'c, T> {
+    pub fn new(events: Events<'c, T>, forward: bool) -> Self { 
+        Self { detectors: events.detectors, live: events.detectors.iter().map(|d| Live::new(&d.measure, forward)).collect(), handler: events.handler, forward }
+     }
+    /// The rules of each detector, with its accuracy.
+    pub fn events(&self) -> impl Iterator<Item = (Rules, T)> {
+        self.detectors.iter().map(|d| (Rules { max_check: f64::INFINITY, threshold: d.threshold.value(), max_calls: d.max_calls, action: Action::Continue }, d.threshold))
+    }
+    pub fn begin(&mut self, first: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { (0..self.detectors.len()).try_for_each(|k| self.handler.begin(k, first, target)) }
+    pub fn value(&mut self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>) -> Result<f64, Error> { Ok(self.live[k].value(tree, state)?.value()) }
+    pub fn interval(&self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>, forward: bool) -> Result<f64, Error> { self.detectors[k].interval.at(tree, state, forward) }
+    /// Tells the handler. Gives what follows and, if that is another one, the state to go on from.
+    pub fn occurred(&mut self, k: usize, state: &FieldState<T>, increasing: bool) -> Result<(Action, Option<FieldState<T>>), Error> {
+        let (told, increasing) = self.live[k].told(state, increasing)?;
+        Ok(match self.handler.occurred(&Event { detector: k, state: told.as_ref().unwrap_or(state), increasing, forward: self.forward })? {
+            Answer::Continue => (Action::Continue, None),
+            Answer::Stop => (Action::Stop, None),
+            Answer::Restart => (Action::ResetDerivatives, None),
+            Answer::Reset(new) => (Action::ResetDerivatives, Some(new)),
+        })
+    }
+    /// After a change of the motion.
+    pub fn restart(&mut self) { for live in &mut self.live { live.restart(); } }
+    pub fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { (0..self.detectors.len()).try_for_each(|k| self.handler.finish(k, end)) }
+}
+
+/// What a handler was told, and its answer.
+#[derive(Clone, Debug)]
+pub struct Logged<T> { pub detector: usize, pub state: FieldState<T>, pub increasing: bool, pub answer: Answer<T> }
+
+/// Writes down all events before they are handled further (`FieldEventsLogger`). It hears what the handler hears, so for a filtered measure the direction and state of the innermost one.
+pub struct EventsLogger<'h, T: Scalar> { handler: &'h mut (dyn EventHandler<T> + 'h), pub events: Vec<Logged<T>> }
+
+impl<'h, T: Scalar> EventsLogger<'h, T> { pub fn new(handler: &'h mut (dyn EventHandler<T> + 'h)) -> Self { Self { handler, events: Vec::new() } } }
+
+impl<T: Scalar> EventHandler<T> for EventsLogger<'_, T> {
+    fn begin(&mut self, detector: usize, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.handler.begin(detector, start, target) }
+    fn occurred(&mut self, event: &Event<T>) -> Result<Answer<T>, Error> {
+        let answer = self.handler.occurred(event)?;
+        self.events.push(Logged { detector: event.detector, state: event.state.clone(), increasing: event.increasing, answer: answer.clone() });
+        Ok(answer)
+    }
+    fn finish(&mut self, detector: usize, end: &FieldState<T>) -> Result<(), Error> { self.handler.finish(detector, end) }
+}

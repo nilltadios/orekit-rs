@@ -1576,6 +1576,13 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 **NEW-2. The mass rate is lost where the derivatives are left out.** `FieldSpacecraftState.toSpacecraftState` hands on the mass but not the mass rate, which is 0 afterwards. The way back, from a `SpacecraftState`, keeps it. A satellite of 1000 kg that loses 0.5 kg/s has 950 kg
 after `shiftedBy(100)`, and still 1000 kg if its derivatives were left out before. The port copies it.
 
+**NEW-3. Two-body motion counts the derivatives of its first date twice.** `FieldKeplerianPropagator.propagateOrbit` takes the date of the orbit without its derivatives and shifts the orbit by the time since then. The result has a date with the sum of the
+derivatives of both, and its position lacks the part that comes from the first date. For an orbit whose date is a variable, the state 60 s after that date without derivatives has a date with derivative 1 where 0 was asked for, and a position whose derivative by
+the first date is 0 instead of minus the velocity. The port copies it.
+
+**NEW-4. It then never arrives.** `FieldAbstractAnalyticalPropagator.propagate` goes on until the date of the state `equals` the target, which also compares derivatives. After NEW-3 the two never agree, so the loop makes steps without length for ever, without a message. The port gives
+`Error::Endless` after the first of them.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

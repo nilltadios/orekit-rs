@@ -5207,6 +5207,18 @@ public final class UpstreamFindings {
         System.out.println("NEW-1 a state with an attitude in " + state.getAttitude().getReferenceFrame() + " " + state.getAttitude().getDate().durationFrom(orbit.getDate()).getReal() + " s after its orbit in " + state.getFrame() + " is accepted; without derivatives: " + plain);
         var burning = new org.orekit.propagation.FieldSpacecraftState<>(orbit).withMassRate(zero.add(-0.5));
         System.out.println("NEW-2 mass rate " + burning.getMassRate().getReal() + " kg/s, after toSpacecraftState " + burning.toSpacecraftState().getMassRate() + "; mass 100 s later " + burning.shiftedBy(100.0).getMass().getReal() + " and " + burning.toSpacecraftState().shiftedBy(100.0).getMass());
+        // two-body motion from a date that has a derivative
+        FieldOrbit<Gradient> moving = new FieldKeplerianOrbit<>(zero.add(7.0e6), zero.add(0.01), zero.add(0.8), zero, zero, zero, PositionAngleType.TRUE, gcrf, FieldAbsoluteDate.getJ2000Epoch(field).shiftedBy(Gradient.variable(1, 0, 0.0)), zero.add(Constants.EIGEN5C_EARTH_MU));
+        var twoBody = new org.orekit.propagation.analytical.FieldKeplerianPropagator<>(moving);
+        var target = FieldAbsoluteDate.getJ2000Epoch(field).shiftedBy(60.0);
+        var there = twoBody.propagateOrbit(target, null);
+        System.out.println("NEW-3 60 s after a date with derivative 1: the date asked for has derivative " + target.durationFrom(AbsoluteDate.J2000_EPOCH).getPartialDerivative(0) + ", that of the orbit "
+            + there.getDate().durationFrom(AbsoluteDate.J2000_EPOCH).getPartialDerivative(0) + "; that of x " + there.getPosition().getX().getPartialDerivative(0) + " m/s, by shiftedBy " + moving.shiftedBy(target.durationFrom(moving.getDate())).getPosition().getX().getPartialDerivative(0));
+        int[] steps = {0};
+        twoBody.setStepHandler(interpolator -> { if (++steps[0] == 1000) throw new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "stopped"); });
+        String way;
+        try { twoBody.propagate(target); way = "arrives"; } catch (org.orekit.errors.OrekitException e) { way = "still tries to reach its target, " + there.getDate().durationFrom(target).getReal() + " s away"; }
+        System.out.println("NEW-4 propagate after " + steps[0] + " steps: " + way);
     }
 
     static void fieldRelativeManeuver() {

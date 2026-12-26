@@ -45,10 +45,10 @@ final class FieldSpacecraftCases {
 
     FieldSpacecraftCases(EnvironmentCheck c) { this.c = c; this.r = c.random; this.orbits = new FieldOrbitCases(new FieldOrbitParity()); }
 
-    /** What the supplier gives, or null where Orekit throws one of its exceptions, or fails for want of a check. */
+    /** What the supplier gives, or null where Orekit throws one of its exceptions, or fails for want of a check, or finds that it contradicts itself. */
     static <R> R orNull(Supplier<R> s) {
         try { return s.get(); }
-        catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | MathRuntimeException | ArrayIndexOutOfBoundsException | NoSuchElementException | ClassCastException e) { return null; }
+        catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | ArrayIndexOutOfBoundsException | NoSuchElementException | ClassCastException e) { return null; }
     }
 
     static boolean works(Runnable run) { return orNull(() -> { run.run(); return true; }) != null; }
@@ -59,6 +59,18 @@ final class FieldSpacecraftCases {
         if (works(run)) return;
         while (r.all.size() > before) r.all.removeLast();
         for (int i = 0; i < n; i++) r.put(Double.NaN);
+    }
+
+    /** Coordinates that are in the frame that is asked for, unlike Orekit's, see F233. */
+    static final class Place<T extends CalculusFieldElement<T>> extends FieldAbsolutePVCoordinates<T> {
+        Place(FieldAbsolutePVCoordinates<T> p) { super(p.getFrame(), p.getPVCoordinates()); }
+        @Override public FieldVector3D<T> getPosition(FieldAbsoluteDate<T> at, Frame to) {
+            FieldVector3D<T> own = super.getPosition(at, getFrame());
+            return to == getFrame() ? own : getFrame().getStaticTransformTo(to, at).transformPosition(own);
+        }
+        @Override public Place<T> shiftedBy(T dt) { return new Place<>(super.shiftedBy(dt)); }
+        @Override public Place<T> shiftedBy(double dt) { return new Place<>(super.shiftedBy(dt)); }
+        @Override public Place<T> shiftedBy(TimeOffset dt) { return new Place<>(super.shiftedBy(dt)); }
     }
 
     @SuppressWarnings("unchecked")
@@ -80,7 +92,7 @@ final class FieldSpacecraftCases {
             FieldSpacecraftState<T> s = switch (g.how[0]) {
                 case 0, 1 -> new FieldSpacecraftState<>(set.mapArrayToOrbit(values, g.how[0] == 0 ? null : rates, angle, at, mu, frame), attitude, mass, null, null);
                 case 2 -> new FieldSpacecraftState<>(FieldOrbitCases.through(g.how[1], new TimeStampedFieldPVCoordinates<>(at, place), mu, frame), attitude, mass, null, null);
-                default -> new FieldSpacecraftState<>(new FieldAbsolutePVCoordinates<>(frame, at, place), attitude, mass, null, null);
+                default -> new FieldSpacecraftState<>(new Place<>(new FieldAbsolutePVCoordinates<>(frame, at, place)), attitude, mass, null, null);
             };
             s = s.withMassRate(massRate);
             for (int k = 0; k < 3; k++) {
@@ -180,7 +192,7 @@ final class FieldSpacecraftCases {
         System.arraycopy(r.nextInt(4) == 0 ? shift(kind) : shift, 0, x, (TURN + 10) * kind.size, kind.size);
         x[(TURN + 10) * kind.size] = shift[0];
         put(x, kind.size, MASS, mass, massRate);
-        for (int j = 0; j < 18; j++) put(x, kind.size, DATA + j, r.nextInt(8) == 0 ? 0 : c.uniform(-3, 3));
+        for (int j = 0; j < 18; j++) put(x, kind.size, DATA + j, switch (r.nextInt(8)) { case 0 -> 0; case 1 -> -0.0; default -> c.uniform(-3, 3); });
         // now and then nothing has a derivative
         if (r.nextInt(6) == 0) for (int i = 0; i < x.length; i++) if (i % kind.size > 0) x[i] = 0;
         int[] how = new int[9];

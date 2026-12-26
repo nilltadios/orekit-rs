@@ -1,11 +1,29 @@
 //! Propagation with derivatives by whatever the numbers depend on: the counterpart of Orekit's classes with `Field` in their names in `org.orekit.propagation`.
 //! The numbers are any [`Scalar`](crate::math::scalar::Scalar), frames are asked of a [`FieldTree`](crate::frames::FieldTree).
+mod common;
+mod events;
+mod formula;
 mod interpolation;
+mod kepler;
+mod laws;
+mod measures;
 mod state;
+mod steps;
+mod stored;
+pub use common::{Change, Provided, Provider};
+pub use events::{Along, Answer, Detector, Event, EventHandler, Events, EventsLogger, Function, Logged};
+pub use formula::{Analytical, Between, Formula};
 pub use interpolation::{Interpolator, Part};
+pub use kepler::Kepler;
+pub use laws::{AlongFrame, AlongPath, FieldLaw, Whereabouts};
+pub use measures::{AtOrigin, Celestial, Checks, FieldDates, Ground, Interval, Measure, Occultation, Predicate, Rates};
+pub(crate) use measures::Live;
 pub use state::{Extra, FieldAttitude, FieldPath, FieldState, Named, PlainPath, PlainState};
+pub use steps::{Every, FixedStepHandler, Handlers, Recorder, Step, StepHandler};
+pub use stored::Stored;
 
 use crate::frames::FrameError;
+use crate::time::Epoch;
 use std::fmt;
 
 /// Why there is no state.
@@ -29,6 +47,22 @@ pub enum Error {
     /// Too few samples, two at the same date, none near enough, or none later for a thing that cannot be interpolated.
     Samples,
     Frame(FrameError),
+    /// The attitude law gives nothing here.
+    Attitude,
+    /// The satellite is inside the body that is in the way of the light.
+    Inside,
+    /// This propagator cannot start from another state.
+    Fixed,
+    /// Something is computed under this name already.
+    Name(String),
+    /// Nothing is known at this date.
+    Outside(Epoch),
+    /// An event near this date was not found.
+    Event(Epoch),
+    /// This date is never reached, since the state there has another one or changes too often.
+    Endless(Epoch),
+    /// What a handler, a law or something else from outside said.
+    Told(String),
 }
 
 impl fmt::Display for Error {
@@ -43,6 +77,14 @@ impl fmt::Display for Error {
             Self::Orbit => write!(f, "no orbit has these elements"),
             Self::Samples => write!(f, "the samples do not allow an interpolation at this date"),
             Self::Frame(why) => why.fmt(f),
+            Self::Attitude => write!(f, "the attitude law gives nothing here"),
+            Self::Inside => write!(f, "inside the body that is in the way of the light"),
+            Self::Fixed => write!(f, "this propagator cannot start from another state"),
+            Self::Name(name) => write!(f, "\"{name}\" is computed already"),
+            Self::Outside(at) => write!(f, "nothing is known at {at:?}"),
+            Self::Event(at) => write!(f, "no event was found near {at:?}"),
+            Self::Endless(at) => write!(f, "the propagation never ends at {at:?}"),
+            Self::Told(why) => why.fmt(f),
         }
     }
 }

@@ -43,6 +43,8 @@ mod field_collision;
 mod field_coordinates;
 mod field_frames;
 mod field_orbits;
+mod field_detectors;
+mod field_propagators;
 mod field_relative;
 mod field_relative_maneuver;
 mod field_samples;

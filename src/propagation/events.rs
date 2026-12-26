@@ -2,7 +2,9 @@
 //! steps and Orekit's `EventState` for analytical motion, so that events fall on the same instants. Both follow the
 //! same steps and differ only in how they count time, which is what [`Clock`] describes.
 use crate::math::roots::bracket_root;
-use crate::time::Epoch;
+use crate::math::scalar::Scalar;
+use crate::time::{Epoch, FieldEpoch};
+use std::ops::{Div, Mul, Neg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -29,9 +31,13 @@ pub struct Event {
 pub struct Occurrence<T = f64> { pub event: usize, pub t: T, pub increasing: bool }
 
 /// A time as the search sees it: seconds from the start of an integration, or a date.
-pub(crate) trait Clock: Copy + PartialOrd {
-    fn since(self, other: Self) -> f64;
-    fn shifted(self, dt: f64) -> Self;
+pub(crate) trait Clock: Copy + PartialEq {
+    /// What lies between two times: seconds, which may have derivatives.
+    type Span: Copy + Neg<Output = Self::Span> + Mul<f64, Output = Self::Span> + Div<f64, Output = Self::Span>;
+    fn seconds(span: Self::Span) -> f64;
+    fn is_before(self, other: Self) -> bool;
+    fn since(self, other: Self) -> Self::Span;
+    fn shifted(self, dt: Self::Span) -> Self;
     /// The next time that counts as different.
     fn next(self, forward: bool) -> Self;
     /// The interval given to the root finder for a search from `a` to `b`, whichever is the earlier.
@@ -41,6 +47,9 @@ pub(crate) trait Clock: Copy + PartialOrd {
 }
 
 impl Clock for f64 {
+    type Span = f64;
+    fn seconds(span: f64) -> f64 { span }
+    fn is_before(self, other: Self) -> bool { self < other }
     fn since(self, other: Self) -> f64 { self - other }
     fn shifted(self, dt: f64) -> Self { self + dt }
     fn next(self, forward: bool) -> Self { if forward { self.next_up() } else { self.next_down() } }
@@ -49,6 +58,9 @@ impl Clock for f64 {
 }
 
 impl Clock for Epoch {
+    type Span = f64;
+    fn seconds(span: f64) -> f64 { span }
+    fn is_before(self, other: Self) -> bool { self < other }
     fn since(self, other: Self) -> f64 { Epoch::since(self, other) }
     fn shifted(self, dt: f64) -> Self { Epoch::shifted(self, dt) }
     fn next(self, forward: bool) -> Self { Epoch::shifted(self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
@@ -60,13 +72,28 @@ impl Clock for Epoch {
     }
 }
 
+/// Only the search for a root is without derivatives, and so are the shifts that it leads to.
+impl<T: Scalar> Clock for FieldEpoch<T> {
+    type Span = T;
+    fn seconds(span: T) -> f64 { span.value() }
+    fn is_before(self, other: Self) -> bool { FieldEpoch::is_before(&self, &other) }
+    fn since(self, other: Self) -> T { FieldEpoch::since(&self, &other) }
+    fn shifted(self, dt: T) -> Self { self.shifted_by(dt) }
+    fn next(self, forward: bool) -> Self { FieldEpoch::shifted(&self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
+    fn interval(a: Self, b: Self) -> (f64, f64) { let d = Clock::since(b, a).value(); (d.min(0.0), d.max(0.0)) }
+    fn inside(a: Self, b: Self, x: f64) -> Self {
+        let d = Clock::since(b, a).value();
+        if (d >= 0.0) == (x <= 0.5 * d) { FieldEpoch::shifted(&a, x) } else { FieldEpoch::shifted(&b, x - d) }
+    }
+}
+
 /// A time and the state there.
 pub(crate) type At<T, S> = (T, S);
 
 /// The motion during a step, with the functions whose sign changes are wanted.
 pub(crate) trait Track {
     type Time: Clock;
-    type State: Copy;
+    type State: Clone;
     fn at(&mut self, t: Self::Time) -> At<Self::Time, Self::State>;
     /// The function of event number `event`.
     fn switch(&mut self, event: usize, at: &At<Self::Time, Self::State>) -> f64;
@@ -87,13 +114,15 @@ pub(crate) struct Lost<T>(pub T);
 /// The next time to check on the way from `t` to `end`, or `None` if it is `end` itself.
 pub(crate) fn next_check<T: Clock>(t: T, end: T, max_check: f64) -> Option<T> {
     let left = end.since(t);
-    let n = ((left.abs() / max_check).ceil() as i32).max(1);
+    let n = ((T::seconds(left).abs() / max_check).ceil() as i32).max(1);
     (n > 1).then(|| t.shifted(left / n as f64))
 }
 
 /// Where one event function stands.
-pub(crate) struct EventState<T> {
+pub(crate) struct EventState<T: Clock> {
     event: Event,
+    /// The accuracy, perhaps with derivatives.
+    threshold: T::Span,
     forward: bool,
     /// The latest time asked for with its value, and whether that is the true one. Orekit remembers no earlier ones, which shows
     /// when the state changes at an event.
@@ -108,19 +137,23 @@ pub(crate) struct EventState<T> {
 #[derive(Clone, Copy)]
 struct Pending<T> { t: T, stop: T, after: (T, f64), increasing: bool }
 
+impl<T: Clock<Span = f64>> EventState<T> {
+    pub fn new(event: Event, forward: bool, start: T) -> Self { Self::with(event, event.threshold, forward, start) }
+}
+
 impl<T: Clock> EventState<T> {
-    pub fn new(event: Event, forward: bool, start: T) -> Self {
-        Self { event, forward, last: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
+    pub fn with(event: Event, threshold: T::Span, forward: bool, start: T) -> Self {
+        Self { event, threshold, forward, last: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
     }
 
-    fn g<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
+    fn g<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
         match self.last {
             Some((t, g, true)) if t == at.0 => g,
             _ => { let g = track.switch(i, at); self.last = Some((at.0, g, true)); g }
         }
     }
     /// A value with the right sign.
-    fn sign<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
+    fn sign<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
         if let Some((t, g, _)) = self.last && t == at.0 { return g; }
         let Some(g) = track.sign(i, at) else { return self.g(i, at, track) };
         self.last = Some((at.0, g, false));
@@ -130,17 +163,17 @@ impl<T: Clock> EventState<T> {
         let at = track.at(t);
         self.g(i, &at, track)
     }
-    fn before(&self, a: T, b: T) -> bool { if self.forward { a < b } else { b < a } }
+    fn before(&self, a: T, b: T) -> bool { if self.forward { a.is_before(b) } else { b.is_before(a) } }
     fn earlier(&self, a: T, b: T) -> T { if self.before(b, a) { b } else { a } }
     /// Shifts by the accuracy, never by more.
     fn nudge(&self, t: T) -> T {
-        let d = self.event.threshold;
+        let d = self.threshold;
         let r = t.shifted(if self.forward { d } else { -d });
-        if r.since(t).abs() > d { r.next(!self.forward) } else { r }
+        if T::seconds(r.since(t)).abs() > self.event.threshold { r.next(!self.forward) } else { r }
     }
 
     /// Finds the sign at the start of the motion. Orekit never comes back from a function that stays zero.
-    pub fn begin<S: Copy>(&mut self, i: usize, start: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<(), Lost<T>> {
+    pub fn begin<S: Clone>(&mut self, i: usize, start: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<(), Lost<T>> {
         const PATIENCE: u32 = 100_000;
         self.t0 = start.0;
         self.g0 = self.g(i, start, track);
@@ -148,7 +181,7 @@ impl<T: Clock> EventState<T> {
         while self.g0 == 0.0 {
             calls += 1;
             if calls > PATIENCE { return Err(Lost(start.0)); }
-            let half = self.t0.shifted(if self.forward { 0.5 } else { -0.5 } * self.event.threshold);
+            let half = self.t0.shifted(self.threshold * if self.forward { 0.5 } else { -0.5 });
             self.t0 = if half == self.t0 { half.next(self.forward) } else { half };
             self.g0 = self.g_at(i, self.t0, track);
         }
@@ -157,14 +190,14 @@ impl<T: Clock> EventState<T> {
     }
 
     /// Looks for the first event between two states.
-    fn search<S: Copy>(&mut self, i: usize, from: &At<T, S>, to: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
+    fn search<S: Clone>(&mut self, i: usize, from: &At<T, S>, to: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         self.pending = None;
-        if to.0.since(self.t0).abs() < self.event.threshold { return Ok(false); }
+        if T::seconds(to.0.since(self.t0)).abs() < self.event.threshold { return Ok(false); }
         let mut a = (self.t0, self.g0);
-        let mut last = *from;
+        let mut last = from.clone();
         loop {
             let next = next_check(last.0, to.0, track.max_check(i, &last).unwrap_or(self.event.max_check));
-            let here = next.map_or(*to, |t| track.at(t));
+            let here = next.map_or_else(|| to.clone(), |t| track.at(t));
             let b = (here.0, self.sign(i, &here, track));
             if b.1 == 0.0 || self.positive != (b.1 > 0.0) {
                 if self.locate(i, a, b, track)? { return Ok(true); }
@@ -224,7 +257,7 @@ impl<T: Clock> EventState<T> {
     }
 
     /// Moves past a state reached by another event; true if this event turns out to come first.
-    fn advance<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
+    fn advance<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         let mut first = false;
         if !self.earliest.is_some_and(|e| self.before(at.0, e)) {
             let g = self.sign(i, at, track);
@@ -275,7 +308,7 @@ fn take<T: Clock>(heap: &mut Vec<usize>, k: usize, states: &[EventState<T>]) -> 
 
 /// Handles all events within a step, in order of time. Returns the state to go on from if one of them interrupts it.
 #[allow(clippy::type_complexity)]
-pub(crate) fn walk<T: Clock, S: Copy>(states: &mut [EventState<T>], mut from: At<T, S>, to: At<T, S>, track: &mut impl Track<Time = T, State = S>,
+pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: At<T, S>, to: At<T, S>, track: &mut impl Track<Time = T, State = S>,
     occurred: &mut Vec<Occurrence<T>>) -> Result<Option<(Action, At<T, S>)>, Lost<T>> {
     let mut queue = Vec::new();
     for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }

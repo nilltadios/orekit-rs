@@ -36,14 +36,18 @@ impl Interpolator {
         Self { frame, rules, orbit: place, free: place, mass: Some(rules), attitude: Some(Part { frame, rules, derivatives: 1 }), extra: Some(rules) }
     }
 
+    fn parts(&self) -> impl Iterator<Item = Interpolation> { [self.orbit.map(|p| p.rules), self.free.map(|p| p.rules), self.mass, self.attitude.map(|p| p.rules), self.extra].into_iter().flatten() }
+    /// How many samples are taken for all parts.
+    pub fn points(&self) -> usize { if self.parts().count() == 1 { self.rules.points } else { self.most() } }
+    /// How many the part needs that needs most.
+    pub(super) fn most(&self) -> usize { self.parts().map(|r| r.points).max().unwrap_or(0) }
+
     /// The state at a date from samples in the order of their dates.
     pub fn state<T: Scalar>(&self, tree: &FieldTree<'_, T>, samples: &[FieldState<T>], at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
         if let Some(part) = &self.orbit && !tree.plain().is_inertial(part.frame) { return Err(FrameError::NotInertial(tree.plain().name(part.frame).into()).into()); }
         self.check(tree, samples)?;
-        let parts = [self.orbit.map(|p| p.rules), self.free.map(|p| p.rules), self.mass, self.attitude.map(|p| p.rules), self.extra];
-        let points = match parts.iter().flatten().count() { 1 => self.rules.points, _ => parts.iter().flatten().map(|r| r.points).max().unwrap_or(0) };
         // each part then chooses among these
-        let near = Interpolation { points, ..self.rules }.neighbors(samples, at.date, |s| s.at().date).ok_or(Error::Samples)?;
+        let near = Interpolation { points: self.points(), ..self.rules }.neighbors(samples, at.date, |s| s.at().date).ok_or(Error::Samples)?;
         let first = near.first().ok_or(Error::Samples)?;
         let mass = match &self.mass { Some(rules) => number(near, at, rules, |s| s.mass)?, None => T::from(DEFAULT_MASS) };
         let (mut extra, mut rates) = (Named::default(), Named::default());

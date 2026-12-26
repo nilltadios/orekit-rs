@@ -71,6 +71,11 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 - States of satellites are `FieldState<T>` (`src/propagation/field/state.rs`): a `FieldPath` (an orbit with its frame, or a free place), a `FieldAttitude`, mass, and `Named` data and rates. `FieldState::new`, `with_attitude` and `checked` refuse an attitude of another date or
   frame; one that is put together from its fields is not checked, which some code of Orekit relies on (NEW-1). `PlainState` is what `SpacecraftState` holds. The number `x + rate * dt` differs in the sign of zeros between a `dt` of `f64` and one of `T`, so `shifted` and `shifted_by` are two functions.
+- Propagators with derivatives are in `src/propagation/field`. `Analytical<F>` (`formula.rs`) is `FieldAbstractAnalyticalPropagator` for a `Formula`, which says where the satellite is at a date and what a reset changes: `Kepler`, `Stored` (`FieldEphemeris`), and `Between`
+  for the motion between two dates that another one has. Step handlers and detectors are not kept in it but lent for one propagation in `Along`, and `Common` has what all propagators share. The search for events is the one without derivatives
+  (`src/propagation/events.rs`), whose `Clock` says what a date is. The date of a state can have other derivatives than the one asked for (NEW-3), and Orekit then uses that of the state, so a `Track` answers with both.
+- What detectors with derivatives watch is a `Measure` (`src/propagation/field/measures.rs`), a function of the state or something made of others; `Live` keeps what filters and dates remember during one propagation, with the rules of `src/events/live.rs`. Rates such as those of
+  latitude and elevation need the derivative by time besides the others: they are found with `Derivative1` of the same numbers in a second tree (`Rates`), at a date that has lost its derivatives by parameters, as in Orekit (F294).
 
 ## Parameters
 

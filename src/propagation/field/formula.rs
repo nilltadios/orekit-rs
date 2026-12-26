@@ -1,0 +1,251 @@
+//! Propagators with derivatives that know the state at any date from a formula or from what is stored: the counterpart of `FieldAbstractAnalyticalPropagator`.
+use super::common::{Common, Provided};
+use super::events::{Along, Watch};
+use super::steps::{Step, StepHandler};
+use super::{Error, FieldLaw, FieldPath, FieldState, Whereabouts};
+use crate::coordinates::{StampedPlace, Triple};
+use crate::frames::{FieldTree, Frame};
+use crate::math::scalar::Scalar;
+use crate::propagation::events::{walk, At, EventState, Lost, Track};
+use crate::propagation::Action;
+use crate::time::{Dated, FieldEpoch};
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// How a satellite moves, for [`Analytical`].
+pub trait Formula<T: Scalar>: Clone {
+    /// The frame of its states, if that is another one than that of the initial state.
+    fn frame(&self) -> Option<Frame> { None }
+    /// The names of data that the formula gives itself.
+    fn names(&self) -> &[Arc<str>] { &[] }
+    /// The first state, if that is worked out each time it is asked for, with the law of that moment and without what is computed for other states.
+    fn first(&self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>) -> Option<Result<FieldState<T>, Error>> { None }
+    fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error>;
+    fn mass(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error>;
+
+    /// The whole state at a date, without what is computed for it.
+    fn state(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
+        let path = self.path(tree, at)?;
+        let attitude = law.attitude(tree, &Moving(self), at, path.frame())?;
+        FieldState::new(tree.plain(), path, attitude, self.mass(tree, at)?)
+    }
+
+    /// Starts anew from a state, and gives the one that it starts from then.
+    fn reset(&mut self, _state: &FieldState<T>) -> Result<FieldState<T>, Error> { Err(Error::Fixed) }
+    /// Changes the motion from the date of a state on, or before it, up to the next change.
+    fn reset_from(&mut self, _state: &FieldState<T>, _forward: bool) -> Result<(), Error> { Err(Error::Fixed) }
+}
+
+/// Where a formula says that the satellite is, for its attitude law.
+struct Moving<'f, F>(&'f F);
+
+impl<T: Scalar, F: Formula<T>> Whereabouts<T> for Moving<'_, F> {
+    fn stamped_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<StampedPlace<T>, Error> { self.0.path(tree, at)?.stamped_in(tree, frame) }
+}
+
+/// The motion between two dates as another propagator knows it: only path and mass, with which the attitude is found anew.
+#[derive(Clone, Debug)]
+pub struct Between<F>(F);
+
+impl<T: Scalar, F: Formula<T>> Formula<T> for Between<F> {
+    fn frame(&self) -> Option<Frame> { self.0.frame() }
+    fn first(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>) -> Option<Result<FieldState<T>, Error>> { self.0.first(tree, law) }
+    fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> { self.0.path(tree, at) }
+    fn mass(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error> { self.0.mass(tree, at) }
+    fn reset(&mut self, state: &FieldState<T>) -> Result<FieldState<T>, Error> { self.0.reset(state) }
+    fn reset_from(&mut self, state: &FieldState<T>, forward: bool) -> Result<(), Error> { self.0.reset_from(state, forward) }
+}
+
+/// A propagator by formula. `'l` is how long its law and what it computes live.
+pub struct Analytical<'t, 'l, T: Scalar, F> {
+    tree: &'t FieldTree<'t, T>,
+    common: Common<'l, T>,
+    formula: F,
+    /// From where to where the last propagation went.
+    last: [FieldEpoch<T>; 2],
+    /// What the propagator keeps that this one is only a part of. Its initial state counts.
+    original: Option<Box<Common<'l, T>>>,
+}
+
+impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
+    pub(super) fn with(tree: &'t FieldTree<'t, T>, formula: F, law: Arc<dyn FieldLaw<T> + 'l>, initial: FieldState<T>) -> Self {
+        Self { tree, common: Common::new(law, initial), formula, last: [FieldEpoch::PAST_INFINITY, FieldEpoch::FUTURE_INFINITY], original: None }
+    }
+
+    pub fn tree(&self) -> &'t FieldTree<'t, T> { self.tree }
+    pub fn formula(&self) -> &F { &self.formula }
+    /// The frame of its states.
+    pub fn frame(&self) -> Frame { self.formula.frame().unwrap_or_else(|| self.original.as_deref().unwrap_or(&self.common).initial.frame()) }
+    /// Another attitude law for what follows. The initial state stays as it is.
+    pub fn set_law(&mut self, law: impl FieldLaw<T> + 'l) { self.common.law = Arc::new(law); }
+
+    /// The initial state with all that is computed for it.
+    pub fn initial(&self) -> Result<FieldState<T>, Error> {
+        let common = self.original.as_deref().unwrap_or(&self.common);
+        self.formula.first(self.tree, &*common.law).unwrap_or_else(|| common.first())
+    }
+
+    /// Starts anew from another state. As in Orekit the former one is asked for first, which fails where something for it cannot be computed.
+    pub fn reset(&mut self, state: &FieldState<T>) -> Result<(), Error> {
+        if self.original.is_some() { self.common.set(state.clone()); }
+        self.initial()?;
+        let new = self.formula.reset(state)?;
+        self.original.as_deref_mut().unwrap_or(&mut self.common).set(new);
+        Ok(())
+    }
+
+    /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does; the initial state and the start stay.
+    pub fn reset_from(&mut self, state: &FieldState<T>, forward: bool) -> Result<(), Error> {
+        self.formula.reset_from(state, forward)?;
+        self.original.as_deref_mut().unwrap_or(&mut self.common).changed(state);
+        Ok(())
+    }
+
+    /// Where the next propagation starts if nothing else is said: the end of the last one.
+    pub fn start(&self) -> FieldEpoch<T> { self.common.start }
+    pub fn provided(&self) -> &[Provided<'l, T>] { &self.common.provided }
+    /// Computes something more for each state from now on, under a name that is not used yet.
+    pub fn provide(&mut self, new: Provided<'l, T>) -> Result<(), Error> { self.common.provide(new, self.formula.names()) }
+    /// Computes what has this name no longer.
+    pub fn withdraw(&mut self, name: &str) { self.common.withdraw(name); }
+
+    /// The state at a date with all its data, without going there.
+    pub fn state(&self, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.common.complete(self.formula.state(self.tree, &*self.common.law, at)?) }
+
+    /// Goes on to a date.
+    pub fn propagate(&mut self, target: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.go(target, Along::default()) }
+    /// Goes on to a date with company.
+    pub fn go(&mut self, target: &FieldEpoch<T>, along: Along<'_, T>) -> Result<FieldState<T>, Error> { self.run(self.common.start, target, along) }
+
+    /// Goes from one date to another, forward or backward, with company, and gives the state at the end.
+    pub fn run(&mut self, start: FieldEpoch<T>, target: &FieldEpoch<T>, along: Along<'_, T>) -> Result<FieldState<T>, Error> {
+        self.last[0] = start;
+        self.common.begin(self.formula.names(), target)?;
+        let forward = !target.is_before(&start);
+        let Along { mut steps, events } = along;
+        let mut from = Rc::new(self.state(&start)?);
+        let mut watch = events.map(|events| Watch::new(events, forward));
+        if let Some(watch) = &mut watch { watch.begin(&from, target)?; }
+        if let Some(steps) = &mut steps { steps.begin(&from, target)?; }
+        let mut states: Vec<_> = watch.iter().flat_map(Watch::events).map(|(event, threshold)| EventState::with(event, threshold, forward, from.at())).collect();
+        let mut begun = false;
+        for _ in 0..MOST_CHANGES {
+            let to = Rc::new(self.state(target)?);
+            let ends = [&from, &to].map(|end| (end.at(), Here { asked: end.at(), state: Some(end.clone()) }));
+            let mut course = Course { by: self, watch: watch.as_mut(), steps: steps.as_deref_mut(), forward, from, new: None, failed: None };
+            let gone = if begun { Ok(()) } else { states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &ends[0], &mut course)) };
+            begun = true;
+            let gone = gone.and_then(|()| walk(&mut states, ends[0].clone(), ends[1].clone(), &mut course, &mut Vec::new()));
+            let Course { from: last, new, failed, .. } = course;
+            if let Some(why) = failed { return Err(why); }
+            let mut show = |ends: [&FieldState<T>; 2]| match &mut steps { Some(steps) => steps.step(&Leg { by: self, ends, forward }), None => Ok(()) };
+            let end = match gone.map_err(|Lost(at)| Error::Event(at.date))? {
+                None => {
+                    show([&last, &to])?;
+                    // the date of the state can have other derivatives than the target: Orekit then tries for ever to reach that
+                    if to.at() != *target { return Err(Error::Endless(target.date)); }
+                    to
+                }
+                Some((Action::Stop, (_, Here { state: Some(end), .. }))) => { show([&last, &end])?; end }
+                Some(_) => {
+                    let new = new.unwrap_or(last);
+                    self.reset_from(&new, forward)?;
+                    if let Some(watch) = &mut watch { watch.restart(); }
+                    from = Rc::new(self.state(&new.at())?);
+                    continue;
+                }
+            };
+            if let Some(steps) = steps { steps.finish(&end)?; }
+            let end = self.state(&end.at())?;
+            if let Some(watch) = &mut watch { watch.finish(&end)?; }
+            self.last[1] = end.at();
+            self.common.start = end.at();
+            return Ok(end);
+        }
+        Err(Error::Endless(target.date))
+    }
+
+    /// The motion between the ends of the last propagation, to be asked later. It has a copy of all it needs, while Orekit's stays tied to the propagator.
+    pub fn ephemeris(&self) -> Result<Analytical<'t, 'l, T, Between<F>>, Error> {
+        let mut part = Analytical::with(self.tree, Between(self.formula.clone()), self.common.law.clone(), self.initial()?);
+        part.common.provided = self.common.provided.clone();
+        part.original = Some(Box::new(self.original.as_deref().unwrap_or(&self.common).clone()));
+        let [a, b] = self.last;
+        part.last = if b.is_before(&a) { [b, a] } else { [a, b] };
+        Ok(part)
+    }
+
+    /// Place at a date in a frame, to which it goes.
+    pub fn place(&mut self, at: &FieldEpoch<T>, frame: Frame) -> Result<StampedPlace<T>, Error> { self.propagate(at)?.path.stamped_in(self.tree, frame) }
+    /// The position alone, which can have other last digits.
+    pub fn position(&mut self, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> { self.propagate(at)?.path.position_in(self.tree, frame) }
+}
+
+impl<T: Scalar, F: Formula<T>> Analytical<'_, '_, T, Between<F>> {
+    /// The earlier and the later end of the propagation; infinitely far away if there was none.
+    pub fn span(&self) -> [FieldEpoch<T>; 2] { self.last }
+}
+
+/// How often the state may change in one propagation. Orekit has no limit and never ends if an event comes back at once each time.
+const MOST_CHANGES: usize = 100_000;
+
+/// A state on the way with the date that it was asked for, which can have other derivatives than its own. There is none after a failure.
+struct Here<T: Scalar> { asked: FieldEpoch<T>, state: Option<Rc<FieldState<T>>> }
+
+impl<T: Scalar> Clone for Here<T> { fn clone(&self) -> Self { Self { asked: self.asked, state: self.state.clone() } } }
+
+/// The way between two changes of the state, on which detectors look for events.
+struct Course<'x, 't, 'l, 'c, 'h, T: Scalar, F> { by: &'x Analytical<'t, 'l, T, F>, watch: Option<&'x mut Watch<'c, T>>, steps: Option<&'x mut (dyn StepHandler<T> + 'h)>, forward: bool,
+    /// Up to where the handler of steps has seen all.
+    from: Rc<FieldState<T>>,
+    /// The state after the latest event, if it is another one.
+    new: Option<Rc<FieldState<T>>>,
+    failed: Option<Error> }
+
+impl<T: Scalar, F> Course<'_, '_, '_, '_, '_, T, F> {
+    /// Does something with a state. The first failure ends the search.
+    fn with<R>(&mut self, state: Option<&FieldState<T>>, act: impl FnOnce(&mut Watch<T>, &FieldState<T>, &FieldTree<'_, T>) -> Result<R, Error>) -> Option<R> {
+        if self.failed.is_some() { return None; }
+        act(self.watch.as_deref_mut()?, state?, self.by.tree).map_err(|why| self.failed = Some(why)).ok()
+    }
+}
+
+impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
+    type Time = FieldEpoch<T>;
+    type State = Here<T>;
+    /// The date is that of the state.
+    fn at(&mut self, asked: FieldEpoch<T>) -> At<FieldEpoch<T>, Here<T>> {
+        if self.failed.is_none() {
+            match self.by.state(&asked) { Ok(state) => return (state.at(), Here { asked, state: Some(Rc::new(state)) }), Err(why) => self.failed = Some(why) }
+        }
+        (asked, Here { asked, state: None })
+    }
+    fn switch(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> f64 { self.with(at.1.state.as_deref(), |watch, state, tree| watch.value(tree, event, state)).unwrap_or(f64::NAN) }
+    fn max_check(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> Option<f64> {
+        // without a state nothing is left to look for
+        let forward = self.forward;
+        Some(self.with(at.1.state.as_deref(), |watch, state, tree| watch.interval(tree, event, state, forward)).unwrap_or(f64::INFINITY))
+    }
+    fn is_lost(&self) -> bool { self.failed.is_some() }
+    /// The handler of steps sees the way up to an event before that is told.
+    fn respond(&mut self, event: usize, (date, here): &At<FieldEpoch<T>, Here<T>>, increasing: bool, _: Action) -> Action {
+        // another detector may have failed right here
+        let (None, Some(state)) = (&self.failed, here.state.clone()) else { return Action::Stop };
+        let shown = match &mut self.steps { Some(steps) => steps.step(&Leg { by: self.by, ends: [&self.from, &state], forward: self.forward }), None => Ok(()) };
+        // Orekit then finds that this is not the event that it was looking for
+        let shown = shown.and(if *date == here.asked { Ok(()) } else { Err(Error::Event(date.date)) });
+        self.from = state.clone();
+        if let Err(why) = shown { self.failed = Some(why); return Action::Stop; }
+        match self.with(Some(&state), |watch, state, _| watch.occurred(event, state, increasing)) { Some((action, new)) => { self.new = new.map(Rc::new); action } None => Action::Stop }
+    }
+}
+
+/// The way of one propagation from the last event, or from its start, to its end.
+struct Leg<'x, 't, 'l, T: Scalar, F> { by: &'x Analytical<'t, 'l, T, F>, ends: [&'x FieldState<T>; 2], forward: bool }
+
+impl<T: Scalar, F: Formula<T>> Step<T> for Leg<'_, '_, '_, T, F> {
+    fn previous(&self) -> &FieldState<T> { self.ends[0] }
+    fn current(&self) -> &FieldState<T> { self.ends[1] }
+    fn forward(&self) -> bool { self.forward }
+    fn at(&self, date: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.by.state(date) }
+}
