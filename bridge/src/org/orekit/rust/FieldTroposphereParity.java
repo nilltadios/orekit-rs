@@ -87,6 +87,13 @@ public final class FieldTroposphereParity {
                     p.place(kind, x, point);
                     p.put(kind, x, 4, 1, p.c.uniform(0, 2 * Math.PI), p.r.nextInt(5) == 0 ? ELEVATIONS[p.r.nextInt(ELEVATIONS.length)] : elevations[i]);
                     p.put(kind, x, 6, 1, p.c.uniform(2, 2.6), p.c.uniform(2, 2.6), p.c.uniform(2, 2.6));
+                    int special = p.r.nextInt(50);
+                    // a polynomial whose last coefficients are 0 is a shorter one, which only a derivative without end shows
+                    if (special == 0 && kind.size > 1) { x[(p.r.nextBoolean() ? 2 : 5) * kind.size + 1] = Double.POSITIVE_INFINITY; return new Case(x, dates.get(i), models.flat(), null); }
+                    if (special == 1) {
+                        x[(p.r.nextBoolean() ? 2 : 5) * kind.size] = -0.0;
+                        return new Case(x, dates.get(i), models.throughZero(), null);
+                    }
                     if (p.r.nextInt(3) > 0) return new Case(x, dates.get(i), models.troposphere(p.r), null);
                     AbsoluteDate second = dates.get(i).shiftedBy(p.c.uniform(-2e4, 1e4));
                     AbsoluteDate[] since = {second, p.r.nextInt(8) == 0 ? dates.get(i) : second.shiftedBy(p.c.uniform(1, 2e4))};

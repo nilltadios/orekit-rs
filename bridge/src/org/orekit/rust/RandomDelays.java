@@ -65,7 +65,20 @@ final class RandomDelays implements AutoCloseable {
     /** A table of the same delay everywhere, whose splines are constants: their derivatives are zeros, with a sign. */
     private static final String FLAT = "Table of delays\n0 10 30 60 90\n" + String.join("\n", List.of("0", "500", "1500", "3000", "5000").stream().map(h -> h + " 2.3 2.3 2.3 2.3 2.3").toList()) + "\n";
 
-    /** With so many tables of delays, of which all but the first two are random and may not reach the zenith or the horizon. */
+    /** A table that goes on below the horizon and the sea, so that a zero with a sign is a point in its middle. */
+    private static final String THROUGH_ZERO = """
+        Table of delays
+        -10 -5 0 5 10 20 40 90
+        -500 9.1 8.7 8.21 7.3 6.13 4.9 3.7 2.51
+        -250 8.9 8.4 7.9 7.17 5.9 4.71 3.3 2.4
+        0 8.6 8.13 7.7 6.9 5.7 4.3 3.17 2.3
+        250 8.3 7.9 7.31 6.7 5.3 4.1 2.9 2.11
+        500 8.1 7.51 7.1 6.3 5.1 3.7 2.71 2.1
+        1000 7.7 7.1 6.73 5.9 4.7 3.41 2.3 1.9
+        5000 5.1 4.7 4.3 3.7 3.1 2.3 1.71 1.3
+        """;
+
+    /** With so many tables of delays, of which all but the first three are random and may not reach the zenith or the horizon. */
     RandomDelays(Path orekit, TimeScales scales, int count) throws IOException {
         utc = scales.getUTC();
         Path[] files = Arrays.stream(new String[] {"gpt2_5.grd", "gpt2_5w.grd", "gpt3_5.grd"}).map(f -> orekit.resolve("src/test/resources/gpt-grid").resolve(f)).toArray(Path[]::new);
@@ -75,7 +88,7 @@ final class RandomDelays implements AutoCloseable {
         itu = new RustEarthModels.Itu(EarthModelsParity.ituFiles(orekit));
         if (EarthModelsParity.c == null) EarthModelsParity.c = new EnvironmentCheck(9);
         for (int k = 0; tables.size() < count; k++) {
-            byte[] text = k == 0 ? Files.readAllBytes(EarthModelsParity.table(orekit)) : (k == 1 ? FLAT : EarthModelsParity.randomTable()).getBytes(StandardCharsets.UTF_8);
+            byte[] text = k == 0 ? Files.readAllBytes(EarthModelsParity.table(orekit)) : (k == 1 ? FLAT : k == 2 ? THROUGH_ZERO : EarthModelsParity.randomTable()).getBytes(StandardCharsets.UTF_8);
             // some are refused, see EarthModelsParity
             RustEarthModels.Table table;
             try { table = new RustEarthModels.Table(text); } catch (IOException e) { continue; }
@@ -83,6 +96,14 @@ final class RandomDelays implements AutoCloseable {
             javaTables.add(new FixedTroposphericDelay("file", EarthModelsParity.files(text)));
         }
     }
+
+    /** The table whose delays are all the same. */
+    Both flat() { return table(1); }
+
+    /** The one that goes on below the horizon and the sea. */
+    Both throughZero() { return table(2); }
+
+    private Both table(int k) { return new Both(javaTables.get(k), new Troposphere(new FromTable(tables.get(k)))); }
 
     @Override public void close() { grids.forEach(RustTroposphere.Climate::close); itu.close(); tables.forEach(RustEarthModels.Table::close); }
 
@@ -137,7 +158,7 @@ final class RandomDelays implements AutoCloseable {
         List<Both> all = new ArrayList<>(List.of(new Both(new ITURP834PathDelay(new ITURP834WeatherParametersProvider(utc), utc), new Troposphere(new ItuZenith(itu, new FromItu(itu)), new ItuFactors(itu)))));
         for (int k = 0; k < tables.size() && all.size() < 3; k++) try {
             javaTables.get(k).pathDelay(new TrackingCoordinates(0, 1, 1e7), new GeodeticPoint(0.5, 0, 1000), new double[0], AbsoluteDate.J2000_EPOCH);
-            all.add(new Both(javaTables.get(k), new Troposphere(new FromTable(tables.get(k)))));
+            all.add(table(k));
         } catch (MathRuntimeException e) { }
         return all;
     }
@@ -151,7 +172,7 @@ final class RandomDelays implements AutoCloseable {
             double micrometres = uniform(r, 0.4, 1.2);
             return new Both(DelayPartialsParity.model(kinds[k], micrometres, air.java), new Troposphere(new Whole(kinds[k], micrometres, air.rust)));
         }
-        if (k == kinds.length) { int t = r.nextInt(tables.size()); return new Both(javaTables.get(t), new Troposphere(new FromTable(tables.get(t)))); }
+        if (k == kinds.length) return table(r.nextInt(tables.size()));
         double[] d = {uniform(r, 2, 2.4), uniform(r, 0, 0.4), uniform(r, 2, 20), uniform(r, 0, 4)};
         return new Both(new ConstantTroposphericModel(new TroposphericDelay(d[0], d[1], d[2], d[3])), new Troposphere(new Fixed(d)));
     }
