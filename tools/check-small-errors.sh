@@ -5580,6 +5580,7 @@ try DamagedFiles $m "if let Some(i) = same { self.antennas.remove(i); }" ""
 try DamagedFiles $m 'self.note("a frequency given twice")?; self.pools[pool][i] = pattern;' 'self.note("a frequency given twice")?;'
 try DamagedFiles $m "let shared = left.peek().is_some_and(|next| next.1 == pool);" "let shared = false;"
 CASES="10 - purposely"
+try DamagedFiles src/gnss/header.rs "s[s.len() - 4] == b'D'" "s[s.len() - 4] == b'd'"
 try DamagedFiles $m 'as_java(first).ok_or(Noted)?' 'as_java(first).unwrap_or(0.0)'
 try DamagedFiles $m "if first == Some(true) || same.is_some()" "if same.is_some()"
 try DamagedFiles $m 'self.note("no satellite")?; self.draft.serial = serial;' 'self.note("no satellite")?; self.draft.satellite = None; self.draft.serial = serial;'
@@ -5606,7 +5607,6 @@ try DamagedFiles $m "if self.clock.is_some() { how.note(self.line, \"a missing c
 m=src/gnss/clock.rs
 CASES="3000 - clocks"
 try DamagedFiles $m "file.order[range[0] as usize..range[1] as usize].sort_by_key(|&i| file.lines[i as usize].date.chronological());" ""
-try DamagedFiles src/gnss/header.rs "s[s.len() - 4] == b'D'" "s[s.len() - 4] == b'd'"
 m=src/ephemeris/mod.rs
 try DamagedFiles $m "points.len().saturating_sub(2)" "points.len().saturating_sub(1)"
 m=src/gnss/clock.rs
