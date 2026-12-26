@@ -6994,11 +6994,12 @@ unset CASES
 m=src/propagator/formula.rs
 CASES="12 3 NAVIGATION"
 try PropagatorEvent src/events/flying.rs "o.acceleration()?; Some(Place::from(&o))" "Some(Place::from(&o))"
-CASES="273 0 NAVIGATION"
-try PropagatorData $m "            self.changed.push((after, state.clone()));" ""
+CASES="92 20 KEPLER"
+try PropagatorEvent $m "            self.changed.push((after, state.clone()));" ""
+try PropagatorEvent $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
+CASES="8 1 BROUWER_LYDDANE"
 try PropagatorData $m "            self.changed.push((after, state.clone()));
             return Ok(());" "            self.changed.push((after, state.clone()));"
-try PropagatorData $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
 CASES="420 3 BROUWER_LYDDANE"
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Start } else { After::Nothing }"
 # rare starts and searches
@@ -7059,6 +7060,9 @@ try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, s
 CASES="40 1 MEAN"
 try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
 unset CASES
+# an impulse of the forces at the date where another event has changed a number, going backward: two cases
+CASES="1500 7 NUMERICAL"
+try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "false"
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 m=src/propagator/provided.rs
@@ -7101,8 +7105,8 @@ try PropagatorData $m "_ if !self.formula.reaches(date) => return Err(Error::Out
 # what a handler beside an integration passes on of the problem, which matters low in the atmosphere; `whole` does not matter yet, since nobody can give equations beside mean elements
 CASES="3000 30 NUMERICAL"
 m=src/propagation/observed.rs
-try Propagator $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
-try Propagator $m "{ self.inner.may_refuse() }" "{ false }"
+try StepHandler $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
+try StepHandler $m "{ self.inner.may_refuse() }" "{ false }"
 try Propagator src/propagation/mod.rs "lowest < LOW * LOW" "false"
 unset CASES
 # weather and delays with derivatives, for all types of numbers

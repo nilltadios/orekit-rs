@@ -65,6 +65,9 @@ impl<'c> Watch<'c> {
     }
     pub(super) fn telling(self, changed: &'c dyn Fn(&State)) -> Self { Self { changed: Some(changed), ..self } }
 
+    /// After an event that gives the satellite another state with the same numbers.
+    pub fn tell(&self, state: &State) { if let Some(changed) = self.changed { changed(state); } }
+
     pub fn begin(&mut self, first: &State, target: Epoch) -> Result<(), Error> {
         (0..self.look.len()).try_for_each(|k| {
             self.handler.begin(k, first, target)?;
