@@ -93,6 +93,8 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
 
     /// First goes to the start, without company, and that is the initial state then. There is nothing to see if both dates are that of the initial state.
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> {
+        // the way before is forgotten, whatever comes of this one
+        self.kept = None;
         let first = self.common.initial()?.date;
         self.common.announce(target)?;
         if [TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0) {
@@ -100,7 +102,6 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
             return Err(Error::Infinite);
         }
         if first != start { self.leg(start, Along::default(), true)?; }
-        self.kept = None;
         self.leg(target, along, false)
     }
 

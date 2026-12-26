@@ -5590,8 +5590,11 @@ m=src/propagator/formula.rs
 try Propagator $m "if EVER.contains(&start) { return Err(Error::Infinite); }" ""
 try Propagator $m "        self.common.begin();" ""
 try Propagator $m "self.last[0] = start;" "if self.last[0] == EVER[0] { self.last[0] = start; }"
+CASES="300 1 STORED"
 try Propagator $m "let first = usable(self.state(start)?)?;" "let first = usable(self.state(target)?)?;"
+CASES="600 1 STORED"
 try Propagator $m "let first = usable(self.state(start)?)?;" "let first = self.state(start)?;"
+CASES=$FORMULA
 try Propagator $m "        self.last[1] = end.date;" ""
 try Propagator $m "        self.common.start = Some(end.date);" ""
 try Propagator $m "        usable(end)" "        Ok(end)"
@@ -5602,7 +5605,9 @@ try Propagator $m "        std::mem::swap(&mut self.of.last, &mut self.last);
 try Propagator $m "        self.own.set(state.clone());" ""
 try Propagator $m "        self.of.reset(state)" "        Ok(())"
 try Propagator $m "Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_) | Theory::Tle(_), _) => Adopted::Given" "Theory::BrouwerLyddane(..) | Theory::EcksteinHechler(_), _) => Adopted::Given"
+CASES="1100 1 NAVIGATION"
 try Propagator $m "(_, Err(_)) => Adopted::Former," "(_, Err(_)) => Adopted::Given,"
+CASES=$FORMULA
 try Propagator $m "(Theory::Kepler(_), _) => Adopted::Fitted," "(Theory::Kepler(_), _) => Adopted::Given,"
 try Propagator $m "            _ => Adopted::Own," "            _ => Adopted::Given,"
 try Propagator $m "?.path, mass_rate: 0.0, ..given.clone() }" "?.path, ..given.clone() }"
