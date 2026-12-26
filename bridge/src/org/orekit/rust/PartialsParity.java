@@ -78,7 +78,7 @@ public final class PartialsParity {
 
     static String name(Parameter p) {
         return switch (p.id()) { case -1 -> "epoch"; case 0 -> NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT; case 1 -> DragSensitive.DRAG_COEFFICIENT; case 2 -> RadiationSensitive.REFLECTION_COEFFICIENT;
-            default -> "burn " + (p.id() - 3) + "thrust"; };
+            default -> p.id() <= -10 ? BodyFramesParity.body(RustBodyFrames.Center.valueOf(RustEphemeris.Body.values()[-10 - p.id()].name())).getName() + " attraction coefficient" : "burn " + (p.id() - 3) + "thrust"; };
     }
 
     /** One satellite: the same for both sides, and Orekit's answer. */

@@ -34,15 +34,19 @@ public final class RustMeanElements {
      */
     public record Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
         AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted,
-        RustForces.Air air, RustGravity.Varying varying) {
+        RustForces.Air air, RustGravity.Varying varying, RustPlace place) {
+        static final long SIZE = 136;
         public Settings(double mu, UnnormalizedSphericalHarmonicsProvider zonal, UnnormalizedSphericalHarmonicsProvider tesseral, UnnormalizedSphericalHarmonicsProvider j2Squared,
             AbsoluteDate fieldDate, double rate, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, RustWeather weather, double bulge, double radius, double flattening, double minStep, double maxStep, PropagationType given, PropagationType wanted) {
-            this(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, null, null);
+            this(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, null, null, null);
         }
 
         private Settings with(double minStep, double maxStep, PropagationType given, PropagationType wanted, RustForces.Air air, RustGravity.Varying varying) {
-            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying);
+            return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying, place);
         }
+
+        /** The same in another frame than GCRF. The place must stay open as long as this is used. */
+        public Settings in(RustPlace place) { return new Settings(mu, zonal, tesseral, j2Squared, fieldDate, rate, ephemeris, bodies, weather, bulge, radius, flattening, minStep, maxStep, given, wanted, air, varying, place); }
 
         /** The same with other kinds of elements. */
         public Settings elements(PropagationType given, PropagationType wanted) { return with(minStep, maxStep, given, wanted, air, varying); }
@@ -59,7 +63,7 @@ public final class RustMeanElements {
         Settings equalSteps(double step) { return with(step, step, given, wanted, air, varying); }
 
         MemorySegment write(Arena arena) {
-            MemorySegment s = arena.allocate(128, 8);
+            MemorySegment s = arena.allocate(SIZE, 8);
             s.set(JAVA_DOUBLE, 0, mu);
             UnnormalizedSphericalHarmonicsProvider[] fields = {zonal, tesseral, j2Squared};
             for (int i = 0; i < 3; i++) s.set(ADDRESS, 8 + 8 * i, fields[i] == null ? MemorySegment.NULL : RustMeanElements.write(arena, fields[i], fieldDate, varying));
@@ -71,6 +75,7 @@ public final class RustMeanElements {
             s.set(JAVA_INT, 104, wanted == PropagationType.OSCULATING ? 1 : 0);
             s.set(ADDRESS, 112, air == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_LONG, air.code()));
             s.set(JAVA_LONG, 120, air == null ? 0 : air.code().length);
+            s.set(ADDRESS, 128, place == null ? MemorySegment.NULL : place.handle);
             return s;
         }
     }

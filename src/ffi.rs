@@ -493,7 +493,9 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
     let Some(more) = (unsafe { forces::read(ctx, set, n) }) else { return -4 };
-    if derivatives.is_some() && (set.place.is_some() || more.iter().any(|m| !m.differentiable())) { return -5; }
+    let elsewhere = set.place.is_some_and(|place| !more.is_empty() || jobs.iter().any(|j| j.area != 0.0)
+        || maneuvers.iter().any(|m| !m.differentiable(&place.seen())));
+    if derivatives.is_some() && (elsewhere || more.iter().any(|m| !m.differentiable())) { return -5; }
     let Some(shared) = Shared::new(ctx, set, jobs, &more) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }

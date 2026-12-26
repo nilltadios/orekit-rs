@@ -4578,6 +4578,35 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Osculating states of DSST on the way and from the ephemeris, if the last step is only a rounding error long and goes the other way. */
+    static void termsOfLastStep() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        int shown = 0;
+        for (int k = 0; k < 4000 && shown < 3; k++) {
+            double days = (k % 2 == 0 ? 1 : -1) * (2 + 0.001 * k), first = 100 + Math.PI * k / 100;
+            var p = new DSSTPropagator(new DormandPrince853Integrator(first, 5 * 86400, new double[] {10, 1e-6, 1e-6, 1e-6, 1e-6, 1e-6, 1e-3}, new double[7]), PropagationType.OSCULATING);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody(CelestialBodyFactory.getMoon(), mu));
+            p.setInitialState(new SpacecraftState(new EquinoctialOrbit(4.2164e7, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu)), PropagationType.MEAN);
+            // from there to the end of each step, and the state in the middle
+            List<double[]> steps = new ArrayList<>();
+            List<SpacecraftState> middles = new ArrayList<>();
+            p.getMultiplexer().add((org.orekit.propagation.sampling.OrekitStepHandler) (step -> {
+                double from = step.getPreviousState().getDate().durationFrom(start), to = step.getCurrentState().getDate().durationFrom(start);
+                steps.add(new double[] {from, to});
+                middles.add(step.getInterpolatedState(start.shiftedBy((from + to) / 2)));
+            }));
+            var generator = p.getEphemerisGenerator();
+            p.propagate(start.shiftedBy(days * 86400));
+            double[] end = steps.getLast();
+            if (steps.size() < 2 || end[0] == end[1] || end[1] > end[0] == days > 0) continue;
+            var on = middles.get(steps.size() - 2);
+            System.out.printf("NEW-1 geostationary satellite and Moon in DSST, osculating, %.3f days, last step of %.2g s after one of %.3g days: in the middle of that one the ephemeris is %.3g m from where the propagator was%n", days, end[1] - end[0],
+                (steps.get(steps.size() - 2)[1] - steps.get(steps.size() - 2)[0]) / 86400, generator.getGeneratedEphemeris().propagate(on.getDate()).getPosition().distance(on.getPosition()));
+            shown++;
+        }
+    }
+
     static void resonanceAfterEvent() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -4757,6 +4786,7 @@ public final class UpstreamFindings {
         osculatingDerivatives();
         termsAfterEvents();
         resonanceAfterEvent();
+        termsOfLastStep();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();

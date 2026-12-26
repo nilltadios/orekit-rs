@@ -1,5 +1,6 @@
 //! Semi-analytical propagation of mean elements.
 use super::partials::read;
+use super::tree::Place;
 use super::{atmosphere, forces, Context};
 use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
@@ -42,7 +43,12 @@ pub struct Settings<'a> {
     pub(super) from_osculating: i32, pub(super) to_osculating: i32,
     /// An atmosphere as in `forces.rs`, or nothing. If it is not understood, or something for it is missing, results with drag are not numbers.
     air: *const i64, air_length: usize,
+    /// The frame of the orbits if that is not GCRF, or null.
+    pub(super) place: Option<&'a Place<'a>>,
 }
+
+// The bridge has the same number, in `RustMeanElements.Settings`.
+const _: () = assert!(size_of::<Settings>() == 136);
 
 impl<'a> Settings<'a> {
     /// Of the elements that are given and wanted.
@@ -78,7 +84,8 @@ impl<'a> Shared<'a> {
             bodies: ephemeris.map(|e| (e, self.bodies.as_slice())),
             sunlight: ephemeris.filter(|_| job.area != 0.0).map(|e| (Sunlight { area: job.area, reflection: job.reflection, radius, flattening }, e)),
             drag: self.air.filter(|_| job.drag_area != 0.0).map(|atmosphere|
-                Drag { atmosphere, earth, ellipsoid: Ellipsoid { radius, flattening }, area: job.drag_area, coefficient: job.drag_coefficient }) }
+                Drag { atmosphere, earth, ellipsoid: Ellipsoid { radius, flattening }, area: job.drag_area, coefficient: job.drag_coefficient }),
+            seen: self.set.place.map(Place::seen) }
     }
 }
 

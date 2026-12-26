@@ -74,6 +74,7 @@ pub unsafe extern "C" fn orekit_rs_fit_analytical(kind: i32, field: Option<&[f64
 /// `places` must point to `n` places, and `set` to fields as for `orekit_rs_propagate_mean`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_fit_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, wanted: &Wanted, n: usize, places: *const Place, out: &mut Found) -> i32 {
+    if set.place.is_some() { return -1; }
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let kinds = [set.from_osculating, set.to_osculating].map(|o| if o != 0 { Kind::Osculating } else { Kind::Mean });
     let integrator = Integrator { min_step: set.min_step, max_step: set.max_step, tolerance: wanted.tolerance };

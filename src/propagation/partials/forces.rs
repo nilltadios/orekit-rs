@@ -9,6 +9,7 @@ use crate::atmosphere::{msis::Seasons, Drag};
 use crate::attitude::Attitude;
 use crate::bodies::Body;
 use crate::forces::{Force, Ground, Satellite, Varied};
+use crate::frames::Spin;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::{vector::linear_combination, Rotation, Vector3};
@@ -132,9 +133,12 @@ impl Along for Partials<'_> {
 
     fn drag(&mut self, drag: &Drag, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
         let (Satellite { date, p, v, mass, .. }, spin) = (*s, &ground.spin);
-        let fixed = spin.position(p);
-        let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin);
-        let relative = air::wind(fixed, v, spin);
+        let elsewhere = s.seen.and(ground.near.moving);
+        let fixed = if elsewhere.is_some() { ground.down().position(p) } else { spin.position(p) };
+        let (rho, relative) = match elsewhere {
+            None => (air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin), air::wind(fixed, v, spin)),
+            Some(back) => (air::density::<7>(|p| ground.density(&drag.atmosphere, &drag.ellipsoid, s, p, seasons), fixed, &Spin { rotation: ground.down().rotation, ..Spin::IDENTITY }), air::wind_through(&back, p, v)),
+        };
         let coefficient = Gradient::variable(6, drag.coefficient);
         let k = relative.norm() * (rho * coefficient * (drag.area / 2.0)) / Gradient::constant(mass);
         self.add::<6, 7>(relative.scale(k), Parameter::DragCoefficient);
@@ -147,7 +151,7 @@ impl Along for Partials<'_> {
             let k = Gradient::constant((relative.norm() * (rho * coefficient * (drag.area / 2.0))).v) / Gradient::<1>::variable(0, mass);
             relative.0.map(|c| (Gradient::constant(c.v) * k).d[0])
         });
-        drag.push(rho.v, fixed, v, mass, spin)
+        if elsewhere.is_some() { drag.pushed(rho.v, Vector3::new(relative.0[0].v, relative.0[1].v, relative.0[2].v), mass) } else { drag.push(rho.v, fixed, v, mass, spin) }
     }
 
     fn third_body(&mut self, p: Vector3, which: Option<Body>, body: Vector3, gm: f64, moving: impl FnOnce() -> Vector3) {

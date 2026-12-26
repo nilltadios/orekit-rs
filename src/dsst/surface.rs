@@ -173,7 +173,7 @@ impl<'a> Surface<'a> {
             let perigee = x.h.atan2(x.k);
             return [perigee - half, perigee + half];
         };
-        let sun = Triple::from(ephemeris.position(Body::Sun, Moment::new(at.date))).normalize();
+        let sun = Triple::from(self.force.seen.map_or_else(|| ephemeris.position(Body::Sun, Moment::new(at.date)), |seen| seen.body(Body::Sun, at.date))).normalize();
         let (alpha, beta, gamma) = (sun.dot(x.f), sun.dot(x.g), sun.dot(x.w));
         if (gamma * x.a * (one - x.e)).value().abs() >= light.radius { return all; }
 

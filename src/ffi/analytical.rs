@@ -151,7 +151,7 @@ pub unsafe extern "C" fn orekit_rs_averaged(ctx: &Context, theory: i32, field: O
     let harmonics = field.map(|f| unsafe { f.harmonics() });
     let theory = match (theory, &harmonics) {
         (2, _) => Theory::Sgp4(&ctx.earth.utc),
-        (3, Some(h)) => Theory::Dsst(dsst::Forces { mu: h.mu, zonal: Some(h), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None }),
+        (3, Some(h)) => Theory::Dsst(dsst::Forces { mu: h.mu, zonal: Some(h), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, seen: None }),
         (0 | 1, Some(h)) if h.degree >= 5 + theory as usize => {
             let field = Zonal { radius: h.radius, mu: h.mu, c: std::array::from_fn(|i| h.c.get(i + 2).map_or(0.0, |c| c[0])) };
             if theory == 0 { Theory::BrouwerLyddane(field) } else { Theory::EcksteinHechler(field) }

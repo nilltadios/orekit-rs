@@ -145,13 +145,17 @@ pub(crate) struct Near {
 impl Ground<'_> {
     /// Without another frame than GCRF.
     pub fn plain(earth: &Earth, spin: Spin) -> Ground<'_> { Ground { earth, spin, near: Near::default() } }
-    fn down(&self) -> StaticTransform { self.near.down.unwrap_or(StaticTransform { translation: Vector3::ZERO, rotation: self.spin.rotation }) }
+    pub fn down(&self) -> StaticTransform { self.near.down.unwrap_or(StaticTransform { translation: Vector3::ZERO, rotation: self.spin.rotation }) }
     /// Density of the air at a satellite, and its velocity past it.
     pub fn air(&self, atmosphere: &Atmosphere, ellipsoid: &Ellipsoid, s: &Satellite, seasons: &mut Seasons) -> (f64, Vector3) {
         let p = self.down().position(s.p);
-        let sun = |ephemeris: &Ephemeris| s.seen.map_or_else(|| self.spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(s.date))), |seen| seen.on_ground(Body::Sun, s.date, self.spin));
         let wind = self.near.moving.map_or_else(|| wind(p, s.v, &self.spin), |back| wind_through(&back, s.p, s.v));
-        (atmosphere.density_with(self.earth, ellipsoid, s.date, p, sun, seasons), wind)
+        (self.density(atmosphere, ellipsoid, s, p, seasons), wind)
+    }
+    /// Density at a position in the frame that is fixed to the central body, at the date of a satellite.
+    pub fn density(&self, atmosphere: &Atmosphere, ellipsoid: &Ellipsoid, s: &Satellite, p: Vector3, seasons: &mut Seasons) -> f64 {
+        let sun = |ephemeris: &Ephemeris| s.seen.map_or_else(|| self.spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(s.date))), |seen| seen.on_ground(Body::Sun, s.date, self.spin));
+        atmosphere.density_with(self.earth, ellipsoid, s.date, p, sun, seasons)
     }
     /// The pole of the central body.
     fn pole(&self) -> Vector3 { self.near.up.map_or_else(|| self.spin.rotation.apply_inverse(Vector3::PLUS_K), |[up, _]| up.rotation.apply(Vector3::PLUS_K)) }

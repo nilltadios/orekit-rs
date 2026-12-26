@@ -20,6 +20,7 @@ import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.numerical.NumericalPropagator;
+import org.orekit.propagation.semianalytical.dsst.forces.*;
 import org.orekit.rust.FrameTreeParity.*;
 import org.orekit.rust.RustBodyFrames.*;
 import org.orekit.rust.RustEvents.Change;
@@ -150,7 +151,7 @@ public final class OtherFramesParity {
 
     /** Counts of one part. */
     static final class Count {
-        long propagations, values, bad, failed, endless, changed, attitudes, unrated, events, stops, turning, slow;
+        long propagations, values, bad, failed, endless, changed, attitudes, unrated, events, stops, turning, slow, conversions;
         final Map<String, Integer> reasons = new TreeMap<>(), places = new TreeMap<>();
         String first = "";
         synchronized void add(Runnable r) { r.run(); }
@@ -160,6 +161,7 @@ public final class OtherFramesParity {
                 bad == 0 ? "PASS" : "FAIL", name, propagations, values, bad, failed, changed, endless, bad == 0 ? "" : "; first " + first);
             if (attitudes > 0) System.out.printf("     %,d attitudes, %,d laws without their rate%n", attitudes, unrated);
             if (events > 0) System.out.printf("     %,d events, %,d stopped by them%n", events, stops);
+            if (conversions > 0) System.out.printf("     %,d orbits converted between mean and osculating%n", conversions);
             if (turning > 0) System.out.printf("     %,d in frames that turn, %,d left out for which Orekit takes more than 3000 steps%n", turning, slow);
             System.out.println("     frames: " + places + (reasons.isEmpty() ? "" : "; failures: " + reasons));
         }
@@ -507,7 +509,7 @@ public final class OtherFramesParity {
                 for (int j = 0; j < 7; j++) if (!MathParity.same(a[j], b[j])) bad++;
                 n.values += 7;
             }
-            String text = bad == 0 ? "" : what + (why == null ? "" : " (" + why + ")") + (want.equals(have) ? " java=" + Arrays.toString(state) + " rust=" + Arrays.toString(end) : EventParity.describe(want, have));
+            String text = bad == 0 ? "" : what + (why == null ? "" : " (" + why + ")") + (want.equals(have) ? " java=" + Arrays.toString(state) + " rust=" + Arrays.toString(end) + (sampled[0] == null || got == null ? "" : ", differing samples" + java.util.stream.IntStream.range(0, SAMPLES).filter(k -> !Arrays.equals(sampled[k], got[k])).mapToObj(k -> " java=" + Arrays.toString(sampled[k]) + " rust=" + Arrays.toString(got[k])).collect(Collectors.joining())) : EventParity.describe(want, have));
             if (bad > 0 && n.bad == 0) n.first = text;
             if (bad > 0 && System.getenv("SHOW") != null) System.out.println("  " + bad + " " + text);
             n.bad += bad;
@@ -644,6 +646,184 @@ public final class OtherFramesParity {
         }
     }
 
+    static double[] elements(SpacecraftState s) {
+        double[] all = Arrays.copyOf(MeanElementsParity.elements(s.getOrbit()), 7);
+        all[6] = s.getMass();
+        return all;
+    }
+
+    /** Mean elements, given and wanted as mean or osculating ones. */
+    static void mean(Setting s, int i, Count n) throws Exception {
+        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 5);
+        AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
+        Home h = s.home;
+        double mu = h.mu(), share = (r.nextInt(3) == 0 ? -1 : 1) * r.nextDouble();
+        int turn = i / s.places.size();
+        try (RustFrameTree tree = new RustFrameTree(s.ctx)) {
+            Pair frame = turn % 40 == 7 ? any(r, h.turning).in(tree) : inertial(r, s, tree, start, "own");
+            // each alone at times
+            int only = turn % 2 == 0 ? turn / 2 % 5 : -1;
+            boolean zonal = only == 0 || only < 0 && r.nextBoolean(), tesseral = only == 1 || only < 0 && r.nextInt(3) == 0, light = only == 3 || only < 0 && r.nextInt(3) == 0, drag = only == 4 || only < 0 && r.nextInt(3) == 0;
+            var all = EnumSet.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.VENUS, RustEphemeris.Body.JUPITER);
+            Set<RustEphemeris.Body> bodies = EnumSet.noneOf(RustEphemeris.Body.class);
+            for (var b : all) if ((h.body == null || !b.name().equals(h.body.name())) && (only == 2 || only < 0 && r.nextInt(4) == 0)) bodies.add(b);
+            // Orekit asks for the Earth's orientation all the time to average drag and sunlight
+            double length = 86400 * share * (drag ? 1 : light ? 3 : 30);
+            double a = h.radius * (drag ? 1.08 + 0.1 * r.nextDouble() : 1.1 + 5 * r.nextDouble()), e = r.nextDouble() * (drag ? 0.02 : 0.08), way = 6 * r.nextDouble(), node = 6 * r.nextDouble(), tilt = Math.tan(1.4 * r.nextDouble());
+            double[] elements = {a, e * Math.cos(way), e * Math.sin(way), tilt * Math.cos(node), tilt * Math.sin(node), 6 * r.nextDouble()};
+            var given = any(r, List.of(PropagationType.values()));
+            var wanted = any(r, List.of(PropagationType.values()));
+            double[] mean = elements;
+            var dates = dates(r, start, length);
+            var field = GravityFieldFactory.getUnnormalizedProvider(h.field);
+            OneAxisEllipsoid earth = EventParity.earth;
+            double area = light ? 1 + 20 * r.nextDouble() : 0, dragArea = drag ? 1 + 5 * r.nextDouble() : 0;
+            boolean msis = r.nextBoolean();
+            String what = "case " + i + " in " + frame.orekit() + ", ground " + h.ground.orekit() + ", from " + given + " to " + wanted + (zonal ? " zonal" : "") + (tesseral ? " tesseral" : "") + (light ? " light" : "") + (drag ? msis ? " NRLMSISE-00" : " Harris-Priester" : "") + " " + bodies;
+            double[][] sampled = new double[SAMPLES][], tol = {{10, 1e-6, 1e-6, 1e-6, 1e-6, 1e-6, 1e-3}, {0, 0, 0, 0, 0, 0, 0}}, tolerances = tol;
+            double[] last, converted;
+            String error = null;
+            var kind = given == PropagationType.MEAN ? PropagationType.OSCULATING : PropagationType.MEAN;
+            Orbit first = null;
+            java.util.function.Supplier<List<DSSTForceModel>> models = () -> {
+                List<DSSTForceModel> list = new ArrayList<>();
+                if (zonal) list.add(new DSSTZonal(h.ground.orekit(), field));
+                if (tesseral) list.add(new DSSTTesseral(h.ground.orekit(), MeanElementsParity.RATE, field));
+                for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(BodyFramesParity.body(Center.valueOf(b.name())), mu));
+                if (light) list.add(new DSSTSolarRadiationPressure(1.3, area, CelestialBodyFactory.getSun(), earth, mu));
+                if (drag) list.add(new DSSTAtmosphericDrag(msis ? new NRLMSISE00(s.cssi, CelestialBodyFactory.getSun(), earth) : new HarrisPriester(CelestialBodyFactory.getSun(), earth), 2.2, dragArea, mu));
+                return list;
+            };
+            AttitudeProvider law = new FrameAlignedProvider(frame.orekit());
+            try {
+                first = new EquinoctialOrbit(mean[0], mean[1], mean[2], mean[3], mean[4], mean[5], PositionAngleType.MEAN, frame.orekit(), start, mu);
+                var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new org.hipparchus.ode.nonstiff.DormandPrince853Integrator(100, 86400 * 5, tolerances[0], tolerances[1]), wanted);
+                p.setAttitudeProvider(law);
+                for (var m : models.get()) p.addForceModel(m);
+                p.setInitialState(new SpacecraftState(first).withMass(500), given);
+                // on the way, since an ephemeris can have wrong short-period terms afterwards (NEW-1)
+                p.getMultiplexer().add((org.orekit.propagation.sampling.OrekitStepHandler) (step -> {
+                    double from = step.getPreviousState().getDate().durationFrom(start), to = step.getCurrentState().getDate().durationFrom(start);
+                    for (int k = 0; k < SAMPLES; k++) {
+                        double t = dates.get(k).durationFrom(start);
+                        if (sampled[k] == null && (length >= 0 ? t >= from && t <= to : t <= from && t >= to)) sampled[k] = elements(step.getInterpolatedState(dates.get(k)));
+                    }
+                }));
+                last = elements(p.propagate(start.shiftedBy(length)));
+                for (double[] sample : sampled) if (sample == null) throw new IllegalStateException("a date without a state");
+            } catch (RuntimeException x) {
+                if (!expected(x)) throw x;
+                error = reason(x);
+                last = ElementsParity.nan(7);
+                Arrays.fill(sampled, ElementsParity.nan(7));
+            }
+            try {
+                var state = new SpacecraftState(first).withMass(500);
+                converted = MeanElementsParity.elements((kind == PropagationType.MEAN ? org.orekit.propagation.semianalytical.dsst.DSSTPropagator.computeMeanState(state, law, models.get()) : org.orekit.propagation.semianalytical.dsst.DSSTPropagator.computeOsculatingState(state, law, models.get())).getOrbit());
+            } catch (RuntimeException x) { converted = ElementsParity.nan(6); }
+            var set = new RustMeanElements.Settings(mu, zonal ? field : null, tesseral ? field : null, null, start, MeanElementsParity.RATE, s.world.ephemeris, bodies, msis ? s.weather : null, 4, h.radius, h.flattening, 100, 86400 * 5, given, wanted);
+            var job = new RustMeanElements.Job(new RustMeanElements.Mean(start, elements, 500), start.shiftedBy(length), tol, area, 1.3, dragArea, 2.2);
+            try (RustPlace place = new RustPlace(tree, s.world.ephemeris, frame.rust(), frame.rust(), h.ground.in(tree).rust(), 0)) {
+                var got = RustMeanElements.propagate(s.ctx, set.in(place), List.of(job), dates);
+                double[] have = RustMeanElements.convert(s.ctx, set.in(place), kind, List.of(job))[0];
+                settle(n, what, frame.orekit().getName(), List.of(), List.of(), last, got.last()[0], sampled, got.sampled()[0], error, false);
+                double[] want = converted;
+                n.add(() -> {
+                    n.values += 6;
+                    n.conversions++;
+                    for (int k = 0; k < 6; k++) if (!MathParity.same(want[k], have[k])) { if (n.bad++ == 0) n.first = what + ", conversion java=" + Arrays.toString(want) + " rust=" + Arrays.toString(have); }
+                });
+            }
+        }
+    }
+
+    /** State transition matrices, and columns for some parameters. */
+    static void matrices(Setting s, int i, Count n) throws Exception {
+        SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 6);
+        AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
+        Home h = s.home;
+        double mu = h.mu(), length = (r.nextInt(3) == 0 ? -1 : 1) * (600 + r.nextDouble() * 1e4);
+        int turn = i / s.places.size();
+        try (RustFrameTree tree = new RustFrameTree(s.ctx)) {
+            Around at = Around.draw(r, s, tree, start);
+            CartesianOrbit o = orbit(r, at.frame.orekit(), start, mu, h.radius);
+            // each alone at times
+            int only = turn % 2 == 0 ? turn / 2 % 6 : -1;
+            boolean gravity = only == 0 || only < 0 && r.nextBoolean(), relativity = only == 1 || only < 0 && r.nextInt(3) == 0, drag = only == 3 || only < 0 && r.nextInt(3) == 0, tided = h.body == null && (only == 4 || only < 0 && r.nextInt(6) == 0),
+                burning = only == 5 || only < 0 && r.nextInt(3) == 0, msis = r.nextBoolean();
+            Set<RustEphemeris.Body> bodies = EnumSet.noneOf(RustEphemeris.Body.class);
+            for (var b : List.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.JUPITER)) if ((h.body == null || !b.name().equals(h.body.name())) && (only == 2 || only < 0 && r.nextInt(3) == 0)) bodies.add(b);
+            int tides = r.nextInt(3);
+            OrbitParamsType set = any(r, SETS);
+            PositionAngleType angle = any(r, List.of(PositionAngleType.values()));
+            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
+            var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, start.shiftedBy(length), 0, 0, drag ? 1 + 5 * r.nextDouble() : 0, 2.2);
+            var dates = dates(r, start, length);
+            List<ForceModel> models = new ArrayList<>();
+            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) models.add(new ThirdBodyAttraction(BodyFramesParity.body(Center.valueOf(b.name()))));
+            if (at.fromEarth > 0) models.add(new ThirdBodyAttraction(CelestialBodyFactory.getEarth()));
+            if (relativity) models.add(new Relativity(mu));
+            if (drag) models.add(new DragForce(msis ? new NRLMSISE00(s.cssi, CelestialBodyFactory.getSun(), EventParity.earth) : new HarrisPriester(CelestialBodyFactory.getSun(), EventParity.earth), new IsotropicDragBuilder(job.dragArea()).addDragCoeff(job.dragCoefficient()).build()));
+            if (tided) models.addAll(s.kinds.get(tides).in(s, h.ground.orekit()));
+            List<RustManeuvers.Maneuver> maneuvers = new ArrayList<>();
+            AttitudeProvider law;
+            do law = at.law(r); while (law instanceof NadirPointing || law instanceof BodyCenterPointing);
+            if (burning) for (int k = 0; k < 1 + r.nextInt(2); k++) {
+                AbsoluteDate from = start.shiftedBy(r.nextDouble() * length);
+                double duration = 1000 * r.nextDouble(), thrust = 20 * r.nextDouble();
+                Vector3D direction = ManeuverParity.vector(r);
+                models.add(new org.orekit.forces.maneuvers.ConstantThrustManeuver(from, duration, thrust, 300, law, direction, "burn " + k));
+                maneuvers.add(RustManeuvers.Maneuver.burn(from, duration, thrust, 300, direction, Law.of(law, at.laws.orekit()), org.orekit.forces.maneuvers.Control3DVectorCostType.TWO_NORM));
+            }
+            List<RustPartials.Parameter> parameters = new ArrayList<>();
+            if (r.nextBoolean()) parameters.add(RustPartials.Parameter.CENTRAL_ATTRACTION);
+            if (drag && r.nextBoolean()) parameters.add(RustPartials.Parameter.DRAG_COEFFICIENT);
+            for (var b : bodies) if (r.nextBoolean()) parameters.add(RustPartials.Parameter.attraction(b));
+            for (int k = 0; k < maneuvers.size(); k++) if (r.nextBoolean()) parameters.add(RustPartials.Parameter.thrust(k));
+            String what = "case " + i + " in " + at + ", " + set + " " + angle + (gravity ? " gravity" : "") + (relativity ? " relativity" : "") + (drag ? msis ? " NRLMSISE-00" : " Harris-Priester" : "") + (tided ? " tides " + tides : "") + " " + bodies + ", " + maneuvers.size() + " burns " + law.getClass().getSimpleName() + ", " + parameters.size() + " parameters";
+            int width = 42 + 6 * parameters.size();
+            double[][] want = new double[SAMPLES + 1][];
+            String error = null;
+            try {
+                NumericalPropagator p = propagator(s, o, tol, set, angle, gravity, law);
+                models.forEach(p::addForceModel);
+                var harvester = PartialsParity.harvester(p, parameters);
+                EphemerisGenerator generator = p.getEphemerisGenerator();
+                want[SAMPLES] = PartialsParity.values(harvester, parameters, p.propagate(job.end()));
+                var ephemeris = generator.getGeneratedEphemeris();
+                for (int k = 0; k < SAMPLES; k++) want[k] = PartialsParity.values(harvester, parameters, ephemeris.propagate(dates.get(k)));
+            } catch (RuntimeException e) {
+                if (!expected(e)) throw e;
+                error = reason(e);
+                for (int k = 0; k <= SAMPLES; k++) want[k] = ElementsParity.nan(width);
+            }
+            var settings = new RustPropagation.Settings(gravity ? h.gravity : null, s.world.ephemeris, bodies, relativity, msis ? s.weather : null, 4, mu, h.radius, h.flattening, 0.001, 1000, false, 1, tided ? s.tides.get(tides) : null).integrating(set, angle, false);
+            String why = error;
+            if (System.getenv("TRACE") != null) System.out.println(what + " " + error);
+            try (RustPlace place = at.place(s)) {
+                var got = RustPartials.run(s.ctx, settings.in(place), List.of(job), List.of(maneuvers), dates, parameters);
+                n.add(() -> {
+                    n.propagations++;
+                    n.places.merge(at.frame.orekit().getName().replaceAll(" ?[\\d-].*", "").replaceAll("^(own|frozen).*", "$1"), 1, Integer::sum);
+                    if (why != null) { n.failed++; n.reasons.merge(why, 1, Integer::sum); }
+                    long bad = 0, states = 0;
+                    for (int k = 0; k <= SAMPLES; k++) {
+                        double[] state = k == SAMPLES ? got.states().last()[0] : got.states().sampled()[0][k];
+                        for (int j = 0; j < 6; j++) if (!MathParity.same(want[k][j], state[j])) { bad++; states++; }
+                        // first the matrix at the end
+                        int from = k == SAMPLES ? 0 : (k + 1) * (width - 6);
+                        for (int j = 6; j < width; j++) if (!MathParity.same(want[k][j], got.tangents()[0][from + j - 6])) bad++;
+                    }
+                    n.values += (long) width * (SAMPLES + 1);
+                    String text = what + (why == null ? "" : " (" + why + ")") + ", " + states + " in states, java=" + Arrays.toString(Arrays.copyOf(want[SAMPLES], 15)) + " rust=" + Arrays.toString(Arrays.copyOf(got.states().last()[0], 6)) + Arrays.toString(Arrays.copyOf(got.tangents()[0], 9));
+                    if (bad > 0 && n.bad == 0) n.first = text;
+                    if (bad > 0 && System.getenv("SHOW") != null) System.out.println("  " + bad + " " + text);
+                    n.bad += bad;
+                });
+            }
+        }
+    }
+
     interface One { void run(Setting s, int i, Count n) throws Exception; }
 
     /** The cases take turns with the places. */
@@ -656,7 +836,9 @@ public final class OtherFramesParity {
         new Part("bodies", "orbits around other bodies", 600, s -> s.others, OtherFramesParity::usual),
         new Part("bodies-forces", "less common forces there", 600, s -> s.others, OtherFramesParity::forces),
         new Part("bodies-events", "events there", 600, s -> s.others, OtherFramesParity::events),
-        new Part("free", "motion without a central body", 1600, s -> s.places, OtherFramesParity::free));
+        new Part("free", "motion without a central body", 1600, s -> s.places, OtherFramesParity::free),
+        new Part("mean", "mean elements in other inertial frames", 800, s -> s.places, OtherFramesParity::mean),
+        new Part("matrices", "state transition matrices there", 800, s -> s.places, OtherFramesParity::matrices));
 
     public static void main(String[] args) throws Exception {
         int asked = args.length > 0 ? Integer.parseInt(args[0]) : 0;

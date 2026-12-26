@@ -281,7 +281,7 @@ mod tests {
     fn positions_show_the_attraction() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, mu, start) = (Earth { utc, eop: Eop::EMPTY }, 3.986004415e14, Epoch::J2000);
-        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, seen: None };
         let state = [4.2e7, 1e-3, 1e-3, 0.3, 0.2, 0.0, 500.0];
         let diagonal: Matrix = (0..7).map(|i| (0..7).map(|j| if i != j { 0.0 } else { [100.0, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e18][i] }).collect()).collect();
         let none = vec![vec![0.0; 7]; 7];

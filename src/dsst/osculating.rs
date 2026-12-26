@@ -3,10 +3,9 @@ use super::tesseral::{turn, Tesseral};
 use super::term::Term;
 use super::push::{parameter, Pushed};
 use super::surface::Place;
-use super::{to_inertial, variables, Auxiliary, Averaged, Elements, Forces, Partials, State};
+use super::{variables, Auxiliary, Averaged, Elements, Forces, Partials, State, Turning};
 use crate::analytical::Search;
 use crate::bodies::Moment;
-use crate::frames::Earth;
 use crate::math::fast::{hypot, normalize_angle};
 use crate::math::gradient::Gradient;
 use crate::math::hermite::Hermite;
@@ -93,7 +92,7 @@ impl Angle {
 
 /// Differences between osculating and mean elements, interpolated between a few dates.
 #[derive(Clone)]
-pub struct ShortPeriods<'a> { earth: Option<&'a Earth>, dates: Vec<Epoch>,
+pub struct ShortPeriods<'a> { turning: Turning<'a>, dates: Vec<Epoch>,
     /// For each force the factors of its terms, for each date.
     terms: Vec<(Angle, Vec<Vec<Elements>>)> }
 
@@ -112,22 +111,22 @@ impl<'a> Averaged<'a> {
             if terms.is_empty() { terms = here.into_iter().map(|(angle, t)| (angle, vec![t])).collect(); }
                 else { for ((_, all), (_, t)) in terms.iter_mut().zip(here) { all.push(t); } }
         }
-        ShortPeriods { earth: self.forces.earth, dates, terms }
+        ShortPeriods { turning: self.forces.turning(), dates, terms }
     }
 
     /// The terms for one force after the other, given also the true longitude argument.
     fn terms<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<(Angle, Vec<[T; 6]>)> {
-        let (Forces { mu, zonal, tesseral, earth, bodies, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
+        let (forces @ Forces { mu, zonal, tesseral, bodies, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
         let known = self.central;
         let central = |own| parameter(Parameter::CentralAttraction, known.unwrap_or(own), parameters);
-        let pole = to_inertial(earth, date).apply(Vector3::PLUS_K);
+        let pole = forces.turning().to_inertial(date).apply(Vector3::PLUS_K);
         let mut terms = Vec::new();
         if let (Some(z), Some(f)) = (&mut self.zonal, zonal) { terms.push((Angle::True(2), z.short_period(date, x, central(f.mu), pole))); }
         if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { terms.push((Angle::Earth(t.angles()), t.short_period(date, x, central(f.mu), pole))); }
         if let Some((e, _)) = bodies {
             let moment = Moment::new(date);
             for (b, gm, t) in &mut self.bodies {
-                terms.push((Angle::Eccentric, t.short_period(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), e.position(*b, moment))));
+                terms.push((Angle::Eccentric, t.short_period(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), forces.position(e, *b, moment, date))));
             }
         }
         terms.extend(self.surface.iter_mut().map(|s| (Angle::True(3), s.short_period(at, longitude))));
@@ -148,12 +147,12 @@ impl<'a> Averaged<'a> {
     fn changing<const N: usize>(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> Changing<'a> {
         let v = variables::<N>(state);
         let terms = self.terms(&Place { x: &Auxiliary::new(v), longitude: v[5], date, mass: state[6], parameters }, Pushed::true_longitude(v[5], v[1], v[2]));
-        let (earth, count) = (self.forces.earth, parameters.len());
+        let (turning, count) = (self.forces.turning(), parameters.len());
         Box::new(move |date, state| {
             let v = variables::<N>(state);
             let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
             let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return Partials::nothing(count, f64::NAN) };
-            let theta = turn(&Auxiliary::new(v), to_inertial(earth, date));
+            let theta = turn(&Auxiliary::new(v), turning.to_inertial(date));
             let mut sum = Partials::nothing(count, 0.0);
             for (angle, terms) in &terms { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i])); }
             sum
@@ -167,7 +166,7 @@ impl<'a> Averaged<'a> {
         let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean)?];
         if !self.restart(date, &[a.v, ex.v, ey.v, hx.v, hy.v, l.v, mass], true) { return None; }
         let x = Auxiliary { e, ..Auxiliary::new([a, ex, ey, hx, hy, l]) };
-        let theta = turn(&x, to_inertial(self.forces.earth, date));
+        let theta = turn(&x, self.forces.turning().to_inertial(date));
         for (angle, terms) in self.terms(&Place { x: &x, longitude: all[5], date, mass, parameters: &[] }, true_) {
             let sum = angle.total(longitudes, || theta, terms.len(), |i| terms[i]);
             for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
@@ -251,7 +250,7 @@ impl<'a> ShortPeriods<'a> {
                 let [value] = h.at_zero();
                 value
             };
-            let sum = angle.total(longitudes, || turn(&x, to_inertial(self.earth, date)), terms[0].len(), term);
+            let sum = angle.total(longitudes, || turn(&x, self.turning.to_inertial(date)), terms[0].len(), term);
             for (s, x) in all.iter_mut().zip(sum) { *s += x; }
         }
         all

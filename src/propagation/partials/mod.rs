@@ -8,7 +8,7 @@ pub(super) use forces::Along;
 pub(crate) use forces::of_force;
 use forces::Partials;
 
-use super::{integrate, Action, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, Source, State, Steps, Sunlight, Variables, Work};
+use super::{integrate, Action, Event, Failure, Forces, Maneuvers, Motion, Occurrence, Outcome, Problem, Seen, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
 use crate::events::Watching;
 use crate::forces::{Force, Ground, More, Satellite};
@@ -211,6 +211,11 @@ impl Motion<'_, '_> {
     }
 }
 
+impl Maneuvers<'_> {
+    /// Whether Orekit's derivatives of the attitudes during thrust are known in a frame.
+    pub(crate) fn differentiable(&self, seen: &Seen) -> bool { self.burns.iter().filter_map(|b| b.attitude.as_ref()).all(|law| seen.differentiable(law)) }
+}
+
 /// Derivative of the Lagrange coefficient g at the start of a motion along a Kepler orbit. It is 1 but for rounding, and Orekit multiplies the velocity by it to find
 /// how fast a satellite meets the edge of a shadow.
 fn coasting(p: Vector3, v: Vector3, mu: f64) -> f64 {
@@ -255,8 +260,11 @@ impl Forces<'_> {
         Some(Sunlight::switch(k, &light.angles_of(satellite.seen_in(&spin), Triple::moving(sun, [Vector3::ZERO; 3], moving).seen_in(&spin))))
     }
 
-    /// Whether Orekit's derivatives are known here.
-    fn differentiable(&self) -> bool { self.more.is_none_or(More::differentiable) && !self.seen.is_some_and(|seen| seen.in_tree()) }
+    /// Whether Orekit's derivatives are known here. In a tree the edge of a shadow would need changes of frame with derivatives by the date, and the less common forces are missing.
+    fn differentiable(&self) -> bool {
+        self.more.is_none_or(More::differentiable) && self.seen.filter(|seen| seen.in_tree()).is_none_or(|seen| self.more.is_none() && self.sunlight.is_none()
+            && self.maneuvers.is_none_or(|m| m.differentiable(&seen)))
+    }
 }
 
 /// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.
@@ -318,7 +326,9 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &'a [Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
-    if !forces.differentiable() { return Err(Failure::NoDerivatives); }
+    // the motion of the bodies is that in GCRF
+    let still = !forces.seen.is_some_and(|seen| seen.in_tree()) || !parameters.contains(&Parameter::Epoch);
+    if !forces.differentiable() || !still { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
@@ -385,7 +395,7 @@ impl<'a, const N: usize> Course<'a, N> {
     fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
         let start = self.date;
         if start == end { return Ok(()); }
-        if !self.forces.differentiable() { return Err(Failure::NoDerivatives); }
+        if !self.forces.differentiable() || self.forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let mut motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
