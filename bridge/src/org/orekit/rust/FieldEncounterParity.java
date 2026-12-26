@@ -627,6 +627,7 @@ public final class FieldEncounterParity {
             packOrbit(x, base + 50, size, othWay, othSet, othAng, circular, forced && i % 2 == 0, i % 3 != 0, p2, v2);
 
             if (undefined) x[(base + 50) * size + size - 1] = i % 60 < 30 ? Double.NaN : Double.POSITIVE_INFINITY;
+            if (undefined && i % 3 == 0 && size > 1) x[(base + 63) * size + size - 1] = 1e-4;
 
             // Covariance representations (including LOF and inertial Cartesian/Keplerian/Circular/Equinoctial)
             int refCovKind = i % 3 == 0 ? 0 : 1;
