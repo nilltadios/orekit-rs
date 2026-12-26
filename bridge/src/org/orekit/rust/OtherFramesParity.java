@@ -118,6 +118,9 @@ public final class OtherFramesParity {
     record Home(Center body, Known ground, double radius, double flattening, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, List<Known> inertial, List<Known> turning) {
         double mu() { return field.getMu(); }
 
+        /** The same with a smaller body, inside whose true size there are orbits then. */
+        Home smaller(double radius) { return new Home(body, ground, radius, flattening, field, gravity, inertial, turning); }
+
         /** Not one of Orekit's gravity fields is about right for these bodies, so they get numbers of their own. */
         static Home around(Center c, AbsoluteDate date, RustEphemeris ephemeris) {
             CelestialBody body = BodyFramesParity.body(c);
@@ -853,6 +856,7 @@ public final class OtherFramesParity {
         new Part("low", "less common forces on low orbits", 2400, s -> s.earths, OtherFramesParity::low),
         new Part("events", "events there", 1200, s -> s.earths, OtherFramesParity::events),
         new Part("bodies", "orbits around other bodies", 600, s -> s.others, OtherFramesParity::usual),
+        new Part("sun", "orbits inside the Sun, where its light finds no shadow", 60, s -> s.others.stream().filter(h -> h.body == Center.SUN).map(h -> h.smaller(5e8)).toList(), OtherFramesParity::usual),
         new Part("bodies-forces", "less common forces there", 600, s -> s.others, OtherFramesParity::forces),
         new Part("bodies-events", "events there", 600, s -> s.others, OtherFramesParity::events),
         new Part("free", "motion without a central body", 1600, s -> s.places, OtherFramesParity::free),
