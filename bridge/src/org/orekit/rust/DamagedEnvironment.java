@@ -194,7 +194,8 @@ final class DamagedEnvironment {
     record Moment(AbsoluteDate date, GeodeticPoint place) { }
 
     static Reader climateReader(RustTroposphere.Version version) {
-        return (name, text) -> DamagedEnvironment.<Moment>compare(name, text, 12, () -> places(8).stream().map(p -> new Moment(AbsoluteDate.J2000_EPOCH.shiftedBy(R.nextDouble(-3e8, 1e9)), p)).toList(), bytes -> {
+        java.util.regex.Pattern infinite = java.util.regex.Pattern.compile("(?m)^\\s*(\\S+\\s+)?[-+]?(Infinity|\\d+[eE]\\+?999)\\s");
+        return (name, text) -> infinite.matcher(text).find() ? endless(name, "a place at infinity", text, (bytes, how) -> { new RustTroposphere.Climate(version, bytes, "grid", how).close(); return ""; }) : DamagedEnvironment.<Moment>compare(name, text, 12, () -> places(8).stream().map(p -> new Moment(AbsoluteDate.J2000_EPOCH.shiftedBy(R.nextDouble(-3e8, 1e9)), p)).toList(), bytes -> {
             DataSource source = new DataSource("grid", () -> new ByteArrayInputStream(bytes));
             TimeScales scales = DataContext.getDefault().getTimeScales();
             AbstractGlobalPressureTemperature java = switch (version) {
@@ -580,6 +581,7 @@ final class DamagedEnvironment {
             // a column with a second value for a name, which moves the ones after it
             purposely("a column is there twice, and the last one counts", climate, text -> text.lines().map(l -> l.startsWith("%") ? l + " Hs undu Hs" : l + " 30.5 -40.5 850").map(l -> l.replace(" Hs undu Hs", " undu Hs")).map(l -> l.startsWith("%") ? l : l.replaceFirst(" 30.5 ", " ")).collect(Collectors.joining("\n")), reader);
             purposely("a number that is not one, in a column that is not used", climate, text -> text.lines().map(l -> l + (l.startsWith("%") ? " other" : pick(List.of(" x", " 1", " --")))).collect(Collectors.joining("\n")), reader);
+            for (int i : new int[] {0, 1}) purposely("a place at infinity", climate, some(l -> !l.startsWith("%"), word(i, pick(List.of("1e999", "-Infinity")))), reader);
             refused("a line with one number more", climate, some(l -> !l.startsWith("%"), l -> l + " 1"), reader);
             refused("names in another order", climate, first(" A1    B1 +A2", " B1 A1 A2"), reader);
         }
@@ -599,6 +601,7 @@ final class DamagedEnvironment {
         UnaryOperator<String> noMaps = text -> text.substring(0, text.indexOf("END OF HEADER") + 13).replaceFirst("(?m)^.{60}# OF MAPS IN FILE.*$", header("     0", "# OF MAPS IN FILE")) + "\n";
         purposely("a file without maps", maps, noMaps, ionex);
         purposely("a file without maps", two, text -> { int cut = text.indexOf('\0'); return noMaps.apply(text.substring(0, cut)) + text.substring(cut); }, ionex);
+        DamagedFilesParity.read("seconds of a map that are not a number", maps, text -> text.replaceFirst("(?m)^(.{30}).{13}(.*EPOCH OF CURRENT MAP)", "$1          NaN$2"), ionex);
         purposely("a map without a date", maps, text -> { int end = text.indexOf("END OF TEC MAP"); return text.substring(0, end + 14).replaceFirst("(?m)^.{60}# OF MAPS IN FILE.*$", header("     1", "# OF MAPS IN FILE")).replaceFirst("(?m)^.{60}EPOCH OF CURRENT MAP.*\n", "") + "\n"; }, ionex);
         for (int k = 0; k < 8; k++) purposely("maps that are not in the order of their dates", maps, text -> {
             // from four maps on, answers depend on the way of searching
@@ -637,6 +640,7 @@ final class DamagedEnvironment {
         // the last day of 2008 comes from a line for the day 0 of 2009
         purposely("a day further away than in any file", () -> solar(2_454_828), text -> text.replaceFirst("(?m)^DTC 2008 +366 .*\n", "").replaceFirst("(?m)^(DTC 2009) +1 ", "$1 0 "), solar);
         purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(  \\d+ +\\d+) +\\d+", "$1 1234567"), solar);
+        for (String day : List.of("99999999999999999999", "1e999", "-1e30")) purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(  \\d+ +\\d+) +\\S+", "$1 " + day), solar);
         purposely("a number that is not finite", DamagedEnvironment::solar, on("", word(5, "NaN")), solar);
         purposely("a number that is not finite", DamagedEnvironment::solar, first("^(  \\d+ +\\d+) +\\S+", "$1 NaN"), solar);
         purposely("a second line for a date, which cannot be read", DamagedEnvironment::solar, first("^(DTC .*)( +\\S+)$", "$1$2\n$1"), solar);
@@ -657,6 +661,7 @@ final class DamagedEnvironment {
         purposely("a place that cannot be read, whose site is lost", DamagedEnvironment::ocean, first("lon/lat: +\\S+", "lon/lat:   12.3x"), ocean);
         purposely("numbers without a site, which are lost", DamagedEnvironment::ocean, text -> text + "  1".repeat(11) + "\n", ocean);
         purposely("a latitude beyond a pole", DamagedEnvironment::ocean, first("(lon/lat: +\\S+) +\\S+", "$1 " + pick(List.of("95.5", "-271", "90.0001"))), ocean);
+        purposely("a number that is not finite", DamagedEnvironment::ocean, first("(lon/lat: +\\S+) +\\S+", "$1 1e999"), ocean);
         purposely("no site", () -> "", text -> text, ocean);
         purposely("a line with too few numbers, whose last ones are divided", DamagedEnvironment::ocean, some(l -> l.matches("[ .\\d-]+") && l.length() > 70, l -> l.replaceFirst(" +\\S+$", "")), ocean);
         for (String last : List.of("1.5e12", "2E-03", "7e+12")) purposely("a line with too few numbers, whose last ones are divided", DamagedEnvironment::ocean, some(l -> l.matches("[ .\\d-]+") && l.length() > 70, l -> "  .1".repeat(9) + " " + last), ocean);

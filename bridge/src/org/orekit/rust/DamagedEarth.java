@@ -220,6 +220,11 @@ final class DamagedEarth {
         purposely("characters that are not ASCII", good(EopFormat.FINALS), first("^(.{40}.*?) ", "$1\u00e9"), orientation(EopFormat.FINALS));
         purposely("characters that are not ASCII", good(EopFormat.FINALS), first("^(.{15})..", "$1\ud83d\ude80"), orientation(EopFormat.FINALS));
         purposely("characters that are not ASCII", good(EopFormat.FINALS), first("^(.{185,})$", "$1\ud83d\ude80"), orientation(EopFormat.FINALS));
+        refused("a day with a sign", good(EopFormat.FINALS), first("^(.{4}) (\\d)", "$1+$2"), orientation(EopFormat.FINALS));
+        // Orekit looks at the form of uncertainties only
+        read("a length of day whose uncertainty is a point alone", good(EopFormat.FINALS), first("^(.{79}(?=.{6}\\d).{7})(?=.{6}\\d).{7}", "$1      ."), orientation(EopFormat.FINALS));
+        read("a pole whose uncertainty is a point alone", good(EopFormat.FINALS), first("^(.{16}[IP].{10})(?=.{8}\\d).{9}", "$1        ."), orientation(EopFormat.FINALS));
+        refused("a character that is not ASCII in a column that is empty but for it", good(EopFormat.FINALS), first("^(.{134}).{20}", "$1" + " ".repeat(10) + "\u00e9" + " ".repeat(9)), orientation(EopFormat.FINALS));
         purposely("values before the version of the ITRF", good(EopFormat.C04), first("^.*EOP.*C04.*$", ""), orientation(EopFormat.C04));
         for (var format : List.of(LeapFormat.AGI, LeapFormat.TAI_UTC)) {
             purposely("the leap seconds are not in order", good(format), first("(\\d{7}\\.5 +(?:TAI-UTC= +)?)(\\d+\\.)", "$110000000$2"), leaps(format));

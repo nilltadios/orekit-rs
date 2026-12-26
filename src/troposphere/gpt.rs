@@ -285,6 +285,7 @@ impl Columns {
         let mut models = [[f64::NAN; 5]; LABELS.len()];
         for (m, &i) in models.iter_mut().zip(&self.models) { for (k, m) in m.iter_mut().enumerate() { *m = (*v.get(i + k)?)?; } }
         let node = Node { latitude: to_radians(v[self.latitude]?), longitude: to_radians(v[self.longitude]?), undulation: v[self.undulation]?, height: v[self.height]?, models };
+        if node.latitude.is_infinite() || node.longitude.is_infinite() { how.refuse(n as u32, "a place at infinity"); return None; }
         if v.iter().any(Option::is_none) { how.at_line(n, "a number that is not one, in a column that is not used").ok()?; }
         how.finite(n, v.iter().flatten().copied().find(|x| !x.is_finite()).or(Some(0.0)))?;
         Some(node)

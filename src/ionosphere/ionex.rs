@@ -1,11 +1,11 @@
 //! Maps of the total electron content, from IONEX files.
 use super::{slant, Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::gnss::{header::{as_java, plain}, Lines};
+use crate::gnss::{header::{as_java, plain, FileScale}, Lines};
 use crate::math::fast::{normalize_angle, pow, to_radians};
 use crate::math::Vector3;
 use crate::reading::Reading;
-use crate::time::{DateTime, Epoch, Scale, Timeline, Utc};
+use crate::time::{Epoch, Timeline, Utc};
 
 /// How the content is found between the dates of two maps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,7 +190,7 @@ fn integer(line: &str, start: usize, width: usize) -> Option<i32> { field(line, 
 
 fn date(line: &str, utc: &Utc) -> Option<Epoch> {
     let n = |start| integer(line, start, 6);
-    Some(Scale::Utc(utc).to_epoch(&DateTime::new(n(0)?, n(6)?, n(12)?, n(18)?, n(24)?, real(line, 30, 13)?)?))
+    FileScale::Utc(utc).calendar([n(0)?, n(6)?, n(12)?, n(18)?, n(24)?], real(line, 30, 13)?)
 }
 
 /// The lines of a grid (rad), in increasing order.

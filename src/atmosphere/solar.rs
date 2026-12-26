@@ -37,10 +37,9 @@ impl SolarIndices {
                 let day = how.finite(i + 1, as_java(f.get(3)?))?;
                 let whole = day as i32;
                 // Julian days start at noon
-                let since = whole.wrapping_sub(2_400_001);
-                if !(0..200_000).contains(&since) { how.at_line(i + 1, TOO_FAR).ok()?; }
-                if since.unsigned_abs() > 500_000_000 { return None; }
-                let date = at(Date::from_mjd(since), 12).shifted((day - whole as f64) * DAY);
+                let since = whole.wrapping_sub(2_451_545);
+                if !(-51_544..148_456).contains(&since) { how.at_line(i + 1, TOO_FAR).ok()?; }
+                let date = at(Date::from_j2000_day(since), 12).shifted((day - whole as f64) * DAY);
                 let mut v = [0.0; 8];
                 let mut values = || -> Option<()> { for (v, s) in v.iter_mut().zip(f.get(4..12)?) { *v = as_java(s)?; } Some(()) };
                 if again(date, how) { if values().is_none() || v.iter().any(|v| !v.is_finite()) { how.remark(i + 1, "a second line for a date, which cannot be read"); } return Some(None); }

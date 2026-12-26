@@ -2413,7 +2413,7 @@ try EarthFrames $m "i.saturating_sub((N - 1) / 2) + N" "i.saturating_sub(N / 2) 
 try EarthFrames $m "if a.date <= date && date <= b.date" "if a.date <= date && date < b.date"
 try EarthFrames $m "if a.date <= date && date <= b.date" "if a.date < date && date <= b.date"
 try EarthFrames $m "if e.lod.is_nan() { e.lod = -JULIAN_DAY * ut1; }" "if e.lod.is_nan() { e.lod = 0.0; }"
-try EarthFrames $m 'columns.numbers(154, 165, false)' 'columns.numbers(154, 164, false)'
+try EarthFrames $m 'columns.numbers(154, 165, Kind::Values)' 'columns.numbers(154, 164, Kind::Values)'
 try EarthFrames $m "constant_rate(2, &a) * -JULIAN_DAY" "constant_rate(2, &a) * -86400.002"
 m=src/frames/eop_c04.rs
 try EarthFrames $m "(values[3], [values[4], values[5]], [f64::NAN; 2])" "(values[3], [values[4], values[5]], [0.0; 2])"
@@ -3551,7 +3551,7 @@ try GnssFiles $m "s.from <= date && date <= s.until" "s.from <= date && date < s
 try GnssFiles $m ".filter(|s| s.system != b'M')" ""
 CASES="8 observations"
 m=src/gnss/hatanaka.rs
-try GnssFiles $m 'if integer(epoch, flag_column, 1)? < 2 {' 'if integer(epoch, flag_column, 1)? < 3 {'
+try GnssFiles $m 'if number(&self.epoch, flag_column, 1)? < 2 {' 'if number(&self.epoch, flag_column, 1)? < 3 {'
 try GnssFiles $m "(32, b'&', 12, 9)" "(32, b'&', 12, 8)"
 m=src/gnss/observation.rs
 try GnssFiles $m ".filter(|&n| n != -1)," ","
@@ -6367,9 +6367,12 @@ try DamagedFiles $m "if n > 1 { State::Skip(n - 1) }" "if n > 0 { State::Skip(n 
 try DamagedFiles $m "h.last.unwrap_or(Epoch::FUTURE_INFINITY).chronological(), date.chronological());" "h.last.filter(|l| *l == *l && !l.0.is_nan()).unwrap_or(Epoch::PAST_INFINITY).chronological(), date.chronological());"
 m=src/gnss/hatanaka.rs
 CASES="3000 - observations"
-try DamagedFiles $m "if self.old && self.out.len() < 68 { self.out.resize(68, b' '); }" "let line = self.out.iter().rposition(|&b| b == b'\\n').map_or(0, |i| i + 1); if self.old && self.out.len() < line + 68 { self.out.resize(line + 68, b' '); }"
+try DamagedFiles $m "68_usize.saturating_sub(length)" "68_usize.saturating_sub(length - self.out.iter().rposition(|&b| b == b'\\n').map_or(0, |i| i + 1))"
 CASES="10 - purposely"
 try DamagedFiles $m "let n = if self.twice { self.current.len() } else { 1 };" "let n = 1;"
+try DamagedFiles $m "if b < 128 { b as u16 } else { self.0[b as usize - 128] }" "if b < 128 { b as u16 } else { b'?' as u16 }"
+try DamagedFiles $m "let length = if self.out.is_ascii() { self.out.len() }" "let length = if !self.out.is_empty() { self.out.len() }"
+try DamagedFiles src/gnss/sinex.rs "c == n || n == '.' && " "c == n || n == '.' && c != ' ' && "
 try DamagedFiles $m "if self.clock.is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }" "if self.clock.take().is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }"
 m=src/gnss/clock.rs
 CASES="3000 - clocks"
@@ -6468,6 +6471,10 @@ try DamagedFiles $m "map(|v| if v.is_nan() { 0.0 } else { v });" "map(|v| if v.i
 m=src/frames/eop.rs
 CASES="10 - purposely"
 try DamagedFiles $m "c.len_utf16())" "1)"
+try DamagedFiles $m "'\x7f'" "'\x01'"
+try DamagedFiles $m "!p.starts_with(['+', '-']) && " ""
+try DamagedFiles src/ellipsoid.rs "if p.latitude > FRAC_PI_2 {" "if !(p.latitude <= FRAC_PI_2) {"
+try DamagedFiles $m "if kind != Kind::Values && i % 2 == 1 => f64::NAN" "if kind == Kind::Sourced && i % 2 == 1 => f64::NAN"
 m=src/frames/eop_c04.rs
 CASES="10 - purposely"
 try DamagedFiles $m "header.itrf = Some(ItrfVersion::I2014); }" "header.itrf = Some(ItrfVersion::I2020); }"
@@ -6532,6 +6539,10 @@ CASES="3000 - KLOBUCHAR"
 try DamagedFiles $m "if line.ends_with(\"ALPHA\") { alpha" "if line.ends_with(\"ALPHA\") && alpha.is_none() { alpha"
 m=src/ionosphere/ionex.rs
 CASES="10 - purposely"
+try DamagedFiles $m "real(line, 30, 13)?)" "real(line, 30, 13).filter(|s| !s.is_nan())?)"
+try DamagedFiles src/gnss/sinex.rs "if value.is_nan() { return Err(how.refuse(how.line(), \"an orientation of the Earth that is not a number\")); }" ""
+try DamagedFiles src/gnss/clock.rs "number(words.next()?)?)" "words.next()?.parse().ok()?)"
+try DamagedFiles src/gnss/clock.rs "second => number(&second.replace('D', \"E\"))?," "second => number(&second.replace('D', \"E\")).filter(|s| !s.is_nan())?,"
 try DamagedFiles $m 'if size < values.len() {' 'if false {'
 try DamagedFiles $m "self.header = reader.header.or(self.header);" "self.header = self.header.or(reader.header);"
 try DamagedFiles $m "self.ordered = self.pairs.spans().is_sorted_by_key(|s| s.0);" ""
@@ -6552,6 +6563,7 @@ CASES="3000 - SOLAR"
 try DamagedFiles $m "line.starts_with(blank).then_some(\"\").into_iter()" "None.into_iter()"
 CASES="10 - purposely"
 try DamagedFiles $m "let whole = day as i32;" "let whole = day.round() as i32;"
+try DamagedFiles $m "let since = whole.wrapping_sub(2_451_545);" "let since = whole.wrapping_sub(2_451_545); if since.unsigned_abs() > 500_000_000 { return None; }"
 try DamagedFiles $m "day.wrapping_sub(1) as f64 * DAY" "day.max(1).wrapping_sub(1) as f64 * DAY"
 m=src/atmosphere/weather.rs
 CASES="3000 - WEATHER"

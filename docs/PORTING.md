@@ -217,7 +217,8 @@ Orekit reads many damaged files without a message, but loses or makes up data. T
   `Reading::problems()` lists what was lost, skipped or made up, each with its line. A file has problems if and only if reading strictly refuses it.
 
 In a reader, `how.note(line, what)?` marks each such place. When reading strictly it ends the reading with an error that names the problem; otherwise the problem is noted, and the code after it does
-what Orekit does. A place where Orekit throws an exception is an error without a note. Where Orekit's result is of no use (`null`, a later `NullPointerException`, reading without end) or
+what Orekit does. A place where Orekit throws an exception is an error without a note.
+Numbers are written with the digits 0 to 9: Java also takes those of other scripts (`٣`) in whole numbers, and hexadecimal numbers (`0x1p3`), which are errors both ways here. Where Orekit's result is of no use (`null`, a later `NullPointerException`, reading without end) or
 where a number in the file asks for any amount of memory, `how.refuse(line, what)` gives the error for both ways. The check of a condition that good files never meet must not cost time per value.
 Where the port offers something better than Orekit from the same data (valid times of antennas, eccentricities and biases), that stays, and another function gives what Orekit gives.
 
@@ -264,6 +265,7 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | reference clocks whose time ends before it starts | gives them at some dates, depending on what was asked before |
 | Joined RINEX clocks | dates that are not numbers, in files read like Orekit | leaves out the line before such a line, and it too unless it is the last one of its clock; a file with nothing else starts last |
 | SINEX | the file ends within a block or without a last line | gives what was read, and ignores a block of that name in the next file |
+| | a pole, a length of day or the like that is `NaN` (both ways) | gives offsets of the pole that are not numbers |
 | | a block within a block | takes the lines of both for the first one |
 | | coordinates, velocities, corrections or phase centers that are not complete, or of several stations | puts them together from different stations, or loses them |
 | | a time that ends before it starts, or does not start (F69) | gives the entry at some other dates |
@@ -326,7 +328,8 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | more lines than places in the grid | leaves out the last ones |
 | | numbers that are not finite | takes them |
 | | *Both ways:* a range without step, or with more lines than the file | never ends, or takes all memory |
-| GPT2, GPT2w, GPT3 | a first line that does not start with `%` | does not look at its first character |
+| GPT2, GPT2w, GPT3 | a latitude or longitude that is infinite (both ways) | gives values that are of no use |
+| | a first line that does not start with `%` | does not look at its first character |
 | | a column that is there twice | takes the last one, also where the numbers that follow belong to the first one |
 | | words in columns that are not used, numbers that are not finite | reads the line |
 | | a grid with a single longitude, also if one is not a number | takes it for all around the Earth |

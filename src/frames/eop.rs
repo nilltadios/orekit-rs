@@ -48,20 +48,20 @@ pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str
     let mut entries: Vec<EopEntry> = Vec::new();
     for (n, line) in (1..).zip(Lines(text)) {
         let line = if line.is_ascii() { std::borrow::Cow::from(line) } else {
-            // they may be after the columns
+            // they may be after the columns; what takes their place is neither blank nor part of a number
             how.must(n, "characters that are not ASCII")?;
-            line.chars().flat_map(|c| std::iter::repeat_n(if c.is_ascii() { c } else { '\x01' }, c.len_utf16())).collect()
+            line.chars().flat_map(|c| std::iter::repeat_n(if c.is_ascii() { c } else { '\x7f' }, c.len_utf16())).collect()
         };
         let mut columns = Columns { line: &line, n, how };
         let date = columns.date()?;
         let time = DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
         let epoch = Scale::Utc(utc).to_epoch(&time);
         // fields of Bulletin B, else of Bulletin A, else zero; those of Bulletin A have uncertainties
-        let [x, y] = match columns.numbers(134, 154, false)? { Some(v) => v, None => columns.numbers(16, 55, true)?.map_or([0.0; 2], |[x, _, y, _]| [x, y]) };
-        let [ut1_utc] = match columns.numbers(154, 165, false)? { Some(v) => v, None => columns.numbers(57, 78, true)?.map_or([0.0], |[v, _]| [v]) };
-        let lod = columns.numbers(79, 93, false)?.map_or(f64::NAN, |[v, _]| 1.0e-3 * v);
+        let [x, y] = match columns.numbers(134, 154, Kind::Values)? { Some(v) => v, None => columns.numbers(16, 55, Kind::Sourced)?.map_or([0.0; 2], |[x, _, y, _]| [x, y]) };
+        let [ut1_utc] = match columns.numbers(154, 165, Kind::Values)? { Some(v) => v, None => columns.numbers(57, 78, Kind::Sourced)?.map_or([0.0], |[v, _]| [v]) };
+        let lod = columns.numbers(79, 93, Kind::Uncertain)?.map_or(f64::NAN, |[v, _]| 1.0e-3 * v);
         // the two files differ in the meaning of these columns only
-        let offsets = match columns.numbers(165, 185, false)? { Some(v) => Some(v), None => columns.numbers(95, 134, true)?.map(|[a, _, b, _]| [a, b]) }.map(|v| v.map(|v| mas * v));
+        let offsets = match columns.numbers(165, 185, Kind::Values)? { Some(v) => Some(v), None => columns.numbers(95, 134, Kind::Sourced)?.map(|[a, _, b, _]| [a, b]) }.map(|v| v.map(|v| mas * v));
         let ([dx, dy], [dd_psi, dd_epsilon]) = match offsets {
             None => ([0.0; 2], [0.0; 2]),
             Some(offsets) if conventions == Conventions::Iers1996 => (conventions.to_pole_offsets(epoch, offsets), offsets),
@@ -72,6 +72,10 @@ pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str
     Ok(entries)
 }
 
+/// What is in columns: values, values that are each followed by their uncertainty, or these after a letter for their source.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { Values, Uncertain, Sourced }
+
 /// A line of `finals2000A`.
 struct Columns<'a, 'h> { line: &'a str, n: usize, how: &'h mut Reading }
 
@@ -81,7 +85,7 @@ impl<'a> Columns<'a, '_> {
     fn date(&mut self) -> Result<Date, String> {
         let part = self.part(0, 15);
         let read = || {
-            let two = |i: usize| part.get(i..i + 2).filter(|p| p.ends_with(|c: char| c.is_ascii_digit()))?.trim_start_matches([' ', '\t']).parse::<i32>().ok();
+            let two = |i: usize| part.get(i..i + 2).filter(|p| !p.starts_with(['+', '-']) && p.ends_with(|c: char| c.is_ascii_digit()))?.trim_start_matches([' ', '\t']).parse::<i32>().ok();
             let (day, zeros) = part.get(6..)?.strip_prefix([' ', '\t'])?.trim_start_matches([' ', '\t']).split_once('.')?;
             if zeros.is_empty() || zeros.bytes().any(|c| c != b'0') || !day.bytes().all(|c| c.is_ascii_digit()) { return None; }
             Some(([two(0)?, two(2)?, two(4)?], Date::from_mjd(day.parse().ok()?)))
@@ -91,15 +95,15 @@ impl<'a> Columns<'a, '_> {
         Ok(date)
     }
 
-    /// The numbers that fill a part of the line, after a letter for their source or not; nothing if it is blank.
-    fn numbers<const N: usize>(&mut self, start: usize, end: usize, with_source: bool) -> Result<Option<[f64; N]>, String> {
+    /// The numbers that fill a part of the line; nothing if it is blank. Uncertainties need not be numbers, only look like them: a point alone is one.
+    fn numbers<const N: usize>(&mut self, start: usize, end: usize, kind: Kind) -> Result<Option<[f64; N]>, String> {
         let part = self.part(start, end);
         if part.bytes().all(|b| b <= b' ') { return Ok(None); }
         let blank = [' ', '\t'];
         let mut rest = Some(part);
-        if with_source { rest = part.trim_start_matches(blank).strip_prefix(['I', 'P']); }
+        if kind == Kind::Sourced { rest = part.trim_start_matches(blank).strip_prefix(['I', 'P']); }
         let mut out = [0.0; N];
-        for v in &mut out {
+        for (i, v) in out.iter_mut().enumerate() {
             // digits may be missing on both sides of the point
             let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
             let next = rest.map(|r| r.trim_start_matches(blank));
@@ -109,7 +113,11 @@ impl<'a> Columns<'a, '_> {
                 next[point..].starts_with('.').then(|| next.split_at(point + 1 + digits(&next[point + 1..])))
             });
             let Some((number, after)) = split else { return Err(format!("finals2000A line {}: bad number {:?}", self.n, next.unwrap_or(part))) };
-            *v = number.parse().map_err(|_| self.how.end(self.n, format!("bad number {number:?}")))?;
+            *v = match number.parse() {
+                Ok(v) => v,
+                Err(_) if kind != Kind::Values && i % 2 == 1 => f64::NAN,
+                Err(_) => return Err(self.how.end(self.n, format!("bad number {number:?}"))),
+            };
             rest = Some(after);
         }
         if rest != Some("") { return Err(format!("finals2000A line {}: bad number {:?}", self.n, rest.unwrap_or(""))); }

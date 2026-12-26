@@ -258,9 +258,10 @@ trait Contents {
 #[derive(Default)]
 struct Open { known: u32, other: Option<String> }
 
-/// Whether a line ends the block of this name, which Orekit takes for a regular expression.
+/// Whether a line ends the block of this name, which Orekit takes for a regular expression: a point stands for any character, also for a blank at the end of the line.
 pub(crate) fn closes(line: &str, name: &str) -> bool {
-    line.strip_prefix('-').is_some_and(|l| l == name || name.contains('.') && l.chars().count() == name.chars().count() && l.chars().zip(name.chars()).all(|(a, b)| a == b || b == '.'))
+    let Some(mut line) = line.strip_prefix('-').map(str::chars) else { return false };
+    name.chars().all(|n| line.next().is_some_and(|c| c == n || n == '.' && !matches!(c, '\r' | '\u{85}' | '\u{2028}' | '\u{2029}'))) && line.all(|c| c == ' ')
 }
 
 /// Whether the name of a block has another meaning as a regular expression, other than by points.
@@ -289,8 +290,8 @@ fn blocks(file: &str, kind: &str, last: &str, known: &[&str], open: &mut Open, c
                     let name = bare.strip_prefix('+').filter(|n| !n.is_empty());
                     let block = name.and_then(|name| known.iter().position(|&k| k == name)).filter(|k| open.known >> k & 1 == 0);
                     if let Some(block) = block { return Ok(State::Inside(block)); }
-                    if let Some(k) = (0..known.len()).find(|k| open.known >> k & 1 == 1 && closes(bare, known[*k])) { open.known &= !(1 << k); return Ok(State::Outside); }
-                    if let Some(name) = &open.other { return Ok(if closes(bare, name) { open.other = None; State::Outside } else { State::Other }); }
+                    if let Some(k) = (0..known.len()).find(|k| open.known >> k & 1 == 1 && closes(raw, known[*k])) { open.known &= !(1 << k); return Ok(State::Outside); }
+                    if let Some(name) = &open.other { return Ok(if closes(raw, name) { open.other = None; State::Outside } else { State::Other }); }
                     if raw.starts_with(last) { return Ok(State::Done); }
                     let name = name.ok_or(SAME)?;
                     if special(name) { return Err(how.refuse(lines as u32, "a block name with special characters")); }
@@ -300,7 +301,7 @@ fn blocks(file: &str, kind: &str, last: &str, known: &[&str], open: &mut Open, c
                     Ok(State::Other)
                 }
                 State::Inside(block) => {
-                    if closes(bare, known[block]) { contents.leave(how)?; return Ok(State::Outside); }
+                    if closes(raw, known[block]) { contents.leave(how)?; return Ok(State::Outside); }
                     if raw.starts_with('-') {
                         how.here("a line of data that starts with a minus sign")?;
                         if !contents.named(block) || !contents.line(block, &Row::new(raw), how)? { return Err(SAME); }
@@ -311,7 +312,7 @@ fn blocks(file: &str, kind: &str, last: &str, known: &[&str], open: &mut Open, c
                     Ok(State::Inside(block))
                 }
                 State::Other => {
-                    if open.other.as_ref().is_some_and(|name| closes(bare, name)) { open.other = None; return Ok(State::Outside); }
+                    if open.other.as_ref().is_some_and(|name| closes(raw, name)) { open.other = None; return Ok(State::Outside); }
                     Ok(State::Other)
                 }
                 State::Done => Err(SAME),
@@ -504,6 +505,7 @@ impl Reader<'_> {
         if let Some(k) = ORIENTATION.iter().position(|&n| n == name) {
             let date = self.dates.end(text(row, 27, 12)?, how)?;
             let value = with_unit(row, 40, 47, how)?;
+            if value.is_nan() { return Err(how.refuse(how.line(), "an orientation of the Earth that is not a number")); }
             let list = &mut self.file.orientation;
             let i = list.iter().position(|o| o.date == date).unwrap_or_else(|| { list.push(Orientation { date, values: [f64::NAN; 8] }); list.len() - 1 });
             list[i].values[k] = value;

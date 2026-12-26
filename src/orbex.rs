@@ -87,7 +87,7 @@ impl Orbex {
                 _ if ended => Err("text after the end".into()),
                 (_, None) if line.starts_with("%END_ORBEX") => { ended = true; Ok(()) }
                 (_, None) => { block = line.strip_prefix('+').map(|b| b.trim_end_matches(' ')).filter(|b| !b.is_empty()); reader.enter(block) }
-                (_, Some(name)) if reader.leaves(line.trim_end_matches(' '), name) => { block = None; Ok(()) }
+                (_, Some(name)) if reader.leaves(line, name) => { block = None; Ok(()) }
                 (_, Some("FILE/DESCRIPTION")) => reader.describe(line),
                 (_, Some("SATELLITE/ID_AND_DESCRIPTION")) => reader.satellite(line),
                 (_, Some("EPHEMERIS/DATA")) => reader.data(line),
@@ -108,7 +108,7 @@ impl Reader<'_> {
     /// Notes what gets lost in this line, or stops there.
     fn lose(&mut self, what: &'static str) -> Outcome { self.how.here(what).map_err(|_| what.into()) }
 
-    fn leaves(&self, line: &str, name: &str) -> bool { if self.how.is_strict() { line.strip_prefix('-') == Some(name) } else { closes(line, name) } }
+    fn leaves(&self, line: &str, name: &str) -> bool { if self.how.is_strict() { line.trim_end_matches(' ').strip_prefix('-') == Some(name) } else { closes(line, name) } }
 
     fn enter(&mut self, block: Option<&str>) -> Outcome {
         let name = block.ok_or("a line outside of all blocks")?;

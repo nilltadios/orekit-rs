@@ -89,6 +89,36 @@ impl Satellite {
     }
 }
 
+/// The UTF-16 units of characters that are not ASCII in lines of changes, where Orekit keeps them. In the text here each is a byte from 128 on, by its place in this list.
+#[derive(Default)]
+struct Others(Vec<u16>);
+
+impl Others {
+    /// A line with one byte for each unit; `None` if there are too many different ones.
+    fn masked<'a>(&mut self, line: &'a str) -> Option<Cow<'a, [u8]>> {
+        if line.is_ascii() { return Some(line.as_bytes().into()); }
+        line.encode_utf16().map(|unit| {
+            if unit < 128 { return Some(unit as u8); }
+            let at = self.0.iter().position(|&u| u == unit).unwrap_or(self.0.len());
+            if at == self.0.len() { self.0.push(unit); }
+            u8::try_from(128 + at).ok()
+        }).collect::<Option<Vec<u8>>>().map(Cow::from)
+    }
+
+    /// Puts the characters back into the text after `from`.
+    fn unmask(&self, out: &mut Vec<u8>, from: usize) {
+        if self.0.is_empty() || out[from..].is_ascii() { return; }
+        let units = out.split_off(from).into_iter().map(|b| if b < 128 { b as u16 } else { self.0[b as usize - 128] });
+        // Java writes a question mark for half of a character
+        for c in char::decode_utf16(units) { out.extend_from_slice(c.unwrap_or('?').encode_utf8(&mut [0; 4]).as_bytes()); }
+    }
+}
+
+/// A whole number in some columns of a line of changes.
+fn number(line: &[u8], start: usize, width: usize) -> Option<i32> {
+    integer(std::str::from_utf8(&line[start.min(line.len())..(start + width).min(line.len())]).ok()?, 0, width)
+}
+
 /// Gives the lines of the uncompressed file one after the other.
 pub(super) struct Hatanaka<'a> {
     lines: Lines<'a>,
@@ -112,6 +142,7 @@ pub(super) struct Hatanaka<'a> {
     /// Uncompressed lines not yet given, and where the next one starts.
     out: Vec<u8>,
     at: usize,
+    others: Others,
     /// What the last error is in Orekit.
     pub fault: Fault,
 }
@@ -140,7 +171,7 @@ impl<'a> Hatanaka<'a> {
             return Err(("not a supported Hatanaka compressed file", fault));
         }
         Ok(Self { lines, old: version == Some(100), in_header: true, types: [0; 26], most_satellites: 500, epoch: Vec::new(), list: Vec::new(), clock: None,
-            satellites: Vec::new(), current: Vec::new(), given: 0, twice: false, line: 2, out: Vec::new(), at: 0, fault: Fault::Java })
+            satellites: Vec::new(), current: Vec::new(), given: 0, twice: false, line: 2, out: Vec::new(), at: 0, others: Others::default(), fault: Fault::Java })
     }
 
     /// The next uncompressed line, without trailing blanks; `Ok(None)` at the end.
@@ -160,6 +191,13 @@ impl<'a> Hatanaka<'a> {
         let end = line_end(rest);
         self.at += end + 1;
         std::str::from_utf8(trimmed(&rest[..end])).map(Some).map_err(|e| e.to_string())
+    }
+
+    /// Takes a line of changes.
+    fn masked(&mut self, line: &'a str, how: &mut Reading) -> Option<Cow<'a, [u8]>> {
+        let masked = self.others.masked(line);
+        if masked.is_none() { how.refuse(self.line, "more than 128 different characters that are not ASCII in the compressed file"); }
+        masked
     }
 
     fn next(&mut self) -> Option<&'a str> {
@@ -201,14 +239,14 @@ impl<'a> Hatanaka<'a> {
     }
 
     /// The line of an epoch, that of its clock offset, and any event records before it.
-    fn epoch(&mut self, first: &str, how: &mut Reading) -> Option<()> {
+    fn epoch(&mut self, first: &'a str, how: &mut Reading) -> Option<()> {
         let (width, reset, clock_width, decimals) = if self.old { (32, b'&', 12, 9) } else { (41, b'>', 15, 12) };
         // the first clock line loses its leading blanks
-        let (first, second) = (plain(first), plain(self.next()?));
-        let (mut line, mut clock): (_, Cow<str>) = (first, second.trim_matches(|c| c <= ' ').to_string().into());
-        let mut start = line.as_bytes().first().copied();
+        let mut line = self.masked(first, how)?;
+        let mut clock = self.next()?.trim_matches(|c| c <= ' ');
+        let mut start = line.first().copied();
         let flag_column = if self.old { 28 } else { 31 };
-        let mut after_event = false;
+        let (mut after_event, mut from) = (false, 0);
         let n = loop {
             if self.epoch.is_empty() || start? == reset {
                 self.epoch = vec![b' '; width];
@@ -216,30 +254,31 @@ impl<'a> Hatanaka<'a> {
                 self.list = vec![b' '; 3 * usize::try_from(self.most_satellites).ok()?.min(999)];
                 self.satellites.clear();
             }
-            change(&mut self.epoch, &line.as_bytes()[..line.len().min(width)]);
-            let epoch = std::str::from_utf8(&self.epoch).ok()?;
-            let n = integer(epoch, flag_column + 1, 3)?;
-            if integer(epoch, flag_column, 1)? < 2 { break usize::try_from(n).ok()?; }
+            change(&mut self.epoch, &line[..line.len().min(width)]);
+            let n = number(&self.epoch, flag_column + 1, 3)?;
+            if number(&self.epoch, flag_column, 1)? < 2 { break usize::try_from(n).ok()?; }
             if n < 0 { how.note(self.line - 1, "a negative number of event lines in the compressed file").ok()?; }
             after_event = true;
             self.out.extend_from_slice(trimmed(&self.epoch));
             self.out.push(b'\n');
+            self.others.unmask(&mut self.out, from);
             for _ in 0..n {
                 self.out.extend_from_slice(trimmed(clock.as_bytes()));
                 self.out.push(b'\n');
-                clock = plain(self.next()?);
+                clock = self.next()?;
             }
-            line = clock;
-            start = line.as_bytes().first().copied();
-            clock = plain(self.next()?);
+            from = self.out.len();
+            line = self.masked(clock, how)?;
+            start = line.first().copied();
+            clock = self.next()?;
         };
-        if let Some(changes) = line.as_bytes().get(width..) { change(&mut self.list, changes); }
+        if let Some(changes) = line.get(width..) { change(&mut self.list, changes); }
         let list = self.list.get(..3 * n)?;
         if clock.is_empty() {
             if self.clock.is_some() { how.note(self.line, "a missing clock offset in the compressed file").ok()?; }
-        } else if clock.len() > 2 && clock.as_bytes()[1] == b'&' {
-            let mut d = Differences::new((clock.as_bytes()[0] as char).to_digit(10)? as u8);
-            d.accept(clock[2..].parse().ok()?);
+        } else if let Some((i, _)) = clock.char_indices().nth(1).filter(|&(i, c)| c == '&' && i < 4 && i + 1 < clock.len()) {
+            let mut d = Differences::new(clock[..i].parse().ok()?);
+            d.accept(clock[i + 1..].parse().ok()?);
             self.clock = Some(d);
         } else {
             if self.clock.is_none() { self.fault = Fault::Own; }
@@ -263,7 +302,7 @@ impl<'a> Hatanaka<'a> {
                     i
                 }
                 None => {
-                    let types = letter(std::str::from_utf8(code).ok()?).map(|letter| self.types[(letter - b'A') as usize]);
+                    let types = Some(code[0]).filter(u8::is_ascii_uppercase).map(|letter| self.types[(letter - b'A') as usize]);
                     self.satellites.push(Satellite { code: code.try_into().ok()?, types, numbers: Vec::new(), flags: Vec::new() });
                     self.satellites.len() - 1
                 }
@@ -275,7 +314,12 @@ impl<'a> Hatanaka<'a> {
         if let Some(d) = self.clock {
             if self.old && after_event && n < 12 { how.note(self.line, "a clock offset after an event record in the compressed file").ok()?; }
             // Orekit counts from the start of the event record
-            if self.old && self.out.len() < 68 { self.out.resize(68, b' '); }
+            if self.old {
+                self.others.unmask(&mut self.out, from);
+                let length = if self.out.is_ascii() { self.out.len() } else { String::from_utf8_lossy(&self.out).encode_utf16().count() };
+                self.out.resize(self.out.len() + 68_usize.saturating_sub(length), b' ');
+                from = self.out.len();
+            }
             d.write(&mut self.out, clock_width, decimals);
         }
         self.out.push(b'\n');
@@ -284,6 +328,7 @@ impl<'a> Hatanaka<'a> {
             self.out.extend_from_slice(more);
             self.out.push(b'\n');
         }
+        self.others.unmask(&mut self.out, from);
         Some(())
     }
 
@@ -291,8 +336,9 @@ impl<'a> Hatanaka<'a> {
     fn satellite(&mut self, how: &mut Reading) -> Option<()> {
         let n = if self.twice { self.current.len() } else { 1 };
         for i in self.given..self.given + n {
-            let line = plain(self.next()?);
-            let all = self.satellites[self.current[i]].accept(line.as_bytes());
+            let line = self.next()?;
+            let line = self.masked(line, how)?;
+            let all = self.satellites[self.current[i]].accept(&line);
             // Orekit reads the lines of all satellites first
             if let Err(fault) = all { self.fault = if Lines(self.lines.0).take(self.current.len() - 1 - i).count() < self.current.len() - 1 - i { Fault::End } else { fault }; }
             if !all.ok()? { how.note(self.line, "values beyond the last type in the compressed file").ok()?; }
@@ -303,6 +349,7 @@ impl<'a> Hatanaka<'a> {
             if !nothing || self.given + k == 0 { self.satellites[i].write(self.old, &mut self.out); }
         }
         self.given += n;
+        self.others.unmask(&mut self.out, 0);
         Some(())
     }
 }
@@ -317,4 +364,20 @@ fn whole(s: &[u8]) -> Option<i64> {
     let mut value = 0;
     for &b in digits { if !b.is_ascii_digit() { return None; } value = 10 * value + (b - b'0') as i64; }
     Some(if negative { -value } else { value })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How a file with this line for the first clock offset is refused, as in Orekit: by Java if its order is no digit.
+    #[test]
+    fn order_of_the_clock() {
+        let fault = |clock: &str| {
+            let file = format!("{:60}CRINEX VERS   / TYPE\n{:60}CRINEX PROG / DATE\n{:60}END OF HEADER\n> 2019  2  1  0  0  0.0000000  0  0\n{clock}\n", "3.0", "", "");
+            let mut lines = Hatanaka::new(&file).unwrap();
+            loop { match lines.next_line(&mut Reading::like_orekit()) { Ok(Some(_)) => {}, Ok(None) => return None, Err(_) => return Some(lines.fault) } }
+        };
+        assert_eq!(["5&123", "\u{fffd}&123", "x&123", "123"].map(fault), [None, Some(Fault::Java), Some(Fault::Java), Some(Fault::Own)]);
+    }
 }

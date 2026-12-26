@@ -199,7 +199,11 @@ impl Reader<'_> {
         let label = row.label(60).ok_or(Noted)?;
         match label {
             "COMMENT" | "PCV TYPE / REFANT" | "END OF HEADER" | "METH / BY / # / DATE" => return Ok(()),
-            "ANTEX VERSION / SYST" => return if (real(row, 0, 8)? - 1.4).abs() <= 0.001 && letter(row.text(20, 1)).is_some() { Ok(()) } else { Err(Noted) },
+            "ANTEX VERSION / SYST" => {
+                // a version that is not a number is no other one for Orekit
+                let other = (real(row, 0, 8)? - 1.4).abs() > 0.001;
+                return if other || letter(row.text(20, 1)).is_none() { Err(Noted) } else { Ok(()) };
+            }
             "START OF ANTENNA" => {
                 if self.open { self.note("an unfinished antenna")?; }
                 (self.draft, self.open) = (Draft::default(), true);

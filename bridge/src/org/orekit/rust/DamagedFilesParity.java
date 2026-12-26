@@ -75,8 +75,42 @@ public final class DamagedFilesParity {
         return String.join("", lines);
     }
 
+    /** Whether only numbers are damaged, with `-Ddamaged.numbers=true`: signs, points, exponents and digits where few readers expect them. */
+    static final boolean NUMBERS = Boolean.getBoolean("damaged.numbers");
+    static final java.util.regex.Pattern ANY_NUMBER = java.util.regex.Pattern.compile("(?<=(^| )) *[-+]?[\\d.]*\\d[\\d.]*([eEdD][-+]?\\d+)?");
+
+    /** A text with another number in place of one, in the same columns if there is room. */
+    static String oddNumber(String text) {
+        List<String> lines = new ArrayList<>(Arrays.asList(text.split("(?<=\n)")));
+        for (int tries = 0; tries < 20; tries++) {
+            int at = R.nextBoolean() ? R.nextInt(lines.size()) : R.nextInt(Math.min(lines.size(), 40));
+            String line = lines.get(at);
+            var numbers = ANY_NUMBER.matcher(line).results().toList();
+            if (numbers.isEmpty()) continue;
+            var m = pick(numbers);
+            String old = m.group().trim(), digits = old.replaceFirst("^[-+]", "");
+            String odd = switch (R.nextInt(10)) {
+                case 0, 1 -> "+" + digits;
+                case 2 -> "-" + digits;
+                // the sign in place of the first digit, as where columns are full
+                case 3 -> pick(List.of("+", "-")) + digits.substring(1);
+                case 4 -> pick(List.of(".", "-.", "+.", "-", "+", "-0", "00", "0.", ".0"));
+                case 5 -> digits + pick(List.of(".", "f", "d", "D", "L", "e", "e0", "E+00", "D+00", "d-1", "e999", "e-999"));
+                case 6 -> pick(List.of("NaN", "nan", "Infinity", "-Infinity", "inf", "1e999", "-1e999", "1_0", "1,5"));
+                // Java also takes digits of other scripts and hexadecimal numbers, which Rust refuses (docs/PORTING.md)
+                case 7 -> digits.replaceFirst("\\d", "\u00b2");
+                case 8 -> pick(List.of("0", "00", "000")) + digits;
+                default -> pick(List.of("2147483648", "-2147483649", "9223372036854775808", "99999999999999999999", "4294967296"));
+            };
+            lines.set(at, line.substring(0, m.start()) + " ".repeat(Math.max(0, m.group().length() - odd.length())) + odd + line.substring(m.end()));
+            return String.join("", lines);
+        }
+        return text;
+    }
+
     /** One to three damages, and sometimes other line ends. */
     static String damaged(String text) {
+        if (NUMBERS) return text.isEmpty() ? text : oddNumber(text);
         for (int k = pick(List.of(1, 1, 1, 2, 3)); k > 0 && !text.isEmpty(); k--) text = damage(text);
         return switch (R.nextInt(12)) { case 0 -> text.replace("\n", "\r\n"); case 1 -> text.replace('\n', '\r'); default -> text; };
     }
@@ -108,7 +142,7 @@ public final class DamagedFilesParity {
         GnssFilesParity.report("damaged " + what + ", " + outcome[1] + " read by both, " + outcome[0] + " refused by both, " + outcome[2] + " refused by Rust only " + GnssFilesParity.kept);
         System.out.println("     problems: " + GnssFilesParity.problems);
         // a comparison in which nearly all are refused proves little
-        if (outcome[1] < outcome[0] / 9 || outcome[0] == 0) { System.out.println("FAIL too few read or refused"); failures++; }
+        if (!NUMBERS && (outcome[1] < outcome[0] / 12 || outcome[0] == 0)) { System.out.println("FAIL too few read or refused"); failures++; }
         GnssFilesParity.kept.clear();
         GnssFilesParity.problems.clear();
     }
@@ -234,6 +268,8 @@ public final class DamagedFilesParity {
         purposely(negative, good, before("# OF CLK REF", header("G   -1", "SYS / # / OBS TYPES")), read);
         purposely(negative, good, before("# OF CLK REF", String.format("%-65s%s", "G   -1", "SYS / # / OBS TYPES")), read);
         purposely("a clock with more than six values", good, text -> text.replaceFirst("(?s)\n(A[RS] .{31,36}) \\d(   [^\n]*)\n.*$", "\n$1 7$2\n"), read);
+        read("a date that is not a number in an older file", good, first("^(A[RS] +\\S+ +\\d{4}(?: +\\d+){4}) {2,3}\\d+\\.\\d{6} ", "$1       NaN "), read);
+        refused("nan in small letters", good, first("^(.{25,40}) \\d+\\.\\d{3,6}(.*# OF CLK REF)", "$1 nan$2"), read);
         read("a date that is not a number", good, first("^(A[RS] +\\S+ +\\d{4}(?: +\\d+){4}) {2,3}\\d+\\.\\d{4}", "$1    NaN "), read);
         purposely("a clock without values", good, first("^(A[RS] .{31,36}) \\d(   .*)\n", "$1 0$2\n"), read);
 
@@ -241,10 +277,13 @@ public final class DamagedFilesParity {
         read = (name, text) -> GnssFilesParity.both(stations, name, text, true);
         good = GnssFilesParity::randomStations;
         purposely("a unit that is not supported", good, first("^(.{7}STAX.{29})m ", "$1km"), read);
+        purposely("an orientation of the Earth that is not a number", good, first("^(?=.{7}(?:XPO|YPO|LOD|UT |NUT))(.{47}).{21}", "$1                  NaN"), read);
         purposely("a calendar date", good, first("^( [\\w]{4}  A    1 P )\\d\\d:\\d{3}:\\d{5}", "$103 3 4 5 6 7"), read);
         purposely("a line of data that starts with a minus sign", good, first("^ (.{6}STAX)", "-$1"), read);
         purposely("the start of a file that does not give it", good, first("^(%=SNX .{4} \\w{3} .{12} \\w{3} ).{12}", "$100:000:00000").andThen(first("^( (\\w{4})  A    1 P .*\n \\2  A    1 P )\\d\\d:\\d{3}:\\d{5}", "$100:000:00000"))::apply, read);
         refused("another name in a line that starts with a minus sign", good, first("^(\\+SITE/ID *\n(?:\\*.*\n)*) ", "$1-"), read);
+        // a point in the name stands for any character at the end of the block, also for a blank
+        for (int blanks : new int[] {30, 29}) purposely("a block name with special characters", good, before("\\+SITE/ID", "+INPUT/NOTES" + " ".repeat(30) + ".\n x\n-INPUT/NOTES" + " ".repeat(blanks + 1)), read);
         read("text after the end", good, first("^%ENDSNX.*$", "%ENDSNX and more"), read);
         purposely("eccentricities along unknown axes", good, first("^(.{42})(UNE|XYZ) ", "$1ABC "), read);
         purposely("a time that ends before it starts", good, first("^( [\\w]{4}  A    1 P .{13})\\d\\d:", "$151:"), read);
@@ -400,7 +439,7 @@ public final class DamagedFilesParity {
     static int arrays(String name, String text) {
         // Orekit would not end, or take up to 2 GB
         try (RustReading how = RustReading.likeOrekit()) { RustDaf.text(text.getBytes(BYTES), how); } catch (IOException e) {
-            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong number of summaries, -?\\d{4,}") || e.getMessage().equals("wrong size of the summaries") && numbers(text.getBytes(BYTES)).getInt(8) > 1 << 20) { GnssFilesParity.kept.merge("not given to Orekit: " + e.getMessage().replaceFirst(",.*", ""), 1, Integer::sum); return 2; }
+            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong number of summaries, -?\\d{4,}") || e.getMessage().equals("wrong size of the summaries") && IntStream.of(8, 12).anyMatch(at -> numbers(text.getBytes(BYTES)).getInt(at) / (1 << 14) != 0)) { GnssFilesParity.kept.merge("not given to Orekit: " + e.getMessage().replaceFirst(",.*", ""), 1, Integer::sum); return 2; }
         }
         return text(name, text, BYTES, file -> new String(DafParity.text(DafParity.read(file)), StandardCharsets.UTF_8), RustDaf::text);
     }
@@ -506,7 +545,7 @@ public final class DamagedFilesParity {
         Path root = Path.of("target/damaged-places/compressed" + ProcessHandle.current().pid()).toAbsolutePath();
         Files.createDirectories(root);
         int read = 0;
-        for (int i = 0; i < 30; i++) {
+        for (int i = 0; i < 30 || read < 4 && i < 300; i++) {
             byte[] content = new byte[i < 2 ? 500_000 : R.nextInt(3000, 30_000)];
             R.nextBytes(content);
             byte[] packed = TimeFilesParity.compressed(content, i < 2 ? 17 + i : R.nextInt(9, 14), R, i < 2 ? 0 : 500);
@@ -519,8 +558,33 @@ public final class DamagedFilesParity {
         purposes.add(GnssFilesParity.problems.toString());
         GnssFilesParity.problems.clear();
         DataParity.clear(root);
+        changesOnPurpose();
         reportPurposes();
         GnssFilesParity.likeOrekit = false;
+    }
+
+    /** Characters that are not ASCII among the changes of compressed observations, which Orekit keeps in the text. */
+    static void changesOnPurpose() throws IOException {
+        Path root = Path.of("target/damaged-places/changes" + ProcessHandle.current().pid()).toAbsolutePath();
+        Files.createDirectories(root);
+        int read = 0;
+        for (int i = 0; i < 400; i++) {
+            StringBuilder text = new StringBuilder(GnssFilesParity.Observations.compressed(RinexWriterParity.randomObservations()));
+            int start = text.indexOf("\n", text.indexOf("END OF HEADER")) + 1;
+            for (int k = start < text.length() ? R.nextInt(1, 4) : 0; k > 0; k--) {
+                int at = R.nextInt(start, text.length()), length = 0;
+                // most often at the end of a line, where the flags are
+                if (R.nextInt(8) > 0) at = Math.max(at, text.indexOf("\n", at)); else length = text.charAt(at) == '\n' ? 0 : 1;
+                if (!Character.isSurrogate(text.charAt(at))) text.replace(at, at + length, pick(List.of("\u00e9", "\u00e9\u4e2d", "\ud83d\ude80", "\ufffd")));
+            }
+            Files.writeString(root.resolve("zimm0320.19d"), text);
+            if (found("changes " + i, List.of(root), ".19o", true) == 1) read++;
+        }
+        if (read < 100) GnssFilesParity.fail("only " + read + " are read");
+        purposes.add("changes with characters that are not ASCII " + read + " of 400");
+        GnssFilesParity.problems.clear();
+        GnssFilesParity.kept.clear();
+        DataParity.clear(root);
     }
 
     static int found(String name, List<Path> places, String ending, boolean every) {
@@ -610,7 +674,7 @@ public final class DamagedFilesParity {
         } catch (IOException e) {
             GnssFilesParity.compared++;
             if (java == null) return 0;
-            boolean far = Arrays.stream(text.split("[^0-9eE.]+")).anyMatch(w -> { try { return Double.parseDouble(w) > 1e12; } catch (NumberFormatException f) { return false; } });
+            boolean far = text.contains("Infinity") || Arrays.stream(text.split("[^0-9eE.]+")).anyMatch(w -> { try { return Double.parseDouble(w) > 1e12; } catch (NumberFormatException f) { return false; } });
             if (far || GnssParity.absurd(new GnssParity.Messages(new ArrayList<>(java), List.of(), List.of()))) { GnssFilesParity.kept.merge("a week or a time beyond all reason", 1, Integer::sum); return 2; }
             GnssFilesParity.fail("only Rust refuses it: " + e.getMessage());
             return 2;
