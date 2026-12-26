@@ -5615,13 +5615,16 @@ unset CASES
 
 # propagation in other frames: other forces, events, bodies, motion without a central body, mean elements and matrices
 CASES="200 0 forces"
-try OtherFrames src/forces/mod.rs "|[up, _]| up.rotation.apply(Vector3::PLUS_K))" "|[_, down]| down.rotation.apply_inverse(Vector3::PLUS_K))"
-try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); crate::frames::Chain::inverse(&down).rotation.apply("
+try OtherFrames src/forces/mod.rs "|[up, _]| up.rotation.apply(Vector3::PLUS_K))" "|_| self.down().rotation.apply_inverse(Vector3::PLUS_K))"
+try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); s.seen.map_or(down.rotation, |seen| { let up: StaticTransform = seen.from_ground(s.date, ground.spin); crate::frames::Chain::inverse(&up).rotation }).apply_inverse("
 try OtherFrames src/forces/mod.rs "|change| inertial(&change, s.p, s.v))," "|_| gravity::falling(ephemeris, s.date)),"
 try OtherFrames src/forces/mod.rs "seen.on_ground(Body::Sun, s.date, self.spin));" "seen.body(Body::Sun, s.date));"
 try OtherFrames src/forces/light.rs "seen.to_gcrf(s.date).position(s.p));" "seen.to_gcrf(s.date).rotation.apply(s.p));"
 try OtherFrames src/forces/light.rs "Some(seen) => seen.by_shape(Body::Sun, hiding.place, s.date, still(earth))," "Some(seen) => seen.to_shape(hiding.place, s.date, still(earth)).position(seen.body(Body::Sun, s.date)),"
+# two bodies that each hide a part of the Sun are rare
+CASES="1900 1 forces"
 try OtherFrames src/forces/light.rs "Some(seen) => seen.between_shapes([all[i].place, all[j].place], s.date, still(earth))," "Some(seen) => seen.between_shapes([all[j].place, all[i].place], s.date, still(earth)),"
+CASES="200 0 forces"
 try OtherFrames src/propagation/free/seen.rs "translation: -self.position(body.into(), above, date, earth, &[])" "translation: self.position(body.into(), above, date, earth, &[])"
 try OtherFrames src/propagation/free/seen.rs "Some(self.way(Node::Tree(known.icrf), self.frame, date, Spin::IDENTITY, &[]))" "Some(self.way::<FullTransform>(self.frame, Node::Tree(known.icrf), date, Spin::IDENTITY, &[]).inverse())"
 CASES="210 0 events"
