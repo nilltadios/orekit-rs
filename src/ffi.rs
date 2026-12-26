@@ -50,6 +50,10 @@ mod field_samples;
 mod field_ground;
 mod field_states;
 mod field_tree;
+mod field_environment;
+mod field_ionosphere;
+mod field_troposphere;
+mod field_weather;
 mod field_dates;
 mod field_interpolation;
 mod fields;
@@ -92,7 +96,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 105;
+pub const ABI_VERSION: i32 = 141;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

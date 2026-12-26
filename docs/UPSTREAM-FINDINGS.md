@@ -1651,6 +1651,16 @@ asks for the last step, and there is none. Propagators by formula give an epheme
 degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
 later propagations do not change an ephemeris of the port.
 
+## The Earth's surroundings with derivatives
+
+The port copies F391. It does not copy F392: it keeps nothing between two calls.
+
+**F391. The mapping function of Niell loses the derivatives by the latitude.** `NiellMappingFunctionModel.mappingFactors(FieldTrackingCoordinates, ...)` takes `point.getLatitude().getReal()` to interpolate in its tables, so its factors only have derivatives by the
+elevation, the altitude and the date. The other mapping functions have them.
+
+**F392. `ViennaThree` may use the Legendre functions of another latitude.** The version for numbers with derivatives keeps those of the last latitude, and takes them again if the next one is `equals` to it. For `Gradient` and others, this allows derivatives that
+differ in the last digit, so the derivatives of the factors may depend on what was asked before, by about as much.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

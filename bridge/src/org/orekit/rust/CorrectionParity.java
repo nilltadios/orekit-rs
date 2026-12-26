@@ -168,7 +168,7 @@ public final class CorrectionParity {
     /** What takes long to read, with maps of the ionosphere for the 120 days after {@code start}. Without a call of this there are no comparisons with it. */
     static void open(RustContext made, OneAxisEllipsoid earth, AbsoluteDate start) throws IOException {
         context = made;
-        models = new RandomDelays(Path.of(System.getProperty("orekit.repo")), DataContext.getDefault().getTimeScales(), 1);
+        models = new RandomDelays(Path.of(System.getProperty("orekit.repo")), DataContext.getDefault().getTimeScales(), 3);
         TimeScale utc = TimeScalesFactory.getUTC();
         javaNeQuick = Arrays.stream(DelayPartialsParity.NEQUICK).<IonosphericModel>map(k -> DelayPartialsParity.nequick(earth, k, utc)).toList();
         Path file = Files.createTempFile("maps", ".24i");
