@@ -1241,7 +1241,7 @@ try Control $m "a[max][col].abs() < threshold" "a[max][col].abs() < 1e5 * thresh
 try Control $m "row >= col && sum.abs() > largest" "row >= col && row == col"
 m=src/control/corrector.rs
 try Control $m "c.abs() <= self.tolerance" "c.abs() <= 2.0 * self.tolerance"
-try Control $m "multiply(&multiply(&inverted(self.variables.jacobian(&self.end, self.forces.mu))?, &self.matrix), &self.jacobian)" "multiply(&inverted(self.variables.jacobian(&self.end, self.forces.mu))?, &multiply(&self.matrix, &self.jacobian))"
+try Control $m "multiply(&multiply(&last, &self.matrix), &self.jacobian)" "multiply(&last, &multiply(&self.matrix, &self.jacobian))"
 try Control $m "velocity = Vector3::new(x, y, z) + velocity;" "velocity = Vector3::new(x, y, z).scale(0.999) + velocity;"
 m=src/bodies/poles.rs
 try BodyFrames $m "Self { v: seconds, d: 1.0, dd: 0.0 } * (1.0 / unit)" "Self { v: seconds / unit, d: 1.0 / unit, dd: 0.0 }"
@@ -6394,13 +6394,16 @@ try LambertCorrection $m "Lu::new(block, self.singular)" "Lu::new(block, 1.0e-16
 try LambertCorrection $m "if outcome.t != end.since(start) { return Ok(None); }" ""
 try LambertCorrection $m "return Ok(Corrected { velocities: None, iterations }) };" "return Ok(Corrected { velocities: None, iterations: iterations + 1 }) };"
 try LambertCorrection $m "&self.matrix), &self.jacobian))" "&self.matrix), &IDENTITY))"
+try LambertCorrection $m "return Ok(Some([self.correction.positions[0], velocity]));" "return Ok(variables.to_cartesian(&y, forces.mu).map(|y| motion(&y)));"
+try LambertCorrection $m "self.matrix = first;" "self.matrix = IDENTITY;"
 try LambertCorrection $m "velocity = Vector3::new(x, y, z) + velocity;" "velocity = velocity + Vector3::new(x, y, z).scale(1.0000000000000002);"
 CASES="200 free"
 try LambertCorrection $m "(outcome.t == end.since(start)).then_some(there)" "Some(there)"
 CASES="60 analytical"
 try LambertCorrection $m "end.orbit.position_alone()" "end.orbit.position"
 try LambertCorrection $m "(end.date == target).then(" "true.then("
-try LambertCorrection $m "let velocity = if let Theory::Navigation(..) = way.flight.theory() {" "let velocity = if false {"
+try LambertCorrection $m "let velocity = if way.nowhere() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {" "let velocity = if false { velocity } else if false {"
+try LambertCorrection $m "satellite.message.elements[0].is_nan()" "false"
 try LambertCorrection $m "orbit, mass: self.correction.mass }" "orbit, mass: 1.0 }"
 unset CASES
 m=src/relative/escort.rs

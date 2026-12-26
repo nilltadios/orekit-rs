@@ -91,7 +91,7 @@ public final class LambertCorrectionParity {
         PositionAngleType angle = PositionAngleType.values()[r.nextInt(3)];
         AbsoluteDate from = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3));
         CartesianOrbit o = PropagationParity.orbit(r, from, mu);
-        double length = r.nextInt(60) == 0 ? 0 : (r.nextInt(3) == 0 ? -1 : 1) * o.getKeplerianPeriod() * (r.nextInt(5) == 0 ? 2.5 : 0.9) * r.nextDouble();
+        double length = r.nextInt(20) == 0 ? 0 : (r.nextInt(3) == 0 ? -1 : 1) * o.getKeplerianPeriod() * (r.nextInt(5) == 0 ? 2.5 : 0.9) * r.nextDouble();
         length = Math.max(-30000, Math.min(30000, length));
         AbsoluteDate to = from.shiftedBy(length);
         AttitudeProvider law = i % 3 == 0 ? new FrameAlignedProvider(AttitudeParity.rotation(r), gcrf) : ManeuverParity.local(LOFType.values()[r.nextInt(LOFType.values().length)], r);
@@ -190,7 +190,7 @@ public final class LambertCorrectionParity {
         boolean navigation = model.ordinal() > 3;
         // a navigation satellite takes the first state for the one at its reference date
         AbsoluteDate from = r.nextInt(3) > 0 ? s.start() : s.start().shiftedBy(10000 * (r.nextDouble() - 0.5));
-        double length = r.nextInt(60) == 0 ? 0 : (r.nextInt(3) == 0 ? -1 : 1) * (navigation ? 40000 : 12000) * r.nextDouble();
+        double length = r.nextInt(20) == 0 ? 0 : (r.nextInt(3) == 0 ? -1 : 1) * (navigation ? 40000 : 12000) * r.nextDouble();
         AbsoluteDate to = from.shiftedBy(length), first = navigation ? s.start() : from;
         try (RustFlights rust = s.rust(); Arena arena = Arena.ofConfined()) {
             PVCoordinates pv, there;
@@ -222,13 +222,15 @@ public final class LambertCorrectionParity {
             Correcting how = how(r);
             String error = "";
             Corrected want;
+            // without events Orekit goes on with states that are not numbers
+            StateChangeParity.CALM.set(watches.isEmpty());
             try { want = orekit(p, how, new LambertBoundaryConditions(from, pv.getPosition(), to, target, frame), guess, mass); } catch (RuntimeException e) {
                 if (!known(e)) throw e;
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (ImpulseParity.attitude(ImpulseParity.cause(e))) { synchronized (n) { n.left++; } return; }
                 error = " (" + e.getMessage() + ")";
                 want = Corrected.FAILED;
-            }
+            } finally { StateChangeParity.CALM.set(false); }
             Corrected got = rust.correct(new Scene(ctx, EventParity.earth, null), List.of(watches), List.of(new Joining(from, pv.getPosition(), guess, mass, mu, to, target)), how).getFirst();
             synchronized (n) { n.impulses += impulses; }
             n.add(want, got, stopped[0], "case " + i + ", " + length + " s, " + how + ", " + impulses + " impulses" + error);

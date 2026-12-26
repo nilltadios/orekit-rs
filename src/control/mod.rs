@@ -1,6 +1,9 @@
 //! Optimal low thrust by Pontryagin's principle in Cartesian coordinates (GCRF). The orbit and the mass are integrated along with their
 //! adjoint variables, which say at any time what thrust minimizes a cost; [`Shooting`] looks for the adjoint variables that lead to a
-//! wanted state. [`Correction`] improves Lambert's solution for any forces.
+//! wanted state.
+//!
+//! [`Correction`] improves Lambert's solution along every kind of motion: with any forces, burns and impulses, without a central body, and on analytical models.
+//! [`Aim`] tells how large an impulse is, also from the state when it happens.
 //!
 //! As in Orekit, a few costs are not what their names promise: see `docs/UPSTREAM-FINDINGS.md`.
 mod aim;

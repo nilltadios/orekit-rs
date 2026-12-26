@@ -64,6 +64,11 @@ impl Way for Forced<'_, '_, '_> {
             self.jacobian = variables.jacobian_from_cartesian(self.correction.positions[0], velocity, forces.mu).ok_or(Failure::Singular)?;
             inverted(Some(self.jacobian))?
         };
+        if start == end {
+            // where nothing has to be propagated Orekit gives back the state as it is, not in the variables of the propagation
+            self.matrix = first;
+            return Ok(Some([self.correction.positions[0], velocity]));
+        }
         let last = |y: &State, t: crate::propagation::Tangent| (self.end, self.matrix) = (*y, t.matrix());
         let outcome = propagate_watching_with_partials(forces, variables, start, &y, &first, &[], end, self.steps, &[], |_, _, _| {}, last, self.watching.as_deref_mut())?;
         if outcome.t != end.since(start) { return Ok(None); }
@@ -72,7 +77,9 @@ impl Way for Forced<'_, '_, '_> {
 
     fn matrix(&self) -> Result<Matrix6, Failure> {
         if self.variables == Variables::Cartesian { return Ok(self.matrix); }
-        Ok(multiply(&multiply(&inverted(self.variables.jacobian(&self.end, self.forces.mu))?, &self.matrix), &self.jacobian))
+        let [start, end] = self.correction.dates;
+        let last = if start == end { IDENTITY } else { inverted(self.variables.jacobian(&self.end, self.forces.mu))? };
+        Ok(multiply(&multiply(&last, &self.matrix), &self.jacobian))
     }
 }
 
@@ -95,11 +102,20 @@ impl Way for Unbound<'_, '_, '_> {
 
 struct Modelled<'c, 'a> { correction: &'c Correction, flight: &'c mut Flight, mu: f64, scene: &'c Scene<'a>, rough: Option<&'c Scene<'a>>, watches: &'c [Watch], matrix: Matrix6 }
 
+impl Modelled<'_, '_> {
+    /// Orekit goes on correcting where it finds no elements for a navigation satellite, with states that are not numbers. With events it would look for these for ever, which fails here.
+    fn nowhere(&self) -> bool { self.watches.is_empty() && matches!(self.flight.theory(), Theory::Navigation(satellite, _) if satellite.message.elements[0].is_nan()) }
+}
+
 impl Way for Modelled<'_, '_> {
     type Lost = Lost;
     const SINGULAR: Lost = Lost::Singular;
 
     fn arrive(&mut self, _: Vector3) -> Result<Option<[Vector3; 2]>, Lost> {
+        if self.nowhere() {
+            self.matrix = [[f64::NAN; 6]; 6];
+            return Ok(Some([Vector3::new(f64::NAN, f64::NAN, f64::NAN); 2]));
+        }
         let (start, target) = (self.flight.start, self.correction.dates[1]);
         let end = fly(self.flight, self.scene, self.rough, self.watches, None, target, 0).map_err(Lost::At)?.end;
         // Orekit needs the derivatives at the end wherever that is
@@ -113,6 +129,7 @@ impl Way for Modelled<'_, '_> {
     fn matrix(&self) -> Result<Matrix6, Lost> { Ok(self.matrix) }
 
     fn turn(&mut self, velocity: Vector3) -> Result<(), Lost> {
+        if self.nowhere() { return Ok(()); }
         let ([date, _], [position, _]) = (self.correction.dates, self.correction.positions);
         let orbit = Orbit::from_motion(Variables::Cartesian, position, velocity, Vector3::ZERO, self.mu).ok_or(Lost::Singular)?;
         self.flight.reset_initial(&Place { date, orbit, mass: self.correction.mass }, Some(self.scene.earth)).map_err(Lost::Refused)
@@ -139,7 +156,7 @@ impl Correction {
     pub fn solve_flight(&self, flight: &mut Flight, mu: f64, scene: &Scene, rough: Option<&Scene>, watches: &[Watch], velocity: Vector3) -> Result<Corrected, Lost> {
         let mut way = Modelled { correction: self, flight, mu, scene, rough, watches, matrix: IDENTITY };
         way.turn(velocity)?;
-        let velocity = if let Theory::Navigation(..) = way.flight.theory() {
+        let velocity = if way.nowhere() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {
             let start = way.flight.start;
             way.flight.at(start, &mut ResonanceCursor::default(), &|frame| frame.from_earth(scene.earth, start)).ok_or(Lost::At(start))?.orbit.velocity
         } else { velocity };
