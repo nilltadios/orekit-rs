@@ -138,8 +138,11 @@ public final class PropagatorParity {
             try { return p instanceof AbstractIntegratedPropagator && p.getInitialState() == null; } catch (NullPointerException e) { return true; }
         }
 
-        /** Whether the averaged gravity was asked for coefficients that it had not made ready. */
-        static boolean beyond(RuntimeException e) { return e.getStackTrace()[0].getClassName().contains(".DSSTTesseral") || e.getStackTrace()[0].getClassName().endsWith(".HansenTesseralLinear"); }
+        /** Whether the averaged gravity was asked for coefficients that it had not made ready, or an ellipsoid for its limb where there is none. */
+        static boolean beyond(RuntimeException e) {
+            String where = e.getStackTrace()[0].getClassName();
+            return where.contains(".DSSTTesseral") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid");
+        }
 
         /** Calls that failed, and events that handlers heard of. */
         long refused, events;
@@ -154,7 +157,8 @@ public final class PropagatorParity {
                 refused++;
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // a navigation satellite gets its new elements with a law of derivatives, whose attitude nobody sees
-                boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."));
+                boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
+                    && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
                 // the same for a law that ends inside of a step that is not taken
                 stopped |= unneeded && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }

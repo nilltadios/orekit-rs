@@ -373,9 +373,10 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         if self.bare {
             if let Some(mut original) = self.original.take() {
                 std::mem::swap(&mut self.common, &mut original);
-                _ = self.follow(after, state);
+                let done = self.follow(after, state);
                 std::mem::swap(&mut self.common, &mut original);
                 self.original = Some(original);
+                return done;
             }
             self.changed.push((after, state.clone()));
             return Ok(());
@@ -407,17 +408,17 @@ struct View<'a, F: Formula + Clone> { of: Analytical<'a, F>, own: Common<'a>, la
 impl<'a, F: Formula + Clone + 'a> View<'a, F> {
     /// Does something with the propagator that has the numbers from here, but the initial state of the copy.
     fn with<T>(&mut self, act: impl FnOnce(&mut Analytical<'a, F>) -> T) -> T {
-        let original = (self.of.formula.weighs_first() && !self.of.common.provided.is_empty()).then(|| Box::new(self.of.common.clone()));
+        let original = self.of.formula.weighs_first().then(|| Box::new(self.of.common.clone()));
         std::mem::swap(&mut self.of.common, &mut self.own);
         std::mem::swap(&mut self.of.last, &mut self.last);
         self.of.bare = true;
         self.of.original = original;
         let done = act(&mut self.of);
         self.of.bare = false;
-        self.of.original = None;
         std::mem::swap(&mut self.of.common, &mut self.own);
         std::mem::swap(&mut self.of.last, &mut self.last);
-        // events change the numbers of the copy and not those from here
+        // events change the numbers of the copy and not those from here; the elements that follow another initial state may fail later
+        if let Some(original) = self.of.original.take() { self.of.common = *original; }
         for (after, state) in std::mem::take(&mut self.of.changed) { _ = self.of.follow(after, &state); }
         done
     }

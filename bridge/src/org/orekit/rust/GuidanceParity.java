@@ -89,7 +89,12 @@ public final class GuidanceParity {
         int target = r.nextInt(3);
         Vector3D ground = earth.transform(new GeodeticPoint(Math.asin(uniform(r, -1, 1)), uniform(r, -3, 3), uniform(r, 0, 3000)));
         var at = List.of(RustAttitudes.Target.point(ground), RustAttitudes.Target.CENTRE, RustAttitudes.Target.NADIR).get(target);
-        var pointing = target == 0 ? new TargetPointing(GCRF, earth.getBodyFrame(), ground) : target == 1 ? new BodyCenterPointing(GCRF, earth) : new NadirPointing(GCRF, earth);
+        var pointing = target == 0 ? new TargetPointing(GCRF, earth.getBodyFrame(), ground) : target == 1 ? new BodyCenterPointing(GCRF, earth) : new NadirPointing(GCRF, earth) {
+            // the port has no motion of the point below a satellite without any acceleration
+            @Override public org.orekit.utils.TimeStampedPVCoordinates getTargetPVViaInterpolation(org.orekit.utils.PVCoordinatesProvider satellite, AbsoluteDate at, Frame seen) {
+                throw new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "no acceleration");
+            }
+        };
         LOFType type = LOFType.values()[r.nextInt(LOFType.values().length)];
         LofOffset local = ManeuverParity.local(type, r, frame);
         switch (r.nextInt(10)) {

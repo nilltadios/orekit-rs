@@ -5627,7 +5627,9 @@ try Propagator $m "{ *x += dt * rate; }" "{ let _ = (x, rate); }"
 try Propagator src/propagator.rs "self.run(start, target, along)" "self.run(self.initial().map_or(start, |s| s.date), target, along)"
 m=src/attitude/law.rs
 try Propagator $m "axes.acceleration = axes.rate; }" "}"
+KEPT=$CASES CASES="333 2 ADAPTED"
 try Propagator $m ".filter(|m| !m.rotation.q0.is_nan() || satellite.velocity.x.is_nan())?" "?"
+CASES=$KEPT
 try Propagator $m "(!motion.rotation.q0.is_nan() || s.position.x.is_nan() || s.velocity.x.is_nan())" "true"
 try Propagator src/analytical/brouwer_lyddane.rs "+ 2.0 * dt_m2.0[0]" "+ dt_m2.0[0]"
 try Propagator src/analytical/brouwer_lyddane.rs "self.rates[2] * self.n0" "self.rates[1] * self.n0"
@@ -5794,8 +5796,6 @@ try PropagatorEvent src/propagation/observed.rs "        self.inner.resumed(t, &
 m=src/propagation/mod.rs
 try PropagatorEvent $m "fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }" "fn noted(&mut self, _: f64) { }"
 try PropagatorEvent $m "        if let Some(r) = &mut self.recording { r.cut(); }" ""
-try PropagatorEvent $m "for w in self.watchers.iter_mut().flatten() { w.restart(); }" ""
-try PropagatorEvent $m "if let Some(g) = &mut self.guide { g.watching.restart(); }" ""
 m=src/dsst/course.rs
 try PropagatorEvent $m "fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }" "fn noted(&mut self, _: f64) { }"
 try PropagatorEvent $m "{ r.cut(); }

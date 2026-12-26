@@ -146,6 +146,7 @@ In the tree of frames, tides in the Earth orientation are exact, frames of a sat
 Interpolation works in the frame of its samples, whose results can then be converted, and carries no additional data that are not numbers. Covariances along a trajectory need Cartesian orbits, or orbits given by elements on which only the central body acts.
 Behind the interface for all propagators (`src/propagator.rs`) there are no matrices, no numbers that are integrated beside the motion and no propagation of several satellites in step, and only propagators by formula take changes of their states on the way; the functions of each propagator have them as far as this table says.
 States of numerical propagation and of mean elements are in GCRF, and detectors work in GCRF, TEME and the frames of bodies. Where Orekit goes on with a state that is not a number, or for ever, a propagator gives an error.
+There is no attitude towards the nadir with its rate for a satellite whose acceleration is exactly zero, such as one from a table without rates.
 `src/stored.rs` alone gives no attitudes but those of tables and keeps neither mean elements nor what detectors watch; what a propagator of the interface leaves behind does. At a date where
 two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.

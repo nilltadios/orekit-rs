@@ -453,7 +453,8 @@ impl<'a> Orders<'a> {
                     let Some(m) = s.motion_in(self.world.tree, frame) else { log.mark(-1); continue };
                     log.vectors(&[m.position, m.velocity, m.acceleration]);
                     log.numbers(&s.attitude_in(self.world.tree, frame).to_array());
-                    match s.shifted(dt) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
+                    // Orekit fails for an orbit whose acceleration cannot be found
+                    match s.shifted(dt).filter(|s| s.motion().is_some() || s.position().x.is_nan()) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
                 }
                 // with handlers, which stay for the next time
                 8 => {
