@@ -116,6 +116,9 @@ public final class FieldIonosphereParity {
         for (double[] levels : DelayPartialsParity.NEQUICK) slow.add(new Model(new RustDelayPartials.NeQuick(context, levels), DelayPartialsParity.nequick(earth, levels, utc)));
     }
 
+    /** The point turned to a longitude of 180 degrees. */
+    private static Vector3D opposite(Vector3D p) { return new Vector3D(-FastMath.hypot(p.getX(), p.getY()), 0, p.getZ()); }
+
     /** The latitude from which a signal goes through the ionosphere exactly at the limit of Klobuchar's model, 0.416 half turns; or another one if there is none. */
     private static double atLimit(double azimuth, double elevation, double other) {
         double psi = 1 / ((elevation / FastMath.PI + 0.11) / 0.0137) - 0.022, off = psi * FastMath.cos(azimuth);
@@ -148,6 +151,8 @@ public final class FieldIonosphereParity {
             var down = signal.frame().getStaticTransformTo(earth.getBodyFrame(), start);
             Vector3D q1 = down.transformPosition(signal.p1()), q2 = down.transformPosition(signal.p2());
             if (i % 22 == 2) q2 = q1.scalarMultiply(-0.4);
+            // above the meridian at 180 degrees, where the longitude may come out as half a turn on either side
+            if (i % 13 == 5) { q1 = opposite(q1); q2 = opposite(q2); }
             if (i % 16 == 8 || i % 16 == 9) {
                 // right above a pole or the equator, so close that only some terms count
                 double side = r.nextBoolean() ? 1 : -1, turn = c.uniform(0, 6), away = FastMath.pow(10, c.uniform(-7, 3));

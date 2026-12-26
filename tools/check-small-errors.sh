@@ -153,9 +153,7 @@ try() { # test, file, text to replace (must occur once), new text
   # NeQuick takes long, and the rest does not need it
   [[ $test == DelayPartials ]] && cases="2000 47 $([[ $1 =~ ionosphere|geodetic ]] && echo 450 || echo 9)"
   # an order of adding days that matters in few cases, and tables that end below the zenith
-  [[ $test == DelayPartials && ($2 == *"more - first"* || $2 == *"< FRAC_PI_2"*) ]] && cases="12000 47 9"
-  # and a rounding of the factors of ITU-R that seldom shows
-  [[ $test == DelayPartials && $2 == *"* ah + 1.0"* ]] && cases="20000 47 9"
+  [[ $test == DelayPartials && ($2 == *"more - first"* || $2 == *"table.field_zenith"*) ]] && cases="12000 47 9"
   [[ $test == Partials ]] && cases="epoch 12"
   [[ $test == Partials && $2 =~ threshold|NAN ]] && cases="two-body 4"
   [[ $test == Partials && $2 =~ burn.thrust ]] && cases="impulses 4"
@@ -6927,7 +6925,7 @@ try FieldIonosphere $m "content * field_slant(elevation, LAYER, height) *" "cont
 try FieldIonosphere $m "let base = earth.lowest_between(moving.plain(), fixed)?;
         let back" "let base = earth.lowest_between(fixed, moving.plain())?;
         let back"
-try FieldIonosphere $m "[back.position(moving), back.position_fixed(fixed)]" "[back.position(moving), Triple::fixed(back.plain().position(fixed))]"
+try FieldIonosphere $m "[back.position(moving), back.position_fixed(fixed)]" "[back.position(Triple::fixed(moving.plain())), back.position_fixed(fixed)]"
 try FieldIonosphere $m "if !passes[i] { return Some(T::ZERO); }" ""
 try FieldIonosphere $m "Some(delay(0)? + delay(1)?)" "delay(0)"
 try FieldIonosphere $m "content * 40.3e16 / (frequency * frequency)" "content * (40.3e16 / (frequency * frequency))"
@@ -6951,7 +6949,7 @@ try FieldIonosphere $m "<= dt[1].value().abs() { 0 }" "< dt[1].value().abs() { 0
 try FieldIonosphere $m "normalize_angle(dt[i] * TURN + longitude, T::ZERO)" "normalize_angle(longitude + dt[i] * TURN, T::from(0.1))"
 try FieldIonosphere $m "(dy0 * z11 - dy1 * z10) * dx0" "(dy0 * z11 * dx0 - dy1 * z10 * dx0)"
 m=src/ionosphere/mod.rs
-try FieldIonosphere $m "if x.value() < c { c.into() }" "if x.value() < c { x * 0.0 + c }"
+try FieldIonosphere $m "if x.value() < c { c.into() }" "if x.value() < c { x - x.value() + c }"
 CASES="1500 NeQuick"
 m=src/ionosphere/nequick/partials.rs
 try FieldIonosphere $m "clip_exp(T::from(steepness) * x)" "clip_exp(x * steepness * (1.0 + 3e-16))"
