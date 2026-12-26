@@ -43,7 +43,7 @@ public final class OtherFramesParity {
     static final IERSConventions IERS = IERSConventions.IERS_2010;
     static long failures, series;
     /** Kinds of detectors to draw from; all if there are none. */
-    static List<String> only = List.of();
+    static List<String> chosenKinds = List.of();
 
     /** What all cases share. */
     static final class Setting implements AutoCloseable {
@@ -465,7 +465,7 @@ public final class OtherFramesParity {
             var satellite = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o), null, at.among);
             var motion = r.nextInt(3) == 0 ? EventParity.Motion.TLE : EventParity.Motion.KEPLER;
             var others = Stream.generate(() -> EventParity.satellite(r, motion, null, start)).limit(1 + r.nextInt(2)).toList();
-            List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !List.of("position angle", "later or earlier", "magnetic field").contains(k) && EventParity.allowed(satellite, k) && (only.isEmpty() || only.contains(k.replace(' ', '-')))).toList();
+            List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !List.of("position angle", "later or earlier", "magnetic field").contains(k) && EventParity.allowed(satellite, k) && (chosenKinds.isEmpty() || chosenKinds.contains(k.replace(' ', '-')))).toList();
             List<EventParity.Asked> asked = new ArrayList<>();
             do asked.add(EventParity.asked(r, satellite, others, start, end, asked.isEmpty() ? kinds.get(i / s.earths.size() % kinds.size()) : any(r, kinds))); while (r.nextInt(5) < 2);
             OrbitParamsType set = any(r, SETS);
@@ -616,7 +616,7 @@ public final class OtherFramesParity {
 
             var satellite = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o), here, at.among);
             var others = Stream.generate(() -> EventParity.satellite(r, EventParity.Motion.KEPLER, null, start)).limit(1).toList();
-            List<String> kinds = EventParity.common().stream().filter(k -> !List.of("position angle", "later or earlier").contains(k) && EventParity.allowed(satellite, k) && (only.isEmpty() || only.contains(k.replace(' ', '-')))).toList();
+            List<String> kinds = EventParity.common().stream().filter(k -> !List.of("position angle", "later or earlier").contains(k) && EventParity.allowed(satellite, k) && (chosenKinds.isEmpty() || chosenKinds.contains(k.replace(' ', '-')))).toList();
             List<EventParity.Asked> asked = new ArrayList<>();
             if (r.nextInt(3) == 0) do asked.add(EventParity.asked(r, satellite, others, start, job.end(), any(r, kinds))); while (r.nextInt(5) < 2);
 
@@ -862,7 +862,7 @@ public final class OtherFramesParity {
     public static void main(String[] args) throws Exception {
         int asked = args.length > 0 ? Integer.parseInt(args[0]) : 0;
         if (args.length > 1) series = Long.parseLong(args[1]);
-        if (args.length > 3) only = List.of(args[3].split(","));
+        if (args.length > 3) chosenKinds = List.of(args[3].split(","));
         List<String> wanted = args.length > 2 ? List.of(args[2].split(",")) : PARTS.stream().map(Part::name).toList();
         try (Setting s = new Setting(Setup.orekitData())) {
             for (Part p : PARTS) {
