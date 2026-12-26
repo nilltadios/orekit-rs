@@ -106,7 +106,8 @@ impl Around for Here<'_, '_> {
     }
     fn body(&mut self, body: Body) -> Option<attitude::State> {
         let ephemeris = self.world.ephemeris?;
-        let [position, velocity, acceleration] = self.world.tree.state(Tree::GCRF, self.frame, self.date, ephemeris.motion(body, Moment::new(self.date)));
+        let [position, velocity, acceleration] = if self.frame == Tree::GCRF { ephemeris.motion(body, Moment::new(self.date)) }
+            else { self.world.tree.center(ephemeris, body.into(), self.frame, self.date) };
         Some(attitude::State { position, velocity, acceleration })
     }
 }

@@ -104,6 +104,22 @@ What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type
 Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
 give them), and several satellites side by side (`PropagatorsParallelizer`). The last needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
 
+## GLONASS almanacs, Intelsat's elements and poles by formula
+
+What Orekit has at the commit of the port, what was there, and what this piece of work adds. "Compared by" names the comparison in `bridge/`.
+
+| Orekit | Before | Added | Compared by |
+|---|---|---|---|
+| `GLONASSAlmanac`: constructor with the time of GLONASS, elements | `Almanac::new`, positions | Dates and seconds as given, day and interval of the date, channel, health, offsets of the clocks (`Satellite`) | `AlmanacFramesParity` |
+| `GLONASSAlmanac`: constructor with any time scale; wrong days and times fail in `getDate()` | no | `Almanac::in_scale`, `from_node`; `None` for days and times that do not exist | `AlmanacFramesParity` |
+| `GLONASSAnalyticalPropagator(Builder)`, `getPropagator`: frames, law, mass | GCRF and one ITRF | Any inertial and any Earth-fixed frame of a tree (`Fixed::ground`), any law and mass | `AlmanacFramesParity`, `PropagatorParity` |
+| `IntelsatElevenElements`: elements. This commit has no check of the drift | `Elements` | nothing | `AlmanacParity` |
+| `IntelsatElevenElementsPropagator`: `propagateInEcef`, longitude, latitude, radius with two derivatives | `Elements::at` | nothing | `AlmanacParity` |
+| The same: frames, law, mass | GCRF and one ITRF | as for GLONASS | `AlmanacFramesParity`, `PropagatorParity` |
+| `FieldIntelsatElevenElements`, `FieldIntelsatElevenElementsPropagator` | no | `intelsat::field`: `FieldElements::at` and `orbit` | `IntelsatFieldParity` |
+| `IAUPole`, `PredefinedIAUPoles` | `Pole`: polynomials with waves, those of Orekit and others; plain dates | `bodies::Turning`: pole, node and prime meridian as functions of the date, for any numbers | `FormulaPolesParity` |
+| `JPLInertialTransformProvider`, `JPLRotatingTransformProvider` with such a pole | for `Pole` | All frames of the body, for plain dates; the turns at dates with derivatives | `FormulaPolesParity` |
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random

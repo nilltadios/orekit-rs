@@ -646,7 +646,7 @@ public final class PropagatorParity {
                 double[] x = new double[9];
                 Vector3D p = AttitudeParity.vector(r).normalize().scalarMultiply(4.2e7), v = vector(r, 100), a = r.nextInt(4) == 0 ? Vector3D.ZERO : vector(r, 1e-3);
                 for (int k = 0; k < 3; k++) { x[k] = p.toArray()[k]; x[3 + k] = v.toArray()[k]; x[6 + k] = a.toArray()[k]; }
-                rest = new Object[] {at, MU, x};
+                rest = new Object[] {GROUND, at, MU, x};
                 java = () -> {
                     var m = new SBASNavigationMessage();
                     m.setX(x[0]); m.setY(x[1]); m.setZ(x[2]); m.setXDot(x[3]); m.setYDot(x[4]); m.setZDot(x[5]); m.setXDotDot(x[6]); m.setYDotDot(x[7]); m.setZDotDot(x[8]);
@@ -655,7 +655,7 @@ public final class PropagatorParity {
                 };
             }
             case GLONASS -> {
-                rest = new Object[] {RustAlmanacs.code(almanac)};
+                rest = new Object[] {GROUND, RustAlmanacs.code(almanac)};
                 java = () -> new GLONASSAnalyticalPropagatorBuilder(almanac).mass(mass).eci(frame).ecef(itrf).attitudeProvider(law.java()).build();
             }
             default -> {
@@ -663,7 +663,7 @@ public final class PropagatorParity {
                 double[] size = {360, 0.05, 0.002, 0.05, 0.001, 0.05, 0.001, 0.1, 0.002, 0.1, 0.002};
                 for (int k = 0; k < 11; k++) x[k] = AlmanacParity.some(r, size[k]);
                 var e = new IntelsatElevenElements(at, x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10]);
-                rest = new Object[] {at, x};
+                rest = new Object[] {GROUND, at, x};
                 java = () -> new IntelsatElevenElementsPropagator(e, frame, itrf, law.java(), mass);
             }
         }

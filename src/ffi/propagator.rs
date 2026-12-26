@@ -5,10 +5,11 @@ use super::guidance::law;
 use super::tree::Growing;
 use super::maneuvers::{collect, Maneuver};
 use super::dsst as mean;
+use super::analytical::almanac;
 use super::free::{read, FreeOf};
 use super::{forces, stored, Context, Job, Settings, Shared};
 use crate::analytical::flight::Theory;
-use crate::analytical::{glonass, intelsat, Zonal};
+use crate::analytical::{intelsat, Zonal};
 use crate::attitude::{Law, Motion};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
@@ -20,7 +21,7 @@ use crate::orbits::Orbit;
 use crate::forces::More;
 use crate::propagation::{Action, Forces, Maneuvers, Steps, Variables};
 use crate::propagator::*;
-use crate::time::{Date, Epoch};
+use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -235,7 +236,7 @@ impl<'a> Numerical<'a> {
     fn steps(&self) -> Steps<7> { Steps { min: self.set.min_step, max: self.set.max_step, absolute: self.job.absolute, relative: self.job.relative } }
 }
 
-struct Orders<'a> { c: Reader<'a>, world: World<'a>, frames: &'a [Frame], ellipsoid: Ellipsoid, numerics: &'a Numerics<'a> }
+struct Orders<'a> { ctx: &'a Context, c: Reader<'a>, world: World<'a>, frames: &'a [Frame], ellipsoid: Ellipsoid, numerics: &'a Numerics<'a> }
 
 impl<'a> Orders<'a> {
     fn size(&mut self) -> Option<usize> { usize::try_from(self.c.int()?).ok() }
@@ -307,23 +308,25 @@ impl<'a> Orders<'a> {
             3 => boxed(Analytical::tle(world, frame, unsafe { self.at::<Vec<Sgp4>>() }?.first()?.clone(), law, mass)),
             4 => boxed(Analytical::navigation(world, frame, (*unsafe { self.at::<Broadcast>() }?).into(), law, mass)),
             5 => {
-                let (date, mu) = (self.c.date()?, self.c.double()?);
+                let (ground, date, mu) = (self.frame()?, self.c.date()?, self.c.double()?);
                 let mut state = [[0.0; 3]; 3];
                 for x in state.as_flattened_mut() { *x = self.c.double()?; }
                 let message = StateMessage { prn: 0, channel: 0, date, time: 0.0, state, clock: [0.0; 2], health: 0.0 };
-                boxed(Analytical::of(world, frame, Fixed { motion: Sbas { message, mu }, mass }, law))
+                boxed(Analytical::of(world, frame, Fixed { motion: Sbas { message, mu }, mass, ground }, law))
             }
             6 => {
-                let day = Date::new(self.c.int()? as i32, self.c.int()? as i32, self.c.int()? as i32)?;
-                let almanac = glonass::Almanac::new(day, self.c.double()?, self.six()?, &world.earth.utc)?;
-                boxed(Analytical::of(world, frame, Fixed { motion: Glonass(almanac), mass }, law))
+                let ground = self.frame()?;
+                match almanac(self.ctx, &mut self.c)? {
+                    Some(almanac) => boxed(Analytical::of(world, frame, Fixed { motion: Glonass(almanac), mass, ground }, law)),
+                    None => Err(Error::NoState),
+                }
             }
             7 => {
-                let epoch = self.c.date()?;
+                let (ground, epoch) = (self.frame()?, self.c.date()?);
                 let mut x = [0.0; 11];
                 for x in &mut x { *x = self.c.double()?; }
                 let elements = intelsat::Elements { epoch, mean: [x[0], x[1], x[2]], longitude: [[x[3], x[4]], [x[5], x[6]]], latitude: [[x[7], x[8]], [x[9], x[10]]] };
-                boxed(Analytical::of(world, frame, Fixed { motion: elements, mass }, law))
+                boxed(Analytical::of(world, frame, Fixed { motion: elements, mass, ground }, law))
             }
             8 => {
                 let Numerics::Orbits(n) = self.numerics else { return None };
@@ -497,7 +500,7 @@ pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, eph
     let log = Log::default();
     let mut c = Reader::new(code, ellipsoid).with(ephemeris);
     let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
-    let mut orders = Orders { c, world, frames: &tree.frames, ellipsoid, numerics: &numerics };
+    let mut orders = Orders { ctx, c, world, frames: &tree.frames, ellipsoid, numerics: &numerics };
     if orders.run(&log).is_none() { return -1; }
     let log = log.0.lock().unwrap();
     let n = log.len().min(room);
