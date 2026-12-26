@@ -1,9 +1,10 @@
 //! Equations at one date, for an orbit or absolute coordinates in a frame of a tree.
-use super::{newtonian, third_body, vector, Cost, Dynamics, Oblateness, State};
+use super::{newtonian, third_body, vector, Cost, Dynamics, Method, Model, Oblateness, State};
 use crate::frames::{Frame, FullTransform, Level, StaticTransform, Tree};
-use crate::math::gradient::Triple;
+use crate::lof::Number;
+use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::Vector3;
-use crate::propagation::{inertial, inertial_partials};
+use crate::propagation::{inertial, inertial_partials, Failure, Steps};
 use crate::time::Epoch;
 
 /// One acceleration and its term in the adjoint equations. For a celestial body give its ICRF-aligned frame.
@@ -25,6 +26,7 @@ pub struct Equations<'a> {
     frame: Frame,
     terms: &'a [Term],
     engine: Dynamics<'a>,
+    method: Method,
 }
 
 fn attraction(p: Vector3, gm: f64) -> Vector3 {
@@ -37,7 +39,25 @@ impl<'a> Equations<'a> {
     pub fn new(tree: &'a Tree<'a>, frame: Frame, terms: &'a [Term], cost: Cost, flow: f64) -> Option<Self> {
         if terms.iter().any(|term| matches!(term, Term::Inertial(from) if !tree.is_inertial(*from))) { return None; }
         let engine = Dynamics { mu: 0.0, bodies: None, oblateness: None, cost, flow, detection: (600.0, 1e-6, 100) };
-        Some(Self { tree, frame, terms, engine })
+        Some(Self { tree, frame, terms, engine, method: Method::DormandPrince853 })
+    }
+
+    /// The fixed methods take their step from Steps::max. The default is Dormand-Prince 8(5,3).
+    pub fn with_method(mut self, method: Method) -> Self { self.method = method; self }
+
+    /// Maximum checking interval, time tolerance and number of evaluations for a control switch.
+    pub fn with_detection(mut self, detection: (f64, f64, u32)) -> Self { self.engine.detection = detection; self }
+
+    /// Express a boundary in the propagation frame at its own date.
+    pub fn boundary(&self, from: Frame, date: Epoch, p: Vector3, v: Vector3) -> [Vector3; 2] {
+        let [p, v, _] = self.tree.state(from, self.frame, date, [p, v, Vector3::ZERO]);
+        [p, v]
+    }
+
+    /// Integrate state and adjoint together, sampling at dates ordered from start to end.
+    pub fn propagate(&self, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State)) -> Result<State, Failure> {
+        let wanted: Vec<_> = wanted.iter().map(|date| date.since(start)).collect();
+        self.path(start, state, end, steps, &wanted, output).map(|p| p.last)
     }
 
     // CelestialBody.getPosition transforms the raw position from the parent. Transforming zero from the body differs in the last bits.
@@ -61,9 +81,14 @@ impl<'a> Equations<'a> {
 
     /// State, mass and adjoint rates. None for an undefined frame change or thrust direction.
     pub fn rates(&self, date: Epoch, y: &State) -> Option<State> {
+        self.evaluate(date, y, false)
+    }
+
+    fn evaluate(&self, date: Epoch, y: &State, propagating: bool) -> Option<State> {
         let (p, v, along) = (Vector3::from(vector(y, 0)), Vector3::from(vector(y, 3)), vector(y, 10));
         if along.norm() == 0.0 && self.needs_direction(y) { return None; }
         let mut a = Vector3::ZERO;
+        let mut central = None;
         let mut position = Triple([0.0; 3]);
         let mut velocity = [-y[7], -y[8], -y[9]];
         for &term in self.terms {
@@ -100,9 +125,11 @@ impl<'a> Equations<'a> {
             };
             // The gravity terms add three positive zeros, which matter for a negative zero.
             if !matches!(term, Term::Inertial(_)) { for component in &mut velocity { *component += 0.0; } }
-            a = a + acceleration;
+            // NumericalPropagator puts the central force last. The adjoint provider keeps the supplied order.
+            if propagating && matches!(term, Term::Kepler(_)) { central = Some(acceleration); } else { a = a + acceleration; }
             position = position + pull;
         }
+        if let Some(kepler) = central { a = a + kepler; }
         let (push, lost, mass) = self.engine.push(y);
         let a = a + Vector3::from(push);
         let [px, py, pz] = position.0;
@@ -145,6 +172,74 @@ impl<'a> Equations<'a> {
         }
         if self.engine.with_mass() { h -= y[13] * self.engine.flow() * self.engine.push(y).0.norm() * y[6]; }
         Some(h - self.engine.running_cost(y))
+    }
+}
+
+impl Model for Equations<'_> {
+    fn engine(&self) -> &Dynamics<'_> { &self.engine }
+    fn method(&self) -> Method { self.method }
+    fn check_frame(&self) -> Result<(), Failure> {
+        if !self.tree.is_inertial(self.frame) && !self.terms.iter().any(|t| matches!(t, Term::Inertial(_))) {
+            return Err(Failure::Frame("missing inertial forces"));
+        }
+        Ok(())
+    }
+    fn nominal(&self, date: Epoch, y: &State) -> Option<State> { self.evaluate(date, y, true) }
+
+    // Replay for Newton's method. Dates and frames are fixed when varying the initial adjoint variables.
+    fn varied<const N: usize>(&self, date: Epoch, y: &State<Gradient<N>>) -> State<Gradient<N>> {
+        let (p, v, along) = (vector(y, 0), vector(y, 3), vector(y, 10));
+        let zero = Gradient::ZERO;
+        let mut total = Triple([zero; 3]);
+        let mut position = total;
+        let mut velocity = [-y[7], -y[8], -y[9]];
+        for &term in self.terms {
+            let (acceleration, pull) = match term {
+                Term::Kepler(gm) => {
+                    let r2 = p.norm_sq();
+                    (p.scale(-(r2 * r2.sqrt()).under(gm)), newtonian(p, along, gm))
+                }
+                Term::Single { body, gm } | Term::Third { body, gm } => {
+                    let Some(at) = self.position(body, date) else { return [Gradient::constant(f64::NAN); 14] };
+                    let body = Triple::from(at);
+                    let a = if matches!(term, Term::Single { .. }) {
+                        let to_body = body - p;
+                        let r2 = to_body.norm_sq();
+                        to_body.scale(Gradient::constant(gm) / (r2 * r2.sqrt()))
+                    } else { third_body(p, body, gm) };
+                    (a, newtonian(p - body, along, gm))
+                }
+                Term::J2 { axes, gm, radius, j2 } => {
+                    let change = self.tree.transform::<StaticTransform>(self.frame, axes, date);
+                    let q = change.rotation;
+                    let rotation = Some([q.q0, q.q1, q.q2, q.q3]);
+                    let local = Triple::from(change.translation) + p;
+                    let field = Oblateness { j2, radius, earth: None };
+                    (Triple(field.acceleration(gm, rotation, local.0, false)), field.adjoint(gm, rotation, local, along))
+                }
+                Term::Inertial(from) => {
+                    let change = self.tree.transform::<FullTransform>(from, self.frame, date);
+                    let rate = Triple::from(change.turn.rate);
+                    let turn = Triple::from(change.turn.acceleration);
+                    let parts = [rate.cross(v), rate.cross(rate.cross(p)), turn.cross(p)];
+                    let base = Triple::from(change.turn.rotation.apply(change.acceleration));
+                    let a = base - Triple::weighted([2.0, 1.0, 1.0], parts);
+                    // This acceleration is affine in the state, hence its partials are constant.
+                    let Triple([dx, dy, dz]) = inertial_partials(&change, Vector3::ZERO, Vector3::ZERO);
+                    let [lx, ly, lz] = along.0;
+                    let component = |i: usize| -(lx * dx.d[i] + ly * dy.d[i] + lz * dz.d[i]);
+                    for i in 0..3 { velocity[i] = velocity[i] + component(i + 3); }
+                    (a, Triple(std::array::from_fn(component)))
+                }
+            };
+            total = total + acceleration;
+            position = position + pull;
+        }
+        let (push, lost, mass) = self.engine.push(y);
+        let [ax, ay, az] = (total + push).0;
+        let [px, py, pz] = position.0;
+        let [vx, vy, vz] = velocity;
+        [zero + y[3], zero + y[4], zero + y[5], ax, ay, az, zero + lost, px, py, pz, vx, vy, vz, mass]
     }
 }
 

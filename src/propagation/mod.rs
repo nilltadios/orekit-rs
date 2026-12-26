@@ -17,6 +17,7 @@ pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::{attitude_in, G0};
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
+pub(crate) use ode::first_step;
 pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
 pub use partials::{propagate_from_partials, propagate_watching_with_partials, propagate_with_partials, Beginning, Burner, Parameter, Tangent};
 pub(crate) use partials::{air, follow, of_force, pointing, reach, Snapshot};

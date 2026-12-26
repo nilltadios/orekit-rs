@@ -2,9 +2,10 @@
 use super::environment::fill;
 use super::{Context, Job, Settings, Shared};
 use crate::bodies::{Body, Ephemeris};
-use crate::control::{Correction, Cost, Dynamics, Equations, Oblateness, Shooting, State, Term};
+use crate::control::{Correction, Cost, Dynamics, Equations, Method, Oblateness, Shooting, Shot, State, Term};
+use crate::frames::Frame;
 use crate::math::Vector3;
-use crate::propagation::{Steps, Variables};
+use crate::propagation::{Failure, Steps, Variables};
 use crate::time::Epoch;
 use std::slice;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -96,12 +97,26 @@ pub unsafe extern "C" fn orekit_rs_control_paths(ctx: &Context, set: &ControlIn,
 
 /// How to look for the adjoint variables: see `Shooting`.
 #[repr(C)]
-pub struct ShootingIn { tolerances: [f64; 3], scales: [f64; 7], miss_scales: [f64; 2], factor: f64, singular: f64, max_iterations: u32 }
+pub struct ShootingIn { tolerances: [f64; 3], scales: [f64; 7], miss_scales: [f64; 2], factor: f64, singular: f64, max_iterations: i32 }
 
 /// The states at both ends, the number of iterations, and 1 if the wanted state is reached, 0 if not or 2 if the search failed.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ShotOut { start: State, end: State, iterations: u32, status: i32 }
+
+impl ShootingIn {
+    fn search(&self, date: Epoch, [position, velocity]: [Vector3; 2]) -> Shooting {
+        Shooting { date, position, velocity, tolerances: self.tolerances, max_iterations: self.max_iterations.max(0) as u32, scales: self.scales,
+            miss_scales: self.miss_scales, factor: self.factor, singular: self.singular }
+    }
+}
+
+fn result(shot: Result<Shot, Failure>) -> ShotOut {
+    match shot {
+        Ok(s) => ShotOut { start: s.start, end: s.end, iterations: s.iterations, status: s.converged as i32 },
+        Err(_) => ShotOut { start: [f64::NAN; 14], end: [f64::NAN; 14], iterations: 0, status: 2 },
+    }
+}
 
 /// Looks for the adjoint variables at the start of each of `n` jobs that lead to the wanted position and velocity at its end, starting from those given. Returns 1 for an
 /// unknown cost or a bad weight.
@@ -114,12 +129,7 @@ pub unsafe extern "C" fn orekit_rs_control_shoot(ctx: &Context, set: &ControlIn,
     let (jobs, targets) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(targets, n)) };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, set.threads, |i| {
         let (job, [position, velocity]) = (&jobs[i], targets[i]);
-        let shooting = Shooting { date: job.end, position, velocity, tolerances: how.tolerances, max_iterations: how.max_iterations, scales: how.scales, miss_scales: how.miss_scales,
-            factor: how.factor, singular: how.singular };
-        match shooting.solve(&dynamics, job.start, &job.state, &set.steps(job)) {
-            Ok(s) => ShotOut { start: s.start, end: s.end, iterations: s.iterations, status: s.converged as i32 },
-            Err(_) => ShotOut { start: [f64::NAN; 14], end: [f64::NAN; 14], iterations: 0, status: 2 },
-        }
+        result(how.search(job.end, [position, velocity]).solve(&dynamics, job.start, &job.state, &set.steps(job)))
     });
     0
 }
@@ -153,16 +163,8 @@ pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings
 #[repr(C)]
 pub struct TermIn { kind: i32, frame: i32, gm: f64, radius: f64, j2: f64 }
 
-/// Rates and both Hamiltonians. Only the cost and flow of the settings are used. Returns 1 for bad settings,
-/// 2 for an unknown term or frame or a non-inertial reference. NaNs mark a refused state.
-/// # Safety
-/// `terms` points to `count` terms, `epochs`, `states` and `out` to `n` items each.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_control_equations(tree: &super::tree::Growing, frame: i32, set: &ControlIn, count: usize, terms: *const TermIn,
-    n: usize, epochs: *const Epoch, states: *const State, out: *mut [f64; 16]) -> i32 {
-    let Some(setup) = set.setup() else { return 1 };
+fn read_terms(tree: &super::tree::Growing, frame: i32, terms: &[TermIn]) -> Option<(Frame, Vec<Term>)> {
     let get = |i: i32| tree.frames.get(i as usize).copied();
-    let Some(frame) = get(frame) else { return 2 };
     let read = |&TermIn { kind, frame, gm, radius, j2 }: &TermIn| Some(match kind {
         0 => Term::Kepler(gm),
         1 => Term::Single { body: get(frame)?, gm },
@@ -171,7 +173,18 @@ pub unsafe extern "C" fn orekit_rs_control_equations(tree: &super::tree::Growing
         4 => Term::Inertial(get(frame)?),
         _ => return None,
     });
-    let Some(terms) = unsafe { slice::from_raw_parts(terms, count) }.iter().map(read).collect::<Option<Vec<_>>>() else { return 2 };
+    Some((get(frame)?, terms.iter().map(read).collect::<Option<Vec<_>>>()?))
+}
+
+/// Rates and both Hamiltonians. Only the cost and flow of the settings are used. Returns 1 for bad settings,
+/// 2 for an unknown term or frame or a non-inertial reference. NaNs mark a refused state.
+/// # Safety
+/// `terms` points to `count` terms, `epochs`, `states` and `out` to `n` items each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_control_equations(tree: &super::tree::Growing, frame: i32, set: &ControlIn, count: usize, terms: *const TermIn,
+    n: usize, epochs: *const Epoch, states: *const State, out: *mut [f64; 16]) -> i32 {
+    let Some(setup) = set.setup() else { return 1 };
+    let Some((frame, terms)) = read_terms(tree, frame, unsafe { slice::from_raw_parts(terms, count) }) else { return 2 };
     let Some(equations) = Equations::new(&tree.tree, frame, &terms, setup.cost, set.flow) else { return 2 };
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n)) };
     for ((&date, y), row) in epochs.iter().zip(states).zip(out) {
@@ -181,6 +194,47 @@ pub unsafe extern "C" fn orekit_rs_control_equations(tree: &super::tree::Growing
         row[..14].copy_from_slice(&rates);
         row[14] = h;
         row[15] = provider;
+    }
+    0
+}
+
+/// Propagation or single shooting with explicit forces. Boundary frame numbers are in the same tree.
+/// # Safety
+/// `terms` points to `count` terms and `jobs` to `n` jobs. With `how`, `targets` and `shots` hold `n` items each.
+/// Otherwise `epochs` holds `dates` dates and `paths` holds `n * (dates + 1)` states.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_control_transfer(tree: &super::tree::Growing, frame: i32, set: &ControlIn, count: usize, terms: *const TermIn,
+    method: i32, n: usize, jobs: *const ControlJob, start: i32, end: i32, how: Option<&ShootingIn>, targets: *const [Vector3; 2], shots: *mut ShotOut,
+    dates: usize, epochs: *const Epoch, paths: *mut State) -> i32 {
+    let Some(setup) = set.setup() else { return 1 };
+    let Some((frame, terms)) = read_terms(tree, frame, unsafe { slice::from_raw_parts(terms, count) }) else { return 2 };
+    let Some(equations) = Equations::new(&tree.tree, frame, &terms, setup.cost, set.flow) else { return 2 };
+    let method = match method {
+        0 => Method::Midpoint, 1 => Method::ClassicalRungeKutta, 2 => Method::Luther,
+        3 => Method::DormandPrince54, 4 => Method::DormandPrince853, _ => return 2,
+    };
+    let equations = equations.with_method(method).with_detection((set.max_check, set.threshold, set.max_calls));
+    let jobs = unsafe { slice::from_raw_parts(jobs, n) };
+    if let Some(how) = how {
+        let (Some(&from), Some(&to)) = (tree.frames.get(start as usize), tree.frames.get(end as usize)) else { return 2 };
+        let (targets, shots) = unsafe { (slice::from_raw_parts(targets, n), slice::from_raw_parts_mut(shots, n)) };
+        for ((job, &[p, v]), shot) in jobs.iter().zip(targets).zip(shots) {
+            let mut state = job.state;
+            let [x, y, z, vx, vy, vz, ..] = state;
+            let [a, b] = equations.boundary(from, job.start, Vector3::new(x, y, z), Vector3::new(vx, vy, vz));
+            state[..6].copy_from_slice(&[a.x, a.y, a.z, b.x, b.y, b.z]);
+            let search = how.search(job.end, equations.boundary(to, job.end, p, v));
+            *shot = result(search.solve_in(&equations, job.start, &state, &set.steps(job)));
+        }
+    } else {
+        let (wanted, paths) = unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(paths, n * (dates + 1))) };
+        for (job, row) in jobs.iter().zip(paths.chunks_exact_mut(dates + 1)) {
+            row.fill([f64::NAN; 14]);
+            match equations.propagate(job.start, &job.state, job.end, &set.steps(job), wanted, |i, y| row[i + 1] = *y) {
+                Ok(last) => row[0] = last,
+                Err(_) => row.fill([f64::NAN; 14]),
+            }
+        }
     }
     0
 }

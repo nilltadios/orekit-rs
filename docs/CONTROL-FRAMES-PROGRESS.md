@@ -14,3 +14,8 @@ A second seed (27419) matched on 14,336 states, including 131 refusals. All 235 
 All 21 deliberate errors in control/equations.rs compiled and gave different answers. For these rebuilds the quick profile used optimization level 0 and 256 code generation units.
 
 Still open is single shooting in other frames, including the other integrators and boundary and search settings. It needs propagation in turning frames on main (OtherFramesParity.java).
+
+## Single shooting in a frame
+
+After the push of 0b7793c, fetched and merged main at 223e8db. It has OtherFramesParity and propagation in turning frames. The merge passed cargo check.
+The first implementation of step 2 builds the Rust library. It shares the Newton search, includes all five integration methods, handles absolute boundaries in different frames and accepts a Cartesian check in Rust. The internal gradient replay is for the Newton correction only. The first Java comparisons are in progress. Verification, deliberate errors and documentation remain open.

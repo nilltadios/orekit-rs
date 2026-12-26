@@ -301,7 +301,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let first = problem.slope(0.0, y0);
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole() };
     step.k[0] = first;
-    let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
+    let mut next = first_step(&mut problem, y0, &first, forward, steps, ORDER, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let mut started = false;
     let (always, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
@@ -429,8 +429,8 @@ fn error<const N: usize>(controlled: usize, k: &[[f64; N]; 16], y0: &[f64; N], y
 }
 
 /// First step size, from the sizes of the first and second derivatives relative to the tolerances.
-fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: &[f64; N], forward: bool,
-    steps: &Steps<N>, scale: [f64; N]) -> f64 {
+pub(crate) fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: &[f64; N], forward: bool,
+    steps: &Steps<N>, order: f64, scale: [f64; N]) -> f64 {
     let size = |v: &[f64; N]| (0..P::CONTROLLED).fold(0.0, |a, i| { let r = v[i] / scale[i]; a + r * r });
     let sign = |h: f64| if forward { h } else { -h };
     let (y2, dy2) = (size(y), size(dy));
@@ -441,6 +441,6 @@ fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: 
     // the first trial may end where a force has no value, for example inside a body, and Orekit then gives up
     if ddy.is_nan() { return ddy; }
     let largest = dy2.sqrt().max(ddy);
-    let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / ORDER) };
+    let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / order) };
     sign((100.0 * h.abs()).min(h1).max(steps.min).min(steps.max))
 }

@@ -75,17 +75,19 @@ public final class ControlParity {
             return all.toArray(new CartesianAdjointEquationTerm[0]);
         }
 
-        CartesianAdjointDynamicsProvider provider() {
+        CartesianAdjointDynamicsProvider provider() { return provider(terms()); }
+
+        CartesianAdjointDynamicsProvider provider(CartesianAdjointEquationTerm[] terms) {
             double q = rust.massFlowRateFactor(), most = rust.cost().thrust(), epsilon = rust.cost().epsilon();
             EventDetectionSettings events = rust.detection();
             return switch (rust.cost().kind()) {
-                case FLIGHT_DURATION -> CartesianAdjointDynamicsProviderFactory.buildFlightDurationProvider(NAME, q, most, terms());
-                case UNBOUNDED_ENERGY_NEGLECTING_MASS -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProviderNeglectingMass(NAME, terms());
-                case UNBOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProvider(NAME, q, events, terms());
-                case BOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildBoundedEnergyProvider(NAME, q, most, events, terms());
-                case FUEL -> CartesianAdjointDynamicsProviderFactory.buildBoundedFuelCostProvider(NAME, q, most, events, terms());
-                case QUADRATIC_PENALTY_FUEL -> CartesianAdjointDynamicsProviderFactory.buildQuadraticPenaltyFuelCostProvider(NAME, q, most, epsilon, events, terms());
-                case LOGARITHMIC_BARRIER_FUEL -> CartesianAdjointDynamicsProviderFactory.buildLogarithmicBarrierFuelCostProvider(NAME, q, most, epsilon, terms());
+                case FLIGHT_DURATION -> CartesianAdjointDynamicsProviderFactory.buildFlightDurationProvider(NAME, q, most, terms);
+                case UNBOUNDED_ENERGY_NEGLECTING_MASS -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProviderNeglectingMass(NAME, terms);
+                case UNBOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProvider(NAME, q, events, terms);
+                case BOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildBoundedEnergyProvider(NAME, q, most, events, terms);
+                case FUEL -> CartesianAdjointDynamicsProviderFactory.buildBoundedFuelCostProvider(NAME, q, most, events, terms);
+                case QUADRATIC_PENALTY_FUEL -> CartesianAdjointDynamicsProviderFactory.buildQuadraticPenaltyFuelCostProvider(NAME, q, most, epsilon, events, terms);
+                case LOGARITHMIC_BARRIER_FUEL -> CartesianAdjointDynamicsProviderFactory.buildLogarithmicBarrierFuelCostProvider(NAME, q, most, epsilon, terms);
             };
         }
 

@@ -15,6 +15,8 @@ import static java.lang.foreign.ValueLayout.*;
  * the adjoint variables of these. That of the mass is 0 if the thrust costs no mass.
  */
 public final class RustControl {
+    private static final MethodHandle TRANSFER = Native.bind("orekit_rs_control_transfer", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS,
+        JAVA_LONG, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle EQUATIONS = Native.bind("orekit_rs_control_equations", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS,
         JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle RATES = Native.bind("orekit_rs_control_rates", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
@@ -98,6 +100,22 @@ public final class RustControl {
         public static Term inertial(int reference) { return new Term(Force.INERTIAL, reference, 0, 0, 0); }
     }
 
+    public enum Method { MIDPOINT, CLASSICAL_RUNGE_KUTTA, LUTHER, DORMAND_PRINCE_54, DORMAND_PRINCE_853 }
+
+    private static MemorySegment writeTerms(SegmentAllocator arena, List<Term> terms) {
+        MemorySegment list = arena.allocate(32L * terms.size(), 8);
+        for (int i = 0; i < terms.size(); i++) {
+            Term term = terms.get(i);
+            long at = 32L * i;
+            list.set(JAVA_INT, at, term.force.ordinal());
+            list.set(JAVA_INT, at + 4, term.frame);
+            list.set(JAVA_DOUBLE, at + 8, term.gm);
+            list.set(JAVA_DOUBLE, at + 16, term.radius);
+            list.set(JAVA_DOUBLE, at + 24, term.j2);
+        }
+        return list;
+    }
+
     /** A refused state gives a row of NaNs. The provider Hamiltonian has the adjoint variables in place of the state in the force terms (F155). */
     public record Equation(double[] rates, double hamiltonian, double providerHamiltonian) { }
 
@@ -106,16 +124,7 @@ public final class RustControl {
         int n = states.size();
         if (dates.size() != n) throw new IllegalArgumentException("one date per state");
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment list = arena.allocate(32L * terms.size(), 8), in = arena.allocate(112L * n, 8), out = arena.allocate(128L * n, 8);
-            for (int i = 0; i < terms.size(); i++) {
-                Term term = terms.get(i);
-                long at = 32L * i;
-                list.set(JAVA_INT, at, term.force.ordinal());
-                list.set(JAVA_INT, at + 4, term.frame);
-                list.set(JAVA_DOUBLE, at + 8, term.gm);
-                list.set(JAVA_DOUBLE, at + 16, term.radius);
-                list.set(JAVA_DOUBLE, at + 24, term.j2);
-            }
+            MemorySegment list = writeTerms(arena, terms), in = arena.allocate(112L * n, 8), out = arena.allocate(128L * n, 8);
             for (int i = 0; i < n; i++) MemorySegment.copy(states.get(i), 0, in, JAVA_DOUBLE, 112L * i, 14);
             int status = (int) EQUATIONS.invokeExact(tree.handle, frame, set.write(arena), (long) terms.size(), list, (long) n, RustTles.epochs(arena, dates), in, out);
             if (status == 2) throw new IllegalArgumentException("invalid frame or non-inertial reference");
@@ -163,39 +172,82 @@ public final class RustControl {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(112L * n * m, 8);
             check((int) Math.min(0, (long) PATHS.invokeExact(c.handle, set.write(arena), (long) n, write(arena, jobs), (long) dates.size(), RustTles.epochs(arena, dates), out)));
-            List<Path> all = new ArrayList<>();
-            for (int i = 0; i < n; i++) {
-                double[][] rows = new double[m][];
-                for (int k = 0; k < m; k++) rows[k] = out.asSlice(112L * (i * (long) m + k), 112).toArray(JAVA_DOUBLE);
-                all.add(new Path(rows[0], Arrays.copyOfRange(rows, 1, m)));
-            }
-            return all;
+            return paths(out, n, m);
         } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    private static List<Path> paths(MemorySegment out, int n, int m) {
+        List<Path> all = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            double[][] rows = new double[m][];
+            for (int k = 0; k < m; k++) rows[k] = out.asSlice(112L * (i * (long) m + k), 112).toArray(JAVA_DOUBLE);
+            all.add(new Path(rows[0], Arrays.copyOfRange(rows, 1, m)));
+        }
+        return all;
+    }
+
+    private static MemorySegment search(SegmentAllocator arena, Search how) {
+        MemorySegment h = arena.allocate(HOW, 8);
+        MemorySegment.copy(how.tolerances, 0, h, JAVA_DOUBLE, 0, 3);
+        MemorySegment.copy(how.scales, 0, h, JAVA_DOUBLE, 24, 7);
+        MemorySegment.copy(how.defects, 0, h, JAVA_DOUBLE, 80, 2);
+        h.set(JAVA_DOUBLE, 96, how.stepFactor);
+        h.set(JAVA_DOUBLE, 104, how.singular);
+        h.set(JAVA_INT, 112, how.maxIterations);
+        return h;
+    }
+
+    private static MemorySegment targets(SegmentAllocator arena, int n, List<? extends PVCoordinates> targets) {
+        MemorySegment wanted = arena.allocate(48L * n, 8);
+        for (int i = 0; i < n; i++) {
+            MemorySegment.copy(targets.get(i).getPosition().toArray(), 0, wanted, JAVA_DOUBLE, 48L * i, 3);
+            MemorySegment.copy(targets.get(i).getVelocity().toArray(), 0, wanted, JAVA_DOUBLE, 48L * i + 24, 3);
+        }
+        return wanted;
+    }
+
+    private static List<Shot> shots(MemorySegment out, int n) {
+        List<Shot> all = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            MemorySegment o = out.asSlice((long) SHOT * i, SHOT);
+            int status = o.get(JAVA_INT, 228);
+            all.add(new Shot(status == 2, status == 1, o.get(JAVA_INT, 224), o.asSlice(0, 112).toArray(JAVA_DOUBLE), o.asSlice(112, 112).toArray(JAVA_DOUBLE)));
+        }
+        return all;
+    }
+
+    /** The terms supply all forces. The three fixed-step methods take maxStep as the step. */
+    public record Transfer(RustFrameTree tree, int frame, Settings set, List<Term> terms, Method method) {
+        /** The state and samples are in the propagation frame. */
+        public List<Path> propagate(List<Job> jobs, List<AbsoluteDate> dates) {
+            int n = jobs.size(), m = dates.size() + 1;
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate(112L * n * m, 8);
+                check((int) TRANSFER.invokeExact(tree.handle, frame, set.write(arena), (long) terms.size(), writeTerms(arena, terms), method.ordinal(),
+                    (long) n, write(arena, jobs), frame, frame, MemorySegment.NULL, MemorySegment.NULL, MemorySegment.NULL, (long) dates.size(), RustTles.epochs(arena, dates), out));
+                return paths(out, n, m);
+            } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+        }
+
+        /** Initial and target coordinates can be in other frames. Adjoints, tolerances and returned states are in the propagation frame. */
+        public List<Shot> shoot(int start, int end, Search how, List<Job> jobs, List<? extends PVCoordinates> wanted) {
+            int n = jobs.size();
+            try (Arena arena = Arena.ofConfined()) {
+                MemorySegment out = arena.allocate((long) SHOT * n, 8);
+                check((int) TRANSFER.invokeExact(tree.handle, frame, set.write(arena), (long) terms.size(), writeTerms(arena, terms), method.ordinal(),
+                    (long) n, write(arena, jobs), start, end, search(arena, how), targets(arena, n, wanted), out, 0L, MemorySegment.NULL, MemorySegment.NULL));
+                return shots(out, n);
+            } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+        }
     }
 
     /** Starts from the adjoint variables in the states of the jobs. */
     public static List<Shot> shoot(RustContext c, Settings set, Search how, List<Job> jobs, List<? extends PVCoordinates> targets) {
         int n = jobs.size();
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment h = arena.allocate(HOW, 8), wanted = arena.allocate(48L * n, 8), out = arena.allocate((long) SHOT * n, 8);
-            MemorySegment.copy(how.tolerances, 0, h, JAVA_DOUBLE, 0, 3);
-            MemorySegment.copy(how.scales, 0, h, JAVA_DOUBLE, 24, 7);
-            MemorySegment.copy(how.defects, 0, h, JAVA_DOUBLE, 80, 2);
-            h.set(JAVA_DOUBLE, 96, how.stepFactor);
-            h.set(JAVA_DOUBLE, 104, how.singular);
-            h.set(JAVA_INT, 112, how.maxIterations);
-            for (int i = 0; i < n; i++) {
-                MemorySegment.copy(targets.get(i).getPosition().toArray(), 0, wanted, JAVA_DOUBLE, 48L * i, 3);
-                MemorySegment.copy(targets.get(i).getVelocity().toArray(), 0, wanted, JAVA_DOUBLE, 48L * i + 24, 3);
-            }
-            check((int) SHOOT.invokeExact(c.handle, set.write(arena), h, (long) n, write(arena, jobs), wanted, out));
-            List<Shot> all = new ArrayList<>();
-            for (int i = 0; i < n; i++) {
-                MemorySegment o = out.asSlice((long) SHOT * i, SHOT);
-                int status = o.get(JAVA_INT, 228);
-                all.add(new Shot(status == 2, status == 1, o.get(JAVA_INT, 224), o.asSlice(0, 112).toArray(JAVA_DOUBLE), o.asSlice(112, 112).toArray(JAVA_DOUBLE)));
-            }
-            return all;
+            MemorySegment out = arena.allocate((long) SHOT * n, 8);
+            check((int) SHOOT.invokeExact(c.handle, set.write(arena), search(arena, how), (long) n, write(arena, jobs), targets(arena, n, targets), out));
+            return shots(out, n);
         } catch (IllegalArgumentException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
