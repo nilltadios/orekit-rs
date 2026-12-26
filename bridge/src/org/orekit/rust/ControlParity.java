@@ -317,7 +317,7 @@ public final class ControlParity {
         long bad = 0, count = 0;
         int refused = 0, missed = 0, turns = 0;
         try (RustGravity gravity = new RustGravity(field, w.date)) {
-            for (PositionAngleType angle : type == OrbitParamsType.CARTESIAN ? new PositionAngleType[] {PositionAngleType.TRUE} : PositionAngleType.values()) {
+            for (PositionAngleType angle : type == OrbitParamsType.CARTESIAN ? Collections.nCopies(3, PositionAngleType.TRUE).toArray(PositionAngleType[]::new) : PositionAngleType.values()) {
                 List<CartesianOrbit> starts = new ArrayList<>();
                 List<Vector3D> targets = new ArrayList<>(), guesses = new ArrayList<>();
                 List<RustPropagation.Job> jobs = new ArrayList<>();
