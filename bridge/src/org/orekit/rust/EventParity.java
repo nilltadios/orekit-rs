@@ -540,7 +540,7 @@ public final class EventParity {
     }
     /** The port has the extrema of latitude and longitude in GCRF and TEME only. */
     static boolean allowed(Satellite s, String name) {
-        if (s.among != null) return !List.of("highest latitude", "extreme longitude", "extreme separation").contains(name);
+        if (s.among != null) return !List.of("highest latitude", "extreme longitude", "extreme separation").contains(name) && (s.in == null || !name.startsWith("adaptive "));
         return s.in == null || !name.startsWith("adaptive ") && (s.in.orekit() == gcrf || !name.equals("highest latitude") && !name.equals("extreme longitude") && !name.equals("extreme separation"));
     }
     /** Whether Rust can shift states of this motion, which Orekit does with the accelerations of the models. */

@@ -255,10 +255,13 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
 
 impl<'a, 'w> Motion<'a, 'w> {
     fn new(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
-        // without a central body others have looked at that before
-        if let Some(why) = forces.seen.filter(Seen::in_tree).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
-        let mut watching = watching;
-        if let (Some(seen), Some(w)) = (forces.seen.filter(Seen::in_tree), &mut watching) { w.within(seen).map_err(Failure::Frame)?; }
+        Self::in_frame(forces, variables, start, forward, watching, true)
+    }
+
+    /// The same, or a motion without a central body, whose frame others have looked at.
+    fn in_frame(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, mut watching: Option<&'w mut Watching<'a>>, orbits: bool) -> Result<Self, Failure> {
+        if let (Some(seen), Some(w)) = (forces.seen, &mut watching) { w.within(seen, orbits).map_err(Failure::Frame)?; }
+        if let Some(why) = forces.seen.filter(|_| orbits).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
         if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
         let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, ends: None, cut: false,
@@ -266,7 +269,7 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let Some(more) = forces.more {
             motion.more = more.events();
             motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
-            if let Some(seen) = forces.seen { for w in motion.watchers.iter_mut().flatten() { w.within(seen).map_err(|_| Failure::Singular)?; } }
+            if let Some(seen) = forces.seen { for w in motion.watchers.iter_mut().flatten() { w.within(seen, orbits).map_err(|_| Failure::Singular)?; } }
             motion.burns |= more.burns();
             if let Some(plan) = &more.guidance {
                 motion.guided_from = Problem::events(&motion).len();

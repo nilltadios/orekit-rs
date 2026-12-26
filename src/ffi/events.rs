@@ -286,9 +286,11 @@ pub(super) type Grids = Option<(NutationGrid, TemeGrid)>;
 
 impl<'a> Watcher<'a> {
     /// `orbits` are those of the others.
-    pub(super) unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
+    pub(super) unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> { unsafe { self.read_in(None, earth, grids, orbits) } }
+    /// The same with frames of a tree.
+    pub(super) unsafe fn read_in(&self, place: Option<&'a super::tree::Place<'a>>, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
         let (code, scene) = unsafe { self.scene(earth, grids, orbits) }?;
-        Some((detectors(code, scene.ellipsoid, scene.ephemeris, None)?, scene))
+        Some((detectors(code, scene.ellipsoid, scene.ephemeris, place)?, scene))
     }
 
     /// The scene, and the list of what to watch as it is.
@@ -391,8 +393,7 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
     let Some(parameters) = (unsafe { super::partials::read(wanted, parameters) }) else { return std::ptr::null_mut() };
     let span = super::span(unsafe { slice::from_raw_parts(jobs, n) });
     let (orbits, grids) = (unsafe { watcher.others.orbits() }, span.and_then(|(a, b)| grids(set.fast != 0, a, b)));
-    let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
-    let Some(detectors) = detectors(code, scene.ellipsoid, scene.ephemeris, set.place) else { return std::ptr::null_mut() };
+    let Some((detectors, scene)) = (unsafe { watcher.read_in(set.place, &ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
     if Watching::new(&scene, None, &detectors).is_err() { return std::ptr::null_mut(); }
     // usually hundreds of dates are checked for each satellite and day
     let quick = span.filter(|&(a, b)| scene.grids.is_none() && Search::quick(&ctx.earth, 100 * n, b.since(a)));

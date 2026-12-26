@@ -14,6 +14,8 @@ pub fn density(earth: &Ellipsoid, exponent: f64, sun: Vector3, p: Vector3) -> f6
     if !(altitude >= ALT_RHO[0][0]) { return f64::NAN; }
     // the bulge lags the Sun by two hours
     let (sin_lag, cos_lag) = sin_cos(to_radians(30.0));
+    // around the Sun itself Orekit finds no direction
+    if sun == Vector3::ZERO { return f64::NAN; }
     let s = sun.normalize();
     let bulge = Vector3::new(s.x * cos_lag - s.y * sin_lag, s.x * sin_lag + s.y * cos_lag, s.z);
     let half2 = (1.0 + bulge.normalize().dot(p.normalize())) / 2.0;

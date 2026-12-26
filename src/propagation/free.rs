@@ -12,7 +12,7 @@ use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
 use crate::events::Watching;
 use crate::forces::Force;
-use crate::frames::{Chain, FullTransform};
+use crate::frames::{Chain, Frame, FullTransform, StaticTransform, Tree};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::{Rotation, Vector3};
@@ -35,6 +35,8 @@ pub enum Pull {
     Third { body: Center, gm: f64 },
     /// What the frame adds because it moves and turns as seen from an inertial one (`InertialForces`).
     Inertial(BodyFrame),
+    /// The same with an inertial frame of a tree.
+    InertialIn(Frame),
 }
 
 /// Where the motion ends: at a plane through the origin of the frame, given by its normal (`PlaneCrossingDetector`).
@@ -44,8 +46,7 @@ pub struct Plane { pub normal: Vector3, pub max_check: f64, pub threshold: f64, 
 
 /// How a spacecraft moves in a frame. Accelerations are added in the order of the fields.
 pub struct Free<'a> {
-    ephemeris: &'a Ephemeris,
-    frame: BodyFrame,
+    seen: Seen<'a>,
     pulls: Vec<Pull>,
     others: Forces<'a>,
     /// Gravitational coefficient of an attraction by the origin, if there is one.
@@ -65,27 +66,39 @@ impl<'a> Free<'a> {
         if near_earth && frame != BodyFrame::GCRF { return Err("forces near the Earth need GCRF"); }
         if pulls.iter().any(|p| matches!(p, Pull::Inertial(from) if !from.is_inertial())) { return Err("inertial forces need an inertial frame to refer to"); }
         if !frame.is_inertial() && !pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) { return Err("a frame that is not inertial needs inertial forces"); }
-        let mut free = Self { ephemeris, frame, pulls, others, central, stop: None, tides: None };
+        if pulls.iter().any(|p| matches!(p, Pull::InertialIn(_))) { return Err("the frame of these inertial forces is in a tree"); }
+        let mut free = Self { seen: Seen::of_bodies(ephemeris, frame, BodyFrame::GCRF), pulls, others, central, stop: None, tides: None };
         free.set_laws(BodyFrame::GCRF)?;
         Ok(free)
     }
 
+    /// The same in any frame of a tree, with all forces. Pulls of bodies need the ephemeris of `places`.
+    pub fn among(tree: &'a Tree<'a>, places: Places<'a>, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, &'static str> {
+        let seen = Seen::among(tree, places);
+        if pulls.iter().any(|p| match *p { Pull::Inertial(from) => !from.is_inertial(), Pull::InertialIn(from) => !seen.holds_inertial(from), _ => false }) { return Err("inertial forces need an inertial frame to refer to"); }
+        let inertial = pulls.iter().any(|p| matches!(p, Pull::Inertial(_) | Pull::InertialIn(_))) || others.more.is_some_and(|m| m.forces.iter().any(|f| matches!(f, Force::Falling(_))));
+        if !seen.has_orbits() && !inertial { return Err("a frame that is not inertial needs inertial forces"); }
+        if let Some(why) = seen.refuses_laws(&others) { return Err(why); }
+        Ok(Self { seen, pulls, others: Forces { seen: Some(seen), ..others }, central, stop: None, tides: None })
+    }
+
     /// Sets the frame in which attitude laws are given, which is GCRF at first. Local axes need an inertial one, and laws that look at the Earth need GCRF.
     pub fn set_laws(&mut self, laws: BodyFrame) -> Result<(), &'static str> {
-        let seen = Seen::of_bodies(self.ephemeris, self.frame, laws);
+        let seen = self.seen.with_laws(laws)?;
         let all = self.others.maneuvers.iter().flat_map(|m| m.burns.iter().map(|b| &b.attitude).chain(m.impulses.iter().map(|i| &i.attitude))).flatten();
         let more = self.others.more.iter().flat_map(|m| m.forces.iter().filter_map(Force::law).chain([&m.scene.attitude]));
         if !all.chain(more).all(|law| seen.fits(law)) { return Err("the attitudes do not fit their frame"); }
-        self.others.seen = Some(seen);
+        (self.seen, self.others.seen) = (seen, Some(seen));
         Ok(())
     }
 
     /// Whether Orekit's derivatives are known here; `whole` if it finds attitudes with their rates.
     fn differentiable(&self, whole: bool) -> bool {
+        let Some(frame) = self.seen.of_body() else { return false };
         let forces = || self.others.more.iter().flat_map(|m| &m.forces);
         let known = |law: &Attitude| self.others.seen.is_none_or(|seen| seen.differentiable(law));
         // at the edge of a shadow too it takes the rates of the satellite's own attitude, and those of the point below from five positions, since the state has no acceleration
-        let rates = whole || forces().any(|f| f.has_edge(self.frame));
+        let rates = whole || forces().any(|f| f.has_edge(frame));
         let own = |law: &Attitude| known(law) && !(rates && matches!(law, Attitude::Nadir(_)));
         self.others.maneuvers.is_none_or(|m| m.burns.iter().all(|b| b.attitude.as_ref().is_some_and(|law| if b.own { own(law) } else { known(law) })))
             && self.others.more.is_none_or(|m| m.differentiable() && (!m.oriented() || own(&m.scene.attitude)))
@@ -93,7 +106,7 @@ impl<'a> Free<'a> {
                 // Orekit asks for an orbit
                 Force::Empirical(_) => f.law().is_none(),
                 // the edge of the shadow needs the motion of the Sun, which is not known here along axes that turn
-                Force::Light(l) if l.shadow.is_round() => self.frame.is_still(),
+                Force::Light(l) if l.shadow.is_round() => frame.is_still(),
                 _ => f.law().is_none_or(known),
             })
     }
@@ -114,11 +127,11 @@ impl<'a> Free<'a> {
     pub(super) fn undifferentiable(&self, p: Vector3, whole: bool) -> bool {
         let (Some(seen), Some(law)) = (self.others.seen, self.law()) else { return false };
         seen.over_pole(law, p) && (whole || self.others.maneuvers.is_some_and(|m| !m.burns.is_empty()) || self.others.drag.is_some() || self.others.sunlight.is_some() || self.others.relativity
-            || self.pulls.iter().any(|p| matches!(p, Pull::Inertial(_))) || self.others.more.is_some_and(|m| !m.forces.iter().all(Force::by_position)))
+            || self.pulls.iter().any(|p| matches!(p, Pull::Inertial(_) | Pull::InertialIn(_))) || self.others.more.is_some_and(|m| !m.forces.iter().all(Force::by_position)))
     }
 
     /// Whether detectors can watch this motion.
-    pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen)) }
+    pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen, false)) }
 
     pub(super) fn derivative_along(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along) -> State {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
@@ -133,7 +146,7 @@ impl<'a> Free<'a> {
                     Vector3::new(x, y, z)
                 }
                 Pull::Absolute { body, gm } => {
-                    let body = self.ephemeris.position_in(body, self.frame, moment);
+                    let body = self.seen.body_at(body, date, moment);
                     along.add_partials(parameter, || {
                         let to_body = Triple::from(body) - Triple::variables(0, p);
                         let r2 = to_body.norm_sq();
@@ -144,7 +157,7 @@ impl<'a> Free<'a> {
                     to_body.scale(gm / (r2 * r2.sqrt()))
                 }
                 Pull::Relative { body, gm } => {
-                    let [body, _, acceleration] = self.ephemeris.state_in(body, self.frame, moment);
+                    let [body, _, acceleration] = self.seen.state(body, date, moment);
                     along.add_partials(parameter, || {
                         let to_body = Triple::from(body) - Triple::variables(0, p);
                         to_body.normalize().scale(Gradient::variable(6, gm) / to_body.norm_sq())
@@ -154,16 +167,16 @@ impl<'a> Free<'a> {
                 }
                 Pull::Third { body, gm } => {
                     let center = body;
-                    let body = self.ephemeris.position_in(center, self.frame, moment);
+                    let body = self.seen.body_at(center, date, moment);
                     along.third_body(p, None, body, gm, || Vector3::ZERO); // the derivatives by the date follow
                     along.add_epoch(|| {
-                        let [_, velocity, _] = self.ephemeris.state_in(center, self.frame, moment);
+                        let [_, velocity, _] = self.seen.state(center, date, moment);
                         third_body_epoch(p, body, velocity, gm)
                     });
                     third_body(p, body, gm)
                 }
-                Pull::Inertial(from) => {
-                    let change = self.ephemeris.full_transform(from, self.frame, moment);
+                Pull::Inertial(_) | Pull::InertialIn(_) => {
+                    let change = match *pull { Pull::InertialIn(from) => self.seen.from_frame(from, date), Pull::Inertial(from) => self.seen.from_body(from, date, moment), _ => FullTransform::IDENTITY };
                     along.add_partials(parameter, || inertial_partials(&change, p, v));
                     inertial(&change, p, v)
                 }
@@ -171,7 +184,7 @@ impl<'a> Free<'a> {
         }
         if let Some((tides, frame)) = &self.tides {
             tides.update_in(*frame, date, &mut work.tides_there);
-            let there = self.ephemeris.static_transform(*frame, self.frame, moment).inverse();
+            let there = self.seen.from_body::<StaticTransform>(*frame, date, moment).inverse();
             for (field, cs) in tides.fields(&work.tides_there) { a = a + along.field(field, cs, there.rotation, there.translation + p, &mut work.gravity); }
         }
         let mut a = self.others.add_accelerations(date, y, work, along, a);
@@ -272,11 +285,8 @@ pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, 
 
 impl<'a, 'w> Motion<'a, 'w> {
     fn free(free: &'a Free<'a>, start: Epoch, forward: bool, state: &State, mut watching: Watched<'w, 'a>) -> Result<Self, Failure> {
-        if let (Some(w), Some(seen)) = (&mut watching, free.others.seen) {
-            w.within(seen).map_err(|_| Failure::Singular)?;
-            w.begin(f64::NAN, start, forward);
-        }
-        let mut motion = Self::new(&free.others, Variables::Cartesian, start, forward, watching)?;
+        if let Some(w) = &mut watching { w.begin(f64::NAN, start, forward); }
+        let mut motion = Self::in_frame(&free.others, Variables::Cartesian, start, forward, watching, false)?;
         motion.free = Some(free);
         motion.begin(state);
         Ok(motion)

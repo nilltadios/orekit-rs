@@ -12,12 +12,12 @@ use std::slice;
 use std::sync::Mutex;
 
 /// An acceleration: 0 the restricted three-body problem, with the mass ratio as `value`; 1 attraction of a body, 2 with its acceleration, 3 less that on the
-/// origin of the frame, with its gravitational coefficient; 4 inertial forces, with the frame they refer to.
+/// origin of the frame, with its gravitational coefficient; 4 inertial forces, with the frame they refer to; 5 the same with the number `body` of a frame in the tree of the settings' place.
 #[repr(C)]
 pub struct PullOf { kind: i32, body: i32, value: f64, from: FrameOf }
 
 /// How to move. `central` is the gravitational coefficient of the origin, or not a number for none. `tides` are those of the body to which the frame `tides_on` is fixed, or null. Attitudes of the manoeuvres,
-/// all of satellite 0, are given in the frame `laws`.
+/// all of satellite 0, are given in the frame `laws`. If the settings have a place, that has the frames of the motion and of the laws instead.
 #[repr(C)]
 pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, count: usize, pulls: *const PullOf, tides: Option<&'a TideModels>, tides_on: FrameOf,
     laws: FrameOf, maneuver_count: usize, maneuvers: *const Maneuver }
@@ -40,13 +40,18 @@ unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, other
             2 => Pull::Relative { body: body()?, gm: p.value },
             3 => Pull::Third { body: body()?, gm: p.value },
             4 => Pull::Inertial(frame(ephemeris, p.from)?),
+            5 => Pull::InertialIn(set.place?.frame(p.body.into())?),
             _ => return None,
         })
     }).collect::<Option<Vec<_>>>()?;
-    let mut read = Free::new(ephemeris, frame(ephemeris, free.frame)?, pulls, others, Some(free.central).filter(|mu| !mu.is_nan())).ok()?;
+    let central = Some(free.central).filter(|mu| !mu.is_nan());
+    let mut read = match set.place {
+        None => Free::new(ephemeris, frame(ephemeris, free.frame)?, pulls, others, central).ok()?,
+        Some(place) => { let (tree, places) = place.parts(); Free::among(tree, places, pulls, others, central).ok()? }
+    };
     read.stop = free.stop.copied();
     if let Some(tides) = free.tides { read.tides = Some((tides.with(&ctx.earth, Some(ephemeris)), frame(ephemeris, free.tides_on)?)); }
-    read.set_laws(frame(ephemeris, free.laws)?).ok()?;
+    if set.place.is_none() { read.set_laws(frame(ephemeris, free.laws)?).ok()?; }
     Some(read)
 }
 
@@ -126,7 +131,7 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
     let quick = watcher.filter(|_| Search::quick(&ctx.earth, 100, job.end.since(job.start))).and_then(|_| super::events::grids(true, job.start.min(job.end), job.start.max(job.end)));
     let watched = match (watcher, &orbits) {
         (Some(watcher), Some(orbits)) => {
-            let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &exact, orbits) }) else { return -6 };
+            let Some((detectors, scene)) = (unsafe { watcher.read_in(set.place, &ctx.earth, &exact, orbits) }) else { return -6 };
             let rough = quick.as_ref().map(|g| crate::events::Scene { grids: Some(g), ..scene });
             if !Watching::new(&scene, None, &detectors).is_ok_and(|mut w| free.allows(&mut w).is_ok()) { return -6; }
             Some(Watched { detectors, scene, rough, rows: Mutex::new(Vec::new()) })

@@ -60,6 +60,9 @@ impl<'a> Places<'a> {
 }
 
 impl<'a> Seen<'a> {
+    /// With another frame of a body for the laws.
+    pub(super) fn with_laws(self, laws: BodyFrame) -> Result<Self, &'static str> { if self.in_tree() { Err("a tree has the frame of the laws from the start") } else { Ok(Self { laws: Node::Body(laws), ..self }) } }
+
     /// Among the frames of bodies, near the Earth or without a central body.
     pub(super) fn of_bodies(ephemeris: &'a Ephemeris, frame: BodyFrame, laws: BodyFrame) -> Self {
         Self { world: World::Bodies(ephemeris), frame: Node::Body(frame), laws: Node::Body(laws), ground: Node::Earth }
@@ -174,6 +177,27 @@ impl Seen<'_> {
         let [from, to] = if back { [at, frame] } else { [frame, at] };
         Some(self.way(from, to, date, earth, &[(self.ground, StaticTransform { translation: station.offset, rotation: station.rotation })]))
     }
+    /// The same as [`Self::body`]; `at` is the date with its reading that bodies share.
+    pub(super) fn body_at(&self, center: Center, date: Epoch, at: Moment) -> Vector3 {
+        if let (World::Bodies(ephemeris), Node::Body(frame)) = (self.world, self.frame) { ephemeris.position_in(center, frame, at) } else { self.body(center, date) }
+    }
+    /// Position, velocity and acceleration of a center in the frame of the motion.
+    pub(super) fn state(&self, center: Center, date: Epoch, at: Moment) -> [Vector3; 3] {
+        if let (World::Bodies(ephemeris), Node::Body(frame)) = (self.world, self.frame) { return ephemeris.state_in(center, frame, at); }
+        self.whereabouts(center, date).map_or([Vector3::new(f64::NAN, f64::NAN, f64::NAN); 3], |(from, state)| if from == self.frame { state } else { self.way::<FullTransform>(from, self.frame, date, Spin::IDENTITY, &[]).apply(state) })
+    }
+    /// The change to the frame of the motion from that of a body.
+    pub(super) fn from_body<T: Level>(&self, frame: BodyFrame, date: Epoch, at: Moment) -> T {
+        if let (World::Bodies(ephemeris), Node::Body(to)) = (self.world, self.frame) { return between(frame, to, BodyFrame::parent, |f| T::step(ephemeris, f, at)); }
+        self.way(self.placed(frame), self.frame, date, Spin::IDENTITY, &[])
+    }
+    /// The change from another frame of the tree.
+    pub(super) fn from_frame(&self, frame: Frame, date: Epoch) -> FullTransform { self.way(Node::Tree(frame), self.frame, date, Spin::IDENTITY, &[]) }
+    /// Whether a frame of the tree is inertial; there are none among those of bodies alone.
+    pub(super) fn holds_inertial(&self, frame: Frame) -> bool { matches!(self.world, World::Tree(..)) && self.is_inertial(Node::Tree(frame)) }
+    /// The frame of the motion among those of bodies, if it is one of them.
+    pub(super) fn of_body(&self) -> Option<BodyFrame> { match self.frame { Node::Body(frame) => Some(frame), _ => None } }
+
     /// Position of a center for a detector.
     pub(crate) fn center(&self, center: Center, frame: events::Frame, date: Epoch, earth: Spin) -> Option<Vector3> { Some(self.position(center, self.node(frame)?, date, earth, &[])) }
     /// The same with its velocity.
@@ -241,6 +265,10 @@ impl Seen<'_> {
     /// Why an orbit cannot be propagated here with these forces, if it cannot; Orekit refuses most of that too.
     pub(crate) fn refuses(&self, forces: &Forces) -> Option<&'static str> {
         if !self.has_orbits() { return Some("an orbit needs an inertial frame"); }
+        self.refuses_laws(forces)
+    }
+    /// The same for attitude laws alone, in any motion.
+    pub(super) fn refuses_laws(&self, forces: &Forces) -> Option<&'static str> {
         if forces.more.is_some_and(|m| m.guidance.is_some()) { return Some("laws that follow each other are known in GCRF only"); }
         let burns = forces.maneuvers.iter().flat_map(|m| m.burns.iter().filter_map(|b| Some((b.attitude.as_ref()?, false))));
         let impulses = forces.maneuvers.iter().flat_map(|m| m.impulses.iter().filter_map(|i| Some((i.attitude.as_ref()?, i.own))));
