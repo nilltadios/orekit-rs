@@ -3254,7 +3254,7 @@ try GnssFiles $m "if self.newest() { (8, 14) } else { (7, 13) };" "(7, 13);"
 try GnssFiles $m "if self.file.header.version < 3.02 { FileScale::Gps }" "if self.file.header.version < 3.0 { FileScale::Gps }"
 try GnssFiles $m "if n > 6 {" "if n > 5 {"
 try GnssFiles $m "let step = if self.newest() { 21 } else { 20 };" "let step = 20;"
-try GnssFiles $m '(l.clock, l.date.chronological()) });' '(l.clock, l.start) });'
+try GnssFiles $m '.sort_by_key(|&i| file.lines[i as usize].date.chronological());' '.sort_by_key(|&i| file.lines[i as usize].start);'
 try GnssFiles src/time/timeline.rs 'self.end(last) <= to' 'self.end(last) < to'
 try GnssFiles src/time/timeline.rs 'self.spans.drain(self.at + 1..=last);' ''
 try GnssFiles src/time/timeline.rs 'self.spans[self.at].0 == date { self.spans[self.at].1 = value; }' 'false { self.spans[self.at].1 = value; }'
@@ -3712,9 +3712,6 @@ try RinexWriter $m "System::Beidou => d.clock_issue = f.integer(2)?, _ => d.fit_
 try RinexWriter $m "(\"ION ALPHA\" | \"ION BETA\"), 2) => {" "(\"ION ALPHA\" | \"ION BETA\"), 2 | 3) => {"
 try RinexWriter $m "utc: integer(57, 2)?" "utc: integer(56, 3)?"
 try RinexWriter $m "\"BDSBAS\", \"SACCSA\", \"KASS\"" "\"BDSBAS\", \"KASS\""
-CASES="30 antennas"
-m=src/gnss/antenna.rs
-try GnssFiles $m 'as_java(first).ok_or(Noted)?' 'as_java(first).unwrap_or(0.0)'
 CASES="30 observations"
 m=src/gnss/observation.rs
 try GnssFiles $m 'n > 12 || going_on' 'n > 11 || going_on'
@@ -3736,7 +3733,6 @@ try Ionosphere $m "exponent: -1, radius" "exponent: 0, radius"
 try Ionosphere $m 'real(line, 2, 6))? * 1000.0' 'real(line, 2, 5))? * 1000.0'
 try Ionosphere $m 'if i32::try_from(maps.len()) != Ok(header.count) { return Err(0); }' ''
 try Ionosphere $m ' || self.ends.iter().any(Option::is_none)' ''
-try Ionosphere $m 'if size < values.len() {' 'if false {'
 CASES=30
 m=src/ccsds/token.rs
 try Ccsds $m "if self.core().xml { return Err(\"empty comment\".into()); }" ""
@@ -5586,6 +5582,7 @@ try DamagedFiles $m "if let Some(i) = same { self.antennas.remove(i); }" ""
 try DamagedFiles $m 'self.note("a frequency given twice")?; self.pools[pool][i] = pattern;' 'self.note("a frequency given twice")?;'
 try DamagedFiles $m "let shared = left.peek().is_some_and(|next| next.1 == pool);" "let shared = false;"
 CASES="10 - purposely"
+try DamagedFiles $m 'as_java(first).ok_or(Noted)?' 'as_java(first).unwrap_or(0.0)'
 try DamagedFiles $m "if first == Some(true) || same.is_some()" "if same.is_some()"
 try DamagedFiles $m 'self.note("no satellite")?; self.draft.serial = serial;' 'self.note("no satellite")?; self.draft.satellite = None; self.draft.serial = serial;'
 try DamagedFiles $m '"START OF FREQ RMS" => draft.in_errors = true' '"START OF FREQ RMS" => draft.in_errors = draft.in_frequency'
@@ -5610,10 +5607,12 @@ try DamagedFiles $m "let n = if self.twice { self.current.len() } else { 1 };" "
 try DamagedFiles $m "if self.clock.is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }" "if self.clock.take().is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }"
 m=src/gnss/clock.rs
 CASES="3000 - clocks"
+try DamagedFiles $m "file.order[range[0] as usize..range[1] as usize].sort_by_key(|&i| file.lines[i as usize].date.chronological());" ""
+try DamagedFiles src/gnss/header.rs "s[s.len() - 4] == b'D'" "s[s.len() - 4] == b'd'"
 m=src/ephemeris/mod.rs
 try DamagedFiles $m "points.len().saturating_sub(2)" "points.len().saturating_sub(1)"
 m=src/gnss/clock.rs
-try DamagedFiles $m "(l.clock, l.date.chronological())" "(l.clock, l.date)"
+try DamagedFiles $m ".sort_by_key(|&i| file.lines[i as usize].date.chronological());" ".sort_by_key(|&i| file.lines[i as usize].date);"
 try DamagedFiles $m "self.all_references.between(start, end, std::mem::take(&mut self.references));" "if start < end { self.all_references.between(start, end, std::mem::take(&mut self.references)); }"
 try DamagedFiles $m "if n < 0 { return Some(State::Data); }" "if n < 1 { return Some(State::Data); }"
 CASES="10 - purposely"
@@ -5754,6 +5753,7 @@ CASES="3000 - KLOBUCHAR"
 try DamagedFiles $m "if line.ends_with(\"ALPHA\") { alpha" "if line.ends_with(\"ALPHA\") && alpha.is_none() { alpha"
 m=src/ionosphere/ionex.rs
 CASES="10 - purposely"
+try DamagedFiles $m 'if size < values.len() {' 'if false {'
 try DamagedFiles $m "self.header = reader.header.or(self.header);" "self.header = self.header.or(reader.header);"
 try DamagedFiles $m "self.ordered = self.pairs.spans().is_sorted_by_key(|s| s.0);" ""
 try DamagedFiles $m "let content = values[..size].rchunks(" "let content = values[values.len() - size..].rchunks("
@@ -5776,8 +5776,9 @@ try DamagedFiles $m "let whole = day as i32;" "let whole = day.round() as i32;"
 try DamagedFiles $m "day.wrapping_sub(1) as f64 * DAY" "day.max(1).wrapping_sub(1) as f64 * DAY"
 m=src/atmosphere/weather.rs
 CASES="3000 - WEATHER"
+try DamagedFiles $m "text.iter().skip_while(|&&b| b == b' ').all(u8::is_ascii_digit)" "true"
 try DamagedFiles $m "*last = Some(latest.ok_or_else(" "*last = Some(days.last().map(|d| d.date).ok_or_else("
-try DamagedFiles $m "for i in 0..8 { number(47 + 4 * i, 50 + 4 * i)?; }" ""
+try DamagedFiles $m "for i in 0..8 { check(47 + 4 * i, 50 + 4 * i)?; }" ""
 try DamagedFiles $m "before.shifted(-21.0 * 3600.0) < self.days[0].date" "before < self.days[0].date"
 m=src/displacement/ocean.rs
 CASES="10 - purposely"

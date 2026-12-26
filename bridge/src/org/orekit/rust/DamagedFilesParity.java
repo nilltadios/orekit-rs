@@ -187,6 +187,7 @@ public final class DamagedFilesParity {
         purposely("no satellite", good, first("^((?!RECEIVER).{20})([A-Z]\\d\\d)(.*TYPE / SERIAL NO)", "$1$2$3\n$1   $3"), read);
         purposely("unfinished errors of a frequency", good, before("START OF FREQUENCY", header("", "START OF FREQ RMS")), read);
         purposely("a frequency without a list of angles", good, text -> text.replaceFirst("(?s)END OF ANTENNA.*", "END OF ANTENNA\n").replaceAll("(?m)^.*ZEN1 / ZEN2 / DZEN\n", "").replaceAll("(?m)^(   NOAZI|[ \\d]{6}\\.\\d)( +\\S+) [- .\\d]*$", "$1$2" + " ".repeat(60)), read);
+        refused("a word instead of the azimuth 0", good, first("^ {5}0\\.0(?!.*(DAZI|DZEN))", "    word"), read);
         purposely("a frequency with too many directions", good, first("^.*DAZI$", header("    0.1", "DAZI")), read);
         purposely("two antennas of a satellite from the same date", good, text -> text.replaceFirst("(?s)([^\n]*START OF ANTENNA.*?END OF ANTENNA *\n).*", "$1$1"), read);
         purposely("more directions than such a file can have", good, first("^.*DAZI$", header("     5.0", "DAZI")).andThen(first("^.*ZEN1 / ZEN2 / DZEN$", header("     0.0  90.00.0005", "ZEN1 / ZEN2 / DZEN"))).andThen(first("(?s)(START OF FREQUENCY *\n).*", "$1"))::apply, read);

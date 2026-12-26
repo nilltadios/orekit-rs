@@ -56,9 +56,10 @@ impl SpaceWeather {
                     let mut kp = [0.0; 8];
                     for (i, kp) in kp.iter_mut().enumerate() { *kp = 0.1 * number(19 + 3 * i, 21 + 3 * i)?; }
                     // Orekit reads these too
-                    for i in 0..8 { number(47 + 4 * i, 50 + 4 * i)?; }
+                    let check = |a: usize, b: usize| (whole(&line.as_bytes()[a..b]) || number(a, b).is_some()).then_some(());
+                    for i in 0..8 { check(47 + 4 * i, 50 + 4 * i)?; }
                     int(99, 100)?;
-                    for start in [93, 101, 107, 125] { number(start, start + 5)?; }
+                    for start in [93, 101, 107, 125] { check(start, start + 5)?; }
                     Some(Day { date, kp, mean_kp: 0.1 * number(43, 46)? / 8.0, ap: number(79, 82)?, flux: number(113, 118)?, mean_flux: number(119, 124)? })
                 };
                 if !how.is_strict() && !seen.insert(date) { if values().is_none() { how.remark(n, "a second line for a date, which cannot be read"); } return Some(None); }
@@ -117,3 +118,6 @@ impl SpaceWeather {
         Some(dtm2000::Indices { flux: self.interpolated(date, |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, kp3, kp24 })
     }
 }
+
+/// Digits after blanks, which are a number without a doubt.
+fn whole(text: &[u8]) -> bool { text.last().is_some_and(u8::is_ascii_digit) && text.iter().skip_while(|&&b| b == b' ').all(u8::is_ascii_digit) }

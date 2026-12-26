@@ -501,12 +501,20 @@ impl<'a> Reader<'a> {
     fn finish(self) -> ClockFile {
         let mut file = self.file;
         file.header.references = given(self.all_references);
-        file.order = (0..file.lines.len() as u32).collect();
-        file.order.sort_by_key(|&i| { let l = &file.lines[i as usize]; (l.clock, l.date.chronological()) });
-        let mut start = 0;
-        for (i, clock) in file.clocks.iter_mut().enumerate() {
-            let end = start + file.order[start as usize..].partition_point(|&l| file.lines[l as usize].clock as usize == i) as u32;
-            clock.lines = std::mem::replace(&mut start, end)..end;
+        // by clock, and those of a clock in the order of time, in which they mostly are already
+        let mut starts = vec![0u32; file.clocks.len() + 1];
+        for l in &file.lines { starts[l.clock as usize + 1] += 1; }
+        for i in 1..starts.len() { starts[i] += starts[i - 1]; }
+        let mut next = starts.clone();
+        file.order = vec![0; file.lines.len()];
+        for (i, l) in file.lines.iter().enumerate() {
+            let place = &mut next[l.clock as usize];
+            file.order[*place as usize] = i as u32;
+            *place += 1;
+        }
+        for (clock, range) in file.clocks.iter_mut().zip(starts.windows(2)) {
+            clock.lines = range[0]..range[1];
+            file.order[range[0] as usize..range[1] as usize].sort_by_key(|&i| file.lines[i as usize].date.chronological());
         }
         file
     }

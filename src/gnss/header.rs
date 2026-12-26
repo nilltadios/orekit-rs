@@ -316,7 +316,9 @@ pub(super) fn field_real(field: &[u8]) -> Option<f64> {
 
 /// A number as `Double.parseDouble` reads it, except hexadecimal ones: a D may be at the end, but not before an exponent.
 pub(crate) fn as_java(s: &str) -> Option<f64> {
-    if let Some(x) = quick_real(s.as_bytes()).filter(|_| !s.contains('D')) { return Some(x); }
+    // the quick way takes an exponent only at the end, with a sign and two digits
+    let with_d = |s: &[u8]| s.len() > 3 && s[s.len() - 4] == b'D';
+    if let Some(x) = quick_real(s.as_bytes()).filter(|_| !with_d(s.as_bytes())) { return Some(x); }
     let s = s.trim_matches(|c| c <= ' ');
     number(s.strip_suffix('D').filter(|s| s.ends_with(|c: char| c.is_ascii_digit() || c == '.')).unwrap_or(s))
 }

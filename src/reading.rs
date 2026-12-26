@@ -56,6 +56,7 @@ impl Reading {
     pub fn clear(&mut self) { *self = Self { lenient: self.lenient, ..Self::default() }; }
 
     /// Notes a problem; an error if the reading is strict.
+    #[cold]
     pub(crate) fn note(&mut self, line: u32, what: impl Into<Cow<'static, str>>) -> Result<(), Noted> {
         self.problems.push(Problem { line, what: what.into() });
         if self.lenient { Ok(()) } else { Err(Noted) }
