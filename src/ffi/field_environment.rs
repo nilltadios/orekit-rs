@@ -11,7 +11,7 @@ use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{Chain, FieldTransform, FullTransform};
+use crate::frames::{Chain, FieldKinematicTransform, FieldTransform, FullTransform};
 use crate::geoid::Geoid;
 use crate::math::field_line::FieldLine;
 use crate::math::Vector3;
@@ -77,7 +77,9 @@ pub unsafe extern "C" fn orekit_rs_field_environment(ctx: &Context, ephemeris: &
             perhaps(jb2008(&ctx.earth.utc, mjd, [sun_longitude, sun_latitude], &place, &jacchia).map(|d| [d]), &mut r);
             let season = crate::atmosphere::dtm2000::Season::new(*day as i32);
             perhaps(dtm2000(&season, &place, hour_angle, &dtm).map(|d| [d]), &mut r);
-            r.vector(if inertial { field_wind(&turn.kinematic().inverse(), p) } else { field_wind(&Chain::IDENTITY, p) });
+            // without derivatives Orekit inverts the plain change of frame, which has other signs of zero
+            let back = if date.has_zero_field() { FieldKinematicTransform::fixed(&turn.kinematic().plain().inverse()) } else { turn.kinematic().inverse() };
+            r.vector(field_wind(&if inertial { back } else { Chain::IDENTITY }, p));
             let over = geoid.field_geodetic(if inertial { to_earth.position(p) } else { p }, &mut work);
             r.all([over.latitude, over.longitude, over.altitude]);
             r.vector(geoid.field_position(&place, &mut work));

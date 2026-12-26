@@ -131,7 +131,8 @@ pub fn dtm2000<T: Scalar>(season: &super::dtm2000::Season, p: &FieldGeodetic<T>,
     dtm2000::density(season, p, hour_angle, indices)
 }
 
-/// Velocity of the air, which turns with the Earth, at a position in some frame; `from_earth` leads there from the Earth-fixed one.
+/// Velocity of the air, which turns with the Earth, at a position in some frame; `from_earth` leads there from the Earth-fixed one, as a
+/// [`crate::frames::FieldTree`] gives it.
 pub fn field_wind<T: Scalar>(from_earth: &FieldKinematicTransform<T>, p: Triple<T>) -> Triple<T> {
     from_earth.position_velocity(from_earth.at_rest().static_inverse().position(p), Triple::ZERO).1
 }
