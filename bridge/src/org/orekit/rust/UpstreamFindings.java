@@ -5256,7 +5256,7 @@ public final class UpstreamFindings {
         var sight = new FieldTrackingCoordinates<>(Gradient.constant(1, 0), Gradient.constant(1, 0.1), Gradient.constant(1, 1e7));
         var niell = new NiellMappingFunctionModel(utc);
         java.util.function.DoubleFunction<Gradient> at = l -> niell.mappingFactors(sight, new FieldGeodeticPoint<>(new Gradient(l, 1.0), Gradient.constant(1, 0), Gradient.constant(1, 0)), date)[0];
-        System.out.printf("NEW-1 hydrostatic factor of Niell at 0.7 rad of latitude, elevation 0.1 rad: derivative by the latitude %.3e, by differences %.3e%n", at.apply(0.7).getPartialDerivative(0),
+        System.out.printf("F391 hydrostatic factor of Niell at 0.7 rad of latitude, elevation 0.1 rad: derivative by the latitude %.3e, by differences %.3e%n", at.apply(0.7).getPartialDerivative(0),
             (at.apply(0.7001).getValue() - at.apply(0.6999).getValue()) / 2e-4);
         java.util.function.Supplier<ViennaThree> vienna = () -> new ViennaThree(new ConstantViennaAProvider(new ViennaACoefficients(1.2e-3, 5e-4)), new ConstantAzimuthalGradientProvider(null), new CanonicalSaastamoinenModel(), utc);
         java.util.function.BiFunction<ViennaThree, Double, Double> slope = (model, d) ->
@@ -5268,7 +5268,7 @@ public final class UpstreamFindings {
             slope.apply(used, d);
             if (!slope.apply(used, Math.nextUp(d)).equals(slope.apply(vienna.get(), Math.nextUp(d)))) different++;
         }
-        System.out.println("NEW-2 derivatives of the factors of Vienna 3 after a call whose latitude has a derivative smaller by one last digit: " + different + " of 1000 are not those of a new model");
+        System.out.println("F392 derivatives of the factors of Vienna 3 after a call whose latitude has a derivative smaller by one last digit: " + different + " of 1000 are not those of a new model");
     }
 
     /** Parameters, their lists and their sequences. */
