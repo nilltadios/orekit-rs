@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, of attitudes in any frame, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -289,7 +289,7 @@ try Attitude src/math/elliptic.rs "2.0 * complete(self.m) - u" "complete(self.m)
 try Attitude src/attitude/table.rs "t.0 <= date" "t.0 < date"
 try Attitude src/attitude/table.rs "Sample { dt: epoch.since(date), gap, motion }" "Sample { dt: -date.since(epoch) * (1.0 + 1e-15), gap, motion }"
 try Attitude src/ccsds/turn.rs "0.5 * linear_combination([inv, -2.0 * inv * d[0]," "0.5 * linear_combination([inv, -inv * d[0],"
-try Attitude $m "if (p - from).dot(sight) < 0.0 { return None; }" ""
+try Attitude $m "if (p - from).dot(sight) < 0.0 { None } else { Some(p) }" "Some(p)"
 try Attitude src/ellipsoid.rs "if (near - start).abs() < (far - start).abs() { near } else { far }" "far"
 try Attitude src/ellipsoid.rs "let near = if b < 0.0 { (b - s) / a } else { c / (b + s) };" "let near = (b - s) / a;"
 q=src/attitude/sequence.rs
@@ -1265,7 +1265,7 @@ try MovingFrames $m "if t > goal { break; }" "break;"
 try MovingFrames $m "min_by_key(|&k| self.series[k].born)" "max_by_key(|&k| self.series[k].born)"
 try MovingFrames $m "low.max(guess.min(high))" "low"
 try MovingFrames $m "f.acceleration.scale(0.5)" "f.acceleration"
-try MovingFrames $m "f.shifted(date.since(t))" "f.shifted(0.0)"
+try MovingFrames $m "(t.shifted(dt), f.shifted(dt))" "(t.shifted(dt), f.shifted(0.0))"
 try MovingFrames src/frames/transform.rs "0.5 * dt * dt]" "0.5 * dt.abs() * dt]"
 m=src/bodies/frames.rs
 try MovingFrames $m "step: JULIAN_DAY / 24.0" "step: 3601.0"
@@ -2177,7 +2177,7 @@ try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
 try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
 try Effects src/events/flying.rs "facing: None, at: Place" "at: Place"
 try Effects src/events/scene.rs "g.is_nan() && !self.at.p.x.is_nan()" "g.is_nan()"
-try Effects src/events/flying.rs "!scene.attitude.is_defined(p, v)" "false"
+try Effects src/events/flying.rs "scene.attitude.is_defined(p, v)" "true"
 try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
 try Effects src/orbits/orbit.rs "&& Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan()" "&& false"
 s=src/frames/shift.rs
@@ -5125,19 +5125,19 @@ try Guidance $g "(&laws[..], changes.is_empty())" "(&laws[..], false)"
 try Guidance $g "p.0.is_none_or(|d| d <= date)" "p.0.is_none_or(|d| d < date)"
 try Guidance $g "self.0[i - 1].1 = phase; return;" "self.0[i].1 = phase; return;"
 try Guidance $g "date < t.range[0]" "date <= t.range[0]"
-try Guidance $g "Ok((orbit, turn.date.since(date)))" "Ok((orbit, 0.0))"
+try Guidance $g "&mut self.here(world, turn.date, from, Some(turn.earth))" "&mut self.here(world, turn.date, From::Course(course, turn.date), Some(turn.earth))"
 try Guidance $g "let earth = (world.earth)(other);" "let earth = (world.earth)(date);"
 try Guidance $g "(other.date(turn.date), there)" "(turn.date, there)"
 try Guidance $g "(self.plan.laws[now].date(date), attitude)" "(date, attitude)"
 try Guidance $g "if self.forward { [turn.anchor, there] } else { [there, turn.anchor] }" "[turn.anchor, there]"
-try Guidance $g "Ok(law) => law.rotation(date, &mut Here { world, date, orbit: Ok((orbit, 0.0)), earth: None })," "Ok(_) => Some(self.motion(date, orbit, world)?.rotation),"
+try Guidance $g "Ok(law) => law.rotation(date, &mut self.here(world, date, From::Course(course, date), None))," "Ok(_) => Some(self.motion(date, course, world)?.rotation),"
 try Guidance $g "self.plan.changes.get(k).is_none_or(|c| c.turning.is_none()) && self.watching.frozen(k)" "self.watching.frozen(k)"
 try Guidance $g "attitude.shifted(-d).rotation" "attitude.rotation"
-try Guidance $g "self.watching.alone = Some(before.position_alone());" ""
-try Guidance $g "orbit.shifted(-d)" "orbit.shifted(0.0)"
+try Guidance $g "self.watching.alone = Some(alone);" ""
+try Guidance $g "course.passing(-d)" "course.passing(0.0)"
 try Guidance $g " || !self.line.is_law(date, now)" ""
 try Guidance $g "filter(|_| now != next)" "filter(|_| true)"
-try Guidance $g "earth: Some(earth) })?;" "earth: Some(earth) }).unwrap_or(Motion::still(Rotation::IDENTITY));"
+try Guidance $g "&mut self.here(world, other, from, Some(earth)))?;" "&mut self.here(world, other, from, Some(earth))).unwrap_or(Motion::still(Rotation::IDENTITY));"
 try Guidance $g "if range[1].since(range[0]) < change.detector.threshold { return None; }" ""
 try Guidance $g "turning.path.is_some().then_some(there)" "Some(there)"
 try Guidance $g "turning.path.is_some().then_some(there)" "None"
@@ -5145,7 +5145,7 @@ try Guidance $g "self.add(Phase::Law(next), other);" ""
 try Guidance $g "matches!(c.ahead(forward), Some(Duration::Asked(_)))" "false"
 l=src/attitude/law.rs
 try Guidance $l "around.satellite().filter(|s| axes.is_defined(s.position, s.velocity))" "around.satellite()"
-try Guidance $l "rate: offset.apply(axes.rate)," "rate: offset.apply(axes.rate) + Vector3::ZERO,"
+try Guidance $l "rate: offset.apply(self.rate)," "rate: offset.apply(self.rate) + Vector3::ZERO,"
 try Guidance $l "Self::Turning(start, _) => start.shifted(date.since(*start))," ""
 try Guidance $l "Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date))," ""
 try Guidance $l "Self::Towards(target, _) =>" "Self::Towards(target, Yaw::Free) =>"
@@ -5171,7 +5171,7 @@ JAVA_LIMIT=150 try Guidance $m "self.guide.is_some() && self.left_range" "false"
 try Guidance $m "if self.guide.is_some() || self.left_range { return None; }" "if self.left_range { return None; }"
 try Guidance $m " || self.guide.is_some() }" " }"
 try Guidance $m "self.met = met;" ""
-try Guidance $m "Some(slope).filter(|s| known(s))" "None"
+try Guidance $m "Some(slope).filter(|s| !s[0].is_nan())" "None"
 try Guidance $m "self.work.turned = self.guided(y, None," "let slope = self.slope;
             self.work.turned = self.guided(y, Some(&slope),"
 try Guidance src/propagation/maneuvers.rs "(None, _) => work.turned.unwrap_or(Rotation::IDENTITY)" "(None, _) => Rotation::IDENTITY"
@@ -5798,7 +5798,7 @@ try FieldFrame $t "Way::Fixed(change) => L::cut(FieldTransform::fixed(change))" 
 try FieldFrame $t "-> Option<Self> { table.at_rest(date, make) }" "-> Option<Self> { table.at_rest(&date.date.into(), make) }"
 try FieldFrame $t "or_insert_with(|| Rc::new(RefCell::new(new())))" "insert_entry(Rc::new(RefCell::new(new()))).into_mut()"
 i=src/frames/interpolated/field.rs
-try FieldFrame $i "self.kept.neighbors(date.date, make)" "self.kept.neighbors(date.shifted(1e-3).date, make)"
+try FieldFrame $i "self.kept.neighbors(date.date, " "self.kept.neighbors(date.shifted(1e-3).date, "
 try FieldFrame $i "FieldTransform::interpolate(&near, date, self.conditions)" "FieldTransform::interpolate(&near, &date.date.into(), self.conditions)"
 try FieldFrame $i "kept: Kept::new(plain.kept.neighbors, plain.kept.grid) } }
 
@@ -5947,7 +5947,7 @@ try FieldGround $l "self.rotation_at(&moving, [position, velocity, acceleration]
 # places above an ellipsoid
 g=src/ellipsoid/field.rs
 CASES="300 shapes"
-try FieldGround $g "if p.latitude.value() <= FRAC_PI_2 { return p; }" "return p;"
+try FieldGround $g "if p.latitude.value() > FRAC_PI_2 {" "if false {"
 try FieldGround $g "Triple([-(cl * s), -(sl * s), c])" "Triple([-cl * s, -sl * s, (T::ONE - s * s).sqrt()])"
 try FieldGround $g "let n = (-(sp * sp * e2 - 1.0)).sqrt().inverse() * self.radius;" "let n = (-(sp * sp * e2 - 1.0)).sqrt().inverse() * self.radius * 1.0000000000000002;"
 try FieldGround $g "let r = (n + p.altitude) * cp;" "let r = n * cp + p.altitude * cp;"
@@ -6342,4 +6342,74 @@ try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
 try ParametersEstimation $m "d.set(d.value());" ""
 m=src/propagation/mod.rs
 try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some() }" "fn may_refuse(&self) -> bool { false }"
+# attitudes in any frame
+unset CASES
+CASES=400
+try AttitudeFrames src/attitude/framed.rs 'laws.sort_by_key(|l| l.0);' ''
+try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.check(tree),' 'Self::Spinning { base, .. } | Self::Frozen(base) => base.check(tree),'
+try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law.inertial),' ''
+try AttitudeFrames src/attitude/framed.rs 'Self::Turning(_, start, _) => start.shifted(date.since(*start)),' ''
+try AttitudeFrames src/attitude/framed.rs 'Self::Along(frame) => sky.change::<FullTransform>(to, *frame, date)?.turn,' 'Self::Along(frame) => sky.change::<FullTransform>(*frame, to, date)?.inverse().turn,'
+try AttitudeFrames src/attitude/framed.rs 'to, start.shifted(elapsed))?' 'to, date)?'
+try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { axis, .. } if axis.norm() == 0.0 => return None,' ''
+try AttitudeFrames src/attitude/framed.rs 'if to == *frame { motion } else { motion.after(' 'if false { motion } else { motion.after('
+try AttitudeFrames src/attitude/framed.rs 'Relative::ToLocal(inertial, axes) => offset.after(sky.local(*axes, satellite, *inertial, date, to)?)' 'Relative::ToLocal(inertial, axes) => sky.turned(offset.after(sky.local(*axes, satellite, *inertial, date, *inertial)?), *inertial, to, date)?'
+try AttitudeFrames src/attitude/framed.rs '&|date| sky.mark_place(sun, date, *inertial))?;' '&|date| Some(sky.mark(sun, date, *inertial)?.position))?;'
+try AttitudeFrames src/attitude/framed.rs 'Self::Frozen(base) => Motion::still(base.rotation(sky, satellite, date, to)?),' 'Self::Frozen(base) => Motion::still(base.motion(sky, satellite, date, to)?.rotation),'
+try AttitudeFrames src/attitude/framed.rs 'next(motion.shifted(date.since(*start)).rotation, sky.axes(*frame, to, date)?)' 'next(sky.axes(to, *frame, date)?, motion.shifted(date.since(*start)).rotation)'
+try AttitudeFrames src/attitude/framed.rs 'Self::Joined(laws) => return joined(laws, date)?.rotation(sky, satellite, date, to),' 'Self::Joined(laws) => return Some(joined(laws, date)?.motion(sky, satellite, date, to)?.rotation),'
+try AttitudeFrames src/attitude/framed.rs 'let first = laws.first()?.0;' 'let first = date;'
+try AttitudeFrames src/attitude/framed.rs 'Some(rotation.compose(sky.axes(to, own, date)?, Convention::VectorOperator))' 'Some(sky.axes(to, own, date)?.compose(rotation, Convention::FrameTransform))'
+try AttitudeFrames src/attitude/framed/ground.rs 'still(tree, self.inertial())?;' ''
+try AttitudeFrames src/attitude/framed/ground.rs 'match self { Self::Steered { phasing, .. } if Vector3::PLUS_K.cross(*phasing) == Vector3::ZERO => Err(Refused::Phasing), _ => Ok(()) }' 'Ok(())'
+try AttitudeFrames src/attitude/framed/ground.rs 'let to_body = if i == 1 {' 'let to_body = if i == 0 {'
+try AttitudeFrames src/attitude/framed/ground.rs 'if (target - p).norm() == 0.0 { return None; }' ''
+try AttitudeFrames src/attitude/framed/ground.rs 'if s.acceleration == Vector3::ZERO { return' 'if false { return'
+try AttitudeFrames src/attitude/framed/ground.rs 'let sliding = if to == self.body() { target } else {' 'let sliding = if false { target } else {'
+try AttitudeFrames src/attitude/framed/ground.rs 'sky.turned(facing(s, self.target(sky, satellite, date, *inertial)?)?, *inertial, to, date)' 'facing(sky.state(satellite, date, to)?, self.target(sky, satellite, date, to)?)'
+try AttitudeFrames src/attitude/framed/ground.rs 'sky.mark(sun, date, to)?' 'sky.mark(sun, date, self.inertial())?'
+try AttitudeFrames src/attitude/framed/looks.rs '(look.from_ground() || !direction[0].v.is_nan())' '(!direction[0].v.is_nan())'
+try AttitudeFrames src/attitude/framed/looks.rs 'change.static_inverse().vector(' 'change.inverse().vector('
+try AttitudeFrames src/attitude/framed/looks.rs 'sky.turned(motion, self.inertial, to, date)' 'Some(motion)'
+try AttitudeFrames src/attitude/framed/sky.rs 'if from == to { return Some(FieldStaticTransform::IDENTITY); }' ''
+try AttitudeFrames src/attitude/framed/switching.rs 'let there = match slew.seen { Some(motion) => motion, None =>' 'let there = match slew.seen.filter(|_| false) { Some(motion) => motion, None =>'
+try AttitudeFrames src/attitude/framed/switching.rs 'if past == future { return Some(self.change(event.date, past, future)); }' ''
+try AttitudeFrames src/attitude/framed/switching.rs 'if range[1].since(range[0]) < event.threshold { return None; }' ''
+try AttitudeFrames src/attitude/framed/switching.rs 'if date > s.range[1] => s.laws[1],' 'if date >= s.range[1] => s.laws[1],'
+try AttitudeFrames src/attitude/framed/switching.rs '(d1, sky.turned(a1, slew.frame, to, d1)?)' '(d1, sky.turned(a1, slew.frame, to, d0)?)'
+try AttitudeFrames src/attitude/framed/switching.rs 'if self.forward { self.line.after(date, phase, false); } else { self.line.before(date, phase, false); }' 'self.line.after(date, phase, false);'
+try AttitudeFrames src/ellipsoid/field.rs 'if p.latitude.value() > FRAC_PI_2 {' 'if !(p.latitude.value() <= FRAC_PI_2) {'
+try AttitudeFrames src/gnss/attitude.rs 'Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))' 'Some(0.5 * PI - (self.sun)(self.date)?.angle(p.cross(v)))'
+# a direction that is not a number, and samples of samples that have rounded dates
+CASES="210 seed=11"
+try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'
+CASES="300 seed=11"
+try AttitudeFrames src/frames/interpolated.rs '(t.shifted(dt), f.shifted(dt))' '(date, f.shifted(dt))'
+# propagations with such attitudes: the numbers are those of cases, the series, and the kind, which is 3 for one law that may remember, 5 for impulses at events, 6 without a central body and 7 for analytical propagation
+CASES="1000 0 0"
+try AttitudeFlights src/propagation/mod.rs 'self.attitude(date, y, Some(&slope)).is_none(); }' 'false; }'
+try AttitudeFlights src/propagation/ode.rs 'problem.begins(t, &y, &slope, true);' ''
+CASES="500 0 3"
+try AttitudeFlights src/propagation/mod.rs 'Some(Some(Some(q))) => self.met = q,' 'Some(Some(Some(_))) => {}'
+try AttitudeFlights src/propagation/mod.rs 'let q = self.guided(y, None, |guide' 'let slope = self.slope; let q = self.guided(y, Some(&slope), |guide'
+try AttitudeFlights src/propagation/mod.rs 'force.acceleration(turned.as_ref().unwrap_or(&s), &ground' 'force.acceleration(&s, &ground'
+try AttitudeFlights src/propagation/ode.rs 'problem.begins(0.0, y0, &first, false);' ''
+try AttitudeFlights src/propagation/mod.rs '(0..detectors + usize::from(listens))' '(0..detectors)'
+try AttitudeFlights src/propagation/mod.rs 'if self.remembers() && !self.turn_any(' 'if false && !self.turn_any('
+try AttitudeFlights src/propagation/mod.rs 'if self.remembers() && !o.slope[0].is_nan()' 'if false'
+try AttitudeFlights src/propagation/mod.rs '(more.burns() || self.remembers())' 'more.burns()'
+try AttitudeFlights src/propagation/mod.rs 'self.left_range |= self.tell(Some(index), self.start.shifted(t), y, &slope()).is_none();' 'self.tell(Some(index), self.start.shifted(t), y, &slope());'
+try AttitudeFlights src/attitude/guidance.rs 'sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || ' ''
+try AttitudeFlights src/attitude/guidance.rs ' || plan.all().any(Law::remembers)' ''
+CASES="600 0 6"
+try AttitudeFlights src/propagation/free.rs 'if motion.guide.is_some() && free.stop.is_some() { motion.guided_from += 1; }' ''
+try AttitudeFlights src/propagation/mod.rs 'acceleration: slope.map_or(Vector3::ZERO,' 'acceleration: slope.map_or(Vector3::PLUS_I,'
+try AttitudeFlights src/attitude/guidance.rs 'Self::Straight(s) => Box::new(Mover { frame, path: move |date: Epoch| s.after(date.since(start)).parts() }),' 'Self::Straight(s) => Box::new(Mover { frame, path: move |_: Epoch| s.parts() }),'
+CASES="600 0 7"
+try AttitudeFlights src/events/flying.rs 'dates.dedup();' ''
+try AttitudeFlights src/events/flying.rs 'fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }' 'fn moves_whole(&self) -> bool { true }'
+try AttitudeFlights src/events/flying.rs '(i + 1, l.clone())' '(*i, l.clone())'
+try AttitudeFlights src/events/flying.rs 'Detector { response: Response::Restart, ..corners(&dates).ok_or(start)? }' 'corners(&dates).ok_or(start)?'
+try AttitudeFlights src/events/flying.rs '&on_orbit(f.frame, old.orbit, old.date), old.date, f.frame' '&on_orbit(f.frame, old.orbit.shifted(1e-3)?, old.date), old.date, f.frame'
+unset CASES
 exit $missed
