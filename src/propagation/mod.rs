@@ -557,6 +557,12 @@ impl observed::Host<7> for Motion<'_, '_> {
         for w in self.watchers.iter_mut().flatten() { w.restart(); }
         if let Some(g) = &mut self.guide { g.watching.restart(); }
     }
+    fn gives_state(&self, event: usize) -> bool {
+        self.turning(event).is_none() && match self.watched(event) {
+            Err(event) => matches!(self.source(event), Source::Impulse(..)),
+            Ok(k) => self.forces.maneuvers.is_some_and(|m| m.prompted(k).is_some()),
+        }
+    }
 }
 
 /// Where an event comes from.
