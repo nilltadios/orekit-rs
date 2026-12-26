@@ -140,6 +140,8 @@ impl Orbit {
     /// The orbit through a position and velocity with an acceleration, which if zero stands for the attraction of the
     /// central body. The kind of angle is the one Orekit then uses, whatever `variables` says.
     pub fn from_motion(variables: Variables, p: Vector3, v: Vector3, a: Vector3, mu: f64) -> Option<Self> {
+        // Orekit cannot find a direction from the center itself
+        if p == Vector3::ZERO && !(a.scale(p.norm_sq()).norm() < mu * 1e-9) { return None; }
         let forced = is_forced(p, a, mu);
         Self::through(variables, p, v, if a.norm_sq() == 0.0 { central(p, mu) } else { a }, forced, mu)
     }
