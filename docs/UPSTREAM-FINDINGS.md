@@ -1645,6 +1645,8 @@ propagator without derivatives does the same. In the port the central body no lo
 
 **NEW-13. After a failure attitudes have no spin until the next derivatives are computed.** `FieldAbstractIntegratedPropagator` gives its mapper the attitude law without rates while it makes the state for the derivatives, or for a detector that needs only the main variables, and the full law afterwards, but not in a `finally` block. If the state cannot be made, for example because the attitude law throws an exception, the law without rates stays. The next propagation tells the forces and equations a start without spin, and the ephemeris of the failed propagation has no spin at any date. `setAttitudeProvider` ends it. `AbstractIntegratedPropagator` is written the same way. The port copies it for numbers with derivatives.
 
+**NEW-14. The ephemeris of a propagation gets the dates of the next one if that fails at once.** `getGeneratedEphemeris` takes the steps from the last propagation that got as far as its first state, but the date from which their times count, and the frame, from the mapper, which `integrateDynamics` replaces before anything can fail. If the next propagation fails at its start, for example because the attitude law throws an exception there, the ephemeris still has the motion of the one before, but from the end of that one on instead of from its start. The port copies it.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

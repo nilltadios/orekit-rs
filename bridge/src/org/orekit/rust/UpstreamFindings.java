@@ -5331,6 +5331,18 @@ public final class UpstreamFindings {
         broken[0] = false;
         failing.propagate(later);
         System.out.println("NEW-13 spin that an equation is told at the start of a propagation that fails, and of the next one: " + spins + " rad/s; in the ephemeris of the first " + spin + " rad/s");
+        // from 0 to 60 s, and then a propagation that fails at its start
+        var early = integrated(zero.add(mu));
+        early.setAttitudeProvider(law);
+        var whole = early.getEphemerisGenerator();
+        early.propagate(later);
+        double right = whole.getGeneratedEphemeris().getMinDate().durationFrom(start).getReal(), there0 = whole.getGeneratedEphemeris().propagate(start).getPosition().getY().getReal();
+        broken[0] = true;
+        try { early.propagate(start.shiftedBy(200.0)); } catch (org.orekit.errors.OrekitException e) { way = e.getMessage(); }
+        broken[0] = false;
+        var moved = whole.getGeneratedEphemeris();
+        double y0 = moved.propagate(moved.getMinDate()).getPosition().getY().getReal();
+        System.out.println("NEW-14 an ephemeris begins " + right + " s after the start of the propagation with y = " + there0 + " m, after another one that failed at once " + moved.getMinDate().durationFrom(start).getReal() + " s after it with y = " + y0 + " m");
     }
 
     static void fieldSpacecraftStates() {
