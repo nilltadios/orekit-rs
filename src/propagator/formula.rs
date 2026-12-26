@@ -74,6 +74,8 @@ pub trait Formula: Send {
     fn start(&self) -> Epoch;
     /// The satellite at a date, in the frame of the propagator.
     fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut Self::Memory) -> Result<Point, Error>;
+    /// Adds numbers to a state that this gave, after all others and in place of those with the same names.
+    fn also(&self, _state: &mut State, _memory: &mut Self::Memory) -> Result<(), Error> { Ok(()) }
     /// Which of several states at a date a question now gives, if that depends on the questions before. It counts as one of them.
     fn asked(&self, _date: Epoch, _memory: &mut Self::Memory) -> Option<usize> { None }
     /// The memory right after that question.
@@ -131,10 +133,11 @@ impl<'a, F: Formula> Analytical<'a, F> {
     pub(super) fn with(common: Common<'a>, formula: F, data: &Numbers) -> Result<Self, Error> {
         let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new() };
         let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or(Error::NoState)?, None => new.plain(new.formula.start())? };
-        for (name, values) in data.others(&new.common.provided) { first.data.put(name.clone(), values); }
+        for (name, values) in new.common.others(data).map(|(n, v)| (n.clone(), v.to_vec())).collect::<Vec<_>>() { first.data.put(name, values); }
         new.common.set(first);
         new.common.begin();
-        let all = new.common.initial()?;
+        let mut all = new.common.initial()?;
+        new.also(&mut all)?;
         new.common.set(all);
         Ok(new)
     }
@@ -179,7 +182,18 @@ impl<'a, F: Formula> Analytical<'a, F> {
             let first = self.original.as_deref().or((!self.bare).then_some(&self.common));
             if let Some(first) = first.filter(|c| !c.provided.is_empty()) { state.mass = first.initial()?.mass; }
         }
-        self.common.complete(state)
+        let mut state = self.common.complete(state)?;
+        self.also(&mut state)?;
+        Ok(state)
+    }
+
+    /// Adds the numbers that the formula has beside the motion.
+    fn also(&self, state: &mut State) -> Result<(), Error> {
+        if self.bare { return Ok(()); }
+        let mut memory = self.memory.take();
+        let done = self.formula.also(state, &mut memory);
+        self.memory.set(memory);
+        done
     }
 
     /// The state at a date with the numbers of the formula alone.

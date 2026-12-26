@@ -131,6 +131,8 @@ public final class PropagatorParity {
         boolean bare;
         /** How far the dates go. */
         double span;
+        /** The names of the numbers that are integrated beside the motion, and how many there are of each. */
+        final Map<String, Integer> beside = new LinkedHashMap<>();
         final Kind kind;
         Script(World world, SplittableRandom r, Kind kind) { this.world = world; this.r = r; this.kind = kind; stays = r.nextInt(4) == 0; }
 
@@ -145,8 +147,10 @@ public final class PropagatorParity {
         /** Whether the averaged gravity was asked for coefficients that it had not made ready, or an ellipsoid for its limb where there is none. */
         static boolean beyond(RuntimeException e) {
             String where = e.getStackTrace()[0].getClassName();
-            return where.contains(".DSSTTesseral") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid");
+            return where.contains(".DSSTTesseral") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid") || PropagatorEquationsParity.short_(e);
         }
+        /** Whether something is integrated beside the motion, for which both sides need whole states at every point. */
+        boolean laden() { return p instanceof AbstractIntegratedPropagator a && !a.getAdditionalDerivativesProviders().isEmpty(); }
 
         /** Calls that failed, and events that handlers heard of. */
         long refused, events;
@@ -166,7 +170,7 @@ public final class PropagatorParity {
                 boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
                     && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
                 // the same for a law that ends inside of a step that is not taken
-                stopped |= unneeded && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
+                stopped |= unneeded && !laden() && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
         }
@@ -381,7 +385,8 @@ public final class PropagatorParity {
             }
         }
         int changes = r.nextInt(5);
-        code.add(changes);
+        List<String> beside = new ArrayList<>(s.beside.keySet());
+        code.add(changes + beside.size());
         for (int i = 0; i < changes; i++) {
             UnaryOperator<SpacecraftState> before = java;
             int k = r.nextInt(5);
@@ -414,6 +419,14 @@ public final class PropagatorParity {
                 }
             }
             java = x -> { SpacecraftState b = before.apply(x); return b == null ? null : then.apply(b); };
+        }
+        for (String name : beside) {
+            UnaryOperator<SpacecraftState> before = java;
+            // seldom too many or too few
+            double[] v = r.doubles(Math.max(0, s.beside.get(name) + (r.nextInt(12) == 0 ? r.nextInt(-1, 2) : 0)), -1, 1).toArray();
+            code.addAll(List.of(2, name.chars().boxed().toList(), DoubleStream.of(v).boxed().toList()));
+            java = x -> { SpacecraftState b = before.apply(x); return b == null ? null : b.addAdditionalData(name, v); };
+            what.append(", ").append(v.length).append(" for ").append(name);
         }
         return new Start(what.toString(), RustEvents.code(code.toArray()), java);
     }
@@ -737,8 +750,8 @@ public final class PropagatorParity {
         };
     }
 
-    /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, or many propagations to measure the time. */
-    enum Focus { CALLS, STEPS, EVENTS, DATA, SPEED }
+    /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, numbers integrated beside the motion with all of these, or many propagations to measure the time. */
+    enum Focus { CALLS, STEPS, EVENTS, DATA, EQUATIONS, SPEED }
 
     static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, boolean returns, Focus focus, Count n) throws Exception {
         Script s = new Script(w, r, kind);
@@ -747,11 +760,14 @@ public final class PropagatorParity {
         try (Arena arena = Arena.ofConfined()) {
             AbsoluteDate at = make(s, kind, message, arena, open, i), last = at;
             double span = s.span;
-            int orders = focus == Focus.SPEED ? kind.integrates() ? 3 : 2000 : r.nextInt(1, focus == Focus.CALLS || focus == Focus.DATA ? 12 : 6), added[] = new int[1];
-            s.data = focus == Focus.DATA;
+            int orders = focus == Focus.SPEED ? kind.integrates() ? 3 : 2000 : r.nextInt(1, focus == Focus.CALLS || focus == Focus.DATA || focus == Focus.EQUATIONS ? 12 : 6), added[] = new int[1];
+            s.data = focus == Focus.DATA || focus == Focus.EQUATIONS;
             var hearing = focus == Focus.EVENTS || s.data ? new PropagatorEventParity.Hearing(s, arena, open) : null;
             var company = new StepHandlerParity.Company(s.log);
-            for (int k = 0; k < orders; k++) switch (switch (focus) { case SPEED -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
+            for (int k = 0; k < orders; k++) switch (switch (focus) { case SPEED -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16));
+                case EQUATIONS -> k == 0 ? 22 : List.of(22, 23, 20, 21, 0, 0, 4, 6, 8, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
+                case 22 -> { PropagatorEquationsParity.integrate(s, last, span); s.reset(start(s, kind, last, k == 0 || r.nextBoolean())); if (r.nextInt(4) == 0) PropagatorDataParity.provide(s, last, span); }
+                case 23 -> { s.keep(last = date(r, last, span)); PropagatorEquationsParity.integrate(s, last, span); s.ephemeris(); }
                 case 20 -> PropagatorDataParity.provide(s, last, span);
                 case 21 -> PropagatorDataParity.withdraw(s);
                 case 19 -> {
@@ -818,6 +834,7 @@ public final class PropagatorParity {
                 // these tables of Hipparchus break if several threads fill them, see F93
                 for (int v = 0; v <= 40; v++) for (int k = 0; k <= 40; k++) PolynomialsUtils.createJacobiPolynomial(1, v, k);
                 for (Kind kind : Kind.values()) {
+                    if (focus == Focus.EQUATIONS && !kind.integrates()) continue;
                     if (args.length > 2 && Arrays.stream(args[2].split(",")).noneMatch(kind.name()::startsWith)) continue;
                     Count n = new Count();
                     // these come from one common source of random numbers

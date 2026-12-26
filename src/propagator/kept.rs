@@ -1,13 +1,13 @@
 //! Motion that is stored: what an integrated propagation leaves behind, tables, and several of them joined or corrected.
 use super::common::Common;
 use super::formula::{Analytical, Formula, Point};
-use super::{Bounded, Error, Numbers, Path, World};
+use super::{Bounded, Error, Numbers, Path, State, World};
 use crate::attitude::{self, Law};
 use crate::frames::Frame;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
 use crate::dsst::Slots;
-use crate::propagation::{Recording, Variables};
+use crate::propagation::{observed::{Landed, Stowed}, Recording, Variables};
 use crate::stored::Stored;
 use crate::time::Epoch;
 use std::sync::Arc;
@@ -35,7 +35,11 @@ pub struct Kept<'a> {
     /// What makes osculating elements of mean ones.
     short: Option<Arc<Slots<'a>>>,
     /// Numbers that nothing computed, which are in all its states until something computes others.
-    data: Numbers }
+    data: Numbers,
+    /// How many numbers were integrated beside the motion, and the steps with them.
+    beside: Option<(usize, Arc<dyn Stowed>)>,
+    /// The names under which these are shown, and how many numbers each has.
+    names: Vec<(Arc<str>, usize)> }
 
 impl<'a> Kept<'a> {
     /// From the start to the time `t` after it, which is the date `end` unless something ended it before.
@@ -43,16 +47,18 @@ impl<'a> Kept<'a> {
         let last = if end.since(start) == t { end } else { start.shifted(t) };
         let span = if t < 0.0 { [last, start] } else { [start, last] };
         recording.ready(span[0].since(start), t);
-        Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new), data: Numbers::default() }
+        Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new), data: Numbers::default(), beside: None, names: Vec::new() }
     }
+    /// With what was integrated beside the motion.
+    pub(super) fn with(self, landed: Landed) -> Self { Self { beside: landed.steps.map(|steps| (landed.x[0].len(), steps)), ..self } }
 }
 
-/// Position, velocity and mass, or elements, as they are integrated, with what they are about.
-pub(super) fn path(about: Option<(Variables, f64)>, y: &[f64; 7], slope: &[f64; 7]) -> Option<Path> {
+/// Position, velocity and mass, or elements, as they are integrated, with what they are about. Without rates a satellite moves as if the central body alone acted.
+pub(super) fn path(about: Option<(Variables, f64)>, y: &[f64; 7], slope: Option<&[f64; 7]>) -> Option<Path> {
     let first = |x: &[f64; 7]| std::array::from_fn(|i| x[i]);
     Some(match about {
-        Some((variables, mu)) => Path::Orbit(Orbit::with_rates(variables, first(y), first(slope), mu)?),
-        None => Path::Free(attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::new(slope[3], slope[4], slope[5]) }),
+        Some((variables, mu)) => Path::Orbit(match slope { Some(slope) => Orbit::with_rates(variables, first(y), first(slope), mu), None => Orbit::new(variables, first(y), mu) }?),
+        None => Path::Free(attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: slope.map_or(Vector3::ZERO, |s| Vector3::new(s[3], s[4], s[5])) }),
     })
 }
 
@@ -63,18 +69,41 @@ impl Formula for Kept<'_> {
     fn start(&self) -> Epoch { self.span[0] }
     fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }
     fn after(place: usize) -> Option<usize> { Some(place) }
+    /// As in Orekit, equations that came after the propagation have zeros as far as they begin inside or right at the end of the row, and there is no state if one begins beyond it.
+    fn also(&self, state: &mut State, near: &mut Option<usize>) -> Result<(), Error> {
+        if self.names.is_empty() { return Ok(()); }
+        let (count, both) = self.beside(state.date, near).ok_or(Error::Outside(state.date))?;
+        let mut from = 0;
+        for (name, dimension) in &self.names {
+            if from > count { return Err(Error::Numbers((**name).into())); }
+            let [x, rates] = both.each_ref().map(|all| (from..from + dimension).map(|i| all.get(i).copied().unwrap_or(0.0)).collect::<Vec<_>>());
+            state.data.put(name.clone(), x);
+            state.rates.put(name.clone(), rates);
+            from += dimension;
+        }
+        Ok(())
+    }
     fn reaches(&self, date: Epoch) -> bool { self.span[0] <= date && date <= self.span[1] || self.recording.reaches(date.since(self.start)) }
     fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
         if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
         let y = match &self.short {
             // there must be a mean orbit too
-            Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?,
+            Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?,
             None => y,
         };
         if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
-        let path = path(self.about, &y, &slope).ok_or(Error::Model(date))?;
+        let path = path(self.about, &y, Some(&slope)).ok_or(Error::Model(date))?;
         Ok(Point { mass_rate: slope[6], facing: Some(path.alone().ok_or(Error::Model(date))?), data: self.data.clone(), ..Point::new(path, y[6]) })
+    }
+}
+
+impl Kept<'_> {
+    /// The numbers beside the motion and their rates.
+    fn beside(&self, date: Epoch, near: &mut Option<usize>) -> Option<(usize, [Vec<f64>; 2])> {
+        let (count, steps) = self.beside.as_ref()?;
+        let t = date.since(self.start);
+        Some((*count, steps.at(self.recording.step_of(self.recording.asked(t, near)?), t)))
     }
 }
 
@@ -82,8 +111,10 @@ impl Limited for Kept<'_> { fn span(&self) -> [Epoch; 2] { self.span } }
 
 impl<'a> Analytical<'a, Kept<'a>> {
     pub(super) fn kept(common: &Common<'a>, mut kept: Kept<'a>, data: &Numbers) -> Result<Self, Error> {
-        for (name, values) in data.others(&common.provided) { kept.data.put(name.clone(), values); }
-        Self::with(common.anew(None), kept, data)
+        for (name, values) in common.others(data) { kept.data.put(name.clone(), values); }
+        kept.names = common.integrated.iter().map(|e| (e.name().into(), e.dimension())).collect();
+        let data = kept.data.clone();
+        Self::with(common.anew(None), kept, &data)
     }
 }
 

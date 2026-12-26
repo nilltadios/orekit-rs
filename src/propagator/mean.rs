@@ -1,5 +1,5 @@
 //! Propagation of mean elements (`DSSTPropagator`).
-use super::integrated::{state, Arrived, Dynamics, Integrated, Leg};
+use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
 use super::kept::Kept;
 use super::{Error, State, World};
 use crate::attitude::Law;
@@ -34,11 +34,11 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
         let about = Some((ELEMENTS, self.forces.mu));
-        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned| state(common, about, date, y, slope, turned);
+        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned, beside: [&[f64]; 2]| state(common, about, date, y, slope, turned, beside);
         let osculating = [self.given, self.wanted].map(|k| k == Kind::Osculating);
         let way = Way { forces: self.forces, averaged: &mut self.equations, from: from.date, target, steps: &self.steps, osculating, keep };
-        let (t, last, all) = travel(way, from.orbit().ok_or(Error::Path)?, from.mass, &see, handler, watch)?;
-        Ok((last, all.map(|(r, short)| Kept::new(from.date, t, target, about, r, short))))
+        let (t, last, all, landed) = with_equations(common, about, &from, |freight| travel(way, from.orbit().ok_or(Error::Path)?, from.mass, freight, &see, handler, watch))?;
+        Ok((last, all.map(|(r, short)| Kept::new(from.date, t, target, about, r, short).with(landed))))
     }
 
     fn arrived(&mut self) { self.given = self.wanted; }

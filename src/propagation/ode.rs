@@ -113,6 +113,11 @@ impl<const N: usize> Step<N> {
     }
     /// The slopes at the start and at the end.
     pub(crate) fn slopes(&self) -> [[f64; N]; 2] { [self.k[0], self.k[12]] }
+    /// The step of the first numbers alone, prepared if this one is.
+    pub(crate) fn of_first<const K: usize>(&self) -> Step<K> {
+        let first = |y: &[f64; N]| std::array::from_fn(|i| y[i]);
+        Step { t0: self.t0, t1: self.t1, y0: first(&self.y0), y1: first(&self.y1), h: self.h, k: self.k.each_ref().map(first), dense: self.dense, classical: self.classical }
+    }
     fn end_slope(&mut self, problem: &mut impl Problem<N>) {
         self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
         self.dense = false;
@@ -125,6 +130,8 @@ impl<const N: usize> Step<N> {
     }
     /// Whether the step is too short to interpolate.
     pub(crate) fn is_point(&self) -> bool { (self.t1 - self.t0).abs() <= self.t1.abs().next_up() - self.t1.abs() }
+    /// State in a step that is prepared or too short to interpolate, also a little beyond it.
+    pub(crate) fn kept(&self, t: f64) -> [f64; N] { if self.is_point() { self.y1 } else { self.inside(t).1 } }
     /// The same once the step is prepared, also a little beyond it.
     pub(crate) fn inside(&self, t: f64) -> At<N> {
         let length = self.t1 - self.t0;
@@ -225,8 +232,10 @@ impl<const N: usize> Recording<N> {
     pub fn at(&self, t: f64) -> Option<([f64; N], [f64; N])> { Some(self.of(self.find(t)?, t)) }
     fn of(&self, piece: usize, t: f64) -> ([f64; N], [f64; N]) {
         let step = &self.steps[self.pieces[piece].2];
-        (if step.is_point() { step.y1 } else { step.inside(t).1 }, step.rates(t))
+        (step.kept(t), step.rates(t))
     }
+    /// The number of the step that a piece belongs to.
+    pub(crate) fn step_of(&self, piece: usize) -> usize { self.pieces[piece].2 }
     /// Whether a time next to the ends can be extrapolated. A step without length has only the state at its end; Orekit's propagator fails there or never returns.
     pub(crate) fn reaches(&self, t: f64) -> bool { self.find(t).is_some_and(|i| { let step = &self.steps[self.pieces[i].2]; !step.is_point() || t == step.t1 }) }
     /// The same if the search was somewhere else before, as in Orekit after each question.
@@ -354,7 +363,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 step.prepare(&mut problem);
             }
             // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
-            let lost = every_point && step.k[12..].iter().flatten().any(|r| !r.is_finite());
+            let lost = every_point && step.k[12..].iter().flat_map(|k| &k[..P::CONTROLLED]).any(|r| !r.is_finite());
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
@@ -409,6 +418,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
         (step.t1, step.y1) = (step.t0 + step.h, y1);
         if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
         step.k[12] = problem.slope(step.t1, &y1);
+        if problem.is_lost() { return Err(Failure::NotANumber(step.t1)); }
         let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, &mut events, started, &mut occurred)?;
         started = true;
         problem.accepted(&mut step);

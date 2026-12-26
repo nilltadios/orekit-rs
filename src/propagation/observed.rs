@@ -1,4 +1,7 @@
 //! Handlers of steps beside an integration, which see its steps as Orekit shows them (`AbstractIntegratedPropagator`).
+mod load;
+pub(crate) use load::{carry, Freight, Laden, Landed, Load, Stowed};
+
 use super::{integrate, integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Step, Steps, Variables};
 use crate::attitude::Guidance;
 use crate::events::Scene;
@@ -111,7 +114,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         if self.failed.is_some() { return [f64::NAN; N]; }
         let slope = self.inner.slope(t, y);
         // nothing begins where the forces fail at once
-        if !std::mem::replace(&mut self.begun, true) && !slope.iter().any(|x| x.is_nan()) {
+        if !std::mem::replace(&mut self.begun, true) && !slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) {
             let target = self.start.shifted(self.end);
             let begun = (self.show)(t, y, &slope, Turned::Whole).and_then(|first| {
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
@@ -196,6 +199,9 @@ impl<P: Problem<N>, const N: usize> propagator::Step for Look<'_, '_, P, N> {
     }
 }
 
+/// The motion, which comes first.
+fn first<const N: usize>(y: &[f64; N]) -> &super::State { y.first_chunk().expect("the motion comes first") }
+
 /// A handler of nothing.
 struct Silent;
 impl StepHandler for Silent { fn step(&mut self, _: &dyn propagator::Step) -> Result<(), Error> { Ok(()) } }
@@ -226,14 +232,14 @@ impl<const N: usize> Pace<'_, N> {
     }
 }
 
-/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, how to show its states, a handler, detectors, and whether all steps are kept.
-pub(crate) struct Beside<'a, 'x, 'h, 'c> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub show: &'x Shown<'x, 7>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool }
+/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, how to show its states, a handler, detectors, whether all steps are kept, and numbers beside the motion.
+pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>> }
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, steps: &Steps<7>, beside: Beside<'a, '_, '_, '_>)
-    -> Result<(Outcome<7>, Option<Recording<7>>), Error> {
-    let Beside { laws, show, handler, watch, keep } = beside;
+pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, steps: &Steps<7>, beside: Beside<'a, '_, '_, '_, '_>)
+    -> Result<(Outcome<7>, Option<Recording<7>>, Landed), Error> {
+    let Beside { laws, show, handler, watch, keep, freight } = beside;
     let mut motion = match free {
         Some(free) => Motion::free(free, start, end >= 0.0, y, None),
         None => Motion::guided_by(laws, forces, variables, start, end >= 0.0, None).map(|mut m| { m.begin(y); m }),
@@ -241,7 +247,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(Failure::Singular.into()); }
     motion.recording = keep.then(Recording::default);
-    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::Free(steps), Motion::lost)?;
+    let (outcome, motion, landed) = carry(motion, freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, Motion::lost)?;
     if motion.lost() { return Err(Failure::Singular.into()); }
-    Ok((outcome?, motion.recording))
+    Ok((outcome?, motion.recording, landed))
 }

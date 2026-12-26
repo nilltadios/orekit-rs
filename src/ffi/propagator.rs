@@ -47,6 +47,7 @@ impl Log {
             self.numbers(values);
         }
     }
+    fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().iter().map(|e| e.name())) { self.put(name.bytes().map(i64::from)); } }
     fn state(&self, s: &State) {
         self.date(s.date);
         match &s.path {
@@ -141,6 +142,33 @@ impl Provider for Extra {
             2 => s.attitude.to_array().to_vec(),
             3 => if s.date > self.from { return Err(Error::Handler("enough".into())) } else { vec![self.x] },
             _ => vec![s.velocity().norm()],
+        })
+    }
+}
+
+/// Equations of several kinds for numbers beside the motion: from the state, from the numbers themselves or others, from the rates of others, with something for the motion too, failing from a date on, or with
+/// rates of the wrong length.
+struct Rated { log: Log, k: i64, what: i64, name: String, need: String, count: usize, x: f64, from: Epoch }
+
+impl Equations for Rated {
+    fn name(&self) -> &str { &self.name }
+    fn dimension(&self) -> usize { self.count }
+    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { self.log.mark(9000 + self.k); self.log.state(initial); self.log.date(target); Ok(()) }
+    fn waits(&self, s: &State) -> bool { match self.what { 2 => s.rates.get(&self.need).is_none(), 4 => s.data.get(&self.need).is_none(), 6 => s.date <= self.from, _ => false } }
+    fn rates(&self, s: &State) -> Result<Rates, Error> {
+        let Self { x, count, .. } = *self;
+        let some = |all: &[f64]| (0..count).map(|i| x * all.get(i).copied().unwrap_or(i as f64)).collect::<Vec<_>>();
+        let own = |s: &State| s.data.get(&self.name).map(some).ok_or(Error::NoState);
+        Ok(match self.what {
+            0 => { let m = s.motion().ok_or(Error::NoState)?; some(&[m.position.norm(), s.mass, m.velocity.x, m.acceleration.z, s.mass_rate]).into() }
+            1 => own(s)?.into(),
+            2 => some(s.rates.get(&self.need).ok_or(Error::NoState)?).into(),
+            3 => if s.date > self.from { return Err(Error::Handler("enough".into())) } else { own(s)?.into() },
+            4 => some(s.data.get(&self.need).ok_or(Error::NoState)?).into(),
+            5 | 6 => Rates { own: some(&s.attitude.to_array()), motion: [1e-3, 1e-9, -1e-9, 1e-9, 1e-9, -1e-9, 1e-3].iter().take(self.k as usize % 8).map(|size| x * size).collect() },
+            7 => vec![x; count + 1].into(),
+            8 => vec![x; count - 1].into(),
+            _ => Rates { own: vec![x; count], motion: vec![0.0; 8] },
         })
     }
 }
@@ -392,6 +420,11 @@ impl<'a> Orders<'a> {
         let (x, from) = (self.c.double()?, self.c.date()?);
         Some(if what == 5 { Provided::Change(Arc::new(move |s| changed(s, x))) } else { Provided::numbers(Extra { log: log.clone(), k, what, name, need, x, from }) })
     }
+    fn equations(&mut self, log: &Log, k: i64) -> Option<Rated> {
+        let what = self.c.int()?;
+        let [name, need] = [self.name()?, self.name()?];
+        Some(Rated { log: log.clone(), k, what, name, need, count: self.size()?, x: self.c.double()?, from: self.c.date()? })
+    }
     fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
 
     fn change(&mut self) -> Option<Change> {
@@ -430,7 +463,9 @@ impl<'a> Orders<'a> {
                     }
                 }
                 // something more for each state from now on, or less
-                12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); for one in p.provided() { log.put(one.name().bytes().map(i64::from)); } }
+                12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); log.names(&*p); }
+                // the same for what is integrated
+                14 => { let new = self.equations(log, extras)?; extras += 1; log.mark(if p.integrate(Arc::new(new)).is_ok() { 1 } else { -1 }); log.names(&*p); }
                 13 => p.withdraw(&self.name()?),
                 // keeps the way for that
                 9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); latest = log.result(r).or(latest); }

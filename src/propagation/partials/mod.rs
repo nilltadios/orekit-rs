@@ -477,7 +477,7 @@ fn with_derivatives<const N: usize>(state: &State, matrix: &Matrix6) -> [f64; N]
 }
 
 /// The derivatives have no tolerances.
-fn widened<const N: usize>(steps: &Steps<7>) -> Steps<N> {
+pub(super) fn widened<const N: usize>(steps: &Steps<7>) -> Steps<N> {
     let mut limits = Steps { min: steps.min, max: steps.max, absolute: [0.0; N], relative: [0.0; N] };
     limits.absolute[..7].copy_from_slice(&steps.absolute);
     limits.relative[..7].copy_from_slice(&steps.relative);

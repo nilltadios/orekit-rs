@@ -1,6 +1,7 @@
 //! What all propagators keep, as `AbstractPropagator` does.
+use super::equations::{places, Equations};
 use super::provided::{fill, Provided};
-use super::{Error, Path, State, World};
+use super::{Error, Numbers, Path, State, World};
 use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
@@ -22,12 +23,14 @@ pub(super) struct Common<'a> {
     kept: RefCell<Vec<(Arc<str>, Spans<Vec<f64>>)>>,
     /// What is computed for each state.
     pub provided: Vec<Provided<'a>>,
+    /// What is integrated beside the motion.
+    pub integrated: Vec<Arc<dyn Equations + 'a>>,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new() } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), integrated: Vec::new() } }
 
-    /// The same frame, law and computed numbers from this state on, without the numbers that are kept.
+    /// The same frame, law and computed numbers from this state on, without the numbers that are kept and those that are integrated.
     pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), ..Self::new(self.world, self.frame, self.law.clone()) } }
 
     /// States must be in the frame of the propagator.
@@ -43,10 +46,21 @@ impl<'a> Common<'a> {
 
     /// Another name for something that is computed.
     pub fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> {
-        if self.provided.iter().any(|p| p.name() == new.name()) { return Err(Error::Name(new.name().into())); }
+        self.free(new.name())?;
         self.provided.push(new);
         Ok(())
     }
+    /// Another name for something that is integrated.
+    pub fn integrate(&mut self, new: Arc<dyn Equations + 'a>) -> Result<(), Error> {
+        self.free(new.name())?;
+        self.integrated.push(new);
+        Ok(())
+    }
+    /// Whether a name can be used.
+    fn free(&self, name: &str) -> Result<(), Error> { if self.manages(name) { Err(Error::Name(name.into())) } else { Ok(()) } }
+    fn manages(&self, name: &str) -> bool { self.provided.iter().any(|p| p.name() == name) || self.integrated.iter().any(|e| e.name() == name) }
+    /// The numbers that are neither computed nor integrated.
+    pub fn others<'x>(&'x self, data: &'x Numbers) -> impl Iterator<Item = (&'x Arc<str>, &'x [f64])> { data.iter().filter(|(name, _)| !self.manages(name)) }
     /// Tells what is computed that a propagation begins.
     pub fn announce(&self, target: Epoch) -> Result<(), Error> {
         let first = self.initial.as_ref().ok_or(Error::NoState)?;
@@ -55,9 +69,8 @@ impl<'a> Common<'a> {
 
     /// At the start of a propagation.
     pub fn begin(&mut self) {
-        let kept = self.kept.get_mut();
-        kept.clear();
-        if let Some(state) = &self.initial { kept.extend(state.data.others(&self.provided).map(|(name, values)| (name.clone(), Spans::new(values.to_vec())))); }
+        let kept = self.initial.iter().flat_map(|state| self.others(&state.data)).map(|(name, values)| (name.clone(), Spans::new(values.to_vec()))).collect();
+        *self.kept.get_mut() = kept;
     }
 
     /// After an event: numbers that nothing computes have other values from there on, or before it. Orekit goes by the start of the propagator for that, which is that of the propagation after this one.
@@ -70,6 +83,17 @@ impl<'a> Common<'a> {
     pub fn complete(&self, mut state: State) -> Result<State, Error> {
         for (name, values) in self.kept.borrow().iter() { state.data.put(name.clone(), values.at(state.date).clone()); }
         fill(&self.provided, state)
+    }
+
+    /// Adds first the numbers that are integrated, in one row, and their rates if there are any, and then all others.
+    pub fn whole(&self, mut state: State, [x, rates]: [&[f64]; 2]) -> Result<State, Error> {
+        if !x.is_empty() {
+            for (e, place) in places(&self.integrated) {
+                state.data.put(e.name(), &x[place.clone()]);
+                if let Some(rates) = rates.get(place) { state.rates.put(e.name(), rates); }
+            }
+        }
+        self.complete(state)
     }
 
     /// The attitude for a path that the law gets by itself.
