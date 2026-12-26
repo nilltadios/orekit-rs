@@ -222,6 +222,15 @@ impl Orbit {
         Some(self.convert(variables)?.partials(kind)?.matrix())
     }
 
+    /// Changes of the variables that belong to one of the position (m), and of the velocity for the same energy; `None` where the derivatives do not exist.
+    pub fn scales(&self, position: f64) -> Option<[f64; 6]> {
+        let speed = self.mu * position / (self.velocity.norm() * self.position.norm_sq());
+        let scales = self.jacobian(self.variables.with_angle(Anomaly::True))?.map(|[a, b, c, d, e, f]| {
+            a.abs() * position + b.abs() * position + c.abs() * position + d.abs() * speed + e.abs() * speed + f.abs() * speed
+        });
+        scales.iter().all(|s| !s.is_nan()).then_some(scales)
+    }
+
     /// Two-body mean motion (rad/s).
     pub fn mean_motion(&self) -> f64 { mean_motion(self.semi_major_axis(), self.mu) }
 

@@ -35,7 +35,9 @@ pub struct Kept<'a> {
     /// What makes osculating elements of mean ones.
     short: Option<Arc<Slots<'a>>>,
     /// Numbers that nothing computed, which are in all its states until something computes others.
-    data: Numbers }
+    data: Numbers,
+    /// Whether states have no rate of the mass, whatever the integrator says about that.
+    steady: bool }
 
 impl<'a> Kept<'a> {
     /// From the start to the time `t` after it, which is the date `end` unless something ended it before.
@@ -43,8 +45,9 @@ impl<'a> Kept<'a> {
         let last = if end.since(start) == t { end } else { start.shifted(t) };
         let span = if t < 0.0 { [last, start] } else { [start, last] };
         recording.ready(span[0].since(start), t);
-        Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new), data: Numbers::default() }
+        Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new), data: Numbers::default(), steady: false }
     }
+    pub(super) fn steady(self) -> Self { Self { steady: true, ..self } }
 }
 
 /// Position, velocity and mass, or elements, as they are integrated, with what they are about.
@@ -74,7 +77,7 @@ impl Formula for Kept<'_> {
         };
         if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
         let path = path(self.about, &y, &slope).ok_or(Error::Model(date))?;
-        Ok(Point { mass_rate: slope[6], facing: Some(path.alone().ok_or(Error::Model(date))?), data: self.data.clone(), ..Point::new(path, y[6]) })
+        Ok(Point { mass_rate: if self.steady { 0.0 } else { slope[6] }, facing: Some(path.alone().ok_or(Error::Model(date))?), data: self.data.clone(), ..Point::new(path, y[6]) })
     }
 }
 

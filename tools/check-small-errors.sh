@@ -5915,4 +5915,106 @@ try PropagatorData src/stored.rs "fn starts_plain(&self) -> bool { false }" "fn 
 CASES="300 0 STORED"
 try PropagatorData $m "_ if !self.formula.reaches(date) => return Err(Error::Outside(date))," ""
 unset CASES
+# builders: orbits from numbers and back
+CASES=3000
+m=src/builders/orbit.rs
+try OrbitFactory $m "            d.set(d.reference);
+        }
+        Ok" "        }
+        Ok"
+try OrbitFactory $m "let turned = if frame == self.frame { *orbit } else" "let turned = if frame == frame { *orbit } else"
+try OrbitFactory $m "            d.reference = x;
+" ""
+try OrbitFactory $m "            d.set(x);
+" ""
+try OrbitFactory $m "(self.date, self.mu) = (date, orbit.mu);" "self.date = date;"
+try OrbitFactory $m "(self.date, self.mu) = (date, orbit.mu);" "self.mu = orbit.mu;"
+try OrbitFactory $m "return Ok([[f64::NAN; 6]; 6])" "return Err(Error::Singular)"
+try OrbitFactory $m "(d.reference, d.reference_date) = (d.value(), None);" "d.reference_date = None;"
+try OrbitFactory $m "values[5] = orbit.angle_alone(kind).ok_or(Error::NoOrbit)?;" "_ = kind;"
+try OrbitFactory $m '["αM", "αE", "αv"]' '["αM", "αv", "αE"]'
+try OrbitFactory $m '["λM", "λE", "λv"]' '["λM", "λE", "αv"]'
+try OrbitFactory $m '"hx", "hy", of' '"hy", "hx", of'
+try OrbitFactory $m "(_, 0) => Driver::POSITIVE," "(_, 0) => Driver::FREE,"
+try OrbitFactory $m "(Variables::Keplerian(_), 1) => [0.0, 1.0]," ""
+try OrbitFactory $m "(Variables::Keplerian(_), 2) | (Variables::Circular(_), 3) =>" "(Variables::Keplerian(_), 2) =>"
+try OrbitFactory $m "(Variables::Circular(_) | Variables::Equinoctial(_), 1 | 2) => [-1.0, 1.0]," ""
+try OrbitFactory $m "self.variables = self.variables.with_angle(angle);" "_ = angle;"
+# builders: integrators from settings
+CASES="builders 2000"
+m=src/builders/integrator.rs
+try Integrator $m "const MASS: f64 = 1.0e-6;" "const MASS: f64 = 1.0e-7;"
+try Integrator $m "(position, position / p.norm())" "(position, position / v.norm())"
+try Integrator $m "(velocity, mass, fast, min(near, fast))" "(velocity, mass, fast, near)"
+try Integrator $m "self.of_motion(orbit.position_alone(), orbit.velocity)" "self.of_motion(orbit.position, orbit.velocity)"
+try Integrator $m "orbit.mu * dp / (orbit.velocity.norm() * orbit.position.norm_sq())" "orbit.mu * dp / orbit.position.norm_sq() / orbit.velocity.norm()"
+try Integrator $m "            angle = variables.with_angle(Anomaly::True);
+" ""
+try Integrator $m "if carried[..6].iter().any(|x| x.is_nan()) { return Err(Error::Singular); }" ""
+try Integrator $m "relative[..6].iter().fold(relative[6], |a, &b| min(a, b))" "relative[0]"
+try Integrator $m "least, least, least, least, least, least, relative[6]]" "least, least, least, least, least, least, least]"
+try Integrator $m "variables.with_angle(Anomaly::Mean)))" "variables))"
+try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "!tree.is_inertial(frame)"
+try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "false"
+try Integrator $m "min: min.abs(), max: max.abs()," "min: *min, max: *max,"
+# the integrators themselves
+CASES="calls 100"
+m=src/propagation/ode/methods.rs
+try Integrator $m "(2.0 - r) / 6.0, (2.0 + r) / 6.0" "(2.0 - r) / 6.0, 1.0 / 3.0 + r / 6.0"
+try Integrator $m "(-637.0 - 357.0 * q) / 90.0" "(-637.0 - 357.0 * q) / 90.0000001"
+try Integrator $m "-1.0 / 20.0 + x * (-1.0 / 20.0 + x * (1.0 / 4.0" "-1.0 / 20.0 + x * (-1.0 / 20.0 + x * (1.0 / 5.0"
+try Integrator $m "(6, -1.0 / 40.0)" "(6, 1.0 / 40.0)"
+try Integrator $m "h = steps.filter(run.step.h * growth(error, 5.0), end > 0.0, false)?;" "h = steps.filter(run.step.h * growth(error, 4.0), end > 0.0, false)?;"
+try Integrator $m "h = steps.after(run.step.h * growth(error, 5.0), run.step.t0, end)?;" "h = run.step.h * growth(error, 5.0);"
+try Integrator $m "Ok(if past(t + h) { end - t } else { h })" "Ok(h)"
+try Integrator $m "if h > self.max { self.max } else if" "if"
+try Integrator $m "if shape == Shape::DormandPrince54 { run.step.k[6] } else" "if true { run.step.k[6] } else"
+try Integrator $m "if run.problem.every_point()" "if false"
+try Integrator $m "if found.len() == count { return Ok(found); }" "if found.len() > count { return Ok(found); }"
+try Integrator $m "let first = theta <= 0.5;" "let first = theta < 0.4;"
+try Integrator $m "(Shape::Midpoint, false) => weights([left * theta, -left * (1.0 + theta)])," "(Shape::Midpoint, false) => weights([left * theta, -left - left * theta]),"
+try Integrator $m "third * (5.0 - 6.0 * theta), third," "third * (5.0 - 6.0 * theta), third * theta,"
+try Integrator $m "let f2 = if first { f1 * (1.0 - theta) } else { left * theta };" "let f2 = f1 * (1.0 - theta);"
+try Integrator $m "h * (-1.0 / 12.0 + theta * (1.0 +" "h * (-1.0 / 12.0 + theta * (1.0000000001 +"
+try Integrator $m "theta * 5.0 / 8.0 * (2.0 * theta - 1.0)" "theta * 5.0 / 8.0 * (3.0 * theta - 1.0)"
+try Integrator $m "done: stop || !restarted && reached" "done: stop || reached"
+m=src/propagation/ode/bulirsch_stoer.rs
+try Integrator $m "> 4.0 * max(1.0e-15" "> 0.01 * max(1.0e-15"
+try Integrator $m "if j <= 1 && k < 2" "if false"
+try Integrator $m "if target > 1 && self.cost[target - 1] < 0.8 * self.cost[target]" "if target > 1 && self.cost[target - 1] < 0.9 * self.cost[target]"
+try Integrator $m "if k == 1 { return if rejected { 1 } else { 2 }; }" "if k == 1 { return 2; }"
+try Integrator $m "if self.cost[k] < 0.9 * self.cost[best] { k.min(LAST) } else { best }" "best"
+try Integrator $m "largest = max(4.0 * error, 1.0);" "largest = max(2.0 * error, 0.1);"
+try Integrator $m "max(bound / 4.0, min(1.0 / bound, 0.94" "max(bound / 4.0, min(1.0 / bound, 0.93"
+try Integrator $m "log10(max(1.0e-10, steps.relative[0]))" "log10(max(1.0e-10, steps.relative[6]))"
+try Integrator $m "(PARTS[0] * PARTS[0]) as f64" "PARTS[0] as f64"
+try Integrator $m "} else if (first || last) && good" "} else if last && good"
+try Integrator $m "} else if (first || last) && good" "} else if first && good"
+try Integrator $m "if error > 10.0 { again" "if error > 1.0e10 { again"
+try Integrator $m "let length = min(next, longest);" "let length = next;"
+try Integrator $m "for l in 0..mu {" "for l in 0..mu - 1 {"
+try Integrator $m "for f in &mut slopes[l.div_ceil(2)..=k]" "for f in &mut slopes[..=k]"
+try Integrator $m "if mu > 2 { p[7][i] = 16.0 * (dots[3][i] - 6.0 * (b - a) + 3.0 * p[5][i]); }" "if mu > 2 { p[7][i] = 16.0 * (dots[3][i] - 6.0 * (b - a) + 4.0 * p[5][i]); }"
+try Integrator $m "+ f1 * p[j + 2][i] - f2 * p[j][i]);" "+ (f1 * p[j + 2][i] - f2 * p[j][i]));"
+try Integrator $m "+ (t4 * c_dot + t4_dot * c) / h;" "+ (t4 * c_dot + t4_dot * c / h);"
+m=src/propagation/ode/adams.rs
+try Integrator $m ".wrapping_pow(j as u32).wrapping_mul(j + 1)" ".wrapping_pow(j as u32).wrapping_mul(j + 2)"
+try Integrator $m "        run.problem.start_again(run.step.t0, &{ run.step.y0 });
+" ""
+try Integrator $m "starting(run, n.div_ceil(2) + 1, steps)?" "starting(run, n / 2 + 1, steps)?"
+try Integrator $m "if corrected { n + 1 } else { n } as f64;" "n as f64;"
+try Integrator $m "if k % 2 == 0 { sum[i] - row[i] } else { sum[i] + row[i] }" "if k % 2 == 1 { sum[i] - row[i] } else { sum[i] + row[i] }"
+try Integrator $m "(signed - scaled[i])) / steps.tolerance(i, predicted[i].abs())" "(signed - scaled[i])) / steps.tolerance(i, max(before[i].abs(), predicted[i].abs()))"
+try Integrator $m "            transformer.correct(&memory.scaled, &scaled, &mut memory.high);
+" ""
+try Integrator $m "slope[j] += d * order as f64;" "slope[j] += d;"
+# a sum that overflows appears from ten steps on
+CASES="builders 3000"
+try Integrator $m ".wrapping_pow(j as u32)" ".saturating_pow(j as u32)"
+CASES="calls 100"
+m=src/propagator/mean.rs
+try Integrator $m "            slope[6] = 0.0;
+" ""
+try Integrator $m ".steady())))" ")))"
+unset CASES
 exit $missed

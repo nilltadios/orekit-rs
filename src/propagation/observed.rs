@@ -1,5 +1,5 @@
 //! Handlers of steps beside an integration, which see its steps as Orekit shows them (`AbstractIntegratedPropagator`).
-use super::{integrate, integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Step, Steps, Variables};
+use super::{integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Scheme, Step, Variables};
 use crate::attitude::Guidance;
 use crate::events::Scene;
 use crate::propagation::Action;
@@ -163,6 +163,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.inner.every_point() }
+    fn start_again(&mut self, t: f64, y: &[f64; N]) { self.inner.start_again(t, y) }
     fn is_lost(&self) -> bool { self.inner.is_lost() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
     /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
     fn stepped(&mut self, step: &mut Step<N>) {
@@ -216,13 +217,13 @@ pub(crate) fn accompany<P: Host<N>, const N: usize>(mut problem: P, show: &Shown
     Ok((done, observed.inner))
 }
 
-/// Which steps are taken: as long as the tolerances allow, or all of the same length (s) with the classical Runge-Kutta method.
+/// Which steps are taken: those of an integrator, or all of the same length (s) with the classical Runge-Kutta method.
 #[derive(Clone, Copy)]
-pub(crate) enum Pace<'s, const N: usize> { Free(&'s Steps<N>), Even(f64) }
+pub(crate) enum Pace<'s, const N: usize> { By(&'s Scheme<N>), Even(f64) }
 
 impl<const N: usize> Pace<'_, N> {
     fn integrate(self, problem: &mut impl Problem<N>, y: &[f64; N], end: f64) -> Result<Outcome<N>, Failure> {
-        match self { Self::Free(steps) => integrate(problem, y, end, steps, &[], |_, _, _| ()), Self::Even(length) => integrate_evenly(problem, y, end, length) }
+        match self { Self::By(scheme) => scheme.integrate(problem, y, end), Self::Even(length) => integrate_evenly(problem, y, end, length) }
     }
 }
 
@@ -231,7 +232,7 @@ pub(crate) struct Beside<'a, 'x, 'h, 'c> { pub laws: Option<(&'a Guidance, &'a S
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, steps: &Steps<7>, beside: Beside<'a, '_, '_, '_>)
+pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, scheme: &Scheme<7>, beside: Beside<'a, '_, '_, '_>)
     -> Result<(Outcome<7>, Option<Recording<7>>), Error> {
     let Beside { laws, show, handler, watch, keep } = beside;
     let mut motion = match free {
@@ -241,7 +242,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(Failure::Singular.into()); }
     motion.recording = keep.then(Recording::default);
-    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::Free(steps), Motion::lost)?;
+    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::By(scheme), Motion::lost)?;
     if motion.lost() { return Err(Failure::Singular.into()); }
     Ok((outcome?, motion.recording))
 }

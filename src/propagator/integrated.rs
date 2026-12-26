@@ -8,7 +8,7 @@ use crate::events::{Fleet, Scene};
 use crate::frames::{Frame, Tree};
 use crate::math::Rotation;
 use crate::propagation::observed::{numbers, travel, Beside, Turned};
-use crate::propagation::{Forces, Free, Maneuvers, Steps, Variables};
+use crate::propagation::{Forces, Free, Maneuvers, Scheme, Variables};
 use crate::time::{Epoch, TimeOffset};
 
 /// One propagation of [`Dynamics`], from a state to a date.
@@ -129,7 +129,7 @@ pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoc
 }
 
 /// Goes along a leg by numerical integration.
-fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, about: Option<(Variables, f64)>, y: &[f64; 7], steps: &Steps<7>, laws: Option<(&Guidance, &Scene)>) -> Result<Arrived<'a>, Error> {
+fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, about: Option<(Variables, f64)>, y: &[f64; 7], steps: &Scheme<7>, laws: Option<(&Guidance, &Scene)>) -> Result<Arrived<'a>, Error> {
     let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
     let (start, end) = (from.date, target.since(from.date));
     let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned| state(common, about, start.shifted(t), y, slope, turned);
@@ -140,10 +140,11 @@ fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, abo
 
 /// Numerical propagation about a central body (`NumericalPropagator`), with states in GCRF. The attraction of the central body is that of the forces, whatever orbits say. The attitude law
 /// of the propagator also turns the satellite for all forces that depend on that, instead of what comes with them.
-pub struct Numerical<'a> { pub forces: Forces<'a>, pub variables: Variables, pub steps: Steps<7> }
+pub struct Numerical<'a> { pub forces: Forces<'a>, pub variables: Variables, pub steps: Scheme<7> }
 
 impl<'a> Integrated<'a, Numerical<'a>> {
-    pub fn numerical(world: World<'a>, forces: Forces<'a>, variables: Variables, steps: Steps<7>, law: Law) -> Self { Self::of(world, Tree::GCRF, Numerical { forces, variables, steps }, law) }
+    /// `steps` are those of any integrator; tolerances alone are for the method of Dormand and Prince of order 8.
+    pub fn numerical(world: World<'a>, forces: Forces<'a>, variables: Variables, steps: impl Into<Scheme<7>>, law: Law) -> Self { Self::of(world, Tree::GCRF, Numerical { forces, variables, steps: steps.into() }, law) }
 }
 
 impl<'a> Dynamics<'a> for Numerical<'a> {
@@ -165,11 +166,11 @@ impl<'a> Dynamics<'a> for Numerical<'a> {
 
 /// Motion without a central body, or in the frame of any body (`NumericalPropagator` without an orbit type). Forces turn the satellite as they say themselves, so what they say must be
 /// the law of the propagator.
-pub struct Coasting<'a> { pub free: Free<'a>, pub steps: Steps<7> }
+pub struct Coasting<'a> { pub free: Free<'a>, pub steps: Scheme<7> }
 
 impl<'a> Integrated<'a, Coasting<'a>> {
     /// `frame` is the one in which the motion is described.
-    pub fn free(world: World<'a>, frame: Frame, free: Free<'a>, steps: Steps<7>, law: Law) -> Self { Self::of(world, frame, Coasting { free, steps }, law) }
+    pub fn free(world: World<'a>, frame: Frame, free: Free<'a>, steps: impl Into<Scheme<7>>, law: Law) -> Self { Self::of(world, frame, Coasting { free, steps: steps.into() }, law) }
 }
 
 impl<'a> Dynamics<'a> for Coasting<'a> {

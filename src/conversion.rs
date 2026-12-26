@@ -158,26 +158,16 @@ pub struct Unknowns {
     pub m2: bool, pub mu: bool,
 }
 
-/// Changes of the variables that belong to one of the position, and of the velocity for the same energy.
-fn scales(orbit: &Orbit, position: f64) -> Option<[f64; 6]> {
-    let speed = orbit.mu * position / (orbit.velocity.norm() * orbit.position.norm_sq());
-    let variables = if orbit.variables == Variables::Cartesian { orbit.variables } else { orbit.variables.with_angle(Anomaly::True) };
-    let scales = orbit.jacobian(variables)?.map(|[a, b, c, d, e, f]| {
-        a.abs() * position + b.abs() * position + c.abs() * position + d.abs() * speed + e.abs() * speed + f.abs() * speed
-    });
-    scales.iter().all(|s| !s.is_nan()).then_some(scales)
-}
-
 impl Integrator {
     fn steps(&self, orbit: &Orbit) -> Option<Steps<7>> {
-        let absolute = scales(orbit, self.tolerance)?;
+        let absolute = orbit.scales(self.tolerance)?;
         Some(Steps { min: self.min_step, max: self.max_step, relative: [self.tolerance / orbit.position.norm(); 7], absolute: std::array::from_fn(|i| if i < 6 { absolute[i] } else { 1e-6 }) })
     }
 }
 
 impl Unknowns {
     fn list(&self, model: &Model) -> Option<Vec<Unknown>> {
-        let (y, s) = (self.orbit.values, scales(&self.orbit, self.scale)?);
+        let (y, s) = (self.orbit.values, self.orbit.scales(self.scale)?);
         let within = |i: usize, least, most| Unknown { first: y[i], scale: s[i], least, most };
         let mut all: Vec<Unknown> = (0..6).map(|i| match (self.orbit.variables, i) {
             (Variables::Cartesian, _) => free(y[i], s[i]),

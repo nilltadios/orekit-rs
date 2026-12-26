@@ -18,7 +18,7 @@ pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::G0;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub(crate) use ode::{classical, integrate_evenly};
-pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
+pub use ode::{integrate, Adaptive, Even, Failure, Outcome, Problem, Recording, Scheme, Step, Steps, MOST_REMEMBERED};
 pub use partials::{propagate_watching_with_partials, propagate_with_partials, Parameter, Tangent};
 pub(crate) use partials::{air, follow, of_force, pointing, reach, Snapshot};
 pub use sunlight::Sunlight;
@@ -233,7 +233,8 @@ impl<'a, 'w> Motion<'a, 'w> {
     }
 
     /// Gets the less common forces ready to start from a state.
-    fn begin(&mut self, state: &State) {
+    fn begin(&mut self, state: &State) { self.begin_at(0.0, state); }
+    fn begin_at(&mut self, t: f64, state: &State) {
         let Some(more) = self.forces.more else { return };
         let (mu, start, forward) = (self.forces.mu, self.start, self.forward);
         let restart = |all: &mut Vec<Option<Watching>>| for w in all.iter_mut().flatten() { w.begin(mu, start, forward); };
@@ -242,19 +243,20 @@ impl<'a, 'w> Motion<'a, 'w> {
         let Some((y, a)) = self.cartesian(state) else { return };
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let guided = self.guide.is_some();
-        let attitude = if guided { self.attitude(start, state, None) } else { None };
+        let date = start.shifted(t);
+        let attitude = if guided { self.attitude(date, state, None) } else { None };
         self.left_range |= guided && attitude.is_none();
         self.work.engines = more.forces.iter().zip(&mut self.watchers).map(|(force, watcher)| {
             let (Force::Engine(e), Some(w)) = (force, watcher) else { return None };
             let on = e.burning(forward, |k, dt| {
                 w.turned = attitude.map(|a| a.shifted(dt).rotation);
-                if dt == 0.0 { return w.switch(k, 0.0, &y, a); }
+                if dt == 0.0 { return w.switch(k, t, &y, a); }
                 // without an orbit Orekit goes straight on, since it knows no acceleration yet
                 let moved = if self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, Vector3::ZERO]), Vector3::combine([1.0, dt], [v, Vector3::ZERO]))) } else { shifted(p, v, mu, dt) };
                 let Some((p, v)) = moved else { return f64::NAN };
-                w.switch(k, dt, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None)
+                w.switch(k, t + dt, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], None)
             });
-            Some(maneuvers::Firing::starting(start, forward, on))
+            Some(maneuvers::Firing::starting(date, forward, on))
         }).collect();
         self.left_range |= self.watchers.iter().flatten().any(Watching::broken);
         // Orekit gets the detectors ready again after that
@@ -441,6 +443,12 @@ impl Problem<7> for Motion<'_, '_> {
             _ => {}
         }
         (event.t, *y)
+    }
+    /// Whether engines burn is decided anew, whatever an event has just said about that (NEW-15 in docs/UPSTREAM-FINDINGS.md).
+    fn start_again(&mut self, t: f64, y: &State) {
+        if t == 0.0 { return; }
+        if let Some(m) = self.forces.maneuvers { self.work.firing = m.firing(self.start.shifted(t), self.forward); }
+        self.begin_at(t, y);
     }
     // elements that describe no orbit end the propagation, and so do laws without an attitude
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian || self.guide.is_some() }

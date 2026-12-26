@@ -1487,6 +1487,13 @@ later propagations do not change an ephemeris of the port.
 makes up for that with a step against the direction, and Orekit, which puts the short-period terms of a step where its two dates say, gives those of this one to the whole step before. They come from points less than
 a nanosecond apart. This happened in 30 of 1000 propagations over random times; positions of a low satellite in the ephemeris moved by up to 800 m against those that handlers had seen. The port copies this.
 
+**NEW-15. Engines burn on for ever with the integrators of Adams.** These start anew after each event that changes the motion, with a small integration by another method that calls `init` of all forces. `AbstractManeuverTriggers.init` then forgets
+all firings and decides from the detector at that date whether the engine burns, and the date that was found is often a little before the change of sign. Of 500 burns of 50 to 500 s with `ConstantThrustManeuver` and `NumericalPropagator`, 457 do
+not end with `AdamsBashforthIntegrator`, and as many with `AdamsMoultonIntegrator`; the engine then burns until the propagation ends. With `DormandPrince853Integrator` all of them end. The port copies this.
+
+**NEW-16. The methods of Adams have wrong coefficients for ten steps and more.** `AdamsNordsieckTransformer.buildP` multiplies powers of whole numbers as `int`, and 9^9 * 10 does not fit into that. A step must find the derivatives of a
+polynomial again whose degree is the number of steps. It does so without any error for up to 9 steps; the largest relative error is 4500 for 10 steps and about 3 million for 11 to 13. The port copies this up to 30 steps.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

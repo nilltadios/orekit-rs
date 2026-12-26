@@ -7,17 +7,18 @@ use crate::dsst::{self, made, travel, Averaged, Kind, Orbit, Way};
 use crate::frames::Tree;
 use crate::orbits::Anomaly;
 use crate::propagation::observed::Turned;
-use crate::propagation::{Steps, Variables};
+use crate::propagation::{Scheme, Variables};
 use crate::time::Epoch;
 
 /// Mean elements under averaged forces, with states in GCRF. Osculating states on the way get the short-period terms; the state at the end of a propagation is the initial state of the next
 /// one and of the kind that is wanted, whatever the first one was. As in Orekit, what the forces have decided about bodies, sunlight and drag at first stays for all propagations.
-pub struct Averaging<'a> { forces: dsst::Forces<'a>, steps: Steps<7>, equations: Option<Averaged<'a>>,
+pub struct Averaging<'a> { forces: dsst::Forces<'a>, steps: Scheme<7>, equations: Option<Averaged<'a>>,
     /// Which elements the next initial state has, and which ones are wanted. A new state changes neither, so say here what it is if it is another kind.
     pub given: Kind, pub wanted: Kind }
 
 impl<'a> Averaging<'a> {
-    pub fn new(forces: dsst::Forces<'a>, steps: Steps<7>, given: Kind, wanted: Kind) -> Self { Self { forces, steps, equations: None, given, wanted } }
+    /// `steps` are those of any integrator; tolerances alone are for the method of Dormand and Prince of order 8.
+    pub fn new(forces: dsst::Forces<'a>, steps: impl Into<Scheme<7>>, given: Kind, wanted: Kind) -> Self { Self { forces, steps: steps.into(), equations: None, given, wanted } }
 }
 
 impl<'a> Integrated<'a, Averaging<'a>> {
@@ -34,11 +35,16 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
         let about = Some((ELEMENTS, self.forces.mu));
-        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned| state(common, about, date, y, slope, turned);
+        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned| {
+            // methods that remember steps make up a rate of the mass
+            let mut slope = *slope;
+            slope[6] = 0.0;
+            state(common, about, date, y, &slope, turned)
+        };
         let osculating = [self.given, self.wanted].map(|k| k == Kind::Osculating);
         let way = Way { forces: self.forces, averaged: &mut self.equations, from: from.date, target, steps: &self.steps, osculating, keep };
         let (t, last, all) = travel(way, from.orbit().ok_or(Error::Path)?, from.mass, &see, handler, watch)?;
-        Ok((last, all.map(|(r, short)| Kept::new(from.date, t, target, about, r, short))))
+        Ok((last, all.map(|(r, short)| Kept::new(from.date, t, target, about, r, short).steady())))
     }
 
     fn arrived(&mut self) { self.given = self.wanted; }

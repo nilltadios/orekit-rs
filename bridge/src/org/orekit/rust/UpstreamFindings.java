@@ -4883,6 +4883,46 @@ public final class UpstreamFindings {
         System.out.printf("NEW-14 %d of %d propagations with DSST end with a step back, whose short-period terms hold in the ephemeris for the step before it: positions there change by up to %.3g m (in %.0f s)%n", found, tried - 1, worst, span);
     }
 
+    /** Engines under integrators that start anew after each event. */
+    static void restartedEngines() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (int method = 0; method < 3; method++) {
+            SplittableRandom random = new SplittableRandom(1);
+            int without = 0, endless = 0, all = 500;
+            for (int i = 0; i < all; i++) {
+                double[] absolute = {1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6}, relative = new double[7];
+                var integrator = method == 0 ? new DormandPrince853Integrator(1e-3, 100, absolute, relative) : method == 1 ? new AdamsBashforthIntegrator(4, 1e-3, 100, absolute, relative) : new AdamsMoultonIntegrator(4, 1e-3, 100, absolute, relative);
+                var propagator = new org.orekit.propagation.numerical.NumericalPropagator(integrator);
+                propagator.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+                propagator.setInitialState(new SpacecraftState(orbit));
+                double begin = random.nextDouble(100, 1000), duration = random.nextDouble(50, 500), isp = 300, thrust = 1;
+                propagator.addForceModel(new ConstantThrustManeuver(start.shiftedBy(begin), duration, thrust, isp, Vector3D.PLUS_I));
+                double burnt = 1000 - propagator.propagate(start.shiftedBy(3000)).getMass(), expected = duration * thrust / (isp * Constants.G0_STANDARD_GRAVITY);
+                if (burnt == 0) without++;
+                else if (burnt > 1.001 * expected) endless++;
+            }
+            System.out.printf("NEW-15 %s: of %d burns, %d never begin and %d never end%n", List.of("DormandPrince853", "AdamsBashforth", "AdamsMoulton").get(method), all, without, endless);
+        }
+    }
+
+    /** Coefficients of the methods of Adams, which Hipparchus finds from whole numbers of 32 bits. */
+    static void adamsWithManySteps() {
+        StringBuilder errors = new StringBuilder();
+        for (int steps = 6; steps <= 13; steps++) {
+            // the scaled derivatives of t^steps, from the second to the last, for a step from 0 to 1: the method must find them without an error but for rounding
+            double[][] start = new double[steps - 1][1];
+            start[steps - 2][0] = 1;
+            var transformer = AdamsNordsieckTransformer.getInstance(steps);
+            var end = transformer.updateHighOrderDerivativesPhase1(new Array2DRowRealMatrix(start));
+            transformer.updateHighOrderDerivativesPhase2(new double[] {0}, new double[] {steps}, end);
+            double worst = 0;
+            for (int k = 2; k <= steps; k++) worst = Math.max(worst, Math.abs(end.getEntry(k - 2, 0) / CombinatoricsUtils.binomialCoefficientDouble(steps, k) - 1));
+            errors.append(String.format(Locale.ROOT, "%s %.1e for %d", errors.isEmpty() ? "" : ",", worst, steps));
+        }
+        System.out.println("NEW-16 largest relative error of the derivatives of a polynomial after a step of an Adams method, by the number of steps:" + errors);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4890,6 +4930,8 @@ public final class UpstreamFindings {
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
         zeroApsideInterval();
+        restartedEngines();
+        adamsWithManySteps();
         separately("damagedArrays");
         infiniteStages();
         lessCommonForces();

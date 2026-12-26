@@ -4,6 +4,14 @@ use super::dp853::{A, C, D, DENSE_A, DENSE_C, E1, E2};
 use super::events::{walk, Action, Event, EventState, Lost, Occurrence, Track};
 use crate::math::fast::pow;
 
+mod adams;
+mod bulirsch_stoer;
+mod methods;
+mod whole;
+pub use adams::MOST as MOST_REMEMBERED;
+pub use methods::{Adaptive, Even, Scheme};
+use methods::Shape;
+
 /// Step size limits (s) and error tolerances for each component.
 #[derive(Clone, Copy, Debug)]
 pub struct Steps<const N: usize> { pub min: f64, pub max: f64, pub absolute: [f64; N], pub relative: [f64; N] }
@@ -24,6 +32,10 @@ pub enum Failure {
     NoAttitude,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
+    /// The interval is too short for the first steps of a method that remembers steps; holds their end.
+    TooShort(f64),
+    /// A method cannot remember this number of steps.
+    Remembered(usize),
 }
 
 /// What to integrate: y' = slope(t, y), with functions whose sign changes are events.
@@ -49,6 +61,8 @@ pub trait Problem<const N: usize> {
     fn every_point(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
+    /// Called where a method that remembers steps takes its first ones again, for which Orekit gets the forces ready anew.
+    fn start_again(&mut self, _t: f64, _y: &[f64; N]) {}
     /// Called with each step that is accepted, before events are looked for in it.
     fn stepped(&mut self, _step: &mut Step<N>) {}
     /// The same after that, before the output inside it.
@@ -70,8 +84,10 @@ pub struct Outcome<const N: usize> {
 /// An accepted step.
 #[derive(Clone)]
 pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool,
-    /// Whether it is a step of the classical Runge-Kutta method, with its four slopes first and that at the end where the other method has it.
-    classical: bool }
+    /// The method that took it. All have the slopes of their stages first and that at the end where the first method has it.
+    shape: Shape,
+    /// What some methods need beside slopes to interpolate.
+    more: Vec<[f64; N]> }
 
 type At<const N: usize> = (f64, [f64; N]);
 
@@ -130,7 +146,7 @@ impl<const N: usize> Step<N> {
         let length = self.t1 - self.t0;
         let (since, left) = (t - self.t0, self.t1 - t);
         let theta = since / length;
-        if self.classical {
+        if self.shape == Shape::Classical {
             let four = theta * 4.0;
             let (mut y, c) = if theta <= 0.5 {
                 let (four, s) = (theta * theta * 4.0, since / 6.0);
@@ -142,6 +158,7 @@ impl<const N: usize> Step<N> {
             self.add_four(&mut y, c);
             return (t, y);
         }
+        if self.shape != Shape::DormandPrince853 { return (t, self.inside_other(t)); }
         let eta = 1.0 - theta;
         // start from the nearer end
         let (mut y, f) = if theta <= 0.5 {
@@ -172,12 +189,13 @@ impl<const N: usize> Step<N> {
         if !self.dense || self.is_point() { return self.k[12]; }
         let length = self.t1 - self.t0;
         let theta = (t - self.t0) / length;
-        if self.classical {
+        if self.shape == Shape::Classical {
             let (rest, turned) = (1.0 - theta, 1.0 - theta * 2.0);
             let mut rates = [0.0; N];
             self.add_four(&mut rates, [rest * turned, theta * rest * 2.0, -theta * turned]);
             return rates;
         }
+        if self.shape != Shape::DormandPrince853 { return self.rates_other(t); }
         let (twice, square) = (2.0 * theta, theta * theta);
         let f = [
             1.0 - twice, theta * (2.0 - 3.0 * theta), twice * (theta * (twice - 3.0) + 1.0), square * (theta * (5.0 * theta - 8.0) + 3.0),
@@ -332,9 +350,9 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, classical: false };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, shape: Shape::DormandPrince853, more: Vec::new() };
     step.k[0] = first;
-    let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
+    let mut next = first_step(&mut problem, 0.0, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())), ORDER);
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let mut started = false;
     let every_point = problem.every_point();
@@ -398,7 +416,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
     if steps.is_nan() || steps > 1e8 || end.abs() < 1000.0 * ulp { return Err(Failure::StepTooSmall(end.abs())); }
     let past = |t: f64| if end > 0.0 { t >= end } else { t <= end };
     let mut problem = Counted { problem, calls: 0 };
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, classical: true };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, shape: Shape::Classical, more: Vec::new() };
     if past(step.h) { step.h = end; }
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
     let (mut occurred, mut started) = (Vec::new(), false);
@@ -433,6 +451,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
+    fn start_again(&mut self, t: f64, y: &[f64; N]) { self.problem.start_again(t, y) }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }
@@ -459,19 +478,20 @@ fn error<const N: usize>(controlled: usize, k: &[[f64; N]; 16], y0: &[f64; N], y
     h.abs() * e1 / (controlled as f64 * if den <= 0.0 { 1.0 } else { den }).sqrt()
 }
 
-/// First step size, from the sizes of the first and second derivatives relative to the tolerances.
-fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: &[f64; N], forward: bool,
-    steps: &Steps<N>, scale: [f64; N]) -> f64 {
+/// First step size of a method of this order, from the sizes of the first and second derivatives relative to the tolerances.
+#[allow(clippy::too_many_arguments)]
+fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, t: f64, y: &[f64; N], dy: &[f64; N], forward: bool,
+    steps: &Steps<N>, scale: [f64; N], order: f64) -> f64 {
     let size = |v: &[f64; N]| (0..P::CONTROLLED).fold(0.0, |a, i| { let r = v[i] / scale[i]; a + r * r });
     let sign = |h: f64| if forward { h } else { -h };
     let (y2, dy2) = (size(y), size(dy));
     let h = if y2 < 1.0e-10 || dy2 < 1.0e-10 { 1.0e-6 } else { 0.01 * (y2 / dy2).sqrt() };
     let h = sign(if h > steps.max { steps.max } else { h });
-    let dy1 = problem.slope(h, &std::array::from_fn(|i| y[i] + h * dy[i]));
+    let dy1 = problem.slope(t + h, &std::array::from_fn(|i| y[i] + h * dy[i]));
     let ddy = size(&std::array::from_fn(|i| dy1[i] - dy[i])).sqrt() / h;
     // the first trial may end where a force has no value, for example inside a body, and Orekit then gives up
     if ddy.is_nan() { return ddy; }
     let largest = dy2.sqrt().max(ddy);
-    let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / ORDER) };
-    sign((100.0 * h.abs()).min(h1).max(steps.min).min(steps.max))
+    let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / order) };
+    sign((100.0 * h.abs()).min(h1).max(1.0e-12 * t.abs()).max(steps.min).min(steps.max))
 }

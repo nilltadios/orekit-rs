@@ -86,7 +86,11 @@ public final class FreeMotionParity {
     /** @param prepare what to do before the detector of the plane is added */
     static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare) {
         double[][] tol = t.job.tolerances();
-        var p = new NumericalPropagator(new DormandPrince853Integrator(t.set.minStep(), t.set.maxStep(), tol[0], tol[1]), new FrameAlignedProvider(t.frame.orekit()));
+        return propagator(t, prepare, new DormandPrince853Integrator(t.set.minStep(), t.set.maxStep(), tol[0], tol[1]));
+    }
+
+    static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare, org.hipparchus.ode.ODEIntegrator integrator) {
+        var p = new NumericalPropagator(integrator, new FrameAlignedProvider(t.frame.orekit()));
         p.setOrbitParamsType(null);
         p.setIgnoreCentralAttraction(true);
         for (Pull pull : t.motion.pulls()) p.addForceModel(model(t, pull));

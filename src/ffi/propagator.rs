@@ -18,7 +18,7 @@ use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
 use crate::forces::More;
-use crate::propagation::{Action, Forces, Maneuvers, Steps, Variables};
+use crate::propagation::{Action, Adaptive, Even, Forces, Maneuvers, Scheme, Steps, Variables};
 use crate::propagator::*;
 use crate::time::{Date, Epoch};
 use crate::tle::Sgp4;
@@ -29,14 +29,14 @@ use std::sync::{Arc, Mutex};
 
 /// What happened. Handlers write to it too.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<i64>>>);
+pub(super) struct Log(Arc<Mutex<Vec<i64>>>);
 
 impl Log {
-    fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
-    fn mark(&self, what: i64) { self.put([what]); }
-    fn numbers(&self, all: &[f64]) { self.put(all.iter().map(|x| x.to_bits() as i64)); }
-    fn vectors(&self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
-    fn date(&self, date: Epoch) { self.put([date.0.seconds, date.0.attos]); }
+    pub fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
+    pub fn mark(&self, what: i64) { self.put([what]); }
+    pub fn numbers(&self, all: &[f64]) { self.put(all.iter().map(|x| x.to_bits() as i64)); }
+    pub fn vectors(&self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
+    pub fn date(&self, date: Epoch) { self.put([date.0.seconds, date.0.attos]); }
     fn named(&self, all: &Numbers) {
         // Orekit keeps some of them in a table without an order of its own
         let mut all: Vec<_> = all.iter().collect();
@@ -47,7 +47,7 @@ impl Log {
             self.numbers(values);
         }
     }
-    fn state(&self, s: &State) {
+    pub(super) fn state(&self, s: &State) {
         self.date(s.date);
         match &s.path {
             Path::Orbit(o) => {
@@ -64,7 +64,7 @@ impl Log {
         self.named(&s.rates);
     }
     /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit.
-    fn result(&self, result: Result<State, Error>) -> Option<State> {
+    pub fn result(&self, result: Result<State, Error>) -> Option<State> {
         let state = result.ok().filter(|s| s.motion().is_some() || s.position().x.is_nan());
         match &state { Some(s) => { self.mark(1); self.state(s); } None => self.mark(-1) }
         state
@@ -235,17 +235,27 @@ impl<'a> Numerical<'a> {
     fn steps(&self) -> Steps<7> { Steps { min: self.set.min_step, max: self.set.max_step, absolute: self.job.absolute, relative: self.job.relative } }
 }
 
-struct Orders<'a> { c: Reader<'a>, world: World<'a>, frames: &'a [Frame], ellipsoid: Ellipsoid, numerics: &'a Numerics<'a> }
+/// A method of integration, for which the steps come from elsewhere.
+#[derive(Clone, Copy)]
+pub(super) enum Method { Even(Even, f64), Adaptive(Adaptive) }
+
+impl Method {
+    fn scheme(self, steps: Steps<7>) -> Scheme<7> { match self { Self::Even(method, length) => Scheme::Even(method, length), Self::Adaptive(method) => Scheme::Adaptive(method, steps) } }
+}
+
+pub(super) struct Orders<'a> { pub c: Reader<'a>, pub world: World<'a>, pub frames: &'a [Frame], pub ellipsoid: Ellipsoid, numerics: &'a Numerics<'a>,
+    /// By which method the next propagator integrates, if it is not the usual one.
+    method: Option<Method> }
 
 impl<'a> Orders<'a> {
-    fn size(&mut self) -> Option<usize> { usize::try_from(self.c.int()?).ok() }
-    fn frame(&mut self) -> Option<Frame> { let k = self.size()?; self.frames.get(k).copied() }
-    fn law(&mut self) -> Option<Law> { law(&mut self.c, self.ellipsoid, 10) }
+    pub fn size(&mut self) -> Option<usize> { usize::try_from(self.c.int()?).ok() }
+    pub fn frame(&mut self) -> Option<Frame> { let k = self.size()?; self.frames.get(k).copied() }
+    pub fn law(&mut self) -> Option<Law> { law(&mut self.c, self.ellipsoid, 10) }
     fn six(&mut self) -> Option<[f64; 6]> { let mut x = [0.0; 6]; for x in &mut x { *x = self.c.double()?; } Some(x) }
     /// The address of something that the caller keeps.
     unsafe fn at<T>(&mut self) -> Option<&'a T> { let address = self.size()?; unsafe { (address as *const T).as_ref() } }
 
-    fn orbit(&mut self) -> Option<Orbit> {
+    pub fn orbit(&mut self) -> Option<Orbit> {
         let (set, angle) = (self.c.int()? as i32, self.c.int()? as i32);
         let variables = Variables::from_ids(set, angle)?;
         let mu = self.c.double()?;
@@ -292,10 +302,32 @@ impl<'a> Orders<'a> {
         Some(state.map(|s| if fails { Err(Error::Path) } else { Ok(s) }))
     }
 
+    fn scheme(&self, steps: Steps<7>) -> Scheme<7> { self.method.map_or(steps.into(), |m| m.scheme(steps)) }
+    pub fn method(&mut self) -> Option<Method> {
+        let (method, remembered, length) = (self.c.int()?, self.size()?, self.c.double()?);
+        Some(match method {
+            0 => Method::Even(Even::Euler, length),
+            1 => Method::Even(Even::Midpoint, length),
+            2 => Method::Even(Even::ClassicalRungeKutta, length),
+            3 => Method::Even(Even::Gill, length),
+            4 => Method::Even(Even::ThreeEighths, length),
+            5 => Method::Even(Even::Luther, length),
+            6 => Method::Adaptive(Adaptive::HighamHall54),
+            7 => Method::Adaptive(Adaptive::DormandPrince54),
+            8 => Method::Adaptive(Adaptive::DormandPrince853),
+            9 => Method::Adaptive(Adaptive::GraggBulirschStoer),
+            10 => Method::Adaptive(Adaptive::AdamsBashforth(remembered)),
+            11 => Method::Adaptive(Adaptive::AdamsMoulton(remembered)),
+            _ => return None,
+        })
+    }
+
     /// A propagator; the inner one is an error where Orekit refuses it.
     fn propagator(&mut self) -> Option<Result<Box<dyn Propagator<'a> + 'a>, Error>> {
         fn boxed<'a, F: Formula + Clone + 'a>(made: Result<Analytical<'a, F>, Error>) -> Result<Box<dyn Propagator<'a> + 'a>, Error> { made.map(|p| Box::new(p) as _) }
-        let (kind, frame, law, mass, world) = (self.c.int()?, self.frame()?, self.law()?, self.c.double()?, self.world);
+        let kind = self.c.int()?;
+        if kind == 14 { self.method = Some(self.method()?); return self.propagator(); }
+        let (frame, law, mass, world) = (self.frame()?, self.law()?, self.c.double()?, self.world);
         Some(match kind {
             0..=2 => {
                 let (date, orbit) = (self.c.date()?, self.orbit()?);
@@ -327,7 +359,7 @@ impl<'a> Orders<'a> {
             }
             8 => {
                 let Numerics::Orbits(n) = self.numerics else { return None };
-                let mut p = Integrated::numerical(world, n.forces(), Variables::from_ids(n.set.variables, n.set.angle)?, n.steps(), law);
+                let mut p = Integrated::numerical(world, n.forces(), Variables::from_ids(n.set.variables, n.set.angle)?, self.scheme(n.steps()), law);
                 p.stays = mass != 0.0;
                 Ok(Box::new(p))
             }
@@ -335,7 +367,7 @@ impl<'a> Orders<'a> {
                 let Numerics::Mean(shared, set, job) = self.numerics else { return None };
                 let [given, wanted] = set.kinds();
                 let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-                let mut p = Integrated::mean(world, Averaging::new(shared.forces(job), steps, given, wanted), law);
+                let mut p = Integrated::mean(world, Averaging::new(shared.forces(job), self.scheme(steps), given, wanted), law);
                 p.stays = mass != 0.0;
                 Ok(Box::new(p))
             }
@@ -349,7 +381,7 @@ impl<'a> Orders<'a> {
             }
             12 => {
                 let Numerics::Free(ctx, n, of) = self.numerics else { return None };
-                let mut p = Integrated::free(world, frame, unsafe { read(ctx, n.set, of, n.forces()) }?, n.steps(), law);
+                let mut p = Integrated::free(world, frame, unsafe { read(ctx, n.set, of, n.forces()) }?, self.scheme(n.steps()), law);
                 p.stays = mass != 0.0;
                 Ok(Box::new(p))
             }
@@ -392,7 +424,7 @@ impl<'a> Orders<'a> {
         let (x, from) = (self.c.double()?, self.c.date()?);
         Some(if what == 5 { Provided::Change(Arc::new(move |s| changed(s, x))) } else { Provided::numbers(Extra { log: log.clone(), k, what, name, need, x, from }) })
     }
-    fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
+    pub fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
 
     fn change(&mut self) -> Option<Change> {
         Some(match self.c.int()? {
@@ -405,6 +437,7 @@ impl<'a> Orders<'a> {
     }
 
     fn run(&mut self, log: &Log) -> Option<()> {
+        if self.c.peek() == Some(-1) { self.c.int(); return self.build(log); }
         let mut p = match self.propagator()? { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
         let (mut latest, mut extras) = (None, 0);
         let mut company = Company { log: log.clone(), ..Company::default() };
@@ -497,7 +530,7 @@ pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, eph
     let log = Log::default();
     let mut c = Reader::new(code, ellipsoid).with(ephemeris);
     let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
-    let mut orders = Orders { c, world, frames: &tree.frames, ellipsoid, numerics: &numerics };
+    let mut orders = Orders { c, world, frames: &tree.frames, ellipsoid, numerics: &numerics, method: None };
     if orders.run(&log).is_none() { return -1; }
     let log = log.0.lock().unwrap();
     let n = log.len().min(room);

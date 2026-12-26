@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod analytical;
 mod attitudes;
 mod bodies;
+mod builders;
 mod ccsds;
 mod clocks;
 mod collision;
@@ -82,7 +83,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 75;
+pub const ABI_VERSION: i32 = 160;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

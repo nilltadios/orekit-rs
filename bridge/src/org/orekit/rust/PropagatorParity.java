@@ -7,7 +7,6 @@ import java.util.stream.*;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
-import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.data.DataContext;
@@ -45,6 +44,8 @@ public final class PropagatorParity {
     static boolean odd;
     /** Whether the way is kept most of the time and then looked at. */
     static boolean kept;
+    /** Whether propagators that integrate do so by any method. */
+    static boolean methods;
 
     enum Kind { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, SBAS, GLONASS, INTELSAT, NUMERICAL, MEAN, STORED, ADAPTED, FREE, INTEGRATED_GLONASS;
         boolean integrates() { return this == NUMERICAL || this == MEAN || ordinal() >= FREE.ordinal(); }
@@ -117,6 +118,12 @@ public final class PropagatorParity {
         Propagator p;
         SpacecraftState latest;
         Frame frame;
+
+        /** By which method it integrates; the usual one if there is none. */
+        IntegratorParity.Method method;
+        org.hipparchus.ode.ODEIntegrator integrator(double min, double max, double[][] tolerances) { return method == null ? new org.hipparchus.ode.nonstiff.DormandPrince853Integrator(min, max, tolerances[0], tolerances[1]) : method.integrator(min, max, tolerances); }
+        /** Puts the method before the numbers of the propagator. */
+        long[] integrated(long[] code) { return method == null ? code : RustEvents.code(method.code(), code); }
 
         /** What the elements of the first state are, for mean elements. */
         PropagationType given;
@@ -285,7 +292,7 @@ public final class PropagatorParity {
                 int k = 0;
                 while (k + 1 < from.size() && from.get(k + 1) <= i) k++;
                 if (EventParity.ONE >= 0) for (int j = Math.max(from.get(k), i - 60); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
-                return story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
+                return (method == null ? "" : "by " + method + ": ") + story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
             }
             return null;
         }
@@ -545,8 +552,8 @@ public final class PropagatorParity {
         s.header = RustEvents.code(2, set.write(arena).address(), RustMeanElements.writeJobs(arena, List.of(job)).address());
         s.given = given;
         GuidanceParity.Both law = GuidanceParity.law(r, at, s.span, s.frame);
-        s.add(Kind.MEAN + " from " + given + " to " + wanted + " with " + name + " and " + law.name(), RustEvents.code(Kind.MEAN, 0, law.rust(), s.stays ? 1.0 : 0.0), () -> s.attempt(-1, () -> {
-            var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), tol[0], tol[1]), wanted);
+        s.add(Kind.MEAN + " from " + given + " to " + wanted + " with " + name + " and " + law.name(), s.integrated(RustEvents.code(Kind.MEAN, 0, law.rust(), s.stays ? 1.0 : 0.0)), () -> s.attempt(-1, () -> {
+            var p = new DSSTPropagator(s.integrator(set.minStep(), set.maxStep(), tol), wanted);
             for (var f : s.world.averaged.models(name, job)) p.addForceModel(f);
             p.setMu(MeanElementsParity.MU);
             p.setAttitudeProvider(GuidanceParity.limited(law.java()));
@@ -573,8 +580,8 @@ public final class PropagatorParity {
         t.motion().write(arena, motion);
         s.header = RustEvents.code(3, RustPropagation.write(arena, t.set()).address(), job.address(), 0, 0, motion.address());
         GuidanceParity.Both law = s.law(at);
-        s.add(Kind.FREE + " in " + s.frame + " with " + t.motion().pulls() + ", central " + t.motion().central() + ", plane " + t.motion().stop() + " and " + law.name(), RustEvents.code(Kind.FREE, f, law.rust(), s.stays ? 1.0 : 0.0), () -> s.attempt(-1, () -> {
-            var p = FreeMotionParity.propagator(t);
+        s.add(Kind.FREE + " in " + s.frame + " with " + t.motion().pulls() + ", central " + t.motion().central() + ", plane " + t.motion().stop() + " and " + law.name(), s.integrated(RustEvents.code(Kind.FREE, f, law.rust(), s.stays ? 1.0 : 0.0)), () -> s.attempt(-1, () -> {
+            var p = FreeMotionParity.propagator(t, any -> { }, s.integrator(t.set().minStep(), t.set().maxStep(), t.job().tolerances()));
             p.setAttitudeProvider(GuidanceParity.limited(law.java()));
             p.setResetAtEnd(!s.stays);
             s.p = p;
@@ -705,8 +712,8 @@ public final class PropagatorParity {
         RustPropagation.write(arena, new RustPropagation.Job(at, o.getPVCoordinates(), 500, tol, at, 0, 1.3, 0, 0), job);
         s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), job.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList())).address());
         s.add(kind + " in " + set + " " + angle + (usual ? " with a field, " : " with ") + kinds + ", " + maneuvers.size() + " manoeuvres and " + law.name(),
-            RustEvents.code(kind, 0, law.rust(), s.stays ? 1.0 : 0.0), () -> s.attempt(-1, () -> {
-                var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 1000, tol[0], tol[1]));
+            s.integrated(RustEvents.code(kind, 0, law.rust(), s.stays ? 1.0 : 0.0)), () -> s.attempt(-1, () -> {
+                var p = new NumericalPropagator(s.integrator(0.001, 1000, tol));
                 p.setMu(EventParity.MU);
                 p.setOrbitParamsType(set);
                 p.setPositionAngleType(angle);
@@ -743,6 +750,7 @@ public final class PropagatorParity {
     static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, boolean returns, Focus focus, Count n) throws Exception {
         Script s = new Script(w, r, kind);
         s.returns = returns;
+        if (methods) s.method = IntegratorParity.Method.draw(r, kind);
         List<AutoCloseable> open = new ArrayList<>();
         try (Arena arena = Arena.ofConfined()) {
             AbsoluteDate at = make(s, kind, message, arena, open, i), last = at;
