@@ -48,6 +48,11 @@ impl Tides<'_> {
         self.bring(date, &self.earth.eop.at(date), work, |ephemeris, center, moment| ephemeris.position_in(center, frame, moment));
     }
 
+    /// The same with the positions of the bodies in the frame that is fixed to the central body.
+    pub(crate) fn update_with(&self, date: Epoch, e: &EopValues, work: &mut TideWork, position: impl Fn(Center) -> Vector3) {
+        if work.date != Some(date) { self.bring(date, e, work, |_, center, _| position(center)); }
+    }
+
     fn bring(&self, date: Epoch, e: &EopValues, work: &mut TideWork, position: impl Fn(&Ephemeris, Center, Moment) -> Vector3) {
         work.date = Some(date);
         let arguments = |conventions| match conventions {

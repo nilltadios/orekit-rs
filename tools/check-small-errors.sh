@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -738,7 +738,7 @@ f=src/dsst.rs
 try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[i] = (0..6).fold(own[i], |s, k| s + partials.elements[i][k] * y[k]);"
 try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
 try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
-try MeanPartials $f "*gm, parameters), central(mu), e.position(*b, moment))); }" "*gm, parameters), T::constant(mu), e.position(*b, moment))); }"
+try MeanPartials $f "*gm, parameters), central(mu), self.forces.position(e, *b, moment, date))); }" "*gm, parameters), T::constant(mu), self.forces.position(e, *b, moment, date))); }"
 try MeanPartials $f "&mean.derivatives(kind, wanted[*i], y)" "&mean.derivatives(kind, end, y)"
 try MeanPartials $f "averaged.changing_terms(date, &state, parameters).partials(date, &state)" "averaged.changing_terms(date, &state, &[]).partials(date, &state)"
 try MeanPartials $f "Some(forces.mu), start, state);" "None, start, state);"
@@ -909,7 +909,7 @@ try Force $m "x: y.cross(axis).normalize()" "x: normal.normalize()"
 try Force $m "if panel.two_sided && along > 0.0" "if along > 0.0"
 try Force src/atmosphere/mod.rs "Known::Table(t) => t.at(date)" "Known::Table(t) => t.at(date.shifted(1e-3))"
 try Force src/propagation/mod.rs "chain(light).chain(more)" "chain(more).chain(light)"
-try Force src/propagation/mod.rs "self.left_range |= g.is_nan() && matches!(force, Force::Solar(_));" ""
+try Force src/propagation/mod.rs "self.left_range |= g.is_nan() && (matches!(force, Force::Solar(_)) || force.ends_inside());" ""
 try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect::<Vec<_>>()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect::<Vec<_>>()"
 try Force src/forces/spans.rs ".rev().find(|s| s.0 <= date)" ".find(|s| s.0 <= date)"
 m=src/forces/empirical.rs
@@ -1358,16 +1358,16 @@ try FreeMotion $m "if key >= count" "if key > count"
 try FreeMotion $m "end.y[43 + k] / units[k / 3]" "end.y[43 + k] / units[0]"
 try FreeMotion $m "let units = [speed, speed / self.time];" "let units = [speed, self.length / (self.time * self.time)];"
 m=src/propagation/free/seen.rs
-try FreeManeuver $m "let (place, v) = self.whole(at).position_velocity(p, v);" "let (place, v) = self.ephemeris.transform(self.frame, self.laws, at).position_velocity(p, v);"
-try FreeManeuver $m "q.apply(change.position(p))" "q.apply(place)"
-try FreeManeuver $m "pointing(q.apply_inverse(central(earth, fixed.position(p))), place, v).compose(change.rotation" "pointing(q.apply_inverse(central(earth, q.apply(place))), place, v).compose(change.rotation"
-try FreeManeuver $m "return self.constant::<StaticTransform>(*q, at).rotation;" "return self.ephemeris.static_transform(self.frame, self.laws, at).rotation.compose(*q, Convention::FrameTransform);"
-try FreeManeuver $m "Transform::from(self.constant::<FullTransform>(*q, at)).spin.rotation" "self.constant::<StaticTransform>(*q, at).rotation"
-try FreeManeuver $m "let turn = change.spin.rotation;" "let turn = self.ephemeris.static_transform(self.frame, self.laws, at).rotation;"
-try FreeManeuver $m "fn same(&self) -> bool { self.frame == self.laws }" "fn same(&self) -> bool { true }"
+try FreeManeuver $m "let (place, v) = self.followed(&whole, p, v);" "let (place, v) = self.followed(&self.way::<Transform>(self.frame, self.laws, date, Spin::IDENTITY, &[]), p, v);"
+try FreeManeuver $m "{ p } else { change.position(p) };" "{ p } else { place };"
+try FreeManeuver $m "down.position(p))), place, v), change.rotation)" "down.rotation.apply(place))), place, v), change.rotation)"
+try FreeManeuver $m "return self.constant::<StaticTransform>(*q, date).rotation;" "return self.still(date).rotation.compose(*q, Convention::FrameTransform);"
+try FreeManeuver $m "Transform::from(self.constant::<FullTransform>(*q, date)).spin.rotation" "self.constant::<StaticTransform>(*q, date).rotation"
+try FreeManeuver $m "let turn = change.spin.rotation;" "let turn = self.still(date).rotation;"
+try FreeManeuver $m "self.frame == self.laws && (!matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) || self.ground == Node::Earth && self.frame == self.gcrf())" "{ let _ = law; true }"
 m=src/propagation/maneuvers.rs
 try FreeManeuver $m "if !with_rate {" "if !with_rate || true {"
-try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now()" "&|| earth.gcrf_to_itrf(date, None).rotation"
+try FreeManeuver $m "&|| earth.turning_to_itrf(false, date).now(), &|| centre]" "&|| earth.gcrf_to_itrf(date, None).rotation, &|| centre]"
 try FreeManeuver src/propagation/free.rs "self.others.mass_rate(date, work)]" "0.0]"
 try FreeForce src/propagation/free.rs "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
     if motion.lost() { return Err(Failure::Singular); }" "let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));"
@@ -1382,16 +1382,16 @@ try FreeForce $m "let sun = s.body(self.ephemeris, Body::Sun);
 try FreeForce $m "s.seen.is_some() && sun.norm() < 2.0 * SUN_RADIUS" "s.seen.is_some() && sun == Vector3::ZERO"
 try FreeForce $m "if s.seen.is_some() && sun == Vector3::ZERO" "if false"
 try FreeForce $m "seen_from(&self.frame_from::<T>(all[j].place, s, earth), p)" "seen_from(&to, p)"
-try FreeForce $m "seen.to(BodyFrame::new(Center::Moon, BodyAxes::Fixed), s.date)" "seen.to(BodyFrame::new(Center::Moon, BodyAxes::Icrf), s.date)"
+try FreeForce src/propagation/free/seen.rs "Some(Node::Body(BodyFrame::new(Center::Moon, BodyAxes::Fixed)))" "Some(Node::Body(BodyFrame::new(Center::Moon, BodyAxes::Icrf)))"
 try FreeForce src/forces/empirical.rs "s.turned(law, earth)" "law.rotation(s.p, s.v, || earth)"
 try FreeForce src/forces/craft.rs "s.body(ephemeris, *body)" "ephemeris.position(*body, crate::bodies::Moment::new(s.date))"
 try FreeForce src/forces/mod.rs "|law| s.turned(law, earth)" "|law| law.rotation(s.p, s.v, || earth)"
 m=src/propagation/mod.rs
-try FreeForce $m "w.within(seen).map_err(|_| Failure::Singular)?;" ""
+try FreeForce $m "w.within(seen, orbits).map_err(|_| Failure::Singular)?;" ""
 try FreeForce $m "s.attitude = if self.seen.is_some() || whole {" "s.attitude = if whole {"
 try FreeForce $m "self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt]" "self.free.is_some() { Some((Vector3::combine([1.0, 0.0, 0.5 * dt * dt]"
 try FreeForce $m "self.left_range |= self.work.inside;" ""
-try FreeForce src/forces/light.rs "seen.to(BodyFrame::GCRF, s.date).then(&StaticTransform { translation: -self.ephemeris.position(body, Moment::new(s.date)), rotation: Rotation::IDENTITY })" "seen.to(BodyFrame::new(body.into(), BodyAxes::Icrf), s.date)"
+try FreeForce src/propagation/free/seen.rs "(None, (above, StaticTransform { translation: -self.position(body.into(), above, date, earth, &[]), rotation: Rotation::IDENTITY }))" "(Some(Node::Body(BodyFrame::new(body.into(), BodyAxes::Icrf))), none)"
 m=src/events/scene.rs
 try FreeEvent $m "e.static_transform(a, b, Moment::new(self.date));" "{ let t = e.transform(a, b, Moment::new(self.date)); StaticTransform { translation: t.translation, rotation: t.spin.rotation } };"
 try FreeEvent $m "_ => self.place(scene, from, Frame::Gcrf).then(&self.place(scene, Frame::Gcrf, to))," "_ => self.place(scene, Frame::Gcrf, to),"
@@ -1404,18 +1404,18 @@ try FreeEvent $m "let [p, v, _] = e.state_in((*b).into(), frame, Moment::new(sel
 try FreeEvent $m "Frame::Of(_) => back.compose(self.sky.place(self.scene, Frame::Gcrf, self.own).spin.rotation, Convention::FrameTransform)," "Frame::Of(_) => back,"
 try FreeEvent $m "return if self.frozen { seen" "return if false { seen"
 try FreeEvent $m "if g.is_nan() && !self.at.p.x.is_nan() { self.fail() } else { g }" "g"
-try FreeEvent src/events/watching.rs "if self.seen.is_some() { f64::NAN } else { mu }" "3.986004415e14"
+try FreeEvent src/events/watching.rs "if self.orbits { mu } else { f64::NAN }" "3.986004415e14"
 m=src/propagation/mod.rs
 try FreeEvent $m "        w.go_on();
 " ""
 try FreeEvent $m "Some(Source::Impulse(m, m.prompted(k)?))" "Some(Source::Impulse(m, m.prompted(k)? * 0))"
 m=src/propagation/free/varied.rs
-try FreePartials $m "Attitude::Centre(earth) if self.same() && !moving" "Attitude::Centre(earth) if false"
+try FreePartials $m "Attitude::Centre(earth) if self.same(law) && !moving" "Attitude::Centre(earth) if false"
 try FreePartials $m "|u| q.apply(u + t.translation)" "|u| q.apply(u)"
 try FreePartials $m "(p, v - Triple([" "(p, v + Triple(["
 try FreePartials $m "first.compose(q, Convention::FrameTransform).compose(*offset, Convention::FrameTransform)" "first.compose(q.compose(*offset, Convention::FrameTransform), Convention::FrameTransform)"
 try FreePartials $m "let q = if moving {" "let q = if false {"
-try FreePartials $m "p.x == 0.0 && p.y == 0.0 && self.same()" "false"
+try FreePartials $m "p.x == 0.0 && p.y == 0.0 && self.same(law)" "false"
 m=src/propagation/partials/forces.rs
 try FreePartials $m "self.whole && burn.own" "self.whole"
 try FreePartials $m "to_earth, self.whole && burn.own)" "to_earth, false)"
@@ -1459,7 +1459,7 @@ try OtherTides $m "solid.filter(|c| *c != ocean.conventions).map(|_| arguments(o
 try OtherTides $m "other => Arguments::sidereal(other, date" "_ => Arguments::sidereal(Conventions::Iers2003, date"
 try OtherTides src/tides/ocean.rs "pole && conventions == Conventions::Iers2010" "pole"
 m=src/propagation/free.rs
-try OtherTides $m "tides.update_in(*frame, date, &mut work.tides_there);" "tides.update_in(self.frame, date, &mut work.tides_there);"
+try OtherTides $m "tides.update_in(*frame, date, &mut work.tides_there);" "tides.update_in(BodyFrame::GCRF, date, &mut work.tides_there);"
 try OtherTides $m "there.rotation, there.translation + p, &mut work.gravity" "there.rotation, p, &mut work.gravity"
 m=src/events/ellipse.rs
 try Geometry $m "(1.0 - c * c).sqrt()" "sin_cos(acos(c)).0"
@@ -6331,7 +6331,7 @@ try ParametersEstimation $m "limits: d.limits(), start" "limits: Driver::FREE, s
 try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
 try ParametersEstimation $m "d.set(d.value());" ""
 m=src/propagation/mod.rs
-try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some() }" "fn may_refuse(&self) -> bool { false }"
+try ForceParameters $m "self.forces.sunlight.is_some() || self.forces.more.is_some() }" "self.forces.sunlight.is_some() }"
 # files that are damaged or not finished, read like Orekit
 m=src/gnss/antenna.rs
 CASES="3000 - antennas"
@@ -6610,5 +6610,132 @@ m=src/gnss/clock.rs
 try GnssFiles $m 'self.lines[i as usize].date.chronological());' 'self.lines[i as usize].date);'
 try GnssFiles $m 'if step.is_nan() || step <= SAME_DATE' 'if step <= SAME_DATE'
 try GnssFiles $m '.filter(|d| !d.0.is_nan()).min()' '.min()'
+# propagation in other frames
+CASES="300 0 earth"
+m=src/propagation/free/seen.rs
+try OtherFrames $m "if let (Node::Tree(a), Node::Tree(b)) = (from, to) { return tree.transform(a, b, date); }" "if let (Node::Tree(a), Node::Tree(b)) = (from, to) { return T::from(tree.transform::<FullTransform>(a, b, date)); }"
+try OtherFrames $m "Center::SolarSystem => known.solar_system" "Center::SolarSystem => known.earth_moon"
+try OtherFrames $m "|(from, state)| self.way::<StaticTransform>(from, to, date, earth, leaves)" "|(from, state)| Transform::from(self.way::<FullTransform>(from, to, date, earth, leaves))"
+try OtherFrames $m "StaticTransform { self.way(self.frame, self.ground, date, earth, &[]) }" "StaticTransform { self.from_ground::<StaticTransform>(date, earth).inverse() }"
+try OtherFrames $m "fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>" "fn whole(&self, date: Epoch) -> Transform { self.way::<Transform>"
+try OtherFrames $m "fn still(&self, date: Epoch) -> StaticTransform { self.way(self.frame, self.laws, date, Spin::IDENTITY, &[]) }" "fn still(&self, date: Epoch) -> StaticTransform { self.way::<StaticTransform>(self.laws, self.frame, date, Spin::IDENTITY, &[]).inverse() }"
+try OtherFrames $m "if self.frame == self.laws { (p, v) } else { change.position_velocity(p, v) }" "(p, v)"
+try OtherFrames $m "if self.frame == self.laws { q } else { q.compose(change, Convention::VectorOperator) }" "q"
+try OtherFrames $m "let here = if self.frame == self.laws { p } else { change.position(p) };" "let here = place;"
+try OtherFrames $m "down.inverse().position(below)" "down.rotation.apply_inverse(below)"
+try OtherFrames $m "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way(from, to, date, earth, &[]));" "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way::<StaticTransform>(to, from, date, earth, &[]).inverse());"
+try OtherFrames $m "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way::<FullTransform>(from, to, date, earth, &[]).into());" "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way::<Transform>(from, to, date, earth, &[]));"
+try OtherFrames $m "self.frame == self.laws && (!matches!" "(!matches!"
+try OtherFrames $m "return self.constant::<StaticTransform>(*q, date).rotation;" "return self.back(*q, self.still(date).rotation);"
+try OtherFrames $m "return Transform::from(self.constant::<FullTransform>(*q, date)).spin.rotation;" "return self.back(*q, self.whole(date).spin.rotation);"
+try OtherFrames $m 'if !self.has_orbits() { return Some("an orbit needs an inertial frame"); }' ""
+try OtherFrames $m "_ => self.is_inertial(self.laws)," "_ => true,"
+try OtherFrames $m "let end = |n: Node|" "let end = |_: Node| Tree::GCRF; let _unused = |n: Node|"
+m=src/propagation/mod.rs
+try OtherFrames $m "if work.near.0 != Some(date)" "if work.near.0.is_none()"
+try OtherFrames $m "[up, up.inverse()]" "[up, seen.to_ground(date, spin)]"
+try OtherFrames $m "(down.rotation, down.translation + p)" "(down.rotation, p)"
+try OtherFrames $m "|seen| seen.body(body, date));" "|_| ephemeris.position(body, moment));"
+try OtherFrames $m "Some(seen) => seen.body(body, date) }" "Some(_) => ephemeris.position(body, Moment::new(date)) }"
+try OtherFrames $m "[ground.down().position(p), seen.on_ground(Body::Sun, date, ground.spin)]" "[ground.down().position(p), ground.down().position(sun)]"
+try OtherFrames $m "|center| seen.on_ground(center, date, spin))" "|center| spin.rotation.apply(seen.body(center, date)))"
+try OtherFrames src/atmosphere/mod.rs "}.inverse().position(p);" "}.rotation.apply_inverse(p);"
+try OtherFrames src/atmosphere/mod.rs "back.position_velocity(there, Vector3::ZERO).1 - v" "back.spin.position_velocity(there, Vector3::ZERO).1 - v"
+try OtherFrames src/forces/mod.rs "|seen| seen.on_ground(Body::Sun, s.date, self.spin));" "|_| self.spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(s.date))));"
+unset CASES
+
+# propagation in other frames: other forces, events, bodies, motion without a central body, mean elements and matrices
+CASES="200 0 forces"
+try OtherFrames src/forces/mod.rs "|[up, _]| up.rotation.apply(Vector3::PLUS_K))" "|_| self.down().rotation.apply_inverse(Vector3::PLUS_K))"
+try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); ground.spin.rotation.apply_inverse("
+try OtherFrames src/forces/mod.rs "|change| inertial(&change, s.p, s.v))," "|_| gravity::falling(ephemeris, s.date)),"
+try OtherFrames src/forces/mod.rs "seen.on_ground(Body::Sun, s.date, self.spin));" "seen.body(Body::Sun, s.date));"
+try OtherFrames src/forces/light.rs "seen.to_gcrf(s.date).position(s.p));" "seen.to_gcrf(s.date).rotation.apply(s.p));"
+try OtherFrames src/forces/light.rs "Some(seen) => seen.by_shape(Body::Sun, hiding.place, s.date, still(earth))," "Some(seen) => seen.to_shape(hiding.place, s.date, still(earth)).position(seen.body(Body::Sun, s.date)),"
+# two bodies that each hide a part of the Sun are rare
+CASES="1900 1 forces"
+try OtherFrames src/forces/light.rs "Some(seen) => seen.between_shapes([all[i].place, all[j].place], s.date, still(earth))," "Some(seen) => seen.between_shapes([all[j].place, all[i].place], s.date, still(earth)),"
+CASES="200 0 forces"
+try OtherFrames src/propagation/free/seen.rs "translation: -self.position(body.into(), above, date, earth, &[])" "translation: self.position(body.into(), above, date, earth, &[])"
+try OtherFrames src/propagation/free/seen.rs "Some(self.way(Node::Tree(known.icrf), self.frame, date, Spin::IDENTITY, &[]))" "Some(self.way::<FullTransform>(self.frame, Node::Tree(known.icrf), date, Spin::IDENTITY, &[]).inverse())"
+CASES="210 0 events"
+try OtherFrames src/events/scene.rs "seen.station(s, self.own, false, self.date, earth).unwrap_or_else(" "Some(crate::frames::Chain::inverse(&seen.station::<StaticTransform>(s, self.own, true, self.date, earth).unwrap())).unwrap_or_else("
+try OtherFrames src/events/scene.rs "seen.between::<StaticTransform>([self.own, to], self.date, earth).map_or_else(|| self.nowhere(), |t| t.position(self.here()))" "seen.between::<FullTransform>([self.own, to], self.date, earth).map_or_else(|| self.nowhere(), |t| Transform::from(t).position(self.here()))"
+# only one kind of detector wants velocities in another frame
+CASES="600 0 events beta-angle"
+try OtherFrames src/events/scene.rs "seen.between::<FullTransform>([self.own, to], self.date, earth).map_or_else(|| (self.nowhere(), NAN), |t| Transform::from(t).position_velocity(p, v))" "seen.between::<Transform>([self.own, to], self.date, earth).map_or_else(|| (self.nowhere(), NAN), |t| t.position_velocity(p, v))"
+CASES="210 0 events"
+try OtherFrames src/events/scene.rs "seen.from_ground::<StaticTransform>(self.date, earth).rotation.compose(" "seen.to_ground(self.date, earth).rotation.compose("
+try OtherFrames src/events/scene.rs "Object::Body(b) => seen.center((*b).into(), to, self.date, earth)," "Object::Body(b) => seen.center((*b).into(), self.own, self.date, earth),"
+try OtherFrames src/propagation/free/seen.rs "events::Frame::Itrf => self.ground," "events::Frame::Itrf => self.laws,"
+try OtherFrames src/propagation/free/seen.rs "events::Frame::Teme => Node::Tree(teme)," "events::Frame::Teme => { let _ = teme; Node::Tree(Tree::GCRF) }"
+try OtherFrames src/propagation/free/seen.rs "let [from, to] = if back { [at, frame] } else { [frame, at] };" 'let [from, to] = if !back { [at, frame] } else { [frame, at] };'
+try OtherFrames src/events/watching.rs "(self.own, self.orbits) = (seen.own(), orbits);" "(self.own, self.orbits) = (Frame::Gcrf, orbits); let _ = seen.own();"
+CASES="150 0 bodies"
+try OtherFrames src/propagation/mod.rs "self.seen.is_some() && sun.norm() < 2.0 * sunlight::SUN_RADIUS" "sun.norm() < 0.0"
+try OtherFrames src/propagation/mod.rs "if let (Some(gm), Some(seen)) = (self.from_earth, &self.seen) {" "if let (Some(gm), Some(seen)) = (self.from_earth.filter(|_| false), &self.seen) {"
+try OtherFrames src/propagation/mod.rs "let at = seen.body(Center::Earth, date);" "let at = seen.body(Body::Moon, date);"
+CASES="800 0 free"
+try OtherFrames src/propagation/free/seen.rs "let Some(f) = tree.find_body(frame) { Node::Tree(f) }" "let Some(f) = tree.find_body(frame).filter(|_| frame.parent().is_none()) { Node::Tree(f) }"
+CASES="150 0 bodies"
+# only inside the Sun is there another way to go on
+CASES="60 0 sun"
+try OtherFrames src/propagation/sunlight.rs "if radius.value().is_nan() && !limb.0[0].value().is_nan() {" "if radius.value().is_nan() {"
+CASES="150 0 bodies-forces"
+# panels that all turn away from the air, whose density is not a number, in one case of 600
+CASES="600 0 bodies-forces"
+try OtherFrames src/forces/mod.rs "density.is_nan() && !ground.goes_on(atmosphere, ellipsoid, s, seasons))" "density.is_nan())"
+CASES="150 0 bodies-forces"
+# seen only while such a sphere hides a part of the Sun
+CASES="900 0 forces"
+try OtherFrames src/propagation/free/seen.rs 'while !self.is_inertial(above) {' 'while !self.is_inertial(above) && !matches!(above, Node::Tree(_)) {'
+CASES="150 0 bodies-forces"
+try OtherFrames src/propagation/free/seen.rs "(Place::Earth, _) => (Some(self.ground), none)," "(Place::Earth, _) => (Some(Node::Earth), none),"
+# a point for the interpolation alone with a negative eccentricity, in one case of 600
+CASES="600 0 bodies-events"
+try OtherFrames src/propagation/ode.rs "every_point = problem.doubts(&step.y1) || always;" "every_point = always;"
+CASES="100 0 bodies-events"
+try OtherFrames src/propagation/free/seen.rs "let [p, v, _] = if from == to { state } else {" 'let [p, v, _] = if from != to { state } else {'
+CASES="400 0 free"
+try OtherFrames src/propagation/free/seen.rs "Center::EarthMoon => known.earth_moon" "Center::EarthMoon => Tree::GCRF"
+try OtherFrames src/propagation/free.rs "Pull::InertialIn(from) => self.seen.from_frame(from, date)," "Pull::InertialIn(from) => self.seen.from_frame(from, date.shifted(1.0)),"
+try OtherFrames src/propagation/free.rs 'if !seen.has_orbits() && !inertial {' 'if false && !inertial {'
+try OtherFrames src/propagation/free/seen.rs "FullTransform { self.way(Node::Tree(frame), self.frame, date, Spin::IDENTITY, &[]) }" "FullTransform { self.way::<FullTransform>(self.frame, Node::Tree(frame), date, Spin::IDENTITY, &[]).inverse() }"
+try OtherFrames src/propagation/free/seen.rs "|(from, state)| if from == self.frame { state } else { self.way::<FullTransform>(from, self.frame, date, Spin::IDENTITY, &[]).apply(state) })" "|(from, state)| { let [p, v, _] = state; self.way::<FullTransform>(from, self.frame, date, Spin::IDENTITY, &[]).apply([p, v, Vector3::ZERO]) })"
+try OtherFrames src/propagation/free/seen.rs "        self.way(self.placed(frame), self.frame, date, Spin::IDENTITY, &[])
+    }
+    /// The change from another" "        self.way::<T>(self.frame, self.placed(frame), date, Spin::IDENTITY, &[]).inverse()
+    }
+    /// The change from another"
+try OtherFrames src/atmosphere/harris_priester.rs "if sun == Vector3::ZERO { return f64::NAN; }" ""
+# an engine that switches where an interval depends on the period
+CASES="1000 0 free engine-by-events,engine-between-events"
+try OtherFrames src/events/watching.rs "if self.orbits { mu } else { f64::NAN }" "mu"
+CASES="400 0 free"
+CASES="240 0 mean"
+try OtherFrames src/dsst.rs "seen.from_ground::<StaticTransform>(date, spin).rotation" "{ let _ = (seen, spin); earth.gcrf_to_itrf(date, None).rotation.revert() }"
+try OtherFrames src/dsst.rs "if seen.needs_earth() { earth.gcrf_to_itrf(date, None) } else { Spin::IDENTITY };" "Spin::IDENTITY; let _ = earth;"
+try OtherFrames src/dsst.rs "|seen| seen.body(body, date)) }" "|_| ephemeris.position(body, moment)) }"
+try OtherFrames src/dsst.rs 'self.forces.seen.is_some_and(|seen| !seen.has_orbits())' "false"
+try OtherFrames src/dsst.rs "sunlight: Some((light, e, earth)), seen: forces.seen," "sunlight: Some((light, e, earth)), seen: None,"
+try OtherFrames src/dsst.rs "drag: Some(drag), seen: forces.seen," "drag: Some(drag), seen: None,"
+try OtherFrames src/dsst/surface.rs "|seen| seen.body(Body::Sun, at.date)))" "|_| ephemeris.position(Body::Sun, Moment::new(at.date))))"
+try OtherFrames src/dsst.rs "seen.body(Body::Sun, date) == Vector3::ZERO" "false"
+try OtherFrames src/dsst/osculating.rs "forces.position(e, *b, moment, date)" "e.position(*b, moment)"
+try OtherFrames src/dsst/osculating.rs "let pole = forces.turning().to_inertial(date).apply(Vector3::PLUS_K);" "let pole = Vector3::PLUS_K;"
+CASES="240 0 matrices"
+try OtherFrames src/propagation/partials/air.rs "down.rotation.apply(e), Vector3::ZERO" "{ let _ = down; e }, Vector3::ZERO"
+try OtherFrames src/propagation/partials/forces.rs "Spin { rotation: ground.down().rotation, ..Spin::IDENTITY }" "Spin { rotation: spin.rotation, ..Spin::IDENTITY }"
+try OtherFrames src/propagation/partials/forces.rs "if elsewhere.is_some() { ground.down().position(p) }" "if elsewhere.is_some() { ground.down().rotation.apply(p) }"
+try OtherFrames src/propagation/free/varied.rs "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| q.apply(u));" "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| u);"
+CASES="600 2 bodies-forces"
+try OtherFrames src/propagation/mod.rs "if dt == 0.0 { return w.at_start(k, &y, a); }" "if dt == 0.0 { return w.switch(k, 0.0, &y, a); }"
+try OtherFrames src/forces/light.rs "if y.x.is_nan() { return y; }" ""
+# points of a rejected step where the air has no density
+CASES="1600 0 low"
+try OtherFrames src/propagation/ode.rs "if !every_point && problem.may_refuse() {" "if false {"
+try OtherFrames src/propagation/ode.rs "if step.k[12..].iter().any(|k| k[..P::CONTROLLED].iter().any(|r| r.is_nan()))" "if step.k[12].iter().any(|r| r.is_nan())"
+CASES="800 1 mean"
+try OtherFrames src/dsst/osculating.rs "Auxiliary::of(&state).is_elliptic().then_some(state)" "Some(state)"
 unset CASES
 exit $missed

@@ -139,7 +139,7 @@ public final class BurnPartialsParity {
                 double duration = to.durationFrom(from), thrust = r.nextInt(20) == 0 ? 0 : Math.pow(10, 4 * r.nextDouble() - 1.5), isp = 200 + 3000 * r.nextDouble();
                 if (place.equals("negative duration")) { from = to; duration = -duration; }
                 Vector3D direction = ManeuverParity.vector(r);
-                AttitudeProvider override = ManeuverParity.override(r, law, ground);
+                AttitudeProvider override = ManeuverParity.override(r, ground, GCRF);
                 var cost = r.nextInt(3) > 0 ? Control3DVectorCostType.TWO_NORM : Control3DVectorCostType.values()[r.nextInt(4)];
                 var rust = RustManeuvers.Maneuver.burn(from, duration, thrust, isp, direction, RustManeuvers.Law.of(override == null ? law : override), cost);
                 var java = new Maneuver(override, new DateBasedManeuverTriggers(name, from, duration), new BasicConstantThrustPropulsionModel(thrust, isp, direction, cost, name));

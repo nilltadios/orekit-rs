@@ -1,7 +1,7 @@
 //! What is looked for of several satellites at once, where each unknown is, and what measurements tell about them.
 use super::{scales, Estimate, Estimates, Guess, Model, Observation, Outlier, Unfit};
 use crate::math::matrix::Matrix6;
-use crate::propagation::{Snapshot, State};
+use crate::propagation::{Failure, Snapshot, State};
 use crate::time::Epoch;
 
 /// A satellite whose orbit is looked for, like others with their own forces and dates.
@@ -172,6 +172,8 @@ impl<'a> Places<'a> {
     pub fn have(&self, measurements: &[Measurement]) -> Result<(), Unfit> {
         let good = |m: &Measurement| !m.parts().is_empty() && m.satellites().iter().all(|&k| k < self.sought.len());
         if measurements.is_empty() || !measurements.iter().all(good) { return Err(Unfit::NoMeasurements); }
+        // stations and signals are followed in GCRF
+        if self.sought.iter().any(|s| s.model.forces.seen.is_some_and(|seen| seen.in_tree())) { return Err(Unfit::Propagation(Failure::Frame("orbits are determined in GCRF only"))); }
         Ok(())
     }
 }

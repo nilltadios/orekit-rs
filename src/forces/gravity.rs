@@ -6,10 +6,10 @@ use crate::math::{Rotation, Vector3};
 use crate::propagation::C2;
 use crate::time::Epoch;
 
-/// Second term of equation 10.12 in the IERS 2010 conventions.
-pub(super) fn lense_thirring(gm: f64, s: &Satellite, earth: Rotation) -> Vector3 {
+/// Second term of equation 10.12 in the IERS 2010 conventions, given the pole of the central body.
+pub(super) fn lense_thirring(gm: f64, s: &Satellite, pole: Vector3) -> Vector3 {
     // angular momentum of the Earth per unit of mass
-    let j = earth.apply_inverse(Vector3::PLUS_K).scale(9.8e8);
+    let j = pole.scale(9.8e8);
     let r = s.p.norm();
     let r2 = r * r;
     Vector3::combine([3.0 * s.p.dot(j) / r2, 1.0], [s.p.cross(s.v), s.v.cross(j)]).scale(2.0 * gm / (r2 * r * C2))
