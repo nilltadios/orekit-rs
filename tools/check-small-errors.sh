@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
-# test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
+# test, and with a second argument only those with that in the replaced text or that exact file name. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export OREKIT_RS_PROFILE=quick
@@ -239,7 +239,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldRelativeManeuver ]] && cases=100
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
-  [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
+  [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* || $1 == "$part" ]] || return
   # without an error the comparison must pass, or it would seem to catch all of them
   if [[ $checked != *" $test:$cases "* ]]; then
     checked+=" $test:$cases "
@@ -1205,6 +1205,36 @@ try RelativeMotion $m ".apply(velocity).scale(1.0 / sin_cos(inclination).1)" ".a
 try RelativeMotion $m "quadrant < 1.5 * PI" "quadrant < 1.4 * PI"
 try RelativeMotion $m "2.0 * b / (2.0 * target.a)" "b / target.a * 1.0000000000000002"
 try RelativeMotion $m "+ along / target.a" "+ along / (target.a - drift)"
+unset CASES
+# Adjoint equations in moving frames and with no orbit. Run with Control src/control/equations.rs.
+CASES="48 frames"
+m=src/control/equations.rs
+try Control $m "along.norm() == 0.0 && self.needs_direction(y)" "along.norm() == 0.0"
+try Control $m "for component in &mut velocity { *component += 0.0; }" ""
+try Control $m "Term::Kepler(gm) => (attraction(p, gm)" "Term::Kepler(gm) => (attraction(p, gm * 0.999)"
+try Control $m "self.engine.flow() * self.engine.push(y)" "0.99 * self.engine.flow() * self.engine.push(y)"
+try Control $m "!tree.is_inertial(*from)" "false && !tree.is_inertial(*from)"
+try Control $m "self.tree.position(parent, self.frame, date, p)" "self.tree.position(Tree::GCRF, self.frame, date, p)"
+try Control $m "let mut a = Vector3::ZERO;" "let mut a = attraction(p, 1.0);"
+try Control $m "to_body.scale(gm / (r2 * r2.sqrt()))" "to_body.scale((gm * 1.0001) / (r2 * r2.sqrt()))"
+try Control $m "newtonian(relative.into(), along, gm)" "newtonian(p.into(), along, gm)"
+try Control $m "third_body::<f64>(p.into(), at.into(), gm)" "third_body::<f64>(p.into(), at.into(), gm * 0.99)"
+try Control $m "Triple::from(change.translation + p)" "Triple::from(p)"
+try Control $m "field.adjoint(gm, rotation, shifted, along)" "field.adjoint(gm, None, shifted, along)"
+try Control $m "inertial_partials(&change, p, v)" "inertial_partials(&FullTransform::IDENTITY, p, v)"
+try Control $m "velocity[i] += pull(i + 3)" "velocity[i] += pull(i)"
+try Control $m "inertial(&change, p, v), Triple" "inertial(&change, p, Vector3::ZERO), Triple"
+try Control $m "self.sum(date, y, 7)" "self.sum(date, y, 0)"
+try Control $m "attraction(p - self.position(body, date)?, gm)" "attraction(p, gm)"
+try Control $m "attraction(p - at, gm) + attraction(at, gm)" "attraction(p - at, gm)"
+try Control $m "change.position(p).into()" "change.rotation.apply(p).into()"
+try Control $m "inertial(&change, p, v)
+" "inertial(&change, p, Vector3::ZERO)
+"
+try Control $m "for &term in self.terms {
+            let a =" "for &term in self.terms.iter().rev() {
+            let a ="
+unset CASES
 m=src/control/mod.rs
 try Control $m "limited = |f: T| if f.value() < most" "limited = |f: T| if f.value() < 0.99 * most"
 try Control $m "if f.value() > most { T::constant(most) }" "if f.value() > most { f }"

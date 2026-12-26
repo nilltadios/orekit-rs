@@ -388,6 +388,7 @@ public final class ControlParity {
         String only = args.length > 1 ? args[1] : "";
         try (World w = new World()) {
             for (Kind k : Kind.values()) if ("equations".contains(only)) equations(w, k, cases);
+            if ("frames".contains(only)) failures += ControlFrames.compare(w, Math.max(8, cases / 4), false);
             for (Kind k : Kind.values()) if ("paths".contains(only)) paths(w, k, Math.max(4, cases / 25), 20000);
             for (Kind k : Kind.values()) if ("shooting".contains(only)) shooting(w, k, Math.max(4, cases / 25), 15000);
             for (OrbitParamsType t : OrbitParamsType.values()) if ("lambert".contains(only)) lambert(w, t, Math.max(6, cases / 20));

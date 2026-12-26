@@ -2,7 +2,7 @@
 use super::environment::fill;
 use super::{Context, Job, Settings, Shared};
 use crate::bodies::{Body, Ephemeris};
-use crate::control::{Correction, Cost, Dynamics, Oblateness, Shooting, State};
+use crate::control::{Correction, Cost, Dynamics, Equations, Oblateness, Shooting, State, Term};
 use crate::math::Vector3;
 use crate::propagation::{Steps, Variables};
 use crate::time::Epoch;
@@ -146,5 +146,41 @@ pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings
             Err(_) => status(2.0),
         }
     });
+    0
+}
+
+/// In order: Kepler, single body, third body, J2, inertial. The frame is a number in the given tree.
+#[repr(C)]
+pub struct TermIn { kind: i32, frame: i32, gm: f64, radius: f64, j2: f64 }
+
+/// Rates and both Hamiltonians. Only the cost and flow of the settings are used. Returns 1 for bad settings,
+/// 2 for an unknown term or frame or a non-inertial reference. NaNs mark a refused state.
+/// # Safety
+/// `terms` points to `count` terms, `epochs`, `states` and `out` to `n` items each.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_control_equations(tree: &super::tree::Growing, frame: i32, set: &ControlIn, count: usize, terms: *const TermIn,
+    n: usize, epochs: *const Epoch, states: *const State, out: *mut [f64; 16]) -> i32 {
+    let Some(setup) = set.setup() else { return 1 };
+    let get = |i: i32| tree.frames.get(i as usize).copied();
+    let Some(frame) = get(frame) else { return 2 };
+    let read = |&TermIn { kind, frame, gm, radius, j2 }: &TermIn| Some(match kind {
+        0 => Term::Kepler(gm),
+        1 => Term::Single { body: get(frame)?, gm },
+        2 => Term::Third { body: get(frame)?, gm },
+        3 => Term::J2 { axes: get(frame)?, gm, radius, j2 },
+        4 => Term::Inertial(get(frame)?),
+        _ => return None,
+    });
+    let Some(terms) = unsafe { slice::from_raw_parts(terms, count) }.iter().map(read).collect::<Option<Vec<_>>>() else { return 2 };
+    let Some(equations) = Equations::new(&tree.tree, frame, &terms, setup.cost, set.flow) else { return 2 };
+    let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n)) };
+    for ((&date, y), row) in epochs.iter().zip(states).zip(out) {
+        let Some(rates) = equations.rates(date, y) else { row.fill(f64::NAN); continue };
+        let Some(h) = equations.hamiltonian(date, y) else { row.fill(f64::NAN); continue };
+        let Some(provider) = equations.provider_hamiltonian(date, y) else { row.fill(f64::NAN); continue };
+        row[..14].copy_from_slice(&rates);
+        row[14] = h;
+        row[15] = provider;
+    }
     0
 }

@@ -1,5 +1,16 @@
 # Optimal control in other frames
 
 Started at 51c4381. The quick build passed ControlParity (25 comparisons) and ThreeBodyParity (8), both bit-identical. The 233 Rust tests passed.
-The inventory is in PORTING.md. The next step is the rates and the Hamiltonian at one state, including absolute coordinates.
+The inventory is in PORTING.md. The rates and Hamiltonians at one state now include absolute coordinates.
 Single shooting in turning frames depends on the propagation work on main. Multiple shooting and the Field interfaces are outside this change.
+
+## Equations in a frame
+
+Added the ordered terms, rates and both Hamiltonians, with ABI 145. The first 2,688-state comparison exposed signed zeros and refusal of a zero direction. After matching both, all states agreed, including 130 refusals.
+The terms are given in addition order with no implicit central attraction. The Hamiltonian in the existing convention and that of the Orekit provider (F155) are both available. No new upstream finding.
+
+The release build succeeded. ControlParity (26 checks), ThreeBodyParity (8) and FreeMotionParity (11) reported bit-identical results. The new comparisons covered 44,800 states (129 refusals) and 22,400 states (65 refusals) respectively in ControlParity and FreeMotionParity.
+A second seed (27419) matched on 14,336 states, including 131 refusals. All 235 Rust tests passed. Clippy completed with 37 existing warnings.
+All 21 deliberate errors in control/equations.rs compiled and gave different answers. For these rebuilds the quick profile used optimization level 0 and 256 code generation units.
+
+Still open is single shooting in other frames, including the other integrators and boundary and search settings. It needs propagation in turning frames on main (OtherFramesParity.java).

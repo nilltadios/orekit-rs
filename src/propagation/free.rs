@@ -186,12 +186,12 @@ impl<'a> Free<'a> {
     }
 }
 
-fn inertial(change: &FullTransform, p: Vector3, v: Vector3) -> Vector3 {
+pub(crate) fn inertial(change: &FullTransform, p: Vector3, v: Vector3) -> Vector3 {
     let Turn { rotation, rate, acceleration } = change.turn;
     rotation.apply(change.acceleration) - Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)])
 }
 
-fn inertial_partials(change: &FullTransform, p: Vector3, v: Vector3) -> Triple<Gradient<7>> {
+pub(crate) fn inertial_partials(change: &FullTransform, p: Vector3, v: Vector3) -> Triple<Gradient<7>> {
     let (rate, acceleration) = (Triple::from(change.turn.rate), Triple::from(change.turn.acceleration));
     let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));
     let parts = [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)];

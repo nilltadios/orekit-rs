@@ -1,9 +1,11 @@
-//! Optimal low thrust by Pontryagin's principle in Cartesian coordinates (GCRF). The orbit and the mass are integrated along with their
+//! Optimal low thrust by Pontryagin's principle in Cartesian coordinates (GCRF for shooting, any frame for the equations). The orbit and the mass are integrated along with their
 //! adjoint variables, which say at any time what thrust minimizes a cost; [`Shooting`] looks for the adjoint variables that lead to a
 //! wanted state. [`Correction`] improves Lambert's solution for any forces.
 //!
 //! As in Orekit, a few costs are not what their names promise: see `docs/UPSTREAM-FINDINGS.md`.
 mod corrector;
+mod equations;
+pub use equations::{Equations, Term};
 mod jet;
 mod shooting;
 pub use corrector::{Corrected, Correction};

@@ -2,6 +2,7 @@
 pub(crate) mod dp853;
 pub(crate) mod events;
 mod free;
+pub(crate) use free::{inertial, inertial_partials};
 mod gravity;
 mod icgem;
 pub mod normalization;

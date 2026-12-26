@@ -372,6 +372,7 @@ public final class FreeMotionParity {
             }
             ThreeBodyParity.compare("multiple shooting", run(shots));
         }
+        try (var world = new ControlParity.World()) { BodyFramesParity.failures += ControlFrames.compare(world, Math.max(8, n / 4), true); }
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
         System.exit(BodyFramesParity.failures == 0 ? 0 : 1);
     }
