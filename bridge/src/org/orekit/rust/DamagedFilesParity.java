@@ -338,7 +338,7 @@ public final class DamagedFilesParity {
     static String randomOrbex() {
         int satellites = R.nextInt(1, 4);
         StringBuilder out = new StringBuilder("%=ORBEX  0.09\n%%\n+FILE/DESCRIPTION\n DESCRIPTION         made up\n CREATED_BY          nobody\n CREATION_DATE       2020 01 02 03 04 05.5\n");
-        out.append(" TIME_SYSTEM         ").append(pick(List.of("GPS", "UTC", "GLO", "TAI", "BDT"))).append("\n START_TIME          2020 01 01 00 00 00.000000000000 000\n END_TIME            2020 01 01 00 10 00.000000000000 000\n");
+        out.append(" TIME_SYSTEM         ").append(pick(List.of("GPS", "UTC", "GLO", "TAI", "BDT"))).append("\n START_TIME          2020 01 01 00 00 00.000000012300 000\n END_TIME            2020 01 01 00 10 00.000000000000 000\n");
         out.append(" EPOCH_INTERVAL      300\n COORD_SYSTEM        IGS14\n FRAME_TYPE          ECEF\n LIST_OF_REC_TYPES   PCS VCS ATT\n ORBIT_XYZ_UNITS     ").append(large("KILOMETERS")).append("\n ORBIT_VEL_UNITS     ").append(large("METERS/SEC")).append("\n SVCLK_UNITS         ").append(large("MICROSECONDS")).append("\n SVCLK_RATE_UNITS    PICOSEC/SEC\n");
         out.append("-FILE/DESCRIPTION\n+SATELLITE/ID_AND_DESCRIPTION\n");
         for (int s = 1; s <= satellites; s++) out.append(" G0").append(s).append(s == 2 ? "" : "    one of them").append("\n");

@@ -1074,7 +1074,6 @@ m=src/orbex.rs
 try Orbex $m "Rotation { q0: -q.q0, ..q }" "Rotation { q1: -q.q1, q2: -q.q2, q3: -q.q3, ..q }"
 try Orbex $m "i == 5 && matches!(c, b'-' | b'.')" "i == 5"
 try Orbex $m "values[i] * u)" "values[i] / (1.0 / u))"
-try Orbex $m 'text.get(..32)?' 'text.get(..26)?'
 try Orbex $m ".all(|(c, flag)| c == b' ' || c == flag)" ".all(|(c, _)| c != b'-')"
 m=src/frames/eop_files.rs
 try EopFiles $m "ARC_SECOND * (1.0 / JULIAN_DAY), ARC_SECOND * (1.0 / JULIAN_DAY), MILLI" "ARC_SECOND / JULIAN_DAY, ARC_SECOND / JULIAN_DAY, MILLI"
@@ -5644,6 +5643,7 @@ try DamagedFiles $m "GnssDate::new(week, limited_time(seconds), Calendar::Gps, r
 try DamagedFiles $m "Some(GnssDate::new(values[12]? as i32, limited_time(values[3].unwrap_or(0.0))" "Some(GnssDate::new(values[12]? as i32, limited_time(values[3]?)"
 m=src/orbex.rs
 CASES="3000 - orbex"
+try DamagedFiles $m 'text.get(..32)?' 'text.get(..26)?'
 try DamagedFiles $m "if !digits { return self.lose(\"not a date\"); }" "if !digits { self.close()?; return self.lose(\"not a date\"); }"
 try DamagedFiles $m "_ if ended => Err(" "_ if ended => Ok(()), _ if false => Err("
 try DamagedFiles $m "old.replace(new).is_some()" "{ let had = old.is_some(); old.get_or_insert(new); had }"

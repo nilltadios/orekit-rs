@@ -216,7 +216,7 @@ mod tests {
             assert!(events(text).is_err(), "{text}");
         }
         let start = |text| Reader::new(text).and_then(|mut r| r.next().map(|_| ()));
-        for text in ["<?xml", "<?xml?>", "<?xml version='1.1'?><a/>", "<?xml encoding='UTF-8' version='1.0'?><a/>", "<?xml=?><a/>", "<?a+?><a/>"] { assert!(start(text).is_err(), "{text}"); }
-        for text in ["<?xml version='1.0'?><a/>", "<?xml-a?><a/>", "<!DOCTYPE b ><a/>", "<?a b?><a/>"] { assert!(start(text).is_ok(), "{text}"); }
+        for text in ["<?xml", "<?xml?>", "<?xml version='1.1'?><a>\u{85}</a>", "<?xml version='1.2'?><a/>", "<?xml encoding='UTF-8' version='1.0'?><a/>", "<?xml=?><a/>", "<?a+?><a/>"] { assert!(start(text).is_err(), "{text}"); }
+        for text in ["<?xml version='1.0'?><a/>", "<?xml version='1.1'?><a/>", "<?xml-a?><a/>", "<!DOCTYPE b ><a/>", "<?a b?><a/>"] { assert!(start(text).is_ok(), "{text}"); }
     }
 }
