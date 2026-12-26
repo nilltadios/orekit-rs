@@ -5616,7 +5616,7 @@ unset CASES
 # propagation in other frames: other forces, events, bodies, motion without a central body, mean elements and matrices
 CASES="200 0 forces"
 try OtherFrames src/forces/mod.rs "|[up, _]| up.rotation.apply(Vector3::PLUS_K))" "|_| self.down().rotation.apply_inverse(Vector3::PLUS_K))"
-try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); s.seen.map_or(down.rotation, |seen| { let up: StaticTransform = seen.from_ground(s.date, ground.spin); crate::frames::Chain::inverse(&up).rotation }).apply_inverse("
+try OtherFrames src/forces/mod.rs "let down = ground.down(); down.rotation.apply_inverse(" "let down = ground.down(); ground.spin.rotation.apply_inverse("
 try OtherFrames src/forces/mod.rs "|change| inertial(&change, s.p, s.v))," "|_| gravity::falling(ephemeris, s.date)),"
 try OtherFrames src/forces/mod.rs "seen.on_ground(Body::Sun, s.date, self.spin));" "seen.body(Body::Sun, s.date));"
 try OtherFrames src/forces/light.rs "seen.to_gcrf(s.date).position(s.p));" "seen.to_gcrf(s.date).rotation.apply(s.p));"
