@@ -269,7 +269,9 @@ public final class DamagedFilesParity {
         purposely(negative, good, before("# OF CLK REF", String.format("%-65s%s", "G   -1", "SYS / # / OBS TYPES")), read);
         purposely("a clock with more than six values", good, text -> text.replaceFirst("(?s)\n(A[RS] .{31,36}) \\d(   [^\n]*)\n.*$", "\n$1 7$2\n"), read);
         read("a date that is not a number in an older file", good, first("^(A[RS] +\\S+ +\\d{4}(?: +\\d+){4}) {2,3}\\d+\\.\\d{6} ", "$1       NaN "), read);
-        refused("nan in small letters", good, first("^(.{20,30}) \\d+\\.\\d{3,6}(.*# OF CLK REF)", "$1 nan$2"), read);
+        // the label stays in its column, otherwise the line is refused for that
+        refused("nan in small letters", good, text -> java.util.regex.Pattern.compile("(?m)^(.{20,30})( +\\d+\\.\\d{3,9})(?=.*# OF CLK REF)").matcher(text)
+            .replaceFirst(m -> java.util.regex.Matcher.quoteReplacement(m.group(1) + String.format("%" + m.group(2).length() + "s", "nan"))), read);
         read("a date that is not a number", good, first("^(A[RS] +\\S+ +\\d{4}(?: +\\d+){4}) {2,3}\\d+\\.\\d{4}", "$1    NaN "), read);
         purposely("a clock without values", good, first("^(A[RS] .{31,36}) \\d(   .*)\n", "$1 0$2\n"), read);
 
