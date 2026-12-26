@@ -13,7 +13,6 @@ use crate::frames::Spin;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::{vector::linear_combination, Rotation, Vector3};
-use crate::time::Epoch;
 use std::array::from_fn;
 
 /// What to do along with adding up the accelerations: nothing, or adding up their derivatives. The accelerations that
@@ -23,8 +22,11 @@ pub(crate) trait Along {
     fn field(&mut self, field: &Gravity, mu: f64, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
         q.apply_inverse(field.acceleration_by(mu, cs, q.apply(p), work))
     }
-    fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
-        drag.acceleration(date, p, v, mass, spin, seasons)
+    fn drag(&mut self, drag: &Drag, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
+        match s.seen {
+            None => drag.acceleration(s.date, s.p, s.v, s.mass, &ground.spin, seasons),
+            Some(_) => { let (density, wind) = ground.air(&drag.atmosphere, &drag.ellipsoid, s, seasons); drag.pushed(density, wind, s.mass) }
+        }
     }
     /// `moving` gives the velocity of the body.
     fn third_body(&mut self, _p: Vector3, _body: Option<Body>, _at: Vector3, _gm: f64, _moving: impl FnOnce() -> Vector3) {}
@@ -134,15 +136,25 @@ impl<const P: usize> Along for Partials<'_, P> {
         a
     }
 
-    fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
-        let fixed = spin.position(p);
+    fn drag(&mut self, drag: &Drag, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
+        let (Satellite { date, p, v, mass, .. }, spin) = (*s, &ground.spin);
+        let elsewhere = s.seen.and(ground.near.moving);
+        let fixed = if elsewhere.is_some() { ground.down().position(p) } else { spin.position(p) };
         let formulas = self.with_mass && [Parameter::DragCoefficient, Parameter::DragFactor].iter().all(|p| self.parameters.contains(p));
-        let (rho, density) = if formulas {
-            // as for [`Force::Air`] (F226)
-            let place = Triple::<Gradient<3>>::variables(0, p).0;
-            (air::widened(drag.atmosphere.density_with_derivatives_in_gcrf(drag.earth, &drag.ellipsoid, date.into(), place, spin, seasons)), drag.density(date, fixed, spin, seasons))
-        } else { let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin); (rho, rho.v) };
-        let relative = air::wind(fixed, v, spin);
+        let (rho, density, relative) = match elsewhere {
+            None if formulas => {
+                // as for [`Force::Air`] (F226)
+                let place = Triple::<Gradient<3>>::variables(0, p).0;
+                let rho = air::widened(drag.atmosphere.density_with_derivatives_in_gcrf(drag.earth, &drag.ellipsoid, date.into(), place, spin, seasons));
+                (rho, drag.density(date, fixed, spin, seasons), air::wind(fixed, v, spin))
+            }
+            None => { let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin); (rho, rho.v, air::wind(fixed, v, spin)) }
+            Some(back) => {
+                let turn = Spin { rotation: ground.down().rotation, ..Spin::IDENTITY };
+                let rho = air::density::<7>(|p| ground.density(&drag.atmosphere, &drag.ellipsoid, s, p, seasons), fixed, &turn);
+                (rho, rho.v, air::wind_through(&back, p, v))
+            }
+        };
         let coefficient = Gradient::variable(6, drag.coefficient) * drag.factor;
         let k = relative.norm() * (rho * coefficient * (drag.area / 2.0)) / Gradient::constant(mass);
         self.add::<6, 7>(relative.scale(k), Parameter::DragCoefficient);
@@ -155,7 +167,7 @@ impl<const P: usize> Along for Partials<'_, P> {
             let k = Gradient::constant((relative.norm() * (rho * coefficient * (drag.area / 2.0))).v) / Gradient::<1>::variable(0, mass);
             relative.0.map(|c| (Gradient::constant(c.v) * k).d[0])
         });
-        drag.push(density, fixed, v, mass, spin)
+        if elsewhere.is_some() { drag.pushed(density, Vector3::new(relative.0[0].v, relative.0[1].v, relative.0[2].v), mass) } else { drag.push(density, fixed, v, mass, spin) }
     }
 
     fn third_body(&mut self, p: Vector3, which: Option<Body>, body: Vector3, gm: f64, moving: impl FnOnce() -> Vector3) {

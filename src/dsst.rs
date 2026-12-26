@@ -1,5 +1,5 @@
 //! Semi-analytical propagation as by Orekit's `DSSTPropagator`: mean equinoctial elements change slowly, so their rates, averaged over an
-//! orbit, can be integrated in steps of many hours.
+//! orbit, can be integrated in steps of many hours. They are given in GCRF or another inertial frame of a tree.
 mod coefficients;
 mod course;
 mod field;
@@ -27,11 +27,11 @@ use zonal::Zonal;
 
 use crate::atmosphere::Drag;
 use crate::bodies::{Body, Ephemeris, Moment};
-use crate::frames::Earth;
+use crate::frames::{Earth, Spin, StaticTransform};
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::matrix::{dot, multiply, Matrix6};
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::propagation::{self, integrate, Failure, Parameter, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
 use std::cell::RefCell;
@@ -49,7 +49,7 @@ use term::Term;
 /// hy) and mean longitude argument (rad), in this order.
 pub type Elements = [f64; 6];
 
-/// Forces on a satellite in GCRF. Of the Earth's gravity, besides the attraction of its centre, those parts that a field is given for.
+/// Forces on a satellite, in GCRF unless `seen` says something else. Of the Earth's gravity, besides the attraction of its centre, those parts that a field is given for.
 #[derive(Clone, Copy)]
 pub struct Forces<'a> {
     pub mu: f64,
@@ -67,6 +67,21 @@ pub struct Forces<'a> {
     pub drag: Option<Drag<'a>>,
     /// See [`Named`] for all parameters.
     pub central: Central<'a>,
+    /// The inertial frame of a tree in which the orbit is given, and the one that is fixed to its central body. Derivatives are known in GCRF only.
+    pub seen: Option<propagation::Seen<'a>>,
+}
+
+/// How the axes that are fixed to the central body turn. Without `earth` they are those of the orbit.
+#[derive(Clone, Copy)]
+pub(super) struct Turning<'a> { earth: Option<&'a Earth>, seen: Option<propagation::Seen<'a>> }
+
+impl Turning<'_> {
+    /// To the frame of the orbit.
+    pub fn to_inertial(self, date: Epoch) -> Rotation {
+        let (Some(earth), Some(seen)) = (self.earth, self.seen) else { return self.earth.map_or(Rotation::IDENTITY, |e| e.gcrf_to_itrf(date, None).rotation.revert()) };
+        let spin = if seen.needs_earth() { earth.gcrf_to_itrf(date, None) } else { Spin::IDENTITY };
+        seen.from_ground::<StaticTransform>(date, spin).rotation
+    }
 }
 
 /// The averaged equations for orbits near one of them, which decides how many terms count.
@@ -89,9 +104,14 @@ impl<'a> Forces<'a> {
     /// The central attraction that counts for the effect of another body.
     fn by_body(&self, i: usize) -> f64 { self.central.bodies.map_or(self.mu, |all| all[i]) }
 
+    pub(super) fn turning(&self) -> Turning<'a> { Turning { earth: self.earth, seen: self.seen } }
+
+    /// Position of a body in the frame of the orbit.
+    pub(super) fn position(&self, ephemeris: &Ephemeris, body: Body, moment: Moment, date: Epoch) -> Vector3 { self.seen.map_or_else(|| ephemeris.position(body, moment), |seen| seen.body(body, date)) }
+
     /// Whether rates have derivatives with respect to these parameters.
     pub fn have_derivatives(&self, parameters: &[Parameter]) -> bool {
-        parameters.len() <= MOST_PARAMETERS && parameters.iter().all(|&p| self.value(p).is_some())
+        self.seen.is_none() && parameters.len() <= MOST_PARAMETERS && parameters.iter().all(|&p| self.value(p).is_some())
     }
 
     /// The value of a parameter, if a force depends on it.
@@ -118,9 +138,9 @@ impl<'a> Averaged<'a> {
         let (own, mu) = (forces.given(), forces.central.newtonian.unwrap_or(forces.mu));
         Self { forces: Forces { mu, ..forces }, zonal: None, tesseral: None, j2_squared: forces.j2_squared.map(Field::new),
             central: [own.zonal, own.tesseral].map(|gm| gm.unwrap_or(mu)),
-            bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().enumerate().map(|(i, &(b, gm))| (b, [gm, forces.by_body(i)], ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
-            surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: own.sunlight.unwrap_or(forces.mu), sunlight: Some((light, e, earth)), ..Default::default() }),
-                forces.drag.map(|drag| propagation::Forces { mu: own.drag.unwrap_or(forces.mu), drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
+            bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().enumerate().map(|(i, &(b, gm))| (b, [gm, forces.by_body(i)], ThirdBody::new(gm, &x, forces.position(e, b, Moment::new(date), date)))).collect()),
+            surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: own.sunlight.unwrap_or(forces.mu), sunlight: Some((light, e, earth)), seen: forces.seen, ..Default::default() }),
+                forces.drag.map(|drag| propagation::Forces { mu: own.drag.unwrap_or(forces.mu), drag: Some(drag), seen: forces.seen, ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
     }
 
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
@@ -128,9 +148,11 @@ impl<'a> Averaged<'a> {
 
     fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool {
         let x = Auxiliary::of(first);
-        let (Forces { zonal, tesseral, earth, .. }, central) = (self.forces, self.central);
-        if !x.is_elliptic() { return false; }
-        self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central[0], to_inertial(earth, date).apply(Vector3::PLUS_K), short));
+        let (Forces { zonal, tesseral, .. }, central) = (self.forces, self.central);
+        if !x.is_elliptic() || self.forces.seen.is_some_and(|seen| !seen.has_orbits()) { return false; }
+        // there is no direction to the Sun around itself, where Orekit throws
+        if self.forces.sunlight.is_some() && self.forces.seen.is_some_and(|seen| seen.body(Body::Sun, date) == Vector3::ZERO) { return false; }
+        self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central[0], self.forces.turning().to_inertial(date).apply(Vector3::PLUS_K), short));
         self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, central[1], short));
         true
     }
@@ -195,14 +217,14 @@ impl<'a> Averaged<'a> {
         let central = |own| parameter(Parameter::CentralAttraction, own, parameters);
         let [by_zonal, by_tesseral] = self.central;
         if self.zonal.is_some() || self.tesseral.is_some() {
-            let axes = to_inertial(self.forces.earth, date);
+            let axes = self.forces.turning().to_inertial(date);
             if let Some(z) = &mut self.zonal { add(Source::Earth, z.rates(date, x, central(by_zonal), axes.apply(Vector3::PLUS_K))); }
             if let Some(t) = &mut self.tesseral { add(Source::Earth, t.rates(date, x, central(by_tesseral), axes)); }
         }
         if let Some(f) = &mut self.j2_squared { add(Source::Square, j2_squared(x, mu, f.at(date, |m| m == 0))); }
         if let Some((e, _)) = self.forces.bodies {
             let moment = Moment::new(date);
-            for (b, [gm, mu], t) in &self.bodies { add(Source::Body(*b), t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), e.position(*b, moment))); }
+            for (b, [gm, mu], t) in &self.bodies { add(Source::Body(*b), t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), self.forces.position(e, *b, moment, date))); }
         }
         for s in &mut self.surface { add(s.source(), s.rates(at)); }
     }
@@ -254,8 +276,6 @@ fn in_groups(parameters: &[Parameter], mut of: impl FnMut(&[Parameter]) -> Parti
 
 /// The elements as variables.
 fn variables<const N: usize>(state: &State) -> [Gradient<N>; 6] { std::array::from_fn(|i| Gradient::variable(i, state[i])) }
-
-fn to_inertial(earth: Option<&Earth>, date: Epoch) -> crate::math::Rotation { earth.map_or(crate::math::Rotation::IDENTITY, |e| e.gcrf_to_itrf(date, None).rotation.revert()) }
 
 /// Mean elements and mass after propagation.
 pub type State = [f64; 7];
@@ -399,6 +419,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     /// Goes to the end, or to where an event stops it; its state is of the given kind and comes with the mean one, as do those that `output` gets.
     fn follow(&mut self, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], watched: Option<Watched<'_, 'a>>, equations: Option<&mut Equations<N>>,
         mut output: impl FnMut(usize, &State, &[f64; N])) -> Result<(Epoch, State, [f64; N]), Failure> {
+        if watched.is_some() && self.motion.averaged.forces.seen.is_some() { return Err(Failure::Frame("detectors watch mean elements in GCRF only")); }
         let (start, duration) = (self.motion.start, end.since(self.motion.start));
         let here = [(start, Orbit::mean(&first(&self.state)), self.state[6])];
         let near = (kind == Kind::Osculating).then(|| Rc::new(RefCell::new(Terms::new(self.motion.averaged.short_periods(&here), start, duration >= 0.0))));
@@ -637,7 +658,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
         let scene = Scene { earth: &earth, grids: None, ellipsoid: crate::ellipsoid::Ellipsoid::WGS84, ephemeris: None, others: Fleet::NONE, attitude: crate::attitude::Attitude::Fixed(crate::math::Rotation::IDENTITY), magnetic: [None; 2] };
-        let forces = Forces { mu: 3.986e14, zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
+        let forces = Forces { mu: 3.986e14, zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0, 2.0]);
         let steps = Steps { min: 100.0, max: 100.0, absolute: [1.0; 7], relative: [0.0; 7] };
         let detectors = [3000.0, 5000.0].map(|t| Detector { measure: Measure::Date(start.shifted(t)), interval: Interval::Constant(1000.0), threshold: 1e-9, max_calls: 100, response: Response::Stop });
@@ -667,7 +688,7 @@ mod tests {
     fn derivatives_are_those_of_finite_differences() {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, field) = (Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) }, field());
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: Some(&field), earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default() };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: Some(&field), earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
         // once a day around the Earth, in resonance
         let (date, state) = (Epoch::J2000, [4.2241e7, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (mut mean, mut short) = (Averaged::new(forces, date, &state, false).unwrap(), Averaged::new(forces, date, &state, true).unwrap());
@@ -692,7 +713,7 @@ mod tests {
     #[test]
     fn propagated_derivatives_are_those_of_finite_differences() {
         let field = field();
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: None, j2_squared: Some(&field), earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: None, j2_squared: Some(&field), earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (end, steps) = (start.shifted(1e5), Steps { min: 1e4, max: 1e4, absolute: [1.0; 7], relative: [0.0; 7] });
         let to_end = |forces, state: &State| propagate(forces, [Kind::Mean; 2], start, state, end, &steps, &[], |_, _| ()).unwrap();
@@ -718,7 +739,7 @@ mod tests {
     #[test]
     fn osculating_derivatives_are_those_of_finite_differences() {
         let field = field();
-        let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
+        let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (end, steps) = (start.shifted(1e5), Steps { min: 1e4, max: 1e4, absolute: [1.0; 7], relative: [0.0; 7] });
         let kinds = [Kind::Mean, Kind::Osculating];
@@ -746,7 +767,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
         let field = field();
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default() };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
         let osculating = [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0];
         let mean = mean_elements(forces, Epoch::J2000, &osculating).unwrap();
         assert!((1e3..2e4).contains(&(mean[0] - osculating[0]).abs()));

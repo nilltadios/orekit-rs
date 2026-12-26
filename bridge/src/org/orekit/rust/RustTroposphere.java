@@ -27,10 +27,10 @@ public final class RustTroposphere {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle SLANT = Native.bind("orekit_rs_slant_delay", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle GPT1 = Native.bind("orekit_rs_pressure_temperature", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-    private static final MethodHandle GPT_NEW = Native.bind("orekit_rs_gpt_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle GPT_NEW = Native.bind("orekit_rs_gpt_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle GPT_FREE = Native.bind("orekit_rs_gpt_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle GPT = Native.bind("orekit_rs_gpt", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
-    private static final MethodHandle VIENNA_NEW = Native.bind("orekit_rs_vienna_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle VIENNA_NEW = Native.bind("orekit_rs_vienna_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle VIENNA_FREE = Native.bind("orekit_rs_vienna_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle VIENNA = Native.bind("orekit_rs_vienna", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
@@ -48,11 +48,10 @@ public final class RustTroposphere {
     static void status(int s) { if (s != 0) throw new IllegalArgumentException("wrong arguments"); }
 
     /** Gives a file to a function that takes a kind, a text and its length, and a place for the number of a bad line. */
-    static MemorySegment load(MethodHandle parse, int kind, Path file) throws IOException {
-        byte[] text = Files.readAllBytes(file);
+    static MemorySegment load(MethodHandle parse, int kind, byte[] text, String file, RustReading how) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment bad = arena.allocate(JAVA_LONG);
-            MemorySegment handle = (MemorySegment) parse.invokeExact(kind, arena.allocateFrom(JAVA_BYTE, text), (long) text.length, bad);
+            MemorySegment handle = (MemorySegment) parse.invokeExact(kind, arena.allocateFrom(JAVA_BYTE, text), (long) text.length, bad, RustReading.handle(how));
             long line = bad.get(JAVA_LONG, 0);
             if (handle.address() == 0) throw new IOException(line == 0 ? file + " is incomplete" : "cannot parse line " + line + " of " + file);
             return handle;
@@ -117,7 +116,10 @@ public final class RustTroposphere {
     public static final class Climate implements AutoCloseable {
         final MemorySegment handle;
 
-        public Climate(Version version, Path file) throws IOException { handle = load(GPT_NEW, version.ordinal(), file); }
+        public Climate(Version version, Path file) throws IOException { this(version, Files.readAllBytes(file), file.toString(), null); }
+
+        /** A file read strictly, or as {@code how} says. */
+        Climate(Version version, byte[] text, String name, RustReading how) throws IOException { handle = load(GPT_NEW, version.ordinal(), text, name, how); }
 
         /** Weather, ah, aw, gnh, geh, gnw, gew: 12 doubles per point, NaN for what the version lacks and for places south of the grid. */
         public void at(RustContext context, long n, MemorySegment epochs, MemorySegment points, MemorySegment out, int threads) {
@@ -132,7 +134,10 @@ public final class RustTroposphere {
     public static final class ViennaGrid implements AutoCloseable {
         private final MemorySegment handle;
 
-        public ViennaGrid(Mapping mapping, Path file) throws IOException { handle = load(VIENNA_NEW, mapping.ordinal(), file); }
+        public ViennaGrid(Mapping mapping, Path file) throws IOException { this(mapping, Files.readAllBytes(file), file.toString(), null); }
+
+        /** A file read strictly, or as {@code how} says. */
+        ViennaGrid(Mapping mapping, byte[] text, String name, RustReading how) throws IOException { handle = load(VIENNA_NEW, mapping.ordinal(), text, name, how); }
 
         /** ah, aw and the hydrostatic and wet zenith delays: 4 doubles per point. */
         public void at(long n, MemorySegment points, MemorySegment out) {

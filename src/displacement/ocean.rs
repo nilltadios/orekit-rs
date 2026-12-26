@@ -2,10 +2,13 @@
 use super::tables::{AMPLITUDES, MAIN, MULTIPLIERS};
 use crate::ellipsoid::Geodetic;
 use crate::frames::{Earth, EarthShift};
+use crate::gnss::Lines;
 use crate::math::fast::{hypot, sin_cos, to_radians};
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
+use crate::reading::Reading;
 use crate::time::Epoch;
+use std::collections::BTreeSet;
 use std::f64::consts::PI;
 
 const W: usize = 8;
@@ -68,24 +71,32 @@ impl OceanMoment {
 impl Loading {
     /// Reads the sites of a BLQ file. The error is the number of the line that cannot be used, or 0 if the file has no
     /// site or ends within one.
-    pub fn parse(text: &str) -> Result<Vec<Self>, usize> {
+    pub fn parse(text: &str) -> Result<Vec<Self>, usize> { Self::read(text, &mut Reading::strict()) }
+
+    /// Reads the sites strictly or like Orekit, which passes over a site without a place that can be read, may find no site at all, and divides the digits of the last numbers of a line that has too few.
+    pub fn read(text: &str, how: &mut Reading) -> Result<Vec<Self>, usize> {
         let mut sites = Vec::new();
-        let mut lines = text.lines().enumerate();
+        let mut lines = Lines(text).enumerate();
         while let Some((i, line)) = lines.next() {
-            let Some(header) = line.strip_prefix("$$").filter(|l| l.contains("lon/lat:")) else {
+            let Some((name, site)) = place(line, i + 1, how) else {
                 // the numbers of a site must follow its place
-                if numbers::<11>(line).is_some() { return Err(i + 1); }
+                if line.starts_with("$$") && line.contains("lon/lat:") { how.at_line(i + 1, "a place that cannot be read, whose site is lost")?; }
+                if numbers::<11>(line).is_some() { how.at_line(i + 1, "numbers without a site, which are lost")?; }
                 continue;
             };
-            let (name, site) = place(header).ok_or(i + 1)?;
+            // Orekit takes the opposite side of the Earth then
+            if site[1].abs() > 90.0 { how.at_line(i + 1, "a latitude beyond a pole")?; }
+            how.finite(i + 1, Some(site[0] + site[1] + site[2])).ok_or(i + 1)?;
             let mut rows = [[0.0; 11]; 6];
             for row in &mut rows {
                 let (i, line) = lines.next().ok_or(0usize)?;
-                *row = numbers(line).ok_or(i + 1)?;
+                *row = numbers(line).or_else(|| divided(line, i + 1, how)).ok_or(i + 1)?;
+                how.finite(i + 1, row.iter().copied().find(|v| !v.is_finite()).or(Some(0.0))).ok_or(i + 1)?;
             }
-            sites.push(Self::new(name, site, &rows));
+            sites.push(Self::new(name, Geodetic::normalized(to_radians(site[1]), to_radians(site[0]), site[2]), &rows));
         }
-        if sites.is_empty() { Err(0) } else { Ok(sites) }
+        if sites.is_empty() { how.at_line(0, "no site")?; }
+        Ok(sites)
     }
 
     fn new(name: String, site: Geodetic, rows: &[[f64; 11]; 6]) -> Self {
@@ -181,20 +192,60 @@ fn spline(x: &[f64], y: &[[f64; 6]; 4], first: usize, out: &mut [[[f64; 8]; 6]; 
 }
 
 /// Name, and longitude, latitude and altitude, of a line like `$$ Onsala,   RADI TANG  lon/lat:  11.9264  57.3958  0.000`.
-fn place(header: &str) -> Option<(String, Geodetic)> {
-    let (name, rest) = header.trim_start_matches(' ').split_once(',')?;
-    let rest = rest.trim_start();
-    let rest = rest.strip_prefix("RADI TANG").unwrap_or(rest).trim_start().strip_prefix("lon/lat:")?;
-    let [longitude, latitude, altitude] = numbers(rest)?;
-    if latitude.abs() > 90.0 { return None; }
-    Some((name.into(), Geodetic::normalized(to_radians(latitude), to_radians(longitude), altitude)))
+fn place(line: &str, n: usize, how: &mut Reading) -> Option<(String, [f64; 3])> {
+    let (name, rest) = line.strip_prefix("$$")?.trim_start_matches(' ').split_once(',')?;
+    let rest = rest.trim_start_matches(blank);
+    let rest = rest.strip_prefix("RADI TANG").unwrap_or(rest).trim_start_matches(blank).strip_prefix("lon/lat:")?;
+    Some((name.into(), numbers(rest).or_else(|| divided(rest, n, how))?))
+}
+
+fn blank(c: char) -> bool { c == '\x0b' || c.is_ascii_whitespace() }
+
+/// `N` numbers from a line that has fewer: Orekit lets its regular expression end each number at any digit. The last numbers are the first ones to be divided.
+fn divided<const N: usize>(line: &str, n: usize, how: &mut Reading) -> Option<[f64; N]> {
+    // the length of the lines that Orekit can match in some reasonable time
+    if line.len() > 1000 { return None; }
+    let mut out = [0.0; N];
+    if !divide(line, &mut out, &mut BTreeSet::new()) { return None; }
+    how.at_line(n, "a line with too few numbers, whose last ones are divided").ok()?;
+    Some(out)
+}
+
+/// `failed` holds how many numbers are missing at which lengths of the rest.
+fn divide(line: &str, out: &mut [f64], failed: &mut BTreeSet<(usize, usize)>) -> bool {
+    let line = line.trim_start_matches(blank);
+    let Some((first, others)) = out.split_first_mut() else { return line.is_empty() };
+    if failed.contains(&(others.len(), line.len())) { return false; }
+    let digits = |at: usize| line[at..].bytes().take_while(u8::is_ascii_digit).count();
+    let start = line.starts_with(['+', '-']) as usize;
+    let whole = digits(start);
+    // where a number can end before its exponent, the longest one first
+    let mut ends = Vec::new();
+    if line[start + whole..].starts_with('.') {
+        let point = start + whole;
+        let fraction = digits(point + 1);
+        ends.extend((point + 1 + usize::from(whole == 0)..=point + 1 + fraction).rev());
+    }
+    ends.extend((start + 1..=start + whole).rev());
+    for end in ends {
+        let mut all = Vec::new();
+        if line[end..].starts_with(['e', 'E']) {
+            let power = end + 1 + line[end + 1..].starts_with(['+', '-']) as usize;
+            all.extend((power + 1..=power + digits(power)).rev());
+        }
+        for end in all.into_iter().chain([end]) {
+            if divide(&line[end..], others, failed) && let Ok(value) = line[..end].parse() { *first = value; return true; }
+        }
+    }
+    failed.insert((others.len(), line.len()));
+    false
 }
 
 /// Exactly `N` decimal numbers. Fixed columns may touch, as in `-144.1-105.4`.
 fn numbers<const N: usize>(mut line: &str) -> Option<[f64; N]> {
     let mut out = [0.0; N];
     for o in &mut out {
-        line = line.trim_start();
+        line = line.trim_start_matches(blank);
         let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
         let mut end = line.starts_with(['+', '-']) as usize;
         let whole = digits(&line[end..]);
@@ -209,8 +260,8 @@ fn numbers<const N: usize>(mut line: &str) -> Option<[f64; N]> {
             let power = digits(&line[end + 1 + sign..]);
             if power > 0 { end += 1 + sign + power; }
         }
-        *o = line[..end].parse().ok().filter(|v: &f64| v.is_finite())?;
+        *o = line[..end].parse().ok()?;
         line = &line[end..];
     }
-    line.trim().is_empty().then_some(out)
+    line.trim_start_matches(blank).is_empty().then_some(out)
 }

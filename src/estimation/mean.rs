@@ -108,6 +108,7 @@ impl MeanFilter<'_> {
         let (Some(&first), Some(&last)) = (order.first(), order.last()) else { return Err(Unfit::NoMeasurements) };
         let [first, last] = [first, last].map(|i| observations[i].date);
 
+        if model.forces.seen.is_some() { return Err(Unfit::Propagation(Failure::Frame("orbits are determined in GCRF only"))); }
         let mut mean = Mean::<N>::new(model.forces, model.parameters, model.kind, model.start, &model.state).map_err(Unfit::Propagation)?;
         self.last.1 = mean.state()[0];
         mean.advance(first, &model.steps).map_err(Unfit::Propagation)?;
@@ -269,7 +270,7 @@ mod tests {
     fn positions_show_the_attraction() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, mu, start) = (Earth { utc, eop: Eop::EMPTY }, 3.986004415e14, Epoch::J2000);
-        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
+        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
         let state = [4.2e7, 1e-3, 1e-3, 0.3, 0.2, 0.0, 500.0];
         let diagonal: Matrix = (0..7).map(|i| (0..7).map(|j| if i != j { 0.0 } else { [100.0, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e18][i] }).collect()).collect();
         let none = vec![vec![0.0; 7]; 7];

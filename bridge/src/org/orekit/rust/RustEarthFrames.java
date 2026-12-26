@@ -27,8 +27,8 @@ public final class RustEarthFrames {
     private static final MethodHandle NEW = Native.bind("orekit_rs_context_for", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT,
         ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
     private static final MethodHandle FILES = Native.bind("orekit_rs_context_files", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT,
-        ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
-    private static final MethodHandle DATA = Native.bind("orekit_rs_context_data", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+        ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle DATA = Native.bind("orekit_rs_context_data", FunctionDescriptor.of(ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle ENTRIES = Native.bind("orekit_rs_eop_entries", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     /** Numbers for each day of Earth orientation. */
     static final int ENTRY = 13;
@@ -57,20 +57,23 @@ public final class RustEarthFrames {
     public static RustContext uncorrected(Path orekitData, IERSConventions c) throws IOException { return context(orekitData, c, false, new byte[0], ""); }
 
     /** Formats of {@link #files}, in the order of the Rust side. */
-    public enum EopFormat { BULLETIN_A, BULLETIN_B, XML, CSV }
+    public enum EopFormat { BULLETIN_A, BULLETIN_B, XML, CSV, FINALS, C04 }
 
     /**
      * From Earth orientation files of one format, by name.
      * @throws IOException if a file is malformed, or Orekit would silently lose or misread some of it
      */
-    public static RustContext files(Path orekitData, IERSConventions c, boolean tides, EopFormat format, Map<String, byte[]> files) throws IOException {
+    public static RustContext files(Path orekitData, IERSConventions c, boolean tides, EopFormat format, Map<String, byte[]> files) throws IOException { return files(orekitData, c, tides, format, files, null); }
+
+    /** The same as {@code how} says, or strictly if it is null. */
+    public static RustContext files(Path orekitData, IERSConventions c, boolean tides, EopFormat format, Map<String, byte[]> files, RustReading how) throws IOException {
         byte[] leaps = Files.readAllBytes(orekitData.resolve("tai-utc.dat")), versions = Files.readAllBytes(orekitData.resolve("itrf-versions.conf"));
         var all = new ByteArrayOutputStream();
         for (var file : files.entrySet()) { if (all.size() > 0) all.write(0); all.writeBytes(file.getKey().getBytes(StandardCharsets.UTF_8)); all.write(0); all.writeBytes(file.getValue()); }
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
             MemorySegment handle = (MemorySegment) FILES.invokeExact(Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, format.ordinal(), arena.allocateFrom(JAVA_BYTE, leaps), (long) leaps.length,
-                arena.allocateFrom(JAVA_BYTE, all.toByteArray()), (long) all.size(), arena.allocateFrom(JAVA_BYTE, versions), (long) versions.length, message, message.byteSize(), length);
+                arena.allocateFrom(JAVA_BYTE, all.toByteArray()), (long) all.size(), arena.allocateFrom(JAVA_BYTE, versions), (long) versions.length, message, message.byteSize(), length, RustReading.handle(how));
             if (handle.address() == 0) throw new IOException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8));
             return new RustContext(handle);
         } catch (IOException | RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
@@ -80,11 +83,14 @@ public final class RustEarthFrames {
      * From the files with the usual names in some folders, ZIP archives or single files, like Orekit's default loaders.
      * @throws IOException if there are none, one of them is malformed, or more than five days are missing at once
      */
-    public static RustContext data(List<Path> places, IERSConventions c, boolean tides) throws IOException {
+    public static RustContext data(List<Path> places, IERSConventions c, boolean tides) throws IOException { return data(places, c, tides, null); }
+
+    /** The same as {@code how} says, or strictly if it is null. */
+    public static RustContext data(List<Path> places, IERSConventions c, boolean tides, RustReading how) throws IOException {
         byte[] paths = places.stream().map(Path::toString).collect(Collectors.joining("\0")).getBytes(StandardCharsets.UTF_8);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(1000), length = arena.allocate(JAVA_LONG);
-            MemorySegment handle = (MemorySegment) DATA.invokeExact(Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, arena.allocateFrom(JAVA_BYTE, paths), (long) paths.length, message, message.byteSize(), length);
+            MemorySegment handle = (MemorySegment) DATA.invokeExact(Integer.parseInt(c.name().substring(5)), tides ? 1 : 0, arena.allocateFrom(JAVA_BYTE, paths), (long) paths.length, message, message.byteSize(), length, RustReading.handle(how));
             if (handle.address() == 0) throw new IOException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8));
             return new RustContext(handle);
         } catch (IOException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
@@ -96,7 +102,10 @@ public final class RustEarthFrames {
             long n = (long) ENTRIES.invokeExact(c.handle, 0L, MemorySegment.NULL);
             MemorySegment out = arena.allocate(JAVA_LONG, ENTRY * n);
             n = (long) ENTRIES.invokeExact(c.handle, n, out);
-            return out.toArray(JAVA_LONG);
+            long[] all = out.toArray(JAVA_LONG);
+            // one NaN is as good as another, as in Double.doubleToLongBits
+            for (int i = 0; i < all.length; i++) if (i % ENTRY > 2) all[i] = Double.doubleToLongBits(Double.longBitsToDouble(all[i]));
+            return all;
         } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 

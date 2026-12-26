@@ -109,9 +109,9 @@ impl std::fmt::Display for Frame {
 
 impl Segment {
     pub(crate) fn new(frame: Frame, [start, stop]: [Epoch; 2], samples: i64, derivatives: usize, points: Vec<Point>) -> Self {
-        let sorted = (!points.is_sorted_by_key(|p| p.date)).then(|| {
+        let sorted = (!points.is_sorted_by_key(|p| p.date.chronological())).then(|| {
             let mut sorted = points.clone();
-            sorted.sort_by_key(|p| p.date);
+            sorted.sort_by_key(|p| p.date.chronological());
             sorted
         });
         Self { frame, start, stop, samples, derivatives, points, sorted }
@@ -170,14 +170,23 @@ fn interpolate<const N: usize>(points: &[Point], date: Epoch, rows: usize) -> Op
 pub(crate) fn window<T>(points: &[T], samples: usize, date: Epoch, at: impl Fn(&T) -> Epoch) -> Option<&[T]> {
     let n = points.len();
     let (first, last) = (at(points.first()?), at(points.last()?));
-    if date < first || date > last || n < samples { return None; }
-    // the last point not after the date: a guess, right for evenly spaced points, then a search
-    let guess = (date.since(first) / last.since(first) * (n - 1) as f64) as usize;
-    let found = |&i: &usize| i < n && at(&points[i]) <= date && (i + 1 == n || at(&points[i + 1]) > date);
-    let i = [guess, guess + 1, guess.saturating_sub(1)].into_iter().find(found)
-        .unwrap_or_else(|| points.partition_point(|p| at(p) <= date) - 1);
+    if n < samples { return None; }
+    let i = if date.0.is_nan() || last.0.is_nan() { unknown(points, date, at)? } else {
+        if date < first || date > last { return None; }
+        // the last point not after the date: a guess, right for evenly spaced points, then a search
+        let guess = (date.since(first) / last.since(first) * (n - 1) as f64) as usize;
+        let found = |&i: &usize| i < n && at(&points[i]) <= date && (i + 1 == n || at(&points[i + 1]) > date);
+        [guess, guess + 1, guess.saturating_sub(1)].into_iter().find(found)
+            .unwrap_or_else(|| points.partition_point(|p| at(p) <= date) - 1)
+    };
     let end = (i.saturating_sub((samples - 1) / 2) + samples).min(n);
     Some(&points[end - samples..end])
+}
+
+/// Where Orekit's search ends if the date or some of the points, which are the last ones, are no numbers: before the last one, unless a later one has a date.
+fn unknown<T>(points: &[T], date: Epoch, at: impl Fn(&T) -> Epoch) -> Option<usize> {
+    let after = if date.0.is_nan() { None } else { points.iter().position(|p| !at(p).0.is_nan() && at(p) > date) };
+    after.map_or(Some(points.len().saturating_sub(2)), |i| i.checked_sub(1))
 }
 
 impl EphemerisFile {

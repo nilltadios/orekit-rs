@@ -61,6 +61,3 @@ fn slant(elevation: f64, radius: f64, height: f64) -> f64 {
 
 /// Fields of a line, separated by blanks.
 fn fields(line: &str) -> impl Iterator<Item = &str> { line.split(|c: char| c == '\x0b' || c.is_ascii_whitespace()).filter(|f| !f.is_empty()) }
-
-/// A finite number.
-fn number(s: &str) -> Option<f64> { s.parse().ok().filter(|v: &f64| v.is_finite()) }

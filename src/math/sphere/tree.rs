@@ -24,6 +24,9 @@ pub struct Region { pub(super) tree: Tree, pub(super) root: usize }
 /// On which sides of a circle something is.
 pub(super) enum Side { Plus, Minus, Both(Cut, Cut), Same }
 
+/// What is left to do for [`Tree::split`]: to split a cell, or to put its parts together once those below are split. Those of a cell cut on both sides belong to its circle.
+enum Step { Split(usize, Cut), Both { sub: Cut, circle: Circle, parts: [Option<Cut>; 2] }, Side { cut: Cut, circle: Circle, below: bool, other: usize } }
+
 #[derive(Clone, Copy, PartialEq)]
 enum Operation { Union, Intersection, Difference }
 
@@ -113,54 +116,83 @@ impl Tree {
         }
     }
 
-    pub fn fix_cuts(&mut self, n: usize) {
-        let Some(Cut { circle, .. }) = self.nodes[n].cut else { return };
+    /// The part of a circle in its cell, anew; false if there is no cut. Not inlined, so that [`Self::fix_cuts`] needs little of the stack.
+    #[inline(never)]
+    fn fix_cut(&mut self, n: usize) -> bool {
+        let Some(Cut { circle, .. }) = self.nodes[n].cut else { return false };
         self.nodes[n].cut = Some(self.fit(n, Cut::whole(circle), None).unwrap_or(Cut::none(circle)));
+        true
+    }
+
+    pub fn fix_cuts(&mut self, n: usize) {
+        if !self.fix_cut(n) { return; }
         let (plus, minus) = (self.nodes[n].plus, self.nodes[n].minus);
         self.fix_cuts(plus);
         self.fix_cuts(minus);
     }
 
-    /// A copy of what is below a node with `sub` as its first cut.
+    /// A copy of what is below a node with `sub` as its first cut. Trees can be hundreds of cells deep, too many for calls within calls on a small stack.
     fn split(&mut self, n: usize, sub: Cut) -> usize {
+        let mut steps = vec![Step::Split(n, sub)];
+        // the roots of the finished copies that are not yet part of others
+        let mut done = Vec::new();
+        while let Some(step) = steps.pop() {
+            let root = match step {
+                Step::Split(n, sub) => match self.split_cell(n, sub, &mut steps) { Some(root) => root, None => continue },
+                Step::Both { sub, circle, parts: [cut_plus, cut_minus] } => {
+                    let (m, p) = (done.pop().unwrap_or(0), done.pop().unwrap_or(0));
+                    let split = self.join(sub, p, m);
+                    let (inner, outer) = (self.nodes[p].minus, self.nodes[m].plus);
+                    (self.nodes[p].minus, self.nodes[outer].parent) = (outer, Some(p));
+                    (self.nodes[m].plus, self.nodes[inner].parent) = (inner, Some(m));
+                    self.nodes[p].cut = Some(cut_plus.unwrap_or(Cut::none(circle)));
+                    self.nodes[m].cut = Some(cut_minus.unwrap_or(Cut::none(circle)));
+                    self.condense(p);
+                    self.condense(m);
+                    split
+                }
+                Step::Side { cut, circle, below, other } => {
+                    let split = done.pop().unwrap_or(0);
+                    let to_plus = matches!(cut.side(&circle, self.tolerance), Side::Plus);
+                    let child = if to_plus { self.nodes[split].plus } else { self.nodes[split].minus };
+                    let other = self.copy(None, other, false);
+                    let (p, m) = if below { (child, other) } else { (other, child) };
+                    let joined = self.join(cut, p, m);
+                    self.condense(joined);
+                    self.nodes[joined].parent = Some(split);
+                    *(if to_plus { &mut self.nodes[split].plus } else { &mut self.nodes[split].minus }) = joined;
+                    split
+                }
+            };
+            done.push(root);
+        }
+        done.pop().unwrap_or(0)
+    }
+
+    /// The copy of a cell if it needs no others; else what is left to do comes on top of the steps.
+    fn split_cell(&mut self, n: usize, sub: Cut, steps: &mut Vec<Step>) -> Option<usize> {
         let Node { cut, plus, minus, inside, .. } = self.nodes[n].clone();
         let Some(cut) = cut else {
             let (plus, minus) = (self.leaf(inside), self.leaf(inside));
-            return self.join(sub, plus, minus);
+            return Some(self.join(sub, plus, minus));
         };
         match sub.side(&cut.circle, self.tolerance) {
             Side::Both(sub_plus, sub_minus) => {
-                let [cut_plus, cut_minus] = cut.split(&sub.circle, self.tolerance);
-                let (p, m) = (self.split(plus, sub_plus), self.split(minus, sub_minus));
-                let split = self.join(sub, p, m);
-                let (inner, outer) = (self.nodes[p].minus, self.nodes[m].plus);
-                (self.nodes[p].minus, self.nodes[outer].parent) = (outer, Some(p));
-                (self.nodes[m].plus, self.nodes[inner].parent) = (inner, Some(m));
-                self.nodes[p].cut = Some(cut_plus.unwrap_or(Cut::none(cut.circle)));
-                self.nodes[m].cut = Some(cut_minus.unwrap_or(Cut::none(cut.circle)));
-                self.condense(p);
-                self.condense(m);
-                split
+                let parts = cut.split(&sub.circle, self.tolerance);
+                steps.extend([Step::Both { sub, circle: cut.circle, parts }, Step::Split(minus, sub_minus), Step::Split(plus, sub_plus)]);
+                None
             }
             Side::Same => {
                 let (plus, minus) = if cut.circle.pole.dot(sub.circle.pole) >= 0.0 { (plus, minus) } else { (minus, plus) };
                 let (plus, minus) = (self.copy(None, plus, false), self.copy(None, minus, false));
-                self.join(sub, plus, minus)
+                Some(self.join(sub, plus, minus))
             }
             // the new cut is on one side of the old one, which becomes a child
             side => {
                 let below = matches!(side, Side::Plus);
-                let circle = sub.circle;
-                let split = self.split(if below { plus } else { minus }, sub);
-                let to_plus = matches!(cut.side(&circle, self.tolerance), Side::Plus);
-                let child = if to_plus { self.nodes[split].plus } else { self.nodes[split].minus };
-                let other = self.copy(None, if below { minus } else { plus }, false);
-                let (p, m) = if below { (child, other) } else { (other, child) };
-                let joined = self.join(cut, p, m);
-                self.condense(joined);
-                self.nodes[joined].parent = Some(split);
-                *(if to_plus { &mut self.nodes[split].plus } else { &mut self.nodes[split].minus }) = joined;
-                split
+                let (inner, other) = if below { (plus, minus) } else { (minus, plus) };
+                steps.extend([Step::Side { cut, circle: sub.circle, below, other }, Step::Split(inner, sub)]);
+                None
             }
         }
     }
@@ -219,14 +251,21 @@ impl Tree {
 
     /// Keeps one side of a circle; the first cut is mended before those below it, the others after.
     fn chop(&mut self, n: usize, circle: &Circle, plus: bool, vanished: &dyn Fn(&Self, usize) -> Result<bool, Unresolved>, first: bool) -> Result<(), Unresolved> {
-        let Some(cut) = self.nodes[n].cut.take() else { return Ok(()) };
-        let [p, m] = cut.split(circle, self.tolerance);
-        self.nodes[n].cut = if plus { p } else { m };
+        if !self.halve(n, circle, plus) { return Ok(()); }
         if first && !self.mend(n, vanished)? { return Ok(()); }
         self.chop(self.nodes[n].plus, circle, plus, vanished, false)?;
         self.chop(self.nodes[n].minus, circle, plus, vanished, false)?;
         self.mend(n, vanished)?;
         Ok(())
+    }
+
+    /// Keeps one side of the cut of a cell; false if it has none. Not inlined, so that [`Self::chop`] needs little of the stack.
+    #[inline(never)]
+    fn halve(&mut self, n: usize, circle: &Circle, plus: bool) -> bool {
+        let Some(cut) = self.nodes[n].cut.take() else { return false };
+        let [p, m] = cut.split(circle, self.tolerance);
+        self.nodes[n].cut = if plus { p } else { m };
+        true
     }
 
     /// Makes a cell whose cut has vanished a leaf; false if it was one.

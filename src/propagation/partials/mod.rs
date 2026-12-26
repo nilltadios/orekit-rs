@@ -10,7 +10,7 @@ pub(super) use forces::Along;
 pub(crate) use forces::of_force;
 use forces::Partials;
 
-use super::{integrate, Action, Event, Failure, Forces, Motion, Occurrence, Outcome, Problem, Source, State, Steps, Sunlight, Variables, Work};
+use super::{integrate, Action, Event, Failure, Forces, Maneuvers, Motion, Occurrence, Outcome, Problem, Seen, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
 use crate::events::{Limit, Watching};
 use crate::forces::{Force, Ground, More, Satellite};
@@ -150,6 +150,7 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
 }
 
@@ -181,7 +182,7 @@ impl Motion<'_, '_> {
                 Source::Sunlight(k) => self.forces.edge(k, &s, &mut self.work),
                 Source::More(more, i, k) => {
                     let force = &more.forces[i];
-                    force.edge(k, &s, &Ground { earth: more.scene.earth, spin: self.forces.spin_for(more, force.turns(), date, &mut self.work) })
+                    force.edge(k, &s, &Ground::plain(more.scene.earth, self.forces.spin_for(more, force.turns(), date, &mut self.work)))
                 }
                 _ => None,
             }?;
@@ -224,6 +225,11 @@ fn add_jump((jump, gradient): &([f64; 4], [f64; 6]), rows: usize, old: &[f64], w
     for (i, jump) in jump[..rows].iter().enumerate() {
         for j in 0..width { out[(3 + i) * width + j] += (0..6).fold(0.0, |sum, k| sum + jump * gradient[k] * old[k * width + j]); }
     }
+}
+
+impl Maneuvers<'_> {
+    /// Whether Orekit's derivatives of the attitudes during thrust are known in a frame.
+    pub(crate) fn differentiable(&self, seen: &Seen) -> bool { self.burns.iter().filter_map(|b| b.attitude.as_ref()).all(|law| seen.differentiable(law)) }
 }
 
 /// Derivative of the Lagrange coefficient g at the start of a motion along a Kepler orbit. It is 1 but for rounding, and Orekit multiplies the velocity by it to find
@@ -270,8 +276,11 @@ impl Forces<'_> {
         Some(Sunlight::switch(k, &light.angles_of(satellite.seen_in(&spin), Triple::moving(sun, [Vector3::ZERO; 3], moving).seen_in(&spin))))
     }
 
-    /// Whether Orekit's derivatives are known here.
-    fn differentiable(&self) -> bool { self.more.is_none_or(More::differentiable) }
+    /// Whether Orekit's derivatives are known here. In a tree the edge of a shadow would need changes of frame with derivatives by the date, and the less common forces are missing.
+    fn differentiable(&self) -> bool {
+        self.more.is_none_or(More::differentiable) && self.seen.filter(|seen| seen.in_tree()).is_none_or(|seen| self.more.is_none() && self.sunlight.is_none()
+            && self.maneuvers.is_none_or(|m| m.differentiable(&seen)))
+    }
 }
 
 /// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.
@@ -293,6 +302,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
         for i in 0..3 { slope[46 + i] = (0..6).fold(self.partials.epoch[i], |sum, k| sum + self.partials.factor[i][k] * c[k]); }
         slope
     }
+    fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
@@ -333,7 +343,9 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &'a [Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
-    if !forces.differentiable() { return Err(Failure::NoDerivatives); }
+    // the motion of the bodies is that in GCRF
+    let still = !forces.seen.is_some_and(|seen| seen.in_tree()) || !parameters.contains(&Parameter::Epoch);
+    if !forces.differentiable() || !still { return Err(Failure::NoDerivatives); }
     if timed(parameters) {
         if watching.is_some() { return Err(Failure::NoDerivatives); }
         let first = Beginning::of_cartesian(variables.jacobian(state, forces.mu).ok_or(Failure::Singular)?, first, parameters.len());
@@ -410,7 +422,7 @@ impl<'a, const N: usize> Course<'a, N> {
     fn follow(&mut self, end: Epoch, wanted: &[Epoch], mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
         let start = self.date;
         if start == end { return Ok(()); }
-        if !self.forces.differentiable() { return Err(Failure::NoDerivatives); }
+        if !self.forces.differentiable() || self.forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
         let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let mut motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;

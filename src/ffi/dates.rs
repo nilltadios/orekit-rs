@@ -3,6 +3,7 @@ use super::ccsds::Text;
 use super::crd::Lines;
 use super::Context;
 use crate::compress::uncompress;
+use crate::reading::Reading;
 use crate::time::{calendar_segmented, day_segmented, unsegmented, Date, DateTime, Epoch, Scale, Utc};
 use std::slice;
 
@@ -11,9 +12,11 @@ use std::slice;
 /// # Safety
 /// `text` must point to `len` bytes and `dates` to `n` dates.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_leaps(format: i32, text: *const u8, len: usize, n: usize, dates: *const Epoch) -> *mut Text {
+pub unsafe extern "C" fn orekit_rs_leaps(format: i32, text: *const u8, len: usize, n: usize, dates: *const Epoch, how: Option<&mut Reading>) -> *mut Text {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
     let (text, dates) = unsafe { (String::from_utf8_lossy(slice::from_raw_parts(text, len)), slice::from_raw_parts(dates, n)) };
-    let utc = match format { 0 => Utc::parse_tai_utc_dat(&text), 1 => Utc::parse_history(&text), 2 => Utc::parse_agi(&text), _ => Utc::parse_bulletins_a(text.split('\0')) };
+    let utc = match format { 0 => Utc::read_tai_utc_dat(&text, how), 1 => Utc::read_history(&text, how), 2 => Utc::read_agi(&text, how), _ => Utc::read_bulletins_a(text.split('\0'), how) };
     Box::into_raw(Box::new(utc.map(|utc| {
         let mut out = Lines::default();
         for l in utc.leaps() { out.line("leap").whole(&[l.mjd]).date(l.date).date(l.validity_start).date(Epoch(l.leap)); }
