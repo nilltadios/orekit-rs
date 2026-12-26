@@ -80,10 +80,10 @@ In the port, `src/parameters` has them as plain values, without observers:
 
 - `Driver` is `ParameterDriver`. `set`, `set_least` and `set_most` clamp and refuse as there; what has no rule there is a public field. `DateDriver` is a date and a `Driver`.
 - `Drivers` owns parameters that may share names, and gives them numbers. `List` is `ParameterDriversList`: adding to it joins parameters of one name, and whatever changes one of them through `Drivers` changes all, in the order in
-  which Orekit's observers do it. `sort` compares names as Java does. A refused change changes nothing (NEW-2 in `docs/UPSTREAM-FINDINGS.md`).
+  which Orekit's observers do it. `sort` compares names as Java does. A refused change changes nothing (F376 in `docs/UPSTREAM-FINDINGS.md`).
 - `SequenceBuilder` and `Sequence` are `ParameterDriversSequenceBuilder` and `ParameterDriversSequence`. They stand on `Timeline` (`src/time/timeline.rs`), which is `TimeSpanMap`.
 - `Models` has models that follow each other in time, each with its own parameters (`TimeSpanDragForce`, `TimeSpanParametricAcceleration`): it gives later ones their names with dates, and `share` makes one table of all parameters and tells each model
-  which of them it takes, in Orekit's order (NEW-4).
+  which of them it takes, in Orekit's order (F378).
 - Code that is called often asks for numbers of parameters once and keeps them. Names are for the caller. So a force keeps its parameters in a table (`Force::table`), with a `Parameter` for each: the usual ones by their names, others `Parameter::Own { force, k }` with the place `k`
   in Orekit's `getParametersDrivers`. `More::new` gives parameters of one name the same `Parameter`, that of the first force. To give a force a new parameter that may change over time, put a `Driver` into such a table and read it by its number.
 - `Adjustable` is a `Parameter` with its `Driver`. `More::parameters` lists them, `More::columns` gives the selected ones in the order of Orekit's matrices, and `More::join` gives all of one name the same value, which Orekit does as soon as it is asked for matrices or

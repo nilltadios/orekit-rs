@@ -23,7 +23,7 @@ impl<M: Clone> Models<M> {
         (model, drivers)
     }
 
-    /// Each parameter once by its name: the first one counts, also for the later models with one of this name. As in Orekit, each model takes its parameters in the order of the whole list, not in its own (NEW-4 in
+    /// Each parameter once by its name: the first one counts, also for the later models with one of this name. As in Orekit, each model takes its parameters in the order of the whole list, not in its own (F378 in
     /// `docs/UPSTREAM-FINDINGS.md`).
     pub fn share(self) -> Shared<M> {
         let spans = self.spans.into_spans();

@@ -277,7 +277,7 @@ public final class ParametersParity {
                 want.add(out.take());
                 before = dump(out, given, lists, kinds);
                 if (!done && !own && (what == 2 || what == 3)) {
-                    // Orekit has changed some of them before the error, and no longer passes on changes (NEW-2); here nothing changes
+                    // Orekit has changed some of them before the error, and no longer passes on changes (F376); here nothing changes
                     kinds.count("refused because of another parameter");
                     want.add(same == null ? start : same);
                     stopped++;

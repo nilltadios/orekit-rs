@@ -49,7 +49,7 @@ pub struct Sequence {
 }
 
 impl Sequence {
-    /// `held` has the numbers in `found`. As in Orekit, a parameter for no time at all is in the list, but it is never used, and the numbers of all later ones are then too small (finding NEW-1).
+    /// `held` has the numbers in `found`. As in Orekit, a parameter for no time at all is in the list, but it is never used, and the numbers of all later ones are then too small (finding F375).
     fn new(found: Vec<Driver>, held: Vec<(Epoch, Option<usize>)>) -> Result<Self, Error> {
         let kept: Vec<usize> = held.iter().filter_map(|s| s.1).collect();
         // what holds until the infinite past never does
