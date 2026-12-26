@@ -6826,7 +6826,7 @@ CASES=$STORED
 m=src/propagator/kept.rs
 try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 try Propagator $m "last || self.table.reaches(date) }" "last || true }"
-try Propagator $m "Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(date, &y),"
+try Propagator $m "Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(self.dated(date, near), &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(date, &y),"
 try Propagator $m "        recording.ready(span[0].since(start), t);" ""
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
@@ -6966,7 +6966,7 @@ try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&firs
                 self.handler.begin(&first, target)" "self.handler.begin(&first, target)?;
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
                 Ok(())"
-try PropagatorEvent $m "if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" ""
+try PropagatorEvent $m "if self.inner.has_failed() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" ""
 try PropagatorEvent $m "&& !slope.iter().any(|x| x.is_nan())" ""
 try PropagatorEvent $m "        self.inner.noted(event.t);" ""
 try PropagatorEvent $m "        self.new = new;" "        drop(new);"
@@ -7027,6 +7027,10 @@ try Propagator src/dsst/osculating.rs "            if let Some(all) = &mut self.
                 let last"
 CASES="34 20 FREE"
 try Propagator src/propagation/mod.rs "for v in &mut slope[..3] { *v += 0.0; }" ""
+CASES="96 20 FREE"
+try PropagatorEvent src/propagator/formula.rs "self.by.formula.dated(t, &place.map(F::after).unwrap_or_default())" "t"
+CASES="3000 20 STORED"
+try PropagatorEvent src/propagator/kept.rs "{ date } else { self.table.dated(date) }" "{ date } else { date }"
 CASES="1977 0 FREE"
 try PropagatorEvent src/propagation/events.rs "        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost(at.0)); }" ""
 CASES="446 0 NAVIGATION"
@@ -7063,6 +7067,8 @@ unset CASES
 # an impulse of the forces at the date where another event has changed a number, going backward: two cases
 CASES="1500 7 NUMERICAL"
 try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "false"
+# an engine that starts by an eclipse, on an orbit into the Earth: one case
+try PropagatorEvent src/propagation/observed.rs " || self.inner.has_failed()" ""
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 m=src/propagator/provided.rs
@@ -7103,10 +7109,14 @@ try PropagatorData src/stored.rs "fn starts_plain(&self) -> bool { false }" "fn 
 CASES="300 0 STORED"
 try PropagatorData $m "_ if !self.formula.reaches(date) => return Err(Error::Outside(date))," ""
 # what a handler beside an integration passes on of the problem, which matters low in the atmosphere; `whole` does not matter yet, since nobody can give equations beside mean elements
-CASES="3000 30 NUMERICAL"
+CASES="3000 31 NUMERICAL"
 m=src/propagation/observed.rs
 try StepHandler $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
 try StepHandler $m "{ self.inner.may_refuse() }" "{ false }"
+# an engine that starts by an eclipse, on an orbit into the Earth: one case
+CASES="3000 32 NUMERICAL"
+try StepHandler $m "if self.inner.has_failed() || self.watch" "if self.watch"
+CASES="3000 31 NUMERICAL"
 try Propagator src/propagation/mod.rs "lowest < LOW * LOW" "false"
 unset CASES
 # weather and delays with derivatives, for all types of numbers

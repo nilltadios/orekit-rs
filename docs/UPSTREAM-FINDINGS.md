@@ -956,7 +956,7 @@ A file that ends within a model is never finished: it was still being read after
 
 **F396. An ephemeris may go on for ever where it is asked after its end.** `IntegratedEphemeris` allows dates up to 1 s outside. If the last step of the integration is not longer than the rounding of its time, as after a date detector that
 resets something 1e-13 s before the end of 1,000 s, `propagate` to 0.5 s after the end never returns: the state it gets has the date of the end each time, and the loop in `AbstractAnalyticalPropagator.propagate` waits for the target. The port
-gives an error there.
+gives an error there. For the same reason, an event exactly at the end of such an ephemeris is never told: `EventState` looks for the sign of the event function just after it, but gets the state of the end again, where the function is still 0. The port copies this.
 
 ## Small or internal
 
