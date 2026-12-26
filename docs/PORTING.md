@@ -145,6 +145,34 @@ What is left to move to `Driver`: the forces with single numbers (light, ECOM2, 
 joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
 limits.
 
+## Sets of data
+
+What Orekit has in its package `data` and in the lazily loaded contexts, and what the port has. "Before" is the state at the start of this work; the numbers are the pieces of the plan.
+
+| Orekit | Before | Plan |
+| --- | --- | --- |
+| `DataProvidersManager`, `DirectoryCrawler`, `ZipJarCrawler`: places one after the other, names by regular expressions, which file counts and when a search ends | `Data` (`src/data.rs`) for folders, archives and single files; names by functions | 1: names of all loaders ready-made |
+| `FilesListCrawler`, `AbstractListCrawler`, `DataSource`: files one by one, or from any source | a single file is a place of its own, not a list | 1: lists of files, and contents in memory |
+| `FiltersManager`, `DataFilter`: filters of the user, their order, none at all | gzip, `.Z` and Hatanaka only | 1 |
+| `TruncatingFilter`: the first lines of a file (it knows no dates) | nothing | 1 |
+| `getLoadedDataNames` | nothing | 1 |
+| `AbstractSelfFeedingLoader`: a loader with its names | not needed: a function that gets the names | |
+| `LazyLoadedTimeScales`, `TimeScales` | `Data::utc`, `Scale` | 2: loaded once; other names and formats |
+| `LazyLoadedEop`, `LazyLoadedFrames`, `AbstractFrames`, `Frames` | `Data::earth`, `Tree` with all frames | 2: one Earth for each edition of the conventions, loaded once; other names, the longest gap |
+| `LazyLoadedCelestialBodies`, `CelestialBodies`, `JPLEphemeridesLoader` | `Ephemeris::parse` for one JPL file | 2: the choice of files, several files as one, INPOP |
+| `LazyLoadedGravityFields`, `GravityFields`, `GravityFieldFactory`, `PotentialCoefficientsReader` | `GravityFile` reads each of the five formats | 2: the choice of format and file, degree and order, what is remembered, the permanent tide |
+| ocean tides: `OceanTidesReader`, `FESCnmSnmReader`, `FESCHatEpsilonReader`, `AstronomicalAmplitudeReader` | `tides::waves` reads each file | 2: the choice of file |
+| `LazyLoadedGeoMagneticFields`, `GeoMagneticFields` | `MagneticModels` reads a file and gives the field of a year | 2: the choice of file |
+| `CssiSpaceWeatherData`, `JB2008SpaceEnvironmentData`, `MarshallSolarActivityFutureEstimation`, by names (not a part of a `DataContext`) | the readers | 2 |
+| `DataContext`, `LazyLoadedDataContext` | nothing | 2 |
+| `DataContext.getDefault`, property `orekit.data.path` | nothing | 3, without a global value |
+| `CompositeDataContext` | nothing | 3 |
+| `ExceptionalDataContext` | not needed: there is no default that could be used by mistake | |
+| `PoissonSeriesParser`, `PoissonSeries`, `PolynomialParser`, `PolynomialNutation` for files of the user | the tables of the IERS as generated code (`tools/gen_series.sh`) | 4 |
+| `BodiesElements`, `DelaunayArguments`, `FundamentalNutationArguments` of the conventions | `Arguments` (`src/frames/poisson.rs`) | 4: arguments from files of the user |
+| `IERSConventions`: its tables come from the class path | generated code | |
+| `NetworkCrawler`, `ClasspathCrawler`, `Field` versions | left out | |
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
