@@ -33,6 +33,8 @@ pub struct Detector<'d, T: Scalar> {
 
 /// An event of one of the detectors.
 pub struct Event<'s, T> { pub detector: usize, pub state: &'s FieldState<T>, pub increasing: bool,
+    /// The state where the propagation is. It is another one than `state` if the measure looks at shifted states.
+    pub here: &'s FieldState<T>,
     /// Whether the propagation goes forward.
     pub forward: bool }
 
@@ -64,21 +66,27 @@ impl<T: Scalar, F: FnMut(&Event<T>) -> Result<Answer<T>, Error>> EventHandler<T>
 /// Detectors at work.
 pub(super) struct Watch<'c, T: Scalar> { detectors: &'c [Detector<'c, T>], live: Vec<Live<'c, 'c, T>>, handler: &'c mut (dyn EventHandler<T> + 'c), forward: bool }
 
+impl<T: Scalar> Detector<'_, T> {
+    pub(super) fn rules(&self) -> Rules { Rules { max_check: f64::INFINITY, threshold: self.threshold.value(), max_calls: self.max_calls, action: Action::Continue } }
+}
+
 impl<'c, T: Scalar> Watch<'c, T> {
     pub fn new(events: Events<'c, T>, forward: bool) -> Self { 
         Self { detectors: events.detectors, live: events.detectors.iter().map(|d| Live::new(&d.measure, forward)).collect(), handler: events.handler, forward }
      }
+    pub fn count(&self) -> usize { self.detectors.len() }
+    pub fn measure(&self, k: usize) -> &'c Measure<'c, T> { &self.detectors[k].measure }
     /// The rules of each detector, with its accuracy.
     pub fn events(&self) -> impl Iterator<Item = (Rules, T)> {
-        self.detectors.iter().map(|d| (Rules { max_check: f64::INFINITY, threshold: d.threshold.value(), max_calls: d.max_calls, action: Action::Continue }, d.threshold))
+        self.detectors.iter().map(|d| (d.rules(), d.threshold))
     }
     pub fn begin(&mut self, first: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { (0..self.detectors.len()).try_for_each(|k| self.handler.begin(k, first, target)) }
-    pub fn value(&mut self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>) -> Result<f64, Error> { Ok(self.live[k].value(tree, state)?.value()) }
+    pub fn value(&mut self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>) -> Result<T, Error> { self.live[k].value(tree, state) }
     pub fn interval(&self, tree: &FieldTree<'_, T>, k: usize, state: &FieldState<T>, forward: bool) -> Result<f64, Error> { self.detectors[k].interval.at(tree, state, forward) }
     /// Tells the handler. Gives what follows and, if that is another one, the state to go on from.
     pub fn occurred(&mut self, k: usize, state: &FieldState<T>, increasing: bool) -> Result<(Action, Option<FieldState<T>>), Error> {
         let (told, increasing) = self.live[k].told(state, increasing)?;
-        Ok(match self.handler.occurred(&Event { detector: k, state: told.as_ref().unwrap_or(state), increasing, forward: self.forward })? {
+        Ok(match self.handler.occurred(&Event { detector: k, state: told.as_ref().unwrap_or(state), here: state, increasing, forward: self.forward })? {
             Answer::Continue => (Action::Continue, None),
             Answer::Stop => (Action::Stop, None),
             Answer::Restart => (Action::ResetDerivatives, None),

@@ -19,6 +19,8 @@ pub trait StepHandler<T: Scalar> {
     fn begin(&mut self, _start: &FieldState<T>, _target: &FieldEpoch<T>) -> Result<(), Error> { Ok(()) }
     fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error>;
     fn finish(&mut self, _end: &FieldState<T>) -> Result<(), Error> { Ok(()) }
+    /// The last step of an integration, followed by the end. Several handlers hear of both one after the other.
+    fn last(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.step(step)?; self.finish(step.current()) }
 }
 
 /// Sees states at equal distances (`FieldOrekitFixedStepHandler`).
@@ -33,6 +35,7 @@ impl<T: Scalar, H: StepHandler<T> + ?Sized> StepHandler<T> for &mut H {
     fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { (**self).begin(start, target) }
     fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> { (**self).step(step) }
     fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { (**self).finish(end) }
+    fn last(&mut self, step: &dyn Step<T>) -> Result<(), Error> { (**self).last(step) }
 }
 
 impl<T: Scalar, H: FixedStepHandler<T> + ?Sized> FixedStepHandler<T> for &mut H {
@@ -82,6 +85,7 @@ impl<T: Scalar> StepHandler<T> for Handlers<'_, T> {
     fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.begin(start, target)) }
     fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.step(step)) }
     fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.finish(end)) }
+    fn last(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.0.iter_mut().try_for_each(|h| h.last(step)) }
 }
 
 /// Keeps the states at the ends of all steps (`FieldPropagationStepRecorder`).

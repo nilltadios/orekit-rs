@@ -5,19 +5,30 @@ import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Supplier;
-import java.util.stream.IntStream;
-import org.hipparchus.CalculusFieldElement;
+import java.util.stream.*;
+import org.hipparchus.*;
+import org.hipparchus.analysis.polynomials.PolynomialFunction;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
+import org.hipparchus.ode.FieldODEIntegrator;
 import org.hipparchus.ode.events.Action;
+import org.hipparchus.ode.nonstiff.*;
+import org.hipparchus.util.MathArrays;
 import org.orekit.attitudes.*;
 import org.orekit.errors.*;
+import org.orekit.forces.ForceModel;
+import org.orekit.forces.gravity.J2OnlyPerturbation;
+import org.orekit.forces.maneuvers.*;
+import org.orekit.forces.maneuvers.propulsion.*;
+import org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
 import org.orekit.propagation.events.*;
-import org.orekit.propagation.events.handlers.FieldEventHandler;
+import org.orekit.propagation.events.handlers.*;
+import org.orekit.propagation.integration.*;
+import org.orekit.propagation.numerical.*;
 import org.orekit.propagation.sampling.*;
 import org.orekit.rust.FieldCoordinateCases.*;
 import org.orekit.rust.FieldSpacecraftCases.Given;
@@ -32,15 +43,18 @@ import static java.lang.foreign.ValueLayout.*;
  * answers to them, new initial states, and what is asked of a propagator afterwards as its ephemeris. Each case is a list of things to do; all that anyone sees on the way is compared, up to where
  * Orekit throws an exception.
  */
-public final class FieldPropagatorParity {
+public class FieldPropagatorParity {
     private static final MethodHandle FOLLOW = Native.bind("orekit_rs_field_propagator", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS));
     private static final String[] NAMES = FieldSpacecraftCases.NAMES;
     private static final LOFType[] AXES = {LOFType.TNW, LOFType.QSW, LOFType.LVLH, LOFType.LVLH_CCSDS, LOFType.VVLH, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED, LOFType.TNW_INERTIAL,
         LOFType.QSW_INERTIAL, LOFType.LVLH_INERTIAL, LOFType.LVLH_CCSDS_INERTIAL, LOFType.VVLH_INERTIAL, LOFType.VNC_INERTIAL};
 
-    private final EnvironmentCheck c = new EnvironmentCheck(110);
-    private final SplittableRandom r = c.random;
-    private final FieldSpacecraftCases cases = new FieldSpacecraftCases(c);
+    private final EnvironmentCheck c;
+    private final SplittableRandom r;
+    private final FieldSpacecraftCases cases;
+    private final boolean integrated;
+
+    FieldPropagatorParity(int seed, boolean integrated) { c = new EnvironmentCheck(seed); r = c.random; cases = new FieldSpacecraftCases(c); this.integrated = integrated; }
 
     /** An attitude law: along a frame, or along the path with angles. */
     private record Law(int axes, double[] angles, Pair frame) {
@@ -57,7 +71,23 @@ public final class FieldPropagatorParity {
     /** Something to do. */
     private record Task(int what, int handlers, int watched, Pair frame, int which, AbsoluteDate date, double[] shift, AbsoluteDate start, double[] startShift, double[] seconds) { }
 
-    private record Case(int model, int points, Pair frame, double threshold, AbsoluteDate from, List<Given> states, double[] mu, double[] mass, List<Law> laws, List<Data> data, List<Watch> watches, List<Task> tasks) { }
+    /**
+     * A force that only the test knows, which acts between two dates or always, or one of Orekit: what it is in the lowest four bits, then two for the cost, one for another attitude, one for a burn
+     * that ends at its date, the frame, and one without thrust.
+     */
+    private record Shove(int what, double[] c, AbsoluteDate from, AbsoluteDate to, Frame frame) {
+        boolean on(int bit) { return (what >> bit & 1) != 0; }
+    }
+
+    /** Numbers that are integrated along: their name, how many, the name they wait for, and whether they change the motion. */
+    private record More(int name, int count, int waits, boolean pushes, double[] c) { }
+
+    /** How to integrate: order 8 or 4, variables or -1, their angle, whether the attraction is given (1) and whether the center does not attract (2). */
+    private record Numeric(int method, int set, int angle, int attraction, boolean goesOn, int firstForces, double[] steps, double[] absolute, double[] relative, List<Shove> forces, List<More> equations) {
+        static final Numeric NONE = new Numeric(0, 0, 0, 0, false, 0, new double[5], new double[7], new double[7], List.of(), List.of());
+    }
+
+    private record Case(int model, int points, Pair frame, double threshold, AbsoluteDate from, List<Given> states, double[] mu, double[] mass, List<Law> laws, List<Data> data, List<Watch> watches, List<Task> tasks, Numeric numeric) { }
 
     /** Orekit would go on for ever. */
     private static final class Endless extends RuntimeException { }
@@ -112,7 +142,7 @@ public final class FieldPropagatorParity {
             var state = new Object() { FieldSpacecraftState<T> s; };
             boolean good = works(() -> state.s = make.get());
             // Orekit's interpolation puts the names in the order of a HashMap
-            cases.describe(log, frames, a.from, a.model < 2, () -> { if (!good) throw new NoSuchElementException(); return state.s; });
+            cases.describe(log, frames, a.from, a.model < 2 || a.model == 4, () -> { if (!good) throw new NoSuchElementException(); return state.s; });
         }
 
         final class Seer implements FieldOrekitStepHandler<T>, FieldOrekitFixedStepHandler<T> {
@@ -161,9 +191,9 @@ public final class FieldPropagatorParity {
             final int number;
             final Watch w;
             final T amount;
-            int seen;
+            int seen, begun, over;
             Watcher(int number, Watch w) { this.number = number; this.w = w; this.amount = kind.read(w.c, 0); }
-            @Override public void init(FieldSpacecraftState<T> s, FieldAbsoluteDate<T> t, FieldEventDetector<T> d) { note(100 + number, s); date(t); }
+            @Override public void init(FieldSpacecraftState<T> s, FieldAbsoluteDate<T> t, FieldEventDetector<T> d) { if (w.answer == 9 && ++begun % 2 == 0) return; note(100 + number, s); date(t); }
             @Override public Action eventOccurred(FieldSpacecraftState<T> s, FieldEventDetector<T> d, boolean increasing) {
                 ended = false;
                 note((increasing ? 110 : 120) + number, s);
@@ -190,7 +220,8 @@ public final class FieldPropagatorParity {
                     default: FieldSpacecraftState<T> other = states.get(w.which % states.size()); if (other == null) throw new NoSuchElementException(); return other;
                 }
             }
-            @Override public void finish(FieldSpacecraftState<T> s, FieldEventDetector<T> d) { note(130 + number, s); }
+            /** Orekit tells the handler of an impulse twice, as it does at the start. */
+            @Override public void finish(FieldSpacecraftState<T> s, FieldEventDetector<T> d) { if (w.answer == 9 && ++over % 2 == 0) return; note(130 + number, s); }
         }
 
         FieldAdditionalDataProvider<?, T> provider(Data d) {
@@ -215,11 +246,142 @@ public final class FieldPropagatorParity {
             };
         }
 
+        ForceModel force(Shove f) {
+            int what = f.what & 15;
+            if (what < 7) return new Pushing(f);
+            if (what == 7) return new J2OnlyPerturbation(3.986004415e14, 6378136.3, 1.0826e-3, f.frame);
+            double v = f.on(16) ? 0 : f.c[0], isp = 200 + 10 * v;
+            Vector3D direction = new Vector3D(1, -0.3, 0.2 * v);
+            Control3DVectorCostType cost = Control3DVectorCostType.values()[f.what >> 4 & 3];
+            PropulsionModel engine = switch (what) {
+                case 8 -> new BasicConstantThrustPropulsionModel(v, isp, direction, cost, "");
+                case 9 -> {
+                    var scaled = new ScaledConstantThrustPropulsionModel(v, isp, direction, "");
+                    double[] factors = {1, 0.5, -0.25};
+                    for (int i = 0; i < 3; i++) scaled.getParametersDrivers().get(i).setValue(factors[i]);
+                    yield scaled;
+                }
+                case 10 -> {
+                    var turned = new SphericalConstantThrustPropulsionModel(isp, v, new Vector3D(0.7, -0.4), "");
+                    turned.getParametersDrivers().get(1).setValue(0.7);
+                    turned.getParametersDrivers().get(2).setValue(-0.4);
+                    yield turned;
+                }
+                default -> {
+                    AbsoluteDate middle = f.from.shiftedBy(0.5 * f.to.durationFrom(f.from));
+                    TimeSpanMap<ThrustVectorProvider> spans = new TimeSpanMap<>(null);
+                    spans.addValidBetween(new PolynomialThrustSegment(f.from, new PolynomialFunction(v), new PolynomialFunction(v, 1e-3), new PolynomialFunction(0.1 * v, -1e-4, 1e-8)), f.from, middle);
+                    spans.addValidBetween(new PolynomialThrustSegment(middle, new PolynomialFunction(-v, 1e-4), new PolynomialFunction(0), new PolynomialFunction(v, 0, 1e-9)), middle, f.to);
+                    yield new ProfileThrustPropulsionModel(spans, isp, cost, "");
+                }
+            };
+            return new Maneuver(f.on(6) ? a.laws.get(1).orekit() : null,
+                f.on(7) ? new DateBasedManeuverTriggers("", f.to, f.from.durationFrom(f.to)) : new DateBasedManeuverTriggers("", f.from, f.to.durationFrom(f.from)), engine);
+        }
+
+        /** The detector as it is, or for an impulse. */
+        FieldEventDetector<T> kicking(Watch w, Detector d) {
+            if (w.answer != 9) return d;
+            T c = kind.read(w.c, 0);
+            return new FieldImpulseManeuver<>(d, w.which >= 3 ? a.laws.get(1).orekit() : null, FieldImpulseProvider.of(new FieldVector3D<>(c.multiply(1e-3), c.multiply(-2e-3), c.multiply(3e-3))),
+                c.multiply(c).add(200), Control3DVectorCostType.values()[w.which % 4]);
+        }
+
+        /** A force of the test. */
+        final class Pushing implements ForceModel {
+            final Shove f;
+            final T c;
+            Pushing(Shove f) { this.f = f; this.c = kind.read(f.c, 0); }
+            @Override public boolean dependsOnAttitudeRate() { return f.what == 4; }
+            @Override public Vector3D acceleration(SpacecraftState s, double[] parameters) { throw new IllegalStateException(); }
+            @Override public <S extends CalculusFieldElement<S>> FieldVector3D<S> acceleration(FieldSpacecraftState<S> s, S[] parameters) { throw new IllegalStateException(); }
+            @Override public <S extends CalculusFieldElement<S>> void init(FieldSpacecraftState<S> s, FieldAbsoluteDate<S> t) { }
+            private FieldVector3D<T> ahead(FieldSpacecraftState<T> s) { return s.getAttitude().getRotation().applyInverseTo(new FieldVector3D<>(kind.field, Vector3D.PLUS_I)).scalarMultiply(c.divide(s.getMass())); }
+            @SuppressWarnings("unchecked")
+            @Override public <S extends CalculusFieldElement<S>> void addContribution(FieldSpacecraftState<S> given, FieldTimeDerivativesEquations<S> to) {
+                FieldSpacecraftState<T> s = (FieldSpacecraftState<T>) given;
+                FieldTimeDerivativesEquations<T> adder = (FieldTimeDerivativesEquations<T>) to;
+                T zero = kind.field.getZero();
+                switch (f.what) {
+                    case 0 -> { adder.addNonKeplerianAcceleration(new FieldVector3D<>(c.multiply(1e-6), c.multiply(-2e-6), c.multiply(3e-6))); adder.addMassDerivative(c.multiply(c).multiply(-1e-7)); }
+                    case 1 -> adder.addNonKeplerianAcceleration(ahead(s));
+                    case 2 -> adder.addNonKeplerianAcceleration(s.getPVCoordinates().getVelocity().scalarMultiply(c.multiply(-1e-9)));
+                    case 3 -> {
+                        if (s.getDate().durationFrom(f.from).getReal() < 0 || s.getDate().durationFrom(f.to).getReal() >= 0) return;
+                        adder.addNonKeplerianAcceleration(ahead(s)); adder.addMassDerivative(c.multiply(c).multiply(-1e-6));
+                    }
+                    case 4 -> adder.addNonKeplerianAcceleration(FieldVector3D.crossProduct(s.getAttitude().getSpin(), s.getPVCoordinates().getPosition()).scalarMultiply(c.multiply(1e-9)));
+                    case 5 -> {
+                        if (s.getDate().durationFrom(a.from).getReal() > c.getReal() * 1000) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "too late");
+                        adder.addNonKeplerianAcceleration(FieldVector3D.getZero(kind.field));
+                    }
+                    default -> { adder.addNonKeplerianAcceleration(FieldVector3D.getZero(kind.field)); adder.addMassDerivative(c); }
+                }
+            }
+            @SuppressWarnings("unchecked")
+            @Override public <S extends CalculusFieldElement<S>> Stream<FieldEventDetector<S>> getFieldEventDetectors(Field<S> field) {
+                if (f.what != 3) return Stream.empty();
+                return Stream.of(f.from, f.to).map(d -> (FieldEventDetector<S>) (FieldEventDetector<?>) new Date(d, new FieldEventDetectionSettings<>(1000.0, kind.field.getZero().newInstance(1e-6), 100), new FieldResetDerivativesOnEvent<>()));
+            }
+        }
+
+        final class Date extends FieldAbstractDetector<Date, T> {
+            final AbsoluteDate date;
+            Date(AbsoluteDate date, FieldEventDetectionSettings<T> how, FieldEventHandler<T> handler) { super(how, handler); this.date = date; }
+            @Override protected Date create(FieldEventDetectionSettings<T> how, FieldEventHandler<T> handler) { return new Date(date, how, handler); }
+            @Override public T g(FieldSpacecraftState<T> s) { return s.getDate().durationFrom(date); }
+        }
+
+        FieldAdditionalDerivativesProvider<T> more(More m) {
+            T c = kind.read(m.c, 0);
+            return new FieldAdditionalDerivativesProvider<>() {
+                @Override public String getName() { return NAMES[m.name]; }
+                @Override public int getDimension() { return m.count; }
+                @Override public void init(FieldSpacecraftState<T> s, FieldAbsoluteDate<T> t) { note(70, s); date(t); }
+                @Override public boolean yields(FieldSpacecraftState<T> s) { return m.waits == 4 || m.waits < 3 && !s.hasAdditionalStateDerivative(NAMES[m.waits]); }
+                @Override public FieldCombinedDerivatives<T> combinedDerivatives(FieldSpacecraftState<T> s) {
+                    T[] y = s.getAdditionalState(NAMES[m.name]), own = MathArrays.buildArray(kind.field, m.count), main = MathArrays.buildArray(kind.field, 7);
+                    for (int k = 0; k < m.count; k++) own[k] = y[k].multiply(-1e-4).add(c).add(s.getMassRate().multiply(k));
+                    Arrays.fill(main, c.multiply(1e-15));
+                    return new FieldCombinedDerivatives<>(own, m.pushes ? main : null);
+                }
+            };
+        }
+
+        /** Without numbers the integrator of order 8 never ends, since nothing is ever too large. */
+        private void check(T[] y) { for (int i = 0; i < 7; i++) if (Double.isNaN(y[i].getReal())) throw new Endless(); }
+
+        FieldEphemerisGenerator<T> generator;
+
+        private FieldNumericalPropagator<T> integrated(FieldSpacecraftState<T> first) {
+            Numeric n = a.numeric;
+            FieldODEIntegrator<T> how;
+            if (n.method == 8) {
+                var eighth = new DormandPrince853FieldIntegrator<T>(kind.field, n.steps[0], n.steps[1], n.absolute, n.relative) { @Override public T[] computeDerivatives(T t, T[] y) { check(y); return super.computeDerivatives(t, y); }
+                    @Override protected double estimateError(T[][] slopes, T[] before, T[] after, T h) { double e = super.estimateError(slopes, before, after, h); if (Double.isNaN(e)) throw new Endless(); return e; } };
+                if (n.steps[2] > 0) eighth.setInitialStepSize(n.steps[2]);
+                how = eighth;
+            } else how = new ClassicalRungeKuttaFieldIntegrator<>(kind.field, kind.field.getZero().newInstance(n.steps[3]));
+            how.setMaxEvaluations((int) n.steps[4]);
+            FieldNumericalPropagator<T> p = new FieldNumericalPropagator<>(how, a.laws.getFirst().orekit());
+            p.setOrbitParamsType(n.set < 0 ? null : FieldOrbitCases.SETS[n.set]);
+            p.setPositionAngleType(FieldOrbitCases.ANGLES[n.angle]);
+            // the constructor has put in an attraction that would stay there
+            if ((n.attraction & 2) != 0) { p.setIgnoreCentralAttraction(true); p.removeForceModels(); }
+            p.setInitialState(first);
+            if ((n.attraction & 1) != 0) p.setMu(kind.read(a.mu, 0));
+            p.setResetAtEnd(n.goesOn);
+            generator = p.getEphemerisGenerator();
+            n.forces.subList(0, n.firstForces).forEach(f -> p.addForceModel(force(f)));
+            return p;
+        }
+
         List<FieldSpacecraftState<T>> states;
 
         FieldAbstractPropagator<T> make() {
             FieldSpacecraftState<T> first = states.getFirst();
             if (first == null) throw new NoSuchElementException();
+            if (a.model == 4) return integrated(first);
             if (a.model < 2) {
                 FieldOrbit<T> orbit = first.getOrbit();
                 return a.model == 0 ? new FieldKeplerianPropagator<>(orbit) : new FieldKeplerianPropagator<>(orbit, a.laws.getFirst().orekit(), kind.read(a.mu, 0), kind.read(a.mass, 0));
@@ -239,7 +401,7 @@ public final class FieldPropagatorParity {
             for (Task t : a.tasks) {
                 FieldAbstractPropagator<T> p = held.p;
                 FieldAbsoluteDate<T> date = FieldCoordinateCases.at(kind, t.date, kind.read(t.shift, 0)), start = FieldCoordinateCases.at(kind, t.start, kind.read(t.startShift, 0));
-                if (t.what == 10 && part) { log.put(1010); continue; }
+                if (t.what >= 10 && part) { log.put(1000 + t.what); continue; }
                 log.put(1000 + t.what);
                 boolean good = true;
                 switch (t.what) {
@@ -254,7 +416,7 @@ public final class FieldPropagatorParity {
                         hushed = false;
                         ended = false;
                         asked = 0;
-                        steps.add(new FieldOrekitStepHandler<>() {
+                        if (!(p instanceof FieldNumericalPropagator<T>)) steps.add(new FieldOrekitStepHandler<>() {
                             @Override public void handleStep(FieldOrekitStepInterpolator<T> step) { if (ended) throw new Endless(); ended = true; }
                             @Override public void init(FieldSpacecraftState<T> s, FieldAbsoluteDate<T> end) { ended = false; }
                         });
@@ -266,7 +428,7 @@ public final class FieldPropagatorParity {
                         int k = 0;
                         for (int d = 0; d < a.watches.size(); d++) if ((t.watched >> d & 1) != 0) {
                             Watch w = a.watches.get(d);
-                            p.addEventDetector(new Detector(w.what, kind.read(w.c, 0), new FieldEventDetectionSettings<>(w.interval, kind.read(w.threshold, 0), w.most), new Watcher(k++, w)));
+                            p.addEventDetector(kicking(w, new Detector(w.what, kind.read(w.c, 0), new FieldEventDetectionSettings<>(w.interval, kind.read(w.threshold, 0), w.most), new Watcher(k++, w))));
                         }
                         var end = new Object() { FieldSpacecraftState<T> s; boolean endless; };
                         boolean arrived = works(() -> { try { end.s = t.what == 0 ? p.propagate(date) : p.propagate(start, date); } catch (Endless e) { end.endless = true; } });
@@ -282,9 +444,13 @@ public final class FieldPropagatorParity {
                     case 7 -> p.removeAdditionalDataProvider(t.which == 3 ? "" : NAMES[t.which]);
                     case 8 -> p.setAttitudeProvider(a.laws.get(t.which).orekit());
                     case 9 -> { FieldSpacecraftState<T> s = states.get(t.which); good = s != null && works(() -> p.resetInitialState(s)); }
+                    case 11 -> good = works(() -> ((FieldNumericalPropagator<T>) p).addAdditionalDerivativesProvider(more(a.numeric.equations.get(t.which))));
+                    case 12 -> ((FieldNumericalPropagator<T>) p).addForceModel(force(a.numeric.forces.get(t.which)));
+                    case 13 -> ((FieldNumericalPropagator<T>) p).setMu(kind.read(a.mu, 0));
                     default -> {
                         var got = new Object() { FieldBoundedPropagator<T> x; };
-                        good = works(() -> got.x = p.getEphemerisGenerator().getGeneratedEphemeris());
+                        // without any step Orekit has a NullPointerException
+                        good = works(() -> { try { got.x = (a.model == 4 ? generator : p.getEphemerisGenerator()).getGeneratedEphemeris(); } catch (NullPointerException e) { throw new NoSuchElementException(); } });
                         if (good) { date(got.x.getMinDate()); date(got.x.getMaxDate()); held.p = (FieldAbstractPropagator<T>) got.x; part = true; }
                     }
                 }
@@ -300,6 +466,7 @@ public final class FieldPropagatorParity {
         private FieldVector3D<T> position(FieldAbstractPropagator<T> p, FieldAbsoluteDate<T> date, Frame frame) {
             FieldVector3D<T> x = p.getPosition(date, frame);
             if (p.getInitialState().isOrbitDefined()) return x;
+            if (p instanceof FieldNumericalPropagator<T>) return new FieldSpacecraftCases.Place<>(p.propagate(date).getAbsPVA()).getPosition(frame);
             FieldAbsolutePVCoordinates<T> place = ((FieldAbstractAnalyticalPropagator<T>) p).basicPropagate(date).getAbsPVA();
             return new FieldSpacecraftCases.Place<>(place).getPosition(frame);
         }
@@ -312,7 +479,7 @@ public final class FieldPropagatorParity {
             p.getMultiplexer().finish(null);
             hushed = false;
             ended = false;
-            p.getMultiplexer().add(step -> { if (ended) throw new Endless(); ended = true; });
+            if (!(p instanceof FieldNumericalPropagator<T>)) p.getMultiplexer().add(step -> { if (ended) throw new Endless(); ended = true; });
         }
     }
 
@@ -336,6 +503,9 @@ public final class FieldPropagatorParity {
             a.data.forEach(d -> x.add(d.c));
             a.watches.forEach(w -> { x.add(w.c); x.add(w.threshold); });
             a.tasks.forEach(t -> { x.add(t.shift); x.add(t.startShift); x.add(t.seconds); });
+            Numeric n = a.numeric;
+            n.forces.forEach(f -> x.add(f.c));
+            n.equations.forEach(m -> x.add(m.c));
             MemorySegment stateDates = arena.allocate(JAVA_LONG, 4L * s), choices = arena.allocate(JAVA_INT, (long) s * FieldSpacecraftCases.CHOICES), taskDates = arena.allocate(JAVA_LONG, 4L * a.tasks.size() + 1);
             for (int i = 0; i < s; i++) {
                 FieldCoordinateCases.write(stateDates, 4L * i, a.states.get(i).date());
@@ -346,7 +516,7 @@ public final class FieldPropagatorParity {
                 FieldCoordinateCases.write(taskDates, 4L * i, a.tasks.get(i).date);
                 FieldCoordinateCases.write(taskDates, 4L * i + 2, a.tasks.get(i).start);
             }
-            MemorySegment from = arena.allocate(JAVA_LONG, 2), at = arena.allocate(136, 8);
+            MemorySegment from = arena.allocate(JAVA_LONG, 2), at = arena.allocate(344, 8), spans = arena.allocate(JAVA_LONG, 4L * n.forces.size() + 1);
             FieldCoordinateCases.write(from, 0, a.from);
             int[] numbers = {a.model, a.points, a.frame.rust(), s, a.laws.size(), a.data.size(), a.watches.size(), a.tasks.size()};
             MemorySegment.copy(numbers, 0, at, JAVA_INT, 0, 8);
@@ -359,6 +529,13 @@ public final class FieldPropagatorParity {
                 arena.allocateFrom(JAVA_DOUBLE, a.watches.stream().mapToDouble(w -> w.interval).toArray()),
                 ints(arena, a.tasks.stream().flatMapToInt(t -> IntStream.of(t.what, t.handlers, t.watched, t.frame.rust(), t.which))), taskDates};
             for (int i = 0; i < arrays.length; i++) at.set(ADDRESS, 56 + 8L * i, arrays[i]);
+            MemorySegment.copy(new int[] {n.method, n.set, n.angle, n.attraction, n.goesOn ? 1 : 0, n.forces.size(), n.equations.size(), n.firstForces}, 0, at, JAVA_INT, 136, 8);
+            double[] limits = Stream.of(n.steps, n.absolute, n.relative).flatMapToDouble(Arrays::stream).toArray();
+            MemorySegment.copy(limits, 0, at, JAVA_DOUBLE, 168, limits.length);
+            for (int i = 0; i < n.forces.size(); i++) { FieldCoordinateCases.write(spans, 4L * i, n.forces.get(i).from); FieldCoordinateCases.write(spans, 4L * i + 2, n.forces.get(i).to); }
+            at.set(ADDRESS, 320, ints(arena, n.forces.stream().mapToInt(f -> f.what)));
+            at.set(ADDRESS, 328, spans);
+            at.set(ADDRESS, 336, ints(arena, n.equations.stream().flatMapToInt(m -> IntStream.of(m.name, m.count, m.waits, m.pushes ? 1 : 0))));
             MemorySegment out = arena.allocate(JAVA_DOUBLE, (long) room * size + 1);
             long count = (long) FOLLOW.invokeExact(tree.handle, kind.code, at, (long) room, out);
             out.setAtIndex(JAVA_DOUBLE, (long) room * size, count);
@@ -388,10 +565,40 @@ public final class FieldPropagatorParity {
     /** What the date of a state is shifted by: mostly nothing, since Orekit's two-body motion never arrives if that has derivatives. */
     private double[] own(FieldKind<?> kind) { return r.nextInt(12) == 0 ? cases.shift(kind) : new double[kind.size]; }
 
+    /** Settings with accuracies from millimetres to kilometres, a few forces and equations. */
+    private Numeric numeric(FieldKind<?> kind, List<Pair> frames, Orbit orbit, boolean free, int[] lengths, AbsoluteDate from, double end, double period) {
+        double accuracy = Math.pow(10, c.uniform(-2, 3)), speed = accuracy / orbit.getPosition().getNorm();
+        boolean open = orbit.getE() >= 1;
+        int set = (r.nextInt(30) == 0) != free ? -1 : open ? 0 : r.nextInt(4);
+        double[] absolute = new double[7], relative = new double[7];
+        for (int i = 0; i < 6; i++) {
+            absolute[i] = set <= 0 ? i < 3 ? accuracy : speed * orbit.getVelocity().getNorm() : i == 0 ? accuracy : speed;
+            relative[i] = r.nextInt(3) == 0 ? 1e-9 : 0;
+        }
+        absolute[6] = 1e-3;
+        boolean eighth = r.nextInt(3) > 0;
+        // now and then no step is small enough
+        double least = r.nextInt(10) == 0 ? period / 8 : 1e-3, most = period / (r.nextInt(3) == 0 ? c.uniform(4, 30) : 1);
+        List<Shove> forces = IntStream.range(0, 4).mapToObj(i -> {
+            int what = r.nextInt(30);
+            what = what < 3 ? 0 : what < 6 ? 1 : what < 8 ? 2 : what < 12 ? 3 : what < 14 ? 4 : what < 15 ? 5 : what < 16 ? 6 : what < 20 ? 7 : what < 25 ? 8 : what < 26 ? 9 : what < 28 ? 10 : 11;
+            Pair frame = any(frames);
+            if (what > 6) what |= r.nextInt(4) << 4 | r.nextInt(4) << 6 | frame.rust() << 8 | (r.nextInt(8) == 0 ? 1 : 0) << 16;
+            double start = c.uniform(-0.2, 0.9) * end;
+            return new Shove(what, number(kind, switch (what) { case 5 -> end * c.uniform(0, 3) / 1000; case 6 -> r.nextInt(3) == 0 ? 1e-9 : -1e-5; default -> c.uniform(0.1, 20); }), from.shiftedBy(start), from.shiftedBy(start + c.uniform(0.01, 0.5) * end), frame.orekit());
+        }).toList();
+        List<More> equations = IntStream.range(0, 3).mapToObj(i -> {
+            int name = r.nextInt(3), count = lengths[name] > 0 && lengths[name] < 4 && r.nextInt(12) > 0 ? lengths[name] : 1, waits = r.nextInt(12);
+            return new More(name, count, waits < 6 ? waits / 2 : waits == 11 ? 4 : 3, r.nextInt(3) == 0, number(kind, c.uniform(-3, 3)));
+        }).toList();
+        return new Numeric(eighth ? 8 : 4, set, r.nextInt(3), r.nextInt(4) == 0 ? r.nextInt(4) : 0, r.nextInt(5) > 0, r.nextInt(3), new double[] {least, most, r.nextInt(4) == 0 ? c.uniform(0.5, 1.1) * most : 0, period / c.uniform(15, 60), r.nextInt(10) == 0 ? r.nextInt(1, 500) : 8000},
+            absolute, relative, forces, equations);
+    }
+
     private Case one(FieldKind<?> kind, List<Pair> frames, List<Pair> inertial, AbsoluteDate from) {
-        int model = r.nextInt(8);
-        model = model < 2 ? 0 : model < 6 ? 1 : model - 4;
-        boolean known = model > 1;
+        int model = integrated ? 4 : r.nextInt(8);
+        if (!integrated) model = model < 2 ? 0 : model < 6 ? 1 : model - 4;
+        boolean known = model == 2 || model == 3;
         Orbit orbit = FrameTreeParity.orbit(r, FramesFactory.getGCRF(), from);
         boolean open = orbit.getE() >= 1;
         // elements of other kinds cannot go on
@@ -399,7 +606,7 @@ public final class FieldPropagatorParity {
         double period = open ? 6000 : Math.min(orbit.getKeplerianPeriod(), 90000);
         Pair in = r.nextInt(30) == 0 ? any(frames) : any(inertial);
         int[] lengths = cases.lengths(true);
-        int way = known && r.nextInt(6) == 0 ? 3 : r.nextInt(3), set = r.nextInt(open ? 2 : 4);
+        int way = model > 1 && r.nextInt(6) == 0 ? 3 : r.nextInt(3), set = r.nextInt(open ? 2 : 4);
         List<Given> states = new ArrayList<>();
         double end = c.uniform(0.2, 2) * period;
         if (known) {
@@ -431,21 +638,23 @@ public final class FieldPropagatorParity {
             int answer = r.nextInt(12);
             // now and then two at the same date
             if (i > 0 && what == 0 && watches.getFirst().what == 0 && r.nextBoolean()) value = watches.getFirst().c;
-            watches.add(new Watch(what, value, number(kind, Math.pow(10, c.uniform(-9, 0))), end / c.uniform(1.5, 12), r.nextInt(10) == 0 ? 3 : 100, r.nextInt(1, 3), answer > 8 ? 0 : answer, r.nextInt(6)));
+            watches.add(new Watch(what, value, number(kind, Math.pow(10, c.uniform(-9, 0))), end / c.uniform(1.5, 12), r.nextInt(10) == 0 ? 3 : 100, r.nextInt(1, 3), answer > 9 ? 0 : answer, r.nextInt(6)));
         }
+        Numeric numeric = integrated ? numeric(kind, frames, orbit, way == 3, lengths, from, end, period) : Numeric.NONE;
         List<Task> tasks = new ArrayList<>();
         int n = r.nextInt(3, 8);
         for (int i = 0; i < n; i++) {
             int[] often = {0, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 6, 6, 7, 8, 9, 10};
+            if (integrated) often = new int[] {0, 0, 0, 0, 1, 1, 2, 4, 5, 6, 6, 7, 8, 9, 10, 10, 11, 11, 11, 12, 12, 13, 3};
             int what = often[r.nextInt(often.length)];
             double at = r.nextInt(8) == 0 ? r.nextInt(3) * end / 2 : c.uniform(known ? -0.02 : -0.5, known ? 1.02 : 1.5) * end, start = c.uniform(known ? 0 : -0.5, 1) * end;
             double[] shift = cases.shift(kind);
             if (r.nextInt(3) != 0) shift = new double[kind.size];
             tasks.add(new Task(what, r.nextInt(4) == 0 ? 0 : r.nextInt(32) & (r.nextInt(5) == 0 ? 31 : 23), r.nextInt(3) == 0 ? 0 : r.nextInt(8), r.nextInt(3) == 0 ? in : any(frames),
-                switch (what) { case 6, 7 -> r.nextInt(4); case 8 -> r.nextInt(3); case 9 -> r.nextInt(2) == 0 ? 0 : states.size() - 1; default -> r.nextInt(2); },
+                switch (what) { case 6, 7, 12 -> r.nextInt(4); case 8, 11 -> r.nextInt(3); case 9 -> r.nextInt(2) == 0 ? 0 : states.size() - 1; default -> r.nextInt(2); },
                 from.shiftedBy(at), shift, from.shiftedBy(start), r.nextInt(4) == 0 ? own(kind) : new double[kind.size], number(kind, end / c.uniform(1.5, 9) * (r.nextInt(5) == 0 ? -1 : 1))));
         }
-        return new Case(model, points, r.nextInt(6) == 0 ? any(inertial) : in, r.nextBoolean() ? 1e-3 : 0.02 * end, from, states, number(kind, orbit.getMu() * (r.nextInt(3) == 0 ? c.uniform(0.99, 1.01) : 1)), number(kind, c.uniform(50, 2000)), laws, data, watches, tasks);
+        return new Case(model, points, r.nextInt(6) == 0 ? any(inertial) : in, r.nextBoolean() ? 1e-3 : 0.02 * end, from, states, number(kind, orbit.getMu() * (r.nextInt(3) == 0 ? c.uniform(0.99, 1.01) : 1)), number(kind, c.uniform(50, 2000)), laws, data, watches, tasks, numeric);
     }
 
     private void all(FieldKind<?> kind, RustFrameTree tree, List<Pair> frames, List<Pair> inertial, List<AbsoluteDate> dates, int n) {
@@ -476,14 +685,14 @@ public final class FieldPropagatorParity {
 
     private static String where(FieldKind<?> kind, Case a, int i, double[] want, double[] got) {
         int j = Arrays.mismatch(want, got), task = 0;
-        for (int k = 0; k <= Math.min(j, want.length - 1); k += kind.size) if (want[k] >= 1000 && want[k] <= 1010) task++;
+        for (int k = 0; k <= Math.min(j, want.length - 1); k += kind.size) if (want[k] >= 1000 && want[k] <= 1013) task++;
         return " [case " + i + ", model " + a.model + ", value " + j / kind.size + "." + j % kind.size + " of " + want.length / kind.size + " and " + (long) got[got.length - 1] + ", task " + task + " of " + a.tasks.stream().map(t -> t.what + "/" + t.handlers + "/" + t.watched).toList()
-            + ", near " + near(want, j, kind.size) + " and " + near(got, j, kind.size) + ", detectors " + a.watches.stream().map(w -> w.what + ">" + w.answer).toList() + ", data " + a.data.stream().map(d -> d.what + "." + d.name).toList() + "]";
+            + ", near " + near(want, j, kind.size) + " and " + near(got, j, kind.size) + ", " + (a.model == 4 ? "order " + a.numeric.method + ", set " + a.numeric.set + "/" + a.numeric.angle + ", attraction " + a.numeric.attraction + ", forces " + a.numeric.forces.stream().map(f -> f.what).toList() + ", first " + a.numeric.firstForces + ", " : "") + "detectors " + a.watches.stream().map(w -> w.what + ">" + w.answer).toList() + ", data " + a.data.stream().map(d -> d.what + "." + d.name).toList() + "]";
     }
 
-    public static void main(String[] args) throws Throwable {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 150;
-        FieldPropagatorParity p = new FieldPropagatorParity();
+    public static void main(String[] args) throws Throwable { run(args.length > 0 ? Integer.parseInt(args[0]) : 150, new FieldPropagatorParity(110, false)); }
+
+    static void run(int n, FieldPropagatorParity p) throws Throwable {
         Path data = Setup.orekitData();
         List<AbsoluteDate> dates = EarthFramesParity.dates(300, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true));
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());

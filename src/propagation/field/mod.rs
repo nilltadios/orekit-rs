@@ -2,11 +2,15 @@
 //! The numbers are any [`Scalar`](crate::math::scalar::Scalar), frames are asked of a [`FieldTree`](crate::frames::FieldTree).
 mod common;
 mod events;
+mod forces;
 mod formula;
+mod integrated;
 mod interpolation;
 mod kepler;
 mod laws;
 mod measures;
+mod numerical;
+mod ode;
 mod state;
 mod steps;
 mod stored;
@@ -18,6 +22,10 @@ pub use kepler::Kepler;
 pub use laws::{AlongFrame, AlongPath, FieldLaw, Whereabouts};
 pub use measures::{AtOrigin, Celestial, Checks, FieldDates, Ground, Interval, Measure, Occultation, Predicate, Rates};
 pub(crate) use measures::Live;
+pub use forces::{Engine, Flattening, Impulse};
+pub use integrated::Integrated;
+pub use numerical::{Equations, Force, Numerical, Push};
+pub use ode::{Control, Method};
 pub use state::{Extra, FieldAttitude, FieldPath, FieldState, Named, PlainPath, PlainState};
 pub use steps::{Every, FixedStepHandler, Handlers, Recorder, Step, StepHandler};
 pub use stored::Stored;
@@ -61,6 +69,20 @@ pub enum Error {
     Event(Epoch),
     /// This date is never reached, since the state there has another one or changes too often.
     Endless(Epoch),
+    /// No steps have been stored.
+    Steps,
+    /// The mass (kg) is not above zero.
+    Mass(f64),
+    /// A force lets the mass grow this fast (kg/s).
+    Flow(f64),
+    /// The integration would need a step this short (s).
+    Step(f64),
+    /// The integration has no numbers any more so many seconds after its start.
+    Lost(f64),
+    /// The slopes were computed as often as allowed.
+    Evaluations(u32),
+    /// An event so many seconds after the start of the integration was not found.
+    Search(f64),
     /// What a handler, a law or something else from outside said.
     Told(String),
 }
@@ -84,6 +106,13 @@ impl fmt::Display for Error {
             Self::Outside(at) => write!(f, "nothing is known at {at:?}"),
             Self::Event(at) => write!(f, "no event was found near {at:?}"),
             Self::Endless(at) => write!(f, "the propagation never ends at {at:?}"),
+            Self::Steps => write!(f, "no steps have been stored"),
+            Self::Mass(mass) => write!(f, "a mass of {mass} kg is not possible"),
+            Self::Flow(flow) => write!(f, "a force must not add mass, {flow} kg/s"),
+            Self::Step(h) => write!(f, "a step of {h} s is too short"),
+            Self::Evaluations(most) => write!(f, "more than {most} evaluations are needed"),
+            Self::Lost(t) => write!(f, "nothing is known {t} s after the start"),
+            Self::Search(t) => write!(f, "no event was found near {t} s after the start"),
             Self::Told(why) => why.fmt(f),
         }
     }

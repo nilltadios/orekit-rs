@@ -20,6 +20,10 @@ pub trait Formula<T: Scalar>: Clone {
     fn names(&self) -> &[Arc<str>] { &[] }
     /// The first state, if that is worked out each time it is asked for, with the law of that moment and without what is computed for other states.
     fn first(&self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>) -> Option<Result<FieldState<T>, Error>> { None }
+    /// The date whose state is always the initial one, with all that is computed for it, if there is such a date.
+    fn origin(&self) -> Option<FieldEpoch<T>> { None }
+    /// Puts more into a state after all that is computed for it.
+    fn finish(&self, state: FieldState<T>) -> Result<FieldState<T>, Error> { Ok(state) }
     fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error>;
     fn mass(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error>;
 
@@ -59,7 +63,7 @@ impl<T: Scalar, F: Formula<T>> Formula<T> for Between<F> {
 /// A propagator by formula. `'l` is how long its law and what it computes live.
 pub struct Analytical<'t, 'l, T: Scalar, F> {
     tree: &'t FieldTree<'t, T>,
-    common: Common<'l, T>,
+    pub(super) common: Common<'l, T>,
     formula: F,
     /// From where to where the last propagation went.
     last: [FieldEpoch<T>; 2],
@@ -81,6 +85,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
 
     /// The initial state with all that is computed for it.
     pub fn initial(&self) -> Result<FieldState<T>, Error> {
+        if let Some(at) = self.formula.origin() { return self.state(&at); }
         let common = self.original.as_deref().unwrap_or(&self.common);
         self.formula.first(self.tree, &*common.law).unwrap_or_else(|| common.first())
     }
@@ -110,7 +115,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
     pub fn withdraw(&mut self, name: &str) { self.common.withdraw(name); }
 
     /// The state at a date with all its data, without going there.
-    pub fn state(&self, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.common.complete(self.formula.state(self.tree, &*self.common.law, at)?) }
+    pub fn state(&self, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.formula.finish(self.common.complete(self.formula.state(self.tree, &*self.common.law, at)?)?) }
 
     /// Goes on to a date.
     pub fn propagate(&mut self, target: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.go(target, Along::default()) }
@@ -222,7 +227,7 @@ impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
         }
         (asked, Here { asked, state: None })
     }
-    fn switch(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> f64 { self.with(at.1.state.as_deref(), |watch, state, tree| watch.value(tree, event, state)).unwrap_or(f64::NAN) }
+    fn switch(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> f64 { self.with(at.1.state.as_deref(), |watch, state, tree| watch.value(tree, event, state)).map_or(f64::NAN, T::value) }
     fn max_check(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> Option<f64> {
         // without a state nothing is left to look for
         let forward = self.to.since(&at.0).value() >= 0.0;

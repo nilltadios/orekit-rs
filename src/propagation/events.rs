@@ -34,56 +34,70 @@ pub struct Occurrence<T = f64> { pub event: usize, pub t: T, pub increasing: boo
 pub(crate) trait Clock: Copy + PartialEq {
     /// What lies between two times: seconds, which may have derivatives.
     type Span: Copy + Neg<Output = Self::Span> + Mul<f64, Output = Self::Span> + Div<f64, Output = Self::Span>;
+    /// What functions of the state give: numbers, which may have derivatives where the search for a root has them.
+    type Value: Copy;
     fn seconds(span: Self::Span) -> f64;
+    fn number(g: Self::Value) -> f64;
+    /// Whether nothing is left of a value, not even a derivative.
+    fn is_zero(g: Self::Value) -> bool;
+    /// Whether no time passes from one to the other.
+    fn is_at(self, other: Self) -> bool { self == other }
     fn is_before(self, other: Self) -> bool;
     fn since(self, other: Self) -> Self::Span;
     fn shifted(self, dt: Self::Span) -> Self;
     /// The next time that counts as different.
     fn next(self, forward: bool) -> Self;
-    /// The interval given to the root finder for a search from `a` to `b`, whichever is the earlier.
-    fn interval(a: Self, b: Self) -> (f64, f64);
-    /// The time that stands for `x` in that interval.
-    fn inside(a: Self, b: Self, x: f64) -> Self;
+    /// Two times around a root between `a` and `b`, whichever is the earlier, with the values there; the earlier one first.
+    fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> Self::Value, accuracy: Self::Span, calls: u32) -> Option<[(Self, Self::Value); 2]>;
 }
 
 impl Clock for f64 {
     type Span = f64;
+    type Value = f64;
     fn seconds(span: f64) -> f64 { span }
+    fn number(g: f64) -> f64 { g }
+    fn is_zero(g: f64) -> bool { g == 0.0 }
     fn is_before(self, other: Self) -> bool { self < other }
     fn since(self, other: Self) -> f64 { self - other }
     fn shifted(self, dt: f64) -> Self { self + dt }
     fn next(self, forward: bool) -> Self { if forward { self.next_up() } else { self.next_down() } }
-    fn interval(a: Self, b: Self) -> (f64, f64) { (a.min(b), a.max(b)) }
-    fn inside(_: Self, _: Self, x: f64) -> Self { x }
+    fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: f64, calls: u32) -> Option<[(Self, f64); 2]> { bracket_root(f, a.min(b), a.max(b), accuracy, calls).map(|(a, b)| [a, b]) }
 }
 
 impl Clock for Epoch {
     type Span = f64;
+    type Value = f64;
     fn seconds(span: f64) -> f64 { span }
+    fn number(g: f64) -> f64 { g }
+    fn is_zero(g: f64) -> bool { g == 0.0 }
     fn is_before(self, other: Self) -> bool { self < other }
     fn since(self, other: Self) -> f64 { Epoch::since(self, other) }
     fn shifted(self, dt: f64) -> Self { Epoch::shifted(self, dt) }
     fn next(self, forward: bool) -> Self { Epoch::shifted(self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
-    fn interval(a: Self, b: Self) -> (f64, f64) { let d = b.since(a); (d.min(0.0), d.max(0.0)) }
-    /// Counted from the nearer end, so that both ends are reproduced exactly.
-    fn inside(a: Self, b: Self, x: f64) -> Self {
-        let d = b.since(a);
-        if (d >= 0.0) == (x <= 0.5 * d) { a.shifted(x) } else { b.shifted(x - d) }
-    }
+    fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: f64, calls: u32) -> Option<[(Self, f64); 2]> { bracket_dates(b.since(a), |x| Epoch::shifted(a, x), |x| Epoch::shifted(b, x), f, accuracy, calls) }
+}
+
+/// Looks for a root between two dates `d` seconds apart, counted from the nearer end, so that both ends are reproduced exactly.
+#[inline]
+fn bracket_dates<D>(d: f64, after_a: impl Fn(f64) -> D, after_b: impl Fn(f64) -> D, mut f: impl FnMut(D) -> f64, accuracy: f64, calls: u32) -> Option<[(D, f64); 2]> {
+    let inside = |x: f64| if (d >= 0.0) == (x <= 0.5 * d) { after_a(x) } else { after_b(x - d) };
+    let (left, right) = bracket_root(|x| f(inside(x)), d.min(0.0), d.max(0.0), accuracy, calls)?;
+    Some([left, right].map(|(x, g)| (inside(x), g)))
 }
 
 /// Only the search for a root is without derivatives, and so are the shifts that it leads to.
 impl<T: Scalar> Clock for FieldEpoch<T> {
     type Span = T;
+    type Value = f64;
     fn seconds(span: T) -> f64 { span.value() }
+    fn number(g: f64) -> f64 { g }
+    fn is_zero(g: f64) -> bool { g == 0.0 }
     fn is_before(self, other: Self) -> bool { FieldEpoch::is_before(&self, &other) }
     fn since(self, other: Self) -> T { FieldEpoch::since(&self, &other) }
     fn shifted(self, dt: T) -> Self { self.shifted_by(dt) }
     fn next(self, forward: bool) -> Self { FieldEpoch::shifted(&self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
-    fn interval(a: Self, b: Self) -> (f64, f64) { let d = Clock::since(b, a).value(); (d.min(0.0), d.max(0.0)) }
-    fn inside(a: Self, b: Self, x: f64) -> Self {
-        let d = Clock::since(b, a).value();
-        if (d >= 0.0) == (x <= 0.5 * d) { FieldEpoch::shifted(&a, x) } else { FieldEpoch::shifted(&b, x - d) }
+    fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: T, calls: u32) -> Option<[(Self, f64); 2]> {
+        bracket_dates(Clock::since(b, a).value(), |x| FieldEpoch::shifted(&a, x), |x| FieldEpoch::shifted(&b, x), f, accuracy.value(), calls)
     }
 }
 
@@ -96,10 +110,10 @@ pub(crate) trait Track {
     type State: Clone;
     fn at(&mut self, t: Self::Time) -> At<Self::Time, Self::State>;
     /// The function of event number `event`.
-    fn switch(&mut self, event: usize, at: &At<Self::Time, Self::State>) -> f64;
+    fn switch(&mut self, event: usize, at: &At<Self::Time, Self::State>) -> <Self::Time as Clock>::Value;
     /// The same, or another value of which only the sign is right, if that is quicker to find. The search needs true values
     /// only around events.
-    fn sign(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
+    fn sign(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<<Self::Time as Clock>::Value> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// Whether the motion could not be computed somewhere, which ends the search.
@@ -126,16 +140,16 @@ pub(crate) struct EventState<T: Clock> {
     forward: bool,
     /// The latest time asked for with its value, and whether that is the true one. Orekit remembers no earlier ones, which shows
     /// when the state changes at an event.
-    last: Option<(T, f64, bool)>,
+    last: Option<(T, T::Value, bool)>,
     /// Time and value already dealt with.
-    t0: T, g0: f64, positive: bool,
+    t0: T, g0: Option<T::Value>, positive: bool,
     pending: Option<Pending<T>>,
     /// No event before this time, which is just after the previous one.
     earliest: Option<T>,
 }
 
 #[derive(Clone, Copy)]
-struct Pending<T> { t: T, stop: T, after: (T, f64), increasing: bool }
+struct Pending<T: Clock> { t: T, stop: T, after: (T, T::Value), increasing: bool }
 
 impl<T: Clock<Span = f64>> EventState<T> {
     pub fn new(event: Event, forward: bool, start: T) -> Self { Self::with(event, event.threshold, forward, start) }
@@ -143,23 +157,23 @@ impl<T: Clock<Span = f64>> EventState<T> {
 
 impl<T: Clock> EventState<T> {
     pub fn with(event: Event, threshold: T::Span, forward: bool, start: T) -> Self {
-        Self { event, threshold, forward, last: None, t0: start, g0: f64::NAN, positive: true, pending: None, earliest: None }
+        Self { event, threshold, forward, last: None, t0: start, g0: None, positive: true, pending: None, earliest: None }
     }
 
-    fn g<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
+    fn g<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> T::Value {
         match self.last {
             Some((t, g, true)) if t == at.0 => g,
             _ => { let g = track.switch(i, at); self.last = Some((at.0, g, true)); g }
         }
     }
     /// A value with the right sign.
-    fn sign<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> f64 {
+    fn sign<S: Clone>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> T::Value {
         if let Some((t, g, _)) = self.last && t == at.0 { return g; }
         let Some(g) = track.sign(i, at) else { return self.g(i, at, track) };
         self.last = Some((at.0, g, false));
         g
     }
-    fn g_at(&mut self, i: usize, t: T, track: &mut impl Track<Time = T>) -> f64 {
+    fn g_at(&mut self, i: usize, t: T, track: &mut impl Track<Time = T>) -> T::Value {
         let at = track.at(t);
         self.g(i, &at, track)
     }
@@ -176,16 +190,16 @@ impl<T: Clock> EventState<T> {
     pub fn begin<S: Clone>(&mut self, i: usize, start: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<(), Lost<T>> {
         const PATIENCE: u32 = 100_000;
         self.t0 = start.0;
-        self.g0 = self.g(i, start, track);
+        let mut g0 = self.g(i, start, track);
         let mut calls = 0;
-        while self.g0 == 0.0 {
+        while T::is_zero(g0) {
             calls += 1;
             if calls > PATIENCE { return Err(Lost(start.0)); }
             let half = self.t0.shifted(self.threshold * if self.forward { 0.5 } else { -0.5 });
             self.t0 = if half == self.t0 { half.next(self.forward) } else { half };
-            self.g0 = self.g_at(i, self.t0, track);
+            g0 = self.g_at(i, self.t0, track);
         }
-        self.positive = self.g0 > 0.0;
+        (self.g0, self.positive) = (Some(g0), T::number(g0) > 0.0);
         Ok(())
     }
 
@@ -193,13 +207,14 @@ impl<T: Clock> EventState<T> {
     fn search<S: Clone>(&mut self, i: usize, from: &At<T, S>, to: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
         self.pending = None;
         if T::seconds(to.0.since(self.t0)).abs() < self.event.threshold { return Ok(false); }
-        let mut a = (self.t0, self.g0);
+        let Some(g0) = self.g0 else { return Err(Lost(from.0)) };
+        let mut a = (self.t0, g0);
         let mut last = from.clone();
         loop {
             let next = next_check(last.0, to.0, track.max_check(i, &last).unwrap_or(self.event.max_check));
             let here = next.map_or_else(|| to.clone(), |t| track.at(t));
             let b = (here.0, self.sign(i, &here, track));
-            if b.1 == 0.0 || self.positive != (b.1 > 0.0) {
+            if T::number(b.1) == 0.0 || self.positive != (T::number(b.1) > 0.0) {
                 if self.locate(i, a, b, track)? { return Ok(true); }
             } else { a = b; }
             if next.is_none() { return Ok(false); }
@@ -210,49 +225,53 @@ impl<T: Clock> EventState<T> {
     }
 
     /// Locates a crossing between `a` and `b`, of whose values only the signs count; false if the function only touches zero.
-    fn locate(&mut self, i: usize, a: (T, f64), b: (T, f64), track: &mut impl Track<Time = T>) -> Result<bool, Lost<T>> {
+    fn locate(&mut self, i: usize, a: (T, T::Value), b: (T, T::Value), track: &mut impl Track<Time = T>) -> Result<bool, Lost<T>> {
+        let positive = |g: T::Value| T::number(g) > 0.0;
         // the reference gives up as well if the function is not a number here
-        if !(a.1 == 0.0 || b.1 == 0.0 || a.1 > 0.0 && b.1 < 0.0 || a.1 < 0.0 && b.1 > 0.0) { return Err(Lost(b.0)); }
-        let (mut at, mut before, mut after) = (a, a, (a.0, 0.0));
-        if a.0 == b.0 {
-            after.0 = self.nudge(a.0);
-            after.1 = self.g_at(i, after.0, track);
-        } else if a.1 != 0.0 && b.1 == 0.0 {
+        let (ga, gb) = (T::number(a.1), T::number(b.1));
+        if !(ga == 0.0 || gb == 0.0 || ga > 0.0 && gb < 0.0 || ga < 0.0 && gb > 0.0) { return Err(Lost(b.0)); }
+        // nothing is after the root yet
+        let (mut at, mut before, mut after) = (a, a, None);
+        if a.0.is_at(b.0) {
+            let t = self.nudge(a.0);
+            after = Some((t, self.g_at(i, t, track)));
+        } else if !T::is_zero(a.1) && T::is_zero(b.1) {
             before = b;
-            after.0 = self.nudge(b.0);
-            after.1 = self.g_at(i, after.0, track);
-        } else if a.1 != 0.0 {
+            let t = self.nudge(b.0);
+            after = Some((t, self.g_at(i, t, track)));
+        } else if !T::is_zero(a.1) {
             // the function may differ slightly from the value seen before a restart
             let again = self.g_at(i, a.0, track);
-            if (a.1 > 0.0) != (again > 0.0) {
+            if positive(a.1) != positive(again) {
                 let t = self.earlier(self.nudge(a.0), b.0);
                 let next = (t, self.g_at(i, t, track));
-                if (next.1 > 0.0) == self.positive { at = next; } else { (before, after) = ((a.0, again), next); }
+                if positive(next.1) == self.positive { at = next; } else { (before, after) = ((a.0, again), Some(next)); }
             }
         }
-        while (after.1 == 0.0 || (after.1 > 0.0) == self.positive) && self.before(after.0, b.0) {
+        // Without a step the reference counts zero at the start as after the root.
+        while after.map_or_else(|| self.before(a.0, b.0), |(t, g)| (T::is_zero(g) || positive(g) == self.positive) && self.before(t, b.0)) {
             if track.is_lost() { return Err(Lost(at.0)); }
-            if at.1 == 0.0 {
+            let mut next;
+            if T::number(at.1) == 0.0 {
                 before = at;
-                after.0 = self.earlier(self.nudge(at.0), b.0);
-                after.1 = self.g_at(i, after.0, track);
+                let t = self.earlier(self.nudge(at.0), b.0);
+                next = (t, self.g_at(i, t, track));
             } else {
-                let (low, high) = T::interval(at.0, b.0);
-                let (accuracy, calls) = (self.event.threshold, self.event.max_calls);
-                let (left, right) = bracket_root(|x| self.g_at(i, T::inside(at.0, b.0, x), track), low, high, accuracy, calls).ok_or(Lost(b.0))?;
-                let [left, right] = [left, right].map(|(x, g)| (T::inside(at.0, b.0, x), g));
-                (before, after) = if self.forward { (left, right) } else { (right, left) };
+                let (accuracy, calls) = (self.threshold, self.event.max_calls);
+                let [left, right] = T::bracket(at.0, b.0, |t| self.g_at(i, t, track), accuracy, calls).ok_or(Lost(b.0))?;
+                (before, next) = if self.forward { (left, right) } else { (right, left) };
             }
-            if before.0 == after.0 {
-                after.0 = after.0.next(self.forward);
-                after.1 = self.g_at(i, after.0, track);
+            if before.0 == next.0 {
+                let t = next.0.next(self.forward);
+                next = (t, self.g_at(i, t, track));
             }
-            at = after;
+            after = Some(next);
+            at = next;
         }
-        if after.1 == 0.0 || (after.1 > 0.0) == self.positive { return Ok(false); }
+        let Some(after) = after.filter(|&(_, g)| T::number(g) != 0.0 && positive(g) != self.positive) else { return Ok(false) };
         // here too the reference gives up
-        if before.1.is_nan() { return Err(Lost(before.0)); }
-        self.pending = Some(Pending { t: before.0, stop: if before.1 == 0.0 { before.0 } else { after.0 }, after, increasing: !self.positive });
+        if T::number(before.1).is_nan() { return Err(Lost(before.0)); }
+        self.pending = Some(Pending { t: before.0, stop: if T::is_zero(before.1) { before.0 } else { after.0 }, after, increasing: !self.positive });
         Ok(true)
     }
 
@@ -261,9 +280,10 @@ impl<T: Clock> EventState<T> {
         let mut first = false;
         if !self.earliest.is_some_and(|e| self.before(at.0, e)) {
             let g = self.sign(i, at, track);
-            if (g > 0.0) == self.positive { self.g0 = g; } else {
+            if (T::number(g) > 0.0) == self.positive { self.g0 = Some(g); } else {
+                let Some(g0) = self.g0 else { return Err(Lost(at.0)) };
                 let old = self.pending.map(|p| p.t);
-                first = self.locate(i, (self.t0, self.g0), (at.0, g), track)? && old != self.pending.map(|p| p.t);
+                first = self.locate(i, (self.t0, g0), (at.0, g), track)? && old != self.pending.map(|p| p.t);
             }
         }
         if !first { self.t0 = at.0; }
@@ -336,7 +356,7 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
             let increasing = pending.increasing == s.forward;
             occurred.push(Occurrence { event: current, t: at.0, increasing });
             (s.pending, s.earliest) = (None, Some(pending.after.0));
-            ((s.t0, s.g0), s.positive) = (pending.after, pending.increasing);
+            (s.t0, s.g0, s.positive) = (pending.after.0, Some(pending.after.1), pending.increasing);
             match track.respond(current, &at, increasing, s.event.action) {
                 Action::Stop => return Ok(Some((Action::Stop, track.at(pending.stop)))),
                 Action::ResetDerivatives => return Ok(Some((Action::ResetDerivatives, at))),

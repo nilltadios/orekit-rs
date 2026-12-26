@@ -39,6 +39,19 @@ pub enum Measure<'d, T: Scalar> {
     Enabled { of: Box<Self>, when: Box<Predicate<'d, T>>, filtered: bool },
 }
 
+impl<T: Scalar> Measure<'_, T> {
+    /// Whether a numerical propagator shows it whole states. Orekit thinks that all others, also functions from outside, need only date, path, mass and rotation, and gives them a state
+    /// without data and without a rate of the attitude (finding NEW-8).
+    pub(super) fn needs_all(&self) -> bool {
+        match self {
+            Self::Enabled { .. } => true,
+            Self::Not(of) | Self::Slope { of, .. } | Self::Shifted { of, .. } => of.needs_all(),
+            Self::All(parts) | Self::Any(parts) => parts.iter().any(Self::needs_all),
+            _ => false,
+        }
+    }
+}
+
 /// Dates in order.
 #[derive(Clone, Debug)]
 pub struct FieldDates<T> { dates: Vec<FieldEpoch<T>>, /// The one given first, which is crossed increasing.
@@ -144,7 +157,15 @@ fn seen<T: Scalar>(elevation: T, air: Option<&Refraction>) -> T { air.map_or(ele
 fn positive(longitude: f64) -> f64 { if longitude < 0.0 { longitude + TAU } else { longitude } }
 
 fn lesser<T: Scalar>(a: T, b: T) -> T { if a.value() < b.value() || a.value().is_nan() { a } else { b } }
-fn greater<T: Scalar>(a: T, b: T) -> T { if a.value() > b.value() || a.value().is_nan() { a } else { b } }
+pub(super) fn greater<T: Scalar>(a: T, b: T) -> T { if a.value() > b.value() || a.value().is_nan() { a } else { b } }
+
+/// Finds dates where an integration has to start anew (`EventDetectorsProvider.getFieldDateDetector`).
+pub(super) fn corners<T: Scalar>(dates: &[Epoch]) -> Option<Detector<'static, T>> {
+    let interval = Interval::dates(dates);
+    let gap = if let Interval::Dates { gap, .. } = interval { gap } else { 1.0e10 };
+    let measure = Measure::Dates(FieldDates::new(&dates.iter().map(|&d| d.into()).collect::<Vec<_>>(), gap / 2.0)?);
+    Some(Detector { measure, interval, threshold: T::from(1e-10), max_calls: 100 })
+}
 
 /// A tree for numbers that also have the derivative by time, which the rates below need.
 pub type Rates<'t, T> = FieldTree<'t, Derivative1<<T as Scalar>::Part>>;

@@ -60,11 +60,16 @@ impl<'l, T: Scalar> Common<'l, T> {
         Ok(())
     }
     pub fn withdraw(&mut self, name: &str) { self.provided.retain(|p| p.name() != name); }
-    fn is_computed(&self, name: &str) -> bool { self.provided.iter().any(|p| p.name() == name) }
+    pub fn is_computed(&self, name: &str) -> bool { self.provided.iter().any(|p| p.name() == name) }
 
     /// Before a propagation. The model itself computes what has the names `taken`.
-    pub fn begin(&mut self, taken: &[Arc<str>], target: &FieldEpoch<T>) -> Result<(), Error> {
+    pub fn begin(&mut self, taken: &[Arc<str>], target: &FieldEpoch<T>) -> Result<(), Error> { self.keep(taken); self.prepare(target) }
+    /// Takes the data that nothing computes from the initial state.
+    pub fn keep(&mut self, taken: &[Arc<str>]) {
         self.kept = self.initial.extra.iter().filter(|(name, _)| !self.is_computed(name) && !taken.contains(name)).map(|(name, thing)| (name.clone(), FieldSpans::always(thing.clone()))).collect();
+    }
+    /// Tells all that computes data where the propagation is to end.
+    pub fn prepare(&self, target: &FieldEpoch<T>) -> Result<(), Error> {
         self.provided.iter().try_for_each(|p| match p { Provided::Data(p) => p.begin(&self.initial, target), Provided::Change(_) => Ok(()) })
     }
 

@@ -164,7 +164,7 @@ fn watch<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: &'static
     let Some(FieldPath::Orbit(orbit, frame)) = states[0].as_ref().map(|s| s.path.clone()) else { return vec![T::from(-6.0)] };
     let mut model = match Analytical::kepler(tree, orbit, frame) { Ok(model) => model, Err(_) => return vec![T::from(-7.0)] };
     let plans = unsafe { slice::from_raw_parts(case.plan, some(case.detectors)) }.to_vec();
-    let mut watcher = Watcher { log: &log, seen: vec![0; plans.len()], plans, amounts, states: &states };
+    let mut watcher = Watcher { log: &log, kick: None, seen: vec![0; plans.len()], plans, amounts, states: &states };
     let mut logger = EventsLogger::new(&mut watcher);
     let end = model.go(&target, Along { steps: None, events: Some(Events { detectors: &detectors, handler: &mut logger }) });
     let events = std::mem::take(&mut logger.events);

@@ -4,15 +4,17 @@ use super::field_spacecraft::{describe, read, CHOICES, GIVEN, STATE};
 use super::field_tree::field_tree;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
-use crate::coordinates::FieldPlace;
+use crate::coordinates::{FieldPlace, Triple};
 use crate::frames::{FieldTree, Frame};
 use crate::lof::Lof;
 use crate::math::scalar::Scalar;
-use crate::math::Rotation;
+use crate::math::{Rotation, Vector3};
 use crate::orbits::field::FieldOrbit;
+use crate::forces::{Segment, Spans, Thrust};
+use crate::propagation::{Cost, Variables};
 use crate::propagation::field::{
-    AlongFrame, AlongPath, Along, Analytical, Answer, Between, Detector, Error, Event, EventHandler, Events, Every, Extra, FieldAttitude, FieldLaw, FieldPath, FieldState, FixedStepHandler,
-    Handlers, Interpolator, Kepler, Measure, Provided, Provider, Recorder, Step, StepHandler, Stored, Whereabouts,
+    AlongFrame, AlongPath, Along, Analytical, Answer, Between, Control, Detector, Engine, Equations, Error, Event, EventHandler, Events, Every, Extra, FieldAttitude, FieldLaw, FieldPath, FieldState,
+    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Interpolator, Kepler, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
 };
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use std::cell::{Cell, RefCell};
@@ -25,7 +27,7 @@ const AXES: [&str; 16] = ["TNW", "QSW", "LVLH", "LVLH_CCSDS", "VVLH", "VNC", "EQ
 /// The numbers of one case.
 #[repr(C)]
 pub struct Case {
-    /// 0 for two-body motion as it is, 1 with law, attraction and mass, 2 for states that are known, 3 with a law.
+    /// 0 for two-body motion as it is, 1 with law, attraction and mass, 2 for states that are known, 3 with a law, 4 for integration.
     model: i32,
     /// How many points are interpolated, and the frame in which.
     points: i32, frame: i32,
@@ -43,6 +45,21 @@ pub struct Case {
     detector: *const [i32; 5], interval: *const f64,
     /// What to do: which handlers of steps go along, which detectors, a frame, and which law, provider or state.
     task: *const [i32; 5], task_dates: *const [[i64; 2]; 2],
+    numeric: Numeric,
+}
+
+/// What an integration needs.
+#[repr(C)]
+struct Numeric {
+    /// Order 8 or 4; the variables and their angle, or -1 for coordinates; whether the attraction is given (1), and whether the central body does not attract (2); whether the end is the next
+    /// start; how many forces and equations there are, and how many forces and equations act from the start.
+    method: i32, set: i32, angle: i32, attraction: i32, goes_on: i32, forces: i32, equations: i32, first_forces: i32,
+    /// The least and largest step, the first one, the size of all, and the most evaluations.
+    steps: [f64; 5], absolute: [f64; 7], relative: [f64; 7],
+    /// What a force is, and between which dates it acts.
+    force: *const i32, force_dates: *const [[i64; 2]; 2],
+    /// The name of an equation, how many numbers it has, the one it waits for, and whether it changes the motion.
+    equation: *const [i32; 4],
 }
 
 /// What was seen.
@@ -81,7 +98,7 @@ impl<T: Row> Log<'_, T> {
 }
 
 #[derive(Clone)]
-enum Law { Frame(AlongFrame), Path(AlongPath) }
+pub(super) enum Law { Frame(AlongFrame), Path(AlongPath) }
 
 impl<T: Row> FieldLaw<T> for Law {
     fn attitude(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldAttitude<T>, Error> {
@@ -134,9 +151,17 @@ impl<T: Row> FixedStepHandler<T> for Seer<'_, T> {
 }
 
 /// What to do after one event of a detector, by its number.
-pub(super) struct Watcher<'a, T> { pub log: &'a Log<'a, T>, pub plans: Vec<[i32; 5]>, pub amounts: Vec<T>, pub seen: Vec<i32>, pub states: &'a [Option<FieldState<T>>] }
+pub(super) struct Watcher<'a, T> { pub log: &'a Log<'a, T>, pub plans: Vec<[i32; 5]>, pub amounts: Vec<T>, pub seen: Vec<i32>, pub states: &'a [Option<FieldState<T>>],
+    /// For impulses.
+    pub kick: Option<(&'a FieldTree<'a, T>, &'a Law)> }
 
 impl<T: Row> Watcher<'_, T> {
+    fn impulse(&self, event: &Event<T>, which: i32, c: T) -> Result<Answer<T>, Error> {
+        let (tree, law) = self.kick.expect("a tree");
+        let change = Triple([c * 1e-3, c * -2e-3, c * 3e-3]);
+        let attitude = (which >= 3).then(|| Arc::new(law.clone()) as Arc<dyn FieldLaw<T>>);
+        Impulse { cost: Cost::ALL[which as usize % 4], attitude, ..Impulse::new(change, c * c + 200.0) }.answer(tree, event)
+    }
     /// Another state in place of the one at an event.
     fn other(&self, state: &FieldState<T>, what: i32, which: i32, amount: T) -> Result<FieldState<T>, Error> {
         let new = state.clone();
@@ -164,16 +189,87 @@ impl<T: Row> EventHandler<T> for Watcher<'_, T> {
         self.seen[event.detector] += 1;
         let [_, _, number, what, which] = self.plans[event.detector];
         if self.seen[event.detector] != number { return Ok(Answer::Continue); }
-        Ok(match what { 0 => Answer::Continue, 1 => Answer::Stop, 2 => Answer::Restart, 8 => return Err(Error::Told("enough".into())), _ => Answer::Reset(self.other(event.state, what, which, self.amounts[event.detector])?) })
+        Ok(match what { 0 => Answer::Continue, 1 => Answer::Stop, 2 => Answer::Restart, 8 => return Err(Error::Told("enough".into())), 9 => self.impulse(event, which, self.amounts[event.detector])?, _ => Answer::Reset(self.other(event.state, what, which, self.amounts[event.detector])?) })
     }
     fn finish(&mut self, detector: usize, end: &FieldState<T>) -> Result<(), Error> { self.log.note(130.0 + detector as f64, end)?; Ok(()) }
 }
 
+/// A force that only the test knows.
+#[derive(Clone)]
+struct Shove<T> { what: i32, c: T, from: Epoch, span: [Epoch; 2] }
+
+/// Adds one of these, or one of the forces that the library has. What it is in the lowest four bits, then two for the cost, one for another attitude and one for a burn that ends at its date; the
+/// frame, and one without thrust.
+fn act<'l, T: Row>(model: &mut Numerical<'_, 'l, T>, force: &Shove<T>, frames: &[Frame], law: &Law) {
+    let Shove { what, c, span: [from, to], .. } = *force;
+    let on = |k: i32| what >> k & 1 != 0;
+    let v = if on(16) { 0.0 } else { c.value() };
+    let (isp, direction, cost) = (200.0 + 10.0 * v, Vector3::new(1.0, -0.3, 0.2 * v), Cost::ALL[(what >> 4 & 3) as usize]);
+    let thrust = match what & 15 {
+        0..=6 => return model.add_force(force.clone()),
+        7 => return model.add_force(Flattening { gm: 3.986004415e14, radius: 6378136.3, j2: 1.0826e-3, frame: frames[(what >> 8 & 255) as usize] }),
+        8 => Thrust::basic(v, isp, direction, cost),
+        9 => Thrust::scaled(v, isp, direction, Vector3::new(1.0, 0.5, -0.25)),
+        10 => Thrust::spherical(isp, v, 0.7, -0.4),
+        _ => {
+            let middle = from.shifted(0.5 * to.since(from));
+            let one = Segment { reference: from, components: [vec![v], vec![v, 1e-3], vec![0.1 * v, -1e-4, 1e-8]] };
+            let two = Segment { reference: middle, components: [vec![-v, 1e-4], vec![0.0], vec![v, 0.0, 1e-9]] };
+            Thrust::Profile { segments: Spans::new(None, vec![(from, Some(one)), (middle, Some(two)), (to, None)]).expect("dates in order"), isp, cost }
+        }
+    };
+    let engine = if on(7) { Engine::new(to, from.since(to), thrust) } else { Engine::new(from, to.since(from), thrust) };
+    model.add_force(if on(6) { engine.turned(law.clone()) } else { engine });
+}
+
+impl<T: Row> Force<T> for Shove<T> {
+    fn needs_spin(&self) -> bool { self.what == 4 }
+    fn push(&self, _: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<Option<Push<T>>, Error> {
+        let t = state.at().since_epoch(self.from);
+        let turn = &state.attitude.stamped.turn;
+        let ahead = |c: T| turn.rotation.apply_inverse(Triple::fixed(Vector3::PLUS_I)).scale(c / state.mass);
+        let place = || Ok::<_, Error>(state.path.stamped().ok_or(Error::Orbit)?.place);
+        Ok(Some(match self.what {
+            0 => Push { acceleration: Triple([self.c * 1e-6, self.c * -2e-6, self.c * 3e-6]), flow: Some(self.c * self.c * -1e-7) },
+            1 => ahead(self.c).into(),
+            2 => place()?.velocity.scale(self.c * -1e-9).into(),
+            3 => {
+                let [a, b] = self.span.map(|d| state.at().since_epoch(d).value());
+                if a < 0.0 || b >= 0.0 { return Ok(None); }
+                Push { acceleration: ahead(self.c), flow: Some(self.c * self.c * -1e-6) }
+            }
+            4 => turn.rate.cross(place()?.position).scale(self.c * 1e-9).into(),
+            5 if t.value() > self.c.value() * 1000.0 => return Err(Error::Told("too late".into())),
+            5 => Triple::ZERO.into(),
+            _ => Push { acceleration: Triple::ZERO, flow: Some(self.c) },
+        }))
+    }
+    fn switches(&self) -> Vec<Detector<'_, T>> {
+        if self.what != 3 { return Vec::new(); }
+        self.span.iter().map(|&d| Detector { measure: Measure::Of(Box::new(move |_, state| Ok(state.at().since_epoch(d)))), interval: 1000.0.into(), threshold: T::from(1e-6), max_calls: 100 }).collect()
+    }
+}
+
+/// Numbers that are integrated along.
+struct More<'a, T> { name: &'static str, count: usize, waits: i32, pushes: bool, c: T, log: &'a Log<'a, T> }
+
+impl<T: Row> Equations<T> for More<'_, T> {
+    fn name(&self) -> &str { self.name }
+    fn count(&self) -> usize { self.count }
+    fn begin(&self, initial: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(70.0, initial)?; self.log.date(target); Ok(()) }
+    fn waits(&self, state: &FieldState<T>) -> bool { match self.waits { 0..=2 => state.rates.get(NAMES[self.waits as usize]).is_none(), 4 => true, _ => false } }
+    fn rates(&self, state: &FieldState<T>) -> Result<(Vec<T>, Option<Vec<T>>), Error> {
+        let y = state.numbers(self.name)?;
+        let own = (0..self.count).map(|k| y[k] * -1e-4 + self.c + state.mass_rate * (k as f64)).collect();
+        Ok((own, self.pushes.then(|| vec![self.c * 1e-15; 7])))
+    }
+}
+
 /// A propagator, or the part of one that it has just gone.
 #[allow(clippy::large_enum_variant)]
-enum Model<'t, 'l, T: Row> { Kepler(Analytical<'t, 'l, T, Kepler<T>>), Stored(Analytical<'t, 'l, T, Stored<T>>), KeplerPart(Analytical<'t, 'l, T, Between<Kepler<T>>>), StoredPart(Analytical<'t, 'l, T, Between<Stored<T>>>) }
+enum Model<'t, 'l, T: Row> { Kepler(Analytical<'t, 'l, T, Kepler<T>>), Stored(Analytical<'t, 'l, T, Stored<T>>), KeplerPart(Analytical<'t, 'l, T, Between<Kepler<T>>>), StoredPart(Analytical<'t, 'l, T, Between<Stored<T>>>), Numerical(Numerical<'t, 'l, T>), NumericalPart(Analytical<'t, 'l, T, Integrated<'l, T>>) }
 
-macro_rules! with_model { ($model:expr, $m:ident => $then:expr) => { match $model { Model::Kepler($m) => $then, Model::Stored($m) => $then, Model::KeplerPart($m) => $then, Model::StoredPart($m) => $then } }; }
+macro_rules! with_model { ($model:expr, $m:ident => $then:expr) => { match $model { Model::Kepler($m) => $then, Model::Stored($m) => $then, Model::KeplerPart($m) => $then, Model::StoredPart($m) => $then, Model::Numerical($m) => $then, Model::NumericalPart($m) => $then } }; }
 
 /// So often no detector is asked in one propagation, unless Orekit looks for the same events for ever.
 const MOST: usize = 100_000;
@@ -200,9 +296,9 @@ fn function<'d, T: Row>(what: i32, c: T, from: Epoch, asked: &'d Cell<usize>) ->
 #[allow(clippy::too_many_lines)]
 fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Vec<T> {
     let some = |n: i32| n as usize;
-    let log = Log { rows: RefCell::default(), growing, from: epoch(case.from), in_order: case.model < 2 };
-    // the numbers: states, the attraction and the mass, one for each provider, two for each detector, three for each task
-    let size = (some(case.states) * GIVEN + 2 + some(case.providers) + 2 * some(case.detectors) + 3 * some(case.tasks)) * T::SIZE;
+    let log = Log { rows: RefCell::default(), growing, from: epoch(case.from), in_order: matches!(case.model, 0 | 1 | 4) };
+    // the numbers: states, the attraction and the mass, one for each provider, two for each detector, three for each task, one for each force and equation
+    let size = (some(case.states) * GIVEN + 2 + some(case.providers) + 2 * some(case.detectors) + 3 * some(case.tasks) + some(case.numeric.forces) + some(case.numeric.equations)) * T::SIZE;
     let mut x = Numbers(unsafe { slice::from_raw_parts(case.x, size) });
     let (dates, choices) = unsafe { (slice::from_raw_parts(case.dates, some(case.states)), slice::from_raw_parts(case.choices, some(case.states))) };
     let states: Vec<Option<FieldState<T>>> = dates.iter().zip(choices).map(|(d, c)| read(growing, &mut x, d.map(epoch), c)).collect();
@@ -222,6 +318,11 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
     let intervals = unsafe { slice::from_raw_parts(case.interval, some(case.detectors)) };
     let amounts: Vec<[T; 2]> = plans.iter().map(|_| x.some()).collect();
     let failed = |log: &Log<T>| log.mark(-1.0);
+    let n = &case.numeric;
+    let (kinds, spans) = unsafe { (slice::from_raw_parts(n.force, some(n.forces)), slice::from_raw_parts(n.force_dates, some(n.forces))) };
+    let mut last = Numbers(&x.0[3 * some(case.tasks) * T::SIZE..]);
+    let forces: Vec<Shove<T>> = kinds.iter().zip(spans).map(|(&what, d)| Shove { what, c: last.next(), from: log.from, span: d.map(epoch) }).collect();
+    let equations: Vec<_> = unsafe { slice::from_raw_parts(n.equation, some(n.equations)) }.iter().map(|&[name, count, waits, pushes]| (NAMES[some(name)], some(count), waits, pushes == 1, last.next())).collect();
 
     let made = (|| {
         let first = states[0].clone().ok_or(Error::Orbit)?;
@@ -229,6 +330,19 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
             (0, FieldPath::Orbit(orbit, frame)) => Model::Kepler(Analytical::kepler(tree, orbit, frame)?),
             (1, FieldPath::Orbit(orbit, frame)) => Model::Kepler(Analytical::kepler_with(tree, orbit, frame, laws[0].clone(), mu, mass)?),
             (0 | 1, _) => return Err(Error::Path),
+            (4, _) => {
+                let [min, max, first, fixed, most] = n.steps;
+                let method = if n.method == 8 { Method::DormandPrince853(Control { min, max, absolute: n.absolute.to_vec(), relative: n.relative.to_vec(), first: (first > 0.0).then_some(first) }) } else { Method::RungeKutta4(fixed) };
+                let mut model = Numerical::new(tree, method, laws[0].clone(), states[0].clone().ok_or(Error::Orbit)?);
+                model.most = Some(most as u32);
+                model.set_variables(Variables::from_ids(n.set, n.angle));
+                if n.attraction & 2 != 0 { model.without_center(); model.reset(states[0].as_ref().ok_or(Error::Orbit)?)?; }
+                if n.attraction & 1 != 0 { model.set_attraction(mu); }
+                model.goes_on = n.goes_on == 1;
+                model.stores = true;
+                for force in &forces[..some(n.first_forces)] { act(&mut model, force, &growing.frames, &laws[1]); }
+                Model::Numerical(model)
+            }
             (model, _) => {
                 let how = Interpolator::new(Interpolation { points: some(case.points), threshold: case.threshold }, growing.frames[some(case.frame)]);
                 // the last state is for events
@@ -258,17 +372,26 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
                 let asked = Cell::new(0);
                 let used: Vec<usize> = (0..plans.len()).filter(|d| watched >> d & 1 != 0).collect();
                 let detectors: Vec<Detector<T>> = used.iter().map(|&d| Detector { measure: Measure::Of(Box::new(function(plans[d][0], amounts[d][0], log.from, &asked))), interval: intervals[d].into(), threshold: amounts[d][1], max_calls: plans[d][1] as u32 }).collect();
-                let mut watcher = Watcher { log: &log, plans: used.iter().map(|&d| plans[d]).collect(), amounts: used.iter().map(|&d| amounts[d][0]).collect(), seen: vec![0; used.len()], states: &states };
+                let mut watcher = Watcher { log: &log, kick: Some((tree, &laws[1])), plans: used.iter().map(|&d| plans[d]).collect(), amounts: used.iter().map(|&d| amounts[d][0]).collect(), seen: vec![0; used.len()], states: &states };
                 let along = Along { steps: if handlers == 0 { None } else { Some(&mut steps) }, events: if used.is_empty() { None } else { Some(Events { detectors: &detectors, handler: &mut watcher }) } };
                 let end = with_model!(&mut model, m => if what == 0 { m.go(&date, along) } else { m.run(start, &date, along) });
                 drop(steps);
                 for state in &recorder.states { let _ = log.note(60.0, state); }
                 log.whole(end.as_ref());
                 // the propagator may be left halfway
-                if let Err(Error::Endless(_)) = end { log.mark(-7.0); return log.rows.take(); }
+                if let Err(Error::Endless(_) | Error::Lost(_)) = end { log.mark(-7.0); return log.rows.take(); }
             }
-            2 => log.whole(with_model!(&model, m => m.initial()).as_ref()),
-            3 => log.whole(with_model!(&model, m => m.state(&date)).as_ref()),
+            2 => match &model { Model::Numerical(m) => log.whole(Ok(m.initial())), Model::Kepler(m) => log.whole(m.initial().as_ref()), Model::Stored(m) => log.whole(m.initial().as_ref()),
+                Model::KeplerPart(m) => log.whole(m.initial().as_ref()), Model::StoredPart(m) => log.whole(m.initial().as_ref()), Model::NumericalPart(m) => log.whole(m.initial().as_ref()) },
+            3 => match &model { Model::Numerical(_) => {} Model::Kepler(m) => log.whole(m.state(&date).as_ref()), Model::Stored(m) => log.whole(m.state(&date).as_ref()),
+                Model::KeplerPart(m) => log.whole(m.state(&date).as_ref()), Model::StoredPart(m) => log.whole(m.state(&date).as_ref()), Model::NumericalPart(m) => log.whole(m.state(&date).as_ref()) },
+            11 => {
+                let Model::Numerical(m) = &mut model else { continue };
+                let (name, count, waits, pushes, c) = equations[which];
+                if m.integrate_too(More { name, count, waits, pushes, c, log: &log }).is_err() { failed(&log); }
+            }
+            12 => { let Model::Numerical(m) = &mut model else { continue }; act(m, &forces[which], &growing.frames, &laws[1]); }
+            13 => { let Model::Numerical(m) = &mut model else { continue }; m.set_attraction(mu); }
             4 => match with_model!(&mut model, m => m.position(&date, frame)) { Ok(p) => log.all(p.0), Err(_) => failed(&log) },
             5 => match with_model!(&mut model, m => m.place(&date, frame)) { Ok(s) => { log.date(&s.at); for v in [s.place.position, s.place.velocity, s.place.acceleration] { log.all(v.0); } } Err(_) => failed(&log) },
             6 => if with_model!(&mut model, m => m.provide(provided[which].clone())).is_err() { failed(&log) },
@@ -282,12 +405,14 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
                 let part = match &model {
                     Model::Kepler(m) => m.ephemeris().map(Model::KeplerPart),
                     Model::Stored(m) => m.ephemeris().map(Model::StoredPart),
+                    Model::Numerical(m) => m.ephemeris().map(Model::NumericalPart),
                     _ => continue,
                 };
                 match part {
                     Ok(part) => {
                         if let Model::KeplerPart(m) = &part { m.span().iter().for_each(|at| log.date(at)); }
                         if let Model::StoredPart(m) = &part { m.span().iter().for_each(|at| log.date(at)); }
+                        if let Model::NumericalPart(m) = &part { m.ends().iter().for_each(|at| log.date(at)); }
                         model = part;
                     }
                     Err(_) => failed(&log),
