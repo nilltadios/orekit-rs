@@ -61,5 +61,5 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let (done, recording) = done?;
     let date = if done.t == end { target } else { from.shifted(done.t) };
     let last = see(date, &of_kind(date, &done.y), &done.slope, Turned::Whole)?;
-    Ok((done.t, last, recording.map(|r| (r, terms.and_then(|t| t.borrow_mut().all.take())))))
+    Ok((done.t, last, recording.map(|r| (r, terms.and_then(|t| t.borrow_mut().collected())))))
 }

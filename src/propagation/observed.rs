@@ -89,7 +89,8 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
         let watch = self.watch.as_mut().filter(|_| self.failed.is_none())?;
         let turned = match watch.look.turns(event) { None => Turned::Not, Some(true) => Turned::Whole, Some(false) => Turned::Still };
-        match (self.show)(t, y, &self.slope, turned) { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
+        let state = (self.show)(t, y, &self.slope, turned).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
+        match state { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
     }
 
     /// The handler of the detector sees the whole state, and may ask for another one.

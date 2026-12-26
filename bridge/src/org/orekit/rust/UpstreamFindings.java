@@ -4835,6 +4835,21 @@ public final class UpstreamFindings {
         still.propagate(start);
         try { result = "" + nothing.getGeneratedEphemeris(); } catch (NullPointerException e) { result = e.toString(); }
         System.out.println("NEW-12 the ephemeris of a propagation to the date where it starts: " + result);
+        // the first orbit has no resonance with the Earth's rotation, the second one has
+        var mean = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(43200), PropagationType.OSCULATING);
+        mean.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTTesseral(FramesFactory.getITRF(IERSConventions.IERS_2010, true), Constants.WGS84_EARTH_ANGULAR_VELOCITY,
+            GravityFieldFactory.getConstantUnnormalizedProvider(4, 4, start)));
+        java.util.function.DoubleFunction<SpacecraftState> about = a ->
+            new SpacecraftState(new EquinoctialOrbit(a, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        mean.setInitialState(about.apply(3.2e7), PropagationType.MEAN);
+        var record = mean.getEphemerisGenerator();
+        mean.propagate(start.shiftedBy(86400));
+        BoundedPropagator older = record.getGeneratedEphemeris();
+        Vector3D before = older.getPosition(start.shiftedBy(3600), FramesFactory.getGCRF());
+        mean.setInitialState(about.apply(4.2164e7), PropagationType.MEAN);
+        mean.propagate(start.shiftedBy(86400));
+        System.out.printf("NEW-13 a position from an ephemeris of DSST changes by %.3g m when its propagator has propagated a geostationary satellite%n",
+            older.getPosition(start.shiftedBy(3600), FramesFactory.getGCRF()).distance(before));
     }
 
     public static void main(String[] args) throws Exception {

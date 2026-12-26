@@ -1479,6 +1479,10 @@ state with "a" and `getInitialState` one without it. The port copies this.
 **NEW-12. The ephemeris of a propagation without length ends in a `NullPointerException`.** After `propagate` to the date where an integrated propagator is already, `getGeneratedEphemeris` of its generator
 asks for the last step, and there is none. Propagators by formula give an ephemeris of one date. In the port there is no ephemeris (`None`).
 
+**NEW-13. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
+degree and order 4, a position from the ephemeris of a satellite without resonance moves by NNN m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
+later propagations do not change an ephemeris of the port.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

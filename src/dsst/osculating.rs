@@ -227,11 +227,13 @@ pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, f
     begun: bool,
     /// All of them, if they stay as they are from now on.
     kept: Option<Box<[ShortPeriods<'a>; 2]>>,
+    /// The pairs of the terms by the Earth's gravity since the latest change of the orbit.
+    angles: Option<Vec<(i32, i32)>>,
     /// Those of all steps, with the dates where these begin, if they are wanted later.
     pub all: Option<Slots<'a>> }
 
 impl<'a> Terms<'a> {
-    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, kept: None, all: None } }
+    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, kept: None, angles: None, all: None } }
 
     /// Those of a step from a date to another one.
     pub fn put(&mut self, [from, to]: [Epoch; 2], terms: ShortPeriods<'a>) {
@@ -259,8 +261,17 @@ impl<'a> Terms<'a> {
         let Some(t) = tesseral else { return true };
         let angles = t.angles();
         let [Some(now), Some(before)] = [&all[0], &all[1]].map(|terms| terms.only(&angles)) else { return false };
-        (self.now, self.before) = (now, before);
+        (self.now, self.before, self.angles) = (now, before, Some(angles));
         true
+    }
+
+    /// Those of all steps after the propagation. In Orekit a change of the orbit takes the pairs that are resonant from then on out of the steps before it too.
+    pub fn collected(&mut self) -> Option<Slots<'a>> {
+        let mut all = self.all.take()?;
+        if let Some(angles) = &self.angles {
+            for terms in all.steps.iter_mut().map(|s| &mut s.1).chain([&mut all.first]) { *terms = terms.only(angles)?; }
+        }
+        Some(all)
     }
 
     /// Osculating elements for mean ones.
