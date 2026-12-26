@@ -18,7 +18,7 @@ pub(super) struct Common<'a> {
     pub initial: Option<State>,
     pub start: Option<Epoch>,
     /// Numbers that came with the initial state and that nothing computes: they stay as they are until an event changes them. As in Orekit they are taken at the
-    /// start of a propagation, so that a new initial state shows its own only after the next one (finding NEW-2).
+    /// start of a propagation, so that a new initial state shows its own only after the next one (finding F392).
     kept: RefCell<Vec<(Arc<str>, Spans<Vec<f64>>)>>,
     /// What is computed for each state.
     pub provided: Vec<Provided<'a>>,

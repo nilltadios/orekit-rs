@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F390
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F403
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -99,6 +99,8 @@ F379 to F389 are about files, most of them damaged. Reading strictly, the port r
 cases without a usable result it takes ITRF 2014 and says so (F382), gives an error (F385, F389 and the unfinished files of F384), or fails as Orekit does (F386).
 Where it says above that the port refuses damaged files, it still does so when reading strictly, which is the usual way. When it reads like Orekit it copies F56, F57, F59 to F62, F69, F138, F139, F141, F196, F202, F222 and F333 too, and gives a list of what is wrong; "Damaged and
 unfinished files" in `docs/PORTING.md` has all of these.
+F391 to F403 are about what all propagators have in common: the port copies F391, F392, F395, F397 to F401 and what an impulse does in F403. It gives an error for F394, watches the orbit of F396 like others, and has no ephemeris in the case of F402;
+in the case of F393 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F403).
 
 ## Affects results
 
@@ -948,10 +950,10 @@ A file that ends within a model is never finished: it was still being read after
 **F388. Clock offsets are lost in Hatanaka files of version 1 after an event record.** `HatanakaCompressFilter` fills the line of an epoch up to the column of the clock offset, but counts from the start of the event record before it. The offset then comes too early in the line, and
 `RinexObservationParser` gives 0 for it. The file need not be damaged.
 
-**NEW-2. After a new state, a propagator reports the old additional data as its initial ones.** Data that no provider computes are copied from the initial state when a propagation starts (`AbstractPropagator.initializeAdditionalData`), and
+**F392. After a new state, a propagator reports the old additional data as its initial ones.** Data that no provider computes are copied from the initial state when a propagation starts (`AbstractPropagator.initializeAdditionalData`), and
 `getInitialState` writes that copy over what the state has. After a propagation from a state with n = 1 and `resetInitialState` with n = 2, `getInitialState()` gives n = 1 until the next propagation, which has n = 2. The port copies this.
 
-**NEW-4. An ephemeris may go on for ever where it is asked after its end.** `IntegratedEphemeris` allows dates up to 1 s outside. If the last step of the integration is not longer than the rounding of its time, as after a date detector that
+**F394. An ephemeris may go on for ever where it is asked after its end.** `IntegratedEphemeris` allows dates up to 1 s outside. If the last step of the integration is not longer than the rounding of its time, as after a date detector that
 resets something 1e-13 s before the end of 1,000 s, `propagate` to 0.5 s after the end never returns: the state it gets has the date of the end each time, and the loop in `AbstractAnalyticalPropagator.propagate` waits for the target. The port
 gives an error there.
 
@@ -1610,47 +1612,44 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 **F390. The ephemeris of DSST can have wrong short-period terms for the whole last step.** If the last step ends a rounding error behind the wanted date, the integrator goes back by that much in one more step. `createSlot` takes the
 direction of a step for that of the propagation: for a step backwards at the end of a propagation forwards it calls `addValidBefore`, which puts the terms of this tiny step in the place of those of the step before it (and `addValidAfter` the other way round).
 All states that the generated ephemeris gives inside that long step then have the terms of its end. For a geostationary satellite with the Moon, osculating elements and a last step of 3 days followed by one of -5.8e-11 s, the ephemeris is 1.1 km from where the
-propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates.
+propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates; only the ephemeris of its common interface for all propagators (`src/propagator`) copies Orekit.
+With J2 alone, 30 of 1000 propagations over random times ended with such a step.
 
-**NEW-1. A handler of fixed steps gets the end as a step forward but not backward.** With steps of 100 s, `OrekitStepNormalizer` gives the states at 0, 100 and 200 s for a propagation over 200 s, and those at 0 and -100 s for one over -200 s;
+**F391. A handler of fixed steps gets the end as a step forward but not backward.** With steps of 100 s, `OrekitStepNormalizer` gives the states at 0, 100 and 200 s for a propagation over 200 s, and those at 0 and -100 s for one over -200 s;
 the last one is seen by `finish` alone. The comparison of dates is turned round with the direction, and so is the case that they are equal. The port copies this.
 
-**NEW-3. After a propagation that failed, new step handlers are started at once.** `StepHandlerMultiplexer` forgets the state of a propagation in `finish`, which is not called after an exception. A handler that is added later, when nothing
+**F393. After a propagation that failed, new step handlers are started at once.** `StepHandlerMultiplexer` forgets the state of a propagation in `finish`, which is not called after an exception. A handler that is added later, when nothing
 propagates, gets an `init` with the start and the target of the failed propagation, and another one when the next one starts. In the port handlers belong to one propagation, so that there is nothing to forget; `Handlers` that saw a
 failure behave as in Orekit until they are used again.
 
-**NEW-5. The ephemeris of an ephemeris has no rate of the mass.** `getEphemerisGenerator` of an analytical propagator makes its states from an orbit and a mass. For the `IntegratedEphemeris` of a satellite whose engine burns 0.01 kg/s, the
+**F395. The ephemeris of an ephemeris has no rate of the mass.** `getEphemerisGenerator` of an analytical propagator makes its states from an orbit and a mass. For the `IntegratedEphemeris` of a satellite whose engine burns 0.01 kg/s, the
 states have this rate, and those of the ephemeris made from it have 0. The port copies this.
 
-**NEW-6. An `Ephemeris` with its own attitudes refuses detectors.** An `Ephemeris` made with `null` as its attitude provider gives the attitudes of its states, as its documentation says. With an event detector, `propagate` throws an `UnsupportedOperationException`,
+**F396. An `Ephemeris` with its own attitudes refuses detectors.** An `Ephemeris` made with `null` as its attitude provider gives the attitudes of its states, as its documentation says. With an event detector, `propagate` throws an `UnsupportedOperationException`,
 since the list of detectors is then `Collections.emptyList()`, to which nothing can be added. The port watches such an orbit like others.
 
-**NEW-7. A circular GLONASS almanac has no velocity at its own date.** For an eccentricity of 0 the initial state of `GLONASSAnalyticalPropagator` has a position but NaN for velocity and acceleration, since the derivative of a square root is taken at 0;
+**F397. A circular GLONASS almanac has no velocity at its own date.** For an eccentricity of 0 the initial state of `GLONASSAnalyticalPropagator` has a position but NaN for velocity and acceleration, since the derivative of a square root is taken at 0;
 one second later all numbers are fine. The port copies this, but refuses to let detectors look at such a state.
 
-**NEW-8. The ephemeris of a propagation takes numbers from a later initial state.** `getGeneratedEphemeris` of a propagator that integrates builds the ephemeris anew each time, with the additional data of the initial state of that moment.
+**F398. The ephemeris of a propagation takes numbers from a later initial state.** `getGeneratedEphemeris` of a propagator that integrates builds the ephemeris anew each time, with the additional data of the initial state of that moment.
 After a propagation from a state with a = 1, and then a new initial state with a = 2 and b = 3, the ephemeris of the first propagation gives a = 1 when it was asked for before the new state, and b = 3 as well when it is asked for after it.
 The same holds for the attitude law and the providers of additional data. The port copies this.
 
-**NEW-9. A propagator takes only one `AbstractStateModifier`.** Its name is the empty string and `addAdditionalDataProvider` refuses a name that is there already, so the second one fails with "name "" is already used for an additional
+**F399. A propagator takes only one `AbstractStateModifier`.** Its name is the empty string and `addAdditionalDataProvider` refuses a name that is there already, so the second one fails with "name "" is already used for an additional
 state", unless it overrides `getName`. The port copies this.
 
-**NEW-10. A navigation satellite gets a change of its mass twice.** `GNSSPropagator.getMass` returns the mass of `getInitialState()`, which an `AbstractStateModifier` has changed already. With one that takes 0.9 of the mass, a satellite of
+**F400. A navigation satellite gets a change of its mass twice.** `GNSSPropagator.getMass` returns the mass of `getInitialState()`, which an `AbstractStateModifier` has changed already. With one that takes 0.9 of the mass, a satellite of
 1000 kg has 900 kg in its initial state and 810 kg after a propagation; all other propagators give 900 kg. The port copies this.
 
-**NEW-11. The initial state of an `Ephemeris` lacks the additional data of its providers.** `Ephemeris.getInitialState` does not call `updateAdditionalData`, as all other propagators do. With a provider of "a", `propagate` to the first date gives a
+**F401. The initial state of an `Ephemeris` lacks the additional data of its providers.** `Ephemeris.getInitialState` does not call `updateAdditionalData`, as all other propagators do. With a provider of "a", `propagate` to the first date gives a
 state with "a" and `getInitialState` one without it. The port copies this.
 
-**NEW-12. The ephemeris of a propagation without length ends in a `NullPointerException`.** After `propagate` to the date where an integrated propagator is already, `getGeneratedEphemeris` of its generator
+**F402. The ephemeris of a propagation without length ends in a `NullPointerException`.** After `propagate` to the date where an integrated propagator is already, `getGeneratedEphemeris` of its generator
 asks for the last step, and there is none. Propagators by formula give an ephemeris of one date. In the port there is no ephemeris (`None`).
 
-**NEW-13. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
+**F403. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
 degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
 later propagations do not change an ephemeris of the port.
-
-**NEW-14. A last step backwards spoils the ephemeris of DSST with osculating elements.** The end of the last step can lie one rounding error behind the end of the propagation. Hipparchus then
-makes up for that with a step against the direction, and Orekit, which puts the short-period terms of a step where its two dates say, gives those of this one to the whole step before. They come from points less than
-a nanosecond apart. This happened in 30 of 1000 propagations over random times; positions of a low satellite in the ephemeris moved by up to 800 m against those that handlers had seen. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

@@ -125,7 +125,7 @@ public final class PropagatorEventParity {
 
         private void run(List<Tied> ties, List<Boolean> own, boolean keep, boolean steps, AbsoluteDate start, AbsoluteDate to) {
             Propagator p = s.p;
-            // Orekit throws an UnsupportedOperationException for detectors without an attitude law (NEW-6)
+            // Orekit throws an UnsupportedOperationException for detectors without an attitude law (F396)
             if (p.getAttitudeProvider() == null) { s.stopped = true; return; }
             List<EventDetector> before = new ArrayList<>(p.getEventDetectors());
             p.clearEventsDetectors();
@@ -144,7 +144,7 @@ public final class PropagatorEventParity {
             });
             try {
                 EphemerisGenerator[] way = {null};
-                // there is no ephemeris of a propagation without length (NEW-12)
+                // there is no ephemeris of a propagation without length (F402)
                 boolean moves = start == null ? s.moves(to) : !start.equals(to);
                 s.went(s.forget(() -> { if (keep) way[0] = p.getEphemerisGenerator(); return start == null ? p.propagate(to) : p.propagate(start, to); }));
                 if (moves) s.way = way[0];

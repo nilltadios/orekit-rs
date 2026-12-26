@@ -51,7 +51,7 @@ impl<F: FnMut(&State)> FixedStepHandler for Each<F> {
 }
 
 /// Turns steps into states at equal distances from the start (`OrekitStepNormalizer`). A state goes on only when the next one, or the end, is known. Forward the
-/// last one can be at the end itself, backward it cannot, as in Orekit (finding NEW-1).
+/// last one can be at the end itself, backward it cannot, as in Orekit (finding F391).
 pub struct Every<H> { seconds: f64, handler: H, last: Option<State> }
 
 impl<H: FixedStepHandler> Every<H> {
