@@ -6889,6 +6889,14 @@ CASES="30 all 4x4 with own values with parameters"
 m=src/dsst/named.rs
 try MeanBatch $m "central(base.mu, self.mu)" "central(self.zonal, self.mu)"
 try MeanBatch $m "Slot::Orbit => self.mu = value" "Slot::Orbit => {}"
+# where a force has no value, there are no derivatives at all
+CASES="60 all 4x4 with own values"
+m=src/dsst.rs
+try MeanPartials $m "if numbers.iter().any(|x| x.v.is_nan()) { *self = Self::nothing(parameters.len(), f64::NAN); }" ""
+# filters start with the values that the builder makes from normalized ones
+CASES="40 all 4x4 with own values"
+m=src/estimation/mean.rs
+try MeanEstimation $m "named.set(&d.name, g.at(g.start));" "let _ = (&d.name, g);"
 
 unset CASES
 # forces of one name have the same limits; these have others
