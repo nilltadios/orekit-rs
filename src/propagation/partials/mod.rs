@@ -150,6 +150,8 @@ impl<const N: usize> Problem<N> for Variation<'_, '_> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
+    fn refuses(&mut self, t: f64, y: &[f64; N]) -> bool { self.motion.refuses(t, orbit(y)) }
 }
 
 impl Motion<'_, '_> {
@@ -286,6 +288,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
         for i in 0..3 { slope[46 + i] = (0..6).fold(self.partials.epoch[i], |sum, k| sum + self.partials.factor[i][k] * c[k]); }
         slope
     }
+    fn refuses(&mut self, t: f64, y: &[f64; 49]) -> bool { self.motion.refuses(t, orbit(y)) }
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; 49]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }

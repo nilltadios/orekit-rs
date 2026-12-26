@@ -181,11 +181,11 @@ impl Craft<'_> {
 impl Hull<'_> {
     pub(super) fn turns(&self) -> bool { matches!(self, Self::Panels(_)) }
 
-    /// Acceleration by air of a density (kg/m^3) that moves past at a velocity.
-    pub(super) fn pushed(&self, s: &Satellite, density: f64, wind: Vector3) -> Vector3 {
+    /// Acceleration by air of a density (kg/m^3) that moves past at a velocity; not a number if the density is `missing`, even where no panel meets the air.
+    pub(super) fn pushed(&self, s: &Satellite, density: f64, wind: Vector3, missing: bool) -> Vector3 {
         match self {
             Self::Sphere { factor, area, coefficient } => wind.scale(wind.norm() * density * (factor * coefficient) * area / (2.0 * s.mass)),
-            Self::Panels(_) if density.is_nan() => wind.scale(density),
+            Self::Panels(_) if missing => wind.scale(density),
             Self::Panels(p) => p.blown(s, density, wind),
         }
     }

@@ -33,6 +33,15 @@ impl Variables {
         }
     }
 
+    /// How far the eccentricity is from where these variables describe no orbit.
+    pub(super) fn margin(self, y: &State) -> f64 {
+        match self {
+            Self::Cartesian => f64::INFINITY,
+            Self::Keplerian(_) => y[1].min((1.0 - y[1]).abs()),
+            Self::Circular(_) | Self::Equinoctial(_) => 1.0 - (y[1] * y[1] + y[2] * y[2]),
+        }
+    }
+
     /// Converts back to a Cartesian state; `None` where Orekit refuses the elements.
     pub fn to_cartesian(self, y: &State, mu: f64) -> Option<State> {
         let (p, v) = match self {

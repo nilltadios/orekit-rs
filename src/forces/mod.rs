@@ -157,6 +157,12 @@ impl Ground<'_> {
         let sun = |ephemeris: &Ephemeris| s.seen.map_or_else(|| self.spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(s.date))), |seen| seen.on_ground(Body::Sun, s.date, self.spin));
         atmosphere.density_with(self.earth, ellipsoid, s.date, p, sun, seasons)
     }
+    /// Whether Orekit goes on with a density that is not a number: in the centre of a sphere the Sun has no latitude for the models of Jacchia and Bowman, but
+    /// nothing else is missing.
+    fn goes_on(&self, atmosphere: &Atmosphere, ellipsoid: &Ellipsoid, s: &Satellite, seasons: &mut Seasons) -> bool {
+        matches!(atmosphere, Atmosphere::JacchiaBowman { .. }) && s.seen.is_some_and(|seen| seen.on_ground(Body::Sun, s.date, self.spin) == Vector3::ZERO)
+            && !atmosphere.density_with(self.earth, ellipsoid, s.date, self.down().position(s.p), |_| Vector3::new(1.0, 0.0, 0.0), seasons).is_nan()
+    }
     /// The pole of the central body.
     fn pole(&self) -> Vector3 { self.near.up.map_or_else(|| self.spin.rotation.apply_inverse(Vector3::PLUS_K), |[up, _]| up.rotation.apply(Vector3::PLUS_K)) }
 }
@@ -236,7 +242,7 @@ impl Force<'_> {
             }
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
                 let (density, wind) = ground.air(atmosphere, ellipsoid, s, seasons);
-                hull.at(s.date).pushed(s, density, wind)
+                hull.at(s.date).pushed(s, density, wind, density.is_nan() && !ground.goes_on(atmosphere, ellipsoid, s, seasons))
             }
         }
     }

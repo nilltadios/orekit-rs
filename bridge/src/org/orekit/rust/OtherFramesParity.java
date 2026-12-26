@@ -151,7 +151,7 @@ public final class OtherFramesParity {
 
     /** Counts of one part. */
     static final class Count {
-        long propagations, values, bad, failed, endless, changed, attitudes, unrated, events, stops, turning, slow, conversions;
+        long propagations, values, bad, failed, endless, changed, attitudes, unrated, events, stops, turning, slow, conversions, waiting;
         final Map<String, Integer> reasons = new TreeMap<>(), places = new TreeMap<>();
         String first = "";
         synchronized void add(Runnable r) { r.run(); }
@@ -161,6 +161,7 @@ public final class OtherFramesParity {
                 bad == 0 ? "PASS" : "FAIL", name, propagations, values, bad, failed, changed, endless, bad == 0 ? "" : "; first " + first);
             if (attitudes > 0) System.out.printf("     %,d attitudes, %,d laws without their rate%n", attitudes, unrated);
             if (events > 0) System.out.printf("     %,d events, %,d stopped by them%n", events, stops);
+            if (waiting > 0) System.out.printf("     %,d left out since a function of an event stays 0, so that neither side ends (F272)%n", waiting);
             if (conversions > 0) System.out.printf("     %,d orbits converted between mean and osculating%n", conversions);
             if (turning > 0) System.out.printf("     %,d in frames that turn, %,d left out for which Orekit takes more than 3000 steps%n", turning, slow);
             System.out.println("     frames: " + places + (reasons.isEmpty() ? "" : "; failures: " + reasons));
@@ -467,7 +468,7 @@ public final class OtherFramesParity {
                 NumericalPropagator p = propagator(s, o, tol, set, angle, gravity, law);
                 at.disturb(p);
                 for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
-                for (int k = 0; k < asked.size(); k++) p.addEventDetector(EventParity.recording(asked.get(k), k, log, stopped));
+                for (int k = 0; k < asked.size(); k++) p.addEventDetector(FreeEventParity.patient(EventParity.recording(asked.get(k), k, log, stopped)));
                 EphemerisGenerator generator = p.getEphemerisGenerator();
                 SpacecraftState ended = p.propagate(end);
                 last = ManeuverParity.result(ended);
@@ -475,6 +476,7 @@ public final class OtherFramesParity {
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < SAMPLES; k++) if (length * dates.get(k).durationFrom(ended.getDate()) < 0) sampled[k] = ManeuverParity.result(ephemeris.propagate(dates.get(k)));
             } catch (ManeuverParity.Endless e) { n.add(() -> n.endless++); return; } catch (RuntimeException e) {
+                if (String.valueOf(e.getMessage()).contains("a search without end")) { n.add(() -> n.waiting++); return; }
                 if (!expected(e) && !(e instanceof OrekitInternalError)) throw e;
                 error = reason(e);
                 last = ElementsParity.nan(7);
@@ -855,7 +857,8 @@ public final class OtherFramesParity {
                     int now = turn;
                     s.at(homes.get(turn));
                     IntStream.range(0, cases).parallel().filter(i -> i % turns == now && (ONE < 0 || i == ONE)).forEach(i -> {
-                        try { p.one.run(s, i, n); } catch (Exception e) { throw new IllegalStateException("case " + i + " of " + p.name, e); }
+                        if (System.getenv("TRACE") != null) System.out.println("begin " + i);
+                        try { p.one.run(s, i, n); if (System.getenv("TRACE") != null) System.out.println("end " + i); } catch (Exception e) { throw new IllegalStateException("case " + i + " of " + p.name, e); }
                     });
                 }
                 n.report(p.title);

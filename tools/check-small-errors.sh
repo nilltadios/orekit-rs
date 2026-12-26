@@ -5641,8 +5641,15 @@ try OtherFrames src/propagation/mod.rs "let at = seen.body(Center::Earth, date);
 try OtherFrames src/propagation/free/seen.rs "if let World::Tree(tree, ..) = self.world && let Some(f) = tree.find_body(frame) { Node::Tree(f) } else { Node::Body(frame) }" "Node::Body(frame)"
 try OtherFrames src/propagation/sunlight.rs "if sun.0.iter().all(|x| x.value() == 0.0) {" "if false {"
 CASES="150 0 bodies-forces"
+# panels that all turn away from the air, whose density is not a number, in one case of 600
+CASES="600 0 bodies-forces"
+try OtherFrames src/forces/mod.rs "density.is_nan() && !ground.goes_on(atmosphere, ellipsoid, s, seasons))" "density.is_nan())"
+CASES="150 0 bodies-forces"
 try OtherFrames src/propagation/free/seen.rs 'while !self.is_inertial(above) {' 'while !self.is_inertial(above) && !matches!(above, Node::Tree(_)) {'
 try OtherFrames src/propagation/free/seen.rs "(Place::Earth, _) => (Some(self.ground), none)," "(Place::Earth, _) => (Some(Node::Earth), none),"
+# a point for the interpolation alone with a negative eccentricity, in one case of 600
+CASES="600 0 bodies-events"
+try OtherFrames src/propagation/ode.rs "every_point = problem.doubts(&step.y1) || always;" "every_point = always;"
 CASES="100 0 bodies-events"
 try OtherFrames src/propagation/free/seen.rs "let [p, v, _] = if from == to { state } else {" 'let [p, v, _] = if from != to { state } else {'
 CASES="400 0 free"
