@@ -215,8 +215,6 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldEncounter ]] && cases=60
   [[ $test == FieldRelativeMotion ]] && cases=30
   [[ $test == FieldRelativeManeuver ]] && cases=100
-  # an order in a sum of three products, for second derivatives
-  [[ $test == FieldRelativeManeuver && $2 == *"c * a"* ]] && cases=3000
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -5768,8 +5766,8 @@ try FieldRelativeMotion $m "if waypoints_lof == CW_LOF {" "if waypoints_lof.axes
 try FieldRelativeMotion $m "if waypoints_lof == YA_LOF {" "if waypoints_lof.axes == YA_LOF.axes {"
 try FieldRelativeMotion $m "[(sin_nt - nt) * 6.0, T::ONE, T::ZERO]," "[sin_nt * 6.0 - nt * 6.0, T::ONE, T::ZERO],"
 try FieldRelativeMotion $m "let e2 = target_e.powi(2);" "let e2 = target_e * target_e;"
-try FieldRelativeMotion $m "let rho_fn = |theta: T| target_e * Scalar::cos(theta) + 1.0;" "let rho_fn = |theta: T| target_e * theta.sin_cos().1 + 1.0;"
-try FieldRelativeMotion $m "e2 * -1.0 + 1.0," "T::ONE - e2,"
+try FieldRelativeMotion $m "let rho_fn = |theta: T| target_e * Scalar::cos(theta) + 1.0;" "let rho_fn = |theta: T| T::combine([target_e, T::ONE], [Scalar::cos(theta), T::ONE]);"
+try FieldRelativeMotion $m "e2 * -1.0 + 1.0," "(T::ONE - target_e) * (target_e + 1.0),"
 try FieldRelativeMotion $m "c0 + c0 / rho0 + target_e," "c0 + target_e + c0 / rho0,"
 try FieldRelativeMotion $m "rho0.powi(2) * -1.0," "rho0 * rho0 * -1.0,"
 try FieldRelativeMotion $m "let a = target_state.get(Element::SemiMajorAxis)?;" "let a = self.target_orbit.get(Element::SemiMajorAxis)?;"
@@ -5778,10 +5776,10 @@ try FieldRelativeMotion $m "let a = final_kep.values[0];" "let a = initial_kep.v
 try FieldRelativeMotion $m "let e = final_kep.values[1];" "let e = initial_kep.values[1];"
 try FieldRelativeMotion $m "let transfer = mat_mul(&in_inv, &mat_mul(&ya.in_plane, &in_tr));" "let transfer = mat_mul(&mat_mul(&in_inv, &ya.in_plane), &in_tr);"
 try FieldRelativeMotion $m "let vyf = mat_vec(&mat_mul(&mat_mul(&out_inv, &ya.out_plane), &out_tr), [y0, vy0])[1];" "let vyf = mat_vec(&mat_mul(&out_inv, &mat_mul(&ya.out_plane, &out_tr)), [y0, vy0])[1];"
-try FieldRelativeMotion $m "let det = d23 * d14 - d24 * d13;" "let det = d14 * d23 - d13 * d24;"
+try FieldRelativeMotion $m "let det = d23 * d14 - d24 * d13;" "let det = T::combine([d23, d24], [d14, -d13]);"
 # relative maneuvers with derivatives: impulses, forced motions, orbits around the target
 m=src/relative/field_maneuver.rs
-try FieldRelativeManeuver $m "Triple(v.0.map(|c| c * a))" "Triple(v.0.map(|c| a * c))"
+try FieldRelativeManeuver $m "scale_v(rotation.apply(velocity_after_man), Scalar::cos(inclination).inverse())" "Triple(rotation.apply(velocity_after_man).0.map(|c| c / Scalar::cos(inclination)))"
 try FieldRelativeManeuver $m "target_date.since(s0_date).value() >= 0.0" "target_date.since(s0_date).value() > 0.0"
 try FieldRelativeManeuver $m "let sign = if self.forward { 1.0 } else { -1.0 };" "let sign = 1.0;"
 try FieldRelativeManeuver $m "let updated = FieldPlace::new(chaser.place.position, new_vel).at(old_state.at);" "let updated = FieldPlace::new(chaser.place.position, new_vel).at(chaser.at);"

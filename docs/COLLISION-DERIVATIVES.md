@@ -31,16 +31,9 @@ Status tracker for the `collision-derivatives` branch (branched from `e8f0863098
   - `cargo test`: 204 passed, 0 failed; `cargo clippy --all-targets`: 0 warnings in new/modified files.
   - `check-small-errors.sh FieldRelativeMotion` (18 cases): running on VM (9/18 CAUGHT so far, 0 missed); skipping Piece 3 release build here as requested.
 
-## In Progress — Piece 4: Field Relative Maneuvers, Forced Paths & Natural Circumnavigation
-
-- **Written (unwired / uncompiled / untested until Piece 3 `check-small-errors.sh` exits)**:
-  - `src/relative/field_maneuver.rs`: `FieldRelativeManeuver`, `FieldRelativeProviderKind`, `FieldCircularMotion`, `FieldLinearMotion`, `FieldTearDropMotion`, `FieldCustomMotion`, `waypoints_in_lof`, `FieldNaturalCircumnavigation` (`cw` copying `NEW-9`, `coelliptic`), `forced_maneuvers`, `convert_to_impulse_maneuver`, `FieldInertialImpulse`, plus unit test.
-  - `src/ffi/field_relative_maneuver.rs`: C FFI for all 4 sections returning all stored metadata (exact `i64` dates `[sec, attos]`, field shifts, `mu`, orbit types/angles/elements/PV, LOF codes, frame IDs, `isp`, `vExhaust`, statuses).
-  - `bridge/src/org/orekit/rust/FieldRelativeManeuverParity.java`: bit-identical comparison across all 9 `FieldKind`s covering hyperbolic targets, exactly circular targets, signed zeros (`+0.0`/`-0.0`), equal dates, refused inputs, and all stored fields.
-  - `docs/UPSTREAM-FINDINGS.md` & `bridge/src/org/orekit/rust/UpstreamFindings.java`: added `NEW-9` (`FieldCWNaturalCircumnavigation` drops inclination derivative at `inclination == 0.0`).
-- **Not yet done**:
-  1. Wait for Piece 3 `check-small-errors.sh` (9/18 done) to finish and record final count here.
-  2. Wire `pub mod field_maneuver;` in `src/relative/mod.rs`, `mod field_relative_maneuver;` in `src/ffi.rs`, and bump ABI `60 -> 61` in `src/ffi.rs` and `bridge/src/org/orekit/rust/Native.java`.
-  3. Build & run `tools/quick.sh FieldRelativeManeuverParity`, `tools/java.sh UpstreamFindings fieldRelativeManeuver`, `tools/cargo.sh test`, `tools/cargo.sh clippy --all-targets`, and fix any compile/parity issues.
-  4. Update `README.md`, `tools/coverage.py`, and `tools/check-small-errors.sh` (`FieldRelativeManeuver`).
-  5. Run `tools/check-small-errors.sh FieldRelativeManeuver` (and release build + release `FieldRelativeManeuverParity` if quota permits, pushing before every long run).
+### Piece 4 — Relative Maneuvers, Forced Paths & Natural Circumnavigation with Derivatives
+- **Branch**: `relative-maneuvers`, which joins the draft `1c3626a`, the repairs of piece 3 (`48a7795`) and those of piece 2 (`collision-repairs`).
+- **Ported**: `FieldRelativeManeuver` with its two theories, `FieldCircularMotion`, `FieldLinearMotion`, `FieldTearDropMotion`, `FieldCustomMotion`, `FieldRelativeManeuverComputer`, `FieldCWNaturalCircumnavigation`, `FieldCoEllipticNaturalCircumnavigation` (`src/relative/field_maneuver.rs`, `src/ffi/field_relative_maneuver.rs`, `bridge/src/org/orekit/rust/FieldRelativeManeuverParity.java`).
+- **Left out**: maneuvers triggered by events of a propagation. They are applied to a given orbit of the target.
+- **Verification**: `FieldRelativeManeuverParity`, and `check-small-errors.sh FieldRelativeManeuver`.
+- **Finding**: `NEW-11`, called `NEW-9` in the draft.
