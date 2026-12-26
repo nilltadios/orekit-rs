@@ -49,6 +49,7 @@ mod field_samples;
 mod field_ground;
 mod field_states;
 mod field_tree;
+mod field_environment;
 mod field_ionosphere;
 mod field_troposphere;
 mod field_weather;
