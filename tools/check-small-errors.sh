@@ -6345,8 +6345,10 @@ try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some(
 
 unset CASES
 # names and values of their own for the parameters of all forces, joined where the names are the same
-# with the usual random numbers one case differs without an error, see docs/PORTING.md
-CASES="300 motions seed=5"
+CASES="300 motions"
+try AllParameters src/ffi/forces.rs "self.more(ctx)?.by_name()" "self.more(ctx)?"
+try AllParameters src/forces/mod.rs "Self { named: true, ..self }" "self"
+try AllParameters src/propagation/mod.rs "(work.turning || more.named)" "work.turning"
 m=src/propagation/named.rs
 try AllParameters $m '{} attraction coefficient' '{} attraction coefficients'
 try AllParameters $m "Driver::of(name, gm, ATTRACTION, Driver::POSITIVE)" "Driver::of(name, gm, ATTRACTION, Driver::FREE)"

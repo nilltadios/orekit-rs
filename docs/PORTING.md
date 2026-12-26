@@ -169,13 +169,14 @@ What is left to move to `Driver`: the forces with single numbers (light, ECOM2, 
 joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
 limits.
 
+### Shadows and attitudes that look down
+
+Where a shadow ends, Orekit adds the change of the acceleration to the matrices, with attitudes that `NadirPointing` takes from the transform of dates with derivatives
+(`new ExactEarth(false, true)`). The ordinary matrices of the port use the plain transform instead, as `ExactEarth(false)` does in the older comparisons; the last bits of the matrices
+differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's. The older way keeps its results.
+
 ### The parameters of forces: open differences
 
-- Case 127 of `AllParametersParity 300 motions` with its usual random numbers: 146 of 137,070 values of "matrices and columns" differ, all in this case and most in the last
-  digits; parameters and propagations are identical. It is the same in every run, also when Java only interprets. No column is selected; the Sun's attraction was changed after the
-  parameters were joined. It needs sunlight, the box with a solar array in the air and the attraction of the Earth-Moon barycentre together. Without the engine and the gravity
-  field it stays (226 of 252 values). At the 99 points where both compute derivatives, those by each body, by sunlight and by drag are identical. The matrix itself differs first at
-  the 69th point, only in the row of the velocity along x. The attraction of the Earth, the sum of the forces and the sums of the integrator are not yet compared there. Not explained.
 - Mean elements: where the attraction of a body is 0, Orekit's derivatives of its short-period terms are not numbers. Orekit adds them to the columns of the parameters of this
   force only, the port to all columns. `MeanParametersParity 60`: 3,444 of 350,952 values of "elements and matrices". Known, to be corrected.
 - `MeanEstimationParity 40 "all 4x4 with own values"`: 1,539 of 36,674 values of the extended filter with parameters differ, first at the first measurement of case 44. Not looked at yet.

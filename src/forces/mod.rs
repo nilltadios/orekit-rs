@@ -85,7 +85,9 @@ pub enum Force<'a> {
 #[derive(Clone)]
 pub struct More<'a> { pub(crate) forces: Vec<Force<'a>>, pub scene: Scene<'a>,
     /// Gives the attitude instead of the scene, also to all that watch the propagation.
-    pub guidance: Option<Arc<Guidance>> }
+    pub guidance: Option<Arc<Guidance>>,
+    /// See [`Self::by_name`].
+    pub(crate) named: bool }
 
 /// Whether an attitude depends on the orientation of the Earth.
 fn looks_down(law: &Attitude) -> bool { matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
@@ -101,8 +103,12 @@ impl<'a> More<'a> {
                 known.push((a.driver.name.clone(), a.parameter));
             }
         }
-        Self { forces, scene, guidance }
+        Self { forces, scene, guidance, named: false }
     }
+
+    /// The same for forces whose parameters are used by their names. Where a shadow ends, the matrices then take attitudes that look down as Orekit's own frames give them, whose
+    /// orientation of the Earth for dates with derivatives differs from the plain one in the last bits. Otherwise they do so only with the mass or with dates of burns.
+    pub fn by_name(self) -> Self { Self { named: true, ..self } }
 
     /// The forces in their order.
     pub fn forces(&self) -> &[Force<'a>] { &self.forces }

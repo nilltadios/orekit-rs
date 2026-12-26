@@ -300,7 +300,7 @@ impl<'a> Forces<'a> {
             bodies = set.attracting().map(|b| (b, given.iter().find(|g| g.0 == b).map_or(ephemeris.gm(b), |g| g.1))).collect();
         }
         let values = Values { central, bodies, factors: [own(c.double()?), own(c.double()?)], joined: c.flag()?, changes: c.list(|c| Some((c.text()?, c.flag()?, c.double()?)))? };
-        Some(Own { more: self.more(ctx)?, values })
+        Some(Own { more: self.more(ctx)?.by_name(), values })
     }
 
     /// The forces on each of `n` satellites.
@@ -337,7 +337,7 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
     states: *const [f64; 7], out: *mut Vector3) -> i64 {
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     if all.is_empty() { return 0; }
-    let More { forces, scene, guidance: None } = &all[0].more else { return -4 };
+    let More { forces, scene, guidance: None, .. } = &all[0].more else { return -4 };
     let mut seasons = Seasons::default();
     if forces.is_empty() { return 0; }
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len())) };
@@ -399,7 +399,7 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
     count: usize, parameters: *const i32, out: *mut f64) -> i64 {
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     let Some(parameters) = (unsafe { super::partials::read(count, parameters) }) else { return -3 };
-    let Some(More { forces, scene, guidance }) = all.first().map(|o| &o.more).filter(|m| !m.forces.is_empty()) else { return 0 };
+    let Some(More { forces, scene, guidance, .. }) = all.first().map(|o| &o.more).filter(|m| !m.forces.is_empty()) else { return 0 };
     if guidance.is_some() { return -5; }
     if !forces.iter().all(Force::differentiable) { return -5; }
     let size = 18 + 3 * count;

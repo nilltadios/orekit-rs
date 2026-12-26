@@ -148,7 +148,7 @@ impl Forces<'_> {
             let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() };
             if let Some(q) = work.turned { s.attitude = q; } else if more.oriented() {
                 let (law, with_rate) = (&more.scene.attitude, work.with_rate);
-                let whole = with_rate && work.turning;
+                let whole = with_rate && (work.turning || more.named);
                 let mut to_earth = || self.to_earth_fixed(more.scene.earth, date, work).rotation;
                 s.attitude = if self.seen.is_some() || whole { self.attitude(law, with_rate, date, [p, v], more.scene.earth, work) } else if with_rate { let q = to_earth(); law.rotation_with_rate(p, v, [&|| q; 2]) } else { law.rotation(p, v, to_earth) };
             }
