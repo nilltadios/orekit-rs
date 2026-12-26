@@ -42,7 +42,7 @@ public final class EscortParity {
 
         synchronized void report(String name) {
             for (String s : first.stream().limit(3).toList()) System.out.println(s);
-            System.out.printf("%s %s: %,d propagations with %,d chasers %s, %,d impulses of these (%,d backward) by %d kinds of events, %,d of the target; %,d stopped, %,d failed in both, %,d left out; %,d values, %,d propagations differ%n",
+            System.out.printf("%s %s: %,d propagations with %,d chasers %s, %,d impulses of these (%,d backward) by %d kinds of events, %,d of the target; %,d stopped, %,d failed in both, %,d left out, where events come back without end or the model has no state at the start; %,d values, %,d propagations differ%n",
                 bad == 0 ? "PASS" : "FAIL", name, cases, chasers, theories, impulses, turned, kinds.size(), own, stopped, failed, left, values, bad);
             failures += bad;
         }
@@ -98,6 +98,8 @@ public final class EscortParity {
         boolean[] stopped = {false};
         long[] met = new long[2];
         List<List<double[]>> states = chasers.stream().map(x -> Stream.generate(() -> RelativeMotionParity.NONE).limit(dates.size()).collect(Collectors.toCollection(ArrayList::new))).collect(Collectors.toList());
+        // an event that comes back at once each time, or a function that is almost zero for long, would keep Orekit busy for minutes or for ever
+        p.setAttitudeProvider(new ImpulseParity.Patient(p.getAttitudeProvider(), new int[1], 300_000));
         try {
             for (Pursuer x : chasers) p.addAdditionalDataProvider(x.java);
             for (int k = 0; k < ties.size(); k++) {
@@ -125,11 +127,15 @@ public final class EscortParity {
             synchronized (n) { n.impulses += met[0]; n.turned += met[1]; if (stopped[0]) n.stopped++; }
             return new Way(end, states, null);
         } catch (RuntimeException e) {
+            if (ImpulseParity.cause(e) instanceof ImpulseParity.Endless endless) throw endless;
             if (!StateChangeParity.known(e) && !(e instanceof OrekitInternalError)) throw e;
             if (EventParity.ONE >= 0) e.printStackTrace(System.out);
             return new Way(null, null, String.valueOf(e.getMessage()));
         }
     }
+
+    /** No propagation may have more impulses of chasers. */
+    static final int MOST = 1000;
 
     /** Counts what a manoeuvre does. */
     static final class Told implements DetectorModifier {
@@ -142,7 +148,7 @@ public final class EscortParity {
         @Override public org.orekit.propagation.events.handlers.EventHandler getHandler() {
             return new org.orekit.propagation.events.handlers.EventHandler() {
                 public org.hipparchus.ode.events.Action eventOccurred(SpacecraftState s, EventDetector d, boolean increasing) { return of.getHandler().eventOccurred(s, of, increasing); }
-                public SpacecraftState resetState(EventDetector d, SpacecraftState old) { met[0]++; if (!forward) met[1]++; return of.getHandler().resetState(of, old); }
+                public SpacecraftState resetState(EventDetector d, SpacecraftState old) { if (++met[0] > MOST) throw new ImpulseParity.Endless(); if (!forward) met[1]++; return of.getHandler().resetState(of, old); }
             };
         }
     }
@@ -214,7 +220,7 @@ public final class EscortParity {
         p.setAttitudeProvider(law);
         p.setInitialState(new SpacecraftState(o, law.getAttitude(o, from, EventParity.gcrf)).withMass(mass));
         Way want;
-        try { want = java(p, chasers, ties, from, to, dates, n); } catch (EventParity.Stalled e) { synchronized (n) { n.left++; } return; }
+        try { want = java(p, chasers, ties, from, to, dates, n); } catch (EventParity.Stalled | ImpulseParity.Endless e) { synchronized (n) { n.left++; } return; }
         List<RustManeuvers.Maneuver> plan = new ArrayList<>();
         for (int k = 0; k < ties.size(); k++) {
             Tied x = ties.get(k);
@@ -240,7 +246,7 @@ public final class EscortParity {
             // a new state of a navigation satellite holds for all dates, so that only the end is left
             List<AbsoluteDate> dates = dates(r, from, to, model == Model.NAVIGATION ? 1 : 8);
             Way want;
-            try { want = java(s.java(), chasers, ties, from, to, dates, n); } catch (EventParity.Stalled e) { synchronized (n) { n.left++; } return; }
+            try { want = java(s.java(), chasers, ties, from, to, dates, n); } catch (EventParity.Stalled | ImpulseParity.Endless e) { synchronized (n) { n.left++; } return; }
             Law law = Law.of(new FrameAlignedProvider(EventParity.gcrf));
             List<Watch> watches = ties.stream().map(x -> new Watch(x.asked.rust(), x.change == null ? Effect.NONE
                 : Effect.impulse(x.chaser < 0 ? Aim.of(x.change) : Aim.chaser(x.chaser, x.change), x.isp, Control3DVectorCostType.TWO_NORM, law))).toList();
