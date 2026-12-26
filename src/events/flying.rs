@@ -3,11 +3,11 @@
 use super::live::Live;
 use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector, Found};
-use crate::analytical::flight::{Flight, State};
+use crate::analytical::flight::{ToInertial, Flight, State};
 use crate::attitude::Attitude;
 use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::orbits::{Keplerian, Orbit};
 use crate::propagation::events::{walk, At, EventState, Lost, Occurrence, Track};
 use crate::propagation::{Action, Cost, Event, Variables, G0};
@@ -64,11 +64,11 @@ impl<'a> Course<'a> {
     fn instant(&mut self, date: Epoch) -> usize {
         if let Some(k) = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date)) { return k; }
         let (sky, scene) = (Sky::new(date), self.scene);
-        let place = self.flight.place(date, &mut self.cursor, &|frame| if frame == Inertial::Gcrf { sky.itrf(scene).inverse() } else { frame.from_earth(scene.earth, date) });
+        let place = self.flight.place(date, &mut self.cursor, ToInertial::Moving(&|frame| if frame == Inertial::Gcrf { sky.itrf(scene).inverse() } else { frame.from_earth(scene.earth, date) }));
         let (state, facing) = place.map_or((None, None), |p| (Some(p.state), p.facing));
         if state.is_none() && self.broken.get().is_none() { self.broken.set(Some(date)); }
         let k = self.oldest;
-        (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing, sky }), self.rough.map(|_| Sky::new(date)));
+        (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing: facing.map(|o| (o.position, o.velocity)), sky }), self.rough.map(|_| Sky::new(date)));
         self.oldest = (k + 1) % self.recent.len();
         // Orekit computes the attitude of every state, even if no event needs one
         let view = self.look(k, false);
@@ -134,18 +134,31 @@ impl Effect {
                 let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu)?;
                 Some(State { orbit, mass: old.mass + mass, ..*old })
             }
-            Self::Impulse { delta_v, isp, cost, attitude } => {
-                let rotation = match attitude {
-                    Some(Attitude::Fixed(rotation)) => rotation,
-                    // Orekit shifts the orbit to its own date, which can fail for a hyperbola
-                    Some(attitude) => View { scene: &Scene { attitude, ..*view.scene }, frozen: true, facing: None, at: Place::from(&orbit.shifted(0.0)?), ..*view }.attitude(),
-                    None => view.attitude(),
-                };
-                let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
-                let mass = old.mass * exp(-sign * cost.of(delta_v) / (G0 * isp));
-                Some(State { orbit: orbit.after_impulse(rotation.apply_inverse(delta_v))?, mass, ..*old })
+            Self::Impulse { attitude, .. } => {
+                // Orekit shifts the orbit to its own date, which can fail for a hyperbola, and then asks for all of its motion
+                let now = || { let o = orbit.shifted(0.0)?; o.acceleration()?; Some(Place::from(&o)) };
+                let (delta_v, mass) = self.kick(view.turned_by(attitude, now)?, old.mass, forward)?;
+                Some(State { orbit: orbit.after_impulse(delta_v)?, mass, ..*old })
             }
         }
+    }
+
+    /// The change of the velocity by an impulse of a satellite that is turned like this, and the mass after it.
+    pub(super) fn kick(&self, rotation: Rotation, mass: f64, forward: bool) -> Option<(Vector3, f64)> {
+        let Self::Impulse { delta_v, isp, cost, .. } = *self else { return None };
+        let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
+        Some((rotation.apply_inverse(delta_v), mass * exp(-sign * cost.of(delta_v) / (G0 * isp))))
+    }
+}
+
+impl View<'_> {
+    /// The rotation of the satellite, or that by another law for a satellite at some place.
+    pub(super) fn turned_by(&self, attitude: Option<Attitude>, at: impl FnOnce() -> Option<Place>) -> Option<Rotation> {
+        Some(match attitude {
+            Some(Attitude::Fixed(rotation)) => rotation,
+            Some(attitude) => View { scene: &Scene { attitude, ..*self.scene }, frozen: true, facing: None, turned: None, at: at()?, ..*self }.attitude(),
+            None => self.attitude(),
+        })
     }
 }
 

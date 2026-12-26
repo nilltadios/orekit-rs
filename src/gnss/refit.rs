@@ -2,7 +2,7 @@
 use super::partials::{fixed_by, turn, Frozen, Inertial};
 use super::{wrapped, Broadcast};
 use crate::analytical::Rejected;
-use crate::frames::{Earth, Spin};
+use crate::frames::{Earth, FullTransform, Spin};
 use crate::math::fast::{atan2, hypot, sin_cos};
 use crate::math::gradient::Gradient;
 use crate::math::lanes::Lanes;
@@ -36,9 +36,17 @@ impl Orbiting {
     }
 
     /// The orbit with this position and velocity.
-    pub(crate) fn orbit_of(&self, (p, v): (Vector3, Vector3)) -> Option<Orbit> {
+    pub(crate) fn orbit_of(&self, (p, v): (Vector3, Vector3)) -> Option<Orbit> { self.moving_as([p, v, Vector3::ZERO]) }
+
+    /// The orbit at a date with its own acceleration, which the corrections of the message cause and Orekit's orbit has.
+    pub(crate) fn whole_orbit_at(&self, date: Epoch, to_inertial: &FullTransform) -> Option<Orbit> {
+        let s = self.message.motion_with(self.mu, date.since(self.message.toe.date));
+        self.moving_as(to_inertial.apply([s.position, s.velocity, s.acceleration]))
+    }
+
+    fn moving_as(&self, [p, v, a]: [Vector3; 3]) -> Option<Orbit> {
         // Orekit computes the rate of the anomaly from the mean one, which has no solution for some extreme hyperbolas
-        Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, Vector3::ZERO, self.mu).filter(|o| {
+        Orbit::from_motion(Variables::Keplerian(Anomaly::Eccentric), p, v, a, self.mu).filter(|o| {
             let [a, e, ..] = o.values;
             a > 0.0 || o.angle(Anomaly::Mean).is_some_and(|(m, _)| !convert_anomaly(Anomaly::Mean, m, e, Anomaly::Eccentric).is_nan())
         })

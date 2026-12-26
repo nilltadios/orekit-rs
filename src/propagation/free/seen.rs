@@ -5,7 +5,6 @@
 use crate::attitude::{central, pointing, towards_moving, Attitude};
 use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion;
-use crate::ellipsoid::Geodetic;
 use crate::events;
 use crate::forces::{Force, Place};
 use crate::frames::{between, Chain, Frame, FullTransform, Level, Spin, StaticTransform, Transform, Tree};
@@ -316,7 +315,7 @@ impl Seen<'_> {
                 // the position alone comes from another change of frame than that with the velocity
                 let down: StaticTransform = self.way(self.laws, self.ground, date, earth(), &[]);
                 let here = if self.frame == self.laws { p } else { change.position(p) };
-                let below = shape.position(&Geodetic { altitude: 0.0, ..shape.geodetic(down.position(here)) });
+                let below = shape.below(down.position(here));
                 self.back(pointing(down.inverse().position(below), place, v), change.rotation)
             }
             Attitude::Centre(shape) => {

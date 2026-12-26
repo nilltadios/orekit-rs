@@ -26,11 +26,11 @@ pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, c
 const _: () = assert!(size_of::<FreeOf>() == 248);
 
 impl FreeOf<'_> {
-    unsafe fn maneuvers(&self) -> &[Maneuver] { if self.maneuver_count == 0 { &[] } else { unsafe { slice::from_raw_parts(self.maneuvers, self.maneuver_count) } } }
+    pub(super) unsafe fn maneuvers(&self) -> &[Maneuver] { if self.maneuver_count == 0 { &[] } else { unsafe { slice::from_raw_parts(self.maneuvers, self.maneuver_count) } } }
 }
 
 /// `None` if the settings have no ephemeris, or for anything unknown or that does not fit together.
-unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, others: Forces<'a>) -> Option<Free<'a>> {
+pub(super) unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, others: Forces<'a>) -> Option<Free<'a>> {
     let ephemeris = set.ephemeris?;
     let pulls = unsafe { slice::from_raw_parts(free.pulls, free.count) }.iter().map(|p| {
         let body = || center(p.body);

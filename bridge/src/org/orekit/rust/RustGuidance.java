@@ -147,7 +147,7 @@ public final class RustGuidance implements AutoCloseable {
         } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 
-    private static double[] numbers(AngularCoordinates a) {
+    static double[] numbers(AngularCoordinates a) {
         Rotation q = a.getRotation();
         Vector3D o = a.getRotationRate(), d = a.getRotationAcceleration();
         return new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3(), o.getX(), o.getY(), o.getZ(), d.getX(), d.getY(), d.getZ()};

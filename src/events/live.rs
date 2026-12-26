@@ -211,9 +211,13 @@ impl<'a> Live<'a> {
 
     /// The state from which that handler makes a new one. If the date is shifted, so is the state, and the propagation goes on from there.
     pub fn told_state(&self, state: State, increasing: bool) -> Option<State> {
+        Some(self.told_as(state, increasing, &|s, dt| Some(State { date: s.date.shifted(dt), orbit: s.orbit.shifted(dt)?, ..*s }))?.0)
+    }
+    /// The same for any states that can be shifted, with the direction.
+    pub fn told_as<S>(&self, state: S, increasing: bool, shifted: &dyn Fn(&S, f64) -> Option<S>) -> Option<(S, bool)> {
         let (dt, increasing) = self.passed_on(increasing);
-        let state = match dt { Some(dt) => State { date: state.date.shifted(dt), orbit: state.orbit.shifted(dt)?, ..state }, None => state };
-        self.inner().map_or(Some(state), |p| p.told_state(state, increasing))
+        let state = match dt { Some(dt) => shifted(&state, dt)?, None => state };
+        match self.inner() { Some(p) => p.told_as(state, increasing, shifted), None => Some((state, increasing)) }
     }
 
     /// The detector whose handler is asked by the one of this filter.
@@ -267,9 +271,9 @@ impl View<'_> {
         let date = self.date.shifted(dt);
         let sky = Sky::new(date);
         if let Some(orbit) = self.whole {
-            let moved = orbit.shifted(dt);
+            let moved = orbit.later(dt);
             let at = moved.as_ref().map_or_else(|| { self.fail(); Place::NOWHERE }, Place::from);
-            return look(&View { sky: &sky, date, at, whole: moved.as_ref().filter(|o| o.is_more()), ..*self });
+            return look(&View { sky: &sky, date, at, whole: moved.as_ref().filter(|o| o.is_whole()), ..*self });
         }
         let orbit = self.at.orbit.map(|k| k.shifted(self.mu, dt));
         let moved = match orbit { Some(k) => Some(k.position_velocity(self.mu)), None => cartesian::shifted(self.at.p, self.at.v, self.mu, dt) };
