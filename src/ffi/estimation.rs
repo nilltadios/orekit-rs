@@ -23,16 +23,16 @@ use std::slice;
 pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, after: i32, deviations: f64, found: [i32; PARAMETERS], of: [i32; 2] }
 
 /// Scale of positions, the error allowed in a step, which parameters of the forces to find, by their numbers as in `partials`, and how many biases and [`PARAMETERS`] of the
-/// observations to find, with a first guess, the scale, and the least and the largest value of each. Then the manoeuvres.
+/// observations to find, with a reference, the scale, the least and the largest value of each, and how many times the scale the first guess is away from the reference. Then the manoeuvres.
 #[repr(C)]
-pub struct Wanted { scale: f64, tolerance: f64, known: usize, parameters: *const i32, count: usize, others: *const [f64; 4], maneuvers: usize, plan: *const Maneuver }
+pub struct Wanted { scale: f64, tolerance: f64, known: usize, parameters: *const i32, count: usize, others: *const [f64; 5], maneuvers: usize, plan: *const Maneuver }
 
 impl Wanted {
     /// The numbers of the observations to find.
     /// # Safety
     /// There must be as many as are counted.
     unsafe fn guesses(&self) -> Vec<Guess> {
-        unsafe { slice::from_raw_parts(self.others, self.count) }.iter().map(|&[value, scale, least, most]| Guess { limits: [least, most], ..Guess::new(value, scale) }).collect()
+        unsafe { slice::from_raw_parts(self.others, self.count) }.iter().map(|&[value, scale, least, most, start]| Guess { value, scale, limits: [least, most], start }).collect()
     }
 }
 
@@ -68,6 +68,15 @@ impl Growing {
 }
 
 impl Observations {
+    /// Calls `run` with the observations of one satellite or two. `None` if something is unknown.
+    /// # Safety
+    /// The pointers must point to as many items as are counted.
+    pub(super) unsafe fn with<T>(&self, ellipsoid: Ellipsoid, mu: f64, satellites: usize, others: usize, run: impl FnOnce(&[Observation]) -> T) -> Option<T> {
+        let parts = unsafe { self.effects.parts() }?;
+        let around = unsafe { self.effects.all(&parts) }?;
+        Some(run(&unsafe { self.read(&around, satellites, others, ellipsoid, mu) }?))
+    }
+
     /// `None` for unknown measurements, or numbers beyond `satellites` and `others`.
     unsafe fn read<'a>(&self, all: &'a Around<'a>, satellites: usize, others: usize, ellipsoid: Ellipsoid, mu: f64) -> Option<Vec<Observation<'a>>> {
         let (items, observed) = unsafe { (slice::from_raw_parts(self.items, self.count), slice::from_raw_parts(self.observed, self.count)) };
@@ -76,7 +85,7 @@ impl Observations {
             let quantity = match o.direct {
                 0 => Quantity::FromStation(kind()?, m.observer(ellipsoid, &all.moves)),
                 1 => if let Kind::OneWay(kind) = kind()? { Quantity::FromSatellite(kind, m.sender(mu), ellipsoid) } else { return None },
-                2 => Quantity::Between(match kind()? { Kind::OneWay(OneWay::Range) => Link::Range { two_way: m.two_way() }, Kind::OneWay(kind) => Link::OneWay(kind), _ => return None }, m.clocks[1]),
+                2 => Quantity::Between(match kind()? { Kind::OneWay(OneWay::Range) => Link::Range { two_way: m.two_way() }, Kind::OneWay(kind) => Link::OneWay(kind), _ => return None }, m.clock(1)),
                 3 => Quantity::Position,
                 6 => Quantity::PositionVelocity,
                 _ => return None,
@@ -86,7 +95,7 @@ impl Observations {
             if bias.iter().chain(&found).flatten().any(|&i| i >= others) || !corrections.iter().all(|c| c.fits(others)) { return None; }
             let of = o.of.map(|k| k as usize);
             if of.iter().any(|&k| k >= satellites) || o.direct == 2 && of[0] == of[1] { return None; }
-            Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, of, clock: m.clocks[0], bias, found, corrections: Corrections { all: corrections, others: &[] }, outlier: outlier(o.deviations, o.after) })
+            Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, of, clock: m.clock(0), bias, found, corrections: Corrections { all: corrections, others: &[] }, outlier: outlier(o.deviations, o.after) })
         }).collect()
     }
 

@@ -132,7 +132,7 @@ pub(super) fn antennas(case: &Case, sort: Sort, own: &Antenna, other: &Antenna) 
     let station = |date: Epoch| (case.observer.at_rest_in_sky(case.earth, date), other);
     let (dates, two_way) = (passage.dates, matches!(case.kind, Kind::Range { two_way: true }));
     // Orekit corrects this date a second time for the clock
-    let arrival = case.observer.clock.correct(dates[1 + two_way as usize]);
+    let arrival = case.observer.clock.correct(dates[1 + two_way as usize])?;
     let (there, here) = (after(dates[two_way as usize])?, station(arrival));
     let down = longer([there, here])?;
     if two_way { return Some(0.5 * (longer([station(dates[0]), there])? + down)); }

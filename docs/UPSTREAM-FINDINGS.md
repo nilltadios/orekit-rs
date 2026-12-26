@@ -1569,6 +1569,15 @@ can still change all parameters with it, but it does not get changes itself: its
 model at the date, so a model gets them in the order of the whole list and not in its own. If names occur in several models in another order, the values are exchanged without a message: a polynomial with the parameters `a` = 1e-6 and `b` = 2e-6 after one
 with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients along time, whose usual names `span-drag coefficient-0` and so on are the same in all spans, where some of them are renamed or missing.
 
+NEW-1 and NEW-2 are about clocks whose terms are parameters: the port copies both.
+
+**NEW-1. The offset of a `ConstantClockModel` can be selected, but has no derivatives.** Its `toGradient` does not look at the indices that it gets, and returns a model with a constant. For an offset of 1 ms that is selected, the derivative of the bias by it is 0
+instead of 1. An orbit determination that looks for it gets a column of zeros, so a batch estimator ends with a singular problem, and an unscented filter, which has no derivatives, finds it. All such models name it `a0`, so those of all stations and satellites
+become one parameter in a `ParameterDriversList`.
+
+**NEW-2. A `PolynomialClockModel` with one term and no reference date works only without derivatives.** A model made from a single `ParameterDriver` that has no reference date gives that term in `getOffset`, whose comment says that a missing date is accepted there. `toGradient` works too, but `getOffset`
+of the field model that it returns ends in a `NullPointerException`. The constructor that takes numbers avoids this with an arbitrary date.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

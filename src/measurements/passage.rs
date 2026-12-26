@@ -38,7 +38,7 @@ impl Passage {
     }
 
     /// The satellite when it sent or returned the signal.
-    pub fn satellite(&self, given: &Satellite) -> Option<Satellite> {
+    pub fn satellite<'a>(&self, given: &Satellite<'a>) -> Option<Satellite<'a>> {
         let there = given.after(self.steps[0])?;
         if self.steps[1] == 0.0 { Some(there) } else { there.after(self.steps[1]) }
     }
@@ -47,7 +47,7 @@ impl Passage {
 /// The passage of the signal of a measurement at `date`, without derivatives.
 pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<Passage> {
     let measured = date;
-    let date = observer.clock.correct(date);
+    let date = observer.clock.correct(date)?;
     let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
     let place = |o: &Observer, d: Epoch| Some(o.at(earth, d).0);
     let after = |d: Epoch| d.since(satellite.date);
@@ -71,7 +71,7 @@ pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite:
         }
         // Orekit leaves the state where it is
         Kind::OneWay(_) => {
-            let arrival = satellite.clock.correct(measured);
+            let arrival = satellite.clock.correct(measured)?;
             let time = super::delay(satellite.straight(after(arrival)).0, arrival, 0.0, false, |d| place(observer, d))?;
             Some(Passage::new(0.0, [arrival.shifted(-time), arrival], false))
         }
@@ -83,7 +83,7 @@ pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite:
 }
 
 /// A measurement from a station, and where its signal was.
-pub(crate) struct Case<'a> { pub kind: &'a Kind<'a>, pub earth: &'a Earth, pub observer: &'a Observer<'a>, pub satellite: &'a Satellite, pub date: Epoch, pub passage: &'a Passage,
+pub(crate) struct Case<'a> { pub kind: &'a Kind<'a>, pub earth: &'a Earth, pub observer: &'a Observer<'a>, pub satellite: &'a Satellite<'a>, pub date: Epoch, pub passage: &'a Passage,
     /// See [`super::Corrections`].
     pub others: &'a [f64] }
 

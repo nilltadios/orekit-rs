@@ -5259,6 +5259,21 @@ public final class UpstreamFindings {
         System.out.println("F378 a model with the parameters a = 1e-6 and b = 2e-6, after one with b and a: it gets " + Arrays.toString(spans.extractParameters(spans.getParameters(), t0)) + " for them");
     }
 
+    private static void clockParameters() {
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        var at = new org.orekit.time.FieldAbsoluteDate<>(org.hipparchus.analysis.differentiation.GradientField.getField(1), date);
+        var constant = new org.orekit.time.clocks.ConstantClockModel(1e-3);
+        var a0 = constant.getParametersDrivers().getFirst();
+        a0.setSelected(true);
+        System.out.println("NEW-1 derivative of a constant clock offset by its parameter " + a0.getName() + ": " + constant.toGradient(1, Map.of(a0.getName(), 0)).getOffset(at).getBias().getPartialDerivative(0));
+        var bias = new ParameterDriver("x-clock-bias", 0, 1, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, TimeInterval.UNLIMITED);
+        bias.setValue(1e-3);
+        var polynomial = new org.orekit.time.clocks.PolynomialClockModel(bias);
+        String result;
+        try { result = String.valueOf(polynomial.toGradient(1, Map.of()).getOffset(at).getBias().getValue()); } catch (NullPointerException e) { result = e.getClass().getSimpleName(); }
+        System.out.println("NEW-2 one term without a reference date: bias " + polynomial.getOffset(date).getBias() + ", with derivatives " + result);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -5406,6 +5421,7 @@ public final class UpstreamFindings {
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         parameters();
+        clockParameters();
         // last, because they can leave threads running
         movingFrames();
         freeMotion();

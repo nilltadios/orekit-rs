@@ -6342,4 +6342,29 @@ try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
 try ParametersEstimation $m "d.set(d.value());" ""
 m=src/propagation/mod.rs
 try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some() }" "fn may_refuse(&self) -> bool { false }"
+# clocks whose terms are parameters, several thousand for the rare ones
+unset CASES
+CASES=3000
+m=src/clocks/named.rs
+try ClockParameters $m '1 => "-clock-drift"' '1 => "-clock-rate"'
+try ClockParameters $m 'format!("-clock-term-{term}")' 'format!("-clock-term-{}", term + 1)'
+try ClockParameters $m "1.0 / 1024.0" "1.0 / 1000.0"
+try ClockParameters $m '"a0", 0.0, SCALE, Driver::FREE' '"a0", 0.0, 1.0, Driver::FREE'
+try ClockParameters $m "SCALE, Driver::FREE).with(offset)" "SCALE, Driver::POSITIVE).with(offset)"
+try ClockParameters $m "found.filter(|_| self.varies)" "found"
+try ClockParameters $m "Clock::Constant(term(*id, false))" "Clock::Constant(term(*id, true))"
+try ClockParameters $m "if self.has_dates() && self.is_complete(at.date)" "if self.is_complete(at.date)"
+try ClockParameters $m "if self.has_dates() && self.is_complete(at.date)" "if self.has_dates()"
+try ClockParameters $m "reference.is_some() && !terms.is_empty()" "reference.is_some()"
+try ClockParameters $m "s.0 <= date)].last()" "s.0 < date)].last()"
+try ClockParameters $m "pair.iter().all(|c| c.is_complete(date))" "pair.iter().any(|c| c.is_complete(date))"
+try ClockParameters $m "reference.is_none() && terms.len() != 1" "reference.is_none() && terms.len() > 1"
+try ClockParameters $m "reference.unwrap_or(Epoch::J2000_TAI)" "reference.unwrap_or(Epoch::J2000)"
+try ClockParameters $m "first.strip_suffix(&term_suffix(0)).unwrap_or(first)" "first.strip_suffix(&term_suffix(0)).unwrap_or(\"\")"
+try ClockParameters $m "if term > 2 {" "if term > 3 {"
+try ClockParameters $m ".contains(&suffix));" ".ends_with(&suffix));"
+try ClockParameters $m "fit.next().filter(|_| fit.next().is_none())" "fit.next()"
+try ClockParameters $m "terms.first().and_then(|&id| all[id].reference_date)" "terms.last().and_then(|&id| all[id].reference_date)"
+try ClockParameters $m "terms.first().map(|&id| all[id].validity)" "terms.last().map(|&id| all[id].validity)"
+try ClockParameters $m "Some([a.max(c), b.min(d)])" "Some([a, b.min(d)])"
 exit $missed

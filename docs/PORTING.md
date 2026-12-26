@@ -145,6 +145,21 @@ What is left to move to `Driver`: the forces with single numbers (light, ECOM2, 
 joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
 limits.
 
+### Clocks and ambiguities as parameters
+
+What Orekit has in `time.clocks`, for the participants of `estimation.measurements` and in `estimation.measurements.gnss`, what the port had when this began, and where it goes. This is the plan of the work; the last column says how far it is.
+
+| Orekit | In the port before | Where it goes | State |
+| --- | --- | --- | --- |
+| `ConstantClockModel`, `PolynomialClockModel` (any number of terms), `AggregatedClockModel`, `ClocksSum`, `ClocksDifference`, `SampledClockModel` as providers of parameters | `clocks::Clock`: values and derivatives by the terms, which the caller numbers; no names | `clocks::Model`: the numbers of the parameters in `parameters::Drivers`; names, scales, the order of `getParametersDrivers`, `getParameterDriverTerm`; read as a `clocks::Clock<Term>` | done |
+| `AbstractParticipant`, `ObservableSatellite`, `GroundStation`, `EarthBasedStation`: the clock and the other parameters of a participant | `measurements::Clock` with three terms; `Observation::found` with their numbers | participants with names, which give the parameters in Orekit's order | done |
+| `MeasurementParticipant.getOffsetValue` and the like in `Range`, `RangeRate`, `AngularAzEl`, `AngularRaDec`, `TurnAroundRange`, `BistaticRange`, `BistaticRangeRate`, `TDOA`, `FDOA`, `Phase`, `OneWayGNSSRange`, `-RangeRate`, `-Phase`, `InterSatellitesRange`, `-Phase`, `-OneWayRangeRate` | all of them, for clocks with at most three terms that no two participants share | any clock model, with derivatives by number, one for each parameter however often it is used | done |
+| The modifiers that differentiate by the parameters of an observer | the same | the same | done |
+| `BatchLSEstimator`, `KalmanEstimator`, `UnscentedKalmanEstimator`: the parameters of the measurements, joined by name and sorted; reference dates that are missing | `estimation::Model::others`, numbered by the caller | the numbers from the names, with first guesses, reference dates and the values found | open |
+| `AmbiguityDriver`, `AmbiguityCache` | numbers of the observations | `gnss::ambiguity`: names, and the cache by emitter, receiver and wavelength | open |
+| `Phase`, `OneWayGNSSPhase`, `InterSatellitesPhase` with their driver | values and derivatives by a number | the same number from the name | open |
+| `AmbiguitySolver` | the solvers and acceptance tests that it uses (`gnss::ambiguity`) | fixes the parameters of an orbit determination by its covariance | open |
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
