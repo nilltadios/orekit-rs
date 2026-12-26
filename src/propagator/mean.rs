@@ -1,7 +1,7 @@
 //! Propagation of mean elements (`DSSTPropagator`).
 use super::integrated::{state, Arrived, Dynamics, Integrated, Leg};
 use super::kept::Kept;
-use super::{Analytical, Error, State, World};
+use super::{Error, State, World};
 use crate::attitude::Law;
 use crate::dsst::{self, travel, Averaged, Kind, Way};
 use crate::frames::Tree;
@@ -36,8 +36,7 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
         let osculating = [self.given, self.wanted].map(|k| k == Kind::Osculating);
         let way = Way { forces: self.forces, averaged: &mut self.equations, from: from.date, target, steps: &self.steps, osculating, keep };
         let (t, last, all) = travel(way, from.orbit().ok_or(Error::Path)?, from.mass, &see, handler, watch)?;
-        let kept = all.map(|(r, short)| Analytical::kept(common.world, common.frame, common.law.clone(), Kept::new(from.date, t, target, about, r, short), &from.data)).transpose()?;
-        Ok((last, kept.map(|k| Box::new(k) as _)))
+        Ok((last, all.map(|(r, short)| Kept::new(from.date, t, target, about, r, short))))
     }
 
     fn arrived(&mut self) { self.given = self.wanted; }

@@ -1463,6 +1463,19 @@ since the list of detectors is then `Collections.emptyList()`, to which nothing 
 **NEW-7. A circular GLONASS almanac has no velocity at its own date.** For an eccentricity of 0 the initial state of `GLONASSAnalyticalPropagator` has a position but NaN for velocity and acceleration, since the derivative of a square root is taken at 0;
 one second later all numbers are fine. The port copies this, but refuses to let detectors look at such a state.
 
+**NEW-8. The ephemeris of a propagation takes numbers from a later initial state.** `getGeneratedEphemeris` of a propagator that integrates builds the ephemeris anew each time, with the additional data of the initial state of that moment.
+After a propagation from a state with a = 1, and then a new initial state with a = 2 and b = 3, the ephemeris of the first propagation gives a = 1 when it was asked for before the new state, and b = 3 as well when it is asked for after it.
+The same holds for the attitude law and the providers of additional data. The port copies this.
+
+**NEW-9. A propagator takes only one `AbstractStateModifier`.** Its name is the empty string and `addAdditionalDataProvider` refuses a name that is there already, so the second one fails with "name "" is already used for an additional
+state", unless it overrides `getName`. The port copies this.
+
+**NEW-10. A navigation satellite gets a change of its mass twice.** `GNSSPropagator.getMass` returns the mass of `getInitialState()`, which an `AbstractStateModifier` has changed already. With one that takes 0.9 of the mass, a satellite of
+1000 kg has 900 kg in its initial state and 810 kg after a propagation; all other propagators give 900 kg. The port copies this.
+
+**NEW-11. The initial state of an `Ephemeris` lacks the additional data of its providers.** `Ephemeris.getInitialState` does not call `updateAdditionalData`, as all other propagators do. With a provider of "a", `propagate` to the first date gives a
+state with "a" and `getInitialState` one without it. The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

@@ -38,6 +38,7 @@ mod integrated;
 mod joined;
 mod kept;
 mod mean;
+mod provided;
 mod state;
 mod steps;
 pub use events::{Answer, Event, EventHandler, Events};
@@ -48,6 +49,7 @@ pub use integrated::{Arrived, Coasting, Dynamics, Integrated, Leg, Numerical};
 pub use joined::{Adapted, Effect, Joined};
 pub use kept::{Kept, Limited, Listed};
 pub use mean::Averaging;
+pub use provided::{Computed, Provided, Provider};
 pub use state::{Numbers, Path, State};
 pub(crate) use steps::Once;
 pub use steps::{Each, Every, FixedStepHandler, Handlers, Recorder, Step, StepHandler, Ticket};
@@ -88,6 +90,13 @@ pub trait Propagator<'a>: Send {
     fn reset(&mut self, state: &State) -> Result<(), Error>;
     /// Where the next propagation starts if nothing else is said: the end of the last one.
     fn start(&self) -> Option<Epoch>;
+    /// What it computes for each of its states, in the order in which that came.
+    fn provided(&self) -> &[Provided<'a>];
+    /// Computes something more for each state from now on, under a name that is not used yet. A propagator that integrates takes only numbers: a change of its states would also change what its forces
+    /// see in Orekit, and here they do not look at whole states.
+    fn provide(&mut self, new: Provided<'a>) -> Result<(), Error>;
+    /// Computes what has this name no longer.
+    fn withdraw(&mut self, name: &str);
     /// Goes from one date to another, forward or backward, with company, and gives the state at the end.
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error>;
     /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does; the initial state and the start stay. Only propagators by formula can do that.
@@ -139,6 +148,10 @@ pub enum Error {
     Frame(FrameError),
     /// The wrong kind of path: an orbit where there is no central body, or none where there is one.
     Path,
+    /// Something else is computed under this name.
+    Name(String),
+    /// A propagator that integrates cannot change its states on the way.
+    Change,
     /// The integration did not come to its end.
     Integration(Failure),
     /// A mass that is not above zero.
@@ -166,6 +179,8 @@ impl fmt::Display for Error {
             Self::OtherFrame(name) => write!(f, "the state is not in the frame {name} of the propagator"),
             Self::Frame(why) => why.fmt(f),
             Self::Path => write!(f, "an orbit is needed where there is a central body, and none where there is none"),
+            Self::Name(name) => write!(f, "name \"{name}\" is already used for an additional state"),
+            Self::Change => write!(f, "the states of an integration cannot be changed on the way"),
             Self::Integration(why) => write!(f, "the integration failed: {why:?}"),
             Self::Mass(mass) => write!(f, "the mass of the spacecraft is not positive: {mass} kg"),
             Self::Detector(why) => f.write_str(why),

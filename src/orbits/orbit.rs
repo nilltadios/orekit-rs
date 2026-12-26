@@ -54,7 +54,7 @@ pub(super) fn is_forced(p: Vector3, a: Vector3, mu: f64) -> bool {
 }
 
 /// Whether the satellite moves straight up or down or stands still, for which Orekit has no elements.
-fn is_fall(p: Vector3, v: Vector3) -> bool { p.cross(v).norm_sq() == 0.0 }
+pub(crate) fn is_fall(p: Vector3, v: Vector3) -> bool { p.cross(v).norm_sq() == 0.0 }
 
 impl Variables {
     /// The kind of angle; elements only.

@@ -1,7 +1,7 @@
 //! Propagators that integrate: the counterpart of `AbstractIntegratedPropagator`.
 use super::common::Common;
 use super::kept::{path, Kept};
-use super::{Along, Analytical, Bounded, Error, Path, Propagator, State, StepHandler, Watch, World};
+use super::{Along, Analytical, Bounded, Error, Path, Propagator, Provided, State, StepHandler, Watch, World};
 use crate::attitude::{Attitude, Guidance, Law, Motion};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Fleet, Scene};
@@ -17,7 +17,7 @@ pub struct Leg<'x, 'a, 'h> { pub(super) common: &'x Common<'a>, pub from: State,
     pub ahead: bool }
 
 /// Where a [`Leg`] ended, and all of it if that is wanted.
-pub type Arrived<'a> = (State, Option<Box<dyn Bounded<'a> + 'a>>);
+pub type Arrived<'a> = (State, Option<Kept<'a>>);
 
 /// How a satellite moves under forces, for [`Integrated`].
 pub trait Dynamics<'a>: Send {
@@ -36,7 +36,7 @@ pub struct Integrated<'a, D> {
     dynamics: D,
     /// Whether propagations begin at the same initial state again and again (`setResetAtEnd(false)`).
     pub stays: bool,
-    kept: Option<Box<dyn Bounded<'a> + 'a>>,
+    kept: Option<Kept<'a>>,
 }
 
 impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
@@ -48,10 +48,10 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
     fn leg(&mut self, target: Epoch, along: Along, ahead: bool) -> Result<State, Error> {
         let Along { steps, events, keep } = along;
         self.common.begin();
-        let from = self.common.initial().ok_or(Error::NoState)?;
+        let from = self.common.initial()?;
         let changed = |s: &State| self.common.change(s);
         // for as long as the detectors are at work
-        let steps = match steps { Some(handler) => Some(handler as &mut dyn StepHandler), None => None };
+        let steps = steps.map(|handler| handler as &mut dyn StepHandler);
         let mut watch = events.map(|e| Watch::new(e.lent(), &self.common, &from, target > from.date)).transpose()?.map(|w| w.telling(&changed));
         if from.date == target {
             // the detectors hear only of the end
@@ -78,8 +78,11 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     fn frame(&self) -> Frame { self.common.frame }
     fn law(&self) -> &Law { &self.common.law }
     fn set_law(&mut self, law: Law) { self.common.law = law; }
-    fn initial(&self) -> Option<State> { self.common.initial() }
+    fn initial(&self) -> Option<State> { self.common.initial().ok() }
     fn start(&self) -> Option<Epoch> { self.common.start }
+    fn provided(&self) -> &[Provided<'a>] { &self.common.provided }
+    fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { if let Provided::Change(_) = new { Err(Error::Change) } else { self.common.provide(new) } }
+    fn withdraw(&mut self, name: &str) { self.common.provided.retain(|p| p.name() != name); }
 
     fn reset(&mut self, state: &State) -> Result<(), Error> {
         self.common.accepts(state)?;
@@ -90,7 +93,8 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
 
     /// First goes to the start, without company, and that is the initial state then. There is nothing to see if both dates are that of the initial state.
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> {
-        let first = self.common.initial.as_ref().ok_or(Error::NoState)?.date;
+        let first = self.common.initial()?.date;
+        self.common.announce(target)?;
         if [TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0) {
             self.common.begin();
             return Err(Error::Infinite);
@@ -106,7 +110,8 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         self.dynamics.told(self.common.world, end)
     }
 
-    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> { self.kept.as_ref().map(|k| k.copy()) }
+    /// As in Orekit, all but the way is that of the moment when this is asked: the law, what is computed, and also the numbers of the initial state, though that is another one than before the propagation (NEW-8).
+    fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> { Some(Box::new(Analytical::kept(&self.common, self.kept.clone()?, &self.common.initial().ok()?.data).ok()?)) }
 }
 
 /// The state that goes with what is integrated.
@@ -114,7 +119,9 @@ pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoc
     if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
     let path = path(about, y, slope).ok_or(Error::Model(date))?;
     let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => Motion::still(Rotation::IDENTITY) };
-    Ok(common.complete(State { mass_rate: slope[6], ..State::new(date, common.frame, path, attitude, y[6]) }))
+    let state = State { mass_rate: slope[6], ..State::new(date, common.frame, path, attitude, y[6]) };
+    // Orekit computes nothing more for detectors that say that they need no more
+    if turned == Turned::Whole { common.complete(state) } else { Ok(state) }
 }
 
 /// Goes along a leg by numerical integration.
@@ -124,8 +131,7 @@ fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, abo
     let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned| state(common, about, start.shifted(t), y, slope, turned);
     let (done, recording) = travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, show: &show, handler, watch, keep })?;
     let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole)?;
-    let kept = recording.map(|r| Analytical::kept(common.world, common.frame, common.law.clone(), Kept::new(start, done.t, target, about, r, None), &from.data)).transpose()?;
-    Ok((last, kept.map(|k| Box::new(k) as _)))
+    Ok((last, recording.map(|r| Kept::new(start, done.t, target, about, r, None))))
 }
 
 /// Numerical propagation about a central body (`NumericalPropagator`), with states in GCRF. The attraction of the central body is that of the forces, whatever orbits say. The attitude law

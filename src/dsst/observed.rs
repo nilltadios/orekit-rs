@@ -40,7 +40,12 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let done = {
         let mut course = Course::<7>::new(&mut motion, None, None, end >= 0.0);
         course.recording = keep.then(Recording::default);
-        let show = |t: f64, y: &State, slope: &State, turned: Turned| { let date = from.shifted(t); see(date, &of_kind(date, y), slope, turned) };
+        let show = |t: f64, y: &State, slope: &State, turned: Turned| {
+            let date = from.shifted(t);
+            // there must be a mean orbit too, also where a search goes far beyond a short step
+            if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }
+            see(date, &of_kind(date, y), slope, turned)
+        };
         accompany(course, &show, handler, watch, from, &y, end, Pace::Free(steps), |c| c.lost).and_then(|(done, mut course)| {
             let recording = course.recording.take();
             Ok((course.finish(done)?, recording))

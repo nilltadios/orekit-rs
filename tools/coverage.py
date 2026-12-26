@@ -39,7 +39,7 @@ estimation/measurements/generation: Generator=.9 AbstractScheduler=.8 Continuous
   AngularAzElBuilder=.8 AngularRaDecBuilder=.8 BistaticRangeBuilder=.8 BistaticRangeRateBuilder=.8 FDOABuilder=.8 InterSatellitesOneWayRangeRateBuilder=.8 InterSatellitesPhaseBuilder=.8 InterSatellitesRangeBuilder=.8 OneWayGNSSPhaseBuilder=.8 OneWayGNSSRangeBuilder=.8
   OneWayGNSSRangeRateBuilder=.8 PositionBuilder=.8 PVBuilder=.8 RangeBuilder=.8 RangeRateBuilder=.8 TDOABuilder=.8 TurnAroundRangeBuilder=.8
 time: FixedStepSelector BurstSelector
-propagation: PropagatorsParallelizer=.4 AbstractPropagator=.7 SpacecraftState=.7
+propagation: PropagatorsParallelizer=.4 AbstractPropagator=.8 AdditionalDataProvider AbstractStateModifier SpacecraftState=.7
 propagation/sampling: StepHandlerMultiplexer OrekitStepNormalizer PropagationStepRecorder
 estimation/leastsquares: BatchLSEstimator=.6 AbstractBatchLSModel=.8 BatchLSModel=.8 DSSTBatchLSModel=.9 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.8 RangeRateModifierUtil=.8

@@ -5583,7 +5583,7 @@ unset CASES
 FORMULA="1200 0 KEPLER,BROUWER,ECKSTEIN,TLE,NAVIGATION,SBAS,GLONASS,INTELSAT" STORED="1200 0 STORED,ADAPTED" CASES=$FORMULA
 m=src/propagator/common.rs
 try Propagator $m "self.start = Some(state.date);" ""
-try Propagator $m "self.initial.clone().map(|s| self.complete(s))" "self.initial.clone()"
+try Propagator $m "self.complete(self.initial.clone().ok_or(Error::NoState)?)" "self.initial.clone().ok_or(Error::NoState)"
 try Propagator $m "        kept.clear();" ""
 try Propagator $m "path: &there })?, Tree::GCRF, frame, now)" "path: &there })?, Tree::GCRF, Tree::GCRF, now)"
 m=src/propagator/formula.rs
@@ -5736,7 +5736,7 @@ unset CASES
 WAY="200 0 KEPLER,ECKSTEIN_HECHLER,TLE,ADAPTED,NAVIGATION" STEP="300 0 NUMERICAL,FREE,MEAN,INTEGRATED"
 CASES=$WAY
 m=src/propagator/formula.rs
-try PropagatorEvent $m "        watch.begin(&first, target)?;" ""
+try PropagatorEvent $m "        watch.begin(&first, target)?;" "        watch.begin(&first, first.date)?;"
 try PropagatorEvent $m "{ handler.begin(&first, target)?; }" "{ handler.begin(&first, first.date)?; }"
 try PropagatorEvent $m "watch.look.events().map(|e| EventState::new(e, forward, first.date))" "watch.look.events().map(|e| EventState::new(e, true, first.date))"
 try PropagatorEvent $m "let gone = if begun { Ok(()) } else {" "let gone = {"
@@ -5753,15 +5753,16 @@ try PropagatorEvent $m "            watch.finish(&end)?;" ""
 try PropagatorEvent $m "self.watch.look.interval(event) { return Some(constant); }" "self.watch.look.interval(event) { return Some(constant / 2.0); }"
 try PropagatorEvent $m "ends: [&self.from, &here]" "ends: [&here, &here]"
 try PropagatorEvent $m "        self.from = here;" ""
-try PropagatorEvent $m "if self.bare { self.changed.push((after, state.clone())); return Ok(()); }" "if self.bare { return Ok(()); }"
-try PropagatorEvent $m "if self.bare { self.changed.push((after, state.clone())); return Ok(()); }" ""
+try PropagatorEvent $m "            self.changed.push((after, state.clone()));" ""
+try PropagatorEvent $m "            self.changed.push((after, state.clone()));
+            return Ok(());" "            self.changed.push((after, state.clone()));"
 try PropagatorEvent $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Nothing } else { After::Numbers }"
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Start } else { After::Nothing }"
 m=src/propagator/joined.rs
 try PropagatorEvent $m "lock(&self.reference).reset_from(state, forward).map(|()| After::Nothing)" "Ok(After::Nothing)"
 m=src/propagator/events.rs
-try PropagatorEvent $m "        self.look.begin(first);" ""
+try PropagatorEvent $m "self.look.broken().map_or(Ok(()), |date| Err(Error::Event(date)))" "Ok(())"
 try PropagatorEvent $m "Answer::Change(Effect::Restart) => None," "Answer::Change(Effect::Restart) => Some(told.clone()),"
 try PropagatorEvent $m "if let Effect::Add { .. } = effect { &told } else { state }" "state"
 try PropagatorEvent $m "if let Effect::Add { .. } = effect { &told } else { state }" "&told"
@@ -5772,6 +5773,7 @@ try PropagatorEvent $m "whole: orbit.filter(|o| o.is_whole())," "whole: None,"
 try PropagatorEvent $m "turned: Some(s.attitude.rotation)" "turned: None"
 try PropagatorEvent $m "threshold: d.threshold, max_calls" "threshold: 2.0 * d.threshold, max_calls"
 try PropagatorEvent $m "fn restart(&mut self) { for l in &mut self.live { l.restart(); } }" "fn restart(&mut self) { }"
+try PropagatorEvent src/events/live.rs "let moved = orbit.later(dt);" "let moved = orbit.shifted(dt);"
 try PropagatorEvent $m "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward)" "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, true)"
 try PropagatorEvent $m "self.detectors[k].interval.at(view, self.forward)" "self.detectors[k].interval.at(view, true)"
 CASES=$STEP
@@ -5786,6 +5788,8 @@ try PropagatorEvent $m "if let Some(watch) = &mut watch { watch.finish(&from)?; 
 try PropagatorEvent $m "let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));" "let heard: Result<(), Error> = Ok(());"
 m=src/propagation/observed.rs
 try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }" ""
+try PropagatorEvent $m "if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" ""
+try PropagatorEvent $m "&& !slope.iter().any(|x| x.is_nan())" ""
 try PropagatorEvent $m "        self.inner.noted(event.t);" ""
 try PropagatorEvent $m "        self.new = new;" "        drop(new);"
 try PropagatorEvent $m "        self.slope = slope();" "        self.slope = [0.0; N];"
@@ -5808,5 +5812,54 @@ try PropagatorEvent $m "{ r.cut(); }
         self.lost |="
 m=src/propagation/ode.rs
 try PropagatorEvent $m "if stop || !restarted && (t - end).abs() < ulp {" "if stop || (t - end).abs() < ulp {"
+unset CASES
+# rare starts and searches
+CASES="150 1 STORED"
+try PropagatorEvent src/events/scene.rs "            (_, None) if is_fall(p, v) => None," ""
+try PropagatorEvent src/propagator/formula.rs "failed.or_else(|| watch.look.broken().map(Error::Event))" "failed"
+CASES="40 1 MEAN"
+try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
+unset CASES
+# numbers that are computed for each state
+CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
+m=src/propagator/provided.rs
+try PropagatorData $m "if p.waits(&state) => waiting.push(*one)," "if p.waits(&state) => (),"
+try PropagatorData $m "if p.waits(&state) =>" "if false && p.waits(&state) =>"
+try PropagatorData $m "if waiting.len() == left.len() { break; }" "if waiting.len() == left.len() { return Err(Error::NoState); }"
+try PropagatorData $m "        left = waiting;" "        break;"
+try PropagatorData $m "state = change(state)?," "_ = change(state.clone())?,"
+try PropagatorData $m "Self::Change(_) => \"\"" "Self::Change(_) => \"change\""
+try PropagatorData $m "self.iter().filter(|(name, _)| !all.iter().any(|p| p.name() == &***name))" "self.iter().filter(|_| all.len() < 1000)"
+m=src/propagator/common.rs
+try PropagatorData $m "if self.provided.iter().any(|p| p.name() == new.name()) { return Err(Error::Name(new.name().into())); }" ""
+try PropagatorData $m "Provided::Numbers(p) => p.begin(first, target)," "Provided::Numbers(p) => p.begin(first, first.date),"
+try PropagatorData $m "provided: self.provided.clone(), ..Self" "..Self"
+try PropagatorData $m "        fill(&self.provided, state)" "        if self.provided.len() > 1 { state = fill(&self.provided[1..], state)?; } fill(&self.provided, state)"
+try PropagatorData $m "state.data.others(&self.provided).map(" "state.data.iter().map("
+m=src/propagator/formula.rs
+try PropagatorData $m "        self.common.announce(target)?;" ""
+try PropagatorData $m "data.others(&new.common.provided)" "data.iter()"
+try PropagatorData $m "&self.common.provided }" "&[] }"
+try PropagatorData $m "{ self.common.provided.retain(|p| p.name() != name); }" "{ _ = name; }"
+try PropagatorData $m "{ self.own.provided.retain(|p| p.name() != name); }" "{ _ = name; }"
+try PropagatorData $m "{ self.own.provide(new) }" "{ self.own.provide(new.clone())?; self.of.provide(new) }"
+m=src/propagator/integrated.rs
+try PropagatorData $m "        self.common.announce(target)?;" ""
+try PropagatorData $m "if turned == Turned::Whole { common.complete(state) } else { Ok(state) }" "Ok(state)"
+try PropagatorData src/propagation/observed.rs "if watch.computes { watch.look.sees_all(event) }" "if false { watch.look.sees_all(event) }"
+try PropagatorData src/propagator/kept.rs "Self::with(common.anew(None), kept, data)" "Self::with_numbers(common.world, common.frame, kept, common.law.clone(), data)"
+# what a former or a first initial state has to do with it
+m=src/propagator/formula.rs
+CASES="200 0 KEPLER"
+try PropagatorData $m "matches!(self.theory(), Theory::Kepler(_))" "false"
+CASES="150 0 NAVIGATION"
+try PropagatorData $m "matches!(self.theory(), Theory::Navigation(..))" "false"
+try PropagatorData $m "                _ = self.follow(after, state);
+" ""
+CASES="100 0 STORED"
+try PropagatorData $m "else if self.formula.starts_plain()" "else if false"
+try PropagatorData src/stored.rs "fn starts_plain(&self) -> bool { false }" "fn starts_plain(&self) -> bool { true }"
+CASES="300 0 STORED"
+try PropagatorData $m "_ if !self.formula.reaches(date) => return Err(Error::Outside(date))," ""
 unset CASES
 exit $missed

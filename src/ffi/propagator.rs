@@ -25,13 +25,14 @@ use crate::tle::Sgp4;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::slice;
+use std::sync::{Arc, Mutex};
 
 /// What happened. Handlers write to it too.
 #[derive(Clone, Default)]
-struct Log(Rc<RefCell<Vec<i64>>>);
+struct Log(Arc<Mutex<Vec<i64>>>);
 
 impl Log {
-    fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.borrow_mut().extend(all); }
+    fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
     fn mark(&self, what: i64) { self.put([what]); }
     fn numbers(&self, all: &[f64]) { self.put(all.iter().map(|x| x.to_bits() as i64)); }
     fn vectors(&self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
@@ -119,6 +120,33 @@ impl EventHandler for Listener {
         })
     }
     fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.state(end); Ok(()) }
+}
+
+/// Something computed for each state: numbers of several kinds, some of which wait for others or fail from a date on.
+struct Extra { log: Log, k: i64, what: i64, name: String, need: String, x: f64, from: Epoch }
+
+impl Provider for Extra {
+    fn name(&self) -> &str { &self.name }
+    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { self.log.mark(8000 + self.k); self.log.state(initial); self.log.date(target); Ok(()) }
+    fn waits(&self, s: &State) -> bool { match self.what { 1 => s.data.get(&self.need).is_none(), 4 => s.date <= self.from, _ => false } }
+    fn numbers(&self, s: &State) -> Result<Vec<f64>, Error> {
+        Ok(match self.what {
+            0 => vec![s.position().norm(), s.mass],
+            1 => s.data.get(&self.need).ok_or(Error::NoState)?.iter().map(|x| x * 2.0).collect(),
+            2 => s.attitude.to_array().to_vec(),
+            3 => if s.date > self.from { return Err(Error::Handler("enough".into())) } else { vec![self.x] },
+            _ => vec![s.velocity().norm()],
+        })
+    }
+}
+
+/// Changes the mass and the velocity of each state.
+fn changed(s: State, x: f64) -> Result<State, Error> {
+    let path = match s.path {
+        Path::Orbit(o) => Path::Orbit(Orbit::from_motion(Variables::Cartesian, o.position, o.velocity + Vector3::new(x, 0.0, 0.0), Vector3::ZERO, o.mu).ok_or(Error::Path)?),
+        free => free,
+    };
+    Ok(State { path, mass: s.mass * 0.9, ..s })
 }
 
 /// A recorder that can be looked at while handlers hold it.
@@ -242,8 +270,7 @@ impl<'a> Orders<'a> {
             match what {
                 0 | 1 => { let x = self.c.double()?; if let Some(s) = &mut state { if what == 0 { s.mass = x; } else { s.mass_rate = x; } } }
                 2 | 3 => {
-                    let name = self.c.list(|c| u8::try_from(c.int()?).ok())?;
-                    let (name, values) = (String::from_utf8(name).ok()?, self.c.list(Reader::double)?);
+                    let (name, values) = (self.name()?, self.c.list(Reader::double)?);
                     if let Some(s) = &mut state { if what == 2 { s.data.put(name, values) } else { s.rates.put(name, values) } }
                 }
                 // another velocity
@@ -354,6 +381,14 @@ impl<'a> Orders<'a> {
         })
     }
 
+    fn provided(&mut self, log: &Log, k: i64) -> Option<Provided<'a>> {
+        let what = self.c.int()?;
+        let [name, need] = [self.name()?, self.name()?];
+        let (x, from) = (self.c.double()?, self.c.date()?);
+        Some(if what == 5 { Provided::Change(Arc::new(move |s| changed(s, x))) } else { Provided::numbers(Extra { log: log.clone(), k, what, name, need, x, from }) })
+    }
+    fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
+
     fn change(&mut self) -> Option<Change> {
         Some(match self.c.int()? {
             0 => Change::Every(self.c.list(Reader::double)?, self.c.int()?),
@@ -366,7 +401,7 @@ impl<'a> Orders<'a> {
 
     fn run(&mut self, log: &Log) -> Option<()> {
         let mut p = match self.propagator()? { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
-        let mut latest = None;
+        let (mut latest, mut extras) = (None, 0);
         let mut company = Company { log: log.clone(), ..Company::default() };
         while !self.c.at_end() {
             let order = self.c.int()?;
@@ -389,6 +424,9 @@ impl<'a> Orders<'a> {
                         None => log.mark(-1),
                     }
                 }
+                // something more for each state from now on, or less
+                12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); for one in p.provided() { log.put(one.name().bytes().map(i64::from)); } }
+                13 => p.withdraw(&self.name()?),
                 // keeps the way for that
                 9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); log.result(&r); latest = r.ok().or(latest); }
                 // with detectors, and perhaps a handler of steps
@@ -457,7 +495,7 @@ pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, eph
     let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
     let mut orders = Orders { c, world, frames: &tree.frames, ellipsoid, numerics: &numerics };
     if orders.run(&log).is_none() { return -1; }
-    let log = log.0.borrow();
+    let log = log.0.lock().unwrap();
     let n = log.len().min(room);
     unsafe { std::ptr::copy_nonoverlapping(log.as_ptr(), out, n); }
     log.len() as i64

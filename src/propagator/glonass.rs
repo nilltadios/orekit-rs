@@ -1,7 +1,7 @@
 //! Numerical propagation of a GLONASS satellite from its message (`GLONASSNumericalPropagator`).
 use super::integrated::{state, Arrived, Dynamics, Integrated, Leg};
 use super::kept::Kept;
-use super::{Analytical, Error, Path, Propagator, State, World};
+use super::{Error, Path, Propagator, State, World};
 use crate::attitude::{Law, Motion};
 use crate::frames::Frame;
 use crate::gnss::{glonass::{fixed, sent, Course, Settings, MU}, StateMessage};
@@ -38,8 +38,7 @@ impl<'a> Dynamics<'a> for FromMessage {
         let (done, course) = accompany(course, &show, handler, watch, start, &from.row(), end, Pace::Even(self.settings.step.abs()), |_| false)?;
         let done = done?;
         let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole)?;
-        let kept = course.recording.map(|r| Analytical::kept(common.world, common.frame, common.law.clone(), Kept::new(start, done.t, target, about, r, None), &from.data)).transpose()?;
-        Ok((last, kept.map(|k| Box::new(k) as _)))
+        Ok((last, course.recording.map(|r| Kept::new(start, done.t, target, about, r, None))))
     }
 
     fn told(&self, world: World<'a>, state: State) -> Result<State, Error> {

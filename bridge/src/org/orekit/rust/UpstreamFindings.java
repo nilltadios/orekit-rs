@@ -4802,6 +4802,33 @@ public final class UpstreamFindings {
         var circular = new org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagatorBuilder(almanac).build();
         System.out.println("NEW-7 a GLONASS almanac with eccentricity 0 at its date: position " + circular.getInitialState().getPosition() + ", velocity " + circular.getInitialState().getVelocity()
             + "; 1 s later: velocity " + circular.propagate(almanac.getDate().shiftedBy(1)).getVelocity());
+        var kept = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
+        kept.setInitialState(new SpacecraftState(orbit).addAdditionalData("a", new double[] {1}));
+        var generator = kept.getEphemerisGenerator();
+        kept.propagate(end);
+        java.util.function.Supplier<String> numbers = () -> generator.getGeneratedEphemeris().propagate(start.shiftedBy(10)).getAdditionalDataValues().getData().stream().map(e -> e.getKey() + " = " + ((double[]) e.getValue())[0]).toList().toString();
+        String early = numbers.get();
+        kept.resetInitialState(new SpacecraftState(orbit).addAdditionalData("a", new double[] {2}).addAdditionalData("b", new double[] {3}));
+        System.out.println("NEW-8 numbers in an ephemeris of a propagation with a = 1: " + early + "; asked for after another initial state: " + numbers.get());
+        var modified = new KeplerianPropagator(orbit);
+        java.util.function.Supplier<org.orekit.propagation.AbstractStateModifier> modifier = () -> new org.orekit.propagation.AbstractStateModifier() { @Override public SpacecraftState change(SpacecraftState s) { return s; } };
+        modified.addAdditionalDataProvider(modifier.get());
+        try { modified.addAdditionalDataProvider(modifier.get()); result = "taken"; } catch (org.orekit.errors.OrekitException e) { result = e.getMessage(); }
+        System.out.println("NEW-9 a second AbstractStateModifier: " + result);
+        java.util.function.Supplier<org.orekit.propagation.AbstractStateModifier> lighter = () -> new org.orekit.propagation.AbstractStateModifier() { @Override public SpacecraftState change(SpacecraftState s) { return s.withMass(0.9 * s.getMass()); } };
+        var toe = new GNSSDate(2300, 0.0, SatelliteSystem.GPS);
+        var gps = new GPSAlmanac(DataContext.getDefault().getTimeScales(), 1, toe, new KeplerianOrbit(26.56e6, 0.01, 0.96, 0.5, 1, 0.3, PositionAngleType.MEAN, orbit.getFrame(), toe.getDate(), 3.986005e14), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "SEM", 1, 0, 0, 0);
+        var navigation = new GNSSPropagator<>(gps, orbit.getFrame(), FramesFactory.getITRF(IERSConventions.IERS_2010, true), FrameAlignedProvider.of(orbit.getFrame()), 1000);
+        for (org.orekit.propagation.AbstractPropagator one : java.util.List.of(new KeplerianPropagator(orbit), navigation)) {
+            one.addAdditionalDataProvider(lighter.get());
+            System.out.println("NEW-10 " + one.getClass().getSimpleName() + " of 1000 kg with 0.9 of its mass: " + one.getInitialState().getMass() + " kg at first, " + one.propagate(one.getInitialState().getDate().shiftedBy(60)).getMass() + " kg later");
+        }
+        var stored = new org.orekit.propagation.analytical.Ephemeris(java.util.stream.IntStream.range(0, 5).mapToObj(k -> new SpacecraftState(orbit.shiftedBy(60 * k))).toList(), 2);
+        stored.addAdditionalDataProvider(new org.orekit.propagation.AdditionalDataProvider<double[]>() {
+            @Override public String getName() { return "a"; }
+            @Override public double[] getAdditionalData(SpacecraftState s) { return new double[] {1}; }
+        });
+        System.out.println("NEW-11 \"a\" in the initial state of an Ephemeris: " + stored.getInitialState().hasAdditionalData("a") + ", in the state at the same date: " + stored.propagate(start).hasAdditionalData("a"));
     }
 
     public static void main(String[] args) throws Exception {

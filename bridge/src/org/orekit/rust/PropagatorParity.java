@@ -107,6 +107,9 @@ public final class PropagatorParity {
         final Log log = new Log();
         /** Whether Orekit gave up only because it could not compute the rate of an attitude that it does not need; what comes then cannot be compared. */
         boolean stopped;
+        /** Whether numbers are computed on the way, and by how many. */
+        boolean data;
+        int extras;
         Propagator p;
         SpacecraftState latest;
         Frame frame;
@@ -128,7 +131,10 @@ public final class PropagatorParity {
         void add(String what, long[] orders, Runnable run) { story.add(what); code.add(orders); java.add(run); }
 
         /** Orekit's exceptions are the errors of the port. */
-        boolean stateless() { return p instanceof AbstractIntegratedPropagator && p.getInitialState() == null; }
+        boolean stateless() {
+            // what is computed cannot begin then
+            try { return p instanceof AbstractIntegratedPropagator && p.getInitialState() == null; } catch (NullPointerException e) { return true; }
+        }
 
         /** Calls that failed, and events that handlers heard of. */
         long refused, events;
@@ -138,15 +144,15 @@ public final class PropagatorParity {
                 // without an initial state Orekit fails somewhere
                 if (e instanceof NullPointerException && !stateless()) throw e;
                 // what handlers saw stays
-                if (number != 8 && number != 11) log.all.cut(before);
+                if (number != 8 && number != 11 && !data) log.all.cut(before);
                 log.mark(-1);
                 refused++;
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // a navigation satellite gets its new elements with a law of derivatives, whose attitude nobody sees
                 boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."));
                 // the same for a law that ends inside of a step that is not taken
-                stopped |= unneeded && (law || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
-                if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) if (t.getClassName().startsWith("org.orekit")) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
+                stopped |= unneeded && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
+                if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
         }
 
@@ -171,11 +177,16 @@ public final class PropagatorParity {
                 @Override public void handleStep(OrekitStepInterpolator i) { if (++steps[0] > 100_000) throw new ManeuverParity.Endless(); }
             };
         }
+        /** Whether there is a way from the initial state to a date. */
+        boolean moves(AbsoluteDate target) {
+            // what is computed for that state may fail, and then the propagation does too
+            try { return p.getInitialState() != null && !p.getInitialState().getDate().equals(target); } catch (OrekitException | NullPointerException e) { return !stateless(); }
+        }
         /** One that keeps the way. */
         void keep(AbsoluteDate target) {
             order("keeping the way to " + target, 9, RustEvents.code(target), () -> {
                 EphemerisGenerator[] g = {null};
-                boolean moves = !(p.getInitialState() == null || p.getInitialState().getDate().equals(target));
+                boolean moves = moves(target);
                 went(forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); }));
                 if (moves) way = g[0];
             });
@@ -187,6 +198,7 @@ public final class PropagatorParity {
                 SpacecraftState s;
                 // the port has none where Orekit fails to make one
                 try { s = p.getInitialState(); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { s = null; }
+                catch (NullPointerException e) { if (!stateless()) throw e; s = null; }
                 if (s == null) log.mark(0); else went(s);
             });
         }
@@ -235,6 +247,7 @@ public final class PropagatorParity {
         /** Runs both sides; the first difference, or null. */
         String compare(Count n) {
             int done = 0;
+            long before = System.nanoTime();
             for (Runnable x : java) {
                 from.add(log.all.size());
                 x.run();
@@ -242,14 +255,19 @@ public final class PropagatorParity {
                 done++;
                 if (p == null) break;
             }
-            long[] want = log.all.array(), got = world.rust(LongStream.concat(Arrays.stream(header), code.stream().limit(done).flatMapToLong(Arrays::stream)).toArray());
+            long orekit = System.nanoTime() - before;
+            long[] want = log.all.array(), orders = LongStream.concat(Arrays.stream(header), code.stream().limit(done).flatMapToLong(Arrays::stream)).toArray();
+            before = System.nanoTime();
+            long[] got = world.rust(orders);
+            long rust = System.nanoTime() - before;
+            synchronized (n) { n.calls += done; n.orekit += orekit; n.rust += rust; }
             synchronized (n) { n.values += want.length; n.cases++; if (stopped) n.stopped++; n.refused += refused; n.events += events; }
             if (got == null) return "Rust does not understand the orders";
             for (int i = 0; i < Math.max(want.length, got.length); i++) {
                 if (i < want.length && i < got.length && (want[i] == got[i] || Double.isNaN(Double.longBitsToDouble(want[i])) && Double.isNaN(Double.longBitsToDouble(got[i])))) continue;
                 int k = 0;
                 while (k + 1 < from.size() && from.get(k + 1) <= i) k++;
-                if (EventParity.ONE >= 0) for (int j = from.get(k); j < Math.max(want.length, got.length) && j < from.get(k) + 45; j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
+                if (EventParity.ONE >= 0) for (int j = Math.max(from.get(k), i - 60); j < Math.max(want.length, got.length) && j < i + 45; j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
                 return story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
             }
             return null;
@@ -261,7 +279,7 @@ public final class PropagatorParity {
     /** Another state for a propagator: made from the latest one, or new. */
     record Start(String what, long[] code, UnaryOperator<SpacecraftState> java) { }
 
-    static final class Count { long long_, cases, values, events, refused, stopped, bad; String first; }
+    static final class Count { long long_, cases, values, events, refused, stopped, bad, calls, orekit, rust; String first; }
 
     /** Orbits as both sides make them. */
     record Made(long[] code, Orbit orbit) { }
@@ -696,8 +714,8 @@ public final class PropagatorParity {
         };
     }
 
-    /** What each case does: anything but the rest, handlers of steps, or detectors of events. */
-    enum Focus { CALLS, STEPS, EVENTS }
+    /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, or many propagations to measure the time. */
+    enum Focus { CALLS, STEPS, EVENTS, DATA, SPEED }
 
     static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, Focus focus, Count n) throws Exception {
         Script s = new Script(w, r, kind);
@@ -705,10 +723,13 @@ public final class PropagatorParity {
         try (Arena arena = Arena.ofConfined()) {
             AbsoluteDate at = make(s, kind, message, arena, open, i), last = at;
             double span = s.span;
-            int orders = r.nextInt(1, focus == Focus.CALLS ? 12 : 6), added[] = new int[1];
-            var hearing = focus == Focus.EVENTS ? new PropagatorEventParity.Hearing(s, arena, open) : null;
+            int orders = focus == Focus.SPEED ? kind.integrates() ? 3 : 2000 : r.nextInt(1, focus == Focus.CALLS || focus == Focus.DATA ? 12 : 6), added[] = new int[1];
+            s.data = focus == Focus.DATA;
+            var hearing = focus == Focus.EVENTS || s.data ? new PropagatorEventParity.Hearing(s, arena, open) : null;
             var company = new StepHandlerParity.Company(s.log);
-            for (int k = 0; k < orders; k++) switch (switch (focus) { case CALLS -> r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); }) {
+            for (int k = 0; k < orders; k++) switch (switch (focus) { case SPEED -> 0; case CALLS -> r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
+                case 20 -> PropagatorDataParity.provide(s, last, span);
+                case 21 -> PropagatorDataParity.withdraw(s);
                 case 19 -> {
                     AbsoluteDate from = hearing.met(last), to = r.nextInt(4) == 0 ? hearing.met(date(r, last, span)) : date(r, last, span);
                     if (r.nextInt(3) > 0) hearing.with(null, last, last = to); else hearing.with(from, from, last = to);
@@ -767,11 +788,15 @@ public final class PropagatorParity {
                     Count n = new Count();
                     // these come from one common source of random numbers
                     List<GNSSOrbitalElements<?>> messages = kind != Kind.NAVIGATION ? null : IntStream.range(0, cases).<GNSSOrbitalElements<?>>mapToObj(i -> GnssParity.random(i % 5, i % 3 == 0)).toList();
-                    IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1).parallel().forEach(i -> {
+                    IntStream all = IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1);
+                    (focus == Focus.SPEED ? all.sequential() : all.parallel()).forEach(i -> {
+                        // the first half is for the JVM to finish compiling
+                        if (focus == Focus.SPEED && i == cases / 2) n.calls = n.orekit = n.rust = 0;
                         try { one(w, kind, new SplittableRandom(1_000_003L * kind.ordinal() + i + 1_000_000_007L * series), messages == null ? null : messages.get(i), i, focus, n); }
                         catch (Exception | Error e) { synchronized (n) { if (n.bad++ == 0) { n.first = "case " + i + ": " + e; e.printStackTrace(); } } }
                     });
                     ForceParity.failures += n.bad;
+                    if (focus == Focus.SPEED) System.out.printf("%s: %.2f us for a call in Orekit, %.2f us in Rust, with all numbers of the state copied out in both%n", kind, 1e-3 * n.orekit / n.calls, 1e-3 * n.rust / n.calls);
                     System.out.printf("%-4s %s: %,d propagators, %,d values%s (%,d calls refused by both, %,d propagators only up to a failure of Orekit, %,d that take too long left out), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.events > 0 ? String.format(", %,d events", n.events) : "", n.refused, n.stopped, n.long_, n.bad,
                         n.bad == 0 ? "" : "  first: " + n.first + "\n");
                 }

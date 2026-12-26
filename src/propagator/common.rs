@@ -1,4 +1,5 @@
 //! What all propagators keep, as `AbstractPropagator` does.
+use super::provided::{fill, Provided};
 use super::{Error, Path, State, World};
 use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
@@ -19,13 +20,15 @@ pub(super) struct Common<'a> {
     /// Numbers that came with the initial state and that nothing computes: they stay as they are until an event changes them. As in Orekit they are taken at the
     /// start of a propagation, so that a new initial state shows its own only after the next one (finding NEW-2).
     kept: RefCell<Vec<(Arc<str>, Spans<Vec<f64>>)>>,
+    /// What is computed for each state.
+    pub provided: Vec<Provided<'a>>,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default() } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new() } }
 
-    /// The same frame and law from this state on, without the numbers that are kept.
-    pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, ..Self::new(self.world, self.frame, self.law.clone()) } }
+    /// The same frame, law and computed numbers from this state on, without the numbers that are kept.
+    pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), ..Self::new(self.world, self.frame, self.law.clone()) } }
 
     /// States must be in the frame of the propagator.
     pub fn accepts(&self, state: &State) -> Result<(), Error> { if state.frame == self.frame { Ok(()) } else { Err(Error::OtherFrame(self.world.tree.name(self.frame).into())) } }
@@ -36,13 +39,25 @@ impl<'a> Common<'a> {
     }
 
     /// The initial state with all numbers.
-    pub fn initial(&self) -> Option<State> { self.initial.clone().map(|s| self.complete(s)) }
+    pub fn initial(&self) -> Result<State, Error> { self.complete(self.initial.clone().ok_or(Error::NoState)?) }
+
+    /// Another name for something that is computed.
+    pub fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> {
+        if self.provided.iter().any(|p| p.name() == new.name()) { return Err(Error::Name(new.name().into())); }
+        self.provided.push(new);
+        Ok(())
+    }
+    /// Tells what is computed that a propagation begins.
+    pub fn announce(&self, target: Epoch) -> Result<(), Error> {
+        let first = self.initial.as_ref().ok_or(Error::NoState)?;
+        self.provided.iter().try_for_each(|p| match p { Provided::Numbers(p) => p.begin(first, target), Provided::Change(_) => Ok(()) })
+    }
 
     /// At the start of a propagation.
     pub fn begin(&mut self) {
         let kept = self.kept.get_mut();
         kept.clear();
-        if let Some(state) = &self.initial { kept.extend(state.data.iter().map(|(name, values)| (name.clone(), Spans::new(values.to_vec())))); }
+        if let Some(state) = &self.initial { kept.extend(state.data.others(&self.provided).map(|(name, values)| (name.clone(), Spans::new(values.to_vec())))); }
     }
 
     /// After an event: numbers that nothing computes have other values from there on, or before it. Orekit goes by the start of the propagator for that, which is that of the propagation after this one.
@@ -51,10 +66,10 @@ impl<'a> Common<'a> {
         for (name, values) in self.kept.borrow_mut().iter_mut() { if let Some(new) = state.data.get(name) { values.change(state.date, new.to_vec(), forward); } }
     }
 
-    /// Adds the numbers that nothing computes.
-    pub fn complete(&self, mut state: State) -> State {
+    /// Adds the numbers that nothing computes, and then those that are computed.
+    pub fn complete(&self, mut state: State) -> Result<State, Error> {
         for (name, values) in self.kept.borrow().iter() { state.data.put(name.clone(), values.at(state.date).clone()); }
-        state
+        fill(&self.provided, state)
     }
 
     /// The attitude for a path that the law gets by itself.

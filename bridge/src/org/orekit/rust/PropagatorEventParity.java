@@ -110,12 +110,14 @@ public final class PropagatorEventParity {
             });
             try {
                 EphemerisGenerator[] way = {null};
-                boolean moves = !(p.getInitialState() == null || p.getInitialState().getDate().equals(to) && (start == null || start.equals(to)));
+                boolean moves = s.moves(to) || start != null && !start.equals(to);
                 s.went(s.forget(() -> { if (keep) way[0] = p.getEphemerisGenerator(); return start == null ? p.propagate(to) : p.propagate(start, to); }));
                 if (moves) s.way = way[0];
             } catch (RuntimeException e) {
                 // in the search for a root it comes as the reason of another one
                 for (Throwable why = e; why != null; why = why.getCause()) if (why instanceof ManeuverParity.Endless endless) throw endless;
+                // the port has more patience with functions that stay 0
+                if (e.getMessage() != null && e.getMessage().endsWith("a search without end")) throw new ManeuverParity.Endless();
                 throw e;
             } finally {
                 p.clearEventsDetectors();

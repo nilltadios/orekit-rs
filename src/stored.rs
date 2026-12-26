@@ -36,6 +36,8 @@ pub trait Stored {
     fn covariance(&self, _date: Epoch) -> Option<Matrix6> { None }
     /// Whether a propagator can go to a date outside of the span, if there is a state at all.
     fn reaches(&self, _date: Epoch) -> bool { true }
+    /// Whether the initial state of a propagator with this lacks the numbers that it computes, as with Orekit's `Ephemeris` (NEW-11).
+    fn starts_plain(&self) -> bool { true }
 }
 
 /// States at some dates and how to interpolate between them.
@@ -109,6 +111,7 @@ impl Stored for Flight {
     fn span(&self) -> (Epoch, Epoch) { self.span }
 
     fn reaches(&self, date: Epoch) -> bool { self.recording.reaches(date.since(self.start)) }
+    fn starts_plain(&self) -> bool { false }
 
     /// Dates up to a second outside are extrapolated. At the date of an impulse, the state is the one before or after it,
     /// as in Orekit.

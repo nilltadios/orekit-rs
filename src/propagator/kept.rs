@@ -1,4 +1,5 @@
 //! Motion that is stored: what an integrated propagation leaves behind, tables, and several of them joined or corrected.
+use super::common::Common;
 use super::formula::{Analytical, Formula, Point};
 use super::{Bounded, Error, Path, World};
 use crate::attitude::{self, Law};
@@ -76,7 +77,7 @@ impl Formula for Kept<'_> {
 impl Limited for Kept<'_> { fn span(&self) -> [Epoch; 2] { self.span } }
 
 impl<'a> Analytical<'a, Kept<'a>> {
-    pub(super) fn kept(world: World<'a>, frame: Frame, law: Law, kept: Kept<'a>, data: &super::Numbers) -> Result<Self, Error> { Self::with_numbers(world, frame, kept, law, data) }
+    pub(super) fn kept(common: &Common<'a>, kept: Kept<'a>, data: &super::Numbers) -> Result<Self, Error> { Self::with(common.anew(None), kept, data) }
 }
 
 /// States from a table or anything else that is [`Stored`], as `Ephemeris` gives them: with its own attitudes until the propagator gets a law.
@@ -93,6 +94,7 @@ impl Formula for Listed {
     }
     fn reaches(&self, date: Epoch) -> bool { let (first, last) = self.table.span(); first <= date && date <= last || self.table.reaches(date) }
     fn turned(&mut self) { self.turns = false; }
+    fn starts_plain(&self) -> bool { self.table.starts_plain() }
 }
 
 impl Limited for Listed { fn span(&self) -> [Epoch; 2] { self.table.span().into() } }

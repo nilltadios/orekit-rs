@@ -12,7 +12,7 @@ use crate::ground::Station;
 use crate::magnetic::MagneticModels;
 use crate::math::lanes::Lanes;
 use crate::math::{Convention, Rotation, Vector3};
-use crate::orbits::{mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Orbit};
+use crate::orbits::{is_fall, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Orbit};
 use crate::propagation::{Seen, Variables};
 use crate::time::Epoch;
 use crate::tle::{self, ResonanceCursor, Sgp4};
@@ -493,6 +493,7 @@ impl<'a> View<'a> {
             return whole.convert(elements).and_then(|o| o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);
         }
         match (angle, orbit) {
+            (_, None) if is_fall(p, v) => None,
             (Angle::Anomaly, Some(k)) => Some(k.angle(kind)),
             (Angle::Anomaly, None) => Keplerian::from_cartesian_orbit(p, v, self.mu, kind).map(|k| k.angle(kind)),
             (Angle::Latitude, Some(k)) => Some(Circular::from_keplerian(&k, kind).angle(kind)),
