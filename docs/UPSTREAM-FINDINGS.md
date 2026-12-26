@@ -877,6 +877,13 @@ altitude of 20000 km, has 73.7 TECU with `NeQuickItu` instead of 10.7, and 48.1 
 **F309. NeQuick takes the ionosphere above the equator for a satellite straight above a receiver exactly at a pole.** `Ray` and `FieldRay` then use the zenith angle, 0, as the latitude of the point closest to the centre of the Earth, and `Segment` has all
 points of the ray there. At latitude 90 degrees, `NeQuickItu` gives 44.6 TECU and `NeQuickGalileo` 18.5; at 89.9999999 degrees these are 8.6 and 6.6 (at the south pole 44.6 and 18.5 instead of 12.7 and 5.0). The port copies this.
 
+**NEW-2. After a new state, a propagator reports the old additional data as its initial ones.** Data that no provider computes are copied from the initial state when a propagation starts (`AbstractPropagator.initializeAdditionalData`), and
+`getInitialState` writes that copy over what the state has. After a propagation from a state with n = 1 and `resetInitialState` with n = 2, `getInitialState()` gives n = 1 until the next propagation, which has n = 2. The port copies this.
+
+**NEW-4. An ephemeris may go on for ever where it is asked after its end.** `IntegratedEphemeris` allows dates up to 1 s outside. If the last step of the integration is not longer than the rounding of its time, as after a date detector that
+resets something 1e-13 s before the end of 1,000 s, `propagate` to 0.5 s after the end never returns: the state it gets has the date of the end each time, and the loop in `AbstractAnalyticalPropagator.propagate` waits for the target. The port
+gives an error there.
+
 ## Small or internal
 
 **F306. NeQuick has no derivatives for satellites right above the receiver.** The content is right, but its derivatives with respect to the place of the satellite are all NaN, with `NeQuickItu` and `NeQuickGalileo`: `FieldRay` takes the square root of
@@ -1439,6 +1446,16 @@ elements for the rest of the propagation, however long it is. A geostationary sa
 **F343. An impulse that ends a resonance with the Earth's rotation stops DSST with osculating elements.** With `DSSTTesseral` and a propagation of type OSCULATING, a geostationary satellite whose velocity an `ImpulseManeuver` changes by
 50 m/s ends in an `OrekitException` "sample for interpolation is empty" (degree and order 4). With 0 m/s it goes on, and so does the propagation of type MEAN with 50 m/s. The short-period terms from before the event (F342) hold the same
 list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients.
+
+**NEW-1. A handler of fixed steps gets the end as a step forward but not backward.** With steps of 100 s, `OrekitStepNormalizer` gives the states at 0, 100 and 200 s for a propagation over 200 s, and those at 0 and -100 s for one over -200 s;
+the last one is seen by `finish` alone. The comparison of dates is turned round with the direction, and so is the case that they are equal. The port copies this.
+
+**NEW-3. After a propagation that failed, new step handlers are started at once.** `StepHandlerMultiplexer` forgets the state of a propagation in `finish`, which is not called after an exception. A handler that is added later, when nothing
+propagates, gets an `init` with the start and the target of the failed propagation, and another one when the next one starts. In the port handlers belong to one propagation, so that there is nothing to forget; `Handlers` that saw a
+failure behave as in Orekit until they are used again.
+
+**NEW-5. The ephemeris of an ephemeris has no rate of the mass.** `getEphemerisGenerator` of an analytical propagator makes its states from an orbit and a mass. For the `IntegratedEphemeris` of a satellite whose engine burns 0.01 kg/s, the
+states have this rate, and those of the ephemeris made from it have 0. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

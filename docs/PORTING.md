@@ -60,19 +60,25 @@ have, and those functions stay as they are for whoever needs no more than states
 - **The world is borrowed** (`World<'a>`): the tree of frames, which of them is Earth-fixed, the Earth orientation and the ephemeris. It is a few references, copied into each propagator, so that thousands of satellites share one
   world, and it names what Orekit takes from its global data context.
 - **A propagator owns the rest**: the initial state, the attitude law (`attitude::Law`, plain data), the settings of the integrator, its forces (which borrow their fields and tables as before). So it can be moved, cloned and sent
-  to a thread (`Send`), and nothing it holds can change behind its back. The laws of an interface turn the states that come out; forces that need an attitude have the one that was given to them.
+  to a thread (`Send`), and nothing it holds can change behind its back. The law of the propagator turns the states that come out, and
+  also the satellite for the forces of a numerical propagation, instead of laws that come with these. Only the forces of motion without a central body keep attitudes of their own, which must agree with the law.
+- **A law is relative to the frame of the propagator**, except where it looks at the Earth (`Towards`, `Aligned`, also inside others): it then works in GCRF, and the attitude is turned. Orekit's laws ask for whatever frame they need.
 - **One small trait** (`Propagator<'a>`), which can be used as an object: a list of different propagators is a `Vec<Box<dyn Propagator<'a> + 'a>>`, and a function for all takes `&mut dyn Propagator`. What must be written for a new
-  propagator is `world`, `frame`, `law`, `set_law`, `initial`, `reset`, `start` and `run`; the rest follows from these. `'a` is how long the world lives.
-- **What happens on the way is lent to each call** (`Along`), not kept: handlers of steps are `&mut` for the time of one `run`, so the caller reads their results afterwards without shared ownership or locks. More
+  propagator is `world`, `frame`, `law`, `set_law`, `initial`, `reset`, `start`, `run` and `ephemeris`; the rest follows from these. `'a` is how long the world lives.
+- **What happens on the way is lent to each call** (`Along { steps, keep }`), not kept: handlers of steps are `&mut` for the time of one `run`, so the caller reads their results afterwards without shared ownership or locks. More
   kinds of company become more fields of `Along`, which has a default, and change no signature. Orekit's `StepHandlerMultiplexer` is `Handlers`, a handler made of others that can come and go also while a propagation runs.
 - **Errors come back** as `Result<_, Error>`, an enum with the date where there is one; Orekit throws there. Handlers return a `Result` too, so that `?` works in them and ends the propagation. After an error a propagator can be used
   again: as in Orekit, its initial state is the one before the call unless the error came after a reset.
+  A formula that gives something that is not a number is an error at once, where Orekit goes on and fails only when somebody asks for a position; so is a start at an infinite date, which Orekit's integrators walk towards.
 - **Steps are asked, not computed ahead** (`Step`): the state at its start, at its end or at a date inside is worked out when a handler wants it, since each needs an attitude and perhaps short-period terms.
 - **By formula** there is one loop (`Analytical<F>`) for every `Formula`, which says where the satellite is at a date and what a new state does to it: `analytical::flight::Flight` (two-body motion, Brouwer-Lyddane, Eckstein-Hechler,
   two-line elements, navigation satellites, with or without small effects), SBAS, GLONASS, Intelsat, and all that is stored, since Orekit's `Ephemeris` and `IntegratedEphemeris` are analytical propagators as well. `F` is a type
   parameter, so nothing inside is a dynamic call. For many satellites and dates, `states` is one call for each satellite, and `Flight::states`, `tle::propagate_grid` and the like need no interface at all.
-- **Integrated** ones hang into the integrator as a `Problem` around the `Problem` that is there (`Observed`), which hands each accepted step on, cut at the events. Without handlers it is not there, so that costs nothing.
-- **What a propagation leaves behind** is `ephemeris`: a propagator with a span of dates (`Bounded`) that owns its steps and borrows only the world. Orekit's is tied to the propagator that made it.
+- **Integrated** ones are one loop too (`Integrated<D>`) for every `Dynamics`: `Numerical`, `Coasting` (no central body), `Averaging` (mean elements) and `FromMessage` (numerical GLONASS). Such a one gets a `Leg`, from a state to a date, and
+  gives back where that ended. The loop has what they share: first to the start of the span, where impulses rest and detectors do not look, then to its end, and which state is the initial one then (`stays` is `setResetAtEnd(false)`).
+  Handlers hang into the integrator as a `Problem` around the `Problem` that is there (`Observed`), which hands each accepted step on, cut at the events. Without handlers and events it is not there, so that costs nothing.
+- **What a propagation leaves behind** is `ephemeris`: a propagator with a span of dates (`Bounded`) that owns its steps and borrows only the world. Orekit's is tied to the propagator that made it. Integrated propagators keep their steps only if `keep` says so.
+  Tables and flights of `stored` (`Listed`), several such propagators one after the other (`Joined`) and any propagator with small effects (`Adapted`) are formulas as well. Copies of a joined or adapted propagator share its parts, as in Orekit.
 
 How the four kinds fit, which is what the trait was checked against before it was built: two-line elements know their initial state from their own date, cannot take another orbit and are asked at any date in any order; numerical
 propagation goes from its initial state, moves it to the end, and may first have to go to the start of the span; mean elements do the same with an initial state that is osculating or mean and states that need the short-period

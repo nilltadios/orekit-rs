@@ -57,6 +57,8 @@ pub trait Formula: Send {
     fn start(&self) -> Epoch;
     /// The satellite at a date, in the frame of the propagator.
     fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut Self::Memory) -> Result<Point, Error>;
+    /// Whether a propagation can end at a date, if there is a state.
+    fn reaches(&self, _date: Epoch) -> bool { true }
     /// Starts anew from a state.
     fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Error::Fixed)) }
     /// The initial state, if that is somebody else's.
@@ -151,6 +153,8 @@ impl<'a, F: Formula> Analytical<'a, F> {
         Ok(self.common.complete(State { mass_rate: point.mass_rate, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) }))
     }
 
+    fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
+
     /// States at several dates, one after the other, without the calls through an interface and without a start.
     pub fn states(&self, dates: &[Epoch], mut each: impl FnMut(usize, Result<State, Error>)) { for (i, &date) in dates.iter().enumerate() { each(i, self.state(date)); } }
 }
@@ -191,10 +195,10 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         self.last[0] = start;
         let first = usable(self.state(start)?)?;
         let end = match along.steps {
-            None => self.state(target)?,
+            None => self.arrive(target)?,
             Some(handler) => {
                 handler.begin(&first, target)?;
-                let end = self.state(target)?;
+                let end = self.arrive(target)?;
                 handler.step(&Leg { by: self, ends: [&first, &end], forward: target >= start })?;
                 handler.finish(&end)?;
                 end

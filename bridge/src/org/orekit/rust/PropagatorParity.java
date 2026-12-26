@@ -141,7 +141,8 @@ public final class PropagatorParity {
                 boolean unneeded = kind == Kind.NAVIGATION && number == 3 || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // a navigation satellite gets its new elements with a law of derivatives, whose attitude nobody sees
                 boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."));
-                stopped |= unneeded && (law || e.getMessage().contains("is larger than the maximum"));
+                // the same for a law that ends inside of a step that is not taken
+                stopped |= unneeded && (law || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) if (t.getClassName().startsWith("org.orekit")) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
         }
@@ -207,6 +208,22 @@ public final class PropagatorParity {
                 BoundedPropagator b = (p instanceof AbstractIntegratedPropagator ? way : p.getEphemerisGenerator()).getGeneratedEphemeris();
                 log.date(b.getMinDate()); log.date(b.getMaxDate());
                 p = b;
+            });
+        }
+        /** The latest state seen in another frame, and a little later or earlier. */
+        void look(int f, double dt) {
+            order("look from " + f + " and " + dt + " s away", 10, RustEvents.code(f, dt), () -> {
+                if (latest == null) return;
+                Frame other = world.frames.get(f);
+                // attitudes of the port are relative to the frame of the state and have its date; Orekit's can differ by some 1e-11 s
+                SpacecraftState here = latest.withAttitude(new Attitude(latest.getDate(), latest.getFrame(), latest.getAttitude().withReferenceFrame(latest.getFrame()).getOrientation()));
+                PVCoordinates pv = here.getPVCoordinates(other);
+                log.vectors(pv.getPosition(), pv.getVelocity(), pv.getAcceleration());
+                log.numbers(RustGuidance.numbers(here.getAttitude().withReferenceFrame(other).getOrientation()));
+                SpacecraftState there;
+                // rates with fewer numbers than what they change
+                try { there = here.shiftedBy(dt); } catch (ArrayIndexOutOfBoundsException | OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { there = null; }
+                if (there == null) log.mark(-1); else { log.mark(1); log.state(there); }
             });
         }
         void reset(Start s) { order("reset " + s.what, 3, s.code, () -> { SpacecraftState x = s.java.apply(latest); if (x != null) { restart(x); log.mark(1); } }); }
@@ -609,6 +626,16 @@ public final class PropagatorParity {
         return new Piece<>(kind + " in " + frame + " with " + law.name(), RustEvents.code(kind, f, law.rust(), mass, RustEvents.code(rest)), java, at, r.nextInt(4) == 0 ? 1e6 : 2e4);
     }
 
+    /** A force whose detectors need no model of the magnetic field, which neither side has here. */
+    static ForceParity.Both force(String kind, SplittableRandom r, ForceParity.Around w) {
+        while (true) {
+            long seed = r.nextLong();
+            if (kind.startsWith("engine")) try { ForceParity.draw(kind, new SplittableRandom(seed), w).java().init(new SpacecraftState(w.orbit()), w.start()); }
+            catch (OrekitException e) { if (e.getSpecifier() == OrekitMessages.NO_IERS_UTC_TAI_HISTORY_DATA_LOADED) continue; }
+            return ForceParity.draw(kind, new SplittableRandom(seed), w);
+        }
+    }
+
     /** Numerical propagation with any forces and manoeuvres, before it has a state. */
     static AbsoluteDate integrated(Script s, Kind kind, Arena arena) {
         SplittableRandom r = s.r;
@@ -625,7 +652,7 @@ public final class PropagatorParity {
         List<ForceParity.Both> forces = new ArrayList<>();
         List<String> kinds = new ArrayList<>();
         for (int n = r.nextInt(3); n > 0; n--) kinds.add(ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())));
-        for (String k : kinds) forces.add(ForceParity.draw(k, r, new ForceParity.Around(o, at, length)));
+        for (String k : kinds) forces.add(force(k, r, new ForceParity.Around(o, at, length)));
         List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), at, length, null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
         GuidanceParity.Both law = GuidanceParity.law(r, at, length, s.frame);
         var settings = ForceParity.settings(w.planets, usual ? w.gravity : null, EventParity.MU).integrating(set, angle, false)
@@ -682,7 +709,7 @@ public final class PropagatorParity {
                 case 0, 1, 2, 3 -> { last = date(r, last, span); s.propagate(last); }
                 case 4, 5 -> { // Orekit goes on for ever from there in steps of the same length, or settles what the averaged forces do on the way until something fails
                     AbsoluteDate a = r.nextInt(30) == 0 && kind != Kind.INTEGRATED_GLONASS && kind != Kind.MEAN ? AbsoluteDate.PAST_INFINITY : date(r, at, span); last = date(r, a.isInfinite() ? at : a, span); s.propagate(a, last); }
-                case 6, 7 -> s.initial();
+                case 6, 7 -> { s.initial(); if (r.nextBoolean()) s.look(r.nextInt(4), r.nextInt(8) == 0 ? 0 : r.nextDouble(-600, 600)); }
                 case 8, 9 -> { s.reset(start(s, kind, date(r, last, span))); if (r.nextBoolean()) s.initial(); }
                 case 10 -> s.position(last = date(r, last, span), r.nextInt(4));
                 case 11 -> s.velocity(last = date(r, last, span), r.nextInt(4));

@@ -4744,6 +4744,56 @@ public final class UpstreamFindings {
         try { p.propagate(date.shiftedBy(-1e-10)); } catch (Observed e) { }
     }
 
+    /** What propagators of all kinds do with handlers of steps, additional data and dates after their end. */
+    static void propagators() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        Frame gcrf = FramesFactory.getGCRF();
+        var law = new org.orekit.attitudes.FrameAlignedProvider(gcrf);
+        KeplerianOrbit orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU);
+        for (int way : new int[] {200, -200}) {
+            List<Double> seen = new ArrayList<>();
+            var p = new KeplerianPropagator(orbit, law);
+            p.setStepHandler(100, s -> seen.add(s.getDate().durationFrom(start)));
+            p.propagate(start.shiftedBy(way));
+            System.out.println("NEW-1 steps of 100 s over " + way + " s: " + seen);
+        }
+        var p = new KeplerianPropagator(orbit, law);
+        p.resetInitialState(new SpacecraftState(orbit).addAdditionalData("n", 1.0));
+        p.propagate(start.shiftedBy(10));
+        p.resetInitialState(new SpacecraftState(orbit).addAdditionalData("n", 2.0));
+        System.out.println("NEW-2 after a new state with n = 2, the initial state has n = " + p.getInitialState().getAdditionalState("n")[0] + ", and the end of the next propagation n = " + p.propagate(start.shiftedBy(20)).getAdditionalState("n")[0]);
+        var failing = new KeplerianPropagator(orbit, law);
+        failing.getMultiplexer().add(i -> { throw new OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "the handler"); });
+        try { failing.propagate(start.shiftedBy(100)); } catch (OrekitException e) { }
+        failing.getMultiplexer().add(new org.orekit.propagation.sampling.OrekitStepHandler() {
+            @Override public void init(SpacecraftState s, AbsoluteDate target) { System.out.println("NEW-3 a handler added after a failed propagation starts at once, for the target at " + target.durationFrom(start) + " s"); }
+            @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator i) { }
+        });
+        AbsoluteDate end = start.shiftedBy(1000);
+        for (double before : new double[] {1e-13, 1e-9}) {
+            var n = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
+            n.setInitialState(new SpacecraftState(orbit));
+            n.addEventDetector(new DateDetector(end.shiftedBy(-before)).withThreshold(1e-14).withHandler(new org.orekit.propagation.events.handlers.ResetDerivativesOnEvent()));
+            var generator = n.getEphemerisGenerator();
+            n.propagate(end);
+            var ephemeris = generator.getGeneratedEphemeris();
+            int[] steps = {0};
+            ephemeris.getMultiplexer().add(i -> { if (++steps[0] == 100_000) throw new IllegalStateException(); });
+            String what;
+            try { what = "ends after " + ephemeris.propagate(end.shiftedBy(0.5)).getDate().durationFrom(start) + " s"; } catch (IllegalStateException e) { what = "has not ended after 100,000 steps"; }
+            System.out.println("NEW-4 an ephemeris with a last step of " + before + " s, asked 0.5 s after its end, " + what);
+        }
+        var burning = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
+        burning.setInitialState(new SpacecraftState(orbit));
+        double speed = 300 * Constants.G0_STANDARD_GRAVITY;
+        burning.addForceModel(new org.orekit.forces.maneuvers.ConstantThrustManeuver(start.shiftedBy(-10), 2000, 0.01 * speed, 300, Vector3D.PLUS_I));
+        var way = burning.getEphemerisGenerator();
+        burning.propagate(end);
+        var first = way.getGeneratedEphemeris();
+        double rate = first.propagate(start.shiftedBy(500)).getMassRate();
+        System.out.println("NEW-5 mass rate " + rate + " kg/s in an ephemeris, " + first.getEphemerisGenerator().getGeneratedEphemeris().propagate(start.shiftedBy(500)).getMassRate() + " kg/s in the one made from it");
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4859,6 +4909,7 @@ public final class UpstreamFindings {
         clockOfASatellite();
         geodeticTrajectories();
         segmentWithoutData();
+        propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

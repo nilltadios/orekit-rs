@@ -3,6 +3,7 @@ use crate::attitude::{self, Motion};
 use crate::frames::{Frame, FrameError, Tree};
 use crate::math::Vector3;
 use crate::orbits::Orbit;
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::sync::Arc;
 
@@ -81,10 +82,11 @@ impl State {
     /// Position, velocity and mass, as the functions for many satellites give them.
     pub fn row(&self) -> [f64; 7] { let (p, v) = (self.position(), self.velocity()); [p.x, p.y, p.z, v.x, v.y, v.z, self.mass] }
 
-    /// The state a little later or earlier, without any model: the counterpart of `shiftedBy`.
+    /// The state a little later or earlier, without any model: the counterpart of `shiftedBy`. `None` where numbers have more rates than there are of them.
     pub fn shifted(&self, dt: f64) -> Option<Self> {
         let path = match &self.path {
-            Path::Orbit(orbit) => Path::Orbit(orbit.shifted(dt)?),
+            // Orekit fails where it finds no anomaly of a hyperbola for its rate
+            Path::Orbit(orbit) => Path::Orbit(orbit.shifted(dt).filter(|o| !o.forced || !matches!(o.variables, Variables::Keplerian(_)) || o.values[0] >= 0.0 || o.values[5].is_finite())?),
             Path::Free(s) => Path::Free(attitude::State {
                 position: Vector3::combine([1.0, dt, 0.5 * dt * dt], [s.position, s.velocity, s.acceleration]),
                 velocity: Vector3::combine([1.0, dt], [s.velocity, s.acceleration]), ..*s
@@ -92,7 +94,9 @@ impl State {
         };
         let mut data = self.data.clone();
         for (name, values) in &mut data.0 {
-            for (x, rate) in values.iter_mut().zip(self.rates.get(name).unwrap_or_default()) { *x += dt * rate; }
+            let rates = self.rates.get(name).unwrap_or_default();
+            if rates.len() > values.len() { return None; }
+            for (x, rate) in values.iter_mut().zip(rates) { *x += dt * rate; }
         }
         Some(Self { date: self.date.shifted(dt), path, attitude: self.attitude.shifted(dt), mass: self.mass + dt * self.mass_rate, data, ..self.clone() })
     }

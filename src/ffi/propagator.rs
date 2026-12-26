@@ -363,6 +363,15 @@ impl<'a> Orders<'a> {
                 }
                 // keeps the way for that
                 9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); log.result(&r); latest = r.ok().or(latest); }
+                // looks at the latest state in another frame, and a little later or earlier
+                10 => {
+                    let (frame, dt) = (self.frame()?, self.c.double()?);
+                    let Some(s) = &latest else { continue };
+                    let Some(m) = s.motion_in(self.world.tree, frame) else { log.mark(-1); continue };
+                    log.vectors(&[m.position, m.velocity, m.acceleration]);
+                    log.numbers(&s.attitude_in(self.world.tree, frame).to_array());
+                    match s.shifted(dt) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
+                }
                 // with handlers, which stay for the next time
                 8 => {
                     let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
