@@ -6,10 +6,12 @@ use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::times::Times;
 use super::token::*;
+use crate::reading::Reading;
+use std::cell::Cell;
 use super::turn::{Kind as Sort, Layout, Motion, Order};
 use super::write::Writer;
 use super::Header;
-use crate::time::Epoch;
+use crate::time::{Epoch, TimeOffset};
 use std::borrow::Cow;
 
 /// An attitude parameter message. Orekit accepts more than one segment in XML.
@@ -21,7 +23,8 @@ pub struct Apm { pub header: Header, pub segments: Vec<Pose> }
 pub struct Pose {
     pub metadata: Block,
     pub comments: Vec<String>,
-    pub epoch: Epoch,
+    /// `None` only in a message read like Orekit that has no date.
+    pub epoch: Option<Epoch>,
     pub quaternion: Option<Block>,
     pub euler: Option<Block>,
     pub velocity: Option<Block>,
@@ -101,14 +104,19 @@ struct Reader<'u> {
 
 impl Apm {
     /// As in Orekit, angles that do not fit to the sequence of rotations are left out, and a segment has the manoeuvres of
-    /// those before it, and their date if it has none. Unlike in Orekit, a message without a date is an error.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
+    /// those before it, and their date if it has none. A message without a date is an error, unless it is read like Orekit.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+        let noted = Cell::default();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, open: false, comments: Comments::default(), epoch: None, blocks: Default::default(),
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, open: false, comments: Comments::default(), epoch: None, blocks: Default::default(),
             maneuvers: Vec::new(), segments: Vec::new(),
         };
         r.read(bytes)?;
         r.end_data()?;
+        r.core.note(|| crate::gnss::Lines(&String::from_utf8_lossy(bytes)).count());
         Ok(Self { header: r.core.finish_header(), segments: r.segments })
     }
 }
@@ -120,7 +128,7 @@ impl Message for Apm {
             out.block(&s.metadata);
             out.section("data");
             out.comments(&s.comments);
-            out.date("EPOCH", s.epoch);
+            out.date("EPOCH", s.epoch.unwrap_or(Epoch(TimeOffset::NAN)));
             [&s.quaternion, &s.euler, &s.velocity, &s.spin, &s.inertia].into_iter().flatten().chain(&s.maneuvers).for_each(|b| out.block(b));
         }
     }
@@ -134,7 +142,7 @@ impl Message for Apm {
 
     /// The attitude of a segment as a table with one row.
     fn columns(&self, i: usize) -> Option<Columns<'_>> {
-        self.segments.get(i).map(|s| Columns { epochs: &std::slice::from_ref(&s.epoch)[..s.motion.len() / 10], kinds: &[], values: &s.motion, width: 10 })
+        self.segments.get(i).map(|s| Columns { epochs: &s.epoch.as_ref().map_or(&[Epoch(TimeOffset::NAN)][..], std::slice::from_ref)[..s.motion.len() / 10], kinds: &[], values: &s.motion, width: 10 })
     }
 }
 
@@ -151,12 +159,12 @@ impl Pose {
         out.exit();
         out.enter("data", "");
         out.comments(&self.comments);
-        if !old { out.leaf("EPOCH", "", |out| out.push_date(self.epoch)); }
+        if !old { let epoch = self.epoch.ok_or("EPOCH is missing")?; out.leaf("EPOCH", "", |out| out.push_date(epoch)); }
         let text = |name| if old { "" } else { name };
         if let Some(q) = &self.quaternion {
             out.enter("quaternionState", text("QUAT"));
             out.comments(q.comments());
-            if old { out.date("EPOCH", Some(self.epoch)); }
+            if old { out.date("EPOCH", self.epoch); }
             write_frames(out, q, old.then_some(["Q_FRAME_A", "Q_FRAME_B"]));
             out.enter("quaternion", "");
             out.required(q, &["Q1", "Q2", "Q3", "QC"])?;
@@ -298,7 +306,7 @@ impl<'u> Reader<'u> {
     fn chain(&self) -> bool { !self.core.xml && self.core.header.version < 2.0 }
 
     fn context(&self) -> Context<'u> {
-        Context::mission(self.core.times, self.metadata.as_ref())
+        Context::mission(self.core.reads, self.metadata.as_ref())
     }
 
     fn read_epoch(&mut self, t: &Token) -> Outcome<bool> {
@@ -378,8 +386,9 @@ impl<'u> Reader<'u> {
             i.require(&["IXX", "IYY", "IZZ", "IXY", "IXZ", "IYZ"])?;
         }
         for m in &self.maneuvers { m.require(&["MAN_EPOCH_START", "MAN_DURATION", "MAN_REF_FRAME", "MAN_TOR_1", "MAN_TOR_2", "MAN_TOR_3"])?; }
+        if self.epoch.is_none() { self.core.reads.odd("message without EPOCH")?; }
         let mut pose = Pose {
-            metadata, comments: self.comments.lines.clone(), epoch: self.epoch.ok_or("message without EPOCH")?, quaternion, euler, velocity, spin,
+            metadata, comments: self.comments.lines.clone(), epoch: self.epoch, quaternion, euler, velocity, spin,
             inertia, maneuvers: self.maneuvers.clone(), motion: Vec::new(),
         };
         pose.motion = pose.compute()?.map_or(Vec::new(), |m| m.to_array().to_vec());

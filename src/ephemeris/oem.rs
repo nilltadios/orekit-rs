@@ -1,7 +1,9 @@
 //! CCSDS orbit ephemeris messages, as `KEY = value` text or XML.
 use super::{vector, EphemerisFile, Frame, Point, Satellite, Segment};
 use crate::ccsds::names::{celestial_frame, FrameKind, FrameName};
-use crate::ccsds::times::{read_time_system, Clock, Counter, Times};
+use crate::ccsds::times::{read_time_system, Clock, Counter, Reads, Times};
+use crate::reading::Reading;
+use std::cell::Cell;
 use crate::ccsds::token::*;
 use crate::units::Unit;
 use crate::ccsds::Header;
@@ -29,6 +31,8 @@ pub struct Metadata {
     /// Comments before the states.
     pub data_comments: Vec<String>,
     pub covariances: Vec<Covariance>,
+    /// Whether states have no date, but one that is not a number, which there is only in messages read like Orekit. They cannot be written.
+    pub undated: bool,
 }
 
 /// Covariance of position (m) and velocity (m/s).
@@ -70,7 +74,7 @@ struct Draft {
 
 /// Data of a segment being read.
 #[derive(Default)]
-struct Block { comments: Vec<String>, points: Vec<Point>, without_acceleration: bool, covariances: Vec<Covariance> }
+struct Block { comments: Vec<String>, points: Vec<Point>, without_acceleration: bool, covariances: Vec<Covariance>, undated: bool }
 
 #[derive(Default)]
 struct Vector { comments: Comments, epoch: Option<Epoch>, values: [Option<f64>; 9] }
@@ -95,9 +99,13 @@ impl Oem {
     /// Reads a message. `default_degree` is used for segments without INTERPOLATION_DEGREE (Orekit's default is 1).
     ///
     /// As in Orekit, numbers that are missing in XML are NaN, and a covariance without all of its rows is left out, as are metadata without anything after them, unless they are the last ones.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32) -> Result<Self, String> { Self::read(bytes, times, default_degree, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, default_degree: i32, how: &mut Reading) -> Result<Self, String> {
+        let noted = Cell::default();
         let mut reader = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), default_degree, draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false,
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), default_degree, draft: None, block: None, vector: None, matrix: None, row: 0, in_covariance: false,
             metadata: Vec::new(), file: EphemerisFile::default(),
         };
         reader.read(bytes)?;
@@ -127,8 +135,8 @@ impl<'u> Parser<'u> for Reader<'u> {
 
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
-        let (times, m) = (self.core.times, self.draft.as_mut().ok_or("no segment is open")?);
-        let date = |system: Option<&str>| clock(times, system.ok_or("TIME_SYSTEM must come before dates")?)?.read(t.content);
+        let (reads, m) = (self.core.reads, self.draft.as_mut().ok_or("no segment is open")?);
+        let date = |system: Option<&str>| clock(reads, system.ok_or("TIME_SYSTEM must come before dates")?)?.read(t.content);
         let entry = t.kind == Kind::Entry;
         match t.name {
             "COMMENT" => return Ok(m.comments.add(t)),
@@ -158,7 +166,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn end_metadata(&mut self) -> Outcome {
         let m = self.draft.as_mut().ok_or("no segment is open")?;
         let system = m.time_system.ok_or("TIME_SYSTEM is missing")?;
-        if let Some(text) = &m.frame_epoch { m.frame_date = Some(clock(self.core.times, system)?.read(text)?); }
+        if let Some(text) = &m.frame_epoch { m.frame_date = Some(clock(self.core.reads, system)?.read(text)?); }
         let missing = [("OBJECT_NAME", m.object_name.is_none()), ("OBJECT_ID", m.object_id.is_none()), ("CENTER_NAME", m.center.is_none()),
             ("REF_FRAME", m.frame.is_none()), ("START_TIME", m.dates[0].is_none()), ("STOP_TIME", m.dates[1].is_none())];
         if let Some((key, _)) = missing.iter().find(|m| m.1) { return Err(format!("{key} is missing")); }
@@ -190,7 +198,7 @@ impl<'u> Parser<'u> for Reader<'u> {
         self.file.segments.push(Segment::new(frame_of(&frame, &center), [from.unwrap_or(start), to.unwrap_or(stop)], m.degree as i64 + 1, derivatives, block.points));
         self.metadata.push(Metadata {
             comments: m.comments.lines, object_name, object_id, center, frame, frame_epoch: m.frame_date, time_system, span: [start, stop],
-            useable: [from, to], interpolation: m.interpolation, degree: m.degree, data_comments: block.comments, covariances: block.covariances,
+            useable: [from, to], interpolation: m.interpolation, degree: m.degree, data_comments: block.comments, covariances: block.covariances, undated: block.undated,
         });
         Ok(())
     }
@@ -198,7 +206,7 @@ impl<'u> Parser<'u> for Reader<'u> {
 }
 
 /// The clock of a time system, which may count from the date of the mission.
-fn clock<'u>(times: Times<'u>, system: &str) -> Outcome<Clock<'u>> { times.clock(system, times.mission, Counter::PLAIN) }
+fn clock<'u>(reads: Reads<'u>, system: &str) -> Outcome<Clock<'u>> { reads.clock(system, reads.times.mission, Counter::PLAIN) }
 
 impl Reader<'_> {
     /// A line with a state.
@@ -218,7 +226,7 @@ impl Reader<'_> {
             n += 1;
         }
         if n != 7 && n != 10 { return Err(format!("{n} columns instead of 7 or 10")); }
-        let date = clock(self.core.times, system)?.read(fields[0])?;
+        let date = clock(self.core.reads, system)?.read(fields[0])?;
         let read = |k: usize| vector(&fields[3 * k + 1..3 * k + 4], 1.0e3).ok_or("wrong number");
         block.points.push(Point { date, state: [read(0)?, read(1)?, if n == 10 { read(2)? } else { [0.0; 3] }] });
         block.without_acceleration |= n == 7;
@@ -261,7 +269,7 @@ impl Reader<'_> {
             "EPOCH" | "COV_REF_FRAME" if t.kind != Kind::Entry => return Ok(true),
             "EPOCH" => {
                 let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
-                m.epoch = Some(clock(self.core.times, system)?.read(t.content)?);
+                m.epoch = Some(clock(self.core.reads, system)?.read(t.content)?);
                 m.comments.closed = true;
             }
             "COV_REF_FRAME" => {
@@ -290,7 +298,8 @@ impl Reader<'_> {
                 let v = self.vector.take().ok_or("no state vector is open")?;
                 let without_acceleration = v.values[6..].iter().all(Option::is_none);
                 let missing = |k: usize| if k > 5 && without_acceleration { 0.0 } else { f64::NAN };
-                let mut point = Point { date: v.epoch.ok_or("state vector without EPOCH")?, state: [[0.0; 3]; 3] };
+                block.undated |= v.epoch.is_none();
+                let mut point = Point { date: v.epoch.map_or_else(|| self.core.reads.dateless("state vector without EPOCH"), Ok)?, state: [[0.0; 3]; 3] };
                 for k in 0..9 { point.state[k / 3][k % 3] = v.values[k].unwrap_or(missing(k)); }
                 block.points.push(point);
                 block.without_acceleration |= without_acceleration;
@@ -316,7 +325,7 @@ impl Reader<'_> {
             "COMMENT" => return Ok(v.comments.add(t)),
             "EPOCH" => if t.kind == Kind::Entry {
                 let system = self.draft.as_ref().and_then(|m| m.time_system).ok_or("no segment is open")?;
-                v.epoch = Some(clock(self.core.times, system)?.read(t.content)?);
+                v.epoch = Some(clock(self.core.reads, system)?.read(t.content)?);
                 v.comments.closed = true;
             },
             name => {

@@ -234,10 +234,10 @@ impl<'u> Writer<'u> {
     /// The date of a manoeuvre in an OCM, for which Orekit rounds the seconds to a double.
     pub fn push_rounded(&mut self, date: Epoch) {
         let DateTime { date, hour, minute, second } = self.clock.components(date);
-        let second = Some(second.to_f64()).filter(|s| *s >= 1.0e-15).unwrap_or(0.0);
+        let second = Some(second.to_f64()).filter(|s| *s >= 1.0e-15 || s.is_nan()).unwrap_or(0.0);
         let text = second.to_string();
         let _ = write!(self.text, "{:04}-{:02}-{:02}T{hour:02}:{minute:02}:{}{text}{}", date.year, date.month, date.day,
-            if second < 10.0 { "0" } else { "" }, if text.contains('.') { "" } else { ".0" });
+            if second < 10.0 { "0" } else { "" }, if second.is_nan() || text.contains('.') { "" } else { ".0" });
     }
 
     /// The keys of a block that must have a value.
@@ -308,6 +308,7 @@ pub fn push_date(out: &mut String, DateTime { date, hour, minute, second }: Date
     if !(0..10000).contains(&date.year) {
         let _ = write!(out, "{:04}", date.year);
     } else { push_digits(out, date.year as u64, 4); }
+    if second.is_nan() { let _ = write!(out, "-{:02}-{:02}T{hour:02}:{minute:02}:NaN", date.month, date.day); return; }
     let mut text = *b"-00-00T00:00:00.";
     for (place, value) in [(1, date.month), (4, date.day), (7, hour), (10, minute), (13, second.seconds as i32)] {
         text[place] += (value / 10) as u8;

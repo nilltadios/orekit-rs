@@ -26,7 +26,7 @@ import org.orekit.utils.IERSConventions;
 public final class MessageTimesParity {
     static final SplittableRandom r = new SplittableRandom(71);
     static TimeScale utc;
-    /** Whether some times are NaN, which only the Rust code refuses. */
+    /** Whether some times are NaN, which only the port refuses when it reads strictly. */
     static boolean noTimes = true;
     static final Pattern DATE = Pattern.compile("\\d{4}-(?:\\d\\d-\\d\\d|\\d{3})T\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?Z?");
     static final Pattern SYSTEM = Pattern.compile("(TIME_SYSTEM *(?:=|>) *)\\w+");
@@ -148,7 +148,7 @@ public final class MessageTimesParity {
             Input f = timed(new Input(Kind.OEM, "OEM", made.text()));
             String message, file;
             try (RustCcsds m = CcsdsParity.rust(f)) { message = m.write(Style.TEXT, 0); } catch (IOException e) { message = e.getMessage(); }
-            try (RustEphemerisFile m = new RustEphemerisFile(CcsdsParity.ctx, RustEphemerisFile.Format.OEM, f.text(), 1, CcsdsParity.mission)) { file = new String(m.write(Style.TEXT), StandardCharsets.UTF_8); read++; }
+            try (RustReading how = RustReading.likeOrekit(); RustEphemerisFile m = new RustEphemerisFile(CcsdsParity.ctx, RustEphemerisFile.Format.OEM, f.text(), 1, CcsdsParity.mission, how)) { file = new String(m.write(Style.TEXT), StandardCharsets.UTF_8); read++; }
             catch (IOException e) { file = e.getMessage(); }
             if (!message.equals(file)) { System.out.println("FAIL OEM as an ephemeris file: " + message + " / " + file); return 1; }
         }

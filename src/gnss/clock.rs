@@ -129,7 +129,7 @@ impl ClockFile {
     /// Data are lost without a message, as in Orekit: of files that start at the same date only the first given is used, and where files overlap, the last line of the
     /// earlier one is left out while the others of both are kept.
     pub fn splice(files: &[Self], max_gap: f64) -> Result<Self, String> {
-        let start = |f: &Self| f.lines.iter().map(|l| l.date).min().unwrap_or(Epoch(TimeOffset::POS_INFINITY));
+        let start = |f: &Self| f.lines.iter().map(|l| l.date).filter(|d| !d.0.is_nan()).min().unwrap_or(Epoch(TimeOffset::POS_INFINITY));
         let mut sorted: Vec<_> = files.iter().map(|f| (start(f), f)).collect();
         sorted.sort_by_key(|f| f.0);
         sorted.dedup_by_key(|f| f.0);
@@ -163,7 +163,8 @@ impl ClockFile {
                 if let Some(last) = self.lines[start..].last() {
                     let step = line.date.since(last.date);
                     if step > max_gap { return Err(format!("{name} has no data for {step} s, more than allowed")); }
-                    if step <= SAME_DATE { self.lines.pop(); }
+                    // so does a line next to a date that is not a number
+                    if step.is_nan() || step <= SAME_DATE { self.lines.pop(); }
                 }
                 let values = &file.values[line.start as usize..][..line.values as usize];
                 self.lines.push(ClockLine { start: self.values.len() as u32, clock, ..*line });
@@ -185,7 +186,7 @@ impl ClockFile {
     pub fn offset(&self, clock: usize, samples: usize, date: Epoch) -> Option<[f64; 3]> {
         let range = &self.clocks.get(clock)?.lines;
         let (order, at) = (&self.order[range.start as usize..range.end as usize], |&i: &u32| self.lines[i as usize].date);
-        let lines = if date.0.is_nan() || at(order.last()?).0.is_nan() { unknown(order, samples.max(1), date, at)? } else { window(order, samples.max(1), date, at)? };
+        let lines = window(order, samples.max(1), date, at)?;
         match lines.len() {
             ..=5 => self.interpolate::<16>(lines, date),
             ..=21 => self.interpolate::<64>(lines, date),
@@ -509,16 +510,6 @@ impl<'a> Reader<'a> {
         }
         file
     }
-}
-
-/// The lines that Orekit uses around a date if that or some of theirs, which are the last ones, are no numbers: its search then stops before the last one, unless a later one has a date.
-fn unknown(order: &[u32], samples: usize, date: Epoch, at: impl Fn(&u32) -> Epoch) -> Option<&[u32]> {
-    let n = order.len();
-    let after = if date.0.is_nan() { n } else { order.iter().position(|i| !at(i).0.is_nan() && at(i) > date).unwrap_or(n) };
-    if after == 0 || n < samples { return None; }
-    let i = if after < n { after - 1 } else { n.saturating_sub(2) };
-    let end = (i.saturating_sub((samples - 1) / 2) + samples).min(n);
-    Some(&order[end - samples..end])
 }
 
 /// Reference clocks as they are in the header; nothing if there are none.

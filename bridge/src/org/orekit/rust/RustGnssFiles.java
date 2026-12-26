@@ -269,7 +269,7 @@ public final class RustGnssFiles implements AutoCloseable {
     public List<Change> orekitBiases(int series) { return changes(0, series); }
 
     /** Negative attoseconds stand for a date that is no finite number. */
-    private static AbsoluteDate date(long seconds, long attos) {
+    static AbsoluteDate date(long seconds, long attos) {
         if (attos >= 0) return new AbsoluteDate(new TimeOffset(seconds, attos));
         return seconds == 0 ? new AbsoluteDate(TimeOffset.NaN) : seconds < 0 ? AbsoluteDate.PAST_INFINITY : AbsoluteDate.FUTURE_INFINITY;
     }

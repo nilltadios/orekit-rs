@@ -310,6 +310,15 @@ public final class DamagedFilesParity {
         if (wanted.test("earth")) DamagedEarth.places(rounds / 4);
         if (wanted.test("arrays")) { run("array files", rounds, () -> damagedArrays(randomArrays()), DamagedFilesParity::keepBytes, DamagedFilesParity::arrays); arraysOnPurpose(); }
         if (wanted.test("compressed")) compressedOnPurpose();
+        if (wanted.test("navigation")) {
+            List<String> files = new ArrayList<>();
+            try (var list = java.nio.file.Files.list(Path.of(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation"))) { for (Path p : list.sorted().filter(GnssParity::good).toList()) files.add(Files.readString(p).lines().limit(120).collect(Collectors.joining("\n", "", "\n"))); }
+            run("navigation files", rounds, () -> {
+                String text = pick(files);
+                // clock dates of version 2 without seconds
+                return R.nextInt(5) > 0 ? text : text.replaceFirst("(?m)^([ \\d]\\d [ \\d]\\d [ \\d]\\d [ \\d]\\d [ \\d]\\d [ \\d]\\d) [ \\d]\\d\\.\\d", "$1     ");
+            }, DamagedFilesParity::navigation);
+        }
         if (wanted.test("almanacs")) for (var format : List.of(RustGnss.Format.YUMA, RustGnss.Format.SEM)) {
             boolean sem = format == RustGnss.Format.SEM;
             List<String> files = new ArrayList<>();
@@ -322,12 +331,15 @@ public final class DamagedFilesParity {
         }
     }
 
+    /** The unit, now and then with a number that does not fit in 32 bits. */
+    static String large(String unit) { return R.nextInt(20) > 0 ? unit : pick(List.of("4294967298", "4294967297*", "99999999999")) + unit + (R.nextBoolean() ? "" : "**4294967297"); }
+
     /** A small file with few satellites, which has all kinds of records. */
     static String randomOrbex() {
         int satellites = R.nextInt(1, 4);
         StringBuilder out = new StringBuilder("%=ORBEX  0.09\n%%\n+FILE/DESCRIPTION\n DESCRIPTION         made up\n CREATED_BY          nobody\n CREATION_DATE       2020 01 02 03 04 05.5\n");
         out.append(" TIME_SYSTEM         ").append(pick(List.of("GPS", "UTC", "GLO", "TAI", "BDT"))).append("\n START_TIME          2020 01 01 00 00 00.000000000000 000\n END_TIME            2020 01 01 00 10 00.000000000000 000\n");
-        out.append(" EPOCH_INTERVAL      300\n COORD_SYSTEM        IGS14\n FRAME_TYPE          ECEF\n LIST_OF_REC_TYPES   PCS VCS ATT\n ORBIT_XYZ_UNITS     KILOMETERS\n ORBIT_VEL_UNITS     METERS/SEC\n SVCLK_UNITS         MICROSECONDS\n SVCLK_RATE_UNITS    PICOSEC/SEC\n");
+        out.append(" EPOCH_INTERVAL      300\n COORD_SYSTEM        IGS14\n FRAME_TYPE          ECEF\n LIST_OF_REC_TYPES   PCS VCS ATT\n ORBIT_XYZ_UNITS     ").append(large("KILOMETERS")).append("\n ORBIT_VEL_UNITS     ").append(large("METERS/SEC")).append("\n SVCLK_UNITS         ").append(large("MICROSECONDS")).append("\n SVCLK_RATE_UNITS    PICOSEC/SEC\n");
         out.append("-FILE/DESCRIPTION\n+SATELLITE/ID_AND_DESCRIPTION\n");
         for (int s = 1; s <= satellites; s++) out.append(" G0").append(s).append(s == 2 ? "" : "    one of them").append("\n");
         out.append("-SATELLITE/ID_AND_DESCRIPTION\n");
@@ -547,6 +559,31 @@ public final class DamagedFilesParity {
             GnssFilesParity.compared++;
             if (java == null) { GnssFilesParity.refusal = why + "; " + e.getMessage(); return 0; }
             for (String s : GnssFilesParity.REFUSED) if (e.getMessage().contains(s)) { GnssFilesParity.kept.merge(s, 1, Integer::sum); return 2; }
+            GnssFilesParity.fail("only Rust refuses it: " + e.getMessage());
+            return 2;
+        }
+    }
+
+    static int navigation(String name, String text) {
+        GnssParity.Messages java = null;
+        String why = "";
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        GnssFilesParity.context = name;
+        try { java = GnssParity.java(text); } catch (RuntimeException | IOException e) { why = e.toString(); }
+        boolean strict = true;
+        try (RustGnss rust = new RustGnss(GnssFilesParity.ctx, bytes)) { } catch (IOException e) { strict = false; }
+        try (RustReading how = RustReading.likeOrekit(); RustGnss rust = new RustGnss(GnssFilesParity.ctx, RustGnss.Format.RINEX, bytes, null, how)) {
+            if (java == null) { GnssFilesParity.fail("only Orekit refuses it: " + why); return 0; }
+            GnssFilesParity.problems(how, strict, text.lines().count());
+            long compared = GnssParity.compared, differ = GnssParity.differ;
+            GnssParity.compare(java, rust);
+            GnssFilesParity.compared += GnssParity.compared - compared;
+            if (GnssParity.differ > differ) GnssFilesParity.fail("other values");
+            return 1;
+        } catch (IOException e) {
+            GnssFilesParity.compared++;
+            if (java == null) return 0;
+            if (GnssParity.absurd(java)) { GnssFilesParity.kept.merge("a week or a time beyond all reason, or an orbit that is not closed", 1, Integer::sum); return 2; }
             GnssFilesParity.fail("only Rust refuses it: " + e.getMessage());
             return 2;
         }

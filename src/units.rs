@@ -23,6 +23,9 @@ const PREFIXES: [(&str, f64); 21] = [("Y", 1.0e24), ("Z", 1.0e21), ("E", 1.0e18)
     ("h", 1.0e2), ("da", 1.0e1), ("d", 1.0e-1), ("c", 1.0e-2), ("m", 1.0e-3), ("µ", 1.0e-6), ("μ", 1.0e-6), ("n", 1.0e-9), ("p", 1.0e-12), ("f", 1.0e-15),
     ("a", 1.0e-18), ("z", 1.0e-21), ("y", 1.0e-24)];
 
+/// What is wrong with such a unit.
+pub(crate) const LARGE: &str = "a number in a unit that does not fit in 32 bits";
+
 const DAY: f64 = 86400.0;
 pub(crate) const DEGREE: f64 = 0.017453292519943295;
 const MINUTE_OF_ARC: f64 = 1.0 / 60.0 * DEGREE;
@@ -191,7 +194,7 @@ impl Fraction {
 
 /// The name of a unit as messages have it, such as `km**2/s`; None for `n/a` and for units with a factor that is no whole number.
 pub(crate) fn in_messages(text: &str) -> Option<String> {
-    let mut lexer = Lexer { text, last: None, pushed: false, how: &mut Reading::strict() };
+    let mut lexer = Lexer { text, last: None, pushed: false, how: &mut Reading::like_orekit() };
     let terms = lexer.chain()?;
     if lexer.next()?.is_some() { return None; }
     if terms.iter().any(|t| (t.scale - f64::from(t.scale.round_ties_even() as i32)).abs() > 1.0e-12) { return None; }
@@ -279,7 +282,7 @@ impl<'a> Lexer<'a, '_> {
             value = value.wrapping_mul(10).wrapping_add(digit as i32);
             n += c.len_utf8();
         }
-        if large { self.how.here("a number in a unit that does not fit in 32 bits").ok()?; }
+        if large { self.how.here(LARGE).ok()?; }
         self.text = &digits[n..];
         (n > 0).then_some(Token::Integer(if sign == Some('-') { value.wrapping_neg() } else { value }))
     }

@@ -1,5 +1,6 @@
 //! Ephemeris files (OEM, CPF, STK and IIRV).
 use super::ccsds::{style, times};
+use crate::reading::Reading;
 use super::Context;
 use crate::ephemeris::{Cpf, EphemerisFile, Iirv, Oem, Point, Stk, Target};
 use crate::time::{Epoch, TimeOffset};
@@ -22,15 +23,15 @@ pub(super) unsafe fn copy_text(text: &str, out: *mut u8, room: usize) -> usize {
 }
 
 /// Reads a file of kind 0: OEM, 1: CPF, 2: STK or 3: IIRV. `setting` is the default interpolation degree of an OEM, the number
-/// of points for one interpolation of a CPF or the year of an IIRV. `mission` may be null, see `ccsds::Times`; only an OEM uses it. Returns null on failure, with the reason in `message` and its length.
+/// of points for one interpolation of a CPF or the year of an IIRV. `mission` may be null, see `ccsds::Times`; only an OEM uses it, and `how`, which says how to read, strictly if there is nothing: the others read like Orekit in any case. Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ephemeris_file_new(ctx: &Context, kind: i32, setting: i32, mission: Option<&Epoch>, text: *const u8, len: usize,
-    message: *mut u8, room: usize, message_len: &mut usize) -> *mut Kind {
+    message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut Kind {
     let (bytes, utc) = (unsafe { slice::from_raw_parts(text, len) }, &ctx.earth.utc);
     let read = match kind {
-        0 => Oem::parse(bytes, times(ctx, mission), setting).map(Kind::Oem),
+        0 => Oem::read(bytes, times(ctx, mission), setting, how.unwrap_or(&mut Reading::strict())).map(Kind::Oem),
         1 => Cpf::parse(&String::from_utf8_lossy(bytes), utc, setting as i64).map(Kind::Cpf),
         2 => Stk::parse(&String::from_utf8_lossy(bytes), utc).map(Kind::Stk),
         3 => Iirv::parse(&String::from_utf8_lossy(bytes), setting, 10, utc).map(Kind::Iirv),

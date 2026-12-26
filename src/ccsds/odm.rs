@@ -3,6 +3,8 @@ use super::block::{date, integer, number, upper, Block, Context, Key, Table, Typ
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::times::Times;
 use super::token::*;
+use crate::reading::Reading;
+use std::cell::Cell;
 use super::dump::{Dump, Message};
 use super::write::Writer;
 use super::Header;
@@ -198,15 +200,21 @@ struct Reader<'u> {
 
 impl Opm {
     /// Orekit forgets a manoeuvre without epoch, frame or velocity change at the end of the message, and so does the port.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
-        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OPM, &OPM_PARTS)?;
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> { Self::read(bytes, times, defaults, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OPM, &OPM_PARTS, how, &Cell::default())?;
         Ok(Self { header, segments, mu })
     }
 }
 
 impl Omm {
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
-        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OMM, &OMM_PARTS)?;
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> { Self::read(bytes, times, defaults, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Result<Self, String> {
+        let (header, segments, mu) = Reader::run(bytes, times.into(), defaults, &OMM, &OMM_PARTS, how, &Cell::default())?;
         Ok(Self { header, segments, mu })
     }
 
@@ -219,7 +227,8 @@ impl Omm {
         let number = |block: &Block, name| if let Some(Value::Number(v)) = block.get(name) { *v } else { 0.0 };
         let angle = |name| fast::normalize_angle(number(elements, name), std::f64::consts::PI);
         let id = |name| tle.integer(name).unwrap_or(0) as u32;
-        let epoch = elements.date("EPOCH").ok_or("no EPOCH")?;
+        // from other dates Orekit makes a model that has no states, or none
+        let epoch = elements.date("EPOCH").filter(|d| !d.0.is_nan()).ok_or("no EPOCH")?;
         Ok(Tle {
             satellite: id("NORAD_CAT_ID"), epoch, epoch_utc: Scale::Utc(utc).to_date_time(epoch),
             mean_motion: number(elements, "MEAN_MOTION"), mean_motion_dot: number(tle, "MEAN_MOTION_DOT") / 2.0, mean_motion_ddot: number(tle, "MEAN_MOTION_DDOT") / 6.0,
@@ -300,9 +309,9 @@ impl Segment {
 }
 
 impl<'u> Reader<'u> {
-    fn run(bytes: &[u8], times: Times<'u>, defaults: Defaults, format: &'static Format, parts: &'static [&'static str]) -> Outcome<(Header, Vec<Segment>, f64)> {
+    fn run(bytes: &[u8], times: Times<'u>, defaults: Defaults, format: &'static Format, parts: &'static [&'static str], how: &'u mut Reading, noted: &'u Cell<&'static str>) -> Outcome<(Header, Vec<Segment>, f64)> {
         let mut r = Self {
-            core: Core::new(bytes, format, times), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
+            core: Core::new(bytes, format, times, how, noted), defaults, parts, metadata: None, blocks: vec![None; parts.len() - 1], maneuvers: Vec::new(), user: None,
             segments: Vec::new(), parsed: f64::NAN,
         };
         r.read(bytes)?;
@@ -340,7 +349,7 @@ impl<'u> Reader<'u> {
     }
 
     fn context(&self) -> Context<'u> {
-        Context::mission(self.core.times, self.metadata.as_ref())
+        Context::mission(self.core.reads, self.metadata.as_ref())
     }
 
     /// The part after the last one: values that are not part of the standard.

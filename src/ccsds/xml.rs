@@ -1,4 +1,4 @@
-//! A small reader of well-formed XML 1.0 in UTF-8, enough for CCSDS messages. Document types that refer to other files or contain declarations are refused.
+//! A small reader of well-formed XML in UTF-8, enough for CCSDS messages: 1.0, and 1.1 without the characters that mean something else there. Document types that refer to other files or contain declarations are refused.
 use std::borrow::Cow;
 
 const BLANK: [char; 4] = [' ', '\t', '\n', '\r'];
@@ -33,7 +33,9 @@ impl<'a> Reader<'a> {
         names.next_if_eq(&"encoding");
         names.next_if_eq(&"standalone");
         if header.at != end || !version || names.next().is_some() { return Err("wrong XML declaration".into()); }
-        if attributes[0].1 != "1.0" { return Err(format!("XML {} is not supported", attributes[0].1)); }
+        // these characters are line breaks in 1.1, or not allowed
+        let same = || !text.contains(|c| ('\u{7f}'..='\u{9f}').contains(&c) || c == '\u{2028}');
+        if attributes[0].1 != "1.0" && !(attributes[0].1 == "1.1" && same()) { return Err(format!("XML {} is not supported", attributes[0].1)); }
         let encoding = attributes.iter().find(|a| a.0 == "encoding").map_or("UTF-8".into(), |a| a.1.to_ascii_uppercase());
         let known = matches!(&*encoding, "UTF-8" | "UTF8") || text.is_ascii() && matches!(&*encoding, "US-ASCII" | "ASCII" | "ISO-8859-1" | "WINDOWS-1252");
         if !known { return Err(format!("the encoding {encoding} is not supported")); }

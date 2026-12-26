@@ -5,6 +5,8 @@ use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::FrameName;
 use super::times::{Clock, Times};
 use super::token::*;
+use crate::reading::Reading;
+use std::cell::Cell;
 use super::turn::{Kind as Sort, Layout, Motion, Order, Series, KINDS, MOST_CONDITIONS};
 use crate::units::Unit;
 use super::write::Writer;
@@ -23,7 +25,11 @@ pub struct Attitudes {
     pub comments: Vec<String>,
     pub(super) layout: Layout,
     pub series: Series,
+    /// Whether attitudes have no date, but one that is not a number, which there is only in messages read like Orekit. They can neither be written nor interpolated.
+    pub undated: bool,
 }
+
+const UNDATED: &str = "attitude without EPOCH";
 
 /// What every attitude message says about its satellite.
 pub(super) const METADATA_KEYS: [Key; 4] = [Key::new("TIME_SYSTEM", Type::TimeSystem), free("OBJECT_NAME"), Key::new("CENTER_NAME", Type::Center), upper("OBJECT_ID")];
@@ -59,6 +65,11 @@ struct Reader<'u> {
     width: usize,
     entry: Option<Entry>,
     segments: Vec<Attitudes>,
+    /// How many of the last segments have the same data in Orekit, and whether more is being added to these.
+    same: usize,
+    resumed: bool,
+    /// Whether an attitude of this segment has no date.
+    undated: bool,
 }
 
 /// An attitude in XML.
@@ -66,13 +77,18 @@ struct Entry { epoch: Option<Epoch>, values: [f64; 8] }
 
 impl Aem {
     /// As in Orekit, comments between attitudes in XML and a last segment without DATA_STOP are left out, attitudes with missing
-    /// numbers are NaN, and of two data sections of a segment the last one counts.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
+    /// numbers are NaN, and of two data sections of a segment the last one counts. Read like Orekit, attitudes without DATA_START also go to the segment before, whose attitudes this one gets too.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+        let noted = Cell::default();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, layout: None, clock: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
-            entry: None, segments: Vec::new(),
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, layout: None, clock: None, open: false, comments: Comments::default(), epochs: Vec::new(), values: Vec::new(), width: 4,
+            entry: None, segments: Vec::new(), same: 0, resumed: false, undated: false,
         };
         r.read(bytes)?;
+        r.share();
         Ok(Self { header: r.core.finish_header(), segments: r.segments })
     }
 
@@ -88,7 +104,10 @@ impl Aem {
         for s in self.segments.iter().filter(|s| s.satellite() == satellite) {
             let start = s.check()?;
             // the latest start before the date, or else the earliest; of two that are the same, the segment that comes last
-            let better = |old: Epoch| match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new };
+            let better = |old: Epoch| {
+                let [old, start, date] = [old, start, date].map(Epoch::chronological);
+                match (old <= date, start <= date) { (true, true) => start >= old, (false, false) => start <= old, (_, new) => new }
+            };
             if found.is_none_or(|(old, _)| better(old)) { found = Some((start, s)); }
         }
         Ok(found.ok_or("no such satellite")?.1)
@@ -121,6 +140,7 @@ impl Message for Aem {
 impl Attitudes {
     fn write(&self, out: &mut Writer, version: f64) -> Outcome {
         check_metadata(&self.metadata, version)?;
+        if self.undated { return Err(UNDATED.into()); }
         out.enter("segment", "");
         self.write_metadata(out, version)?;
         out.enter("data", "DATA");
@@ -133,7 +153,7 @@ impl Attitudes {
 
     /// The same metadata without data.
     pub(super) fn emptied(&self) -> Self {
-        Self { metadata: self.metadata.clone(), comments: Vec::new(), layout: self.layout, series: Series::new(Vec::new(), Vec::new(), self.series.width) }
+        Self { metadata: self.metadata.clone(), comments: Vec::new(), undated: false, layout: self.layout, series: Series::new(Vec::new(), Vec::new(), self.series.width) }
     }
 
     /// The frame that is not that of the satellite.
@@ -255,6 +275,7 @@ impl Attitudes {
         let (n, found) = (self.samples(), self.series.epochs.len());
         if n < 1 || n > found as i64 { return Err(format!("interpolation through {n} attitudes in a segment of {found}")); }
         if n as usize * 2 > MOST_CONDITIONS { return Err(format!("interpolation through {n} attitudes is not supported")); }
+        if self.undated { return Err(UNDATED.into()); }
         self.start().ok_or_else(|| "START_TIME is missing".into())
     }
 
@@ -311,7 +332,7 @@ fn check_metadata(m: &Block, version: f64) -> Outcome {
 impl Reader<'_> {
     fn layout(&mut self) -> Outcome<Layout> {
         if let Some(layout) = self.layout { return Ok(layout); }
-        let m = self.metadata.as_ref().filter(|_| self.open).ok_or("data without metadata")?;
+        let m = self.metadata.as_ref().filter(|_| self.open || self.resumed).ok_or("data without metadata")?;
         let body_rate = m.flag("RATE_FRAME").unwrap_or(false) != (m.frame("REF_FRAME_A").ok_or("REF_FRAME_A is missing")?.kind == Spacecraft);
         let layout = Layout {
             kind: m.text("ATTITUDE_TYPE").and_then(Sort::new).ok_or("ATTITUDE_TYPE is missing")?, scalar_first: m.flag("QUATERNION_TYPE").unwrap_or(false),
@@ -319,9 +340,35 @@ impl Reader<'_> {
         };
         // the zero acceleration of an inverted motion can have signs
         let width = if layout.to_body || layout.kind.width() == 4 { layout.kind.width() } else { 10 };
-        if self.epochs.is_empty() { self.width = width; } else if self.width != width { return Err("ATTITUDE_TYPE changes among the data".into()); }
+        if self.epochs.is_empty() { self.width = width; } else if self.width != width {
+            self.core.reads.odd("ATTITUDE_TYPE changes among the data")?;
+            // the columns that are not there stand for 0
+            let wide = |row: &[f64]| -> [f64; 10] { std::array::from_fn(|i| row.get(i).copied().unwrap_or(0.0)) };
+            self.values = self.values.chunks_exact(self.width).flat_map(wide).collect();
+            self.width = 10;
+        }
         self.layout = Some(layout);
         Ok(layout)
+    }
+
+    /// Goes on with the data of the segment before, as Orekit does where DATA_START is missing.
+    fn resume(&mut self) -> Outcome {
+        if self.resumed { return Ok(()); }
+        let Some(before) = self.segments.last() else { return Ok(()) };
+        self.core.reads.odd("data without DATA_START, which Orekit joins with those of the segment before")?;
+        self.undated = before.undated;
+        (self.epochs, self.values, self.width) = (before.series.epochs.clone(), before.series.values.clone(), before.series.width);
+        self.comments = Comments { lines: before.comments.clone(), closed: !self.epochs.is_empty() };
+        self.resumed = true;
+        Ok(())
+    }
+
+    /// Gives the segments before what was added to their data.
+    fn share(&mut self) {
+        if !std::mem::take(&mut self.resumed) { return; }
+        let series = Series::new(std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
+        let comments = std::mem::take(&mut self.comments).lines;
+        for s in self.segments.iter_mut().rev().take(self.same) { (s.series, s.comments, s.undated) = (series.clone(), comments.clone(), self.undated); }
     }
 
     fn push(&mut self, epoch: Epoch, values: &[f64]) -> Outcome {
@@ -333,7 +380,7 @@ impl Reader<'_> {
     }
 
     fn date(&mut self, text: &str) -> Outcome<Epoch> {
-        let clock = match self.clock { Some(clock) => clock, None => Context::mission(self.core.times, self.metadata.as_ref()).clock()? };
+        let clock = match self.clock { Some(clock) => clock, None => Context::mission(self.core.reads, self.metadata.as_ref()).clock()? };
         self.clock = Some(clock);
         clock.read(text)
     }
@@ -341,8 +388,12 @@ impl Reader<'_> {
     fn line(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
         if t.name == "COMMENT" {
-            if self.open { return Ok(self.comments.add(t)); }
+            if self.open || self.resumed { return Ok(self.comments.add(t)); }
             // Orekit adds it to the segment before if that has no attitudes
+            if self.same > 1 {
+                self.resume()?;
+                return Ok(self.comments.add(t));
+            }
             let before = self.segments.last_mut().ok_or("a comment before the data")?;
             let mut comments = Comments { lines: std::mem::take(&mut before.comments), closed: !before.series.epochs.is_empty() };
             let added = comments.add(t);
@@ -350,6 +401,7 @@ impl Reader<'_> {
             return Ok(added);
         }
         if t.kind != Kind::Raw { return Ok(false); }
+        if !self.open { self.resume()?; }
         let units = self.layout()?.kind.units();
         let mut words = words(t.content);
         let epoch = self.date(words.next().unwrap_or_default())?;
@@ -373,7 +425,9 @@ impl Reader<'_> {
             ("attitudeState", _) => {
                 let entry = self.entry.take().ok_or("no attitude is open")?;
                 let n = self.layout()?.kind.units().len();
-                self.push(entry.epoch.ok_or("attitude without EPOCH")?, &entry.values[..n])?;
+                self.undated |= entry.epoch.is_none();
+                let epoch = entry.epoch.map_or_else(|| self.core.reads.dateless(UNDATED), Ok)?;
+                self.push(epoch, &entry.values[..n])?;
                 self.core.next = State::Structure;
             }
             _ => return Ok(false),
@@ -473,7 +527,7 @@ impl<'u> Parser<'u> for Reader<'u> {
         (self.layout, self.clock) = (None, None);
         let metadata = self.metadata.as_mut().ok_or("no metadata")?;
         if t.name == "REF_FRAME_B" && t.kind == Kind::Entry { return second_frame(metadata, t).map(|_| true); }
-        let context = Context::mission(self.core.times, Some(metadata));
+        let context = Context::mission(self.core.reads, Some(metadata));
         metadata.take(t, &context)
     }
 
@@ -482,7 +536,8 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn start_data(&mut self) -> Outcome {
-        (self.comments, self.open, self.layout) = (Comments::default(), true, None);
+        self.share();
+        (self.comments, self.open, self.layout, self.undated) = (Comments::default(), true, None, false);
         (self.epochs, self.values) = Default::default();
         self.core.next = if self.core.xml { State::Own(PARTS) } else { State::Metadata };
         Ok(())
@@ -494,11 +549,21 @@ impl<'u> Parser<'u> for Reader<'u> {
             self.open = false;
             return Ok(());
         }
-        if !self.open { return Err("end of data without start".into()); }
+        if self.open { self.same = 0; } else {
+            if self.segments.is_empty() { return Err("end of data without start".into()); }
+            self.resume()?;
+        }
         let layout = self.layout()?;
         let metadata = self.metadata.take().ok_or("data without metadata")?;
+        self.same += 1;
+        if self.resumed {
+            // the data follow below
+            self.segments.push(Attitudes { metadata, comments: Vec::new(), undated: self.undated, layout, series: Series::new(Vec::new(), Vec::new(), self.width) });
+            self.share();
+            return Ok(());
+        }
         let series = Series::new(std::mem::take(&mut self.epochs), std::mem::take(&mut self.values), self.width);
-        self.segments.push(Attitudes { metadata, comments: std::mem::take(&mut self.comments).lines, layout, series });
+        self.segments.push(Attitudes { metadata, comments: std::mem::take(&mut self.comments).lines, undated: self.undated, layout, series });
         self.open = false;
         Ok(())
     }

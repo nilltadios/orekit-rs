@@ -533,12 +533,23 @@ public final class GnssFilesParity {
             Matcher satellite = Pattern.compile("(?m)^AS ([A-Z]\\d\\d ) *\\d{4} ").matcher(text), station = Pattern.compile("(?m)^AR (\\S{4}) ").matcher(text);
             if (R.nextInt(6) == 0 && satellite.find() && station.find()) parts.replaceAll(part -> part.replaceAll("(?m)^(AR |)" + Pattern.quote(station.group(1)), "$1" + satellite.group(1)));
             Collections.shuffle(parts, new Random(round));
+            // dates that are not numbers, which only a file read like Orekit has
+            boolean unknown = R.nextInt(5) == 0;
+            if (unknown) parts.replaceAll(part -> R.nextInt(3) == 0 ? part : withUnknownDates(part));
             double gap = new double[] {1, 30, 301, 901, 1e9}[R.nextInt(5)];
             context = "joined clocks " + round;
-            outcomes.merge(spliced(parts, gap), 1, Integer::sum);
+            outcomes.merge(spliced(parts, gap) + (unknown ? ", with unknown dates" : ""), 1, Integer::sum);
         }
         report("joined clock files, " + outcomes);
-        if (!outcomes.keySet().containsAll(List.of("joined", "joined, without a file", "joined, not in the order of time"))) failures++;
+        if (!outcomes.keySet().containsAll(List.of("joined", "joined, without a file", "joined, not in the order of time", "joined, with unknown dates"))) failures++;
+    }
+
+    static final Pattern UNKNOWN = Pattern.compile("(?m)^(?:AR|AS|CR|DR) +\\S+ +\\d{4}(?: +\\d+){4} {11}");
+
+    /** The same file without seconds in some of its lines, or in all of them. */
+    static String withUnknownDates(String part) {
+        int every = new int[] {1, 2, 5, 50}[R.nextInt(4)];
+        return Pattern.compile("(?m)^((?:AR|AS|CR|DR) +\\S+ +\\d{4}(?: +\\d+){4})( +\\d+\\.\\d{6})(?=  )").matcher(part).replaceAll(m -> m.group(1) + (R.nextInt(every) == 0 ? "          " : m.group(2)));
     }
 
     static String epoch(String line) { return line.length() < 40 ? line : line.substring(8, 34); }
@@ -549,7 +560,7 @@ public final class GnssFilesParity {
         List<RustGnssFiles> read = new ArrayList<>();
         compared++;
         try {
-            for (String part : parts) read.add(new RustGnssFiles(ctx, RustGnssFiles.Kind.CLOCKS, part.getBytes(StandardCharsets.UTF_8)));
+            for (String part : parts) try (RustReading how = UNKNOWN.matcher(part).find() ? RustReading.likeOrekit() : null) { read.add(new RustGnssFiles(ctx, RustGnssFiles.Kind.CLOCKS, part.getBytes(StandardCharsets.UTF_8), null, how)); }
             try { want = RinexClock.splice(parts.stream().map(Clocks::java).toList(), gap); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); }
             try (RustGnssFiles got = RustGnssFiles.splice(read, gap)) {
                 if (want == null) { fail("only Orekit does not join them: " + why); return "different"; }
@@ -1126,7 +1137,7 @@ public final class GnssFilesParity {
     static final List<String> REFUSED = List.of("two types with the same name", "a block name with special characters", "more directions than such a file can have", "fewer than four days");
 
     /** There are problems in those files that are not read strictly, and only there. */
-    static final Set<String> REMARKS = Set.of("a line that is not one of a day, and does not count", "a number that is not finite", "a second line for a date, which cannot be read");
+    static final Set<String> REMARKS = Set.of("a line that is not one of a day, and does not count", "a number that is not finite", "a second line for a date, which cannot be read", "the file ends within a message");
 
     static void problems(RustReading how, boolean strict, long lines) {
         List<RustReading.Problem> found = how.problems();

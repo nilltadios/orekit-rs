@@ -1,14 +1,15 @@
 //! RINEX navigation files, versions 2 to 4.
 //!
 //! Follows Orekit's reader in what it accepts, except that
-//! a version 2 clock date without seconds and week numbers or times beyond all reason are errors. As there,
-//! - a file that stops in the middle of a message gives that message, with default values for what is missing (finding F32); [`Messages::unfinished`] tells;
+//! week numbers or times beyond all reason are errors, and strictly also a version 2 clock date without seconds. As there,
+//! - a file that stops in the middle of a message gives that message, with default values for what is missing (finding F32); [`Messages::unfinished`] tells, and [`NavigationFile::read`] notes it;
 //! - messages of GLONASS on L1OC and L3OC are recognized, but their contents are neither checked nor given to anybody.
 use super::header::{FileScale, Program, Row};
 use super::navigation::{one_of, utc_name, Details, GlonassDetails, IonosphereCorrection, NavigationFile, Notice, SbasDetails, Subject, TimeCorrection};
 use super::{limited, limited_elements, Broadcast, Calendar, GnssDate, Lines, Message, Messages, StateMessage, System, WEEK};
 use crate::math::fast::rint;
-use crate::time::{DateTime, Epoch, Scale, Utc};
+use crate::reading::Reading;
+use crate::time::{DateTime, Epoch, Scale, TimeOffset, Utc};
 
 const VERSIONS: [f64; 12] = [2.0, 2.01, 2.10, 2.11, 3.01, 3.02, 3.03, 3.04, 3.05, 4.00, 4.01, 4.02];
 /// NavIC user range accuracy (m) by index.
@@ -17,16 +18,22 @@ pub(super) const NAVIC_ACCURACY: [f64; 16] = [2.40, 3.40, 4.85, 6.85, 9.65, 13.6
 impl Messages {
     /// Reads the orbits of a RINEX navigation file, see [`NavigationFile::parse`].
     pub fn rinex(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> { NavigationFile::parse(text, utc, rollover).map(|f| f.messages) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read_rinex(text: &str, utc: &Utc, rollover: Option<i32>, how: &mut Reading) -> Result<Self, String> { NavigationFile::read(text, utc, rollover, how).map(|f| f.messages) }
 }
 
 impl NavigationFile {
     /// Reads a RINEX navigation file. `rollover` (days since 2000-01-01, Orekit takes the last day of its Earth orientation data) says how to read
     /// week numbers below one cycle, see [`GnssDate::new`].
-    pub fn parse(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> {
-        let mut reader = Reader { utc, rollover, version: 0.0, file: Self::default(), system: None, klobuchar: [None; 2], number: 0, state: State::Version };
+    pub fn parse(text: &str, utc: &Utc, rollover: Option<i32>) -> Result<Self, String> { Self::read(text, utc, rollover, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read(text: &str, utc: &Utc, rollover: Option<i32>, how: &mut Reading) -> Result<Self, String> {
+        let mut reader = Reader { how, utc, rollover, version: 0.0, file: Self::default(), system: None, klobuchar: [None; 2], number: 0, state: State::Version };
         for line in Lines(text) {
             reader.number += 1;
-            reader.line(line).ok_or_else(|| format!("cannot read RINEX navigation line {}: {line}", reader.number))?;
+            reader.line(line).ok_or_else(|| format!("cannot read RINEX navigation line {}: {line}{}", reader.number, reader.how.why()))?;
         }
         reader.finish()
     }
@@ -38,6 +45,7 @@ impl NavigationFile {
 const START: [f64; 6] = [2.6e7, 1.0e-8, 0.9773843811168246, 0.0, 0.0, 0.0];
 
 struct Reader<'a> {
+    how: &'a mut Reading,
     utc: &'a Utc,
     rollover: Option<i32>,
     version: f64,
@@ -138,6 +146,7 @@ impl Reader<'_> {
         };
         // the fourth line of GLONASS came with version 3.05, and some files that claim it do not have it
         file.messages.unfinished = !matches!(record, Record::Glonass(..) if n == 3);
+        if file.messages.unfinished { self.how.remark(self.number as usize, "the file ends within a message"); }
         match record {
             Record::Kepler(mut b, mut d) => {
                 if n < 4 { b.elements = limited_elements(b.elements).ok_or("an orbit that is not closed in the RINEX navigation file, which ends within its message")?; }
@@ -312,8 +321,11 @@ impl Reader<'_> {
             let part = |i: usize| integer(line, 2 + 3 * i + shift, 3 - shift);
             let year = part(0)?;
             let scale = if shift == 1 { Scale::Utc(self.utc) } else { Scale::Gps };
-            let date = DateTime::new(year.checked_add(if year >= 80 { 1900 } else { 2000 })?, part(1)?, part(2)?, part(3)?, part(4)?, real(line, 17, 5)?)?;
-            return self.message(family, message, integer(line, 0, 2)?, scale.to_epoch(&date), [real(line, 22, 19)?, real(line, 41, 19)?, real_unless(shift == 1, line, 60)?]);
+            let second = real(line, 17, 5)?;
+            let date = DateTime::new(year.checked_add(if year >= 80 { 1900 } else { 2000 })?, part(1)?, part(2)?, part(3)?, part(4)?, if second.is_nan() { 0.0 } else { second })?;
+            if second.is_nan() { self.how.note(self.number, "a date without seconds").ok()?; }
+            let date = if second.is_nan() { Epoch(TimeOffset::NAN) } else { scale.to_epoch(&date) };
+            return self.message(family, message, integer(line, 0, 2)?, date, [real(line, 22, 19)?, real(line, 41, 19)?, real_unless(shift == 1, line, 60)?]);
         }
         let scale = match family {
             Family::Kepler(System::Beidou) => Scale::Beidou,

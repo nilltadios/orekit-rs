@@ -378,9 +378,9 @@ pub struct Series {
 
 impl Series {
     pub fn new(epochs: Vec<Epoch>, values: Vec<f64>, width: usize) -> Self {
-        let sorted = (!epochs.is_sorted()).then(|| {
+        let sorted = (!epochs.is_sorted_by_key(|e| e.chronological())).then(|| {
             let mut order: Vec<usize> = (0..epochs.len()).collect();
-            order.sort_by_key(|&i| epochs[i]);
+            order.sort_by_key(|&i| epochs[i].chronological());
             (order.iter().map(|&i| epochs[i]).collect(), order.iter().flat_map(|&i| &values[i * width..(i + 1) * width]).copied().collect())
         });
         Self { epochs, values, width, sorted }

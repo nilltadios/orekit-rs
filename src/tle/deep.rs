@@ -203,7 +203,8 @@ impl Deep {
         }
         loop {
             let left = t - cur.time;
-            let last = left.abs() <= STEP;
+            // true for a date that is not a number, too
+            let last = left.is_nan() || left.abs() <= STEP;
             let dt = if last { left } else { STEP.copysign(left) };
             let (d0, d1) = self.derivatives(cur.xli, cur.time);
             let xldot = cur.xni + self.xfact;

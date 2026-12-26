@@ -1,6 +1,7 @@
 //! Navigation data messages, which hold several other messages in one XML file, and a common type for all messages.
 use super::dump::{Columns, Dump, Message};
 use super::times::Times;
+use crate::reading::Reading;
 use super::token::{is_xml, normalized, Outcome};
 use super::write::Writer;
 use super::xml::{Event, Reader as Xml};
@@ -20,19 +21,22 @@ pub const ROOTS: [&str; 10] = ["opm", "omm", "cdm", "tdm", "aem", "apm", "ocm", 
 
 impl File {
     /// Reads a message with one of the [`ROOTS`].
-    pub fn parse<'u>(root: &str, bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
+    pub fn parse<'u>(root: &str, bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> { Self::read(root, bytes, times, defaults, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(root: &str, bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Result<Self, String> {
         let times = times.into();
         match root {
-            "opm" => Opm::parse(bytes, times, defaults).map(Self::Opm),
-            "omm" => Omm::parse(bytes, times, defaults).map(Self::Omm),
-            "cdm" => Cdm::parse(bytes, times).map(Self::Cdm),
-            "tdm" => Tdm::parse(bytes, times).map(Self::Tdm),
-            "aem" => Aem::parse(bytes, times).map(Self::Aem),
-            "apm" => Apm::parse(bytes, times).map(Self::Apm),
-            "ocm" => Ocm::parse(bytes, times, defaults.mu).map(Self::Ocm),
-            "acm" => Acm::parse(bytes, times).map(Self::Acm),
-            "ndm" => Ndm::parse(bytes, times, defaults).map(Self::Ndm),
-            "oem" => Oem::parse(bytes, times, 1).map(Self::Oem),
+            "opm" => Opm::read(bytes, times, defaults, how).map(Self::Opm),
+            "omm" => Omm::read(bytes, times, defaults, how).map(Self::Omm),
+            "cdm" => Cdm::read(bytes, times, how).map(Self::Cdm),
+            "tdm" => Tdm::read(bytes, times, how).map(Self::Tdm),
+            "aem" => Aem::read(bytes, times, how).map(Self::Aem),
+            "apm" => Apm::read(bytes, times, how).map(Self::Apm),
+            "ocm" => Ocm::read(bytes, times, defaults.mu, how).map(Self::Ocm),
+            "acm" => Acm::read(bytes, times, how).map(Self::Acm),
+            "ndm" => Ndm::read(bytes, times, defaults, how).map(Self::Ndm),
+            "oem" => Oem::read(bytes, times, 1, how).map(Self::Oem),
             _ => Err(format!("unknown kind of message {root}")),
         }
     }
@@ -55,7 +59,10 @@ impl File {
 
 impl Ndm {
     /// Every message in the file is read as if it were alone.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults) -> Result<Self, String> { Self::read(bytes, times, defaults, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, defaults: Defaults, how: &mut Reading) -> Result<Self, String> {
         let times = times.into();
         if bytes.iter().all(|b| *b <= b' ') { return Ok(Self::default()); }
         if !is_xml(bytes) { return Err("a message with several others has to be XML".into()); }
@@ -77,7 +84,9 @@ impl Ndm {
                     if !ROOTS.contains(&name) { return Err(format!("line {line}: unexpected {name}")); }
                     inside(&mut xml)?;
                     let one = format!("<?xml version=\"1.0\"?>{}", &text[from..xml.position()]);
-                    ndm.messages.push(File::parse(name, one.as_bytes(), times, defaults).map_err(|e| format!("{name} after line {line}: {e}"))?);
+                    let mut own = how.another();
+                    ndm.messages.push(File::read(name, one.as_bytes(), times, defaults, &mut own).map_err(|e| format!("{name} after line {line}: {e}"))?);
+                    how.within(own, line);
                 }
             }
         }

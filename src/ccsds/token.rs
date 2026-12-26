@@ -2,9 +2,11 @@
 //!
 //! The order in which keys are accepted follows Orekit's parsers: a state either takes a token or passes it to the state
 //! that was announced as the next one.
-use crate::units::Unit;
+use crate::units::{Unit, LARGE};
 use super::xml::{Event, Reader as Xml};
-use super::times::{Clock, Times};
+use super::times::{Clock, Odd, Reads, Times};
+use crate::reading::Reading;
+use std::cell::Cell;
 use super::Header;
 use crate::ephemeris::number;
 use std::borrow::Cow;
@@ -47,7 +49,9 @@ pub struct Format {
 /// What the parsers of all messages have in common.
 pub struct Core<'u> {
     pub format: &'static Format,
-    pub times: Times<'u>,
+    pub reads: Reads<'u>,
+    how: &'u mut Reading,
+    noted: &'u Cell<&'static str>,
     pub xml: bool,
     pub current: State,
     pub next: State,
@@ -72,11 +76,14 @@ pub trait Parser<'u> {
         if self.core().xml {
             let text = std::str::from_utf8(bytes).map_err(|_| "not UTF-8")?;
             let mut xml = Xml::new(text.strip_prefix('\u{feff}').unwrap_or(text))?;
-            return self.read_events(&mut xml).map_err(|e| format!("line {}: {e}", xml.line()));
+            let read = self.read_events(&mut xml);
+            return read.map_err(|e| format!("line {}: {e}", xml.line()));
         }
         for (i, line) in String::from_utf8_lossy(bytes).split('\n').flat_map(|l| l.strip_suffix('\r').unwrap_or(l).split('\r')).enumerate() {
             if line.bytes().all(|c| c <= b' ') { continue; }
-            line_token(line).and_then(|t| self.process(&t)).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+            let odd = self.core().reads.odd;
+            line_token(line, odd).and_then(|t| self.process(&t)).map_err(|e| format!("line {}: {e}: {line}", i + 1))?;
+            self.core().note(|| i + 1);
         }
         Ok(())
     }
@@ -109,10 +116,11 @@ pub trait Parser<'u> {
                     if leaf.is_none() && closed == name { return Err(format!("{name} within {name}")); }
                     closed = name;
                     if let Some(unit) = leaf.take() && name != root {
-                        let unit = if let Some(unit) = unit && name != USER_DEFINED { read_unit(&unit)? } else { None };
+                        let unit = if let Some(unit) = unit && name != USER_DEFINED { read_unit(&unit, self.core().reads.odd)? } else { None };
                         self.process(&Token { kind: Kind::Entry, name: &own, content: &content, unit })?;
                     }
                     self.process(&Token::mark(Kind::Stop, &own))?;
+                    self.core().note(|| xml.line());
                 }
             }
         }
@@ -181,12 +189,21 @@ pub fn user_element<'a>(name: &'a str, attributes: &[(&str, String)]) -> Cow<'a,
 const USER_DEFINED: &str = "USER_DEFINED";
 
 impl<'u> Core<'u> {
-    pub fn new(bytes: &[u8], format: &'static Format, times: Times<'u>) -> Self {
+    /// `noted` is used while the message is read.
+    pub fn new(bytes: &[u8], format: &'static Format, times: Times<'u>, how: &'u mut Reading, noted: &'u Cell<&'static str>) -> Self {
         let xml = is_xml(bytes);
+        let reads = Reads { times, odd: (!how.is_strict()).then_some(noted) };
         Self {
-            format, times, xml, current: if xml { State::Structure } else { State::Header }, next: State::Unexpected,
+            format, reads, how, noted, xml, current: if xml { State::Structure } else { State::Header }, next: State::Unexpected,
             header: Header { version: f64::NAN, ..Header::default() }, comments: Comments::default(),
         }
+    }
+
+    /// Notes what was odd in the token before.
+    pub fn note(&mut self, line: impl Fn() -> usize) {
+        let what = self.noted.take();
+        // it is only noted when reading like Orekit, so that this is no error
+        if !what.is_empty() { let _ = self.how.note(line() as u32, what); }
     }
 
     pub fn finish_header(&mut self) -> Header {
@@ -209,7 +226,7 @@ impl<'u> Core<'u> {
             "MESSAGE_FOR" if self.format.root != "cdm" => return Ok(false),
             "CLASSIFICATION" | "CREATION_DATE" | "ORIGINATOR" | "MESSAGE_FOR" | "MESSAGE_ID" if t.kind != Kind::Entry => return Ok(true),
             "CLASSIFICATION" => self.header.classification = value(),
-            "CREATION_DATE" => self.header.creation_date = Some(Clock::utc(self.times.utc).read(t.content)?),
+            "CREATION_DATE" => self.header.creation_date = Some(Clock::utc(self.reads.times.utc).read(t.content)?),
             "ORIGINATOR" => self.header.originator = value(),
             "MESSAGE_FOR" => self.header.message_for = Some(uppercase(t.content)),
             "MESSAGE_ID" => self.header.message_id = value(),
@@ -241,7 +258,7 @@ impl<'a> Token<'a> { fn mark(kind: Kind, name: &'a str) -> Self { Self { kind, n
 pub fn is_xml(bytes: &[u8]) -> bool { bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).starts_with(b"<?xml") }
 
 /// Classifies a line that is not blank.
-pub fn line_token(line: &str) -> Outcome<Token<'_>> {
+pub fn line_token<'a>(line: &'a str, odd: Odd) -> Outcome<Token<'a>> {
     const BLANK: [char; 2] = [' ', '\t'];
     let raw = Token { kind: Kind::Raw, name: "", content: line, unit: None };
     let text = line.trim_matches(BLANK);
@@ -251,7 +268,7 @@ pub fn line_token(line: &str) -> Outcome<Token<'_>> {
     let graphic = |value: &str| value.is_empty() || value.starts_with(|c: char| c.is_ascii_graphic());
     if let Some(value) = rest.strip_prefix('=').map(|v| v.trim_start_matches(BLANK)) && graphic(value) {
         let (content, unit) = split_unit(value);
-        return Ok(Token { kind: Kind::Entry, name: key, content, unit: unit.map_or(Ok(None), read_unit)? });
+        return Ok(Token { kind: Kind::Entry, name: key, content, unit: unit.map_or(Ok(None), |u| read_unit(u, odd))? });
     }
     if let Some(value) = text.strip_prefix("COMMENT").map(|v| v.trim_start_matches(BLANK)) && graphic(value) {
         return Ok(Token { kind: Kind::Entry, name: "COMMENT", content: value, unit: None });
@@ -275,9 +292,12 @@ fn split_unit(value: &str) -> (&str, Option<&str>) {
 }
 
 /// None stands for the usual unit of a value.
-pub fn read_unit(text: &str) -> Outcome<Option<Unit>> {
+pub fn read_unit(text: &str, odd: Odd) -> Outcome<Option<Unit>> {
     if text.is_empty() || text == "n/a" { return Ok(None); }
-    Unit::parse(text).map(Some).ok_or_else(|| format!("unknown unit {text}"))
+    let mut how = if odd.is_some() { Reading::like_orekit() } else { Reading::strict() };
+    let unit = Unit::read(text, &mut how).ok_or_else(|| format!("unknown unit {text}"))?;
+    if let Some(odd) = odd && !how.problems().is_empty() { odd.set(LARGE); }
+    Ok(Some(unit))
 }
 
 pub fn read_number(text: &str) -> Outcome<f64> { number(text).ok_or_else(|| format!("wrong number {text}")) }

@@ -183,7 +183,7 @@ fn with_unit(row: &Row, unit: usize, start: usize, how: &mut Reading) -> Outcome
     Ok(match base {
         "s" | "cyc" | "rad" => value * (prefix * 1.0),
         "as" => value * (prefix * (1.0 / 60.0 * (1.0 / 60.0 * to_radians(1.0)))),
-        _ => { how.here("a unit that is not supported")?; Unit::parse(name).ok_or(SAME)?.to_si(value) }
+        _ => { how.here("a unit that is not supported")?; Unit::read(name, how).ok_or(SAME)?.to_si(value) }
     })
 }
 

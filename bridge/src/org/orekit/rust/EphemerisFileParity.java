@@ -35,7 +35,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class EphemerisFileParity {
     static final double MU = Constants.EIGEN5C_EARTH_MU;
     /** Reasons why only Rust refuses a file: Orekit drops or invents data there, or the feature is not ported. */
-    static final List<String> STRICTER = List.of("state vector without EPOCH", "no covariance is open", "metadata at the end of the message", "is not supported");
+    static final List<String> STRICTER = List.of("no covariance is open", "metadata at the end of the message", "is not supported");
     /** Year of the first vector of an IIRV. */
     static final int YEAR = 2024;
 
@@ -74,7 +74,23 @@ public final class EphemerisFileParity {
         };
     }
 
-    static RustEphemerisFile rust(Input f) throws IOException { return new RustEphemerisFile(f.format == Format.CPF ? tides : ctx, f.format, f.text, switch (f.format) { case CPF -> 10; case IIRV -> YEAR; default -> 1; }); }
+    /** Read like Orekit; reading strictly must refuse the same file if and only if something was noted. */
+    static RustEphemerisFile rust(Input f) throws IOException {
+        RustContext in = f.format == Format.CPF ? tides : ctx;
+        int setting = switch (f.format) { case CPF -> 10; case IIRV -> YEAR; default -> 1; };
+        if (f.format != Format.OEM) return new RustEphemerisFile(in, f.format, f.text, setting);
+        try (RustReading how = RustReading.likeOrekit()) {
+            RustEphemerisFile read = new RustEphemerisFile(in, f.format, f.text, setting, null, how);
+            String strict = null;
+            try { new RustEphemerisFile(in, f.format, f.text, setting).close(); } catch (IOException e) { strict = e.getMessage(); }
+            if ((strict == null) != how.problems().isEmpty() && differ++ == 0) first = "strictly: " + strict + ", but the problems are " + how.problems();
+            if (strict != null) noted++;
+            return read;
+        }
+    }
+
+    /** Messages that are read like Orekit only. */
+    static long noted;
 
     static void same(String what, Object java, Object rust) {
         compared++;
@@ -121,7 +137,7 @@ public final class EphemerisFileParity {
             MemorySegment points = rust.points(arena, s);
             for (int i = 0; i < got.points(); i++) {
                 TimeStampedPVCoordinates pv = want.getCoordinates().get(i);
-                same("date of a point", pair(pv.getDate()), pair(points, 11L * i));
+                same("date of a point", pair(pv.getDate() == null ? new AbsoluteDate(TimeOffset.NaN) : pv.getDate()), pair(points, 11L * i));
                 state("point", pv, points, 11L * i + 2);
             }
             if (!(want instanceof OemSegment oem)) continue;
@@ -334,7 +350,8 @@ public final class EphemerisFileParity {
             }
             read(arena, java, rust);
             if (java instanceof Oem oem) write(oem, rust); else if (!(java instanceof STKEphemerisFile)) write(java, rust);
-            states(arena, f, java, rust, n);
+            // Orekit cannot sort points of which one has no date
+            if (segments(java).stream().flatMap(s -> s.getCoordinates().stream()).allMatch(p -> p.getDate() != null)) states(arena, f, java, rust, n);
             return "read by both";
         } catch (IOException e) {
             if (java == null) return "refused by both: " + e.getMessage();
@@ -447,6 +464,7 @@ public final class EphemerisFileParity {
         if (!madeUp(20 * copies)) failed++;
         if (!rearranged(files, 40 * copies)) failed++;
         System.out.printf("%,d messages written by both%n", written);
+        System.out.printf("%,d orbit messages read like Orekit, but not strictly%n", noted);
         for (Input f : List.of(large(Format.OEM), large(Format.CPF), large(Format.STK))) if (!speed(f)) failed++;
         System.out.println(failed == 0 && read > 0 ? "ALL BIT-IDENTICAL in " + read + " files" : failed + " TESTS FAILED");
         System.exit(failed == 0 && read > 0 ? 0 : 1);

@@ -104,6 +104,7 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | a date without seconds | gives a date that is not a number |
 | | a negative number of types | ignores this list and all after it |
 | | reference clocks whose time ends before it starts | gives them at some dates, depending on what was asked before |
+| Joined RINEX clocks | dates that are not numbers, in files read like Orekit | leaves out the line before such a line, and it too unless it is the last one of its clock; a file with nothing else starts last |
 | SINEX | the file ends within a block or without a last line | gives what was read, and ignores a block of that name in the next file |
 | | a block within a block | takes the lines of both for the first one |
 | | coordinates, velocities, corrections or phase centers that are not complete, or of several stations | puts them together from different stations, or loses them |
@@ -132,7 +133,7 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | *Both ways:* summary records in a circle; arrays that take 100 MB more than the file | never ends; takes the memory |
 | Folders and archives | a file that cannot be read or uncompressed | leaves it out if there is another one with a wanted name, and with it all files after it in the same place or archive if Java had the error; an error of a number or a date in some readers ends the search |
 | | `.gz` with something wrong after its end; `.Z` without block mode, with codes of 17 to 28 bits, or with a reset in the middle of a group; two sizes of an entry in an archive | reads them |
-| | a `.gz` file in a `.Z` file | cannot read it, but the port can: like Orekit only if told so |
+| | a `.gz` file in a `.Z` file | cannot read it; the port can, unless it reads like Orekit |
 | | *Both ways:* `.Z` with codes of 29 bits or more | takes more than 4 GB of memory, or fails |
 | Leap seconds | a line that does not have the usual form | skips it: a leap second is missing |
 | | numbers without a blank between them | takes as many digits as it can for the first one |
@@ -156,7 +157,7 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | no files at all | gives an Earth without orientation: the pole does not move, and UT1 is UTC |
 | | *Both ways:* one to three days | has them, but fails for every date between them |
 | EOP from SINEX | no pole, length of day or UT1-UTC | takes 0 |
-| All in XML | *Both ways:* XML 1.1, which none of these formats uses | reads it |
+| All in XML | *Both ways:* XML 1.1 with characters from U+7F to U+9F or U+2028, a document type with declarations or another file, another encoding than UTF-8 | reads it |
 | Gravity, ICGEM | no line with the normalization, or one that says that there is none (no problem of the file) | reads it; the port does too, and `read_plain` gives the coefficients as they are |
 | Gravity, SHM | a second table | keeps the last one, with the reference date and the size of the drifts of the first one |
 | Gravity, SHA | an empty file, if missing coefficients are allowed | gives a field of zeros, whose radius and constant are not numbers |
@@ -199,6 +200,20 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | a latitude beyond a pole | takes the opposite side of the Earth |
 | | no site, numbers that are not finite | gives an empty list; takes them |
 | | *Both ways:* such a line of more than 1000 bytes | divides it, or takes very long |
+| RINEX navigation | a clock date without seconds in version 2 | gives a date that is not a number |
+| | the file ends within a message (F32; no problem, but noted, and in `Messages::unfinished`) | gives the message, with 0 for the values that are missing |
+| | *Both ways:* week numbers beyond 1,000,000 and times beyond 10¹² s, an orbit with an eccentricity of 1 | gives some date; an orbit that fails for every date |
+| Units | a number of more than 31 bits | counts with 32 bits, and takes another one |
+| All CCSDS messages | such a number in a unit | the same |
+| | a relative time that is not a number | gives a date that is not one |
+| | *Both ways:* no metadata, no data or no objects, metadata without data at the end of an OEM | has only a header, `null`, or a `NullPointerException` |
+| APM, AEM, OEM | no `EPOCH` of the message, an attitude or a state vector | gives a date that is `null`; the port gives one that is not a number, and refuses as Orekit does to write it and to interpolate |
+| AEM | data without `DATA_START` (F333) | puts them at the end of those of the segment before, and gives both segments all of them |
+| | another `ATTITUDE_TYPE` for these data | keeps both, with fewer values where there are fewer; the port has zeros there |
+| TDM | data that end twice | gives a segment whose metadata and data are `null`; that of the port has none |
+| OEM | *Both ways:* an empty covariance in XML | gives one that is `null` |
+| OCM, ACM | *Both ways:* a key after the first line of a table that changes its columns | has rows of different width, of which it does not say which is which |
+| CPF, STK, IIRV, SP3, CRD | nothing: what Orekit reads, the port reads too, always like Orekit | |
 
 ## Checking
 

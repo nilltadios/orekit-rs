@@ -8,6 +8,8 @@ use super::ocm::{names, Field, History};
 use super::odm::User;
 use super::times::{Counter, Times};
 use super::token::*;
+use crate::reading::Reading;
+use std::cell::Cell;
 use super::turn::{from_angles, Motion, Order, Series};
 use crate::units::Unit;
 use super::write::{push_value, Writer};
@@ -121,9 +123,13 @@ impl Acm {
     /// As in Orekit, parts without end and columns that are too many are left out, of parts that can be there only once the last
     /// one counts, attitudes with two ends are there twice, and MAN_BEGIN_TIME and moments of inertia that are missing are 0.
     /// Keys after the first line of a table that change its columns are an error.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+        let noted = Cell::default();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, histories: Default::default(), open: Default::default(), maneuvers: Vec::new(), maneuver: None,
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, histories: Default::default(), open: Default::default(), maneuvers: Vec::new(), maneuver: None,
             physical: None, determination: None, sensors: Vec::new(), sensor: None, user: None,
         };
         r.read(bytes)?;
@@ -336,7 +342,7 @@ fn motions(h: &History) -> Option<Series> {
 impl<'u> Reader<'u> {
     fn context(&self) -> Context<'u> {
         let m = self.metadata.as_ref();
-        Context { times: self.core.times, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: Counter::PLAIN, known: true }
+        Context { reads: self.core.reads, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: Counter::PLAIN, known: true }
     }
 
     fn between(&mut self, t: &Token) -> Outcome<bool> {

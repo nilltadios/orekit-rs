@@ -87,7 +87,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_file_read(ctx: &Context, kind: i32, byte
         2 => AntennaFile::read(&text, how).map(GnssFile::Antennas),
         3 => Sinex::read(text.split('\0'), utc, how).map(|f| GnssFile::Stations(Box::new(f))),
         4 => BiasFile::read(text.split('\0'), utc, how).map(|f| GnssFile::Biases(Box::new(f))),
-        5 => NavigationFile::parse(&text, utc, super::gnss::last_day(ctx)).map(|f| GnssFile::Navigation(Box::new(f))),
+        5 => NavigationFile::read(&text, utc, super::gnss::last_day(ctx), how).map(|f| GnssFile::Navigation(Box::new(f))),
         _ => Err("unknown kind of file".into()),
     };
     match file {

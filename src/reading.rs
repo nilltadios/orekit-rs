@@ -112,6 +112,9 @@ impl Reading {
 
     pub(crate) fn append(&mut self, other: Self) { self.ends |= other.ends; self.problems.extend(other.problems); }
 
+    /// Takes the problems of a part of the file that starts at a line.
+    pub(crate) fn within(&mut self, part: Self, line: usize) { self.problems.extend(part.problems.into_iter().map(|p| Problem { line: p.line + line as u32 - 1, ..p })); }
+
     /// Takes the problems of a file, with its name before them.
     pub(crate) fn take(&mut self, other: Self, name: &str) {
         self.ends |= other.ends;

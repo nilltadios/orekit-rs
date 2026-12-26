@@ -22,7 +22,7 @@ pub unsafe extern "C" fn orekit_rs_gnss_read(ctx: &Context, format: i32, text: *
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
     let utc = &ctx.earth.utc;
     let rollover = if rollover == i32::MIN { last_day(ctx) } else { Some(rollover) };
-    match match format { 0 => Messages::rinex(&text, utc, rollover), 1 => Messages::read_yuma(&text, rollover, how), _ => Messages::read_sem(&text, rollover, how) } {
+    match match format { 0 => Messages::read_rinex(&text, utc, rollover, how), 1 => Messages::read_yuma(&text, rollover, how), _ => Messages::read_sem(&text, rollover, how) } {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => {
             let reason = unsafe { slice::from_raw_parts_mut(reason, room) };

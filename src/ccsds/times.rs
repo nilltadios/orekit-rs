@@ -1,7 +1,8 @@
 //! The time systems of messages.
 use super::token::{read_number, Outcome};
 use crate::frames::Earth;
-use crate::time::{DateTime, Epoch, Scale, TimeOffset, Utc};
+use std::cell::Cell;
+use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 
 /// What the dates of messages need. For the usual time systems the leap seconds are enough: a `&Utc` can stand for this.
 #[derive(Clone, Copy)]
@@ -21,6 +22,36 @@ impl<'u> From<&'u Earth> for Times<'u> {
     fn from(earth: &'u Earth) -> Self { Self { utc: &earth.utc, earth: Some(earth), mission: None } }
 }
 
+/// Where something in the token being read is noted that is wrong, but that Orekit reads; `None` if it is an error, as when reading strictly.
+pub type Odd<'u> = Option<&'u Cell<&'static str>>;
+
+/// The dates of a message that is read.
+#[derive(Clone, Copy)]
+pub struct Reads<'u> { pub times: Times<'u>, pub odd: Odd<'u> }
+
+impl<'u> Reads<'u> {
+    pub fn clock(&self, system: &str, origin: Option<Epoch>, counter: Counter) -> Outcome<Clock<'u>> { Ok(Clock { odd: self.odd, ..self.times.clock(system, origin, counter)? }) }
+
+    /// Notes what is wrong with the token but read by Orekit, or stops there.
+    pub fn odd(&self, what: &'static str) -> Outcome {
+        self.odd.ok_or(what)?.set(what);
+        Ok(())
+    }
+
+    /// The date of something that has none, which is `null` in Orekit.
+    pub fn dateless(&self, what: &'static str) -> Outcome<Epoch> { self.odd(what).map(|_| Epoch(TimeOffset::NAN)) }
+
+    /// The date at a number of seconds from another one.
+    pub fn after(&self, origin: Epoch, seconds: &str) -> Outcome<Epoch> { after(origin, read_number(seconds)?, self.odd) }
+}
+
+/// Orekit takes a date that is not a number from seconds that are none.
+fn after(origin: Epoch, seconds: f64, odd: Odd) -> Outcome<Epoch> {
+    if !seconds.is_nan() { return Ok(origin.shifted(seconds)); }
+    odd.ok_or("a time that is NaN is not supported")?.set("a time that is not a number");
+    Ok(Epoch(TimeOffset::NAN))
+}
+
 const NAMES: [&str; 12] = ["UTC", "TAI", "GPS", "TT", "TDB", "TCB", "TCG", "UT1", "GMST", "MET", "MRT", "SCLK"];
 
 pub fn read_time_system(name: &str) -> Outcome<&'static str> { NAMES.into_iter().find(|s| *s == name).ok_or_else(|| format!("unknown time system {name}")) }
@@ -36,7 +67,7 @@ impl Counter {
 
 /// Reads and writes dates in one time system.
 #[derive(Clone, Copy)]
-pub struct Clock<'u> { scale: TimeScale<'u>, origin: Option<Epoch> }
+pub struct Clock<'u> { scale: TimeScale<'u>, origin: Option<Epoch>, odd: Odd<'u> }
 
 #[derive(Clone, Copy)]
 enum TimeScale<'u> {
@@ -68,13 +99,13 @@ impl<'u> Times<'u> {
             "TT" => TimeScale::Known(Scale::Tt),
             _ => TimeScale::Known(Scale::Utc(self.utc)),
         };
-        Ok(Clock { scale, origin })
+        Ok(Clock { scale, origin, odd: None })
     }
 }
 
 impl<'u> Clock<'u> {
     /// The usual clock of a message until it names another one.
-    pub fn utc(utc: &'u Utc) -> Self { Self { scale: TimeScale::Known(Scale::Utc(utc)), origin: None } }
+    pub fn utc(utc: &'u Utc) -> Self { Self { scale: TimeScale::Known(Scale::Utc(utc)), origin: None, odd: None } }
 
     /// A date as a message has it: calendar and time of the day, or, if the time system has an origin, a number of seconds.
     pub fn read(&self, text: &str) -> Outcome<Epoch> {
@@ -93,12 +124,12 @@ impl<'u> Clock<'u> {
 
     fn count(&self, origin: Epoch, text: &str) -> Outcome<Epoch> {
         let seconds = read_number(text)?;
-        if seconds.is_nan() { return Err("a time that is NaN is not supported".into()); }
-        Ok(origin.shifted(if let TimeScale::Satellite { counter, .. } = self.scale { (seconds - counter.start) / (1.0 + counter.drift) } else { seconds }))
+        after(origin, if let TimeScale::Satellite { counter, .. } = self.scale { (seconds - counter.start) / (1.0 + counter.drift) } else { seconds }, self.odd)
     }
 
-    /// Calendar and time of the day of a date.
+    /// Calendar and time of the day of a date; for one that is not a number, that of a day without seconds, as Orekit has it.
     pub fn components(&self, date: Epoch) -> DateTime {
+        if date.0.is_nan() { return DateTime { date: Date::from_j2000_day(0), hour: 0, minute: 0, second: TimeOffset::NAN }; }
         self.with(|scale| scale.to_date_time(date)).unwrap_or_else(|(utc, origin, counter)| {
             let offset = utc.offset_from_tai(origin) + TimeOffset::from_f64(counter.start) + TimeOffset::from_f64(counter.drift * date.since(origin));
             Scale::Tai.to_date_time(date.shifted_exact(offset))

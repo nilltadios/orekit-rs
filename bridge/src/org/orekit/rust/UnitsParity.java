@@ -19,6 +19,8 @@ public final class UnitsParity {
     /** Numbers whose square root is not the same as their power of a half. */
     static final List<Integer> ROOTS = List.of(2100, 2435, 2921, 9740, 12060);
 
+    static final List<String> LARGE_NUMBERS = List.of("2147483648", "4294967295", "4294967296", "4294967297", "4294967298", "4294967299", "6442450944", "2147483650", "8589934595", "99999999999", "18446744073709551616", "18446744073709551619", "36893488147419103234", "004294967297");
+
     static <T> T pick(SplittableRandom r, List<T> all) { return all.get(r.nextInt(all.size())); }
 
     static String power(SplittableRandom r) {
@@ -62,24 +64,25 @@ public final class UnitsParity {
         } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
     }
 
-    /** Numbers of more than 31 bits, for which Orekit silently takes others and Rust knows no unit. */
-    static final Pattern TOO_LARGE = Pattern.compile("0*([1-9][0-9]{10,}|[3-9][0-9]{9}|2[2-9][0-9]{8}|21[5-9][0-9]{7}|214[89][0-9]{6}|2147[5-9][0-9]{5}|21474[89][0-9]{4}|214748[4-9][0-9]{3}|2147483[7-9][0-9]{2}|21474836[5-9][0-9]|214748364[89])");
+    /** Numbers of more than 31 bits, for which Orekit silently takes others; read strictly, there is no unit. */
+    static final Pattern TOO_LARGE = Pattern.compile("0*([1-9][0-9]{10,}|[3-9][0-9]{9}|2[2-9][0-9]{8}|21[5-9][0-9]{7}|214[89][0-9]{6}|2147[5-9][0-9]{5}|21474[9][0-9]{4}|214748[4-9][0-9]{3}|2147483[7-9][0-9]{2}|21474836[5-9][0-9]|214748364[89])");
 
-    static Unit read(String text) {
-        if (TOO_LARGE.matcher(text).find()) throw new NullPointerException();
+    /** With such numbers there is no unit if they are read strictly. */
+    static Unit read(String text, boolean strict) {
+        if (strict && TOO_LARGE.matcher(text).find()) throw new NullPointerException();
         Unit u = Unit.parse(text);
         if (u == Unit.NONE) throw new NullPointerException();
         return u;
     }
 
-    static String orekit(String a, String b, int numerator, int denominator, double value) {
+    static String orekit(boolean strict, String a, String b, int numerator, int denominator, double value) {
         CrdParity.Lines l = new CrdParity.Lines();
-        unit(l, value, () -> read(a));
-        unit(l, value, () -> read(b));
-        unit(l, value, () -> read(a).multiply("", read(b)));
-        unit(l, value, () -> read(a).divide("", read(b)));
-        unit(l, value, () -> read(a).power("", new Fraction(numerator, denominator)));
-        try { l.add("converted", new UnitsConverter(read(a), read(b)).convert(value)); } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
+        unit(l, value, () -> read(a, strict));
+        unit(l, value, () -> read(b, strict));
+        unit(l, value, () -> read(a, strict).multiply("", read(b, strict)));
+        unit(l, value, () -> read(a, strict).divide("", read(b, strict)));
+        unit(l, value, () -> read(a, strict).power("", new Fraction(numerator, denominator)));
+        try { l.add("converted", new UnitsConverter(read(a, strict), read(b, strict)).convert(value)); } catch (OrekitException | MathRuntimeException | NullPointerException e) { l.add("none"); }
         return l.all.toString();
     }
 
@@ -89,9 +92,19 @@ public final class UnitsParity {
     static Result compare(SplittableRandom r, String a, String b) {
         int numerator = r.nextInt(-3, 4), denominator = r.nextInt(8) == 0 ? r.nextInt(-2, 7) : r.nextInt(1, 4);
         double value = (r.nextDouble() - 0.5) * Math.pow(10, r.nextInt(-5, 6));
-        String java = orekit(a, b, numerator, denominator, value), rust = RustUnits.text(a, b, numerator, denominator, value);
+        boolean strict = r.nextInt(4) == 0;
+        String java = orekit(strict, a, b, numerator, denominator, value), rust;
+        try (RustReading how = strict ? RustReading.strict() : RustReading.likeOrekit()) {
+            rust = RustUnits.text(a, b, numerator, denominator, value, how);
+            // what is noted is what reading strictly refuses
+            if (!strict && java.lines().skip(1).limit(2).noneMatch("none"::equals) && how.problems().isEmpty() == TOO_LARGE.matcher(a + " " + b).find()) rust += "\nproblems: " + how.problems();
+            if (!strict && !how.problems().isEmpty() && java.contains("unit")) LARGE.increment();
+        }
         return new Result(java.lines().filter(l -> l.startsWith("unit")).count(), java.equals(rust) ? List.of() : List.of("[" + a + "] and [" + b + "], power " + numerator + "/" + denominator + "\n  Orekit" + java.replace("\n", "\n    ") + "\n  Rust" + rust.replace("\n", "\n    ")));
     }
+
+    /** Units read like Orekit with a number that does not fit. */
+    static final java.util.concurrent.atomic.LongAdder LARGE = new java.util.concurrent.atomic.LongAdder();
 
     static void report(String what, Stream<Result> all, long[] total) {
         List<Result> results = all.toList();
@@ -110,6 +123,13 @@ public final class UnitsParity {
             String a = expression(r, 0), b = i % 4 == 0 ? pick(r, PREFIXES) + a : expression(r, 0);
             return compare(r, i % 3 == 0 ? damaged(r, a) : a, b);
         }), bad);
+        report("products with large numbers", IntStream.range(0, n / 4).parallel().mapToObj(i -> {
+            SplittableRandom r = new SplittableRandom(-1 - i);
+            String large = pick(r, LARGE_NUMBERS), a = expression(r, 0) + pick(r, List.of("**", "^", "*", "/", "^(", "^(-", "/(", "^(3/")) + large + pick(r, List.of("", "", ")", "/3)", "/2)", "/4294967298)", "m", "*s"));
+            return compare(r, r.nextInt(5) == 0 ? damaged(r, a) : a, r.nextBoolean() ? expression(r, 0) : large + expression(r, 0));
+        }), bad);
+        System.out.printf("%,d of them with a number that does not fit in 32 bits%n", LARGE.sum());
+        if (LARGE.sum() < n / 40) { System.out.println("too few"); bad[0]++; }
         System.out.println(bad[0] == 0 ? "ALL BIT-IDENTICAL" : bad[0] + " VALUES DIFFER");
         System.exit(bad[0] == 0 ? 0 : 1);
     }

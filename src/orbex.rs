@@ -136,7 +136,7 @@ impl Reader<'_> {
             "TIME_SYSTEM" => self.clock(&value).scale().map(|_| ()).ok_or("unknown time system")?,
             "EPOCH_INTERVAL" => self.file.interval = if value.to_uppercase() == "IRREGULAR" { f64::NAN } else { number(&value).ok_or("not a number")? },
             "LIST_OF_REC_TYPES" => if value.is_empty() || value.split_whitespace().any(|v| v != "TIME_TAG" && RECORDS.iter().all(|r| r.0 != v)) { return Err("unknown kind of record".into()); },
-            _ => if let Some(i) = UNITS.iter().position(|u| *u == name) { self.units[i] = Some(unit(&value).ok_or("unknown unit")?); },
+            _ => if let Some(i) = UNITS.iter().position(|u| *u == name) { self.units[i] = Some(unit(&value, self.how).ok_or_else(|| format!("unknown unit{}", self.how.why()))?); },
         }
         if matches!(name, "CREATION_DATE" | "START_TIME" | "END_TIME") {
             let new = self.described_date(name, &value)?;
@@ -278,10 +278,10 @@ fn day_of_year(clock: &Clock, year: i32, day: i32, second: i32) -> Option<Epoch>
 }
 
 /// Factor to SI units of a unit in words, such as `METERS/SEC`.
-fn unit(words: &str) -> Option<f64> {
+fn unit(words: &str, how: &mut Reading) -> Option<f64> {
     let short = PREFIXES.iter().fold(words.to_uppercase(), |text, (name, symbol)| text.replace(name, symbol));
     let short = [("METERS", "m"), ("METER", "m"), ("SECONDS", "s"), ("SECOND", "s"), ("SEC", "s")].iter().fold(short, |text, (name, symbol)| text.replace(name, symbol));
-    Some(Unit::parse(&short)?.scale)
+    Some(Unit::read(&short, how)?.scale)
 }
 
 #[cfg(test)]

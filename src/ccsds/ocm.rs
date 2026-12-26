@@ -1,5 +1,5 @@
 //! Orbit comprehensive messages: trajectories, covariances and manoeuvres of one object as tables, and what is known about it.
-use super::block::{after, choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type, Value};
+use super::block::{choice, date, free, integer, number, text, upper, Block, Context, Key, Table, Type, Value};
 use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::names::{Center, FrameName};
@@ -7,6 +7,8 @@ use super::ocm_states::geodetic;
 use super::odm::User;
 use super::times::{Counter, Times};
 use super::token::*;
+use crate::reading::Reading;
+use std::cell::Cell;
 use crate::units::Unit;
 use super::write::{push_value, Writer};
 use crate::ellipsoid::Ellipsoid;
@@ -195,9 +197,13 @@ pub(super) enum Field {
 impl Ocm {
     /// `mu` is a gravitational parameter for trajectories, NaN if not known. As in Orekit, a part without end is left out, and a
     /// trajectory with two ends is there twice. Keys after the first line of a table that change its columns are an error.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64) -> Result<Self, String> { Self::read(bytes, times, mu, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, mu: f64, how: &mut Reading) -> Result<Self, String> {
+        let noted = Cell::default();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, histories: Default::default(), open: Default::default(), blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, histories: Default::default(), open: Default::default(), blocks: Default::default(), user: None,
         };
         r.read(bytes)?;
         let metadata = r.metadata.take().ok_or("message without data")?;
@@ -471,9 +477,12 @@ pub(super) fn units(kind: Option<&str>) -> Outcome<Vec<Unit>> {
 fn check_units(given: Option<&Value>, usual: &[Unit]) -> Outcome {
     let Some(Value::Texts(given)) = given else { return Ok(()) };
     if given.len() != usual.len() { return Err(format!("{} units instead of {}", given.len(), usual.len())); }
-    for (name, usual) in given.iter().zip(usual) { if !same_unit(read_unit(name)?.unwrap_or(Unit::ONE), *usual) { return Err(format!("wrong unit {name}")); } }
+    for (name, usual) in given.iter().zip(usual) { if !same_unit(noted_unit(name)?.unwrap_or(Unit::ONE), *usual) { return Err(format!("wrong unit {name}")); } }
     Ok(())
 }
+
+/// A unit of a list that was read before, which is when it was refused, or noted, if a number in it is too large.
+fn noted_unit(name: &str) -> Outcome<Option<Unit>> { read_unit(name, Some(&Cell::default())) }
 
 fn same_unit(a: Unit, b: Unit) -> bool { a.same_dimension(&b) && a.scale.to_bits().abs_diff(b.scale.to_bits()) <= 1 }
 
@@ -526,7 +535,7 @@ fn plan(part: usize, metadata: &Block) -> Outcome<(Vec<Field>, usize)> {
     }
 }
 
-fn field_unit(name: &str) -> Outcome<Option<Unit>> { read_unit(FIELD_UNITS.iter().find(|f| f.0 == name).map_or("n/a", |f| f.1)) }
+fn field_unit(name: &str) -> Outcome<Option<Unit>> { read_unit(FIELD_UNITS.iter().find(|f| f.0 == name).map_or("n/a", |f| f.1), None) }
 
 /// Orekit makes an ellipsoid for geodetic coordinates as soon as a trajectory ends.
 fn check_body(m: &Block) -> Outcome {
@@ -549,7 +558,7 @@ fn check_maneuver(m: &Block) -> Outcome {
         let names = &names[if is_time(1) { 2 } else { 1 }..];
         if units.len() != names.len() { return Err(format!("{} units instead of {}", units.len(), names.len())); }
         for (name, given) in names.iter().zip(units) {
-            let fits = match (field_unit(name)?, read_unit(given)?) { (None, None) => true, (Some(a), Some(b)) => same_unit(a, b), _ => false };
+            let fits = match (field_unit(name)?, noted_unit(given)?) { (None, None) => true, (Some(a), Some(b)) => same_unit(a, b), _ => false };
             if !fits { return Err(format!("wrong unit {given} for {name}")); }
         }
     }
@@ -559,7 +568,7 @@ fn check_maneuver(m: &Block) -> Outcome {
 impl<'u> Reader<'u> {
     fn context(&self) -> Context<'u> {
         let m = self.metadata.as_ref();
-        Context { times: self.core.times, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: m.map_or(Counter::PLAIN, counter), known: true }
+        Context { reads: self.core.reads, system: m.and_then(Block::time_system), origin: m.and_then(|m| m.date("EPOCH_TZERO")), counter: m.map_or(Counter::PLAIN, counter), known: true }
     }
 
     /// Metadata of a table with the values that hold if the message says nothing else.
@@ -651,7 +660,7 @@ impl History {
             let word = words.next().ok_or("too few columns")?;
             match *field {
                 Field::Date => epoch = Some(context.date(word)?),
-                Field::Offset => epoch = Some(after(context.origin.ok_or("EPOCH_TZERO is missing")?, word)?),
+                Field::Offset => epoch = Some(context.reads.after(context.origin.ok_or("EPOCH_TZERO is missing")?, word)?),
                 Field::Number { at, factors: [a, b] } => row[at] = read_number(word)? * a * b,
                 Field::Switch { at } => row[at] = match word { "ON" => 1.0, "OFF" => 0.0, _ => return Err(format!("{word} is neither ON nor OFF")) },
                 Field::Deployed => deployed = Some(word),
