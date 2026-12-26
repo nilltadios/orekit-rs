@@ -70,6 +70,35 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 
+## The Earth's surroundings with derivatives
+
+What Orekit has with `CalculusFieldElement` in `models.earth`, and where the port has it. "For measurements" and "for drag" are derivatives by some fixed variables, which `src/measurements/correction` and `src/atmosphere/gradient` need: there
+the place and date of a station, or the date alone, are constants. "Missing" is still to be written for any `T: Scalar`; the last column is brought up to date with each piece.
+
+| Orekit | Before | Now for any numbers |
+| --- | --- | --- |
+| **Weather** | | |
+| `WaterVaporPressureProvider` (`CIPM2007`, `Wang1988`, `NbsNrcSteamTable`), `HeightDependentPressureTemperatureHumidityConverter` | values rounded as next to derivatives | missing |
+| `GlobalPressureTemperature2`, `2w`, `3`: weather, coefficients of the Vienna functions, gradients (`FieldCellInterpolator`, `FieldEvaluatedGridEntry`) | the same | missing |
+| `ITURP834WeatherParametersProvider`, `Gravity`, `FieldGridCell` | the same | missing |
+| `GlobalPressureTemperature` (GPT) | plain | Orekit has none |
+| **Troposphere** | | |
+| Mapping functions: Niell, global, Chao (both), Vienna 1 and 3, ITU-R P.834, Mendes-Pavlis, `DummyMappingFunction` | for measurements, by the elevation | missing |
+| Delays: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis, modified Hopfield, Askne-Nordius, ITU-R P.834, tables, constant | for measurements, by the direction | missing |
+| Horizontal gradients (`AbstractVienna`, `FieldAzimuthalGradientCoefficients`) | the same | missing |
+| `EstimatedModel`, `TimeSpanEstimatedModel` | for measurements, also by the delay at zenith | missing |
+| Grids of VMF (`ViennaModelCoefficientsLoader`) | plain | Orekit has none: constants for one place and date |
+| **Ionosphere** | | |
+| `KlobucharIonoModel`, `GlobalIonosphereMapModel`, `SsrVtecIonosphericModel` | for measurements, by the place of the satellite | missing |
+| `EstimatedIonosphericModel`, `SingleLayerModelMappingFunction` | the same, also by the content | missing |
+| `NeQuickGalileo`, `NeQuickItu`: content along a ray, density of electrons | the same | missing |
+| **Air density** | | |
+| `HarrisPriester`, `SimpleExponentialAtmosphere`, `JB2006`, `JB2008`, `DTM2000`, `NRLMSISE00` | for drag, by position and date | missing |
+| Velocity of the air (`Atmosphere.getVelocity`) | for drag | missing |
+| **Others** | | |
+| `Geoid`: intersection with a line, `transform` both ways | plain undulation | missing |
+| `GeoMagneticField`, `displacement` | plain | Orekit has none |
+
 ## Parameters
 
 Orekit keeps everything that can be found or differentiated for in a `ParameterDriver`: a name, a reference value, a scale, limits, a value, whether it is selected, an interval of validity and a reference date. At the commit that is
