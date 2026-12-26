@@ -146,7 +146,7 @@ pub(crate) fn plain(raw: &str) -> Cow<'_, str> {
 
 /// Time scale of a file.
 #[derive(Clone, Copy)]
-pub(super) enum FileScale<'a> { /** This much ahead of TAI. */ Offset(TimeOffset), Gps, Beidou, Tai, Utc(&'a Utc), /** Three hours ahead of UTC. */ Glonass(&'a Utc) }
+pub(crate) enum FileScale<'a> { /** This much ahead of TAI. */ Offset(TimeOffset), Gps, Beidou, Tai, Utc(&'a Utc), /** Three hours ahead of UTC. */ Glonass(&'a Utc) }
 
 impl<'a> FileScale<'a> {
     /// By the name used in RINEX observation files.

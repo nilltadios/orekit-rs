@@ -147,7 +147,8 @@ impl Utc {
 /// What is not a date is after all others, as in Java.
 fn is_before(a: Epoch, b: Epoch) -> bool { !a.0.is_nan() && (b.0.is_nan() || a < b) }
 
-fn tai_midnight(mjd: i32) -> Epoch { Epoch(TimeOffset { seconds: (mjd as i64 - 51544) * 86400 - 43200, attos: 0 }) }
+/// Days wrap around as in Java.
+fn tai_midnight(mjd: i32) -> Epoch { Epoch(TimeOffset { seconds: mjd.wrapping_sub(51544) as i64 * 86400 - 43200, attos: 0 }) }
 
 /// A time scale, borrowing whatever history it needs.
 #[derive(Clone, Copy)]

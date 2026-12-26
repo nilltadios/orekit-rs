@@ -1134,7 +1134,7 @@ public final class GnssFilesParity {
     static final Map<String, Integer> problems = new TreeMap<>();
     /** The last errors of both. */
     static String refusal;
-    static final List<String> REFUSED = List.of("two types with the same name", "a block name with special characters", "more directions than such a file can have", "fewer than four days");
+    static final List<String> REFUSED = List.of("two types with the same name", "a block name with special characters", "more directions than such a file can have", "an orientation of the Earth that is not a number", "fewer than four days");
 
     /** There are problems in those files that are not read strictly, and only there. */
     static final Set<String> REMARKS = Set.of("a line that is not one of a day, and does not count", "a number that is not finite", "a second line for a date, which cannot be read", "the file ends within a message");

@@ -415,7 +415,7 @@ impl<'a> Reader<'a> {
         let mut date = || {
             let mut i = || words.next()?.parse::<i32>().ok();
             let (year, month, day, hour, minute) = (i()?, i()?, i()?, i()?, i()?);
-            scale.calendar([year, month, day, hour, minute], words.next()?.parse().ok()?)
+            scale.calendar([year, month, day, hour, minute], number(words.next()?)?)
         };
         Some((date()?, date()?))
     }
@@ -451,9 +451,10 @@ impl<'a> Reader<'a> {
         let date = line.get(start..line.len().min(start + 26)).unwrap_or("");
         if date != self.previous.0 {
             let i = |k: usize, width| integer(date, k, width);
-            let second = number(&text(date, 16, 10).replace('D', "E")).unwrap_or(f64::NAN);
-            if second.is_nan() && !text(date, 16, 10).is_empty() { return None; }
-            if second.is_nan() { self.note(how, "a date without seconds")?; }
+            let second = match text(date, 16, 10) {
+                "" => { self.note(how, "a date without seconds")?; f64::NAN }
+                second => number(&second.replace('D', "E"))?,
+            };
             let epoch = self.scale?.calendar([i(0, 4)?, i(4, 4)?, i(7, 3)?, i(10, 3)?, i(13, 3)?], second)?;
             self.previous = (date.to_string(), epoch);
         }
