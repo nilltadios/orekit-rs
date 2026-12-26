@@ -246,7 +246,7 @@ public final class PropagatorParity {
                 log.numbers(RustGuidance.numbers(here.getAttitude().withReferenceFrame(other).getOrientation()));
                 SpacecraftState there;
                 // rates with fewer numbers than what they change
-                try { there = here.shiftedBy(dt); } catch (ArrayIndexOutOfBoundsException | OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { there = null; }
+                try { there = here.shiftedBy(dt); there.getPVCoordinates(); } catch (ArrayIndexOutOfBoundsException | OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { there = null; }
                 if (there == null) log.mark(-1); else { log.mark(1); log.state(there); }
             });
         }
