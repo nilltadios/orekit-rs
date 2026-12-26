@@ -6907,7 +6907,7 @@ try FieldIonosphere $m "let turns = elevation / pi;" "let turns = elevation / PI
 try FieldIonosphere $m "point.latitude * pi.inverse() + psi * c" "point.latitude / pi + psi * c"
 try FieldIonosphere $m "point.latitude * pi.inverse() + psi * c)" "point.latitude * pi.inverse() + psi * c.value())"
 try FieldIonosphere $m "+ psi * s / Scalar::cos(latitude * pi);" "+ psi * (s / Scalar::cos(latitude * pi));"
-try FieldIonosphere $m "at_most((point" "Scalar::at_most((point"
+try FieldIonosphere $m "at_most((point" "T::at_most((point"
 try FieldIonosphere $m "latitude + Scalar::cos((longitude - 1.617) * pi) * 0.064" "latitude + Scalar::cos((longitude - 1.617) * PI) * 0.064"
 try FieldIonosphere $m "magnetic * (magnetic * (magnetic * k[3] + k[2]) + k[1]) + k[0]" "((magnetic * k[3] + k[2]) * magnetic + k[1]) * magnetic + k[0]"
 try FieldIonosphere $m "in_week(date.date)" "in_week(date.date.shifted(date.shift.value()))"

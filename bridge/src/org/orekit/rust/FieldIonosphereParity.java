@@ -116,6 +116,17 @@ public final class FieldIonosphereParity {
         for (double[] levels : DelayPartialsParity.NEQUICK) slow.add(new Model(new RustDelayPartials.NeQuick(context, levels), DelayPartialsParity.nequick(earth, levels, utc)));
     }
 
+    /** The latitude from which a signal goes through the ionosphere exactly at the limit of Klobuchar's model, 0.416 half turns; or another one if there is none. */
+    private static double atLimit(double azimuth, double elevation, double other) {
+        double psi = 1 / ((elevation / FastMath.PI + 0.11) / 0.0137) - 0.022, off = psi * FastMath.cos(azimuth);
+        double latitude = (0.416 - off) * FastMath.PI;
+        for (int k = -20; k <= 20; k++) {
+            double near = latitude + k * FastMath.ulp(latitude);
+            if (near * (1 / FastMath.PI) + off == 0.416 && FastMath.abs(near) < FastMath.PI / 2) return near;
+        }
+        return other;
+    }
+
     private static List<Case> cases(FieldEarthCases p, FieldKind<?> kind, int n, AbsoluteDate start, List<List<Model>> quick, List<Model> slow) throws ReflectiveOperationException {
         EnvironmentCheck c = p.c;
         SplittableRandom r = p.r;
@@ -149,6 +160,7 @@ public final class FieldIonosphereParity {
             p.place(kind, x, pair[0]);
             p.put(kind, x, 4, 1, c.uniform(-1, 7), r.nextInt(12) == 0 ? new double[] {0, -0.0, FastMath.PI / 2, -0.11 * FastMath.PI, 1.6}[r.nextInt(5)] : c.uniform(-0.1, 1.57));
             p.put(kind, x, 6, 10, c.uniform(0, 100));
+            if (i % 5 == 3 && model.java instanceof KlobucharIonoModel) x[0] = atLimit(x[4 * kind.size], x[5 * kind.size], x[0]);
             p.put(kind, x, 7, r.nextInt(4) == 0 ? 1e6 : 1, q1.toArray());
             p.put(kind, x, 10, r.nextInt(4) == 0 ? 1e6 : 1, signal.p1().getX(), signal.p1().getY(), signal.p1().getZ(), signal.p2().getX(), signal.p2().getY(), signal.p2().getZ());
             p.put(kind, x, 16, 1, pair[1].getLatitude(), pair[1].getLongitude());
