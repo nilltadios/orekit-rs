@@ -6931,7 +6931,7 @@ try FieldIonosphere $m "content * 40.3e16 / (frequency * frequency)" "content * 
 try FieldIonosphere $m "if self.degree.max(self.order) >= SIZE { return T::from(f64::NAN); }" "if self.degree.max(self.order) >= SIZE - 1 { return T::from(f64::NAN); }"
 try FieldIonosphere $m "(point.altitude + RADIUS) / (RADIUS + self.height)" "(point.altitude + RADIUS) / T::from(RADIUS + self.height)"
 try FieldIonosphere $m "pi * 0.5 - elevation - Real::asin(ratio * Scalar::cos(elevation))" "pi * 0.5 - (elevation + Real::asin(ratio * Scalar::cos(elevation)))"
-try FieldIonosphere $m "Real::asin(ratio * Scalar::cos(elevation))" "Real::asin(Scalar::cos(elevation) * ratio.value())"
+try FieldIonosphere $m "Real::asin(ratio * Scalar::cos(elevation))" "Real::asin(ratio * Scalar::cos(elevation).value())"
 try FieldIonosphere $m "sl * cp + cl * sp * ca" "sl * cp + cl * (sp * ca)"
 try FieldIonosphere $m "point.longitude + pi - east" "point.longitude - east"
 try FieldIonosphere $m "longitude + pi * (in_day - 50400.0) / 43200.0" "longitude + pi * ((in_day - 50400.0) / 43200.0)"
