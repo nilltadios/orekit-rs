@@ -6419,7 +6419,7 @@ try Escort $m "c.start.date >= date }" "true }"
 try Escort $m "Target::of(&state.orbit, state.date)?" "Target::of(&flown.end.orbit, state.date)?"
 CASES="200 numerical"
 try Escort src/propagation/maneuvers.rs "if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }" ""
-try Escort src/propagation/ode.rs "changes.push((*event, ye));" "changes.push((*event, y));"
+try Escort src/propagation/ode.rs "changes.push((*event, ye));" "changes.push((*event, step.y1));"
 CASES="150 BROUWER_LYDDANE"
 try Escort src/events/flying.rs "Self::Restart | Self::Impulse { aim: Aim::Chaser { .. }, .. } => Some(*old)," "Self::Restart => Some(*old),"
 unset CASES
