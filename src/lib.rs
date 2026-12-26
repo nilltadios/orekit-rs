@@ -40,6 +40,7 @@ pub mod math;
 pub mod measurements;
 pub mod orbex;
 pub mod orbits;
+pub mod parameters;
 pub mod passes;
 pub mod propagation;
 pub mod random;

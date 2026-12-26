@@ -22,6 +22,8 @@ models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction Dive
 orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
 propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.7 CR3BPMultipleShooter STMEquations
 propagation/integration: AbstractIntegratedPropagator=.3 IntegratedEphemeris=.6
+utils: TimeSpanMap=.6
+utils/drivers: BaseParameterDriver=.8 ParameterDriver=.9 DateDriver ParameterDriversList BaseParameterDriversSequence BaseParameterDriversSequenceBuilder ParameterDriversSequence ParameterDriversSequenceBuilder BaseParameterDriversProvider ParameterDriversProvider=.4
 utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.9 StateTransitionMatrixGenerator=.9 ExtendedStateTransitionMatrixGenerator=.9 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.9 NumericalGradientConverter

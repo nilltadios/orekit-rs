@@ -1,0 +1,192 @@
+//! Parameters, their lists and their sequences: a list of things to do with them, and what they are afterwards.
+use super::events::Reader;
+use crate::ellipsoid::Ellipsoid;
+use crate::parameters::{named, with_part, DateDriver, Driver, Drivers, Error, List, Sequence, SequenceBuilder};
+use crate::time::Epoch;
+use std::slice;
+
+/// Numbers for the caller: doubles as their bits, dates as seconds and attoseconds, names as their length and their bytes, eight to a number.
+#[derive(Default)]
+struct Out(Vec<i64>);
+
+impl Out {
+    fn int(&mut self, i: i64) { self.0.push(i); }
+    fn double(&mut self, x: f64) { self.int(if x.is_nan() { f64::NAN } else { x }.to_bits() as i64); }
+    fn date(&mut self, d: Epoch) { self.int(d.0.seconds); self.int(d.0.attos); }
+    fn name(&mut self, name: &str) {
+        self.int(name.len() as i64);
+        for part in name.as_bytes().chunks(8) { let mut eight = [0; 8]; eight[..part.len()].copy_from_slice(part); self.int(i64::from_le_bytes(eight)); }
+    }
+    fn driver(&mut self, d: &Driver) {
+        self.name(&d.name);
+        let [least, most] = d.limits();
+        for x in [d.reference, d.scale, least, most, d.value(), d.normalized()] { self.double(x); }
+        self.int(d.selected.into());
+        for date in d.validity { self.date(date); }
+        self.int(d.reference_date.is_some().into());
+        if let Some(date) = d.reference_date { self.date(date); }
+    }
+    /// 0, or the number of an error, of which 5 has two dates and 7 has two.
+    fn done<T>(&mut self, result: &Result<T, Error>) {
+        let error = |out: &mut Self, number, dates: &[Epoch]| { out.int(number); for d in dates { out.date(*d); } };
+        match *result {
+            Ok(_) => self.int(0),
+            Err(Error::SmallScale) => self.int(1),
+            Err(Error::LeastAboveMost) => self.int(2),
+            Err(Error::MostBelowLeast) => self.int(3),
+            Err(Error::NoValue) => self.int(4),
+            Err(Error::Gap(from, to)) => error(self, 5, &[from, to]),
+            Err(Error::Reversed) => self.int(6),
+            Err(Error::Outside(from, to)) => error(self, 7, &[from, to]),
+            Err(Error::NoSuchName) => self.int(8),
+            Err(Error::NeverValid) => self.int(9),
+        }
+    }
+    fn place(&mut self, result: Result<usize, Error>) {
+        self.done(&result);
+        if let Ok(k) = result { self.int(k as i64); }
+    }
+}
+
+/// Reads what to do.
+struct Script<'a> { code: Reader<'a>, names: Vec<&'a str> }
+
+impl<'a> Script<'a> {
+    fn name(&mut self) -> Option<&'a str> { self.names.get(usize::try_from(self.code.int()?).ok()?).copied() }
+    fn place(&mut self) -> Option<usize> { usize::try_from(self.code.int()?).ok() }
+    fn limits(&mut self) -> Option<[f64; 2]> { Some([self.code.double()?, self.code.double()?]) }
+    fn driver(&mut self) -> Option<Result<Driver, Error>> { Some(Driver::new(self.name()?, self.code.double()?, self.code.double()?, self.limits()?)) }
+
+    /// Changes one parameter by itself.
+    fn alone(&mut self, out: &mut Out) -> Option<()> {
+        let made = self.driver()?;
+        out.done(&made);
+        let Ok(mut d) = made else { return Some(()) };
+        out.driver(&d);
+        while let Some(what) = self.code.int() {
+            let done = match what {
+                0 => { d.set(self.code.double()?); Ok(()) }
+                1 => { d.set_normalized(self.code.double()?); Ok(()) }
+                2 => d.set_least(self.code.double()?),
+                3 => d.set_most(self.code.double()?),
+                4 => { d.scale = self.code.double()?; Ok(()) }
+                5 => { d.reference = self.code.double()?; Ok(()) }
+                _ => return None,
+            };
+            out.done(&done);
+            out.driver(&d);
+        }
+        Some(())
+    }
+
+    fn date(&mut self, out: &mut Out) -> Option<()> {
+        let mut d = DateDriver::new(self.code.date()?, self.name()?, self.code.flag()?);
+        out.driver(&d.driver);
+        out.int(d.start.into());
+        while !self.code.at_end() {
+            d.driver.set(self.code.double()?);
+            out.double(d.driver.value());
+            out.date(d.date());
+        }
+        Some(())
+    }
+
+    /// Changes parameters that are joined by lists. Those that were given come first, then those of the lists.
+    fn joined(&mut self, out: &mut Out) -> Option<()> {
+        let mut all = Drivers::new();
+        let mut given = Vec::new();
+        for _ in 0..self.code.int()? { let d = self.driver()?.ok()?; given.push(all.insert(d)); }
+        let mut lists = vec![List::default(); self.place()?];
+        while let Some(what) = self.code.int() {
+            // a list and a place in it, or -1 and one of those that were given
+            let list = self.code.int()?;
+            let place = self.place()?;
+            let id = if list < 0 { *given.get(place)? } else { let list = lists.get(list as usize)?; all.of(list).nth(place)? };
+            let mut found = None;
+            let done = match what {
+                0 => { all.set(id, self.code.double()?); Ok(()) }
+                1 => { all.set_normalized(id, self.code.double()?); Ok(()) }
+                2 => all.set_least(id, self.code.double()?),
+                3 => all.set_most(id, self.code.double()?),
+                4 => { all.set_scale(id, self.code.double()?); Ok(()) }
+                5 => { all.set_reference(id, self.code.double()?); Ok(()) }
+                6 => { all.select(id, self.code.flag()?); Ok(()) }
+                7 => { let date = if self.code.flag()? { Some(self.code.date()?) } else { None }; all.set_reference_date(id, date); Ok(()) }
+                8 => { all.rename(id, self.name()?); Ok(()) }
+                9 => { all.set_validity(id, [self.code.date()?, self.code.date()?]); Ok(()) }
+                10 => { let to = self.place()?; all.add(lists.get_mut(to)?, id) }
+                11 => { let of = self.place()?; all.sort(lists.get_mut(of)?); Ok(()) }
+                12 => { let (of, selected) = (self.place()?, self.code.flag()?); all.filter(lists.get_mut(of)?, selected); Ok(()) }
+                13 => { let (of, name) = (self.place()?, self.name()?); let list = lists.get(of)?; found = Some(all.find(list, name).and_then(|id| all.of(list).position(|k| k == id))); Ok(()) }
+                _ => return None,
+            };
+            out.done(&done);
+            if let Some(found) = found { out.int(found.map_or(-1, |k| k as i64)); }
+            for &id in &given { out.driver(&all[id]); }
+            for list in &lists {
+                out.int(all.of(list).len() as i64);
+                for id in all.of(list) {
+                    out.driver(&all[id]);
+                    let members = all.members(id);
+                    out.int(members.len() as i64);
+                    for m in members { out.int(given.iter().position(|g| g == m)? as i64); }
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn sequence(&mut self) -> Option<Result<Sequence, Error>> {
+        let (name, scale, limits) = (self.name()?, self.code.double()?, self.limits()?);
+        let default = if self.code.flag()? { Some(self.code.double()?) } else { None };
+        let mut builder = SequenceBuilder::new(name, scale, limits, default);
+        for _ in 0..self.code.int()? {
+            let value = if self.code.flag()? { Some(self.code.double()?) } else { None };
+            builder = builder.add(value, self.code.date()?, self.code.date()?);
+        }
+        Some(builder.build())
+    }
+
+    /// Makes a sequence, asks for its parameters at some dates, and by some names and parts of names.
+    fn along_time(&mut self, out: &mut Out) -> Option<()> {
+        let made = self.sequence()?;
+        out.done(&made);
+        let Ok(s) = made else { return Some(()) };
+        out.int(s.drivers.len() as i64);
+        for d in &s.drivers { out.driver(d); }
+        for _ in 0..self.code.int()? {
+            let date = self.code.date()?;
+            let at = s.at(date).and_then(|d| s.drivers.iter().position(|o| std::ptr::eq(o, d)));
+            out.int(at.map_or(-1, |k| k as i64));
+            out.place(s.number(date));
+        }
+        while !self.code.at_end() {
+            let name = self.name()?;
+            out.place(named(&s.drivers, name));
+            out.place(with_part(&s.drivers, name));
+        }
+        Some(())
+    }
+}
+
+/// Runs a script of `n` numbers: 0 for one parameter, 1 for a date, 2 for joined parameters or 3 for a sequence, followed by what to do. `names` has the names that it speaks of, with zeros between them. Writes as many
+/// results to `out` as there is `room` and returns how many there are, or -1 for a script that makes no sense.
+/// # Safety
+/// `code` must point to `n` numbers, `names` to `len` bytes, and `out` to `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_parameters(code: *const i64, n: usize, names: *const u8, len: usize, out: *mut i64, room: usize) -> i64 {
+    let (code, names) = unsafe { (slice::from_raw_parts(code, n), slice::from_raw_parts(names, len)) };
+    let Ok(names) = std::str::from_utf8(names) else { return -1 };
+    let mut script = Script { code: Reader::new(code, Ellipsoid { radius: f64::NAN, flattening: f64::NAN }), names: names.split('\0').collect() };
+    let mut results = Out::default();
+    let done = match script.code.int() {
+        Some(0) => script.alone(&mut results),
+        Some(1) => script.date(&mut results),
+        Some(2) => script.joined(&mut results),
+        Some(3) => script.along_time(&mut results),
+        _ => None,
+    };
+    if done.is_none() { return -1; }
+    unsafe { std::ptr::copy_nonoverlapping(results.0.as_ptr(), out, results.0.len().min(room)) };
+    results.0.len() as i64
+}

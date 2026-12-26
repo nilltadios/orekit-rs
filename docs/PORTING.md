@@ -56,6 +56,14 @@ Orekit keeps everything that can be found or differentiated for in a `ParameterD
 ported, a driver has one value for all dates. What changes over time is a `ParameterDriversSequence`, with one driver for each span (`span-<name>-<number>`, or only `<name>` if there is one span), or a model made of several ones
 in a `TimeSpanMap`. All drivers have an unlimited validity but those of a sequence.
 
+In the port, `src/parameters` has them as plain values, without observers:
+
+- `Driver` is `ParameterDriver`. `set`, `set_least` and `set_most` clamp and refuse as there; what has no rule there is a public field. `DateDriver` is a date and a `Driver`.
+- `Drivers` owns parameters that may share names, and gives them numbers. `List` is `ParameterDriversList`: adding to it joins parameters of one name, and whatever changes one of them through `Drivers` changes all, in the order in
+  which Orekit's observers do it. `sort` compares names as Java does. A refused change changes nothing (NEW-2 in `docs/UPSTREAM-FINDINGS.md`).
+- `SequenceBuilder` and `Sequence` are `ParameterDriversSequenceBuilder` and `ParameterDriversSequence`. They stand on `Timeline` (`src/time/timeline.rs`), which is `TimeSpanMap`.
+- Code that is called often asks for numbers of parameters once and keeps them. Names are for the caller.
+
 These are all places that make drivers. "∞" stands for no limit, `x` for a value from the user, who may also change a value after the reference was set. The last column says where the port has it.
 
 | Orekit | Name | Reference | Scale | Limits | In the port |
