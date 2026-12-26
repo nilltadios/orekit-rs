@@ -82,6 +82,8 @@ fn mean_pole_2003(date: Epoch) -> Option<[f64; 2]> {
 #[derive(Clone, Debug)]
 pub struct SolidTides {
     pub(super) field: Gravity,
+    /// The central attraction to which that of the bodies is compared.
+    own: f64,
     love: Love,
     iers: Option<Iers>,
     /// The bodies that raise the tides, in the order in which Orekit adds them.
@@ -106,12 +108,20 @@ impl SolidTides {
     pub fn with_love_numbers(ae: f64, mu: f64, love: Love, raised_by: Vec<Center>) -> Self {
         let table = |f: &dyn Fn(f64, f64) -> f64| std::array::from_fn(|n| std::array::from_fn(|m| if m < n { f(n as f64, m as f64) } else { 0.0 }));
         Self {
-            field: Gravity::without_coefficients(4, 4, ae, mu), love, iers: None, raised_by,
+            field: Gravity::without_coefficients(4, 4, ae, mu), own: mu, love, iers: None, raised_by,
             a: table(&|n, m| ((2.0 * n - 1.0) * (2.0 * n + 1.0) / ((n - m) * (n + m))).sqrt()),
             b: table(&|n, m| ((2.0 * n + 1.0) * (n + m - 1.0) * (n - m - 1.0) / ((n - m) * (n + m) * (2.0 * n - 3.0))).sqrt()),
             d: std::array::from_fn(|m| ((2 * m + 1) as f64 / (2.0 * m as f64)).sqrt()),
         }
     }
+
+    /// The same rise of the tides, but another central attraction for what they do to a satellite, as when Orekit's parameter of that changes.
+    pub(crate) fn attracting(&self, mu: f64) -> Self {
+        let mut new = self.clone();
+        new.field.mu = mu;
+        new
+    }
+    pub(crate) fn mu(&self) -> f64 { self.field.mu }
 
     /// The conventions that ask for the arguments of nutation.
     pub(super) fn conventions(&self) -> Option<Conventions> { self.iers.as_ref().map(|i| i.conventions) }
@@ -141,7 +151,7 @@ impl SolidTides {
         let p = self.legendre(z / r, rho / r);
         let (cos, sin) = (x / rho, y / rho);
         let ratio = self.field.ae / r;
-        let mut start = gm / self.field.mu;
+        let mut start = gm / self.own;
         let (mut cos_m, mut sin_m) = (1.0, 0.0);
         for m in 0..self.love.size {
             let mut power = start;

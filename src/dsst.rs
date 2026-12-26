@@ -105,6 +105,13 @@ impl<'a> Averaged<'a> {
                 forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
     }
 
+    /// Gives the bodies other attractions, in their order, which then also decide how many terms count.
+    pub(crate) fn attracted(mut self, attractions: &[f64], date: Epoch, first: &State) -> Self {
+        let (x, Some((e, _))) = (Auxiliary::of(first), self.forces.bodies) else { return self };
+        for ((body, gm, terms), &new) in self.bodies.iter_mut().zip(attractions) { (*gm, *terms) = (new, ThirdBody::new(new, &x, e.position(*body, Moment::new(date)))); }
+        self
+    }
+
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
     fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
 

@@ -6,6 +6,7 @@ use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
 use crate::frames::{Frame, Spin, Transform, Tree};
 use crate::math::Rotation;
+use crate::orbits::Orbit;
 use crate::time::Epoch;
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -80,6 +81,12 @@ impl<'a> Common<'a> {
         self.law.rotation(date, &mut Here { world: self.world, frame: self.frame, date, path: &path }).ok_or(Error::Attitude(date))
     }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }
+}
+
+/// A state on an orbit in a frame, turned as the law says.
+pub(crate) fn placed(law: &Law, world: World, frame: Frame, date: Epoch, orbit: &Orbit, mass: f64) -> Result<State, Error> {
+    let path = Path::Orbit(*orbit);
+    Ok(State::new(date, frame, path, attitude(law, world, frame, date, &path.alone().ok_or(Error::Model(date))?)?, mass))
 }
 
 /// The attitude that a law gives in a frame to a satellite that is on this path at this date.

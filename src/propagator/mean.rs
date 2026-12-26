@@ -14,11 +14,15 @@ use crate::time::Epoch;
 /// one and of the kind that is wanted, whatever the first one was. As in Orekit, what the forces have decided about bodies, sunlight and drag at first stays for all propagations.
 pub struct Averaging<'a> { forces: dsst::Forces<'a>, steps: Scheme<7>, equations: Option<Averaged<'a>>,
     /// Which elements the next initial state has, and which ones are wanted. A new state changes neither, so say here what it is if it is another kind.
-    pub given: Kind, pub wanted: Kind }
+    pub given: Kind, pub wanted: Kind,
+    /// The attraction of the Earth in all forces, and those of the bodies, if these are not what the forces say.
+    attractions: Option<(f64, Vec<f64>)> }
 
 impl<'a> Averaging<'a> {
     /// `steps` are those of any integrator; tolerances alone are for the method of Dormand and Prince of order 8.
-    pub fn new(forces: dsst::Forces<'a>, steps: impl Into<Scheme<7>>, given: Kind, wanted: Kind) -> Self { Self { forces, steps: steps.into(), equations: None, given, wanted } }
+    pub fn new(forces: dsst::Forces<'a>, steps: impl Into<Scheme<7>>, given: Kind, wanted: Kind) -> Self { Self { forces, steps: steps.into(), equations: None, given, wanted, attractions: None } }
+    /// With other attractions of the Earth, which counts for the gravity fields too, and of the bodies, in their order.
+    pub(crate) fn attracted(mut self, mu: f64, bodies: Vec<f64>) -> Self { self.forces.mu = mu; Self { attractions: Some((mu, bodies)), ..self } }
 }
 
 impl<'a> Integrated<'a, Averaging<'a>> {
@@ -30,7 +34,14 @@ const ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
 impl<'a> Dynamics<'a> for Averaging<'a> {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
-    fn begins(&mut self, from: &State) { if let Some(first) = from.orbit().and_then(Orbit::of) { made(&mut self.equations, self.forces, from.date, &first, from.mass); } }
+    fn begins(&mut self, from: &State) {
+        let Some(first) = from.orbit().and_then(Orbit::of) else { return };
+        if self.equations.is_none() && let Some((mu, bodies)) = &self.attractions {
+            let y = first.state(from.mass);
+            self.equations = Some(Averaged::with(self.forces, Some(*mu), from.date, &y).attracted(bodies, from.date, &y));
+        }
+        made(&mut self.equations, self.forces, from.date, &first, from.mass);
+    }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;

@@ -73,6 +73,11 @@ impl Burn {
         Self { thrust: vector.norm(), direction: if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() }, nominal: thrust, ..self }
     }
 
+    /// Rate of change of the mass (kg/s) while the engine is on.
+    pub fn flow(&self) -> f64 { self.flow }
+    /// The same with another rate of change of the mass.
+    pub fn with_flow(self, flow: f64) -> Self { Self { flow, ..self } }
+
     /// Positive while the engine is on.
     fn inside(&self, date: Epoch) -> f64 { date.since(self.start).min(-date.since(self.stop)) }
 

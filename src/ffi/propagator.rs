@@ -203,9 +203,9 @@ impl StepHandler for Company {
 }
 
 /// The forces on a satellite that is propagated numerically, and how: these are read before the orders.
-enum Numerics<'a> { None, Orbits(Numerical<'a>), Mean(mean::Shared<'a>, &'a mean::Settings<'a>, &'a mean::Job), Free(&'a Context, Numerical<'a>, &'a FreeOf<'a>) }
+pub(super) enum Numerics<'a> { None, Orbits(Numerical<'a>), Mean(mean::Shared<'a>, &'a mean::Settings<'a>, &'a mean::Job), Free(&'a Context, Numerical<'a>, &'a FreeOf<'a>) }
 
-struct Numerical<'a> { set: &'a Settings<'a>, job: &'a Job, shared: Shared<'a>, more: Vec<More<'a>>, maneuvers: Vec<Maneuvers<'a>> }
+pub(super) struct Numerical<'a> { set: &'a Settings<'a>, job: &'a Job, shared: Shared<'a>, more: Vec<More<'a>>, maneuvers: Vec<Maneuvers<'a>> }
 
 impl<'a> Numerics<'a> {
     unsafe fn read(ctx: &'a Context, c: &mut Reader) -> Option<Self> {
@@ -231,7 +231,7 @@ impl<'a> Numerical<'a> {
         let more = unsafe { forces::read(ctx, set, 1) }?;
         Some(Self { set, job, shared: Shared::new(ctx, set, slice::from_ref(job), &more)?, more, maneuvers })
     }
-    fn forces(&self) -> Forces<'_> { Forces { more: self.more.first(), ..self.shared.forces(self.job, self.maneuvers.first()) } }
+    pub fn forces(&self) -> Forces<'_> { Forces { more: self.more.first(), ..self.shared.forces(self.job, self.maneuvers.first()) } }
     fn steps(&self) -> Steps<7> { Steps { min: self.set.min_step, max: self.set.max_step, absolute: self.job.absolute, relative: self.job.relative } }
 }
 
@@ -243,7 +243,7 @@ impl Method {
     fn scheme(self, steps: Steps<7>) -> Scheme<7> { match self { Self::Even(method, length) => Scheme::Even(method, length), Self::Adaptive(method) => Scheme::Adaptive(method, steps) } }
 }
 
-pub(super) struct Orders<'a> { pub c: Reader<'a>, pub world: World<'a>, pub frames: &'a [Frame], pub ellipsoid: Ellipsoid, numerics: &'a Numerics<'a>,
+pub(super) struct Orders<'a> { pub c: Reader<'a>, pub world: World<'a>, pub frames: &'a [Frame], pub ellipsoid: Ellipsoid, pub numerics: &'a Numerics<'a>,
     /// By which method the next propagator integrates, if it is not the usual one.
     method: Option<Method> }
 
@@ -253,7 +253,7 @@ impl<'a> Orders<'a> {
     pub fn law(&mut self) -> Option<Law> { law(&mut self.c, self.ellipsoid, 10) }
     fn six(&mut self) -> Option<[f64; 6]> { let mut x = [0.0; 6]; for x in &mut x { *x = self.c.double()?; } Some(x) }
     /// The address of something that the caller keeps.
-    unsafe fn at<T>(&mut self) -> Option<&'a T> { let address = self.size()?; unsafe { (address as *const T).as_ref() } }
+    pub unsafe fn at<T>(&mut self) -> Option<&'a T> { let address = self.size()?; unsafe { (address as *const T).as_ref() } }
 
     pub fn orbit(&mut self) -> Option<Orbit> {
         let (set, angle) = (self.c.int()? as i32, self.c.int()? as i32);
@@ -322,6 +322,11 @@ impl<'a> Orders<'a> {
         })
     }
 
+    pub fn almanac(&mut self) -> Option<glonass::Almanac> {
+        let day = Date::new(self.c.int()? as i32, self.c.int()? as i32, self.c.int()? as i32)?;
+        glonass::Almanac::new(day, self.c.double()?, self.six()?, &self.world.earth.utc)
+    }
+
     /// A propagator; the inner one is an error where Orekit refuses it.
     fn propagator(&mut self) -> Option<Result<Box<dyn Propagator<'a> + 'a>, Error>> {
         fn boxed<'a, F: Formula + Clone + 'a>(made: Result<Analytical<'a, F>, Error>) -> Result<Box<dyn Propagator<'a> + 'a>, Error> { made.map(|p| Box::new(p) as _) }
@@ -346,8 +351,7 @@ impl<'a> Orders<'a> {
                 boxed(Analytical::of(world, frame, Fixed { motion: Sbas { message, mu }, mass }, law))
             }
             6 => {
-                let day = Date::new(self.c.int()? as i32, self.c.int()? as i32, self.c.int()? as i32)?;
-                let almanac = glonass::Almanac::new(day, self.c.double()?, self.six()?, &world.earth.utc)?;
+                let almanac = self.almanac()?;
                 boxed(Analytical::of(world, frame, Fixed { motion: Glonass(almanac), mass }, law))
             }
             7 => {
@@ -438,7 +442,8 @@ impl<'a> Orders<'a> {
 
     fn run(&mut self, log: &Log) -> Option<()> {
         if self.c.peek() == Some(-1) { self.c.int(); return self.build(log); }
-        let mut p = match self.propagator()? { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
+        let made = if self.c.peek() == Some(15) { self.c.int(); self.built(log)? } else { self.propagator()?.map_err(crate::builders::Error::from) };
+        let mut p = match made { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
         let (mut latest, mut extras) = (None, 0);
         let mut company = Company { log: log.clone(), ..Company::default() };
         while !self.c.at_end() {

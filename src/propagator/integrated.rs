@@ -43,7 +43,7 @@ pub struct Integrated<'a, D> {
 
 impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
     /// In the frame of its motion.
-    pub(super) fn of(world: World<'a>, frame: Frame, dynamics: D, law: Law) -> Self { Self { common: Common::new(world, frame, law), dynamics, stays: false, kept: None } }
+    pub(crate) fn of(world: World<'a>, frame: Frame, dynamics: D, law: Law) -> Self { Self { common: Common::new(world, frame, law), dynamics, stays: false, kept: None } }
     pub fn dynamics(&self) -> &D { &self.dynamics }
     pub fn dynamics_mut(&mut self) -> &mut D { &mut self.dynamics }
 
@@ -150,17 +150,22 @@ impl<'a> Integrated<'a, Numerical<'a>> {
 impl<'a> Dynamics<'a> for Numerical<'a> {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
-    fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
-        let Self { forces, variables, steps } = &*self;
+    fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces, self.variables, &self.steps) }
+}
+
+impl<'a> Leg<'_, 'a, '_> {
+    /// Goes along under these forces about a central body.
+    pub(crate) fn by(self, forces: &Forces, variables: Variables, steps: &Scheme<7>) -> Result<Arrived<'a>, Error> {
+        let leg = self;
         let (common, from) = (leg.common, leg.from.clone());
-        let y = numbers(&from, Some(*variables)).ok_or(Error::Model(from.date))?;
+        let y = numbers(&from, Some(variables)).ok_or(Error::Model(from.date))?;
         // the law also has a say where forces look at it, and where it changes to another one by itself
         let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite());
         let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or(Error::Attitude(from.date))?) } else { None };
         let still = forces.maneuvers.filter(|m| leg.ahead && !m.impulses.is_empty()).map(|m| Maneuvers { impulses: Vec::new(), ..m.clone() });
         let forces = &Forces { maneuvers: still.as_ref().or(forces.maneuvers), ..*forces };
         let own = Scene { earth: common.world.earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: common.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
-        integrate(leg, forces, None, Some((*variables, forces.mu)), &y, steps, plan.as_ref().map(|plan| (plan, forces.more.map_or(&own, |m| &m.scene))))
+        integrate(leg, forces, None, Some((variables, forces.mu)), &y, steps, plan.as_ref().map(|plan| (plan, forces.more.map_or(&own, |m| &m.scene))))
     }
 }
 

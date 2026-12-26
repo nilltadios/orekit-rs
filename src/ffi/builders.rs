@@ -1,6 +1,12 @@
 //! Factories and builders, driven by the same kind of orders as the propagators that they make.
-use super::propagator::{Log, Method, Orders};
-use crate::builders::{Error, Errors, IntegratorBuilder, OrbitFactory};
+use super::events::Reader;
+use super::propagator::{Log, Method, Numerics, Orders};
+use crate::analytical::Zonal;
+use crate::builders::{Error, Errors, GlonassBuilder, IntegratedGlonassBuilder, IntegratorBuilder, Names, OrbitFactory, PropagatorBuilder, SbasBuilder, TleFactory};
+use crate::dsst::Kind;
+use crate::events::Watch;
+use crate::gnss::{factory as gnss, glonass::Settings, StateMessage};
+use crate::tle::Sgp4;
 use crate::orbits::{Anomaly, Orbit};
 use crate::parameters::Driver;
 use crate::propagation::{Forces, Free, Variables};
@@ -23,6 +29,31 @@ impl Log {
     }
     /// 1 and what `tell` writes, or -1.
     fn outcome<T, E>(&self, result: Result<T, E>, tell: impl FnOnce(&Self, T)) { match result { Ok(x) => { self.mark(1); tell(self, x); } Err(_) => self.mark(-1) } }
+}
+
+impl Log {
+    /// All parameters of a builder, and what else it knows.
+    fn builder(&self, b: &PropagatorBuilder) {
+        for d in b.orbital() { self.driver(d); }
+        self.mark(-7);
+        for d in b.others() { self.driver(d); }
+        match b.date() { Some(date) => { self.mark(1); self.date(date); } None => self.mark(0) }
+        self.numbers(&[b.mu(), b.mass]);
+        self.numbers(&b.numbers());
+    }
+}
+
+/// Changes one parameter of a builder.
+fn change_named(b: &mut PropagatorBuilder, name: &str, what: i64, x: f64) -> Result<(), Error> {
+    match what {
+        0 => b.set(name, x),
+        1 => b.set_normalized(name, x),
+        2 => b.set_reference(name, x),
+        3 => b.set_scale(name, x),
+        4 => b.select(name, x != 0.0),
+        5 => b.set_least(name, x),
+        _ => b.set_most(name, x),
+    }
 }
 
 /// Changes one parameter as the numbers say.
@@ -133,4 +164,119 @@ impl Orders<'_> {
 fn start(orbit: &Orbit, date: crate::time::Epoch, free: bool) -> State {
     let path = if free { Path::Free(crate::attitude::State { position: orbit.position, velocity: orbit.velocity, acceleration: crate::math::Vector3::ZERO }) } else { Path::Orbit(*orbit) };
     State::new(date, crate::frames::Tree::GCRF, path, crate::attitude::Motion::still(crate::math::Rotation::IDENTITY), 1000.0)
+}
+
+type Made<'a> = Result<Box<dyn Propagator<'a> + 'a>, Error>;
+
+impl<'a> Orders<'a> {
+    fn elements(&mut self) -> Option<Result<OrbitFactory, Error>> {
+        let (orbit, angle) = (self.orbit()?, Anomaly::from_id(self.c.int()? as i32)?);
+        Some(OrbitFactory::new(&orbit, angle, self.frame()?, self.c.date()?, self.c.double()?))
+    }
+
+    fn names(&mut self) -> Option<Vec<String>> { (0..self.c.int()?).map(|_| self.name()).collect() }
+
+    /// A builder with nothing but what it needs.
+    fn begun(&mut self, kind: i64) -> Option<Result<PropagatorBuilder<'a>, Error>> {
+        let world = self.world;
+        Some(match kind {
+            0..=2 => {
+                let factory = self.elements()?;
+                let (radius, mu, c, m2) = (self.c.double()?, self.c.double()?, [self.c.double()?, self.c.double()?, self.c.double()?, self.c.double()?, self.c.double()?], self.c.double()?);
+                let field = Zonal { radius, mu, c };
+                factory.and_then(|f| match kind { 0 => PropagatorBuilder::kepler(world, f), 1 => PropagatorBuilder::brouwer_lyddane(world, f, field, m2), _ => PropagatorBuilder::eckstein_hechler(world, f, field) })
+            }
+            3 => PropagatorBuilder::tle(world, TleFactory::new(unsafe { self.at::<Vec<Sgp4>>() }?.first()?.tle(), self.frame()?)),
+            4 => PropagatorBuilder::navigation(world, self.frame()?, unsafe { self.at::<gnss::Factory>() }?.clone()),
+            8 => {
+                let (factory, steps) = (self.elements()?, self.builder()?);
+                let names = Names { more: self.names()?, burns: self.names()? };
+                let Numerics::Orbits(n) = self.numerics else { return None };
+                factory.and_then(|f| PropagatorBuilder::numerical(world, f, steps, n.forces(), names))
+            }
+            9 => {
+                let (factory, steps) = (self.elements()?, self.builder()?);
+                let Numerics::Mean(shared, set, job) = self.numerics else { return None };
+                let [given, wanted] = set.kinds();
+                factory.and_then(|f| PropagatorBuilder::mean(world, f, steps, shared.forces(job), given, wanted))
+            }
+            10 => {
+                let table = unsafe { self.at::<super::stored::Handle>() }?.0.clone();
+                let (orbit, date, frame) = (self.orbit()?, self.c.date()?, self.frame()?);
+                PropagatorBuilder::stored(world, frame, table, (date, &orbit), self.law()?)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The propagator of a builder that first does what its orders say.
+    pub(super) fn built(&mut self, log: &Log) -> Option<Made<'a>> {
+        let kind = self.c.int()?;
+        if let 5 | 6 | 13 = kind { return self.sent(kind); }
+        let mut b = match self.begun(kind)? { Ok(b) => b, Err(why) => return Some(Err(why)) };
+        log.mark(1);
+        let mut earlier = Vec::new();
+        loop {
+            let order = self.c.int()?;
+            if order == -1 {
+                let numbers = if self.c.flag()? { Some(self.c.list(Reader::double)?) } else { None };
+                return Some(b.build(numbers.as_deref()));
+            }
+            log.mark(1000 + order);
+            match order {
+                0 => log.builder(&b),
+                1 => { let (name, what, x) = (self.name()?, self.c.int()?, self.c.double()?); log.outcome(change_named(&mut b, &name, what, x), |_, _| ()); }
+                2 => { let orbit = self.orbit()?; let done = b.reset(&orbit, self.frame()?, self.c.date()?); log.outcome(done, |_, _| ()); }
+                3 => { let orbit = self.orbit()?; let done = b.reset_mean(&orbit, self.frame()?, self.c.date()?, if self.c.flag()? { Kind::Mean } else { Kind::Osculating }); log.outcome(done, |_, _| ()); }
+                4 => { let new = b.renewed(); log.outcome(new, |_, new| earlier.push(std::mem::replace(&mut b, new))); }
+                5 => b = earlier.pop()?,
+                6 => {
+                    let numbers = if self.c.flag()? { Some(self.c.list(Reader::double)?) } else { None };
+                    let date = self.c.date()?;
+                    let gone = b.build(numbers.as_deref()).and_then(|mut p| Ok(p.propagate(date)?));
+                    log.result(gone.map_err(|_| crate::propagator::Error::NoState));
+                }
+                7 => b.law = self.law()?,
+                8 => b.mass = self.c.double()?,
+                9 => b.deselect(),
+                10 => b.set_date(self.c.date()?),
+                11 => { let ellipsoid = self.ellipsoid; b.scene.ellipsoid = ellipsoid; b.impulses.push(Watch { detector: self.c.detector()?, effect: self.c.effect(ellipsoid)? }); }
+                12 => b.impulses.clear(),
+                // the copy of Rust keeps all as it is
+                13 => earlier.push(b.clone()),
+                _ => return None,
+            }
+        }
+    }
+
+    /// Satellites whose messages give all: settings that are not there stay as they are at first.
+    fn sent(&mut self, kind: i64) -> Option<Made<'a>> {
+        let world = self.world;
+        let mut eme2000 = self.frame()?;
+        let (frame, law, mass) = (if self.c.flag()? { Some(self.frame()?) } else { None }, if self.c.flag()? { Some(self.law()?) } else { None }, if self.c.flag()? { Some(self.c.double()?) } else { None });
+        if let Some(frame) = frame { eme2000 = frame; }
+        if kind == 6 {
+            let almanac = self.almanac()?;
+            let mut b = GlonassBuilder::new(world, eme2000, almanac);
+            if let Some(law) = law { b.law = law; }
+            if let Some(mass) = mass { b.mass = mass; }
+            return Some(b.build().map(|p| Box::new(p) as _));
+        }
+        let (ground, date, time) = (self.frame()?, self.c.date()?, self.c.double()?);
+        let mut state = [[0.0; 3]; 3];
+        for x in state.as_flattened_mut() { *x = self.c.double()?; }
+        let message = StateMessage { prn: 0, channel: 0, date, time, state, clock: [0.0; 2], health: 0.0 };
+        if kind == 5 {
+            let mut b = SbasBuilder::new(world, eme2000, message);
+            if let Some(law) = law { b.law = law; }
+            if let Some(mass) = mass { b.mass = mass; }
+            if self.c.flag()? { b.mu = self.c.double()?; }
+            return Some(b.build().map(|p| Box::new(p) as _));
+        }
+        let settings = Settings { step: self.c.double()?, moon: self.c.double()?, sun: self.c.double()? };
+        let mut b = IntegratedGlonassBuilder::new(world, eme2000, ground, message, settings, self.c.flag()?);
+        if let Some(law) = law { b.law = law; }
+        if let Some(mass) = mass { b.mass = mass; }
+        Some(b.build().map(|p| Box::new(p) as _))
+    }
 }
