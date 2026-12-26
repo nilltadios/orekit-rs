@@ -9,6 +9,7 @@ use crate::ellipsoid::Geodetic;
 use crate::events;
 use crate::forces::{Force, Place};
 use crate::frames::{between, Chain, Frame, FullTransform, Level, Spin, StaticTransform, Transform, Tree};
+use crate::ground::Station;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::propagation::Forces;
 use crate::time::Epoch;
@@ -19,12 +20,12 @@ pub struct Seen<'a> { world: World<'a>, frame: Node, laws: Node, ground: Node }
 
 /// The frames that there are.
 #[derive(Clone, Copy)]
-enum World<'a> { Bodies(&'a Ephemeris), Tree(&'a Tree<'a>, Option<Known<'a>>) }
+enum World<'a> { Bodies(&'a Ephemeris), Tree(&'a Tree<'a>, Option<Known<'a>>, Frame) }
 
 /// An ephemeris with the frames of a tree that it needs: along ICRF at the barycentres of the Earth and the Moon and of the solar system, and the
-/// one that turns with the Moon.
+/// one that turns with the Moon; `icrf` is the first pseudo-inertial one there.
 #[derive(Clone, Copy)]
-struct Known<'a> { ephemeris: &'a Ephemeris, earth_moon: Frame, solar_system: Frame, moon: Frame }
+struct Known<'a> { ephemeris: &'a Ephemeris, earth_moon: Frame, solar_system: Frame, moon: Frame, icrf: Frame }
 
 /// A frame of the world, or one that hangs there for a propagation alone.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,16 +42,16 @@ type Leaf = (Node, StaticTransform);
 
 /// The frames of a tree that matter to a propagation. To find them can add some to the tree, which after that only has to be asked.
 #[derive(Clone, Copy)]
-pub struct Places<'a> { frame: Frame, laws: Frame, ground: Option<Frame>, known: Option<Known<'a>> }
+pub struct Places<'a> { frame: Frame, laws: Frame, ground: Option<Frame>, known: Option<Known<'a>>, teme: Frame }
 
 impl<'a> Places<'a> {
     /// For states in `frame`, where attitude laws are given too. Without an ephemeris there are no other bodies.
     pub fn new(tree: &mut Tree<'a>, frame: Frame, ephemeris: Option<&'a Ephemeris>) -> Self {
         let known = ephemeris.map(|ephemeris| {
-            let [earth_moon, solar_system, moon] = [(Center::EarthMoon, BodyAxes::Icrf), (Center::SolarSystem, BodyAxes::Icrf), (Center::Moon, BodyAxes::Fixed)].map(|(c, a)| tree.body(ephemeris, BodyFrame::new(c, a)));
-            Known { ephemeris, earth_moon, solar_system, moon }
+            let [earth_moon, solar_system, moon, icrf] = [(Center::EarthMoon, BodyAxes::Icrf), (Center::SolarSystem, BodyAxes::Icrf), (Center::Moon, BodyAxes::Fixed), (Center::SolarSystem, BodyAxes::Equator)].map(|(c, a)| tree.body(ephemeris, BodyFrame::new(c, a)));
+            Known { ephemeris, earth_moon, solar_system, moon, icrf }
         });
-        Self { frame, laws: frame, ground: None, known }
+        Self { frame, laws: frame, ground: None, known, teme: tree.teme() }
     }
     /// The frame in which attitude laws are given.
     pub fn with_laws(self, laws: Frame) -> Self { Self { laws, ..self } }
@@ -66,7 +67,7 @@ impl<'a> Seen<'a> {
 
     /// Among the frames of a tree.
     pub fn among(tree: &'a Tree<'a>, places: Places<'a>) -> Self {
-        Self { world: World::Tree(tree, places.known), frame: Node::Tree(places.frame), laws: Node::Tree(places.laws), ground: places.ground.map_or(Node::Earth, Node::Tree) }
+        Self { world: World::Tree(tree, places.known, places.teme), frame: Node::Tree(places.frame), laws: Node::Tree(places.laws), ground: places.ground.map_or(Node::Earth, Node::Tree) }
     }
 }
 
@@ -74,7 +75,7 @@ impl Seen<'_> {
     fn is_inertial(&self, node: Node) -> bool {
         match (node, self.world) {
             (Node::Body(f), _) => f.is_inertial(),
-            (Node::Tree(f), World::Tree(tree, _)) => tree.is_inertial(f),
+            (Node::Tree(f), World::Tree(tree, ..)) => tree.is_inertial(f),
             _ => false,
         }
     }
@@ -92,22 +93,25 @@ impl Seen<'_> {
 
     fn gcrf(&self) -> Node { match self.world { World::Bodies(_) => Node::Body(BodyFrame::GCRF), World::Tree(..) => Node::Tree(Tree::GCRF) } }
 
+    /// The frame of a body: in a tree the one there, or if there is none, one below those that are.
+    fn placed(&self, frame: BodyFrame) -> Node { if let World::Tree(tree, ..) = self.world && let Some(f) = tree.find_body(frame) { Node::Tree(f) } else { Node::Body(frame) } }
+
     /// The change between two frames. `earth` leads from GCRF to the Earth-fixed axes, if the way goes there.
     fn way<T: Level>(&self, from: Node, to: Node, date: Epoch, earth: Spin, leaves: &[Leaf]) -> T {
         let above = |n: Node| match (n, self.world) {
-            (Node::Body(f), _) => f.parent().map(Node::Body),
-            (Node::Tree(f), World::Tree(tree, _)) => tree.parent(f).map(Node::Tree),
+            (Node::Body(f), _) => f.parent().map(|f| self.placed(f)),
+            (Node::Tree(f), World::Tree(tree, ..)) => tree.parent(f).map(Node::Tree),
             (Node::Tree(_), _) => None,
             (Node::Earth, _) => Some(self.gcrf()),
             (Node::Leaf(i), _) => Some(leaves[i].0),
         };
-        let other = |n: Node| match n { Node::Leaf(i) => T::from(leaves[i].1.into()), _ => T::from(FullTransform { turn: Motion::uniform(earth.rotation, earth.rate), ..FullTransform::IDENTITY }) };
+        let other = |n: Node| match (n, self.world) { (Node::Leaf(i), _) => T::from(leaves[i].1.into()), (Node::Body(f), World::Tree(_, Some(known), _)) => T::step(known.ephemeris, f, Moment::new(date)), _ => T::from(FullTransform { turn: Motion::uniform(earth.rotation, earth.rate), ..FullTransform::IDENTITY }) };
         match self.world {
             World::Bodies(ephemeris) => {
                 let at = Moment::new(date);
                 between(from, to, above, |n| if let Node::Body(f) = n { T::step(ephemeris, f, at) } else { other(n) })
             }
-            World::Tree(tree, _) => {
+            World::Tree(tree, ..) => {
                 if let (Node::Tree(a), Node::Tree(b)) = (from, to) { return tree.transform(a, b, date); }
                 let end = |n: Node| { let mut n = n; loop { match n { Node::Tree(f) => return f, _ => n = above(n).unwrap_or(self.gcrf()) } } };
                 let step = tree.steps::<T>(end(from), end(to), date);
@@ -121,7 +125,7 @@ impl Seen<'_> {
         let at = Moment::new(date);
         Some(match self.world {
             World::Bodies(ephemeris) => { let (parent, state) = ephemeris.known(center, at); (Node::Body(BodyFrame::new(parent, BodyAxes::Icrf)), state) }
-            World::Tree(_, known) => {
+            World::Tree(_, known, _) => {
                 let known = known?;
                 let (parent, state) = known.ephemeris.known(center, at);
                 (Node::Tree(match parent { Center::EarthMoon => known.earth_moon, Center::SolarSystem => known.solar_system, _ => Tree::GCRF }), state)
@@ -134,12 +138,49 @@ impl Seen<'_> {
         self.whereabouts(center, date).map_or(Vector3::new(f64::NAN, f64::NAN, f64::NAN), |(from, state)| self.way::<StaticTransform>(from, to, date, earth, leaves).position(state[0]))
     }
 
+    /// From ICRF at the barycentre of the solar system to the frame of the motion, for what falls in it.
+    pub(crate) fn from_icrf(&self, date: Epoch) -> Option<FullTransform> {
+        let World::Tree(_, Some(known), _) = self.world else { return None };
+        Some(self.way(Node::Tree(known.icrf), self.frame, date, Spin::IDENTITY, &[]))
+    }
+
     /// Position of a body in the frame of the motion.
     pub(crate) fn body(&self, body: impl Into<Center>, date: Epoch) -> Vector3 { self.position(body.into(), self.frame, date, Spin::IDENTITY, &[]) }
 
     /// The same with its rate, for frames of bodies along the axes of ICRF.
     pub(crate) fn body_varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
         match (self.world, self.frame) { (World::Bodies(ephemeris), Node::Body(frame)) => ephemeris.varied_in(body.into(), frame, at), _ => (Vector3::new(f64::NAN, f64::NAN, f64::NAN), Vector3::ZERO) }
+    }
+
+    /// A frame that a detector looks at, in a tree; none if it is not named by that.
+    fn node(&self, frame: events::Frame) -> Option<Node> {
+        let World::Tree(_, known, teme) = self.world else { return None };
+        Some(match frame {
+            events::Frame::Own => self.frame,
+            events::Frame::Tree(f) => Node::Tree(f),
+            events::Frame::Gcrf => Node::Tree(Tree::GCRF),
+            events::Frame::Teme => Node::Tree(teme),
+            events::Frame::Itrf => self.ground,
+            events::Frame::Moon => Node::Tree(known?.moon),
+            events::Frame::Of(f) if known.is_some() => self.placed(f),
+            _ => return None,
+        })
+    }
+    /// The change between two frames for a detector.
+    pub(crate) fn between<T: Level>(&self, [from, to]: [events::Frame; 2], date: Epoch, earth: Spin) -> Option<T> { Some(self.way(self.node(from)?, self.node(to)?, date, earth, &[])) }
+    /// The change to a station from another frame, or back.
+    pub(crate) fn station<T: Level>(&self, station: &Station, frame: events::Frame, back: bool, date: Epoch, earth: Spin) -> Option<T> {
+        let (frame, at) = (self.node(frame)?, Node::Leaf(0));
+        let [from, to] = if back { [at, frame] } else { [frame, at] };
+        Some(self.way(from, to, date, earth, &[(self.ground, StaticTransform { translation: station.offset, rotation: station.rotation })]))
+    }
+    /// Position of a center for a detector.
+    pub(crate) fn center(&self, center: Center, frame: events::Frame, date: Epoch, earth: Spin) -> Option<Vector3> { Some(self.position(center, self.node(frame)?, date, earth, &[])) }
+    /// The same with its velocity.
+    pub(crate) fn center_motion(&self, center: Center, frame: events::Frame, date: Epoch, earth: Spin) -> Option<(Vector3, Vector3)> {
+        let ((from, state), to) = (self.whereabouts(center, date)?, self.node(frame)?);
+        let [p, v, _] = if from == to { state } else { self.way::<FullTransform>(from, to, date, earth, &[]).apply(state) };
+        Some((p, v))
     }
 
     /// Whether the motion is in this frame.
@@ -161,10 +202,10 @@ impl Seen<'_> {
         match (place, self.world) {
             (Place::Earth, _) => (Some(self.ground), none),
             (Place::Moon, World::Bodies(_)) => (Some(Node::Body(BodyFrame::new(Center::Moon, BodyAxes::Fixed))), none),
-            (Place::Moon, World::Tree(_, known)) => (known.map(|k| Node::Tree(k.moon)), none),
+            (Place::Moon, World::Tree(_, known, _)) => (known.map(|k| Node::Tree(k.moon)), none),
             (Place::At(body), _) => {
                 let mut above = self.ground;
-                while !self.is_inertial(above) { above = match (above, self.world) { (Node::Tree(f), World::Tree(tree, _)) => tree.parent(f).map_or(self.gcrf(), Node::Tree), _ => self.gcrf() }; }
+                while !self.is_inertial(above) { above = match (above, self.world) { (Node::Tree(f), World::Tree(tree, ..)) => tree.parent(f).map_or(self.gcrf(), Node::Tree), _ => self.gcrf() }; }
                 (None, (above, StaticTransform { translation: -self.position(body.into(), above, date, earth, &[]), rotation: Rotation::IDENTITY }))
             }
         }
@@ -198,9 +239,8 @@ impl Seen<'_> {
     pub(crate) fn fits_with_rate(&self, law: &Attitude) -> bool { self.fits(law) && (!matches!(law, Attitude::Nadir(_)) || self.laws == self.gcrf() && self.ground == Node::Earth) }
 
     /// Why an orbit cannot be propagated here with these forces, if it cannot; Orekit refuses most of that too.
-    pub(crate) fn refuses(&self, forces: &Forces, watched: bool) -> Option<&'static str> {
+    pub(crate) fn refuses(&self, forces: &Forces) -> Option<&'static str> {
         if !self.has_orbits() { return Some("an orbit needs an inertial frame"); }
-        if watched { return Some("events are known in GCRF only"); }
         if forces.more.is_some_and(|m| m.guidance.is_some()) { return Some("laws that follow each other are known in GCRF only"); }
         let burns = forces.maneuvers.iter().flat_map(|m| m.burns.iter().filter_map(|b| Some((b.attitude.as_ref()?, false))));
         let impulses = forces.maneuvers.iter().flat_map(|m| m.impulses.iter().filter_map(|i| Some((i.attitude.as_ref()?, i.own))));

@@ -20,12 +20,14 @@ use std::slice;
 use std::sync::Mutex;
 
 /// What is still to be read; every method gives `None` if it makes no sense.
-pub(super) struct Reader<'a> { rest: std::slice::Iter<'a, i64>, ellipsoid: Ellipsoid, ephemeris: Option<&'a Ephemeris> }
+pub(super) struct Reader<'a> { rest: std::slice::Iter<'a, i64>, ellipsoid: Ellipsoid, ephemeris: Option<&'a Ephemeris>, place: Option<&'a super::tree::Place<'a>> }
 
 impl<'a> Reader<'a> {
-    pub fn new(code: &'a [i64], ellipsoid: Ellipsoid) -> Self { Self { rest: code.iter(), ellipsoid, ephemeris: None } }
+    pub fn new(code: &'a [i64], ellipsoid: Ellipsoid) -> Self { Self { rest: code.iter(), ellipsoid, ephemeris: None, place: None } }
     /// The same with an ephemeris, for frames of two bodies.
     pub fn with(self, ephemeris: Option<&'a Ephemeris>) -> Self { Self { ephemeris, ..self } }
+    /// The same in a tree of frames.
+    pub fn within(self, place: Option<&'a super::tree::Place<'a>>) -> Self { Self { place, ..self } }
     pub fn at_end(&self) -> bool { self.rest.as_slice().is_empty() }
     pub fn int(&mut self) -> Option<i64> { self.rest.next().copied() }
     pub fn peek(&self) -> Option<i64> { self.rest.as_slice().first().copied() }
@@ -49,6 +51,8 @@ impl<'a> Reader<'a> {
                 let f = unsafe { std::mem::transmute::<[i64; 8], super::bodies::FrameOf>(numbers.into_iter().collect::<Option<Vec<_>>>()?.try_into().ok()?) };
                 Frame::Of(super::bodies::frame(self.ephemeris?, f)?)
             }
+            // the frame of a tree by its number there
+            -2 => Frame::Tree(self.place?.frame(self.int()?)?),
             id => Frame::Earth(EarthFrame::from_id(i32::try_from(id).ok()?.checked_sub(5)?)?),
         })
     }
@@ -225,8 +229,8 @@ pub unsafe extern "C" fn orekit_rs_driven_interval(length: usize, code: *const i
 }
 
 /// All detectors in a list that starts with their number, or `None` if it makes no sense.
-fn detectors<'a>(code: &'a [i64], ellipsoid: Ellipsoid, ephemeris: Option<&'a Ephemeris>) -> Option<Vec<Detector>> {
-    let mut reader = Reader::new(code, ellipsoid).with(ephemeris);
+fn detectors<'a>(code: &'a [i64], ellipsoid: Ellipsoid, ephemeris: Option<&'a Ephemeris>, place: Option<&'a super::tree::Place<'a>>) -> Option<Vec<Detector>> {
+    let mut reader = Reader::new(code, ellipsoid).with(ephemeris).within(place);
     let detectors = reader.list(Reader::detector)?;
     reader.at_end().then_some(detectors)
 }
@@ -284,7 +288,7 @@ impl<'a> Watcher<'a> {
     /// `orbits` are those of the others.
     pub(super) unsafe fn read(&self, earth: &'a Earth, grids: &'a Grids, orbits: &'a Orbits) -> Option<(Vec<Detector>, Scene<'a>)> {
         let (code, scene) = unsafe { self.scene(earth, grids, orbits) }?;
-        Some((detectors(code, scene.ellipsoid, scene.ephemeris)?, scene))
+        Some((detectors(code, scene.ellipsoid, scene.ephemeris, None)?, scene))
     }
 
     /// The scene, and the list of what to watch as it is.
@@ -387,7 +391,8 @@ pub unsafe extern "C" fn orekit_rs_propagate_events(ctx: &Context, set: &Setting
     let Some(parameters) = (unsafe { super::partials::read(wanted, parameters) }) else { return std::ptr::null_mut() };
     let span = super::span(unsafe { slice::from_raw_parts(jobs, n) });
     let (orbits, grids) = (unsafe { watcher.others.orbits() }, span.and_then(|(a, b)| grids(set.fast != 0, a, b)));
-    let Some((detectors, scene)) = (unsafe { watcher.read(&ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
+    let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &grids, &orbits) }) else { return std::ptr::null_mut() };
+    let Some(detectors) = detectors(code, scene.ellipsoid, scene.ephemeris, set.place) else { return std::ptr::null_mut() };
     if Watching::new(&scene, None, &detectors).is_err() { return std::ptr::null_mut(); }
     // usually hundreds of dates are checked for each satellite and day
     let quick = span.filter(|&(a, b)| scene.grids.is_none() && Search::quick(&ctx.earth, 100 * n, b.since(a)));

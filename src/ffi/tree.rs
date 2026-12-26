@@ -49,6 +49,7 @@ pub struct Place<'a> { tree: &'a Growing, places: Places<'a>, from_earth: Option
 impl<'a> Place<'a> {
     pub(super) fn seen(&self) -> Seen<'_> { Seen::among(&self.tree.tree, self.places) }
     pub(super) fn from_earth(&self) -> Option<f64> { self.from_earth }
+    pub(super) fn frame(&self, i: i64) -> Option<Frame> { self.tree.frames.get(usize::try_from(i).ok()?).copied() }
 }
 
 /// Makes a place for propagations from frames of a tree: that of the states, that in which attitude laws are given, and the one that is fixed to the

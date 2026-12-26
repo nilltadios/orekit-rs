@@ -186,7 +186,8 @@ impl<'a> Free<'a> {
     }
 }
 
-fn inertial(change: &FullTransform, p: Vector3, v: Vector3) -> Vector3 {
+/// What a frame adds to the acceleration of a state there, given the change to it from an inertial one.
+pub(crate) fn inertial(change: &FullTransform, p: Vector3, v: Vector3) -> Vector3 {
     let Turn { rotation, rate, acceleration } = change.turn;
     rotation.apply(change.acceleration) - Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)])
 }

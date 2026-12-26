@@ -6,7 +6,7 @@ use crate::attitude::Attitude;
 use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::{Dual, DualRotation};
-use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, NutationGrid, Spin, StaticTransform, TemeGrid, Transform};
+use crate::frames::{gcrf_to_teme, teme_to_gcrf_static, Earth, EarthFrame, FullTransform, NutationGrid, Spin, StaticTransform, TemeGrid, Transform};
 use crate::geodetic;
 use crate::ground::Station;
 use crate::magnetic::MagneticModels;
@@ -296,6 +296,12 @@ impl<'a> View<'a> {
         // Orekit goes by the frame above both
         Frame::Moon if matches!(self.own, Frame::Of(_)) => Frame::Of(BodyFrame::new(Center::Moon, BodyAxes::Fixed)),
         Frame::Earth(EarthFrame::Gcrf) => Frame::Gcrf, Frame::Earth(EarthFrame::Itrf) => Frame::Itrf, Frame::Of(BodyFrame::GCRF) => Frame::Gcrf, f => f } }
+    /// What is known in a tree of frames, and the orientation of the Earth if the way to the ground needs it.
+    fn tree(&self) -> Option<(&'a Seen<'a>, Spin)> {
+        let seen = self.seen.filter(|seen| seen.in_tree())?;
+        Some((seen, if seen.needs_earth() { *self.sky.itrf(self.scene) } else { Spin::IDENTITY }))
+    }
+    fn nowhere(&self) -> Vector3 { self.fail(); NAN }
     pub fn fail(&self) -> f64 {
         if self.broken.get().is_none() { self.broken.set(Some(self.date)); }
         f64::NAN
@@ -309,16 +315,24 @@ impl<'a> View<'a> {
     /// The same in any frame.
     pub fn position(&self, frame: Frame) -> Vector3 {
         let to = self.frame(frame);
-        if to == self.own { self.here() } else { self.sky.place(self.scene, self.own, to).position(self.here()) }
+        if to == self.own { self.here() } else if let Some((seen, earth)) = self.tree() {
+            seen.between::<StaticTransform>([self.own, to], self.date, earth).map_or_else(|| self.nowhere(), |t| t.position(self.here()))
+        } else { self.sky.place(self.scene, self.own, to).position(self.here()) }
     }
     pub fn position_velocity(&self, frame: Frame) -> (Vector3, Vector3) {
         let to = self.frame(frame);
         let (p, v) = self.at.motion();
-        if to == self.own { (p, v) } else { self.sky.motion(self.scene, self.own, to).position_velocity(p, v) }
+        if to == self.own { (p, v) } else if let Some((seen, earth)) = self.tree() {
+            seen.between::<FullTransform>([self.own, to], self.date, earth).map_or_else(|| (self.nowhere(), NAN), |t| Transform::from(t).position_velocity(p, v))
+        } else { self.sky.motion(self.scene, self.own, to).position_velocity(p, v) }
     }
 
     /// The station for positions in the satellite's own frame.
     pub fn station(&self, s: &Station) -> Station {
+        if let Some((seen, earth)) = self.tree() {
+            let t: StaticTransform = seen.station(s, self.own, false, self.date, earth).unwrap_or_else(|| StaticTransform { translation: self.nowhere(), rotation: Rotation::IDENTITY });
+            return Station { offset: t.translation, rotation: t.rotation };
+        }
         let s = s.after(self.sky.itrf(self.scene).rotation);
         match self.own {
             Frame::Teme => s.after(self.sky.teme(self.scene)),
@@ -332,6 +346,7 @@ impl<'a> View<'a> {
     }
     /// The change from the satellite's own frame to a station, for velocities.
     pub fn station_motion(&self, s: &Station) -> Transform {
+        if let Some((seen, earth)) = self.tree() { return seen.station(s, self.own, false, self.date, earth).unwrap_or(NOWHERE); }
         let s = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(s));
         match (self.own, self.scene.ephemeris) {
             (Frame::Teme, _) => Transform::from(self.sky.teme_spin().inverse()).then(&s),
@@ -348,6 +363,13 @@ impl<'a> View<'a> {
 
     pub fn object(&self, object: &Object, frame: Frame) -> Vector3 {
         let to = self.frame(frame);
+        if let Some((seen, earth)) = self.tree() {
+            return match object {
+                Object::Body(b) => seen.center((*b).into(), to, self.date, earth),
+                Object::Station(s) => seen.station::<StaticTransform>(s, to, true, self.date, earth).map(|t| t.position(Vector3::ZERO)),
+                Object::Other(k) => seen.between::<StaticTransform>([self.scene.others.moves_in(), to], self.date, earth).map(|t| t.position(self.other(*k).p)),
+            }.unwrap_or_else(|| self.nowhere());
+        }
         match object {
             Object::Body(b) => {
                 if let (Frame::Moon, Some(e)) = (to, self.scene.ephemeris) {
@@ -398,6 +420,14 @@ impl<'a> View<'a> {
 
     pub fn object_motion(&self, object: &Object, frame: Frame) -> (Vector3, Vector3) {
         let to = self.frame(frame);
+        if let Some((seen, earth)) = self.tree() {
+            let moved = |t: FullTransform, p, v| Transform::from(t).position_velocity(p, v);
+            return match object {
+                Object::Body(b) => seen.center_motion((*b).into(), to, self.date, earth),
+                Object::Station(s) => seen.station(s, to, true, self.date, earth).map(|t| moved(t, Vector3::ZERO, Vector3::ZERO)),
+                Object::Other(k) => seen.between([self.scene.others.moves_in(), to], self.date, earth).map(|t| { let at = self.other(*k); moved(t, at.p, at.v) }),
+            }.unwrap_or_else(|| (self.nowhere(), NAN));
+        }
         let from_gcrf = || self.sky.motion(self.scene, Frame::Gcrf, to);
         match object {
             Object::Body(b) => {
@@ -421,6 +451,7 @@ impl<'a> View<'a> {
 
     /// From the Earth-fixed frame to the axes of the satellite.
     pub fn turn_from_ground(&self) -> Rotation {
+        if let Some((seen, earth)) = self.tree() { return seen.from_ground::<StaticTransform>(self.date, earth).rotation.compose(self.attitude(), Convention::FrameTransform); }
         let back = self.sky.itrf(self.scene).rotation.revert();
         let own = match self.own {
             Frame::Teme => back.compose(self.sky.teme(self.scene).revert(), Convention::FrameTransform),
@@ -457,6 +488,7 @@ impl<'a> View<'a> {
 
     /// Rate of the axes of the station, expressed in the inertial frame.
     pub fn station_rate(&self, station: &Station) -> f64 {
+        if let Some((seen, earth)) = self.tree() { return seen.station::<FullTransform>(station, self.own, true, self.date, earth).map_or(f64::NAN, |t| Transform::from(t).spin.rate.norm()); }
         let back = Transform::from(*self.sky.itrf(self.scene)).then(&topocentric(station)).inverse();
         back.then(&self.sky.motion(self.scene, Frame::Gcrf, self.own)).spin.rate.norm()
     }

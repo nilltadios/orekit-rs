@@ -48,23 +48,24 @@ impl<'a> Watching<'a> {
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), turned: None, alone: None })
     }
 
-    /// Prepares for a satellite without a central body in another frame.
+    /// Prepares for a satellite in another frame or without a central body.
     pub(crate) fn within(&mut self, seen: Seen<'a>) -> Result<(), &'static str> {
         self.own = seen.own();
-        if self.detectors.iter().any(|d| d.interval.needs_orbit()) { return Err("the check interval requires an orbit"); }
+        if !seen.in_tree() && self.detectors.iter().any(|d| d.interval.needs_orbit()) { return Err("the check interval requires an orbit"); }
         if self.own != Frame::Gcrf {
-            if self.scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
+            if self.scene.ephemeris.is_none() && !seen.in_tree() { return Err("another frame than GCRF needs an ephemeris"); }
             if self.detectors.iter().any(|d| d.measure.glides()) { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
             self.rough = None;
         }
-        if !seen.fits(&self.scene.attitude) { return Err("the attitude does not fit its frame"); }
+        let rated = !seen.in_tree() || !self.detectors.iter().any(|d| d.measure.turns() && !d.measure.frozen());
+        if !(seen.fits(&self.scene.attitude) && (rated || seen.fits_with_rate(&self.scene.attitude))) { return Err("the attitude does not fit its frame"); }
         self.seen = Some(seen);
         Ok(())
     }
 
     pub(crate) fn begin(&mut self, mu: f64, start: Epoch, forward: bool) {
         // without an orbit no interval depends on its period
-        (self.mu, self.start, self.forward, self.stopping) = (if self.seen.is_some() { f64::NAN } else { mu }, start, forward, false);
+        (self.mu, self.start, self.forward, self.stopping) = (if self.seen.is_some_and(|seen| !seen.in_tree()) { f64::NAN } else { mu }, start, forward, false);
         self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
         self.found.clear();
         self.increased.clear();

@@ -58,6 +58,8 @@ impl Sunlight {
 
     /// The same for any ellipsoid that may hide a body of some radius; both positions are in the frame of the ellipsoid.
     pub(crate) fn hidden<T: Real>(by: &Ellipsoid, radius: f64, satellite: Triple<T>, sun: Triple<T>) -> Angles<T> {
+        // Orekit finds no plane through the Sun if that is the centre of the ellipsoid
+        if sun.0.iter().all(|x| x.value() == 0.0) { return Angles { separation: T::constant(f64::NAN), earth: T::constant(f64::NAN), sun: T::constant(f64::NAN) }; }
         let limb = Self::limb(by, satellite, sun);
         let (to_sun, to_limb) = (satellite - sun, satellite - limb);
         let radius = to_sun.norm().under(radius).asin();

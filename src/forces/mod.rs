@@ -26,7 +26,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
 use crate::frames::{Earth, Spin, StaticTransform, Transform};
 use crate::math::{Rotation, Vector3};
-use crate::propagation::{Action, Event, Parameter, Seen};
+use crate::propagation::{inertial, Action, Event, Parameter, Seen};
 use crate::time::Epoch;
 use std::sync::Arc;
 
@@ -220,7 +220,7 @@ impl Force<'_> {
             Self::LenseThirring { gm } => gravity::lense_thirring(*gm, s, ground.pole()),
             Self::DeSitter { gm, ephemeris } => gravity::de_sitter(*gm, ephemeris, s),
             Self::OnlyJ2 { gm, radius, j2 } => { let down = ground.down(); down.rotation.apply_inverse(gravity::only_j2(down.position(s.p), *gm, *radius, *j2)) }
-            Self::Falling(ephemeris) => gravity::falling(ephemeris, s.date),
+            Self::Falling(ephemeris) => s.seen.and_then(|seen| seen.from_icrf(s.date)).map_or_else(|| gravity::falling(ephemeris, s.date), |change| inertial(&change, s.p, s.v)),
             Self::Light(l) => l.acceleration(s, earth),
             Self::Rediffused(r) => r.acceleration(s),
             Self::Solar(e) => e.acceleration(s),

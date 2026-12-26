@@ -5587,7 +5587,7 @@ try OtherFrames $m "Center::EarthMoon => known.earth_moon" "Center::EarthMoon =>
 try OtherFrames $m "Center::SolarSystem => known.solar_system" "Center::SolarSystem => known.earth_moon"
 try OtherFrames $m "|(from, state)| self.way::<StaticTransform>(from, to, date, earth, leaves)" "|(from, state)| Transform::from(self.way::<FullTransform>(from, to, date, earth, leaves))"
 try OtherFrames $m "StaticTransform { self.way(self.frame, self.ground, date, earth, &[]) }" "StaticTransform { self.from_ground::<StaticTransform>(date, earth).inverse() }"
-try OtherFrames $m "fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>" "fn whole(&self, date: Epoch) -> Transform { self.way::<StaticTransform>"
+try OtherFrames $m "fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>" "fn whole(&self, date: Epoch) -> Transform { return FullTransform::from(self.way::<StaticTransform>(self.frame, self.laws, date, Spin::IDENTITY, &[])).into(); #[allow(unreachable_code)] self.way::<FullTransform>"
 try OtherFrames $m "fn still(&self, date: Epoch) -> StaticTransform { self.way(self.frame, self.laws, date, Spin::IDENTITY, &[]) }" "fn still(&self, date: Epoch) -> StaticTransform { self.way::<StaticTransform>(self.laws, self.frame, date, Spin::IDENTITY, &[]).inverse() }"
 try OtherFrames $m "if self.frame == self.laws { (p, v) } else { change.position_velocity(p, v) }" "(p, v)"
 try OtherFrames $m "if self.frame == self.laws { q } else { q.compose(change, Convention::VectorOperator) }" "q"

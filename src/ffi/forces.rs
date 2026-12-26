@@ -197,7 +197,7 @@ impl<'a> Forces<'a> {
     /// The forces on each of `n` satellites.
     fn read(ctx: &'a Context, set: &Settings<'a>, code: &'a [i64], n: usize) -> Option<Vec<More<'a>>> {
         let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
-        let mut reader = Self { code: Reader::new(code, ellipsoid).with(set.ephemeris), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
+        let mut reader = Self { code: Reader::new(code, ellipsoid).with(set.ephemeris).within(set.place), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
         let all: Vec<More> = (0..n).map(|_| reader.more(ctx)).collect::<Option<_>>()?;
         reader.code.at_end().then_some(all)
     }

@@ -14,6 +14,7 @@ pub use events::{Action, Event, Occurrence};
 pub use free::{propagate_free, propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Places, Plane, Pull, Seen, Shooting};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat};
+pub(crate) use free::inertial;
 pub(crate) use maneuvers::{attitude_in, G0};
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
@@ -255,7 +256,9 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
 impl<'a, 'w> Motion<'a, 'w> {
     fn new(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
         // without a central body others have looked at that before
-        if let Some(why) = forces.seen.filter(Seen::in_tree).and_then(|seen| seen.refuses(forces, watching.is_some())) { return Err(Failure::Frame(why)); }
+        if let Some(why) = forces.seen.filter(Seen::in_tree).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
+        let mut watching = watching;
+        if let (Some(seen), Some(w)) = (forces.seen.filter(Seen::in_tree), &mut watching) { w.within(seen).map_err(Failure::Frame)?; }
         if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
         let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, ends: None, cut: false,
@@ -408,14 +411,16 @@ impl Problem<7> for Motion<'_, '_> {
             let earth = self.forces.spin_for(more, force.turns(), date, &mut self.work).rotation;
             // no event depends on the attitude
             let g = force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() }, earth);
-            // inside the Earth Orekit finds no shadow and ends the propagation; this force has a finite value there, unlike the others with shadows
-            self.left_range |= g.is_nan() && matches!(force, Force::Solar(_));
+            // inside the Earth, or around the Sun, Orekit finds no shadow and ends the propagation, though the force may have a finite value there
+            self.left_range |= g.is_nan() && (matches!(force, Force::Solar(_)) || force.ends_inside());
             return g;
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };
         let sun = if self.forces.seen.is_some() { Vector3::ZERO } else { ephemeris.position(Body::Sun, Moment::new(date)) };
         let [p, sun] = self.forces.shaded(earth, date, [Vector3::new(y[0], y[1], y[2]), sun], &mut self.work);
-        Sunlight::switch(event, &light.angles(p, sun))
+        let g = Sunlight::switch(event, &light.angles(p, sun));
+        self.left_range |= g.is_nan();
+        g
     }
     fn sign(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
         // Orekit needs an attitude at each of these states

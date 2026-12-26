@@ -39,7 +39,9 @@ import org.orekit.utils.*;
 /** Compares the less common forces with Orekit, one at a time and in numerical propagation, bit for bit. */
 public final class ForceParity {
     static final Frame GCRF = FramesFactory.getGCRF();
-    static final double RADIUS = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, FLATTENING = Constants.WGS84_EARTH_FLATTENING, REFERENCE = 4.56e-6 * 149597870000.0 * 149597870000.0;
+    /** The size of the central body, which is another one than the Earth in {@link OtherFramesParity} only. */
+    static double RADIUS = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, FLATTENING = Constants.WGS84_EARTH_FLATTENING;
+    static final double REFERENCE = 4.56e-6 * 149597870000.0 * 149597870000.0;
     static final int SAMPLES = 12;
     static AbsoluteDate DATE;
     static long failures = 0;
@@ -293,8 +295,9 @@ public final class ForceParity {
         };
     }
 
-    /** The propagation that a force is for, with the frame of a motion without a central body or null, and the frame of the attitude laws. */
-    record Around(CartesianOrbit orbit, AbsoluteDate start, double length, LocalFramesParity.Pair in, Frame laws, java.util.function.Function<SplittableRandom, AttitudeProvider> law) {
+    /** The propagation that a force is for, with the frame of a motion without a central body or null, the frame of the attitude laws, and those that detectors in a tree look from or null. */
+    record Around(CartesianOrbit orbit, AbsoluteDate start, double length, LocalFramesParity.Pair in, Frame laws, java.util.function.Function<SplittableRandom, AttitudeProvider> law, List<EventParity.Looked> among) {
+        Around(CartesianOrbit orbit, AbsoluteDate start, double length, LocalFramesParity.Pair in, Frame laws, java.util.function.Function<SplittableRandom, AttitudeProvider> law) { this(orbit, start, length, in, laws, law, null); }
         Around(CartesianOrbit orbit, AbsoluteDate start, double length) { this(orbit, start, length, null, GCRF, ForceParity::law); }
         /** Dates in order, sometimes with the start and the end. */
         List<AbsoluteDate> dates(SplittableRandom r, int n) {
@@ -333,7 +336,7 @@ public final class ForceParity {
     /** Any detector that numerical propagation and engines allow. */
     static EventParity.Asked detector(SplittableRandom r, Around w) {
         List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
-        var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(w.orbit), w.in);
+        var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(w.orbit), w.in, w.among);
         kinds = kinds.stream().filter(k -> EventParity.allowed(s, k)).toList();
         while (true) try { return EventParity.asked(r, s, List.of(), w.start, w.start.shiftedBy(w.length), kinds.get(r.nextInt(kinds.size()))); }
         catch (IllegalArgumentException e) { /* it compares with another satellite */ }
