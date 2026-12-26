@@ -5757,7 +5757,6 @@ try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Noth
 m=src/propagator/joined.rs
 try PropagatorEvent $m "lock(&self.reference).reset_from(state, forward).map(|()| After::Nothing)" "Ok(After::Nothing)"
 m=src/propagator/events.rs
-try PropagatorEvent $m "if let Effect::Add { .. } = effect { &told } else { state }" "&told"
 try PropagatorEvent $m "detector: k, state: &told," "detector: k, state,"
 try PropagatorEvent $m "let (told, increasing) = self" "let (told, _) = self"
 m=src/events/lookout.rs
@@ -5765,12 +5764,9 @@ try PropagatorEvent $m "whole: orbit.filter(|o| o.is_whole())," "whole: None,"
 try PropagatorEvent $m "turned: Some(s.attitude.rotation)" "turned: None"
 try PropagatorEvent $m "threshold: d.threshold, max_calls" "threshold: 2.0 * d.threshold, max_calls"
 try PropagatorEvent $m "fn restart(&mut self) { for l in &mut self.live { l.restart(); } }" "fn restart(&mut self) { }"
-try PropagatorEvent src/events/live.rs "let moved = orbit.later(dt);" "let moved = orbit.shifted(dt);"
 try PropagatorEvent $m "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward)" "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, true)"
 try PropagatorEvent $m "self.detectors[k].interval.at(view, self.forward)" "self.detectors[k].interval.at(view, true)"
 CASES=$STEP
-try PropagatorEvent $m "Vector3::ZERO, ..*free }" "free.acceleration, ..*free }"
-try PropagatorEvent $m "mass_rate: 0.0, ..s.clone() })" "..s.clone() })"
 try PropagatorEvent $m "effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, self.forward)?" "effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, true)?"
 try PropagatorEvent $m "m.turns().then(|| !m.frozen())" "m.turns().then_some(true)"
 try PropagatorEvent $m "m.turns().then(|| !m.frozen())" "None"
@@ -5808,6 +5804,7 @@ unset CASES
 # what a copy keeps after an event, and numbers that change there
 m=src/propagator/formula.rs
 CASES="12 3 NAVIGATION"
+try PropagatorEvent src/events/flying.rs "o.acceleration()?; Some(Place::from(&o))" "Some(Place::from(&o))"
 try PropagatorEvent $m "            self.changed.push((after, state.clone()));" ""
 try PropagatorEvent $m "            self.changed.push((after, state.clone()));
             return Ok(());" "            self.changed.push((after, state.clone()));"
@@ -5821,8 +5818,14 @@ try PropagatorEvent src/events/scene.rs "            (_, None) if is_fall(p, v) 
 try PropagatorEvent src/propagator/formula.rs "failed.or_else(|| watch.look.broken().map(Error::Event))" "failed"
 CASES="417 0 KEPLER"
 try PropagatorEvent src/propagator/events.rs "if let Effect::Add { .. } = effect { &told } else { state }" "state"
+CASES="257 3 NUMERICAL"
+try PropagatorEvent src/propagator/events.rs "if let Effect::Add { .. } = effect { &told } else { state }" "&told"
+CASES="291 0 NAVIGATION"
+try PropagatorEvent src/events/live.rs "let moved = orbit.later(dt);" "let moved = orbit.shifted(dt);"
 CASES="60 0 MEAN"
 try PropagatorEvent src/propagator/events.rs "Answer::Change(Effect::Restart) => None," "Answer::Change(Effect::Restart) => Some(told.clone()),"
+CASES="64 3 MEAN"
+try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, self.before)" "{ (self.from, self.before)"
 CASES="40 1 MEAN"
 try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
 unset CASES

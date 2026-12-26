@@ -4,7 +4,6 @@ use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Detector, Effect};
 use crate::analytical::flight;
 use crate::attitude::Attitude;
-use crate::math::Vector3;
 use crate::orbits::Orbit;
 use crate::propagation::{Action, Event};
 use crate::propagator::{Path, State};
@@ -90,12 +89,12 @@ impl<'c> Lookout<'c> {
     /// Whether an impulse can go by this attitude.
     pub fn fits(&self, law: &Attitude) -> bool { !matches!((self.own, law), (Frame::Of(_), Attitude::Nadir(_) | Attitude::Centre(_))) }
 
-    /// The state after an event, which has the same attitude and further numbers.
+    /// The state after an event with the same attitude, further numbers and rates, of which nobody asks for the rates.
     pub fn changed(&self, effect: &Effect, s: &State) -> Option<State> {
         let (path, mass) = self.look(s, |view| match &s.path {
             Path::Orbit(orbit) => effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward).map(|new| (Path::Orbit(new.orbit), new.mass)),
             Path::Free(free) => {
-                let mut new = crate::attitude::State { acceleration: Vector3::ZERO, ..*free };
+                let mut new = *free;
                 let mass = match effect {
                     Effect::Restart => return Some((s.path, s.mass)),
                     Effect::Add { position, velocity, mass } => { (new.position, new.velocity) = (new.position + *position, new.velocity + *velocity); s.mass + mass }
@@ -104,7 +103,7 @@ impl<'c> Lookout<'c> {
                 Some((Path::Free(new), mass))
             }
         })?;
-        Some(State { path, mass, mass_rate: 0.0, ..s.clone() })
+        Some(State { path, mass, ..s.clone() })
     }
 }
 

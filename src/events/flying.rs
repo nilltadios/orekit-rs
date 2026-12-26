@@ -135,8 +135,9 @@ impl Effect {
                 Some(State { orbit, mass: old.mass + mass, ..*old })
             }
             Self::Impulse { attitude, .. } => {
-                // Orekit shifts the orbit to its own date, which can fail for a hyperbola
-                let (delta_v, mass) = self.kick(view.turned_by(attitude, || Some(Place::from(&orbit.shifted(0.0)?)))?, old.mass, forward)?;
+                // Orekit shifts the orbit to its own date, which can fail for a hyperbola, and then asks for all of its motion
+                let now = || { let o = orbit.shifted(0.0)?; o.acceleration()?; Some(Place::from(&o)) };
+                let (delta_v, mass) = self.kick(view.turned_by(attitude, now)?, old.mass, forward)?;
                 Some(State { orbit: orbit.after_impulse(delta_v)?, mass, ..*old })
             }
         }

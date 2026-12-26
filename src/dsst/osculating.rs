@@ -232,7 +232,9 @@ impl<'a> Terms<'a> {
     pub fn put(&mut self, from: Epoch, terms: ShortPeriods<'a>) {
         if self.kept.is_some() { return; }
         if let Some(all) = &mut self.all { all.steps.push((from, terms.clone())); }
-        (self.from, self.before) = (from, std::mem::replace(&mut self.now, terms));
+        let last = std::mem::replace(&mut self.now, terms);
+        // after an event right where a step begins, those of that step are gone
+        if from != self.from { (self.from, self.before) = (from, last); }
     }
 
     /// Keeps them for all steps to come. In Orekit the terms by the Earth's gravity still follow the resonances of the new orbit: pairs that are resonant now are left out, and
