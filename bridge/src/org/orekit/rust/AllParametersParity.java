@@ -10,7 +10,11 @@ import org.orekit.forces.ForceModel;
 import org.orekit.forces.drag.*;
 import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
+import org.orekit.forces.maneuvers.*;
+import org.orekit.forces.maneuvers.propulsion.*;
+import org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers;
 import org.orekit.forces.radiation.*;
+import org.orekit.frames.Frame;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.numerical.NumericalPropagator;
@@ -67,6 +71,7 @@ public final class AllParametersParity {
     static final class Drawn {
         final List<ForceModel> java = new ArrayList<>();
         final List<Force> less = new ArrayList<>();
+        final List<RustManeuvers.Maneuver> burns = new ArrayList<>();
         final double[] central = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN};
         final Map<RustEphemeris.Body, Double> bodies = new EnumMap<>(RustEphemeris.Body.class);
         final double mu;
@@ -130,10 +135,10 @@ public final class AllParametersParity {
         }
 
         /** Adds less common forces, and sometimes a Newtonian attraction. */
-        void others(SplittableRandom r, double mu, Around around, ParametersParity.Kinds kinds) {
+        void others(SplittableRandom r, double mu, Around around, AttitudeProvider law, ParametersParity.Kinds kinds) {
             var changing = new ForceParametersParity.Drawn(r, around, new ParametersParity.Kinds());
             changing.left = 0;
-            for (int n = r.nextInt(4); n > 0; n--) switch (r.nextInt(6)) {
+            for (int n = r.nextInt(4); n > 0; n--) switch (r.nextInt(9)) {
                 case 0 -> {
                     double gm = Drawn.near(r, mu);
                     less.add(Force.lenseThirring(gm));
@@ -150,11 +155,45 @@ public final class AllParametersParity {
                     var f = changing.force();
                     if (f.java() != null) { less.add(f.rust()); java.add(f.java()); }
                 }
+                case 6 -> {
+                    int nD = r.nextInt(4), nB = r.nextInt(4);
+                    double first = r.nextBoolean() ? 0 : uniform(r, -1e-7, 1e-7);
+                    double[] c = r.doubles(2 * (nD + nB) + 3, -1e-7, 1e-7).toArray();
+                    var f = new ECOM2(nD, nB, first, sun, RADIUS);
+                    for (int i = 0; i < c.length; i++) if (r.nextInt(3) == 0) c[i] = first; else f.getParametersDrivers().get(i).setValue(c[i]);
+                    less.add(Force.ecom2(nD, nB, first, c, RADIUS));
+                    java.add(f);
+                    kinds.count("ECOM2");
+                }
+                case 7, 8 -> {
+                    // as in Orekit's ConstantThrustManeuver both names can be the same
+                    String name = PREFIXES.get(r.nextInt(PREFIXES.size())), burn = r.nextBoolean() ? name : PREFIXES.get(r.nextInt(PREFIXES.size()));
+                    Pushing push = push(r, name);
+                    AttitudeProvider own = r.nextBoolean() ? null : law(r);
+                    boolean dated = r.nextInt(4) > 0;
+                    Span s = Span.of(r, around);
+                    Triggered t = dated ? new Triggered("", Trigger.during(RustEvents.Driven.of(s.from, s.from.shiftedBy(s.duration)).now().detector()), new DateBasedManeuverTriggers(burn, s.from, s.duration)) : trigger("engine by dates", r, around);
+                    less.add(Force.engine(t.rust(), push.rust(), own == null ? null : RustManeuvers.Law.of(own), name, dated ? burn : null));
+                    java.add(new Maneuver(own, t.java(), push.java()));
+                    kinds.count(dated ? "an engine between two dates" : "an engine in intervals");
+                }
                 default -> {
                     Both f = ForcePartialsParity.known(KINDS.get(r.nextInt(KINDS.size())), r, around);
                     less.add(f.rust());
                     java.add(f.java());
                 }
+            }
+            for (int n = r.nextInt(3) == 0 ? 1 + r.nextInt(3) : 0; n > 0; n--) {
+                String name = PREFIXES.get(r.nextInt(PREFIXES.size()));
+                Span s = Span.of(r, around);
+                double thrust = FastMath.pow(10, uniform(r, -2, 1.5)), isp = uniform(r, 200, 3000);
+                Vector3D u = ManeuverParity.vector(r);
+                var cost = Control3DVectorCostType.values()[r.nextInt(4)];
+                AttitudeProvider own = r.nextBoolean() ? null : law(r);
+                var burn = RustManeuvers.Maneuver.burn(s.from, s.duration, thrust, isp, u, RustManeuvers.Law.of(own == null ? law : own), cost).named(name);
+                burns.add(own == null ? burn.inOwnAttitude() : burn);
+                java.add(new Maneuver(own, new DateBasedManeuverTriggers(name, s.from, s.duration), new BasicConstantThrustPropulsionModel(thrust, isp, u, cost, name)));
+                kinds.count("a burn");
             }
             if (r.nextInt(3) == 0) {
                 java.add(new NewtonianAttraction(central[Values.NEWTONIAN] = Drawn.near(r, mu)));
@@ -167,6 +206,45 @@ public final class AllParametersParity {
         }
         Values values() { return new Values(central, bodies, drag, light, false, List.of()); }
     }
+
+    /** What engines and burns are called; few names, so that some have the same. */
+    private static final List<String> PREFIXES = List.of("", "main ", "side ", "burn");
+
+    /** When something burns. */
+    record Span(AbsoluteDate from, double duration) {
+        static Span of(SplittableRandom r, Around around) {
+            double duration = uniform(r, 10, 1500);
+            return new Span(around.start().shiftedBy(around.length() * uniform(r, -0.1, 1) - (around.length() < 0 ? duration : 0)), duration);
+        }
+    }
+
+    /** An engine as it is made, with nothing changed later but the scale factors. */
+    private static Pushing push(SplittableRandom r, String name) {
+        double thrust = FastMath.pow(10, uniform(r, -2, 1.5)), isp = uniform(r, 200, 3000);
+        Vector3D u = ManeuverParity.vector(r).normalize();
+        return switch (r.nextInt(3)) {
+            case 0 -> {
+                var cost = Control3DVectorCostType.values()[r.nextInt(4)];
+                yield new Pushing(Thrust.basic(thrust, isp, u, cost), new BasicConstantThrustPropulsionModel(thrust, isp, u, cost, name));
+            }
+            case 1 -> {
+                Vector3D f = new Vector3D(uniform(r, 0.5, 1.5), uniform(r, 0.5, 1.5), 1);
+                var java = new ScaledConstantThrustPropulsionModel(thrust, isp, u, name);
+                for (int i = 0; i < 3; i++) java.getParametersDrivers().get(i).setValue(f.toArray()[i]);
+                yield new Pushing(Thrust.scaled(thrust, isp, u, f), java);
+            }
+            default -> new Pushing(Thrust.spherical(isp, thrust, u.getAlpha(), u.getDelta()), new SphericalConstantThrustPropulsionModel(isp, thrust, u, name));
+        };
+    }
+
+    /** Whether a parameter is a date or the duration of a burn, and the name of the burn with the side of Orekit's choice between two dates and the middle with the duration. */
+    static boolean dated(String name) { return SIDES.keySet().stream().anyMatch(name::endsWith); }
+    private static final Map<String, Boolean> SIDES = Map.of("_START", true, "_STOP", true, "_MEDIAN", false, "_DURATION", false);
+    private static String burn(String name) { return name.substring(0, name.lastIndexOf('_')); }
+    private static boolean side(String name) { return SIDES.get(name.substring(name.lastIndexOf('_'))); }
+
+    /** Whether Orekit lets this be selected with the others. */
+    static boolean fits(Collection<String> others, String name) { return !dated(name) || others.stream().noneMatch(o -> dated(o) && burn(o).equals(burn(name)) && side(o) != side(name)); }
 
     private static final Map<RustEphemeris.Body, String> NAMES = Arrays.stream(RustEphemeris.Body.values()).collect(Collectors.toMap(b -> b, b -> switch (b.name()) {
         case "EARTH_MOON" -> CelestialBodyFactory.EARTH_MOON;
@@ -214,7 +292,8 @@ public final class AllParametersParity {
     static void run(World w, int cases) {
         var kinds = new ParametersParity.Kinds("gravity with its own attraction", "a body with its own attraction", "relativity with its own attraction", "the usual light with a factor", "the usual drag with a factor", "solid tides", "ocean tides",
             "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "no column", "the central attraction with a column", "a body with a column",
-            "more than 8 columns", "more than 16 columns", "the change of the density by formulas", "propagations that fail in both", "backwards", "two bodies or more");
+            "more than 8 columns", "more than 16 columns", "ECOM2", "ECOM2 selected from the start", "an engine between two dates", "an engine in intervals", "a burn", "engines or burns with a name in common", "a date or a duration with a column", "a flow with a column",
+            "a selected date or duration set", "the change of the density by formulas", "propagations that fail in both", "backwards", "two bodies or more");
         long[] bad = new long[5], all = new long[5];
         long[] seeds = Seeds.random(115).longs(cases).toArray();
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
@@ -227,8 +306,8 @@ public final class AllParametersParity {
             AbsoluteDate end = start.shiftedBy(length);
             Drawn drawn = new Drawn(r, w, mu, own, false);
             var around = new Around(o, start, length);
-            drawn.others(r, mu, around, own);
             AttitudeProvider drawnLaw = law(r);
+            drawn.others(r, mu, around, drawnLaw, own);
             boolean[] still = {false};
             AttitudeProvider law = new ForceParametersParity.Calm(drawnLaw, () -> still[0] = true);
             var set = List.of(OrbitParamsType.CARTESIAN, OrbitParamsType.EQUINOCTIAL, OrbitParamsType.CIRCULAR, OrbitParamsType.KEPLERIAN).get(r.nextInt(4));
@@ -244,12 +323,12 @@ public final class AllParametersParity {
 
             // each force with its own values
             var p = propagator(o, tol, law, drawn.java, set, angle);
-            var before = RustForces.describe(w.ctx, settings.with(List.of(more.with(drawn.values()))), job, List.of());
+            var before = RustForces.describe(w.ctx, settings.with(List.of(more.with(drawn.values()))), job, drawn.burns);
             count[0] = drivers(p).size();
             if (!same(drivers(p), before.all())) { wrong[0]++; if (bad[0] < 5) System.out.println(what + ": parameters" + unlike(drivers(p), before.all())); }
             List<Double> values = drivers(p).stream().map(ParameterDriver::getValue).toList();
             double[][] alone = ForceParametersParity.java(p, end, dates, null, null);
-            var states = RustPropagation.run(w.ctx, settings.with(List.of(more.with(drawn.values()))), List.of(job), dates);
+            var states = RustManeuvers.run(w.ctx, settings.with(List.of(more.with(drawn.values()))), List.of(job), List.of(drawn.burns), dates);
             count[1] = 7 * (SAMPLES + 1);
             for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7; j++) if (!MathParity.same(alone[k][j], k == 0 ? states.last()[0][j] : states.sampled()[0][k - 1][j])) wrong[1]++;
 
@@ -262,39 +341,50 @@ public final class AllParametersParity {
             List<RustForces.Named> changes = new ArrayList<>();
             List<ParameterDriver> order = new ArrayList<>(list.getDrivers());
             Collections.shuffle(order, new Random(r.nextLong()));
+            Set<String> taken = new HashSet<>();
             for (int k = 0; k < order.size(); k++) {
                 ParameterDriver d = order.get(k);
-                boolean selected = k < columns;
+                boolean already = d.isSelected(), left = already && columns < 40 && r.nextBoolean(), selected = left || k < columns && fits(taken, d.getName()), first = r.nextBoolean();
+                own.count("ECOM2 selected from the start", left && d.getName().startsWith("ECOM"));
+                if (selected) taken.add(d.getName());
+                if (first && !left) { d.setSelected(selected); changes.add(new RustForces.Named(d.getName(), selected, Double.NaN)); }
                 double value = Double.NaN;
                 if (r.nextInt(4) == 0) {
-                    value = d.getScale() > 1e9 ? r.nextInt(8) == 0 ? -1 : d.getValue() * (1 + uniform(r, -1e-4, 1e-4)) : r.nextInt(8) == 0 ? -4 * d.getScale() : d.getValue() + d.getScale() * uniform(r, -0.5, 0.5);
+                    value = dated(d.getName()) ? d.getName().endsWith("_DURATION") ? d.getValue() * uniform(r, -0.1, 1.5) : d.getValue() + uniform(r, -100, 100) : d.getScale() > 1e9 ? r.nextInt(8) == 0 ? -1 : d.getValue() * (1 + uniform(r, -1e-4, 1e-4)) : r.nextInt(8) == 0 ? -4 * d.getScale() : d.getValue() + d.getScale() * uniform(r, -0.5, 0.5);
                     // without an attraction there is no orbit
                     if (value == -1 && d.getName().equals(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT)) value = mu;
+                    // what a selected date moves depends on the order
+                    own.count("a selected date or duration set", d.isSelected() && dated(d.getName()));
                     d.setValue(value);
+                    changes.add(new RustForces.Named(d.getName(), d.isSelected(), value));
                     own.count("values set once joined");
                     own.count("beyond a limit", d.getValue() != value);
                 }
+                if (first || left) continue;
                 d.setSelected(selected);
-                if (d.isSelected() || !Double.isNaN(value) || r.nextBoolean()) changes.add(new RustForces.Named(d.getName(), selected, value));
+                if (already || selected || r.nextBoolean()) changes.add(new RustForces.Named(d.getName(), selected, Double.NaN));
             }
             MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
             List<String> names = h.getJacobiansColumnsNames();
             double[][] full = ForceParametersParity.java(p, end, dates, h, names);
             More joined = more.with(drawn.values().join(changes));
-            var after = RustForces.describe(w.ctx, settings.with(List.of(joined)), job, List.of());
+            var after = RustForces.describe(w.ctx, settings.with(List.of(joined)), job, drawn.burns);
             List<ParameterDriver> wanted = names.stream().map(n -> (ParameterDriver) list.getDrivers().stream().filter(d -> d.getName().equals(n)).findFirst().orElseThrow()).toList();
             count[2] = drivers(p).size() + names.size();
             boolean agree = same(drivers(p), after.all()) && same(wanted, after.columns());
             if (!agree) { wrong[2]++; if (bad[2] < 5) System.out.println(what + ": joined parameters " + names + unlike(drivers(p), after.all()) + unlike(wanted, after.columns())); }
             if (agree) {
                 List<Parameter> parameters = after.columns().stream().map(Known::parameter).toList();
-                var by = RustPartials.run(w.ctx, settings.with(List.of(joined)), List.of(job), dates, parameters);
+                var by = RustPartials.run(w.ctx, settings.with(List.of(joined)), List.of(job), List.of(drawn.burns), dates, parameters);
                 int size = 36 + 6 * names.size(), first = -1;
                 count[3] = 7 * (SAMPLES + 1);
-                count[4] = size * (SAMPLES + 1);
+                // Orekit's ephemerides have wrong derivatives by dates of burns (F344); BurnPartialsParity compares them on the way
+                long late = names.stream().filter(AllParametersParity::dated).count();
+                count[4] = size * (SAMPLES + 1) - 6 * late * SAMPLES;
                 for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7 + size; j++) {
+                    if (k > 0 && j >= 43 && dated(names.get((j - 43) / 6))) continue;
                     double x = j >= 7 ? by.tangents()[0][size * k + j - 7] : k == 0 ? by.states().last()[0][j] : by.states().sampled()[0][k - 1][j];
-                    if (j < 7 ? !MathParity.same(full[k][j], x) : ForcePartialsParity.differ(full[k][j], x)) { wrong[j < 7 ? 3 : 4]++; if (first < 0) first = j; }
+                    if (j < 7 ? !MathParity.same(full[k][j], x) : ForcePartialsParity.differ(full[k][j], x)) { wrong[j < 7 ? 3 : 4]++; if (first < 0) first = j; if (ONE >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, j < 43 ? "" : " " + names.get((j - 43) / 6), full[k][j], x); }
                 }
                 if (first >= 0) synchronized (bad) { if (bad[3] + bad[4] < 2000) System.out.printf("%s: matrices over %.0f s by %s, first %d%s: want %s got %s%n", what, length, names, first, first < 43 ? "" : " of " + names.get((first - 43) / 6), Arrays.toString(Arrays.copyOf(full[0], 7)), Arrays.toString(by.states().last()[0])); }
                 own.count("propagations that fail in both", Double.isNaN(alone[0][0]) && Double.isNaN(full[0][0]) && Double.isNaN(states.last()[0][0]) && Double.isNaN(by.states().last()[0][0]));
@@ -304,6 +394,9 @@ public final class AllParametersParity {
             own.count("the central attraction with a column", names.contains(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT));
             own.count("a body with a column", names.stream().anyMatch(n -> n.endsWith(" attraction coefficient") && !n.startsWith("central")));
             own.count("more than 8 columns", names.size() > 8);
+            own.count("a date or a duration with a column", names.stream().anyMatch(AllParametersParity::dated));
+            own.count("a flow with a column", names.stream().anyMatch(n -> n.endsWith("flow rate")));
+            own.count("engines or burns with a name in common", drawn.java.stream().filter(Maneuver.class::isInstance).flatMap(f -> f.getParametersDrivers().stream()).collect(Collectors.groupingBy(ParameterDriver::getName, Collectors.counting())).values().stream().anyMatch(n -> n > 1));
             own.count("more than 16 columns", names.size() > 16);
             own.count("the change of the density by formulas", Names.byFormulas(drawn.java, names, false));
             own.count("backwards", length < 0);
@@ -323,7 +416,7 @@ public final class AllParametersParity {
 
     /** Finds orbits and some of the parameters. */
     static void find(World w, int cases) {
-        var kinds = new ParametersParity.Kinds("the central attraction to be found", "the attraction of a body to be found", "a factor of drag or light to be found", "a coefficient to be found", "more than 8 parameters", "nothing of the forces to be found",
+        var kinds = new ParametersParity.Kinds("the central attraction to be found", "the attraction of a body to be found", "a factor of drag or light to be found", "a coefficient to be found", "more than 8 parameters", "nothing of the forces to be found", "a parameter of an engine or a burn to be found", "a date or a duration to be found", "a coefficient of ECOM2 to be found",
             "a Newtonian attraction that was given", "a Newtonian attraction that was given, and the central attraction to be found", "gravity", "relativity with its own attraction", "other values once joined", "backwards");
         var counts = new ParametersEstimationParity.Counts();
         long[] seeds = Seeds.random(116).longs(cases).toArray();
@@ -351,7 +444,7 @@ public final class AllParametersParity {
         java.util.function.Supplier<Drawn> draw = () -> {
             SplittableRandom same = Seeds.random(seed);
             var d = new Drawn(same, w, mu, new ParametersParity.Kinds(), false);
-            d.others(same, mu, around, new ParametersParity.Kinds());
+            d.others(same, mu, around, law(Seeds.random(turned)), new ParametersParity.Kinds());
             // what sequences in time have selected is as good as anything else
             for (ForceModel f : d.java) for (ParameterDriver p : f.getParametersDrivers()) p.setSelected(false);
             return d;
@@ -362,7 +455,9 @@ public final class AllParametersParity {
         List<String> some = new ArrayList<>(all);
         Collections.shuffle(some, new Random(r.nextLong()));
         int count = switch (r.nextInt(6)) { case 0 -> 0; case 5 -> 12; default -> 1 + r.nextInt(4); };
-        Set<String> chosen = new HashSet<>(some.subList(0, Math.min(count, some.size())));
+        Set<String> chosen = new HashSet<>();
+        for (String name : some.subList(0, Math.min(count, some.size()))) if (fits(chosen, name)) chosen.add(name);
+        boolean timed = chosen.stream().anyMatch(AllParametersParity::dated);
         if (count > 0 && r.nextInt(3) == 0) chosen.add(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT);
 
         // positions and velocities of an orbit with other values
@@ -407,7 +502,8 @@ public final class AllParametersParity {
         Method method = r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT;
         Spread spread = r.nextBoolean() ? new Spread(0, 0, r.nextInt(2)) : new Spread(uniform(r, 0.1, 1), 2, 0);
         double[][][] java = new double[5][][], rust = new double[5][][];
-        for (int way = 0; way < 3; way++) {
+        // the port finds no dates of burns without derivatives
+        for (int way = 0; way < (timed ? 2 : 3); way++) {
             // forces that no estimator has touched
             var builder = builder(guess, scale, tolerance, new ForceParametersParity.Calm(law(Seeds.random(turned)), nothing), draw.get().java, chosen);
             List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(ForceEstimationParity::observed).toList();
@@ -422,10 +518,10 @@ public final class AllParametersParity {
         var set = known.settings(w, 0.001, 300);
         More more = More.of(RustManeuvers.Law.of(drawnLaw), known.less);
         Map<String, Parameter> by = new HashMap<>(Map.of(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT, Parameter.CENTRAL_ATTRACTION));
-        for (Known k : RustForces.describe(w.ctx, set.with(List.of(more.with(known.values()))), job, List.of()).all()) by.putIfAbsent(name(k.driver()), k.parameter());
+        for (Known k : RustForces.describe(w.ctx, set.with(List.of(more.with(known.values()))), job, known.burns).all()) by.putIfAbsent(name(k.driver()), k.parameter());
         long wrong = by.keySet().equals(new HashSet<>(all)) ? 0 : 1;
         var satellite = set.with(List.of(more.with(known.values())));
-        var model = new Model(names.stream().map(by::get).toList(), List.of(), new double[0][], scale, tolerance);
+        var model = new Model(names.stream().map(by::get).toList(), known.burns, new double[0][], scale, tolerance);
         // a fit that Orekit gives up like this can go on for very long
         rust[0] = java[0][0] == EstimationParity.LOST ? java[0] : new double[][] {EstimationParity.numbers(RustEstimation.fit(w.ctx, satellite, job, model, seen, method, 1e-3, 30, 50))};
         for (int way = 1; way < 3; way++) {
@@ -433,12 +529,19 @@ public final class AllParametersParity {
             rust[way] = s.after();
             rust[way + 2] = s.smoothed();
         }
+        if (timed) {
+            if (Arrays.stream(rust[2]).anyMatch(x -> !Double.isNaN(x[0]))) throw new IllegalStateException("an unscented filter for dates");
+            for (int way : new int[] {2, 4}) java[way] = rust[way];
+        }
         boolean central = names.contains(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT), given = !Double.isNaN(known.central[Values.NEWTONIAN]);
         own.count("the central attraction to be found", central);
         own.count("the attraction of a body to be found", names.stream().anyMatch(x -> x.endsWith(" attraction coefficient") && !x.startsWith("central")));
         own.count("a factor of drag or light to be found", names.stream().anyMatch(x -> x.startsWith("global")));
         own.count("a coefficient to be found", names.contains(DragSensitive.DRAG_COEFFICIENT) || names.contains(RadiationSensitive.REFLECTION_COEFFICIENT));
         own.count("more than 8 parameters", names.size() > 8);
+        own.count("a parameter of an engine or a burn to be found", names.stream().anyMatch(x -> x.contains("thrust") || x.contains("flow rate") || x.contains("scale factor")));
+        own.count("a date or a duration to be found", timed);
+        own.count("a coefficient of ECOM2 to be found", names.stream().anyMatch(x -> x.startsWith("ECOM")));
         own.count("nothing of the forces to be found", names.isEmpty());
         own.count("a Newtonian attraction that was given", given);
         own.count("a Newtonian attraction that was given, and the central attraction to be found", given && central);
@@ -486,6 +589,8 @@ public final class AllParametersParity {
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 600;
         compare((ctx, planets, field, gravity) -> {
+            // attitudes with their rates take the Earth from dates with derivatives, as in FreeManeuverParity
+            ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false, true), "exact ITRF"));
             World w = new World(ctx, planets, field, gravity);
             // one of the two parts, or both
             String part = args.length > 1 ? args[1] : "";

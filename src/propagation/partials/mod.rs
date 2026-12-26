@@ -41,6 +41,8 @@ pub enum Parameter {
     Pull(usize),
     /// Thrust (N) of the burn with this number, for a constant rate of change of the mass.
     Thrust(usize),
+    /// Rate of change of the mass (kg/s) of the burn with this number. It changes the motion only by the mass, so that matrices without the mass have zeros for it.
+    Flow(usize),
     /// Parameter `k`, in Orekit's order, of the less common force with this number alone.
     Own { force: usize, k: usize },
     /// When an engine burns. As in Orekit, the start and the stop cannot be combined with the middle and the duration for one engine. Not
@@ -327,11 +329,17 @@ pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epo
     propagate_watching_with_partials(forces, variables, start, state, first, parameters, end, steps, wanted, output, last, None)
 }
 
-/// The same while detectors look for events, as in [`super::propagate_watching`].
+/// The same while detectors look for events, as in [`super::propagate_watching`]. The parameters must not be dates of burns then.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &'a [Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
     if !forces.differentiable() { return Err(Failure::NoDerivatives); }
+    if timed(parameters) {
+        if watching.is_some() { return Err(Failure::NoDerivatives); }
+        let first = Beginning::of_cartesian(variables.jacobian(state, forces.mu).ok_or(Failure::Singular)?, first, parameters.len());
+        let mut output = output;
+        return propagate_from_partials(forces, variables, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |y, t| last(y, Tangent(t)));
+    }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
@@ -433,7 +441,8 @@ fn timed(parameters: &[Parameter]) -> bool { parameters.iter().any(|p| matches!(
 
 /// The parameters and the mass, if there are engines whose flow may change with a parameter or at the edge of a shadow.
 fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>> {
-    forces.more.is_some_and(|m| m.burns()).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
+    let flows = parameters.iter().any(|p| matches!(p, Parameter::Flow(_)));
+    (flows || forces.more.is_some_and(|m| m.burns())).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
 }
 
 /// Follows an orbit from `start` over all dates `wanted`, for which it goes to `from` first and then to `to`. `output` gets the date by

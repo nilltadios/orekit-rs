@@ -55,11 +55,13 @@ pub(super) unsafe fn read(count: usize, parameters: *const i32) -> Option<Vec<Pa
     unsafe { slice::from_raw_parts(parameters, count) }.iter().map(|&p| parameter(p)).collect()
 }
 
+const OWN: usize = 1 << 30;
+const FLOWS: usize = 1 << 29;
+const BURNS: i32 = -1 << 30;
+const ENGINES: i32 = -1 << 29;
+
 pub(super) fn parameter(p: i32) -> Option<Parameter> {
-    const OWN: usize = 1 << 30;
-    const BURNS: i32 = -1 << 30;
-    const ENGINES: i32 = -1 << 29;
-    let timing = |k: i32, burner: fn(usize) -> Burner| Parameter::Timing(burner(k as usize / 4), [Limit::Start, Limit::Stop, Limit::Median, Limit::Duration][k as usize % 4]);
+    let timing = |k: i32, burner: fn(usize) -> Burner| Parameter::Timing(burner(k as usize / 4), Limit::ALL[k as usize % 4]);
     Some(match p {
         -1 => Parameter::Epoch,
         0 => Parameter::CentralAttraction,
@@ -72,7 +74,7 @@ pub(super) fn parameter(p: i32) -> Option<Parameter> {
         BURNS..ENGINES => timing(p - BURNS, Burner::Burn),
         ENGINES..-100_000 => timing(p - ENGINES, Burner::Engine),
         ..-4 => Parameter::Attraction(*Body::ALL.get(usize::try_from(-10 - p).ok()?)?),
-        _ => { let p = p as usize; if p >= OWN { Parameter::Own { force: (p - OWN) >> 16, k: p & 0xffff } } else { Parameter::Thrust(p - 3) } }
+        _ => { let p = p as usize; if p >= OWN { Parameter::Own { force: (p - OWN) >> 16, k: p & 0xffff } } else if p >= FLOWS { Parameter::Flow(p - FLOWS) } else { Parameter::Thrust(p - 3) } }
     })
 }
 
@@ -83,6 +85,9 @@ pub(super) fn number(p: Parameter) -> i32 {
         Parameter::DragCoefficient => 1,
         Parameter::ReflectionCoefficient => 2,
         Parameter::Thrust(i) => 3 + i as i32,
+        Parameter::Flow(i) => (FLOWS + i) as i32,
+        Parameter::Timing(Burner::Burn(i), limit) => BURNS + 4 * i as i32 + limit as i32,
+        Parameter::Timing(Burner::Engine(i), limit) => ENGINES + 4 * i as i32 + limit as i32,
         Parameter::DragFactor => -2,
         Parameter::LightFactor => -3,
         Parameter::Absorption => -4,

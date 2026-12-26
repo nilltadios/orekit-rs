@@ -105,7 +105,7 @@ impl<'a, const P: usize> Partials<'a, P> {
         if let Force::Engine(e) = model {
             // Orekit does not ask for the others, for which an engine without thrust gives NaN
             let flow = e.flow_varied(&x);
-            for (k, p) in self.parameters.iter().enumerate() { if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k] += flow.d[6 + k]; } }
+            for (k, p) in self.parameters.iter().enumerate() { if e.has(force, *p) { self.flow[k] += flow.d[6 + k]; } }
         }
     }
 }
@@ -213,14 +213,16 @@ impl<const P: usize> Along for Partials<'_, P> {
 
     fn thrust(&mut self, i: usize, burn: &Burn, s: &Satellite, to_earth: Rotation) {
         let Some(law) = &burn.attitude else { return };
+        let [thrust, flow] = burn.parameters(i);
+        if let Some(k) = self.parameters.iter().position(|&p| p == flow) { self.flow[k] += 1.0; }
         self.inside |= s.seen.is_some_and(|seen| seen.over_pole(law, s.p));
         let mass = s.mass;
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
         let rotation = pointing::turning(law, s, to_earth, self.whole && burn.own);
-        if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), Parameter::Thrust(i)); }
+        if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), thrust); }
         let direction = vector.normalize().rotate_back(rotation);
-        self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), Parameter::Thrust(i));
+        self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), thrust);
         self.add_column(Parameter::Mass, || {
             let k = Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass);
             direction.0.map(|c| (Gradient::constant(c.v) * k).d[0])

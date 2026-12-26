@@ -195,7 +195,7 @@ impl<'a> Forces<'a> {
                 shadow: self.shadow()?, craft: self.craft()?, ephemeris: ephemeris? }),
             5 => Force::Rediffused(Rediffused { radius: self.code.double()?, resolution: self.code.double()?, reference: self.code.date()?,
                 craft: self.craft()?, ephemeris: ephemeris? }),
-            6 => Force::Solar(Solar { radius: self.code.double()?, d: self.waves()?, y: self.code.double()?, b: self.waves()?, ephemeris: ephemeris? }),
+            6 => Force::Solar(Solar::new(ephemeris?, self.code.double()?, self.code.double()?, self.waves()?, self.code.double()?, self.waves()?)),
             7 => {
                 let (atmosphere, along, hull) = (self.atmosphere()?, self.code.flag()?, self.hull()?);
                 let hull = if along {
@@ -262,7 +262,8 @@ impl<'a> Forces<'a> {
             _ => return None,
         };
         let attitude = if self.code.flag()? { Some(self.law()?) } else { None };
-        Engine::new(trigger, thrust, attitude)
+        let mut name = || Some(if self.code.flag()? { Some(self.code.text()?) } else { None });
+        Some(Engine::new(trigger, thrust, attitude)?.named(name()?, name()?))
     }
 
     fn law(&mut self) -> Option<Attitude> {

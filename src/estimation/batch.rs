@@ -278,7 +278,7 @@ mod tests {
         use crate::propagation::{Burn, Burner, Cost, Maneuvers, Parameter};
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, start) = (Earth { utc, eop: Eop::EMPTY }, Epoch::J2000);
-        let plan = |from: f64, to: f64| Maneuvers { burns: vec![Burn::new(start.shifted(from), to - from, 100.0, 300.0, Vector3::new(1.0, 1.0, 0.0), Cost::Norm, Attitude::Fixed(Rotation::IDENTITY))], impulses: vec![], earth: &earth };
+        let plan = |from: f64, to: f64| Maneuvers { burns: vec![Burn::new(start.shifted(from), to - from, 100.0, 300.0, Vector3::new(1.0, 1.0, 0.0), Cost::Norm, Attitude::Fixed(Rotation::IDENTITY))], names: vec![], impulses: vec![], earth: &earth };
         let (planned, real) = (plan(1000.0, 1200.0), plan(1003.0, 1198.0));
         let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-6; 7], relative: [1e-13; 7] };
         let observations: Vec<Observation> = (1..30).map(|i| {

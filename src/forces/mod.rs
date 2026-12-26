@@ -17,7 +17,7 @@ pub use engine::{Engine, Segment, Thrust, Trigger};
 pub use light::{Hiding, Light, Place, Rediffused, Shadow, Solar};
 pub use partials::Adjustable;
 use partials::tabled;
-pub(crate) use partials::{Varied, ATTRACTION, CENTRAL_ATTRACTION, COEFFICIENT, LIGHT_FACTOR, REFLECTION, THRUST};
+pub(crate) use partials::{Varied, ATTRACTION, CENTRAL_ATTRACTION, COEFFICIENT, FLOW, FLOWS_OUT, LIGHT_FACTOR, REFLECTION, THRUST};
 pub use small::{Changed, SmallImpulse};
 pub use spans::Spans;
 pub(crate) use spans::corners;

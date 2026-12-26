@@ -16,7 +16,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustManeuvers {
     private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_attitude", FunctionDescriptor.of(JAVA_INT,
         ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    static final int SIZE = 144;
+    static final int SIZE = 160;
     private static final List<LOFType> AXES = List.of(LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED);
 
     private RustManeuvers() { }
@@ -62,34 +62,37 @@ public final class RustManeuvers {
 
     /** One manoeuvre, made by the methods below. Burns act after all other forces, in the order given. */
     public record Maneuver(int kind, AbsoluteDate date, double duration, Vector3D vector, double thrust, double isp, Law law, Control3DVectorCostType cost,
-        double maxCheck, double threshold, Crossing crossing, boolean own) {
+        double maxCheck, double threshold, Crossing crossing, boolean own, String name) {
         /** Constant thrust (N) in a direction of the satellite frame. */
         public static Maneuver burn(AbsoluteDate date, double duration, double thrust, double isp, Vector3D direction, Law law, Control3DVectorCostType cost) {
             if (!(thrust >= 0 && isp > 0)) throw new IllegalArgumentException("thrust or specific impulse out of range");
-            return new Maneuver(0, date, duration, direction, thrust, isp, law, cost, 0, 0, Crossing.ALL, false);
+            return new Maneuver(0, date, duration, direction, thrust, isp, law, cost, 0, 0, Crossing.ALL, false, null);
         }
 
         /** Change of velocity (m/s) in the satellite frame at a date. */
         public static Maneuver impulse(AbsoluteDate date, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(1, date, 0, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false);
+            return new Maneuver(1, date, 0, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false, null);
         }
 
         /** The same at the nodes in GCRF, with the settings of the event search (s). */
         public static Maneuver atNodes(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false);
+            return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false, null);
         }
 
         /** The same whenever the detector with this number, of those that watch the propagation, would stop it; the propagation then goes on. */
         public static Maneuver atEvents(int detector, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(4, AbsoluteDate.J2000_EPOCH, detector, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false);
+            return new Maneuver(4, AbsoluteDate.J2000_EPOCH, detector, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false, null);
         }
 
         /** The same burn or impulse in the attitude of the satellite itself, which has to be this law, and not in one that replaces it: Orekit rounds the two in different ways. */
-        public Maneuver inOwnAttitude() { return new Maneuver(kind, date, duration, vector, thrust, isp, law, cost, maxCheck, threshold, crossing, true); }
+        public Maneuver inOwnAttitude() { return new Maneuver(kind, date, duration, vector, thrust, isp, law, cost, maxCheck, threshold, crossing, true, name); }
+
+        /** The same burn with the name of a {@code ConstantThrustManeuver}, by which all burns and engines of the same name have the same parameters. */
+        public Maneuver named(String name) { return new Maneuver(kind, date, duration, vector, thrust, isp, law, cost, maxCheck, threshold, crossing, own, name); }
 
         /** The same at the apsides. */
         public static Maneuver atApsides(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(3, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false);
+            return new Maneuver(3, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false, null);
         }
     }
 
@@ -116,11 +119,11 @@ public final class RustManeuvers {
     static MemorySegment write(Arena arena, List<List<Maneuver>> maneuvers) {
         MemorySegment all = arena.allocate((long) SIZE * maneuvers.stream().mapToInt(List::size).sum(), 8);
         int k = 0;
-        for (int i = 0; i < maneuvers.size(); i++) for (Maneuver m : maneuvers.get(i)) write(all.asSlice((long) SIZE * k++, SIZE), i, m);
+        for (int i = 0; i < maneuvers.size(); i++) for (Maneuver m : maneuvers.get(i)) write(all.asSlice((long) SIZE * k++, SIZE), i, m, arena);
         return all;
     }
 
-    private static void write(MemorySegment o, int satellite, Maneuver m) {
+    private static void write(MemorySegment o, int satellite, Maneuver m, Arena arena) {
         Rotation q = m.law.rotation;
         o.set(JAVA_LONG, 0, satellite);
         o.set(JAVA_LONG, 8, m.date.getSeconds());
@@ -129,6 +132,11 @@ public final class RustManeuvers {
         MemorySegment.copy(numbers, 0, o, JAVA_DOUBLE, 24, numbers.length);
         int[] flags = {100, m.kind, m.crossing.ordinal(), m.law.id, m.cost.ordinal(), m.own ? 1 : 0};
         MemorySegment.copy(flags, 0, o, JAVA_INT, 120, flags.length);
+        if (m.name == null) return;
+        byte[] name = m.name.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        // an empty name is one too
+        o.set(ADDRESS, 144, arena.allocate(name.length + 1).copyFrom(MemorySegment.ofArray(name)));
+        o.set(JAVA_LONG, 152, name.length);
     }
 
     /** Rotations from GCRF to the satellite for states in GCRF; radius and flattening are those of the Earth. */

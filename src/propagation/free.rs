@@ -313,7 +313,7 @@ mod tests {
         let turning = BodyFrame::new(Center::Moon, BodyAxes::Fixed);
         let fits = |attitude: Attitude, laws: BodyFrame| {
             let burn = Burn::new(Epoch::J2000, 1.0, 1.0, 300.0, Vector3::new(1.0, 0.0, 0.0), Cost::Norm, attitude);
-            let maneuvers = Maneuvers { burns: vec![burn], impulses: vec![], earth: &earth };
+            let maneuvers = Maneuvers { burns: vec![burn], names: vec![], impulses: vec![], earth: &earth };
             let mut free = Free::new(&ephemeris, turning, vec![Pull::Inertial(BodyFrame::GCRF)], Forces { maneuvers: Some(&maneuvers), ..Forces::default() }, None).unwrap();
             free.set_laws(laws).is_ok()
         };

@@ -168,8 +168,10 @@ public final class RustForces {
             return new Force(RustEvents.code(5, radius, resolution, reference, craft));
         }
         /** ECOM2, with its coefficients in the order of its parameters. For orbit determination, their reference values are 0. */
-        public static Force ecom2(int nD, int nB, double[] c, double radius) {
-            return new Force(RustEvents.code(6, radius, waves(c, 2 * nB + 1, nD), c[2 * (nD + nB) + 2], waves(c, 0, nB)));
+        public static Force ecom2(int nD, int nB, double[] c, double radius) { return ecom2(nD, nB, 0, c, radius); }
+        /** The same if Orekit makes all coefficients with another first value. */
+        public static Force ecom2(int nD, int nB, double value, double[] c, double radius) {
+            return new Force(RustEvents.code(6, radius, value, waves(c, 2 * nB + 1, nD), c[2 * (nD + nB) + 2], waves(c, 0, nB)));
         }
         /** DragForce. */
         public static Force drag(Air air, Hull hull) { return new Force(RustEvents.code(7, air, false, hull)); }
@@ -179,7 +181,14 @@ public final class RustForces {
         public static Force dragAlong(Air air, Hull first, List<Change<Hull>> changes) { return new Force(RustEvents.code(7, air, true, first, changes)); }
         /** Maneuver, with the attitude of the satellite or, unless it is null, another one. */
         public static Force engine(Trigger trigger, Thrust thrust, RustManeuvers.Law attitude) {
-            return new Force(attitude == null ? RustEvents.code(8, trigger, thrust, false) : RustEvents.code(8, trigger, thrust, true, law(attitude)));
+            return engine(trigger, thrust, attitude, null, null);
+        }
+        /** The same with the name of its propulsion model and that of its {@code DateBasedManeuverTriggers}, or null for parameters that only this engine has. */
+        public static Force engine(Trigger trigger, Thrust thrust, RustManeuvers.Law attitude, String name, String dates) {
+            List<Object> all = new ArrayList<>(List.of(8, trigger, thrust, attitude != null));
+            if (attitude != null) all.add(law(attitude));
+            for (String s : Arrays.asList(name, dates)) { all.add(s != null); if (s != null) all.add(s); }
+            return new Force(RustEvents.code(all.toArray()));
         }
         /** ParametricAcceleration, or TimeSpanParametricAcceleration, along a direction in GCRF or in the axes of the satellite. */
         public static Force parametric(Vector3D direction, boolean inertial, Size first, List<Later<Size>> later) { return parametricAlong(direction, inertial, first, Change.after(later)); }

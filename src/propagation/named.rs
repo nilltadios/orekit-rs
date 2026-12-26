@@ -5,23 +5,26 @@
 use super::{Burner, Central, Forces, Maneuvers, Parameter, Sunlight};
 use crate::atmosphere::Drag;
 use crate::bodies::{Body, Center, Ephemeris};
-use crate::forces::{Adjustable, Force, More, ATTRACTION, CENTRAL_ATTRACTION, COEFFICIENT, LIGHT_FACTOR, REFLECTION};
+use crate::forces::{Adjustable, Force, More, ATTRACTION, CENTRAL_ATTRACTION, COEFFICIENT, FLOW, FLOWS_OUT, LIGHT_FACTOR, REFLECTION, THRUST};
 use crate::forces::drag::{DRAG_COEFFICIENT, DRAG_FACTOR};
+use crate::events::{Driven, Limit};
 use crate::frames::Earth;
-use crate::parameters::{by_name, Driver, Drivers, List};
+use crate::parameters::{Driver, Names, Owner};
 use crate::time::Epoch;
 
 /// Forces with parameters that can change, made from others that stay as they are.
 #[derive(Clone)]
-pub struct Named<'a> {
+pub struct Named<'a> { own: Own<'a>, names: Names }
+
+/// The forces with the values that their parameters have now.
+#[derive(Clone)]
+struct Own<'a> {
     base: &'a Forces<'a>,
     mu: f64, central: Central, bodies: Vec<(Body, f64)>, sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>, drag: Option<Drag<'a>>,
     /// If they have changed.
     more: Option<More<'a>>, maneuvers: Option<Maneuvers<'a>>,
-    /// What has a name, by its place among the parameters, once all of one name are joined. They stay so: a value that is set later goes to all of them, and each cuts it off at its own limits.
-    joined: Option<(Drivers, List)>,
-    /// Names of what matrices have columns for.
-    selected: Vec<String>,
+    /// The burns whose dates have names.
+    burns: Vec<(Burner, String, Driven)>,
     /// Whether the central attraction of the orbit comes first, as in orbit determination.
     of_orbits: bool,
 }
@@ -31,7 +34,9 @@ pub struct Named<'a> {
 enum Slot { Gravity, Body(usize), Relativity, LightFactor, Reflection, DragFactor, DragCoefficient, SolidTides, OceanTides,
     /// Of a less common force by its number, and the number of the parameter there.
     More(usize, usize),
-    Thrust(usize), Central,
+    Thrust(usize), Flow(usize),
+    /// A date or the duration of a burn, by its number in [`Own::burns`].
+    Burning(usize, Limit), Central,
     /// Only for orbit determination.
     Newtonian }
 
@@ -44,10 +49,82 @@ impl<'a> Named<'a> {
     pub fn of_orbits(base: &'a Forces<'a>) -> Self { Self::with(base, true) }
 
     fn with(base: &'a Forces<'a>, of_orbits: bool) -> Self {
-        let mut named = Self { base, mu: base.mu, central: base.central, bodies: base.bodies.map_or(Vec::new(), |b| b.1.to_vec()), sunlight: base.sunlight, drag: base.drag, more: None, maneuvers: None, joined: None, selected: Vec::new(), of_orbits };
-        named.selected = named.slots().into_iter().map(|(_, a)| a.driver).filter(|d| d.selected).map(|d| d.name).collect();
-        named
+        let mut own = Own { base, mu: base.mu, central: base.central, bodies: base.bodies.map_or(Vec::new(), |b| b.1.to_vec()), sunlight: base.sunlight, drag: base.drag, more: None, maneuvers: None, burns: Vec::new(), of_orbits };
+        own.burns = own.dated().collect();
+        own.share();
+        Self { names: Names::of(&own), own }
     }
+
+    /// The forces with the values that the parameters have now.
+    pub fn forces(&self) -> Forces<'_> { self.own.forces() }
+
+    /// All parameters of all forces, in the order of the forces.
+    pub fn parameters(&self) -> Vec<Adjustable> { self.names.parameters(&self.own) }
+
+    /// Whether matrices get a column for the parameters of this name.
+    pub fn is_selected(&self, name: &str) -> bool { self.names.is_selected(name) }
+
+    /// Whether matrices are to get one.
+    pub fn select(&mut self, name: &str, on: bool) { self.names.select(name, on); }
+
+    /// Gives all parameters of one name the same value, as Orekit does when it is asked for matrices or finds orbits, and not before: that of the last force that has the name, as far as the limits of all allow. The
+    /// Newtonian attraction is the last force.
+    pub fn join(&mut self) { self.names.together(&mut self.own, |_, _, _| {}); }
+
+    /// Joins the parameters and then sets that of a name; `false` if there is none.
+    pub fn set(&mut self, name: &str, value: f64) -> bool { self.names.set(&mut self.own, name, value) }
+
+    /// The selected parameters, each name once, as they are when they are joined, in the order that Orekit gives the columns of its matrices.
+    pub fn columns(&self) -> Vec<Adjustable> { self.names.common(&self.own, |name| self.is_selected(name)) }
+
+    /// A parameter as it is when all are joined.
+    pub(crate) fn find(&self, parameter: Parameter) -> Option<Driver> { self.names.find(&self.own, parameter) }
+
+    /// Joins the parameters and sets some of them; what the forces do not have does not matter.
+    pub(crate) fn adjust(&mut self, values: &[(Parameter, f64)]) { self.names.adjust(&mut self.own, values); }
+
+    /// Lets something burn between other dates.
+    pub(crate) fn burn_between(&mut self, burner: Burner, dates: [Epoch; 2]) { self.own.burn_between(burner, dates); }
+
+    /// See [`Own::burning_with`].
+    pub(crate) fn burning_with(&self, burner: Burner) -> Vec<(Burner, Driven)> { self.own.burning_with(burner) }
+}
+
+impl<'a> Own<'a> {
+    /// The burns between two dates that have a name.
+    fn dated(&self) -> impl Iterator<Item = (Burner, String, Driven)> + use<'a> {
+        let base = self.base;
+        let engines = base.more.into_iter().flat_map(|m| m.forces().iter().enumerate()).filter_map(|(i, f)| if let Force::Engine(e) = f { Some((Burner::Engine(i), e.burn_name.clone()?)) } else { None });
+        let burns = base.maneuvers.into_iter().flat_map(|m| m.names.iter().enumerate()).filter_map(|(i, name)| Some((Burner::Burn(i), name.clone()?)));
+        engines.chain(burns).filter_map(|(burner, name)| { let [start, stop] = burner.dates(base)?; Some((burner, name, Driven::new(start, stop))) })
+    }
+
+    /// This burn and all others whose dates have the same names, in the order of the forces, as far as they burn between dates.
+    pub(crate) fn burning_with(&self, burner: Burner) -> Vec<(Burner, Driven)> {
+        match self.burns.iter().find(|b| b.0 == burner) {
+            Some((_, name, _)) => self.burns.iter().filter(|b| b.1 == *name).map(|b| (b.0, b.2)).collect(),
+            None => burner.dates(self.base).map(|[start, stop]| (burner, Driven::new(start, stop))).into_iter().collect(),
+        }
+    }
+
+    /// Lets forces that have parameters of the same name know them by the same [`Parameter`], that of the first one.
+    fn share(&mut self) {
+        let slots = self.places();
+        for (i, (slot, a)) in slots.iter().enumerate().filter(|(_, s)| !s.1.driver.name.is_empty()) {
+            let Some((_, first)) = slots[..i].iter().find(|(_, b)| b.driver.name == a.driver.name).filter(|(_, b)| b.parameter != a.parameter) else { continue };
+            match *slot {
+                Slot::More(i, k) => if let Some(more) = self.own_more() { more.forces[i].share(k, first.parameter); },
+                Slot::Thrust(i) => if let Some(m) = self.own_maneuvers() { m.burns[i].shared[0] = Some(first.parameter); },
+                Slot::Flow(i) => if let Some(m) = self.own_maneuvers() { m.burns[i].shared[1] = Some(first.parameter); },
+                // of burns of one name, Orekit differentiates by the dates of the first one alone
+                _ => {}
+            }
+        }
+    }
+
+    /// The less common forces and the manoeuvres, as they can be changed.
+    fn own_more(&mut self) -> Option<&mut More<'a>> { let base = self.base.more?; Some(self.more.get_or_insert_with(|| base.clone())) }
+    fn own_maneuvers(&mut self) -> Option<&mut Maneuvers<'a>> { let base = self.base.maneuvers?; Some(self.maneuvers.get_or_insert_with(|| base.clone())) }
 
     /// The forces with the values that the parameters have now.
     pub fn forces(&self) -> Forces<'_> {
@@ -55,8 +132,28 @@ impl<'a> Named<'a> {
             more: self.more.as_ref().or(self.base.more), maneuvers: self.maneuvers.as_ref().or(self.base.maneuvers), ..*self.base }
     }
 
-    /// All parameters in the order of the forces, with that of the Newtonian attraction last as in Orekit.
-    fn slots(&self) -> Vec<(Slot, Adjustable)> {
+    /// Adds what `ParameterDrivenDateIntervalDetector` has for a burn whose dates have names.
+    fn add_dates(&self, burner: Burner, add: &mut impl FnMut(Slot, Parameter, Driver)) {
+        let Some((t, (_, name, now))) = self.burns.iter().enumerate().find(|(_, b)| b.0 == burner) else { return };
+        for (limit, end) in Limit::ALL.into_iter().zip(["_START", "_STOP", "_MEDIAN", "_DURATION"]) {
+            let (reference, limits) = if limit == Limit::Duration { (now.first_duration(), Driver::POSITIVE) } else { (0.0, Driver::FREE) };
+            add(Slot::Burning(t, limit), Parameter::Timing(burner, limit), Driver::of(&format!("{name}{end}"), reference, 1.0, limits).with(now.value(limit)));
+        }
+    }
+
+    /// Lets something burn between other dates.
+    fn burn_between(&mut self, burner: Burner, dates: [Epoch; 2]) {
+        match burner {
+            Burner::Burn(i) => if let Some(m) = self.own_maneuvers() { m.burns[i] = m.burns[i].between(dates); },
+            Burner::Engine(i) => if let Some(more) = self.own_more() && let Force::Engine(e) = &mut more.forces[i] { e.burn_between(dates); },
+        }
+    }
+}
+
+impl Owner for Own<'_> {
+    type Place = Slot;
+
+    fn places(&self) -> Vec<(Slot, Adjustable)> {
         let mut all = Vec::new();
         let mut add = |slot, parameter, driver| all.push((slot, Adjustable { parameter, driver }));
         let attraction = |name: &str, gm: f64| Driver::of(name, gm, ATTRACTION, Driver::POSITIVE);
@@ -86,20 +183,25 @@ impl<'a> Named<'a> {
         if let Some(more) = self.more.as_ref().or(base.more) {
             for (i, (force, before)) in more.forces().iter().zip(base.more.map_or(&[][..], More::forces)).enumerate() {
                 for (k, (a, before)) in force.adjustable(i).into_iter().zip(before.adjustable(i)).enumerate() { add(Slot::More(i, k), a.parameter, a.driver.referring(before.driver.reference)); }
+                self.add_dates(Burner::Engine(i), &mut add);
             }
         }
         if let Some(m) = self.maneuvers.as_ref().or(base.maneuvers) {
             let first = base.maneuvers.map_or(&[][..], |m| &m.burns);
-            for (i, (burn, before)) in m.burns.iter().zip(first).enumerate() { add(Slot::Thrust(i), Parameter::Thrust(i), Driver::of("", before.thrust(), crate::forces::THRUST, Driver::POSITIVE).with(burn.thrust())); }
+            for (i, (burn, before)) in m.burns.iter().zip(first).enumerate() {
+                let called = |what: &str| m.names.get(i).and_then(Option::as_ref).map_or(String::new(), |name| format!("{name}{what}"));
+                let [thrust, flow] = burn.parameters(i);
+                add(Slot::Thrust(i), thrust, Driver::of(&called("thrust"), before.thrust(), THRUST, Driver::POSITIVE).with(burn.thrust()));
+                add(Slot::Flow(i), flow, Driver::of(&called("flow rate"), before.flow(), FLOW, FLOWS_OUT).with(burn.flow()));
+                self.add_dates(Burner::Burn(i), &mut add);
+            }
         }
         if !self.of_orbits { add(Slot::Central, Parameter::CentralAttraction, central(base.mu).with(self.mu)); } else if let (Some(gm), Some(before)) = (own.newtonian, base.central.newtonian) { add(Slot::Newtonian, Parameter::CentralAttraction, central(before).with(gm)); }
         all
     }
 
-    /// Gives a force the value of a parameter.
     fn put(&mut self, slot: Slot, driver: &Driver) {
         let value = driver.value();
-        let base = self.base;
         match slot {
             Slot::Gravity => self.central.gravity = Some(value),
             Slot::Body(i) => self.bodies[i].1 = value,
@@ -110,107 +212,21 @@ impl<'a> Named<'a> {
             Slot::DragCoefficient => if let Some(drag) = &mut self.drag { drag.coefficient = value; },
             Slot::SolidTides => self.central.solid_tides = Some(value),
             Slot::OceanTides => self.central.ocean_tides = Some(value),
-            Slot::More(i, k) => if let Some(before) = base.more { self.more.get_or_insert_with(|| before.clone()).forces[i].put(i, k, driver); },
-            Slot::Thrust(i) => if let Some(before) = base.maneuvers {
-                let burn = &mut self.maneuvers.get_or_insert_with(|| before.clone()).burns[i];
-                *burn = burn.with_thrust(value);
-            },
+            Slot::More(i, k) => if let Some(more) = self.own_more() { more.forces[i].put(i, k, driver); },
+            Slot::Thrust(i) => if let Some(m) = self.own_maneuvers() { m.burns[i] = m.burns[i].with_thrust(value); },
+            Slot::Flow(i) => if let Some(m) = self.own_maneuvers() { m.burns[i] = m.burns[i].with_flow(value); },
+            Slot::Burning(t, limit) => { self.burns[t].2.put(limit, value); }
             Slot::Central => self.mu = value,
             Slot::Newtonian => self.central.newtonian = Some(value),
         }
     }
 
-    /// All parameters of all forces, in the order of the forces.
-    pub fn parameters(&self) -> Vec<Adjustable> {
-        self.slots().into_iter().map(|(_, a)| self.marked(a.parameter, a.driver)).collect()
-    }
+    fn ends_burn(slot: Slot) -> bool { matches!(slot, Slot::Burning(_, Limit::Duration)) }
 
-    /// A parameter with its selection.
-    fn marked(&self, parameter: Parameter, mut driver: Driver) -> Adjustable {
-        driver.selected = self.is_selected(&driver.name);
-        Adjustable { parameter, driver }
-    }
-
-    /// Whether matrices get a column for the parameters of this name.
-    pub fn is_selected(&self, name: &str) -> bool { !name.is_empty() && self.selected.iter().any(|s| s == name) }
-
-    /// Whether matrices are to get one.
-    pub fn select(&mut self, name: &str, on: bool) {
-        self.selected.retain(|s| s != name);
-        if on { self.selected.push(name.into()); }
-    }
-
-    /// Joins the parameters by their names, and lets `change` have the common ones before all forces get their values.
-    fn together(&mut self, change: impl FnOnce(&mut Drivers, &List, &[(Slot, Adjustable)])) {
-        let slots: Vec<_> = self.slots().into_iter().filter(|(_, a)| !a.driver.name.is_empty()).collect();
-        let (mut all, list) = self.joined.take().unwrap_or_else(|| {
-            let (mut all, mut list) = (Drivers::default(), List::default());
-            for (_, a) in &slots { all.insert(a.driver.clone()); }
-            // the scales of all forces are good
-            for id in 0..slots.len() { let _ = all.add(&mut list, id); }
-            (all, list)
-        });
-        change(&mut all, &list, &slots);
-        for (id, (slot, _)) in slots.iter().enumerate() { self.put(*slot, &all[id]); }
-        self.joined = Some((all, list));
-    }
-
-    /// Gives all parameters of one name the same value, as Orekit does when it is asked for matrices or finds orbits, and not before: that of the last force that has the name, as far as the limits of all allow. The
-    /// Newtonian attraction is the last force.
-    pub fn join(&mut self) { self.together(|_, _, _| {}); }
-
-    /// Joins the parameters and then sets that of a name; `false` if there is none.
-    pub fn set(&mut self, name: &str, value: f64) -> bool {
-        let mut found = false;
-        self.together(|all, list, _| if let Some(id) = all.find(list, name) { all.set(id, value); found = true; });
-        found
-    }
-
-    /// The selected parameters, each name once, as they are when they are joined, in the order that Orekit gives the columns of its matrices.
-    pub fn columns(&self) -> Vec<Adjustable> { self.common(|name| self.is_selected(name)) }
-
-    /// The parameters with some names, as they are when they are joined, in the order of the names.
-    fn common(&self, wanted: impl Fn(&str) -> bool) -> Vec<Adjustable> {
-        let mut columns = Vec::new();
-        self.clone().together(|all, list, slots| for id in all.of(list) {
-            let driver = &all[id];
-            let Some((_, a)) = slots.iter().find(|(_, a)| a.driver.name == driver.name).filter(|_| wanted(&driver.name)) else { continue };
-            columns.push(self.marked(a.parameter, driver.clone()));
-        });
-        columns.sort_by(|a, b| by_name(&a.driver.name, &b.driver.name));
-        columns
-    }
-
-    /// A parameter as it is when all are joined.
-    pub(crate) fn find(&self, parameter: Parameter) -> Option<Driver> {
-        let slots = self.slots();
-        let (_, own) = slots.iter().find(|(_, a)| a.parameter == parameter)?;
-        if own.driver.name.is_empty() { return Some(own.driver.clone()); }
-        self.common(|name| name == own.driver.name).pop().map(|a| a.driver)
-    }
-
-    /// Lets something burn between other dates.
-    pub(crate) fn burn_between(&mut self, burner: Burner, dates: [Epoch; 2]) {
-        let base = self.base;
-        match burner {
-            Burner::Burn(i) => if let Some(before) = base.maneuvers {
-                let burn = &mut self.maneuvers.get_or_insert_with(|| before.clone()).burns[i];
-                *burn = burn.between(dates);
-            },
-            Burner::Engine(i) => if let Some(before) = base.more && let Force::Engine(e) = &mut self.more.get_or_insert_with(|| before.clone()).forces[i] { e.burn_between(dates); },
-        }
-    }
-
-    /// Joins the parameters and sets some of them; what the forces do not have does not matter.
-    pub(crate) fn adjust(&mut self, values: &[(Parameter, f64)]) {
-        self.together(|all, list, slots| for &(parameter, value) in values {
-            let id = slots.iter().find(|(_, a)| a.parameter == parameter).and_then(|(_, a)| all.find(list, &a.driver.name));
-            if let Some(id) = id { all.set(id, value); }
-        });
-        for (slot, mut a) in self.slots() {
-            let Some(&(_, value)) = values.iter().find(|v| a.driver.name.is_empty() && v.0 == a.parameter) else { continue };
-            a.driver.set(value);
-            self.put(slot, &a.driver);
+    fn settle(&mut self) {
+        for t in 0..self.burns.len() {
+            let (burner, dates) = (self.burns[t].0, self.burns[t].2.dates());
+            if burner.dates(&self.forces()).is_some_and(|now| now != dates) { self.burn_between(burner, dates); }
         }
     }
 }

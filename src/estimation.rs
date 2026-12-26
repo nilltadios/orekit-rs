@@ -251,8 +251,8 @@ fn scales(state: &State, mu: f64, position: f64) -> [f64; 6] {
 impl Model<'_> {
     /// The first guess of a parameter of the forces; `None` if they do not have it, or it cannot be found here.
     pub fn guess(&self, parameter: Parameter) -> Option<Guess> {
-        if let Parameter::Timing(burner, limit) = parameter { return timings::guess(self.forces, burner, limit); }
-        Named::of_orbits(self.forces).find(parameter).map(|d| Guess::from(&d))
+        let known = Named::of_orbits(self.forces).find(parameter).map(|d| Guess::from(&d));
+        if let Parameter::Timing(burner, limit) = parameter { known.or_else(|| timings::guess(self.forces, burner, limit)) } else { known }
     }
 
     /// [`Self::forces`] with other values of the parameters, one for each name. Which of the satellites it is, is for the `timings`.

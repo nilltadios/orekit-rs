@@ -5,8 +5,10 @@
 mod joined;
 mod models;
 mod sequence;
+mod shared;
 pub use joined::{Drivers, List};
 pub use models::{Models, Shared};
+pub(crate) use shared::{Names, Owner};
 pub use sequence::{Sequence, SequenceBuilder};
 
 use crate::math::fast::{max, min};
