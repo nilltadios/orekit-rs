@@ -5,9 +5,11 @@ use super::dual::Dual;
 use super::poisson::Arguments;
 use super::realizations::{ItrfVersion, ItrfVersions};
 use crate::math::fast::TWO_PI;
+use crate::gnss::Lines;
 use crate::lof::Number;
 use crate::math::hermite::Hermite;
 use crate::math::second::Second;
+use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 
 const ARC_SECOND: f64 = TWO_PI / 1296000.0;
@@ -40,40 +42,79 @@ pub struct Eop {
 pub struct EopValues { pub ut1_utc: f64, pub lod: f64, pub x: f64, pub y: f64, pub dx: f64, pub dy: f64 }
 
 /// The days of a file for [`Eop::parse_finals`].
-pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str, versions: &ItrfVersions) -> Result<Vec<EopEntry>, String> {
+pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str, versions: &ItrfVersions, how: &mut Reading) -> Result<Vec<EopEntry>, String> {
     let mut itrf = versions.of_file(name);
     let mas = 1.0e-3 * ARC_SECOND;
     let mut entries: Vec<EopEntry> = Vec::new();
-    for (n, line) in text.lines().enumerate() {
-        let part = |a: usize, b: usize| if line.len() >= b { line[a..b].trim() } else { "" };
-        let num = |s: &str| s.parse::<f64>().map_err(|_| format!("finals2000A line {}: bad number {s:?}", n + 1));
-        // Bulletin B fields, else Bulletin A fields, else zero
-        let pick = |b: (usize, usize), a: (usize, usize), scale: f64| -> Result<f64, String> {
-            let (b, a) = (part(b.0, b.1), part(a.0, a.1));
-            if !b.is_empty() { Ok(scale * num(b)?) } else if !a.is_empty() { Ok(scale * num(a)?) } else { Ok(0.0) }
+    for (n, line) in (1..).zip(Lines(text)) {
+        let line = if line.is_ascii() { std::borrow::Cow::from(line) } else {
+            // they may be after the columns
+            how.must(n, "characters that are not ASCII")?;
+            line.chars().flat_map(|c| std::iter::repeat_n(if c.is_ascii() { c } else { '\x01' }, c.len_utf16())).collect()
         };
-        if !line.is_ascii() || line.len() < 15 { return Err(format!("finals2000A line {}: too short", n + 1)); }
-        let date = Date::from_mjd(num(part(7, 15))? as i32);
-        if [part(0, 2), part(2, 4), part(4, 6)].map(|s| s.parse().ok()) != [date.year % 100, date.month, date.day].map(Some) { return Err(format!("finals2000A line {}: the date does not fit the day", n + 1)); }
+        let mut columns = Columns { line: &line, n, how };
+        let date = columns.date()?;
         let time = DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
-        let lod = part(79, 86);
         let epoch = Scale::Utc(utc).to_epoch(&time);
+        // fields of Bulletin B, else of Bulletin A, else zero; those of Bulletin A have uncertainties
+        let [x, y] = match columns.numbers(134, 154, false)? { Some(v) => v, None => columns.numbers(16, 55, true)?.map_or([0.0; 2], |[x, _, y, _]| [x, y]) };
+        let [ut1_utc] = match columns.numbers(154, 165, false)? { Some(v) => v, None => columns.numbers(57, 78, true)?.map_or([0.0], |[v, _]| [v]) };
+        let lod = columns.numbers(79, 93, false)?.map_or(f64::NAN, |[v, _]| 1.0e-3 * v);
         // the two files differ in the meaning of these columns only
-        let offsets = [pick((165, 175), (97, 106), mas)?, pick((175, 185), (116, 125), mas)?];
-        let blank = part(165, 185).is_empty() && part(95, 134).is_empty();
-        let ([dx, dy], [dd_psi, dd_epsilon]) = if blank { (offsets, offsets) }
-            else if conventions == Conventions::Iers1996 { (conventions.to_pole_offsets(epoch, offsets), offsets) }
-            else { (offsets, conventions.to_nutation_offsets(epoch, offsets)) };
-        entries.push(EopEntry {
-            date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon,
-            x: pick((134, 144), (17, 27), ARC_SECOND)?,
-            y: pick((144, 154), (36, 46), ARC_SECOND)?,
-            ut1_utc: pick((154, 165), (58, 68), 1.0)?,
-            lod: if lod.is_empty() { f64::NAN } else { 1.0e-3 * num(lod)? },
-            x_rate: f64::NAN, y_rate: f64::NAN,
-        });
+        let offsets = match columns.numbers(165, 185, false)? { Some(v) => Some(v), None => columns.numbers(95, 134, true)?.map(|[a, _, b, _]| [a, b]) }.map(|v| v.map(|v| mas * v));
+        let ([dx, dy], [dd_psi, dd_epsilon]) = match offsets {
+            None => ([0.0; 2], [0.0; 2]),
+            Some(offsets) if conventions == Conventions::Iers1996 => (conventions.to_pole_offsets(epoch, offsets), offsets),
+            Some(offsets) => (offsets, conventions.to_nutation_offsets(epoch, offsets)),
+        };
+        entries.push(EopEntry { date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon, x: ARC_SECOND * x, y: ARC_SECOND * y, ut1_utc, lod, x_rate: f64::NAN, y_rate: f64::NAN });
     }
     Ok(entries)
+}
+
+/// A line of `finals2000A`.
+struct Columns<'a, 'h> { line: &'a str, n: usize, how: &'h mut Reading }
+
+impl<'a> Columns<'a, '_> {
+    fn part(&self, start: usize, end: usize) -> &'a str { self.line.get(start..end).unwrap_or("") }
+
+    fn date(&mut self) -> Result<Date, String> {
+        let part = self.part(0, 15);
+        let read = || {
+            let two = |i: usize| part.get(i..i + 2).filter(|p| p.ends_with(|c: char| c.is_ascii_digit()))?.trim_start_matches([' ', '\t']).parse::<i32>().ok();
+            let (day, zeros) = part.get(6..)?.strip_prefix([' ', '\t'])?.trim_start_matches([' ', '\t']).split_once('.')?;
+            if zeros.is_empty() || zeros.bytes().any(|c| c != b'0') || !day.bytes().all(|c| c.is_ascii_digit()) { return None; }
+            Some(([two(0)?, two(2)?, two(4)?], Date::from_mjd(day.parse().ok()?)))
+        };
+        let (written, date) = read().ok_or_else(|| format!("finals2000A line {}: there is no date", self.n))?;
+        if written != [date.year % 100, date.month, date.day] { return Err(format!("finals2000A line {}: the date does not fit the day", self.n)); }
+        Ok(date)
+    }
+
+    /// The numbers that fill a part of the line, after a letter for their source or not; nothing if it is blank.
+    fn numbers<const N: usize>(&mut self, start: usize, end: usize, with_source: bool) -> Result<Option<[f64; N]>, String> {
+        let part = self.part(start, end);
+        if part.bytes().all(|b| b <= b' ') { return Ok(None); }
+        let blank = [' ', '\t'];
+        let mut rest = Some(part);
+        if with_source { rest = part.trim_start_matches(blank).strip_prefix(['I', 'P']); }
+        let mut out = [0.0; N];
+        for v in &mut out {
+            // digits may be missing on both sides of the point
+            let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+            let next = rest.map(|r| r.trim_start_matches(blank));
+            let split = next.and_then(|next| {
+                let point = next.starts_with('-') as usize;
+                let point = point + digits(&next[point..]);
+                next[point..].starts_with('.').then(|| next.split_at(point + 1 + digits(&next[point + 1..])))
+            });
+            let Some((number, after)) = split else { return Err(format!("finals2000A line {}: bad number {:?}", self.n, next.unwrap_or(part))) };
+            *v = number.parse().map_err(|_| self.how.end(self.n, format!("bad number {number:?}")))?;
+            rest = Some(after);
+        }
+        if rest != Some("") { return Err(format!("finals2000A line {}: bad number {:?}", self.n, rest.unwrap_or(""))); }
+        Ok(Some(out))
+    }
 }
 
 impl Eop {
@@ -90,7 +131,7 @@ impl Eop {
     /// Reads the fixed-column IERS format: `finals.all` for the 1996 conventions, `finals2000A.all` for the others.
     /// Bulletin B values win over Bulletin A. Like Orekit, blank fields after the end of the predictions are read as zero.
     pub fn parse_finals(text: &str, utc: &Utc, conventions: Conventions, tides: bool, name: &str, versions: &ItrfVersions) -> Result<Self, String> {
-        Self::new(finals(text, utc, conventions, name, versions)?, conventions, tides)
+        Self::new(finals(text, utc, conventions, name, versions, &mut Reading::strict())?, conventions, tides)
     }
 
     /// From one entry per day in order of time. A missing (NaN) length of day or pole rate comes from the days around.

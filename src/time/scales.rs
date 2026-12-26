@@ -1,5 +1,6 @@
 use super::{ClockScale, Date, DateTime, Epoch, SatelliteClock, TimeOffset, JULIAN_CENTURY, JULIAN_DAY};
 use crate::math::fast;
+use crate::reading::Reading;
 
 const TT_MINUS_TAI: TimeOffset = TimeOffset { seconds: 32, attos: 184_000_000_000_000_000 };
 const GLONASS_MINUS_UTC: TimeOffset = TimeOffset { seconds: 10800, attos: 0 };
@@ -34,14 +35,19 @@ impl Leap {
     /// TAI-UTC at a UTC day and offset within that day.
     fn at_utc(&self, mjd: i32, in_day: TimeOffset) -> TimeOffset {
         if self.slope == 0 { return self.offset; }
-        let delta = TimeOffset::new((mjd - self.mjd_ref) as i64 * 86400 + in_day.seconds, in_day.attos);
-        self.offset + delta.mul(self.slope).div(NANOS)
+        self.offset + self.since_reference(mjd, in_day).mul(self.slope).div(NANOS)
     }
+
+    fn since_reference(&self, mjd: i32, in_day: TimeOffset) -> TimeOffset { TimeOffset::new(mjd.wrapping_sub(self.mjd_ref) as i64 * 86400 + in_day.seconds, in_day.attos) }
 }
 
 /// The UTC scale with its full history, including the 1961-1971 drift periods.
 #[derive(Clone, Debug)]
-pub struct Utc { leaps: Vec<Leap> }
+pub struct Utc {
+    leaps: Vec<Leap>,
+    /// Whether each leap is after the one before: offsets of a damaged file can be so large that it is not.
+    ordered: bool,
+}
 
 /// (start, reference MJD, TAI-UTC at the reference, drift in ns/s)
 pub(super) type Model = (Date, i32, TimeOffset, i64);
@@ -56,40 +62,16 @@ const DRIFT: [(i32, i32, i32, i64, i64); 13] = [
 ];
 
 impl Utc {
-    /// Parses a USNO `tai-utc.dat` file.
-    pub fn parse_tai_utc_dat(text: &str) -> Result<Self, String> {
-        const MONTHS: [&str; 12] = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-        let mut models: Vec<Model> = Vec::new();
-        for (n, line) in text.lines().enumerate() {
-            let parse = || -> Option<Model> {
-                let (date, rest) = line.split_once("=JD")?;
-                let mut f = date.split_whitespace();
-                let year = f.next()?.parse().ok()?;
-                let month = f.next()?;
-                let month = MONTHS.iter().position(|m| *m == month)? as i32 + 1;
-                let date = Date::new(year, month, f.next()?.parse().ok()?)?;
-                let (day, rest) = rest.split_once("TAI-UTC=")?;
-                if day.trim().parse::<f64>().ok()?.ceil() as i32 - 2_400_001 != date.mjd() { return None; }
-                let offset = TimeOffset::parse(rest.split_whitespace().next()?)?;
-                let (_, rest) = rest.split_once("(MJD")?;
-                let (mjd, rest) = rest.split_once(')')?;
-                let mjd: f64 = mjd.split_once('-')?.1.trim().parse().ok()?;
-                let slope = rest.split_once('X')?.1.trim().trim_end_matches('S');
-                Some((date, fast::rint(mjd) as i32, offset, TimeOffset::parse(slope)?.attos / (86400 * NANOS)))
-            };
-            if line.trim().is_empty() { continue; }
-            let m = parse().ok_or_else(|| format!("tai-utc.dat line {}: cannot parse {line:?}", n + 1))?;
-            if models.last().is_some_and(|p| p.0 >= m.0) {
-                return Err(format!("tai-utc.dat line {}: dates are not increasing", n + 1));
-            }
-            models.push(m);
-        }
-        if models.is_empty() { return Err("tai-utc.dat has no entries".into()); }
-        Self::from_models(&models)
+    /// Builds the history from its parts in order. The drift until 1972 is added if they begin later.
+    pub(super) fn from_models(models: &[Model], how: &mut Reading) -> Result<Self, String> {
+        let leaps = Self::link(models).ok_or_else(|| how.end(0, "an offset is too large"))?;
+        let ordered = leaps.is_sorted_by(|a, b| is_before(a.date, b.date) && a.date.0 != b.date.0);
+        if !ordered { how.must(0, "the leap seconds are not in order")?; }
+        Ok(Self { leaps, ordered })
     }
 
-    /// Builds the history from its parts in order. The drift until 1972 is added if they begin later.
-    pub(super) fn from_models(models: &[Model]) -> Result<Self, String> {
+    /// The leaps between the parts, or nothing if an offset is too large to calculate with.
+    fn link(models: &[Model]) -> Option<Vec<Leap>> {
         let mut leaps: Vec<Leap> = Vec::with_capacity(models.len());
         let drift = DRIFT.iter().map(|&(year, month, mjd_ref, millionths, slope)| {
             (Date { year, month, day: 1 }, mjd_ref, TimeOffset::new(0, millionths * 1_000_000_000_000), slope)
@@ -97,16 +79,17 @@ impl Utc {
         for (date, mjd_ref, offset, slope) in drift.filter(|_| models[0].0.year > 1968).chain(models.iter().copied()) {
             let mjd = date.mjd();
             let midnight = tai_midnight(mjd);
+            if let Some(p) = leaps.last().filter(|p| p.slope != 0) { p.since_reference(mjd, TimeOffset::ZERO).mul_checked(p.slope)?; }
             let before = leaps.last().map_or(TimeOffset::ZERO, |p| p.at_utc(mjd, TimeOffset::ZERO));
             let start = midnight.shifted_exact(before);
-            let dt = (mjd - mjd_ref) as i64 * 86400;
+            let dt = mjd.wrapping_sub(mjd_ref) as i64 * 86400;
             let drift = TimeOffset { seconds: 0, attos: NANOS }.mul(slope * dt.abs());
             let after = if dt < 0 { offset - drift } else { offset + drift };
-            let leap = midnight.shifted_exact(after).since_exact(start).mul(NANOS).div(NANOS + slope);
+            let leap = midnight.shifted_exact(after).since_exact(start).mul_checked(NANOS)?.div(NANOS + slope);
             leaps.push(Leap { date: start, validity_start: start.shifted_exact(leap), mjd, leap, offset, mjd_ref, slope,
                 reference: tai_midnight(mjd_ref).shifted_exact(offset) });
         }
-        if leaps.is_sorted_by(|a, b| a.date < b.date) { Ok(Self { leaps }) } else { Err("the leap seconds are not in order".into()) }
+        Some(leaps)
     }
 
     pub fn leaps(&self) -> &[Leap] { &self.leaps }
@@ -116,8 +99,20 @@ impl Utc {
     fn only(&self) -> Option<&Leap> { self.leaps.first().filter(|_| self.leaps.len() == 1) }
 
     fn active(&self, date: Epoch) -> Option<&Leap> {
+        if !self.ordered { return self.halving(date).map(|i| &self.leaps[i]); }
         // recent dates are by far the most common, so search from the end
         self.leaps.iter().rev().find(|l| l.date <= date).or(self.only())
+    }
+
+    /// The place of the leap that Orekit finds, which depends on its way of searching if they are not in order.
+    #[cold]
+    fn halving(&self, date: Epoch) -> Option<usize> {
+        let (mut from, mut to) = (0, self.leaps.len());
+        while to - from > 1 {
+            let middle = (from + to) / 2;
+            if is_before(date, self.leaps[middle].date) { to = middle; } else { from = middle; }
+        }
+        (to == self.leaps.len() || !is_before(date, self.leaps[from].date)).then_some(from)
     }
 
     #[inline]
@@ -142,12 +137,15 @@ impl Utc {
 
     pub(crate) fn minute_duration(&self, date: Epoch) -> i64 {
         let soon = || {
-            let next = self.leaps.iter().find(|l| l.date > date)?;
+            let next = if self.ordered { self.leaps.iter().find(|l| l.date > date) } else { self.leaps.get(self.halving(date).map_or(0, |i| i + 1)) }?;
             (next.date.since(date) <= 60.0).then_some(next)
         };
         self.inside_leap(date).or_else(soon).map_or(60, |l| 60 + l.leap.seconds + l.leap.attos.min(1))
     }
 }
+
+/// What is not a date is after all others, as in Java.
+fn is_before(a: Epoch, b: Epoch) -> bool { !a.0.is_nan() && (b.0.is_nan() || a < b) }
 
 fn tai_midnight(mjd: i32) -> Epoch { Epoch(TimeOffset { seconds: (mjd as i64 - 51544) * 86400 - 43200, attos: 0 }) }
 

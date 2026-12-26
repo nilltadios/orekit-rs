@@ -16,7 +16,7 @@ import org.orekit.utils.*;
 /** Compares ORBEX files read by Rust with those of Orekit's OrbexParser, bit for bit: the files of Orekit's tests, and many with other digits, time systems and units, or damaged. */
 public final class OrbexParity {
     /** Reasons why only Rust refuses a file: Orekit loses data there without a message. */
-    static final List<String> STRICTER = List.of("not a date", "cannot read the record", "a value that is there twice", "a rate without its value", "has no %END_ORBEX", "there twice or after the data", "not an ORBEX file");
+    static final List<String> STRICTER = List.of("not a date", "cannot read the record", "a value that is there twice", "a rate without its value", "has no %END_ORBEX", "there twice or after the data", "an ORBEX file");
 
     static String orekit(byte[] file) {
         String[] frame = {null};

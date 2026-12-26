@@ -21,7 +21,7 @@ pub mod glonass;
 #[cfg(test)]
 mod file_tests;
 mod hatanaka;
-mod header;
+pub(crate) mod header;
 mod navigation;
 mod navigation_writer;
 pub mod observation;
@@ -131,7 +131,7 @@ pub struct Messages {
 }
 
 /// Lines ending in LF, CR or both.
-struct Lines<'a>(&'a str);
+pub(crate) struct Lines<'a>(pub &'a str);
 
 impl<'a> Iterator for Lines<'a> {
     type Item = &'a str;

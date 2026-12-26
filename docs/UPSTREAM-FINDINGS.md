@@ -95,6 +95,10 @@ about mean elements over no time: `dsst::propagate` converts them, and only the 
 F356 is about state transition matrices over no time: the port gives the identity. F357 is about GLONASS almanacs with an eccentricity close to 1: the port gives no numbers. F358 is about
 the ephemeris of a DSST propagation: the port gives the states between the steps as the step handler of Orekit sees them.
 F359 is about gravity files with an impossible header: the port refuses them with a message.
+NEW-1 to NEW-11 are about files, most of them damaged. Reading strictly, the port refuses those of NEW-1 to NEW-6 and NEW-9 to NEW-11, and reads those of NEW-7 and NEW-8 correctly. Reading like Orekit, it copies NEW-1 to NEW-3, NEW-5, NEW-6, NEW-9 and NEW-10; in the
+cases without a usable result it takes ITRF 2014 and says so (NEW-4), gives an error (NEW-7, NEW-11 and the unfinished files of NEW-6), or fails as Orekit does (NEW-8).
+Where it says above that the port refuses damaged files, it still does so when reading strictly, which is the usual way. When it reads like Orekit it copies F56, F57, F59 to F62, F69, F138, F139, F141, F196, F202, F222 and F333 too, and gives a list of what is wrong; "Damaged and
+unfinished files" in `docs/PORTING.md` has all of these.
 
 ## Affects results
 
@@ -930,6 +934,20 @@ The sizes of the two ends, `absXA` and `absXB`, are computed before the loop and
 does not bracket a root". `L2TransformProvider` widens the interval of its search by a growth of 1 for plain numbers and of 0 for those with derivatives, so that all steps are the first one, a hundredth of the distance of the bodies. For lighter bodies, as the Moon or
 the planets of the Sun, the first step is enough and both agree. `L1TransformProvider` has 1 in both. The port copies this and has no result there.
 
+**NEW-1. A SINEX file with biases can change how the next ones are read.** `SinexBiasParser` keeps its state from one file to the next. If a file ends within a block, the block of that name in the files after it is ignored: after `code.bia` cut off within its
+biases, the biases of a second file are missing without a message. The time system stays too: a file without `TIME_SYSTEM` is read in UTC if it is alone, but in the time system of the file before if there is one, here 18 s earlier. `SinexParser` has the same with its blocks.
+
+**NEW-3. A negative number of types of observations in a RINEX clock file loses all types.** With `G   -4` instead of `G    4`, `RinexClockParser` gives a header without types and no message.
+
+**NEW-5. An IONEX file without the end of its header is read with the header of the file before.** `GlobalIonosphereMapModel` reads several files with one loader, which takes over the header only at `END OF HEADER`. Without that line in the second of two files,
+the radius of the Earth and the height of the ionosphere are those of the first: 2.62 m instead of 2.37 m at 30° above the horizon.
+
+**NEW-6. A word in a magnetic model takes the value of the number before it.** `GeoMagneticModelParser` does not look whether `StreamTokenizer` found a number. With a word instead of h21, that coefficient is the same as g21, and the field to the east -6095 nT instead of 1034 nT.
+A file that ends within a model is never finished: it was still being read after 5 s.
+
+**NEW-10. Clock offsets are lost in Hatanaka files of version 1 after an event record.** `HatanakaCompressFilter` fills the line of an epoch up to the column of the clock offset, but counts from the start of the event record before it. The offset then comes too early in the line, and
+`RinexObservationParser` gives 0 for it. The file need not be damaged.
+
 ## Small or internal
 
 **F361. The sign of a zero decides about local orbital frames for `Binary64`.** `LOF.transformFromInertial` takes an acceleration of zero for unknown, but one of (-0.0, 0, 0) for known, because `Binary64.equals` compares bits: the axes of a satellite whose radial
@@ -1568,6 +1586,19 @@ can still change all parameters with it, but it does not get changes itself: its
 **F378. Models that follow each other in time get their parameters in the order of the first one.** `extractParameters` of `TimeSpanDragForce` and `TimeSpanParametricAcceleration` goes through all parameters of the force and collects those of the
 model at the date, so a model gets them in the order of the whole list and not in its own. If names occur in several models in another order, the values are exchanged without a message: a polynomial with the parameters `a` = 1e-6 and `b` = 2e-6 after one
 with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients along time, whose usual names `span-drag coefficient-0` and so on are the same in all spans, where some of them are renamed or missing.
+
+**NEW-2. A frequency without phase center in an ANTEX file gets that of the frequency before.** `AntexLoader` forgets the phase center only at the start of an antenna.
+
+**NEW-4. Days of EOP C04 without the title of the file have no version of the ITRF.** `EOPHistory.getITRFVersion` is then `null`, which ends in a `NullPointerException` where it is used.
+
+**NEW-7. Space weather without the line `BEGIN MONTHLY_FIT` can be read but not used.** `CssiSpaceWeatherData` takes the end of the daily values from this line, and ends in a `NullPointerException` when it is asked for an average.
+
+**NEW-8. `read()` of the stream from `UnixCompressFilter` gives negative numbers** for bytes above 127, as if the file ended there. Who reads single bytes from it fails, such as `GzipFilter`: a file `x.gz.Z` ends in an `IOException`.
+
+**NEW-9. A second `DATA_STOP` in a TDM makes a segment without metadata.** The metadata and the observations of this segment are `null`.
+
+**NEW-11. Small files can use up all memory.** `ViennaModelCoefficientsLoader` never ends the list of latitudes or longitudes if their step is 0, and `EGMFormatReader` makes room without end for a coefficient whose order is above its degree. Files of 92 and 34 bytes end in an
+`OutOfMemoryError`.
 
 ## Wasted work (seen in the source, not timed separately)
 

@@ -135,11 +135,11 @@ impl<'a> Row<'a> {
     /// Year, month, day, hour and minute in columns of six characters, and seconds.
     pub fn date(&self, scale: FileScale) -> Option<Epoch> {
         let i = |k: usize| self.integer(6 * k, 6);
-        scale.epoch(&DateTime::new(i(0)?, i(1)?, i(2)?, i(3)?, i(4)?, self.real(30, 13)?)?)
+        scale.calendar([i(0)?, i(1)?, i(2)?, i(3)?, i(4)?], self.real(30, 13)?)
     }
 }
 
-pub(super) fn plain(raw: &str) -> Cow<'_, str> {
+pub(crate) fn plain(raw: &str) -> Cow<'_, str> {
     if raw.is_ascii() { return raw.into(); }
     raw.chars().flat_map(|c| std::iter::repeat_n(if c.is_ascii() { c } else { '?' }, c.len_utf16())).collect::<String>().into()
 }
@@ -162,6 +162,13 @@ impl<'a> FileScale<'a> {
     /// The name of the scale that goes with a satellite system.
     pub fn of(system: u8) -> Option<&'static str> {
         Some(match system { b'G' => "GPS", b'E' => "GAL", b'J' => "QZS", b'I' => "IRN", b'C' => "BDT", b'R' => "GLO", _ => return None })
+    }
+
+    /// A calendar date, which has to exist; no date at all without seconds, as in Orekit.
+    pub fn calendar(self, [year, month, day, hour, minute]: [i32; 5], second: f64) -> Option<Epoch> {
+        let date = DateTime::new(year, month, day, hour, minute, if second.is_nan() { 0.0 } else { second })?;
+        // Orekit cannot convert a time from GLONASS that is no number
+        if second.is_nan() { if let Self::Glonass(_) = self { None } else { Some(Epoch(TimeOffset::NAN)) } } else { self.epoch(&date) }
     }
 
     pub fn epoch(self, date: &DateTime) -> Option<Epoch> {
@@ -271,7 +278,7 @@ fn written_time(s: &str) -> Option<[i32; 3]> {
 /// A number written with digits, at most one point and an exponent of two digits, as nearly all are; quick, and rounded correctly because
 /// both parts are exact.
 /// Falls back to [`real`] for everything else.
-#[inline]
+#[inline(always)]
 pub(super) fn quick_real(field: &[u8]) -> Option<f64> {
     const TENS: [f64; 23] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22];
     let start = field.iter().position(|&b| b != b' ')?;
@@ -298,18 +305,20 @@ pub(super) fn quick_real(field: &[u8]) -> Option<f64> {
     Some(if negative { -value } else { value })
 }
 
-/// A number in a field, NaN if blank.
-#[inline]
+/// A number in a field, NaN if blank. The loops over fields are quicker with it inside.
+#[inline(always)]
 pub(super) fn field_real(field: &[u8]) -> Option<f64> {
-    quick_real(field).or_else(|| {
-        let s = std::str::from_utf8(field).ok()?.trim_matches(blank);
-        if s.is_empty() { Some(f64::NAN) } else if s.contains('D') { number(&s.replace('D', "E")) } else { number(s) }
-    })
+    if let Some(x) = quick_real(field) { return Some(x); }
+    let s = std::str::from_utf8(field).ok()?.trim_matches(blank);
+    if s.is_empty() { Some(f64::NAN) } else if s.contains('D') { number(&s.replace('D', "E")) } else { number(s) }
 }
 
 /// A number as `Double.parseDouble` reads it, except hexadecimal ones: a D may be at the end, but not before an exponent.
-pub(super) fn as_java(s: &str) -> Option<f64> {
-    if let Some(x) = quick_real(s.as_bytes()).filter(|_| !s.contains('D')) { return Some(x); }
+pub(crate) fn as_java(s: &str) -> Option<f64> {
+    // the quick way takes an exponent only at the end, with a sign and two digits
+    let with_d = |s: &[u8]| s.len() > 3 && s[s.len() - 4] == b'D';
+    if let Some(x) = quick_real(s.as_bytes()).filter(|_| !with_d(s.as_bytes())) { return Some(x); }
+    let s = s.trim_matches(|c| c <= ' ');
     number(s.strip_suffix('D').filter(|s| s.ends_with(|c: char| c.is_ascii_digit() || c == '.')).unwrap_or(s))
 }
 

@@ -1,6 +1,7 @@
 //! CCSDS messages.
 use super::Context;
 use super::ephemeris::{copy_text, Kind};
+use crate::reading::Reading;
 use crate::ccsds::{Defaults, Dump, File, Motion, Style, Times, ROOTS};
 use crate::ellipsoid::Ellipsoid;
 use crate::math::Vector3;
@@ -18,15 +19,15 @@ pub type Text = Result<String, String>;
 
 /// Reads a message of kind 0: OPM, 1: OMM, 2: CDM, 3: TDM, 4: AEM, 5: APM, 6: OCM, 7: ACM,
 /// 8: NDM or 9: OEM. `mu` (m³/s²) and `mass` (kg) are used if the message does not give them. `mission` may be null, see `ccsds::Times`.
-/// Returns null on failure, with the reason in `message` and its length.
+/// `how` says how to read, strictly if there is nothing. Returns null on failure, with the reason in `message` and its length.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_ccsds_new(ctx: &Context, kind: i32, mu: f64, mass: f64, mission: Option<&Epoch>, text: *const u8, len: usize,
-    message: *mut u8, room: usize, message_len: &mut usize) -> *mut File {
+    message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut File {
     let (bytes, times, defaults) = (unsafe { slice::from_raw_parts(text, len) }, times(ctx, mission), Defaults { mu, mass });
     let root = usize::try_from(kind).ok().and_then(|k| ROOTS.get(k)).copied().unwrap_or_default();
-    match File::parse(root, bytes, times, defaults) {
+    match File::read(root, bytes, times, defaults, how.unwrap_or(&mut Reading::strict())) {
         Ok(file) => Box::into_raw(Box::new(file)),
         Err(e) => {
             *message_len = e.len().min(room);
