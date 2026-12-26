@@ -78,7 +78,8 @@ pub unsafe extern "C" fn orekit_rs_field_environment(ctx: &Context, ephemeris: &
             let season = crate::atmosphere::dtm2000::Season::new(*day as i32);
             perhaps(dtm2000(&season, &place, hour_angle, &dtm).map(|d| [d]), &mut r);
             // without derivatives Orekit inverts the plain change of frame, which has other signs of zero
-            let back = if date.has_zero_field() { FieldKinematicTransform::fixed(&turn.kinematic().plain().inverse()) } else { turn.kinematic().inverse() };
+            // with them it composes the change with that of its parents, here none, before and after
+            let back = if date.has_zero_field() { FieldKinematicTransform::fixed(&turn.kinematic().plain().inverse()) } else { turn.kinematic().then(&Chain::IDENTITY).inverse().then(&Chain::IDENTITY) };
             r.vector(field_wind(&if inertial { back } else { Chain::IDENTITY }, p));
             let over = geoid.field_geodetic(if inertial { to_earth.position(p) } else { p }, &mut work);
             r.all([over.latitude, over.longitude, over.altitude]);
