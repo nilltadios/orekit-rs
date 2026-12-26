@@ -457,6 +457,11 @@ fn span(jobs: &[Job]) -> Option<(Epoch, Epoch)> {
 
 fn part(y: &[f64; 7], from: usize) -> Vector3 { Vector3::new(y[from], y[from + 1], y[from + 2]) }
 
+impl Settings<'_> {
+    /// The bodies that attract, in the order of their forces.
+    fn attracting(&self) -> impl Iterator<Item = Body> { let bits = self.bodies; Body::ALL.into_iter().filter(move |&b| bits >> b as i32 & 1 != 0) }
+}
+
 /// What the forces on all satellites of a batch have in common.
 struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, grid: Option<NutationGrid>, bodies: Vec<(Body, f64)>, light: Option<&'a Ephemeris>, atmosphere: Option<Atmosphere<'a>> }
 
@@ -468,7 +473,7 @@ impl<'a> Shared<'a> {
         let atmosphere = atmosphere(set.weather, set.ephemeris, set.bulge).filter(|_| jobs.iter().any(|j| j.drag_area != 0.0));
         // the first step size trial may look a little outside the span; that falls back to the exact series
         let grid = span(jobs).filter(|_| set.fast != 0 && (set.gravity.is_some() || light.is_some() || atmosphere.is_some() || set.tides.is_some() || more.iter().any(|o| o.more.turns()))).map(|(a, b)| NutationGrid::new(a, b));
-        let bodies = set.ephemeris.map_or(Vec::new(), |e| Body::ALL.into_iter().filter(|&b| set.bodies >> b as i32 & 1 != 0).map(|b| (b, e.gm(b))).collect());
+        let bodies = set.ephemeris.map_or(Vec::new(), |e| set.attracting().map(|b| (b, e.gm(b))).collect());
         Some(Self { ctx, set, grid, bodies, light, atmosphere })
     }
 
@@ -488,6 +493,12 @@ impl<'a> Shared<'a> {
     fn with<'b>(&'b self, job: &Job, maneuvers: Option<&'b Maneuvers<'b>>, own: Option<&'b forces::Own<'b>>) -> Forces<'b> {
         let forces = self.forces(job, maneuvers);
         match own { Some(o) => o.with(forces), None => forces }
+    }
+
+    /// For a propagation, see [`forces::Own::alone`].
+    fn alone<'b>(&'b self, job: &Job, maneuvers: Option<&'b Maneuvers<'b>>, own: Option<&'b forces::Own<'b>>) -> Forces<'b> {
+        let forces = self.forces(job, maneuvers);
+        match own { Some(o) => o.alone(forces), None => forces }
     }
 }
 
@@ -518,7 +529,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             // taken one at a time, because satellites need very different numbers of steps
             let Some((i, ((job, row), tangents))) = next.lock().unwrap().next() else { return (failed, total) };
             row.fill([f64::NAN; 7]);
-            let usual = shared.with(job, maneuvers.get(i), more.get(i));
+            let usual = shared.alone(job, maneuvers.get(i), more.get(i));
             let named = more.get(i).and_then(|o| o.named(&usual));
             let forces = match &named { Some(n) => n.forces(), None => usual };
             let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };

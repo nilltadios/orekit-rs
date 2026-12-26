@@ -263,18 +263,19 @@ public final class RustForces {
 
     /**
      * What the parameters of all forces on a satellite are, those of {@link RustPropagation} included.
-     * @param central the central attraction in the gravity field, relativity, solid tides, ocean tides and, only for orbit determination, a Newtonian attraction that the builder was given; NaN where it is the usual one
+     * @param central the central attraction in the gravity field, relativity, solid tides, ocean tides and, a Newtonian attraction that is not that of the first orbit; NaN where it is the usual one
+     * @param bodies the attraction of bodies that is not that of the ephemeris
      * @param drag the factor for all drag by the sphere of the job, or NaN for 1
      * @param light the same for the pressure of light
      * @param joined whether all parameters of one name have the same value, as Orekit makes them when it is asked for matrices, and also with {@code changes}
      * @param changes selections and values of the joined parameters
      */
-    public record Values(double[] central, double drag, double light, boolean joined, List<Named> changes) implements RustEvents.Part {
+    public record Values(double[] central, Map<RustEphemeris.Body, Double> bodies, double drag, double light, boolean joined, List<Named> changes) implements RustEvents.Part {
         public static final int GRAVITY = 0, RELATIVITY = 1, SOLID_TIDES = 2, OCEAN_TIDES = 3, NEWTONIAN = 4;
         /** The usual ones. */
-        public static Values usual() { return new Values(new double[] {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}, Double.NaN, Double.NaN, false, List.of()); }
-        public Values join(List<Named> changes) { return new Values(central, drag, light, true, changes); }
-        @Override public long[] code() { return RustEvents.code(central[0], central[1], central[2], central[3], central[4], drag, light, joined, changes); }
+        public static Values usual() { return new Values(new double[] {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}, Map.of(), Double.NaN, Double.NaN, false, List.of()); }
+        public Values join(List<Named> changes) { return new Values(central, bodies, drag, light, true, changes); }
+        @Override public long[] code() { return RustEvents.code(central[0], central[1], central[2], central[3], central[4], bodies.entrySet().stream().map(b -> RustEvents.code(b.getKey(), b.getValue())).toList(), drag, light, joined, changes); }
     }
 
     /** Whether matrices have a column for the parameters of a name, and their value, or NaN if that stays. */

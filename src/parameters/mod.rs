@@ -70,6 +70,9 @@ impl Driver {
         Self { name: name.into(), reference, scale, limits, value: reference, selected: false, validity: Self::ALWAYS, reference_date: None }
     }
 
+    /// The same with another reference.
+    pub(crate) fn referring(self, reference: f64) -> Self { Self { reference, ..self } }
+
     /// The same with another value than the reference.
     pub fn with(mut self, value: f64) -> Self { self.set(value); self }
 

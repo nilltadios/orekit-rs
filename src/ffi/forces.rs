@@ -24,6 +24,8 @@ struct Forces<'a> { code: Reader<'a>, utc: Option<&'a Utc>, ephemeris: Option<&'
 #[derive(Default)]
 struct Values {
     central: Central,
+    /// The attraction of the bodies, if one of them has another one than the ephemeris.
+    bodies: Vec<(Body, f64)>,
     /// Those of drag and of light, if they are not 1.
     factors: [Option<f64>; 2],
     /// Whether all parameters of one name have the same value.
@@ -41,7 +43,18 @@ impl<'a> Own<'a> {
         let [drag, light] = self.values.factors;
         if let (Some(d), Some(factor)) = (&mut forces.drag, drag) { d.factor = factor; }
         if let (Some((s, ..)), Some(factor)) = (&mut forces.sunlight, light) { s.factor = factor; }
+        if let (Some((_, bodies)), false) = (&mut forces.bodies, self.values.bodies.is_empty()) { *bodies = &self.values.bodies; }
         propagation::Forces { more: Some(&self.more), central: self.values.central, ..forces }
+    }
+
+    /// The same for a propagation, where a Newtonian attraction that was given is that of the forces, and only the orbit at the start has that of the settings.
+    pub fn alone<'b>(&'b self, forces: propagation::Forces<'b>) -> propagation::Forces<'b> where 'a: 'b {
+        let mut forces = self.with(forces);
+        if let Some(mu) = forces.central.newtonian.take() {
+            forces.central.relativity.get_or_insert(forces.mu);
+            forces.mu = mu;
+        }
+        forces
     }
 
     /// Those with other values by their names, if there are any.
@@ -274,13 +287,18 @@ impl<'a> Forces<'a> {
     }
 
     /// After -3 what differs from the usual by names, then the forces.
-    fn own(&mut self, ctx: &'a Context) -> Option<Own<'a>> {
+    fn own(&mut self, ctx: &'a Context, set: &Settings) -> Option<Own<'a>> {
         if self.code.peek() != Some(-3) { return Some(Own { more: self.more(ctx)?, values: Values::default() }); }
         let c = &mut self.code;
         c.int();
         let own = |x: f64| Some(x).filter(|x| !x.is_nan());
         let central = Central { gravity: own(c.double()?), relativity: own(c.double()?), solid_tides: own(c.double()?), ocean_tides: own(c.double()?), newtonian: own(c.double()?) };
-        let values = Values { central, factors: [own(c.double()?), own(c.double()?)], joined: c.flag()?, changes: c.list(|c| Some((c.text()?, c.flag()?, c.double()?)))? };
+        let given = c.list(|c| Some((*Body::ALL.get(usize::try_from(c.int()?).ok()?)?, c.double()?)))?;
+        let mut bodies = Vec::new();
+        if let (Some(ephemeris), false) = (set.ephemeris, given.is_empty()) {
+            bodies = set.attracting().map(|b| (b, given.iter().find(|g| g.0 == b).map_or(ephemeris.gm(b), |g| g.1))).collect();
+        }
+        let values = Values { central, bodies, factors: [own(c.double()?), own(c.double()?)], joined: c.flag()?, changes: c.list(|c| Some((c.text()?, c.flag()?, c.double()?)))? };
         Some(Own { more: self.more(ctx)?, values })
     }
 
@@ -288,7 +306,7 @@ impl<'a> Forces<'a> {
     fn read(ctx: &'a Context, set: &Settings<'a>, code: &'a [i64], n: usize) -> Option<Vec<Own<'a>>> {
         let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
         let mut reader = Self { code: Reader::new(code, ellipsoid).with(set.ephemeris), utc: Some(&ctx.earth.utc), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
-        let all: Vec<Own> = (0..n).map(|_| reader.own(ctx)).collect::<Option<_>>()?;
+        let all: Vec<Own> = (0..n).map(|_| reader.own(ctx, set)).collect::<Option<_>>()?;
         reader.code.at_end().then_some(all)
     }
 }
@@ -360,7 +378,7 @@ pub unsafe extern "C" fn orekit_rs_named_parameters(ctx: &Context, set: &Setting
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &all) else { return -1 };
     let Some(burns) = collect(ctx, set, 1, if count == 0 { &[] } else { unsafe { slice::from_raw_parts(maneuvers, count) } }) else { return -2 };
-    let usual = shared.with(job, burns.first(), all.first());
+    let usual = shared.alone(job, burns.first(), all.first());
     let named = all.first().and_then(|o| o.named(&usual)).unwrap_or_else(|| Named::new(&usual));
     let mut results = Out::default();
     for list in [named.parameters(), named.columns()] {

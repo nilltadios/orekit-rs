@@ -18,6 +18,8 @@ pub struct Named<'a> {
     mu: f64, central: Central, bodies: Vec<(Body, f64)>, sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>, drag: Option<Drag<'a>>,
     /// If they have changed.
     more: Option<More<'a>>, maneuvers: Option<Maneuvers<'a>>,
+    /// What has a name, by its place among the parameters, once all of one name are joined. They stay so: a value that is set later goes to all of them, and each cuts it off at its own limits.
+    joined: Option<(Drivers, List)>,
     /// Names of what matrices have columns for.
     selected: Vec<String>,
     /// Whether the central attraction of the orbit comes first, as in orbit determination.
@@ -42,7 +44,7 @@ impl<'a> Named<'a> {
     pub fn of_orbits(base: &'a Forces<'a>) -> Self { Self::with(base, true) }
 
     fn with(base: &'a Forces<'a>, of_orbits: bool) -> Self {
-        let mut named = Self { base, mu: base.mu, central: base.central, bodies: base.bodies.map_or(Vec::new(), |b| b.1.to_vec()), sunlight: base.sunlight, drag: base.drag, more: None, maneuvers: None, selected: Vec::new(), of_orbits };
+        let mut named = Self { base, mu: base.mu, central: base.central, bodies: base.bodies.map_or(Vec::new(), |b| b.1.to_vec()), sunlight: base.sunlight, drag: base.drag, more: None, maneuvers: None, joined: None, selected: Vec::new(), of_orbits };
         named.selected = named.slots().into_iter().map(|(_, a)| a.driver).filter(|d| d.selected).map(|d| d.name).collect();
         named
     }
@@ -61,30 +63,36 @@ impl<'a> Named<'a> {
         let central = |gm: f64| attraction(CENTRAL_ATTRACTION, gm);
         // Orekit has 1 for the reference of factors
         let factor = |name: &str, value: f64| Driver::of(name, 1.0, COEFFICIENT, Driver::POSITIVE).with(value);
-        let own = &self.central;
-        if self.of_orbits { add(Slot::Central, Parameter::CentralAttraction, central(self.mu)); }
-        if let Some((field, _)) = self.base.gravity { add(Slot::Gravity, Parameter::CentralAttraction, central(own.gravity.unwrap_or(field.mu))); }
-        for (i, &(body, gm)) in self.bodies.iter().enumerate() { add(Slot::Body(i), Parameter::Attraction(body), attraction(&format!("{} attraction coefficient", Center::from(body).name()), gm)); }
-        if self.base.relativity { add(Slot::Relativity, Parameter::CentralAttraction, central(own.relativity.unwrap_or(self.mu))); }
-        if let Some((light, ..)) = &self.sunlight {
+        // what the forces were made with stays the reference, and what gravity and tides take instead of that of their field is a value set later
+        let (base, own) = (self.base, &self.central);
+        let coefficient = |name: &str, reference: f64, value: f64| Driver::of(name, reference, COEFFICIENT, Driver::FREE).with(value);
+        let first = base.bodies.map_or(&[][..], |b| b.1);
+        if self.of_orbits { add(Slot::Central, Parameter::CentralAttraction, central(base.mu).with(self.mu)); }
+        if let Some((field, _)) = base.gravity { add(Slot::Gravity, Parameter::CentralAttraction, central(field.mu).with(own.gravity.unwrap_or(field.mu))); }
+        for (i, (&(body, gm), before)) in self.bodies.iter().zip(first).enumerate() { add(Slot::Body(i), Parameter::Attraction(body), attraction(&format!("{} attraction coefficient", Center::from(body).name()), before.1).with(gm)); }
+        if base.relativity { add(Slot::Relativity, Parameter::CentralAttraction, central(base.central.relativity.unwrap_or(base.mu)).with(own.relativity.unwrap_or(self.mu))); }
+        if let (Some((light, ..)), Some((before, ..))) = (&self.sunlight, &base.sunlight) {
             add(Slot::LightFactor, Parameter::LightFactor, factor(LIGHT_FACTOR, light.factor));
-            add(Slot::Reflection, Parameter::ReflectionCoefficient, Driver::of(REFLECTION, light.reflection, COEFFICIENT, Driver::FREE));
+            add(Slot::Reflection, Parameter::ReflectionCoefficient, coefficient(REFLECTION, before.reflection, light.reflection));
         }
-        if let Some(drag) = &self.drag {
+        if let (Some(drag), Some(before)) = (&self.drag, &base.drag) {
             add(Slot::DragFactor, Parameter::DragFactor, factor(DRAG_FACTOR, drag.factor));
-            add(Slot::DragCoefficient, Parameter::DragCoefficient, Driver::of(DRAG_COEFFICIENT, drag.coefficient, COEFFICIENT, Driver::FREE));
+            add(Slot::DragCoefficient, Parameter::DragCoefficient, coefficient(DRAG_COEFFICIENT, before.coefficient, drag.coefficient));
         }
-        if let Some(tides) = &self.base.tides {
-            if let Some((solid, _)) = tides.solid { add(Slot::SolidTides, Parameter::CentralAttraction, central(own.solid_tides.unwrap_or(solid.field.mu))); }
-            if let Some(ocean) = tides.ocean { add(Slot::OceanTides, Parameter::CentralAttraction, central(own.ocean_tides.unwrap_or(ocean.field.mu))); }
+        if let Some(tides) = &base.tides {
+            if let Some((solid, _)) = tides.solid { add(Slot::SolidTides, Parameter::CentralAttraction, central(solid.field.mu).with(own.solid_tides.unwrap_or(solid.field.mu))); }
+            if let Some(ocean) = tides.ocean { add(Slot::OceanTides, Parameter::CentralAttraction, central(ocean.field.mu).with(own.ocean_tides.unwrap_or(ocean.field.mu))); }
         }
-        if let Some(more) = self.more.as_ref().or(self.base.more) {
-            for (i, force) in more.forces().iter().enumerate() { for (k, a) in force.adjustable(i).into_iter().enumerate() { add(Slot::More(i, k), a.parameter, a.driver); } }
+        if let Some(more) = self.more.as_ref().or(base.more) {
+            for (i, (force, before)) in more.forces().iter().zip(base.more.map_or(&[][..], More::forces)).enumerate() {
+                for (k, (a, before)) in force.adjustable(i).into_iter().zip(before.adjustable(i)).enumerate() { add(Slot::More(i, k), a.parameter, a.driver.referring(before.driver.reference)); }
+            }
         }
-        if let Some(m) = self.maneuvers.as_ref().or(self.base.maneuvers) {
-            for (i, burn) in m.burns.iter().enumerate() { add(Slot::Thrust(i), Parameter::Thrust(i), Driver::of("", burn.thrust(), crate::forces::THRUST, Driver::POSITIVE)); }
+        if let Some(m) = self.maneuvers.as_ref().or(base.maneuvers) {
+            let first = base.maneuvers.map_or(&[][..], |m| &m.burns);
+            for (i, (burn, before)) in m.burns.iter().zip(first).enumerate() { add(Slot::Thrust(i), Parameter::Thrust(i), Driver::of("", before.thrust(), crate::forces::THRUST, Driver::POSITIVE).with(burn.thrust())); }
         }
-        if !self.of_orbits { add(Slot::Central, Parameter::CentralAttraction, central(self.mu)); } else if let Some(gm) = own.newtonian { add(Slot::Newtonian, Parameter::CentralAttraction, central(gm)); }
+        if !self.of_orbits { add(Slot::Central, Parameter::CentralAttraction, central(base.mu).with(self.mu)); } else if let (Some(gm), Some(before)) = (own.newtonian, base.central.newtonian) { add(Slot::Newtonian, Parameter::CentralAttraction, central(before).with(gm)); }
         all
     }
 
@@ -134,13 +142,17 @@ impl<'a> Named<'a> {
 
     /// Joins the parameters by their names, and lets `change` have the common ones before all forces get their values.
     fn together(&mut self, change: impl FnOnce(&mut Drivers, &List, &[(Slot, Adjustable)])) {
-        let (mut all, mut list) = (Drivers::default(), List::default());
         let slots: Vec<_> = self.slots().into_iter().filter(|(_, a)| !a.driver.name.is_empty()).collect();
-        for (_, a) in &slots { all.insert(a.driver.clone()); }
-        // the scales of all forces are good
-        for id in 0..slots.len() { let _ = all.add(&mut list, id); }
+        let (mut all, list) = self.joined.take().unwrap_or_else(|| {
+            let (mut all, mut list) = (Drivers::default(), List::default());
+            for (_, a) in &slots { all.insert(a.driver.clone()); }
+            // the scales of all forces are good
+            for id in 0..slots.len() { let _ = all.add(&mut list, id); }
+            (all, list)
+        });
         change(&mut all, &list, &slots);
         for (id, (slot, _)) in slots.iter().enumerate() { self.put(*slot, &all[id]); }
+        self.joined = Some((all, list));
     }
 
     /// Gives all parameters of one name the same value, as Orekit does when it is asked for matrices or finds orbits, and not before: that of the last force that has the name, as far as the limits of all allow. The
@@ -233,6 +245,8 @@ mod tests {
         assert_eq!((named.forces().mu, named.forces().central.relativity), (3.9e14, Some(3.9e14)));
         assert!(named.set("reflection coefficient", 1.5));
         assert_eq!(value(&named, "reflection coefficient"), [1.0]);
+        // the common one keeps what was set
+        assert!(named.set("Moon attraction coefficient", 4.8e12));
         named.adjust(&[(Parameter::Attraction(Body::Sun), 1.5e20), (Parameter::DragCoefficient, 2.0)]);
         assert_eq!(named.forces().bodies.unwrap().1[0].1, 1.5e20);
         assert_eq!(named.find(Parameter::Attraction(Body::Sun)).unwrap().value(), 1.5e20);

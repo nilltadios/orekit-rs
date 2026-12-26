@@ -1,0 +1,496 @@
+package org.orekit.rust;
+
+import java.nio.file.*;
+import java.util.*;
+import java.util.stream.*;
+import org.hipparchus.util.FastMath;
+import org.orekit.attitudes.AttitudeProvider;
+import org.orekit.bodies.*;
+import org.orekit.forces.ForceModel;
+import org.orekit.forces.drag.*;
+import org.orekit.forces.gravity.*;
+import org.orekit.forces.gravity.potential.*;
+import org.orekit.forces.radiation.*;
+import org.orekit.orbits.*;
+import org.orekit.propagation.*;
+import org.orekit.propagation.numerical.NumericalPropagator;
+import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
+import org.orekit.data.DataContext;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.orekit.estimation.measurements.ObservedMeasurement;
+import org.orekit.propagation.conversion.NumericalPropagatorBuilder;
+import org.orekit.rust.RustEstimation.*;
+import org.orekit.utils.PVCoordinates;
+import org.orekit.rust.ForcePartialsParity.Names;
+import org.orekit.rust.RustForces.*;
+import org.orekit.rust.RustPartials.Parameter;
+import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.drivers.*;
+
+import static org.orekit.rust.ForceParity.*;
+
+/**
+ * Compares the parameters of all forces of a propagation with Orekit, by their names: what they are before and after Orekit joins those of one name, which have columns in matrices and in which order, and propagations
+ * and state transition matrices with random values and selections, bit for bit. The central attractions and those of the bodies differ from force to force before they are joined.
+ */
+public final class AllParametersParity {
+    private static final int SAMPLES = 6;
+    /** The least step (s): with a smaller one, a satellite that falls into dense air would keep both sides busy for hours. */
+    private static final double LEAST = 0.1;
+
+    /** The usual forces, in Orekit and as settings, a job and own values. */
+    static final class World {
+        final RustContext ctx;
+        final RustEphemeris planets;
+        final NormalizedSphericalHarmonicsProvider field, solid, ocean;
+        final RustGravity gravity;
+        final Map<String, RustTides> tides = new HashMap<>();
+
+        World(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity) throws Exception {
+            this.ctx = ctx;
+            this.planets = planets;
+            this.field = field;
+            this.gravity = gravity;
+            var exact = new TidesParity.Exact(false);
+            var s = new RustTides.Solid(true, true);
+            byte[] file = Files.readAllBytes(Setup.orekitData().resolve("fes2004_Cnm-Snm.dat"));
+            var o = new RustTides.Ocean(file, 4, 4, true);
+            solid = exact.solid(field.getAe(), field.getMu(), s);
+            ocean = exact.ocean(field.getAe(), field.getMu(), 4, 4, true, DataContext.getDefault().getGravityFields());
+            tides.put("solid", new RustTides(field.getAe(), field.getMu(), s, null));
+            tides.put("ocean", new RustTides(field.getAe(), field.getMu(), null, o));
+            tides.put("solid and ocean", new RustTides(field.getAe(), field.getMu(), s, o));
+        }
+    }
+
+    /** What one random propagation has. {@code late} are parameters that get their value after the force is made. */
+    static final class Drawn {
+        final List<ForceModel> java = new ArrayList<>();
+        final List<Force> less = new ArrayList<>();
+        final double[] central = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+        final Map<RustEphemeris.Body, Double> bodies = new EnumMap<>(RustEphemeris.Body.class);
+        final double mu;
+        double drag = Double.NaN, light = Double.NaN, area = 0, reflection = 0, dragArea = 0, dragCoefficient = 0;
+        boolean relativity, usualGravity;
+        String tides;
+        Set<RustEphemeris.Body> pulling = EnumSet.noneOf(RustEphemeris.Body.class);
+
+        /** A value near the usual one, sometimes. */
+        static double near(SplittableRandom r, double usual) { return r.nextBoolean() ? usual : usual * (1 + uniform(r, -1e-4, 1e-4)); }
+
+        private double set(ForceModel f, int slot, SplittableRandom r, double usual) {
+            double value = near(r, usual);
+            if (value == usual) return Double.NaN;
+            driver(f, NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT).setValue(value);
+            return central[slot] = value;
+        }
+
+        Drawn(SplittableRandom r, World w, double mu, ParametersParity.Kinds kinds, boolean few) {
+            this.mu = mu;
+            usualGravity = !few && r.nextInt(3) == 0;
+            if (usualGravity) {
+                java.add(new HolmesFeatherstoneAttractionModel(earth.getBodyFrame(), w.field));
+                kinds.count("gravity with its own attraction", !Double.isNaN(set(java.getLast(), Values.GRAVITY, r, w.field.getMu())));
+            }
+            for (RustEphemeris.Body b : RustEphemeris.Body.values()) if (r.nextInt(b == RustEphemeris.Body.MOON || b == RustEphemeris.Body.SUN ? 2 : 12) == 0) {
+                CelestialBody body = CelestialBodyFactory.getBody(NAMES.get(b));
+                double gm = near(r, body.getGM());
+                pulling.add(b);
+                if (gm != body.getGM()) { bodies.put(b, gm); kinds.count("a body with its own attraction"); }
+                java.add(gm == body.getGM() ? new ThirdBodyAttraction(body) : new ThirdBodyAttraction(new Heavier(body, gm).body()));
+            }
+            if (r.nextInt(3) == 0) {
+                relativity = true;
+                central[Values.RELATIVITY] = near(r, mu);
+                java.add(new org.orekit.forces.gravity.Relativity(central[Values.RELATIVITY]));
+                kinds.count("relativity with its own attraction", central[Values.RELATIVITY] != mu);
+            }
+            if (r.nextInt(3) == 0) {
+                area = uniform(r, 1, 30);
+                reflection = uniform(r, 1, 2);
+                java.add(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(area, reflection)));
+                if (r.nextBoolean()) driver(java.getLast(), RadiationSensitive.GLOBAL_RADIATION_FACTOR).setValue(light = uniform(r, 0.1, 3));
+                kinds.count("the usual light with a factor", !Double.isNaN(light));
+            }
+            if (r.nextInt(3) == 0) {
+                dragArea = uniform(r, 1, 30);
+                dragCoefficient = uniform(r, 1, 3);
+                java.add(new DragForce(sky("NRLMSISE-00", r).java(), new IsotropicDragBuilder(dragArea).addDragCoeff(dragCoefficient).build()));
+                if (r.nextBoolean()) driver(java.getLast(), DragSensitive.GLOBAL_DRAG_FACTOR).setValue(drag = uniform(r, 0.1, 3));
+                kinds.count("the usual drag with a factor", !Double.isNaN(drag));
+            }
+            if (!few && r.nextInt(8) == 0) {
+                tides = List.of("solid", "ocean", "solid and ocean").get(r.nextInt(3));
+                for (var t : List.of(new AbstractMap.SimpleEntry<>("solid", w.solid), new AbstractMap.SimpleEntry<>("ocean", w.ocean))) if (tides.contains(t.getKey())) {
+                    java.add(new HolmesFeatherstoneAttractionModel(earth.getBodyFrame(), t.getValue()));
+                    set(java.getLast(), t.getKey().equals("solid") ? Values.SOLID_TIDES : Values.OCEAN_TIDES, r, w.field.getMu());
+                }
+                kinds.count(tides + " tides");
+            }
+        }
+
+        /** Adds less common forces, and sometimes a Newtonian attraction. */
+        void others(SplittableRandom r, double mu, Around around, ParametersParity.Kinds kinds) {
+            var changing = new ForceParametersParity.Drawn(r, around, new ParametersParity.Kinds());
+            changing.left = 0;
+            for (int n = r.nextInt(4); n > 0; n--) switch (r.nextInt(6)) {
+                case 0 -> {
+                    double gm = Drawn.near(r, mu);
+                    less.add(Force.lenseThirring(gm));
+                    java.add(new LenseThirringRelativity(gm, earth.getBodyFrame()));
+                    kinds.count("Lense-Thirring");
+                }
+                case 1 -> {
+                    double gm = Drawn.near(r, sun.getGM());
+                    less.add(Force.deSitter(gm));
+                    java.add(new DeSitterRelativity(CelestialBodyFactory.getEarth(), new Heavier(sun, gm).body()));
+                    kinds.count("de Sitter");
+                }
+                case 2, 3 -> {
+                    var f = changing.force();
+                    if (f.java() != null) { less.add(f.rust()); java.add(f.java()); }
+                }
+                default -> {
+                    Both f = ForcePartialsParity.known(KINDS.get(r.nextInt(KINDS.size())), r, around);
+                    less.add(f.rust());
+                    java.add(f.java());
+                }
+            }
+            if (r.nextInt(3) == 0) {
+                java.add(new NewtonianAttraction(central[Values.NEWTONIAN] = Drawn.near(r, mu)));
+                kinds.count("a Newtonian attraction with its own value", central[Values.NEWTONIAN] != mu);
+            }
+        }
+
+        RustPropagation.Settings settings(World w, double least, double most) {
+            return new RustPropagation.Settings(usualGravity ? w.gravity : null, w.planets, pulling, relativity, rustWeather, 4, mu, RADIUS, FLATTENING, least, most, false, 1, tides == null ? null : w.tides.get(tides));
+        }
+        Values values() { return new Values(central, bodies, drag, light, false, List.of()); }
+    }
+
+    private static final Map<RustEphemeris.Body, String> NAMES = Arrays.stream(RustEphemeris.Body.values()).collect(Collectors.toMap(b -> b, b -> switch (b.name()) {
+        case "EARTH_MOON" -> CelestialBodyFactory.EARTH_MOON;
+        default -> b.name().charAt(0) + b.name().substring(1).toLowerCase(Locale.ROOT);
+    }));
+
+    /** A body with another attraction. */
+    record Heavier(CelestialBody of, double gm) {
+        CelestialBody body() {
+            return (CelestialBody) java.lang.reflect.Proxy.newProxyInstance(CelestialBody.class.getClassLoader(), new Class<?>[] {CelestialBody.class}, (self, method, arguments) -> {
+                if (method.getName().equals("getGM")) return gm;
+                try { return method.invoke(of, arguments); } catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+            });
+        }
+    }
+
+    static ParameterDriver driver(ForceModel f, String name) { return f.getParametersDrivers().stream().filter(d -> d.getName().equals(name)).findFirst().orElseThrow(); }
+
+    static long[] code(ParameterDriver d) {
+        return RustEvents.code(d.getName(), d.getReferenceValue(), d.getScale(), d.getMinValue(), d.getMaxValue(), d.getValue(), d.getNormalizedValue(), d.isSelected(), d.getValidity().getStartDate(), d.getValidity().getEndDate(), d.getReferenceDate() != null);
+    }
+
+    private static boolean same(List<? extends ParameterDriver> want, List<Known> got) {
+        return want.size() == got.size() && IntStream.range(0, want.size()).allMatch(k -> Arrays.equals(code(want.get(k)), got.get(k).driver()));
+    }
+
+    /** Those that differ, as text. */
+    private static String unlike(List<? extends ParameterDriver> want, List<Known> got) {
+        if (want.size() != got.size()) return " " + want.size() + " but got " + got.size();
+        return IntStream.range(0, want.size()).filter(k -> !Arrays.equals(code(want.get(k)), got.get(k).driver())).mapToObj(k -> "\n         " + k + ": " + text(code(want.get(k))) + "\n        got " + text(got.get(k).driver())).collect(Collectors.joining());
+    }
+
+    static NumericalPropagator propagator(CartesianOrbit o, double[][] tol, AttitudeProvider law, List<ForceModel> forces, OrbitParamsType set, PositionAngleType angle) {
+        var p = new NumericalPropagator(new DormandPrince853Integrator(LEAST, 1000, tol[0], tol[1]));
+        p.setOrbitParamsType(set);
+        p.setPositionAngleType(angle);
+        p.setAttitudeProvider(law);
+        p.setInitialState(new SpacecraftState(o, law.getAttitude(o, o.getDate(), GCRF)).withMass(500));
+        for (ForceModel f : forces) p.addForceModel(f);
+        return p;
+    }
+
+    static List<ParameterDriver> drivers(NumericalPropagator p) { return p.getAllForceModels().stream().flatMap(f -> f.getParametersDrivers().stream()).toList(); }
+
+    static void run(World w, int cases) {
+        var kinds = new ParametersParity.Kinds("gravity with its own attraction", "a body with its own attraction", "relativity with its own attraction", "the usual light with a factor", "the usual drag with a factor", "solid tides", "ocean tides",
+            "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "no column", "the central attraction with a column", "a body with a column",
+            "more than 8 columns", "more than 16 columns", "the change of the density by formulas", "propagations that fail in both", "backwards", "two bodies or more");
+        long[] bad = new long[5], all = new long[5];
+        long[] seeds = Seeds.random(115).longs(cases).toArray();
+        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+            var own = new ParametersParity.Kinds();
+            SplittableRandom r = Seeds.random(seeds[i]);
+            AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
+            double mu = Drawn.near(r, w.field.getMu());
+            CartesianOrbit o = PropagationParity.orbit(r, start, mu);
+            double length = (i % 2 == 0 ? -1 : 1) * uniform(r, 1000, 2e4);
+            AbsoluteDate end = start.shiftedBy(length);
+            Drawn drawn = new Drawn(r, w, mu, own, false);
+            var around = new Around(o, start, length);
+            drawn.others(r, mu, around, own);
+            AttitudeProvider drawnLaw = law(r);
+            boolean[] still = {false};
+            AttitudeProvider law = new ForceParametersParity.Calm(drawnLaw, () -> still[0] = true);
+            var set = List.of(OrbitParamsType.CARTESIAN, OrbitParamsType.EQUINOCTIAL, OrbitParamsType.CIRCULAR, OrbitParamsType.KEPLERIAN).get(r.nextInt(4));
+            var angle = PositionAngleType.values()[r.nextInt(3)];
+            More more = More.of(RustManeuvers.Law.of(drawnLaw), drawn.less);
+            var settings = drawn.settings(w, LEAST, 1000).integrating(set, angle, false);
+            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(o, set, angle);
+            var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, drawn.area, drawn.reflection, drawn.dragArea, drawn.dragCoefficient);
+            List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
+            dates.add(end);
+            String what = "     case " + i + ", " + drawn.java.stream().map(f -> f.getClass().getSimpleName()).toList() + " in " + set;
+            long[] wrong = new long[5], count = new long[5];
+
+            // each force with its own values
+            var p = propagator(o, tol, law, drawn.java, set, angle);
+            var before = RustForces.describe(w.ctx, settings.with(List.of(more.with(drawn.values()))), job, List.of());
+            count[0] = drivers(p).size();
+            if (!same(drivers(p), before.all())) { wrong[0]++; if (bad[0] < 5) System.out.println(what + ": parameters" + unlike(drivers(p), before.all())); }
+            List<Double> values = drivers(p).stream().map(ParameterDriver::getValue).toList();
+            double[][] alone = ForceParametersParity.java(p, end, dates, null, null);
+            var states = RustPropagation.run(w.ctx, settings.with(List.of(more.with(drawn.values()))), List.of(job), dates);
+            count[1] = 7 * (SAMPLES + 1);
+            for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7; j++) if (!MathParity.same(alone[k][j], k == 0 ? states.last()[0][j] : states.sampled()[0][k - 1][j])) wrong[1]++;
+
+            // the same joined, with other selections and values
+            p = propagator(o, tol, law, drawn.java, set, angle);
+            var list = new ParameterDriversList();
+            for (ParameterDriver d : drivers(p)) list.add(d);
+            own.count("other values once joined", !values.equals(drivers(p).stream().map(ParameterDriver::getValue).toList()));
+            int columns = switch (r.nextInt(5)) { case 0 -> 0; case 1, 2 -> r.nextInt(5); case 3 -> r.nextInt(13); default -> 64; };
+            List<RustForces.Named> changes = new ArrayList<>();
+            List<ParameterDriver> order = new ArrayList<>(list.getDrivers());
+            Collections.shuffle(order, new Random(r.nextLong()));
+            for (int k = 0; k < order.size(); k++) {
+                ParameterDriver d = order.get(k);
+                boolean selected = k < columns;
+                double value = Double.NaN;
+                if (r.nextInt(4) == 0) {
+                    value = d.getScale() > 1e9 ? r.nextInt(8) == 0 ? -1 : d.getValue() * (1 + uniform(r, -1e-4, 1e-4)) : r.nextInt(8) == 0 ? -4 * d.getScale() : d.getValue() + d.getScale() * uniform(r, -0.5, 0.5);
+                    // without an attraction there is no orbit
+                    if (value == -1 && d.getName().equals(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT)) value = mu;
+                    d.setValue(value);
+                    own.count("values set once joined");
+                    own.count("beyond a limit", d.getValue() != value);
+                }
+                d.setSelected(selected);
+                if (d.isSelected() || !Double.isNaN(value) || r.nextBoolean()) changes.add(new RustForces.Named(d.getName(), selected, value));
+            }
+            MatricesHarvester h = p.setupMatricesComputation("stm", null, null);
+            List<String> names = h.getJacobiansColumnsNames();
+            double[][] full = ForceParametersParity.java(p, end, dates, h, names);
+            More joined = more.with(drawn.values().join(changes));
+            var after = RustForces.describe(w.ctx, settings.with(List.of(joined)), job, List.of());
+            List<ParameterDriver> wanted = names.stream().map(n -> (ParameterDriver) list.getDrivers().stream().filter(d -> d.getName().equals(n)).findFirst().orElseThrow()).toList();
+            count[2] = drivers(p).size() + names.size();
+            boolean agree = same(drivers(p), after.all()) && same(wanted, after.columns());
+            if (!agree) { wrong[2]++; if (bad[2] < 5) System.out.println(what + ": joined parameters " + names + unlike(drivers(p), after.all()) + unlike(wanted, after.columns())); }
+            if (agree) {
+                List<Parameter> parameters = after.columns().stream().map(Known::parameter).toList();
+                var by = RustPartials.run(w.ctx, settings.with(List.of(joined)), List.of(job), dates, parameters);
+                int size = 36 + 6 * names.size(), first = -1;
+                count[3] = 7 * (SAMPLES + 1);
+                count[4] = size * (SAMPLES + 1);
+                for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7 + size; j++) {
+                    double x = j >= 7 ? by.tangents()[0][size * k + j - 7] : k == 0 ? by.states().last()[0][j] : by.states().sampled()[0][k - 1][j];
+                    if (j < 7 ? !MathParity.same(full[k][j], x) : ForcePartialsParity.differ(full[k][j], x)) { wrong[j < 7 ? 3 : 4]++; if (first < 0) first = j; }
+                }
+                if (first >= 0) synchronized (bad) { if (bad[3] + bad[4] < 2000) System.out.printf("%s: matrices over %.0f s by %s, first %d%s: want %s got %s%n", what, length, names, first, first < 43 ? "" : " of " + names.get((first - 43) / 6), Arrays.toString(Arrays.copyOf(full[0], 7)), Arrays.toString(by.states().last()[0])); }
+                own.count("propagations that fail in both", Double.isNaN(alone[0][0]) && Double.isNaN(full[0][0]) && Double.isNaN(states.last()[0][0]) && Double.isNaN(by.states().last()[0][0]));
+            }
+            if (wrong[1] > 0 && bad[1] < 200) System.out.println(what + ": propagation over " + length + " s, want " + Arrays.toString(alone[0]) + " got " + Arrays.toString(states.last()[0]));
+            own.count("no column", names.isEmpty());
+            own.count("the central attraction with a column", names.contains(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT));
+            own.count("a body with a column", names.stream().anyMatch(n -> n.endsWith(" attraction coefficient") && !n.startsWith("central")));
+            own.count("more than 8 columns", names.size() > 8);
+            own.count("more than 16 columns", names.size() > 16);
+            own.count("the change of the density by formulas", Names.byFormulas(drawn.java, names, false));
+            own.count("backwards", length < 0);
+            own.count("where Orekit finds no rate of the attitude (F75)", still[0]);
+            own.count("two bodies or more", drawn.pulling.size() > 1);
+            synchronized (bad) {
+                for (int k = 0; k < 5; k++) { bad[k] += wrong[k]; all[k] += count[k]; }
+                kinds.add(own);
+            }
+        });
+        String[] parts = {"parameters", "propagations", "joined parameters and columns", "propagations with matrices", "matrices and columns"};
+        for (int k = 0; k < parts.length; k++) report(parts[k] + String.format(", %d satellites", cases), bad[k], all[k], "");
+        boolean every = cases < 400 || ONE >= 0 || kinds.all();
+        System.out.println((every ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
+        if (!every) failures++;
+    }
+
+    /** Finds orbits and some of the parameters. */
+    static void find(World w, int cases) {
+        var kinds = new ParametersParity.Kinds("the central attraction to be found", "the attraction of a body to be found", "a factor of drag or light to be found", "a coefficient to be found", "more than 8 parameters", "nothing of the forces to be found",
+            "a Newtonian attraction that was given", "a Newtonian attraction that was given, and the central attraction to be found", "gravity", "relativity with its own attraction", "other values once joined", "backwards");
+        var counts = new ParametersEstimationParity.Counts();
+        long[] seeds = Seeds.random(116).longs(cases).toArray();
+        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+            SplittableRandom r = Seeds.random(seeds[i]);
+            // an orbit that leaves the air of a model has no measurements
+            while (!one(w, i, r, kinds, counts)) { }
+        });
+        for (int way = 0; way < ForceEstimationParity.WAYS.length; way++) report(ForceEstimationParity.WAYS[way] + String.format(", %d cases with %d parameters", counts.cases, counts.parameters), counts.bad[way], counts.all[way],
+            String.format(" (without a result %d, not to be compared %d)", counts.none[way], counts.lost[way]));
+        report("names of the parameters", counts.bad[counts.bad.length - 1], counts.all[counts.all.length - 1], "");
+        boolean every = cases < 200 || ONE >= 0 || kinds.all();
+        System.out.println((every ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
+        if (!every) failures++;
+    }
+
+    private static boolean one(World w, int i, SplittableRandom r, ParametersParity.Kinds kinds, ParametersEstimationParity.Counts counts) {
+        double mu = Drawn.near(r, w.field.getMu());
+        CartesianOrbit truth = PropagationParity.orbit(r, DATE.shiftedBy(r.nextDouble() * 1e6), mu);
+        AbsoluteDate start = truth.getDate();
+        double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 3000, 2e4);
+        var around = new Around(truth, start, length);
+        long seed = r.nextLong(), turned = r.nextLong();
+        var own = new ParametersParity.Kinds();
+        java.util.function.Supplier<Drawn> draw = () -> {
+            SplittableRandom same = Seeds.random(seed);
+            var d = new Drawn(same, w, mu, new ParametersParity.Kinds(), false);
+            d.others(same, mu, around, new ParametersParity.Kinds());
+            // what sequences in time have selected is as good as anything else
+            for (ForceModel f : d.java) for (ParameterDriver p : f.getParametersDrivers()) p.setSelected(false);
+            return d;
+        };
+        Drawn known = draw.get(), real = draw.get();
+        // the names that Orekit has for the builder, and some of them
+        List<String> all = builder(truth, 1, 1, law(Seeds.random(turned)), draw.get().java, Set.of()).getPropagationParametersDrivers().getDrivers().stream().map(ParameterDriver::getName).toList();
+        List<String> some = new ArrayList<>(all);
+        Collections.shuffle(some, new Random(r.nextLong()));
+        int count = switch (r.nextInt(6)) { case 0 -> 0; case 5 -> 12; default -> 1 + r.nextInt(4); };
+        Set<String> chosen = new HashSet<>(some.subList(0, Math.min(count, some.size())));
+        if (count > 0 && r.nextInt(3) == 0) chosen.add(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT);
+
+        // positions and velocities of an orbit with other values
+        for (ForceModel f : real.java) for (ParameterDriver d : f.getParametersDrivers()) if (chosen.contains(d.getName())) d.setValue(d.getValue() + d.getScale() * uniform(Seeds.random(seed + d.getName().hashCode()), -1, 1));
+        AttitudeProvider drawnLaw = law(Seeds.random(turned));
+        Runnable nothing = () -> { };
+        var p = propagator(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), new ForceParametersParity.Calm(drawnLaw, nothing), real.java, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        var generator = p.getEphemerisGenerator();
+        try { p.propagate(start.shiftedBy(length * 1.01)); } catch (org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException | org.hipparchus.exception.MathRuntimeException e) { return false; }
+        var ephemeris = generator.getGeneratedEphemeris();
+        int n = 10 + r.nextInt(20), few = Math.min(10, n);
+        double noise = Math.pow(10, -3 * r.nextDouble());
+        List<Observation> seen = new ArrayList<>();
+        for (double x : r.doubles(n).sorted().toArray()) {
+            AbsoluteDate date = start.shiftedBy(x * length);
+            double[] value = Arrays.copyOf(PropagationParity.values(ephemeris.propagate(date).getPVCoordinates()), r.nextBoolean() ? 3 : 6), sigma = new double[value.length], weight = new double[value.length];
+            for (int j = 0; j < value.length; j++) {
+                sigma[j] = j < 3 ? noise : noise / 1000;
+                value[j] += sigma[j] * (r.nextDouble() - 0.5);
+            }
+            Arrays.fill(weight, 1);
+            int[] bias = new int[value.length];
+            Arrays.fill(bias, -1);
+            seen.add(new Observation(date, null, null, value, sigma, weight, bias, null, r.nextInt(6) == 0 ? new Outlier(3, 5, false) : null));
+        }
+        PVCoordinates pv = truth.getPVCoordinates();
+        double error = Math.pow(10, 3 * r.nextDouble()), scale = Math.pow(10, 2 * r.nextDouble()), tolerance = r.nextBoolean() ? 0.01 : 1;
+        var guess = new CartesianOrbit(new PVCoordinates(new Vector3D(1, pv.getPosition(), error, ManeuverParity.vector(r)), new Vector3D(1, pv.getVelocity(), error / 1000, ManeuverParity.vector(r))), GCRF, start, mu);
+        List<ParameterDriver> first = ParametersEstimationParity.selected(builder(guess, scale, tolerance, drawnLaw, draw.get().java, chosen).getPropagationParametersDrivers());
+        List<String> names = first.stream().map(ParameterDriver::getName).sorted().toList();
+        int size = 6 + names.size();
+        double[] sigma = new double[size];
+        for (int j = 0; j < size; j++) {
+            int k = j - 6;
+            sigma[j] = j < 3 ? error : j < 6 ? error / 1000 : uniform(r, 0.1, 2) * first.stream().filter(d -> d.getName().equals(names.get(k))).findFirst().orElseThrow().getScale();
+        }
+        double[][] covariance = new double[size][size], added = new double[size][size];
+        for (int j = 0; j < size; j++) for (int k = 0; k <= j; k++) {
+            covariance[j][k] = covariance[k][j] = sigma[j] * sigma[k] * (j == k ? 1 : 0.1 * (r.nextDouble() - 0.5));
+            added[j][k] = added[k][j] = i % 5 == 0 ? 0 : 1e-8 * covariance[j][k];
+        }
+        Method method = r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT;
+        Spread spread = r.nextBoolean() ? new Spread(0, 0, r.nextInt(2)) : new Spread(uniform(r, 0.1, 1), 2, 0);
+        double[][][] java = new double[5][][], rust = new double[5][][];
+        for (int way = 0; way < 3; way++) {
+            // forces that no estimator has touched
+            var builder = builder(guess, scale, tolerance, new ForceParametersParity.Calm(law(Seeds.random(turned)), nothing), draw.get().java, chosen);
+            List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(ForceEstimationParity::observed).toList();
+            if (way == 0) java[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
+            else {
+                Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : few, covariance, EstimationParity.provider(covariance, added, null, 0), way == 1 ? null : spread);
+                java[way] = s.after();
+                java[way + 2] = s.smoothed();
+            }
+        }
+        var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, known.area, known.reflection, known.dragArea, known.dragCoefficient);
+        var set = known.settings(w, 0.001, 300);
+        More more = More.of(RustManeuvers.Law.of(drawnLaw), known.less);
+        Map<String, Parameter> by = new HashMap<>(Map.of(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT, Parameter.CENTRAL_ATTRACTION));
+        for (Known k : RustForces.describe(w.ctx, set.with(List.of(more.with(known.values()))), job, List.of()).all()) by.putIfAbsent(name(k.driver()), k.parameter());
+        long wrong = by.keySet().equals(new HashSet<>(all)) ? 0 : 1;
+        var satellite = set.with(List.of(more.with(known.values())));
+        var model = new Model(names.stream().map(by::get).toList(), List.of(), new double[0][], scale, tolerance);
+        // a fit that Orekit gives up like this can go on for very long
+        rust[0] = java[0][0] == EstimationParity.LOST ? java[0] : new double[][] {EstimationParity.numbers(RustEstimation.fit(w.ctx, satellite, job, model, seen, method, 1e-3, 30, 50))};
+        for (int way = 1; way < 3; way++) {
+            Smoothed s = RustEstimation.smooth(w.ctx, satellite, job, model, way == 1 ? seen : seen.subList(0, few), way == 1 ? null : spread, covariance, added);
+            rust[way] = s.after();
+            rust[way + 2] = s.smoothed();
+        }
+        boolean central = names.contains(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT), given = !Double.isNaN(known.central[Values.NEWTONIAN]);
+        own.count("the central attraction to be found", central);
+        own.count("the attraction of a body to be found", names.stream().anyMatch(x -> x.endsWith(" attraction coefficient") && !x.startsWith("central")));
+        own.count("a factor of drag or light to be found", names.stream().anyMatch(x -> x.startsWith("global")));
+        own.count("a coefficient to be found", names.contains(DragSensitive.DRAG_COEFFICIENT) || names.contains(RadiationSensitive.REFLECTION_COEFFICIENT));
+        own.count("more than 8 parameters", names.size() > 8);
+        own.count("nothing of the forces to be found", names.isEmpty());
+        own.count("a Newtonian attraction that was given", given);
+        own.count("a Newtonian attraction that was given, and the central attraction to be found", given && central);
+        own.count("gravity", known.usualGravity);
+        own.count("relativity with its own attraction", known.relativity && known.central[Values.RELATIVITY] != mu);
+        own.count("other values once joined", known.java.stream().flatMap(f -> f.getParametersDrivers().stream()).collect(Collectors.groupingBy(ParameterDriver::getName, Collectors.mapping(ParameterDriver::getValue, Collectors.toSet()))).values().stream().anyMatch(v -> v.size() > 1));
+        own.count("backwards", length < 0);
+        String what = "     case " + i + ", " + known.java.stream().map(f -> f.getClass().getSimpleName()).toList() + " " + names + ": ";
+        synchronized (counts) {
+            kinds.add(own);
+            counts.cases++;
+            counts.parameters += names.size();
+            counts.all[counts.all.length - 1]++;
+            counts.bad[counts.bad.length - 1] += wrong;
+            if (wrong > 0) System.out.println(what + "names " + all + " got " + by.keySet());
+            for (int way = 0; way < 5; way++) {
+                String difference = ParametersEstimationParity.compare(way, java, rust, counts);
+                if (difference != null) System.out.println(what + ForceEstimationParity.WAYS[way] + ", " + difference);
+            }
+        }
+        return true;
+    }
+
+    private static NumericalPropagatorBuilder builder(CartesianOrbit guess, double scale, double tolerance, AttitudeProvider law, List<ForceModel> forces, Set<String> chosen) {
+        var builder = ParametersEstimationParity.builder(guess, scale, tolerance, law, forces);
+        for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(chosen.contains(d.getName()));
+        return builder;
+    }
+
+    static final List<String> KINDS = List.of("sunlight with other bodies", "sunlight with a cone", "sunlight with a cylinder", "light from the Earth", "drag on a sphere", "drag on panels", "drag that changes", "empirical acceleration");
+
+    private static String name(long[] d) {
+        int n = (int) d[0], at = 1 + (n + 7) / 8;
+        var bytes = java.nio.ByteBuffer.allocate(8 * (at - 1)).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int k = 1; k < at; k++) bytes.putLong(d[k]);
+        return new String(bytes.array(), 0, n, java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** A driver as text. */
+    private static String text(long[] d) {
+        int at = 1 + (int) (d[0] + 7) / 8;
+        return name(d) + Arrays.stream(d, at, at + 6).mapToObj(Double::longBitsToDouble).toList() + Arrays.stream(d, at + 6, d.length).boxed().toList();
+    }
+
+    public static void main(String[] args) throws Exception {
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 600;
+        compare((ctx, planets, field, gravity) -> {
+            World w = new World(ctx, planets, field, gravity);
+            // one of the two parts, or both
+            String part = args.length > 1 ? args[1] : "";
+            if (!part.equals("orbits")) run(w, cases);
+            if (!part.equals("motions")) find(w, cases / 3);
+        });
+    }
+}

@@ -70,7 +70,7 @@ public final class RustPartials {
         }
     }
 
-    /** @param parameters at most 16, with columns in this order (Orekit sorts them by name) */
+    /** @param parameters at most 64, with columns in this order (Orekit sorts them by name) */
     public static Result run(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
         List<AbsoluteDate> dates, List<Parameter> parameters) {
         double[][] tangents = new double[jobs.size()][];
