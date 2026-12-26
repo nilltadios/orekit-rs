@@ -4,6 +4,8 @@ use super::dump::{Columns, Dump, Message};
 use super::names::FrameKind::Celestial;
 use super::times::{Counter, Times};
 use super::token::*;
+use crate::reading::Reading;
+use std::cell::Cell;
 use crate::units::Unit;
 use super::write::{push_value, Writer};
 use super::Header;
@@ -89,10 +91,14 @@ struct Reader<'u> {
 }
 
 impl Tdm {
-    /// As in Orekit, a last segment without DATA_STOP is left out, and of two data sections of a segment the last one counts.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
+    /// As in Orekit, a last segment without DATA_STOP is left out, and of two data sections of a segment the last one counts. Read like Orekit, the end of a data section without metadata makes a segment in which there is nothing but comments.
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+        let noted = Cell::default();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), metadata: None, open: false, comments: Comments::default(), system: None, range: None, after: [0; KINDS.len()], kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), metadata: None, open: false, comments: Comments::default(), system: None, range: None, after: [0; KINDS.len()], kinds: Vec::new(), epochs: Vec::new(), values: Vec::new(),
             pending: None, segments: Vec::new(),
         };
         r.read(bytes)?;
@@ -185,7 +191,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 impl<'u> Reader<'u> {
-    fn context(&self) -> Context<'u> { Context { times: self.core.times, system: self.system, origin: None, counter: Counter::PLAIN, known: true } }
+    fn context(&self) -> Context<'u> { Context { reads: self.core.reads, system: self.system, origin: None, counter: Counter::PLAIN, known: true } }
 
     fn observe(&mut self, t: &Token) -> Outcome<bool> {
         // messages often have the same kinds of observations in turn
@@ -231,7 +237,7 @@ impl<'u> Parser<'u> for Reader<'u> {
     fn metadata(&mut self, t: &Token) -> Outcome<bool> {
         self.core.next = State::Structure;
         let metadata = self.metadata.as_mut().ok_or("no metadata")?;
-        let context = Context { times: self.core.times, system: metadata.time_system(), origin: None, counter: Counter::PLAIN, known: true };
+        let context = Context { reads: self.core.reads, system: metadata.time_system(), origin: None, counter: Counter::PLAIN, known: true };
         metadata.take(t, &context)
     }
 
@@ -252,7 +258,14 @@ impl<'u> Parser<'u> for Reader<'u> {
     }
 
     fn end_data(&mut self) -> Outcome {
-        let metadata = self.metadata.take().ok_or("data without metadata")?;
+        let metadata = match self.metadata.take() {
+            Some(metadata) => metadata,
+            // in Orekit the metadata are null
+            None => {
+                self.core.reads.odd("data without metadata")?;
+                Block::new(&METADATA)
+            }
+        };
         let comments = std::mem::take(&mut self.comments).lines;
         let (kinds, epochs, values) = (std::mem::take(&mut self.kinds), std::mem::take(&mut self.epochs), std::mem::take(&mut self.values));
         self.segments.push(Track { metadata, comments, kinds, epochs, values });

@@ -24,6 +24,8 @@ pub enum Failure {
     Inconsistent,
     /// A manoeuvre in the attitude of the satellite, which no laws give.
     NoAttitude,
+    /// A frame in which Orekit does not propagate, or that something here cannot be used in; says why.
+    Frame(&'static str),
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }
@@ -51,6 +53,8 @@ pub trait Problem<const N: usize> {
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
     /// Points that serve only output or a rejected step are skipped otherwise.
     fn every_point(&self) -> bool { false }
+    /// The same for a single step, which has called `slope` at all its points but the last, `y`.
+    fn doubts(&mut self, _y: &[f64; N]) -> bool { false }
     /// Whether `slope` may have no value somewhere. The reference then gives up at all points of a step, also of one that it would reject.
     fn may_refuse(&self) -> bool { false }
     /// Whether output exactly at a restart belongs to the step that ends there, and not to the next one.
@@ -300,9 +304,10 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let mut started = false;
-    let (every_point, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
+    let (always, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
     loop {
         // try steps until the error is acceptable
+        let mut every_point;
         let error = loop {
             let mut h = next;
             if past_end(step.t0 + h) { h = end - step.t0; }
@@ -312,6 +317,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 // the last stage is the slope at the end of the step, only needed if it is accepted
                 if s < 11 { step.k[s + 1] = problem.slope(step.t0 + h * C[s], &step.y1); }
             }
+            every_point = problem.doubts(&step.y1) || always;
             if every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
@@ -386,6 +392,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.meets(slope) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.problem.doubts(y) }
     fn may_refuse(&self) -> bool { self.problem.may_refuse() }
     fn shows_end(&self) -> bool { self.problem.shows_end() }
     fn whole(&self) -> bool { self.problem.whole() }

@@ -1,5 +1,5 @@
 //! The same delays with derivatives, rounded as Orekit does with numbers that carry them.
-use super::ionex::{File, TURN};
+use super::ionex::{File, Map, TURN};
 use super::vtec::{RADIUS, SIZE};
 use super::{larger, slant, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth};
 use crate::ellipsoid::field::FieldGeodetic;
@@ -176,7 +176,7 @@ impl File {
         let FieldGeodetic { latitude, longitude, .. } = FieldGeodetic::normalized(latitude, longitude, T::ZERO);
         let maps = [&self.maps[before], &self.maps[before + 1]];
         let dt = maps.map(|m| date.since_epoch(m.date));
-        let at = |i: usize, longitude: T| self.field_interpolate(&maps[i].content, latitude, longitude);
+        let at = |i: usize, longitude: T| self.field_interpolate(maps[i], latitude, longitude);
         let linear = |c: [T; 2]| (dt[0] * c[1] - dt[1] * c[0]) / (dt[0] - dt[1]);
         match how {
             Interpolation::Nearest => at(if dt[0].value().abs() <= dt[1].value().abs() { 0 } else { 1 }, longitude),
@@ -185,8 +185,8 @@ impl File {
         }
     }
 
-    fn field_interpolate<T: Scalar>(&self, content: &[f64], x: T, y: T) -> T {
-        let ([x0, x1, y0, y1], [z00, z01, z10, z11]) = self.around(content, x.value(), y.value());
+    fn field_interpolate<T: Scalar>(&self, map: &Map, x: T, y: T) -> T {
+        let ([x0, x1, y0, y1], [z00, z01, z10, z11]) = self.around(map, x.value(), y.value());
         let (dx0, dx1, dy0, dy1) = (x - x0, x - x1, y - y0, y - y1);
         ((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))
     }

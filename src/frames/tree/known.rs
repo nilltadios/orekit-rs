@@ -27,6 +27,12 @@ impl<'a> Tree<'a> {
         self.known(parent, Way::Body(ephemeris, frame), || frame.name(), frame.is_inertial())
     }
 
+    /// A frame of [`Tree::body`] if it is there already.
+    pub(crate) fn find_body(&self, frame: BodyFrame) -> Option<Frame> {
+        if frame.parent().is_none() { return Some(Self::GCRF); }
+        self.nodes.iter().position(|n| matches!(n.way, Way::Body(_, f) if f == frame)).map(|i| Frame(i as u32))
+    }
+
     /// Whether it is GCRF or a frame of the Earth from above, other than an ITRF brought to one realization.
     pub(crate) fn is_predefined(&self, frame: Frame) -> bool {
         frame == Self::GCRF || matches!(self.node(frame).way, Way::Teme | Way::Earth(..)) && self.realization(frame).is_none()

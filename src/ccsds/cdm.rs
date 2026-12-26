@@ -6,6 +6,8 @@ use super::names::FrameKind::{Celestial, Orbit, Spacecraft};
 use super::odm::User;
 use super::times::{Counter, Times};
 use super::token::*;
+use crate::reading::Reading;
+use std::cell::Cell;
 use super::write::Writer;
 use super::Header;
 
@@ -141,9 +143,13 @@ struct Reader<'u> {
 impl Cdm {
     /// As in Orekit, a missing MISS_DISTANCE is zero, and the parameters of an object that are not part of the standard also
     /// become those of the objects before it.
-    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> {
+    pub fn parse<'u>(bytes: &[u8], times: impl Into<Times<'u>>) -> Result<Self, String> { Self::read(bytes, times, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read<'u>(bytes: &[u8], times: impl Into<Times<'u>>, how: &mut Reading) -> Result<Self, String> {
+        let noted = Cell::default();
         let mut r = Reader {
-            core: Core::new(bytes, &FORMAT, times.into()), relative: None, first: true, complete: false, metadata: None, comments: None, blocks: Default::default(), user: None,
+            core: Core::new(bytes, &FORMAT, times.into(), how, &noted), relative: None, first: true, complete: false, metadata: None, comments: None, blocks: Default::default(), user: None,
             objects: Vec::new(),
         };
         r.read(bytes)?;
@@ -287,7 +293,7 @@ impl Reader<'_> {
         self.complete |= n == COVARIANCE;
         if n == OTHER_COVARIANCE && !other { return Ok(false); }
         self.open(n)?;
-        let context = Context { times: self.core.times, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: self.metadata.is_some() };
+        let context = Context { reads: self.core.reads, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: self.metadata.is_some() };
         let block = self.blocks[n as usize].as_mut().ok_or("no object is open")?;
         if t.name == "COV_CONFIDENCE_METHOD" { block.present(&["COV_CONFIDENCE"])?; }
         block.take(t, &context)
@@ -364,7 +370,7 @@ impl<'u> Parser<'u> for Reader<'u> {
         }
         if self.metadata.is_none() { self.start_metadata()?; }
         self.core.next = State::Own(if self.core.xml { PARTS } else { GENERAL });
-        let context = Context { times: self.core.times, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: true };
+        let context = Context { reads: self.core.reads, system: Some("UTC"), origin: None, counter: Counter::PLAIN, known: true };
         let (relative, metadata) = (self.relative.as_mut().ok_or("no relative metadata")?, self.metadata.as_mut().ok_or("no object is open")?);
         if t.name == "COMMENT" && self.first && t.kind == Kind::Entry { return Ok(relative.notes.add(t)); }
         self.first = false;

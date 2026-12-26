@@ -40,14 +40,14 @@ public final class GravityFileParity {
         System.exit(failures == 0 ? 0 : 1);
     }
 
-    static PotentialCoefficientsReader reader(RustGravity.Format format) {
+    static PotentialCoefficientsReader reader(RustGravity.Format format, boolean missing) {
         return switch (format) {
-            case ICGEM -> new ICGEMFormatReader("", false);
-            case SHM -> new SHMFormatReader("", false);
-            case GRGS -> new GRGSFormatReader("", false);
-            case EGM -> new EGMFormatReader("", false);
-            case EGM_WGS84 -> new EGMFormatReader("", false, true);
-            case SHA -> new SHAFormatReader("", false);
+            case ICGEM -> new ICGEMFormatReader("", missing);
+            case SHM -> new SHMFormatReader("", missing);
+            case GRGS -> new GRGSFormatReader("", missing);
+            case EGM -> new EGMFormatReader("", missing);
+            case EGM_WGS84 -> new EGMFormatReader("", missing, true);
+            case SHA -> new SHAFormatReader("", missing);
         };
     }
 
@@ -55,13 +55,16 @@ public final class GravityFileParity {
     static String refusal;
 
     /** The coefficients read by Orekit, or null if it refuses the file. */
-    static RustGravity.Coefficients orekit(RustGravity.Format format, byte[] file, int degree, int order, AbsoluteDate date) {
+    static RustGravity.Coefficients orekit(RustGravity.Format format, byte[] file, int degree, int order, AbsoluteDate date) { return orekit(format, file, degree, order, date, true, false); }
+
+    /** The same with or without normalization, and with zeros for missing coefficients or not. */
+    static RustGravity.Coefficients orekit(RustGravity.Format format, byte[] file, int degree, int order, AbsoluteDate date, boolean normalized, boolean missing) {
         try {
-            PotentialCoefficientsReader reader = reader(format);
+            PotentialCoefficientsReader reader = reader(format, missing);
             reader.setMaxParseDegree(degree);
             reader.setMaxParseOrder(order);
             reader.loadData(new ByteArrayInputStream(file), "file");
-            var field = (NormalizedSphericalHarmonicsProvider) wrap(reader.getProvider(true, Math.min(degree, reader.getMaxAvailableDegree()), Math.min(order, reader.getMaxAvailableOrder())));
+            var field = (NormalizedSphericalHarmonicsProvider) wrap(reader.getProvider(normalized, Math.min(degree, reader.getMaxAvailableDegree()), Math.min(order, reader.getMaxAvailableOrder())));
             // ends in an exception at a date without any values, also for a file of degree 1, of which nothing is compared (F10)
             field.onDate(date).getNormalizedCnm(0, 0);
             return RustGravity.copy(field, date);
@@ -138,11 +141,8 @@ public final class GravityFileParity {
         return java.util.regex.Pattern.compile(forms[0], java.util.regex.Pattern.MULTILINE).matcher(new String(text, StandardCharsets.UTF_8)).replaceFirst(forms[1 + i / all.length % (forms.length - 1)]).getBytes(StandardCharsets.UTF_8);
     }
 
-    /** Whether only Rust refuses a file for a known reason: SHM files with two tables and ICGEM files without normalization are not ported. */
-    static boolean stricter(String why, String text) {
-        String line = why.replaceFirst("^cannot read line \\d+: ", "");
-        return line.startsWith("SHM ") && text.lines().filter(l -> l.startsWith("SHM ")).count() > 1 || line.matches("norm\\s+unnormalized");
-    }
+    /** Whether only Rust refuses a file for a known reason: Orekit loses the first one of two tables in an SHM file. */
+    static boolean stricter(String why, String text) { return why.contains("a second table") && text.lines().filter(l -> l.startsWith("SHM ")).count() > 1; }
 
     /** Files in ICGEM format with many terms, whose values hold for some years each if the version is 2.0. */
     static long madeUp(int n) {

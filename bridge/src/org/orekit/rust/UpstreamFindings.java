@@ -4907,6 +4907,35 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Osculating states of DSST on the way and from the ephemeris, if the last step is only a rounding error long and goes the other way. */
+    static void termsOfLastStep() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        int shown = 0;
+        for (int k = 0; k < 4000 && shown < 3; k++) {
+            double days = (k % 2 == 0 ? 1 : -1) * (2 + 0.001 * k), first = 100 + Math.PI * k / 100;
+            var p = new DSSTPropagator(new DormandPrince853Integrator(first, 5 * 86400, new double[] {10, 1e-6, 1e-6, 1e-6, 1e-6, 1e-6, 1e-3}, new double[7]), PropagationType.OSCULATING);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody(CelestialBodyFactory.getMoon(), mu));
+            p.setInitialState(new SpacecraftState(new EquinoctialOrbit(4.2164e7, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu)), PropagationType.MEAN);
+            // from there to the end of each step, and the state in the middle
+            List<double[]> steps = new ArrayList<>();
+            List<SpacecraftState> middles = new ArrayList<>();
+            p.getMultiplexer().add((org.orekit.propagation.sampling.OrekitStepHandler) (step -> {
+                double from = step.getPreviousState().getDate().durationFrom(start), to = step.getCurrentState().getDate().durationFrom(start);
+                steps.add(new double[] {from, to});
+                middles.add(step.getInterpolatedState(start.shiftedBy((from + to) / 2)));
+            }));
+            var generator = p.getEphemerisGenerator();
+            p.propagate(start.shiftedBy(days * 86400));
+            double[] end = steps.getLast();
+            if (steps.size() < 2 || end[0] == end[1] || end[1] > end[0] == days > 0) continue;
+            var on = middles.get(steps.size() - 2);
+            System.out.printf("F390 geostationary satellite and Moon in DSST, osculating, %.3f days, last step of %.2g s after one of %.3g days: in the middle of that one the ephemeris is %.3g m from where the propagator was%n", days, end[1] - end[0],
+                (steps.get(steps.size() - 2)[1] - steps.get(steps.size() - 2)[0]) / 86400, generator.getGeneratedEphemeris().propagate(on.getDate()).getPosition().distance(on.getPosition()));
+            shown++;
+        }
+    }
+
     static void resonanceAfterEvent() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -5282,6 +5311,119 @@ public final class UpstreamFindings {
         System.out.println("F378 a model with the parameters a = 1e-6 and b = 2e-6, after one with b and a: it gets " + Arrays.toString(spans.extractParameters(spans.getParameters(), t0)) + " for them");
     }
 
+    /** Files that are damaged or not finished, and what is made of them. */
+    static void damagedFiles() throws Exception {
+        Path folder = Path.of(System.getProperty("orekit.repo"), "src/test/resources"), days = folder.resolve("regular-data/Earth-orientation-parameters");
+        TimeScales scales = DataContext.getDefault().getTimeScales();
+        UTCScale utc = scales.getUTC();
+        OneAxisEllipsoid earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+
+        String bias = Files.readString(folder.resolve("sinex/code.bia"), StandardCharsets.ISO_8859_1), next = bias.replace(" G01 ", " G33 "), unnamed = next.replaceFirst(" TIME_SYSTEM.*\n", "");
+        for (var files : List.of(List.of("one file", next), List.of("one that ends within its biases, and that one", bias.substring(0, bias.indexOf(" OSB  G061")), next)))
+            System.out.println("F379 whether there are biases of G33 in " + files.getFirst() + ": " + biases(files).getSatellitesOsb().containsKey(new org.orekit.gnss.SatInSystem("G33")));
+        for (var files : List.of(List.of("a file without time system", unnamed), List.of("such a file after one in GPS time", bias, unnamed)))
+            System.out.println("F379 start of the biases of G33 in " + files.getFirst() + ": " + biases(files).getSatellitesOsb().get(new org.orekit.gnss.SatInSystem("G33")).getOsb().getMinimumValidDateForObservation("C1C").toString(scales.getGPS()) + " GPS");
+
+        String antex = Files.readString(folder.resolve("antex/igs20-small.atx"), StandardCharsets.ISO_8859_1).replaceFirst("(?s)(NORTH / EAST / UP.*?)\n[^\n]*(NORTH / EAST / UP)", "$1\n" + " ".repeat(6) + "1.00      2.00      3.00" + " ".repeat(30) + "$2");
+        int up = antex.indexOf("NORTH / EAST / UP", antex.indexOf("NORTH / EAST / UP") + 1);
+        for (String text : List.of(antex, antex.substring(0, antex.lastIndexOf('\n', up)) + antex.substring(antex.indexOf('\n', up)))) System.out.println("F380 phase centers of the first antenna of a file, " + (text == antex ? "with" : "without") + " that of its second frequency: " + attempt(() -> {
+            var antenna = new AntexLoader(text(text), scales.getGPS()).getSatellitesAntennas().getFirst().getFirstSpan();
+            while (antenna.getData() == null) antenna = antenna.next();
+            var a = antenna.getData();
+            return a.getRadioWaves().stream().map(w -> w + " " + a.getEccentricities(w)).sorted().toList();
+        }));
+
+        String clocks = Files.readString(folder.resolve("gnss/clock/Exple_analysis_1_304.clk"), StandardCharsets.ISO_8859_1);
+        for (String types : List.of("G    4", "G   -4")) System.out.println("F381 header with " + types + " types of observations: " + attempt(() -> GnssFilesParity.Clocks.java(clocks.replace("G    4  C1W", types + "  C1W")).getHeader().getSystemObservationTypes()));
+
+        byte[] leaps = Files.readAllBytes(folder.resolve("regular-data/UTC-TAI.history"));
+        String c04 = Files.readString(days.resolve("yearly/eopc04_08_IAU2000.03"));
+        for (String text : List.of(c04, c04.replaceFirst(".*EOP \\(IERS\\) 08 C04.*\n", "\n")))
+            System.out.println("F382 ITRF of EOP C04 " + (text == c04 ? "with" : "without") + " its title: " + attempt(() -> history(Map.of("UTC-TAI.history", leaps, "eopc04_08_IAU2000.03", text.getBytes())).getITRFVersion(new AbsoluteDate(2003, 6, 1, scales.getTAI()))));
+
+        String first = Files.readString(folder.resolve("ionex/split-1.19i"), StandardCharsets.ISO_8859_1), second = Files.readString(folder.resolve("ionex/split-2.19i"), StandardCharsets.ISO_8859_1).replace("  6371.0                                                    BASE RADIUS", "  3000.0                                                    BASE RADIUS");
+        for (boolean ended : new boolean[] {true, false}) System.out.println("F383 delay at 30° from a second IONEX file with another radius of the Earth, " + (ended ? "with" : "without") + " END OF HEADER: " + attempt(() -> {
+            var model = new GlobalIonosphereMapModel(earth, utc, text(first), text(ended ? second : second.replaceFirst(".*END OF HEADER.*\n", "")));
+            var date = new AbsoluteDate(2019, 1, 15, 3, 30, 0, utc);
+            var point = new GeodeticPoint(0.5, 0.3, 0);
+            var frame = new org.orekit.frames.TopocentricFrame(earth, point, "station");
+            return model.pathDelay(Vector3D.ZERO, new Vector3D(1.732e7, 0, 1e7), frame, date, 1.57542e9, model.getParameters()) + " m";
+        }));
+
+        String wmm = Files.readString(folder.resolve("earth/WMM.COF"), StandardCharsets.ISO_8859_1);
+        for (String text : List.of(wmm, wmm.replace("3012.50  -2845.60", "3012.50      none"))) System.out.println("F384 north, east and down (nT) with " + (text == wmm ? "a number" : "a word") + " for h21: " + attempt(() -> magnetic(text)));
+        Thread run = new Thread(() -> attempt(() -> magnetic(wmm.substring(0, wmm.length() / 2))));
+        run.setDaemon(true);
+        run.start();
+        run.join(5000);
+        System.out.println("F384 half of the file: " + (run.isAlive() ? "still reading after 5 s" : "read"));
+
+        String weather = Files.readString(folder.resolve("atmosphere/SpaceWeather-All-v1.2_snapshot_20200224.txt"), StandardCharsets.ISO_8859_1);
+        for (String gone : List.of("nothing", "BEGIN MONTHLY_FIT")) System.out.println("F385 average F10.7 300 days before the end of space weather if " + gone + " is missing" + ": " + attempt(() -> {
+            var data = new org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData(text(weather.replaceFirst(gone, "")), utc);
+            return data.getAverageFlux(data.getMaxDate().shiftedBy(-300 * Constants.JULIAN_DAY));
+        }));
+
+        var small = new java.io.ByteArrayOutputStream();
+        try (var out = new java.util.zip.GZIPOutputStream(small)) { out.write("text".getBytes()); }
+        // the codes of single bytes have 9 bits
+        var bits = new java.math.BigInteger("0");
+        for (int i = 0; i < small.size(); i++) bits = bits.or(java.math.BigInteger.valueOf(small.toByteArray()[i] & 0xff).shiftLeft(9 * i));
+        byte[] codes = bits.toByteArray(), packed = new byte[3 + (9 * small.size() + 7) / 8];
+        packed[0] = 0x1f; packed[1] = (byte) 0x9d; packed[2] = (byte) 0x90;
+        for (int i = 0; i < codes.length && i + 3 < packed.length; i++) packed[3 + i] = codes[codes.length - 1 - i];
+        for (String name : List.of("file.Z", "file.gz.Z")) System.out.println("F386 bytes of a gzip file in " + name + ": " + attempt(() -> {
+            var source = new org.orekit.data.DataSource(name, () -> new ByteArrayInputStream(packed));
+            source = new org.orekit.data.GzipFilter().filter(new org.orekit.data.UnixCompressFilter().filter(source));
+            return source.getName() + ", " + source.getOpener().openStreamOnce().readAllBytes().length;
+        }));
+
+        String head = "CCSDS_TDM_VERS = 2.0\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\nMETA_START\nTIME_SYSTEM = UTC\nPARTICIPANT_1 = A\nMETA_STOP\nDATA_START\nANGLE_1 = 2021-01-01T00:00:00 1\nDATA_STOP\n";
+        for (int times : new int[] {1, 2}) show("F387 metadata of the segments of a TDM whose data end " + times + " times", s -> parsers().buildTdmParser().parseMessage(text(s)).getSegments().stream()
+            .map(s2 -> s2.getMetadata() == null ? "null" : "there").toList(), head + "DATA_STOP\n".repeat(times - 1));
+
+        String compact = rinexLine("1.0                 COMPACT RINEX FORMAT", "CRINEX VERS   / TYPE") + rinexLine("RNX2CRX ver.2.0.1                       28-Dec-09 17:19", "CRINEX PROG / DATE")
+            + rinexLine("     2.11           OBSERVATION DATA    G (GPS)", "RINEX VERSION / TYPE") + rinexLine("program             user                19980520 000000", "PGM / RUN BY / DATE") + rinexLine("NAME", "MARKER NAME") + rinexLine("1", "MARKER NUMBER")
+            + rinexLine("user                agency", "OBSERVER / AGENCY") + rinexLine("1                   type                version", "REC # / TYPE / VERS") + rinexLine("1                   type", "ANT # / TYPE") + rinexLine("  1000.0000     1000.0000     1000.0000", "APPROX POSITION XYZ")
+            + rinexLine("        0.0000        0.0000        0.0000", "ANTENNA: DELTA H/E/N") + rinexLine("     1     1", "WAVELENGTH FACT L1/2") + rinexLine("     1    C1", "# / TYPES OF OBSERV") + rinexLine("  1998     5    19    23    59   30.0000000     GPS", "TIME OF FIRST OBS") + rinexLine("", "END OF HEADER");
+        String epoch = "&98  5 19 23 59 %s.0000000  0  1G01\n3&123456789\n3&20000000123\n";
+        for (String event : List.of("", "&98  5 19 23 59 40.0000000  4  1\n" + rinexLine("something happens", "COMMENT"))) System.out.println("F388 clock offsets in a compressed file of version 1 " + (event.isEmpty() ? "without" : "with") + " an event record between two epochs: " + attempt(() -> {
+            var source = new org.orekit.files.rinex.HatanakaCompressFilter().filter(new org.orekit.data.DataSource("made0010.98d", () -> new ByteArrayInputStream((compact + epoch.formatted("30") + event + epoch.formatted("50")).getBytes())));
+            return new org.orekit.files.rinex.observation.RinexObservationParser().parse(source).getObservationDataSets().stream().map(d -> d.getRcvrClkOffset()).toList();
+        }));
+    }
+
+    /** Small files for which Orekit takes all memory. */
+    static void hugeFiles() throws Exception {
+        byte[] grid = "! Range/resolution:   -90 90 0 360 0 2.5\n 90.0   0.0 0.00116059  0.00055318  2.3043  0.0096\n".getBytes();
+        byte[] egm = "   2    3   0.1   0.1   0.0   0.0\n".getBytes();
+        // when the memory is full, even a text cannot be made
+        String[] result = {"something else", "something else"}, all = {"read or refused", "java.lang.OutOfMemoryError"};
+        for (int k = 0; k < 2; k++) {
+            int which = k;
+            Thread run = new Thread(() -> {
+                try {
+                    if (which == 0) new ViennaModelCoefficientsLoader(".*", 0.8, 0.2, ViennaModelType.VIENNA_ONE).loadData(new ByteArrayInputStream(grid), "grid");
+                        else new EGMFormatReader("", true).loadData(new ByteArrayInputStream(egm), "egm");
+                    result[which] = all[0];
+                } catch (OutOfMemoryError e) { result[which] = all[1]; } catch (Exception e) { result[which] = all[0]; }
+            });
+            run.start();
+            run.join();
+        }
+        System.out.println("F389 a VMF grid of " + grid.length + " bytes whose latitudes have a step of 0: " + result[0]);
+        System.out.println("F389 a gravity field of " + egm.length + " bytes in EGM format with a coefficient of degree 2 and order 3: " + result[1]);
+    }
+
+    private static org.orekit.files.sinex.SinexBias biases(List<String> files) { return new org.orekit.files.sinex.SinexBiasParser(DataContext.getDefault().getTimeScales()).parse(files.stream().skip(1).map(UpstreamFindings::text).toArray(org.orekit.data.DataSource[]::new)); }
+
+    private static String magnetic(String file) throws Exception {
+        var loader = new org.orekit.models.earth.GeoMagneticModelLoader();
+        loader.loadData(new ByteArrayInputStream(file.getBytes()), "WMM.COF");
+        var field = loader.getModels().iterator().next().calculateField(0.8, 0.2, 0).getFieldVector();
+        return "%.1f %.1f %.1f".formatted(1e9 * field.getX(), 1e9 * field.getY(), 1e9 * field.getZ());
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -5290,11 +5432,13 @@ public final class UpstreamFindings {
         if (args.length > 0) System.exit(0);
         zeroApsideInterval();
         separately("damagedArrays");
+        separately("hugeFiles");
         infiniteStages();
         lessCommonForces();
         osculatingDerivatives();
         termsAfterEvents();
         resonanceAfterEvent();
+        termsOfLastStep();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();
@@ -5437,6 +5581,7 @@ public final class UpstreamFindings {
         geometry();
         attitudes();
         gnssFiles();
+        damagedFiles();
         detectors();
         jacobi();
         System.exit(0);
