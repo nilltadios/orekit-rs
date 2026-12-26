@@ -94,6 +94,8 @@ impl Columns {
             let result = f(&columns);
             let missed = columns.missed.take();
             if missed.is_empty() { return Some((result?, columns)); }
+            // one that is not among them would be missed again and again
+            if !missed.iter().all(|n| numbers.contains(n)) { return None; }
             columns.numbers = numbers.iter().copied().filter(|n| columns.numbers.contains(n) || missed.contains(n)).collect();
         }
     }
