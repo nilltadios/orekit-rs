@@ -228,8 +228,8 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     pub fn withdraw(&mut self, name: &str) { self.common.withdraw(name); }
 
     pub fn tree(&self) -> &'t FieldTree<'t, T> { self.tree }
-    /// The initial state as it was given, or as the last propagation left it.
-    pub fn initial(&self) -> &FieldState<T> { &self.common.initial }
+    /// The initial state as it was given, or as the last propagation left it, with all that is computed. A change of the state is made again each time, also at the start of a propagation, as in Orekit.
+    pub fn initial(&self) -> Result<FieldState<T>, Error> { self.common.first() }
     pub fn start(&self) -> FieldEpoch<T> { self.common.start }
     /// Starts anew from another state. If the central body does not attract by itself, its orbit says how much the body does, so that there must be one.
     pub fn reset(&mut self, state: &FieldState<T>) -> Result<(), Error> {
@@ -253,7 +253,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         let start = reference.shifted_by(from);
         let end = if target.since(reference).value() == to.value() { *target } else { reference.shifted_by(to) };
         let names = self.names();
-        let kept = self.common.initial.extra.iter().filter(|(name, _)| !self.common.is_computed(name) && !names.contains(name)).map(|(name, thing)| (name.clone(), thing.clone())).collect();
+        let kept = self.common.first()?.extra.iter().filter(|(name, _)| !self.common.is_computed(name) && !names.contains(name)).map(|(name, thing)| (name.clone(), thing.clone())).collect();
         let formula = Integrated {
             model: self.model.clone(), steps: Steps { steps: steps.clone(), forward: *forward, index: Cell::new(steps.len() - 1) }, frame: self.frame(), reference: *reference, start,
             span: if to.value() < from.value() { [end, start] } else { [start, end] }, law: self.common.law.clone(), kept,
@@ -270,8 +270,10 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
 
     /// Goes from one date to another with company, first alone to the former if that is not the date of the initial state.
     pub fn run(&mut self, start: FieldEpoch<T>, target: &FieldEpoch<T>, along: Along<'_, T>) -> Result<FieldState<T>, Error> {
+        // it fails here already, before anybody hears of a propagation
+        let from = self.common.first()?.at();
         self.common.prepare(target)?;
-        if start != self.common.initial.at() { self.way(&start, &mut None, &mut None, false)?; }
+        if start != from { self.way(&start, &mut None, &mut None, false)?; }
         let Along { mut steps, events } = along;
         let forward = !target.is_before(&self.common.initial.at());
         let mut watch = events.map(|events| Watch::new(events, forward));
@@ -289,7 +291,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     fn way<'c>(&mut self, target: &FieldEpoch<T>, watch: &mut Option<Watch<'c, T>>, steps: &mut Option<&'c mut (dyn StepHandler<T> + 'c)>, stores: bool) -> Result<FieldState<T>, Error> {
         let names = self.names();
         self.common.keep(&names);
-        let initial = self.common.initial.clone();
+        let initial = self.common.first()?;
         let reference = initial.at();
         if reference == *target { return Ok(initial); }
         if self.model.mu.value().is_nan() && let Some(orbit) = initial.orbit() { let mu = orbit.mu; self.model.set_mu(mu); }

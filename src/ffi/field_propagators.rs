@@ -381,7 +381,7 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
                 // the propagator may be left halfway
                 if let Err(Error::Endless(_) | Error::Lost(_)) = end { log.mark(-7.0); return log.rows.take(); }
             }
-            2 => match &model { Model::Numerical(m) => log.whole(Ok(m.initial())), Model::Kepler(m) => log.whole(m.initial().as_ref()), Model::Stored(m) => log.whole(m.initial().as_ref()),
+            2 => match &model { Model::Numerical(m) => log.whole(m.initial().as_ref()), Model::Kepler(m) => log.whole(m.initial().as_ref()), Model::Stored(m) => log.whole(m.initial().as_ref()),
                 Model::KeplerPart(m) => log.whole(m.initial().as_ref()), Model::StoredPart(m) => log.whole(m.initial().as_ref()), Model::NumericalPart(m) => log.whole(m.initial().as_ref()) },
             3 => match &model { Model::Numerical(_) => log.whole(Err(&Error::Fixed)), Model::Kepler(m) => log.whole(m.state(&date).as_ref()), Model::Stored(m) => log.whole(m.state(&date).as_ref()),
                 Model::KeplerPart(m) => log.whole(m.state(&date).as_ref()), Model::StoredPart(m) => log.whole(m.state(&date).as_ref()), Model::NumericalPart(m) => log.whole(m.state(&date).as_ref()) },
