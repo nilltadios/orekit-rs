@@ -336,6 +336,9 @@ Orbits with derivatives (on a shared Xeon, 1 thread, printed by `FieldOrbitParit
 Frames with derivatives (same machine, 1 thread, printed by `FieldFrameParity` and `FieldGroundParity`): the transform from GCRF to ITRF at a date with six parameters takes 1210 us in Orekit and 98 us in Rust, with twenty 1912 and 164 us, with time derivatives of
 second order 720 and 142 us; what a station sees of a satellite 847 and 57 us with six parameters.
 
+Weather and delays with derivatives (same machine, 1 thread, printed by `FieldWeatherParity`, `FieldTroposphereParity` and `FieldIonosphereParity`, the mean over all their cases): weather with six parameters takes 20 us in Orekit and 3.2 us in Rust, with twenty 57 and
+6.5 us; delays in the troposphere 114 and 6.3 us with six, 184 and 14.6 us with twenty; delays in the ionosphere, most of which is NeQuick, 9.9 and 0.38 ms with six, 18.2 and 1.2 ms with twenty.
+
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 
 The observations of that day take 82 MB as Java objects and 18 MB in Rust, the clocks 29 and 8 MB (heap after garbage collection against
