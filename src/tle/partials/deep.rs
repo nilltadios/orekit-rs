@@ -150,7 +150,8 @@ impl<const N: usize> Deep<N> {
         if !(cur.time > 0.0 && t > cur.time || cur.time < 0.0 && t < cur.time) { *cur = Cursor { time: 0.0, xli: self.xlamo, xni: self.xnq }; }
         loop {
             let left = t - cur.time;
-            let last = left.abs() <= STEP;
+            // true for a date that is not a number, too
+            let last = left.is_nan() || left.abs() <= STEP;
             let dt = if last { left } else { STEP.copysign(left) };
             let (d0, d1) = self.derivatives(cur.xli, cur.time);
             let xldot = cur.xni + self.xfact;

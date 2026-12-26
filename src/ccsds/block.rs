@@ -1,7 +1,7 @@
 //! Groups of keys, each described by a table.
 use super::names::{Center, FrameKind, FrameName};
 use super::token::*;
-use super::times::{read_time_system, Clock, Counter, Times};
+use super::times::{read_time_system, Clock, Counter, Reads};
 use crate::units::Unit;
 use crate::math::Rotation;
 use crate::time::Epoch;
@@ -108,23 +108,17 @@ pub enum Value {
 /// What dates are given in: the time system and, if dates may be a count from an event, the date of that event, and what the clock of a satellite shows there.
 /// Without metadata before the data, `known` is false.
 #[derive(Clone, Copy)]
-pub struct Context<'u> { pub times: Times<'u>, pub system: Option<&'static str>, pub origin: Option<Epoch>, pub counter: Counter, pub known: bool }
+pub struct Context<'u> { pub reads: Reads<'u>, pub system: Option<&'static str>, pub origin: Option<Epoch>, pub counter: Counter, pub known: bool }
 
 impl<'u> Context<'u> {
     /// For dates that may count from that of the mission; `metadata` have the time system.
-    pub fn mission(times: Times<'u>, metadata: Option<&Block>) -> Self {
-        Self { times, system: metadata.and_then(Block::time_system), origin: times.mission, counter: Counter::PLAIN, known: metadata.is_some() }
+    pub fn mission(reads: Reads<'u>, metadata: Option<&Block>) -> Self {
+        Self { reads, system: metadata.and_then(Block::time_system), origin: reads.times.mission, counter: Counter::PLAIN, known: metadata.is_some() }
     }
 
-    pub fn clock(&self) -> Outcome<Clock<'u>> { self.times.clock(self.system.ok_or("TIME_SYSTEM must come before dates")?, self.origin, self.counter) }
+    pub fn clock(&self) -> Outcome<Clock<'u>> { self.reads.clock(self.system.ok_or("TIME_SYSTEM must come before dates")?, self.origin, self.counter) }
 
     pub fn date(&self, text: &str) -> Outcome<Epoch> { self.clock()?.read(text) }
-}
-
-/// The date at a number of seconds from another one.
-pub fn after(origin: Epoch, seconds: &str) -> Outcome<Epoch> {
-    let seconds = read_number(seconds)?;
-    if seconds.is_nan() { Err("a time that is NaN is not supported".into()) } else { Ok(origin.shifted(seconds)) }
 }
 
 /// The values found for the keys of a table.
@@ -274,7 +268,7 @@ fn read(t: &Token, kind: Type, unit: impl Fn() -> Unit, context: &Context) -> Ou
         Type::Units => {
             let text = normalized(content);
             let inside = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).ok_or("units without brackets")?.trim_matches(|c| c <= ' ').to_string();
-            for unit in list(&inside) { read_unit(unit)?; }
+            for unit in list(&inside) { read_unit(unit, context.reads.odd)?; }
             Value::Texts(list(&inside).map(str::to_string).collect())
         }
         Type::Choice(names) => Value::Choice(one(content, names)?),

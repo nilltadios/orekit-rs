@@ -103,7 +103,7 @@ mod tests {
     fn positions_show_orbit_and_attraction() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, mu, start) = (Earth { utc, eop: Eop::EMPTY }, 3.986004415e14, Epoch::J2000);
-        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, seen: None };
         let orbits = MeanOrbits { earth: &earth, forces, steps: Steps { min: 86400.0, max: 86400.0, absolute: [1.0; 7], relative: [0.0; 7] }, given: Kind::Mean, kind: Kind::Mean,
             scale: 1.0, parameters: &[Parameter::CentralAttraction], others: &[] };
         let truth = [4.2e7, 1e-3, 1e-3, 0.3, 0.2, 0.0];

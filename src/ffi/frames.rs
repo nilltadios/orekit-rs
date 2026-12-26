@@ -7,6 +7,7 @@ use crate::data::Data;
 use crate::frames::{map_dates, Conventions, Earth, EarthFrame, Eop, EopFormat, ItrfVersion, ItrfVersions, Spin, Transform};
 use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
+use crate::reading::Reading;
 use crate::time::{Epoch, Utc};
 use std::slice;
 
@@ -95,19 +96,21 @@ pub unsafe extern "C" fn orekit_rs_move_states(n: usize, transforms: *const Flat
     }
 }
 
-/// Like `orekit_rs_context_for`, from `n` Earth orientation files of one format: 0: Bulletin A, 1: Bulletin B, 2: XML, 3: CSV. `files` has the
+/// Like `orekit_rs_context_for`, from `n` Earth orientation files of one format: 0: Bulletin A, 1: Bulletin B, 2: XML, 3: CSV, 4: `finals`, 5: EOP C04. They are read as `how` says if it is not null. `files` has the
 /// name and the text of each, all separated by zero bytes. Returns null after an error, which is copied to `message`.
 /// # Safety
 /// Each pointer must be followed by its length in bytes, `message` by its room.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: i32, leaps: *const u8, leaps_len: usize, files: *const u8, files_len: usize,
-        versions: *const u8, versions_len: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Context {
+        versions: *const u8, versions_len: usize, message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut Context {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
     let [leaps, files, versions] = unsafe { [text(leaps, leaps_len), text(files, files_len), text(versions, versions_len)] };
-    let earth = || {
-        let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv].get(format as usize).ok_or("unknown format")?;
+    let mut earth = || {
+        let format = *[EopFormat::BulletinA, EopFormat::BulletinB, EopFormat::Xml, EopFormat::Csv, EopFormat::Finals, EopFormat::C04].get(format as usize).ok_or("unknown format")?;
         let utc = Utc::parse_tai_utc_dat(&leaps)?;
         let parts: Vec<&str> = files.split('\0').collect();
-        let eop = Eop::parse_files(parts.chunks_exact(2).map(|p| (format, p[0], p[1])), &utc, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, &ItrfVersions::parse(&versions)?)?;
+        let eop = Eop::read_files(parts.chunks_exact(2).map(|p| (format, p[0], p[1])), &utc, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, &ItrfVersions::parse(&versions)?, how)?;
         Ok::<_, String>(Earth { eop, utc })
     };
     match earth() {
@@ -120,9 +123,11 @@ pub unsafe extern "C" fn orekit_rs_context_files(year: i32, tides: i32, format: 
 /// # Safety
 /// `places` must point to `len` bytes and `message` to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_context_data(year: i32, tides: i32, places: *const u8, len: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Context {
+pub unsafe extern "C" fn orekit_rs_context_data(year: i32, tides: i32, places: *const u8, len: usize, message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut Context {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
     let places = unsafe { text(places, len) };
-    match Conventions::from_year(year).ok_or("unknown conventions".to_string()).and_then(|c| Data::new(places.split('\0')).earth(c, tides != 0)) {
+    match Conventions::from_year(year).ok_or("unknown conventions".to_string()).and_then(|c| Data::new(places.split('\0')).read_earth(c, tides != 0, how)) {
         Ok(earth) => Box::into_raw(Box::new(Context { earth })),
         Err(e) => { *message_len = unsafe { super::ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
     }
@@ -131,10 +136,12 @@ pub unsafe extern "C" fn orekit_rs_context_data(year: i32, tides: i32, places: *
 /// # Safety
 /// `message` must point to `room` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_context_sinex(ctx: &Context, file: &GnssFile, year: i32, tides: i32, itrf: i32, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Context {
-    let earth = || {
+pub unsafe extern "C" fn orekit_rs_context_sinex(ctx: &Context, file: &GnssFile, year: i32, tides: i32, itrf: i32, message: *mut u8, room: usize, message_len: &mut usize, how: Option<&mut Reading>) -> *mut Context {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
+    let mut earth = || {
         let GnssFile::Stations(file) = file else { return Err("not a SINEX file with stations".to_string()) };
-        let eop = Eop::from_sinex(file, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, ItrfVersion::from_year(itrf).ok_or("unknown ITRF")?)?;
+        let eop = Eop::read_sinex(file, Conventions::from_year(year).ok_or("unknown conventions")?, tides != 0, ItrfVersion::from_year(itrf).ok_or("unknown ITRF")?, how)?;
         Ok(Earth { eop, utc: ctx.earth.utc.clone() })
     };
     match earth() {

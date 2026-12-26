@@ -30,6 +30,69 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
   own (`src/frames/tree/field.rs`), see below.
 - Known frames that a hot loop needs all the time keep their direct functions in `src/frames` and `src/bodies`, which skip the walk through the tree and never allocate.
 
+## The frame of a propagation
+
+In Orekit the frame of the initial state is the frame of the propagation: `StateMapper` makes every state in it, and each force, attitude law and detector finds its own way from there. This is the list of all places where the port took GCRF,
+the Earth or one kind of frame for granted, with what Orekit does there. `state` is the frame of the state, `body` the frame fixed to the central body that a force is given, `laws` the inertial frame that an attitude law is given.
+`a → b` is `a.getTransformTo(b)` and its kind says which one: static (`getStaticTransformTo`), kinematic (`getKinematicTransformTo`) or full (`getTransformTo`). The three kinds, the two directions, and one change or the inverse of the
+opposite one, all differ in the last digits, so each force must ask for its own. Nothing is kept between calls unless it says so; what the port keeps for one date is only what would come out the same again.
+
+| Place in the port | Taken for granted before | What Orekit does, and the port now | Shown by the part of `OtherFramesParity` |
+|---|---|---|---|
+| `propagation::Forces`, initial state | states are in GCRF | any frame; an `Orbit` in a frame that is not pseudo-inertial is refused by its constructor, an absolute state there by `NumericalPropagator.beforeIntegration` unless there are `InertialForces` | `earth`, `free` |
+| central attraction, `relativity` | nothing | no transform (`NewtonianAttraction`, `SchwarzschildRelativity`) | `earth` |
+| gravity field | GCRF → Earth-fixed is a rotation | `HolmesFeatherstoneAttractionModel`: static `body → state` and its `getInverse()`; the position goes by the inverse, the acceleration comes back by the first as a vector | `earth`, `bodies` |
+| solid and ocean tides, potential | the same | the same model with the same two changes | `earth` |
+| solid tides, place of Sun and Moon | GCRF position, then the rotation | `SolidTidesField`: `getPosition(date, body)`, whatever the state is given in | `earth`, `bodies` |
+| `bodies` | positions in GCRF | `ThirdBodyAttraction`: `getPosition(date, state)`: static change from the frame along ICRF that the body hangs below, applied to its position there | `earth`, `bodies` |
+| `sunlight`, direction | the Sun in GCRF | `SolarRadiationPressure`: `getPosition(date, state)`; no shadow at all if that is less than two radii of the Sun from the origin | `earth`, `bodies` |
+| `sunlight`, shadow and its two events | rotation of both positions | `OccultationEngine`: static `state → body` for the satellite, `sun.getPosition(date, body)` for the Sun; it looks for the limb before it asks whether the satellite is inside the Sun, and throws if there is none | `earth`, `bodies`, `sun` |
+| `drag`, density | the rotation, the Sun turned by it | static `state → body` for the satellite (all models), `sun.getPosition(date, body)` for the Sun | `earth` |
+| `drag`, wind | the same rotation backwards | `Atmosphere.getVelocity`: kinematic `body → state`; the position goes by its `getStaticInverse()`, so it is not the one that the density has; the velocity of the point at rest comes back by the first | `earth` |
+| impulses and engines of `maneuvers` | attitude and thrust in GCRF | `getAttitudeRotation(orbit, date, state)`; thrust and impulse come back by its inverse and are added in `state` | `earth` |
+| `Attitude::Fixed` | axes given in GCRF | `FrameAlignedProvider`: a frame hangs below `laws`; static `state → that frame`; full with the rate | `earth` |
+| `Attitude::Local` | the orbit in GCRF | `LofOffset`: position and velocity by the full `state → laws`; the rotation is that of the static `state → laws`, then the local axes, then the offset; with the rate the full change and the offset by the other convention | `earth` |
+| `Attitude::Nadir` | the Earth's centre is the origin | `NadirPointing`: position and velocity by the full `state → laws`, the point below by the static `state → laws`, static `laws → body` and its `getInverse()`; the result times the static `state → laws` | `earth`, `bodies` |
+| `Attitude::Centre` | the same | `BodyCenterPointing`: static `state → body`, back by the static `body → laws` | `earth`, `bodies` |
+| `attitude::Law` (`Guidance`) | satellite, Earth and bodies in GCRF | each law in its `laws` by the full change, then `withReferenceFrame(state)`; `YawCompensation` and `YawSteering` work in `state` itself | refused in a tree |
+| `Force::LenseThirring` | the pole turned by the inverse rotation | static `body → state`, applied to the pole as a vector | `forces` |
+| `Force::DeSitter` | the velocity along GCRF | `earth.getPVCoordinates(date, sun.getInertiallyOrientedFrame())`; the velocity of the satellite is taken as it is in `state` | `forces` |
+| `Force::OnlyJ2` | one rotation both ways | `J2OnlyPerturbation`: static `state → body`, back by its `getStaticInverse()`: the opposite direction of the gravity field | `forces` |
+| `Force::Light`, limbs | shapes around the Earth, bodies and the Moon seen from GCRF | static `state → frame of the shape`; a sphere that is added hangs below the first pseudo-inertial frame at or above the frame of the first shape | `forces`, `bodies-forces` |
+| `Force::Light`, cone and cylinder | Sun in GCRF | `getPosition(date, state)`, the shadow of a sphere around the origin of `state` | `forces`, `bodies-forces` |
+| `Force::Rediffused` | Sun and latitude in GCRF | `KnockeRediffusedForceModel`: the Sun in `state`; the latitude of a cell is counted from the z axis of `state` | `forces` |
+| `Force::Solar` | Sun and shadow in GCRF | `ECOM2`: the Sun in `state`, an error if that is the origin; its events look at a sphere in GCRF, with the static `state → GCRF` | `forces` |
+| `Force::Air` | as `drag` | as `drag`; the attitude of panels as seen from `state` | `forces`, `low` |
+| `Force::Empirical` | directions along GCRF | an inertial direction is taken as it is in `state`; the others by the attitude | `forces` |
+| `Force::Engine` | detectors and attitude in GCRF | as the engines of `maneuvers`, detectors as below; whether it burns at the start is asked of the initial state, whose attitude comes with its rate (full), later ones without (static) | `forces`, `bodies-forces` |
+| `Force::Falling` | `InertialForces` seen from the solar system | full `reference → state`; the reference must be pseudo-inertial | `forces` |
+| `craft::Panels`, pointing | target in GCRF | `PointingPanel`: `target.getPosition(date, state)` | `forces` |
+| `events::Watching`, `View` | the satellite moves in GCRF or TEME | static `state → frame of the detector` for positions, full with velocities; stations by the static `state → station` | `events`, `bodies-events` |
+| `Watching`, orbital elements | elements about the origin of GCRF | elements in `state`, whose `mu` is that of the propagation | `events`, `bodies-events` |
+| `events::Measure` with derivatives by date | GCRF or TEME | `FieldTransform` between `state` and the frame of the object | refused |
+| `Free` (`free.rs`) | frames of `BodyFrame` only; near the Earth GCRF only | the same forces as with an orbit, each with the changes above | `free` |
+| `Pull::Inertial`, `Pull::Relative` | frames of `BodyFrame` | full `reference → state`; `getPVCoordinates(date, state)` with the acceleration | `free` |
+| `Free::tides` | a body in a frame of `BodyFrame` | as the gravity field | `free` |
+| `dsst`: zonal, tesseral, pole | GCRF → Earth-fixed | `DSSTGravityContext`: static `body → state`, applied to the pole and to the axes | `mean` |
+| `dsst`: third bodies, sunlight | GCRF | `getPosition(date, state)` | `mean` |
+| `dsst`: drag and sunlight by averages | GCRF | the numerical force in `state` | `mean` |
+| `partials`: field, tides | rotation only | the same static changes; the matrix is turned by the rotation | `matrices` |
+| `partials`: drag | rotation only | static `state → body`; the density is differentiated in `body`; the wind as above with `FieldTransform`s | `matrices` |
+| `partials`: sunlight and its edges | rotation only | positions of `state` are taken for ones in `body` (F233) | refused in a tree |
+
+Decisions that follow from it:
+
+- A propagation gets `Seen` (`src/propagation/free/seen.rs`): the frame of the state, the frame of the laws and the one fixed to the central body, among the frames of a `Tree`. `None` stands for GCRF around the Earth, whose way is as it was
+  and asks no tree.
+- What is fixed to the Earth is, unless another frame is named, a frame right below GCRF that turns by `Forces`' own Earth orientation: Orekit's exact one of the comparisons, found once for each date.
+- The kind of a change is the type that `Seen` asks the tree for (`StaticTransform`, `Transform` for kinematic ones, `FullTransform`), and its direction the order of the two frames; `inverse()` stands only where Orekit has `getInverse()`
+  or `getStaticInverse()`. What several forces need at one date (`forces::Near`) is found once for it, each kind when a force first asks.
+- A turning frame without inertial forces, an orbit in a turning frame, sunlight on DSST orbits around the Sun and the shadow of the Sun itself are errors, as Orekit throws there.
+- Orekit evaluates 16 points in every step that it tries, and gives up if one has no value, though the step would be rejected or the point serves the interpolation only. The port leaves out the last four unless one could have no value:
+  with engines or guidance and elements, for elements near a limit (`Problem::doubts`), and in a rejected step if forces may have no value somewhere (`Problem::may_refuse`), which the part `low` shows.
+- What needs changes of frame with derivatives by the date is refused in a tree: the nadir with its rate from another frame than GCRF, the edges of shadows in matrices, and extrema of latitude, longitude and angular separation.
+- In frames that turn with a planet the comparison takes short motions only: the attraction of distant bodies about distant origins makes accelerations there that cost Orekit tens of thousands of steps.
+
 ## Numbers, dates, coordinates and orbits with derivatives
 
 - Write what Orekit has a `Field*` class for once, for `T: Scalar` (`src/math/scalar.rs`). `Gradient<N>` has first derivatives by `N` parameters, `Derivative1` and `Derivative2` are `UnivariateDerivative1` and
@@ -172,6 +235,176 @@ What Orekit has in its package `data` and in the lazily loaded contexts, and wha
 | `BodiesElements`, `DelaunayArguments`, `FundamentalNutationArguments` of the conventions | `Arguments` (`src/frames/poisson.rs`) | 4: arguments from files of the user |
 | `IERSConventions`: its tables come from the class path | generated code | |
 | `NetworkCrawler`, `ClasspathCrawler`, `Field` versions | left out | |
+
+## Damaged and unfinished files
+
+Orekit reads many damaged files without a message, but loses or makes up data. The port has one reader for each kind of file, which works in two ways (`src/reading.rs`):
+
+- `parse(text, ..)` reads strictly: such a file is an error. This is the usual way.
+- `read(text, .., &mut Reading)` does what the `Reading` says. `Reading::strict()` is the way of `parse`. With `Reading::like_orekit()` the result is exactly what Orekit gives, and
+  `Reading::problems()` lists what was lost, skipped or made up, each with its line. A file has problems if and only if reading strictly refuses it.
+
+In a reader, `how.note(line, what)?` marks each such place. When reading strictly it ends the reading with an error that names the problem; otherwise the problem is noted, and the code after it does
+what Orekit does. A place where Orekit throws an exception is an error without a note.
+Numbers are written with the digits 0 to 9: Java also takes those of other scripts (`٣`) in whole numbers, and hexadecimal numbers (`0x1p3`), which are errors both ways here. Where Orekit's result is of no use (`null`, a later `NullPointerException`, reading without end) or
+where a number in the file asks for any amount of memory, `how.refuse(line, what)` gives the error for both ways. The check of a condition that good files never meet must not cost time per value.
+Where the port offers something better than Orekit from the same data (valid times of antennas, eccentricities and biases), that stays, and another function gives what Orekit gives.
+
+Java has the same with `RustReading.strict()` and `likeOrekit()`, which is given to the constructor of a reader. `DamagedFilesParity` reads files with random damage and files with each problem
+of this table made on purpose with both, and compares everything that Orekit gives; files read strictly must have no problems, and all others that Orekit reads must have some.
+
+What the readers refuse when reading strictly, and what Orekit does. "Both ways" are errors also when reading like Orekit.
+
+| Files | Problem | Orekit |
+|---|---|---|
+| ANTEX | the file ends within an antenna | loses the antenna |
+| | an antenna that starts within another one | loses the first one |
+| | lines outside an antenna | reads them for an antenna that never comes, except its end, which adds an antenna without a type |
+| | an unfinished frequency, or its errors (RMS) | goes on with the values of the next one; errors that do not end take the phase center away |
+| | no phase center in a frequency | takes that of the frequency before, or zero |
+| | a phase center outside of a frequency | takes it for the next frequency without one |
+| | directions without values | takes 0 |
+| | a frequency given twice | keeps the last one |
+| | no line with the number of frequencies, or two of them | shares the frequencies with the antenna before, or loses those before the line; the first antenna has none (`null`) |
+| | an antenna without type, with two, or a satellite antenna without satellite | leaves an antenna without type out, uses the last type, and the satellite of the type before |
+| | no list of angles | takes one direction for all, whose angle is not a number |
+| | two antennas of a satellite from the same date | keeps the last one |
+| | more than 10,000 directions in a frequency | reads them |
+| | *Both ways:* more than 10 million directions in the file (and one for each byte); satellite numbers beyond 32,767 | reads them, if there is enough memory |
+| RINEX observations | the file ends within its header or an epoch (F59) | gives what was read, also part of an epoch |
+| | an epoch or event record without lines (F60) | skips the next line, or takes it for the epoch; in version 2 those observations have no satellite |
+| | a negative count of lines, types or satellites | takes it for no line or an empty list |
+| | scale factors for more than 12 types, or for none in version 2 (F61, F62) | does not apply them |
+| | a date without seconds | gives a date that is not a number |
+| | a list in the header that does not end, or is interrupted by other lists | loses it, or puts it at the system of the other list |
+| | no type in version 2, or values beyond the last type | gives epochs without values, or loses them |
+| | *Both ways:* a program that gives two types the same name | keeps them apart |
+| Hatanaka | the file ends after the line of an epoch | gives an epoch without observations |
+| | no clock offset after an epoch that has one | repeats it |
+| | a clock offset after an event record in version 1 | writes it at the wrong place, where it is lost or read with other digits |
+| | a satellite twice in an epoch | gives the last values for both |
+| | a negative number of lines of an event | goes on with the next line |
+| | values beyond the last type | loses them |
+| | *Both ways:* a blank third line (F64) | never ends |
+| RINEX clocks | the file ends within its header or a clock | gives what was read; the values of the last clock are missing |
+| | a clock with less than one or more than six values | gives 0, or fails at the next line, if there is one |
+| | a date without seconds | gives a date that is not a number |
+| | a negative number of types | ignores this list and all after it |
+| | reference clocks whose time ends before it starts | gives them at some dates, depending on what was asked before |
+| Joined RINEX clocks | dates that are not numbers, in files read like Orekit | leaves out the line before such a line, and it too unless it is the last one of its clock; a file with nothing else starts last |
+| SINEX | the file ends within a block or without a last line | gives what was read, and ignores a block of that name in the next file |
+| | a pole, a length of day or the like that is `NaN` (both ways) | gives offsets of the pole that are not numbers |
+| | a block within a block | takes the lines of both for the first one |
+| | coordinates, velocities, corrections or phase centers that are not complete, or of several stations | puts them together from different stations, or loses them |
+| | a time that ends before it starts, or does not start (F69) | gives the entry at some other dates |
+| | a unit that is not supported (all but m, m/y, s, as, cyc and rad) | takes the number as it is, or converts it |
+| | calendar dates, lines that start with a minus sign, unknown axes of eccentricities | reads them as far as it can; the axes are `null` |
+| | an antenna without phase center that is lost for another reason | does not miss it |
+| | estimates of a station that is not in the list of stations | loses them, if the last coordinate has one |
+| | a bias of both a satellite and a station | takes it for all satellites of the system at this station |
+| | a time system after dates, also that of the file before | reads the later dates in this one, and those of the first line again |
+| | a block name with a point | takes it for any character |
+| | *Both ways:* a block name with other special characters | takes it for a regular expression |
+| YUMA and SEM | the file ends within an entry, or has none | loses the entry, or gives none |
+| | *Both ways:* a week beyond 1,000,000 or a time beyond 10¹² s | gives some date |
+| ORBEX | other first two lines than `%=ORBEX` and `%%`, or no first line at all | gives an empty file, or none of the header |
+| | no `%END_ORBEX` | gives what was read |
+| | a record or a date of a number form that its patterns do not know, such as `1.0e-5` | skips the record; the ones after a date belong to the date before |
+| | a value given twice, a rate without its value, a velocity without a position | keeps the last value; forgets the rate or the velocity (F138) |
+| | a name of the header twice, or after the data | keeps the last one, which also changes the dates that are read after it |
+| | a date by the day of the year, or one whose seconds are not a number | reads the wrong day; gives a date that is not a number |
+| | a block name with a point | takes it for any character |
+| | *Both ways:* a block name with other special characters | takes it for a regular expression |
+| SPICE arrays (DAF) | an unknown order of bytes | takes the numbers for big-endian ones |
+| | a first or last summary record that is not there, less than no summaries, summaries of a wrong size without arrays | gives no arrays |
+| | addresses beyond 2²⁸ numbers | counts with 32 bits, and reads from another place |
+| | *Both ways:* summary records in a circle; arrays that take 100 MB more than the file | never ends; takes the memory |
+| Folders and archives | a file that cannot be read or uncompressed | leaves it out if there is another one with a wanted name, and with it all files after it in the same place or archive if Java had the error; an error of a number or a date in some readers ends the search |
+| | `.gz` with something wrong after its end; `.Z` without block mode, with codes of 17 to 28 bits, or with a reset in the middle of a group; two sizes of an entry in an archive | reads them |
+| | a `.gz` file in a `.Z` file | cannot read it; the port can, unless it reads like Orekit |
+| | *Both ways:* `.Z` with codes of 29 bits or more | takes more than 4 GB of memory, or fails |
+| Leap seconds | a line that does not have the usual form | skips it: a leap second is missing |
+| | numbers without a blank between them | takes as many digits as it can for the first one |
+| | a line after the last one of `UTC-TAI.history` | reads it if it is a last one too |
+| | an offset so large that the leaps are not in order | gives an offset that depends on the way of searching |
+| | two tables of a Bulletin A without a line between them | skips the second one |
+| EOP, Bulletin A | a table before the date of publication | takes the date of the file before, or none: other values replace the ones there or not |
+| | two tables without a line between them | skips the second one |
+| EOP, Bulletins A and B | year, month and day that are not separated | takes as many digits as it can for the first ones, if the day fits |
+| EOP, Bulletin B | no final values, or not all of the days that the first section names | gives the days that are there |
+| EOP, XML | another unit than the usual one (F139) | does not look at it: values are wrong by 1000 |
+| | a day without `timeSeries` around it | has zeros for the missing values, and other values replace them or not |
+| | the number of the day before its date | gives the values the date of the day before |
+| | a `date` that has not three parts | takes the date of the day before |
+| EOP, CSV | values in thousandths of a second (F139) | takes them for seconds: values are too large by 1000 |
+| | `dX` without `dY`, but with `dPsi` and `dEpsilon` | gives a `dY` that is not a number |
+| EOP, `finals` | characters that are not ASCII outside of the values | reads the line |
+| EOP C04 | values before the line with the series | gives days without a version of the ITRF (`null`); the port gives ITRF 2014, as Orekit does for files that say nothing |
+| `itrf-versions.conf` | a wrong line | keeps the lines before it, but uses them only if there was a file without lines before; otherwise leaves out all files but those of EOP C04 |
+| All EOP | a file that cannot be read | leaves out all files of this format in this place, and all of this format if none can be read |
+| | no files at all | gives an Earth without orientation: the pole does not move, and UT1 is UTC |
+| | *Both ways:* one to three days | has them, but fails for every date between them |
+| EOP from SINEX | no pole, length of day or UT1-UTC | takes 0 |
+| All in XML | *Both ways:* XML 1.1 with characters from U+7F to U+9F or U+2028, a document type with declarations or another file, another encoding than UTF-8 | reads it |
+| Gravity, ICGEM | no line with the normalization, or one that says that there is none (no problem of the file) | reads it; the port does too, and `read_plain` gives the coefficients as they are |
+| Gravity, SHM | a second table | keeps the last one, with the reference date and the size of the drifts of the first one |
+| Gravity, SHA | an empty file, if missing coefficients are allowed | gives a field of zeros, whose radius and constant are not numbers |
+| Gravity, EGM | *Both ways:* a coefficient whose order is above its degree and within the wanted order | takes all memory |
+| All gravity fields | *Both ways:* a degree above 20,000 | reads them, if there is enough memory |
+| VMF1 and VMF3 | a second range | adds its lines to those of the first one |
+| | a range that no grid has | takes it |
+| | more lines than places in the grid | leaves out the last ones |
+| | numbers that are not finite | takes them |
+| | *Both ways:* a range without step, or with more lines than the file | never ends, or takes all memory |
+| GPT2, GPT2w, GPT3 | a latitude or longitude that is infinite (both ways) | gives values that are of no use |
+| | a first line that does not start with `%` | does not look at its first character |
+| | a column that is there twice | takes the last one, also where the numbers that follow belong to the first one |
+| | words in columns that are not used, numbers that are not finite | reads the line |
+| | a grid with a single longitude, also if one is not a number | takes it for all around the Earth |
+| | *Both ways:* a grid with a single latitude | fails for all places |
+| Klobuchar | numbers that are not finite | takes them |
+| IONEX | no end of the header | takes the header of the file before |
+| | a file that ends within a map, or without maps | gives the maps that are complete, if the count in the header fits |
+| | *Both ways:* a map with `NaN` for its seconds | puts it after all others |
+| | a map within a map | goes on with the first one |
+| | more values than places in the grid | leaves out the last ones |
+| | a range that no grid has | takes it; if rounding makes a line too few, there is one at 0 at the end |
+| | maps that are not in the order of their dates | gives values that depend on what was asked before; those of the port are the first answers after reading |
+| | a single map without a date | gives no map |
+| | numbers that are not finite | takes them |
+| Magnetic field | a word where a number should be, or a line that ends too early | takes the last number before it, and goes on with the next words, whatever they are |
+| | terms that are missing, or in another order | takes 0; takes a term with an order above its degree for another one |
+| | a degree that no model has, a date that is not one | takes them |
+| | *Both ways:* a file that ends within a model | never ends |
+| | *Both ways:* models with a million terms more than the file has bytes; a degree of 0 | makes room for them; fails for all places |
+| Solar indices for JB2008 | days further away than in any file, numbers that are not finite | takes them; next to the latter, answers for a date of the file depend on what was asked before, and those of the port are the first ones after reading |
+| | a second line for a date that cannot be read | does not look at it |
+| | *Both ways:* years beyond 1,000,000 | gives some date |
+| CSSI space weather | a second line for a date that cannot be read | does not look at it |
+| | lines of another length among those of the days, numbers that are not finite | skips them; takes them. Both also when reading strictly, but only then without a note |
+| | *Only like Orekit:* no line at which the daily or the monthly predictions begin | has no indices (`NullPointerException`); read strictly, the end of the file counts |
+| Marshall forecasts | nothing: what Orekit reads, the port reads too. For a single month Orekit has an exception, and the port no answer | |
+| Ocean loading (BLQ) | a place that cannot be read | loses the site |
+| | numbers without a site | loses them |
+| | a line with too few numbers | divides the digits of the last ones until there are enough |
+| | a latitude beyond a pole | takes the opposite side of the Earth |
+| | no site, numbers that are not finite | gives an empty list; takes them |
+| | *Both ways:* such a line of more than 1000 bytes | divides it, or takes very long |
+| RINEX navigation | a clock date without seconds in version 2 | gives a date that is not a number |
+| | the file ends within a message (F32; no problem, but noted, and in `Messages::unfinished`) | gives the message, with 0 for the values that are missing |
+| | *Both ways:* week numbers beyond 1,000,000 and times beyond 10¹² s, an orbit with an eccentricity of 1 | gives some date; an orbit that fails for every date |
+| Units | a number of more than 31 bits | counts with 32 bits, and takes another one |
+| All CCSDS messages | such a number in a unit | the same |
+| | a relative time that is not a number | gives a date that is not one |
+| | *Both ways:* no metadata, no data or no objects, metadata without data at the end of an OEM | has only a header, `null`, or a `NullPointerException` |
+| APM, AEM, OEM | no `EPOCH` of the message, an attitude or a state vector | gives a date that is `null`; the port gives one that is not a number, and refuses as Orekit does to write it and to interpolate |
+| AEM | data without `DATA_START` (F333) | puts them at the end of those of the segment before, and gives both segments all of them |
+| AEM | metadata without `META_STOP` that lack keys, with no attitude after them | gives a segment with the metadata that are there; asking for its attitudes ends in a `NullPointerException`, those of other satellites are of use; the port gives an error or no attitude there |
+| | another `ATTITUDE_TYPE` for these data | keeps both, with fewer values where there are fewer; the port has zeros there |
+| TDM | data that end twice | gives a segment whose metadata and data are `null`; that of the port has none |
+| OEM | *Both ways:* an empty covariance in XML | gives one that is `null` |
+| OCM, ACM | *Both ways:* a key after the first line of a table that changes its columns | has rows of different width, of which it does not say which is which |
+| CPF, STK, IIRV, SP3, CRD | nothing: what Orekit reads, the port reads too, always like Orekit | |
 
 ## Checking
 
