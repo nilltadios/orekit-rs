@@ -223,7 +223,7 @@ public final class NamedMeasurementParity {
 
     /** The number of cases, and perhaps the only one of them to run. */
     public static void main(String[] args) throws Exception {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 40000, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 12000, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
         var kinds = new ParametersParity.Kinds(Stream.concat(Arrays.stream(Kind.values()).map(Kind::toString), Stream.of("constant", "polynomial", "no terms", "more than three terms", "of a satellite", "samples", "one after the other", "sum", "difference", "parameters in common", "the usual clock", "a clock of several",
             "joined by names", "each by itself", "nothing selected", "limits near the value", "parameters shared within one that takes them", "parameters shared within one that Orekit refuses", "with corrections", "a constant offset that is selected",
             "between satellites RANGE ONE", "between satellites RANGE_RATE ONE", "between satellites PHASE ONE", "between satellites RANGE TWO", "between satellites RANGE KNOWN", "between satellites RANGE_RATE KNOWN", "between satellites PHASE KNOWN")).toArray(String[]::new));

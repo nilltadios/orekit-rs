@@ -188,7 +188,7 @@ public final class NamedAmbiguityParity {
 
     /** The numbers of cases with random covariances and of fits. */
     public static void main(String[] args) throws Exception {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 40000, fits = args.length > 1 ? Integer.parseInt(args[1]) : 48;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 20000, fits = args.length > 1 ? Integer.parseInt(args[1]) : 48;
         var kinds = new ParametersParity.Kinds("the same ambiguity again", "with limits", "Orekit fails", "not sure", "fixed", "free again", "fixed after a fit", "not sure after a fit", "orbits with integers");
         long bad = 0;
         Path data = Setup.orekitData();

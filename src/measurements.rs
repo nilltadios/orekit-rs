@@ -1,5 +1,7 @@
 //! Measurements of a satellite from one or two stations on the ground, or from another satellite, with the time the signal travels.
 //! From the given state to the time of the signal, the satellite moves on its orbit with a constant acceleration by other forces, as in Orekit.
+//!
+//! Clocks, places of stations and the shift of the Earth are numbers, or parameters with Orekit's names, which a [`Participant`] has.
 mod correction;
 mod ellipse;
 mod filtering;
