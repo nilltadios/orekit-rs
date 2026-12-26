@@ -11,10 +11,10 @@ mod partials;
 pub(crate) mod sunlight;
 mod variables;
 pub use events::{Action, Event, Occurrence};
-pub use free::{propagate_free, propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Plane, Pull, Seen, Shooting};
+pub use free::{propagate_free, propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Places, Plane, Pull, Seen, Shooting};
 pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat};
-pub(crate) use maneuvers::G0;
+pub(crate) use maneuvers::{attitude_in, G0};
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
 pub use partials::{propagate_watching_with_partials, propagate_with_partials, Parameter, Tangent};
@@ -24,16 +24,17 @@ pub use variables::Variables;
 
 use crate::atmosphere::{msis::Seasons, Drag};
 use crate::attitude::{self, Guide, World};
-use crate::bodies::{Body, Ephemeris, Moment};
+use crate::bodies::{Body, Center, Ephemeris, Moment};
 use crate::events::Watching;
-use crate::forces::{Force, Ground, More, Satellite};
-use crate::frames::{Earth, EopValues, NutationGrid, Spin};
+use crate::forces::{Force, Ground, More, Near, Satellite};
+use crate::frames::{Chain, Earth, EopValues, NutationGrid, Spin, StaticTransform};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::cartesian::shifted;
 use crate::orbits::Orbit;
 use crate::tides::{TideWork, Tides};
 use crate::time::Epoch;
 use partials::Along;
+use sunlight::Angles;
 use std::ops::Add;
 use variables::Rates;
 
@@ -57,13 +58,17 @@ pub struct Forces<'a> {
     /// Less common forces.
     pub more: Option<&'a More<'a>>,
     pub maneuvers: Option<&'a Maneuvers<'a>>,
-    /// The frames of a motion without a central body, which [`Free`] fills in; states are in GCRF otherwise.
+    /// Attraction of the Earth with this gravitational coefficient, if it is not the central body. It comes after the other bodies.
+    pub from_earth: Option<f64>,
+    /// The frame of the states and what is known from there, if that is not GCRF around the Earth; [`Free`] fills it in.
     pub seen: Option<Seen<'a>>,
 }
 
 /// Work space for one propagation, remembering the last Earth rotation and tides: the last two stages of a step share a date.
 #[derive(Default)]
 pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, pub(crate) seasons: Seasons, tides: TideWork,
+    /// Changes to and from the frame of the central body, for a state in another frame than GCRF.
+    near: (Option<Epoch>, Near),
     /// Of the tides on a body in whose frame there is no orbit.
     tides_there: TideWork,
     /// When each engine was on.
@@ -92,41 +97,81 @@ impl Forces<'_> {
         (e, spin)
     }
 
-    /// Adds the accelerations of a GCRF state to `a`, one at a time, leaving out the central attraction.
+    /// What is fixed to the central body, with those changes from and to the frame of the states that are asked for: down there, back, and back with its rate.
+    fn ground<'e>(&self, earth: &'e Earth, [down, up, moving]: [bool; 3], date: Epoch, work: &mut Work) -> Ground<'e> {
+        let Some(seen) = &self.seen else { return Ground::plain(earth, self.to_earth_fixed(earth, date, work)) };
+        let spin = if seen.needs_earth() { self.to_earth_fixed(earth, date, work) } else { Spin::IDENTITY };
+        if work.near.0 != Some(date) { work.near = (Some(date), Near::default()); }
+        let near = &mut work.near.1;
+        if down { near.down.get_or_insert_with(|| seen.to_ground(date, spin)); }
+        if up { near.up.get_or_insert_with(|| { let up: StaticTransform = seen.from_ground(date, spin); [up, up.inverse()] }); }
+        if moving { near.moving.get_or_insert_with(|| seen.from_ground(date, spin)); }
+        Ground { earth, spin, near: *near }
+    }
+
+    /// The rotation to the frame of a gravity field, and the position from its origin along the axes of the states.
+    fn field_from(&self, earth: &Earth, date: Epoch, p: Vector3, work: &mut Work) -> (Rotation, Vector3) {
+        let Ground { spin, near, .. } = self.ground(earth, [false, true, false], date, work);
+        near.up.map_or((spin.rotation, p), |[_, down]| (down.rotation, down.translation + p))
+    }
+
+    /// Position of a body in the frame of the states.
+    fn place_of(&self, ephemeris: &Ephemeris, body: Body, date: Epoch) -> Vector3 {
+        match &self.seen { None => ephemeris.position(body, Moment::new(date)), Some(seen) => seen.body(body, date) }
+    }
+
+    /// The satellite and the Sun as the central body sees them, for its shadow.
+    fn shaded(&self, earth: &Earth, date: Epoch, [p, sun]: [Vector3; 2], work: &mut Work) -> [Vector3; 2] {
+        let ground = self.ground(earth, [true, false, false], date, work);
+        match (&self.seen, ground.near.down) {
+            (Some(seen), Some(down)) => [down.position(p), seen.on_ground(Body::Sun, date, ground.spin)],
+            _ => { let q = ground.spin.rotation; [q.apply(p), q.apply(sun)] }
+        }
+    }
+
+    /// Adds the accelerations of a state to `a`, one at a time, leaving out the central attraction.
     fn add_accelerations<A: Add<Vector3, Output = A>>(&self, date: Epoch, y: &State, work: &mut Work, along: &mut impl Along, mut a: A) -> A {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         if let Some((gravity, earth)) = self.gravity {
-            let q = self.to_earth_fixed(earth, date, work).rotation;
+            let (q, p) = self.field_from(earth, date, p, work);
             a = a + along.field(gravity, gravity.coefficients(), q, p, &mut work.gravity);
         }
         if let Some((ephemeris, bodies)) = self.bodies {
             let moment = Moment::new(date);
             for &(body, gm) in bodies {
-                let at = ephemeris.position(body, moment);
+                let at = self.seen.as_ref().map_or_else(|| ephemeris.position(body, moment), |seen| seen.body(body, date));
                 a = a + third_body(p, at, gm);
                 along.third_body(p, Some(body), at, gm, || ephemeris.position_velocity(body, moment).1);
             }
+        }
+        if let (Some(gm), Some(seen)) = (self.from_earth, &self.seen) {
+            let at = seen.body(Center::Earth, date);
+            a = a + third_body(p, at, gm);
+            along.third_body(p, None, at, gm, || Vector3::ZERO);
         }
         if self.relativity {
             a = a + relativity(p, v, self.mu);
             along.relativity(p, v, self.mu);
         }
         if let Some((light, ephemeris, earth)) = &self.sunlight {
-            let sun = ephemeris.position(Body::Sun, Moment::new(date));
-            let q = self.to_earth_fixed(earth, date, work).rotation;
-            let angles = light.angles(q.apply(p), q.apply(sun));
+            let sun = self.place_of(ephemeris, Body::Sun, date);
+            let angles = if self.seen.is_some() && sun.norm() < 2.0 * sunlight::SUN_RADIUS { Angles::OPEN } else { let [p, sun] = self.shaded(earth, date, [p, sun], work); light.angles(p, sun) };
             work.inside |= angles.earth.is_nan();
             a = a + light.acceleration(p, sun, &angles, y[6]);
-            along.sunlight(light, p, sun, q, y[6]);
+            along.sunlight(light, p, sun, work.last.map_or(Rotation::IDENTITY, |l| l.2.rotation), y[6]);
         }
         if let Some(drag) = &self.drag {
-            let spin = self.to_earth_fixed(drag.earth, date, work);
-            a = a + along.drag(drag, date, [p, v], y[6], &spin, &mut work.seasons);
+            let ground = self.ground(drag.earth, [true, false, true], date, work);
+            a = a + along.drag(drag, &Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, &ground, &mut work.seasons);
         }
         if let Some(tides) = &self.tides {
             let (e, spin) = self.orientation(tides.earth, date, work);
-            tides.update(date, &e, spin.rotation, &mut work.tides);
-            for (field, cs) in tides.fields(&work.tides) { a = a + along.field(field, cs, spin.rotation, p, &mut work.gravity); }
+            match &self.seen {
+                None => tides.update(date, &e, spin.rotation, &mut work.tides),
+                Some(seen) => tides.update_with(date, &e, &mut work.tides, |center| seen.on_ground(center, date, spin)),
+            }
+            let (q, p) = self.field_from(tides.earth, date, p, work);
+            for (field, cs) in tides.fields(&work.tides) { a = a + along.field(field, cs, q, p, &mut work.gravity); }
         }
         if let Some(more) = self.more {
             let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() };
@@ -137,7 +182,8 @@ impl Forces<'_> {
             }
             for (i, force) in more.forces.iter().enumerate() {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
-                let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };
+                let earth = more.scene.earth;
+                let ground = if more.turns_with(force) { self.ground(earth, force.asks(), date, work) } else { Ground::plain(earth, Spin::IDENTITY) };
                 let pushed = force.acceleration(&s, &ground, &mut work.seasons);
                 work.inside |= pushed.x.is_nan() && force.ends_inside();
                 a = a + pushed;
@@ -208,6 +254,9 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
 
 impl<'a, 'w> Motion<'a, 'w> {
     fn new(forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
+        // without a central body others have looked at that before
+        if let Some(why) = forces.seen.filter(Seen::in_tree).and_then(|seen| seen.refuses(forces, watching.is_some())) { return Err(Failure::Frame(why)); }
+        if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
         let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, ends: None, cut: false,
             guide: None, guided_from: usize::MAX, slope: [0.0; 7], met: Rotation::IDENTITY };
@@ -364,9 +413,9 @@ impl Problem<7> for Motion<'_, '_> {
             return g;
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };
-        let q = self.forces.to_earth_fixed(earth, date, &mut self.work).rotation;
-        let sun = ephemeris.position(Body::Sun, Moment::new(date));
-        Sunlight::switch(event, &light.angles(q.apply(Vector3::new(y[0], y[1], y[2])), q.apply(sun)))
+        let sun = if self.forces.seen.is_some() { Vector3::ZERO } else { ephemeris.position(Body::Sun, Moment::new(date)) };
+        let [p, sun] = self.forces.shaded(earth, date, [Vector3::new(y[0], y[1], y[2]), sun], &mut self.work);
+        Sunlight::switch(event, &light.angles(p, sun))
     }
     fn sign(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
         // Orekit needs an attitude at each of these states

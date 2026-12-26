@@ -233,7 +233,7 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
     if forces.is_empty() { return 0; }
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len())) };
     for ((&date, y), out) in epochs.iter().zip(states).zip(out.chunks_exact_mut(forces.len())) {
-        let ground = Ground { earth: &ctx.earth, spin: ctx.earth.gcrf_to_itrf(date, None) };
+        let ground = Ground::plain(&ctx.earth, ctx.earth.gcrf_to_itrf(date, None));
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation), seen: None };
         for (force, out) in forces.iter().zip(out) { *out = force.acceleration(&s, &ground, &mut seasons); }
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len() * size)) };
     let mut seasons = Seasons::default();
     for ((&date, y), out) in epochs.iter().zip(states).zip(out.chunks_exact_mut(size * forces.len())) {
-        let ground = Ground { earth: &ctx.earth, spin: ctx.earth.gcrf_to_itrf(date, None) };
+        let ground = Ground::plain(&ctx.earth, ctx.earth.gcrf_to_itrf(date, None));
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         let s = Satellite { date, p, v, mass: y[6], attitude: scene.attitude.rotation(p, v, || ground.spin.rotation), seen: None };
         for (i, (force, out)) in forces.iter().zip(out.chunks_exact_mut(size)).enumerate() {

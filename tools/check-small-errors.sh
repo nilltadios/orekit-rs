@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, of propagation in other frames, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -5578,5 +5578,40 @@ try Generation $m "{ *v += error; }" "{ *v -= error; }"
 try Generation $m "turns.sort_by_key(|t| t.0);" ""
 try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
 try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
+unset CASES
+# propagation in other frames
+CASES="300 0 earth"
+m=src/propagation/free/seen.rs
+try OtherFrames $m "if let (Node::Tree(a), Node::Tree(b)) = (from, to) { return tree.transform(a, b, date); }" "if let (Node::Tree(a), Node::Tree(b)) = (from, to) { return T::from(tree.transform::<FullTransform>(a, b, date)); }"
+try OtherFrames $m "Center::EarthMoon => known.earth_moon" "Center::EarthMoon => Tree::GCRF"
+try OtherFrames $m "Center::SolarSystem => known.solar_system" "Center::SolarSystem => known.earth_moon"
+try OtherFrames $m "|(from, state)| self.way::<StaticTransform>(from, to, date, earth, leaves)" "|(from, state)| Transform::from(self.way::<FullTransform>(from, to, date, earth, leaves))"
+try OtherFrames $m "StaticTransform { self.way(self.frame, self.ground, date, earth, &[]) }" "StaticTransform { self.from_ground::<StaticTransform>(date, earth).inverse() }"
+try OtherFrames $m "fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>" "fn whole(&self, date: Epoch) -> Transform { self.way::<StaticTransform>"
+try OtherFrames $m "fn still(&self, date: Epoch) -> StaticTransform { self.way(self.frame, self.laws, date, Spin::IDENTITY, &[]) }" "fn still(&self, date: Epoch) -> StaticTransform { self.way::<StaticTransform>(self.laws, self.frame, date, Spin::IDENTITY, &[]).inverse() }"
+try OtherFrames $m "if self.frame == self.laws { (p, v) } else { change.position_velocity(p, v) }" "(p, v)"
+try OtherFrames $m "if self.frame == self.laws { q } else { q.compose(change, Convention::VectorOperator) }" "q"
+try OtherFrames $m "let here = if self.frame == self.laws { p } else { change.position(p) };" "let here = place;"
+try OtherFrames $m "down.inverse().position(below)" "down.rotation.apply_inverse(below)"
+try OtherFrames $m "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way(from, to, date, earth, &[]));" "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way::<StaticTransform>(to, from, date, earth, &[]).inverse());"
+try OtherFrames $m "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way::<FullTransform>(from, to, date, earth, &[]).into());" "[[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way::<StaticTransform>(from, to, date, earth, &[]).into());"
+try OtherFrames $m "self.frame == self.laws && (!matches!" "(!matches!"
+try OtherFrames $m "return self.constant::<StaticTransform>(*q, date).rotation;" "return self.back(*q, self.still(date).rotation);"
+try OtherFrames $m "return Transform::from(self.constant::<FullTransform>(*q, date)).spin.rotation;" "return self.back(*q, self.whole(date).spin.rotation);"
+try OtherFrames $m 'if !self.has_orbits() { return Some("an orbit needs an inertial frame"); }' ""
+try OtherFrames $m "_ => self.is_inertial(self.laws)," "_ => true,"
+try OtherFrames $m "let end = |n: Node|" "let end = |_: Node| Tree::GCRF; let _unused = |n: Node|"
+m=src/propagation/mod.rs
+try OtherFrames $m "if work.near.0 != Some(date)" "if work.near.0.is_none()"
+try OtherFrames $m "[up, up.inverse()]" "[up, seen.to_ground(date, spin)]"
+try OtherFrames $m "(down.rotation, down.translation + p)" "(down.rotation, p)"
+try OtherFrames $m "|seen| seen.body(body, date));" "|_| ephemeris.position(body, moment));"
+try OtherFrames $m "Some(seen) => seen.body(body, date) }" "Some(_) => ephemeris.position(body, Moment::new(date)) }"
+try OtherFrames $m "[down.position(p), seen.on_ground(Body::Sun, date, ground.spin)]" "[down.position(p), down.position(sun)]"
+try OtherFrames $m "|center| seen.on_ground(center, date, spin))" "|center| spin.rotation.apply(seen.body(center, date)))"
+try OtherFrames $m "self.seen.is_some() && sun.norm() < 2.0 * sunlight::SUN_RADIUS" "sun.norm() < 0.0"
+try OtherFrames src/atmosphere/mod.rs "}.inverse().position(p);" "}.rotation.apply_inverse(p);"
+try OtherFrames src/atmosphere/mod.rs "back.position_velocity(there, Vector3::ZERO).1 - v" "back.spin.position_velocity(there, Vector3::ZERO).1 - v"
+try OtherFrames src/forces/mod.rs "|seen| seen.on_ground(Body::Sun, s.date, self.spin));" "|_| self.spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(s.date))));"
 unset CASES
 exit $missed

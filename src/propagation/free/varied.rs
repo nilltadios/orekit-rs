@@ -11,18 +11,18 @@ use std::array::from_fn;
 
 impl Seen<'_> {
     /// Whether Orekit's derivatives are known here. It goes by a position in the wrong frame for laws that point to the ground from another one (F233).
-    pub(crate) fn differentiable(&self, law: &Attitude) -> bool { self.same() || !matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
+    pub(crate) fn differentiable(&self, law: &Attitude) -> bool { self.same(law) || !matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
 
     /// Whether Orekit cannot differentiate a law there, though it finds the attitude: axes towards the east exactly above a pole.
     pub(crate) fn over_pole(&self, law: &Attitude, p: Vector3) -> bool {
-        p.x == 0.0 && p.y == 0.0 && self.same() && matches!(law, Attitude::Local(l, _) if matches!(l.axes, Axes::Enu | Axes::Ned))
+        p.x == 0.0 && p.y == 0.0 && self.same(law) && matches!(law, Attitude::Local(l, _) if matches!(l.axes, Axes::Enu | Axes::Ned))
     }
 
     /// See [`pointing::turning`].
     pub(crate) fn varied<const N: usize>(&self, law: &Attitude, date: Epoch, p: Vector3, v: Vector3, to_earth: Rotation, moving: bool) -> [Gradient<N>; 4] {
         match law {
-            Attitude::Centre(earth) if self.same() && !moving => pointing::centre_unturned(earth, p, v, to_earth),
-            _ if self.same() => pointing::attitude(law, p, v, to_earth, moving),
+            Attitude::Centre(earth) if self.same(law) && !moving => pointing::centre_unturned(earth, p, v, to_earth),
+            _ if self.same(law) => pointing::attitude(law, p, v, to_earth, moving),
             Attitude::Local(axes, offset) => {
                 let (t, first) = self.to_laws(date, moving);
                 let (p, v) = position_velocity(&t, Triple::variables(0, p), Triple::variables(3, v));

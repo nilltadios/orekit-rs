@@ -81,7 +81,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 60;
+pub const ABI_VERSION: i32 = 85;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -422,7 +422,12 @@ pub struct Settings<'a> {
     elements: i32,
     /// The less common forces on every satellite of the batch, see `ffi::forces`; none if `forces_length` is 0.
     forces: *const i64, forces_length: usize,
+    /// Null for states in GCRF around the Earth.
+    place: Option<&'a tree::Place<'a>>,
 }
+
+/// As `SETTINGS` in RustPropagation.java.
+const _: () = assert!(size_of::<Settings>() == 136);
 
 // what it points to is only read
 unsafe impl Sync for Settings<'_> {}
@@ -472,7 +477,8 @@ impl<'a> Shared<'a> {
                 (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
             drag: self.atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|
                 Drag { atmosphere, earth: &ctx.earth, ellipsoid, area: job.drag_area, coefficient: job.drag_coefficient }),
-            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), more: None, maneuvers, seen: None }
+            tides: set.tides.map(|t| t.with(&ctx.earth, set.ephemeris)), more: None, maneuvers,
+            from_earth: set.place.and_then(tree::Place::from_earth), seen: set.place.map(tree::Place::seen) }
     }
 }
 
@@ -487,7 +493,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
         unsafe { (slice::from_raw_parts(epochs, dates), slice::from_raw_parts_mut(out, n * dates)) }
     };
     let Some(more) = (unsafe { forces::read(ctx, set, n) }) else { return -4 };
-    if derivatives.is_some() && more.iter().any(|m| !m.differentiable()) { return -5; }
+    if derivatives.is_some() && (set.place.is_some() || more.iter().any(|m| !m.differentiable())) { return -5; }
     let Some(shared) = Shared::new(ctx, set, jobs, &more) else {
         out.fill([f64::NAN; 7]);
         for j in jobs { j.state = [f64::NAN; 7]; }

@@ -22,6 +22,8 @@ pub enum Failure {
     NoDerivatives,
     /// A manoeuvre in the attitude of the satellite, which no laws give.
     NoAttitude,
+    /// A frame in which Orekit does not propagate, or that something here cannot be used in; says why.
+    Frame(&'static str),
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
 }

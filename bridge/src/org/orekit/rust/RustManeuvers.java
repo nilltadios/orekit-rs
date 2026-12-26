@@ -15,7 +15,7 @@ import static java.lang.foreign.ValueLayout.*;
 /** Propagation with manoeuvres, in GCRF: the counterpart of ConstantThrustManeuver and ImpulseManeuver. */
 public final class RustManeuvers {
     private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_attitude", FunctionDescriptor.of(JAVA_INT,
-        ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+        ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     static final int SIZE = 144;
     private static final List<LOFType> AXES = List.of(LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED);
 
@@ -131,14 +131,23 @@ public final class RustManeuvers {
 
     /** Rotations from GCRF to the satellite for states in GCRF; radius and flattening are those of the Earth. */
     public static Rotation[] attitudes(RustContext c, Law law, double radius, double flattening, List<AbsoluteDate> dates, List<PVCoordinates> states) {
+        return attitudes(c, null, false, law, radius, flattening, dates, states);
+    }
+
+    /**
+     * The same from the frame of a place for states given there.
+     * @param withRate as Orekit rounds them when it computes the rate too
+     */
+    public static Rotation[] attitudes(RustContext c, RustPlace place, boolean withRate, Law law, double radius, double flattening, List<AbsoluteDate> dates, List<PVCoordinates> states) {
         int n = dates.size();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment s = arena.allocate(48L * n, 8), out = arena.allocate(32L * n, 8);
             for (int i = 0; i < n; i++) MemorySegment.copy(PropagationParity.values(states.get(i)), 0, s, JAVA_DOUBLE, 48L * i, 6);
             Rotation q = law.rotation;
-            int status = (int) ATTITUDE.invokeExact(c.handle, law.id, arena.allocateFrom(JAVA_DOUBLE, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()), radius, flattening,
+            MemorySegment there = place == null ? MemorySegment.NULL : place.handle;
+            int status = (int) ATTITUDE.invokeExact(c.handle, there, withRate ? 1 : 0, law.id, arena.allocateFrom(JAVA_DOUBLE, q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()), radius, flattening,
                 (long) n, RustTles.epochs(arena, dates), s, out);
-            if (status != 0) throw new IllegalArgumentException("unknown attitude");
+            if (status != 0) throw new IllegalArgumentException(status == 2 ? "this law does not fit its frame" : "unknown attitude");
             Rotation[] r = new Rotation[n];
             for (int i = 0; i < n; i++) {
                 double[] v = out.asSlice(32L * i, 32).toArray(JAVA_DOUBLE);

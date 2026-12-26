@@ -1,108 +1,279 @@
-//! How a spacecraft without an orbit is oriented: attitude laws that refer to another frame than that of the motion.
+//! The frame of a propagation, if it is not GCRF around the Earth: how forces, attitude laws and detectors find their way from there.
+//!
+//! Orekit's changes between the same two frames differ in their last digits by their kind, their direction and the way through the tree, so
+//! there is one function here for each way that Orekit goes. `docs/PORTING.md` lists them.
 use crate::attitude::{central, pointing, towards_moving, Attitude};
-use crate::bodies::{Body, BodyFrame, Detail, Ephemeris, Moment};
-use crate::events::Frame;
+use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
+use crate::ccsds::Motion;
 use crate::ellipsoid::Geodetic;
-use crate::frames::{between, Chain, FullTransform, Spin, StaticTransform, Transform};
+use crate::events;
+use crate::forces::{Force, Place};
+use crate::frames::{between, Chain, Frame, FullTransform, Level, Spin, StaticTransform, Transform, Tree};
 use crate::math::{Convention, Rotation, Vector3};
+use crate::propagation::Forces;
 use crate::time::Epoch;
 
-/// The frame of a motion and the inertial one in which attitude laws are given.
+/// The frame of a motion, the inertial one in which attitude laws are given and the one that is fixed to the central body.
 #[derive(Clone, Copy)]
-pub struct Seen<'a> { pub(super) ephemeris: &'a Ephemeris, pub(super) frame: BodyFrame, pub(super) laws: BodyFrame }
+pub struct Seen<'a> { world: World<'a>, frame: Node, laws: Node, ground: Node }
 
-/// The frames of bodies, and the one of a spacecraft with constant axes, which hangs below that of the laws.
-#[derive(Clone, Copy, PartialEq)]
-enum Node { Body(BodyFrame), Spacecraft }
+/// The frames that there are.
+#[derive(Clone, Copy)]
+enum World<'a> { Bodies(&'a Ephemeris), Tree(&'a Tree<'a>, Option<Known<'a>>) }
 
-impl Seen<'_> {
-    /// The frame of the motion, for detectors.
-    pub(crate) fn own(&self) -> Frame { if self.frame == BodyFrame::GCRF { Frame::Gcrf } else { Frame::Of(self.frame) } }
+/// An ephemeris with the frames of a tree that it needs: along ICRF at the barycentres of the Earth and the Moon and of the solar system, and the
+/// one that turns with the Moon.
+#[derive(Clone, Copy)]
+struct Known<'a> { ephemeris: &'a Ephemeris, earth_moon: Frame, solar_system: Frame, moon: Frame }
 
-    /// Position of a body in the frame of the motion.
-    pub(crate) fn body(&self, body: Body, date: Epoch) -> Vector3 { self.ephemeris.position_in(body.into(), self.frame, Moment::new(date)) }
+/// A frame of the world, or one that hangs there for a propagation alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Node {
+    Body(BodyFrame), Tree(Frame),
+    /// Fixed to the Earth and right below GCRF.
+    Earth,
+    /// See [`Leaf`].
+    Leaf(usize),
+}
 
-    /// The same with its rate, for frames along the axes of ICRF.
-    pub(crate) fn body_varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
-        self.ephemeris.varied_in(body.into(), self.frame, at)
+/// A frame below another one that is of use only once.
+type Leaf = (Node, StaticTransform);
+
+/// The frames of a tree that matter to a propagation. To find them can add some to the tree, which after that only has to be asked.
+#[derive(Clone, Copy)]
+pub struct Places<'a> { frame: Frame, laws: Frame, ground: Option<Frame>, known: Option<Known<'a>> }
+
+impl<'a> Places<'a> {
+    /// For states in `frame`, where attitude laws are given too. Without an ephemeris there are no other bodies.
+    pub fn new(tree: &mut Tree<'a>, frame: Frame, ephemeris: Option<&'a Ephemeris>) -> Self {
+        let known = ephemeris.map(|ephemeris| {
+            let [earth_moon, solar_system, moon] = [(Center::EarthMoon, BodyAxes::Icrf), (Center::SolarSystem, BodyAxes::Icrf), (Center::Moon, BodyAxes::Fixed)].map(|(c, a)| tree.body(ephemeris, BodyFrame::new(c, a)));
+            Known { ephemeris, earth_moon, solar_system, moon }
+        });
+        Self { frame, laws: frame, ground: None, known }
+    }
+    /// The frame in which attitude laws are given.
+    pub fn with_laws(self, laws: Frame) -> Self { Self { laws, ..self } }
+    /// The frame that is fixed to the central body. If there is none, it is that of the Earth, right below GCRF and turned by the data that each force has.
+    pub fn around(self, ground: Frame) -> Self { Self { ground: Some(ground), ..self } }
+}
+
+impl<'a> Seen<'a> {
+    /// Among the frames of bodies, near the Earth or without a central body.
+    pub(super) fn of_bodies(ephemeris: &'a Ephemeris, frame: BodyFrame, laws: BodyFrame) -> Self {
+        Self { world: World::Bodies(ephemeris), frame: Node::Body(frame), laws: Node::Body(laws), ground: Node::Earth }
     }
 
-    /// Whether the motion is in this frame.
-    pub(crate) fn within(&self, frame: BodyFrame) -> bool { self.frame == frame }
+    /// Among the frames of a tree.
+    pub fn among(tree: &'a Tree<'a>, places: Places<'a>) -> Self {
+        Self { world: World::Tree(tree, places.known), frame: Node::Tree(places.frame), laws: Node::Tree(places.laws), ground: places.ground.map_or(Node::Earth, Node::Tree) }
+    }
+}
 
-    /// From the frame of the motion to another one.
-    pub(crate) fn to(&self, frame: BodyFrame, date: Epoch) -> StaticTransform { self.ephemeris.static_transform(self.frame, frame, Moment::new(date)) }
+impl Seen<'_> {
+    fn is_inertial(&self, node: Node) -> bool {
+        match (node, self.world) {
+            (Node::Body(f), _) => f.is_inertial(),
+            (Node::Tree(f), World::Tree(tree, _)) => tree.is_inertial(f),
+            _ => false,
+        }
+    }
+    /// Whether there can be an orbit in the frame of the motion.
+    pub fn has_orbits(&self) -> bool { self.is_inertial(self.frame) }
+    /// Whether it is among the frames of a tree.
+    pub(crate) fn in_tree(&self) -> bool { matches!(self.world, World::Tree(..)) }
+    /// Whether what is fixed to the ground turns by the orientation of the Earth that a force has.
+    pub(crate) fn needs_earth(&self) -> bool { self.ground == Node::Earth }
 
-    /// Whether a law can be used with these frames.
-    pub(crate) fn fits(&self, law: &Attitude) -> bool {
-        match law {
-            Attitude::Fixed(_) => true,
-            Attitude::Local(..) => self.laws.is_inertial(),
-            Attitude::Nadir(_) | Attitude::Centre(_) => self.laws == BodyFrame::GCRF,
+    /// The frame of the motion, for detectors.
+    pub(crate) fn own(&self) -> events::Frame {
+        match self.frame { Node::Body(BodyFrame::GCRF) => events::Frame::Gcrf, Node::Body(f) => events::Frame::Of(f), Node::Tree(f) => events::Frame::Tree(f), _ => events::Frame::Own }
+    }
+
+    fn gcrf(&self) -> Node { match self.world { World::Bodies(_) => Node::Body(BodyFrame::GCRF), World::Tree(..) => Node::Tree(Tree::GCRF) } }
+
+    /// The change between two frames. `earth` leads from GCRF to the Earth-fixed axes, if the way goes there.
+    fn way<T: Level>(&self, from: Node, to: Node, date: Epoch, earth: Spin, leaves: &[Leaf]) -> T {
+        let above = |n: Node| match (n, self.world) {
+            (Node::Body(f), _) => f.parent().map(Node::Body),
+            (Node::Tree(f), World::Tree(tree, _)) => tree.parent(f).map(Node::Tree),
+            (Node::Tree(_), _) => None,
+            (Node::Earth, _) => Some(self.gcrf()),
+            (Node::Leaf(i), _) => Some(leaves[i].0),
+        };
+        let other = |n: Node| match n { Node::Leaf(i) => T::from(leaves[i].1.into()), _ => T::from(FullTransform { turn: Motion::uniform(earth.rotation, earth.rate), ..FullTransform::IDENTITY }) };
+        match self.world {
+            World::Bodies(ephemeris) => {
+                let at = Moment::new(date);
+                between(from, to, above, |n| if let Node::Body(f) = n { T::step(ephemeris, f, at) } else { other(n) })
+            }
+            World::Tree(tree, _) => {
+                if let (Node::Tree(a), Node::Tree(b)) = (from, to) { return tree.transform(a, b, date); }
+                let end = |n: Node| { let mut n = n; loop { match n { Node::Tree(f) => return f, _ => n = above(n).unwrap_or(self.gcrf()) } } };
+                let step = tree.steps::<T>(end(from), end(to), date);
+                between(from, to, above, |n| if let Node::Tree(f) = n { step(f) } else { other(n) })
+            }
         }
     }
 
-    /// Whether the laws need no other frames, so that they can be used as if the motion was in GCRF.
-    pub(super) fn same(&self) -> bool { self.frame == self.laws }
-
-    /// To the frame of the laws. Orekit composes accelerations too, and rounds velocities in another way without them.
-    fn whole(&self, at: Moment) -> Transform { self.ephemeris.full_transform(self.frame, self.laws, at).into() }
-
-    /// To the frame of the laws, and the rotation there as it comes with its rate or alone.
-    pub(super) fn to_laws(self, date: Epoch, with_rate: bool) -> (Transform, Rotation) {
-        let whole = self.whole(Moment::new(date));
-        (whole, if with_rate { whole.spin.rotation } else { self.ephemeris.static_transform(self.frame, self.laws, Moment::new(date)).rotation })
-    }
-
-    /// To constant axes. Orekit puts the changes of frame together in the order of the tree.
-    fn constant<T: Detail>(&self, q: Rotation, at: Moment) -> T {
-        let parent = |n: Node| match n { Node::Body(f) => f.parent().map(Node::Body), Node::Spacecraft => Some(Node::Body(self.laws)) };
-        between(Node::Body(self.frame), Node::Spacecraft, parent, |n| match n {
-            Node::Body(f) => T::step(self.ephemeris, f, at),
-            Node::Spacecraft => FullTransform::from(StaticTransform { translation: Vector3::ZERO, rotation: q }).into(),
+    /// Where Orekit knows a center: a frame along ICRF, and position, velocity and acceleration there.
+    fn whereabouts(&self, center: Center, date: Epoch) -> Option<(Node, [Vector3; 3])> {
+        let at = Moment::new(date);
+        Some(match self.world {
+            World::Bodies(ephemeris) => { let (parent, state) = ephemeris.known(center, at); (Node::Body(BodyFrame::new(parent, BodyAxes::Icrf)), state) }
+            World::Tree(_, known) => {
+                let known = known?;
+                let (parent, state) = known.ephemeris.known(center, at);
+                (Node::Tree(match parent { Center::EarthMoon => known.earth_moon, Center::SolarSystem => known.solar_system, _ => Tree::GCRF }), state)
+            }
         })
     }
 
+    /// Position of a center in some frame (`getPosition`); not a number without an ephemeris.
+    fn position(&self, center: Center, to: Node, date: Epoch, earth: Spin, leaves: &[Leaf]) -> Vector3 {
+        self.whereabouts(center, date).map_or(Vector3::new(f64::NAN, f64::NAN, f64::NAN), |(from, state)| self.way::<StaticTransform>(from, to, date, earth, leaves).position(state[0]))
+    }
+
+    /// Position of a body in the frame of the motion.
+    pub(crate) fn body(&self, body: impl Into<Center>, date: Epoch) -> Vector3 { self.position(body.into(), self.frame, date, Spin::IDENTITY, &[]) }
+
+    /// The same with its rate, for frames of bodies along the axes of ICRF.
+    pub(crate) fn body_varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
+        match (self.world, self.frame) { (World::Bodies(ephemeris), Node::Body(frame)) => ephemeris.varied_in(body.into(), frame, at), _ => (Vector3::new(f64::NAN, f64::NAN, f64::NAN), Vector3::ZERO) }
+    }
+
+    /// Whether the motion is in this frame.
+    pub(crate) fn within(&self, frame: BodyFrame) -> bool { self.frame == Node::Body(frame) }
+
+    /// From the frame of the motion to GCRF.
+    pub(crate) fn to_gcrf(&self, date: Epoch) -> StaticTransform { self.way(self.frame, self.gcrf(), date, Spin::IDENTITY, &[]) }
+
+    /// From the frame of the motion to the one that is fixed to the central body.
+    pub(crate) fn to_ground(&self, date: Epoch, earth: Spin) -> StaticTransform { self.way(self.frame, self.ground, date, earth, &[]) }
+    /// The way back.
+    pub(crate) fn from_ground<T: Level>(&self, date: Epoch, earth: Spin) -> T { self.way(self.ground, self.frame, date, earth, &[]) }
+    /// Position of a center in the frame that is fixed to the central body.
+    pub(crate) fn on_ground(&self, body: impl Into<Center>, date: Epoch, earth: Spin) -> Vector3 { self.position(body.into(), self.ground, date, earth, &[]) }
+
+    /// The frame of something that hides the Sun. For a sphere Orekit hangs one below the first inertial frame at or above the one that is fixed to the central body.
+    fn shape(&self, place: Place, date: Epoch, earth: Spin) -> (Option<Node>, Leaf) {
+        let none = (self.gcrf(), StaticTransform::IDENTITY);
+        match (place, self.world) {
+            (Place::Earth, _) => (Some(self.ground), none),
+            (Place::Moon, World::Bodies(_)) => (Some(Node::Body(BodyFrame::new(Center::Moon, BodyAxes::Fixed))), none),
+            (Place::Moon, World::Tree(_, known)) => (known.map(|k| Node::Tree(k.moon)), none),
+            (Place::At(body), _) => {
+                let mut above = self.ground;
+                while !self.is_inertial(above) { above = match (above, self.world) { (Node::Tree(f), World::Tree(tree, _)) => tree.parent(f).map_or(self.gcrf(), Node::Tree), _ => self.gcrf() }; }
+                (None, (above, StaticTransform { translation: -self.position(body.into(), above, date, earth, &[]), rotation: Rotation::IDENTITY }))
+            }
+        }
+    }
+
+    /// From the frame of the motion to that of something that hides the Sun.
+    pub(crate) fn to_shape(&self, place: Place, date: Epoch, earth: Spin) -> StaticTransform {
+        let (node, leaf) = self.shape(place, date, earth);
+        self.way(self.frame, node.unwrap_or(Node::Leaf(0)), date, earth, &[leaf])
+    }
+    /// Position of a body in such a frame.
+    pub(crate) fn by_shape(&self, body: Body, place: Place, date: Epoch, earth: Spin) -> Vector3 {
+        let (node, leaf) = self.shape(place, date, earth);
+        self.position(body.into(), node.unwrap_or(Node::Leaf(0)), date, earth, &[leaf])
+    }
+    /// Position of the origin of one such frame in another.
+    pub(crate) fn between_shapes(&self, [from, to]: [Place; 2], date: Epoch, earth: Spin) -> Vector3 {
+        let ((a, first), (b, second)) = (self.shape(from, date, earth), self.shape(to, date, earth));
+        self.way::<StaticTransform>(a.unwrap_or(Node::Leaf(0)), b.unwrap_or(Node::Leaf(1)), date, earth, &[first, second]).position(Vector3::ZERO)
+    }
+
+    /// Whether a law can be used with these frames.
+    pub(crate) fn fits(&self, law: &Attitude) -> bool {
+        match (law, self.world) {
+            (Attitude::Fixed(_), _) => true,
+            (Attitude::Nadir(_) | Attitude::Centre(_), World::Bodies(_)) => self.laws == self.gcrf(),
+            _ => self.is_inertial(self.laws),
+        }
+    }
+    /// Whether the law is also known together with its rate: for the point right below that needs changes of frame with derivatives, which only the way from GCRF to the Earth has.
+    pub(crate) fn fits_with_rate(&self, law: &Attitude) -> bool { self.fits(law) && (!matches!(law, Attitude::Nadir(_)) || self.laws == self.gcrf() && self.ground == Node::Earth) }
+
+    /// Why an orbit cannot be propagated here with these forces, if it cannot; Orekit refuses most of that too.
+    pub(crate) fn refuses(&self, forces: &Forces, watched: bool) -> Option<&'static str> {
+        if !self.has_orbits() { return Some("an orbit needs an inertial frame"); }
+        if watched { return Some("events are known in GCRF only"); }
+        if forces.more.is_some_and(|m| m.guidance.is_some()) { return Some("laws that follow each other are known in GCRF only"); }
+        let burns = forces.maneuvers.iter().flat_map(|m| m.burns.iter().filter_map(|b| Some((b.attitude.as_ref()?, false))));
+        let impulses = forces.maneuvers.iter().flat_map(|m| m.impulses.iter().filter_map(|i| Some((i.attitude.as_ref()?, i.own))));
+        let more = forces.more.iter().flat_map(|m| m.forces.iter().filter_map(Force::law).chain([&m.scene.attitude])).map(|law| (law, false));
+        let fits = |(law, with_rate): (&Attitude, bool)| if with_rate { self.fits_with_rate(law) } else { self.fits(law) };
+        (!burns.chain(impulses).chain(more).all(fits)).then_some("the attitudes do not fit their frame")
+    }
+
+    /// Whether a law needs no other frames, so that it can be used as if the motion was in GCRF.
+    pub(super) fn same(&self, law: &Attitude) -> bool {
+        self.frame == self.laws && (!matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) || self.ground == Node::Earth && self.frame == self.gcrf())
+    }
+
+    /// To the frame of the laws. Orekit composes accelerations too, and rounds velocities in another way without them.
+    fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>(self.frame, self.laws, date, Spin::IDENTITY, &[]).into() }
+    fn still(&self, date: Epoch) -> StaticTransform { self.way(self.frame, self.laws, date, Spin::IDENTITY, &[]) }
+
+    /// To the frame of the laws, and the rotation there as it comes with its rate or alone.
+    pub(super) fn to_laws(self, date: Epoch, with_rate: bool) -> (Transform, Rotation) {
+        let whole = self.whole(date);
+        (whole, if with_rate { whole.spin.rotation } else { self.still(date).rotation })
+    }
+
+    /// To constant axes, whose frame hangs below that of the laws.
+    fn constant<T: Level>(&self, q: Rotation, date: Epoch) -> T {
+        self.way(self.frame, Node::Leaf(0), date, Spin::IDENTITY, &[(self.laws, StaticTransform { translation: Vector3::ZERO, rotation: q })])
+    }
+
+    /// The state as the laws see it: as it is in their own frame.
+    fn followed(&self, change: &Transform, p: Vector3, v: Vector3) -> (Vector3, Vector3) { if self.frame == self.laws { (p, v) } else { change.position_velocity(p, v) } }
+    /// An attitude that is given in the frame of the laws, in that of the motion.
+    fn back(&self, q: Rotation, change: Rotation) -> Rotation { if self.frame == self.laws { q } else { q.compose(change, Convention::VectorOperator) } }
+
     /// Rotation from the frame of the motion to the spacecraft at a state. `to_earth` leads from GCRF to the Earth-fixed frame.
     pub(crate) fn rotation(&self, law: &Attitude, date: Epoch, p: Vector3, v: Vector3, to_earth: impl FnOnce() -> Rotation) -> Rotation {
-        if self.same() { return law.rotation(p, v, to_earth); }
-        let at = Moment::new(date);
-        if let Attitude::Fixed(q) = law { return self.constant::<StaticTransform>(*q, at).rotation; }
-        let change = self.ephemeris.static_transform(self.frame, self.laws, at);
-        let (place, v) = self.whole(at).position_velocity(p, v);
+        if self.same(law) { return law.rotation(p, v, to_earth); }
+        if let Attitude::Fixed(q) = law { return self.constant::<StaticTransform>(*q, date).rotation; }
+        let (change, whole) = (self.still(date), self.whole(date));
+        let (place, v) = self.followed(&whole, p, v);
+        let earth = || Spin { rotation: if self.needs_earth() { to_earth() } else { Rotation::IDENTITY }, rate: Vector3::ZERO };
         match law {
             Attitude::Fixed(q) => *q,
             Attitude::Local(axes, offset) => change.rotation.compose(axes.rotation(place, v), Convention::FrameTransform).compose(*offset, Convention::FrameTransform),
-            Attitude::Nadir(earth) => {
+            Attitude::Nadir(shape) => {
                 // the position alone comes from another change of frame than that with the velocity
-                let q = to_earth();
-                let below = earth.position(&Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(change.position(p))) });
-                pointing(q.apply_inverse(below), place, v).compose(change.rotation, Convention::VectorOperator)
+                let down: StaticTransform = self.way(self.laws, self.ground, date, earth(), &[]);
+                let here = if self.frame == self.laws { p } else { change.position(p) };
+                let below = shape.position(&Geodetic { altitude: 0.0, ..shape.geodetic(down.position(here)) });
+                self.back(pointing(down.inverse().position(below), place, v), change.rotation)
             }
-            Attitude::Centre(earth) => {
-                let q = to_earth();
-                let fixed = change.then(&StaticTransform { translation: Vector3::ZERO, rotation: q });
-                pointing(q.apply_inverse(central(earth, fixed.position(p))), place, v).compose(change.rotation, Convention::VectorOperator)
+            Attitude::Centre(shape) => {
+                let earth = earth();
+                let [down, up]: [StaticTransform; 2] = [[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way(from, to, date, earth, &[]));
+                self.back(pointing(up.position(central(shape, down.position(p))), place, v), change.rotation)
             }
         }
     }
 
     /// The same as Orekit computes it together with its rate. The first rotation to the Earth-fixed frame is as it comes with derivatives.
     pub(crate) fn rotation_with_rate(&self, law: &Attitude, date: Epoch, p: Vector3, v: Vector3, [to_earth, to_centre]: [&dyn Fn() -> Rotation; 2]) -> Rotation {
-        if self.same() { return law.rotation_with_rate(p, v, [to_earth, to_centre]); }
-        let at = Moment::new(date);
-        if let Attitude::Fixed(q) = law { return Transform::from(self.constant::<FullTransform>(*q, at)).spin.rotation; }
-        let change = self.whole(at);
-        let (place, v) = change.position_velocity(p, v);
+        if self.same(law) { return law.rotation_with_rate(p, v, [to_earth, to_centre]); }
+        if let Attitude::Fixed(q) = law { return Transform::from(self.constant::<FullTransform>(*q, date)).spin.rotation; }
+        let change = self.whole(date);
+        let (place, v) = self.followed(&change, p, v);
         let turn = change.spin.rotation;
         match law {
             Attitude::Fixed(q) => *q,
             Attitude::Local(axes, offset) => offset.compose(turn.compose(axes.rotation(place, v), Convention::FrameTransform), Convention::VectorOperator),
-            Attitude::Nadir(_) => law.rotation_with_rate(place, v, [to_earth, to_centre]).compose(turn, Convention::VectorOperator),
-            Attitude::Centre(earth) => {
-                let q = to_centre();
-                let fixed = change.then(&Spin { rotation: q, rate: Vector3::ZERO }.into());
-                towards_moving(q.apply_inverse(central(earth, fixed.position(p))), place, v).compose(turn, Convention::VectorOperator)
+            Attitude::Nadir(_) => self.back(law.rotation_with_rate(place, v, [to_earth, to_centre]), turn),
+            Attitude::Centre(shape) => {
+                let earth = Spin { rotation: if self.needs_earth() { to_centre() } else { Rotation::IDENTITY }, rate: Vector3::ZERO };
+                let [down, up]: [Transform; 2] = [[self.frame, self.ground], [self.ground, self.laws]].map(|[from, to]| self.way::<FullTransform>(from, to, date, earth, &[]).into());
+                self.back(towards_moving(up.position(central(shape, down.position(p))), place, v), turn)
             }
         }
     }

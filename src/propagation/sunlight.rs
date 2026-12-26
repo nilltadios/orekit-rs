@@ -22,6 +22,11 @@ const MARGIN: f64 = 1.0e-10;
 /// Sun, radius of the Sun.
 pub struct Angles<T = f64> { pub separation: T, pub earth: T, pub sun: T }
 
+impl Angles {
+    /// Where nothing hides the Sun.
+    pub(crate) const OPEN: Self = Self { separation: std::f64::consts::PI, earth: 0.0, sun: 0.0 };
+}
+
 impl Sunlight {
     /// Entering the umbra and the penumbra; the integration restarts at both, where the force has a corner.
     pub const EVENTS: [Event; 2] = [Event { max_check: 60.0, threshold: 1.0e-7, max_calls: 100, action: Action::ResetDerivatives }; 2];

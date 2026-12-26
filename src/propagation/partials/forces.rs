@@ -9,11 +9,9 @@ use crate::atmosphere::{msis::Seasons, Drag};
 use crate::attitude::Attitude;
 use crate::bodies::Body;
 use crate::forces::{Force, Ground, Satellite, Varied};
-use crate::frames::Spin;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::{vector::linear_combination, Rotation, Vector3};
-use crate::time::Epoch;
 use std::array::from_fn;
 
 /// What to do along with adding up the accelerations: nothing, or adding up their derivatives. The accelerations that
@@ -23,8 +21,11 @@ pub(crate) trait Along {
     fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
         q.apply_inverse(field.acceleration_with(cs, q.apply(p), work))
     }
-    fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
-        drag.acceleration(date, p, v, mass, spin, seasons)
+    fn drag(&mut self, drag: &Drag, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
+        match s.seen {
+            None => drag.acceleration(s.date, s.p, s.v, s.mass, &ground.spin, seasons),
+            Some(_) => { let (density, wind) = ground.air(&drag.atmosphere, &drag.ellipsoid, s, seasons); drag.pushed(density, wind, s.mass) }
+        }
     }
     /// `moving` gives the velocity of the body.
     fn third_body(&mut self, _p: Vector3, _body: Option<Body>, _at: Vector3, _gm: f64, _moving: impl FnOnce() -> Vector3) {}
@@ -129,7 +130,8 @@ impl Along for Partials<'_> {
         a
     }
 
-    fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
+    fn drag(&mut self, drag: &Drag, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
+        let (Satellite { date, p, v, mass, .. }, spin) = (*s, &ground.spin);
         let fixed = spin.position(p);
         let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin);
         let relative = air::wind(fixed, v, spin);

@@ -2,7 +2,7 @@
 mod seen;
 mod shooting;
 mod varied;
-pub use seen::Seen;
+pub use seen::{Places, Seen};
 pub use shooting::{Arc, Patch, Shooting};
 
 use super::partials::{Along, EpochVariation};
@@ -72,7 +72,7 @@ impl<'a> Free<'a> {
 
     /// Sets the frame in which attitude laws are given, which is GCRF at first. Local axes need an inertial one, and laws that look at the Earth need GCRF.
     pub fn set_laws(&mut self, laws: BodyFrame) -> Result<(), &'static str> {
-        let seen = Seen { ephemeris: self.ephemeris, frame: self.frame, laws };
+        let seen = Seen::of_bodies(self.ephemeris, self.frame, laws);
         let all = self.others.maneuvers.iter().flat_map(|m| m.burns.iter().map(|b| &b.attitude).chain(m.impulses.iter().map(|i| &i.attitude))).flatten();
         let more = self.others.more.iter().flat_map(|m| m.forces.iter().filter_map(Force::law).chain([&m.scene.attitude]));
         if !all.chain(more).all(|law| seen.fits(law)) { return Err("the attitudes do not fit their frame"); }

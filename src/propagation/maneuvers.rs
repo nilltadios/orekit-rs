@@ -1,6 +1,6 @@
 //! Manoeuvres: engines that burn between two dates, and instantaneous changes of velocity.
 use super::partials::Along;
-use super::{Action, Event, Forces, State, Variables, Work};
+use super::{Action, Event, Forces, Seen, State, Variables, Work};
 use crate::attitude::Attitude;
 use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
@@ -199,6 +199,18 @@ impl Work {
     pub(super) fn switched(&mut self, i: usize, date: Epoch, increasing: bool) {
         let firing = &mut self.firing[i];
         firing.change(date, increasing == firing.forward);
+    }
+}
+
+/// Rotation from the frame of a state to the satellite, computed together with its rate or alone.
+pub(crate) fn attitude_in(seen: Option<&Seen>, law: &Attitude, with_rate: bool, date: Epoch, [p, v]: [Vector3; 2], earth: &Earth) -> Rotation {
+    let still = || earth.gcrf_to_itrf(date, None).rotation;
+    let ways: [&dyn Fn() -> Rotation; 2] = [&|| earth.turning_to_itrf(false, date).now(), &still];
+    match (seen, with_rate) {
+        (None, false) => law.rotation(p, v, still),
+        (None, true) => law.rotation_with_rate(p, v, ways),
+        (Some(seen), false) => seen.rotation(law, date, p, v, still),
+        (Some(seen), true) => seen.rotation_with_rate(law, date, p, v, ways),
     }
 }
 

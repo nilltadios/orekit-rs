@@ -180,7 +180,7 @@ impl Motion<'_, '_> {
                 Source::Sunlight(k) => self.forces.edge(k, &s, &mut self.work),
                 Source::More(more, i, k) => {
                     let force = &more.forces[i];
-                    force.edge(k, &s, &Ground { earth: more.scene.earth, spin: self.forces.spin_for(more, force.turns(), date, &mut self.work) })
+                    force.edge(k, &s, &Ground::plain(more.scene.earth, self.forces.spin_for(more, force.turns(), date, &mut self.work)))
                 }
                 _ => None,
             }?;
@@ -256,7 +256,7 @@ impl Forces<'_> {
     }
 
     /// Whether Orekit's derivatives are known here.
-    fn differentiable(&self) -> bool { self.more.is_none_or(More::differentiable) }
+    fn differentiable(&self) -> bool { self.more.is_none_or(More::differentiable) && !self.seen.is_some_and(|seen| seen.in_tree()) }
 }
 
 /// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.

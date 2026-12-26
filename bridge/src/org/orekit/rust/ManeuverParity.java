@@ -44,8 +44,10 @@ public final class ManeuverParity {
 
     static double[] values(Rotation q) { return new double[] {q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()}; }
 
-    static LofOffset local(LOFType type, SplittableRandom r) {
-        return r.nextInt(3) == 0 ? new LofOffset(GCRF, type) : new LofOffset(GCRF, type, RotationOrder.values()[r.nextInt(12)], r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3);
+    static LofOffset local(LOFType type, SplittableRandom r) { return local(type, r, GCRF); }
+
+    static LofOffset local(LOFType type, SplittableRandom r, Frame laws) {
+        return r.nextInt(3) == 0 ? new LofOffset(laws, type) : new LofOffset(laws, type, RotationOrder.values()[r.nextInt(12)], r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3, r.nextDouble() * 6 - 3);
     }
 
     static Vector3D vector(SplittableRandom r) {
@@ -114,9 +116,14 @@ public final class ManeuverParity {
 
     /** Up to four burns and three impulses, in the direction of the propagation. */
     /** The law of a manoeuvre, which is that of the satellite without one of its own; {@code common} is null if that is not simple. */
-    static Law law(AttitudeProvider own, AttitudeProvider common) { return own == null && common == null ? Law.SATELLITE : Law.of(own == null ? common : own); }
+    static Law law(AttitudeProvider own, AttitudeProvider common, Frame laws) { return own == null && common == null ? Law.SATELLITE : Law.of(own == null ? common : own, laws); }
 
     static List<Both> draw(SplittableRandom r, int i, AbsoluteDate start, double length, AttitudeProvider common, OneAxisEllipsoid earth, double period, int most) {
+        return draw(r, i, start, length, common, earth, period, most, GCRF, GCRF);
+    }
+
+    /** The same for an orbit in any frame, with attitude laws that are given in another one. */
+    static List<Both> draw(SplittableRandom r, int i, AbsoluteDate start, double length, AttitudeProvider common, OneAxisEllipsoid earth, double period, int most, Frame frame, Frame laws) {
         List<Both> all = new ArrayList<>();
         AbsoluteDate last = null;
         int burns = i % 5 == 4 ? 0 : 1 + r.nextInt(4), impulses = i % 5 == 4 ? 1 + r.nextInt(3) : r.nextInt(4) == 0 ? 1 + r.nextInt(2) : 0;
@@ -132,9 +139,9 @@ public final class ManeuverParity {
             boolean negative = place.equals("negative duration");
             if (negative) { from = to; duration = -duration; }
             Vector3D direction = vector(r);
-            AttitudeProvider override = override(r, common, earth);
+            AttitudeProvider override = override(r, earth, laws);
             var cost = r.nextInt(3) > 0 ? Control3DVectorCostType.TWO_NORM : Control3DVectorCostType.values()[r.nextInt(4)];
-            all.add(new Both(Maneuver.burn(from, duration, thrust, isp, direction, law(override, common), cost),
+            all.add(new Both(Maneuver.burn(from, duration, thrust, isp, direction, law(override, common, laws), cost),
                 new ConstantThrustManeuver(from, duration, override, new BasicConstantThrustPropulsionModel(thrust, isp, direction, cost, "burn " + k)), null));
         }
         for (int k = 0; k < impulses; k++) {
@@ -142,28 +149,30 @@ public final class ManeuverParity {
             if (impulse == null || r.nextInt(3) == 0) impulse = switch (r.nextInt(8)) { case 0 -> start; case 1, 2 -> start.shiftedBy(length); default -> start.shiftedBy(r.nextDouble() * length); };
             Vector3D change = vector(r).scalarMultiply(Math.pow(10, 3 * r.nextDouble() - 1));
             double isp = 200 + 200 * r.nextDouble(), threshold = 1e-13 * period;
-            AttitudeProvider override = override(r, common, earth);
-            Law law = law(override, common);
+            AttitudeProvider override = override(r, earth, laws);
+            Law law = law(override, common, laws);
             var cost = r.nextInt(3) > 0 ? Control3DVectorCostType.TWO_NORM : Control3DVectorCostType.values()[r.nextInt(4)];
             Crossing crossing = Crossing.values()[r.nextInt(3)];
             EventHandler handler = switch (crossing) { case ALL -> new StopOnEvent(); case INCREASING -> new StopOnIncreasing(); case DECREASING -> new StopOnDecreasing(); };
             var settings = new EventDetectionSettings(period / 5, threshold, 100);
             int kind = i % 5 == 4 ? r.nextInt(3) : 0;
             if (kind > 0) change = change.scalarMultiply(0.1);
-            EventDetector trigger = kind == 0 ? new DateDetector(impulse) : kind == 1 ? new NodeDetector(settings, handler, GCRF) : new ApsideDetector(settings, handler);
-            all.add(new Both(kind == 0 ? Maneuver.impulse(impulse, change, isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, period / 5, threshold, change, isp, law, cost)
-                : Maneuver.atApsides(crossing, period / 5, threshold, change, isp, law, cost), null, new ImpulseManeuver(trigger, override, limited(change, most), isp, cost)));
+            EventDetector trigger = kind == 0 ? new DateDetector(impulse) : kind == 1 ? new NodeDetector(settings, handler, frame) : new ApsideDetector(settings, handler);
+            boolean own = override == null && common != null;
+            Maneuver rust = kind == 0 ? Maneuver.impulse(impulse, change, isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, period / 5, threshold, change, isp, law, cost)
+                : Maneuver.atApsides(crossing, period / 5, threshold, change, isp, law, cost);
+            all.add(new Both(own ? rust.inOwnAttitude() : rust, null, new ImpulseManeuver(trigger, override, limited(change, most), isp, cost)));
         }
         return all;
     }
 
     /** The law of one manoeuvre, or null to follow the law of the propagator. */
-    static AttitudeProvider override(SplittableRandom r, AttitudeProvider common, OneAxisEllipsoid earth) {
+    static AttitudeProvider override(SplittableRandom r, OneAxisEllipsoid earth, Frame laws) {
         return switch (r.nextInt(6)) {
-            case 0 -> new FrameAlignedProvider(GCRF);
-            case 1 -> local(LOFType.values()[r.nextInt(LOFType.values().length)], r);
-            case 2 -> new NadirPointing(GCRF, earth);
-            case 3 -> new BodyCenterPointing(GCRF, earth);
+            case 0 -> new FrameAlignedProvider(laws);
+            case 1 -> local(LOFType.values()[r.nextInt(LOFType.values().length)], r, laws);
+            case 2 -> new NadirPointing(laws, earth);
+            case 3 -> new BodyCenterPointing(laws, earth);
             default -> null;
         };
     }

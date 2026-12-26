@@ -19,18 +19,18 @@ pub use small::{Changed, SmallImpulse};
 pub use spans::Spans;
 pub(crate) use spans::corners;
 
-use crate::atmosphere::{msis::Seasons, wind, Atmosphere};
+use crate::atmosphere::{msis::Seasons, wind, wind_through, Atmosphere};
 use crate::attitude::{Attitude, Guidance};
 use crate::bodies::{Body, BodyAxes, BodyFrame, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
-use crate::frames::{Earth, Spin};
+use crate::frames::{Earth, Spin, StaticTransform, Transform};
 use crate::math::{Rotation, Vector3};
 use crate::propagation::{Action, Event, Parameter, Seen};
 use crate::time::Epoch;
 use std::sync::Arc;
 
-/// A satellite at one date, in GCRF or, with `seen`, in the frame of its motion without a central body. `attitude` leads from there to its own axes, if a force needs it.
+/// A satellite at one date, in GCRF or, with `seen`, in the frame of its motion. `attitude` leads from there to its own axes, if a force needs it.
 #[derive(Clone, Copy)]
 pub struct Satellite<'a> { pub date: Epoch, pub p: Vector3, pub v: Vector3, pub mass: f64, pub attitude: Rotation, pub seen: Option<&'a Seen<'a>> }
 
@@ -127,7 +127,35 @@ impl<'a> More<'a> {
 
 /// The Earth at the date of a satellite, only as a force needs it.
 pub(crate) struct Ground<'a> { pub earth: &'a Earth, /// From GCRF to Earth-fixed.
-    pub spin: Spin }
+    pub spin: Spin,
+    /// The same if the satellite is in another frame.
+    pub near: Near }
+
+/// Changes between the frame of a satellite and the one that is fixed to the central body, if a force asked for them at this date. In GCRF there are none.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Near {
+    /// To the central body.
+    pub down: Option<StaticTransform>,
+    /// Back from there, for vectors, and its inverse, for positions.
+    pub up: Option<[StaticTransform; 2]>,
+    /// The way back with its rate.
+    pub moving: Option<Transform>,
+}
+
+impl Ground<'_> {
+    /// Without another frame than GCRF.
+    pub fn plain(earth: &Earth, spin: Spin) -> Ground<'_> { Ground { earth, spin, near: Near::default() } }
+    fn down(&self) -> StaticTransform { self.near.down.unwrap_or(StaticTransform { translation: Vector3::ZERO, rotation: self.spin.rotation }) }
+    /// Density of the air at a satellite, and its velocity past it.
+    pub fn air(&self, atmosphere: &Atmosphere, ellipsoid: &Ellipsoid, s: &Satellite, seasons: &mut Seasons) -> (f64, Vector3) {
+        let p = self.down().position(s.p);
+        let sun = |ephemeris: &Ephemeris| s.seen.map_or_else(|| self.spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(s.date))), |seen| seen.on_ground(Body::Sun, s.date, self.spin));
+        let wind = self.near.moving.map_or_else(|| wind(p, s.v, &self.spin), |back| wind_through(&back, s.p, s.v));
+        (atmosphere.density_with(self.earth, ellipsoid, s.date, p, sun, seasons), wind)
+    }
+    /// The pole of the central body.
+    fn pole(&self) -> Vector3 { self.near.up.map_or_else(|| self.spin.rotation.apply_inverse(Vector3::PLUS_K), |[up, _]| up.rotation.apply(Vector3::PLUS_K)) }
+}
 
 impl Force<'_> {
     /// Whether it depends on the orientation of the Earth.
@@ -139,6 +167,11 @@ impl Force<'_> {
             Self::Engine(e) => e.attitude.as_ref().is_some_and(looks_down),
             _ => false,
         }
+    }
+
+    /// Which of the changes in [`Near`] it needs, in their order.
+    pub(crate) fn asks(&self) -> [bool; 3] {
+        match self { Self::LenseThirring { .. } => [false, true, false], Self::OnlyJ2 { .. } => [true, false, false], Self::Air { .. } => [true, false, true], _ => [false; 3] }
     }
 
     /// Whether it works in any frame, and not only around the Earth.
@@ -180,13 +213,13 @@ impl Force<'_> {
         }
     }
 
-    /// Acceleration in GCRF. `seasons` is kept between calls.
+    /// Acceleration in the frame of the satellite. `seasons` is kept between calls.
     pub(crate) fn acceleration(&self, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
         let earth = ground.spin.rotation;
         match self {
-            Self::LenseThirring { gm } => gravity::lense_thirring(*gm, s, earth),
+            Self::LenseThirring { gm } => gravity::lense_thirring(*gm, s, ground.pole()),
             Self::DeSitter { gm, ephemeris } => gravity::de_sitter(*gm, ephemeris, s),
-            Self::OnlyJ2 { gm, radius, j2 } => earth.apply_inverse(gravity::only_j2(earth.apply(s.p), *gm, *radius, *j2)),
+            Self::OnlyJ2 { gm, radius, j2 } => { let down = ground.down(); down.rotation.apply_inverse(gravity::only_j2(down.position(s.p), *gm, *radius, *j2)) }
             Self::Falling(ephemeris) => gravity::falling(ephemeris, s.date),
             Self::Light(l) => l.acceleration(s, earth),
             Self::Rediffused(r) => r.acceleration(s),
@@ -198,8 +231,8 @@ impl Force<'_> {
                 e.acceleration(s.date, s.mass, q)
             }
             Self::Air { atmosphere, ellipsoid, hull, .. } => {
-                let p = ground.spin.position(s.p);
-                hull.at(s.date).pushed(s, atmosphere.density(ground.earth, ellipsoid, s.date, p, &ground.spin, seasons), wind(p, s.v, &ground.spin))
+                let (density, wind) = ground.air(atmosphere, ellipsoid, s, seasons);
+                hull.at(s.date).pushed(s, density, wind)
             }
         }
     }

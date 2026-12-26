@@ -4,13 +4,14 @@
 use super::events::Watched;
 use super::partials::Derivatives;
 use super::{propagate_batch, Context, Job, Settings};
+use super::tree::Place;
 use crate::attitude::Attitude;
 use crate::lof::{Axes, Lof};
 
 const AXES: [Axes; 8] = [Axes::Tnw, Axes::Qsw, Axes::LvlhCcsds, Axes::Vnc, Axes::Eqw, Axes::Ntw, Axes::Enu, Axes::Ned];
 use crate::ellipsoid::Ellipsoid;
 use crate::math::{Rotation, Vector3};
-use crate::propagation::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
+use crate::propagation::{attitude_in, Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 use crate::time::Epoch;
 use std::slice;
 
@@ -101,17 +102,20 @@ fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> 
     Some(())
 }
 
-/// Attitudes (q0 to q3) for `n` states in GCRF. Returns 1 for an unknown attitude.
+/// Attitudes (q0 to q3) for `n` states in GCRF or, if `place` is not null, in its frame. Returns 1 for an unknown attitude, and 2 for one that does not fit
+/// there. If `with_rate` is not 0, they are rounded as Orekit does when it computes the rate too.
 /// # Safety
 /// `rotation` must point to 4 doubles, `epochs` to `n` dates, `states` to `6n` doubles and `out` to `4n`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_attitude(ctx: &Context, id: i32, rotation: *const [f64; 4], radius: f64, flattening: f64, n: usize,
+pub unsafe extern "C" fn orekit_rs_attitude(ctx: &Context, place: Option<&Place>, with_rate: i32, id: i32, rotation: *const [f64; 4], radius: f64, flattening: f64, n: usize,
     epochs: *const Epoch, states: *const [f64; 6], out: *mut Rotation) -> i32 {
     let Some(attitude) = attitude(id, unsafe { &*rotation }, Ellipsoid { radius, flattening }) else { return 1 };
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n)) };
+    let seen = place.map(Place::seen);
+    if seen.is_some_and(|seen| if with_rate != 0 { !seen.fits_with_rate(&attitude) } else { !seen.fits(&attitude) }) { return 2; }
     for ((&d, s), o) in epochs.iter().zip(states).zip(out) {
-        *o = attitude.rotation(Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5]), || ctx.earth.gcrf_to_itrf(d, None).rotation);
+        *o = attitude_in(seen.as_ref(), &attitude, with_rate != 0, d, [Vector3::new(s[0], s[1], s[2]), Vector3::new(s[3], s[4], s[5])], &ctx.earth);
     }
     0
 }

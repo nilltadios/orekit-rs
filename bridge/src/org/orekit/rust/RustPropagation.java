@@ -10,14 +10,14 @@ import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** Numerical propagation of many satellites (Dormand-Prince 8(5,3), in GCRF). */
+/** Numerical propagation of many satellites (Dormand-Prince 8(5,3), in GCRF or, with a {@link RustPlace}, in other frames). */
 public final class RustPropagation {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE_MANEUVERS = Native.bind("orekit_rs_propagate_maneuvers", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     static final int JOB = 32 + 25 * 8;
-    static final int SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4 + 16;
+    static final int SETTINGS = 9 * 8 + 4 * 4 + 8 + 4 * 4 + 16 + 8;
 
     /**
      * What all satellites have in common.
@@ -35,10 +35,11 @@ public final class RustPropagation {
      * @param elements the jobs and results hold these variables instead of Cartesian states; see {@link #pack}
      * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
      * @param forces the less common ones on each job, or none at all
+     * @param place the frame of the states, or null for GCRF around the Earth
      */
     public record Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
         double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides,
-        OrbitParamsType variables, PositionAngleType angle, boolean elements, List<RustForces.More> forces) {
+        OrbitParamsType variables, PositionAngleType angle, boolean elements, List<RustForces.More> forces, RustPlace place) {
         public Settings {
             if (tides != null && tides.solid && ephemeris == null) throw new IllegalArgumentException("solid tides need an ephemeris");
         }
@@ -46,7 +47,7 @@ public final class RustPropagation {
         /** Cartesian integration. */
         public Settings(RustGravity gravity, RustEphemeris ephemeris, Set<RustEphemeris.Body> bodies, boolean relativity, RustWeather weather, double bulge, double mu,
             double radius, double flattening, double minStep, double maxStep, boolean fast, int threads, RustTides tides) {
-            this(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, false, List.of());
+            this(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, false, List.of(), null);
         }
 
         /** Cartesian integration without tides. */
@@ -57,12 +58,17 @@ public final class RustPropagation {
 
         /** The same forces, integrating other variables. */
         public Settings integrating(OrbitParamsType variables, PositionAngleType angle, boolean elements) {
-            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces);
+            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces, place);
         }
 
         /** The same with less common forces, those of each job. */
         public Settings with(List<RustForces.More> forces) {
-            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces);
+            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces, place);
+        }
+
+        /** The same for states in another frame than GCRF, or null for that. */
+        public Settings in(RustPlace place) {
+            return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces, place);
         }
 
         /** Gravity field only. */
@@ -152,6 +158,7 @@ public final class RustPropagation {
         long[] code = set.forces.isEmpty() ? new long[0] : RustEvents.code(set.forces.toArray());
         t.set(ADDRESS, 112, arena.allocateFrom(JAVA_LONG, code));
         t.set(JAVA_LONG, 120, code.length);
+        t.set(ADDRESS, 128, set.place == null ? MemorySegment.NULL : set.place.handle);
         return t;
     }
 

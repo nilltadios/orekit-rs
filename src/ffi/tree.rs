@@ -11,7 +11,7 @@ use crate::ground::{Station, Tracking};
 use crate::lof::Lof;
 use crate::math::Vector3;
 use crate::orbits::Orbit;
-use crate::propagation::Variables;
+use crate::propagation::{Places, Seen, Variables};
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::fmt::Display;
@@ -42,6 +42,33 @@ impl Provider for Coasting {
 }
 
 pub(super) unsafe fn text<'a>(p: *const u8, n: usize) -> &'a str { std::str::from_utf8(unsafe { slice::from_raw_parts(p, n) }).unwrap_or("?") }
+
+/// Where states are propagated: in which frame of a tree, and which others matter there.
+pub struct Place<'a> { tree: &'a Growing, places: Places<'a>, from_earth: Option<f64> }
+
+impl<'a> Place<'a> {
+    pub(super) fn seen(&self) -> Seen<'_> { Seen::among(&self.tree.tree, self.places) }
+    pub(super) fn from_earth(&self) -> Option<f64> { self.from_earth }
+}
+
+/// Makes a place for propagations from frames of a tree: that of the states, that in which attitude laws are given, and the one that is fixed to the
+/// central body, or -1 for the Earth with the data of the context. `ephemeris` may be null. `from_earth` is the gravitational coefficient of the Earth if it attracts
+/// the satellites without being the central body, and not positive otherwise.
+/// # Safety
+/// The tree and the ephemeris must outlive the place, and no frames may be added while it is used.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_place_new(tree: *mut Growing, ephemeris: Option<&'static Ephemeris>, frame: i32, laws: i32, ground: i32, from_earth: f64) -> *mut Place<'static> {
+    let growing = unsafe { &mut *tree };
+    let [frame, laws] = [frame, laws].map(|i| growing.frames[i as usize]);
+    let places = Places::new(&mut growing.tree, frame, ephemeris).with_laws(laws);
+    let places = match usize::try_from(ground) { Ok(i) => places.around(growing.frames[i]), Err(_) => places };
+    Box::into_raw(Box::new(Place { tree: unsafe { &*tree }, places, from_earth: (from_earth > 0.0).then_some(from_earth) }))
+}
+
+/// # Safety
+/// `place` must come from `orekit_rs_place_new` and not be used afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_place_free(place: *mut Place) { drop(unsafe { Box::from_raw(place) }); }
 
 /// A tree with GCRF only, with the leap seconds of a context.
 #[unsafe(no_mangle)]

@@ -124,6 +124,9 @@ impl Ephemeris {
         self.raw::<3>(body, at).map(|u| u.scale(k))
     }
 
+    /// The frame along ICRF below which Orekit knows a point, and its position, velocity and acceleration there.
+    pub(crate) fn known(&self, center: Center, at: Moment) -> (Center, [Vector3; 3]) { (center.parent(), self.leg(center, at)) }
+
     /// Gravitational coefficient (m^3/s^2) of what a frame is centered on; for the solar system that of the Sun and all planets.
     pub fn gm_of(&self, center: Center) -> f64 {
         match center {

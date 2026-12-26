@@ -111,6 +111,8 @@ pub enum Frame {
     Moon,
     /// Of any body or two bodies.
     Of(BodyFrame),
+    /// Any frame of the tree in which a satellite is propagated.
+    Tree(crate::frames::Frame),
 }
 
 impl Frame {
