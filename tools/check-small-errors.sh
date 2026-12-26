@@ -6927,11 +6927,11 @@ try FieldIonosphere $m "content * field_slant(elevation, LAYER, height) *" "cont
 try FieldIonosphere $m "let base = earth.lowest_between(moving.plain(), fixed)?;
         let back" "let base = earth.lowest_between(fixed, moving.plain())?;
         let back"
-try FieldIonosphere $m "[back.position(moving), back.position_fixed(fixed)]" "[back.position(moving), back.position(Triple::fixed(fixed))]"
+try FieldIonosphere $m "[back.position(moving), back.position_fixed(fixed)]" "[back.position(moving), Triple::fixed(back.plain().position(fixed))]"
 try FieldIonosphere $m "if !passes[i] { return Some(T::ZERO); }" ""
 try FieldIonosphere $m "Some(delay(0)? + delay(1)?)" "delay(0)"
 try FieldIonosphere $m "content * 40.3e16 / (frequency * frequency)" "content * (40.3e16 / (frequency * frequency))"
-try FieldIonosphere $m "return T::from(f64::NAN);" "return T::ZERO;"
+try FieldIonosphere $m "if self.degree.max(self.order) >= SIZE { return T::from(f64::NAN); }" "if self.degree.max(self.order) >= SIZE - 1 { return T::from(f64::NAN); }"
 try FieldIonosphere $m "(point.altitude + RADIUS) / (RADIUS + self.height)" "(point.altitude + RADIUS) / T::from(RADIUS + self.height)"
 try FieldIonosphere $m "pi * 0.5 - elevation - Real::asin(ratio * Scalar::cos(elevation))" "pi * 0.5 - (elevation + Real::asin(ratio * Scalar::cos(elevation)))"
 try FieldIonosphere $m "sl * cp + cl * sp * ca" "sl * cp + cl * (sp * ca)"
