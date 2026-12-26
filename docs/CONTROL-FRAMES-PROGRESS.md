@@ -1,6 +1,6 @@
 # Optimal control in other frames
 
-Steps 1 and 2 are implemented. The full OtherFramesParity regression run is in progress. Everything else below passed. Multiple shooting and general Field interfaces are outside the requested work.
+Steps 1 and 2 are complete and verified on control-frames. Multiple shooting and general Field interfaces are outside the requested work.
 
 ## Starting point
 
@@ -28,5 +28,10 @@ The release build passed, as did all 242 Rust tests (233 library, 5 integration 
 | FreeMotionParity | 16 | 22,400 states (65 refused), 640 paths and 640 searches without Kepler |
 | ThreeBodyParity | 8 | Existing comparisons |
 | PropagationParity | 13 | Existing comparisons |
+| OtherFramesParity | 11 | 10,454 propagations and 950,128 values, including 928 propagations refused on both sides |
+
+The existing OtherFramesParity comparison excluded six cases. Two had impulses that did not end, three had event functions that stayed zero (F272), and one exceeded 3,000 Orekit steps. No exclusions were added.
+
+Of the 1,280 frame paths, 356 were refused. Of the corresponding searches, 182 converged, 390 were refused and 708 returned an unconverged candidate. The 640 free-motion paths included 225 refusals. Of the corresponding searches, 87 converged, 249 were refused and 304 returned an unconverged candidate.
 
 Each path also checks three samples. Each search checks the start and end states, convergence, iteration count and refusal. A non-converged search returns the last candidate evaluated (F159). The fixed-step builders reject non-inertial frames (NEW-1). The two adaptive builders accept them with inertial forces.
