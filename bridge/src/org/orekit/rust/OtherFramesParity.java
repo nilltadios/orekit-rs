@@ -34,13 +34,16 @@ import org.orekit.utils.*;
 
 /**
  * Compares numerical propagation in other frames than GCRF with Orekit, bit for bit: the frames are those of {@link FrameTreeParity}, which Orekit builds itself, and
- * own ones below them. Arguments: number of propagations of each part or 0 for the usual ones, a number for other random cases, and only these parts, separated by commas. With -Dcase=7 only that one.
+ * own ones below them. Arguments: number of propagations of each part or 0 for the usual ones, a number for other random cases, and only these parts, separated by commas,
+ * and for those with events only these kinds of detectors, with - for a space. With -Dcase=7 only that one.
  */
 public final class OtherFramesParity {
     static final double RADIUS = Constants.WGS84_EARTH_EQUATORIAL_RADIUS, FLATTENING = Constants.WGS84_EARTH_FLATTENING;
     static final int SAMPLES = 8, ONE = Integer.getInteger("case", -1), MOST = 200;
     static final IERSConventions IERS = IERSConventions.IERS_2010;
     static long failures, series;
+    /** Kinds of detectors to draw from; all if there are none. */
+    static List<String> only = List.of();
 
     /** What all cases share. */
     static final class Setting implements AutoCloseable {
@@ -462,7 +465,7 @@ public final class OtherFramesParity {
             var satellite = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o), null, at.among);
             var motion = r.nextInt(3) == 0 ? EventParity.Motion.TLE : EventParity.Motion.KEPLER;
             var others = Stream.generate(() -> EventParity.satellite(r, motion, null, start)).limit(1 + r.nextInt(2)).toList();
-            List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !List.of("position angle", "later or earlier", "magnetic field").contains(k) && EventParity.allowed(satellite, k)).toList();
+            List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !List.of("position angle", "later or earlier", "magnetic field").contains(k) && EventParity.allowed(satellite, k) && (only.isEmpty() || only.contains(k.replace(' ', '-')))).toList();
             List<EventParity.Asked> asked = new ArrayList<>();
             do asked.add(EventParity.asked(r, satellite, others, start, end, asked.isEmpty() ? kinds.get(i / s.earths.size() % kinds.size()) : any(r, kinds))); while (r.nextInt(5) < 2);
             OrbitParamsType set = any(r, SETS);
@@ -613,7 +616,7 @@ public final class OtherFramesParity {
 
             var satellite = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(o), here, at.among);
             var others = Stream.generate(() -> EventParity.satellite(r, EventParity.Motion.KEPLER, null, start)).limit(1).toList();
-            List<String> kinds = EventParity.common().stream().filter(k -> !List.of("position angle", "later or earlier").contains(k) && EventParity.allowed(satellite, k)).toList();
+            List<String> kinds = EventParity.common().stream().filter(k -> !List.of("position angle", "later or earlier").contains(k) && EventParity.allowed(satellite, k) && (only.isEmpty() || only.contains(k.replace(' ', '-')))).toList();
             List<EventParity.Asked> asked = new ArrayList<>();
             if (r.nextInt(3) == 0) do asked.add(EventParity.asked(r, satellite, others, start, job.end(), any(r, kinds))); while (r.nextInt(5) < 2);
 
@@ -859,6 +862,7 @@ public final class OtherFramesParity {
     public static void main(String[] args) throws Exception {
         int asked = args.length > 0 ? Integer.parseInt(args[0]) : 0;
         if (args.length > 1) series = Long.parseLong(args[1]);
+        if (args.length > 3) only = List.of(args[3].split(","));
         List<String> wanted = args.length > 2 ? List.of(args[2].split(",")) : PARTS.stream().map(Part::name).toList();
         try (Setting s = new Setting(Setup.orekitData())) {
             for (Part p : PARTS) {

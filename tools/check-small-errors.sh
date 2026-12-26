@@ -5630,7 +5630,10 @@ try OtherFrames src/propagation/free/seen.rs "Some(self.way(Node::Tree(known.icr
 CASES="210 0 events"
 try OtherFrames src/events/scene.rs "seen.station(s, self.own, false, self.date, earth).unwrap_or_else(" "Some(crate::frames::Chain::inverse(&seen.station::<StaticTransform>(s, self.own, true, self.date, earth).unwrap())).unwrap_or_else("
 try OtherFrames src/events/scene.rs "seen.between::<StaticTransform>([self.own, to], self.date, earth).map_or_else(|| self.nowhere(), |t| t.position(self.here()))" "seen.between::<FullTransform>([self.own, to], self.date, earth).map_or_else(|| self.nowhere(), |t| Transform::from(t).position(self.here()))"
+# only one kind of detector wants velocities in another frame
+CASES="600 0 events beta-angle"
 try OtherFrames src/events/scene.rs "seen.between::<FullTransform>([self.own, to], self.date, earth).map_or_else(|| (self.nowhere(), NAN), |t| Transform::from(t).position_velocity(p, v))" "seen.between::<Transform>([self.own, to], self.date, earth).map_or_else(|| (self.nowhere(), NAN), |t| t.position_velocity(p, v))"
+CASES="210 0 events"
 try OtherFrames src/events/scene.rs "seen.from_ground::<StaticTransform>(self.date, earth).rotation.compose(" "seen.to_ground(self.date, earth).rotation.compose("
 try OtherFrames src/events/scene.rs "Object::Body(b) => seen.center((*b).into(), to, self.date, earth)," "Object::Body(b) => seen.center((*b).into(), self.own, self.date, earth),"
 try OtherFrames src/propagation/free/seen.rs "events::Frame::Itrf => self.ground," "events::Frame::Itrf => self.laws,"
