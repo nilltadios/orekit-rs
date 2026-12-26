@@ -189,21 +189,23 @@ pub struct Numerical<'t, 'l, T: Scalar> {
     /// Whether to store the steps, for [`Numerical::ephemeris`].
     pub stores: bool,
     stored: Option<Stored<T>>,
+    /// The date that the times of the last integration count from, and its frame, also if it failed at once and stored nothing (finding NEW-14).
+    origin: Option<(FieldEpoch<T>, Frame)>,
     /// Where the last propagation was to end.
     target: Option<FieldEpoch<T>>,
     /// Whether attitudes have no rate until the next slope is computed. Orekit leaves it so where it could not make a state that needs none (finding NEW-13).
     frozen: Cell<bool>,
 }
 
-/// The steps of the last propagation, and the date that its times count from.
-struct Stored<T> { steps: Vec<Stretch<T>>, reference: FieldEpoch<T>, forward: bool }
+/// The steps of the last propagation that made any, or began to.
+struct Stored<T> { steps: Vec<Stretch<T>>, forward: bool }
 
 impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     /// From a state on, with equinoctial elements for an orbit. Only the central body acts until there are forces.
     pub fn new(tree: &'t FieldTree<'t, T>, method: Method, law: impl FieldLaw<T> + 'l, initial: FieldState<T>) -> Self {
         let variables = initial.orbit().map(|_| Variables::Equinoctial(Anomaly::Eccentric));
         let model = Model { variables, forces: Vec::new(), equations: Vec::new(), mu: T::from(f64::NAN), centered: true };
-        Self { tree, common: Common::new(Arc::new(law), initial), model, method, most: None, goes_on: true, stores: false, stored: None, target: None, frozen: Cell::new(false) }
+        Self { tree, common: Common::new(Arc::new(law), initial), model, method, most: None, goes_on: true, stores: false, stored: None, origin: None, target: None, frozen: Cell::new(false) }
     }
 
     /// Which elements are integrated; none for position and velocity without an orbit.
@@ -247,7 +249,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     /// The motion of the last propagation, if its steps were stored, also as far as it came before a failure. Law, attraction and what is computed are those of now, so that nothing more may be
     /// integrated along since then.
     pub fn ephemeris(&self) -> Result<Analytical<'t, 'l, T, Integrated<'l, T>>, Error> {
-        let (Some(Stored { steps, reference, forward }), Some(target)) = (&self.stored, &self.target) else { return Err(Error::Steps) };
+        let (Some(Stored { steps, forward }), Some((reference, frame)), Some(target)) = (&self.stored, &self.origin, &self.target) else { return Err(Error::Steps) };
         let (Some(first), Some(last)) = (steps.first(), steps.last()) else { return Err(Error::Steps) };
         let (from, to) = (first.from.t, last.to.t);
         // equations that were added since then have no numbers in the steps, for which Orekit takes null (finding NEW-12)
@@ -257,7 +259,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         let names = self.names();
         let kept = self.common.first()?.extra.iter().filter(|(name, _)| !self.common.is_computed(name) && !names.contains(name)).map(|(name, thing)| (name.clone(), thing.clone())).collect();
         let formula = Integrated {
-            model: self.model.clone(), steps: Steps { steps: steps.clone(), forward: *forward, index: Cell::new(steps.len() - 1) }, frame: self.frame(), reference: *reference, start,
+            model: self.model.clone(), steps: Steps { steps: steps.clone(), forward: *forward, index: Cell::new(steps.len() - 1) }, frame: *frame, reference: *reference, start,
             span: if to.value() < from.value() { [end, start] } else { [start, end] }, law: self.common.law.clone(), spin: !self.frozen.get(), kept,
         };
         // only what is computed is used of this state
@@ -296,6 +298,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         let initial = self.common.first()?;
         let reference = initial.at();
         if reference == *target { return Ok(initial); }
+        self.origin = Some((reference, initial.frame()));
         if self.model.mu.value().is_nan() && let Some(orbit) = initial.orbit() { let mu = orbit.mu; self.model.set_mu(mu); }
         if initial.mass.value() <= 0.0 { return Err(Error::Mass(initial.mass.value())); }
         let y = self.model.numbers(&initial, false)?;
@@ -435,7 +438,7 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
         self.seen = vec![None; self.watched() + self.switches.len()];
         self.start(start, end)?;
         // the handler that stores comes last
-        if let Some(stored) = &mut self.stored { **stored = Some(Stored { steps: Vec::new(), reference: self.reference, forward: true }); }
+        if let Some(stored) = &mut self.stored { **stored = Some(Stored { steps: Vec::new(), forward: true }); }
         Ok(())
     }
 

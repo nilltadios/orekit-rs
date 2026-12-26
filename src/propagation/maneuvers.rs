@@ -116,7 +116,11 @@ impl Firing {
     pub(super) fn starting(start: Epoch, forward: bool, on: bool) -> Self { Self { forward, changes: if on { vec![(start, true)] } else { Vec::new() } } }
 
     /// Notes whether the engine burns after a date, in the direction of the propagation.
-    pub(super) fn change(&mut self, date: Epoch, on: bool) { self.changes.push((date, on)); }
+    /// If an event has moved the date, what was noted beyond this one stays, as in Orekit's `TimeSpanMap`.
+    pub(super) fn change(&mut self, date: Epoch, on: bool) {
+        let i = self.changes.partition_point(|c| if self.forward { c.0 < date } else { c.0 > date });
+        match self.changes.get_mut(i) { Some(c) if c.0 == date => c.1 = on, _ => self.changes.insert(i, (date, on)) }
+    }
 
     pub(super) fn on(&self, date: Epoch) -> bool {
         self.changes.iter().rev().find(|c| if self.forward { c.0 <= date } else { date < c.0 }).is_some_and(|c| c.1)
