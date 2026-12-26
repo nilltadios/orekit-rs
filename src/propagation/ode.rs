@@ -111,6 +111,14 @@ impl<const N: usize, P: Problem<N>> Stretch<'_, N, P> {
 }
 
 impl<const N: usize> Step<N> {
+    /// Whether what the error is controlled for has no number at the end of the step: the reference adds the slopes after the step with a weight of zero, which only shows if they are no
+    /// numbers. The rest may be without a number, as the derivatives of an engine without thrust.
+    #[inline(never)]
+    fn is_lost(&mut self, controlled: usize) -> bool {
+        for i in 0..N { if self.k[12..].iter().any(|k| !k[i].is_finite()) { self.y1[i] = f64::NAN; } }
+        self.y1[..controlled].iter().any(|y| y.is_nan())
+    }
+
     /// Computes what `at` needs.
     pub(crate) fn prepare(&mut self, problem: &mut impl Problem<N>) {
         for (s, row) in DENSE_A.iter().enumerate() {
@@ -306,10 +314,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
             }
-            // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
-            if every_point { for i in 0..N { if step.k[12..].iter().any(|k| !k[i].is_finite()) { step.y1[i] = f64::NAN; } } }
-            // what the error is not controlled for may be without a number, as the derivatives of an engine without thrust
-            let lost = step.y1[..P::CONTROLLED].iter().any(|y| y.is_nan());
+            let lost = every_point && step.is_lost(P::CONTROLLED);
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
