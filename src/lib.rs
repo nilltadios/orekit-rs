@@ -40,6 +40,8 @@ pub mod math;
 pub mod measurements;
 pub mod orbex;
 pub mod orbits;
+#[allow(dead_code)] // the same file as on main, where forces use the rest
+pub mod parameters;
 pub mod passes;
 pub mod propagation;
 pub mod propagator;
