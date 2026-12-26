@@ -135,7 +135,7 @@ public final class PropagatorEventParity {
             EventHandler handler = new EventHandler() {
                 private boolean forward;
                 // filters and impulses pass these on more than once
-                @Override public void init(SpacecraftState x, AbsoluteDate target, EventDetector d) { if (told[0]) return; told[0] = true; forward = target.isAfterOrEqualTo(x.getDate()); log.mark(5000 + k); log.state(x); log.date(target); }
+                @Override public void init(SpacecraftState x, AbsoluteDate target, EventDetector d) { if (told[0]) return; PropagatorParity.Script.numbers(x.getPosition()); told[0] = true; forward = target.isAfterOrEqualTo(x.getDate()); log.mark(5000 + k); log.state(x); log.date(target); }
                 @Override public void finish(SpacecraftState x, EventDetector d) { if (told[1]) return; told[1] = true; log.mark(7000 + k); log.state(x); }
                 @Override public Action eventOccurred(SpacecraftState x, EventDetector d, boolean increasing) {
                     log.mark(6000 + k); log.mark(increasing ? 1 : 0); log.mark(forward ? 1 : 0); log.state(x);
