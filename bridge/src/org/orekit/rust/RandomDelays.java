@@ -27,7 +27,7 @@ final class RandomDelays implements AutoCloseable {
             try { inner.pathDelay(sight, point, new double[0], date); return false; } catch (MathRuntimeException | ArrayIndexOutOfBoundsException e) { return true; }
         }
     }
-    private record Weather(PressureTemperatureHumidityProvider java, Air rust) { }
+    record Weather(PressureTemperatureHumidityProvider java, Air rust) { }
     private record Function(TroposphereMappingFunction java, Factors rust) { }
 
     private final TimeScale utc;
@@ -65,14 +65,18 @@ final class RandomDelays implements AutoCloseable {
         return new double[] {uniform(r, -100, 3000), uniform(r, 6e4, 1.05e5), uniform(r, 230, 315), r.nextInt(10) == 0 ? 0 : uniform(r, 0, 4000), uniform(r, 230, 300), uniform(r, 0.5, 4)};
     }
 
-    private Weather air(SplittableRandom r) {
+    static WaterVaporPressureProvider water(RustTroposphere.Humidity humidity) {
+        return switch (humidity) { case CIPM_2007 -> new CIPM2007(); case WANG_1988 -> new Wang1988(); case NBS_NRC -> new NbsNrcSteamTable(); };
+    }
+
+    Weather air(SplittableRandom r) {
         double[] w = weather(r);
         var constant = new PressureTemperatureHumidity(w[0], w[1], w[2], w[3], w[4], w[5]);
         int grid = r.nextInt(3);
         var humidity = RustTroposphere.Humidity.values()[r.nextInt(3)];
         return switch (r.nextInt(5)) {
             case 0 -> new Weather(new ConstantPressureTemperatureHumidityProvider(constant), new Constant(w));
-            case 1 -> new Weather(new HeightDependentPressureTemperatureHumidityConverter(switch (humidity) { case CIPM_2007 -> new CIPM2007(); case WANG_1988 -> new Wang1988(); case NBS_NRC -> new NbsNrcSteamTable(); }).getProvider(constant),
+            case 1 -> new Weather(new HeightDependentPressureTemperatureHumidityConverter(water(humidity)).getProvider(constant),
                 new Reduced(humidity, w));
             case 2 -> new Weather(new ITURP834WeatherParametersProvider(utc), new FromItu(itu));
             default -> new Weather(javaGrids.get(grid), new FromGrid(grids.get(grid)));

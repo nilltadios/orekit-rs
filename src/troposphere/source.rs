@@ -1,14 +1,30 @@
 //! Models of the delay together with what they need: weather, first coefficients of the Vienna functions and horizontal gradients, constant or by place and date.
 use super::{day_of_year, delays, slant, Delay, Gpt, Humidity, Itu, Mapping, MendesPavlis, Model, Site, Table, Weather, G};
+use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
 use crate::frames::dual::Timed;
-use crate::math::gradient::Real;
-use crate::time::{Epoch, Utc};
+use crate::math::gradient::{Gradient, Real};
+use crate::math::scalar::Scalar;
+use crate::time::{Epoch, FieldEpoch, Utc};
 use std::f64::consts::FRAC_PI_2;
 
 /// Where and when a signal arrives.
 #[derive(Clone, Copy, Debug)]
 pub struct Arrival<'a> { pub utc: &'a Utc, pub date: Epoch, pub point: Geodetic }
+
+/// The same with derivatives.
+#[derive(Clone, Copy, Debug)]
+pub struct FieldArrival<'a, T> { pub utc: &'a Utc, pub date: FieldEpoch<T>, pub point: FieldGeodetic<T> }
+
+/// Numbers without derivatives that are rounded as next to them.
+type Still = Gradient<0>;
+
+impl<'a> Arrival<'a> {
+    fn still(&self) -> FieldArrival<'a, Still> {
+        let Geodetic { latitude, longitude, altitude } = self.point;
+        FieldArrival { utc: self.utc, date: self.date.into(), point: FieldGeodetic { latitude: latitude.into(), longitude: longitude.into(), altitude: altitude.into() } }
+    }
+}
 
 /// Where weather comes from.
 #[derive(Clone, Copy, Debug)]
@@ -83,15 +99,17 @@ impl Air<'_> {
         }
     }
 
-    /// The same, rounded as Orekit does next to numbers with derivatives.
-    fn differentiable(&self, a: &Arrival) -> Weather {
-        match self {
-            Self::Constant(w) => *w,
-            Self::Reduced(w, humidity) => w.differentiable_at_altitude(a.point.altitude, *humidity),
-            Self::Gpt(grid) => grid.differentiable(a.utc, a.date, &a.point).weather,
-            Self::Itu(itu) => itu.differentiable_weather(a.utc, a.date, &a.point),
-        }
+    /// The same with derivatives, next to which Orekit rounds in another way. None where it fails: south of a grid, and above 99 degrees Celsius with the steam table.
+    pub fn field_at<T: Scalar>(&self, a: &FieldArrival<T>) -> Option<Weather<T>> {
+        Some(match self {
+            Self::Constant(w) => Weather::fixed(w),
+            Self::Reduced(w, humidity) => Weather::fixed(w).field_at_altitude(a.point.altitude, *humidity)?,
+            Self::Gpt(grid) => grid.nearby(a.utc, &a.date, &a.point)?.weather(),
+            Self::Itu(itu) => itu.field_weather(a.utc, &a.date, &a.point),
+        })
     }
+
+    fn differentiable(&self, a: &Arrival) -> Weather { self.field_at(&a.still()).map_or(Weather::NAN, |w| w.map(|x| x.v)) }
 }
 
 impl Factors<'_> {
@@ -110,10 +128,10 @@ impl Factors<'_> {
     fn with_derivatives(&self, a: &Arrival, elevation: G) -> [G; 2] {
         match self {
             Self::Function(mapping, coefficients) => {
-                let first = match coefficients { Coefficients::Constant(first) => *first, Coefficients::Gpt(grid) => grid.differentiable(a.utc, a.date, &a.point).a };
+                let first = match coefficients { Coefficients::Constant(first) => *first, Coefficients::Gpt(grid) => { let a = a.still(); grid.nearby(a.utc, &a.date, &a.point).map_or([f64::NAN; 2], |n| n.coefficients().map(|x| x.v)) } };
                 Site::differentiable(*mapping, a.point).factors_with_derivatives(elevation, day_of_year(a.utc, a.date), first)
             }
-            Self::Itu(itu) => itu.factors_with_derivatives(a.utc, a.date, &a.point, elevation),
+            Self::Itu(itu) => { let a = a.still(); itu.field_coefficients(a.utc, &a.date, &a.point).map(|x| <G as Real>::constant(x.v)).factors(elevation) }
             Self::MendesPavlis(air) => [MendesPavlis::mapping_with_derivatives(elevation.sin_cos().0, &a.point, air.differentiable(a).temperature); 2],
             Self::One => [<G as Real>::constant(1.0); 2],
         }
@@ -170,8 +188,8 @@ impl Zenith<'_> {
             Self::Of(Whole::Model(model, air)) => model.differentiable_zenith(&a.point, &air.differentiable(a)),
             Self::Of(Whole::Table(table)) => [table.differentiable_zenith(&a.point), 0.0],
             Self::Of(Whole::Constant(delay)) => delay.zenith,
-            Self::AskneNordius(air) => air.differentiable(a).differentiable_zenith_delay(),
-            Self::Itu(itu, air) => itu.differentiable_zenith(&a.point, &air.differentiable(a)),
+            Self::AskneNordius(air) => Weather::<Still>::fixed(&air.differentiable(a)).field_zenith_delay().map(|x| x.v),
+            Self::Itu(itu, air) => itu.field_zenith(&a.still().point, &Weather::fixed(&air.differentiable(a))).map(|x| x.v),
         }
     }
 }
@@ -196,7 +214,7 @@ impl Source<'_> {
         };
         let ([h, w], [zh, zw]) = (factors.with_derivatives(a, elevation), zenith.differentiable(a));
         let (h, w) = (h * zh, w * zw);
-        let Some(gradients) = gradients.at(|grid| grid.differentiable(a.utc, a.date, &a.point).gradients) else { return h + w };
+        let Some(gradients) = gradients.at(|grid| { let a = a.still(); grid.nearby(a.utc, &a.date, &a.point).and_then(|n| n.gradients()).map_or([f64::NAN; 4], |g| g.map(|x| x.v)) }) else { return h + w };
         let [dry, wet] = delays::tilt(gradients, azimuth, elevation);
         h + dry + (w + wet)
     }

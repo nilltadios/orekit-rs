@@ -11,7 +11,7 @@ use std::slice;
 /// Where weather comes from: `kind` 0 for constant `weather`, 1 for the same brought to the altitude of each place with `humidity` as for `orekit_rs_vapor_pressure`,
 /// 2 for a `source` from `orekit_rs_gpt_new` and 3 for one from `orekit_rs_itu_new`.
 #[repr(C)]
-pub struct GivenAir { kind: i32, humidity: i32, source: *const c_void, weather: Weather }
+pub struct GivenAir { kind: i32, pub(super) humidity: i32, source: *const c_void, weather: Weather }
 
 /// A mapping function, `kind` as for `orekit_rs_mapping`; the coefficients of the Vienna functions are `a`, or from a `source` of `orekit_rs_gpt_new` if there is one. Or 6 for the one of ITU-R P.834,
 /// whose files are the `source`, 7 for the one of Mendes and Pavlis with the temperature from `air`, and 8 for none, where all factors are 1.
@@ -29,7 +29,7 @@ pub struct GivenTroposphere {
 
 impl GivenAir {
     /// Constant weather is replaced by `weather`, if there is any.
-    unsafe fn air<'a>(&self, weather: Option<&Weather>) -> Option<Air<'a>> {
+    pub(super) unsafe fn air<'a>(&self, weather: Option<&Weather>) -> Option<Air<'a>> {
         let weather = *weather.unwrap_or(&self.weather);
         Some(match self.kind {
             0 => Air::Constant(weather),

@@ -58,6 +58,7 @@ public final class RustDelayModels {
     }
 
     static final int SIZE = 248;
+    static final long AIR_SIZE = 64;
     private static final int AIR = 88, FACTORS = 152;
 
     /** For the Rust side. */
@@ -86,7 +87,7 @@ public final class RustDelayModels {
         }
     }
 
-    private static void write(Air air, MemorySegment o) {
+    static void write(Air air, MemorySegment o) {
         double[] weather = {};
         switch (air) {
             case Constant c -> weather = c.weather;

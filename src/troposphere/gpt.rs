@@ -1,9 +1,12 @@
 //! Global pressure and temperature: GPT, and GPT2, GPT2w and GPT3 with their grids.
 use super::tables::PRESSURE_TEMPERATURE;
-use super::{bilinear, fields, legendre, number, over, Weather};
+use super::{bilinear, fields, legendre, number, Weather};
+use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
 use crate::math::fast::{cos, exp, normalize_angle, pow, rint, sin, sin_cos, to_radians, TWO_PI};
-use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_YEAR};
+use crate::math::scalar::Scalar;
+use crate::orbits::field::normalize_angle as field_normalize_angle;
+use crate::time::{Date, DateTime, Epoch, FieldEpoch, Scale, TimeOffset, Utc, JULIAN_YEAR};
 use std::f64::consts::PI;
 
 /// Pressure (Pa) and temperature (K) by the GPT model; `undulation` is the height of the geoid.
@@ -36,7 +39,7 @@ const LABELS: [&[&str]; 12] = [
     &["Gn_h:a0"], &["Ge_h:a0"], &["Gn_w:a0"], &["Ge_w:a0"],
 ];
 const P: usize = 0;
-const T: usize = 1;
+const TEMPERATURE: usize = 1;
 const Q: usize = 2;
 const DT: usize = 3;
 const AH: usize = 4;
@@ -47,21 +50,20 @@ const GRADIENTS: usize = 8;
 
 impl Seasonal { fn count(self) -> usize { match self { Self::Gpt2 => 6, Self::Gpt2w => 8, Self::Gpt3 => 12 } } }
 
-/// What the grids give at one place and date; NaN for what the version does not have.
+/// What the grids give at one place and date, of numbers that may have derivatives; NaN for what the version does not have.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
-pub struct Climate {
-    pub weather: Weather,
+pub struct Climate<T = f64> {
+    pub weather: Weather<T>,
     /// First coefficients of the Vienna mapping functions, hydrostatic and wet.
-    pub a: [f64; 2],
+    pub a: [T; 2],
     /// Gradients: north and east hydrostatic, north and east wet.
-    pub gradients: [f64; 4],
+    pub gradients: [T; 4],
 }
 
 impl Climate {
     pub const NAN: Self = Self {
-        weather: Weather { altitude: f64::NAN, pressure: f64::NAN, temperature: f64::NAN, vapor: f64::NAN, mean_temperature: f64::NAN, decrease: f64::NAN },
-        a: [f64::NAN; 2], gradients: [f64::NAN; 4],
+        weather: Weather::NAN, a: [f64::NAN; 2], gradients: [f64::NAN; 4],
     };
 }
 
@@ -123,12 +125,11 @@ impl Gpt {
         date.since(Scale::Utc(utc).to_epoch(&DateTime { date: Date { year: year - 1, month: 12, day: 31 }, hour: 0, minute: 0, second: TimeOffset::ZERO }))
     }
 
-    pub(super) fn has_gradients(&self) -> bool { GRADIENTS < self.version.count() }
+    pub(crate) fn has_gradients(&self) -> bool { GRADIENTS < self.version.count() }
 
-    /// `None` south of the first line of the grid, where Orekit fails.
-    fn cell(&self, point: &Geodetic) -> Option<Cell<'_>> {
-        let longitude = normalize_angle(point.longitude, self.nodes[0].longitude + PI);
-        let south = self.latitudes.below(point.latitude).min((self.latitudes.n - 2) as f64);
+    /// `None` south of the first line of the grid, where Orekit fails. The longitude is in the range of the grid.
+    fn cell(&self, latitude: f64, longitude: f64) -> Option<Cell<'_>> {
+        let south = self.latitudes.below(latitude).min((self.latitudes.n - 2) as f64);
         let west = self.longitudes.below(longitude);
         if !(south >= 0.0 && west >= 0.0 && west < self.longitudes.n as f64) { return None; }
         let (south, west) = (south as usize, west as usize);
@@ -136,12 +137,13 @@ impl Gpt {
         // in the order of `bilinear`, where x is the longitude
         let corners = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(i, j)| node(south + i, west + j));
         let x = [0, 1].map(|j| node(south, west + j).longitude + if west + j == self.longitudes.n { TWO_PI } else { 0.0 });
-        Some(Cell { corners, x, y: [corners[0].latitude, corners[1].latitude], longitude })
+        Some(Cell { corners, x, y: [corners[0].latitude, corners[1].latitude] })
     }
 
     /// All NaN south of the first line of the grid, where Orekit fails.
     pub fn at(&self, utc: &Utc, date: Epoch, point: &Geodetic) -> Climate {
-        let Some(Cell { corners, x, y, longitude }) = self.cell(point) else { return Climate::NAN };
+        let longitude = normalize_angle(point.longitude, self.nodes[0].longitude + PI);
+        let Some(Cell { corners, x, y }) = self.cell(point.latitude, longitude) else { return Climate::NAN };
         let angle = (self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI;
         let turns = [sin_cos(angle), sin_cos(2.0 * angle)];
         let count = self.version.count();
@@ -163,34 +165,97 @@ impl Gpt {
         }
     }
 
-    /// The same, rounded as Orekit does next to numbers with derivatives.
-    pub(super) fn differentiable(&self, utc: &Utc, date: Epoch, point: &Geodetic) -> Climate {
-        let Some(Cell { corners, x: [x0, x1], y: [y0, y1], longitude }) = self.cell(point) else { return Climate::NAN };
-        let angle = self.since_start(utc, date) * (2.0 * PI / JULIAN_YEAR);
-        let turns = [sin_cos(angle), sin_cos(angle * 2.0)];
-        let count = self.version.count();
-        let local = corners.map(|n| Local::differentiable(n, count, turns, point.altitude));
-        let (dx0, dx1, dy0, dy1) = (longitude - x0, longitude - x1, point.latitude - y0, point.latitude - y1);
-        let mean = |f: &dyn Fn(&Local) -> f64| {
-            let [z00, z01, z10, z11] = local.each_ref().map(f);
-            over((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1, (x1 - x0) * (y1 - y0))
-        };
-        let value = |k: usize| if k < count { mean(&|l| l.values[k]) } else { f64::NAN };
+    /// The grid around a place at a date with derivatives. None south of the first line of the grid, where Orekit fails.
+    pub(super) fn nearby<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, point: &FieldGeodetic<T>) -> Option<Nearby<'_, T>> {
+        let longitude = field_normalize_angle(point.longitude, T::from(self.nodes[0].longitude + PI));
+        let cell = self.cell(point.latitude.value(), longitude.value())?;
+        let angle = (date.shift + self.since_start(utc, date.date)) * (2.0 * PI / JULIAN_YEAR);
+        let turns = [angle, angle * 2.0].map(|a| a.sin_cos());
+        Some(Nearby { cell, count: self.version.count(), turns, point: FieldGeodetic { longitude, ..*point } })
+    }
 
-        let pressure = mean(&|l| l.decay * l.pressure);
-        let decrease = value(LAMBDA);
-        let vapor = if decrease.is_nan() { let q = value(Q) * 0.001; over(q * pressure, q * 0.378 + 0.622) } else { mean(&Local::differentiable_vapor) };
-        Climate {
-            weather: Weather { altitude: point.altitude, pressure: pressure * 100.0, temperature: mean(&Local::temperature), vapor: vapor * 100.0,
-                mean_temperature: value(TM), decrease },
-            a: [value(AH) * 0.001, value(AW) * 0.001],
-            gradients: std::array::from_fn(|i| value(GRADIENTS + i) * 0.00001),
-        }
+    /// See [`Self::at`]; Orekit rounds in another way next to numbers with derivatives. None south of the first line of the grid.
+    pub fn field_at<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, point: &FieldGeodetic<T>) -> Option<Climate<T>> {
+        let near = self.nearby(utc, date, point)?;
+        Some(Climate { weather: near.weather(), a: near.coefficients(), gradients: near.gradients().unwrap_or([T::from(f64::NAN); 4]) })
     }
 }
 
-/// The nodes around a place, the longitudes and latitudes between which it is, and its longitude in the range of the grid.
-struct Cell<'a> { corners: [&'a Node; 4], x: [f64; 2], y: [f64; 2], longitude: f64 }
+/// The four nodes around a place at one date, with derivatives.
+pub(super) struct Nearby<'a, T> {
+    cell: Cell<'a>, count: usize,
+    /// Sine and cosine of the angle for a year and for half a year.
+    turns: [(T, T); 2],
+    point: FieldGeodetic<T>,
+}
+
+impl<T: Scalar> Nearby<'_, T> {
+    fn mean(&self, z: [T; 4]) -> T {
+        let ([z00, z01, z10, z11], [x0, x1], [y0, y1]) = (z, self.cell.x, self.cell.y);
+        let (dx0, dx1) = (self.point.longitude - x0, self.point.longitude - x1);
+        let (dy0, dy1) = (self.point.latitude - y0, self.point.latitude - y1);
+        ((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / T::from((x1 - x0) * (y1 - y0))
+    }
+
+    fn at_node(&self, node: &Node, k: usize) -> T {
+        let ([(s1, c1), (s2, c2)], m) = (self.turns, &node.models[k]);
+        c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4] + m[0]
+    }
+
+    /// A quantity, if the version has it.
+    fn value(&self, k: usize) -> Option<T> { (k < self.count).then(|| self.mean(self.cell.corners.map(|n| self.at_node(n, k)))) }
+
+    pub fn weather(&self) -> Weather<T> {
+        let local = self.cell.corners.map(|n| FieldLocal::new(|k| self.at_node(n, k), n.undulation + n.height, self.point.altitude));
+        let pressure = self.mean(local.each_ref().map(|l| l.factor.exp() * l.pressure));
+        let decrease = self.value(LAMBDA);
+        let vapor = if decrease.is_some() {
+            let corners = self.cell.corners;
+            self.mean(std::array::from_fn(|i| local[i].vapor(self.at_node(corners[i], LAMBDA))))
+        } else {
+            let q = self.mean(self.cell.corners.map(|n| self.at_node(n, Q))) * 0.001;
+            q * pressure / (q * 0.378 + 0.622)
+        };
+        let none = T::from(f64::NAN);
+        Weather {
+            altitude: self.point.altitude, pressure: pressure * 100.0, temperature: self.mean(local.map(|l| l.temperature)), vapor: vapor * 100.0,
+            mean_temperature: self.value(TM).unwrap_or(none), decrease: decrease.unwrap_or(none),
+        }
+    }
+
+    /// First coefficients of the Vienna mapping functions, hydrostatic and wet, which all versions have.
+    pub fn coefficients(&self) -> [T; 2] { [AH, AW].map(|k| self.mean(self.cell.corners.map(|n| self.at_node(n, k))) * 0.001) }
+
+    /// Horizontal gradients, north and east hydrostatic, north and east wet.
+    pub fn gradients(&self) -> Option<[T; 4]> {
+        let [nh, eh, nw, ew] = std::array::from_fn(|i| self.value(GRADIENTS + i).map(|g| g * 0.00001));
+        Some([nh?, eh?, nw?, ew?])
+    }
+}
+
+/// Weather at a node of the grid at one date with derivatives, for one altitude.
+struct FieldLocal<T> {
+    /// Pressure at the node (hPa), the exponent by which it decays up to the altitude, and the temperature there.
+    pressure: T, factor: T, temperature: T,
+    /// Specific humidity.
+    humidity: T,
+}
+
+impl<T: Scalar> FieldLocal<T> {
+    fn new(model: impl Fn(usize) -> T, ground: f64, altitude: T) -> Self {
+        let height = altitude - ground;
+        let (temperature, humidity) = (model(TEMPERATURE), model(Q) * 0.001);
+        let factor = -height * (9.80665 * 28.965e-3 / 8.3143) / (temperature * (humidity * 0.6077 + 1.0));
+        Self { pressure: model(P) * 0.01, factor, temperature: temperature + model(DT) * 0.001 * height, humidity }
+    }
+
+    fn vapor(&self, decrease: T) -> T {
+        (self.factor * (decrease + 1.0)).exp() * (self.pressure * self.humidity / (self.humidity * 0.378 + 0.622))
+    }
+}
+
+/// The nodes around a place, and the longitudes and latitudes between which it is.
+struct Cell<'a> { corners: [&'a Node; 4], x: [f64; 2], y: [f64; 2] }
 
 /// A node of the grid at one date, for one altitude.
 struct Local {
@@ -207,31 +272,16 @@ impl Local {
         let mut values = [f64::NAN; LABELS.len()];
         for (v, m) in values.iter_mut().zip(&node.models).take(count) { *v = m[0] + m[1] * c1 + m[2] * s1 + m[3] * c2 + m[4] * s2; }
         let height = altitude - node.undulation - node.height;
-        let virtual_temperature = values[T] * (1.0 + 0.6077 * (values[Q] * 0.001));
+        let virtual_temperature = values[TEMPERATURE] * (1.0 + 0.6077 * (values[Q] * 0.001));
         let factor = -height * 9.80665 * 28.965e-3 / (8.3143 * virtual_temperature);
         Self { values, height, pressure: values[P] * 0.01, factor, decay: exp(factor) }
     }
 
-    /// The same, rounded as Orekit does next to numbers with derivatives.
-    fn differentiable(node: &Node, count: usize, [(s1, c1), (s2, c2)]: [(f64, f64); 2], altitude: f64) -> Self {
-        let mut values = [f64::NAN; LABELS.len()];
-        for (v, m) in values.iter_mut().zip(&node.models).take(count) { *v = c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4] + m[0]; }
-        let height = altitude - (node.undulation + node.height);
-        let virtual_temperature = values[T] * (values[Q] * 0.001 * 0.6077 + 1.0);
-        let factor = over(-height * (9.80665 * 28.965e-3 / 8.3143), virtual_temperature);
-        Self { values, height, pressure: values[P] * 0.01, factor, decay: exp(factor) }
-    }
-
-    fn temperature(&self) -> f64 { self.values[T] + self.values[DT] * 0.001 * self.height }
+    fn temperature(&self) -> f64 { self.values[TEMPERATURE] + self.values[DT] * 0.001 * self.height }
 
     fn vapor(&self) -> f64 {
         let q = self.values[Q] * 0.001;
         q * self.pressure / (0.622 + 0.378 * q) * exp(self.factor * (1.0 + self.values[LAMBDA]))
-    }
-
-    fn differentiable_vapor(&self) -> f64 {
-        let q = self.values[Q] * 0.001;
-        exp(self.factor * (self.values[LAMBDA] + 1.0)) * over(self.pressure * q, q * 0.378 + 0.622)
     }
 }
 

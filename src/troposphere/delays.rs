@@ -63,7 +63,7 @@ impl Model {
             }
             Self::ModifiedSaastamoinen => {
                 let h = h.clamp(0.0, 5000.0);
-                let w = w.differentiable_at_altitude(h, Humidity::Wang1988);
+                let w = reduced(w, h);
                 let z = zenith_angle();
                 let (inv_cos, tan) = (z.sin_cos().1.inverse(), z.tan());
                 inv_cos * (w.pressure * L0) + ((number(wet_zenith(w.temperature, w.vapor, L0)) - tan * modified_b(h) * tan * L0) * inv_cos + slant_correction(h, z))
@@ -82,7 +82,7 @@ impl Model {
         match self {
             Self::CanonicalSaastamoinen => [w.pressure * CANONICAL_L0, wet_zenith(w.temperature, w.vapor, CANONICAL_L0)],
             Self::ModifiedSaastamoinen => {
-                let w = w.differentiable_at_altitude(point.altitude.clamp(0.0, 5000.0), Humidity::Wang1988);
+                let w = reduced(w, point.altitude.clamp(0.0, 5000.0));
                 [w.pressure * L0, wet_zenith(w.temperature, w.vapor, L0)]
             }
             Self::MariniMurray(factor) => marini_murray_with_derivatives(*factor, Gradient::<0>::ONE, point, w).map(|d| d.v),
@@ -90,6 +90,11 @@ impl Model {
             Self::ModifiedHopfield => hopfield_layers_with_derivatives((Gradient::<0>::ZERO, Gradient::ONE), w).map(|d| d.v),
         }
     }
+}
+
+/// Weather at another altitude, rounded as next to numbers with derivatives.
+fn reduced(w: &Weather, h: f64) -> Weather {
+    Weather::<Gradient<0>>::fixed(w).field_at_altitude(h.into(), Humidity::Wang1988).map_or(Weather::NAN, |w| w.map(|x| x.v))
 }
 
 /// Wet delay at zenith of the Saastamoinen models, rounded as next to numbers with derivatives.

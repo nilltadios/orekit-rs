@@ -12,13 +12,14 @@ pub use delays::{slant, MendesPavlis, Model};
 pub use gpt::{pressure_temperature, Climate, Gpt, Seasonal};
 pub use itu::{Itu, GRIDS};
 pub use mapping::{Mapping, Site};
-pub use source::{Air, Arrival, Coefficients, Factors, Gradients, Source, Whole, Zenith, ZenithDelay};
+pub use source::{Air, Arrival, Coefficients, Factors, FieldArrival, Gradients, Source, Whole, Zenith, ZenithDelay};
 pub use tabulated::Table;
 pub use vienna::ViennaGrid;
 pub use weather::{Humidity, Weather};
 
 use crate::math::fast::{pow, powi};
 use crate::math::gradient::{Gradient, Real};
+use crate::math::scalar::Scalar;
 use crate::lof::Number;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 use std::sync::LazyLock;
@@ -58,6 +59,12 @@ fn linear(x: &[f64], y: &[f64], v: f64) -> f64 {
 fn bilinear<T: Real>([x0, x1]: [f64; 2], [y0, y1]: [f64; 2], [z00, z01, z10, z11]: [f64; 4], x: f64, y: T) -> T {
     let (dx0, dx1, dy0, dy1) = (x - x0, x1 - x, y - T::constant(y0), T::constant(y1) - y);
     ((dy0 * z11 + dy1 * z10) * dx0 + (dy0 * z01 + dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))
+}
+
+/// The same with derivatives by both, for which Orekit rounds in another way.
+fn field_bilinear<T: Scalar>([x0, x1]: [f64; 2], [y0, y1]: [f64; 2], [z00, z01, z10, z11]: [f64; 4], x: T, y: T) -> T {
+    let (dx0, dx1, dy0, dy1) = (x - x0, x - x1, y - y0, y - y1);
+    ((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))
 }
 
 /// Largest degree of a spherical harmonic here.

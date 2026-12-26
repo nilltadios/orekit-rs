@@ -1,14 +1,13 @@
 //! Troposphere by ITU-R P.834: weather, mapping factors and delays from grids of the whole Earth. Places have latitudes up to
 //! pi/2 and longitudes up to pi in size.
 use super::mapping::fraction;
-use super::{bilinear, day_of_year, fields, interval, number, over, Delay, Weather, G};
+use super::{bilinear, day_of_year, field_bilinear, fields, interval, number, Delay, Weather};
+use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
-use crate::frames::dual::Timed;
-use crate::lof::Number;
-use crate::math::fast::{cos, exp, log, pow, rint, sin, sin_cos, to_radians, TWO_PI};
-use crate::math::gradient::Real;
+use crate::math::fast::{cos, pow, rint, sin, sin_cos, to_radians, TWO_PI};
+use crate::math::scalar::Scalar;
 use crate::math::vector::linear_combination;
-use crate::time::{Epoch, Utc, JULIAN_DAY, JULIAN_YEAR};
+use crate::time::{Epoch, FieldEpoch, Scale, Utc, JULIAN_DAY, JULIAN_YEAR};
 use std::array::from_fn;
 use std::f64::consts::PI;
 
@@ -47,46 +46,82 @@ pub struct Itu {
 
 fn axis(first: f64, step: f64, n: usize) -> Vec<f64> { (0..n).map(|i| to_radians(first + i as f64 * step)).collect() }
 
-/// A place within a cell of the grid.
-struct Cell { south: f64, west: f64 }
+/// A place within a cell of the grid, as distances from its south-west corner.
+struct Cell<T = f64> { south: T, west: T }
 
-impl Cell {
+impl<T: Scalar> Cell<T> {
     /// From the values in the north-west, south-west, south-east and north-east.
-    fn at(&self, [nw, sw, se, ne]: [f64; 4]) -> f64 {
+    fn at(&self, [nw, sw, se, ne]: [T; 4]) -> T {
         let size = to_radians(STEP);
-        let (north, east) = (size - self.south, size - self.west);
+        let (north, east) = (-self.south + size, -self.west + size);
         (self.south * (self.west * ne + east * nw) + north * (self.west * se + east * sw)) / (size * size)
     }
 }
 
 /// Weather in a corner of a cell, at the altitude of the place, and gravity there.
-struct Corner { pressure: f64, vapor: f64, temperature: f64, mean_temperature: f64, decrease: f64, gravity: f64 }
+struct Corner<T = f64> { pressure: T, vapor: T, temperature: T, mean_temperature: T, decrease: T, gravity: T }
 
-/// Whether to round as Orekit does next to numbers with derivatives.
-const DIFFERENTIABLE: bool = true;
-const PLAIN: bool = false;
+const DRY: f64 = R / DRY_MASS;
+const OMEGA: f64 = TWO_PI / JULIAN_YEAR;
 
-fn divide<const D: bool>(a: f64, b: f64) -> f64 { if D { over(a, b) } else { a / b } }
-fn power<const D: bool>(x: f64, y: f64) -> f64 { if D { exp(log(x) * y) } else { pow(x, y) } }
+/// Gravity at the level of reference.
+fn surface_gravity(node: &Node, latitude: f64) -> f64 { 9.806 * (1.0 - 0.002637 * cos(2.0 * latitude) - 0.00031 * 0.001 * node[15]) }
 
-fn gravity<const D: bool>(altitude: f64, latitude: f64) -> f64 {
-    let (above, turning) = (-(0.00028 * 0.001) * altitude, 0.00266 * cos(2.0 * latitude));
-    (if D { above + (1.0 - turning) } else { above + 1.0 - turning }) * 9.784
-}
+/// Gravity above the ground: how it changes with the altitude (per m), its part by latitude, and its size.
+const LAPSE: f64 = 0.00028 * 0.001;
+fn turning(latitude: f64) -> f64 { 0.00266 * cos(2.0 * latitude) }
+const GRAVITY: f64 = 9.784;
 
-fn corner<const D: bool>(node: &Node, latitude: f64, second: f64, altitude: f64) -> Corner {
-    const DRY: f64 = R / DRY_MASS;
-    let omega = TWO_PI / JULIAN_YEAR;
-    let [pressure, vapor, tm, decrease, lapse] = from_fn(|k| node[3 * k] - node[3 * k + 1] * cos(omega * (second - node[3 * k + 2])));
-    let reference = node[15];
-    let surface = 9.806 * (1.0 - 0.002637 * cos(2.0 * latitude) - 0.00031 * 0.001 * reference);
+fn gravity(altitude: f64, latitude: f64) -> f64 { (-LAPSE * altitude + 1.0 - turning(latitude)) * GRAVITY }
+
+/// The same with derivatives, next to which Orekit rounds in another way.
+fn field_gravity<T: Scalar>(altitude: T, latitude: f64) -> T { (-(altitude * LAPSE) + (1.0 - turning(latitude))) * GRAVITY }
+
+fn corner(node: &Node, latitude: f64, second: f64, altitude: f64) -> Corner {
+    let [pressure, vapor, tm, decrease, lapse] = from_fn(|k| node[3 * k] - node[3 * k + 1] * cos(OMEGA * (second - node[3 * k + 2])));
+    let (reference, surface) = (node[15], surface_gravity(node, latitude));
     let ratio = (decrease + 1.0) * surface / DRY;
     let alpha = 0.5 * (ratio - (ratio * (ratio - 4.0 * lapse)).sqrt());
-    let temperature = divide::<D>(tm, 1.0 - divide::<D>(alpha, ratio));
-    let high = pressure * power::<D>(1.0 - divide::<D>(alpha * (altitude - reference), temperature), divide::<D>(surface, alpha * DRY));
+    let temperature = tm / (1.0 - alpha / ratio);
+    let high = pressure * pow(1.0 - alpha * (altitude - reference) / temperature, surface / (alpha * DRY));
     Corner {
-        pressure: high, vapor: vapor * power::<D>(divide::<D>(high, pressure), decrease + 1.0), temperature, mean_temperature: tm - lapse * (altitude - reference), decrease,
-        gravity: gravity::<D>(altitude, latitude),
+        pressure: high, vapor: vapor * pow(high / pressure, decrease + 1.0), temperature, mean_temperature: tm - lapse * (altitude - reference), decrease,
+        gravity: gravity(altitude, latitude),
+    }
+}
+
+/// The same with derivatives, next to which Orekit rounds in another way.
+fn field_corner<T: Scalar>(node: &Node, latitude: f64, second: T, altitude: T) -> Corner<T> {
+    let number = |k: usize| T::from(node[k]);
+    let [pressure, vapor, tm, decrease, lapse] = from_fn(|k| number(3 * k) - number(3 * k + 1) * Scalar::cos((second - node[3 * k + 2]) * OMEGA));
+    let (height, surface) = (altitude - node[15], T::from(surface_gravity(node, latitude)));
+    let ratio = (decrease + 1.0) * surface / DRY;
+    let alpha = (ratio - (ratio * (ratio - lapse * 4.0)).sqrt()) * 0.5;
+    let temperature = tm / -(alpha / ratio - 1.0);
+    let high = pressure * (-(alpha * height / temperature - 1.0)).power(surface / (alpha * DRY));
+    Corner {
+        pressure: high, vapor: vapor * (high / pressure).power(decrease + 1.0), temperature, mean_temperature: tm - lapse * height, decrease,
+        gravity: field_gravity(altitude, latitude),
+    }
+}
+
+/// Coefficients of the mapping factors that depend on the place and the date: first and third hydrostatic one, first wet one.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fractions<T> { hydrostatic: T, last: T, wet: T }
+
+/// The other coefficients: second hydrostatic one, second and third wet one.
+const BH: f64 = 0.0029;
+const BW: f64 = 0.00146;
+const CW: f64 = 0.04391;
+
+impl<T: Scalar> Fractions<T> {
+    pub fn map<U>(self, f: impl Fn(T) -> U) -> Fractions<U> { Fractions { hydrostatic: f(self.hydrostatic), last: f(self.last), wet: f(self.wet) } }
+
+    /// Hydrostatic and wet mapping factors at an elevation.
+    pub fn factors(&self, elevation: T) -> [T; 2] {
+        let (sine, Self { hydrostatic: ah, last: c, wet: aw }) = (Scalar::sin(elevation), *self);
+        [(((c + 1.0).inverse() * BH + 1.0).inverse() * ah + 1.0) / (((c + sine).inverse() * BH + sine).inverse() * ah + sine),
+         (aw / (1.0 + BW / (1.0 + CW)) + 1.0) / (((sine + CW).inverse() * BW + sine).inverse() * aw + sine)]
     }
 }
 
@@ -115,61 +150,71 @@ impl Itu {
         })
     }
 
-    fn cell(&self, p: &Geodetic) -> (usize, usize, Cell) {
-        let (south, west) = (interval(&self.latitudes, p.latitude), interval(&self.longitudes, p.longitude));
-        (south, west, Cell { south: p.latitude - self.latitudes[south], west: p.longitude - self.longitudes[west] })
+    /// The south-west corner of the cell with a place, and where the place is in it.
+    fn cell<T: Scalar>(&self, latitude: T, longitude: T) -> (usize, usize, Cell<T>) {
+        let (south, west) = (interval(&self.latitudes, latitude.value()), interval(&self.longitudes, longitude.value()));
+        (south, west, Cell { south: latitude - self.latitudes[south], west: longitude - self.longitudes[west] })
     }
 
-    pub fn weather(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather { self.rounded_weather::<PLAIN>(utc, date, p) }
+    /// The nodes in the corners of a cell with their latitudes, in the order of [`Cell::at`].
+    fn corners(&self, south: usize, west: usize) -> [(&Node, f64); 4] {
+        [(1, 0), (0, 0), (0, 1), (1, 1)].map(|(i, j)| (&self.nodes[(south + i) * COLUMNS + west + j], self.latitudes[south + i]))
+    }
 
-    /// The same, rounded as Orekit does next to numbers with derivatives.
-    pub(super) fn differentiable_weather(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather { self.rounded_weather::<DIFFERENTIABLE>(utc, date, p) }
-
-    fn rounded_weather<const D: bool>(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather {
+    pub fn weather(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> Weather {
         let second = day_of_year(utc, date) * JULIAN_DAY;
-        let (south, west, cell) = self.cell(p);
-        let corners = [(1, 0), (0, 0), (0, 1), (1, 1)].map(|(i, j)| corner::<D>(&self.nodes[(south + i) * COLUMNS + west + j], self.latitudes[south + i], second, p.altitude));
-        let at = |f: fn(&Corner) -> f64| cell.at(corners.each_ref().map(f));
-        let (g, decrease, mean_temperature) = (at(|c| c.gravity), at(|c| c.decrease), at(|c| c.mean_temperature));
-        Weather {
-            altitude: p.altitude,
-            pressure: at(|c| divide::<D>(c.pressure, c.gravity)) * g,
-            temperature: at(|c| c.temperature),
-            vapor: at(|c| divide::<D>(c.vapor, c.gravity * (c.decrease + 1.0) * c.mean_temperature)) * g * (decrease + 1.0) * mean_temperature,
-            mean_temperature, decrease,
-        }
+        let (south, west, cell) = self.cell(p.latitude, p.longitude);
+        between(&cell, self.corners(south, west).map(|(node, latitude)| corner(node, latitude, second, p.altitude)), p.altitude)
+    }
+
+    /// See [`Self::weather`]; Orekit rounds in another way next to numbers with derivatives.
+    pub fn field_weather<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, p: &FieldGeodetic<T>) -> Weather<T> {
+        let second = date.day_of_year(Scale::Utc(utc)) * JULIAN_DAY;
+        let (south, west, cell) = self.cell(p.latitude, p.longitude);
+        between(&cell, self.corners(south, west).map(|(node, latitude)| field_corner(node, latitude, second, p.altitude)), p.altitude)
     }
 
     /// Hydrostatic and wet mapping factors.
     pub fn factors(&self, utc: &Utc, date: Epoch, p: &Geodetic, elevation: f64) -> [f64; 2] {
-        let [[ah, _, c], [aw, ..]] = self.coefficients::<PLAIN>(utc, date, p);
+        let [ah, c, aw] = self.coefficients(utc, date, p);
         let sine = sin(elevation);
-        [fraction([ah, 0.0029, c], sine), fraction([aw, 0.00146, 0.04391], sine)]
+        [fraction([ah, BH, c], sine), fraction([aw, BW, CW], sine)]
     }
 
-    pub(super) fn factors_with_derivatives(&self, utc: &Utc, date: Epoch, p: &Geodetic, elevation: G) -> [G; 2] {
-        let [[ah, bh, c], [aw, bw, cw]] = self.coefficients::<DIFFERENTIABLE>(utc, date, p);
-        let sine = elevation.sin_cos().0;
-        let below = |a: f64, b: f64, c: f64| (((sine + <G as Real>::constant(c)).inverse() * b + sine).inverse() * a) + sine;
-        [G::constant(1.0 / (1.0 / (c + 1.0) * bh + 1.0) * ah + 1.0) / below(ah, bh, c), G::constant(aw / (1.0 + bw / (1.0 + cw)) + 1.0) / below(aw, bw, cw)]
-    }
-
-    /// Coefficients of the continued fractions, hydrostatic and wet.
-    fn coefficients<const D: bool>(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> [[f64; 3]; 2] {
+    /// First and third coefficient of the hydrostatic continued fraction, and the first of the wet one.
+    fn coefficients(&self, utc: &Utc, date: Epoch, p: &Geodetic) -> [f64; 3] {
         let day = day_of_year(utc, date);
-        let [c1, c2, phase] = if p.latitude >= 0.0 { [0.001, 0.005, 0.0] } else { [0.002, 0.007, PI] };
-        let angle = |days: f64| if D { days * (TWO_PI / 365.25) } else { TWO_PI * days / 365.25 };
+        let [c1, c2, phase] = third(p.latitude);
+        let angle = |days: f64| TWO_PI * days / 365.25;
         let season = cos(angle(day - 28.0) + phase);
         let c = 0.062 + ((season + 1.0) * c2 * 0.5 + c1) * (1.0 - cos(p.latitude));
         let (s, k) = sin_cos(angle(day));
         let (s2, k2) = (2.0 * s * k, linear_combination([k, -s], [k, s]));
-
-        let (i, j) = (interval(&self.map_longitudes, p.longitude), interval(&self.map_latitudes, p.latitude));
-        let corners = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(a, b)| &self.maps[(i + a) * MAP_ROWS + j + b]);
-        let (x, y) = ([self.map_longitudes[i], self.map_longitudes[i + 1]], [self.map_latitudes[j], self.map_latitudes[j + 1]]);
+        let (x, y, corners) = self.map(p.latitude, p.longitude);
         let at = |n: usize| bilinear(x, y, corners.map(|m| m[n]), p.longitude, p.latitude);
         let a = |n: usize| at(n) + at(n + 1) * k + at(n + 2) * s + at(n + 3) * k2 + at(n + 4) * s2;
-        [[a(0), 0.0029, c], [a(5), 0.00146, 0.04391]]
+        [a(0), c, a(5)]
+    }
+
+    /// The same with derivatives, next to which Orekit rounds in another way.
+    pub(super) fn field_coefficients<T: Scalar>(&self, utc: &Utc, date: &FieldEpoch<T>, p: &FieldGeodetic<T>) -> Fractions<T> {
+        let day = date.day_of_year(Scale::Utc(utc));
+        let [c1, c2, phase] = third(p.latitude.value());
+        let season = Scalar::cos((day - 28.0) * (TWO_PI / 365.25) + phase);
+        let last = ((season + 1.0) * (c2 * 0.5) + c1) * -(Scalar::cos(p.latitude) - 1.0) + 0.062;
+        let (s, k) = (day * (TWO_PI / 365.25)).sin_cos();
+        let (s2, k2) = (T::combine([s, k], [k, s]), T::combine([k, -s], [k, s]));
+        let (x, y, corners) = self.map(p.latitude.value(), p.longitude.value());
+        let at = |n: usize| field_bilinear(x, y, corners.map(|m| m[n]), p.longitude, p.latitude);
+        let a = |n: usize| at(n) + at(n + 1) * k + at(n + 2) * s + at(n + 3) * k2 + at(n + 4) * s2;
+        Fractions { hydrostatic: a(0), last, wet: a(5) }
+    }
+
+    /// The longitudes and latitudes between which a place is on the grid of the mapping factors, and the coefficients there.
+    fn map(&self, latitude: f64, longitude: f64) -> ([f64; 2], [f64; 2], [&[f64; 10]; 4]) {
+        let (i, j) = (interval(&self.map_longitudes, longitude), interval(&self.map_latitudes, latitude));
+        let corners = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(a, b)| &self.maps[(i + a) * MAP_ROWS + j + b]);
+        ([self.map_longitudes[i], self.map_longitudes[i + 1]], [self.map_latitudes[j], self.map_latitudes[j + 1]], corners)
     }
 
     /// Delays for some weather, usually that from [`Self::weather`], and mapping factors.
@@ -179,20 +224,41 @@ impl Itu {
     }
 
     pub(super) fn zenith(&self, p: &Geodetic, w: &Weather) -> [f64; 2] {
-        let g = self.gravity::<PLAIN>(p);
-        [1.0e-6 * R * (76.604 * 0.01) * w.pressure / (DRY_MASS * g), 1.0e-6 * R * (373900.0 * 0.01) * w.vapor / (DRY_MASS * g * (1.0 + w.decrease) * w.mean_temperature)]
+        let g = self.gravity(p.latitude, p.longitude, |latitude| gravity(p.altitude, latitude));
+        [HYDROSTATIC * w.pressure / (DRY_MASS * g), WET * w.vapor / (DRY_MASS * g * (1.0 + w.decrease) * w.mean_temperature)]
     }
 
-    /// The same, rounded as Orekit does next to numbers with derivatives.
-    pub(super) fn differentiable_zenith(&self, p: &Geodetic, w: &Weather) -> [f64; 2] {
-        let g = self.gravity::<DIFFERENTIABLE>(p);
-        [over(w.pressure * (1.0e-6 * R * (76.604 * 0.01)), g * DRY_MASS), over(w.vapor * (1.0e-6 * R * (373900.0 * 0.01)), w.mean_temperature * (w.decrease + 1.0) * g * DRY_MASS)]
+    /// The same with derivatives, next to which Orekit rounds in another way.
+    pub(super) fn field_zenith<T: Scalar>(&self, p: &FieldGeodetic<T>, w: &Weather<T>) -> [T; 2] {
+        let g = self.gravity(p.latitude, p.longitude, |latitude| field_gravity(p.altitude, latitude));
+        [w.pressure * HYDROSTATIC / (g * DRY_MASS), w.vapor * WET / (w.mean_temperature * (w.decrease + 1.0) * g * DRY_MASS)]
     }
 
-    fn gravity<const D: bool>(&self, p: &Geodetic) -> f64 {
-        let (south, _, cell) = self.cell(p);
-        let [north, south] = [south + 1, south].map(|i| gravity::<D>(p.altitude, self.latitudes[i]));
+    /// Gravity at a place, from that at the latitudes of the grid.
+    fn gravity<T: Scalar>(&self, latitude: T, longitude: T, at: impl Fn(f64) -> T) -> T {
+        let (south, _, cell) = self.cell(latitude, longitude);
+        let [north, south] = [south + 1, south].map(|i| at(self.latitudes[i]));
         cell.at([north, south, south, north])
+    }
+}
+
+/// Factors of the hydrostatic and wet delays at zenith.
+const HYDROSTATIC: f64 = 1.0e-6 * R * (76.604 * 0.01);
+const WET: f64 = 1.0e-6 * R * (373900.0 * 0.01);
+
+/// Constants of the third hydrostatic coefficient, north or south of the equator.
+fn third(latitude: f64) -> [f64; 3] { if latitude >= 0.0 { [0.001, 0.005, 0.0] } else { [0.002, 0.007, PI] } }
+
+/// Weather at some altitude in a cell, from that in its corners. Gravity balances how pressures change between them.
+fn between<T: Scalar>(cell: &Cell<T>, corners: [Corner<T>; 4], altitude: T) -> Weather<T> {
+    let at = |f: fn(&Corner<T>) -> T| cell.at(corners.each_ref().map(f));
+    let (g, decrease, mean_temperature) = (at(|c| c.gravity), at(|c| c.decrease), at(|c| c.mean_temperature));
+    Weather {
+        altitude,
+        pressure: at(|c| c.pressure / c.gravity) * g,
+        temperature: at(|c| c.temperature),
+        vapor: at(|c| c.vapor / (c.gravity * (c.decrease + 1.0) * c.mean_temperature)) * g * (decrease + 1.0) * mean_temperature,
+        mean_temperature, decrease,
     }
 }
 
