@@ -28,7 +28,7 @@ utils/drivers: BaseParameterDriver=.8 ParameterDriver=.9 DateDriver ParameterDri
 utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
 propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.9 StateTransitionMatrixGenerator=.9 ExtendedStateTransitionMatrixGenerator=.9 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.9 NumericalGradientConverter
-propagation: AbstractMatricesHarvester=.7 SpacecraftStateInterpolator=.6
+propagation: AbstractMatricesHarvester=.7 SpacecraftStateInterpolator=.6 FieldSpacecraftState=.95 FieldSpacecraftStateInterpolator=.95
 propagation/covariance: StateCovariance=.8 FieldStateCovariance=.6 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6 StateCovarianceMatrixProvider=.6
 propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.7 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.7 AbstractAnalyticalMatricesHarvester=.7 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
 propagation/analytical/tle: TLE=.5 TLEPropagator=.7 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1

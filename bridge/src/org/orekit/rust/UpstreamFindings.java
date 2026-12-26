@@ -5195,6 +5195,20 @@ public final class UpstreamFindings {
         System.out.printf("F373 toEncounter(): frame %s -> %s; dt=5e-4 s with tol=1e-3 -> %s%n", beforeFrame, afterFrame, tolErr);
     }
 
+    static void fieldSpacecraftStates() {
+        Frame gcrf = FramesFactory.getGCRF();
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        Gradient zero = field.getZero();
+        FieldOrbit<Gradient> orbit = new FieldKeplerianOrbit<>(zero.add(7.0e6), zero.add(0.01), zero.add(0.8), zero, zero, zero, PositionAngleType.TRUE, gcrf, FieldAbsoluteDate.getJ2000Epoch(field), zero.add(Constants.EIGEN5C_EARTH_MU));
+        var late = new org.orekit.attitudes.FieldAttitude<>(orbit.getDate().shiftedBy(3600.0), FramesFactory.getEME2000(), org.orekit.utils.FieldAngularCoordinates.getIdentity(field));
+        var state = new org.orekit.propagation.FieldSpacecraftState<>(orbit, late, zero.add(1000.0), null, null);
+        String plain;
+        try { new org.orekit.propagation.SpacecraftState(orbit.toOrbit(), late.toAttitude(), 1000.0, null, null); plain = "accepted"; } catch (org.orekit.errors.OrekitIllegalArgumentException e) { plain = e.getMessage(); }
+        System.out.println("NEW-1 a state with an attitude in " + state.getAttitude().getReferenceFrame() + " " + state.getAttitude().getDate().durationFrom(orbit.getDate()).getReal() + " s after its orbit in " + state.getFrame() + " is accepted; without derivatives: " + plain);
+        var burning = new org.orekit.propagation.FieldSpacecraftState<>(orbit).withMassRate(zero.add(-0.5));
+        System.out.println("NEW-2 mass rate " + burning.getMassRate().getReal() + " kg/s, after toSpacecraftState " + burning.toSpacecraftState().getMassRate() + "; mass 100 s later " + burning.shiftedBy(100.0).getMass().getReal() + " and " + burning.toSpacecraftState().shiftedBy(100.0).getMass());
+    }
+
     static void fieldRelativeManeuver() {
         // F374: FieldCWNaturalCircumnavigation skips the inclination rotation when inclination.getReal() == 0.0,
         // dropping d(velocity)/d(inclination) instead of returning +deltaV along W-bar.
@@ -5387,6 +5401,7 @@ public final class UpstreamFindings {
         fieldCollisionMethods();
         fieldEncounter();
         fieldRelativeManeuver();
+        fieldSpacecraftStates();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

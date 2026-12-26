@@ -69,6 +69,8 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
 - `equals` and `isZero` of Orekit's numbers see the sign of a zero only for `Binary64`, and for what has a `Binary64` inside (F361). `is_zero` does not; `are_zero` in `src/lof/field.rs` does.
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
+- States of satellites are `FieldState<T>` (`src/propagation/field/state.rs`): a `FieldPath` (an orbit with its frame, or a free place), a `FieldAttitude`, mass, and `Named` data and rates. `FieldState::new`, `with_attitude` and `checked` refuse an attitude of another date or
+  frame; one that is put together from its fields is not checked, which some code of Orekit relies on (NEW-1). `PlainState` is what `SpacecraftState` holds. The number `x + rate * dt` differs in the sign of zeros between a `dt` of `f64` and one of `T`, so `shifted` and `shifted_by` are two functions.
 
 ## Parameters
 

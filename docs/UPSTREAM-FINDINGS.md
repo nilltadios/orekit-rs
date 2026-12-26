@@ -1569,6 +1569,13 @@ can still change all parameters with it, but it does not get changes itself: its
 model at the date, so a model gets them in the order of the whole list and not in its own. If names occur in several models in another order, the values are exchanged without a message: a polynomial with the parameters `a` = 1e-6 and `b` = 2e-6 after one
 with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients along time, whose usual names `span-drag coefficient-0` and so on are the same in all spans, where some of them are renamed or missing.
 
+**NEW-1. A state with derivatives takes an attitude of another date and frame.** The constructor of `FieldSpacecraftState` with an orbit, an attitude, a mass and additional data does not compare the dates and frames of orbit and attitude. Its other constructors and all those of
+`SpacecraftState` do and throw an exception. An attitude in EME2000 one hour after an orbit in GCRF goes through without a message, and fails later in `toSpacecraftState`. The port lets a state be put together from its fields without a check, and has `FieldState::new` and
+`checked` with it.
+
+**NEW-2. The mass rate is lost where the derivatives are left out.** `FieldSpacecraftState.toSpacecraftState` hands on the mass but not the mass rate, which is 0 afterwards. The way back, from a `SpacecraftState`, keeps it. A satellite of 1000 kg that loses 0.5 kg/s has 950 kg
+after `shiftedBy(100)`, and still 1000 kg if its derivatives were left out before. The port copies it.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
