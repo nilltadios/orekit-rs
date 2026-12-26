@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.exception.MathRuntimeException;
-import org.orekit.bodies.GeodeticPoint;
+import org.hipparchus.util.MathUtils;
+import org.orekit.bodies.*;
 import org.orekit.data.DataSource;
 import org.orekit.models.earth.troposphere.*;
 import org.orekit.models.earth.troposphere.iturp834.*;
@@ -13,13 +15,14 @@ import org.orekit.models.earth.weather.*;
 import org.orekit.models.earth.weather.water.*;
 import org.orekit.rust.RustDelayModels.*;
 import org.orekit.time.*;
-import org.orekit.utils.TrackingCoordinates;
+import org.orekit.utils.*;
+import org.orekit.utils.drivers.ParameterDriver;
 
 /** Random models of the delay in the troposphere, each for Orekit and for Rust. */
 final class RandomDelays implements AutoCloseable {
     /** A model for the line of sight, or for the zenith only. */
-    record Both(TroposphericModel java, Troposphere rust, TroposphericModel inner) {
-        Both(TroposphericModel java, Troposphere rust) { this(java, rust, null); }
+    record Both(TroposphericModel java, Troposphere rust, TroposphericModel inner, TroposphereMappingFunction mapping) {
+        Both(TroposphericModel java, Troposphere rust) { this(java, rust, null, null); }
 
         /** Whether Orekit fails since the model for the zenith cannot tell the delay along the line of sight, which nothing needs. */
         boolean fails(TrackingCoordinates sight, GeodeticPoint point, AbsoluteDate date) {
@@ -30,6 +33,28 @@ final class RandomDelays implements AutoCloseable {
     record Weather(PressureTemperatureHumidityProvider java, Air rust) { }
     private record Function(TroposphereMappingFunction java, Factors rust) { }
 
+    /**
+     * The delays at zenith of a model. Where Orekit cannot tell its delay along the line of sight, which nothing needs, one with the same delays at zenith takes its place, towards the zenith, and is counted.
+     */
+    record Vertical(TroposphericModel model, TroposphericModel other, java.util.concurrent.atomic.AtomicInteger replaced) implements TroposphericModel {
+        @Override public TroposphericDelay pathDelay(TrackingCoordinates sight, GeodeticPoint point, double[] parameters, AbsoluteDate date) { return model.pathDelay(sight, point, parameters, date); }
+
+        @Override public <T extends CalculusFieldElement<T>> FieldTroposphericDelay<T> pathDelay(FieldTrackingCoordinates<T> sight, FieldGeodeticPoint<T> point, T[] parameters, FieldAbsoluteDate<T> date) {
+            try { return model.pathDelay(sight, point, parameters, date); } catch (MathRuntimeException | ArrayIndexOutOfBoundsException e) {
+                T up = date.getField().getZero().newInstance(MathUtils.SEMI_PI);
+                var delay = other.pathDelay(new FieldTrackingCoordinates<>(sight.getAzimuth(), up, sight.getRange()), point, parameters, date);
+                replaced.incrementAndGet();
+                return delay;
+            }
+        }
+
+        @Override public List<ParameterDriver> getParametersDrivers() { return model.getParametersDrivers(); }
+    }
+
+    /** If not null, models of delays at zenith are {@link Vertical}. */
+    java.util.concurrent.atomic.AtomicInteger replaced;
+    /** For models with a mapping function, which may fail, the same without. */
+    private final Map<TroposphericModel, TroposphericModel> unmapped = new IdentityHashMap<>();
     private final TimeScale utc;
     private final List<AbstractGlobalPressureTemperature> javaGrids;
     private final List<RustTroposphere.Climate> grids = new ArrayList<>();
@@ -130,9 +155,11 @@ final class RandomDelays implements AutoCloseable {
 
     private Both mapped(SplittableRandom r) {
         Weather air = air(r);
-        if (r.nextInt(3) == 0) return new Both(new ITURP834PathDelay(air.java, utc), new Troposphere(new ItuZenith(itu, air.rust), new ItuFactors(itu)));
+        if (r.nextInt(3) == 0) return new Both(new ITURP834PathDelay(air.java, utc), new Troposphere(new ItuZenith(itu, air.rust), new ItuFactors(itu)), null, new ITURP834MappingFunction(utc));
         Function f = factors(r);
-        return new Both(new AskneNordiusModel(f.java, air.java), new Troposphere(new AskneNordius(air.rust), f.rust));
+        var model = new AskneNordiusModel(f.java, air.java);
+        if (replaced != null) unmapped.put(model, new AskneNordiusModel(new DummyMappingFunction() { }, air.java));
+        return new Both(model, new Troposphere(new AskneNordius(air.rust), f.rust), null, f.java);
     }
 
     private Both zenith(SplittableRandom r) { return r.nextBoolean() ? whole(r) : mapped(r); }
@@ -143,14 +170,26 @@ final class RandomDelays implements AutoCloseable {
         double[] g = r.nextInt(3) == 0 ? null : new double[] {uniform(r, -1e-3, 1e-3), uniform(r, -1e-3, 1e-3), uniform(r, -1e-3, 1e-3), uniform(r, -1e-3, 1e-3)};
         int grid = r.nextInt(6);
         AzimuthalGradientProvider gradients = grid < 3 ? javaGrids.get(grid) : new ConstantAzimuthalGradientProvider(g == null ? null : new AzimuthalGradientCoefficients(g[0], g[1], g[2], g[3]));
-        Function f = vienna(r, r.nextBoolean() ? RustTroposphere.Mapping.VIENNA_ONE : RustTroposphere.Mapping.VIENNA_THREE, zenith.java, gradients);
-        return new Both((TroposphericModel) f.java, new Troposphere(zenith.rust.zenith(), f.rust, g, grid < 3 ? grids.get(grid) : null), zenith.java);
+        Function f = vienna(r, r.nextBoolean() ? RustTroposphere.Mapping.VIENNA_ONE : RustTroposphere.Mapping.VIENNA_THREE, vertical(zenith), gradients);
+        return new Both((TroposphericModel) f.java, new Troposphere(zenith.rust.zenith(), f.rust, g == null ? new double[0] : g, grid < 3 ? grids.get(grid) : null), zenith.java, f.java);
     }
 
     /** A whole delay at zenith whose hydrostatic part is that of another model. */
     Both estimated(SplittableRandom r, double delay) {
         Both zenith = zenith(r);
         Function f = factors(r);
-        return new Both(new EstimatedModel(zenith.java, f.java, delay), new Troposphere(zenith.rust.zenith(), f.rust), zenith.java);
+        return new Both(new EstimatedModel(vertical(zenith), f.java, delay), new Troposphere(zenith.rust.zenith(), f.rust), zenith.java, f.java);
+    }
+
+    private TroposphericModel vertical(Both zenith) { return replaced == null ? zenith.java : new Vertical(zenith.java, unmapped.getOrDefault(zenith.java, zenith.java), replaced); }
+
+    /** The same with three delays, of which the second and the third count from two dates on. */
+    Both spans(SplittableRandom r, AbsoluteDate second, AbsoluteDate third) {
+        Both zenith = zenith(r);
+        Function f = factors(r);
+        var all = new TimeSpanEstimatedModel(new EstimatedModel(vertical(zenith), f.java, 2), utc);
+        all.addTroposphericModelValidAfter(new EstimatedModel(vertical(zenith), f.java, 2), second);
+        all.addTroposphericModelValidAfter(new EstimatedModel(vertical(zenith), f.java, 2), third);
+        return new Both(all, new Troposphere(zenith.rust.zenith(), f.rust), zenith.java, f.java);
     }
 }

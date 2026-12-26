@@ -474,9 +474,9 @@ try Estimation $m "{ emitter: emitter.changed(9, 22, now) },
 try Estimation $m "if offset == self.offset { other } else { other.with_offset(offset) }" "other"
 try Estimation $m "Kind::Phase { wavelength, ambiguity: now(15, ambiguity) }" "kind"
 m=src/troposphere/delays.rs
-try Estimation src/troposphere/weather.rs "(pow(x, 5.225 - 1.0) * x)" "(pow(x, 5.225) * x)"
-try Estimation $m "((sine + number(0.01)) * a / number(b)).inverse()" "((sine + number(0.02)) * a / number(b)).inverse()"
-try Estimation $m "(number(a2) / (sine + number(a3)) + sine)" "(number(a2) / (sine + number(a2)) + sine)"
+try Estimation src/troposphere/weather.rs "(-(dh * 2.26e-5) + 1.0).pow(5.225)" "(-(dh * 2.26e-5) + 1.0).pow(5.255)"
+try Estimation $m "((sine + 0.01) * lift(a)" "((sine + 0.02) * lift(a)"
+try Estimation src/troposphere/mapping.rs "(a / (b / (c + sine) + sine) + sine)" "(a / (b / (b + sine) + sine) + sine)"
 try Estimation src/estimation.rs "|e| e * sigma)" "|e| *e)"
 m=src/math/levenberg_marquardt.rs
 try Estimation $m "const FIRST_STEP: f64 = 100.0;" "const FIRST_STEP: f64 = 10.0;"
@@ -1153,10 +1153,10 @@ try RinexWriter $m "round(x / 0.001)" "(x / 0.001) as i64"
 try RinexWriter $m "const SAME: f64 = 1.0e-9;" "const SAME: f64 = 2.0e-6;"
 try RinexWriter $m "if r.constraint != 0.0" "if true"
 m=src/troposphere/itu.rs
-try EarthModels $m "above + 1.0 - turning" "1.0 - turning + above"
-try EarthModels $m "(divide::<D>(high, pressure), decrease + 1.0)" "(divide::<D>(pressure, high), -(decrease + 1.0))"
+try EarthModels $m "(-LAPSE * altitude + 1.0 - turning(latitude))" "(1.0 - turning(latitude) - LAPSE * altitude)"
+try EarthModels $m "pow(high / pressure, decrease + 1.0)" "pow(pressure / high, -(decrease + 1.0))"
 try EarthModels $m "nodes[row * COLUMNS][k] = nodes[(row + 1) * COLUMNS - 1][k];" ""
-try EarthModels $m "at(|c| divide::<D>(c.pressure, c.gravity)) * g" "at(|c| c.pressure)"
+try EarthModels $m "at(|c| c.pressure / c.gravity) * g" "at(|c| c.pressure)"
 try EarthModels $m "[(1, 0), (0, 0), (0, 1), (1, 1)].map" "[(1, 0), (0, 0), (1, 1), (0, 1)].map"
 try EarthModels $m "linear_combination([k, -s], [k, s])" "1.0 - 2.0 * s * s"
 try EarthModels $m "maps[(i + 1) * MAP_ROWS - 1] = maps[(i + 1) * MAP_ROWS - 2];" ""
@@ -1164,8 +1164,10 @@ try EarthModels $m "cos(angle(day - 28.0)" "cos(angle(day - 29.0)"
 m=src/troposphere/tabulated.rs
 try EarthModels $m "saturating_sub(2)" "saturating_sub(3)"
 try EarthModels $m "w <= f64::from_bits(1)" "w < 0.0"
-try EarthModels $m "[parabola(0, 0), parabola(1, 0)" "[parabola(0, 0), parabola(1, 1)"
-try EarthModels $m "x[1..4].iter().filter(|&&k| k <= v)" "x[1..4].iter().filter(|&&k| k < v)"
+try EarthModels $m "let rise = y[i + 1] - y[i];
+    ([y[i], d[i], (3.0 * rise / w - 2.0 * d[i]" "let rise = y[i + 1] - y[i];
+    ([y[i], d[i], (3.0 * (rise / w) - 2.0 * d[i]"
+try EarthModels $m "x[1..4].iter().filter(|&&k| !before(v, k))" "x[1..4].iter().filter(|&&k| before(k, v))"
 m=src/ionosphere/vtec.rs
 try EarthModels $m "n.min(self.order)" "n.min(self.order - 1)"
 try EarthModels $m "let content = if content <= 0.0 { 0.0 } else { content };" ""
@@ -1787,47 +1789,57 @@ try Data $m "Date { month: 12, day: 31, ..Date::from_mjd(mjd) }.mjd()" "mjd"
 try Data src/frames/eop_c04.rs "return Some(Err(()))" "return None"
 
 m=src/troposphere/delays.rs
-try DelayPartials $m "over(1.0 / t * 0.371800 - 12.96e-6, t)" "(0.371800 / t - 12.96e-6) / t"
+try DelayPartials $m "lift((t.inverse() * 0.371800 - 12.96e-6) / t)" "lift((T::from(0.371800) / t - 12.96e-6) / t * 1.0000000000000002)"
 try DelayPartials $m "a2 * a2 + a2 * 12.0 * b" "a2 * a2 + b * 12.0 * a2"
-try DelayPartials $m "tan * canonical_b(h) * tan * CANONICAL_L0" "tan * tan * canonical_b(h) * CANONICAL_L0"
-try DelayPartials src/troposphere/weather.rs "self.pressure * (pow(x, 5.225 - 1.0) * x)" "self.pressure * pow(x, 5.225)"
+try DelayPartials $m "b * tan * tan * l0" "b * (tan * tan) * l0"
+try DelayPartials src/troposphere/weather.rs "(-(dh * 2.26e-5) + 1.0).pow(5.225)" "(-(dh * 2.26e-5) + 1.0).power(T::from(5.225))"
 m=src/troposphere/source.rs
 try DelayPartials $m "h * dry + w * (self.delay - dry)" "h * dry + w * self.delay - w * dry"
 try DelayPartials $m "h.v * 0.0 + w.v" "w.v"
-try DelayPartials $m "Delay { zenith: [dry, wet], slant: [h * dry, w * wet] }" "Delay { zenith: [dry, self.delay], slant: [h * dry, w * wet] }"
+try DelayPartials $m "let wet = self.delay - dry;
+        let [h, w] = self.factors.at(a, elevation);" "let wet = self.delay;
+        let [h, w] = self.factors.at(a, elevation);"
 try DelayPartials $m "h + dry + (w + wet)" "h + w + (dry + wet)"
-try DelayPartials $m "air.differentiable(a).differentiable_zenith_delay()" "air.at(a).differentiable_zenith_delay()"
-try DelayPartials $m "itu.differentiable_weather(" "itu.weather("
-try DelayPartials $m "grid.differentiable(a.utc, a.date, &a.point).gradients" "grid.at(a.utc, a.date, &a.point).gradients"
-try DelayPartials $m "grid.differentiable(a.utc, a.date, &a.point).a }" "grid.at(a.utc, a.date, &a.point).a }"
+try DelayPartials $m "Some(air.field_at(a)?.field_zenith_delay())" "Some(air.field_at(a)?.field_zenith_delay().map(|x| x * 1.0000000000000002))"
+try DelayPartials $m "itu.field_weather(a.utc, &a.date, &a.point)" "Weather::fixed(&itu.weather(a.utc, a.date.date, &Geodetic { latitude: a.point.latitude.value(), longitude: a.point.longitude.value(), altitude: a.point.altitude.value() }))"
+try DelayPartials $m "map_or([UNKNOWN; 4], |g| g.map(|x| x.v))" "map_or([UNKNOWN; 4], |g| g.map(|x| x.v * 1.0000000000000002))"
+try DelayPartials $m "&a.date, &a.point)?.coefficients() }" "&a.date, &a.point)?.coefficients().map(|a| a * 1.0000000000000002) }"
 try DelayPartials $m "grid.has_gradients().then(|| of_grid(grid))" "Some(of_grid(grid))"
 try DelayPartials $m "Self::One => [1.0; 2]" "Self::One => [1.0, 1.0 + 1e-15]"
 try DelayPartials $m "pressure_delay(a.point.altitude, w)" "pressure_delay(w.altitude, w)"
 m=src/troposphere/delays.rs
-try DelayPartials $m "elevation.sin_cos().0 * elevation.tan() + 0.0032" "elevation.sin_cos().0 * elevation.tan() + 0.0031"
-try DelayPartials $m "[f * (c * nh + s * eh)," "[f * c * nh + f * s * eh,"
-try DelayPartials $m "over(w.pressure / 100.0 * 77.64e-6, t)" "w.pressure / 100.0 * 77.64e-6 / t"
+try DelayPartials $m "Scalar::sin(elevation) * elevation.tan() + 0.0032" "Scalar::sin(elevation) * elevation.tan() + 0.0031"
+try DelayPartials $m "[f * (nh * c + eh * s), f * (nw * c + ew * s)]
+}
+
+/// The hydrostatic" "[f * nh * c + f * eh * s, f * (nw * c + ew * s)]
+}
+
+/// The hydrostatic"
+try DelayPartials $m "w.pressure / 100.0 * 77.64e-6 / t)" "w.pressure / t / 100.0 * 77.64e-6)"
 m=src/troposphere/weather.rs
-try DelayPartials $m "over(self.vapor, humidity.differentiable_vapor(self.pressure, self.temperature, 1.0))" "self.vapor / humidity.differentiable_vapor(self.pressure, self.temperature, 1.0)"
-try DelayPartials $m "1.0 / t * -6343.1645" "-6343.1645 / t"
-try DelayPartials $m "1.0 / self.mean_temperature * 377600.0" "377600.0 / self.mean_temperature"
+try DelayPartials $m "let rh = self.vapor / humidity.field_vapor(self.pressure, self.temperature, T::ONE)?;" "let rh = (humidity.field_vapor(self.pressure, self.temperature, T::ONE)? / self.vapor).inverse();"
+try DelayPartials $m "33.93711047 + t.inverse() * -6343.1645" "33.93711047 + T::from(-6343.1645 / t.value())"
+try DelayPartials $m "self.mean_temperature.inverse() * 377600.0" "T::from(377600.0 / self.mean_temperature.value())"
 m=src/troposphere/itu.rs
-try DelayPartials $m "if D { above + (1.0 - turning) }" "if false { above + (1.0 - turning) }"
-try DelayPartials $m "if D { over(a, b) } else { a / b }" "a / b"
-try DelayPartials $m "if D { exp(log(x) * y) } else { pow(x, y) }" "pow(x, y)"
-try DelayPartials $m "if D { days * (TWO_PI / 365.25) }" "if false { days * (TWO_PI / 365.25) }"
-try DelayPartials $m "1.0 / (1.0 / (c + 1.0) * bh + 1.0) * ah + 1.0" "ah / (1.0 + bh / (1.0 + c)) + 1.0"
+try DelayPartials $m "(-(altitude * LAPSE) + (1.0 - turning(latitude)))" "(-(altitude * LAPSE) + 1.0 - turning(latitude))"
+try DelayPartials $m "let ratio = (decrease + 1.0) * surface / DRY;
+    let alpha = (ratio" "let ratio = (decrease + 1.0) * (surface / DRY);
+    let alpha = (ratio"
+try DelayPartials $m "(high / pressure).power(decrease + 1.0)" "(high / pressure).pow(decrease.value() + 1.0)"
+try DelayPartials $m "(day * (TWO_PI / 365.25)).sin_cos()" "(day * TWO_PI / 365.25).sin_cos()"
+try DelayPartials $m "[(((c + 1.0).inverse() * BH + 1.0).inverse() * ah + 1.0)" "[(ah / ((c + 1.0).inverse() * BH + 1.0) + 1.0)"
 try DelayPartials $m "w.mean_temperature * (w.decrease + 1.0) * g * DRY_MASS" "g * DRY_MASS * (w.decrease + 1.0) * w.mean_temperature"
 m=src/troposphere/gpt.rs
-try DelayPartials $m "self.since_start(utc, date) * (2.0 * PI / JULIAN_YEAR)" "(self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI"
+try DelayPartials $m "self.since_start(utc, date.date)) * (2.0 * PI / JULIAN_YEAR)" "self.since_start(utc, date.date)) / JULIAN_YEAR * 2.0 * PI"
 try DelayPartials $m "c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4] + m[0]" "m[0] + c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4]"
-try DelayPartials $m "over(-height * (9.80665 * 28.965e-3 / 8.3143), virtual_temperature)" "-height * (9.80665 * 28.965e-3 / 8.3143) / virtual_temperature"
-try DelayPartials $m "* over(self.pressure * q, q * 0.378 + 0.622)" "* (self.pressure * q / (q * 0.378 + 0.622))"
-try DelayPartials $m "over(q * pressure, q * 0.378 + 0.622)" "q * pressure / (q * 0.378 + 0.622)"
+try DelayPartials $m "-height * (9.80665 * 28.965e-3 / 8.3143) / (temperature" "-height * 9.80665 * 28.965e-3 / 8.3143 / (temperature"
+try DelayPartials $m "* (self.pressure * self.humidity / (self.humidity * 0.378 + 0.622))" "* self.pressure * (self.humidity / (self.humidity * 0.378 + 0.622))"
+try DelayPartials $m "q * pressure / (q * 0.378 + 0.622)" "q * (pressure / (q * 0.378 + 0.622))"
 m=src/troposphere/tabulated.rs
-try DelayPartials $m "if e.v > 0.5 * PI { -e + PI }" "if e.v > 0.5 * PI { number(PI - e.v) }"
-try DelayPartials $m "over(rise, w) * k" "rise / w * k"
-try DelayPartials $m "self.elevations[self.elevations.len() - 1] < FRAC_PI_2" "false"
+try DelayPartials $m "{ -e + U::from(PI) }" "{ U::from(PI - e.value()) }"
+try DelayPartials $m "(ratio * 3.0 - (d[i] + d[i])" "((y[i + 1] - y[i]) * 3.0 / number(w) - (d[i] + d[i])"
+try DelayPartials src/troposphere/source.rs "table.field_zenith(a.point.altitude).and_then(|_| table.field_slant(a.point.altitude, elevation, constant))" "table.field_slant(a.point.altitude, elevation, constant)"
 m=src/ionosphere/nequick/partials.rs
 try DelayPartials $m "(a * e + b) / (e + 1.0)" "b + (a - b) * (e / (e + 1.0))"
 try DelayPartials $m "amplitude * e / (one * one)" "amplitude * (e / (one * one))"
@@ -1853,11 +1865,11 @@ try DelayPartials $m "c_rec * c_sat * cl).at_most(1.0)" "c_rec * c_sat * cl)"
 try DelayPartials $m "if c.v < SMALL { G::ZERO }" "if false { G::ZERO }"
 try DelayPartials $m "if polar(latitude.v) || vertical" "if vertical"
 try DelayPartials src/ionosphere/partials.rs "&m.day(utc, date), &point, satellite)" "&m.day(utc, date.shifted(60.0)), &point, satellite)"
-try DelayPartials src/troposphere/mapping.rs "day + (more - first)" "day + more - first"
-try DelayPartials src/troposphere/mapping.rs "(t + <G as Real>::constant(b)).inverse() * a)" "<G as Real>::constant(a) / (t + <G as Real>::constant(b)))"
-try DelayPartials src/troposphere/mapping.rs "if differentiable { legendre_with_derivatives" "if false { legendre_with_derivatives"
-try DelayPartials src/troposphere/mapping.rs "(self.point.altitude.max(0.0) / 1000.0)" "(self.point.altitude / 1000.0)"
-try DelayPartials src/troposphere/mod.rs "let square = -t.square() + Gradient::ONE;" "let square = (Gradient::ONE - t) * (Gradient::ONE + t);"
+try DelayPartials src/troposphere/mapping.rs "(day + (1.0 - first_day(latitude.value())))" "(day + 1.0 - first_day(latitude.value()))"
+try DelayPartials src/troposphere/mapping.rs "(sine + (tan + b).inverse() * a).inverse()" "(sine + U::from(a) / (tan + b) * 1.0000000000000002).inverse()"
+try DelayPartials src/troposphere/mapping.rs "let p: [[T; 13]; 13] = field_legendre(Scalar::sin(latitude));" "let p: [[T; 13]; 13] = super::legendre(sin(latitude.value())).map(|p| p.map(T::from));"
+try DelayPartials src/troposphere/mapping.rs "if point.altitude.value() < 0.0 { T::ZERO } else { point.altitude }" "point.altitude"
+try DelayPartials src/troposphere/mod.rs "let square = -t.square() + 1.0;" "let square = (T::ONE - t) * (T::ONE + t);"
 try DelayPartials src/math/gradient.rs "let p = fast::powi(self.v, n - 1);
         self.compose(p * self.v," "let p = fast::powi(self.v, n - 1);
         self.compose(fast::powi(self.v, n),"
@@ -2765,7 +2777,7 @@ try Troposphere $m "Self::Gpt2 => 6, Self::Gpt2w => 8" "Self::Gpt2 => 6, Self::G
 try Troposphere $m "rint((max - min) / step).min(1e6)" "((max - min) / step).min(1e6)"
 try Troposphere $m "if self.version != Seasonal::Gpt3 { return" "if self.version == Seasonal::Gpt2 { return"
 try Troposphere $m "Date { year: year - 1, month: 12, day: 31 }, hour: 0" "Date { year, month: 1, day: 1 }, hour: 0"
-try Troposphere $m "self.nodes[0].longitude + PI" "PI"
+try Troposphere $m "normalize_angle(point.longitude, self.nodes[0].longitude + PI)" "normalize_angle(point.longitude, PI)"
 try Troposphere $m ".min((self.latitudes.n - 2) as f64)" ".min((self.latitudes.n - 1) as f64)"
 try Troposphere $m "(self.since_start(utc, date) / JULIAN_YEAR) * 2.0 * PI" "self.since_start(utc, date) * (2.0 * PI / JULIAN_YEAR)"
 try Troposphere $m "if west + j == self.longitudes.n { TWO_PI }" "if west + j >= self.longitudes.n - 1 { TWO_PI }"
@@ -2776,7 +2788,7 @@ try Troposphere $m "a: [value(AH) * 0.001, value(AW) * 0.001],
 try Troposphere $m "l.values[GRADIENTS + i] * 0.00001" "l.values[GRADIENTS + i] / 100000.0"
 try Troposphere $m "+ m[3] * c2 + m[4] * s2; }" "+ (m[3] * c2 + m[4] * s2); }"
 try Troposphere $m "(1.0 + 0.6077 * (values[Q] * 0.001))" "(1.0 + 0.6077 * 0.001 * values[Q])"
-try Troposphere $m "self.values[T] + self.values[DT] * 0.001 * self.height" "self.values[T] + self.values[DT] * (0.001 * self.height)"
+try Troposphere $m "self.values[TEMPERATURE] + self.values[DT] * 0.001 * self.height" "self.values[TEMPERATURE] + self.values[DT] * (0.001 * self.height)"
 m=src/troposphere/vienna.rs
 try Troposphere $m "text.lines().enumerate()" "text.lines().rev().enumerate()"
 try Troposphere $m "if v >= end { break; }" ""
@@ -2814,7 +2826,7 @@ try Troposphere $m "nodes[k] = Some(e); }" "if nodes[k].is_none() { nodes[k] = S
 m=src/troposphere/vienna.rs
 try Troposphere $m "if nodes.len() != latitudes.len() * longitudes.len() { return Err(0); }" ""
 m=src/troposphere/weather.rs
-try Troposphere $m "if t > x[99] { return f64::NAN; }" ""
+try Troposphere $m "if t.value() > STEAM_END { return T::from(f64::NAN); }" ""
 m=src/tides/waves.rs
 try Tides $m "is_some_and(|&a| a > 0.0)" "is_none_or(|&a| a > 0.0)"
 try Tides $m "while 4 * self.waves.len() > 3 * buckets" "while 4 * self.waves.len() >= 3 * buckets"
@@ -6342,4 +6354,133 @@ try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
 try ParametersEstimation $m "d.set(d.value());" ""
 m=src/propagation/mod.rs
 try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some() }" "fn may_refuse(&self) -> bool { false }"
+unset CASES
+# weather and delays with derivatives, for all types of numbers
+CASES=600
+m=src/troposphere/weather.rs
+try FieldWeather $m "Self::NbsNrc => {
+                let t = t.at_least(STEAM_START);" "Self::NbsNrc => {
+                let t = if t.value() < STEAM_START { STEAM_START.into() } else { t };"
+try FieldWeather $m "if t.value() > STEAM_END { return None; }" ""
+try FieldWeather $m "((T::from(-0.000256908) * t + 0.213166) * t" "((t * -0.000256908 + 0.213166) * t"
+try FieldWeather $m "((T::from(d) * dt + c) * dt + b) * dt + a" "((dt * d + c) * dt + b) * dt + a"
+try FieldWeather $m "rh * cipm_enhancement(p, t) * saturated
+            }
+            Self::Wang1988 => rh * ((T" "saturated * cipm_enhancement(p, t) * rh
+            }
+            Self::Wang1988 => rh * ((T"
+try FieldWeather $m "steam(t) * rh" "rh * steam(t)"
+try FieldWeather $m "rh * (dh * -6.396e-4).exp())?, ..*self }" "rh * (dh * -6.396e-4).exp())?, altitude: self.altitude, ..*self }"
+try FieldWeather $m "vapor: humidity.field_vapor(p, t, rh" "vapor: humidity.field_vapor(self.pressure, t, rh"
+try FieldWeather $m "let t = self.temperature - dh * 6.5e-3;
+        let p = self.pressure * (" "let t = self.temperature - dh * 6.5e-3;
+        let p = T::from(self.pressure.value()) * ("
+try FieldWeather $m "p / 100.0 * 3.14e-6 + c * c * 5.6e-7 + 1.00062" "c * c * 5.6e-7 + p / 100.0 * 3.14e-6 + 1.00062"
+m=src/troposphere/gpt.rs
+try FieldWeather $m "/ T::from((x1 - x0) * (y1 - y0))" "/ ((x1 - x0) * (y1 - y0))"
+try FieldWeather $m "(dy0 * z11 - dy1 * z10) * dx0" "(z11 * dy0 - dy1 * z10) * dx0"
+try FieldWeather $m "[angle, angle * 2.0].map(|a| a.sin_cos())" "[angle, T::from(angle.value()) * 2.0].map(|a| a.sin_cos())"
+try FieldWeather $m "(date.shift + self.since_start" "(date.shift * 0.999 + self.since_start"
+try FieldWeather $m "let height = altitude - ground;" "let height = -ground + altitude;"
+try FieldWeather $m "(self.factor * (decrease + 1.0)).exp()" "((decrease + 1.0) * self.factor).exp()"
+try FieldWeather $m "l.factor.exp() * l.pressure" "l.pressure * l.factor.exp()"
+try FieldWeather $m "altitude: self.point.altitude, pressure: pressure * 100.0" "altitude: T::from(self.point.altitude.value()), pressure: pressure * 100.0"
+try FieldWeather $m "self.value(GRADIENTS + i).map(|g| g * 0.00001)" "self.value(GRADIENTS + i).map(|g| g / 100000.0)"
+try FieldWeather $m "[AH, AW].map(|k|" "[AH, AH].map(|k|"
+try FieldWeather $m "point: FieldGeodetic { longitude, ..*point }" "point: *point"
+m=src/troposphere/itu.rs
+try FieldWeather $m "(self.south * (self.west * ne + east * nw)" "((self.west * ne + east * nw) * self.south"
+try FieldWeather $m "number(3 * k) - number(3 * k + 1) * Scalar::cos(" "number(3 * k) - Scalar::cos("
+try FieldWeather $m "((second - node[3 * k + 2]) * OMEGA)" "((-second + node[3 * k + 2]) * OMEGA)"
+try FieldWeather $m "let temperature = tm / -(alpha / ratio - 1.0);" "let temperature = tm / (-(alpha / ratio) + 1.0);"
+try FieldWeather $m "(-(alpha * height / temperature - 1.0))" "(-(height * alpha / temperature - 1.0))"
+try FieldWeather $m ".power(surface / (alpha * DRY));" ".power(surface / alpha / DRY);"
+try FieldWeather $m "at(|c| c.pressure / c.gravity) * g" "g * at(|c| c.pressure / c.gravity)"
+try FieldWeather $m "(c.gravity * (c.decrease + 1.0) * c.mean_temperature)" "((c.decrease + 1.0) * c.gravity * c.mean_temperature)"
+try FieldWeather $m "mean_temperature: tm - lapse * height, decrease," "mean_temperature: tm - height * lapse, decrease,"
+try FieldWeather $m "date.day_of_year(Scale::Utc(utc)) * JULIAN_DAY" "date.day_of_year(Scale::Tai) * JULIAN_DAY"
+unset CASES
+CASES=3000
+m=src/troposphere/mapping.rs
+try FieldTroposphere $m "(a / (b / (c + 1.0) + 1.0) + 1.0)" "(a / (b / (c + T::ONE) + 1.0) + T::ONE)"
+try FieldTroposphere $m "if point.altitude.value() < 0.0 { T::ZERO } else { point.altitude }" "point.altitude.at_least(0.0)"
+try FieldTroposphere $m "let [mean, amplitude, w] = niell(latitude.value());" "let [mean, amplitude, w] = niell(latitude.value().abs());"
+try FieldTroposphere $m "number(2.0 * PI) * ((day - first_day(latitude.value())) / 365.25)" "(day - first_day(latitude.value())) / 365.25 * (2.0 * PI)"
+try FieldTroposphere $m "-(season * amplitude[i]) + mean[i]" "-(season * amplitude[i]) + number(mean[i])"
+try FieldTroposphere $m "mean[i] + amplitude[i] * Scalar::cos(season - phase)" "mean[i] + Scalar::cos(season - phase) * amplitude[i]"
+try FieldTroposphere $m "(day - first_day(latitude.value())) / 365.0" "(day - first_day(latitude.value())) / 365.25"
+try FieldTroposphere $m "number(2.0 * PI) * (day / 365.25)" "day / 365.25 * (2.0 * PI)"
+try FieldTroposphere $m "field_vienna_three(latitude, point.longitude).map(|f| f[0] + f[1] * c1 + f[2] * s1 + f[3] * c2" "field_vienna_three(latitude, point.longitude).map(|f| f[0] + (f[1] * c1 + f[2] * s1) + f[3] * c2"
+try FieldTroposphere $m "(sine.inverse() - field_fraction(HEIGHT.map(U::from), sine)) * lift(altitude)" "lift(altitude) * (sine.inverse() - field_fraction(HEIGHT.map(U::from), sine))"
+try FieldTroposphere $m "[h, WET_CHAO].map" "[h, CHAO].map"
+try FieldTroposphere $m "let south = sin(latitude.value()) <= 0.0;" "let south = latitude.value() < 0.0;"
+try FieldTroposphere $m "(T::from(c11 / 2.0) * (Scalar::cos(angle) + 1.0) + T::from(c10))" "((Scalar::cos(angle) + 1.0) * (c11 / 2.0) + T::from(c10))"
+try FieldTroposphere $m "(p * row[2 * i] * c + p * row[2 * i + 1] * s) * 1.0e-5" "(p * c * row[2 * i] + p * s * row[2 * i + 1]) * 1.0e-5"
+try FieldTroposphere $m "let mut turns = [T::ZERO.sin_cos(); 13];" "let mut turns = [(T::ZERO, T::ONE); 13];"
+try FieldTroposphere $m "(T::combine([s1, c1], [c, s]), T::combine([c1, -s1], [c, s]))" "(T::combine([c, s], [s1, c1]), T::combine([c1, -s1], [c, s]))"
+try FieldTroposphere $m "*f = *f + (c * *a + s * *b);" "*f = *f + c * *a + s * *b;"
+m=src/troposphere/tabulated.rs
+try FieldTroposphere $m "a.total_cmp(&b).is_lt()" "a < b"
+try FieldTroposphere $m "x[1..4].iter().filter(|&&k| !before(v, k)).count()" "x[1..4].iter().filter(|&&k| k <= v).count()"
+try FieldTroposphere $m "|sum, &k| t * sum + k)" "|sum, &k| sum * t + k)"
+try FieldTroposphere $m "let used = piece.iter().rposition(|k| !k.is_zero()).unwrap_or(0);" "let used = 3;"
+try FieldTroposphere $m "let used = piece.iter().rposition(|&k| k != 0.0).unwrap_or(0);" "let used = 3;"
+try FieldTroposphere $m "a * number(t) * 2.0 + b" "a * 2.0 * t + b * number(1.0)"
+try FieldTroposphere $m "- a * number(t1) * number(t1)) / number(t1)" "- a * number(t1 * t1)) / number(t1)"
+try FieldTroposphere $m "(above * slope[1] + below * slope[2]) / (above + below) };
+    let parabola = |at: usize, k: usize| {
+        let (t, t1, t2) = (x[at] - x[k], x[k + 1] - x[k], x[k + 2] - x[k]);
+        let a = (y[k + 2] - y[k] - number" "(slope[1] * above + slope[2] * below) / (above + below) };
+    let parabola = |at: usize, k: usize| {
+        let (t, t1, t2) = (x[at] - x[k], x[k + 1] - x[k], x[k + 2] - x[k]);
+        let a = (y[k + 2] - y[k] - number"
+try FieldTroposphere $m "elevation.at_most(PI) }" "at_most(elevation, PI) }"
+try FieldTroposphere $m "at_most(if altitude.value() < 0.0 { T::ZERO } else { altitude }, 5000.0)" "altitude.at_least(0.0).at_most(5000.0)"
+m=src/troposphere/mod.rs
+try FieldTroposphere $m "if x.value() >= c { c.into() }" "if x.value() > c { c.into() }"
+try FieldTroposphere $m "T::from((y[i + 1] - y[i]) / (x[i + 1] - x[i])) * (v - x[i]) + y[i]
+" "(v - x[i]) * ((y[i + 1] - y[i]) / (x[i + 1] - x[i])) + y[i]
+"
+try FieldTroposphere $m "((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))" "((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / T::from((x1 - x0) * (y1 - y0))"
+m=src/troposphere/delays.rs
+try FieldTroposphere $m "if *self == Self::ModifiedSaastamoinen { w.field_at_altitude(" "if false { w.field_at_altitude("
+try FieldTroposphere $m "w.field_at_altitude(held(point.altitude, 5000.0), Humidity::Wang1988)" "w.field_at_altitude(point.altitude, Humidity::Wang1988)"
+try FieldTroposphere $m "T::from(PI * 0.5) - elevation.at_least(LOW_ELEVATION)" "T::from(PI * 0.5) - if elevation.value() < LOW_ELEVATION { T::from(LOW_ELEVATION) } else { elevation }"
+try FieldTroposphere $m "(w.temperature.inverse() * 1255.0 + 0.05) * w.vapor * l0" "w.vapor * (w.temperature.inverse() * 1255.0 + 0.05) * l0"
+try FieldTroposphere $m "[hydrostatic * inv_cos, (wet - b" "[inv_cos * hydrostatic, (wet - b"
+try FieldTroposphere $m "let z = at_most(z, 0.5 * PI);" ""
+try FieldTroposphere $m "k * (t * p * 1.084e-10)" "t * p * 1.084e-10 * k"
+try FieldTroposphere $m "k * 2.0 * (p * p / t * 4.734e-12)" "k * 2.0 * (p * (p / t) * 4.734e-12)"
+try FieldTroposphere $m "+ 1.0) / factor).inverse(), b, hydrostatic" "+ 1.0).inverse() * factor), b, hydrostatic"
+try FieldTroposphere $m "lift(self.scale * a) / (sine" "lift(a * self.scale) / (sine"
+try FieldTroposphere $m "a2 * 6.0 + b * 4.0, a * 4.0 * (a2 + b * 3.0), a2 * a2 + a2 * 12.0 * b + b2 * 6.0,
+        a * 4.0 * b * (a2 + b * 3.0), b2 * (a2 * 6.0 + b * 4.0)" "a2 * 6.0 + b * 4.0, a * 4.0 * (a2 + b * 3.0), a2 * a2 + b * a2 * 12.0 + b2 * 6.0,
+        a * 4.0 * b * (a2 + b * 3.0), b2 * (a2 * 6.0 + b * 4.0)"
+try FieldTroposphere $m "n * (r * inner)" "r * inner * n"
+try FieldTroposphere $m "[w.pressure * 0.00002416579 * self.hydrostatic / site, w.vapor / site" "[w.pressure * (0.00002416579 * self.hydrostatic) / site, w.vapor / site"
+try FieldTroposphere $m "point.altitude * k[3] + c * k[2] + (t * k[1] + k[0])" "point.altitude * k[3] + c * k[2] + t * k[1] + k[0]"
+try FieldTroposphere $m "map(|delay| lift(delay) * f)" "map(|delay| f * lift(delay))"
+m=src/troposphere/source.rs
+try FieldTroposphere $m "slant: [h * zh, w * zw] })," "slant: [zh * h, zw * w] }),"
+try FieldTroposphere $m "slant: [zh * h, zw * w] })," "slant: [h * zh, w * zw] }),"
+try FieldTroposphere $m "Gradients::Zero => [T::ZERO; 2]," "Gradients::Zero => return Some(Delay { zenith: [zh, zw], slant: [zh * h, zw * w] }),"
+try FieldTroposphere $m "Some(Delay { zenith: [zh, zw], slant: [zh * h + dry, zw * w + wet] })" "Some(Delay { zenith: [zh, zw], slant: [dry + h * zh, wet + zw * w] })"
+try FieldTroposphere $m "air.field_at(a)?.temperature)),
+            Self::One" "air.field_at(a)?.map(|x| T::from(x.value())).temperature)),
+            Self::One"
+try FieldTroposphere $m "slant: [table.field_slant(a.point.altitude, elevation, same)?, T::ZERO]" "slant: [table.field_slant(a.point.altitude, elevation, same).unwrap_or(T::ZERO), T::ZERO]"
+try FieldTroposphere $m "let [dry, _] = self.hydrostatic.field_at(a)?;
+        let wet = self.delay - dry;" "let [dry, _] = self.hydrostatic.field_at(a)?;
+        let wet = -dry + self.delay.value();"
+try FieldTroposphere $m "slant: [h * dry, w * wet] })" "slant: [dry * h, wet * w] })"
+m=src/troposphere/itu.rs
+try FieldTroposphere $m "field_gravity(p.altitude, latitude));
+        [w.pressure * HYDROSTATIC / (g * DRY_MASS)" "field_gravity(p.altitude, latitude));
+        [w.pressure / (g * DRY_MASS) * HYDROSTATIC"
+try FieldTroposphere $m "* -(Scalar::cos(p.latitude) - 1.0) + 0.062" "* (-Scalar::cos(p.latitude) + 1.0) + 0.062"
+try FieldTroposphere $m "(aw / (1.0 + BW / (1.0 + CW)) + 1.0)" "(aw * (1.0 / (1.0 + BW / (1.0 + CW))) + 1.0)"
+try FieldTroposphere $m "(T::combine([s, k], [k, s]), T::combine([k, -s], [k, s]))" "(s * k * 2.0, T::combine([k, -s], [k, s]))"
+m=src/measurements/correction/atmosphere.rs
+try FieldTroposphere $m "spans.iter().rfind(|s| s.since <= date)" "spans.iter().rfind(|s| s.since < date)"
+unset CASES
 exit $missed

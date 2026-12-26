@@ -29,6 +29,9 @@ pub struct ZenithSpan<'a> {
 const ZENITH_DELAY: &str = "total zenith delay";
 
 impl<'a> ZenithSpan<'a> {
+    /// The one that counts at a date.
+    pub fn at<'s>(spans: &'s [Self], date: Epoch) -> Option<&'s Self> { spans.iter().rfind(|s| s.since <= date).or(spans.first()) }
+
     /// A model for all dates with its parameter, whose value is that delay (`EstimatedModel`).
     pub fn always(model: ZenithDelay<'a>) -> (ZenithDelay<'a>, Vec<Driver>) { (model, vec![Driver::of(ZENITH_DELAY, model.delay, 1.0, Driver::POSITIVE)]) }
 
@@ -56,7 +59,7 @@ pub(super) fn current(known: f64, found: Option<usize>, others: &[f64]) -> f64 {
 
 /// The delay at zenith at a date, and its number.
 fn zenith<'a>(spans: &[ZenithSpan<'a>], others: &[f64], date: Epoch) -> Option<(ZenithDelay<'a>, Option<usize>)> {
-    let s = spans.iter().rfind(|s| s.since <= date).or(spans.first())?;
+    let s = ZenithSpan::at(spans, date)?;
     Some((ZenithDelay { delay: current(s.model.delay, s.found, others), ..s.model }, s.found))
 }
 

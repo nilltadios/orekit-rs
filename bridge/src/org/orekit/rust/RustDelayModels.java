@@ -49,7 +49,7 @@ public final class RustDelayModels {
      * A model of the delay along the line of sight.
      * @param zenith a model that also tells this if there are no {@code factors}
      * @param factors what brings its delays at zenith to the line of sight, or null
-     * @param gradients north and east hydrostatic, north and east wet, as with {@code ViennaOne} and {@code ViennaThree}; or null
+     * @param gradients north and east hydrostatic, north and east wet, as with {@code ViennaOne} and {@code ViennaThree}; or none of these, where the Vienna functions add zeros; or null
      * @param grid where these come from instead; a grid that has none adds nothing. Or null
      */
     public record Troposphere(Model zenith, Factors factors, double[] gradients, Climate grid) {
@@ -63,7 +63,7 @@ public final class RustDelayModels {
 
     /** For the Rust side. */
     static void write(Troposphere t, MemorySegment o) {
-        o.set(JAVA_INT, 4, t.factors == null ? -1 : t.grid != null ? 2 : t.gradients != null ? 1 : 0);
+        o.set(JAVA_INT, 4, t.factors == null ? -1 : t.grid != null ? 2 : t.gradients != null ? t.gradients.length == 0 ? 3 : 1 : 0);
         switch (t.zenith) {
             case Whole w -> { o.set(JAVA_INT, 0, w.model.ordinal()); o.set(JAVA_DOUBLE, 8, w.micrometres); write(w.air, o.asSlice(AIR)); }
             case AskneNordius a -> { o.set(JAVA_INT, 0, 5); write(a.air, o.asSlice(AIR)); }
@@ -71,7 +71,7 @@ public final class RustDelayModels {
             case FromTable f -> { o.set(JAVA_INT, 0, 7); o.set(ADDRESS, 40, f.table.handle); }
             case Fixed f -> { o.set(JAVA_INT, 0, 8); MemorySegment.copy(f.delays, 0, o, JAVA_DOUBLE, 8, 4); }
         }
-        if (t.gradients != null) MemorySegment.copy(t.gradients, 0, o, JAVA_DOUBLE, 48, 4);
+        if (t.gradients != null) MemorySegment.copy(t.gradients, 0, o, JAVA_DOUBLE, 48, t.gradients.length);
         if (t.grid != null) o.set(ADDRESS, 80, t.grid.handle);
         MemorySegment f = o.asSlice(FACTORS);
         switch (t.factors) {

@@ -12,7 +12,7 @@ use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::{apply, revert};
 use crate::math::Vector3;
 use crate::time::{Epoch, Utc};
-use crate::troposphere::legendre_with_derivatives;
+use crate::troposphere::field_legendre;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 pub(crate) type G = Gradient<6>;
@@ -125,7 +125,7 @@ impl Layer {
         let in_day = time - (time / 86400.0).floor() * 86400.0;
         let from_sun = normalize_angle(longitude + number(PI * (in_day - 50400.0) / 43200.0), PI);
 
-        let p = legendre_with_derivatives::<SIZE, 6>(latitude.sin_cos().0);
+        let p = field_legendre::<_, SIZE>(latitude.sin_cos().0);
         let turns: [_; SIZE] = std::array::from_fn(|m| if m <= self.order { (from_sun * m as f64).sin_cos() } else { (G::ZERO, G::ZERO) });
         let mut content = G::ZERO;
         for n in 0..=self.degree {

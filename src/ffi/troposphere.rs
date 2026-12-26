@@ -20,8 +20,8 @@ pub struct GivenFactors { kind: i32, a: [f64; 2], source: *const c_void, air: Gi
 
 /// A model by its `kind`: 0 to 4 as for `orekit_rs_troposphere` with a wavelength in micrometres as `values[0]`, 5 by Askne and Nordius, 6 by ITU-R P.834 whose files are the `source`, 7 for the table
 /// `source`, and 8 for the constant delays `values`. All but the last two have weather from `air`.
-/// If `gradient_kind` is not negative, the delays at zenith are brought to the line of sight by `factors`, which 5 and 6 need; it is 0 without horizontal gradients, 1 with constant `gradients`, and 2 with those
-/// from the `gradient_source` of `orekit_rs_gpt_new`.
+/// If `gradient_kind` is not negative, the delays at zenith are brought to the line of sight by `factors`, which 5 and 6 need; it is 0 without horizontal gradients, 1 with constant `gradients`, 2 with those
+/// from the `gradient_source` of `orekit_rs_gpt_new`, and 3 if zeros are added in their place.
 #[repr(C)]
 pub struct GivenTroposphere {
     kind: i32, gradient_kind: i32, values: [f64; 4], source: *const c_void, gradients: [f64; 4], gradient_source: *const Gpt, air: GivenAir, factors: GivenFactors,
@@ -43,6 +43,9 @@ impl GivenAir {
 
 /// All pointers must be null or valid as long as the results are used. Anything unknown or missing gives `None`.
 impl GivenTroposphere {
+    /// Whether delays at zenith are brought to the line of sight.
+    pub(super) fn is_mapped(&self) -> bool { self.gradient_kind >= 0 }
+
     pub(super) unsafe fn factors<'a>(&self, weather: Option<&Weather>) -> Option<Factors<'a>> {
         let f = &self.factors;
         Some(match f.kind {
@@ -70,6 +73,7 @@ impl GivenTroposphere {
         if self.gradient_kind < 0 { return if let Zenith::Of(whole) = zenith { Some(Source::Whole(whole)) } else { None }; }
         let gradients = match self.gradient_kind {
             0 => Gradients::None,
+            3 => Gradients::Zero,
             1 => Gradients::Constant(self.gradients),
             2 => Gradients::Gpt(unsafe { self.gradient_source.as_ref() }?),
             _ => return None,

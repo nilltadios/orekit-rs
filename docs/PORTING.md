@@ -78,15 +78,15 @@ the place and date of a station, or the date alone, are constants. "Missing" is 
 | Orekit | Before | Now for any numbers |
 | --- | --- | --- |
 | **Weather** | | |
-| `WaterVaporPressureProvider` (`CIPM2007`, `Wang1988`, `NbsNrcSteamTable`), `HeightDependentPressureTemperatureHumidityConverter` | values rounded as next to derivatives | missing |
-| `GlobalPressureTemperature2`, `2w`, `3`: weather, coefficients of the Vienna functions, gradients (`FieldCellInterpolator`, `FieldEvaluatedGridEntry`) | the same | missing |
-| `ITURP834WeatherParametersProvider`, `Gravity`, `FieldGridCell` | the same | missing |
+| `WaterVaporPressureProvider` (`CIPM2007`, `Wang1988`, `NbsNrcSteamTable`), `HeightDependentPressureTemperatureHumidityConverter` | values rounded as next to derivatives | `Humidity::field_vapor`, `Weather<T>::field_at_altitude` |
+| `GlobalPressureTemperature2`, `2w`, `3`: weather, coefficients of the Vienna functions, gradients (`FieldCellInterpolator`, `FieldEvaluatedGridEntry`) | the same | `Gpt::field_at` |
+| `ITURP834WeatherParametersProvider`, `Gravity`, `FieldGridCell` | the same | `Itu::field_weather`; any source: `Air::field_at` |
 | `GlobalPressureTemperature` (GPT) | plain | Orekit has none |
 | **Troposphere** | | |
-| Mapping functions: Niell, global, Chao (both), Vienna 1 and 3, ITU-R P.834, Mendes-Pavlis, `DummyMappingFunction` | for measurements, by the elevation | missing |
-| Delays: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis, modified Hopfield, Askne-Nordius, ITU-R P.834, tables, constant | for measurements, by the direction | missing |
-| Horizontal gradients (`AbstractVienna`, `FieldAzimuthalGradientCoefficients`) | the same | missing |
-| `EstimatedModel`, `TimeSpanEstimatedModel` | for measurements, also by the delay at zenith | missing |
+| Mapping functions: Niell, global, Chao (both), Vienna 1 and 3, ITU-R P.834, Mendes-Pavlis, `DummyMappingFunction` | for measurements, by the elevation | `Factors::field_at` (`FieldShape`) |
+| Delays: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis, modified Hopfield, Askne-Nordius, ITU-R P.834, tables, constant | for measurements, by the direction | `Source::field_delay`, at zenith `Zenith::field_at` |
+| Horizontal gradients (`AbstractVienna`, `FieldAzimuthalGradientCoefficients`) | the same | the same |
+| `EstimatedModel`, `TimeSpanEstimatedModel` | for measurements, also by the delay at zenith | `ZenithDelay<T>::field_delay`, `ZenithSpan::at` |
 | Grids of VMF (`ViennaModelCoefficientsLoader`) | plain | Orekit has none: constants for one place and date |
 | **Ionosphere** | | |
 | `KlobucharIonoModel`, `GlobalIonosphereMapModel`, `SsrVtecIonosphericModel` | for measurements, by the place of the satellite | missing |
@@ -98,6 +98,10 @@ the place and date of a station, or the date alone, are constants. "Missing" is 
 | **Others** | | |
 | `Geoid`: intersection with a line, `transform` both ways | plain undulation | missing |
 | `GeoMagneticField`, `displacement` | plain | Orekit has none |
+
+Orekit writes each of these models twice, for `double` and for `T`, and rounds differently in the two. So plain numbers keep their functions, and those named `field_...` are for any `T: Scalar`, also `f64`, where they have the bits of `Binary64`.
+What measurements need is no third version: it calls the same functions, with `Gradient<0>` for the place and the date, whose derivatives are not wanted, and `Gradient<6>` for the direction. Such functions take a `lift` from the one to the other.
+Where Orekit throws an exception, they give `None`. The order of factors matters for `Derivative2` and nested numbers: `a * b` and `b * a` have derivatives that differ in the last digit.
 
 ## Parameters
 
