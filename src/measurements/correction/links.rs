@@ -87,6 +87,7 @@ pub(crate) fn estimate_from_found<'s>(earth: &Earth, ellipsoid: &Ellipsoid, kind
     Some((spread(columns.slots::<{ 6 + PARAMETERS }, 13>(6, row), 6), all))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn estimate_from<'s, const N: usize>((earth, ellipsoid): (&Earth, &Ellipsoid), kind: OneWay, clock: &Clock, sender: impl Fn(Epoch) -> Option<Satellite<'s>>, satellite: &Satellite, date: Epoch, corrections: Corrections, unknowns: Unknowns)
     -> Option<(Gradient<N>, ByNumber)> {
     let way = oneway::way_from(clock, &sender, satellite, date, unknowns)?;
