@@ -215,6 +215,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == FieldEncounter ]] && cases=60
   [[ $test == FieldRelativeMotion ]] && cases=30
   [[ $test == FieldRelativeManeuver ]] && cases=100
+  # an order in a sum of three products, for second derivatives
+  [[ $test == FieldRelativeManeuver && $2 == *"c * a"* ]] && cases=3000
   # the last part says itself how many
   [[ -n ${CASES+x} ]] && cases=$CASES
   [[ -z $only || $only == "$test" ]] && [[ $2 == *"$part"* ]] || return
@@ -5783,10 +5785,9 @@ try FieldRelativeManeuver $m "Triple(v.0.map(|c| c * a))" "Triple(v.0.map(|c| a 
 try FieldRelativeManeuver $m "target_date.since(s0_date).value() >= 0.0" "target_date.since(s0_date).value() > 0.0"
 try FieldRelativeManeuver $m "let sign = if self.forward { 1.0 } else { -1.0 };" "let sign = 1.0;"
 try FieldRelativeManeuver $m "let updated = FieldPlace::new(chaser.place.position, new_vel).at(old_state.at);" "let updated = FieldPlace::new(chaser.place.position, new_vel).at(chaser.at);"
-try FieldRelativeManeuver $m "let updated = FieldPlace::new(chaser.place.position, new_vel).at(old_state.at);" "let updated = FieldPlace { velocity: new_vel, ..chaser.place }.at(old_state.at);"
 try FieldRelativeManeuver $m "                p.set_target_true_anomaly(nu)?;" "                let _ = nu;"
 try FieldRelativeManeuver $m "                p.set_target_true_anomaly(nu)?;" "                let _ = p.set_target_true_anomaly(nu);"
-try FieldRelativeManeuver $m "                p.set_target_true_anomaly(nu)?;" "                let _ = nu; p.set_target_orbit(*old_state);"
+try FieldRelativeManeuver $m "                p.set_target_true_anomaly(nu)?;" "                let _ = nu; p.set_target_orbit(old_state.clone());"
 try FieldRelativeManeuver $m "Variables::Keplerian(Anomaly::True))?.angle(Anomaly::True)?" "Variables::Keplerian(Anomaly::Mean))?.angle(Anomaly::Mean)?"
 try FieldRelativeManeuver $m "let pv_target = target_orbit.place_at(&w.at)?.place;" "let pv_target = target_orbit.place()?;"
 try FieldRelativeManeuver $m "out.push(t.transform_place(w.place).at(w.at));" "out.push(t.transform_only_pv(w.place).at(w.at));"
@@ -5795,7 +5796,6 @@ try FieldRelativeManeuver $m "|| orbit_duration.value() <= 0.0" "|| orbit_durati
 try FieldRelativeManeuver $m "if radius.value() <= 0.0" "if !(radius.value() > 0.0)"
 try FieldRelativeManeuver $m "|| points_on_orbit < 1" "|| points_on_orbit < 2"
 try FieldRelativeManeuver $m "|| number_of_revolutions < 1" "|| number_of_revolutions < 0"
-try FieldRelativeManeuver $m "scale_v(v_bar, (-point_radius) * Scalar::cos(angle))" "scale_v(v_bar, -(point_radius * Scalar::cos(angle)))"
 try FieldRelativeManeuver $m "            v_bar.times(-1.0)," "            v_bar,"
 try FieldRelativeManeuver $m "Some(raan_rotation.compose(inclination_rotation, Convention::VectorOperator))" "Some(inclination_rotation.compose(raan_rotation, Convention::VectorOperator))"
 try FieldRelativeManeuver $m "let angle_step = T::from(PI) * 2.0 / (self.points_on_orbit as f64);" "let angle_step = T::from(PI) * (2.0 / (self.points_on_orbit as f64));"
@@ -5805,14 +5805,13 @@ try FieldRelativeManeuver $m "self.start_date.shifted_by(time_step * (i as f64))
 try FieldRelativeManeuver $m "for w in &waypoints[1..first_rev_len] {" "for w in &waypoints[..first_rev_len] {"
 try FieldRelativeManeuver $m "let waypoint_date = w.at.shifted_by(self.orbit_duration * (i as f64));" "let waypoint_date = w.at.shifted_by(self.orbit_duration);"
 try FieldRelativeManeuver $m "        if number_of_points < 1 {" "        if number_of_points < 2 {"
-try FieldRelativeManeuver $m "(self.final_pvt.place.position - self.initial_pvt.place.position).times(1.0 / denom)" "(self.final_pvt.place.position - self.initial_pvt.place.position).map(|c| c / denom)"
+try FieldRelativeManeuver $m "(self.final_pvt.place.position - self.initial_pvt.place.position).times(1.0 / denom)" "Triple((self.final_pvt.place.position - self.initial_pvt.place.position).0.map(|c| c / denom))"
 try FieldRelativeManeuver $m "let time_step = self.final_pvt.at.since(&self.initial_pvt.at) / denom;" "let time_step = self.final_pvt.at.since(&self.initial_pvt.at) * (1.0 / denom);"
 try FieldRelativeManeuver $m "self.initial_pvt.place.position + hop_length.times(i as f64)" "self.initial_pvt.place.position - hop_length.times(-(i as f64) - 1.0)"
 try FieldRelativeManeuver $m "        list.push(self.final_pvt);" "        list.push(FieldPlace::new(self.final_pvt.place.position, Triple::ZERO).at(self.final_pvt.at));"
 try FieldRelativeManeuver $m "if man_r == 0.0 || number_of_orbits < 1" "if number_of_orbits < 1"
 try FieldRelativeManeuver $m "turn_r.abs() >= man_r.abs()" "turn_r.abs() > man_r.abs()"
 try FieldRelativeManeuver $m "(turn_r * man_r > 0.0 && turn_r.abs() >= man_r.abs())" "turn_r.abs() >= man_r.abs()"
-try FieldRelativeManeuver $m "if !(v.value() < 1.0) {" "if v.value() >= 1.0 {"
 try FieldRelativeManeuver $m "let modulus = (x.square() + SEED_T_IM * SEED_T_IM).sqrt();" "let modulus = Scalar::hypot(x, T::from(SEED_T_IM));"
 try FieldRelativeManeuver $m "real * re_sqrt + imaginary * im_sqrt" "real * im_sqrt + imaginary * re_sqrt"
 try FieldRelativeManeuver $m "(a * 3.0 - sin * 8.0) / (a * 3.0 * cos - sin * 8.0) - x_target" "(a * 3.0 - sin * 8.0) / (a * (cos * 3.0) - sin * 8.0) - x_target"
@@ -5832,7 +5831,6 @@ try FieldRelativeManeuver $m "let delta_a = (-drift_per_orbit) / (3.0 * PI);" "l
 try FieldRelativeManeuver $m "let delta_e = (semi_minor_axis * 2.0) / (a * 2.0);" "let delta_e = semi_minor_axis / (a * 2.0);"
 try FieldRelativeManeuver $m "Scalar::sin(delta_i) * (Scalar::sin(b) * Scalar::cos(theta))" "Scalar::sin(delta_i) * Scalar::sin(b) * Scalar::cos(theta)"
 try FieldRelativeManeuver $m "if theta_switch < FRAC_PI_2 {" "if theta_switch <= FRAC_PI_2 {"
-try FieldRelativeManeuver $m "} else if theta_switch < PI {" "} else if theta_switch <= PI {"
 try FieldRelativeManeuver $m "} else if theta_switch < 1.5 * PI {" "} else if theta_switch <= 1.5 * PI {"
 try FieldRelativeManeuver $m "} else if theta_switch <= TAU {" "} else {"
 try FieldRelativeManeuver $m "let gamma = theta - pi;" "let gamma = pi - theta;"

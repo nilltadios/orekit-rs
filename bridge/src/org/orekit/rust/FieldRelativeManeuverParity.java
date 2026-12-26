@@ -350,6 +350,7 @@ public final class FieldRelativeManeuverParity {
                 int pts = c.random.nextInt(1, Math.min(7, maxWpLimit));
                 int revs = c.random.nextInt(1, Math.max(2, Math.min(4, (maxWpLimit - 1) / Math.max(1, pts) + 1)));
                 if (1 + pts * revs > maxWpLimit) revs = 1;
+                if (maxWpLimit > 13 && caseIdx >= 40 && caseIdx % 8 == 4) { pts = 13; revs = 1; } // the first number whose part of a turn depends on the order of rounding
                 int retro = c.random.nextBoolean() ? 1 : 0;
                 if (edge) {
                     switch (caseIdx / 4) {
