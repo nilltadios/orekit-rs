@@ -83,6 +83,14 @@ impl DateTime {
         Self { date: Date::from_j2000_day(self.date.j2000_day() + minutes / 1440), hour: minutes / 60 % 24, minute: minutes % 60, second: TimeOffset::ZERO }
     }
 
+    /// As in ISO 8601, with as many decimals as it takes, but at least three.
+    pub fn text(&self) -> String {
+        let Date { year, month, day } = self.date;
+        let decimals = format!("{:018}", self.second.attos);
+        let decimals = &decimals[..decimals.trim_end_matches('0').len().max(3)];
+        format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{decimals}", self.hour, self.minute, self.second.seconds)
+    }
+
     pub fn seconds_in_day(&self) -> f64 { (self.second + TimeOffset::new((3600 * self.hour + 60 * self.minute) as i64, 0)).to_f64() }
 
     /// Splits a time of day; `leap` is non-zero only inside a leap second.

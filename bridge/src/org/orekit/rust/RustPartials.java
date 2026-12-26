@@ -39,8 +39,8 @@ public final class RustPartials {
         public static final Parameter DRAG_FACTOR = new Parameter(-2), LIGHT_FACTOR = new Parameter(-3), ABSORPTION = new Parameter(-4);
         /** Attraction coefficient of another body, in all forces that have it. */
         public static Parameter attraction(RustEphemeris.Body body) { return new Parameter(-10 - body.ordinal()); }
-        /** Parameter {@code k} that only the less common force {@code i} of each satellite has: in the order of its parameters in Orekit, without the shared ones above.
-         * For hulls that follow each other in time, 2j is the drag factor of hull j and 2j + 1 its drag coefficient, but the first hull has the shared ones. */
+        /** Parameter {@code k} that only the less common force {@code i} of each satellite has: its place among {@code getParametersDrivers} of Orekit, where the shared ones above count too but keep their
+         * numbers. If several forces of drag or empirical accelerations have a parameter of the same name, it is that of the first one; {@link RustForces#describe} gives the numbers. */
         public static Parameter of(int i, int k) { return new Parameter(1 << 30 | i << 16 | k); }
         /** The start, stop, middle or duration of burn number {@code i} of each satellite: the drivers of its {@code DateBasedManeuverTriggers}. Only for {@link #runFrom}. */
         public static Parameter timing(int i, RustEvents.Limit limit) { return new Parameter((-1 << 30) + 4 * i + limit.ordinal()); }

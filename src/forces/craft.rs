@@ -11,7 +11,7 @@ use std::f64::consts::PI;
 pub enum Craft<'a> {
     /// A sphere: a factor for the whole effect, its cross section (m^2) and what light does there.
     Sphere { factor: f64, area: f64, surface: Surface },
-    Panels(Panels<'a>),
+    Panels { factor: f64, panels: Panels<'a> },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -24,17 +24,17 @@ pub enum Surface {
     Cnes95 { absorption: f64, specular: f64 },
 }
 
-/// The shape of a satellite, for air.
+/// The shape of a satellite, for air. Its parameters are elsewhere: see [`Hulls`](super::Hulls).
 #[derive(Clone)]
 pub enum Hull<'a> {
-    /// A factor for the whole effect, cross section (m^2) and drag coefficient (`IsotropicDrag`).
-    Sphere { factor: f64, area: f64, coefficient: f64 },
+    /// With this cross section (m^2) (`IsotropicDrag`).
+    Sphere { area: f64 },
     Panels(Panels<'a>),
 }
 
-/// `BoxAndSolarArraySpacecraft`: panels that do not shade each other, and a factor for their whole effect.
+/// `BoxAndSolarArraySpacecraft`: panels that do not shade each other.
 #[derive(Clone)]
-pub struct Panels<'a> { pub(crate) panels: Vec<Panel<'a>>, pub(crate) factor: f64 }
+pub struct Panels<'a> { pub(crate) panels: Vec<Panel<'a>> }
 
 #[derive(Clone, Copy)]
 pub struct Panel<'a> {
@@ -89,22 +89,22 @@ impl<'a> Facing<'a> {
 
 impl<'a> Panels<'a> {
     /// Panels without an area do not count.
-    pub fn new(panels: Vec<Panel<'a>>, factor: f64) -> Self { Self { panels: panels.into_iter().filter(|p| p.area > 0.0).collect(), factor } }
+    pub fn new(panels: Vec<Panel<'a>>) -> Self { Self { panels: panels.into_iter().filter(|p| p.area > 0.0).collect() } }
 
     /// A box along the axes of the satellite, given its sides (m), and a solar array of an area (m^2) that turns about `axis` to the
     /// Sun. All have the coefficients of `like`.
-    pub fn around(sides: Vector3, array: f64, axis: Vector3, ephemeris: &'a Ephemeris, like: Panel<'a>, factor: f64) -> Self {
+    pub fn around(sides: Vector3, array: f64, axis: Vector3, ephemeris: &'a Ephemeris, like: Panel<'a>) -> Self {
         let Vector3 { x, y, z } = sides;
         let mut panels = Vec::with_capacity(7);
         for (normal, area) in [(Vector3::PLUS_I, y * z), (Vector3::PLUS_J, x * z), (Vector3::PLUS_K, x * y)] {
             for normal in [-normal, normal] { panels.push(Panel { facing: Facing::fixed(normal), two_sided: false, area, ..like }); }
         }
         panels.push(Panel { facing: Facing::at(axis, Body::Sun, ephemeris), two_sided: true, area: array, ..like });
-        Self::new(panels, factor)
+        Self::new(panels)
     }
 
     /// A sphere of a diameter (m) out of `n` panels, an odd number, with the coefficients of `like`.
-    pub fn ball(n: i32, diameter: f64, like: Panel<'a>, factor: f64) -> Option<Self> {
+    pub fn ball(n: i32, diameter: f64, like: Panel<'a>) -> Option<Self> {
         if n <= 0 || n % 2 == 0 { return None; }
         let golden = (1.0 + 5.0_f64.sqrt()) * 0.5 - 1.0;
         let step = 2.0 / n as f64;
@@ -114,7 +114,7 @@ impl<'a> Panels<'a> {
             let (sine, cosine) = sin_cos(PI / 2.0 - asin(i as f64 * step));
             let (s, c) = sin_cos(2.0 * PI * i as f64 * golden);
             Panel { facing: Facing::fixed(Vector3::new(c * sine, s * sine, cosine)), two_sided: false, area, ..like }
-        }).collect(), factor))
+        }).collect()))
     }
 
     /// Those that `flow`, a direction in the axes of the satellite, hits: with their normals against it, and its component along those.
@@ -126,9 +126,9 @@ impl<'a> Panels<'a> {
         })
     }
 
-    fn lit(&self, s: &Satellite, flux: Vector3) -> Vector3 {
+    fn lit(&self, s: &Satellite, factor: f64, flux: Vector3) -> Vector3 {
         if flux.norm_sq() < f64::MIN_POSITIVE { return Vector3::ZERO; }
-        let flux = s.attitude.apply(flux).scale(self.factor);
+        let flux = s.attitude.apply(flux).scale(factor);
         let mut force = Vector3::ZERO;
         for (panel, normal, along) in self.hit(s, flux) {
             let diffuse = 1.0 - (panel.absorption + panel.reflection);
@@ -140,11 +140,11 @@ impl<'a> Panels<'a> {
         s.attitude.apply_inverse(force.scale(1.0 / s.mass))
     }
 
-    fn blown(&self, s: &Satellite, density: f64, wind: Vector3) -> Vector3 {
+    fn blown(&self, s: &Satellite, factor: f64, density: f64, wind: Vector3) -> Vector3 {
         let v2 = wind.norm_sq();
         let v = v2.sqrt();
         let flow = s.attitude.apply(wind.scale(1.0 / v));
-        let k = density * self.factor * v2 / (2.0 * s.mass);
+        let k = density * factor * v2 / (2.0 * s.mass);
         let mut sum = Vector3::ZERO;
         for (panel, normal, along) in self.hit(s, flow) {
             let f = k * panel.drag * panel.area * along;
@@ -167,13 +167,13 @@ impl Surface {
 
 impl Craft<'_> {
     /// Whether it depends on the attitude.
-    pub(super) fn turns(&self) -> bool { matches!(self, Self::Panels(_)) }
+    pub(super) fn turns(&self) -> bool { matches!(self, Self::Panels { .. }) }
 
     /// Acceleration by a flux (N/m^2).
     pub(super) fn pushed(&self, s: &Satellite, flux: Vector3) -> Vector3 {
         match self {
             Self::Sphere { factor, area, surface } => flux.scale(factor * area * surface.push() / s.mass),
-            Self::Panels(p) => p.lit(s, flux),
+            Self::Panels { factor, panels } => panels.lit(s, *factor, flux),
         }
     }
 }
@@ -181,12 +181,12 @@ impl Craft<'_> {
 impl Hull<'_> {
     pub(super) fn turns(&self) -> bool { matches!(self, Self::Panels(_)) }
 
-    /// Acceleration by air of a density (kg/m^3) that moves past at a velocity.
-    pub(super) fn pushed(&self, s: &Satellite, density: f64, wind: Vector3) -> Vector3 {
+    /// Acceleration by air of a density (kg/m^3) that moves past at a velocity, given a factor for the whole effect and the drag coefficient of a sphere.
+    pub(super) fn pushed(&self, s: &Satellite, [factor, coefficient]: [f64; 2], density: f64, wind: Vector3) -> Vector3 {
         match self {
-            Self::Sphere { factor, area, coefficient } => wind.scale(wind.norm() * density * (factor * coefficient) * area / (2.0 * s.mass)),
+            Self::Sphere { area } => wind.scale(wind.norm() * density * (factor * coefficient) * area / (2.0 * s.mass)),
             Self::Panels(_) if density.is_nan() => wind.scale(density),
-            Self::Panels(p) => p.blown(s, density, wind),
+            Self::Panels(p) => p.blown(s, factor, density, wind),
         }
     }
 }

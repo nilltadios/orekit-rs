@@ -31,6 +31,12 @@ public final class RustEvents {
             case Enum<?> e -> out.add(e.ordinal());
             case long[] all -> { for (long x : all) out.add(x); }
             case double[] all -> { for (double x : all) out.add(Double.doubleToRawLongBits(x)); }
+            case String s -> {
+                byte[] text = s.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                out.add(text.length);
+                var padded = java.nio.ByteBuffer.allocate((text.length + 7) / 8 * 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).put(0, text);
+                while (padded.hasRemaining()) out.add(padded.getLong());
+            }
             case AbsoluteDate d -> { out.add(d.getSeconds()); out.add(d.getAttoSeconds()); }
             case GeodeticPoint g -> { for (double x : new double[] {g.getLatitude(), g.getLongitude(), g.getAltitude()}) out.add(Double.doubleToRawLongBits(x)); }
             case Vector3D v -> { for (double x : v.toArray()) out.add(Double.doubleToRawLongBits(x)); }

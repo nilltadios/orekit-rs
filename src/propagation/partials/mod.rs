@@ -145,6 +145,7 @@ impl<const N: usize> Problem<N> for Variation<'_, '_> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
+    fn may_refuse(&self) -> bool { self.motion.may_refuse() }
 }
 
 impl Motion<'_, '_> {

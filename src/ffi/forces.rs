@@ -1,22 +1,24 @@
 //! Less common forces. They arrive as a list of integers, as detectors do; an object stands there as its address.
 use super::events::Reader;
 use super::maneuvers::attitude;
+use super::parameters::Out;
 use crate::attitude::Attitude;
 use super::{guidance, Context, Settings};
 use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Activities, Atmosphere, Forecast, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Fleet, Scene};
-use crate::forces::{gravity, Changed, Craft, Direction, Empirical, Engine, Facing, Force, Ground, Hiding, Hull, Light, More, Panel, Panels, Place, Rediffused, Satellite,
+use crate::forces::{drag::DRAG_COEFFICIENT, gravity, Changed, Craft, Direction, Empirical, Engine, Exposed, Facing, Force, Ground, Hiding, Hulls, Light, More, Panel, Panels, Place, Rediffused, Satellite,
     Segment, Shadow, Size, SmallImpulse, Solar, Spans, Surface, Thrust, Trigger};
 use crate::math::{Rotation, Vector3};
+use crate::parameters::{Driver, Models, SequenceBuilder};
 use crate::propagation::{of_force, Cost};
-use crate::time::Epoch;
+use crate::time::{Epoch, Scale, Utc};
 use std::slice;
 use std::sync::Arc;
 
 /// Reads forces; `None` if the list makes no sense, or an ephemeris or space weather is missing.
-struct Forces<'a> { code: Reader<'a>, ephemeris: Option<&'a Ephemeris>, weather: Option<&'a SpaceWeather>, ellipsoid: Ellipsoid }
+struct Forces<'a> { code: Reader<'a>, utc: Option<&'a Utc>, ephemeris: Option<&'a Ephemeris>, weather: Option<&'a SpaceWeather>, ellipsoid: Ellipsoid }
 
 impl<'a> Forces<'a> {
     fn body(&mut self) -> Option<Body> { Body::ALL.get(usize::try_from(self.code.int()?).ok()?).copied() }
@@ -33,22 +35,49 @@ impl<'a> Forces<'a> {
         Some(Panel { facing, two_sided: c.flag()?, area: c.double()?, drag: c.double()?, lift: c.double()?, absorption: c.double()?, reflection: c.double()? })
     }
 
-    fn panels(&mut self) -> Option<Panels<'a>> {
+    /// With the factor for their whole effect.
+    fn panels(&mut self) -> Option<(f64, Panels<'a>)> {
         let (kind, factor) = (self.code.int()?, self.code.double()?);
-        match kind {
-            0 => { let n = self.code.int()?; Some(Panels::new((0..n).map(|_| self.panel()).collect::<Option<_>>()?, factor)) }
-            1 => Some(Panels::around(self.code.vector()?, self.code.double()?, self.code.vector()?, self.ephemeris?, self.panel()?, factor)),
-            2 => Panels::ball(i32::try_from(self.code.int()?).ok()?, self.code.double()?, self.panel()?, factor),
-            _ => None,
-        }
+        Some((factor, match kind {
+            0 => { let n = self.code.int()?; Panels::new((0..n).map(|_| self.panel()).collect::<Option<_>>()?) }
+            1 => Panels::around(self.code.vector()?, self.code.double()?, self.code.vector()?, self.ephemeris?, self.panel()?),
+            2 => Panels::ball(i32::try_from(self.code.int()?).ok()?, self.code.double()?, self.panel()?)?,
+            _ => return None,
+        }))
     }
 
-    fn hull(&mut self) -> Option<Hull<'a>> {
+    /// A shape and its parameters.
+    fn hull(&mut self) -> Option<(Exposed<'a>, Vec<Driver>)> {
         Some(match self.code.int()? {
-            0 => Hull::Sphere { factor: 1.0, area: self.code.double()?, coefficient: self.code.double()? },
-            3 => Hull::Panels(self.panels()?),
+            0 => Exposed::constant(self.code.double()?, self.code.double()?),
+            3 => { let (factor, panels) = self.panels()?; Exposed::panels(panels, factor) }
+            4 => {
+                let c = &mut self.code;
+                let (area, limits) = (c.double()?, [c.double()?, c.double()?]);
+                let values = c.list(|c| Some((c.double()?, c.date()?, c.date()?)))?;
+                let builder = SequenceBuilder::new(DRAG_COEFFICIENT, 0.125, limits, None);
+                Exposed::sphere(area, values.into_iter().fold(builder, |b, (value, from, to)| b.add(value, from, to)).build().ok()?)
+            }
+            5 => self.edited(Self::hull)?,
             _ => return None,
         })
+    }
+
+    /// Something with parameters, of which some are not as usual.
+    fn edited<M>(&mut self, read: impl Fn(&mut Self) -> Option<(M, Vec<Driver>)>) -> Option<(M, Vec<Driver>)> {
+        let (model, mut drivers) = read(self)?;
+        super::parameters::edit(&mut self.code, &mut drivers)?;
+        Some((model, drivers))
+    }
+
+    /// The models that take the place of others before or after a date.
+    fn changes<M: Clone>(&mut self, models: &mut Models<M>, read: impl Fn(&mut Self) -> Option<(M, Vec<Driver>)>) -> Option<()> {
+        for _ in 0..self.code.int()? {
+            let (before, date, model) = (self.code.flag()?, self.code.date()?, read(self)?);
+            let utc = Scale::Utc(self.utc?);
+            if before { models.before(model, date, utc); } else { models.after(model, date, utc); }
+        }
+        Some(())
     }
 
     fn atmosphere(&mut self) -> Option<Atmosphere<'a>> {
@@ -74,7 +103,7 @@ impl<'a> Forces<'a> {
     }
 
     fn craft(&mut self) -> Option<Craft<'a>> {
-        if let Some(3) = self.code.peek() { self.code.int(); return Some(Craft::Panels(self.panels()?)); }
+        if let Some(3) = self.code.peek() { self.code.int(); let (factor, panels) = self.panels()?; return Some(Craft::Panels { factor, panels }); }
         let c = &mut self.code;
         let sphere = |area, surface| Craft::Sphere { factor: 1.0, area, surface };
         Some(match c.int()? {
@@ -118,16 +147,21 @@ impl<'a> Forces<'a> {
                 craft: self.craft()?, ephemeris: ephemeris? }),
             6 => Force::Solar(Solar { radius: self.code.double()?, d: self.waves()?, y: self.code.double()?, b: self.waves()?, ephemeris: ephemeris? }),
             7 => {
-                let (atmosphere, hull) = (self.atmosphere()?, self.spans(Self::hull)?);
-                // Orekit always looks for changes in a drag that may change
-                let changes = if self.code.flag()? { Some(hull.detector()?) } else { None };
-                Force::Air { atmosphere, ellipsoid: self.ellipsoid, hull, changes }
+                let (atmosphere, along, hull) = (self.atmosphere()?, self.code.flag()?, self.hull()?);
+                let hull = if along {
+                    let mut hulls = Exposed::followed(hull);
+                    self.changes(&mut hulls, Self::hull)?;
+                    Hulls::following(hulls)
+                } else { Hulls::always(hull) };
+                Force::Air { atmosphere, ellipsoid: self.ellipsoid, hull }
             }
             8 => Force::Engine(self.engine()?),
             9 => {
                 let (kind, u) = (self.code.int()?, self.code.vector()?);
                 let direction = match kind { 0 => Direction::Inertial(u), 1 => Direction::Satellite(u), 2 => Direction::Following(u, self.law()?), _ => return None };
-                Force::Empirical(Empirical { direction, sizes: self.spans(Self::size)? })
+                let mut sizes = Size::followed(self.size()?);
+                self.changes(&mut sizes, Self::size)?;
+                Force::Empirical(Empirical::following(direction, sizes))
             }
             _ => return None,
         })
@@ -140,11 +174,13 @@ impl<'a> Forces<'a> {
         Spans::new(first, (0..n).map(|_| Some((self.code.date()?, value(self)?))).collect::<Option<_>>()?)
     }
 
-    fn size(&mut self) -> Option<Size> {
+    /// The size of an acceleration and its parameters.
+    fn size(&mut self) -> Option<(Size, Vec<Driver>)> {
         let c = &mut self.code;
         Some(match c.int()? {
-            0 => Size::Polynomial { reference: c.date()?, parameters: c.list(Reader::double)? },
-            1 => Size::harmonic(c.date()?, c.double()?, i32::try_from(c.int()?).ok()?, c.double()?, c.double()?),
+            0 => Size::polynomial(&c.text()?, c.date()?, &c.list(Reader::double)?),
+            1 => Size::harmonic(&c.text()?, c.date()?, c.double()?, i32::try_from(c.int()?).ok()?, c.double()?, c.double()?),
+            5 => self.edited(Self::size)?,
             _ => return None,
         })
     }
@@ -185,19 +221,25 @@ impl<'a> Forces<'a> {
         attitude(id, &[c.double()?, c.double()?, c.double()?, c.double()?], self.ellipsoid)
     }
 
-    /// The attitude of a satellite, as for manoeuvres, or -1 and what guides it, and its forces.
+    /// The attitude of a satellite, as for manoeuvres, or -1 and what guides it, and its forces; after -2, parameters of the same name are joined.
     fn more(&mut self, ctx: &'a Context) -> Option<More<'a>> {
+        if self.code.peek() == Some(-2) {
+            self.code.int();
+            let mut more = self.more(ctx)?;
+            more.join();
+            return Some(more);
+        }
         let guidance = if self.code.peek() == Some(-1) { self.code.int(); Some(Arc::new(guidance::read(&mut self.code, self.ellipsoid)?)) } else { None };
         let attitude = if guidance.is_some() { Attitude::Fixed(Rotation::IDENTITY) } else { self.law()? };
         let n = self.code.int()?;
         let forces = (0..n).map(|_| self.force()).collect::<Option<_>>()?;
-        Some(More { forces, scene: Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] }, guidance })
+        Some(More::new(forces, Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] }, guidance))
     }
 
     /// The forces on each of `n` satellites.
     fn read(ctx: &'a Context, set: &Settings<'a>, code: &'a [i64], n: usize) -> Option<Vec<More<'a>>> {
         let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
-        let mut reader = Self { code: Reader::new(code, ellipsoid).with(set.ephemeris), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
+        let mut reader = Self { code: Reader::new(code, ellipsoid).with(set.ephemeris), utc: Some(&ctx.earth.utc), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
         let all: Vec<More> = (0..n).map(|_| reader.more(ctx)).collect::<Option<_>>()?;
         reader.code.at_end().then_some(all)
     }
@@ -205,7 +247,7 @@ impl<'a> Forces<'a> {
 
 /// An atmosphere by itself. An address in it must be that of solar indices or predictions.
 pub(super) fn atmosphere<'a>(code: &'a [i64], ephemeris: Option<&'a Ephemeris>, weather: Option<&'a SpaceWeather>, ellipsoid: Ellipsoid) -> Option<Atmosphere<'a>> {
-    let mut reader = Forces { code: Reader::new(code, ellipsoid).with(ephemeris), ephemeris, weather, ellipsoid };
+    let mut reader = Forces { code: Reader::new(code, ellipsoid).with(ephemeris), utc: None, ephemeris, weather, ellipsoid };
     reader.atmosphere().filter(|_| reader.code.at_end())
 }
 
@@ -239,6 +281,26 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
         for (force, out) in forces.iter().zip(out) { *out = force.acceleration(&s, &ground, &mut seasons); }
     }
     0
+}
+
+/// The parameters of the less common forces of one satellite: how many are selected, their numbers as in `ffi::partials` and then their names, in the order of the columns of matrices; then for each force how many it has, and
+/// what they are. Returns how many numbers these are, of which `out` gets as many as there is `room`, or -4 if the forces are not understood.
+/// # Safety
+/// `set.forces` as for a propagation; `out` must point to `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_force_parameters(ctx: &Context, set: &Settings, out: *mut i64, room: usize) -> i64 {
+    let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
+    let Some(more) = all.first() else { return 0 };
+    let (mut results, columns) = (Out::default(), more.columns());
+    results.int(columns.len() as i64);
+    for a in &columns { results.int(super::partials::number(a.parameter).into()); }
+    for a in &columns { results.name(&a.driver.name); }
+    for (i, force) in more.forces().iter().enumerate() {
+        let own = force.adjustable(i);
+        results.int(own.len() as i64);
+        for a in &own { results.driver(&a.driver); }
+    }
+    unsafe { results.give(out, room) }
 }
 
 /// Derivatives of the same accelerations, for each state and force: 18 with respect to position and velocity, by rows for the components, and then 3 for each of

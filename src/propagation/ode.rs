@@ -51,6 +51,8 @@ pub trait Problem<const N: usize> {
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
     /// Points that serve only output or a rejected step are skipped otherwise.
     fn every_point(&self) -> bool { false }
+    /// Whether `slope` may have no value somewhere. The reference then gives up at all points of a step, also of one that it would reject.
+    fn may_refuse(&self) -> bool { false }
     /// Whether output exactly at a restart belongs to the step that ends there, and not to the next one.
     fn shows_end(&self) -> bool { false }
     /// Whether slopes with a weight of zero count too, as in the reference, where they give no number once they are infinite.
@@ -318,6 +320,11 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
+            if !every_point && problem.may_refuse() {
+                step.end_slope(&mut problem);
+                step.prepare(&mut problem);
+                if step.k[12..].iter().any(|k| k[..P::CONTROLLED].iter().any(|r| r.is_nan())) { return Err(Failure::NotANumber(step.t0 + h)); }
+            }
             next = limit(h * growth(error))?;
         };
         step.t1 = step.t0 + step.h;
@@ -379,6 +386,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.meets(slope) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
+    fn may_refuse(&self) -> bool { self.problem.may_refuse() }
     fn shows_end(&self) -> bool { self.problem.shows_end() }
     fn whole(&self) -> bool { self.problem.whole() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }

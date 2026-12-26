@@ -60,6 +60,7 @@ import org.orekit.files.rinex.navigation.*;
 import org.orekit.files.rinex.observation.*;
 import org.orekit.files.sinex.*;
 import org.orekit.files.stk.*;
+import org.orekit.forces.empirical.*;
 import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.maneuvers.*;
@@ -5218,6 +5219,46 @@ public final class UpstreamFindings {
             dMinus, dZero, dPlus);
     }
 
+    /** Parameters, their lists and their sequences. */
+    static void parameters() {
+        AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH, t1 = t0.shiftedBy(10), t2 = t0.shiftedBy(20);
+        var sequence = new ParameterDriversSequenceBuilder("x", 1, -10, 10, null).addReferenceValue(1.0, t0, t1).addReferenceValue(3.0, t1, t2).addReferenceValue(2.0, t1, t1).build();
+        var last = sequence.getActiveDriver(t0.shiftedBy(15));
+        System.out.println("NEW-1 parameters from 0 to 10 s, for no time at 10 s, and from 10 to 20 s: that at 15 s is " + last + ", its number " + sequence.getActiveDriverIndex(t0.shiftedBy(15)) + " is that of "
+            + sequence.getParametersDrivers().get(sequence.getActiveDriverIndex(t0.shiftedBy(15))));
+        var a = new ParameterDriver("x", 1, 1, 0, 10, TimeInterval.UNLIMITED);
+        var b = new ParameterDriver("x", 1, 1, 0, 4, TimeInterval.UNLIMITED);
+        var list = new ParameterDriversList();
+        list.add(a);
+        list.add(b);
+        try { a.setMinValue(5); } catch (OrekitException e) { System.out.print("NEW-2 least value 5 for two parameters called x, up to 10 and up to 4: \"" + e.getMessage() + "\", then the limits are from " + a.getMinValue() + " and " + b.getMinValue()); }
+        a.setValue(7);
+        System.out.println(", and after setting the first to 7 the values are " + a.getValue() + " and " + b.getValue());
+        var c = new ParameterDriver("x", 1, 1, 0, 10, TimeInterval.UNLIMITED);
+        var d = new ParameterDriver("x", 1, 1, 0, 10, TimeInterval.UNLIMITED);
+        ParameterDriversList one = new ParameterDriversList(), two = new ParameterDriversList();
+        one.add(c);
+        two.add(d);
+        var held = two.getDrivers().getFirst();
+        one.add(d);
+        d.setValue(3);
+        System.out.println("NEW-3 the common parameter of a second list after a first list took its only member, whose value is " + d.getValue() + ": " + held.getValue() + "; the list now has another one with " + two.getDrivers().getFirst().getValue());
+        // accelerations of 1e-6 and 2e-6 m/s2 per second, whose names come the other way round before
+        var u = Vector3D.PLUS_I;
+        var state = new SpacecraftState(new KeplerianOrbit(7e6, 0, 0, 0, 0, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), t0, Constants.EIGEN5C_EARTH_MU));
+        var early = new PolynomialAccelerationModel("early", t0, 1);
+        early.getParametersDrivers().get(0).setName("b");
+        early.getParametersDrivers().get(1).setName("a");
+        var late = new PolynomialAccelerationModel("late", t0, 1);
+        late.getParametersDrivers().get(0).setName("a");
+        late.getParametersDrivers().get(1).setName("b");
+        early.getParametersDrivers().get(0).setValue(2e-6);
+        early.getParametersDrivers().get(1).setValue(1e-6);
+        var spans = new TimeSpanParametricAcceleration(u, true, early);
+        spans.addAccelerationModelValidAfter(late, t0);
+        System.out.println("NEW-4 a model with the parameters a = 1e-6 and b = 2e-6, after one with b and a: it gets " + Arrays.toString(spans.extractParameters(spans.getParameters(), t0)) + " for them");
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -5364,6 +5405,7 @@ public final class UpstreamFindings {
         worst("exp", 100, FastMath::exp, StrictMath::exp);
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
+        parameters();
         // last, because they can leave threads running
         movingFrames();
         freeMotion();

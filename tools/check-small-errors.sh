@@ -56,6 +56,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push ]] && cases=400
+  # one satellite of 500 meets a force at the end of a step that throws it out of its orbit
+  [[ $test == ForceParameters && $2 == *may_refuse* ]] && cases=500
   # these are fixed cases
   [[ $test == Generation && $3 == *dedup* ]] && cases="400 111"
   [[ $test == Generation && $2 == *first\[0\]* ]] && cases="400 9912"
@@ -6253,4 +6255,93 @@ try FieldRelativeManeuver $m "    if !pseudo_inertial {" "    if false {"
 try FieldRelativeManeuver $m "        if m.trigger_dates.len() != 1 {" "        if m.trigger_dates.is_empty() {"
 try FieldRelativeManeuver $m "let target_pv = target.place_at(&date)?.place;" "let target_pv = target.place()?;"
 try FieldRelativeManeuver $m "v_exhaust: isp * G0_STANDARD_GRAVITY," "v_exhaust: isp * 9.8066,"
+CASES="200 alone dates joined sequences"
+m=src/parameters/mod.rs
+try Parameters $m "scale.abs() <= f64::MIN_POSITIVE" "scale.abs() < f64::MIN_POSITIVE"
+try Parameters $m "scale.abs() <= " "scale <= "
+try Parameters $m "max(min(value, self.limits[1]), self.limits[0])" "min(max(value, self.limits[0]), self.limits[1])"
+try Parameters $m "(self.value - self.reference) / self.scale" "self.value / self.scale - self.reference / self.scale"
+try Parameters $m "if side.excludes(self) { self.set(limit); }" ""
+try Parameters $m "limit > driver.limits[1]" "limit >= driver.limits[1]"
+try Parameters $m "limit < driver.limits[0]" "limit <= driver.limits[0]"
+try Parameters $m "self.base.shifted(self.driver.value)" "self.base.shifted(self.driver.value as f32 as f64)"
+try Parameters $m "(Some(k), None) => Ok(k)" "(Some(k), _) => Ok(k)"
+try Parameters $m "a.encode_utf16().cmp(b.encode_utf16())" "a.cmp(b)"
+m=src/parameters/joined.rs
+try Parameters $m "if member != but { self.tell" "{ self.tell"
+try Parameters $m "if id != common { self.tell(common, id, &tell); }" ""
+try Parameters $m "g.members.iter().chain([&g.common])" "g.members.iter().skip(1)"
+try Parameters $m "g.members.iter().chain([&g.common])" "g.members.iter().take(1).chain([&g.common])"
+try Parameters $m "side.check(&self.all[id].driver, limit)?;" ""
+try Parameters $m "if id != common && side.excludes(&self.all[common].driver) {" "if false {"
+try Parameters $m "if side.excludes(&self.all[id].driver) { self.set(id, limit); }" "if side.excludes(&self.all[id].driver) { self.all[id].driver.set(limit); }"
+try Parameters $m "driver.set(driver.value);" ""
+try Parameters $m "check_scale(driver.scale)?;" ""
+try Parameters $m "self.set(common, value);" ""
+try Parameters $m "self.set_reference_date(common, reference_date);" ""
+try Parameters $m "self.set_reference_date(common, self.all[other].driver.reference_date);" ""
+try Parameters $m "self.select(b, true);" ""
+try Parameters $m "list.0.retain(|&id| self[id].selected == selected)" "list.0.retain(|&id| self[id].selected || !selected)"
+try Parameters $m "by_name(&self[a].name, &self[b].name)" "by_name(&self[a].name, &self[b].name).then(self[a].value.total_cmp(&self[b].value))"
+m=src/parameters/sequence.rs
+try Parameters $m "if single { self.name.clone() }" "if false { self.name.clone() }"
+try Parameters $m "if next.is_none() { break }" "if !found.is_empty() { break }"
+try Parameters $m "if end < start { return" "if end <= start { return"
+try Parameters $m "spans.after(from, number, false);" "spans.before(from, number, false);"
+try Parameters $m "held.partition_point(|s| s.0 <= Epoch::PAST_INFINITY).max(1) - 1" "0"
+try Parameters $m "s.0 <= date).max(1)" "s.0 < date).max(1)"
+try Parameters $m ".checked_sub(self.before)" ".checked_sub(0)"
+try Parameters $m ".filter(|k| *k < self.drivers.len())" ""
+try Parameters $m "rposition(|s| s.1.is_some())" "position(|s| s.1.is_some())"
+unset CASES
+m=src/forces/drag.rs
+try ForceParameters $m "k.map(|k| k + 1)" "k.map(|k| (k + 1).min(2))"
+try ForceParameters $m "d.validity).filter" "d.validity).take(2).filter"
+try ForceParameters $m "borders.sort();" "borders.sort(); borders.pop(); borders.pop();"
+try ForceParameters $m "if borders.is_empty() { None } else { corners(&borders) }" "None"
+try ForceParameters $m "shared.models[1..]" "shared.models[1..1]"
+try ForceParameters $m "factor: takes[0], coefficient: takes[k]" "factor: takes[0], coefficient: takes[0] + k"
+try ForceParameters $m "rposition(|c| c.0 <= *from).unwrap_or(0)" "position(|c| c.0 <= *from).unwrap_or(0)"
+try ForceParameters $m "take_while(|c| c.0 < end)" "take(1)"
+try ForceParameters $m "DRAG_COEFFICIENT, \"lift ratio\"" "DRAG_COEFFICIENT"
+try ForceParameters $m "&[DRAG_FACTOR, DRAG_COEFFICIENT," "&[DRAG_FACTOR,"
+m=src/parameters/models.rs
+try ForceParameters $m '" - Before "' '" - After "'
+try ForceParameters $m "self.spans.before(date, new, false)" "self.spans.before(date, new, true)"
+try ForceParameters $m "self.spans.after(date, new, false)" "self.spans.after(date, new, true)"
+try ForceParameters $m "if drivers.iter().all(|o| o.name != d.name) { drivers.push" "{ drivers.push"
+try ForceParameters $m "drivers.iter().enumerate().flat_map(|(k, d)| own.iter().filter(|o| o.name == d.name).map(move |_| k)).collect()" "own.iter().filter_map(|o| drivers.iter().position(|d| d.name == o.name)).collect()"
+try ForceParameters src/time/calendar.rs ".max(3)]" ".max(0)]"
+m=src/forces/empirical.rs
+try ForceParameters $m "sum + (sum * dt + parameter(k))" "sum * dt + parameter(k)"
+try ForceParameters $m "takes.iter().rev().fold(0.0" "takes.iter().fold(0.0"
+try ForceParameters $m "parameter(takes[0]) * fast::sin" "parameter(0) * fast::sin"
+try ForceParameters $m '[{i}]' '[{i} ]'
+try ForceParameters $m '1.0 / (1 << 23) as f64, [-TAU, TAU]' '1.0 / (1 << 23) as f64, [-TAU, 3.0]'
+m=src/forces/partials/mod.rs
+try ForceParameters $m "hull.parameters.iter().filter(|a| x.parameters.contains(&a.parameter)).count()" "hull.parameters.iter().filter(|a| x.parameters.contains(&a.parameter)).count().min(2)"
+try ForceParameters $m "let Some(shape) = hull.at(x.at.date) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };" "let Some(shape) = hull.at(x.at.date.shifted(600.0)) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };"
+try ForceParameters $m "|| part(shape.coefficient)" "|| Gradient::constant(hull.value(shape.coefficient))"
+try ForceParameters $m "takes.iter().rev().fold(Gradient::ZERO, |sum, &k| sum + (sum * dt + parameter(k)))" "takes.iter().rev().fold(Gradient::ZERO, |sum, &k| sum + (parameter(k) + sum * dt * 1.0000000001))"
+m=src/forces/mod.rs
+try ForceParameters $m "else { return Vector3::new(f64::NAN, f64::NAN, f64::NAN) };" "else { return Vector3::ZERO };"
+try ForceParameters $m ".map_or(Parameter::Own { force, k }, |n| n.1)" ".map_or(Parameter::Own { force, k }, |_| Parameter::Own { force, k })"
+try ForceParameters $m "all.sort_by(|a, b| by_name(&a.driver.name, &b.driver.name));" "all.sort_by(|a, b| a.driver.name.cmp(&b.driver.name));"
+try ForceParameters $m "all.dedup_by_key(|a| a.parameter);" ""
+try ForceParameters $m "all.retain(|a| a.driver.selected);" ""
+try ForceParameters $m "a.driver = driver.clone(); }" "a.driver.set(driver.value()); }"
+unset CASES
+m=src/measurements/correction/atmosphere.rs
+try ParametersEstimation $m "&drivers[takes[0]]" "&drivers[0]"
+try ParametersEstimation $m "delay: d.value(), ..model" "..model"
+try ParametersEstimation $m "1.0, Driver::POSITIVE" "1.0, Driver::FREE"
+try ParametersEstimation $m "&[ZENITH_DELAY]" "&[]"
+try ParametersEstimation $m '"total zenith delay"' '"zenith delay"'
+m=src/estimation.rs
+try ParametersEstimation $m "value: d.reference, scale: d.scale" "value: d.value(), scale: d.scale"
+try ParametersEstimation $m "limits: d.limits(), start" "limits: Driver::FREE, start"
+try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
+try ParametersEstimation $m "d.set(d.value());" ""
+m=src/propagation/mod.rs
+try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some() }" "fn may_refuse(&self) -> bool { false }"
 exit $missed

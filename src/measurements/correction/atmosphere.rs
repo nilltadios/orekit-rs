@@ -13,6 +13,7 @@ use crate::troposphere::{self, Arrival, ZenithDelay};
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::quaternion::apply;
 use crate::math::{Convention, Rotation, Vector3};
+use crate::parameters::{Driver, Models, Shared};
 use crate::time::Epoch;
 use crate::ground::{Station, Tracking};
 use std::f64::consts::PI;
@@ -23,6 +24,27 @@ pub struct ZenithSpan<'a> {
     pub since: Epoch, pub model: ZenithDelay<'a>,
     /// Which of [`Corrections::others`] the delay is, if it is to be found.
     pub found: Option<usize>,
+}
+
+const ZENITH_DELAY: &str = "total zenith delay";
+
+impl<'a> ZenithSpan<'a> {
+    /// A model for all dates with its parameter, whose value is that delay (`EstimatedModel`).
+    pub fn always(model: ZenithDelay<'a>) -> (ZenithDelay<'a>, Vec<Driver>) { (model, vec![Driver::of(ZENITH_DELAY, model.delay, 1.0, Driver::POSITIVE)]) }
+
+    /// Models that follow each other, first with one for all dates. The usual names of the parameters of later ones get the date.
+    pub fn followed(model: (ZenithDelay<'a>, Vec<Driver>)) -> Models<ZenithDelay<'a>> { Models::always(model, &[ZENITH_DELAY]) }
+
+    /// All parameters of the models, and the spans of time with their values. `number` tells which of [`Corrections::others`] a parameter is, or nothing if its value is known: for orbit determination its place among all that are
+    /// selected in measurements, which Orekit sorts by their names.
+    pub fn following(models: Models<ZenithDelay<'a>>, number: impl Fn(&Driver) -> Option<usize>) -> (Vec<Driver>, Vec<Self>) {
+        let Shared { drivers, models } = models.share();
+        let spans = models.into_iter().map(|(since, model, takes)| {
+            let d = &drivers[takes[0]];
+            Self { since, model: ZenithDelay { delay: d.value(), ..model }, found: number(d) }
+        }).collect();
+        (drivers, spans)
+    }
 }
 
 /// With the current values, and which number the content of a layer is.

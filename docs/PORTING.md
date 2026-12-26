@@ -70,6 +70,81 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 
+## Parameters
+
+Orekit keeps everything that can be found or differentiated for in a `ParameterDriver`: a name, a reference value, a scale, limits, a value, whether it is selected, an interval of validity and a reference date. At the commit that is
+ported, a driver has one value for all dates. What changes over time is a `ParameterDriversSequence`, with one driver for each span (`span-<name>-<number>`, or only `<name>` if there is one span), or a model made of several ones
+in a `TimeSpanMap`. All drivers have an unlimited validity but those of a sequence.
+
+In the port, `src/parameters` has them as plain values, without observers:
+
+- `Driver` is `ParameterDriver`. `set`, `set_least` and `set_most` clamp and refuse as there; what has no rule there is a public field. `DateDriver` is a date and a `Driver`.
+- `Drivers` owns parameters that may share names, and gives them numbers. `List` is `ParameterDriversList`: adding to it joins parameters of one name, and whatever changes one of them through `Drivers` changes all, in the order in
+  which Orekit's observers do it. `sort` compares names as Java does. A refused change changes nothing (NEW-2 in `docs/UPSTREAM-FINDINGS.md`).
+- `SequenceBuilder` and `Sequence` are `ParameterDriversSequenceBuilder` and `ParameterDriversSequence`. They stand on `Timeline` (`src/time/timeline.rs`), which is `TimeSpanMap`.
+- `Models` has models that follow each other in time, each with its own parameters (`TimeSpanDragForce`, `TimeSpanParametricAcceleration`): it gives later ones their names with dates, and `share` makes one table of all parameters and tells each model
+  which of them it takes, in Orekit's order (NEW-4).
+- Code that is called often asks for numbers of parameters once and keeps them. Names are for the caller. So a force keeps its parameters in a table (`Force::table`), with a `Parameter` for each: the usual ones by their names, others `Parameter::Own { force, k }` with the place `k`
+  in Orekit's `getParametersDrivers`. `More::new` gives parameters of one name the same `Parameter`, that of the first force. To give a force a new parameter that may change over time, put a `Driver` into such a table and read it by its number.
+- `Adjustable` is a `Parameter` with its `Driver`. `More::parameters` lists them, `More::columns` gives the selected ones in the order of Orekit's matrices, and `More::join` gives all of one name the same value, which Orekit does as soon as it is asked for matrices or
+  builds a propagator for orbit determination. Without `join` each force keeps its own values.
+
+These are all places that make drivers. "∞" stands for no limit, `x` for a value from the user, who may also change a value after the reference was set. The last column says where the port has it.
+
+| Orekit | Name | Reference | Scale | Limits | In the port |
+| --- | --- | --- | --- | --- | --- |
+| **Forces** | | | | | |
+| `NewtonianAttraction`, `HolmesFeatherstoneAttractionModel`, `Relativity`, `LenseThirringRelativity`, all DSST forces, `AbstractPropagatorBuilder` | `central attraction coefficient` | x | 2^32 | 0, ∞ | numbers `Forces::mu` and `gm`; `Parameter::CentralAttraction` |
+| `AbstractBodyAttraction`, `DeSitterRelativity`, `DSSTThirdBody` | `<body> attraction coefficient` | x | 2^32 | 0, ∞ | numbers of the ephemeris; `Parameter::Attraction` and `Pull` |
+| `IsotropicDrag`, `BoxAndSolarArraySpacecraft` | `global drag factor` | 1 | 2^-3 | 0, ∞ | `forces::Exposed`, in the table of `Hulls`; `Parameter::DragFactor` |
+| `IsotropicDrag` by `IsotropicDragBuilder`, **a sequence** | `drag coefficient` | x | 2^-3 | x | `forces::Exposed`, in the table of `Hulls`, complete; `Parameter::DragCoefficient` and `Own`. The usual drag `Drag::coefficient` has one value without limits |
+| `BoxAndSolarArraySpacecraft`, `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention`, `IsotropicRadiationSingleCoefficient` | `global radiation factor` | 1 | 2^-3 | 0, ∞ | `forces::Craft`; `Parameter::LightFactor` |
+| `IsotropicRadiationSingleCoefficient` | `reflection coefficient` | x | 2^-3 | x | `Sunlight::reflection` and `forces::Surface`, without limits; `Parameter::ReflectionCoefficient` |
+| `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention` | `absorption coefficient`, `reflection coefficient` | x | 2^-3 | 0, 1 | `forces::Surface`; `Parameter::Absorption`, `ReflectionCoefficient` |
+| `ECOM2` (all selected from the start) | `ECOM coefficient B0`, `Bcos<i>`, `Bsin<i>`, `D0`, `Dcos<i>`, `Dsin<i>`, `Y0` | x | 2^-22 | ∞ | `forces::Solar`; `Parameter::Own` |
+| `BasicConstantThrustPropulsionModel` | `<engine>thrust`, `<engine>flow rate` | x | 2^-5, 2^-12 | 0, ∞; ∞, 0 | `forces::Engine`, `propagation::Burn`; `Parameter::Own`, `Thrust` |
+| `ScaledConstantThrustPropulsionModel` | `<engine>TX scale factor`, `TY …`, `TZ …` | 1 | 2^-5 | ∞ | `forces::Engine`; `Parameter::Own` |
+| `SphericalConstantThrustPropulsionModel` | `<engine>thrust magnitude`, `thrust alpha`, `thrust declination` | x | 2^-5, 1, 1 | 0, ∞; ∞; ±π/2 | `forces::Engine`; `Parameter::Own` |
+| `PolynomialAccelerationModel` | `<prefix>[<i>]` | 0 | 2^-20 | ∞ | `forces::Size`, in the table of `Empirical`, complete; `Parameter::Own` |
+| `HarmonicAccelerationModel` | `<prefix> γ`, `<prefix> φ` | 0 | 2^-20, 2^-23 | ∞; ±2π | the same |
+| `CR3BPForceModel` | `<system>CR3BP System Mass Ratio` | x | 2^32 | 0, ∞ | a number; no derivatives |
+| **Dates** (`DateDriver`) | | | | | |
+| `ParameterDrivenDateIntervalDetector` | `<burn>_START`, `_STOP`, `_MEDIAN` | 0 | 1 | ∞ | `events::Driven`; `Parameter::Timing` |
+| the same | `<burn>_DURATION` | x | 1 | 0, ∞ | the same |
+| **Orbits** | | | | | |
+| `OrbitParamsType.CARTESIAN` | `Px`, `Py`, `Pz`, `Vx`, `Vy`, `Vz` | x | from the accuracy of the position | ∞ | states of `estimation`, `conversion` |
+| `CIRCULAR` | `a`, `ex`, `ey`, `i`, `Ω`, `αv`, `αE` or `αM` | x | the same | a 0, ∞; ex, ey ±1; i 0, π | the same |
+| `EQUINOCTIAL` | `a`, `ex`, `ey`, `hx`, `hy`, `λv`, `λE` or `λM` | x | the same | a 0, ∞; ex, ey ±1 | the same |
+| `KEPLERIAN` | `a`, `e`, `i`, `ω`, `Ω`, `v`, `E` or `M` | x | the same | a 0, ∞; e 0, 1; i 0, π | the same |
+| `BrouwerLyddanePropagator` and its builder | `M2` | x | 2^-32 | ∞ | `analytical`, `conversion` |
+| `TLEPropagator`, `TleGenerationAlgorithm` | `BSTAR` | x | 2^-20 | ∞ | `tle::changing` |
+| `TleGenerationAlgorithm` | `TleMeanMotion`; `TleEccentricity`, `TleInclination`, `TlePeriapsisArgument`, `TleRighAscensionAscendingNode`, `TleMeanAnomaly` | x | 2^-32; 2^-22 | 0, ∞; e 0, 1; i 0, π; ∞ | `tle::changing` |
+| `GNSSOrbitalElementsFactory`, `NonKeplerianDriversFactory` | the 21 names in `gnss::factory::parameters` | see there | see there | see there | `gnss::factory::Kind`, complete, with values and references in `Factory` |
+| **Measurements** | | | | | |
+| `AbstractParticipant` (stations and satellites) | `<participant>-clock-bias`, `-clock-drift`, `-clock-acceleration` | 0 | 2^-10 | ∞ | `measurements::Clock`; numbers of the observations (`Observation::found`) |
+| `ConstantClockModel` | `a0` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Constant`, a number |
+| `PolynomialClockModel` | `<prefix>-clock-bias`, `-clock-drift`, `-clock-acceleration`, `-clock-term-<i>` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Polynomial`, numbers |
+| `GroundStation` | `<station>-offset-East`, `-North`, `-Zenith` | 0 | 1 | ∞ | `measurements::Station`; numbers of the observations |
+| `EstimatedEarthFrameProvider` | `prime-meridian-offset`, `polar-offset-X`, `polar-offset-Y`; `prime-meridian-drift`, `polar-drift-X`, `polar-drift-Y` | 0 | 2^-22 | ±π; ∞ | numbers of the observations |
+| `AmbiguityDriver` | `ambiguity-<emitter>-<receiver>-<wavelength>` | 0 | 2^26 | ∞ | numbers of the observations; `gnss::ambiguity` fixes them |
+| `Bias` | x | x | x | x | numbers of the observations (`Observation::bias`) |
+| `EstimatedModel` (troposphere) | `total zenith delay` | x | 1 | 0, ∞ | `measurements::ZenithSpan::always`, complete; its value as one of the numbers of the observations |
+| `EstimatedIonosphericModel` | `vertical total electron content` | x | 2^3 | 0, 1000 | a correction with a number; numbers of the observations |
+
+What changes over time, besides the sequence of `IsotropicDrag`:
+
+| Orekit | Names of the later spans | In the port |
+| --- | --- | --- |
+| `TimeSpanDragForce` | the usual ones and ` - Before <date>` or ` - After <date>`, others as they are | `parameters::Models<Exposed>`, then `forces::Hulls`; `Parameter::Own` for all but the usual names |
+| `TimeSpanParametricAcceleration` | as given | `parameters::Models<Size>`, then `forces::Empirical`; `Parameter::Own` |
+| `TimeSpanEstimatedModel` | as for `TimeSpanDragForce` | `parameters::Models<ZenithDelay>`, then `ZenithSpan::following` with the names, whose places among all numbers of the observations the caller tells |
+| `AggregatedClockModel` | as given | `clocks`, without parameters |
+| `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
+
+What is left to move to `Driver`: the forces with single numbers (light, ECOM2, engines, attractions) make theirs when they are asked (`Force::dials`), without the names of ECOM2 and of engines, whose propulsion model would need Orekit's prefix, so that these are never
+joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
+limits.
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random

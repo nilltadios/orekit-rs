@@ -320,13 +320,13 @@ public final class ForceParity {
             var java = new HarmonicAccelerationModel("h" + number, start ? null : reference, period, multiple);
             java.getParametersDrivers().get(0).setValue(a);
             java.getParametersDrivers().get(1).setValue(phase);
-            return new Sized(Size.harmonic(reference, period, multiple, a, phase), java);
+            return new Sized(Size.harmonic("h" + number, reference, period, multiple, a, phase), java);
         }
         double[] c = new double[1 + r.nextInt(4)];
         for (int i = 0; i < c.length; i++) c[i] = uniform(r, -1e-5, 1e-5) / FastMath.pow(FastMath.abs(w.length), i);
         var java = new PolynomialAccelerationModel("p" + number, start ? null : reference, c.length - 1);
         for (int i = 0; i < c.length; i++) java.getParametersDrivers().get(i).setValue(c[i]);
-        return new Sized(Size.polynomial(reference, c), java);
+        return new Sized(Size.polynomial("p" + number, reference, c), java);
     }
 
     record Triggered(String name, Trigger rust, ManeuverTriggers java) { }
