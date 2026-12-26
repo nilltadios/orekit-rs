@@ -5259,12 +5259,35 @@ public final class UpstreamFindings {
         System.out.println("F378 a model with the parameters a = 1e-6 and b = 2e-6, after one with b and a: it gets " + Arrays.toString(spans.extractParameters(spans.getParameters(), t0)) + " for them");
     }
 
+    static void impulsePlanning() {
+        var solver = new org.orekit.control.heuristics.lambert.LambertSolver(Constants.EIGEN5C_EARTH_MU);
+        AbsoluteDate date = AbsoluteDate.J2000_EPOCH;
+        Vector3D from = new Vector3D(7e6, 0, 0), to = new Vector3D(0, 7.2e6, 1e6);
+        for (double time : new double[] {40000, -40000}) for (int turns : new int[] {1, 99}) {
+            String found;
+            try {
+                found = solver.solve(true, turns, new org.orekit.control.heuristics.lambert.LambertBoundaryConditions(date, from, date.shiftedBy(time), to, FramesFactory.getGCRF()))
+                    .stream().map(s -> Integer.toString(s.getNRev())).collect(java.util.stream.Collectors.joining(" "));
+            } catch (OrekitException e) { found = "none, " + e.getMessage(); }
+            System.out.println("NEW-1 Lambert transfer over " + time + " s with " + turns + " turns asked for: turns of the solutions: " + found);
+        }
+        Orbit orbit = new KeplerianOrbit(7e6, 0.01, 1, 1, 1, 1, PositionAngleType.TRUE, FramesFactory.getGCRF(), date, Constants.EIGEN5C_EARTH_MU);
+        var theory = new org.orekit.propagation.conversion.osc2mean.BrouwerLyddaneTheory(GravityFieldFactory.getUnnormalizedProvider(5, 0), BrouwerLyddanePropagator.M2);
+        for (var converter : List.of(new org.orekit.propagation.conversion.osc2mean.FixedPointConverter(theory), new org.orekit.propagation.conversion.osc2mean.LeastSquaresConverter(theory))) {
+            String size;
+            try { size = new org.orekit.control.heuristics.MeanSmaChangeImpulseProvider(7.01e6, converter).getImpulse(new SpacecraftState(orbit), true).getNorm() + " m/s"; }
+            catch (RuntimeException e) { size = e.toString(); }
+            System.out.println("NEW-2 impulse for a mean semi-major axis with " + converter.getClass().getSimpleName() + ": " + size);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
+        impulsePlanning();
         zeroApsideInterval();
         separately("damagedArrays");
         infiniteStages();

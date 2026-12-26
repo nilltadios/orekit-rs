@@ -2,6 +2,7 @@
 //!
 //! What is found from the state lies in the plane of the orbit, and like Orekit's it is meant for a satellite whose axes are those of the inertial frame: the impulse is
 //! taken in the satellite frame. It does not know the direction of time either, so that going backward does not undo it.
+pub mod field;
 use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, equinoctial_from_state, mean_elements, state, Circular, Keplerian, State, Varying};
 use crate::analytical::{Search, Zonal};
 use crate::coordinates::FieldPlace;

@@ -41,6 +41,7 @@ mod ephemeris;
 mod escorts;
 mod estimation;
 mod events;
+mod field_aims;
 mod field_collision;
 mod field_coordinates;
 mod field_frames;

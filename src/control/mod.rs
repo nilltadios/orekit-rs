@@ -7,7 +7,7 @@ mod aim;
 mod corrector;
 mod jet;
 mod shooting;
-pub use aim::{Aim, Mean, Theory};
+pub use aim::{field::{FieldAim, FieldImpulse}, Aim, Mean, Theory};
 pub(crate) use aim::Site;
 pub use corrector::{Corrected, Correction, Lost};
 pub(crate) use shooting::Lu;
