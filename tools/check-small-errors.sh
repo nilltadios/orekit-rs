@@ -5714,7 +5714,7 @@ CASES="10 - purposely"
 try DamagedFiles $m "let middle = (from + to) / 2;" "let middle = (from + to).div_ceil(2);"
 try DamagedFiles $m "if !self.ordered { return" "if false { return"
 m=src/pattern.rs
-CASES="1500 - BULLETIN_A"
+CASES="3000 - LEAPS_HISTORY"
 try DamagedFiles $m "Digits(least, most) => (digits(rest).min(*most), *least)," "Digits(least, most) => (digits(rest).min(*most), *most),"
 CASES="3000 - LEAPS_AGI"
 try DamagedFiles $m "for n in (least..=longest).rev().take(MOST_BACK)" "for n in (least..=longest).rev().take(1)"
@@ -5724,7 +5724,7 @@ unset CASES
 unset CASES
 m=src/propagation/icgem.rs
 CASES="3000 - GRAVITY_ICGEM"
-try DamagedFiles $m "if self.drifts.is_empty() { std::array" "if true { std::array"
+try DamagedFiles $m "if self.drifts.is_empty() { std::array" "if false { std::array"
 try DamagedFiles $m "\"unnormalized\" => false," "\"unnormalized\" => true,"
 m=src/propagation/icgem/formats.rs
 CASES="10 - purposely"

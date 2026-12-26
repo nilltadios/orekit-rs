@@ -100,7 +100,7 @@ final class DamagedEnvironment {
 
     static String vienna(RustTroposphere.Mapping kind) {
         boolean one = kind == RustTroposphere.Mapping.VIENNA_ONE;
-        double[] y = pick(List.of(new double[] {-90, 90, 45}, new double[] {-87.5, 87.5, 35}, new double[] {-30, 30, 30})), x = pick(List.of(new double[] {0, 360, 60}, new double[] {2.5, 357.5, 71}, new double[] {0, 355, 71}));
+        double[] y = pick(List.of(new double[] {-90, 90, 45}, new double[] {-87.5, 87.5, 35}, new double[] {-30, 30, 30})), x = pick(List.of(new double[] {0, 360, 60}, new double[] {2.5, 357.5, 71}, new double[] {0, 355, 71}, new double[] {350, 360, 2.5}));
         StringBuilder s = new StringBuilder("! Version:            1.0\n! Epoch:              2018 11 25 00 00  0.0\n! Scale_factor:       1.e+00\n");
         s.append(String.format("! Range/resolution:   %s %s %s %s %s %s\n! Comment:            made up\n", y[0], y[1], x[0], x[1], y[2], x[2]));
         int rows = 0, columns = 0;

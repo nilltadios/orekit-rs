@@ -47,9 +47,16 @@ final class DamagedModels {
             case SHM -> {
                 out.append(String.format("%-49s%s", "FIRST", "SHM     made up\nCMMNT   nothing\nEARTH    0.3986004415E+15 0.6378136460E+07\n"));
                 for (int tables = pick(List.of(1, 1, 2)); tables > 0; tables--) {
-                    out.append("SHM    ").append(tables == 1 ? degree : R.nextInt(degree, 7)).append("  ").append(degree).append(pick(List.of(" 1.00 fully normalized", " 1.00 as they are"))).append(pick(List.of(" inclusive", " exclusive"))).append(" permanent tide\n");
+                    out.append("SHM    ").append(tables == 1 ? degree : R.nextInt(degree, 7)).append("  ").append(degree).append(pick(List.of(" 1.00 fully normalized", " 1.00 Fully Normalized", " 1.00 as they are"))).append(pick(List.of(" inclusive", " exclusive"))).append(" permanent tide\n");
                     all.accept(pick(List.of("GRCOF2 %4d%5d", "GRCOEF %4d%5d")), false);
-                    if (R.nextBoolean()) { int start = out.length(); all.accept("GRDOTA %4d%5d", true); String drifts = out.substring(start).replace("\n", " 19970101.0000\n"); out.setLength(start); out.append(drifts); }
+                    if (R.nextBoolean()) {
+                        int start = out.length();
+                        all.accept("GRDOTA %4d%5d", true);
+                        var drifts = new ArrayList<>(out.substring(start).lines().map(l -> l + " 19970101.0000\n").toList());
+                        if (R.nextBoolean()) Collections.reverse(drifts);
+                        out.setLength(start);
+                        drifts.forEach(out::append);
+                    }
                 }
             }
             case GRGS -> {
@@ -115,6 +122,7 @@ final class DamagedModels {
         GnssFilesParity.likeOrekit = true;
         GnssFilesParity.R = R;
         purposely("a second table, which replaces the first one", () -> gravity(Format.SHM), text -> text, gravityReader(Format.SHM));
+        refused("drifts from another date than those of the first table", () -> gravity(Format.SHM), text -> text + text.substring(text.indexOf("\nSHM") + 1).replace("19970101", "19980101"), gravityReader(Format.SHM));
         purposely("the file is empty", () -> "", text -> text, gravityReader(Format.SHA));
         reportPurposes();
         GnssFilesParity.likeOrekit = false;

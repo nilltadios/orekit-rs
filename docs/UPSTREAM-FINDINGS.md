@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F343
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F343 and NEW-1 to NEW-11
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -87,6 +87,10 @@ F321 to F325 are about coordinates with derivatives and values that change at su
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
 F337 to F340 are about gravity files: the port copies F337, F338 and F340, and refuses the EGM files of F337 and the files of F339.
+NEW-1 to NEW-11 are about files, most of them damaged. Reading strictly, the port refuses those of NEW-1 to NEW-6 and NEW-9 to NEW-11, and reads those of NEW-7 and NEW-8 correctly. Reading like Orekit, it copies NEW-1 to NEW-3, NEW-5, NEW-6, NEW-9 and NEW-10; in the
+cases without a usable result it takes ITRF 2014 and says so (NEW-4), gives an error (NEW-7, NEW-11 and the unfinished files of NEW-6), or fails as Orekit does (NEW-8).
+Where it says above that the port refuses damaged files, it still does so when reading strictly, which is the usual way. When it reads like Orekit it copies F56, F57, F59 to F62, F69, F138, F139, F141, F196, F202, F222 and F333 too, and gives a list of what is wrong; "Damaged and
+unfinished files" in `docs/PORTING.md` has all of these.
 
 ## Affects results
 
@@ -877,6 +881,20 @@ altitude of 20000 km, has 73.7 TECU with `NeQuickItu` instead of 10.7, and 48.1 
 **F309. NeQuick takes the ionosphere above the equator for a satellite straight above a receiver exactly at a pole.** `Ray` and `FieldRay` then use the zenith angle, 0, as the latitude of the point closest to the centre of the Earth, and `Segment` has all
 points of the ray there. At latitude 90 degrees, `NeQuickItu` gives 44.6 TECU and `NeQuickGalileo` 18.5; at 89.9999999 degrees these are 8.6 and 6.6 (at the south pole 44.6 and 18.5 instead of 12.7 and 5.0). The port copies this.
 
+**NEW-1. A SINEX file with biases can change how the next ones are read.** `SinexBiasParser` keeps its state from one file to the next. If a file ends within a block, the block of that name in the files after it is ignored: after `code.bia` cut off within its
+biases, the biases of a second file are missing without a message. The time system stays too: a file without `TIME_SYSTEM` is read in UTC if it is alone, but in the time system of the file before if there is one, here 18 s earlier. `SinexParser` has the same with its blocks.
+
+**NEW-3. A negative number of types of observations in a RINEX clock file loses all types.** With `G   -4` instead of `G    4`, `RinexClockParser` gives a header without types and no message.
+
+**NEW-5. An IONEX file without the end of its header is read with the header of the file before.** `GlobalIonosphereMapModel` reads several files with one loader, which takes over the header only at `END OF HEADER`. Without that line in the second of two files,
+the radius of the Earth and the height of the ionosphere are those of the first: 2.62 m instead of 2.37 m at 30° above the horizon.
+
+**NEW-6. A word in a magnetic model takes the value of the number before it.** `GeoMagneticModelParser` does not look whether `StreamTokenizer` found a number. With a word instead of h21, that coefficient is the same as g21, and the field to the east -6095 nT instead of 1034 nT.
+A file that ends within a model is never finished: it was still being read after 5 s.
+
+**NEW-10. Clock offsets are lost in Hatanaka files of version 1 after an event record.** `HatanakaCompressFilter` fills the line of an epoch up to the column of the clock offset, but counts from the start of the event record before it. The offset then comes too early in the line, and
+`RinexObservationParser` gives 0 for it. The file need not be damaged.
+
 ## Small or internal
 
 **F306. NeQuick has no derivatives for satellites right above the receiver.** The content is right, but its derivatives with respect to the place of the satellite are all NaN, with `NeQuickItu` and `NeQuickGalileo`: `FieldRay` takes the square root of
@@ -1439,6 +1457,19 @@ elements for the rest of the propagation, however long it is. A geostationary sa
 **F343. An impulse that ends a resonance with the Earth's rotation stops DSST with osculating elements.** With `DSSTTesseral` and a propagation of type OSCULATING, a geostationary satellite whose velocity an `ImpulseManeuver` changes by
 50 m/s ends in an `OrekitException` "sample for interpolation is empty" (degree and order 4). With 0 m/s it goes on, and so does the propagation of type MEAN with 50 m/s. The short-period terms from before the event (F342) hold the same
 list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients.
+
+**NEW-2. A frequency without phase center in an ANTEX file gets that of the frequency before.** `AntexLoader` forgets the phase center only at the start of an antenna.
+
+**NEW-4. Days of EOP C04 without the title of the file have no version of the ITRF.** `EOPHistory.getITRFVersion` is then `null`, which ends in a `NullPointerException` where it is used.
+
+**NEW-7. Space weather without the line `BEGIN MONTHLY_FIT` can be read but not used.** `CssiSpaceWeatherData` takes the end of the daily values from this line, and ends in a `NullPointerException` when it is asked for an average.
+
+**NEW-8. `read()` of the stream from `UnixCompressFilter` gives negative numbers** for bytes above 127, as if the file ended there. Who reads single bytes from it fails, such as `GzipFilter`: a file `x.gz.Z` ends in an `IOException`.
+
+**NEW-9. A second `DATA_STOP` in a TDM makes a segment without metadata.** The metadata and the observations of this segment are `null`.
+
+**NEW-11. Small files can use up all memory.** `ViennaModelCoefficientsLoader` never ends the list of latitudes or longitudes if their step is 0, and `EGMFormatReader` makes room without end for a coefficient whose order is above its degree. Files of 92 and 34 bytes end in an
+`OutOfMemoryError`.
 
 ## Wasted work (seen in the source, not timed separately)
 
