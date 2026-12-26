@@ -70,8 +70,9 @@ public final class PropagatorEventParity {
             // sizes of impulses that are found from the state, for AimParity.on only
             Orbit near = null;
             if (AimParity.on) {
-                SpacecraftState at = s.p.getInitialState();
-                near = at.isOrbitDefined() ? at.getOrbit() : EventParity.satellite(new SplittableRandom(1), Motion.KEPLER, null, from).orbit();
+                // the propagator may not be made yet, or have no state
+                SpacecraftState at = s.p == null ? null : s.p.getInitialState();
+                near = at != null && at.isOrbitDefined() ? at.getOrbit() : EventParity.satellite(new SplittableRandom(1), Motion.KEPLER, null, from).orbit();
             }
             for (int n = 1 + r.nextInt(4); n > 0; n--) {
                 String kind = r.nextBoolean() ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new EventParity.World(r, seen, others, null, null, null, null, null), all);
