@@ -267,12 +267,12 @@ public final class AllParametersParity {
         return RustEvents.code(d.getName(), d.getReferenceValue(), d.getScale(), d.getMinValue(), d.getMaxValue(), d.getValue(), d.getNormalizedValue(), d.isSelected(), d.getValidity().getStartDate(), d.getValidity().getEndDate(), d.getReferenceDate() != null);
     }
 
-    private static boolean same(List<? extends ParameterDriver> want, List<Known> got) {
+    static boolean same(List<? extends ParameterDriver> want, List<Known> got) {
         return want.size() == got.size() && IntStream.range(0, want.size()).allMatch(k -> Arrays.equals(code(want.get(k)), got.get(k).driver()));
     }
 
     /** Those that differ, as text. */
-    private static String unlike(List<? extends ParameterDriver> want, List<Known> got) {
+    static String unlike(List<? extends ParameterDriver> want, List<Known> got) {
         if (want.size() != got.size()) return " " + want.size() + " but got " + got.size();
         return IntStream.range(0, want.size()).filter(k -> !Arrays.equals(code(want.get(k)), got.get(k).driver())).mapToObj(k -> "\n         " + k + ": " + text(code(want.get(k))) + "\n        got " + text(got.get(k).driver())).collect(Collectors.joining());
     }

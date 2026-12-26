@@ -211,10 +211,14 @@ pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Set
     let Some(observations) = (unsafe { given.read(&around, 1, others.len(), Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let [given, kind] = [set.from_osculating, set.to_osculating].map(|k| if k != 0 { Elements::Osculating } else { Elements::Mean });
-    let orbits = MeanOrbits { earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, given, kind,
-        scale: wanted.scale, parameters: &parameters, others: &others };
-    if parameters.iter().any(|&p| orbits.forces.value(p).is_none()) { return -5; }
-    match fit_mean(&orbits, job.start, &job.state, &observations, method, limits) {
+    let found = shared.given(job, |forces| {
+        let orbits = MeanOrbits { earth: &ctx.earth, forces, steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, given, kind,
+            scale: wanted.scale, parameters: &parameters, others: &others };
+        if parameters.iter().any(|&p| orbits.forces.value(p).is_none()) { return None; }
+        Some(fit_mean(&orbits, job.start, &job.state, &observations, method, limits))
+    });
+    let Some(found) = found else { return -5 };
+    match found {
         Ok(f) => { job.state = f.states[0]; unsafe { report(f, 6, estimates, summary) } }
         Err(e) => code(e),
     }
@@ -318,15 +322,17 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
     let Some(observations) = (unsafe { given.read(&around, 1, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
     let growing = match growing.map(|g| unsafe { g.read(n) }) { None => None, Some(None) => return -5, Some(g) => g };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
-    let model = MeanModel {
-        earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
+    let result = shared.given(job, |forces| {
+        let model = MeanModel { earth: &ctx.earth, forces, steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
         kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..n], scale, parameters: &parameters,
         noise: growing.as_ref().map_or(Noise::Constant(&matrices[n..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
-    };
-    if parameters.iter().any(|&p| model.forces.value(p).is_none()) { return -5; }
-    let result = model.filter(&observations, spread.map(|s| self::spread(s, n)).as_ref(), |i, f| {
-        write(&mut out[i * each..][..each], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
+        };
+        if parameters.iter().any(|&p| model.forces.value(p).is_none()) { return None; }
+        Some(model.filter(&observations, spread.map(|s| self::spread(s, n)).as_ref(), |i, f| {
+            write(&mut out[i * each..][..each], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
+        }))
     });
+    let Some(result) = result else { return -5 };
     match result { Ok((date, elements, found)) => { *last = (date, elements); values.copy_from_slice(&found); 0 } Err(e) => code(e) }
 }
 

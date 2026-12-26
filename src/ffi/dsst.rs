@@ -1,9 +1,11 @@
 //! Semi-analytical propagation of mean elements.
-use super::partials::read;
+use super::events::Reader;
+use super::parameters::Out;
+use super::partials::{number, read};
 use super::{atmosphere, forces, Context};
 use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
-use crate::dsst::{propagate, propagate_with_partials, mean_elements, osculating_elements, Averaged, Derivatives, Elements, Forces, Harmonics, Kind, Partials, State};
+use crate::dsst::{propagate, propagate_with_partials, mean_elements, osculating_elements, Averaged, Central, Derivatives, Elements, Forces, Harmonics, Kind, Named, Partials, State};
 use crate::ellipsoid::Ellipsoid;
 use crate::propagation::{GravityFile, Steps, Sunlight};
 use crate::time::Epoch;
@@ -60,7 +62,29 @@ impl<'a> Settings<'a> {
 #[repr(C)]
 pub struct Job { pub(super) start: Epoch, pub(super) end: Epoch, pub(super) state: State, pub(super) absolute: State, pub(super) relative: State,
     /// Cross section (m^2) and coefficient for sunlight, and for drag; no such force if the area is zero.
-    area: f64, reflection: f64, drag_area: f64, drag_coefficient: f64 }
+    area: f64, reflection: f64, drag_area: f64, drag_coefficient: f64,
+    /// What the parameters are where that is not as usual, see [`Values`], or nothing. If it is not understood, results are not numbers.
+    own: *const i64, own_length: usize }
+
+impl Job {
+    pub(super) fn has_values(&self) -> bool { self.own_length != 0 }
+}
+
+/// The central attraction of the zonal and the tesseral terms, of sunlight, of drag, and of a Newtonian attraction, each not a number if it is the usual one; a list of bodies with their own attraction and the central
+/// one; the factors of drag and light, likewise; whether all parameters of one name have the same value; and a list of names, whether matrices have a column for them, and values, or not a number for those that
+/// they have. With any of these, the parameters are joined.
+struct Values { central: [Option<f64>; 5], bodies: Vec<(Body, [Option<f64>; 2])>, factors: [Option<f64>; 2], joined: bool, changes: Vec<(String, bool, f64)> }
+
+impl Values {
+    fn read(code: &[i64]) -> Option<Self> {
+        let mut c = Reader::new(code, Ellipsoid { radius: 1.0, flattening: 0.0 });
+        let own = |c: &mut Reader| c.double().map(|x| Some(x).filter(|x| !x.is_nan()));
+        let central = [own(&mut c)?, own(&mut c)?, own(&mut c)?, own(&mut c)?, own(&mut c)?];
+        let bodies = c.list(|c| Some((*Body::ALL.get(usize::try_from(c.int()?).ok()?)?, [own(c)?, own(c)?])))?;
+        let all = Self { central, bodies, factors: [own(&mut c)?, own(&mut c)?], joined: c.flag()?, changes: c.list(|c| Some((c.text()?, c.flag()?, c.double()?)))? };
+        c.at_end().then_some(all)
+    }
+}
 
 /// What the forces on all satellites of a batch have in common.
 pub(super) struct Shared<'a> { ctx: &'a Context, set: &'a Settings<'a>, zonal: Option<Harmonics>, tesseral: Option<Harmonics>, j2_squared: Option<Harmonics>, bodies: Vec<(Body, f64)>, air: Option<Atmosphere<'a>> }
@@ -78,8 +102,58 @@ impl<'a> Shared<'a> {
             bodies: ephemeris.map(|e| (e, self.bodies.as_slice())),
             sunlight: ephemeris.filter(|_| job.area != 0.0).map(|e| (Sunlight { area: job.area, reflection: job.reflection, factor: 1.0, radius, flattening }, e)),
             drag: self.air.filter(|_| job.drag_area != 0.0).map(|atmosphere|
-                Drag { atmosphere, earth, ellipsoid: Ellipsoid { radius, flattening }, area: job.drag_area, coefficient: job.drag_coefficient, factor: 1.0 }) }
+                Drag { atmosphere, earth, ellipsoid: Ellipsoid { radius, flattening }, area: job.drag_area, coefficient: job.drag_coefficient, factor: 1.0 }), central: Central::default() }
     }
+
+    /// Uses the forces on a satellite with their own values, before any are joined.
+    pub(super) fn given<R>(&self, job: &Job, then: impl FnOnce(Forces) -> R) -> R { self.valued(job, |forces, _| then(forces)) }
+
+    /// Uses those on a satellite as they are in a propagation.
+    pub(super) fn with<R>(&self, job: &Job, then: impl FnOnce(Forces) -> R) -> R {
+        self.valued(job, |forces, values| match values.filter(|v| v.joined || !v.changes.is_empty()) { None => then(forces), Some(v) => then(named(forces, v).forces()) })
+    }
+
+    fn valued<R>(&self, job: &Job, then: impl FnOnce(Forces, Option<&Values>) -> R) -> R {
+        let mut forces = self.forces(job);
+        if job.own_length == 0 { return then(forces, None); }
+        let Some(values) = Values::read(unsafe { slice::from_raw_parts(job.own, job.own_length) }) else { return then(Forces { mu: f64::NAN, ..forces }, None) };
+        let of = |body: Body, k: usize| values.bodies.iter().find(|b| b.0 == body).and_then(|b| b.1[k]);
+        let bodies: Vec<_> = self.bodies.iter().map(|&(b, gm)| (b, of(b, 0).unwrap_or(gm))).collect();
+        let by_bodies: Vec<_> = self.bodies.iter().map(|&(b, _)| of(b, 1).unwrap_or(forces.mu)).collect();
+        let ([zonal, tesseral, sunlight, drag, newtonian], [of_drag, of_light]) = (values.central, values.factors);
+        forces.bodies = forces.bodies.map(|(ephemeris, _)| (ephemeris, bodies.as_slice()));
+        if let (Some(d), Some(factor)) = (&mut forces.drag, of_drag) { d.factor = factor; }
+        if let (Some((s, _)), Some(factor)) = (&mut forces.sunlight, of_light) { s.factor = factor; }
+        then(Forces { central: Central { zonal, tesseral, bodies: Some(&by_bodies), sunlight, drag, newtonian }, ..forces }, Some(&values))
+    }
+}
+
+/// With joined parameters, and the changes of the values.
+fn named<'b>(forces: Forces<'b>, values: &Values) -> Named<'b> {
+    let mut named = Named::new(forces);
+    named.join();
+    for (name, selected, value) in &values.changes {
+        named.select(name, *selected);
+        if !value.is_nan() { named.set(name, *value); }
+    }
+    named
+}
+
+/// The parameters of all forces of one satellite, as `orekit_rs_named_parameters` gives them. Returns how many numbers these are, of which `out` gets as many as there is `room`.
+/// # Safety
+/// The settings must be valid, and `out` must point to `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_mean_parameters(ctx: &Context, set: &Settings, job: &Job, out: *mut i64, room: usize) -> i64 {
+    let shared = unsafe { Shared::new(ctx, set) };
+    shared.valued(job, |forces, values| {
+        let named = values.filter(|v| v.joined || !v.changes.is_empty()).map_or_else(|| Named::new(forces), |v| named(forces, v));
+        let mut results = Out::default();
+        for list in [named.parameters(), named.columns()] {
+            results.int(list.len() as i64);
+            for a in &list { results.int(number(a.parameter).into()); results.driver(&a.driver); }
+        }
+        unsafe { results.give(out, room) }
+    })
 }
 
 /// Rates of mean elements by all forces but the central attraction, at `n` dates and states `at`. The starts of the jobs decide how many
@@ -91,7 +165,7 @@ pub unsafe extern "C" fn orekit_rs_mean_rates(ctx: &Context, set: &Settings, n: 
     let (jobs, at, out) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(at, n), slice::from_raw_parts_mut(out, n)) };
     let shared = unsafe { Shared::new(ctx, set) };
     for ((job, at), out) in jobs.iter().zip(at).zip(out) {
-        *out = Averaged::new(shared.forces(job), job.start, &job.state, false).map_or([f64::NAN; 6], |mut a| a.perturbations(at.0, &at.1));
+        *out = shared.with(job, |forces| Averaged::new(forces, job.start, &job.state, false).map_or([f64::NAN; 6], |mut a| a.perturbations(at.0, &at.1)));
     }
 }
 
@@ -122,14 +196,15 @@ pub unsafe extern "C" fn orekit_rs_mean_partials(ctx: &Context, set: &Settings, 
     let shared = unsafe { Shared::new(ctx, set) };
     out.fill(f64::NAN);
     for ((job, (date, state)), out) in jobs.iter().zip(at).zip(out.chunks_exact_mut(2 * size)) {
-        let forces = shared.forces(job);
-        if !forces.have_derivatives(&parameters) { continue; }
-        let near = |short| Averaged::new(forces, job.start, &job.state, short);
-        if let Some((mut mean, mut short)) = near(false).zip(near(true)) {
-            let (rates, terms) = out.split_at_mut(size);
-            put(rates, &mean.partials(*date, state, &parameters));
-            put(terms, &short.changing_terms(job.start, &job.state, &parameters).partials(*date, state));
-        }
+        shared.with(job, |forces| {
+            if !forces.have_derivatives(&parameters) { return; }
+            let near = |short| Averaged::new(forces, job.start, &job.state, short);
+            if let Some((mut mean, mut short)) = near(false).zip(near(true)) {
+                let (rates, terms) = out.split_at_mut(size);
+                put(rates, &mean.partials(*date, state, &parameters));
+                put(terms, &short.changing_terms(job.start, &job.state, &parameters).partials(*date, state));
+            }
+        });
     }
     0
 }
@@ -156,10 +231,10 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_partials(ctx: &Context, set: &
     let mut failed = 0;
     for (i, job) in jobs.iter_mut().enumerate() {
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-        let result = propagate_with_partials(shared.forces(job), kinds, job.start, &job.state, job.end, &steps, dates, &parameters, |k, y, p| {
+        let result = shared.with(job, |forces| propagate_with_partials(forces, kinds, job.start, &job.state, job.end, &steps, dates, &parameters, |k, y, p| {
             out[i * m + k] = *y;
             put_all(&mut partials[(i * m + k) * size..][..size], p);
-        });
+        }));
         job.state = match result {
             Ok((state, p)) => { put_all(&mut last[i * size..][..size], &p); state }
             Err(_) => { failed += 1; [f64::NAN; 7] }
@@ -180,7 +255,7 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean(ctx: &Context, set: &Settings,
     for (i, job) in jobs.iter_mut().enumerate().filter(|(_, j)| j.start != j.end) {
         let row = &mut out[i * m..][..m];
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-        job.state = propagate(shared.forces(job), kinds, job.start, &job.state, job.end, &steps, dates, |k, y: &State| row[k] = *y).unwrap_or_else(|_| {
+        job.state = shared.with(job, |forces| propagate(forces, kinds, job.start, &job.state, job.end, &steps, dates, |k, y: &State| row[k] = *y)).unwrap_or_else(|_| {
             row.fill([f64::NAN; 7]);
             failed += 1;
             [f64::NAN; 7]
@@ -197,6 +272,6 @@ pub unsafe extern "C" fn orekit_rs_convert_mean(ctx: &Context, set: &Settings, t
     let shared = unsafe { Shared::new(ctx, set) };
     for job in unsafe { slice::from_raw_parts_mut(jobs, n) } {
         let convert = if to_osculating != 0 { osculating_elements } else { mean_elements };
-        job.state = convert(shared.forces(job), job.start, &job.state).unwrap_or([f64::NAN; 7]);
+        job.state = shared.with(job, |forces| convert(forces, job.start, &job.state)).unwrap_or([f64::NAN; 7]);
     }
 }

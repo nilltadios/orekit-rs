@@ -2,8 +2,7 @@
 use super::filter::{add, Filtered, Matrix};
 use super::{Guess, Noise, Observation, Spread, Unfit};
 use crate::covariance::Place;
-use crate::dsst::{changes, Elements, Forces, Kind, Mean, Orbit, Partials, State, FIXED};
-use crate::forces::COEFFICIENT;
+use crate::dsst::{changes, Elements, Forces, Kind, Mean, Named, Orbit, Partials, State, FIXED};
 use crate::frames::Earth;
 use crate::math::fast::powi;
 use crate::math::matrix::{by_transposed, dot, identity, inverse, multiply, product, Matrix6};
@@ -57,14 +56,16 @@ enum Way<'a> { Unscented(&'a Spread),
 impl MeanModel<'_> {
     /// Corrects by all measurements in the order of time, and gives the mean elements at the last one and the parameters. Without `spread`, the filter is extended instead of unscented, and needs forces with derivatives. `output` gets each correction.
     pub fn filter(&self, observations: &[Observation], spread: Option<&Spread>, output: impl FnMut(usize, MeanFiltered)) -> Result<(Epoch, Elements, Vec<f64>), Unfit> {
-        let known: Option<Vec<Guess>> = self.parameters.iter().map(|&p| guess(&self.forces, p)).collect();
+        let mut named = Named::of_orbits(self.forces);
+        named.join();
+        let known: Option<Vec<Guess>> = self.parameters.iter().map(|&p| guess(&named, p)).collect();
         let Some(known) = known.filter(|_| spread.is_some() || self.forces.have_derivatives(self.parameters)) else { return Err(Unfit::Propagation(Failure::NoDerivatives)) };
         let scales: Vec<f64> = scales(&self.state, self.forces.mu, self.scale).into_iter().chain(known.iter().map(|g| g.scale)).collect();
         let (way, covariance) = match spread {
             Some(s) => (Way::Unscented(s), self.covariance.to_vec()),
             None => (Way::Extended(identity6(), vec![[0.0; 6]; known.len()]), scaled(self.covariance, &scales)),
         };
-        let model = MeanModel { forces: Forces { mu: attraction(&self.forces), ..self.forces }, ..*self };
+        let model = MeanModel { forces: named.forces(), ..*self };
         let filter = MeanFilter { model: &model, point: vec![0.0; scales.len()], scales, covariance, count: 0, last: (self.start, f64::NAN), way };
         macro_rules! with { ($count:expr) => { filter.run::<{ FIXED + 6 * $count }>(&known, observations, output) } }
         if spread.is_some() { return filter.run::<7>(&known, observations, output); }
@@ -80,24 +81,9 @@ pub(super) fn scales(state: &State, mu: f64, position: f64) -> Elements {
     orbit.jacobian(Anomaly::True, mu, p, v).matrix().map(|row| row.iter().enumerate().fold(0.0, |sum, (i, x)| sum + x.abs() * if i < 3 { position } else { speed }))
 }
 
-/// The attraction of the Earth for all forces and for the orbit. Orekit takes that of the last force which has one, and keeps the elements of the orbit (F286 in docs/UPSTREAM-FINDINGS.md); other bodies, sunlight and drag come after the
-/// gravity fields and have that of the orbit.
-pub(super) fn attraction(forces: &Forces) -> f64 {
-    if forces.bodies.is_some_and(|b| !b.1.is_empty()) || forces.sunlight.is_some() || forces.drag.is_some() { return forces.mu; }
-    forces.tesseral.map(|t| t.0).or(forces.zonal).map_or(forces.mu, |f| f.mu)
-}
-
-/// The first guess of a parameter: its value. `None` if no force depends on it.
-pub(super) fn guess(forces: &Forces, parameter: Parameter) -> Option<Guess> {
-    let (scale, least) = match parameter {
-        Parameter::CentralAttraction | Parameter::Attraction(_) => (4294967296.0, 0.0),
-        Parameter::DragFactor | Parameter::LightFactor => (COEFFICIENT, 0.0),
-        _ => (COEFFICIENT, f64::NEG_INFINITY),
-    };
-    let value = forces.value(parameter)?;
-    let start = if parameter == Parameter::CentralAttraction { (attraction(forces) - value) / scale } else { 0.0 };
-    Some(Guess { limits: [least, f64::INFINITY], start, ..Guess::new(value, scale) })
-}
+/// The first guess of a parameter: its value. `None` if no force depends on it. The forces have one attraction of the Earth, that of the last one that has any; Orekit then keeps the elements of the orbit (F286 in
+/// docs/UPSTREAM-FINDINGS.md).
+pub(super) fn guess(forces: &Named, parameter: Parameter) -> Option<Guess> { forces.find(parameter).map(|d| Guess::from(&d)) }
 
 fn first_six<const N: usize>(y: &[f64; N]) -> Elements { std::array::from_fn(|i| y[i]) }
 
@@ -281,7 +267,7 @@ mod tests {
     fn positions_show_the_attraction() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, mu, start) = (Earth { utc, eop: Eop::EMPTY }, 3.986004415e14, Epoch::J2000);
-        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
         let state = [4.2e7, 1e-3, 1e-3, 0.3, 0.2, 0.0, 500.0];
         let diagonal: Matrix = (0..7).map(|i| (0..7).map(|j| if i != j { 0.0 } else { [100.0, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e18][i] }).collect()).collect();
         let none = vec![vec![0.0; 7]; 7];

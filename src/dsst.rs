@@ -5,6 +5,7 @@ mod course;
 mod field;
 mod follow;
 mod hansen;
+mod named;
 mod osculating;
 mod push;
 mod quadrature;
@@ -15,6 +16,7 @@ mod tesseral;
 mod third_body;
 mod zonal;
 pub use field::Harmonics;
+pub use named::{Central, Named};
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
@@ -63,14 +65,30 @@ pub struct Forces<'a> {
     /// Pressure of sunlight, with an ephemeris that has the Sun.
     pub sunlight: Option<(Sunlight, &'a Ephemeris)>,
     pub drag: Option<Drag<'a>>,
+    /// See [`Named`] for all parameters.
+    pub central: Central<'a>,
 }
 
 /// The averaged equations for orbits near one of them, which decides how many terms count.
-pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, j2_squared: Option<Field<'a>>, bodies: Vec<(Body, f64, ThirdBody)>, surface: Vec<Surface<'a>>,
-    /// Attraction of the Earth in the gravity fields too, if it is not that of each.
-    central: Option<f64> }
+pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, j2_squared: Option<Field<'a>>, 
+    /// The attraction of each body and that of the Earth with it.
+    bodies: Vec<(Body, [f64; 2], ThirdBody)>, surface: Vec<Surface<'a>>,
+    /// Attraction of the Earth in the zonal and in the tesseral terms.
+    central: [f64; 2] }
 
-impl Forces<'_> {
+impl<'a> Forces<'a> {
+    /// The central attraction of each force, with that of the gravity fields.
+    fn given(&self) -> Central<'a> { Central { zonal: self.central.zonal.or(self.zonal.map(|f| f.mu)), tesseral: self.central.tesseral.or(self.tesseral.map(|f| f.0.mu)), ..self.central } }
+
+    /// All with the same central attraction, that of the Newtonian attraction, as Orekit does when it is asked for matrices.
+    fn joined(self) -> Self {
+        let mu = self.central.newtonian.unwrap_or(self.mu);
+        Self { mu, central: Central { zonal: Some(mu), tesseral: Some(mu), ..Default::default() }, ..self }
+    }
+
+    /// The central attraction that counts for the effect of another body.
+    fn by_body(&self, i: usize) -> f64 { self.central.bodies.map_or(self.mu, |all| all[i]) }
+
     /// Whether rates have derivatives with respect to these parameters.
     pub fn have_derivatives(&self, parameters: &[Parameter]) -> bool {
         parameters.len() <= MOST_PARAMETERS && parameters.iter().all(|&p| self.value(p).is_some())
@@ -81,9 +99,9 @@ impl Forces<'_> {
         match parameter {
             Parameter::CentralAttraction => Some(self.mu),
             Parameter::DragCoefficient => self.drag.map(|d| d.coefficient),
-            Parameter::DragFactor => self.drag.map(|_| 1.0),
+            Parameter::DragFactor => self.drag.map(|d| d.factor),
             Parameter::ReflectionCoefficient => self.sunlight.map(|s| s.0.reflection),
-            Parameter::LightFactor => self.sunlight.map(|_| 1.0),
+            Parameter::LightFactor => self.sunlight.map(|s| s.0.factor),
             Parameter::Attraction(body) => self.bodies?.1.iter().find(|b| b.0 == body).map(|b| b.1),
             _ => None,
         }
@@ -92,15 +110,17 @@ impl Forces<'_> {
 
 impl<'a> Averaged<'a> {
     /// `short` if osculating elements are wanted too. `None` if the orbit is not an ellipse.
-    pub fn new(forces: Forces<'a>, date: Epoch, first: &State, short: bool) -> Option<Self> { Self::with(forces, None, date, first).again(date, first, short) }
+    pub fn new(forces: Forces<'a>, date: Epoch, first: &State, short: bool) -> Option<Self> { Self::with(forces, date, first).again(date, first, short) }
 
     /// Without the gravity fields, for which [`Self::again`] is needed.
-    pub(crate) fn with(forces: Forces<'a>, central: Option<f64>, date: Epoch, first: &State) -> Self {
+    pub(crate) fn with(forces: Forces<'a>, date: Epoch, first: &State) -> Self {
         let x = Auxiliary::of(first);
-        Self { forces, zonal: None, tesseral: None, central, j2_squared: forces.j2_squared.map(Field::new),
-            bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, gm, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
-            surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, earth)), ..Default::default() }),
-                forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
+        let (own, mu) = (forces.given(), forces.central.newtonian.unwrap_or(forces.mu));
+        Self { forces: Forces { mu, ..forces }, zonal: None, tesseral: None, j2_squared: forces.j2_squared.map(Field::new),
+            central: [own.zonal, own.tesseral].map(|gm| gm.unwrap_or(mu)),
+            bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().enumerate().map(|(i, &(b, gm))| (b, [gm, forces.by_body(i)], ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
+            surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: own.sunlight.unwrap_or(forces.mu), sunlight: Some((light, e, earth)), ..Default::default() }),
+                forces.drag.map(|drag| propagation::Forces { mu: own.drag.unwrap_or(forces.mu), drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
     }
 
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
@@ -110,15 +130,16 @@ impl<'a> Averaged<'a> {
         let x = Auxiliary::of(first);
         let (Forces { zonal, tesseral, earth, .. }, central) = (self.forces, self.central);
         if !x.is_elliptic() { return false; }
-        self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central.unwrap_or(f.mu), to_inertial(earth, date).apply(Vector3::PLUS_K), short));
-        self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, central.unwrap_or(f.mu), short));
+        self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central[0], to_inertial(earth, date).apply(Vector3::PLUS_K), short));
+        self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, central[1], short));
         true
     }
 
-    /// Changes the value of a parameter. That of the Earth's attraction then counts for the gravity fields too.
+    /// Changes the value of a parameter for all forces.
     pub(crate) fn set(&mut self, parameter: Parameter, value: f64) {
-        if parameter == Parameter::CentralAttraction { (self.forces.mu, self.central) = (value, Some(value)); }
-        for (body, gm, _) in &mut self.bodies { if parameter == Parameter::Attraction(*body) { *gm = value; } }
+        let central = parameter == Parameter::CentralAttraction;
+        if central { (self.forces.mu, self.central) = (value, [value; 2]); }
+        for (body, [gm, mu], _) in &mut self.bodies { if central { *mu = value; } else if parameter == Parameter::Attraction(*body) { *gm = value; } }
         for s in &mut self.surface { s.set(parameter, value); }
     }
 
@@ -170,17 +191,18 @@ impl<'a> Averaged<'a> {
 
     /// Rates by one force after the other, without the central attraction.
     fn all<T: Pushed>(&mut self, at: &Place<T>, add: &mut impl FnMut([T; 6])) {
-        let (Forces { mu, zonal, tesseral, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
-        let central = |own| parameter(Parameter::CentralAttraction, self.central.unwrap_or(own), parameters);
+        let (mu, &Place { x, date, parameters, .. }) = (self.forces.mu, at);
+        let central = |own| parameter(Parameter::CentralAttraction, own, parameters);
+        let [by_zonal, by_tesseral] = self.central;
         if self.zonal.is_some() || self.tesseral.is_some() {
             let axes = to_inertial(self.forces.earth, date);
-            if let (Some(z), Some(f)) = (&mut self.zonal, zonal) { add(z.rates(date, x, central(f.mu), axes.apply(Vector3::PLUS_K))); }
-            if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { add(t.rates(date, x, central(f.mu), axes)); }
+            if let Some(z) = &mut self.zonal { add(z.rates(date, x, central(by_zonal), axes.apply(Vector3::PLUS_K))); }
+            if let Some(t) = &mut self.tesseral { add(t.rates(date, x, central(by_tesseral), axes)); }
         }
         if let Some(f) = &mut self.j2_squared { add(j2_squared(x, mu, f.at(date, |m| m == 0))); }
         if let Some((e, _)) = self.forces.bodies {
             let moment = Moment::new(date);
-            for (b, gm, t) in &self.bodies { add(t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), e.position(*b, moment))); }
+            for (b, [gm, mu], t) in &self.bodies { add(t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), e.position(*b, moment))); }
         }
         for s in &mut self.surface { add(s.rates(at)); }
     }
@@ -340,7 +362,7 @@ impl<'a, const N: usize, F: FnMut(&mut Seen<'_, 'a, N>) -> bool> Problem<N> for 
 
 impl<'a, const N: usize> Mean<'a, N> {
     pub fn new(forces: Forces<'a>, parameters: &'a [Parameter], given: Kind, date: Epoch, state: &State) -> Result<Self, Failure> {
-        Self::starting(Averaged::with(forces, Some(forces.mu), date, state), parameters, [given, Kind::Mean], date, state)
+        Self::starting(Averaged::with(forces.joined(), date, state), parameters, [given, Kind::Mean], date, state)
     }
 
     fn starting(averaged: Averaged<'a>, parameters: &'a [Parameter], [given, kind]: [Kind; 2], date: Epoch, state: &State) -> Result<Self, Failure> {
@@ -415,14 +437,14 @@ fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, state: &State, s
 /// start towards the end, are of the second.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate(forces: Forces, kinds: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
-    let mut mean = Mean::<7>::starting(Averaged::with(forces, None, start, state), &[], kinds, start, state)?;
+    let mut mean = Mean::<7>::starting(Averaged::with(forces, start, state), &[], kinds, start, state)?;
     mean.follow(kinds[1], end, steps, wanted, None, None, |i, y, _| output(i, y)).map(|(_, state, _)| state)
 }
 
 /// The same while detectors look for events, which may change the state on the way or stop the propagation: what they find is left in `watched`. Gives the date of the end too.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching<'a>(forces: Forces<'a>, kinds: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State), watched: Watched<'_, 'a>) -> Result<(Epoch, State), Failure> {
-    let mut mean = Mean::<7>::starting(Averaged::with(forces, None, start, state), &[], kinds, start, state)?;
+    let mut mean = Mean::<7>::starting(Averaged::with(forces, start, state), &[], kinds, start, state)?;
     mean.follow(kinds[1], end, steps, wanted, Some(watched), None, |i, y, _| output(i, y)).map(|(date, state, _)| (date, state))
 }
 
@@ -432,7 +454,7 @@ pub fn propagate_watching<'a>(forces: Forces<'a>, kinds: [Kind; 2], start: Epoch
 pub fn propagate_with_equations<'a, const N: usize>(forces: Forces<'a>, equations: &mut Equations<N>, kinds: [Kind; 2], start: Epoch, state: &[f64; N], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     mut output: impl FnMut(usize, &[f64; N]), watched: Option<Watched<'_, 'a>>) -> Result<(Epoch, [f64; N]), Failure> {
     let given = first(state);
-    let mut mean = Mean::<N>::starting(Averaged::with(forces, None, start, &given), &[], kinds, start, &given)?;
+    let mut mean = Mean::<N>::starting(Averaged::with(forces, start, &given), &[], kinds, start, &given)?;
     mean.state[7..].copy_from_slice(&state[7..]);
     let with = |state: &State, y: &[f64; N]| std::array::from_fn(|i| if i < 7 { state[i] } else { y[i] });
     mean.follow(kinds[1], end, steps, wanted, watched, Some(equations), |i, state, y| output(i, &with(state, y))).map(|(date, state, y)| (date, with(&state, &y)))
@@ -485,7 +507,7 @@ pub fn propagate_with_partials(forces: Forces, kinds: [Kind; 2], start: Epoch, s
         Ok((last, mean.derivatives(kind, end, &y)))
     }
     // Orekit gives parameters with the same name the same value
-    let averaged = Averaged::with(forces, Some(forces.mu), start, state);
+    let averaged = Averaged::with(forces.joined(), start, state);
     macro_rules! with { ($count:expr) => { run(Mean::<{ FIXED + 6 * $count }>::starting(averaged, parameters, kinds, start, state)?, kinds[1], end, steps, wanted, &mut output) } }
     match parameters.len() { 0 => with!(0), 1 => with!(1), 2 => with!(2), 3 => with!(3), 4 => with!(4), 5..=8 => with!(8), _ => with!(MOST_PARAMETERS) }
 }
@@ -594,7 +616,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
         let scene = Scene { earth: &earth, grids: None, ellipsoid: crate::ellipsoid::Ellipsoid::WGS84, ephemeris: None, others: Fleet::NONE, attitude: crate::attitude::Attitude::Fixed(crate::math::Rotation::IDENTITY), magnetic: [None; 2] };
-        let forces = Forces { mu: 3.986e14, zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: 3.986e14, zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0, 2.0]);
         let steps = Steps { min: 100.0, max: 100.0, absolute: [1.0; 7], relative: [0.0; 7] };
         let detectors = [3000.0, 5000.0].map(|t| Detector { measure: Measure::Date(start.shifted(t)), interval: Interval::Constant(1000.0), threshold: 1e-9, max_calls: 100, response: Response::Stop });
@@ -624,7 +646,7 @@ mod tests {
     fn derivatives_are_those_of_finite_differences() {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, field) = (Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) }, field());
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: Some(&field), earth: Some(&earth), bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: Some(&field), earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default() };
         // once a day around the Earth, in resonance
         let (date, state) = (Epoch::J2000, [4.2241e7, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (mut mean, mut short) = (Averaged::new(forces, date, &state, false).unwrap(), Averaged::new(forces, date, &state, true).unwrap());
@@ -649,7 +671,7 @@ mod tests {
     #[test]
     fn propagated_derivatives_are_those_of_finite_differences() {
         let field = field();
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: None, j2_squared: Some(&field), earth: None, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: None, j2_squared: Some(&field), earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (end, steps) = (start.shifted(1e5), Steps { min: 1e4, max: 1e4, absolute: [1.0; 7], relative: [0.0; 7] });
         let to_end = |forces, state: &State| propagate(forces, [Kind::Mean; 2], start, state, end, &steps, &[], |_, _| ()).unwrap();
@@ -675,7 +697,7 @@ mod tests {
     #[test]
     fn osculating_derivatives_are_those_of_finite_differences() {
         let field = field();
-        let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (end, steps) = (start.shifted(1e5), Steps { min: 1e4, max: 1e4, absolute: [1.0; 7], relative: [0.0; 7] });
         let kinds = [Kind::Mean, Kind::Osculating];
@@ -703,7 +725,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
         let field = field();
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default() };
         let osculating = [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0];
         let mean = mean_elements(forces, Epoch::J2000, &osculating).unwrap();
         assert!((1e3..2e4).contains(&(mean[0] - osculating[0]).abs()));

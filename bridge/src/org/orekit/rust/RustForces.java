@@ -314,9 +314,14 @@ public final class RustForces {
                 if (n <= room) { all = out.asSlice(0, 8 * n).toArray(JAVA_LONG); break; }
                 room = n;
             }
-            int[] at = {0};
-            return new Everything(known(all, at), known(all, at));
+            return everything(all);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Two lists as Rust gives them. */
+    static Everything everything(long[] all) {
+        int[] at = {0};
+        return new Everything(known(all, at), known(all, at));
     }
 
     private static List<Known> known(long[] all, int[] at) {

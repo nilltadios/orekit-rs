@@ -1,13 +1,15 @@
 package org.orekit.rust;
 
 import java.util.*;
-import java.util.function.Function;
+import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.bodies.*;
+import org.orekit.forces.drag.DragSensitive;
 import org.orekit.forces.gravity.potential.*;
+import org.orekit.forces.radiation.RadiationSensitive;
 import org.orekit.frames.*;
 import org.orekit.models.earth.atmosphere.*;
 import org.orekit.models.earth.atmosphere.data.CssiSpaceWeatherData;
@@ -26,9 +28,16 @@ public final class MeanElementsParity {
     static final Frame GCRF = FramesFactory.getGCRF();
     static final double RATE = Constants.WGS84_EARTH_ANGULAR_VELOCITY, MU = Constants.EIGEN5C_EARTH_MU;
 
-    static EquinoctialOrbit orbit(Mean m) {
+    static EquinoctialOrbit orbit(Mean m) { return orbit(m, MU); }
+
+    static EquinoctialOrbit orbit(Mean m, double mu) {
         double[] e = m.elements();
-        return new EquinoctialOrbit(e[0], e[1], e[2], e[3], e[4], e[5], PositionAngleType.MEAN, GCRF, m.date(), MU);
+        return new EquinoctialOrbit(e[0], e[1], e[2], e[3], e[4], e[5], PositionAngleType.MEAN, GCRF, m.date(), mu);
+    }
+
+    /** The attraction for the orbit, which is that of a Newtonian attraction among the forces. */
+    static double attraction(List<DSSTForceModel> models) {
+        return models.stream().filter(m -> m instanceof DSSTNewtonianAttraction).mapToDouble(m -> m.getParametersDrivers().getFirst().getValue()).findFirst().orElse(MU);
     }
 
     static double[] elements(Orbit o) { return new double[] {o.getA(), o.getEquinoctialEx(), o.getEquinoctialEy(), o.getHx(), o.getHy(), o.getLM()}; }
@@ -97,17 +106,33 @@ public final class MeanElementsParity {
             return bodies;
         }
 
+        /** With the own values of the job if it has some. */
         List<DSSTForceModel> models(String name, Job job) {
             var field = field(name, date);
             var bodies = bodies(name);
+            Values v = job.values();
             List<DSSTForceModel> list = new ArrayList<>();
-            if (has(name, "zonal")) list.add(new DSSTZonal(body, field));
-            if (has(name, "tesseral")) list.add(new DSSTTesseral(body, RATE, field));
+            if (has(name, "zonal")) list.add(set(new DSSTZonal(body, field), DSSTNewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT, v == null ? Double.NaN : v.central()[Values.ZONAL]));
+            if (has(name, "tesseral")) list.add(set(new DSSTTesseral(body, RATE, field), DSSTNewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT, v == null ? Double.NaN : v.central()[Values.TESSERAL]));
             if (has(name, "J2")) list.add(new DSSTJ2SquaredClosedForm(new ZeisModel(), field));
-            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) list.add(new DSSTThirdBody(CelestialBodyFactory.getBody(b.name().charAt(0) + b.name().substring(1).toLowerCase()), MU));
-            if (job.area() != 0) list.add(new DSSTSolarRadiationPressure(job.reflection(), job.area(), CelestialBodyFactory.getSun(), earth, MU));
-            if (job.dragArea() != 0) list.add(new DSSTAtmosphericDrag(name.startsWith("NRL") ? msis : harris, job.dragCoefficient(), job.dragArea(), MU));
+            for (var b : RustEphemeris.Body.values()) if (bodies.contains(b)) {
+                CelestialBody known = CelestialBodyFactory.getBody(b.name().charAt(0) + b.name().substring(1).toLowerCase());
+                double[] own = v == null ? null : v.bodies().get(b);
+                list.add(own == null ? new DSSTThirdBody(known, MU) : new DSSTThirdBody(Double.isNaN(own[0]) ? known : new AllParametersParity.Heavier(known, own[0]).body(), or(own[1], MU)));
+            }
+            if (job.area() != 0) list.add(set(new DSSTSolarRadiationPressure(job.reflection(), job.area(), CelestialBodyFactory.getSun(), earth, v == null ? MU : or(v.central()[Values.SUNLIGHT], MU)),
+                RadiationSensitive.GLOBAL_RADIATION_FACTOR, v == null ? Double.NaN : v.light()));
+            if (job.dragArea() != 0) list.add(set(new DSSTAtmosphericDrag(name.startsWith("NRL") ? msis : harris, job.dragCoefficient(), job.dragArea(), v == null ? MU : or(v.central()[Values.DRAG], MU)),
+                DragSensitive.GLOBAL_DRAG_FACTOR, v == null ? Double.NaN : v.drag()));
+            if (v != null && !Double.isNaN(v.central()[Values.NEWTONIAN])) list.add(new DSSTNewtonianAttraction(v.central()[Values.NEWTONIAN]));
             return list;
+        }
+
+        private static double or(double own, double usual) { return Double.isNaN(own) ? usual : own; }
+
+        private static DSSTForceModel set(DSSTForceModel m, String name, double value) {
+            if (!Double.isNaN(value)) m.getParametersDrivers().stream().filter(d -> d.getName().equals(name)).findFirst().orElseThrow().setValue(value);
+            return m;
         }
 
         Settings settings(String name) {
@@ -119,7 +144,19 @@ public final class MeanElementsParity {
 
     static Job job(SplittableRandom r, Mean m, double span, double[][] tolerances, String name) {
         boolean all = name.startsWith("all"), light = all || name.equals("sunlight"), drag = all || name.contains("drag");
-        return new Job(m, m.date().shiftedBy(span), tolerances, light ? 1 + 20 * r.nextDouble() : 0, 1.3, drag ? 1 + 5 * r.nextDouble() : 0, 2.2);
+        Job job = new Job(m, m.date().shiftedBy(span), tolerances, light ? 1 + 20 * r.nextDouble() : 0, 1.3, drag ? 1 + 5 * r.nextDouble() : 0, 2.2);
+        return name.contains("own values") ? job.with(values(r, name)) : job;
+    }
+
+    /** Values that differ from force to force, some of them the usual ones. */
+    static Values values(SplittableRandom r, String name) {
+        DoubleUnaryOperator some = usual -> r.nextInt(3) == 0 ? Double.NaN : usual * (1 + 2e-4 * (r.nextDouble() - 0.5));
+        DoubleSupplier factor = () -> r.nextInt(3) == 0 ? Double.NaN : 0.1 + 2 * r.nextDouble();
+        double[] central = IntStream.range(0, 5).mapToDouble(k -> some.applyAsDouble(MU)).toArray();
+        Map<RustEphemeris.Body, double[]> bodies = new EnumMap<>(RustEphemeris.Body.class);
+        for (var b : World.bodies(name)) if (r.nextInt(4) != 0)
+            bodies.put(b, new double[] {some.applyAsDouble(CelestialBodyFactory.getBody(b.name().charAt(0) + b.name().substring(1).toLowerCase()).getGM()), some.applyAsDouble(MU)});
+        return new Values(central, bodies, factor.getAsDouble(), factor.getAsDouble(), false, List.of());
     }
 
     /** Between mean and osculating elements, both ways. */

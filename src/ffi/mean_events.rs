@@ -46,31 +46,34 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_events(ctx: &Context, set: &Se
         if job.start == job.end { continue; }
         let row = &mut out[i * m..][..m];
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-        let mut watching = Watching::new(&scene, rough.as_ref(), detectors).expect("checked above");
-        let (forces, on_the_way) = (shared.forces(job), Watched { watching: &mut watching, effects });
-        let done = match beside {
-            None => propagate_watching(forces, kinds, job.start, &job.state, job.end, &steps, dates, |k, y| row[k] = *y, on_the_way),
-            Some(b) => {
-                let own = |all: *mut f64, k: usize| unsafe { slice::from_raw_parts_mut(all.add(k * b.count), b.count) };
-                let split = |y: &[f64; 7 + MOST]| -> State { std::array::from_fn(|i| y[i]) };
-                let mut y = [0.0; 7 + MOST];
-                y[..7].copy_from_slice(&job.state);
-                y[7..][..b.count].copy_from_slice(own(b.state, i));
-                let mut rates = |date: Epoch, y: &[f64; 7 + MOST]| { let mut r = [0.0; 7 + MOST]; (b.rates)(i as i64, &date, y.as_ptr(), r.as_mut_ptr()); r };
-                propagate_with_equations(forces, &mut rates, kinds, job.start, &y, job.end, &steps, dates, |k, y| {
-                    row[k] = split(y);
-                    own(b.sampled, i * m + k).copy_from_slice(&y[7..][..b.count]);
-                }, Some(on_the_way)).map(|(date, y)| {
-                    own(b.state, i).copy_from_slice(&y[7..][..b.count]);
-                    (date, split(&y))
-                })
-            }
-        };
+        let (done, found) = shared.with(job, |forces| {
+            let mut watching = Watching::new(&scene, rough.as_ref(), detectors).expect("checked above");
+            let on_the_way = Watched { watching: &mut watching, effects };
+            let done = match beside {
+                None => propagate_watching(forces, kinds, job.start, &job.state, job.end, &steps, dates, |k, y| row[k] = *y, on_the_way),
+                Some(b) => {
+                    let own = |all: *mut f64, k: usize| unsafe { slice::from_raw_parts_mut(all.add(k * b.count), b.count) };
+                    let split = |y: &[f64; 7 + MOST]| -> State { std::array::from_fn(|i| y[i]) };
+                    let mut y = [0.0; 7 + MOST];
+                    y[..7].copy_from_slice(&job.state);
+                    y[7..][..b.count].copy_from_slice(own(b.state, i));
+                    let mut rates = |date: Epoch, y: &[f64; 7 + MOST]| { let mut r = [0.0; 7 + MOST]; (b.rates)(i as i64, &date, y.as_ptr(), r.as_mut_ptr()); r };
+                    propagate_with_equations(forces, &mut rates, kinds, job.start, &y, job.end, &steps, dates, |k, y| {
+                        row[k] = split(y);
+                        own(b.sampled, i * m + k).copy_from_slice(&y[7..][..b.count]);
+                    }, Some(on_the_way)).map(|(date, y)| {
+                        own(b.state, i).copy_from_slice(&y[7..][..b.count]);
+                        (date, split(&y))
+                    })
+                }
+            };
+            (done, watching.found)
+        });
         let event = |detector, date, change| EventRow { satellite: i as i64, detector, date, change };
         match done {
             Ok(end) => {
                 (job.end, job.state) = end;
-                rows.extend(watching.found.iter().map(|&(k, date, change)| event(k as i64, date, change as i64)));
+                rows.extend(found.iter().map(|&(k, date, change)| event(k as i64, date, change as i64)));
             }
             Err(failure) => {
                 let since = match failure { Failure::NotANumber(t) | Failure::Event(t) => t, _ => 0.0 };

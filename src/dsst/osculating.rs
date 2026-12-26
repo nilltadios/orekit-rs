@@ -117,17 +117,16 @@ impl<'a> Averaged<'a> {
 
     /// The terms for one force after the other, given also the true longitude argument.
     fn terms<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<(Angle, Vec<[T; 6]>)> {
-        let (Forces { mu, zonal, tesseral, earth, bodies, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
-        let known = self.central;
-        let central = |own| parameter(Parameter::CentralAttraction, known.unwrap_or(own), parameters);
+        let (Forces { earth, bodies, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
+        let ([by_zonal, by_tesseral], central) = (self.central, |own| parameter(Parameter::CentralAttraction, own, parameters));
         let pole = to_inertial(earth, date).apply(Vector3::PLUS_K);
         let mut terms = Vec::new();
-        if let (Some(z), Some(f)) = (&mut self.zonal, zonal) { terms.push((Angle::True(2), z.short_period(date, x, central(f.mu), pole))); }
-        if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { terms.push((Angle::Earth(t.angles()), t.short_period(date, x, central(f.mu), pole))); }
+        if let Some(z) = &mut self.zonal { terms.push((Angle::True(2), z.short_period(date, x, central(by_zonal), pole))); }
+        if let Some(t) = &mut self.tesseral { terms.push((Angle::Earth(t.angles()), t.short_period(date, x, central(by_tesseral), pole))); }
         if let Some((e, _)) = bodies {
             let moment = Moment::new(date);
-            for (b, gm, t) in &mut self.bodies {
-                terms.push((Angle::Eccentric, t.short_period(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), e.position(*b, moment))));
+            for (b, [gm, mu], t) in &mut self.bodies {
+                terms.push((Angle::Eccentric, t.short_period(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), e.position(*b, moment))));
             }
         }
         terms.extend(self.surface.iter_mut().map(|s| (Angle::True(3), s.short_period(at, longitude))));
@@ -269,13 +268,13 @@ pub(super) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
 /// Mean elements for osculating ones, by iteration. `None` below the Earth's surface, or if it does not converge.
 pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> {
-    Some(converted(&mut Averaged::with(forces, None, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.state(osculating[6]))
+    Some(converted(&mut Averaged::with(forces, date, osculating), date, Orbit::mean(osculating), osculating[6], SEARCH)?.state(osculating[6]))
 }
 
 /// The same for elements with any longitude and another limit.
 pub(crate) fn mean_orbit(forces: Forces, date: Epoch, osculating: Equinoctial, mass: f64, search: Search) -> Option<Equinoctial> {
     let given = Orbit(osculating);
-    Some(converted(&mut Averaged::with(forces, None, date, &given.state(mass)), date, given, mass, search)?.0)
+    Some(converted(&mut Averaged::with(forces, date, &given.state(mass)), date, given, mass, search)?.0)
 }
 
 /// The same as an orbit; the averaged equations are then those for it.

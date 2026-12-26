@@ -26,24 +26,25 @@ public final class MeanPartialsParity {
     static final FrameAlignedProvider LAW = new FrameAlignedProvider(MeanElementsParity.GCRF);
 
     /** With the elements as the first of {@code n} variables. */
-    static FieldSpacecraftState<Gradient> state(Mean m, int n) {
+    static FieldSpacecraftState<Gradient> state(Mean m, int n, double mu) {
         Gradient[] e = IntStream.range(0, 6).mapToObj(i -> Gradient.variable(n, i, m.elements()[i])).toArray(Gradient[]::new);
         var orbit = new FieldEquinoctialOrbit<>(e[0], e[1], e[2], e[3], e[4], e[5], PositionAngleType.MEAN, MeanElementsParity.GCRF,
-            new FieldAbsoluteDate<>(e[0].getField(), m.date()), Gradient.constant(n, MeanElementsParity.MU));
+            new FieldAbsoluteDate<>(e[0].getField(), m.date()), Gradient.constant(n, mu));
         return new FieldSpacecraftState<>(orbit, LAW.getAttitude(orbit, orbit.getDate(), orbit.getFrame())).withMass(Gradient.constant(n, m.mass()));
     }
 
     /** Derivatives of the rates, or of the short-period terms, with a row for each element, and columns for the elements and these parameters. */
     static double[][] orekit(List<DSSTForceModel> models, Mean first, Mean at, boolean terms, List<String> names) {
         double[][] sum = new double[6][6 + names.size()];
+        double mu = MeanElementsParity.attraction(models);
         try {
             for (var m : models) {
                 var drivers = m.getParametersDrivers();
                 var own = drivers.stream().map(ParameterDriver::getName).filter(names::contains).toList();
                 int size = 6 + own.size();
-                var start = state(first, size);
-                var here = state(at, size);
-                m.init(new SpacecraftState(MeanElementsParity.orbit(first)).withMass(first.mass()), at.date());
+                var start = state(first, size, mu);
+                var here = state(at, size, mu);
+                m.init(new SpacecraftState(MeanElementsParity.orbit(first, mu)).withMass(first.mass()), at.date());
                 m.registerAttitudeProvider(LAW);
                 Gradient[] parameters = drivers.stream().map(d -> { int k = own.indexOf(d.getName()); return k < 0 ? Gradient.constant(size, d.getValue()) : Gradient.variable(size, 6 + k, d.getValue()); }).toArray(Gradient[]::new);
                 var list = m.initializeShortPeriodTerms(new FieldAuxiliaryElements<>(start.getOrbit(), 1), terms ? PropagationType.OSCULATING : PropagationType.MEAN, parameters);
@@ -80,55 +81,68 @@ public final class MeanPartialsParity {
                 set.elements(i % 4 > 1 ? PropagationType.OSCULATING : PropagationType.MEAN, i % 2 == 0 ? PropagationType.OSCULATING : PropagationType.MEAN)));
         }
         double[][][][] want = new double[n][7][6][];
-        IntStream.range(0, n).parallel().forEach(i -> {
-            Case c = cases.get(i);
-            Job j = c.job;
-            try {
-                var integrator = new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]);
-                // the mean elements, which Orekit does not give from a propagation to osculating ones
-                var mean = new DenseOutputModel();
-                integrator.addStepHandler(mean);
-                var p = new DSSTPropagator(integrator, c.set.wanted());
-                for (var m : models.apply(j)) if (!(m instanceof DSSTNewtonianAttraction)) p.addForceModel(m);
-                p.setInitialState(new SpacecraftState(MeanElementsParity.orbit(j.start())).withMass(j.start().mass()), c.set.given());
-                // among them the central attraction, which the propagator adds only now
-                for (var m : p.getAllForceModels()) for (var d : m.getParametersDrivers()) d.setSelected(c.parameters.contains(d.getName()));
-                var harvester = p.setupMatricesComputation("stm", null, null);
-                var generator = p.getEphemerisGenerator();
-                var last = p.propagate(j.end());
-                var ephemeris = generator.getGeneratedEphemeris();
-                for (int k = 0; k < 7; k++) {
-                    var s = k == 6 ? last : ephemeris.propagate(c.dates.get(k));
-                    double[] elements = MeanElementsParity.elements(s.getOrbit());
-                    if (c.set.wanted() == PropagationType.OSCULATING) {
-                        double[] y = mean.getInterpolatedState(k == 6 ? mean.getFinalTime() : s.getDate().durationFrom(j.start().date())).getPrimaryState();
-                        var here = new SpacecraftState(MeanElementsParity.orbit(new Mean(s.getDate(), y, y[6]))).withMass(y[6]);
-                        harvester.initializeFieldShortPeriodTerms(here);
-                        harvester.updateFieldShortPeriodTerms(here);
-                        harvester.setReferenceState(here);
-                    }
-                    var matrix = harvester.getStateTransitionMatrix(s);
-                    var columns = harvester.getParametersJacobian(s);
-                    for (int l = 0; l < 6; l++) want[i][k][l] = EstimationParity.join(new double[] {elements[l]}, matrix.getRow(l), columns == null ? new double[0] : columns.getRow(l));
-                    if (c.set.wanted() == PropagationType.OSCULATING) for (int l = 0; l < 6; l++) want[i][k][l] = EstimationParity.join(want[i][k][l], harvester.getB1().getRow(l), columns == null ? new double[0] : harvester.getB4().getRow(l));
-                }
-            } catch (RuntimeException e) { for (double[][] w : want[i]) for (int l = 0; l < 6; l++) Arrays.fill(w[l] = new double[1 + (6 + c.parameters.size()) * (c.set.wanted() == PropagationType.OSCULATING ? 2 : 1)], Double.NaN); }
-        });
+        IntStream.range(0, n).parallel().forEach(i -> { Case c = cases.get(i); want[i] = propagated(c.job, c.set, models.apply(c.job), c.dates, c.parameters); });
         long bad = 0, failed = 0;
         for (int i = 0; i < n; i++) {
             Case c = cases.get(i);
-            Changes got = RustMeanElements.propagate(ctx, c.set, List.of(c.job), c.dates, c.parameters);
             if (Double.isNaN(want[i][6][0][0])) failed++;
-            String where = null;
-            for (int k = 0; k < 7; k++) for (int l = 0; l < 6; l++) {
-                double[][] own = k == 6 ? got.last()[0] : got.sampled()[0][k], terms = got.terms() == null ? null : k == 6 ? got.terms().last()[0] : got.terms().sampled()[0][k];
-                double[] rust = EstimationParity.join(new double[] {(k == 6 ? got.result().last()[0] : got.result().sampled()[0][k])[l]}, (terms == null ? own : RustMeanElements.added(own, terms))[l], terms == null ? new double[0] : terms[l]);
-                for (int m = 0; m < rust.length; m++) if (!MathParity.same(want[i][k][l][m], rust[m])) { bad++; if (where == null) where = "output " + k + ", element " + l + ", value " + m + ": java " + want[i][k][l][m] + ", rust " + rust[m]; }
-            }
-            if (where != null) System.out.println("  " + c.parameters + " " + where);
+            String[] where = {null};
+            bad += unlike(want[i], RustMeanElements.propagate(ctx, c.set, List.of(joined(c.job)), c.dates, c.parameters), where)[0];
+            if (where[0] != null) System.out.println("  " + c.parameters + " " + where[0]);
         }
         System.out.printf("%-4s propagated derivatives with %s: %,d orbits (%,d refused), %,d values differ%n", bad == 0 ? "PASS" : "FAIL", name, n, failed, bad);
         return bad;
+    }
+
+    /** As Orekit has it when it is asked for matrices. */
+    static Job joined(Job j) { return j.values() == null ? j : j.with(j.values().join(List.of())); }
+
+    /** How many values differ, and how many there are; the first that does as text. */
+    static long[] unlike(double[][][] want, Changes got, String[] where) {
+        long bad = 0, all = 0;
+        for (int k = 0; k < 7; k++) for (int l = 0; l < 6; l++) {
+            double[][] own = k == 6 ? got.last()[0] : got.sampled()[0][k], terms = got.terms() == null ? null : k == 6 ? got.terms().last()[0] : got.terms().sampled()[0][k];
+            double[] rust = EstimationParity.join(new double[] {(k == 6 ? got.result().last()[0] : got.result().sampled()[0][k])[l]}, (terms == null ? own : RustMeanElements.added(own, terms))[l], terms == null ? new double[0] : terms[l]);
+            for (int m = 0; m < rust.length; m++, all++) if (!MathParity.same(want[k][l][m], rust[m])) { bad++; if (where[0] == null) where[0] = "output " + k + ", element " + l + ", value " + m + ": java " + want[k][l][m] + ", rust " + rust[m]; }
+        }
+        return new long[] {bad, all};
+    }
+
+    /** By Orekit at 6 dates and at the end, for each element: itself, its derivatives, and for osculating elements those of the short-period terms. */
+    static double[][][] propagated(Job j, Settings set, List<DSSTForceModel> models, List<AbsoluteDate> dates, List<String> parameters) {
+        double[][][] want = new double[7][6][];
+        double mu = MeanElementsParity.attraction(models);
+        try {
+            var integrator = new DormandPrince853Integrator(set.minStep(), set.maxStep(), j.tolerances()[0], j.tolerances()[1]);
+            // the mean elements, which Orekit does not give from a propagation to osculating ones
+            var mean = new DenseOutputModel();
+            integrator.addStepHandler(mean);
+            var p = new DSSTPropagator(integrator, set.wanted());
+            for (var m : models) if (j.values() != null || !(m instanceof DSSTNewtonianAttraction)) p.addForceModel(m);
+            p.setInitialState(new SpacecraftState(MeanElementsParity.orbit(j.start(), mu)).withMass(j.start().mass()), set.given());
+            // among them the central attraction, which the propagator adds only now
+            for (var m : p.getAllForceModels()) for (var d : m.getParametersDrivers()) d.setSelected(parameters.contains(d.getName()));
+            var harvester = p.setupMatricesComputation("stm", null, null);
+            var generator = p.getEphemerisGenerator();
+            var last = p.propagate(j.end());
+            var ephemeris = generator.getGeneratedEphemeris();
+            for (int k = 0; k < 7; k++) {
+                var s = k == 6 ? last : ephemeris.propagate(dates.get(k));
+                double[] elements = MeanElementsParity.elements(s.getOrbit());
+                if (set.wanted() == PropagationType.OSCULATING) {
+                    double[] y = mean.getInterpolatedState(k == 6 ? mean.getFinalTime() : s.getDate().durationFrom(j.start().date())).getPrimaryState();
+                    var here = new SpacecraftState(MeanElementsParity.orbit(new Mean(s.getDate(), y, y[6]), mu)).withMass(y[6]);
+                    harvester.initializeFieldShortPeriodTerms(here);
+                    harvester.updateFieldShortPeriodTerms(here);
+                    harvester.setReferenceState(here);
+                }
+                var matrix = harvester.getStateTransitionMatrix(s);
+                var columns = harvester.getParametersJacobian(s);
+                for (int l = 0; l < 6; l++) want[k][l] = EstimationParity.join(new double[] {elements[l]}, matrix.getRow(l), columns == null ? new double[0] : columns.getRow(l));
+                if (set.wanted() == PropagationType.OSCULATING) for (int l = 0; l < 6; l++) want[k][l] = EstimationParity.join(want[k][l], harvester.getB1().getRow(l), columns == null ? new double[0] : harvester.getB4().getRow(l));
+            }
+        } catch (RuntimeException e) { for (double[][] w : want) for (int l = 0; l < 6; l++) Arrays.fill(w[l] = new double[1 + (6 + parameters.size()) * (set.wanted() == PropagationType.OSCULATING ? 2 : 1)], Double.NaN); }
+        return want;
     }
 
     /** Derivatives for {@code n} orbits, and fewer that are propagated. */
@@ -169,7 +183,7 @@ public final class MeanPartialsParity {
 
     static List<DSSTForceModel> models(MeanElementsParity.World world, String name, Job job) {
         List<DSSTForceModel> models = world.models(name, job);
-        models.add(new DSSTNewtonianAttraction(MeanElementsParity.MU));
+        if (models.stream().noneMatch(m -> m instanceof DSSTNewtonianAttraction)) models.add(new DSSTNewtonianAttraction(MeanElementsParity.MU));
         return models;
     }
 
@@ -187,7 +201,7 @@ public final class MeanPartialsParity {
         try (RustContext ctx = new RustContext(data);
              RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), EnumSet.allOf(RustEphemeris.Body.class), date.shiftedBy(-90 * 86400), date.shiftedBy(90 * 86400))) {
             var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, body);
-            for (String name : List.of("two bodies", "zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20", "sunlight", "Harris-Priester drag", "all 8x8", "all 2x2 with planets", "all 4x4 of other attraction")) {
+            for (String name : List.of("two bodies", "zonal 2", "zonal 6", "zonal 20", "J2 squared", "Moon", "Sun", "tesseral 4x4", "tesseral 8x8", "tesseral 20x20", "sunlight", "Harris-Priester drag", "all 8x8", "all 2x2 with planets", "all 4x4 with own values", "zonal 6 with own values", "all 4x4 of other attraction")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(name::contains)) continue;
                 compared = true;
                 var world = new MeanElementsParity.World(date, body, earth, planets, null, new HarrisPriester(CelestialBodyFactory.getSun(), earth), null);

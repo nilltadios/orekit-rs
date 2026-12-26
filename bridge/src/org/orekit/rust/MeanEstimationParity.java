@@ -98,7 +98,7 @@ public final class MeanEstimationParity {
         if (twice) {
             Arrays.sort(when);
             from = Start.draw(r, truth);
-            Job guess = new Job(new Mean(truth.date(), from.elements, truth.mass()), truth.date(), tolerances, real.area(), real.reflection(), real.dragArea(), real.dragCoefficient());
+            Job guess = new Job(new Mean(truth.date(), from.elements, truth.mass()), truth.date(), tolerances, real.area(), real.reflection(), real.dragArea(), real.dragCoefficient(), real.values());
             end = followed(r, set, guess, world.models(name, guess), start.shiftedBy(span * when[0]), start.shiftedBy(span * when[n - 2]), span * (1 - when[n - 2]), i % 2 == 0);
             if (end == null) return null;
         }
@@ -149,7 +149,7 @@ public final class MeanEstimationParity {
         }
         double[] local = sigma.clone();
         for (int j = 0; j < 6; j++) local[j] = error * (j < 3 ? e[0] : Math.sqrt(set.mu() / e[0]));
-        var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag);
+        var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag, real.values());
         double scale = Math.pow(10, 2 * r.nextDouble());
         PropagationType kind = !twice && i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN;
         if (!twice && !lost && i % 8 == 3) {
@@ -268,7 +268,7 @@ public final class MeanEstimationParity {
             var world = MeanElementsParity.World.of(date, earth, planets, weather);
             for (String title : List.of("zonal 6", "tesseral 4x4", "sunlight", "all 6x6", "extended: zonal 6", "extended: J2 squared", "extended: tesseral 4x4", "extended: Moon", "extended: all 6x6",
                 "extended: sunlight", "extended: Harris-Priester drag", "sunlight with parameters", "extended: zonal 6 with parameters", "extended: sunlight with parameters",
-                "extended: Harris-Priester drag with parameters", "extended: NRLMSISE-00 drag with parameters", "extended: all 6x6 with parameters",
+                "extended: Harris-Priester drag with parameters", "extended: NRLMSISE-00 drag with parameters", "extended: all 6x6 with parameters", "all 4x4 with own values", "extended: all 4x4 with own values with parameters",
                 "zonal 6 of other attraction", "extended: zonal 6 of other attraction with parameters", "extended: tesseral 4x4 of other attraction with parameters", "extended: all 4x4 of other attraction with parameters")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::contains)) continue;
                 compared = true;

@@ -17,7 +17,8 @@ public final class RustMeanElements {
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_propagate_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATE_PARTIALS = Native.bind("orekit_rs_propagate_mean_partials", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle CONVERT = Native.bind("orekit_rs_convert_mean", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS));
-    static final int JOB = 32 + 25 * 8;
+    private static final MethodHandle NAMED = Native.bind("orekit_rs_mean_parameters", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+    static final int JOB = 32 + 27 * 8;
 
     private RustMeanElements() { }
 
@@ -104,8 +105,39 @@ public final class RustMeanElements {
      * @param tolerances absolute and relative, by element and for the mass
      * @param area cross section for sunlight (m2), 0 to leave sunlight out
      * @param dragArea cross section for drag (m2), 0 to leave drag out
+     * @param values what the parameters are where that is not as usual, or null
      */
-    public record Job(Mean start, AbsoluteDate end, double[][] tolerances, double area, double reflection, double dragArea, double dragCoefficient) { }
+    public record Job(Mean start, AbsoluteDate end, double[][] tolerances, double area, double reflection, double dragArea, double dragCoefficient, Values values) {
+        public Job(Mean start, AbsoluteDate end, double[][] tolerances, double area, double reflection, double dragArea, double dragCoefficient) { this(start, end, tolerances, area, reflection, dragArea, dragCoefficient, null); }
+        public Job with(Values values) { return new Job(start, end, tolerances, area, reflection, dragArea, dragCoefficient, values); }
+    }
+
+    /**
+     * Values of parameters, each not a number if it is the usual one: that of the gravity field, of the settings or of the ephemeris, or 1.
+     * @param central the central attraction by force, see the constants
+     * @param bodies attraction of bodies, and the central attraction in the effect of each
+     * @param joined whether all parameters of one name have the same value, as when Orekit is asked for matrices; not for orbit determination, where they always have
+     * @param changes selections and values after that
+     */
+    public record Values(double[] central, Map<RustEphemeris.Body, double[]> bodies, double drag, double light, boolean joined, List<RustForces.Named> changes) implements RustEvents.Part {
+        public static final int ZONAL = 0, TESSERAL = 1, SUNLIGHT = 2, DRAG = 3, NEWTONIAN = 4;
+        /** The usual ones. */
+        public static Values usual() { return new Values(new double[] {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}, Map.of(), Double.NaN, Double.NaN, false, List.of()); }
+        public Values join(List<RustForces.Named> changes) { return new Values(central, bodies, drag, light, true, changes); }
+        @Override public long[] code() { return RustEvents.code(central, bodies.entrySet().stream().map(b -> RustEvents.code(b.getKey(), b.getValue())).toList(), drag, light, joined, changes); }
+    }
+
+    /** The parameters of all forces of a satellite. */
+    public static RustForces.Everything describe(RustContext c, Settings set, Job job) {
+        try (Arena arena = Arena.ofConfined()) {
+            for (long room = 1 << 12; ; ) {
+                MemorySegment out = arena.allocate(JAVA_LONG, room);
+                long n = (long) NAMED.invokeExact(c.handle, set.write(arena), writeJobs(arena, List.of(job)), out, room);
+                if (n <= room) return RustForces.everything(out.asSlice(0, 8 * n).toArray(JAVA_LONG));
+                room = n;
+            }
+        } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
 
     /** Elements and mass at the end and, by satellite and date, between; not numbers where a propagation failed. */
     public record Result(double[][] last, double[][][] sampled) { }
@@ -221,6 +253,8 @@ public final class RustMeanElements {
             s.set(JAVA_DOUBLE, 80, j.start.mass);
             for (int k = 0; k < 2; k++) MemorySegment.copy(j.tolerances[k], 0, s, JAVA_DOUBLE, 88 + 56 * k, 7);
             MemorySegment.copy(new double[] {j.area, j.reflection, j.dragArea, j.dragCoefficient}, 0, s, JAVA_DOUBLE, 200, 4);
+            s.set(ADDRESS, 232, j.values == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_LONG, j.values.code()));
+            s.set(JAVA_LONG, 240, j.values == null ? 0 : j.values.code().length);
         }
         return all;
     }

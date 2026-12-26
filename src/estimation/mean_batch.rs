@@ -1,8 +1,8 @@
 //! Batch least squares with mean elements, as `BatchLSEstimator` with a `DSSTPropagatorBuilder`.
 use super::batch::{search, Fit, Limits, Method, Sight, Way};
-use super::mean::{attraction, guess, scales};
+use super::mean::{guess, scales};
 use super::{Estimate, Guess, Measurement, Observation, Unfit};
-use crate::dsst::{times, Averaged, Forces, Kind, Passing, State};
+use crate::dsst::{times, Averaged, Forces, Kind, Named, Passing, State};
 use crate::frames::Earth;
 use crate::math::matrix::inverse;
 use crate::measurements::Satellite;
@@ -30,27 +30,26 @@ pub struct MeanOrbits<'a> {
 pub fn fit_mean(orbits: &MeanOrbits, start: Epoch, state: &State, observations: &[Observation], method: Method, limits: Limits) -> Result<Fit, Unfit> {
     if !orbits.forces.have_derivatives(orbits.parameters) { return Err(Unfit::Propagation(Failure::NoDerivatives)); }
     let MeanOrbits { forces, scale, parameters, others, .. } = orbits;
+    let mut named = Named::of_orbits(*forces);
+    named.join();
     // Orekit also keeps the eccentricity's components within 1, but refuses such orbits
     let limits_of = |i: usize| if i == 0 { [0.0, f64::INFINITY] } else { [f64::NEG_INFINITY, f64::INFINITY] };
     let elements = state.iter().zip(scales(state, forces.mu, *scale)).enumerate().map(|(i, (&value, scale))| Guess { limits: limits_of(i), ..Guess::new(value, scale) });
-    let unknowns = elements.chain(parameters.iter().filter_map(|&p| guess(forces, p))).chain(others.iter().copied()).collect();
+    let unknowns = elements.chain(parameters.iter().filter_map(|&p| guess(&named, p))).chain(others.iter().copied()).collect();
     let measurements: Vec<Measurement> = observations.iter().map(Measurement::One).collect();
-    search(Course { orbits, start, mass: state[6], observations, averaged: None }, unknowns, start, &measurements, method, limits)
+    search(Course { orbits, forces: named.forces(), start, mass: state[6], observations, averaged: None }, unknowns, start, &measurements, method, limits)
 }
 
 /// The equations stay from one evaluation to the next.
-struct Course<'a> { orbits: &'a MeanOrbits<'a>, start: Epoch, mass: f64, observations: &'a [Observation<'a>], averaged: Option<Averaged<'a>> }
+struct Course<'a> { orbits: &'a MeanOrbits<'a>, forces: Forces<'a>, start: Epoch, mass: f64, observations: &'a [Observation<'a>], averaged: Option<Averaged<'a>> }
 
 impl Way for Course<'_> {
     fn follow(&mut self, values: &[f64], ends: [Epoch; 2], next: &[(Epoch, usize)], see: &mut dyn FnMut(usize, Option<Sight>)) -> Result<(), Unfit> {
         let (state, start, observations) = (self.state(values), self.start, self.observations);
         let (coefficients, others) = values[6..].split_at(self.orbits.parameters.len());
         let dates: Vec<Epoch> = next.iter().map(|n| n.0).collect();
-        let &MeanOrbits { earth, forces, ref steps, given, kind, parameters, .. } = self.orbits;
-        let mut averaged = self.averaged.take().unwrap_or_else(|| {
-            let mu = attraction(&forces);
-            Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)
-        });
+        let &MeanOrbits { earth, ref steps, given, kind, parameters, .. } = self.orbits;
+        let mut averaged = self.averaged.take().unwrap_or_else(|| Averaged::with(self.forces, start, &state));
         for (&p, &value) in parameters.iter().zip(coefficients) { averaged.set(p, value); }
         let mu = averaged.mu();
         let averaged = averaged.follow([given, kind], start, &state, ends, parameters, steps, &dates, |k, at| {
@@ -103,7 +102,7 @@ mod tests {
     fn positions_show_orbit_and_attraction() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, mu, start) = (Earth { utc, eop: Eop::EMPTY }, 3.986004415e14, Epoch::J2000);
-        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+        let forces = Forces { mu: mu * (1.0 + 1e-6), zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
         let orbits = MeanOrbits { earth: &earth, forces, steps: Steps { min: 86400.0, max: 86400.0, absolute: [1.0; 7], relative: [0.0; 7] }, given: Kind::Mean, kind: Kind::Mean,
             scale: 1.0, parameters: &[Parameter::CentralAttraction], others: &[] };
         let truth = [4.2e7, 1e-3, 1e-3, 0.3, 0.2, 0.0];
