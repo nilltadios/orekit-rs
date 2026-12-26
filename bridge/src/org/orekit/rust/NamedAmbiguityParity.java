@@ -39,6 +39,17 @@ public final class NamedAmbiguityParity {
     /** How many values were compared and differ, and whether Orekit fails or fixes. */
     record Done(int values, int bad, String text) { }
 
+    /** What {@link RustNamed#tell} should be: the parameters of one measurement, and those that are to be found. */
+    private static long[] told(List<ParameterDriver> all, List<Integer> measured, ParameterDriversList list) {
+        List<String> names = list.getDrivers().stream().map(ParameterDriver::getName).toList();
+        var out = new ParametersParity.Out();
+        for (int k = 0; k < RustMeasurements.PARAMETERS; k++) out.add(-1);
+        out.add(measured.size());
+        for (int k : measured) out.add(all.get(k), names.indexOf(all.get(k).getName()));
+        for (var d : list.getDrivers()) out.add(d.getName(), d.getReferenceValue(), d.getScale(), d.getMinValue(), d.getMaxValue(), d.getNormalizedValue());
+        return out.take();
+    }
+
     static Done one(long seed, int i, ParametersParity.Kinds kinds) {
         SplittableRandom r = Seeds.random(seed);
         var cache = new AmbiguityCache();
@@ -46,9 +57,15 @@ public final class NamedAmbiguityParity {
         List<Integer> kind = new ArrayList<>();
         List<long[]> code = new ArrayList<>(), changes = new ArrayList<>();
         int n = r.nextInt(1, 7), wrong = r.nextInt(3);
+        String[] before = null;
+        double length = 0;
         for (int k = 0; k < n; k++) {
             String emitter = "G" + r.nextInt(3), receiver = ParametersParity.pick(r, List.of("sat-0", "Toulouse", "ω 1"));
             double wavelength = r.nextInt(3) == 0 ? uniform(r, 0.005, 2) : NamedEstimationParity.WAVELENGTHS[r.nextInt(5)];
+            // several signals of one satellite after each other have the same one
+            if (before != null && r.nextInt(6) == 0) { emitter = before[0]; receiver = before[1]; wavelength = length; }
+            before = new String[] {emitter, receiver};
+            length = wavelength;
             // also one that differs in the last digit, for which the cache has another parameter with the same name (F187 in docs/UPSTREAM-FINDINGS.md)
             AmbiguityDriver d = cache.getAmbiguity(emitter, receiver, wavelength);
             code.add(RustEvents.code(1, emitter, receiver, wavelength));
@@ -96,15 +113,19 @@ public final class NamedAmbiguityParity {
         int first = r.nextInt(3) * 6, estimated = list.getNbParams(), whole = first + estimated + (r.nextInt(20) == 0 ? 1 : 0);
         double[][] covariance = covariance(r, whole, size);
         List<ParameterDriver> ambiguities = IntStream.range(0, all.size()).filter(k -> kind.get(k) == 1).<ParameterDriver>mapToObj(all::get).toList();
-        // twice the same makes the covariance singular, for which Orekit may never end (F104)
-        List<ParameterDriver> free = ambiguities.stream().filter(ParameterDriver::isSelected).toList();
-        if (free.stream().map(ParameterDriver::getName).distinct().count() < free.size()) return null;
-
         int method = r.nextInt(3), values = 0, bad = 0;
         double least = r.nextDouble(), ratio = r.nextInt(3) == 0 ? 1 : r.nextDouble();
         var text = new StringBuilder();
         long[] script = Stream.of(Stream.of(RustEvents.code(0, all.size())), code.stream(), Stream.of(RustEvents.code(changed)), changes.stream(), Stream.of(RustEvents.code(1, 0, -1, measured, 1, DATE))).flatMap(s -> s).flatMapToLong(Arrays::stream).toArray();
         try (var named = new RustNamed(script)) {
+            // twice the same makes the covariance singular, for which Orekit may never end (F104); then only the parameters are compared
+            List<ParameterDriver> free = ambiguities.stream().filter(ParameterDriver::isSelected).toList();
+            if (free.stream().map(ParameterDriver::getName).distinct().count() < free.size()) {
+                kinds.count("the same twice, not to be fixed", true);
+                long[] want = told(all, measured, list);
+                boolean same = Arrays.equals(want, named.tell());
+                return new Done(want.length, same ? 0 : 1, same ? "" : "  case %d: other values, limits or names of the same twice%n".formatted(i));
+            }
             for (int round = 0; round < 2; round++) {
                 List<String> fixed = null;
                 try { fixed = new AmbiguitySolver(ambiguities, solver(method, least), new SimpleRatioAmbiguityAcceptance(ratio)).fixIntegerAmbiguities(first, list.getDrivers().stream().map(d -> (ParameterDriver) d).toList(), MatrixUtils.createRealMatrix(covariance)).stream().map(ParameterDriver::getName).toList(); }
@@ -117,13 +138,8 @@ public final class NamedAmbiguityParity {
                 if (!Objects.equals(fixed, same)) { bad++; text.append("  case %d, method %d: fixed %s, not %s%n".formatted(i, method, same, fixed)); }
                 // some are changed before Orekit fails
                 if (fixed == null) return new Done(values, bad, text.toString());
-                var out = new ParametersParity.Out();
-                for (int k = 0; k < RustMeasurements.PARAMETERS; k++) out.add(-1);
-                out.add(measured.size());
-                for (int k : measured) out.add(all.get(k), names.indexOf(all.get(k).getName()));
-                for (var d : list.getDrivers()) out.add(d.getName(), d.getReferenceValue(), d.getScale(), d.getMinValue(), d.getMaxValue(), d.getNormalizedValue());
                 values += 6 * names.size();
-                if (!Arrays.equals(out.take(), named.tell())) { bad++; text.append("  case %d: other values, limits or names%n".formatted(i)); }
+                if (!Arrays.equals(told(all, measured, list), named.tell())) { bad++; text.append("  case %d: other values, limits or names%n".formatted(i)); }
                 // and again with one of them free, or all
                 for (int k = 0; k < ambiguities.size(); k++) if (r.nextInt(6) > 0) {
                     new AmbiguitySolver(ambiguities, null, null).unFixAmbiguity(ambiguities.get(k));
@@ -189,7 +205,7 @@ public final class NamedAmbiguityParity {
     /** The numbers of cases with random covariances and of fits. */
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 20000, fits = args.length > 1 ? Integer.parseInt(args[1]) : 48;
-        var kinds = new ParametersParity.Kinds("the same ambiguity again", "with limits", "Orekit fails", "not sure", "fixed", "free again", "fixed after a fit", "not sure after a fit", "orbits with integers");
+        var kinds = new ParametersParity.Kinds("the same ambiguity again", "the same twice, not to be fixed", "with limits", "Orekit fails", "not sure", "fixed", "free again", "fixed after a fit", "not sure after a fit", "orbits with integers");
         long bad = 0;
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());

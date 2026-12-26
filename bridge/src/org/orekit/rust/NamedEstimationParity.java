@@ -276,7 +276,7 @@ public final class NamedEstimationParity {
 
     /** The number of cases, and perhaps the only one of them to run. */
     public static void main(String[] args) throws Exception {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 60, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
         var kinds = new ParametersParity.Kinds("one satellite", "several satellites", "nothing but orbits", "parameters joined by name", "shared within a measurement", "ambiguity", "constant offset", "clock term", "place of a station or the Earth", "a clock of several",
             "the usual clock", "constant", "polynomial", "more than three terms", "samples", "one after the other", "sum", "difference");
         Path data = Setup.orekitData();
@@ -309,7 +309,7 @@ public final class NamedEstimationParity {
             bad = Arrays.stream(sum).mapToLong(s -> s[1]).sum();
             Moving.close();
         }
-        boolean all = cases < 60 || only >= 0 || kinds.all();
+        boolean all = cases < 200 || only >= 0 || kinds.all();
         System.out.println((all ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
         System.out.println(bad == 0 && all ? "ALL BIT-IDENTICAL" : bad + " VALUES DIFFER");
         System.exit(bad == 0 && all ? 0 : 1);

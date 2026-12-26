@@ -6403,10 +6403,9 @@ try NamedMeasurement $m "modelled.extend(observer.clock.variables());" ""
 try NamedMeasurement $m "if !emitter_first { station(observer, 3, 16); }" "if emitter_first { station(observer, 3, 16); }"
 try NamedMeasurement $m "Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value)" "Gradient::variable(unknowns.first + c.spare, value)"
 m=src/measurements/correction/links.rs
-try NamedMeasurement $m "let last = !matches!(kind, Link::Range { .. });" "let last = true;"
+# where Orekit has a number that both clocks share changes only the last digit of a sum that ends iterations: nothing in 2 million cases
+try NamedMeasurement $m "columns.by_number(12, [row" "columns.by_number(11, [row"
 try NamedMeasurement $m "6 => found[AMBIGUITY]" "6 => None"
-m=src/gnss/ambiguity.rs
-try NamedMeasurement $m "place == self.ids.len()" "place + 1 >= self.ids.len()"
 # orbit determination with them: which number a parameter is, from where it starts and from when it counts
 unset CASES
 CASES=60
@@ -6427,6 +6426,7 @@ try NamedEstimation $m "if dt.abs() <= 60.0 { Some(()) }" "if dt.abs() <= 1e99 {
 unset CASES
 CASES="6000 12"
 m=src/gnss/ambiguity.rs
+try NamedAmbiguity $m "place == self.ids.len()" "place + 1 >= self.ids.len()"
 try NamedAmbiguity $m "all[id].selected && is_free(&all[id])" "is_free(&all[id])"
 try NamedAmbiguity $m "all[id].selected && is_free(&all[id])" "all[id].selected"
 try NamedAmbiguity $m "(near - least).abs().max((most - near).abs()) > 1e-15" "(near - least).abs().min((most - near).abs()) > 1e-15"
