@@ -78,6 +78,8 @@ pub trait Formula: Send {
     fn asked(&self, _date: Epoch, _memory: &mut Self::Memory) -> Option<usize> { None }
     /// The memory right after that question.
     fn after(_place: usize) -> Self::Memory { Self::Memory::default() }
+    /// The date of the state that a question for a date has just given.
+    fn dated(&self, date: Epoch, _memory: &Self::Memory) -> Epoch { date }
     /// Whether a propagation can end at a date, if there is a state.
     fn reaches(&self, _date: Epoch) -> bool { true }
     /// Starts anew from a state.
@@ -187,6 +189,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
         let Common { world, frame, .. } = self.common;
         let mut memory = self.memory.take();
         let point = self.formula.at(date, world, frame, &mut memory);
+        let own = self.formula.dated(date, &memory);
         self.memory.set(memory);
         let point = match (point?, self.bare) {
             (point, false) => point,
@@ -196,6 +199,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
             _ if !self.formula.reaches(date) => return Err(Error::Outside(date)),
             (point, true) => Point { facing: point.facing, ..Point::new(point.path, point.mass) },
         };
+        let date = own;
         let attitude = match point.attitude { Some(known) => known, None => self.common.attitude(date, &point.facing.unwrap_or(point.path))? };
         Ok(State { mass_rate: point.mass_rate, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) })
     }
@@ -295,7 +299,7 @@ impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
     type Time = Epoch;
     /// States are found when a function asks for them. This is which of several at the date Orekit gets.
     type State = Option<usize>;
-    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { (t, self.by.asked(t)) }
+    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { let place = self.by.asked(t); (place.map_or(t, |place| self.by.formula.dated(t, &F::after(place))), place) }
     fn switch(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> f64 { self.with(at, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
     fn max_check(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> Option<f64> {
         if let Some(constant) = self.watch.look.interval(event) { return Some(constant); }

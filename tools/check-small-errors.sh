@@ -5641,7 +5641,7 @@ CASES=$STORED
 m=src/propagator/kept.rs
 try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 try Propagator $m "last || self.table.reaches(date) }" "last || true }"
-try Propagator $m "Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(date, &y),"
+try Propagator $m "Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(self.dated(date, near), &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(date, &y),"
 try Propagator $m "        recording.ready(span[0].since(start), t);" ""
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
@@ -5842,6 +5842,8 @@ try Propagator src/dsst/osculating.rs "            if let Some(all) = &mut self.
                 let last"
 CASES="34 20 FREE"
 try Propagator src/propagation/mod.rs "for v in &mut slope[..3] { *v += 0.0; }" ""
+CASES="96 20 FREE"
+try PropagatorEvent src/propagator/formula.rs "self.by.formula.dated(t, &F::after(place))" "t"
 CASES="1977 0 FREE"
 try PropagatorEvent src/propagation/events.rs "        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost(at.0)); }" ""
 CASES="446 0 NAVIGATION"
