@@ -172,6 +172,8 @@ public final class FieldIonosphereParity {
             p.put(kind, x, 18, 1e4, pair[1].getAltitude());
             int k = slowly ? r.nextInt(n) : i;
             p.put(kind, x, 19, 10, places.levels()[k]);
+            // some depend on the last parameter alone
+            if (slowly && i % 4 == 0) Arrays.fill(x, 19 * kind.size + 1, FastMath.max(20 * kind.size - 1, 19 * kind.size + 1), 0);
             // around the changes from one formula to another, and angles beyond a pole
             p.put(kind, x, 20, 1, r.nextInt(20) == 0 ? c.uniform(FastMath.PI / 2, 1.7) : places.points()[k].getLatitude(), places.longitudes()[k]);
             p.put(kind, x, 22, 1e4, r.nextInt(6) == 0 ? 1e3 * (new double[] {90, 100, 120}[r.nextInt(3)] + r.nextInt(-1, 2) * 1e-9) : places.points()[k].getAltitude());
