@@ -192,8 +192,12 @@ public final class FieldIonosphereParity {
             models(context, p.c, Path.of(System.getProperty("orekit.repo")), folder, start, quick, slow, open);
             for (FieldKind<?> kind : FieldOrbitParity.kinds()) {
                 List<Case> cases = cases(p, kind, n, start, quick, slow);
-                if (cases.size() >= 500) for (var type : List.of(RustDelayPartials.Klobuchar.class, RustDelayPartials.Layer.class, RustDelayPartials.Maps.class, RustDelayPartials.Message.class, RustDelayPartials.NeQuick.class))
-                    p.c.expect(type.getSimpleName() + " occurs", cases.stream().filter(a -> type.isInstance(a.model.rust)).count() >= 20);
+                // one kind of model, or all quick ones: then not every number is there, which many cases would ask for
+                if (args.length > 1) cases = cases.stream().filter(a -> args[1].equals("quick") ? !(a.model.rust instanceof RustDelayPartials.NeQuick) : a.model.rust.getClass().getSimpleName().equals(args[1])).limit(499).toList();
+                if (cases.isEmpty()) throw new IllegalArgumentException("no model " + args[1]);
+                List<Case> some = cases;
+                if (args.length < 2 && cases.size() >= 500) for (var type : List.of(RustDelayPartials.Klobuchar.class, RustDelayPartials.Layer.class, RustDelayPartials.Maps.class, RustDelayPartials.Message.class, RustDelayPartials.NeQuick.class))
+                    p.c.expect(type.getSimpleName() + " occurs", some.stream().filter(a -> type.isInstance(a.model.rust)).count() >= 20);
                 p.compare("delays in the ionosphere", kind, cases, a -> rust(context, kind, a), a -> orekit(kind, a));
             }
         } finally {

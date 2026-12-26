@@ -1834,14 +1834,12 @@ try DelayPartials $m "let ratio = (decrease + 1.0) * surface / DRY;
     let alpha = (ratio"
 try DelayPartials $m "(high / pressure).power(decrease + 1.0)" "(high / pressure).pow(decrease.value() + 1.0)"
 try DelayPartials $m "(day * (TWO_PI / 365.25)).sin_cos()" "(day * TWO_PI / 365.25).sin_cos()"
-try DelayPartials $m "[(((c + 1.0).inverse() * BH + 1.0).inverse() * ah + 1.0)" "[(ah / ((c + 1.0).inverse() * BH + 1.0) + 1.0)"
 try DelayPartials $m "w.mean_temperature * (w.decrease + 1.0) * g * DRY_MASS" "g * DRY_MASS * (w.decrease + 1.0) * w.mean_temperature"
 m=src/troposphere/gpt.rs
 try DelayPartials $m "self.since_start(utc, date.date)) * (2.0 * PI / JULIAN_YEAR)" "self.since_start(utc, date.date)) / JULIAN_YEAR * 2.0 * PI"
 try DelayPartials $m "c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4] + m[0]" "m[0] + c1 * m[1] + s1 * m[2] + c2 * m[3] + s2 * m[4]"
 try DelayPartials $m "-height * (9.80665 * 28.965e-3 / 8.3143) / (temperature" "-height * 9.80665 * 28.965e-3 / 8.3143 / (temperature"
 try DelayPartials $m "* (self.pressure * self.humidity / (self.humidity * 0.378 + 0.622))" "* self.pressure * (self.humidity / (self.humidity * 0.378 + 0.622))"
-try DelayPartials $m "q * pressure / (q * 0.378 + 0.622)" "q * (pressure / (q * 0.378 + 0.622))"
 m=src/troposphere/tabulated.rs
 try DelayPartials $m "{ -e + U::from(PI) }" "{ U::from(PI - e.value()) }"
 try DelayPartials $m "(ratio * 3.0 - (d[i] + d[i])" "((y[i + 1] - y[i]) * 3.0 / number(w) - (d[i] + d[i])"
@@ -6791,6 +6789,7 @@ try FieldWeather $m "let t = self.temperature - dh * 6.5e-3;
         let p = T::from(self.pressure.value()) * ("
 try FieldWeather $m "p / 100.0 * 3.14e-6 + c * c * 5.6e-7 + 1.00062" "p / 100.0 * 3.14e-6 + (c * c * 5.6e-7 + 1.00062)"
 m=src/troposphere/gpt.rs
+try FieldWeather $m "q * pressure / (q * 0.378 + 0.622)" "q * (pressure / (q * 0.378 + 0.622))"
 try FieldWeather $m "/ T::from((x1 - x0) * (y1 - y0))" "/ ((x1 - x0) * (y1 - y0))"
 try FieldWeather $m "(dy0 * z11 - dy1 * z10) * dx0" "(dy0 * z11 * dx0 - dy1 * z10 * dx0)"
 try FieldWeather $m "[angle, angle * 2.0].map(|a| a.sin_cos())" "[angle, T::from(angle.value()) * 2.0].map(|a| a.sin_cos())"
@@ -6817,6 +6816,8 @@ m=src/troposphere/weather.rs
 try FieldWeather $m "steam(t) * rh" "steam(t) * rh.value()"
 unset CASES
 CASES=3000
+m=src/troposphere/itu.rs
+try FieldTroposphere $m "[(((c + 1.0).inverse() * BH + 1.0).inverse() * ah + 1.0)" "[(ah / ((c + 1.0).inverse() * BH + 1.0) + 1.0)"
 m=src/troposphere/mapping.rs
 try FieldTroposphere $m "(a / (b / (c + 1.0) + 1.0) + 1.0)" "(a / (b / (c + T::ONE) + 1.0) + T::ONE)"
 try FieldTroposphere $m "if point.altitude.value() < 0.0 { T::ZERO } else { point.altitude }" "point.altitude.at_least(0.0)"
@@ -6901,22 +6902,23 @@ try FieldTroposphere $m "spans.iter().rfind(|s| s.since <= date)" "spans.iter().
 unset CASES
 unset CASES
 # delays in the ionosphere with derivatives, for all types of numbers
-CASES=1500
+CASES="2000 Klobuchar"
 m=src/ionosphere/klobuchar.rs
 try FieldIonosphere $m "let turns = elevation / pi;" "let turns = elevation / PI;"
 try FieldIonosphere $m "point.latitude * pi.inverse() + psi * c" "point.latitude / pi + psi * c"
 try FieldIonosphere $m "point.latitude * pi.inverse() + psi * c)" "point.latitude * pi.inverse() + psi * c.value())"
 try FieldIonosphere $m "+ psi * s / Scalar::cos(latitude * pi);" "+ psi * (s / Scalar::cos(latitude * pi));"
 try FieldIonosphere $m "at_most((point" "T::at_most((point"
-try FieldIonosphere $m "latitude + Scalar::cos((longitude - 1.617) * pi) * 0.064" "latitude + Scalar::cos((longitude - 1.617) * PI) * 0.064"
-try FieldIonosphere $m "magnetic * (magnetic * (magnetic * k[3] + k[2]) + k[1]) + k[0]" "((magnetic * k[3] + k[2]) * magnetic + k[1]) * magnetic + k[0]"
-try FieldIonosphere $m "in_week(date.date)" "in_week(date.date.shifted(date.shift.value()))"
-try FieldIonosphere $m "let slant = (-turns + 0.53).powi(3) * 16.0" "let slant = (T::from(0.53) - turns).powi(3) * 16.0"
-try FieldIonosphere $m "(local - 50400.0) * (pi * 2.0) /" "(local - 50400.0) * TWO_PI /"
+try FieldIonosphere $m "latitude + Scalar::cos((longitude - 1.617) * pi) * 0.064" "latitude + Scalar::cos(longitude * pi - 1.617 * PI) * 0.064"
+try FieldIonosphere $m "magnetic * (magnetic * (magnetic * k[3] + k[2]) + k[1]) + k[0]" "magnetic * magnetic * (magnetic * k[3] + k[2]) + magnetic * k[1] + k[0]"
+try FieldIonosphere $m "+ in_week(date.date);" "+ date.shift + in_week(date.date);"
+try FieldIonosphere $m "let slant = (-turns + 0.53).powi(3) * 16.0" "let slant = (-turns + 0.53).powi(2) * (-turns + 0.53) * 16.0"
+try FieldIonosphere $m "(local - 50400.0) * (pi * 2.0) /" "(local * (pi * 2.0) - 50400.0 * TWO_PI) /"
 try FieldIonosphere $m "/ larger(72000.0, polynomial(&self.beta))" "/ polynomial(&self.beta).at_least(-1e9)"
 try FieldIonosphere $m "slant * (larger(0.0, polynomial(&self.alpha)) *" "slant * (polynomial(&self.alpha) *"
 try FieldIonosphere $m "x.powi(2) * 0.5 + x.powi(4) / 24.0" "x.powi(2) / 2.0 + x.powi(4) * (1.0 / 24.0)"
 try FieldIonosphere $m "if x.value().abs() < 1.570 {" "if x.value().abs() < 1.5707 {"
+CASES="2000 quick"
 m=src/ionosphere/partials.rs
 try FieldIonosphere $m "Real::abs(T::from(PI) * 0.5 - elevation)" "(T::from(PI) * 0.5 - elevation)"
 try FieldIonosphere $m "(-(k * k) + 1.0).sqrt().inverse()" "((-k + 1.0) * (k + 1.0)).sqrt().inverse()"
@@ -6950,6 +6952,7 @@ try FieldIonosphere $m "normalize_angle(dt[i] * TURN + longitude, T::ZERO)" "nor
 try FieldIonosphere $m "(dy0 * z11 - dy1 * z10) * dx0" "(dy0 * z11 * dx0 - dy1 * z10 * dx0)"
 m=src/ionosphere/mod.rs
 try FieldIonosphere $m "if x.value() < c { c.into() }" "if x.value() < c { x * 0.0 + c }"
+CASES="1500 NeQuick"
 m=src/ionosphere/nequick/partials.rs
 try FieldIonosphere $m "clip_exp(T::from(steepness) * x)" "clip_exp(x * steepness * (1.0 + 3e-16))"
 try FieldIonosphere $m "if x.value() > 80.0 { T::from(5.5406E34) }" "if x.value() > 80.0 { x * 0.0 + 5.5406E34 }"
