@@ -6953,7 +6953,7 @@ try FieldIonosphere $m "if x.value() < c { c.into() }" "if x.value() < c { x - x
 CASES="1500 NeQuick"
 m=src/ionosphere/nequick/partials.rs
 try FieldIonosphere $m "clip_exp(T::from(steepness) * x)" "clip_exp(x * steepness * (1.0 + 3e-16))"
-try FieldIonosphere $m "if x.value() > 80.0 { T::from(5.5406E34) }" "if x.value() > 80.0 { x * 0.0 + 5.5406E34 }"
+try FieldIonosphere $m "if x.value() > 80.0 { T::from(5.5406E34) }" "if x.value() > 80.0 { x - x.value() + 5.5406E34 }"
 try FieldIonosphere $m "(T::combine([s0, c0], [c, s]), T::combine([c0, -s0], [c, s]))" "(s0 * c + c0 * s, T::combine([c0, -s0], [c, s]))"
 try FieldIonosphere $m "let part = |k: usize| Terms::new(day.month, &day.turns, low.nth(k), high.nth(k));" "let part = |k: usize| Terms::new(day.month, &day.turns, if k == 0 { low.nth(k) } else { 0.0 }, high.nth(k));"
 try FieldIonosphere $m "(1..T::COUNT).any(|k| high.nth(k) != 0.0)" "(1..T::COUNT.min(5)).any(|k| high.nth(k) != 0.0)"
