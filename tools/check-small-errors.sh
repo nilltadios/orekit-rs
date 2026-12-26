@@ -5823,6 +5823,9 @@ try Ccsds $m 'self.segments.iter_mut().rev().take(self.same)' 'self.segments.ite
 try Ccsds $m 'if self.open { self.same = 0; } else {' 'self.same = 0; if !self.open {'
 try Ccsds $m 'if self.undated { return Err(UNDATED.into()); }
         out.enter' out.enter
+CASES="200 0 AEM"
+try Ccsds $m 'self.layout.filter(|_| self.metadata.is_some())' 'self.layout'
+unset CASES
 m=src/ccsds/apm.rs
 try Ccsds $m 'if old { out.date("EPOCH", self.epoch); }' 'if old { out.date("EPOCH", Some(self.epoch.unwrap_or(Epoch(TimeOffset::NAN)))); }'
 m=src/ccsds/tdm.rs

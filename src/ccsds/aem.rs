@@ -331,7 +331,8 @@ fn check_metadata(m: &Block, version: f64) -> Outcome {
 
 impl Reader<'_> {
     fn layout(&mut self) -> Outcome<Layout> {
-        if let Some(layout) = self.layout { return Ok(layout); }
+        // the one before does not count for lines after the end of its data
+        if let Some(layout) = self.layout.filter(|_| self.metadata.is_some()) { return Ok(layout); }
         let m = self.metadata.as_ref().filter(|_| self.open || self.resumed).ok_or("data without metadata")?;
         let body_rate = m.flag("RATE_FRAME").unwrap_or(false) != (m.frame("REF_FRAME_A").ok_or("REF_FRAME_A is missing")?.kind == Spacecraft);
         let layout = Layout {
