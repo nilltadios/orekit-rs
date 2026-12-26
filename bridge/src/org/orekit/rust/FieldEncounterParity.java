@@ -851,7 +851,7 @@ public final class FieldEncounterParity {
             for (int k = 0; k < 2; k++) {
                 PVCoordinates pv = k == 0 ? a : b;
                 text.append("OBJECT = OBJECT").append(k + 1).append("\nOBJECT_DESIGNATOR = 1\nCATALOG_NAME = S\nOBJECT_NAME = S\nINTERNATIONAL_DESIGNATOR = 1997-030E\nEPHEMERIS_NAME = E\nCOVARIANCE_METHOD = CALCULATED\nMANEUVERABLE = YES\n");
-                if (r.nextInt(4) == 0) text.append("ORBIT_CENTER = ").append(r.nextInt(3) == 0 ? "NOWHERE" : "EARTH").append("\n");
+                if (r.nextInt(4) == 0) text.append("ORBIT_CENTER = ").append(List.of("NOWHERE", "EARTH", "MOON").get(r.nextInt(3))).append("\n");
                 text.append("REF_FRAME = ").append(k == 0 ? frame : other).append("\n");
                 double[] p = pv.getPosition().scalarMultiply(1e-3).toArray(), v = pv.getVelocity().scalarMultiply(1e-3).toArray();
                 for (int j = 0; j < 3; j++) text.append("XYZ".charAt(j)).append(" = ").append(p[j]).append(" [km]\n");
@@ -898,7 +898,7 @@ public final class FieldEncounterParity {
                 int rc;
                 try (Arena a = Arena.ofConfined()) {
                     MemorySegment sr = a.allocateFrom(JAVA_DOUBLE, radiiBuf);
-                    // a number that nobody may use where the message names no center
+                    // a message that names no center means the Earth; the other number is for a center without a body
                     MemorySegment sm = a.allocateFrom(JAVA_DOUBLE, List.of(m.getMetadataObject1(), m.getMetadataObject2()).stream()
                         .mapToDouble(md -> md.getOrbitCenter().flatMap(center -> center.getBody()).map(body -> body.getGM()).orElse(-1.0)).toArray());
                     MemorySegment so = a.allocate(JAVA_DOUBLE, got.length);

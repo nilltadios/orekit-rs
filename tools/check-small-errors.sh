@@ -5733,9 +5733,8 @@ try FieldEncounter $m "Rotation::aligning([unit(origin.velocity.cross(velocity))
 # the frame in which a covariance is already
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(_) if same =>" "FieldCovarianceFrame::Encounter(_) if false =>"
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(_) if same =>" "FieldCovarianceFrame::Encounter(e) if e == enc_out =>"
-try FieldEncounter $m "const WGS84_EARTH_MU: f64 = 3.986004418e14;" "const WGS84_EARTH_MU: f64 = 3.986004415e14;"
 try FieldEncounter $m "make_orbit(1)" "make_orbit(0)"
-try FieldEncounter $m "if cdm.objects[i].metadata.get(\"ORBIT_CENTER\").is_some() { attractions[i] } else { WGS84_EARTH_MU }" "WGS84_EARTH_MU"
-try FieldEncounter $m "{ attractions[i] } else" "{ attractions[0] } else"
+try FieldEncounter $m "p.velocity.z], attractions[i])?;" "p.velocity.z], attractions[0])?;"
+try FieldEncounter $m "p.velocity.z], attractions[i])?;" "p.velocity.z], 3.986004418e14)?;"
 try FieldEncounter $m "fixed_lof(&conj.covariances[1]" "fixed_lof(&conj.covariances[0]"
 exit $missed

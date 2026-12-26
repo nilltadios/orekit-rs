@@ -31,9 +31,6 @@ pub const DEFAULT_ZERO_THRESHOLD: f64 = 1e-15;
 /// `AbstractShortTermEncounter2DPOCMethod.DEFAULT_TCA_DIFFERENCE_TOLERANCE`.
 pub const DEFAULT_TCA_TOLERANCE: f64 = 1e-6;
 
-/// Attraction of the Earth in WGS84 (m^3/s^2), matching `Constants.WGS84_EARTH_MU`.
-const WGS84_EARTH_MU: f64 = 3.986004418e14;
-
 /// Transforms a 6x6 covariance matrix `C` by a 6x6 Jacobian `J`: `J * (C * J^T)`,
 /// matching Hipparchus `j.multiply(c.multiplyTransposed(j))`.
 pub fn transform_covariance<T: Scalar>(j: &[[T; 6]; 6], cov: &[[T; 6]; 6]) -> [[T; 6]; 6] {
@@ -330,14 +327,13 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
     /// to constant field elements and using `combined_radius`, matching `AbstractShortTermEncounter2DPOCMethod.compute(Cdm, T, double)`.
     ///
     /// `attractions` are those of the bodies that the message names as `ORBIT_CENTER` of its two objects (m^3/s^2), which Orekit takes
-    /// from the ephemerides of the planets. Without such an entry it is that of the Earth in WGS84. The probabilities do not depend on it.
+    /// from the ephemerides of the planets. A message without such an entry means the Earth. The probabilities do not depend on it.
     pub fn from_cdm(cdm: &Cdm, earth: &Earth, attractions: [f64; 2], combined_radius: T, plane: Plane) -> Result<Self, &'static str> {
         let tca = cdm.relative.date("TCA").ok_or("no time of closest approach")?;
         let conj = Conjunction::from_message(cdm, earth)?;
         let make_orbit = |i: usize| -> Option<FieldOrbit<T>> {
             let p = conj.places[i];
-            let mu = if cdm.objects[i].metadata.get("ORBIT_CENTER").is_some() { attractions[i] } else { WGS84_EARTH_MU };
-            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], mu)?;
+            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], attractions[i])?;
             FieldOrbit::fixed(&orbit, tca)
         };
         let ref_orbit = make_orbit(0).ok_or("invalid primary orbit")?;
