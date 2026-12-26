@@ -5753,18 +5753,10 @@ try PropagatorEvent $m "            watch.finish(&end)?;" ""
 try PropagatorEvent $m "self.watch.look.interval(event) { return Some(constant); }" "self.watch.look.interval(event) { return Some(constant / 2.0); }"
 try PropagatorEvent $m "ends: [&self.from, &here]" "ends: [&here, &here]"
 try PropagatorEvent $m "        self.from = here;" ""
-try PropagatorEvent $m "            self.changed.push((after, state.clone()));" ""
-try PropagatorEvent $m "            self.changed.push((after, state.clone()));
-            return Ok(());" "            self.changed.push((after, state.clone()));"
-try PropagatorEvent $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Nothing } else { After::Numbers }"
-try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Start } else { After::Nothing }"
 m=src/propagator/joined.rs
 try PropagatorEvent $m "lock(&self.reference).reset_from(state, forward).map(|()| After::Nothing)" "Ok(After::Nothing)"
 m=src/propagator/events.rs
-try PropagatorEvent $m "self.look.broken().map_or(Ok(()), |date| Err(Error::Event(date)))" "Ok(())"
-try PropagatorEvent $m "Answer::Change(Effect::Restart) => None," "Answer::Change(Effect::Restart) => Some(told.clone()),"
-try PropagatorEvent $m "if let Effect::Add { .. } = effect { &told } else { state }" "state"
 try PropagatorEvent $m "if let Effect::Add { .. } = effect { &told } else { state }" "&told"
 try PropagatorEvent $m "detector: k, state: &told," "detector: k, state,"
 try PropagatorEvent $m "let (told, increasing) = self" "let (told, _) = self"
@@ -5813,10 +5805,24 @@ try PropagatorEvent $m "{ r.cut(); }
 m=src/propagation/ode.rs
 try PropagatorEvent $m "if stop || !restarted && (t - end).abs() < ulp {" "if stop || (t - end).abs() < ulp {"
 unset CASES
+# what a copy keeps after an event, and numbers that change there
+m=src/propagator/formula.rs
+CASES="12 3 NAVIGATION"
+try PropagatorEvent $m "            self.changed.push((after, state.clone()));" ""
+try PropagatorEvent $m "            self.changed.push((after, state.clone()));
+            return Ok(());" "            self.changed.push((after, state.clone()));"
+try PropagatorEvent $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
+CASES="420 3 BROUWER_LYDDANE"
+try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Start } else { After::Nothing }"
 # rare starts and searches
 CASES="150 1 STORED"
+try PropagatorEvent src/propagator/events.rs "self.look.broken().map_or(Ok(()), |date| Err(Error::Event(date)))" "Ok(())"
 try PropagatorEvent src/events/scene.rs "            (_, None) if is_fall(p, v) => None," ""
 try PropagatorEvent src/propagator/formula.rs "failed.or_else(|| watch.look.broken().map(Error::Event))" "failed"
+CASES="417 0 KEPLER"
+try PropagatorEvent src/propagator/events.rs "if let Effect::Add { .. } = effect { &told } else { state }" "state"
+CASES="60 0 MEAN"
+try PropagatorEvent src/propagator/events.rs "Answer::Change(Effect::Restart) => None," "Answer::Change(Effect::Restart) => Some(told.clone()),"
 CASES="40 1 MEAN"
 try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
 unset CASES
@@ -5846,7 +5852,6 @@ try PropagatorData $m "{ self.own.provide(new) }" "{ self.own.provide(new.clone(
 m=src/propagator/integrated.rs
 try PropagatorData $m "        self.common.announce(target)?;" ""
 try PropagatorData $m "if turned == Turned::Whole { common.complete(state) } else { Ok(state) }" "Ok(state)"
-try PropagatorData src/propagation/observed.rs "if watch.computes { watch.look.sees_all(event) }" "if false { watch.look.sees_all(event) }"
 try PropagatorData src/propagator/kept.rs "Self::with(common.anew(None), kept, data)" "Self::with_numbers(common.world, common.frame, kept, common.law.clone(), data)"
 # what a former or a first initial state has to do with it
 m=src/propagator/formula.rs

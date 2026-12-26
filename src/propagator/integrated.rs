@@ -120,7 +120,7 @@ pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoc
     let path = path(about, y, slope).ok_or(Error::Model(date))?;
     let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => Motion::still(Rotation::IDENTITY) };
     let state = State { mass_rate: slope[6], ..State::new(date, common.frame, path, attitude, y[6]) };
-    // Orekit computes nothing more for detectors that say that they need no more
+    // detectors do not look at more numbers
     if turned == Turned::Whole { common.complete(state) } else { Ok(state) }
 }
 

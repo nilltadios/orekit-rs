@@ -53,8 +53,6 @@ impl<F: FnMut(&Event) -> Result<Answer, Error>> EventHandler for F {
 
 /// Detectors at work.
 pub(crate) struct Watch<'c> { pub look: Lookout<'c>, handler: &'c mut (dyn EventHandler + 'c), forward: bool,
-    /// Whether the propagator computes more numbers for its states.
-    pub computes: bool,
     /// Hears of new states during an integration.
     changed: Option<&'c dyn Fn(&State)> }
 
@@ -63,7 +61,7 @@ impl<'c> Watch<'c> {
         let Events { scene, detectors, handler } = events;
         let own = common.world.tree.for_events(common.frame).ok_or(Error::Detector("detectors look at states in GCRF, TEME or the frame of a body only"))?;
         let look = Lookout::new(scene, detectors, own, first.orbit().is_some(), forward).map_err(Error::Detector)?;
-        Ok(Self { look, handler, forward, computes: !common.provided.is_empty(), changed: None })
+        Ok(Self { look, handler, forward, changed: None })
     }
     pub(super) fn telling(self, changed: &'c dyn Fn(&State)) -> Self { Self { changed: Some(changed), ..self } }
 

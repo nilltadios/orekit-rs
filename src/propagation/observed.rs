@@ -85,7 +85,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     /// Something that one of these says about a state.
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
         let watch = self.watch.as_mut().filter(|_| self.failed.is_none())?;
-        let turned = match if watch.computes { watch.look.sees_all(event) } else { watch.look.turns(event) } { None => Turned::Not, Some(true) => Turned::Whole, Some(false) => Turned::Still };
+        let turned = match watch.look.turns(event) { None => Turned::Not, Some(true) => Turned::Whole, Some(false) => Turned::Still };
         match (self.show)(t, y, &self.slope, turned) { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
     }
 

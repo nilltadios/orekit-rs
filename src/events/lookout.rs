@@ -64,8 +64,6 @@ impl<'c> Lookout<'c> {
     }
     /// Whether the detector looks at the attitude, and then whether at one with its rate.
     pub fn turns(&self, k: usize) -> Option<bool> { let m = &self.detectors[k].measure; m.turns().then(|| !m.frozen()) }
-    /// The same where more numbers are computed: detectors that do not say what they depend on get all.
-    pub fn sees_all(&self, k: usize) -> Option<bool> { if self.detectors[k].measure.frozen() { self.turns(k) } else { Some(true) } }
     pub fn broken(&self) -> Option<Epoch> { self.broken.get() }
 
     pub fn value(&mut self, k: usize, s: &State) -> f64 {
