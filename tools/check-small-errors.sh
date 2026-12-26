@@ -5732,8 +5732,8 @@ try Parameters $m "rposition(|s| s.1.is_some())" "position(|s| s.1.is_some())"
 unset CASES
 m=src/forces/drag.rs
 try ForceParameters $m "k.map(|k| k + 1)" "k.map(|k| (k + 1).min(2))"
-try ForceParameters $m "d.validity).filter" "d.validity).skip(1).filter"
-try ForceParameters $m "borders.sort();" "borders.sort(); borders.pop();"
+try ForceParameters $m "d.validity).filter" "d.validity).take(2).filter"
+try ForceParameters $m "borders.sort();" "borders.sort(); borders.pop(); borders.pop();"
 try ForceParameters $m "if borders.is_empty() { None } else { corners(&borders) }" "None"
 try ForceParameters $m "shared.models[1..]" "shared.models[1..1]"
 try ForceParameters $m "factor: takes[0], coefficient: takes[k]" "factor: takes[0], coefficient: takes[0] + k"
