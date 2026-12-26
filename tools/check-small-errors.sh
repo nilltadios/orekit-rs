@@ -746,7 +746,7 @@ try MeanEvents $m "w.effects[event.event].is_none()" "false"
 m=src/dsst/osculating.rs
 try MeanEvents $m "if self.forward || date < self.from { &self.now }" "if self.forward || date <= self.from { &self.now }"
 try MeanEvents $m "if self.forward || date < self.from { &self.now }" "if true { &self.now }"
-try MeanEvents $m "if self.kept.is_none() {" "{"
+try MeanEvents $m "if self.kept.is_some() { return; }" ""
 try MeanEvents $m "if !averaged.restart(date, &mean.state(mass), true) { return None; }" ""
 try MeanEvents src/dsst.rs "let date = if done.t == duration { end } else { start.shifted(done.t) };" "let date = end;"
 try MeanEvents src/events/watching.rs "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, forward)" "effect.applied(&flight::State { date: view.date, orbit, mass }, &view, true)"
@@ -1543,7 +1543,7 @@ m=src/propagation/ode.rs
 try Stored $m "if side(low) <= 0 { return Some(low); }" "if side(low) < 0 { return Some(low); }"
 try Stored $m "if side(high) >= 0 { return Some(high); }" "if side(high) > 0 { return Some(high); }"
 try Stored $m "x.round_ties_even() as usize" "half"
-try Stored $m "let mut i = self.near;" "let mut i = self.pieces.len() - 1;"
+try Stored $m "let mut i = near;" "let mut i = self.pieces.len() - 1;"
 try Stored $m "let before = |x: f64, y: f64| if forward { x < y } else { x > y };" "let before = |x: f64, y: f64| x < y;"
 try Stored $m "(from, to, self.steps.len())" "(from, step.t1, self.steps.len())"
 m=src/propagation/mod.rs
@@ -1980,7 +1980,7 @@ try GnssFit $m "        satellite.orbit_at(toe, &self.frame.from_earth(earth, to
 m=src/gnss/partials.rs
 try GnssFit $m "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu," "turn(&frame.from_earth(earth, message.toe.date), fixed_by(mu * 1.0f64.next_up(),"
 m=src/gnss/orbit.rs
-try GnssFit $m "let rooted = e != 1.0;" "let rooted = true;"
+try GnssFit $m "let rooted = self.elements[1] != 1.0;" "let rooted = true;"
 m=src/conversion/navigation.rs
 try GnssFit $m "v.norm().is_nan() || " ""
 try GnssFit $m "(6, self.kinds()[k].name)" "(k, \"\")"
@@ -2109,7 +2109,7 @@ f=src/analytical/flight.rs
 try Effects $f "Self { start: self.initial_date(), effects" "Self { effects"
 try Effects $f "self.start = if self.effects.is_some() { start } else if" "self.start = if"
 try Effects $f "(self.start, self.given) = (if self.effects.is_some() { start } else { date }," "(self.start, self.given) = (date,"
-try Effects $f "facing: Some((plain.orbit.position, plain.orbit.velocity))" "facing: None"
+try Effects $f "facing: Some(plain.orbit)" "facing: None"
 try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
 try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
 try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
@@ -2607,9 +2607,9 @@ try Analytical $m "269.5 * s4 - 183.75 * s6" "269.5 * s4 - 183.5 * s6"
 try Analytical $m "kl: kh / s1" "kl: kh * (1.0 / s1)"
 try Analytical $m "+ c4 * k[6] + s5 * k[7] + c6 * k[8]" "+ c4 * k[6] + (s5 * k[7] + c6 * k[8])"
 try Analytical $m "sum([xs1, yc1, s2, xs3 - yc3, ql], self.latitude)" "sum([xs1, yc1, s2, yc3 - xs3, ql], self.latitude)"
-try Analytical $m "(start + rate * turn.v).normalize_angle(PI)" "(start + rate * turn.v).normalize_angle(0.0)"
+try Analytical $m "(start + rate * turn.value()).normalize_angle(PI)" "(start + rate * turn.value()).normalize_angle(0.0)"
 try Analytical $m "gt(Lanes::splat(1.0e-12));" "gt(Lanes::splat(1.0e-11));"
-try Analytical $m "let pick = |new: Dual<W>, old: Dual<W>| Dual { v: running.pick(new.v, old.v), d: running.pick(new.d, old.d) };" "let pick = |new: Dual<W>, _: Dual<W>| new;"
+try Analytical $m "(s, c) = (T::pick(running, s_next, s), T::pick(running, c_next, c));" "(s, c) = (s_next, c_next);"
 m=src/analytical/brouwer_lyddane.rs
 try Analytical $m "const MAX_ECCENTRICITY: f64 = 0.999999;" "const MAX_ECCENTRICITY: f64 = 0.9999999;"
 try Analytical $m "ci2 * (385.0 + n * (360.0 + 45.0 * n))" "ci2 * (385.0 + n * (360.0 + 46.0 * n))"
@@ -3104,12 +3104,12 @@ try Gnss $m "let r = (c * -e + 1.0) * (t * a_rate + a) + radius_wave;" "let r = 
 try Gnss $m "(t * i_rate + i + i_wave)" "(t * i_rate + i_wave + i)"
 try Gnss $m "(t * (node_rate - earth_rate) + (node - earth_rate * self.toe.seconds))" "(t * node_rate - t * earth_rate + (node - earth_rate * self.toe.seconds))"
 try Gnss $m "lt(Lanes::splat(1.0 / 6.0))" "lt(Lanes::splat(1.0 / 6.1))"
-try Gnss $m "m.v.abs().lt(Lanes::splat(f64::MIN_POSITIVE))" "m.v.lt(Lanes::splat(-2.0))"
-try Gnss $m "x = if Lanes::splat(0.1).le(e1 + x.v * x.v / 6.0).all()" "x = if Lanes::splat(0.09).le(e1 + x.v * x.v / 6.0).all()"
-try Gnss $m "let safe = e1 + x.v.0[0] * x.v.0[0] / 6.0 >= 0.1;" "let safe = true;"
+try Gnss $m "m.value().abs().lt(Lanes::splat(f64::MIN_POSITIVE))" "m.value().lt(Lanes::splat(-2.0))"
+try Gnss $m "x = if Lanes::splat(0.1).le(e1 + v * v / 6.0).all()" "x = if Lanes::splat(0.09).le(e1 + v * v / 6.0).all()"
+try Gnss $m "let safe = e1 + v.0[i] * v.0[i] / 6.0 >= 0.1;" "let safe = true;"
 try Gnss $m "for _ in 0..2 {" "for _ in 0..1 {"
 try Gnss $m "(minus_e_sin(e, x) - m, half.square() * e * 2.0 + (-e + 1.0))" "(x - fdd - m, half.square() * e * 2.0 + (-e + 1.0))"
-try Gnss $m "if sum.v.0[0].to_bits() == last.v.0[0].to_bits() { break; }" "if (sum.v.0[0] - last.v.0[0]).abs() < 1.0e-16 { break; }"
+try Gnss $m "if sum.value().0[0].to_bits() == last.value().0[0].to_bits() { break; }" "if (sum.value().0[0] - last.value().0[0]).abs() < 1.0e-16 { break; }"
 try Gnss $m "x + mean - m" "x + (mean - m)"
 m=src/gnss/mod.rs
 try Gnss $m "Self::Galileo => 4096.0" "Self::Galileo => 1024.0"
@@ -3147,7 +3147,7 @@ try Gnss $m "if k == 5 { 3.0 }" "if k == 4 { 3.0 }"
 try Gnss $m "if past(h) { h = end; }" "if past(h) { h = end * 0.9999999; }"
 try Gnss $m "(t - end).abs() < ulp" "(t - end).abs() <= ulp"
 try Gnss $m "if past(t + h) { h = end - t; }" "if past(t + 0.999 * h) { h = end - t; }"
-try Gnss $m "1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j]" "1.0 / 6.0 * (k0[j] + 2.0 * k1[j] + 2.0 * k2[j] + k3[j])"
+try Gnss src/propagation/ode.rs "1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j]" "1.0 / 6.0 * (k0[j] + 2.0 * k1[j] + 2.0 * k2[j] + k3[j])"
 m=src/gnss/rinex.rs
 try Gnss $m "Record::Glonass(m, d) => file.add_glonass(m, d)," "Record::Glonass(..) => {}"
 try Gnss $m "State::Record(Record::Glonass(m, d), 3) => { self.file.add_glonass(m, d); self.start(&row)? }" "State::Record(Record::Glonass(..), 3) => self.start(&row)?,"
@@ -3177,7 +3177,7 @@ try Gnss $m "root * root, e, i, perigee" "root * root, e, i.abs(), perigee"
 try Gnss $m "s.strip_suffix('D').unwrap_or(s)" "s"
 CASES=
 m=src/gnss/orbit.rs
-try Gnss $m "let left = m.v.lt(Lanes::splat(0.0));" "let left = m.v.lt(Lanes::splat(0.2));"
+try Gnss $m "let left = m.value().lt(Lanes::splat(0.0));" "let left = m.value().lt(Lanes::splat(0.2));"
 m=src/gnss/mod.rs
 try Gnss $m "limited(i, 0.0, std::f64::consts::PI)" "limited(i, 0.0, 3.0)"
 CASES=glonass
@@ -4067,7 +4067,7 @@ m=src/covariance.rs
 try Interpolation $m "axes.axes == Axes::Eqw && momentum.x == 0.0" "false && momentum.x == 0.0"
 try Interpolation $m "if from == to { return Some(*covariance); }" ""
 m=src/attitude.rs
-try Maneuver $m "let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };" "let below = Geodetic { altitude: 1.0e-9, ..earth.geodetic(q.apply(p)) };"
+try Maneuver $m "pointing(q.apply_inverse(earth.below(q.apply(p))), p, v)" "pointing(q.apply_inverse(earth.below(q.apply(p)).scale(1.0 + 1.0e-15)), p, v)"
 try Maneuver $m "f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / polar).norm())" "f.scale(1.0 / Vector3::new(f.x / earth.radius, f.y / earth.radius, f.z / earth.radius).norm())"
 try Maneuver $m "let b = c.cross(sight).normalize();" "let b = c.cross(sight);"
 CASES="200 elevation,highest,ground"
@@ -4577,7 +4577,7 @@ try DelayPartials $m "if r.value() <= THRESHOLD * z.value().abs() {" "if r.value
 CASES=20
 m=src/attitude.rs
 try Force $m "from_axes([c.0.map(|c| -c), b.0, sight.normalize().0])" "from_axes([c.0.map(|c| -c), b.0, sight.0])"
-try Force $m "let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };" "let below = Geodetic { altitude: 1e-6, ..earth.geodetic(q.apply(p)) };"
+try Force $m "pointing(q.apply_inverse(earth.below(q.apply(p))), p, v)" "pointing(q.apply_inverse(earth.below(q.apply(p)).scale(1.0 + 1e-13)), p, v)"
 CASES="400 position"
 m=src/events/live.rs
 try Event $m "if (delta - offset) * self.sign >= 0.0 { (-period, 0.0) } else { (0.0, period) }" "if (delta - offset) * self.sign >= 0.0 { (0.0, period) } else { (-period, 0.0) }"
@@ -4603,9 +4603,9 @@ CASES=
 try Event $m "sp * (0.0 + n * (g * g))" "sp * (n * g * g)"
 try Event $m "let r = (n + 0.0) * cp;" "let r = n * cp * 1.0000000000000002;"
 CASES=60
-try Correction $m "normalize_angle(longitude.v, 0.0)" "normalize_angle(longitude.v, PI)"
+try Correction $m "    longitude.v = normalize_angle(longitude.v, 0.0);" "    longitude.v = normalize_angle(longitude.v, PI);"
 try Measurement $m "sp * (altitude + n * (g * g))" "sp * (altitude + n * g * g)"
-try Measurement $m "normalize_angle(longitude.v, 0.0)" "normalize_angle(longitude.v, PI)"
+try Measurement $m "    longitude.v = normalize_angle(longitude.v, 0.0);" "    longitude.v = normalize_angle(longitude.v, PI);"
 try Correction $m "k(a * a / (a * g))" "k(a / g * 1.000001)"
 CASES="100 one,enabled"
 m=src/events/live.rs
