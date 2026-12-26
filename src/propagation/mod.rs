@@ -251,6 +251,8 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     left_range: bool,
     /// The least and the largest margin of the elements in the current step.
     margins: [f64; 2],
+    /// The square of the shortest distance from the center among the points of a step.
+    lowest: f64,
     /// When each step ends that no event cuts off, if that is wanted, and whether one cuts off the current step.
     ends: Option<Vec<f64>>,
     cut: bool,
@@ -280,7 +282,7 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let Some(why) = forces.seen.filter(|_| orbits).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
         if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, margins: NO_MARGINS, ends: None, cut: false,
+        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, margins: NO_MARGINS, lowest: f64::INFINITY, ends: None, cut: false,
             guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();
@@ -388,10 +390,11 @@ impl Motion<'_, '_> {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
             if self.work.turned.is_none() { self.left_range = true; return [f64::NAN; 7]; }
         }
-        if self.variables == Variables::Cartesian { return self.cartesian_slope(date, y, along); }
+        if self.variables == Variables::Cartesian { self.passes(y[0], y[1], y[2]); return self.cartesian_slope(date, y, along); }
         self.margins = self.margins_with(y);
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
+        self.passes(p.x, p.y, p.z);
         let rates = Rates { partials: &at.partials, sum: [0.0; 6] };
         let [a, b, c, d, e, f] = self.forces.add_accelerations(date, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, along, rates).sum;
         along.central(p, self.forces.mu);
@@ -401,10 +404,13 @@ impl Motion<'_, '_> {
     }
 }
 
+/// Below this distance from the center of the Earth (m) an interpolated point may lie where the air has no density or inside the Earth, although all other points of a step are higher.
+const LOW: f64 = 6.6e6;
 const NO_MARGINS: [f64; 2] = [f64::INFINITY, f64::NEG_INFINITY];
 
 impl Motion<'_, '_> {
     fn margins_with(&self, y: &State) -> [f64; 2] { let m = self.variables.margin(y); [self.margins[0].min(m), self.margins[1].max(m)] }
+    fn passes(&mut self, x: f64, y: f64, z: f64) { self.lowest = self.lowest.min(x * x + y * y + z * z); }
 }
 
 impl Problem<7> for Motion<'_, '_> {
@@ -520,7 +526,10 @@ impl Problem<7> for Motion<'_, '_> {
     // elements that describe no orbit end the propagation, and so do laws without an attitude
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian || self.guide.is_some() }
     /// The points for the interpolation lie among the others; they may only describe no orbit where the eccentricity gets close to a limit.
+    /// Forces may only refuse one low above the Earth, or somewhere near other bodies.
     fn doubts(&mut self, y: &State) -> bool {
+        let lowest = std::mem::replace(&mut self.lowest, f64::INFINITY);
+        if self.may_refuse() && (lowest < LOW * LOW || self.forces.seen.is_some()) { self.margins = NO_MARGINS; return true; }
         if self.variables == Variables::Cartesian { return false; }
         let [low, high] = self.margins_with(y);
         self.margins = NO_MARGINS;

@@ -297,6 +297,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
         for i in 0..3 { slope[46 + i] = (0..6).fold(self.partials.epoch[i], |sum, k| sum + self.partials.factor[i][k] * c[k]); }
         slope
     }
+    fn doubts(&mut self, y: &[f64; 49]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }

@@ -7096,5 +7096,6 @@ CASES="3000 30 NUMERICAL"
 m=src/propagation/observed.rs
 try Propagator $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
 try Propagator $m "{ self.inner.may_refuse() }" "{ false }"
+try Propagator src/propagation/mod.rs "lowest < LOW * LOW" "false"
 unset CASES
 exit $missed
