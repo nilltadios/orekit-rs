@@ -235,6 +235,8 @@ impl Partials {
 
     /// Adds what one force does. As in Orekit it changes only the columns of its own parameters, since derivatives that are no numbers would show in the others.
     fn add<const N: usize>(&mut self, numbers: &[Gradient<N>; 6], of: Source, parameters: &[Parameter]) {
+        // where a force has no value, Orekit gives up
+        if numbers.iter().any(|x| x.v.is_nan()) { *self = Self::nothing(parameters.len(), f64::NAN); }
         for (i, x) in numbers.iter().enumerate() {
             for (s, d) in self.elements[i].iter_mut().zip(x.d) { *s += d; }
             for ((s, d), &p) in self.parameters.iter_mut().zip(&x.d[6..]).zip(parameters) { if of.has(p) { s[i] += d; } }

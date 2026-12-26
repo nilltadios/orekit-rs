@@ -4,6 +4,8 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.util.FastMath;
+import org.hipparchus.exception.MathRuntimeException;
+import org.orekit.errors.*;
 import org.orekit.attitudes.AttitudeProvider;
 import org.orekit.bodies.*;
 import org.orekit.forces.ForceModel;
@@ -289,12 +291,37 @@ public final class AllParametersParity {
 
     static List<ParameterDriver> drivers(NumericalPropagator p) { return p.getAllForceModels().stream().flatMap(f -> f.getParametersDrivers().stream()).toList(); }
 
+    /** The matrix with the mass by rows and then the columns, at the end, by the forces that another propagator joined. */
+    private static double[] whole(NumericalPropagator p, NumericalPropagator joined, AbsoluteDate end, List<String> names) {
+        ParameterDriver to = drivers(p).getLast(), from = drivers(joined).getLast();
+        to.setValue(from.getValue());
+        to.setSelected(from.isSelected());
+        // the triggers still change the matrix of the propagator before at the dates of burns, which there is none of here
+        for (ForceModel f : p.getAllForceModels()) if (f instanceof Maneuver m && m.getManeuverTriggers() instanceof org.orekit.forces.maneuvers.trigger.AbstractManeuverTriggers triggers) try {
+            var resetters = org.orekit.forces.maneuvers.trigger.AbstractManeuverTriggers.class.getDeclaredField("resetters");
+            resetters.setAccessible(true);
+            ((Collection<?>) resetters.get(triggers)).clear();
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        double[] all = new double[7 * (7 + names.size())];
+        try {
+            MatricesHarvester h = p.setupMatricesComputation("whole", org.hipparchus.linear.MatrixUtils.createRealIdentityMatrix(7), null);
+            SpacecraftState last = p.propagate(end);
+            var m = h.getStateTransitionMatrix(last);
+            var by = names.isEmpty() ? null : h.getParametersJacobian(last);
+            for (int a = 0; a < 7; a++) {
+                for (int b = 0; b < 7; b++) all[7 * a + b] = m.getEntry(a, b);
+                for (int k = 0; k < names.size(); k++) all[7 * (7 + k) + a] = by.getEntry(a, h.getJacobiansColumnsNames().indexOf(names.get(k)));
+            }
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { Arrays.fill(all, Double.NaN); }
+        return all;
+    }
+
     static void run(World w, int cases) {
         var kinds = new ParametersParity.Kinds("gravity with its own attraction", "a body with its own attraction", "relativity with its own attraction", "the usual light with a factor", "the usual drag with a factor", "solid tides", "ocean tides",
-            "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "no column", "the central attraction with a column", "a body with a column",
+            "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "a flow that changes the mass", "no column", "the central attraction with a column", "a body with a column",
             "more than 8 columns", "more than 16 columns", "ECOM2", "ECOM2 selected from the start", "an engine between two dates", "an engine in intervals", "a burn", "engines or burns with a name in common", "a date or a duration with a column", "a flow with a column",
             "a selected date or duration set", "the change of the density by formulas", "propagations that fail in both", "backwards", "two bodies or more");
-        long[] bad = new long[5], all = new long[5];
+        long[] bad = new long[6], all = new long[6];
         long[] seeds = Seeds.random(115).longs(cases).toArray();
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             var own = new ParametersParity.Kinds();
@@ -319,7 +346,7 @@ public final class AllParametersParity {
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
             dates.add(end);
             String what = "     case " + i + ", " + drawn.java.stream().map(f -> f.getClass().getSimpleName()).toList() + " in " + set;
-            long[] wrong = new long[5], count = new long[5];
+            long[] wrong = new long[6], count = new long[6];
 
             // each force with its own values
             var p = propagator(o, tol, law, drawn.java, set, angle);
@@ -387,6 +414,16 @@ public final class AllParametersParity {
                     if (j < 7 ? !MathParity.same(full[k][j], x) : ForcePartialsParity.differ(full[k][j], x)) { wrong[j < 7 ? 3 : 4]++; if (first < 0) first = j; if (ONE >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, j < 43 ? "" : " " + names.get((j - 43) / 6), full[k][j], x); }
                 }
                 if (first >= 0) synchronized (bad) { if (bad[3] + bad[4] < 2000) System.out.printf("%s: matrices over %.0f s by %s, first %d%s: want %s got %s%n", what, length, names, first, first < 43 ? "" : " of " + names.get((first - 43) / 6), Arrays.toString(Arrays.copyOf(full[0], 7)), Arrays.toString(by.states().last()[0])); }
+                // a flow changes the motion through the mass alone, so only these show its column
+                if (i % 2 == 0) {
+                    double[] whole = whole(propagator(o, tol, law, drawn.java, set, angle), p, end, names);
+                    var got = RustPartials.runFrom(w.ctx, settings.with(List.of(joined)), List.of(job), List.of(drawn.burns), List.of(), parameters, new RustPartials.Start(true, null, null));
+                    count[5] = whole.length;
+                    int other = -1;
+                    for (int j = 0; j < whole.length; j++) if (ForcePartialsParity.differ(whole[j], got.tangents()[0][0][j])) { wrong[5]++; if (other < 0) other = j; }
+                    if (other >= 0) synchronized (bad) { if (bad[5] < 2000) System.out.printf("%s: matrices with the mass over %.0f s by %s, first %d: want %s got %s%n", what, length, names, other, whole[other], got.tangents()[0][0][other]); }
+                    for (int k = 0; k < names.size(); k++) if (names.get(k).endsWith("flow rate") && whole[7 * (7 + k) + 6] != 0) own.count("a flow that changes the mass");
+                }
                 own.count("propagations that fail in both", Double.isNaN(alone[0][0]) && Double.isNaN(full[0][0]) && Double.isNaN(states.last()[0][0]) && Double.isNaN(by.states().last()[0][0]));
             }
             if (wrong[1] > 0 && bad[1] < 200) System.out.println(what + ": propagation over " + length + " s, want " + Arrays.toString(alone[0]) + " got " + Arrays.toString(states.last()[0]));
@@ -403,11 +440,11 @@ public final class AllParametersParity {
             own.count("where Orekit finds no rate of the attitude (F75)", still[0]);
             own.count("two bodies or more", drawn.pulling.size() > 1);
             synchronized (bad) {
-                for (int k = 0; k < 5; k++) { bad[k] += wrong[k]; all[k] += count[k]; }
+                for (int k = 0; k < 6; k++) { bad[k] += wrong[k]; all[k] += count[k]; }
                 kinds.add(own);
             }
         });
-        String[] parts = {"parameters", "propagations", "joined parameters and columns", "propagations with matrices", "matrices and columns"};
+        String[] parts = {"parameters", "propagations", "joined parameters and columns", "propagations with matrices", "matrices and columns", "matrices with the mass and columns"};
         for (int k = 0; k < parts.length; k++) report(parts[k] + String.format(", %d satellites", cases), bad[k], all[k], "");
         boolean every = cases < 400 || ONE >= 0 || kinds.all();
         System.out.println((every ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
