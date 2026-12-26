@@ -1036,6 +1036,13 @@ try Event $m "if distance < closest.offset {" "if true {"
 try Event $m "if parts().any(|a| holds" "if parts().all(|a| holds"
 try Event $m "for (side, arcs) in sides.iter().enumerate() {" "for (side, arcs) in sides.iter().enumerate().take(1) {"
 try Event src/math/sphere/outline.rs "self.edges[previous].length += self.edges[next].length;" ""
+m=src/math/sphere/tree.rs
+try Event $m "(self.nodes[m].plus, self.nodes[inner].parent) = (inner, Some(m));" ""
+try Event $m "let other = self.copy(None, other, false);" "let other = self.copy(None, other, true);"
+try Event $m "let (p, m) = if below { (child, other) } else { (other, child) };" "let (p, m) = (child, other);"
+try Event $m "Some(cut_plus.unwrap_or(Cut::none(circle)))" "Some(Cut::none(circle))"
+try Event $m "Step::Split(minus, sub_minus), Step::Split(plus, sub_plus)]" "Step::Split(plus, sub_plus), Step::Split(minus, sub_minus)]"
+try Event $m "let (inner, other) = if below { (plus, minus) } else { (minus, plus) };" "let (inner, other) = (plus, minus);"
 m=src/crd/write.rs
 try Crd $m "t.second.attos >= 500_000_000_000_000_000" "t.second.attos >= 0"
 try Crd $m "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (1, 1.0e-3)" "&[(3, 1.0e9), (2, 1.0), (1, 1.0), (2, 1.0e-3)"
