@@ -62,6 +62,9 @@ public final class FieldPropagatorParity {
     /** Orekit would go on for ever. */
     private static final class Endless extends RuntimeException { }
 
+    /** So often no detector is asked in one propagation, unless Orekit looks for the same events for ever. */
+    private static final int MOST = 100_000;
+
     /** What happens to one case in Orekit. */
     private final class Run<T extends CalculusFieldElement<T>> {
         final FieldKind<T> kind;
@@ -70,6 +73,8 @@ public final class FieldPropagatorParity {
         final Results<T> log;
         /** A step up to the end that no event has followed yet. */
         boolean ended;
+        /** How often detectors were asked in this propagation. */
+        int asked;
         /** While handlers of a failed propagation are taken away: Orekit then tells them of the end, some without any state. */
         boolean hushed;
 
@@ -137,6 +142,7 @@ public final class FieldPropagatorParity {
             Detector(int what, T c, FieldEventDetectionSettings<T> how, FieldEventHandler<T> handler) { super(how, handler); this.what = what; this.c = c; }
             @Override protected Detector create(FieldEventDetectionSettings<T> how, FieldEventHandler<T> handler) { return new Detector(what, c, how, handler); }
             @Override public T g(FieldSpacecraftState<T> s) {
+                if (++asked > MOST) throw new Endless();
                 T t = s.getDate().durationFrom(a.from);
                 FieldPVCoordinates<T> pv = s.getPVCoordinates();
                 return switch (what) {
@@ -247,6 +253,7 @@ public final class FieldPropagatorParity {
                         steps.finish(null);
                         hushed = false;
                         ended = false;
+                        asked = 0;
                         steps.add(new FieldOrekitStepHandler<>() {
                             @Override public void handleStep(FieldOrekitStepInterpolator<T> step) { if (ended) throw new Endless(); ended = true; }
                             @Override public void init(FieldSpacecraftState<T> s, FieldAbsoluteDate<T> end) { ended = false; }

@@ -5248,6 +5248,18 @@ public final class UpstreamFindings {
         String way;
         try { twoBody.propagate(target); way = "arrives"; } catch (org.orekit.errors.OrekitException e) { way = "still tries to reach its target, " + there.getDate().durationFrom(target).getReal() + " s away"; }
         System.out.println("NEW-4 propagate after " + steps[0] + " steps: " + way);
+        // two events 30 s before that date, going back
+        int[] asked = {0};
+        var stopped = new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "stopped");
+        for (int k = 0; k < 2; k++) {
+            twoBody.addEventDetector(new org.orekit.propagation.events.FieldFunctionalDetector<>(field).withFunction(s -> {
+                if (++asked[0] == 10000) throw stopped;
+                return s.getDate().durationFrom(AbsoluteDate.J2000_EPOCH).add(30.0);
+            }).withMaxCheck(20.0).withHandler((s, d, up) -> { System.out.println("NEW-4 an event is told"); return org.hipparchus.ode.events.Action.CONTINUE; }));
+        }
+        steps[0] = 0;
+        try { twoBody.propagate(target.shiftedBy(-120.0)); way = "arrives"; } catch (org.orekit.errors.OrekitException e) { way = "has told of no event and still looks for one"; }
+        System.out.println("NEW-4 with two events at one date, after " + asked[0] + " values and " + steps[0] + " steps: " + way);
         // a copy of a date detector whose second date is the earlier one
         AbsoluteDate now = AbsoluteDate.J2000_EPOCH;
         var orbitNow = new KeplerianOrbit(7.0e6, 0.01, 0.8, 0, 0, 0, PositionAngleType.TRUE, gcrf, now, Constants.EIGEN5C_EARTH_MU);

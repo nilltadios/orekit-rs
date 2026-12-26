@@ -1618,7 +1618,8 @@ the first date is 0 instead of minus the velocity. The port copies it.
 
 **NEW-4. It then never arrives.** `FieldAbstractAnalyticalPropagator.propagate` goes on until the date of the state `equals` the target, which also compares derivatives. After NEW-3 the two never agree, so the loop makes steps without length for ever, without a message. The port gives
 `Error::Endless` after the first of them. For the same reason an event at such a date ends in an `OrekitInternalError`, since `FieldEventState`
-does not find the date it was looking for; the port gives `Error::Event`.
+does not find the date it was looking for; the port gives `Error::Event`. Going back from a date with derivatives, two events at one date keep the
+search itself from ending: each of them finds the date with other derivatives than before and counts as a new one that comes first. The port gives `Error::Event` after 100,000 turns.
 
 **NEW-5. A copy of a date detector can change direction.** The first date of a `DateDetector` counts as increasing, and those before and after it alternate. The copy that `withHandler`, `withMaxCheck` and the like give gets the
 same dates in order of time, so that the earliest one is its first. With dates 100 s and then 50 s ahead, g is 50 s and that of a copy -50 s: every event of the copy goes the other way. The same holds for `FieldDateDetector`.

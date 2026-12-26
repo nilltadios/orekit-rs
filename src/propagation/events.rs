@@ -310,6 +310,9 @@ fn take<T: Clock>(heap: &mut Vec<usize>, k: usize, states: &[EventState<T>]) -> 
 #[allow(clippy::type_complexity)]
 pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: At<T, S>, to: At<T, S>, track: &mut impl Track<Time = T, State = S>,
     occurred: &mut Vec<Occurrence<T>>) -> Result<Option<(Action, At<T, S>)>, Lost<T>> {
+    /// So often one event can come before another without that any occurs. Orekit goes on for ever if two at the same date differ in their derivatives (finding NEW-4).
+    const TURNS: u32 = 100_000;
+    let mut turns = 0;
     let mut queue = Vec::new();
     for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }
     loop {
@@ -323,9 +326,12 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
                     if let Some(k) = queue.iter().position(|&q| q == i) { take(&mut queue, k, states); }
                     push(&mut queue, i, states);
                     push(&mut queue, current, states);
+                    turns += 1;
+                    if turns > TURNS { return Err(Lost(at.0)); }
                     continue 'events;
                 }
             }
+            turns = 0;
             let s = &mut states[current];
             let increasing = pending.increasing == s.forward;
             occurred.push(Occurrence { event: current, t: at.0, increasing });

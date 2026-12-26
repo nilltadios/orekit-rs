@@ -15,7 +15,7 @@ use crate::propagation::field::{
     Handlers, Interpolator, Kepler, Measure, Provided, Provider, Recorder, Step, StepHandler, Stored, Whereabouts,
 };
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::slice;
 use std::sync::Arc;
 
@@ -175,8 +175,13 @@ enum Model<'t, 'l, T: Row> { Kepler(Analytical<'t, 'l, T, Kepler<T>>), Stored(An
 
 macro_rules! with_model { ($model:expr, $m:ident => $then:expr) => { match $model { Model::Kepler($m) => $then, Model::Stored($m) => $then, Model::KeplerPart($m) => $then, Model::StoredPart($m) => $then } }; }
 
-fn function<'d, T: Row>(what: i32, c: T, from: Epoch) -> impl Fn(&FieldTree<'_, T>, &FieldState<T>) -> Result<T, Error> + 'd {
+/// So often no detector is asked in one propagation, unless Orekit looks for the same events for ever.
+const MOST: usize = 100_000;
+
+fn function<'d, T: Row>(what: i32, c: T, from: Epoch, asked: &'d Cell<usize>) -> impl Fn(&FieldTree<'_, T>, &FieldState<T>) -> Result<T, Error> + 'd {
     move |_, state| {
+        asked.set(asked.get() + 1);
+        if asked.get() > MOST { return Err(Error::Endless(state.at().date)); }
         let t = state.at().since_epoch(from);
         let place = state.path.stamped().ok_or(Error::Orbit)?.place;
         Ok(match what {
@@ -250,8 +255,9 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
                 if handlers & 4 != 0 { steps.0.push(Box::new(seer(30.0, true, 0))); }
                 if handlers & 8 != 0 { steps.0.push(Box::new(seer(40.0, false, 3))); }
                 if handlers & 16 != 0 { steps.0.push(Box::new(&mut recorder)); }
+                let asked = Cell::new(0);
                 let used: Vec<usize> = (0..plans.len()).filter(|d| watched >> d & 1 != 0).collect();
-                let detectors: Vec<Detector<T>> = used.iter().map(|&d| Detector { measure: Measure::Of(Box::new(function(plans[d][0], amounts[d][0], log.from))), interval: intervals[d].into(), threshold: amounts[d][1], max_calls: plans[d][1] as u32 }).collect();
+                let detectors: Vec<Detector<T>> = used.iter().map(|&d| Detector { measure: Measure::Of(Box::new(function(plans[d][0], amounts[d][0], log.from, &asked))), interval: intervals[d].into(), threshold: amounts[d][1], max_calls: plans[d][1] as u32 }).collect();
                 let mut watcher = Watcher { log: &log, plans: used.iter().map(|&d| plans[d]).collect(), amounts: used.iter().map(|&d| amounts[d][0]).collect(), seen: vec![0; used.len()], states: &states };
                 let along = Along { steps: if handlers == 0 { None } else { Some(&mut steps) }, events: if used.is_empty() { None } else { Some(Events { detectors: &detectors, handler: &mut watcher }) } };
                 let end = with_model!(&mut model, m => if what == 0 { m.go(&date, along) } else { m.run(start, &date, along) });
