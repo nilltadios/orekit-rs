@@ -316,6 +316,9 @@ public final class AllParametersParity {
         return all;
     }
 
+    /** The only case to run, or -1. */
+    private static int one = ForceParity.ONE;
+
     static void run(World w, int cases) {
         var kinds = new ParametersParity.Kinds("gravity with its own attraction", "a body with its own attraction", "relativity with its own attraction", "the usual light with a factor", "the usual drag with a factor", "solid tides", "ocean tides",
             "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "a selected duration below zero", "a flow that changes the mass", "no column", "the central attraction with a column", "a body with a column",
@@ -323,7 +326,7 @@ public final class AllParametersParity {
             "a selected date or duration set", "the change of the density by formulas", "propagations that fail in both", "backwards", "two bodies or more");
         long[] bad = new long[6], all = new long[6];
         long[] seeds = Seeds.random(115).longs(cases).toArray();
-        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+        IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             var own = new ParametersParity.Kinds();
             SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
@@ -412,7 +415,7 @@ public final class AllParametersParity {
                 for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7 + size; j++) {
                     if (k > 0 && j >= 43 && dated(names.get((j - 43) / 6))) continue;
                     double x = j >= 7 ? by.tangents()[0][size * k + j - 7] : k == 0 ? by.states().last()[0][j] : by.states().sampled()[0][k - 1][j];
-                    if (j < 7 ? !MathParity.same(full[k][j], x) : ForcePartialsParity.differ(full[k][j], x)) { wrong[j < 7 ? 3 : 4]++; if (first < 0) first = j; if (ONE >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, j < 43 ? "" : " " + names.get((j - 43) / 6), full[k][j], x); }
+                    if (j < 7 ? !MathParity.same(full[k][j], x) : ForcePartialsParity.differ(full[k][j], x)) { wrong[j < 7 ? 3 : 4]++; if (first < 0) first = j; if (one >= 0) System.out.printf("row %d column %d%s: want %s got %s%n", k, j, j < 43 ? "" : " " + names.get((j - 43) / 6), full[k][j], x); }
                 }
                 if (first >= 0) synchronized (bad) { if (bad[3] + bad[4] < 2000) System.out.printf("%s: matrices over %.0f s by %s, first %d%s: want %s got %s%n", what, length, names, first, first < 43 ? "" : " of " + names.get((first - 43) / 6), Arrays.toString(Arrays.copyOf(full[0], 7)), Arrays.toString(by.states().last()[0])); }
                 // a flow changes the motion through the mass alone, so only these show its column
@@ -447,7 +450,7 @@ public final class AllParametersParity {
         });
         String[] parts = {"parameters", "propagations", "joined parameters and columns", "propagations with matrices", "matrices and columns", "matrices with the mass and columns"};
         for (int k = 0; k < parts.length; k++) report(parts[k] + String.format(", %d satellites", cases), bad[k], all[k], "");
-        boolean every = cases < 400 || ONE >= 0 || kinds.all();
+        boolean every = cases < 400 || one >= 0 || kinds.all();
         System.out.println((every ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
         if (!every) failures++;
     }
@@ -458,7 +461,7 @@ public final class AllParametersParity {
             "a Newtonian attraction that was given", "a Newtonian attraction that was given, and the central attraction to be found", "gravity", "relativity with its own attraction", "other values once joined", "backwards");
         var counts = new ParametersEstimationParity.Counts();
         long[] seeds = Seeds.random(116).longs(cases).toArray();
-        IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
+        IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
             // an orbit that leaves the air of a model has no measurements
             while (!one(w, i, r, kinds, counts)) { }
@@ -466,7 +469,7 @@ public final class AllParametersParity {
         for (int way = 0; way < ForceEstimationParity.WAYS.length; way++) report(ForceEstimationParity.WAYS[way] + String.format(", %d cases with %d parameters", counts.cases, counts.parameters), counts.bad[way], counts.all[way],
             String.format(" (without a result %d, not to be compared %d)", counts.none[way], counts.lost[way]));
         report("names of the parameters", counts.bad[counts.bad.length - 1], counts.all[counts.all.length - 1], "");
-        boolean every = cases < 200 || ONE >= 0 || kinds.all();
+        boolean every = cases < 200 || one >= 0 || kinds.all();
         System.out.println((every ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
         if (!every) failures++;
     }
@@ -626,6 +629,7 @@ public final class AllParametersParity {
 
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 600;
+        if (args.length > 2) one = Integer.parseInt(args[2]);
         compare((ctx, planets, field, gravity) -> {
             // attitudes with their rates take the Earth from dates with derivatives, as in FreeManeuverParity
             ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false, true), "exact ITRF"));
