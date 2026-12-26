@@ -1133,7 +1133,7 @@ public final class FieldRelativeManeuverParity {
 
             if (natKind == 0) {
                 double dist = (i == 0 || i == 2) ? signedZero() : c.uniform(-5000, 5000);
-                // i == 4, 6 explicitly test inclination == +0.0 and -0.0 WITH non-zero derivatives (NEW-11!)
+                // i == 4, 6 explicitly test inclination == +0.0 and -0.0 WITH non-zero derivatives (F374!)
                 double incl = switch (i) {
                     case 4 -> 0.0;
                     case 6 -> -0.0;

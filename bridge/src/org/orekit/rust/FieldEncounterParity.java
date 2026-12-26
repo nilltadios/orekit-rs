@@ -586,7 +586,7 @@ public final class FieldEncounterParity {
             double tcaTol = i == 8 ? 1e-3 : 1e-6;
             double dtTca = switch (i) {
                 case 7 -> 5e-7;   // inside 1e-6 tolerance
-                case 8 -> 5e-4;   // inside 1e-3, outside 1e-6 -> toEncounter() throws (NEW-10)
+                case 8 -> 5e-4;   // inside 1e-3, outside 1e-6 -> toEncounter() throws (F373)
                 case 9 -> 2e-6;   // outside 1e-6 -> constructor throws
                 default -> 0.0;
             };

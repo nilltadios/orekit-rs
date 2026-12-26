@@ -511,7 +511,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// Plain encounter without derivatives, and the sum of the radii (m), matching `FieldShortTermEncounter2DDefinition.toEncounter()`.
     ///
-    /// As in Orekit (see `NEW-10` in `docs/UPSTREAM-FINDINGS.md`), this always uses `Plane::Default` and
+    /// As in Orekit (see `F373` in `docs/UPSTREAM-FINDINGS.md`), this always uses `Plane::Default` and
     /// `DEFAULT_TCA_TOLERANCE` regardless of `self.encounter_frame` or the original tolerance: `None` if the dates differ by more.
     ///
     /// Orekit makes this encounter in any case, and fails only when something is asked that it does not define. Without a
