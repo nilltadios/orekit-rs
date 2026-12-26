@@ -22,6 +22,8 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn adopt(&mut self, new: &propagator::State) -> Option<[f64; N]>;
     /// After an event that interrupts the integration, which goes on from these numbers.
     fn resumed(&mut self, t: f64, y: &[f64; N]);
+    /// Whether one of its own events gives the satellite another state, as impulses do.
+    fn gives_state(&self, _event: usize) -> bool { false }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -154,7 +156,11 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
         self.cut = true;
         if let Some(watch) = &mut self.watch { watch.look.restart(); }
-        if let Some(own) = event.event.checked_sub(self.others()) { return self.inner.restart(&Occurrence { event: own, ..*event }, y); }
+        if let Some(own) = event.event.checked_sub(self.others()) {
+            // Orekit puts the numbers that nothing computes into every new state, which going backward undoes a change of them at the same date
+            if let Some(watch) = self.watch.as_mut().filter(|_| self.inner.gives_state(own)) && let Ok(state) = (self.show)(event.t, y, &self.slope, Turned::Whole) { watch.tell(&state); }
+            return self.inner.restart(&Occurrence { event: own, ..*event }, y);
+        }
         let (t, y) = match self.new.take() {
             None => (event.t, *y),
             Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| { self.failed = Some(Error::Model(new.date)); [f64::NAN; N] })),

@@ -11,7 +11,7 @@ use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{Chain, FieldKinematicTransform, FieldTransform, FullTransform};
+use crate::frames::{between, Chain, FieldKinematicTransform, FieldStaticTransform, FieldTransform, FullTransform};
 use crate::geoid::Geoid;
 use crate::math::field_line::FieldLine;
 use crate::math::Vector3;
@@ -28,6 +28,13 @@ const RESULTS: usize = 2 + 2 + 2 + 3 + 3 + 3 + 4;
 /// models without any, and both magnetic indices of DTM2000, which has the first two others in common with JB2008.
 #[repr(C)]
 pub struct Sky { model: i32, inertial: i32, day: i64, indices: [f64; 9], settings: [f64; 3], kp: [f64; 2] }
+
+/// The two frames of the comparison: the one that turns with the Earth is right below GCRF.
+const GCRF: bool = false;
+const EARTH: bool = true;
+/// The change between them as Orekit's tree of frames gives it. It joins each way with the change that does nothing, which adds zeros: the inverse of `down` alone has
+/// derivatives of -0.0 in its rate where Orekit has 0.0, and once in some 100,000 derivatives of the velocity of the air at a fixed place this shows.
+fn in_tree<C: Chain>(from: bool, to: bool, down: C) -> C { between(from, to, |frame| (frame == EARTH).then_some(GCRF), |_| down) }
 
 /// How many numbers [`orekit_rs_field_environment`] takes (`what` 0) and gives (1) for each item.
 #[unsafe(no_mangle)]
@@ -70,17 +77,17 @@ pub unsafe extern "C" fn orekit_rs_field_environment(ctx: &Context, ephemeris: &
             let spin = ctx.earth.gcrf_to_itrf(date.date, None);
             let still = FieldTransform::fixed(&FullTransform { turn: Motion { rotation: spin.rotation, rate: spin.rate, acceleration: Vector3::ZERO }, ..FullTransform::IDENTITY });
             let turn = if date.has_zero_field() { still } else { still.shifted_by(date.shift) };
-            let to_earth = turn.at_rest();
+            let (away, fixed) = (turn.kinematic(), turn.at_rest());
+            let to_earth = if date.has_zero_field() { FieldStaticTransform::fixed(&in_tree(GCRF, EARTH, fixed.plain())) } else { in_tree(GCRF, EARTH, fixed) };
             let density = if inertial { atmosphere.field_density_in_gcrf(&ctx.earth, &ellipsoid, &date, p, &to_earth, &mut seasons) }
                 else { atmosphere.field_density(&ctx.earth, &ellipsoid, &date, p, &to_earth, &mut seasons) };
             perhaps(density.map(|d| [d]), &mut r);
             perhaps(jb2008(&ctx.earth.utc, mjd, [sun_longitude, sun_latitude], &place, &jacchia).map(|d| [d]), &mut r);
             let season = crate::atmosphere::dtm2000::Season::new(*day as i32);
             perhaps(dtm2000(&season, &place, hour_angle, &dtm).map(|d| [d]), &mut r);
-            // without derivatives Orekit inverts the plain change of frame, which has other signs of zero
-            // with them it composes the change with that of its parents, here none, before and after
-            let back = if date.has_zero_field() { FieldKinematicTransform::fixed(&turn.kinematic().plain().inverse()) } else { turn.kinematic().then(&Chain::IDENTITY).inverse().then(&Chain::IDENTITY) };
-            r.vector(field_wind(&if inertial { back } else { Chain::IDENTITY }, p));
+            // without derivatives Orekit takes the plain change of frame, which has other signs of zero
+            let to = if inertial { GCRF } else { EARTH };
+            r.vector(field_wind(&if date.has_zero_field() { FieldKinematicTransform::fixed(&in_tree(EARTH, to, away.plain())) } else { in_tree(EARTH, to, away) }, p));
             let over = geoid.field_geodetic(if inertial { to_earth.position(p) } else { p }, &mut work);
             r.all([over.latitude, over.longitude, over.altitude]);
             r.vector(geoid.field_position(&place, &mut work));
