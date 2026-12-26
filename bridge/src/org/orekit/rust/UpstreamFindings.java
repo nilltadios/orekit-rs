@@ -4930,7 +4930,7 @@ public final class UpstreamFindings {
             double[] end = steps.getLast();
             if (steps.size() < 2 || end[0] == end[1] || end[1] > end[0] == days > 0) continue;
             var on = middles.get(steps.size() - 2);
-            System.out.printf("NEW-1 geostationary satellite and Moon in DSST, osculating, %.3f days, last step of %.2g s after one of %.3g days: in the middle of that one the ephemeris is %.3g m from where the propagator was%n", days, end[1] - end[0],
+            System.out.printf("F390 geostationary satellite and Moon in DSST, osculating, %.3f days, last step of %.2g s after one of %.3g days: in the middle of that one the ephemeris is %.3g m from where the propagator was%n", days, end[1] - end[0],
                 (steps.get(steps.size() - 2)[1] - steps.get(steps.size() - 2)[0]) / 86400, generator.getGeneratedEphemeris().propagate(on.getDate()).getPosition().distance(on.getPosition()));
             shown++;
         }

@@ -728,7 +728,7 @@ public final class OtherFramesParity {
                 p.setAttitudeProvider(law);
                 for (var m : models.get()) p.addForceModel(m);
                 p.setInitialState(new SpacecraftState(first).withMass(500), given);
-                // on the way, since an ephemeris can have wrong short-period terms afterwards (NEW-1)
+                // on the way, since an ephemeris can have wrong short-period terms afterwards (F390)
                 p.getMultiplexer().add((org.orekit.propagation.sampling.OrekitStepHandler) (step -> {
                     double from = step.getPreviousState().getDate().durationFrom(start), to = step.getCurrentState().getDate().durationFrom(start);
                     for (int k = 0; k < SAMPLES; k++) {

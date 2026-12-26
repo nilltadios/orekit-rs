@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F389
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F390
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1600,7 +1600,7 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 **F389. Small files can use up all memory.** `ViennaModelCoefficientsLoader` never ends the list of latitudes or longitudes if their step is 0, and `EGMFormatReader` makes room without end for a coefficient whose order is above its degree. Files of 92 and 34 bytes end in an
 `OutOfMemoryError`.
 
-**NEW-1. The ephemeris of DSST can have wrong short-period terms for the whole last step.** If the last step ends a rounding error behind the wanted date, the integrator goes back by that much in one more step. `createSlot` takes the
+**F390. The ephemeris of DSST can have wrong short-period terms for the whole last step.** If the last step ends a rounding error behind the wanted date, the integrator goes back by that much in one more step. `createSlot` takes the
 direction of a step for that of the propagation: for a step backwards at the end of a propagation forwards it calls `addValidBefore`, which puts the terms of this tiny step in the place of those of the step before it (and `addValidAfter` the other way round).
 All states that the generated ephemeris gives inside that long step then have the terms of its end. For a geostationary satellite with the Moon, osculating elements and a last step of 3 days followed by one of -5.8e-11 s, the ephemeris is 1.1 km from where the
 propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates.
