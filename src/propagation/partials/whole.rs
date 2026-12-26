@@ -301,8 +301,8 @@ impl Forces<'_> {
         let [p, v] = halves(y);
         let first = |which: fn(&Force) -> bool| self.more.and_then(|m| m.forces.iter().position(which));
         let mut air = self.drag.as_ref().map(|d| {
-            let spin = self.to_earth_fixed(d.earth, date, work);
-            d.acceleration(date, p, v, y[6], &spin, &mut work.seasons)
+            let ground = self.ground(d.earth, [true, false, true], date, work);
+            super::forces::Along::drag(&mut (), d, &Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() }, &ground, &mut work.seasons)
         });
         let mut light = self.sunlight.as_ref().map(|(light, ephemeris, earth)| {
             let sun = ephemeris.position(crate::bodies::Body::Sun, crate::bodies::Moment::new(date));
@@ -312,7 +312,8 @@ impl Forces<'_> {
         let mut other = |i: usize| self.more.map(|more| {
             let force = &more.forces[i];
             let attitude = if force.oriented() { self.attitude(&more.scene.attitude, true, date, [p, v], more.scene.earth, work) } else { Rotation::IDENTITY };
-            let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };
+            let earth = more.scene.earth;
+            let ground = if more.turns_with(force) { self.ground(earth, force.asks(), date, work) } else { Ground::plain(earth, Spin::IDENTITY) };
             force.acceleration(&Satellite { date, p, v, mass: y[6], attitude, seen: self.seen.as_ref() }, &ground, &mut work.seasons)
         });
         if air.is_none() { air = first(|f| matches!(f, Force::Air { .. })).and_then(&mut other); }
@@ -419,7 +420,7 @@ impl Plan {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, ends: &[Epoch], steps: &Steps<7>, wanted: Option<&[Epoch]>,
     mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
-    if !forces.differentiable() { return Err(Failure::NoDerivatives); }
+    if !forces.differentiable() || forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
     let matrix = crate::math::matrix::identity(7).concat();
     let (mut date, mut forward) = (start, true);
     let mut plan = Plan { shows_end: true, ..Plan::new(forces, parameters, true, forward)? };
@@ -453,7 +454,7 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Beginning, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, &[f64]), last: impl FnOnce(&State, &[f64])) -> Result<Outcome<7>, Failure> {
-    if !forces.differentiable() { return Err(Failure::NoDerivatives); }
+    if !forces.differentiable() || forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
     // Orekit has these in another way, with equations of their own
     if parameters.contains(&Parameter::Epoch) { return Err(Failure::NoDerivatives); }
     let (forward, span) = (end >= start, end.since(start));

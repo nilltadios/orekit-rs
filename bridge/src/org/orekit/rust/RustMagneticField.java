@@ -9,7 +9,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** The Earth's magnetic field in one year, for many points at a time. */
 public final class RustMagneticField implements AutoCloseable {
-    private static final MethodHandle NEW = Native.bind("orekit_rs_magnetic_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle NEW = Native.bind("orekit_rs_magnetic_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_magnetic_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle FIELD = Native.bind("orekit_rs_magnetic_field", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_DOUBLE));
     private static final MethodHandle FIELD_FREE = Native.bind("orekit_rs_magnetic_field_free", FunctionDescriptor.ofVoid(ADDRESS));
@@ -30,10 +30,12 @@ public final class RustMagneticField implements AutoCloseable {
     public static final class Models implements AutoCloseable {
         final MemorySegment handle;
 
-        public Models(Path file) throws IOException {
-            byte[] text = Files.readAllBytes(file);
+        public Models(Path file) throws IOException { this(Files.readAllBytes(file), file.toString(), null); }
+
+        /** A file read strictly, or as {@code how} says. */
+        public Models(byte[] text, String file, RustReading how) throws IOException {
             try (Arena arena = Arena.ofConfined()) {
-                handle = (MemorySegment) NEW.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length);
+                handle = (MemorySegment) NEW.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, RustReading.handle(how));
             } catch (Throwable t) { throw RustTroposphere.wrap(t); }
             if (handle.address() == 0) throw new IOException("cannot read magnetic field models from " + file);
         }

@@ -21,7 +21,7 @@ impl TimeOffset {
     /// Builds a normalized value from any finite pair.
     #[inline]
     pub const fn new(seconds: i64, attos: i64) -> Self {
-        Self { seconds: seconds + attos.div_euclid(ATTOS), attos: attos.rem_euclid(ATTOS) }
+        Self { seconds: seconds.wrapping_add(attos.div_euclid(ATTOS)), attos: attos.rem_euclid(ATTOS) }
     }
 
     pub fn from_f64(t: f64) -> Self {
@@ -65,6 +65,14 @@ impl TimeOffset {
         Self::from_total(self.total() * p as i128)
     }
 
+    /// The product, or nothing where Orekit has an error because it could be too large: that depends on the parts of both factors.
+    pub(crate) fn mul_checked(self, p: i64) -> Option<Self> {
+        const SPLIT: u64 = 1_000_000_000;
+        let (p, s) = (p.unsigned_abs(), if !self.is_finite() { 0 } else if self.seconds < 0 { (-self).seconds.unsigned_abs() } else { self.seconds as u64 });
+        let high = (p / SPLIT) * (s % SPLIT) + (p % SPLIT) * (s / SPLIT);
+        ((p < SPLIT || s < SPLIT) && high < SPLIT).then(|| self.mul(p as i64))
+    }
+
     /// Quotient by a positive divisor. The sub-attosecond remainder is dropped the way Java Orekit
     /// drops it, which for negative durations is not always a plain floor.
     pub fn div(self, q: i64) -> Self {
@@ -85,24 +93,35 @@ impl TimeOffset {
     }
 
     /// Parses a plain decimal such as "-3.4401300" or "1.5e-3" without going through binary.
-    pub fn parse(s: &str) -> Option<Self> {
-        let s = s.trim();
-        let (neg, body) = match s.as_bytes().first()? {
-            b'-' => (true, &s[1..]), b'+' => (false, &s[1..]), _ => (false, s),
+    pub fn parse(s: &str) -> Option<Self> { Self::parse_any(s.trim()).filter(|t| t.is_finite()) }
+
+    /// The same for numbers that may be too large for a duration: like Orekit, which has an infinite one for some and digits that are not those of the number for others.
+    pub(crate) fn parse_any(s: &str) -> Option<Self> {
+        let (negative, body) = match s.as_bytes().first()? { b'-' => (true, &s[1..]), b'+' => (false, &s[1..]), _ => (false, s) };
+        let (mantissa, power) = body.split_once(['e', 'E']).unwrap_or((body, ""));
+        let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
+        let (down, power) = (power.starts_with('-'), power.strip_prefix(['+', '-']).unwrap_or(power));
+        if !digits(whole) || !digits(part) || !digits(power) || whole.len() > 19 || power.len() > 10 || whole.is_empty() && part.is_empty() { return None; }
+        let number = |t: &str| if t.is_empty() { Some(0) } else { t.parse::<i64>().ok() };
+        let (before, power) = (number(whole)?, usize::try_from(i32::try_from(number(power)?).ok()?).ok()?);
+        // digits of less than an attosecond do not count
+        let part = &part[..part.len().min(18)];
+        let (mut after, mut length) = (number(part)?, part.len());
+        let scale = |n: usize| 10i64.pow(n as u32);
+        let (seconds, attos) = if down && power > 18 { (0, if power > 36 { 0 } else { before / scale(power - 18) }) }
+        else if down {
+            while length + power > 18 { after /= 10; length -= 1; }
+            (before / scale(power), before % scale(power) * scale(18 - power) + after * scale(18 - power - length))
+        } else if power > 18 { return Some(if before == 0 && after == 0 { Self::ZERO } else if negative { Self::NEG_INFINITY } else { Self::POS_INFINITY }) }
+        else {
+            let seconds = before.wrapping_mul(scale(power));
+            if power > length { (seconds.wrapping_add(after * scale(power - length)), 0) }
+            else { (seconds.wrapping_add(after / scale(length - power)), after % scale(length - power) * scale(18 - length + power)) }
         };
-        let (mantissa, exp) = match body.find(['e', 'E']) {
-            Some(i) => (&body[..i], body[i + 1..].parse::<i32>().ok()?), None => (body, 0),
-        };
-        let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        if int.is_empty() && frac.is_empty() { return None; }
-        let mut v: i128 = 0;
-        // digit weights are 10^(18 + position + exponent) attoseconds
-        for (i, c) in int.bytes().chain(frac.bytes()).enumerate() {
-            let d = (c as char).to_digit(10)? as i128;
-            let p = 17 + int.len() as i32 - i as i32 + exp;
-            if (0..38).contains(&p) { v = v.checked_add(d.checked_mul(10i128.pow(p as u32))?)?; }
-        }
-        Some(Self::from_total(if neg { -v } else { v }))
+        let sign = if negative { -1 } else { 1 };
+        let (seconds, attos) = (seconds.wrapping_mul(sign), attos * sign);
+        Some(Self::new(seconds, attos))
     }
 }
 
@@ -121,7 +140,7 @@ impl Neg for TimeOffset {
         if self.attos < 0 {
             return if self.is_nan() { self } else if self.seconds < 0 { Self::POS_INFINITY } else { Self::NEG_INFINITY };
         }
-        Self::new(-self.seconds, -self.attos)
+        Self::new(self.seconds.wrapping_neg(), -self.attos)
     }
 }
 impl Sub for TimeOffset {

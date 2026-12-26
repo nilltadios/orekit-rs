@@ -1,23 +1,36 @@
 //! Files made by the Unix program `compress`, with names that end with `.Z`.
+//!
+//! Orekit gives wrong content for files without block mode and for those with a reset after an uncommon number of codes; they are refused, or read like Orekit.
+
+use crate::reading::Reading;
 
 type Outcome<T> = Result<T, String>;
 
 const FIRST: usize = 257;
 const RESET: usize = 256;
+/// Orekit makes room for all codes of this many bits, 1 GB for these. With more there is an error of Java.
+pub(crate) const MOST_BITS: u8 = 28;
 
 /// The content of a `.Z` file.
 pub fn uncompress(file: &[u8]) -> Outcome<Vec<u8>> {
+    let mut out = Vec::with_capacity(4 * file.len());
+    uncompress_into(file, &mut out, &mut Reading::strict()).map(|()| out)
+}
+
+/// The same, strictly or like Orekit, see [`crate::reading`]. After an error `out` has the content up to there.
+pub(crate) fn uncompress_into(file: &[u8], out: &mut Vec<u8>, how: &mut Reading) -> Outcome<()> {
     let &[0x1F, 0x9D, settings, ref codes @ ..] = file else { return Err("this file was not made by compress".into()) };
     let longest = (settings & 0x1F) as u32;
     // Orekit takes the first code of such files for a zero, and shifts the others
-    if settings & 0x80 == 0 { return Err("files without block mode are not supported".into()); }
-    if longest > 16 { return Err(format!("codes of {longest} bits are not supported")); }
+    let blocks = settings & 0x80 != 0;
+    if !blocks { how.note(0, "files without block mode are not supported").map_err(|_| "files without block mode are not supported")?; }
+    if longest > 16 { let what = format!("codes of {longest} bits are not supported"); if longest > MOST_BITS as u32 { return Err(what); } how.note(0, what.clone()).map_err(|_| what)?; }
     let mut codes = Codes { bytes: codes, bit: 0, width: 9, started: 0, widened: 0 };
     let mut table = Table { entries: Vec::new(), room: (1 << longest.max(9)) - FIRST };
-    let (mut out, mut previous) = (Vec::with_capacity(4 * file.len()), None);
+    let mut previous = None;
     while let Some(code) = codes.next()? {
-        if code == RESET {
-            codes.skip_block()?;
+        if code == RESET && blocks {
+            codes.skip_block(how)?;
             table.entries.clear();
             previous = None;
             continue;
@@ -28,14 +41,14 @@ pub fn uncompress(file: &[u8]) -> Outcome<Vec<u8>> {
             if FIRST + table.entries.len() >= 1 << codes.width && codes.width < longest { (codes.width, codes.widened) = (codes.width + 1, codes.bit); }
         }
         // each string is there twice: where it came from first, and now at the end; the newest one ends with the first byte of this one
-        let length = if code < RESET { out.push(code as u8); 1 } else {
+        let length = if code < FIRST { out.push(code as u8); 1 } else {
             let &(from, length) = table.entries.get(code - FIRST).ok_or("this file is damaged")?;
             for i in from..from + length { out.push(out[i]); }
             length
         };
         previous = Some((start, length));
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Strings of codes from 257: where they are in the output, and their lengths.
@@ -47,7 +60,7 @@ struct Codes<'a> { bytes: &'a [u8], bit: usize, width: u32, started: usize, wide
 impl Codes<'_> {
     fn next(&mut self) -> Outcome<Option<usize>> {
         let (at, shift) = (self.bit / 8, self.bit % 8);
-        let all = (0..4).fold(0u32, |n, i| n | (*self.bytes.get(at + i).unwrap_or(&0) as u32) << (8 * i));
+        let all = (0..if self.width > 16 { 5 } else { 4 }).fold(0u64, |n, i| n | (*self.bytes.get(at + i).unwrap_or(&0) as u64) << (8 * i));
         let code = (all >> shift) as usize & ((1 << self.width) - 1);
         self.bit += self.width as usize;
         if self.bit <= 8 * self.bytes.len() { return Ok(Some(code)); }
@@ -55,10 +68,10 @@ impl Codes<'_> {
     }
 
     /// After a reset the rest of a group of eight codes is skipped.
-    fn skip_block(&mut self) -> Outcome<()> {
+    fn skip_block(&mut self, how: &mut Reading) -> Outcome<()> {
         let group = 8 * self.width as usize;
         // Orekit counts the groups from the last reset, `compress` from the last change of width
-        if !(self.widened - self.started).is_multiple_of(group) { return Err(format!("a reset at codes of {} bits is not supported", self.width)); }
+        if !(self.widened - self.started).is_multiple_of(group) { let what = format!("a reset at codes of {} bits is not supported", self.width); how.note(0, what.clone()).map_err(|_| what)?; }
         self.bit = self.started + (self.bit - self.started).div_ceil(group) * group;
         (self.started, self.widened, self.width) = (self.bit, self.bit, 9);
         if self.bit > 8 * self.bytes.len() { Err("the file ends after a reset".into()) } else { Ok(()) }

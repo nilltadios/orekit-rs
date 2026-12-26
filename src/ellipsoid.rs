@@ -25,9 +25,8 @@ impl Geodetic {
     /// Any angles, brought to the usual ranges.
     pub fn normalized(latitude: f64, longitude: f64, altitude: f64) -> Self {
         let p = Self { latitude: normalize_angle(latitude, FRAC_PI_2), longitude: normalize_angle(longitude, 0.0), altitude };
-        if p.latitude <= FRAC_PI_2 { return p; }
-        // beyond the pole
-        Self { latitude: PI - p.latitude, longitude: normalize_angle(longitude + PI, 0.0), altitude }
+        // beyond the pole, which a latitude that is not a number is not
+        if p.latitude > FRAC_PI_2 { Self { latitude: PI - p.latitude, longitude: normalize_angle(longitude + PI, 0.0), altitude } } else { p }
     }
 
     /// The local vertical, in the Earth-fixed frame.

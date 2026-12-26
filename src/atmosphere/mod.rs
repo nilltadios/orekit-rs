@@ -16,7 +16,7 @@ pub use weather::{Activity, SpaceWeather};
 
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{Earth, Spin};
+use crate::frames::{Chain, Earth, Spin, StaticTransform, Transform};
 use crate::math::{fast, Vector3};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 
@@ -57,16 +57,22 @@ impl Atmosphere<'_> {
     /// Density (kg/m^3) at an Earth-fixed position; NaN below 100 km for Harris-Priester, 90 km for Jacchia-Bowman and 120 km for
     /// DTM2000, and outside the dates of a table of activity. `spin` is the change from GCRF to Earth-fixed.
     pub fn density(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
+        self.density_with(earth, ellipsoid, date, p, |ephemeris| spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), seasons)
+    }
+
+    /// The same with the Earth-fixed position of the Sun, for models that need it.
+    #[inline]
+    pub(crate) fn density_with(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: impl Fn(&Ephemeris) -> Vector3, seasons: &mut msis::Seasons) -> f64 {
         match self {
             Self::HarrisPriester { ephemeris, exponent } =>
-                harris_priester::density(ellipsoid, *exponent, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), p),
+                harris_priester::density(ellipsoid, *exponent, sun(ephemeris), p),
             Self::JacchiaBowman { version, ephemeris, activity } => {
                 let Some(indices) = (match activity { Known::Table(t) => t.at(date), Known::Always(i) => Some(*i) }) else { return f64::NAN };
-                jacchia_bowman(*version, &earth.utc, ellipsoid, date, p, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), &indices)
+                jacchia_bowman(*version, &earth.utc, ellipsoid, date, p, sun(ephemeris), &indices)
             }
             Self::Dtm2000 { ephemeris, activity } => {
                 let Some(indices) = (match activity { Known::Table(t) => t.for_dtm2000(&earth.utc, date), Known::Always(i) => Some(*i) }) else { return f64::NAN };
-                dtm2000(&earth.utc, ellipsoid, date, p, spin.rotation.apply(ephemeris.position(Body::Sun, Moment::new(date))), &indices, &mut seasons.dtm2000)
+                dtm2000(&earth.utc, ellipsoid, date, p, sun(ephemeris), &indices, &mut seasons.dtm2000)
             }
             Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
             Self::Nrlmsise00(activities) => {
@@ -135,6 +141,12 @@ pub fn dtm2000(utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, sun: V
 /// Velocity in GCRF of the air at an Earth-fixed position, with which it turns, past a satellite with the velocity `v`.
 pub fn wind(fixed: Vector3, v: Vector3, spin: &Spin) -> Vector3 { spin.inverse().position_velocity(fixed, Vector3::ZERO).1 - v }
 
+/// The same for a satellite in another frame, given the change from the Earth-fixed one with its rate. Orekit goes back along it to find where the satellite is.
+pub(crate) fn wind_through(back: &Transform, p: Vector3, v: Vector3) -> Vector3 {
+    let there = StaticTransform { translation: back.translation, rotation: back.spin.rotation }.inverse().position(p);
+    back.position_velocity(there, Vector3::ZERO).1 - v
+}
+
 impl Drag<'_> {
     /// Acceleration for a GCRF state.
     pub fn acceleration(&self, date: Epoch, p: Vector3, v: Vector3, mass: f64, spin: &Spin, seasons: &mut msis::Seasons) -> Vector3 {
@@ -149,7 +161,11 @@ impl Drag<'_> {
 
     /// Acceleration for a known density, at an Earth-fixed position but with the velocity `v` in GCRF.
     pub fn push(&self, density: f64, fixed: Vector3, v: Vector3, mass: f64, spin: &Spin) -> Vector3 {
-        let relative = wind(fixed, v, spin);
+        self.pushed(density, wind(fixed, v, spin), mass)
+    }
+
+    /// The same for air that flows past like this.
+    pub(crate) fn pushed(&self, density: f64, relative: Vector3, mass: f64) -> Vector3 {
         relative.scale(relative.norm() * density * self.coefficient * self.area / (2.0 * mass))
     }
 }

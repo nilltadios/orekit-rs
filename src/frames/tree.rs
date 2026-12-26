@@ -194,6 +194,12 @@ impl<'a> Tree<'a> {
     /// The change from the frame above to this one; none for GCRF.
     pub fn step<T: Level>(&self, frame: Frame, date: Epoch) -> T { self.step_at(frame, &At::new::<T>(date, self.node(frame).sidereal)) }
 
+    /// The changes from the frames above at a date, for a way that starts and ends at two frames and may go on outside of the tree.
+    pub(crate) fn steps<'t, T: Level>(&'t self, from: Frame, to: Frame, date: Epoch) -> impl Fn(Frame) -> T + 't where 'a: 't {
+        let at = self.at::<T>(from, to, date);
+        move |frame| self.step_at(frame, &at)
+    }
+
     /// Puts any kind of changes together, given those from each frame above. Where one of them is not defined, Orekit throws an exception and does not look at the
     /// frames after it. Neither are they asked here, so that their tables of samples stay as they are, and none of the result is a number.
     fn compose<T: Level>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T {

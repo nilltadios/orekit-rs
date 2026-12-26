@@ -29,6 +29,8 @@ pub unsafe extern "C" fn orekit_rs_propagate_mean_events(ctx: &Context, set: &Se
     watcher: &Watcher, beside: Option<&Beside>, count: &mut i64) -> *mut EventRow {
     let (jobs, dates, out) = unsafe { (slice::from_raw_parts_mut(jobs, n), slice::from_raw_parts(dates, m), slice::from_raw_parts_mut(out, n * m)) };
     out.fill([f64::NAN; 7]);
+    // detectors watch mean elements in GCRF only
+    if set.place.is_some() { return std::ptr::null_mut(); }
     let all = || jobs.iter().flat_map(|j| [j.start, j.end]);
     let (Some(first), Some(last)) = (all().min(), all().max()) else { return hand_over(Vec::new(), count) };
     let orbits = unsafe { watcher.others.orbits() };

@@ -10,7 +10,6 @@ mod leaps;
 mod offset;
 mod scales;
 mod spans;
-#[allow(dead_code)] // the readers of files use all of it
 mod timeline;
 mod unit;
 pub use calendar::{Date, DateTime};
