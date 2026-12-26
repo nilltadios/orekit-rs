@@ -7063,6 +7063,8 @@ unset CASES
 # an impulse of the forces at the date where another event has changed a number, going backward: two cases
 CASES="1500 7 NUMERICAL"
 try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "false"
+# an engine that starts by an eclipse, on an orbit into the Earth: one case
+try PropagatorEvent src/propagation/observed.rs " || self.inner.has_failed()" ""
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 m=src/propagator/provided.rs

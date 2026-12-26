@@ -24,6 +24,8 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn resumed(&mut self, t: f64, y: &[f64; N]);
     /// Whether one of its own events gives the satellite another state, as impulses do.
     fn gives_state(&self, _event: usize) -> bool { false }
+    /// Whether the forces or what they watch had no value somewhere, for which Orekit ends the propagation before anybody hears of an event of the same step.
+    fn has_failed(&self) -> bool { self.is_lost() }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -141,8 +143,8 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     }
     /// The handler sees the step up to an event before anything happens there.
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action {
-        // another detector may have failed right here
-        if self.is_lost() { return Action::Stop; }
+        // another detector may have failed in this step
+        if self.is_lost() || self.inner.has_failed() { return Action::Stop; }
         let slope = self.step.as_mut().map(|step| { step.at(event.t, &mut self.inner); step.rates(event.t) });
         self.show(End { t: event.t, y: *y, slope: slope.unwrap_or([f64::NAN; N]), inside: self.within() });
         if self.failed.is_some() { return Action::Stop; }
