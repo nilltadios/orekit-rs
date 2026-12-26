@@ -70,6 +70,7 @@ F228 is about regions on the ground: the port takes the cap around a region from
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it. F336 is about antennas of receivers: the port reads the file in the same way.
+NEW-1 and NEW-2 are about impulse planning: the port copies NEW-1, and has no least-squares converter for impulses (NEW-2).
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
@@ -1568,6 +1569,12 @@ can still change all parameters with it, but it does not get changes itself: its
 **F378. Models that follow each other in time get their parameters in the order of the first one.** `extractParameters` of `TimeSpanDragForce` and `TimeSpanParametricAcceleration` goes through all parameters of the force and collects those of the
 model at the date, so a model gets them in the order of the whole list and not in its own. If names occur in several models in another order, the values are exchanged without a message: a polynomial with the parameters `a` = 1e-6 and `b` = 2e-6 after one
 with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients along time, whose usual names `span-drag coefficient-0` and so on are the same in all spans, where some of them are renamed or missing.
+
+**NEW-1. A Lambert transfer back in time ignores the number of turns.** `LambertSolver.solve(posigrade, nRevs, conditions)` hands a transfer whose end lies before its start to the version of `solve` without a number of turns. The caller gets the solutions for all
+numbers of turns, and too large a number, which is an error forward in time, is none backward.
+
+**NEW-2. An impulse for a mean semi-major axis cannot use the least-squares converter.** `MeanSmaChangeImpulseProvider` takes any `OsculatingToMeanConverter` and always converts an orbit with derivatives, which `LeastSquaresConverter` answers with an
+`UnsupportedOperationException` without a message. The provider can be built with it, and fails at the first impulse. With `FixedPointConverter` the same impulse is found.
 
 ## Wasted work (seen in the source, not timed separately)
 

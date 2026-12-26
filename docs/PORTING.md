@@ -147,22 +147,22 @@ limits.
 
 ## Impulse planning
 
-What Orekit has for the size of impulses, Lambert transfers and relative manoeuvres, and where it is here. Rows marked "to do" are the plan of the work on the branch `cloud-impulse-control`.
+What Orekit has for the size of impulses, Lambert transfers and relative manoeuvres, and where it is here.
 
 | Orekit | Here |
 |---|---|
 | `forces.maneuvers.ImpulseProvider.of`, `ImpulseManeuver` | `control::Aim::Fixed` in `propagation::Impulse` and `events::Effect::Impulse` |
 | `control.heuristics`: `AbstractInPlaneImpulseProvider`, `OsculatingSmaChangeImpulseProvider`, `CircularizingImpulseProvider` | `control::Aim::SemiMajorAxis`, `Circular` |
 | `MeanSmaChangeImpulseProvider` with `FixedPointConverter` | `control::Aim::MeanSemiMajorAxis` for the theories of Brouwer-Lyddane, Eckstein-Hechler and SGP4 |
-| `MeanSmaChangeImpulseProvider` with `LeastSquaresConverter` | nothing: Orekit's converter refuses orbits with derivatives, so that every such impulse fails |
-| `MeanSmaChangeImpulseProvider` with `DSSTTheory` | to do: needs the short periods for `Derivative1` |
-| `LambertSolver.solve`, `LambertBoundaryConditions`, `LambertBoundaryVelocities`, `LambertSolution` | `lambert`; to do: its settings, the type of the orbit, a given number of turns |
-| `LambertSolver.computeJacobian` | to do |
-| `LambertDifferentialCorrector` | `control::Correction` for numerical propagation without manoeuvres; to do: burns, impulses, events that stop it, analytical models, what is known after a failure |
+| `MeanSmaChangeImpulseProvider` with `LeastSquaresConverter` | nothing: Orekit's converter refuses orbits with derivatives, so that every such impulse fails (NEW-2) |
+| `MeanSmaChangeImpulseProvider` with `DSSTTheory` | missing: it needs the short periods with derivatives (`FieldDSSTPropagator`) |
+| `LambertSolver.solve`, `LambertBoundaryConditions`, `LambertBoundaryVelocities`, `LambertSolution` | `lambert` |
+| `lambert` |
+| `LambertDifferentialCorrector` | `control::Correction`, along numerical propagation, motion without a central body and analytical models |
 | `control.relative` with its subpackages, `propagation.relative` | `relative`, `relative::paths` |
-| `propagation.relative.maneuver` (`AbstractRelativeManeuver` and its classes) | the impulse alone in `relative::Chaser::after_impulse`; to do: started by events of a propagation |
-| `FieldAbstractInPlaneImpulseProvider`, `FieldSmaChangingImpulseProvider`, `FieldCircularizingImpulseProvider`, `FieldImpulseProvider` | to do; Orekit has none for the mean semi-major axis |
-| `FieldImpulseManeuver` | to do as far as one state goes; its events need a propagator with derivatives |
+| `propagation.relative.maneuver` (`AbstractRelativeManeuver` and its classes) | `control::Aim::Chaser` for what starts it, `relative::Escort` for the chasers of a propagation |
+| `FieldAbstractInPlaneImpulseProvider`, `FieldSmaChangingImpulseProvider`, `FieldCircularizingImpulseProvider`, `FieldImpulseProvider` | `control::FieldAim`; Orekit has none for the mean semi-major axis |
+| `FieldImpulseManeuver` | `control::FieldImpulse`, for one state; its events need a propagator with derivatives |
 | `Field...` in `control.relative` and `propagation.relative` | `relative::field`, `relative::field_maneuver` |
 
 ## Checking
