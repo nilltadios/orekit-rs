@@ -634,6 +634,8 @@ final class DamagedEnvironment {
         Reader solar = DamagedEnvironment::solar;
         purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(DTC) \\d+", "$1 " + pick(List.of("1492", "2305"))), solar);
         for (int day : new int[] {400, 0, -7}) purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(DTC \\d+) +\\d+", "$1 " + day), solar);
+        // the last day of 2008 comes from a line for the day 0 of 2009
+        purposely("a day further away than in any file", () -> solar(2_454_828), text -> text.replaceFirst("(?m)^DTC 2008 +366 .*\n", "").replaceFirst("(?m)^(DTC 2009) +1 ", "$1 0 "), solar);
         purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(  \\d+ +\\d+) +\\d+", "$1 1234567"), solar);
         purposely("a number that is not finite", DamagedEnvironment::solar, on("", word(5, "NaN")), solar);
         purposely("a number that is not finite", DamagedEnvironment::solar, first("^(  \\d+ +\\d+) +\\S+", "$1 NaN"), solar);

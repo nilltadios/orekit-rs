@@ -5792,7 +5792,6 @@ try DamagedFiles $m "before.shifted(-21.0 * 3600.0) < self.days[0].date" "before
 m=src/displacement/ocean.rs
 CASES="10 - purposely"
 try DamagedFiles $m "Geodetic::normalized(to_radians(site[1]), to_radians(site[0]), site[2])" "Geodetic { latitude: to_radians(site[1]), longitude: to_radians(site[0]), altitude: site[2] }"
-CASES="3000 - OCEAN"
 try DamagedFiles $m "for end in all.into_iter().chain([end]) {" "for end in [end] {"
 unset CASES
 
