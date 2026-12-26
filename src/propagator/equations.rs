@@ -1,7 +1,8 @@
 //! Numbers that are integrated beside the motion: the counterpart of `AdditionalDerivativesProvider` and `CombinedDerivatives`.
 use super::common::Common;
 use super::{Error, State};
-use crate::propagation::observed::Load;
+use crate::propagation::observed::{Flow, Jump, Load};
+use crate::propagation::Parameter;
 use crate::time::Epoch;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -28,11 +29,34 @@ pub struct Rates { pub own: Vec<f64>, pub motion: Vec<f64> }
 
 impl From<Vec<f64>> for Rates { fn from(own: Vec<f64>) -> Self { Self { own, motion: Vec::new() } } }
 
-/// Several equations, one after the other in one row of numbers.
-pub(super) type All<'a> = [Arc<dyn Equations + 'a>];
+/// Something that is integrated beside the motion.
+#[derive(Clone)]
+pub(super) enum Companion<'a> {
+    Own(Arc<dyn Equations + 'a>),
+    /// A state transition matrix, by rows.
+    Matrix(Arc<str>),
+    /// How the motion changes with a parameter, which waits for the matrix of this name.
+    Column { name: Arc<str>, parameter: Parameter, matrix: Arc<str> },
+}
+
+impl Companion<'_> {
+    pub fn name(&self) -> &str { match self { Self::Own(e) => e.name(), Self::Matrix(name) | Self::Column { name, .. } => name } }
+    pub fn dimension(&self) -> usize { match self { Self::Own(e) => e.dimension(), Self::Matrix(_) => 36, Self::Column { .. } => 6 } }
+    fn waits(&self, state: &State) -> bool { match self { Self::Own(e) => e.waits(state), Self::Matrix(name) => state.data.get(name).is_none(), Self::Column { matrix, .. } => state.rates.get(matrix).is_none() } }
+}
+
+/// Several of these, one after the other in one row of numbers.
+pub(super) type All<'a> = [Companion<'a>];
+
+/// The parameters of all columns.
+pub(super) fn parameters(all: &All) -> Vec<Parameter> {
+    let mut found = Vec::new();
+    for e in all { if let Companion::Column { parameter, .. } = e && !found.contains(parameter) { found.push(*parameter); } }
+    found
+}
 
 /// Each with the place of its numbers.
-pub(super) fn places<'x, 'a>(all: &'x All<'a>) -> impl Iterator<Item = (&'x Arc<dyn Equations + 'a>, std::ops::Range<usize>)> {
+pub(super) fn places<'x, 'a>(all: &'x All<'a>) -> impl Iterator<Item = (&'x Companion<'a>, std::ops::Range<usize>)> {
     all.iter().scan(0, |from, e| { let start = *from; *from += e.dimension(); Some((e, start..*from)) })
 }
 
@@ -44,7 +68,7 @@ pub(super) fn numbers(all: &All, state: &State) -> Result<Vec<f64>, Error> {
 }
 
 /// The equations of a propagator during one integration.
-pub(super) struct Company<'x, 'a> { pub common: &'x Common<'a>, pub start: Epoch, pub see: &'x See<'x> }
+pub(super) struct Company<'x, 'a> { pub common: &'x Common<'a>, pub start: Epoch, pub see: &'x See<'x>, pub parameters: &'x [Parameter] }
 
 /// Makes a state without further numbers from a time and what is integrated, and from its rates if they are known.
 pub(super) type See<'x> = dyn Fn(f64, &[f64; 7], Option<&[f64; 7]>) -> Result<State, Error> + 'x;
@@ -55,10 +79,10 @@ impl Load for Company<'_, '_> {
         // the motion comes first, and has a state without these numbers
         self.common.complete(first.clone())?;
         let first = self.common.whole(first, [x, &[]])?;
-        self.common.integrated.iter().try_for_each(|e| e.begin(&first, self.start.shifted(end)))
+        self.common.integrated.iter().try_for_each(|e| if let Companion::Own(e) = e { e.begin(&first, self.start.shifted(end)) } else { Ok(()) })
     }
 
-    fn slope(&mut self, t: f64, y: &[f64; 7], motion: &mut [f64; 7], x: &[f64], out: &mut [f64]) -> Result<(), Error> {
+    fn slope(&mut self, t: f64, y: &[f64; 7], motion: &mut [f64; 7], x: &[f64], out: &mut [f64], flow: Option<Flow>) -> Result<(), Error> {
         let mut state = self.common.whole((self.see)(t, y, Some(motion))?, [x, &[]])?;
         let mut left: VecDeque<_> = places(&self.common.integrated).collect();
         let mut waited = 0;
@@ -69,16 +93,42 @@ impl Load for Company<'_, '_> {
                 if waited >= left.len() { break; }
                 continue;
             }
+            waited = 0;
+            let (own, flow) = (&x[place.clone()], flow.as_ref().ok_or(Error::Matrices));
+            let e = match e {
+                Companion::Own(e) => e,
+                Companion::Matrix(name) => {
+                    flow?.matrix(own, &mut out[place.clone()]);
+                    state.rates.put(name.clone(), &out[place]);
+                    continue;
+                }
+                Companion::Column { name, parameter, .. } => {
+                    flow?.column(self.parameters.iter().position(|p| p == parameter), own, &mut out[place.clone()]);
+                    state.rates.put(name.clone(), &out[place]);
+                    continue;
+                }
+            };
             let Rates { own, motion: more } = e.rates(&state)?;
             let count = place.len();
             if own.len() < count || more.len() > 7 { return Err(Error::Numbers(e.name().into())); }
             out[place].copy_from_slice(&own[..count]);
             state.rates.put(e.name(), own);
             for (rate, more) in motion.iter_mut().zip(more) { *rate += more; }
-            waited = 0;
         }
         Ok(())
     }
 
     fn adopt(&self, new: &State) -> Result<Vec<f64>, Error> { numbers(&self.common.integrated, new) }
+
+    /// As in Orekit this holds for the matrices that were asked for last.
+    fn jump(&self, jump: &Jump, x: &mut [f64]) {
+        let Some(wanted) = &self.common.wanted else { return };
+        for (e, place) in places(&self.common.integrated) {
+            match e {
+                Companion::Matrix(name) if **name == *wanted.name => jump.change(&mut x[place], 6),
+                Companion::Column { name, .. } if wanted.columns.iter().any(|c| **name == *c.name) => jump.change(&mut x[place], 1),
+                _ => {}
+            }
+        }
+    }
 }

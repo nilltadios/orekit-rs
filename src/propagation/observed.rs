@@ -1,7 +1,10 @@
 //! Handlers of steps beside an integration, which see its steps as Orekit shows them (`AbstractIntegratedPropagator`).
 mod load;
 pub(crate) use load::{carry, Freight, Laden, Landed, Load, Stowed};
+mod flow;
+pub(crate) use flow::{Flow, Jump};
 
+use super::partials::{Parameter, Varied};
 use super::{integrate, integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Step, Steps, Variables};
 use crate::attitude::Guidance;
 use crate::events::Scene;
@@ -25,6 +28,10 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn adopt(&mut self, new: &propagator::State) -> Option<[f64; N]>;
     /// After an event that interrupts the integration, which goes on from these numbers.
     fn resumed(&mut self, t: f64, y: &[f64; N]);
+    /// How the latest slope changes with the motion, if anybody asks for matrices.
+    fn flow(&self) -> Option<Flow<'_>> { None }
+    /// What an event of its own does to matrices, if anything, and the time from where these go on.
+    fn jump(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<(f64, Option<Jump>)> { None }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -232,14 +239,14 @@ impl<const N: usize> Pace<'_, N> {
     }
 }
 
-/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, how to show its states, a handler, detectors, whether all steps are kept, and numbers beside the motion.
-pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>> }
+/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, how to show its states, a handler, detectors, whether all steps are kept, numbers beside the motion, and the parameters of matrices among these.
+pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub parameters: Option<&'a [Parameter]> }
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, steps: &Steps<7>, beside: Beside<'a, '_, '_, '_, '_>)
     -> Result<(Outcome<7>, Option<Recording<7>>, Landed), Error> {
-    let Beside { laws, show, handler, watch, keep, freight } = beside;
+    let Beside { laws, show, handler, watch, keep, freight, parameters } = beside;
     let mut motion = match free {
         Some(free) => Motion::free(free, start, end >= 0.0, y, None),
         None => Motion::guided_by(laws, forces, variables, start, end >= 0.0, None).map(|mut m| { m.begin(y); m }),
@@ -247,7 +254,14 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(Failure::Singular.into()); }
     motion.recording = keep.then(Recording::default);
-    let (outcome, motion, landed) = carry(motion, freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, Motion::lost)?;
+    let (outcome, motion, landed) = match parameters {
+        None => carry(motion, freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, Motion::lost)?,
+        Some(parameters) => {
+            if !Varied::knows(forces, free, parameters) { return Err(Failure::NoDerivatives.into()); }
+            let (outcome, varied, landed) = carry(Varied::new(motion, parameters), freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, |v| v.motion.lost())?;
+            (outcome, varied.motion, landed)
+        }
+    };
     if motion.lost() { return Err(Failure::Singular.into()); }
     Ok((outcome?, motion.recording, landed))
 }

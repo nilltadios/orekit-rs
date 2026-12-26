@@ -20,7 +20,7 @@ pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
 pub(crate) use observed::{made, travel, Way};
-pub(crate) use osculating::{mean_orbit, Orbit, Slots};
+pub(crate) use osculating::{mean_orbit, ChangingTerms, Orbit, Slots};
 use tesseral::Tesseral;
 use third_body::ThirdBody;
 use zonal::Zonal;
@@ -40,7 +40,7 @@ use std::f64::consts::PI;
 use field::Field;
 use course::Course;
 pub use course::{Equations, Watched};
-use osculating::{ChangingTerms, Terms};
+use osculating::Terms;
 use push::{parameter, Pushed};
 use surface::{Place, Surface};
 use term::Term;
@@ -108,7 +108,7 @@ impl<'a> Averaged<'a> {
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
     fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
 
-    fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool { self.restart_from(date, Auxiliary::of(first), short) }
+    pub(crate) fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool { self.restart_from(date, Auxiliary::of(first), short) }
 
     fn restart_from(&mut self, date: Epoch, x: Auxiliary, short: bool) -> bool {
         let (Forces { zonal, tesseral, earth, .. }, central) = (self.forces, self.central);
@@ -194,7 +194,7 @@ impl<'a> Averaged<'a> {
 pub struct Partials { pub elements: Matrix6, pub parameters: Vec<Elements> }
 
 impl Partials {
-    fn nothing(parameters: usize, x: f64) -> Self { Self { elements: [[x; 6]; 6], parameters: vec![[x; 6]; parameters] } }
+    pub(crate) fn nothing(parameters: usize, x: f64) -> Self { Self { elements: [[x; 6]; 6], parameters: vec![[x; 6]; parameters] } }
 
     fn add<const N: usize>(&mut self, numbers: &[Gradient<N>; 6]) {
         for (i, x) in numbers.iter().enumerate() {

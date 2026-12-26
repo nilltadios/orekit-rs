@@ -103,20 +103,27 @@ What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type
 
 ### Matrices, numbers beside the motion, and the ephemerides that keep them
 
-What Orekit has, what the port has without the interface, and the plan of the work behind it. The order of the rows is that of the work.
+What Orekit has, what the port has without the interface, and what stands behind it.
 
-| Orekit | in the port before | behind the interface |
+| Orekit | in the port alone | behind the interface |
 | --- | --- | --- |
-| `AdditionalDerivativesProvider`, `CombinedDerivatives`: several of them, those that wait (`yields`), increments of the main rates | equations of the user for mean elements alone (`dsst::propagate_with_equations`) | planned: `Equations`, given with `integrate` |
-| what an event and a new state do to such numbers, which step handlers and detectors see | nothing | planned, the same |
-| `IntegratedEphemeris` with unmanaged and computed numbers | `Kept` | is there |
-| `IntegratedEphemeris` with integrated numbers and their rates | nothing | planned: `Kept` keeps them beside its steps |
-| `setupMatricesComputation`, `clearMatricesComputation`, `MatricesHarvester` | nothing | planned: `matrices` gives a `Harvester` |
-| `NumericalPropagationHarvester`, also without a central body | `propagation::partials` | planned, with the same equations |
-| `DSSTHarvester` | `dsst::propagate_with_partials` | planned, with the same equations |
-| `AbstractAnalyticalMatricesHarvester` (Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, GNSS) | `analytical::partials`, `analytical::flight::matrices`, `tle::partials`, `gnss::partials` | planned, with the same functions |
-| matrices from `IntegratedEphemeris`, `Ephemeris`, `AggregateBoundedPropagator` | nothing | planned: what Orekit gives or refuses there |
+| `AdditionalDerivativesProvider`, `CombinedDerivatives`: several of them, those that wait (`yields`), increments of the main rates | equations of the user for mean elements alone (`dsst::propagate_with_equations`) | `Equations`, given with `integrate` |
+| what an event and a new state do to such numbers, which step handlers and detectors see | nothing | the same |
+| `IntegratedEphemeris` with unmanaged, computed and integrated numbers and their rates | nothing | `Kept`, which has them beside its steps |
+| `setupMatricesComputation`, `MatricesHarvester` | nothing | `matrices` gives a `Harvester` |
+| `clearMatricesComputation` | nothing | left out: a new propagator does the same, and after it Orekit's columns do not change any more (NEW-17) |
+| `NumericalPropagationHarvester`, also without a central body | `propagation::partials` | the same derivatives, integrated as numbers beside the motion |
+| `ExtendedStateTransitionMatrixGenerator` with the mass, columns for the dates of manoeuvres | nothing | left out |
+| `DSSTHarvester` | `dsst::propagate_with_partials` | the same derivatives, as above |
+| `AbstractAnalyticalMatricesHarvester` (Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, GNSS) | `analytical::partials`, `analytical::flight::matrices`, `tle::partials`, `gnss::partials` | the same functions, as numbers that are computed |
+| matrices from `IntegratedEphemeris`, `Ephemeris`, `AggregateBoundedPropagator` | nothing | read from their states like other numbers; none of them computes any |
 | `Field...`, `PropagatorsParallelizer`, orbit determination | in part | left out |
+
+Numbers beside the motion are one row that follows the seven of the motion in the same steps (`propagation/observed/load.rs`); the motion alone decides about these. The row has one of three sizes, so that the
+integrator stays a loop over a fixed number of values, and without such numbers it is the one of before. A matrix is such a row too. Its rates need the derivatives of the forces at the same point, which the motion
+hands over as a `Flow`; a motion that nobody asks for them (`Varied` or not) does not compute them. At the edge of a shadow it hands over a `Jump`.
+
+A matrix by formula is computed for each state. What reads it and what puts it into the states share one memory of the latest date, since Orekit's do.
 
 Not there yet either: several satellites side by side (`PropagatorsParallelizer`). That needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
 

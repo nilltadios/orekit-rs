@@ -21,13 +21,13 @@ orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 Equinoctia
 models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction DivertedSingularityAiming EllipsoidTessellator HalfTrackSampler HalfTrackSpanHandler InsidePointFinder Mesh Tile TileAiming
 orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
 propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.7 CR3BPMultipleShooter STMEquations
-propagation/integration: AbstractIntegratedPropagator=.6 IntegratedEphemeris=.8
+propagation/integration: AbstractIntegratedPropagator=.8 IntegratedEphemeris=.9 CombinedDerivatives
 utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
 propagation/numerical: NumericalPropagator=.6 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
-  NumericalPropagationHarvester=.6 NumericalGradientConverter
-propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
+  NumericalPropagationHarvester=.8 NumericalGradientConverter
+propagation: AbstractMatricesHarvester=.8 SpacecraftStateInterpolator=.6
 propagation/covariance: StateCovariance=.8 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6 StateCovarianceMatrixProvider=.6
-propagation/analytical: Ephemeris=.8 AggregateBoundedPropagator=.9 AdapterPropagator=.8 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.9 AbstractAnalyticalMatricesHarvester=.7 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
+propagation/analytical: Ephemeris=.8 AggregateBoundedPropagator=.9 AdapterPropagator=.8 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.9 AbstractAnalyticalMatricesHarvester=.9 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
 propagation/analytical/tle: TLE=.5 TLEPropagator=.7 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
 attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6

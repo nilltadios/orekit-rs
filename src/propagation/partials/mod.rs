@@ -2,8 +2,10 @@
 //!
 //! They follow the steps chosen for the orbit alone, as in Orekit, so asking for them does not change the orbit.
 pub(crate) mod air;
+mod beside;
 mod forces;
 pub(crate) mod pointing;
+pub(crate) use beside::Varied;
 pub(super) use forces::Along;
 pub(crate) use forces::of_force;
 use forces::Partials;
@@ -294,7 +296,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
 
 /// Rate of change of `W` columns of derivatives, given those of the acceleration.
 #[inline(always)]
-fn multiply<const W: usize>(factor: &[[f64; 6]; 3], x: &[f64], out: &mut [f64]) {
+pub(super) fn multiply<const W: usize>(factor: &[[f64; 6]; 3], x: &[f64], out: &mut [f64]) {
     let (x, out) = (&x[..6 * W], &mut out[..6 * W]);
     out[..3 * W].copy_from_slice(&x[3 * W..]);
     for (f, out) in factor.iter().zip(out[3 * W..].chunks_exact_mut(W)) {

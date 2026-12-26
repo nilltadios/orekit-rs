@@ -53,7 +53,7 @@ public final class GuidanceParity {
 
     static final class Count { long cases, backward, failed, refused, long_, changes, events, maneuvers, bad; String first; }
 
-    private static Both of(String name, Law rust, AttitudeProvider java) { return new Both(name, Provider.of(rust), java); }
+    static Both of(String name, Law rust, AttitudeProvider java) { return new Both(name, Provider.of(rust), java); }
 
     /** A law that has an attitude at any date. */
     static Both law(SplittableRandom r, AbsoluteDate start, double length) { return law(r, start, length, GCRF); }
@@ -245,6 +245,8 @@ public final class GuidanceParity {
             @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitude(p, d, f); }
             @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitudeRotation(p, d, f); }
             @Override public <T extends CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, f); }
+            // some laws find the rotation alone in another way
+            @Override public <T extends CalculusFieldElement<T>> org.hipparchus.geometry.euclidean.threed.FieldRotation<T> getAttitudeRotation(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitudeRotation(p, d, f); }
             @Override public Stream<EventDetector> getEventDetectors() { return law.getEventDetectors(); }
         };
     }

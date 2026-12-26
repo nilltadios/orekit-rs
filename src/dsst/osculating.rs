@@ -179,7 +179,7 @@ impl<'a> Averaged<'a> {
     }
 }
 
-type Changing<'a> = Box<dyn Fn(Epoch, &State) -> Partials + 'a>;
+type Changing<'a> = Box<dyn Fn(Epoch, &State) -> Partials + Send + 'a>;
 
 /// The terms of each force with derivatives, for some parameters after the others.
 pub(crate) struct ChangingTerms<'a>(Vec<Changing<'a>>);

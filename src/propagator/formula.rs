@@ -1,5 +1,6 @@
 //! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
 use super::common::Common;
+use super::matrices::{open, Followed, Following, Harvester, Wanted};
 use super::{Along, Bounded, Error, Numbers, Path, Propagator, Provided, State, Step, StepHandler, Watch, World};
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
 use crate::analytical::{glonass, intelsat, Model};
@@ -16,6 +17,7 @@ use crate::propagation::{Action, Variables};
 use crate::time::{Epoch, TimeOffset};
 use crate::tle::{ResonanceCursor, Sgp4};
 use std::cell::Cell;
+use std::sync::{Arc, Mutex};
 
 /// Where a formula says that a satellite is.
 #[derive(Clone, Debug)]
@@ -88,6 +90,8 @@ pub trait Formula: Send {
     fn initial(&self) -> Option<Option<State>> { None }
     /// A position, and a velocity if that is wanted too, if these are found without going there.
     fn aside(&self, _date: Epoch, _frame: Frame, _moving: bool) -> Option<Result<(Vector3, Vector3), Error>> { None }
+    /// The satellite, if its motion can be differentiated.
+    fn flight(&self) -> Option<&Flight> { None }
     /// Another law was given to the propagator.
     fn turned(&mut self) {}
     /// Another mass, for a formula whose new initial state is its own.
@@ -109,10 +113,12 @@ pub struct Analytical<'a, F: Formula> {
     original: Option<Box<Common<'a>>>,
     /// The states to which events have changed it meanwhile.
     changed: Vec<(After, State)>,
+    /// The matrices that go with it, which hear of all changes.
+    followed: Vec<Arc<Mutex<Followed<'a>>>>,
 }
 
 impl<F: Formula + Clone> Clone for Analytical<'_, F> {
-    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last, bare: self.bare, original: None, changed: Vec::new() } }
+    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last, bare: self.bare, original: None, changed: Vec::new(), followed: Vec::new() } }
 }
 
 const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY)];
@@ -120,7 +126,7 @@ const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS
 impl<'a, F: Formula> Analytical<'a, F> {
     /// With the initial state that the formula gives where it starts. Its states must be in this frame.
     pub fn of(world: World<'a>, frame: Frame, formula: F, law: Law) -> Result<Self, Error> {
-        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new() };
+        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new(), followed: Vec::new() };
         let own = new.own()?;
         new.common.set(own);
         Ok(new)
@@ -131,7 +137,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
     /// The same with a law, and numbers that are computed, which are there already.
     pub(super) fn with(common: Common<'a>, formula: F, data: &Numbers) -> Result<Self, Error> {
-        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new() };
+        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new(), followed: Vec::new() };
         let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or(Error::NoState)?, None => new.plain(new.formula.start())? };
         for (name, values) in new.common.others(data).map(|(n, v)| (n.clone(), v.to_vec())).collect::<Vec<_>>() { first.data.put(name, values); }
         new.common.set(first);
@@ -169,6 +175,9 @@ impl<'a, F: Formula> Analytical<'a, F> {
         self.common.set(new);
         Ok(())
     }
+
+    /// Tells the matrices where the satellite goes now.
+    fn tell(&self) { if let Some(flight) = self.formula.flight() { for one in &self.followed { open(one).flight = flight.clone(); } } }
 
     fn follow(&mut self, after: After, state: &State) -> Result<(), Error> {
         match after { After::Numbers => self.common.change(state), After::Start => self.adopt(Adopted::Own, state)?, After::Nothing => {} }
@@ -230,6 +239,9 @@ impl<'a, F: Formula> Analytical<'a, F> {
         state
     }
 
+    /// The end of a way once more, since matrices belong to the date that was asked for last.
+    fn again(&self, end: State) -> Result<State, Error> { if self.followed.is_empty() { Ok(end) } else { self.state(end.date) } }
+
     fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
 
     /// States at several dates, one after the other, without the calls through an interface and without a start.
@@ -256,7 +268,10 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             let there = self.asked(from.date);
             let to = self.arrive(target)?;
             let ends = [(from.date, there), (target, self.asked(target))];
-            let mut course = Course { by: self, watch: &mut watch, steps: steps.as_deref_mut(), forward, recent: [(there, from.clone()), (ends[1].1, to.clone())], from, new: None, failed: None };
+            // matrices are asked for again at the start, where the first ones may be given ones
+            let start = if self.followed.is_empty() { (there, from.clone()) } else { (ends[1].1, to.clone()) };
+            let recent = [start, (ends[1].1, to.clone())];
+            let mut course = Course { by: self, watch: &mut watch, steps: steps.as_deref_mut(), forward, recent, from, new: None, failed: None };
             let gone = if begun { Ok(()) } else { states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &ends[0], &mut course)) };
             begun = true;
             let gone = gone.and_then(|()| walk(&mut states, ends[0], ends[1], &mut course, &mut Vec::new()));
@@ -274,6 +289,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
                     continue;
                 }
             };
+            let end = self.again(end)?;
             if let Some(handler) = steps { handler.finish(&end)?; }
             watch.finish(&end)?;
             return Ok(end);
@@ -352,11 +368,21 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     fn provided(&self) -> &[Provided<'a>] { &self.common.provided }
     fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { self.common.provide(new) }
     fn withdraw(&mut self, name: &str) { self.common.provided.retain(|p| p.name() != name); }
+    fn matrices(&mut self, wanted: Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {
+        let wanted = wanted.sorted();
+        let flight = self.formula.flight().ok_or(Error::Matrices)?.clone();
+        let now = Arc::new(Mutex::new(Followed::new(flight, self.common.world.earth, self.common.initial()?.date, &wanted)?));
+        let following = Following { name: wanted.name.as_str().into(), names: wanted.names(), now: now.clone() };
+        self.common.provide(Provided::numbers(following.clone()))?;
+        self.followed.push(now);
+        Ok(Box::new(following))
+    }
 
     fn reset(&mut self, state: &State) -> Result<(), Error> {
         self.common.accepts(state)?;
         if self.formula.asks_first() { self.common.initial()?; }
         let (adopted, done) = self.formula.reset(state, self.common.world);
+        self.tell();
         self.adopt(adopted, state).and(done)
     }
 
@@ -372,6 +398,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
                 handler.begin(&first, target)?;
                 let end = self.arrive(target)?;
                 handler.step(&Leg { by: self, ends: [&first, &end], forward: target >= start })?;
+                let end = self.again(end)?;
                 handler.finish(&end)?;
                 end
             }
@@ -384,6 +411,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     fn reset_from(&mut self, state: &State, forward: bool) -> Result<(), Error> {
         self.common.accepts(state)?;
         let after = self.formula.reset_from(state, forward, self.common.world)?;
+        self.tell();
         if self.bare {
             if let Some(mut original) = self.original.take() {
                 std::mem::swap(&mut self.common, &mut original);
@@ -410,7 +438,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     /// Between the dates of the last propagation, or without limits before the first one. It gives states outside of its span too.
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
         let [a, b] = self.last;
-        Some(Box::new(View { of: self.clone(), own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
+        Some(Box::new(View { of: Self { followed: self.followed.clone(), ..self.clone() }, own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
     }
 }
 
@@ -487,6 +515,7 @@ impl Formula for Flight {
         };
         (adopted, done.map_err(Error::from))
     }
+    fn flight(&self) -> Option<&Flight> { Some(self) }
     fn weigh(&mut self, mass: f64) { Flight::weigh(self, mass); }
     fn weighs_first(&self) -> bool { matches!(self.theory(), Theory::Navigation(..)) }
     fn asks_first(&self) -> bool { matches!(self.theory(), Theory::Kepler(_)) }
@@ -504,7 +533,7 @@ impl<'a> Analytical<'a, Flight> {
         let adopted = if let Theory::Kepler(_) = theory { Adopted::Fitted } else { Adopted::Given };
         let given = State::new(date, frame, Path::Orbit(*orbit), common.attitude_alone(date, Path::Orbit(*orbit))?, mass);
         let formula = Flight::new(theory, &flight::State { date, orbit: *orbit, mass })?;
-        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new() };
+        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, original: None, changed: Vec::new(), followed: Vec::new() };
         new.adopt(adopted, &given)?;
         Ok(new)
     }

@@ -1,5 +1,5 @@
 //! Numbers that are integrated beside a motion (`SecondaryODE`). They follow its steps, whose size they do not decide, but they may change how it moves.
-use super::{accompany, first, Host, Pace, Shown, Silent, Turned};
+use super::{accompany, first, Flow, Host, Jump, Pace, Shown, Silent, Turned};
 use crate::propagation::partials::widened;
 use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, State, Step};
 use crate::propagator::{self, Error, StepHandler, Watch};
@@ -10,8 +10,10 @@ use std::sync::Arc;
 pub(crate) trait Load {
     /// At the start of an integration to a time.
     fn begin(&mut self, end: f64, y: &State, x: &[f64]) -> Result<(), Error>;
-    /// Writes how the numbers `x` change where the motion is at `y`. That changes by `motion`, to which something can be added.
-    fn slope(&mut self, t: f64, y: &State, motion: &mut State, x: &[f64], out: &mut [f64]) -> Result<(), Error>;
+    /// Writes how the numbers `x` change where the motion is at `y`. That changes by `motion`, to which something can be added. `flow` is there if the motion was asked for it.
+    fn slope(&mut self, t: f64, y: &State, motion: &mut State, x: &[f64], out: &mut [f64], flow: Option<Flow>) -> Result<(), Error>;
+    /// What becomes of the numbers where matrices jump.
+    fn jump(&self, _jump: &Jump, _x: &mut [f64]) {}
     /// The numbers in a new state.
     fn adopt(&self, new: &propagator::State) -> Result<Vec<f64>, Error>;
 }
@@ -42,7 +44,7 @@ impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
         let mut slope = [0.0; N];
         if !motion.iter().any(|x| x.is_nan()) {
             let to = 7 + self.count;
-            self.failed = self.load.slope(t, first(y), &mut motion, &y[7..to], &mut slope[7..to]).err();
+            self.failed = self.load.slope(t, first(y), &mut motion, &y[7..to], &mut slope[7..to], self.inner.flow()).err();
             if self.failed.is_some() { return [f64::NAN; N]; }
         }
         slope[..7].copy_from_slice(&motion);
@@ -56,7 +58,10 @@ impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.inner.respond(event, first(y), action) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
         let (t, motion) = self.inner.restart(event, first(y));
-        (t, joined(&motion, &y[7..]))
+        let mut all = joined(&motion, &y[7..]);
+        let Some((t, jump)) = self.inner.jump(event.event, t, &motion) else { return (t, all) };
+        if let Some(jump) = jump { self.load.jump(&jump, &mut all[7..7 + self.count]); }
+        (t, all)
     }
     /// Equations may refuse any point.
     fn every_point(&self) -> bool { true }
@@ -103,6 +108,7 @@ pub(crate) fn carry<P: Host<7>>(problem: P, freight: Option<Freight>, show: &Lad
         return Ok((done, problem, Landed::default()));
     };
     load.begin(end, y, &x)?;
+    if end.is_infinite() { return Err(Error::Infinite); }
     // the number of places is one of a few sizes; those that are left over stay zero
     macro_rules! with { ($places:literal) => { carried::<P, { 7 + $places }>(problem, load, &x, show, handler, watch, start, y, end, pace, keep, lost) } }
     match x.len() { 0..=12 => with!(12), 13..=60 => with!(60), 61..=MOST => with!(240), n => Err(Error::TooMany(n)) }

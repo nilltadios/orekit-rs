@@ -107,7 +107,7 @@ impl<const N: usize> Step<N> {
     /// Computes what `at` needs.
     pub(crate) fn prepare(&mut self, problem: &mut impl Problem<N>) {
         for (s, row) in DENSE_A.iter().enumerate() {
-            self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k));
+            self.k[13 + s] = problem.slope(self.t0 + self.h * DENSE_C[s], &weighted(&self.y0, self.h, row, &self.k, 13 + s));
         }
         self.dense = true;
     }
@@ -170,6 +170,7 @@ impl<const N: usize> Step<N> {
             let p = (1..7).fold(f[0] * d[0], |p, j| p + f[j] * d[j]);
             for (y, k) in y.iter_mut().zip(&self.k[*s]) { *y += p * k; }
         }
+        if N > MAIN { add_nothing(&mut y, &self.k[1..5], f[1..].iter().fold(f[0] * 0.0, |p, f| p + f * 0.0)); }
         (t, y)
     }
     /// Adds the slopes of the classical method, of which the two in the middle have the same weight.
@@ -354,13 +355,14 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             if past_end(step.t0 + h) { h = end - step.t0; }
             step.h = h;
             for (s, row) in A.iter().enumerate() {
-                step.y1 = weighted(&step.y0, h, row, &step.k);
+                step.y1 = weighted(&step.y0, h, row, &step.k, s + 1);
                 // the last stage is the slope at the end of the step, only needed if it is accepted
                 if s < 11 { step.k[s + 1] = problem.slope(step.t0 + h * C[s], &step.y1); }
             }
             if every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
+                if N > MAIN { step.y1 = weighted(&step.y0, h, A[11], &step.k, 16); }
             }
             // the reference adds the slopes after the step with a weight of zero, which only shows if they are no numbers
             let lost = every_point && step.k[12..].iter().flat_map(|k| &k[..P::CONTROLLED]).any(|r| !r.is_finite());
@@ -447,11 +449,21 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }
 
-/// y + h * (weighted sum of slopes).
+/// How many numbers a motion has. Those beyond are integrated beside it, and many of them are zeros.
+const MAIN: usize = 7;
+
+/// Orekit also adds the slopes whose weight is zero. That matters for the sign of a zero alone, which is only looked at for what is beside the motion.
+#[inline]
+fn add_nothing<'k, const N: usize>(sum: &mut [f64; N], left: impl IntoIterator<Item = &'k [f64; N]> + Clone, weight: f64) {
+    for (i, sum) in sum.iter_mut().enumerate().skip(MAIN) { if sum.to_bits() == (-0.0f64).to_bits() { for k in left.clone() { *sum += weight * k[i]; } } }
+}
+
+/// y + h * (weighted sum of slopes), where the method has so many slopes before this one.
 #[inline(always)]
-fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 16]) -> [f64; N] {
+fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 16], stages: usize) -> [f64; N] {
     let mut sum = k[row[0].0].map(|v| v * row[0].1);
     for &(s, w) in &row[1..] { for i in 0..N { sum[i] += k[s][i] * w; } }
+    if N > MAIN { add_nothing(&mut sum, (0..stages).filter(|s| row.iter().all(|r| r.0 != *s)).map(|s| &k[s]), 0.0); }
     std::array::from_fn(|i| y[i] + h * sum[i])
 }
 

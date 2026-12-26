@@ -1,5 +1,6 @@
 //! What all propagators keep, as `AbstractPropagator` does.
-use super::equations::{places, Equations};
+use super::equations::{places, Companion};
+use super::matrices::Wanted;
 use super::provided::{fill, Provided};
 use super::{Error, Numbers, Path, State, World};
 use crate::analytical::flight::Spans;
@@ -24,11 +25,13 @@ pub(super) struct Common<'a> {
     /// What is computed for each state.
     pub provided: Vec<Provided<'a>>,
     /// What is integrated beside the motion.
-    pub integrated: Vec<Arc<dyn Equations + 'a>>,
+    pub integrated: Vec<Companion<'a>>,
+    /// The matrices that were asked for last.
+    pub wanted: Option<Arc<Wanted>>,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), integrated: Vec::new() } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), integrated: Vec::new(), wanted: None } }
 
     /// The same frame, law and computed numbers from this state on, without the numbers that are kept and those that are integrated.
     pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), ..Self::new(self.world, self.frame, self.law.clone()) } }
@@ -51,7 +54,7 @@ impl<'a> Common<'a> {
         Ok(())
     }
     /// Another name for something that is integrated.
-    pub fn integrate(&mut self, new: Arc<dyn Equations + 'a>) -> Result<(), Error> {
+    pub fn integrate(&mut self, new: Companion<'a>) -> Result<(), Error> {
         self.free(new.name())?;
         self.integrated.push(new);
         Ok(())

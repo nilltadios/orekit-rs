@@ -1,23 +1,32 @@
 //! Propagation of mean elements (`DSSTPropagator`).
 use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
+use super::matrices::{self, Harvester, Wanted};
 use super::kept::Kept;
 use super::{Error, State, World};
 use crate::attitude::Law;
-use crate::dsst::{self, made, travel, Averaged, Kind, Orbit, Way};
+use crate::dsst::{self, made, travel, Averaged, ChangingTerms, Kind, Orbit, Partials, Way};
 use crate::frames::Tree;
+use crate::math::matrix::Matrix6;
 use crate::orbits::Anomaly;
 use crate::propagation::observed::Turned;
-use crate::propagation::{Steps, Variables};
+use crate::propagation::{Failure, Parameter, Steps, Variables};
 use crate::time::Epoch;
+use std::sync::{Arc, Mutex};
+
+/// The averaged equations once they are made. What reads the matrices takes the short-period terms from them.
+type Shared<'a> = Arc<Mutex<Option<Averaged<'a>>>>;
+
+fn taken<'a>(shared: &Shared<'a>) -> Option<Averaged<'a>> { shared.lock().unwrap_or_else(|e| e.into_inner()).take() }
+fn put<'a>(shared: &Shared<'a>, equations: Option<Averaged<'a>>) { *shared.lock().unwrap_or_else(|e| e.into_inner()) = equations; }
 
 /// Mean elements under averaged forces, with states in GCRF. Osculating states on the way get the short-period terms; the state at the end of a propagation is the initial state of the next
 /// one and of the kind that is wanted, whatever the first one was. As in Orekit, what the forces have decided about bodies, sunlight and drag at first stays for all propagations.
-pub struct Averaging<'a> { forces: dsst::Forces<'a>, steps: Steps<7>, equations: Option<Averaged<'a>>,
+pub struct Averaging<'a> { forces: dsst::Forces<'a>, steps: Steps<7>, equations: Shared<'a>,
     /// Which elements the next initial state has, and which ones are wanted. A new state changes neither, so say here what it is if it is another kind.
     pub given: Kind, pub wanted: Kind }
 
 impl<'a> Averaging<'a> {
-    pub fn new(forces: dsst::Forces<'a>, steps: Steps<7>, given: Kind, wanted: Kind) -> Self { Self { forces, steps, equations: None, given, wanted } }
+    pub fn new(forces: dsst::Forces<'a>, steps: Steps<7>, given: Kind, wanted: Kind) -> Self { Self { forces, steps, equations: Shared::default(), given, wanted } }
 }
 
 impl<'a> Integrated<'a, Averaging<'a>> {
@@ -29,17 +38,82 @@ const ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
 impl<'a> Dynamics<'a> for Averaging<'a> {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
-    fn begins(&mut self, from: &State) { if let Some(first) = from.orbit().and_then(Orbit::of) { made(&mut self.equations, self.forces, from.date, &first, from.mass); } }
+    fn begins(&mut self, from: &State) {
+        let Some(first) = from.orbit().and_then(Orbit::of) else { return };
+        let mut equations = taken(&self.equations);
+        made(&mut equations, self.forces, from.date, &first, from.mass);
+        put(&self.equations, equations);
+    }
+
+    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {
+        let parameters = wanted.forces()?;
+        Ok(Box::new(Averagely { name: wanted.name.as_str().into(), names: wanted.names(), parameters, osculating: self.wanted == Kind::Osculating, forces: self.forces, equations: self.equations.clone(), terms: None, reference: None }))
+    }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
         let about = Some((ELEMENTS, self.forces.mu));
         let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned, beside: [&[f64]; 2]| state(common, about, date, y, slope, turned, beside);
         let osculating = [self.given, self.wanted].map(|k| k == Kind::Osculating);
-        let way = Way { forces: self.forces, averaged: &mut self.equations, from: from.date, target, steps: &self.steps, osculating, keep };
-        let (t, last, all, landed) = with_equations(common, about, &from, |freight| travel(way, from.orbit().ok_or(Error::Path)?, from.mass, freight, &see, handler, watch))?;
+        let mut equations = taken(&self.equations);
+        let gone = with_equations(common, about, &from, |freight, parameters| {
+            if parameters.is_some_and(|p| !self.forces.have_derivatives(p)) { return Err(Failure::NoDerivatives.into()); }
+            let way = Way { forces: self.forces, averaged: &mut equations, from: from.date, target, steps: &self.steps, osculating, keep, parameters };
+            travel(way, from.orbit().ok_or(Error::Path)?, from.mass, freight, &see, handler, watch)
+        });
+        put(&self.equations, equations);
+        let (t, last, all, landed) = gone?;
         Ok((last, all.map(|(r, short)| Kept::new(from.date, t, target, about, r, short).with(landed))))
     }
 
     fn arrived(&mut self) { self.given = self.wanted; }
+}
+
+/// The matrices of mean elements, with those of the short-period terms added if states are osculating (`DSSTHarvester`).
+struct Averagely<'a> { name: Arc<str>, names: Vec<String>, parameters: Vec<Parameter>, osculating: bool, forces: dsst::Forces<'a>, equations: Shared<'a>, terms: Option<ChangingTerms<'a>>, reference: Option<Partials> }
+
+impl Averagely<'_> {
+    fn mean(state: &State) -> Result<dsst::State, Error> { Ok(state.orbit().and_then(Orbit::of).ok_or(Error::Path)?.state(state.mass)) }
+}
+
+impl Harvester for Averagely<'_> {
+    fn name(&self) -> &str { &self.name }
+    fn names(&self) -> Vec<String> { self.names.clone() }
+
+    fn renew(&mut self, mean: &State) -> Result<(), Error> {
+        if !self.osculating { return Ok(()); }
+        let here = Self::mean(mean)?;
+        let mut equations = self.equations.lock().unwrap_or_else(|e| e.into_inner());
+        // before the first propagation nothing is decided yet, and this does not do it
+        let mut own = None;
+        let equations = match equations.as_mut() { Some(known) => known, None => made(&mut own, self.forces, mean.date, &mean.orbit().and_then(Orbit::of).ok_or(Error::Path)?, mean.mass) };
+        if !equations.restart(mean.date, &here, true) { return Err(Error::Model(mean.date)); }
+        self.terms = Some(equations.changing_terms(mean.date, &here, &self.parameters));
+        Ok(())
+    }
+
+    fn refer_to(&mut self, mean: &State) -> Result<(), Error> {
+        let here = Self::mean(mean)?;
+        let new = match &self.terms { Some(terms) => terms.partials(mean.date, &here), None => Partials::nothing(self.parameters.len(), 0.0) };
+        if new.elements[0][0].is_nan() { return Err(Error::Model(mean.date)); }
+        self.reference = Some(new);
+        Ok(())
+    }
+
+    /// As in Orekit the sum of both, though the terms change with the mean elements at their date and not with those at the start.
+    fn matrix(&self, state: &State) -> Result<Option<Matrix6>, Error> {
+        let Some(mut all) = matrices::stored(state, &self.name)? else { return if self.osculating { Err(Error::Numbers((*self.name).into())) } else { Ok(None) } };
+        if let (true, Some(own)) = (self.osculating, &self.reference) { for (s, t) in all.as_flattened_mut().iter_mut().zip(own.elements.as_flattened()) { *s += t; } }
+        Ok(Some(all))
+    }
+
+    fn columns(&self, state: &State) -> Result<Option<Vec<[f64; 6]>>, Error> {
+        if self.names.is_empty() { return Ok(None); }
+        let mut all: Vec<[f64; 6]> = self.names.iter().map(|name| matrices::column(state, name)).collect::<Result<_, _>>()?;
+        if self.osculating {
+            let own = self.reference.as_ref().ok_or(Error::NoState)?;
+            for (s, t) in all.as_flattened_mut().iter_mut().zip(own.parameters.as_flattened()) { *s += t; }
+        }
+        Ok(Some(all))
+    }
 }

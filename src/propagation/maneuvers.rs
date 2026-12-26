@@ -43,9 +43,9 @@ pub struct Burn {
     /// Rate of change of the mass (kg/s), not positive.
     flow: f64,
     /// If it is not that of the laws that guide the satellite.
-    pub(super) attitude: Option<Attitude>,
+    pub(crate) attitude: Option<Attitude>,
     /// See [`Self::in_own_attitude`].
-    pub(super) own: bool,
+    pub(crate) own: bool,
 }
 
 impl Burn {

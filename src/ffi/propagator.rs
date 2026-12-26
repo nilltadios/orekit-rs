@@ -25,11 +25,12 @@ use crate::tle::Sgp4;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::slice;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// What happened. Handlers write to it too.
+/// What happened. Handlers write to it too. What is computed for each state and has a lower number than the second one says nothing when it begins.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<i64>>>);
+struct Log(Arc<Mutex<Vec<i64>>>, Arc<AtomicI64>);
 
 impl Log {
     fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
@@ -47,7 +48,12 @@ impl Log {
             self.numbers(values);
         }
     }
-    fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().iter().map(|e| e.name())) { self.put(name.bytes().map(i64::from)); } }
+    /// What a harvester reads in a state.
+    fn matrices(&self, harvester: &dyn Harvester, state: &State) {
+        match harvester.matrix(state) { Ok(Some(m)) => { self.mark(1); self.numbers(m.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
+        match harvester.columns(state) { Ok(Some(c)) => { self.mark(c.len() as i64); self.numbers(c.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
+    }
+    fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().into_iter().map(|e| e.0)) { self.put(name.bytes().map(i64::from)); } }
     fn state(&self, s: &State) {
         self.date(s.date);
         match &s.path {
@@ -133,7 +139,7 @@ struct Extra { log: Log, k: i64, what: i64, name: String, need: String, x: f64, 
 
 impl Provider for Extra {
     fn name(&self) -> &str { &self.name }
-    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { self.log.mark(8000 + self.k); self.log.state(initial); self.log.date(target); Ok(()) }
+    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { if self.k < self.log.1.load(Ordering::Relaxed) { return Ok(()); } self.log.mark(8000 + self.k); self.log.state(initial); self.log.date(target); Ok(()) }
     fn waits(&self, s: &State) -> bool { match self.what { 1 => s.data.get(&self.need).is_none(), 4 => s.date <= self.from, _ => false } }
     fn numbers(&self, s: &State) -> Result<Vec<f64>, Error> {
         Ok(match self.what {
@@ -425,7 +431,18 @@ impl<'a> Orders<'a> {
         let [name, need] = [self.name()?, self.name()?];
         Some(Rated { log: log.clone(), k, what, name, need, count: self.size()?, x: self.c.double()?, from: self.c.date()? })
     }
-    fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
+    fn wanted(&mut self) -> Option<Wanted> {
+        let name = self.name()?;
+        let first = if self.c.flag()? { let mut m = [[0.0; 6]; 6]; for row in &mut m { *row = self.six()?; } Some(m) } else { None };
+        let columns = (0..self.c.int()?).map(|_| {
+            let name = self.name()?;
+            let (kind, k) = (self.c.int()?, i32::try_from(self.c.int()?).ok()?);
+            let by = match kind { 0 => By::Force(super::partials::parameter(k)?), 1 => By::Force(super::free::parameter(k)?), _ => By::Model(k as usize) };
+            Some(Column { name, by, first: if self.c.flag()? { Some(self.six()?) } else { None } })
+        }).collect::<Option<_>>()?;
+        Some(Wanted { name, first, columns })
+    }
+    fn name(&mut self) -> Option<String> { String::from_utf16(&self.c.list(|c| u16::try_from(c.int()?).ok())?).ok() }
 
     fn change(&mut self) -> Option<Change> {
         Some(match self.c.int()? {
@@ -440,6 +457,8 @@ impl<'a> Orders<'a> {
     fn run(&mut self, log: &Log) -> Option<()> {
         let mut p = match self.propagator()? { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
         let (mut latest, mut extras) = (None, 0);
+        let mut harvesters: Vec<Box<dyn Harvester + 'a>> = Vec::new();
+        let mut ways: Vec<Box<dyn Bounded<'a> + 'a>> = Vec::new();
         let mut company = Company { log: log.clone(), ..Company::default() };
         while !self.c.at_end() {
             let order = self.c.int()?;
@@ -462,10 +481,39 @@ impl<'a> Orders<'a> {
                         None => log.mark(-1),
                     }
                 }
+                // the same, but the propagator goes on
+                17 => match p.ephemeris() {
+                    Some(bounded) => {
+                        for date in bounded.span() { log.date(date); }
+                        ways.push(bounded);
+                    }
+                    None => log.mark(-1),
+                },
+                // all of these one after the other take its place
+                18 => match Analytical::joined(self.world, std::mem::take(&mut ways)) { Ok(all) => { log.mark(1); log.1.store(extras, Ordering::Relaxed); p = Box::new(all); } Err(_) => log.mark(-1) },
                 // something more for each state from now on, or less
                 12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); log.names(&*p); }
                 // the same for what is integrated
                 14 => { let new = self.equations(log, extras)?; extras += 1; log.mark(if p.integrate(Arc::new(new)).is_ok() { 1 } else { -1 }); log.names(&*p); }
+                // matrices from now on
+                15 => match p.matrices(self.wanted()?) {
+                    Ok(h) => {
+                        log.mark(1);
+                        for name in h.names() { log.put(name.encode_utf16().map(i64::from)); }
+                        harvesters.push(h);
+                    }
+                    Err(_) => log.mark(-1),
+                },
+                // reads all of them in the latest state, perhaps with that as their reference
+                16 => {
+                    let how = self.c.int()?;
+                    let Some(state) = &latest else { continue };
+                    for h in &mut harvesters {
+                        if how > 1 { log.mark(if h.renew(state).is_ok() { 1 } else { -1 }); }
+                        if how > 0 { log.mark(if h.refer_to(state).is_ok() { 1 } else { -1 }); }
+                        log.matrices(&**h, state);
+                    }
+                }
                 13 => p.withdraw(&self.name()?),
                 // keeps the way for that
                 9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); latest = log.result(r).or(latest); }

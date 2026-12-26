@@ -81,7 +81,7 @@ impl<'a> Free<'a> {
     }
 
     /// Whether Orekit's derivatives are known here; `whole` if it finds attitudes with their rates.
-    fn differentiable(&self, whole: bool) -> bool {
+    pub(super) fn differentiable(&self, whole: bool) -> bool {
         let forces = || self.others.more.iter().flat_map(|m| &m.forces);
         let known = |law: &Attitude| self.others.seen.is_none_or(|seen| seen.differentiable(law));
         // at the edge of a shadow too it takes the rates of the satellite's own attitude, and those of the point below from five positions, since the state has no acceleration

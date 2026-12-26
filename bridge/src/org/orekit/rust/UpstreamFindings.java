@@ -4883,6 +4883,66 @@ public final class UpstreamFindings {
         System.out.printf("NEW-14 %d of %d propagations with DSST end with a step back, whose short-period terms hold in the ephemeris for the step before it: positions there change by up to %.3g m (in %.0f s)%n", found, tried - 1, worst, span);
     }
 
+    /** Numbers integrated beside the motion, and matrices, in ephemerides of propagations. */
+    static void numbersInEphemerides() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        java.util.function.Supplier<NumericalPropagator> made = () -> {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1000, 1e-6, 1e-6));
+            p.setInitialState(new SpacecraftState(orbit).addAdditionalData("seconds", 0.0));
+            p.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.AdditionalDerivativesProvider() {
+                @Override public String getName() { return "seconds"; }
+                @Override public int getDimension() { return 1; }
+                @Override public org.orekit.propagation.integration.CombinedDerivatives combinedDerivatives(SpacecraftState s) { return new org.orekit.propagation.integration.CombinedDerivatives(new double[] {1}, null); }
+            });
+            p.addAdditionalDataProvider(new org.orekit.propagation.AdditionalDataProvider<double[]>() {
+                @Override public String getName() { return "twice"; }
+                @Override public boolean yields(SpacecraftState s) { return !s.hasAdditionalData("seconds"); }
+                @Override public double[] getAdditionalData(SpacecraftState s) { return new double[] {2 * s.getAdditionalState("seconds")[0]}; }
+            });
+            return p;
+        };
+        var p = made.get();
+        var record = p.getEphemerisGenerator();
+        double direct = p.propagate(start.shiftedBy(100)).getAdditionalState("twice")[0];
+        var stored = record.getGeneratedEphemeris().propagate(start.shiftedBy(100));
+        System.out.printf("NEW-15 twice the seconds since the start, computed from integrated seconds: %.0f from a propagation, %.0f from its ephemeris, whose seconds are %.0f%n", direct,
+            stored.getAdditionalState("twice")[0], stored.getAdditionalState("seconds")[0]);
+
+        var q = made.get();
+        var harvester = q.setupMatricesComputation("stm", null, null);
+        var whole = q.getEphemerisGenerator();
+        q.propagate(start.shiftedBy(1000));
+        var alone = whole.getGeneratedEphemeris();
+        var joined = new AggregateBoundedPropagator(List.of(alone));
+        SpacecraftState one = alone.propagate(start.shiftedBy(1000)), other = joined.propagate(start.shiftedBy(1000));
+        System.out.printf("NEW-16 after 1000 s an ephemeris gives %.0f integrated seconds and a state transition matrix of norm %.3g, an aggregate of this ephemeris alone %.0f and %.3g%n", one.getAdditionalState("seconds")[0],
+            harvester.getStateTransitionMatrix(one).getFrobeniusNorm(), other.getAdditionalState("seconds")[0], harvester.getStateTransitionMatrix(other).getFrobeniusNorm());
+    }
+
+    /** Matrices that are asked for anew after they were cleared. */
+    static void clearedMatrices() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new CartesianOrbit(new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        double[] norms = new double[2];
+        for (int k = 0; k < 2; k++) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1000, 1e-6, 1e-6));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.setInitialState(new SpacecraftState(orbit));
+            p.setResetAtEnd(false);
+            p.getAllForceModels().forEach(f -> f.getParametersDrivers().forEach(d -> d.setSelected(true)));
+            var h = p.setupMatricesComputation("stm", null, null);
+            if (k == 1) {
+                p.propagate(start.shiftedBy(100));
+                p.clearMatricesComputation();
+                p.setInitialState(new SpacecraftState(orbit));
+                h = p.setupMatricesComputation("stm", null, null);
+            }
+            norms[k] = h.getParametersJacobian(p.propagate(start.shiftedBy(1000))).getFrobeniusNorm();
+        }
+        System.out.printf("NEW-17 column for the central attraction after 1000 s: norm %.6g from new matrices, %.6g from matrices that were cleared and asked for again%n", norms[0], norms[1]);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4998,6 +5058,8 @@ public final class UpstreamFindings {
         clockOfASatellite();
         geodeticTrajectories();
         segmentWithoutData();
+        numbersInEphemerides();
+        clearedMatrices();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

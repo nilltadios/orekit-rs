@@ -1487,6 +1487,17 @@ later propagations do not change an ephemeris of the port.
 makes up for that with a step against the direction, and Orekit, which puts the short-period terms of a step where its two dates say, gives those of this one to the whole step before. They come from points less than
 a nanosecond apart. This happened in 30 of 1000 propagations over random times; positions of a low satellite in the ephemeris moved by up to 800 m against those that handlers had seen. The port copies this.
 
+**NEW-15. What is computed from integrated numbers is wrong in an ephemeris.** `IntegratedEphemeris.updateAdditionalData` lets the providers of additional data compute first and adds the numbers that were integrated beside the
+motion last. Its own initial state has these numbers, so from its first propagation on they count as numbers that nothing manages and keep the values of its first date while the providers compute. With integrated seconds since the
+start and a provider that gives twice as many, the propagation ends after 100 s with 200, and its ephemeris gives 0 there, next to 100 integrated seconds. The port copies this.
+
+**NEW-16. An aggregate of ephemerides gives the integrated numbers of its first date for all dates.** `AggregateBoundedPropagator` takes the initial state of its first part as its own. All additional data in that count as numbers that
+nothing manages, and replace those that the parts give for a date. So 1000 s after the start an aggregate of a single ephemeris gives 0 integrated seconds instead of 1000, and the state transition matrix of the start. The port copies this.
+
+**NEW-17. Columns for parameters stand nearly still after matrices were cleared.** `clearMatricesComputation` followed by `setupMatricesComputation` makes a new generator for the state transition matrix, but the generators of
+the columns that are there already are found by their names and still hear of partial derivatives only from the old one, which is gone. The contribution of the parameter then stays that of the last evaluation before. For the central attraction, 1000 s after the start the norm of the
+column is 1.6e-9 instead of 1.1e-8. The port cannot clear matrices.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

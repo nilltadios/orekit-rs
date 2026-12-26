@@ -38,6 +38,7 @@ mod glonass;
 mod integrated;
 mod joined;
 mod kept;
+mod matrices;
 mod mean;
 mod provided;
 mod state;
@@ -50,6 +51,7 @@ pub use glonass::FromMessage;
 pub use integrated::{Arrived, Coasting, Dynamics, Integrated, Leg, Numerical};
 pub use joined::{Adapted, Effect, Joined};
 pub use kept::{Kept, Limited, Listed};
+pub use matrices::{By, Column, Harvester, Wanted};
 pub use mean::Averaging;
 pub use provided::{Computed, Provided, Provider};
 pub use state::{Numbers, Path, State};
@@ -102,8 +104,10 @@ pub trait Propagator<'a>: Send {
     fn withdraw(&mut self, name: &str);
     /// Integrates more numbers beside the motion from now on, under a name that is not used yet. Only propagators that integrate can do that, and as in Orekit they never stop.
     fn integrate(&mut self, _new: Arc<dyn Equations + 'a>) -> Result<(), Error> { Err(Error::Equations) }
-    /// What it integrates beside the motion, in the order in which that came.
-    fn integrated(&self) -> &[Arc<dyn Equations + 'a>] { &[] }
+    /// What it integrates beside the motion, in the order in which that came: the names, and how many numbers each has.
+    fn integrated(&self) -> Vec<(&str, usize)> { Vec::new() }
+    /// Computes matrices from now on, which states have under their names, and gives what reads them there. Asked again it computes others beside the former ones, as Orekit does.
+    fn matrices(&mut self, _wanted: Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Err(Error::Matrices) }
     /// Goes from one date to another, forward or backward, with company, and gives the state at the end.
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error>;
     /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does; the initial state and the start stay. Only propagators by formula can do that.
@@ -161,6 +165,8 @@ pub enum Error {
     Change,
     /// Only a propagator that integrates can integrate more numbers.
     Equations,
+    /// This propagator has no matrices.
+    Matrices,
     /// The state lacks some of the numbers with this name, or their equations gave too few or too many rates.
     Numbers(String),
     /// More numbers beside the motion than the 240 that there is room for.
@@ -195,6 +201,7 @@ impl fmt::Display for Error {
             Self::Name(name) => write!(f, "name \"{name}\" is already used for an additional state"),
             Self::Change => write!(f, "the states of an integration cannot be changed on the way"),
             Self::Equations => write!(f, "only a propagator that integrates can integrate more numbers"),
+            Self::Matrices => write!(f, "this propagator has no state transition matrices"),
             Self::Numbers(name) => write!(f, "wrong count of the numbers \"{name}\" or of their rates"),
             Self::TooMany(count) => write!(f, "{count} numbers beside the motion are too many"),
             Self::Integration(why) => write!(f, "the integration failed: {why:?}"),

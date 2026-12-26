@@ -1,8 +1,8 @@
 //! Mean elements on their way with a handler of steps, as Orekit shows them (`DSSTPropagator`).
 use super::course::Course;
 use super::osculating::{converted, Slots, Terms, SEARCH};
-use super::{Auxiliary, Averaged, Forces, Motion, Orbit, State};
-use crate::propagation::{observed::{carry, Freight, Landed, Pace, Turned}, Recording, Steps};
+use super::{Auxiliary, Averaged, Forces, Motion, Orbit, Partials, State};
+use crate::propagation::{observed::{carry, Freight, Landed, Pace, Turned}, Parameter, Recording, Steps};
 use crate::propagator::{self, Error, StepHandler, Watch};
 use crate::time::Epoch;
 use std::cell::RefCell;
@@ -12,7 +12,9 @@ use std::rc::Rc;
 pub(crate) struct Way<'x, 'a> { pub forces: Forces<'a>, pub averaged: &'x mut Option<Averaged<'a>>, pub from: Epoch, pub target: Epoch, pub steps: &'x Steps<7>,
     /// Whether the orbit at the start is osculating, and whether the states on the way are.
     pub osculating: [bool; 2],
-    pub keep: bool }
+    pub keep: bool,
+    /// Those of matrices beside the elements, if there are any.
+    pub parameters: Option<&'x [Parameter]> }
 
 /// Makes a state of a date and elements of the wanted kind, the rates of the mean ones, and what is integrated beside them with its rates.
 pub(crate) type Seen<'x> = dyn Fn(Epoch, &State, &State, Turned, [&[f64]; 2]) -> Result<propagator::State, Error> + 'x;
@@ -26,7 +28,7 @@ pub(crate) fn made<'p, 'a>(place: &'p mut Option<Averaged<'a>>, forces: Forces<'
 }
 
 pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, freight: Option<Freight>, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>) -> Result<Gone<'a>, Error> {
-    let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep } = way;
+    let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep, parameters } = way;
     let (end, nothing) = (target.since(from), || Error::Model(from));
     let mut mean = Orbit::of(orbit).ok_or_else(nothing)?;
     let averaged = made(place, forces, from, &mean, mass);
@@ -51,6 +53,7 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let done = {
         let mut course = Course::<7>::new(&mut motion, None, None, end >= 0.0);
         course.recording = keep.then(Recording::default);
+        course.flow = parameters.map(|p| (p, Partials::nothing(p.len(), 0.0)));
         let show = |t: f64, y: &State, slope: &State, turned: Turned, beside: [&[f64]; 2]| {
             let date = from.shifted(t);
             // there must be a mean orbit too, also where a search goes far beyond a short step
