@@ -62,7 +62,8 @@ mod tests {
     fn names_give_the_numbers() {
         let mut all = Drivers::new();
         let ids: Vec<usize> = ["b", "a", "b", "c"].iter().map(|name| all.insert(Driver::of(name, 1.0, 2.0, Driver::FREE))).collect();
-        all.set(ids[0], 5.0);
+        // of those with the same name, the last one gives the value
+        all.set(ids[2], 5.0);
         for id in [ids[0], ids[1]] { all.select(id, true); }
         all.set_reference_date(ids[3], Some(Epoch::J2000));
         let start = Epoch::J2000.shifted(60.0);
