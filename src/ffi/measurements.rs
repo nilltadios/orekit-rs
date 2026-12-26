@@ -15,7 +15,7 @@ use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
 use crate::ground::Station;
 use crate::measurements::{after_steps, is_above, is_close, measure_corrected, measure_corrected_with_parameters, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
-use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Dipoles, Kind, Link, Observer, OneWay, Satellite, WindUp, ZenithSpan, PARAMETERS};
+use crate::measurements::{measure_link_with_derivatives, measure_with_derivatives, wind_up, Antenna, ByNumber, Clock, Correction, Corrections, Dipoles, Kind, Link, Now, Observer, OneWay, Satellite, Terms, WindUp, ZenithSpan, PARAMETERS};
 use crate::time::{Epoch, TimeOffset};
 use crate::troposphere::ZenithDelay;
 use std::collections::hash_map::{Entry, HashMap};
@@ -174,11 +174,11 @@ pub(super) fn some<T>(all: &[T], [first, count]: [u32; 2]) -> &[T] { all.get(fir
 /// [`one_way`] has as 0 to 2, measured by the satellite. Kinds 4 to 8 have a `second` station; `signal` is the frequency for 8, else wavelength and ambiguity.
 /// `clocks` are those of the satellite and both stations, `offsets` how far the stations are from their places to the east, to the north and up (m). Derivatives are wanted for
 /// those of the parameters whose bits are set in `chosen`. `moves` has for each station the number of the first [`Move`] and how many there are, or -1 for one that is rounded as Orekit's `GroundStation`.
-/// `shifts` are how the Earth is turned for each of them, which does not matter for those.
+/// `shifts` are how the Earth is turned for each of them, which does not matter for those. `named` are stations and satellites whose clocks, offsets and shifts count instead of these where they are not null.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Measurement { kind: i32, two_way: i32, pub(super) date: Epoch, state_date: Epoch, state: [f64; 9], station: [f64; 3], near: f64, axes: [f64; 4], second: [f64; 3], signal: [f64; 2],
-    pub(super) clocks: [Clock; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2], moves: [[i32; 2]; 2], shifts: [EarthShift; 2] }
+    clocks: [Terms; 3], offsets: [[f64; 3]; 2], chosen: u64, pub(super) effects: [u32; 2], moves: [[i32; 2]; 2], shifts: [EarthShift; 2], named: [*const Now; 3] }
 
 /// 0 range, 1 range rate, 2 phase.
 fn one_way(kind: i32, [wavelength, ambiguity]: [f64; 2]) -> Option<OneWay> {
@@ -193,18 +193,25 @@ fn observer<'a>(earth: Ellipsoid, [latitude, longitude, altitude]: [f64; 3], all
     if moves[1] < 0 { station } else { station.moved_by(some(all, moves.map(|m| m as u32))).on_shifted_earth(shift) }
 }
 
-fn satellite(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock) -> Satellite {
+fn satellite<'a>(date: Epoch, s: &[f64; 9], mu: f64, clock: Clock<'a>) -> Satellite<'a> {
     let part = |j: usize| Vector3::new(s[j], s[j + 1], s[j + 2]);
     Satellite { date, position: part(0), velocity: part(3), acceleration: part(6), mu, clock, elements: None }
 }
 
 impl Measurement {
+    fn named<'a>(&self, i: usize) -> Option<&'a Now> { unsafe { self.named[i].as_ref() } }
+    /// The station `i` with what it has besides its place, 1 or 2.
+    fn equipped<'a>(&self, i: usize, station: Observer<'a>) -> Observer<'a> {
+        self.named(i).map_or_else(|| station.with_offset(vector(self.offsets[i - 1])).with_clock(self.clocks[i].into()), |now| now.at(station))
+    }
+    /// That of the satellite (0) or of one of the stations. Those with names must still be there.
+    pub(super) fn clock<'a>(&self, i: usize) -> Clock<'a> { self.named(i).map_or(self.clocks[i].into(), Now::clock) }
     /// The same with the first angle within half a turn of another one.
     pub(super) fn near(self, near: f64) -> Self { Self { near, ..self } }
     pub(super) fn two_way(&self) -> bool { self.two_way != 0 }
     pub(super) fn kind<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Option<Kind<'a>> {
         let (two_way, near, q) = (self.two_way != 0, self.near, self.axes);
-        let second = || observer(earth, self.second, all, self.moves[1], self.shifts[1]).with_offset(vector(self.offsets[1])).with_clock(self.clocks[2]);
+        let second = || self.equipped(2, observer(earth, self.second, all, self.moves[1], self.shifts[1]));
         Some(match self.kind {
             0 => Kind::Range { two_way }, 1 => Kind::RangeRate { two_way }, 2 => Kind::AzimuthElevation { near },
             3 => Kind::RaDec { near, axes: Rotation::new(q[0], q[1], q[2], q[3]) },
@@ -218,8 +225,8 @@ impl Measurement {
         })
     }
     /// The satellite with its state, but with the clock of the station.
-    pub(super) fn sender(&self, mu: f64) -> Satellite { satellite(self.state_date, &self.state, mu, self.clocks[1]) }
-    pub(super) fn observer<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Observer<'a> { observer(earth, self.station, all, self.moves[0], self.shifts[0]).with_offset(vector(self.offsets[0])).with_clock(self.clocks[1]) }
+    pub(super) fn sender<'a>(&self, mu: f64) -> Satellite<'a> { satellite(self.state_date, &self.state, mu, self.clock(1)) }
+    pub(super) fn observer<'a>(&self, earth: Ellipsoid, all: &'a [Displacement<'a>]) -> Observer<'a> { self.equipped(1, observer(earth, self.station, all, self.moves[0], self.shifts[0])) }
 }
 
 /// The values of `n` measurements, two numbers each, which are not numbers where Orekit finds no orbit. Or in `partials`, each
@@ -237,7 +244,7 @@ pub unsafe extern "C" fn orekit_rs_measure(ctx: &Context, radius: f64, flattenin
         let m = unsafe { &*items.add(i) };
         let earth = Ellipsoid { radius, flattening };
         let Some(kind) = m.kind(earth, &all.moves) else { return 1 };
-        let (observer, satellite, corrections) = (m.observer(earth, &all.moves), satellite(m.state_date, &m.state, mu, m.clocks[0]), Corrections { all: some(&all.corrections, m.effects), others: &[] });
+        let (observer, satellite, corrections) = (m.observer(earth, &all.moves), satellite(m.state_date, &m.state, mu, m.clock(0)), Corrections { all: some(&all.corrections, m.effects), others: &[] });
         if partials.is_null() {
             unsafe { *out.add(i) = measure_corrected(kind, &ctx.earth, &observer, &satellite, m.date, corrections).unwrap_or([f64::NAN; 2]) };
         } else {
@@ -255,7 +262,7 @@ unsafe fn by_number(all: Option<&ByNumber>, out: *mut f64, count: usize) {
     if count == 0 { return; }
     let out = unsafe { slice::from_raw_parts_mut(out, count) };
     out.fill(if all.is_some() { 0.0 } else { f64::NAN });
-    for &(i, d) in all.into_iter().flatten() { if let Some(x) = out.get_mut(i) { *x = d; } }
+    for &(i, d) in all.into_iter().flatten() { if let Some(x) = out.get_mut(i) { *x = d[0]; } }
 }
 
 /// Which of `n` measurements to keep: those whose satellite is not below the elevation `threshold` (rad) if `limits` is null, or else those whose `observed`
@@ -272,7 +279,7 @@ pub unsafe extern "C" fn orekit_rs_filter_measurements(ctx: &Context, radius: f6
         let m = unsafe { &*items.add(i) };
         let earth = Ellipsoid { radius, flattening };
         let Some(kind) = m.kind(earth, &all.moves) else { return 1 };
-        let satellite = satellite(m.state_date, &m.state, mu, m.clocks[0]);
+        let satellite = satellite(m.state_date, &m.state, mu, m.clock(0));
         let kept = if limits.is_null() { Some(is_above(threshold, &ctx.earth, &Station::new(&earth, m.station[0], m.station[1], m.station[2]), &[satellite])) }
             else { is_close(unsafe { *observed.add(i) }, unsafe { *limits.add(i) }, kind, &ctx.earth, &m.observer(earth, &all.moves), &satellite, m.date) };
         unsafe { *keep.add(i) = kept.map_or(-1, i32::from) };
@@ -287,7 +294,7 @@ fn extended<const N: usize, const M: usize>(row: [f64; N]) -> [f64; M] { std::ar
 /// `chosen` tells for which of the three terms of each clock and the ambiguity derivatives are wanted.
 /// `way` is 0 for a signal of the other one, 1 for one that the other one returns (ranges only), 2 for one of a satellite on a known orbit.
 #[repr(C)]
-pub struct Between { kind: i32, way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2], signal: [f64; 2], clocks: [Clock; 2], chosen: u64, effects: [u32; 2] }
+pub struct Between { kind: i32, way: i32, date: Epoch, state_dates: [Epoch; 2], states: [[f64; 9]; 2], signal: [f64; 2], clocks: [Terms; 2], chosen: u64, effects: [u32; 2] }
 
 /// The values of `n` measurements between satellites, which are not numbers where Orekit finds no orbit. Or in `partials`, each value followed by its derivatives with
 /// respect to the position and velocity of both satellites, zero for one on a known orbit, and the seven parameters. With `partials`,
@@ -305,7 +312,7 @@ pub unsafe extern "C" fn orekit_rs_measure_links(ctx: &Context, radius: f64, fla
         let m = unsafe { &*items.add(i) };
         let Some(kind) = one_way(m.kind, m.signal) else { return 1 };
         let corrections = some(&all.corrections, m.effects);
-        let [local, remote] = [0, 1].map(|k| satellite(m.state_dates[k], &m.states[k], mu, m.clocks[k]));
+        let [local, remote] = [0, 1].map(|k| satellite(m.state_dates[k], &m.states[k], mu, m.clocks[k].into()));
         if m.way == 2 {
             let sender = |d: Epoch| remote.after(d.since(remote.date));
             if partials.is_null() {

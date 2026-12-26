@@ -28,7 +28,7 @@ public final class RustMeasurements {
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle WIND_UP = Native.bind("orekit_rs_wind_up", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle SHIFT = Native.bind("orekit_rs_shift_earth", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-    static final int SIZE = 608;
+    static final int SIZE = 632;
     private static final int LINK_SIZE = 312, TURN_SIZE = 296, EFFECT_SIZE = 272, SPAN_SIZE = 32 + RustDelayModels.SIZE;
     /** How many numbers besides the state a measurement may depend on, and one between satellites. */
     static final int PARAMETERS = 28, LINK_PARAMETERS = 7;
@@ -232,8 +232,11 @@ public final class RustMeasurements {
      * @param chosen number of each parameter for which derivatives are wanted: 0 to 2 for the clock of the satellite, 3 to 5 for that of the station and 6 to 8 for its offset, 9 to 14 for the same of the second
      *     station, 15 for the ambiguity, 16 to 21 for the shift of the Earth of the station (offset and drift of the prime meridian, of the pole in x, in y), 22 to 27 for the same of the second station, which Orekit
      *     takes for the same ones because of their names; between satellites 0 to 5 for the clocks and 6 for the ambiguity
+     * @param named those from {@link RustNamed#participant} that take the place of clocks, offsets and shifts; empty for none
      */
-    public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, List<EarthShift> shifts, int... chosen) {
+    public record Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, List<EarthShift> shifts, List<MemorySegment> named, int... chosen) {
+        /** With numbers alone. */
+        public Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, List<EarthShift> shifts, int... chosen) { this(clocks, offsets, effects, moves, shifts, List.of(), chosen); }
         /** On an Earth whose orientation is known. */
         public Details(List<Clock> clocks, List<Vector3D> offsets, List<Effect> effects, List<List<Move>> moves, int... chosen) { this(clocks, offsets, effects, moves, List.of(), chosen); }
         /** With stations that nothing moves. */
@@ -340,6 +343,7 @@ public final class RustMeasurements {
             if (d != null) for (int k = 0; k < d.shifts.size(); k++) if (d.shifts.get(k) != null) d.shifts.get(k).write(arena, o.asSlice(416 + (long) EarthShift.SIZE * k, EarthShift.SIZE));
             if (d == null) continue;
             d.write(arena, o, 216);
+            for (int k = 0; k < d.named.size(); k++) o.set(ADDRESS, 608 + 8 * k, d.named.get(k));
             for (int k = 0; k < d.offsets.size(); k++) if (d.offsets.get(k) != null) MemorySegment.copy(d.offsets.get(k).toArray(), 0, o, JAVA_DOUBLE, 336 + 24 * k, 3);
             o.set(JAVA_LONG, 384, d.bits());
             o.set(JAVA_INT, 392, effects);

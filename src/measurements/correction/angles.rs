@@ -35,7 +35,7 @@ pub(super) fn parallactic_refraction(case: &Case, height: f64, index: f64, value
     let (state, observer) = (case.passage.satellite(case.satellite)?, case.observer);
     let (itrf, position) = (|date| case.earth.gcrf_to_itrf(date, None).rotation, state.by_elements().0);
     let altitude = observer.ellipsoid.geodetic(itrf(case.date).apply(position)).altitude;
-    let station = observer.at_date(case.earth, case.date).station.after(itrf(observer.clock.correct(case.date)));
+    let station = observer.at_date(case.earth, case.date).station.after(itrf(observer.clock.correct(case.date)?));
     let back = station.inverse();
     let place = back.rotation.compose(axes, Convention::FrameTransform).apply(back.offset);
     let sight = axes.apply(position) - place;
@@ -69,7 +69,7 @@ pub(super) fn aberration(case: &Case, barycenter: Vector3, near: f64, axes: Rota
 
 /// The same with derivatives for the place of the station. Orekit leaves out those for the state of the satellite, which hardly matter.
 pub(super) fn aberration_with_derivatives<const N: usize>(case: &Case, barycenter: Vector3, near: f64, axes: Rotation, chosen: u32, rows: &mut [Gradient<N>; 2]) {
-    let place = Place::new(case.observer, case.earth, Unknowns { first: 6, chosen }, 3, Some(std::array::from_fn(|k| WITHOUT_SHIFT + k)));
+    let place = Place::new(case.observer, case.earth, Unknowns::bits(6, chosen), 3, Some(std::array::from_fn(|k| WITHOUT_SHIFT + k)));
     let velocity = place.moving_seen_from(case.date, axes).1;
     let v: V<N> = (V::from(barycenter) - velocity).scale(number(1.0 / C));
     let seen = at_rest(rows.map(|r| number(r.v)), v, Timed::sin_cos, |a, b| a / b);

@@ -67,6 +67,7 @@ mod gnss;
 mod maneuvers;
 mod matrices;
 mod mean_events;
+mod named;
 mod names;
 mod measurements;
 mod gnss_attitudes;
@@ -96,7 +97,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 141;
+pub const ABI_VERSION: i32 = 142;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

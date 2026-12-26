@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of the one interface of all propagators, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of the one interface of all propagators, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -308,14 +308,14 @@ m=src/measurements.rs
 try Measurement src/geodetic.rs "(altitude + n * (g * g))" "(altitude + n * g * g)"
 try Measurement $m "count > 10 ||" "count > 1 ||"
 try Measurement $m "<= 2.0 * ulp(delay)" "<= 1e6 * ulp(delay)"
-try Measurement $m "one((observer.clock.offset(date) - satellite.clock.offset(emission) + date.since(emission)) * C)" "one((date.since(emission) + observer.clock.offset(date) - satellite.clock.offset(emission)) * C)"
+try Measurement $m "one((observer.clock.offset(date)? - satellite.clock.offset(emission)? + date.since(emission)) * C)" "one((date.since(emission) + observer.clock.offset(date)? - satellite.clock.offset(emission)?) * C)"
 try Measurement $m "let p = self.ellipsoid.geodetic(origin);" "let p = self.ellipsoid.geodetic(-self.base.offset);"
 try Measurement $m "(q - p).normalize().dot(w - v)) / 2.0)" "(receiver - p).normalize().dot(w - v)) / 2.0)"
 try Measurement $m "((down + up) + (out + start))" "(down + up + out + start)"
 try Measurement $m "let there = satellite.after(dt - up - out)?;" "let there = back.after(-up - out)?;"
 try Measurement $m "one((transit.since(start) + date.since(transit) + " "one((up + down + "
 try Measurement $m "emitter.at(earth, transit.shifted(-up))" "emitter.at(earth, transit)"
-try Measurement $m "one(later([observer, &second], date, sent, sent.shifted(time)))" "one(date.since(sent) + observer.clock.offset(date) - time - second.clock.offset(sent.shifted(time)))"
+try Measurement $m "one(later([observer, &second], date, sent, sent.shifted(time))?)" "one(date.since(sent) + observer.clock.offset(date)? - time - second.clock.offset(sent.shifted(time))?)"
 try Measurement $m "one(change * (-frequency / C))" "one(-change * frequency / C)"
 try Measurement $m "Some([wrap(sight.alpha(), near), sight.delta()])" "Some([wrap(sight.alpha(), 0.0), sight.delta()])"
 try Measurement $m "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?.normalize());" "let sight = axes.apply(signal.sight(date.shifted(-signal.first()?))?);"
@@ -333,7 +333,7 @@ try Measurement $f "(0..2).any" "(0..1).any"
 try Measurement $m "a: other + p.scale(-mu / (r2.sqrt() * r2))" "a: other + q.scale(-mu / (r2.sqrt() * r2))"
 try Measurement $m "let there = orbit.straight(dt - up - out);" "let there = back.straight(-up - out);"
 try Measurement $m "guess.since(date), false, |shift| receiver(guess.later(-shift))" "guess.since(date.fixed()), false, |shift| receiver(guess.later(-shift))"
-try Measurement $m "emitter.clock.offset(transit.later(-up).fixed())) * C" "emitter.clock.offset(transit.fixed())) * C"
+try Measurement $m "emitter.clock.offset(transit.later(-up).fixed())?) * C" "emitter.clock.offset(transit.fixed())?) * C"
 try Measurement src/measurements/links.rs "((up + down) / 2.0 * C, Traced" "(up * C / 2.0 + down * C / 2.0, Traced"
 try Measurement src/measurements/links.rs "Orbit::of(satellites[1], 6)" "Orbit::of(satellites[1], 0)"
 try Measurement src/measurements.rs "0.5 * dt * dt], [self.position, self.velocity, a]), V" "0.5 * dt * dt], [self.position, self.velocity, self.acceleration]), V"
@@ -347,7 +347,7 @@ try Measurement src/measurements/links.rs "|d| remote.position(d), |d|" "|d| Som
 try Measurement src/measurements/partials.rs "Signal { receiver: station.in_own_frame(date), ..signal }.from" "signal.from"
 m=src/measurements.rs
 try Measurement $m "T { (c * t + b) * t + a }" "T { c * t * t + (b * t + a) }"
-try Measurement $m "first.clock.offset(here)) - (there.since(sent)" "first.clock.offset(sent)) - (there.since(sent)"
+try Measurement $m "first.clock.offset(here)?) - (there.since(sent)" "first.clock.offset(sent)?) - (there.since(sent)"
 m=src/measurements.rs
 try Measurement $m "self.standing_at(self.origin + self.moved(earth, date, self.origin))" "self.standing_at(self.origin)"
 try Measurement $m "&self.ellipsoid, origin, date))" "&self.ellipsoid, origin, date.shifted(1.0)))"
@@ -358,7 +358,7 @@ try Measurement src/displacement/mod.rs "sum + d.at(earth, shift, shape, p, date
 m=src/measurements/partials.rs
 try Measurement $m "if self.observer.moves.is_none() { return self.origin; }" "return self.origin;"
 try Measurement $m "if self.observer.moves.is_none() { geodetic::position(ellipsoid, place) } else { origin }" "geodetic::position(ellipsoid, place)"
-try Measurement $m "date, swapped, Order" "date, chosen, Order"
+try Measurement $m "Unknowns::bits(6, swapped), Order" "Unknowns::bits(6, chosen), Order"
 try Measurement $m "row.d[9..21].rotate_left(6);" "row.d[9..21].rotate_left(0);"
 try Measurement $m "unknowns.number(order.ambiguity, ambiguity)" "number(ambiguity)"
 try Measurement $m "Triple(unknowns.three(i + 3, [x, y, z]))" "Triple(unknowns.three(i + 3, [y, x, z]))"
@@ -367,7 +367,7 @@ try Correction $m "(Kind::Phase { .. }, Self::Ionosphere(_, f, _)) => C / f" "(K
 try Correction $m "Kind::ArrivalTime { second: o } => [own(1.0), second(o, -1.0)]" "Kind::ArrivalTime { second: o } => [own(1.0), second(o, 1.0)]"
 try Correction $m "whole + slope" "slope"
 try Correction $m "if let Kind::TurnAroundRange { .. } = kind { whole" "if let Kind::ArrivalFrequency { .. } = kind { whole"
-try Correction $m "if let Kind::OneWay(_) = kind { continue; }" ""
+try Correction $m "if let Kind::OneWay(_) = kind {" "if false {"
 try Correction $m "difference([x, y, z][k], 10.0," "difference([x, y, z][k], 1.0,"
 try Correction $m "((x - (start + step)) + (x - start)) *" "((x - start) + (x - start)) *"
 try Correction $m "ellipsoid.geodetic(if dt == 0.0 { origin } else { self.origin(satellite.date) })" "ellipsoid.geodetic(origin)"
@@ -379,7 +379,7 @@ try Correction $m "zenith(spans, others, there.date)?" "zenith(spans, others, sa
 try Correction $m "zenith(spans, others, date)?" "zenith(spans, others, orbit.date.date)?"
 try Correction $m "rfind(|s| s.since <= date)" "find(|s| s.since <= date)"
 try Correction $m "collect(numbers, number, sign * change)" "collect(numbers, number, change)"
-try Correction $m "{ one.1 += change; }" "{ one.1 = change; }"
+try Correction $m "{ one.1[0] += change; }" "{ one.1[0] = change; }"
 try Correction $m "(second, rate(0.0, b))]" "(second, rate(a, b))]"
 try Correction $m "[(first, (one(now.v, a) / unit).d[0])" "[(first, a)"
 try Correction $m "if medium.has_unknowns() { orbit.by_attraction() } else { orbit }" "orbit"
@@ -387,7 +387,7 @@ try Correction $m "spans.iter().any(|s| s.found.is_some())" "spans.iter().all(|s
 try Correction $m "Arrival { utc: &self.earth.utc, date, point }" "Arrival { utc: &self.earth.utc, date: date.shifted(43200.0), point }"
 try Correction $m "source.needs_azimuth() { azimuth(local) }" "false { azimuth(local) }"
 try Correction $m "source.needs_azimuth() { Tracking::new(local).azimuth }" "false { Tracking::new(local).azimuth }"
-try Correction src/measurements/correction/links.rs "chosen >> 3 & 1" "chosen >> 3"
+try Correction src/measurements/correction/links.rs "unknowns.add(3, &mut value, 0.0 * change.v);" "for k in 3..6 { unknowns.add(k, &mut value, 0.0 * change.v); }"
 try Correction $m ".or(spans.first())" ""
 try Correction src/measurements/passage.rs "let there = given.after(self.steps[0])?;" "return given.after(self.steps[0] + self.steps[1]); let there = *given;"
 try Correction src/ellipsoid/lines.rs "solve(|k| climb(&at(k)), 0.0, 1.0, 1e-14, 1000).map(at)" "Some(at(0.5))"
@@ -409,7 +409,7 @@ m=src/measurements/correction/angles.rs
 try Correction $m "let turned = case.earth.gcrf_to_itrf(case.date, None).rotation;" "let turned = case.earth.gcrf_to_itrf(state.date, None).rotation;"
 try Correction $m "case.observer.known_at(case.earth, s.date)?.station" "case.observer.known_at(case.earth, case.date)?.station"
 try Correction $m "observer.at_date(case.earth, case.date).station.after" "observer.station.after"
-try Correction $m "itrf(observer.clock.correct(case.date))" "itrf(case.date)"
+try Correction $m "itrf(observer.clock.correct(case.date)?)" "itrf(case.date)"
 try Correction $m "quotient(direction.dot(v), slower + T::ONE) + T::ONE" "quotient(direction.dot(v), slower + slower) + T::ONE"
 try Correction $m "(V::from(barycenter) - velocity).scale" "(V::from(barycenter) - velocity - velocity).scale"
 m=src/measurements/correction/links.rs
@@ -459,9 +459,9 @@ try Estimation $m "const LATER: f64 = 10.0;" "const LATER: f64 = 9.0;"
 try Estimation $m "let orbit = Orbit::of(&satellite, 0).by_position();" "let orbit = Orbit::of(case.satellite, 0);"
 try Estimation src/measurements/correction.rs "values[1] += refraction.at(values[1])" "values[1] -= refraction.at(values[1])"
 m=src/estimation.rs
-try Estimation $m "clock: self.clock.changed(0, &now)" "clock: self.clock"
-try Estimation $m "sender.clock.changed(3, &now)" "sender.clock"
-try Estimation $m "21 => d[12]" "20 => d[12]"
+try Estimation $m "clock: self.clock.changed(0, now)" "clock: self.clock"
+try Estimation $m "sender.clock.changed(3, now)" "sender.clock"
+try Estimation src/measurements/correction/links.rs "i == first + AMBIGUITY {" "i == first + AMBIGUITY - 1 {"
 try Estimation $m "if value < least { least } else" ""
 try Estimation $m "if value > most { most } else" ""
 try Estimation $m "self.numbers.iter().find(|n| n.0 == other)" "self.numbers.first()"
@@ -470,7 +470,7 @@ try Estimation $m "{ emitter: emitter.changed(9, 22, now) },
         Kind::BistaticRangeRate" "{ emitter },
         Kind::BistaticRangeRate"
 try Estimation $m "if offset == self.offset { other } else { other.with_offset(offset) }" "other"
-try Estimation $m "Kind::Phase { wavelength, ambiguity: now(15, ambiguity) }" "kind"
+try Estimation $m "Kind::Phase { wavelength, ambiguity: now.of(AMBIGUITY, ambiguity) }" "kind"
 m=src/troposphere/delays.rs
 try Estimation src/troposphere/weather.rs "(-(dh * 2.26e-5) + 1.0).pow(5.225)" "(-(dh * 2.26e-5) + 1.0).pow(5.255)"
 try Estimation $m "((sine + 0.01) * lift(a)" "((sine + 0.02) * lift(a)"
@@ -1951,7 +1951,7 @@ m=src/time/interpolation.rs
 try Clocks $m "<= self.threshold;" "< self.threshold;"
 m=src/clocks.rs
 try Clocks $m "dt * (dt * self.acceleration + self.rate) + self.bias" "dt * dt * self.acceleration + dt * self.rate + self.bias"
-try Clocks $m "None if terms.len() < 2 => T::ZERO" "None if terms.is_empty() => T::ZERO"
+try Clocks $m "None if terms.len() < 2 => U::ZERO" "None if terms.is_empty() => U::ZERO"
 try Clocks $m "s.0 <= at.date" "s.0 < at.date"
 try Clocks $m "|a, b| a - b" "|a, b| b - a"
 try Clocks $m "Some([a.max(c), b.min(d)])" "Some([a.max(c), b.max(d)])"
@@ -2231,7 +2231,7 @@ try Measurement $m "ambiguity: 27 }" "ambiguity: 15 }"
 m=src/measurements/correction/atmosphere.rs
 try Correction $m "there.shift().map_or(back.rotation, |s| back.rotation.compose(s.spin(date).inverse().rotation, Convention::FrameTransform))" "back.rotation"
 try Correction $m "difference(shift[k], 10.0 * EarthShift::SCALE," "difference(shift[k], EarthShift::SCALE,"
-try Correction $m "if k % 2 == 0 { at.clamp(-PI, PI) } else { at }" "at"
+try Correction $m "s[k] = within(at, station.limits.shift[k])" "s[k] = at"
 try Correction $m "WITHOUT_SHIFT + first - 6)" "WITHOUT_SHIFT)"
 try Correction src/measurements/correction/angles.rs "Some(std::array::from_fn(|k| WITHOUT_SHIFT + k))" "None"
 try Estimation src/estimation.rs "o.found.iter().rposition(" "o.found.iter().position("
@@ -5214,8 +5214,8 @@ try SeveralEstimation src/estimation/unscented.rs "&transposed(difference), dot_
 try SeveralEstimation src/estimation/smoother.rs "if in_blocks { dot_in_blocks } else { dot_in_pieces }" "dot_in_blocks"
 m=src/estimation.rs
 try SeveralEstimation $m "if let Link::Range { .. } = kind { e.steps[0]" "{ e.steps[0]"
-try SeveralEstimation $m "local.parameters[0][15] = value.d[18];" ""
-try SeveralEstimation $m "else { kind }, clock.changed(3, &now))" "else { kind }, clock)"
+try SeveralEstimation $m "local.parameters[0].copy_from_slice(&value.d[12..]);" "local.parameters[0][..6].copy_from_slice(&value.d[12..18]);"
+try SeveralEstimation $m "else { kind }, clock.changed(3, now))" "else { kind }, clock)"
 unset CASES
 # coordinates and orbits with derivatives, their interpolation, places in frames, values that change at dates
 m=src/coordinates.rs
@@ -7381,4 +7381,103 @@ try FieldEnvironment $m "-d2 + radius * radius" "-d2 * (1.0 + 3e-16) + radius * 
 try FieldEnvironment $m "relative: 1.0e-14, absolute: 1.0e-6" "relative: 1.0e-13, absolute: 1.0e-4"
 try FieldEnvironment $m "if low.value() < 0.0 { T::ZERO }" "if low.value() < 1.0e12 { T::ZERO }"
 unset CASES
+# clocks whose terms are parameters, several thousand for the rare ones
+unset CASES
+CASES=3000
+m=src/clocks/named.rs
+try ClockParameters $m '1 => "-clock-drift"' '1 => "-clock-rate"'
+try ClockParameters $m 'format!("-clock-term-{term}")' 'format!("-clock-term-{}", term + 1)'
+try ClockParameters $m "1.0 / 1024.0" "1.0 / 1000.0"
+try ClockParameters $m '"a0", 0.0, SCALE, Driver::FREE' '"a0", 0.0, 1.0, Driver::FREE'
+try ClockParameters $m "SCALE, Driver::FREE).with(offset)" "SCALE, Driver::POSITIVE).with(offset)"
+try ClockParameters $m "found.filter(|_| self.varies)" "found"
+try ClockParameters $m "Clock::Constant(term(*id, false))" "Clock::Constant(term(*id, true))"
+try ClockParameters $m "if self.has_dates() && self.is_complete(at.date)" "if self.is_complete(at.date)"
+try ClockParameters $m "if self.has_dates() && self.is_complete(at.date)" "if self.has_dates()"
+try ClockParameters $m "Self::Polynomial { reference, .. } => reference.is_some()," "Self::Polynomial { .. } => true,"
+try ClockParameters $m "s.0 <= date)].last()" "s.0 < date)].last()"
+try ClockParameters $m "pair.iter().all(|c| c.is_complete(date))" "pair.iter().any(|c| c.is_complete(date))"
+try ClockParameters $m "reference.is_none() && terms.len() != 1" "reference.is_none() && terms.len() > 1"
+try ClockParameters $m "reference.unwrap_or(Epoch::J2000_TAI)" "reference.unwrap_or(Epoch::J2000)"
+try ClockParameters $m "first.strip_suffix(&term_suffix(0)).unwrap_or(first)" "first.strip_suffix(&term_suffix(0)).unwrap_or(\"\")"
+try ClockParameters $m "if term > 2 {" "if term > 3 {"
+try ClockParameters $m ".contains(&suffix));" ".ends_with(&suffix));"
+try ClockParameters $m "fit.next().filter(|_| fit.next().is_none())" "fit.next()"
+try ClockParameters $m "terms.first().and_then(|&id| all[id].reference_date)" "terms.last().and_then(|&id| all[id].reference_date)"
+try ClockParameters $m "terms.first().map(|&id| all[id].validity)" "terms.first().map(|&id| [all[id].validity[0], all[id].validity[0]])"
+try ClockParameters $m "Some([a.max(c), b.min(d)])" "Some([a, b.min(d)])"
+# the clocks, offsets and shifts of stations and satellites as parameters of measurements; only corrections look at the limits
+unset CASES
+CASES=3000
+m=src/measurements/participants.rs
+try NamedMeasurement $m 'format!("sat-{number}")' 'format!("sat{number}")'
+try NamedMeasurement $m '["East", "North", "Zenith"]' '["North", "East", "Zenith"]'
+try NamedMeasurement $m '0.0, 1.0, Driver::FREE' '0.0, 2.0, Driver::FREE'
+try NamedMeasurement $m 'EarthShift::SCALE, limits' '1e-6, limits'
+try NamedMeasurement $m 'of(offset, [-PI, PI])' 'of(offset, Driver::FREE)'
+try NamedMeasurement $m 'pair("polar-offset-X", "polar-drift-X"), pair("polar-offset-Y", "polar-drift-Y")' 'pair("polar-offset-Y", "polar-drift-Y"), pair("polar-offset-X", "polar-drift-X")'
+# in other cases this one gives angles the limits of other parameters, which ends in an exception
+CASES="3000 250" try NamedMeasurement $m '[&self.clock.parameters()[..], self.offset.as_ref().map_or(&[], |o| o),' '[self.offset.as_ref().map_or(&[][..], |o| o), &self.clock.parameters()[..],'
+try NamedMeasurement $m 'pole: [drift(2), drift(4)]' 'pole: [drift(4), drift(2)]'
+try NamedMeasurement $m 'all[ids[k]].reference_date.unwrap_or' 'all[ids[0]].reference_date.unwrap_or'
+try NamedMeasurement $m '{ *limits = all[*id].limits(); }
+        for' '{ let _ = (limits, id); }
+        for'
+try NamedMeasurement $m '{ *limits = all[*id].limits(); }
+        Now' '{ let _ = (limits, id); }
+        Now'
+try NamedMeasurement $m 'Role::Observer => [6, 16], Role::Second => [12, 22]' 'Role::Observer => [6, 22], Role::Second => [12, 16]'
+try NamedMeasurement $m 'Role::Observer => [6, 16], Role::Second => [12, 22]' 'Role::Observer => [12, 16], Role::Second => [6, 22]'
+try NamedMeasurement $m 'found[offset + k] = number(&all[*id]);' 'found[offset + 2 - k] = number(&all[*id]);'
+try NamedMeasurement $m 'station.with_clock(self.clock()).within(&self.limits)' 'station.within(&self.limits)'
+m=src/measurements/correction/atmosphere.rs
+try NamedMeasurement $m "if let Clock::Model(model, _) = station.clock { collect(numbers, model.bias?.found, 0.0 * slope.v); }" "for number in station.clock.variables() { collect(numbers, Some(number), 0.0 * slope.v); }"
+m=src/measurements.rs
+try NamedMeasurement $m "Self::Model(model, _) => Self::Model(model, now.others)" "Self::Model(model, others) => Self::Model(model, others)"
+try NamedMeasurement $m "Self::Model(..) => self.modelled(date).map(|o| o.rate)" "Self::Model(..) => self.modelled(date).map(|o| o.bias)"
+m=src/measurements/partials.rs
+try NamedMeasurement $m "let shared: Found = from_fn(|i| if i < WITHOUT_SHIFT { own[i] } else {" "let shared: Found = from_fn(|i| if i < PARAMETERS { own[i] } else {"
+# without this line only a station that never moves could get derivatives by a shift of the Earth, for which Orekit has no parameters
+try NamedMeasurement $m "if own[i].is_none() { all.d[6 + i] = 0.0; }" "if own[i].is_some() { all.d[6 + i] = 0.0; }"
+try NamedMeasurement $m "modelled.extend(observer.clock.variables());" ""
+try NamedMeasurement $m "if !emitter_first { station(observer, 3, 16); }" "if emitter_first { station(observer, 3, 16); }"
+try NamedMeasurement $m "Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value)" "Gradient::variable(unknowns.first + c.spare, value)"
+m=src/measurements/correction/links.rs
+# where Orekit has a number that both clocks share changes only the last digit of a sum that ends iterations: nothing in 2 million cases
+try NamedMeasurement $m "columns.by_number(12, [row" "columns.by_number(11, [row"
+try NamedMeasurement $m "6 => found[AMBIGUITY]" "6 => None"
+# orbit determination with them: which number a parameter is, from where it starts and from when it counts
+unset CASES
+CASES=60
+m=src/estimation/numbers.rs
+try NamedEstimation $m "all.filter(&mut list, true);" ""
+try NamedEstimation $m "all.sort(&mut list);" ""
+try NamedEstimation $m "all[id].name == parameter.name" "all[id].name <= parameter.name"
+try NamedEstimation $m "all.set_reference_date(id, Some(last));" "all.set_reference_date(id, Some(last.shifted(1.0)));"
+m=src/estimation.rs
+try NamedEstimation $m "Quantity::Between(if let Link::OneWay(kind) = kind { Link::OneWay(kind.changed(now)) } else { kind }, clock.changed(3, now))" "Quantity::Between(if let Link::OneWay(kind) = kind { Link::OneWay(kind.changed(now)) } else { kind }, clock)"
+try NamedEstimation $m "clock: sender.clock.changed(3, now)" "clock: sender.clock"
+try NamedEstimation $m "Observation { quantity, clock: self.clock.changed(0, now)," "Observation { quantity, clock: self.clock,"
+# a clock that is ahead by years moves a satellite so far that its orbit cannot be followed
+CASES="120 63"
+m=src/measurements.rs
+try NamedEstimation $m "if dt.abs() <= 60.0 { Some(()) }" "if dt.abs() <= 1e99 { Some(()) }"
+# ambiguities that are parameters, and how they are fixed at integers
+unset CASES
+CASES="6000 12"
+m=src/gnss/ambiguity.rs
+try NamedAmbiguity $m "place == self.ids.len()" "place + 1 >= self.ids.len()"
+try NamedAmbiguity $m "all[id].selected && is_free(&all[id])" "is_free(&all[id])"
+try NamedAmbiguity $m "all[id].selected && is_free(&all[id])" "all[id].selected"
+try NamedAmbiguity $m "(near - least).abs().max((most - near).abs()) > 1e-15" "(near - least).abs().min((most - near).abs()) > 1e-15"
+try NamedAmbiguity $m "(near - least).abs().max((most - near).abs()) > 1e-15" "(near - least).abs().max((most - near).abs()) > 0.5"
+try NamedAmbiguity $m "(rint(d.value()), d.limits())" "(d.value(), d.limits())"
+try NamedAmbiguity $m "covariance.get(first + places[i]).and_then(|row| row.get(first + places[j]))" "covariance.get(first + places[j]).and_then(|row| row.get(first + places[i]))"
+try NamedAmbiguity $m "covariance.get(first + places[i]).and_then(|row| row.get(first + places[j]))" "covariance.get(first + i).and_then(|row| row.get(first + j))"
+try NamedAmbiguity $m "if places.len() < ambiguities.len() { return Err(Unfixed::Others); }" "if places.len() < ambiguities.len() { return Ok(Vec::new()); }"
+try NamedAmbiguity $m "covariance.len() != first + estimated.len()" "false"
+try NamedAmbiguity $m "places.len() != estimated.len()" "false"
+try NamedAmbiguity $m "all.set_most(estimated[place], integer as f64).map_err(Unfixed::Limit)?;" ""
+try NamedAmbiguity $m "all.set_most(ambiguity, f64::INFINITY)" "all.set_most(ambiguity, 1e9)"
+try NamedAmbiguity $m "const SCALE: f64 = 67_108_864.0;" "const SCALE: f64 = 1.0;"
 exit $missed

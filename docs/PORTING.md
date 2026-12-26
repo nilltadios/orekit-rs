@@ -221,12 +221,12 @@ These are all places that make drivers. "∞" stands for no limit, `x` for a val
 | `TleGenerationAlgorithm` | `TleMeanMotion`; `TleEccentricity`, `TleInclination`, `TlePeriapsisArgument`, `TleRighAscensionAscendingNode`, `TleMeanAnomaly` | x | 2^-32; 2^-22 | 0, ∞; e 0, 1; i 0, π; ∞ | `tle::changing` |
 | `GNSSOrbitalElementsFactory`, `NonKeplerianDriversFactory` | the 21 names in `gnss::factory::parameters` | see there | see there | see there | `gnss::factory::Kind`, complete, with values and references in `Factory` |
 | **Measurements** | | | | | |
-| `AbstractParticipant` (stations and satellites) | `<participant>-clock-bias`, `-clock-drift`, `-clock-acceleration` | 0 | 2^-10 | ∞ | `measurements::Clock`; numbers of the observations (`Observation::found`) |
-| `ConstantClockModel` | `a0` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Constant`, a number |
-| `PolynomialClockModel` | `<prefix>-clock-bias`, `-clock-drift`, `-clock-acceleration`, `-clock-term-<i>` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Polynomial`, numbers |
-| `GroundStation` | `<station>-offset-East`, `-North`, `-Zenith` | 0 | 1 | ∞ | `measurements::Station`; numbers of the observations |
-| `EstimatedEarthFrameProvider` | `prime-meridian-offset`, `polar-offset-X`, `polar-offset-Y`; `prime-meridian-drift`, `polar-drift-X`, `polar-drift-Y` | 0 | 2^-22 | ±π; ∞ | numbers of the observations |
-| `AmbiguityDriver` | `ambiguity-<emitter>-<receiver>-<wavelength>` | 0 | 2^26 | ∞ | numbers of the observations; `gnss::ambiguity` fixes them |
+| `AbstractParticipant` (stations and satellites) | `<participant>-clock-bias`, `-clock-drift`, `-clock-acceleration` | 0 | 2^-10 | ∞ | `measurements::Participant` with a `clocks::Model`; or three numbers of the observations (`measurements::Clock::Terms`, `Observation::found`) |
+| `ConstantClockModel` | `a0` | 0, then a value | 2^-10 | ∞ | `clocks::Model::constant`; `clocks::Clock::Constant`, a number |
+| `PolynomialClockModel` | `<prefix>-clock-bias`, `-clock-drift`, `-clock-acceleration`, `-clock-term-<i>` | 0, then a value | 2^-10 | ∞ | `clocks::Model::polynomial`; `clocks::Clock::Polynomial`, numbers |
+| `GroundStation` | `<station>-offset-East`, `-North`, `-Zenith` | 0 | 1 | ∞ | `measurements::Participant::station`; `measurements::Station`, numbers of the observations |
+| `EstimatedEarthFrameProvider` | `prime-meridian-offset`, `polar-offset-X`, `polar-offset-Y`; `prime-meridian-drift`, `polar-drift-X`, `polar-drift-Y` | 0 | 2^-22 | ±π; ∞ | `measurements::Participant::moved_station`; numbers of the observations |
+| `AmbiguityDriver` | `ambiguity-<emitter>-<receiver>-<wavelength>` | 0 | 2^26 | ∞ | `gnss::ambiguity::Cache`, fixed by `gnss::ambiguity::Solver`; or a number of the observations |
 | `Bias` | x | x | x | x | numbers of the observations (`Observation::bias`) |
 | `EstimatedModel` (troposphere) | `total zenith delay` | x | 1 | 0, ∞ | `measurements::ZenithSpan::always`, complete; its value as one of the numbers of the observations |
 | `EstimatedIonosphericModel` | `vertical total electron content` | x | 2^3 | 0, 1000 | a correction with a number; numbers of the observations |
@@ -238,11 +238,11 @@ What changes over time, besides the sequence of `IsotropicDrag`:
 | `TimeSpanDragForce` | the usual ones and ` - Before <date>` or ` - After <date>`, others as they are | `parameters::Models<Exposed>`, then `forces::Hulls`; `Parameter::Own` for all but the usual names |
 | `TimeSpanParametricAcceleration` | as given | `parameters::Models<Size>`, then `forces::Empirical`; `Parameter::Own` |
 | `TimeSpanEstimatedModel` | as for `TimeSpanDragForce` | `parameters::Models<ZenithDelay>`, then `ZenithSpan::following` with the names, whose places among all numbers of the observations the caller tells |
-| `AggregatedClockModel` | as given | `clocks`, without parameters |
+| `AggregatedClockModel` | as given | `clocks::Model::Aggregated` |
 | `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
 
 What is left to move to `Driver`: the forces with single numbers (light, ECOM2, engines, attractions) make theirs when they are asked (`Force::dials`), without the names of ECOM2 and of engines, whose propulsion model would need Orekit's prefix, so that these are never
-joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
+joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), those of the observations come from `estimation::Numbers`, or the caller gives them as numbers; `gnss::factory::Kind` has its own names, scales and
 limits.
 
 ## Damaged and unfinished files
@@ -468,6 +468,21 @@ What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type
 
 Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
 give them), and several satellites side by side (`PropagatorsParallelizer`). The last needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
+
+### Clocks and ambiguities as parameters
+
+What Orekit has in `time.clocks`, for the participants of `estimation.measurements` and in `estimation.measurements.gnss`, what the port had when this began, and where it goes. This is the plan of the work; the last column says how far it is.
+
+| Orekit | In the port before | Where it goes | State |
+| --- | --- | --- | --- |
+| `ConstantClockModel`, `PolynomialClockModel` (any number of terms), `AggregatedClockModel`, `ClocksSum`, `ClocksDifference`, `SampledClockModel` as providers of parameters | `clocks::Clock`: values and derivatives by the terms, which the caller numbers; no names | `clocks::Model`: the numbers of the parameters in `parameters::Drivers`; names, scales, the order of `getParametersDrivers`, `getParameterDriverTerm`; read as a `clocks::Clock<Term>` | done |
+| `AbstractParticipant`, `ObservableSatellite`, `GroundStation`, `EarthBasedStation`: the clock and the other parameters of a participant | `measurements::Clock` with three terms; `Observation::found` with their numbers | participants with names, which give the parameters in Orekit's order | done |
+| `MeasurementParticipant.getOffsetValue` and the like in `Range`, `RangeRate`, `AngularAzEl`, `AngularRaDec`, `TurnAroundRange`, `BistaticRange`, `BistaticRangeRate`, `TDOA`, `FDOA`, `Phase`, `OneWayGNSSRange`, `-RangeRate`, `-Phase`, `InterSatellitesRange`, `-Phase`, `-OneWayRangeRate` | all of them, for clocks with at most three terms that no two participants share | any clock model, with derivatives by number, one for each parameter however often it is used | done |
+| The modifiers that differentiate by the parameters of an observer | the same | the same | done |
+| `BatchLSEstimator`, `KalmanEstimator`, `UnscentedKalmanEstimator`: the parameters of the measurements, joined by name and sorted; reference dates that are missing | `estimation::Model::others`, numbered by the caller | the numbers from the names, with first guesses, reference dates and the values found | done |
+| `AmbiguityDriver`, `AmbiguityCache` | numbers of the observations | `gnss::ambiguity`: names, and the cache by emitter, receiver and wavelength | done |
+| `Phase`, `OneWayGNSSPhase`, `InterSatellitesPhase` with their driver | values and derivatives by a number | the same number from the name. Orekit combines phases of two frequencies only as numbers (`gnss::combination`), without parameters; one with the wavelength of the combination has an ambiguity like any other | done |
+| `AmbiguitySolver` | the solvers and acceptance tests that it uses (`gnss::ambiguity`) | fixes the parameters of an orbit determination by its covariance | done |
 
 ## Checking
 

@@ -209,6 +209,8 @@ public final class SeveralEstimationParity {
         }
 
         @Override protected EstimatedMeasurement<Whole> theoreticalEvaluation(int iteration, int evaluation, SpacecraftState[] states) { throw new IllegalStateException(); }
+        /** Without those of satellites that have no part in it, which would get reference dates too early. */
+        @Override public List<ParameterDriver> getParametersDrivers() { return m.getParametersDrivers(); }
         @Override public String getMeasurementType() { return "whole"; }
     }
 
@@ -543,7 +545,7 @@ public final class SeveralEstimationParity {
             double[] point = estimator.getOptimum().getPoint().toArray();
             List<Double> parameters = new ArrayList<>();
             int k = drivers.getFirst().getNbParams();
-            for (var list : drivers.subList(1, 3)) for (var d : list.getDrivers()) parameters.add(d.getReferenceValue() + d.getScale() * point[k++]);
+            for (var list : drivers.subList(1, 3)) for (var d : list.getDrivers()) parameters.add(Math.max(Math.min(d.getReferenceValue() + d.getScale() * point[k++], d.getMaxValue()), d.getMinValue()));
             double[] covariance = new double[k * k];
             Arrays.fill(covariance, Double.NaN);
             try { covariance = EstimationParity.join(estimator.getPhysicalCovariances(1e-11).getData()); } catch (OrekitException e) { }
@@ -617,7 +619,10 @@ public final class SeveralEstimationParity {
 
     record Result(long[][] counts, int iterations, String text) { }
 
-    static Result compared(RustContext ctx, Case c, int i) {
+    static Result compared(RustContext ctx, Case c, int i) { return compared(ctx, c, c, i); }
+
+    /** Where the filters start from other reference dates than the {@code fitted} one. */
+    static Result compared(RustContext ctx, Case c, Case fitted, int i) {
         long[][] counts = new long[4][4];
         var text = new StringBuilder();
         var satellites = c.satellites();
@@ -652,9 +657,9 @@ public final class SeveralEstimationParity {
             }
         }
         List<String> names = new ArrayList<>();
-        double[] x = orekit(c, names);
-        satellites = c.fitted();
-        Fits fits = RustEstimation.fit(ctx, satellites, c.rust, c.together(c.groups.size()), c.method, c.threshold, 30, 50);
+        double[] x = orekit(fitted, names);
+        satellites = fitted.fitted();
+        Fits fits = RustEstimation.fit(ctx, satellites, fitted.rust, fitted.together(fitted.groups.size()), fitted.method, fitted.threshold, 30, 50);
         double[] y = fits.iterations() < 0 ? new double[] {Double.NaN} : EstimationParity.join(new double[] {fits.iterations()}, EstimationParity.join(fits.states()), new double[] {fits.rms()}, fits.parameters(), fits.covariance(), EstimationParity.join(fits.estimates()));
         if (!Double.isNaN(x[0]) && !names.equals(RustEstimation.names(satellites))) { counts[3][1]++; text.append("  fit %d: Orekit names %s, Rust %s%n".formatted(i, names, RustEstimation.names(satellites))); }
         for (int j = 0; j < (Double.isNaN(x[0]) == Double.isNaN(y[0]) ? x.length : 1); j++) {
