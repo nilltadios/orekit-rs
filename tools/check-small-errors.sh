@@ -5693,7 +5693,7 @@ try OtherFrames src/dsst.rs "seen.body(Body::Sun, date) == Vector3::ZERO" "false
 try OtherFrames src/dsst/osculating.rs "forces.position(e, *b, moment, date)" "e.position(*b, moment)"
 try OtherFrames src/dsst/osculating.rs "let pole = forces.turning().to_inertial(date).apply(Vector3::PLUS_K);" "let pole = Vector3::PLUS_K;"
 CASES="240 0 matrices"
-try OtherFrames src/propagation/partials/air.rs "down.rotation.apply(e), Vector3::ZERO" "back.spin.rotation.apply_inverse(e), Vector3::ZERO"
+try OtherFrames src/propagation/partials/air.rs "down.rotation.apply(e), Vector3::ZERO" "{ let _ = down; e }, Vector3::ZERO"
 try OtherFrames src/propagation/partials/forces.rs "Spin { rotation: ground.down().rotation, ..Spin::IDENTITY }" "Spin { rotation: spin.rotation, ..Spin::IDENTITY }"
 try OtherFrames src/propagation/partials/forces.rs "if elsewhere.is_some() { ground.down().position(p) }" "if elsewhere.is_some() { ground.down().rotation.apply(p) }"
 try OtherFrames src/propagation/free/varied.rs "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| q.apply(u));" "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| u);"
