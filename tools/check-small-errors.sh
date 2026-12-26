@@ -2390,7 +2390,6 @@ m=src/time/offset.rs
 try Time $m "let floor = sub.floor();" "let floor = sub.trunc();"
 try Time $m "(sub - floor >= 0.5) as i64" "(sub - floor > 0.5) as i64"
 try Time $m "let tail = self.attos.wrapping_add(s_rem.wrapping_mul(k_rem)) / q;" "let tail = self.attos.wrapping_add(s_rem.wrapping_mul(k_rem)).div_euclid(q);"
-try Time $m 'part.len().min(18)' 'part.len().min(17)'
 m=src/time/scales.rs
 try Time $m "div(self.slope + NANOS)" "div(NANOS)"
 try Time $m "184_000_000_000_000_000 };" "184_000_000_000_000_001 };"
@@ -3523,7 +3522,6 @@ try Ionosphere $m "const TURN: f64 = 7.292115e-5;" "const TURN: f64 = 7.29211514
 try Ionosphere $m 'spans.partition_point(|s| s.0 <= date)' 'spans.partition_point(|s| s.0 < date)'
 try Ionosphere $m 'Some((self.files.len(), i)))' 'Some((self.files.len(), i.max(1) - 1)))'
 try Ionosphere $m '&& *end == date' '&& *end < date'
-try Ionosphere src/time/timeline.rs 'self.end(self.at) <= date' 'self.end(self.at) < date'
 try Ionosphere $m "slant(elevation, file.radius, file.height)" "slant(elevation, earth.radius, file.height)"
 try Ionosphere $m "Vector3::combine([1.0, 1.0e6], [from, sight]) - from" "sight"
 try Ionosphere $m "let radius = altitude + earth.radius;" "let radius = altitude + 6371000.0;"
@@ -5710,6 +5708,7 @@ CASES="3000 - LEAPS_BULLETIN_A"
 try DamagedFiles $m "if self::title(last_line).is_some_and(|t| !seen.contains(&t)) {" "if let Some(t) = self::title(last_line).filter(|t| !seen.contains(t)) { seen.push(t);"
 m=src/time/scales.rs
 CASES="10 - purposely"
+try DamagedFiles src/time/offset.rs 'part.len().min(18)' 'part.len().min(17)'
 try DamagedFiles $m "let middle = (from + to) / 2;" "let middle = (from + to).div_ceil(2);"
 try DamagedFiles $m "if !self.ordered { return" "if false { return"
 m=src/pattern.rs

@@ -224,6 +224,7 @@ final class DamagedEarth {
         for (var format : List.of(LeapFormat.AGI, LeapFormat.TAI_UTC)) {
             purposely("the leap seconds are not in order", good(format), first("(\\d{7}\\.5 +(?:TAI-UTC= +)?)(\\d+\\.)", "$110000000$2"), leaps(format));
             purposely("cannot read ...", good(format), first("[A-Z]{3}( +\\d+ +)", "JAX$1"), leaps(format));
+            read("an offset with more digits than those of attoseconds", good(format), first("(\\d{7}\\.5 +(?:TAI-UTC= +)?\\d+\\.)\\d+", "$1123456789012345678901"), leaps(format));
         }
         purposely("a line after the last one", good(LeapFormat.HISTORY), text -> text + " 2050  Jan.  1 -            40s\n 2051  Jan.  1 -            41s\n", leaps(LeapFormat.HISTORY));
         reportPurposes();
