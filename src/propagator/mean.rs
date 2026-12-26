@@ -6,6 +6,7 @@ use crate::attitude::Law;
 use crate::dsst::{self, travel, Averaged, Kind, Way};
 use crate::frames::Tree;
 use crate::orbits::Anomaly;
+use crate::propagation::observed::Turned;
 use crate::propagation::{Steps, Variables};
 use crate::time::Epoch;
 
@@ -29,12 +30,12 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
-        let Leg { common, from, target, steps: handler, keep, .. } = leg;
+        let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
         let about = Some((ELEMENTS, self.forces.mu));
-        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State| state(common, about, date, y, slope);
+        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned| state(common, about, date, y, slope, turned);
         let osculating = [self.given, self.wanted].map(|k| k == Kind::Osculating);
         let way = Way { forces: self.forces, averaged: &mut self.equations, from: from.date, target, steps: &self.steps, osculating, keep };
-        let (t, last, all) = travel(way, from.orbit().ok_or(Error::Path)?, from.mass, &see, handler)?;
+        let (t, last, all) = travel(way, from.orbit().ok_or(Error::Path)?, from.mass, &see, handler, watch)?;
         let kept = all.map(|(r, short)| Analytical::kept(common.world, common.frame, common.law.clone(), Kept::new(from.date, t, target, about, r, short), &from.data)).transpose()?;
         Ok((last, kept.map(|k| Box::new(k) as _)))
     }

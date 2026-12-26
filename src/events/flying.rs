@@ -7,7 +7,7 @@ use crate::analytical::flight::{ToInertial, Flight, State};
 use crate::attitude::Attitude;
 use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
-use crate::math::Vector3;
+use crate::math::{Rotation, Vector3};
 use crate::orbits::{Keplerian, Orbit};
 use crate::propagation::events::{walk, At, EventState, Lost, Occurrence, Track};
 use crate::propagation::{Action, Cost, Event, Variables, G0};
@@ -134,18 +134,30 @@ impl Effect {
                 let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu)?;
                 Some(State { orbit, mass: old.mass + mass, ..*old })
             }
-            Self::Impulse { delta_v, isp, cost, attitude } => {
-                let rotation = match attitude {
-                    Some(Attitude::Fixed(rotation)) => rotation,
-                    // Orekit shifts the orbit to its own date, which can fail for a hyperbola
-                    Some(attitude) => View { scene: &Scene { attitude, ..*view.scene }, frozen: true, facing: None, at: Place::from(&orbit.shifted(0.0)?), ..*view }.attitude(),
-                    None => view.attitude(),
-                };
-                let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
-                let mass = old.mass * exp(-sign * cost.of(delta_v) / (G0 * isp));
-                Some(State { orbit: orbit.after_impulse(rotation.apply_inverse(delta_v))?, mass, ..*old })
+            Self::Impulse { attitude, .. } => {
+                // Orekit shifts the orbit to its own date, which can fail for a hyperbola
+                let (delta_v, mass) = self.kick(view.turned_by(attitude, || Some(Place::from(&orbit.shifted(0.0)?)))?, old.mass, forward)?;
+                Some(State { orbit: orbit.after_impulse(delta_v)?, mass, ..*old })
             }
         }
+    }
+
+    /// The change of the velocity by an impulse of a satellite that is turned like this, and the mass after it.
+    pub(super) fn kick(&self, rotation: Rotation, mass: f64, forward: bool) -> Option<(Vector3, f64)> {
+        let Self::Impulse { delta_v, isp, cost, .. } = *self else { return None };
+        let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
+        Some((rotation.apply_inverse(delta_v), mass * exp(-sign * cost.of(delta_v) / (G0 * isp))))
+    }
+}
+
+impl View<'_> {
+    /// The rotation of the satellite, or that by another law for a satellite at some place.
+    pub(super) fn turned_by(&self, attitude: Option<Attitude>, at: impl FnOnce() -> Option<Place>) -> Option<Rotation> {
+        Some(match attitude {
+            Some(Attitude::Fixed(rotation)) => rotation,
+            Some(attitude) => View { scene: &Scene { attitude, ..*self.scene }, frozen: true, facing: None, turned: None, at: at()?, ..*self }.attitude(),
+            None => self.attitude(),
+        })
     }
 }
 

@@ -4792,6 +4792,16 @@ public final class UpstreamFindings {
         var first = way.getGeneratedEphemeris();
         double rate = first.propagate(start.shiftedBy(500)).getMassRate();
         System.out.println("NEW-5 mass rate " + rate + " kg/s in an ephemeris, " + first.getEphemerisGenerator().getGeneratedEphemeris().propagate(start.shiftedBy(500)).getMassRate() + " kg/s in the one made from it");
+        var table = new org.orekit.propagation.analytical.Ephemeris(java.util.stream.IntStream.range(0, 5).mapToObj(k -> new SpacecraftState(orbit.shiftedBy(60 * k))).toList(),
+            new SpacecraftStateInterpolator(2, orbit.getFrame(), orbit.getFrame()), null);
+        table.addEventDetector(new org.orekit.propagation.events.DateDetector(start.shiftedBy(100)));
+        String result;
+        try { result = "" + table.propagate(start.shiftedBy(200)).getDate(); } catch (UnsupportedOperationException e) { result = e.toString(); }
+        System.out.println("NEW-6 a date detector 100 s after the start of an Ephemeris without attitude provider: " + result);
+        var almanac = new org.orekit.propagation.analytical.gnss.data.GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+        var circular = new org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagatorBuilder(almanac).build();
+        System.out.println("NEW-7 a GLONASS almanac with eccentricity 0 at its date: position " + circular.getInitialState().getPosition() + ", velocity " + circular.getInitialState().getVelocity()
+            + "; 1 s later: velocity " + circular.propagate(almanac.getDate().shiftedBy(1)).getVelocity());
     }
 
     public static void main(String[] args) throws Exception {

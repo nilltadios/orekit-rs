@@ -21,13 +21,13 @@ orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 Equinoctia
 models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction DivertedSingularityAiming EllipsoidTessellator HalfTrackSampler HalfTrackSpanHandler InsidePointFinder Mesh Tile TileAiming
 orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
 propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.7 CR3BPMultipleShooter STMEquations
-propagation/integration: AbstractIntegratedPropagator=.3 IntegratedEphemeris=.6
+propagation/integration: AbstractIntegratedPropagator=.6 IntegratedEphemeris=.8
 utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
-propagation/numerical: NumericalPropagator=.5 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
+propagation/numerical: NumericalPropagator=.6 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.6 StateTransitionMatrixGenerator=.8 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
   NumericalPropagationHarvester=.6 NumericalGradientConverter
 propagation: AbstractMatricesHarvester=.5 SpacecraftStateInterpolator=.6
 propagation/covariance: StateCovariance=.8 AbstractStateCovarianceInterpolator=.7 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper=.8 LinearKeplerianCovarianceHandler=.6 StateCovarianceMatrixProvider=.6
-propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.7 AdapterPropagator=.7 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.7 AbstractAnalyticalMatricesHarvester=.7 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
+propagation/analytical: Ephemeris=.8 AggregateBoundedPropagator=.9 AdapterPropagator=.8 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.9 AbstractAnalyticalMatricesHarvester=.7 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator=.3
 propagation/analytical/tle: TLE=.5 TLEPropagator=.7 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
 attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.5 LofOffset=.6 NadirPointing=.5 BodyCenterPointing=.6 GroundPointing=.5 TargetPointing=.5 YawCompensation=.5 YawSteering=.6 SpinStabilized=.5 FixedRate=.5
   CelestialBodyPointed=.5 AlignedAndConstrained=.4 PredefinedTarget=.4 LofOffsetPointing=.5 TorqueFree=.5 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.6 TabulatedLofOffset=.6
@@ -39,7 +39,8 @@ estimation/measurements/generation: Generator=.9 AbstractScheduler=.8 Continuous
   AngularAzElBuilder=.8 AngularRaDecBuilder=.8 BistaticRangeBuilder=.8 BistaticRangeRateBuilder=.8 FDOABuilder=.8 InterSatellitesOneWayRangeRateBuilder=.8 InterSatellitesPhaseBuilder=.8 InterSatellitesRangeBuilder=.8 OneWayGNSSPhaseBuilder=.8 OneWayGNSSRangeBuilder=.8
   OneWayGNSSRangeRateBuilder=.8 PositionBuilder=.8 PVBuilder=.8 RangeBuilder=.8 RangeRateBuilder=.8 TDOABuilder=.8 TurnAroundRangeBuilder=.8
 time: FixedStepSelector BurstSelector
-propagation: PropagatorsParallelizer=.4
+propagation: PropagatorsParallelizer=.4 AbstractPropagator=.7 SpacecraftState=.7
+propagation/sampling: StepHandlerMultiplexer OrekitStepNormalizer PropagationStepRecorder
 estimation/leastsquares: BatchLSEstimator=.6 AbstractBatchLSModel=.8 BatchLSModel=.8 DSSTBatchLSModel=.9 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.8 RangeRateModifierUtil=.8
   AberrationModifier=.7 MeasurementNoise ParallacticRefractionModifier AbstractRelativisticClockModifier AbstractRelativisticClockOnBoardRangeRateModifier AbstractRelativisticJ2ClockModifier AbstractShapiroBaseModifier AbstractShapiroPhaseModifier
@@ -60,7 +61,7 @@ ssa/collision/shorttermencounter/probability/twod: Alfano2005=.5 AbstractAlfrien
 frames/encounter: DefaultEncounterLOF=.5 ValsecchiEncounterFrame=.5 EncounterLOF=.3 EncounterLOFType=.6
 ssa/metrics: ProbabilityOfCollision
 estimation/iod: IodGibbs=.8 IodHerrickGibbs=.6 IodLaplace=.8 IodGauss=.8 IodGooding=.7 ConstantRangeGuess GaussRangeGuess GoodingDefaultRangeGuess ProjectionRangeGuess CommonPerpendicularRangeGuess SmallValueRangeGuess
-propagation/semianalytical/dsst: DSSTPropagator=.75 DSSTHarvester=.9 DSSTStateTransitionMatrixGenerator=.8 DSSTIntegrableJacobianColumnGenerator=.8 DSSTGradientConverter=.8
+propagation/semianalytical/dsst: DSSTPropagator=.8 DSSTHarvester=.9 DSSTStateTransitionMatrixGenerator=.8 DSSTIntegrableJacobianColumnGenerator=.8 DSSTGradientConverter=.8
 propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTesseral=.45 DSSTTesseralContext=.8 DSSTThirdBody=.4 DSSTThirdBodyDynamicContext=.6 DSSTThirdBodyStaticContext=.8 DSSTGravityContext=.7
   AbstractGaussianContribution=.7 AbstractGaussianContributionContext DSSTAtmosphericDrag=.8 DSSTSolarRadiationPressure=.8
   DSSTJ2SquaredClosedForm=.5 DSSTJ2SquaredClosedFormContext=.6 ZeisModel=.4 DSSTNewtonianAttraction=.4 DSSTNewtonianAttractionContext=.6 ForceModelContext
@@ -157,16 +158,16 @@ files/spice/binary/daf/generic: DAF DAFArray DAFArraySummary DAFConstants DAFFil
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
 files/stk: STKEphemerisFile=.8 STKEphemerisFileParser
 files/general: EphemerisSegmentPropagator=.8
-propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.7
+propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.9
 propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
 propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
-propagation/analytical/gnss: GNSSPropagatorBuilder=.8 GLONASSAnalyticalPropagator=.8 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.6 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
+propagation/analytical/gnss: GNSSPropagatorBuilder=.8 GLONASSAnalyticalPropagator=.9 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.9 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
   BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.4 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
   GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.5 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
   NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6 NonKeplerianDriversFactory FieldGnssOrbitalElements=.3 GNSSOrbitalElementsFactory=.9
   GPSAlmanacFactory=.4 GalileoAlmanacFactory=.4 BeidouAlmanacFactory=.4 QZSSAlmanacFactory=.4 NavICAlmanacFactory=.4 GPSLegacyNavigationMessageFactory=.4 QZSSLegacyNavigationMessageFactory=.4 BeidouLegacyNavigationMessageFactory=.4 NavICLegacyNavigationMessageFactory=.4 GPSCivilianNavigationMessageFactory=.4 QZSSCivilianNavigationMessageFactory=.4 BeidouCivilianNavigationMessageFactory=.4 GalileoNavigationMessageFactory=.4 NavICL1NvNavigationMessageFactory=.4
-propagation/numerical: GLONASSNumericalPropagator=.7
+propagation/numerical: GLONASSNumericalPropagator=.9
 files/rinex/navigation: RinexNavigationParser RinexNavigation=.6 RinexNavigationHeader=.7 SbasId RinexNavigationWriter EarthOrientationParameterMessage=.7 IonosphereAij=.8 IonosphereBDGIMMessage=.7
   IonosphereBaseMessage=.7 IonosphereGlonassCdmsMessage=.7 IonosphereKlobucharMessage=.7 IonosphereNavICKlobucharMessage=.7 IonosphereNavICNeQuickNMessage=.7 IonosphereNequickGMessage=.7 IonosphericCorrection=.7
   IonosphericCorrectionType KlobucharIonosphericCorrection=.7 NavigationLabel NeQuickGIonosphericCorrection=.7 RecordType RegionCode RegionalAij=.7 SystemTimeOffsetMessage=.7 TimeSystemCorrection=.7 TypeSvMessage UtcId

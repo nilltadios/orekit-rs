@@ -1457,6 +1457,12 @@ failure behave as in Orekit until they are used again.
 **NEW-5. The ephemeris of an ephemeris has no rate of the mass.** `getEphemerisGenerator` of an analytical propagator makes its states from an orbit and a mass. For the `IntegratedEphemeris` of a satellite whose engine burns 0.01 kg/s, the
 states have this rate, and those of the ephemeris made from it have 0. The port copies this.
 
+**NEW-6. An `Ephemeris` with its own attitudes refuses detectors.** An `Ephemeris` made with `null` as its attitude provider gives the attitudes of its states, as its documentation says. With an event detector, `propagate` throws an `UnsupportedOperationException`,
+since the list of detectors is then `Collections.emptyList()`, to which nothing can be added. The port watches such an orbit like others.
+
+**NEW-7. A circular GLONASS almanac has no velocity at its own date.** For an eccentricity of 0 the initial state of `GLONASSAnalyticalPropagator` has a position but NaN for velocity and acceleration, since the derivative of a square root is taken at 0;
+one second later all numbers are fine. The port copies this, but refuses to let detectors look at such a state.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

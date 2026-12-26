@@ -1,6 +1,6 @@
 //! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
 use super::common::Common;
-use super::{Along, Bounded, Error, Numbers, Path, Propagator, State, Step, World};
+use super::{Along, Bounded, Error, Numbers, Path, Propagator, State, Step, StepHandler, Watch, World};
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
 use crate::analytical::{glonass, intelsat, Model};
 use crate::attitude::{self, Law, Motion};
@@ -11,7 +11,8 @@ use crate::gnss::StateMessage;
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
 use crate::orbits::Orbit;
-use crate::propagation::Variables;
+use crate::propagation::events::{walk, At, EventState, Track};
+use crate::propagation::{Action, Variables};
 use crate::time::{Epoch, TimeOffset};
 use crate::tle::{ResonanceCursor, Sgp4};
 use std::cell::Cell;
@@ -47,6 +48,16 @@ pub enum Adopted {
     Own,
 }
 
+/// What else changes when an event changes the motion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    /// The numbers that nothing computes.
+    Numbers,
+    /// The initial state, which is where the formula starts now, as after a reset.
+    Start,
+    Nothing,
+}
+
 /// How a satellite moves, for [`Analytical`].
 pub trait Formula: Send {
     /// What can be used again at the next date, whatever that is.
@@ -70,7 +81,7 @@ pub trait Formula: Send {
     /// Another mass, for a formula whose new initial state is its own.
     fn weigh(&mut self, _mass: f64) {}
     /// Changes the motion from a state on, or before it, up to the next change.
-    fn reset_from(&mut self, _state: &State, _forward: bool, _world: World) -> Result<(), Error> { Err(Error::Fixed) }
+    fn reset_from(&mut self, _state: &State, _forward: bool, _world: World) -> Result<After, Error> { Err(Error::Fixed) }
 }
 
 /// A propagator by formula. Its type says which one, so that nothing within is looked up at run time.
@@ -82,10 +93,12 @@ pub struct Analytical<'a, F: Formula> {
     last: [Epoch; 2],
     /// Whether only the path and the mass of the formula count.
     bare: bool,
+    /// The states to which events have changed it meanwhile.
+    changed: Vec<(After, State)>,
 }
 
 impl<F: Formula + Clone> Clone for Analytical<'_, F> {
-    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last, bare: self.bare } }
+    fn clone(&self) -> Self { Self { common: self.common.clone(), formula: self.formula.clone(), memory: Cell::default(), last: self.last, bare: self.bare, changed: Vec::new() } }
 }
 
 const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS_INFINITY)];
@@ -93,7 +106,7 @@ const EVER: [Epoch; 2] = [Epoch(TimeOffset::NEG_INFINITY), Epoch(TimeOffset::POS
 impl<'a, F: Formula> Analytical<'a, F> {
     /// With the initial state that the formula gives where it starts. Its states must be in this frame.
     pub fn of(world: World<'a>, frame: Frame, formula: F, law: Law) -> Result<Self, Error> {
-        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false };
+        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false, changed: Vec::new() };
         let own = new.own()?;
         new.common.set(own);
         Ok(new)
@@ -101,7 +114,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
     /// The same for a formula that holds only between two dates, with numbers that stay as they are.
     pub(super) fn with_numbers(world: World<'a>, frame: Frame, formula: F, law: Law, data: &Numbers) -> Result<Self, Error> {
-        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false };
+        let mut new = Self { common: Common::new(world, frame, law), formula, memory: Cell::default(), last: EVER, bare: false, changed: Vec::new() };
         let mut first = match new.formula.initial() { Some(theirs) => theirs.ok_or(Error::NoState)?, None => new.state(new.formula.start())? };
         for (name, values) in data.iter() { first.data.put(name.clone(), values); }
         new.common.set(first);
@@ -137,6 +150,11 @@ impl<'a, F: Formula> Analytical<'a, F> {
         Ok(())
     }
 
+    fn follow(&mut self, after: After, state: &State) -> Result<(), Error> {
+        match after { After::Numbers => self.common.change(state), After::Start => self.adopt(Adopted::Own, state)?, After::Nothing => {} }
+        Ok(())
+    }
+
     /// The state at a date with all its numbers.
     fn state(&self, date: Epoch) -> Result<State, Error> {
         let Common { world, frame, .. } = self.common;
@@ -161,6 +179,92 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
 /// Refuses a state that is not a number. Where Kepler's equation has no solution, Orekit goes on with one and fails only when it is asked for the position.
 fn usable(s: State) -> Result<State, Error> { if s.position().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) } }
+
+/// How often the state may change in one propagation. Orekit has no limit and never ends if an event comes back at once each time.
+const MOST_CHANGES: usize = 100_000;
+
+impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
+    /// Goes from a state to a date with detectors, step by step from one change of the state to the next.
+    fn watched(&mut self, first: State, target: Epoch, along: Along) -> Result<State, Error> {
+        let Along { mut steps, events: Some(events), .. } = along else { return Err(Error::NoState) };
+        let forward = target >= first.date;
+        let mut watch = Watch::new(events, &self.common, &first, forward)?;
+        watch.begin(&first, target)?;
+        if let Some(handler) = &mut steps { handler.begin(&first, target)?; }
+        let mut states: Vec<_> = watch.look.events().map(|e| EventState::new(e, forward, first.date)).collect();
+        let (mut from, mut begun) = (first, false);
+        for _ in 0..MOST_CHANGES {
+            let to = self.arrive(target)?;
+            let ends = [(from.date, ()), (target, ())];
+            let mut course = Course { by: self, watch: &mut watch, steps: steps.as_deref_mut(), forward, recent: [from.clone(), to.clone()], from, new: None, failed: None };
+            let gone = if begun { Ok(()) } else { states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &ends[0], &mut course)) };
+            begun = true;
+            let gone = gone.and_then(|()| walk(&mut states, ends[0], ends[1], &mut course, &mut Vec::new()));
+            let Course { from: last, new, failed, .. } = course;
+            if let Some(why) = failed { return Err(why); }
+            let mut show = |ends: [&State; 2]| match &mut steps { Some(handler) => handler.step(&Leg { by: self, ends, forward }), None => Ok(()) };
+            let end = match gone.map_err(|lost| watch.lost(lost))? {
+                None => { show([&last, &to])?; to }
+                Some((Action::Stop, (date, ()))) => { let end = self.state(date)?; show([&last, &end])?; end }
+                Some(_) => {
+                    let new = new.unwrap_or(last);
+                    self.reset_from(&new, forward)?;
+                    watch.look.restart();
+                    from = self.state(new.date)?;
+                    continue;
+                }
+            };
+            if let Some(handler) = steps { handler.finish(&end)?; }
+            watch.finish(&end)?;
+            return Ok(end);
+        }
+        Err(Error::Endless(from.date))
+    }
+}
+
+/// The way between two changes of the state, on which detectors look for events.
+struct Course<'x, 'a, 'c, 'h, F: Formula> { by: &'x Analytical<'a, F>, watch: &'x mut Watch<'c>, steps: Option<&'x mut (dyn StepHandler + 'h)>, forward: bool,
+    /// The latest states, and the one up to where the handler of steps has seen all.
+    recent: [State; 2], from: State,
+    /// The state after the latest event, if it is another one.
+    new: Option<State>,
+    failed: Option<Error> }
+
+impl<F: Formula> Course<'_, '_, '_, '_, F> {
+    /// Does something with the state at a date; `None` if there is none or its position or velocity is not a number, which ends the search.
+    fn with<T>(&mut self, date: Epoch, act: impl FnOnce(&mut Watch, &State) -> T) -> Option<T> {
+        if self.failed.is_some() { return None; }
+        if self.recent[0].date != date {
+            if self.recent[1].date != date { match self.by.state(date) { Ok(s) => self.recent[1] = s, Err(why) => { self.failed = Some(why); return None; } } }
+            self.recent.swap(0, 1);
+        }
+        let [here, _] = &self.recent;
+        if here.position().x.is_nan() || here.velocity().x.is_nan() { self.failed = Some(Error::Model(date)); return None; }
+        Some(act(self.watch, &self.recent[0]))
+    }
+}
+
+impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
+    type Time = Epoch;
+    /// States are found when a function asks for them.
+    type State = ();
+    fn at(&mut self, t: Epoch) -> At<Epoch, ()> { (t, ()) }
+    fn switch(&mut self, event: usize, at: &At<Epoch, ()>) -> f64 { self.with(at.0, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
+    fn max_check(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+        if let Some(constant) = self.watch.look.interval(event) { return Some(constant); }
+        // without a state nothing is left to look for
+        Some(self.with(at.0, |w, s| w.look.interval_at(event, s)).unwrap_or(f64::INFINITY))
+    }
+    fn is_lost(&self) -> bool { self.failed.is_some() || self.watch.look.broken().is_some() }
+    /// The handler of steps sees the way up to an event before that is told.
+    fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
+        let Some(here) = self.with(at.0, |_, s| s.clone()) else { return Action::Stop };
+        let shown = match &mut self.steps { Some(handler) => handler.step(&Leg { by: self.by, ends: [&self.from, &here], forward: self.forward }), None => Ok(()) };
+        let answer = shown.and_then(|()| self.watch.occurred(event, &here, increasing));
+        self.from = here;
+        match answer { Ok((action, new)) => { self.new = new; action } Err(why) => { self.failed = Some(why); Action::Stop } }
+    }
+}
 
 /// The way of one propagation from the last event, or from its start, to its end.
 struct Leg<'x, 'a, F: Formula> { by: &'x Analytical<'a, F>, ends: [&'x State; 2], forward: bool }
@@ -194,7 +298,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         self.common.begin();
         self.last[0] = start;
         let first = usable(self.state(start)?)?;
-        let end = match along.steps {
+        let end = if along.events.is_some() { self.watched(first, target, along)? } else { match along.steps {
             None => self.arrive(target)?,
             Some(handler) => {
                 handler.begin(&first, target)?;
@@ -203,10 +307,17 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
                 handler.finish(&end)?;
                 end
             }
-        };
+        } };
         self.last[1] = end.date;
         self.common.start = Some(end.date);
         usable(end)
+    }
+
+    fn reset_from(&mut self, state: &State, forward: bool) -> Result<(), Error> {
+        self.common.accepts(state)?;
+        let after = self.formula.reset_from(state, forward, self.common.world)?;
+        if self.bare { self.changed.push((after, state.clone())); return Ok(()); }
+        self.follow(after, state)
     }
 
     fn position(&mut self, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
@@ -240,6 +351,8 @@ impl<'a, F: Formula + Clone + 'a> View<'a, F> {
         self.of.bare = false;
         std::mem::swap(&mut self.of.common, &mut self.own);
         std::mem::swap(&mut self.of.last, &mut self.last);
+        // events change the numbers of the copy and not those from here
+        for (after, state) in std::mem::take(&mut self.of.changed) { _ = self.of.follow(after, &state); }
         done
     }
 }
@@ -256,6 +369,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
         self.own.set(state.clone());
         self.of.reset(state)
     }
+    fn reset_from(&mut self, state: &State, forward: bool) -> Result<(), Error> { self.with(|p| p.reset_from(state, forward)) }
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> { self.with(|p| p.run(start, target, along)) }
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
         let [a, b] = self.last;
@@ -290,9 +404,10 @@ impl Formula for Flight {
         (adopted, done.map_err(Error::from))
     }
     fn weigh(&mut self, mass: f64) { Flight::weigh(self, mass); }
-    fn reset_from(&mut self, state: &State, forward: bool, world: World) -> Result<(), Error> {
+    fn reset_from(&mut self, state: &State, forward: bool, world: World) -> Result<After, Error> {
         let orbit = *state.orbit().ok_or(Error::Path)?;
-        Ok(Flight::reset_from(self, &flight::State { date: state.date, orbit, mass: state.mass }, forward, Some(world.earth))?)
+        Flight::reset_from(self, &flight::State { date: state.date, orbit, mass: state.mass }, forward, Some(world.earth))?;
+        Ok(if let Theory::Navigation(..) = self.theory() { After::Start } else { After::Numbers })
     }
 }
 
@@ -303,7 +418,7 @@ impl<'a> Analytical<'a, Flight> {
         let adopted = if let Theory::Kepler(_) = theory { Adopted::Fitted } else { Adopted::Given };
         let given = State::new(date, frame, Path::Orbit(*orbit), common.attitude_alone(date, Path::Orbit(*orbit))?, mass);
         let formula = Flight::new(theory, &flight::State { date, orbit: *orbit, mass })?;
-        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false };
+        let mut new = Self { common, formula, memory: Cell::default(), last: EVER, bare: false, changed: Vec::new() };
         new.adopt(adopted, &given)?;
         Ok(new)
     }

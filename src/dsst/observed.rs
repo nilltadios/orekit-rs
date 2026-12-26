@@ -2,8 +2,8 @@
 use super::course::Course;
 use super::osculating::{converted, Slots, Terms, SEARCH};
 use super::{Averaged, Forces, Motion, Orbit, State};
-use crate::propagation::{observed::{accompany, Pace}, Recording, Steps};
-use crate::propagator::{self, Error, StepHandler};
+use crate::propagation::{observed::{accompany, Pace, Turned}, Recording, Steps};
+use crate::propagator::{self, Error, StepHandler, Watch};
 use crate::time::Epoch;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,12 +15,12 @@ pub(crate) struct Way<'x, 'a> { pub forces: Forces<'a>, pub averaged: &'x mut Op
     pub keep: bool }
 
 /// Makes a state of a date and elements of the wanted kind, and the rates of the mean ones.
-pub(crate) type Seen<'x> = dyn Fn(Epoch, &State, &State) -> Result<propagator::State, Error> + 'x;
+pub(crate) type Seen<'x> = dyn Fn(Epoch, &State, &State, Turned) -> Result<propagator::State, Error> + 'x;
 
 /// What is left of it: the time, the state at the end, and all steps with their short-period terms if they are wanted.
 pub(crate) type Gone<'a> = (f64, propagator::State, Option<(Recording<7>, Option<Slots<'a>>)>);
 
-pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>) -> Result<Gone<'a>, Error> {
+pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>) -> Result<Gone<'a>, Error> {
     let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep } = way;
     let (end, nothing) = (target.since(from), || Error::Model(from));
     let mut mean = Orbit::of(orbit).ok_or_else(nothing)?;
@@ -40,8 +40,8 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let done = {
         let mut course = Course::<7>::new(&mut motion, None, None, end >= 0.0);
         course.recording = keep.then(Recording::default);
-        let show = |t: f64, y: &State, slope: &State| { let date = from.shifted(t); see(date, &of_kind(date, y), slope) };
-        accompany(course, &show, handler, from, &y, end, Pace::Free(steps), |c| c.lost).and_then(|(done, mut course)| {
+        let show = |t: f64, y: &State, slope: &State, turned: Turned| { let date = from.shifted(t); see(date, &of_kind(date, y), slope, turned) };
+        accompany(course, &show, handler, watch, from, &y, end, Pace::Free(steps), |c| c.lost).and_then(|(done, mut course)| {
             let recording = course.recording.take();
             Ok((course.finish(done)?, recording))
         })
@@ -49,6 +49,6 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     *place = Some(motion.averaged);
     let (done, recording) = done?;
     let date = if done.t == end { target } else { from.shifted(done.t) };
-    let last = see(date, &of_kind(date, &done.y), &done.slope)?;
+    let last = see(date, &of_kind(date, &done.y), &done.slope, Turned::Whole)?;
     Ok((done.t, last, recording.map(|r| (r, terms.and_then(|t| t.borrow_mut().all.take())))))
 }

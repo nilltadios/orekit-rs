@@ -36,7 +36,7 @@ fn report<'a>(name: &str, satellite: &mut dyn Propagator<'a>, seconds: f64) -> R
     all.every(10.0, &mut north)?;
     all.every(60.0, Each(|_: &State| points += 1))?;
     all.add(&mut recorder)?;
-    let end = satellite.go(start.shifted(seconds), Along { steps: Some(&mut all), keep: true })?;
+    let end = satellite.go(start.shifted(seconds), Along { steps: Some(&mut all), keep: true, ..Along::default() })?;
     drop(all);
     let (date, z) = north.best.expect("there is a state at the start");
     println!("{name:28} {points} points, {:3} steps; farthest north after {:5} s, {:8.3} km above the equator", recorder.states.len(), date.since(start), z / 1000.0);
@@ -81,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("mean elements (DSST)", Box::new(mean)),
     ];
     // what a propagation has kept is a propagator like the others
-    all[4].1.go(date.shifted(7200.0), Along { steps: None, keep: true })?;
+    all[4].1.go(date.shifted(7200.0), Along { keep: true, ..Along::default() })?;
     let kept = all[4].1.ephemeris().ok_or("nothing was kept")?;
     all[4].1.reset(&first)?;
     all.push(("steps kept of that one", kept));

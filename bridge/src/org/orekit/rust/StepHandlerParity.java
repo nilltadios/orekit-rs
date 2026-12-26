@@ -125,5 +125,5 @@ public final class StepHandlerParity {
         return new Change(what, parts, r.nextInt(8) == 0 ? -h : h, fails, what == 3 ? r.nextInt(added[0]) : 0, r.nextBoolean());
     }
 
-    public static void main(String[] args) throws Exception { PropagatorParity.compare(args, true); }
+    public static void main(String[] args) throws Exception { PropagatorParity.compare(args, PropagatorParity.Focus.STEPS); }
 }

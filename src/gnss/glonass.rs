@@ -5,6 +5,7 @@ use crate::analytical::spread;
 use crate::math::fast::{atan2, cos, sin_cos};
 use crate::math::Vector3;
 use crate::orbits::{convert_anomaly, Anomaly};
+use crate::propagation::observed::Host;
 use crate::propagation::{classical, Problem, Recording, Step};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 
@@ -235,6 +236,12 @@ impl Problem<7> for Course<'_> {
         recording.accept(step, self);
         self.recording = Some(recording);
     }
+}
+
+impl Host<7> for Course<'_> {
+    fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Option<[f64; 7]> { Some(new.row()) }
+    fn resumed(&mut self, _: f64, _: &[f64; 7]) { if let Some(r) = &mut self.recording { r.cut(); } }
 }
 
 /// Inertial position and velocity when the message was sent.

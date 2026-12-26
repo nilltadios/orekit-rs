@@ -1,17 +1,18 @@
 //! Propagators that integrate: the counterpart of `AbstractIntegratedPropagator`.
 use super::common::Common;
 use super::kept::{path, Kept};
-use super::{Along, Analytical, Bounded, Error, Path, Propagator, State, StepHandler, World};
-use crate::attitude::{Attitude, Guidance, Law};
+use super::{Along, Analytical, Bounded, Error, Path, Propagator, State, StepHandler, Watch, World};
+use crate::attitude::{Attitude, Guidance, Law, Motion};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Fleet, Scene};
 use crate::frames::{Frame, Tree};
-use crate::propagation::observed::{travel, Beside};
+use crate::math::Rotation;
+use crate::propagation::observed::{numbers, travel, Beside, Turned};
 use crate::propagation::{Forces, Free, Maneuvers, Steps, Variables};
 use crate::time::{Epoch, TimeOffset};
 
 /// One propagation of [`Dynamics`], from a state to a date.
-pub struct Leg<'x, 'a, 'h> { pub(super) common: &'x Common<'a>, pub from: State, pub target: Epoch, pub steps: Option<&'x mut (dyn StepHandler + 'h)>, pub keep: bool,
+pub struct Leg<'x, 'a, 'h> { pub(super) common: &'x Common<'a>, pub from: State, pub target: Epoch, pub steps: Option<&'x mut (dyn StepHandler + 'h)>, pub(crate) watch: Option<&'x mut Watch<'h>>, pub keep: bool,
     /// Whether this only leads to the start of a propagation. Detectors do not look then, and impulses rest.
     pub ahead: bool }
 
@@ -45,18 +46,29 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
     pub fn dynamics_mut(&mut self) -> &mut D { &mut self.dynamics }
 
     fn leg(&mut self, target: Epoch, along: Along, ahead: bool) -> Result<State, Error> {
+        let Along { steps, events, keep } = along;
         self.common.begin();
         let from = self.common.initial().ok_or(Error::NoState)?;
-        if from.date == target { return Ok(from); }
+        let changed = |s: &State| self.common.change(s);
+        // for as long as the detectors are at work
+        let steps = match steps { Some(handler) => Some(handler as &mut dyn StepHandler), None => None };
+        let mut watch = events.map(|e| Watch::new(e.lent(), &self.common, &from, target > from.date)).transpose()?.map(|w| w.telling(&changed));
+        if from.date == target {
+            // the detectors hear only of the end
+            if let Some(watch) = &mut watch { watch.finish(&from)?; }
+            return Ok(from);
+        }
         if from.mass <= 0.0 { return Err(Error::Mass(from.mass)); }
         // the law must turn the satellite from the first moment on, even if nothing else asks how
         self.common.attitude_alone(from.date, from.path)?;
-        let (end, kept) = self.dynamics.go(Leg { common: &self.common, from, target, steps: along.steps, keep: along.keep, ahead })?;
+        let (end, kept) = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead })?;
         self.kept = kept;
+        let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));
         if ahead || !self.stays {
             self.common.set(end.clone());
             self.dynamics.arrived();
         }
+        heard?;
         Ok(end)
     }
 }
@@ -98,20 +110,20 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
 }
 
 /// The state that goes with what is integrated.
-pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: &[f64; 7]) -> Result<State, Error> {
+pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: &[f64; 7], turned: Turned) -> Result<State, Error> {
     if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
     let path = path(about, y, slope).ok_or(Error::Model(date))?;
-    let attitude = common.attitude_alone(date, path)?;
+    let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => Motion::still(Rotation::IDENTITY) };
     Ok(common.complete(State { mass_rate: slope[6], ..State::new(date, common.frame, path, attitude, y[6]) }))
 }
 
 /// Goes along a leg by numerical integration.
 fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, about: Option<(Variables, f64)>, y: &[f64; 7], steps: &Steps<7>, laws: Option<(&Guidance, &Scene)>) -> Result<Arrived<'a>, Error> {
-    let Leg { common, from, target, steps: handler, keep, .. } = leg;
+    let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
     let (start, end) = (from.date, target.since(from.date));
-    let show = |t: f64, y: &[f64; 7], slope: &[f64; 7]| state(common, about, start.shifted(t), y, slope);
-    let (done, recording) = travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, show: &show, handler, keep })?;
-    let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope)?;
+    let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned| state(common, about, start.shifted(t), y, slope, turned);
+    let (done, recording) = travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, show: &show, handler, watch, keep })?;
+    let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole)?;
     let kept = recording.map(|r| Analytical::kept(common.world, common.frame, common.law.clone(), Kept::new(start, done.t, target, about, r, None), &from.data)).transpose()?;
     Ok((last, kept.map(|k| Box::new(k) as _)))
 }
@@ -130,17 +142,14 @@ impl<'a> Dynamics<'a> for Numerical<'a> {
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let Self { forces, variables, steps } = &*self;
         let (common, from) = (leg.common, leg.from.clone());
-        let fails = || Error::Model(from.date);
-        let orbit = from.orbit().ok_or(Error::Path)?.convert(*variables).ok_or_else(fails)?;
-        let [a, b, c, d, e, last] = orbit.values;
-        let f = match variables.angle() { Some(kind) => orbit.angle_alone(kind).ok_or_else(fails)?, None => last };
+        let y = numbers(&from, Some(*variables)).ok_or(Error::Model(from.date))?;
         // the law also has a say where forces look at it, and where it changes to another one by itself
         let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite());
         let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or(Error::Attitude(from.date))?) } else { None };
         let still = forces.maneuvers.filter(|m| leg.ahead && !m.impulses.is_empty()).map(|m| Maneuvers { impulses: Vec::new(), ..m.clone() });
         let forces = &Forces { maneuvers: still.as_ref().or(forces.maneuvers), ..*forces };
-        let own = Scene { earth: common.world.earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: common.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(crate::math::Rotation::IDENTITY), magnetic: [None; 2] };
-        integrate(leg, forces, None, Some((*variables, forces.mu)), &[a, b, c, d, e, f, from.mass], steps, plan.as_ref().map(|plan| (plan, forces.more.map_or(&own, |m| &m.scene))))
+        let own = Scene { earth: common.world.earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: common.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
+        integrate(leg, forces, None, Some((*variables, forces.mu)), &y, steps, plan.as_ref().map(|plan| (plan, forces.more.map_or(&own, |m| &m.scene))))
     }
 }
 
@@ -157,10 +166,10 @@ impl<'a> Dynamics<'a> for Coasting<'a> {
     fn accepts(&self, state: &State) -> Result<(), Error> { match state.path { Path::Free(_) => Ok(()), Path::Orbit(_) => Err(Error::Path) } }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
-        let (p, v, mass) = (leg.from.position(), leg.from.velocity(), leg.from.mass);
+        let y = leg.from.row();
         // the plane is a detector, which does not look on the way to the start
         let stop = self.free.stop.take_if(|_| leg.ahead);
-        let done = integrate(leg, self.free.others(), Some(&self.free), None, &[p.x, p.y, p.z, v.x, v.y, v.z, mass], &self.steps, None);
+        let done = integrate(leg, self.free.others(), Some(&self.free), None, &y, &self.steps, None);
         self.free.stop = self.free.stop.or(stop);
         done
     }

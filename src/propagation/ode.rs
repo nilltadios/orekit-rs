@@ -88,7 +88,7 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     fn at(&mut self, t: f64) -> (f64, Self::State) { let (t, y) = self.step.at(t, self.problem); (t, (y, Place::Inside)) }
     fn switch(&mut self, event: usize, at: &(f64, Self::State)) -> f64 { self.show(at); self.problem.switch(event, at.0, &at.1.0) }
     fn sign(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.sign(event, at.0, &at.1.0) }
-    fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.problem.max_check(event, at.0, &at.1.0) }
+    fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.max_check(event, at.0, &at.1.0) }
     fn respond(&mut self, event: usize, at: &(f64, Self::State), increasing: bool, action: Action) -> Action {
         self.show(at);
         self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)
@@ -278,6 +278,33 @@ impl<const N: usize> Recording<N> {
 
 const ORDER: f64 = 8.0;
 
+/// Where a step ends: at its own end, unless an event stops or restarts the integration before.
+struct Next<const N: usize> { t: f64, y: [f64; N], slope: [f64; N], until: f64, stop: bool, restarted: bool }
+
+/// Looks for events in a step. `started` tells whether that was done in a step before.
+#[inline(always)]
+fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, events: &mut [EventState<f64>], started: bool, occurred: &mut Vec<Occurrence>) -> Result<Next<N>, Failure> {
+    let mut next = Next { t: step.t1, y: step.y1, slope: step.k[12], until: step.t1, stop: false, restarted: false };
+    let lost = |Lost(t): Lost<f64>| Failure::Event(t);
+    if !started {
+        let from = (step.t0, (step.y0, Place::Start));
+        for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step, problem }).map_err(lost)?; }
+    }
+    problem.stepped(step);
+    if events.is_empty() { return Ok(next); }
+    let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
+    let action = walk(events, from, to, &mut Stretch { step, problem }, occurred).map_err(lost)?;
+    if let Some((action, (te, (ye, _)))) = action {
+        (next.t, next.y, next.until, next.stop, next.restarted) = (te, ye, te, action == Action::Stop, action != Action::Stop);
+        if next.stop { next.slope = step.rates(te); }
+        if let Some(event) = occurred.last().filter(|_| next.restarted) {
+            (next.t, next.y) = problem.restart(event, &ye);
+            next.slope = problem.slope(next.t, &next.y);
+        }
+    }
+    Ok(next)
+}
+
 /// Integrates from 0 to `end`. `output` is called with the index and state for each of the times `wanted`, which
 /// must be in the order of integration; those beyond the end are skipped. It also gets a function for the slope there, as
 /// interpolated.
@@ -331,30 +358,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         step.t1 = step.t0 + step.h;
         if !every_point { step.end_slope(&mut problem); }
 
-        // where the next step starts: the end of this one, unless an event says otherwise
-        let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
-        let (mut stop, mut restarted, mut until) = (false, false, step.t1);
-        let lost = |Lost(t): Lost<f64>| Failure::Event(t);
-        if !started {
-            let from = (step.t0, (step.y0, Place::Start));
-            for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step: &mut step, problem: &mut problem }).map_err(lost)?; }
-        }
-        problem.stepped(&mut step);
-        if !events.is_empty() {
-            let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
-            let mut track = Stretch { step: &mut step, problem: &mut problem };
-            let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(lost)?;
-            if let Some((action, (te, (ye, _)))) = action {
-                (t, y, until) = (te, ye, te);
-                stop = action == Action::Stop;
-                restarted = !stop;
-                if stop { slope = track.step.rates(te); }
-                if let Some(event) = occurred.last().filter(|_| restarted) {
-                    (t, y) = problem.restart(event, &ye);
-                    slope = problem.slope(t, &y);
-                }
-            }
-        }
+        let Next { t, y, slope, until, stop, restarted } = settle(&mut step, &mut problem, &mut events, started, &mut occurred)?;
         started = true;
         problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
@@ -381,7 +385,7 @@ pub(crate) fn classical<const N: usize>(t: f64, y: &[f64; N], h: f64, k0: [f64; 
     (std::array::from_fn(|j| y[j] + h * (1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j])), [k0, k1, k2, k3])
 }
 
-/// Integrates from 0 to `end` with the classical Runge-Kutta method in steps of the same length, except for the last one. Nothing looks for events.
+/// Integrates from 0 to `end` with the classical Runge-Kutta method in steps of the same length, except for the last one.
 pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, length: f64) -> Result<Outcome<N>, Failure> {
     let ulp = end.abs().next_up() - end.abs();
     // the limit on the number of steps is not in Orekit, which goes on for ever
@@ -391,6 +395,8 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
     let mut problem = Counted { problem, calls: 0 };
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, classical: true };
     if past(step.h) { step.h = end; }
+    let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
+    let (mut occurred, mut started) = (Vec::new(), false);
     step.k[0] = problem.slope(0.0, y0);
     loop {
         let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
@@ -398,10 +404,11 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
         (step.t1, step.y1) = (step.t0 + step.h, y1);
         if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
         step.k[12] = problem.slope(step.t1, &y1);
-        problem.stepped(&mut step);
+        let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, &mut events, started, &mut occurred)?;
+        started = true;
         problem.accepted(&mut step);
-        if (step.t1 - end).abs() < ulp { return Ok(Outcome { t: step.t1, y: y1, slope: step.k[12], calls: problem.calls, events: Vec::new() }); }
-        (step.t0, step.y0, step.k[0]) = (step.t1, y1, step.k[12]);
+        if stop || !restarted && (t - end).abs() < ulp { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred }); }
+        (step.t0, step.y0, step.k[0]) = (t, y, slope);
         if past(step.t0 + step.h) { step.h = end - step.t0; }
     }
 }

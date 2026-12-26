@@ -85,8 +85,7 @@ impl State {
     /// The state a little later or earlier, without any model: the counterpart of `shiftedBy`. `None` where numbers have more rates than there are of them.
     pub fn shifted(&self, dt: f64) -> Option<Self> {
         let path = match &self.path {
-            // Orekit fails where it finds no anomaly of a hyperbola for its rate
-            Path::Orbit(orbit) => Path::Orbit(orbit.shifted(dt).filter(|o| !o.forced || !matches!(o.variables, Variables::Keplerian(_)) || o.values[0] >= 0.0 || o.values[5].is_finite())?),
+            Path::Orbit(orbit) => Path::Orbit(orbit.later(dt)?),
             Path::Free(s) => Path::Free(attitude::State {
                 position: Vector3::combine([1.0, dt, 0.5 * dt * dt], [s.position, s.velocity, s.acceleration]),
                 velocity: Vector3::combine([1.0, dt], [s.velocity, s.acceleration]), ..*s
@@ -99,6 +98,13 @@ impl State {
             for (x, rate) in values.iter_mut().zip(rates) { *x += dt * rate; }
         }
         Some(Self { date: self.date.shifted(dt), path, attitude: self.attitude.shifted(dt), mass: self.mass + dt * self.mass_rate, data, ..self.clone() })
+    }
+}
+
+impl Orbit {
+    /// The shifted orbit. Orekit fails where it finds no anomaly of a hyperbola for its rate.
+    pub(crate) fn later(&self, dt: f64) -> Option<Self> {
+        self.shifted(dt).filter(|o| !o.forced || !matches!(o.variables, Variables::Keplerian(_)) || o.values[0] >= 0.0 || o.values[5].is_finite())
     }
 }
 

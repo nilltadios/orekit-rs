@@ -197,7 +197,7 @@ impl Track for Flight<'_, '_> {
 
 impl Response {
     /// What to do about an event of this direction.
-    pub(super) fn to(self, increasing: bool) -> Action {
+    pub(crate) fn to(self, increasing: bool) -> Action {
         match self {
             Self::Stop => Action::Stop,
             Self::StopIncreasing | Self::StopIncreasingElseRestart if increasing => Action::Stop,

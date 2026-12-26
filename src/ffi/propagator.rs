@@ -1,6 +1,6 @@
 //! Any propagator behind the interface of `propagator`, driven by a list of orders like those that Java gives to Orekit's. What comes out is one list of numbers, in the order in which
 //! it happened: states, calls of handlers, and errors as -1 where Orekit throws.
-use super::events::Reader;
+use super::events::{Reader, Watcher};
 use super::guidance::law;
 use super::tree::Growing;
 use super::maneuvers::{collect, Maneuver};
@@ -12,12 +12,13 @@ use crate::analytical::{glonass, intelsat, Zonal};
 use crate::attitude::{Law, Motion};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
+use crate::events::Effect;
 use crate::frames::Frame;
 use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
 use crate::forces::More;
-use crate::propagation::{Forces, Maneuvers, Steps, Variables};
+use crate::propagation::{Action, Forces, Maneuvers, Steps, Variables};
 use crate::propagator::*;
 use crate::time::{Date, Epoch};
 use crate::tle::Sgp4;
@@ -91,6 +92,33 @@ impl FixedStepHandler for Witness {
     fn begin(&mut self, start: &State, target: Epoch, seconds: f64) -> Result<(), Error> { self.log.numbers(&[seconds]); StepHandler::begin(self, start, target) }
     fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.state(state); self.sees() }
     fn finish(&mut self, end: &State) -> Result<(), Error> { StepHandler::finish(self, end) }
+}
+
+/// A handler of events that writes down what it hears and does what it is told for each detector: where that would stop the propagation, an effect lets it go on, which the propagator works out or
+/// the handler itself.
+struct Listener { log: Log, plans: Vec<(crate::events::Response, Option<Effect>, bool)> }
+
+impl EventHandler for Listener {
+    fn begin(&mut self, k: usize, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(5000 + k as i64); self.log.state(start); self.log.date(target); Ok(()) }
+    fn occurred(&mut self, event: &Event) -> Result<Answer, Error> {
+        let (k, s) = (event.detector, event.state);
+        self.log.mark(6000 + k as i64);
+        self.log.put([event.increasing, event.forward].map(i64::from));
+        self.log.state(s);
+        let (response, effect, own) = self.plans[k];
+        if response.to(event.increasing) != Action::Stop { return Ok(Answer::Continue); }
+        Ok(match (effect, &s.path) {
+            (None, _) => Answer::Stop,
+            (Some(Effect::Add { position, velocity, mass }), Path::Orbit(o)) if own => {
+                let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu).ok_or(Error::Path)?;
+                let mut new = State { path: Path::Orbit(orbit), mass: s.mass + mass, ..s.clone() };
+                for (name, values) in s.data.iter() { new.data.put(name.clone(), values.iter().map(|x| x + 1.0).collect::<Vec<_>>()); }
+                Answer::Reset(new)
+            }
+            (Some(effect), _) => Answer::Change(effect),
+        })
+    }
+    fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.state(end); Ok(()) }
 }
 
 /// A recorder that can be looked at while handlers hold it.
@@ -363,6 +391,23 @@ impl<'a> Orders<'a> {
                 }
                 // keeps the way for that
                 9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); log.result(&r); latest = r.ok().or(latest); }
+                // with detectors, and perhaps a handler of steps
+                11 => {
+                    let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
+                    let (target, keep, seen) = (self.c.date()?, self.c.flag()?, self.c.flag()?);
+                    let own = self.c.list(Reader::flag)?;
+                    let watcher = unsafe { self.at::<Watcher>() }?;
+                    let orbits = unsafe { watcher.others.orbits() };
+                    let (code, scene) = unsafe { watcher.scene(self.world.earth, &None, &orbits) }?;
+                    let watches = Reader::new(code, self.ellipsoid).with(self.world.ephemeris).list(|r| Some(crate::events::Watch { detector: r.detector()?, effect: r.effect(scene.ellipsoid)? }))?;
+                    let mut listener = Listener { log: log.clone(), plans: watches.iter().zip(own).map(|(w, own)| (w.detector.response, w.effect, own)).collect() };
+                    let detectors: Vec<_> = watches.into_iter().map(|w| w.detector).collect();
+                    let mut witness = Witness { log: log.clone(), name: 90, parts: Vec::new(), fails: 0 };
+                    let along = Along { steps: if seen { Some(&mut witness) } else { None }, events: Some(Events { scene: &scene, detectors: &detectors, handler: &mut listener }), keep };
+                    let r = match start { Some(start) => p.run(start, target, along), None => p.go(target, along) };
+                    log.result(&r);
+                    latest = r.ok().or(latest);
+                }
                 // looks at the latest state in another frame, and a little later or earlier
                 10 => {
                     let (frame, dt) = (self.frame()?, self.c.double()?);

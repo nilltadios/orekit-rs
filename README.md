@@ -100,6 +100,9 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Covariances between dates (`StateCovarianceBlender`, `StateCovarianceKeplerianHermiteInterpolator`) and along a trajectory with two-body motion (`LinearKeplerianCovarianceHandler`) | `src/covariance` | `InterpolationParity` |
 | Covariances carried along with two-body motion, Brouwer-Lyddane, Eckstein-Hechler, two-line elements and navigation satellites | `src/covariance/along.rs` | `CovarianceParity` |
 | Orbits kept to be asked at any date: tables of states with covariances (`Ephemeris`), the steps of a numerical propagation (`IntegratedEphemeris`), several one after the other (`AggregateBoundedPropagator`), and corrected for manoeuvres with the drift by J2 (`AdapterPropagator`, `J2DifferentialEffect`) | `src/stored.rs` | `StoredParity` |
+| All these propagators behind one interface (`Propagator`, `BoundedPropagator`): two-body motion, Eckstein-Hechler, Brouwer-Lyddane, two-line elements, navigation satellites, SBAS, GLONASS (almanac and numerical), Intelsat, numerical propagation with every force above, motion without a central body, mean elements with mean or osculating output, kept orbits, several one after the other and with the drift by J2; one state for all (`SpacecraftState`) with attitude, mass and named numbers; new initial states, forward and backward, one after the other; what a propagation leaves behind (`EphemerisGenerator`) | `src/propagator.rs`, `src/propagator` | `PropagatorParity` |
+| Handlers of steps for all of them, at every step or at equal distances, several at once that come and go (`StepHandlerMultiplexer`, `OrekitStepNormalizer`, `OrekitStepInterpolator`, `PropagationStepRecorder`) | `src/propagator/steps.rs` | `StepHandlerParity` |
+| Events on the way of all of them: the detectors above with handlers that go on, stop, start anew, give another state or an impulse | `src/propagator/events.rs`, `src/events/lookout.rs` | `PropagatorEventParity` |
 | Probability of collision in a short encounter: Alfano 2005, Alfriend 1999 and its maximum, Chan 1997, Laas 2015, Patera 2005 (also with an integral of one's own); what other methods start from, the duration and the Mahalanobis distance; from orbits or conjunction data messages | `src/collision.rs` | `CollisionParity` |
 | Mean equinoctial elements, propagated as by DSST, with the short-period terms and conversion to and from osculating elements: gravity field, also one that changes with time, the square of J2, Moon and Sun, sunlight, drag in every atmosphere above | `src/dsst` | `MeanElementsParity`, `MeanForcesParity` |
 | Mean elements with the same event detectors as in numerical propagation, impulses, states that a user adds to and restarts, and with other equations beside them (`AdditionalDerivativesProvider`), which may also change the rates of the elements and of the mass | `src/dsst/course.rs` | `MeanEventsParity` |
@@ -119,8 +122,7 @@ Ring-shaped fields use spherical polygons with holes, as in Orekit. Checks by ap
 Handlers work on returned lists of satellite, detector, date and direction. They do not store full or reset states, secondary trajectories or Java callbacks. An impulse along the propagator's own attitude, if that points to the ground, can
 differ from Orekit's in the last digits. Navigation messages are fitted to states only, not to measurements (Orekit's `BatchLSEstimator` accepts a `GNSSPropagatorBuilder`, but with wrong derivatives, finding F302),
 and what only some messages have, as delays of single signals, is not kept by a factory;
-GLONASS and SBAS satellites are not fitted, because their builders in Orekit are no `PropagatorBuilder`s. GLONASS almanacs and
-Intelsat's elements give positions without attitude and mass, in GCRF or ITRF.
+GLONASS and SBAS satellites are not fitted, because their builders in Orekit are no `PropagatorBuilder`s.
 Orbit models are fitted without parameters of forces, impulses or a free attraction in DSST and numerical propagation; integrated derivatives need Cartesian
 coordinates and DSST the mean longitude argument.
 Of the parameters of the models that correct measurements only the delay at zenith and the content of a thin layer can be found. Clocks are polynomials of at most the second degree, what moves a station has no derivatives, as in Orekit, and other forces than the central attraction are constant from the state given to the signal, as in Orekit. The prime meridian and the pole that orbit determination finds are the same for all stations, as Orekit names their parameters alike, and need the reference dates that Orekit's estimators would fill in. A correction that is found by finite differences takes the usual scales of the parameters of a station.
@@ -141,7 +143,9 @@ good to about 1e-3 with sunlight and shadow (F72 and F74 in `docs/UPSTREAM-FINDI
 velocity, not between other frames.
 In the tree of frames, tides in the Earth orientation are exact, frames of a satellite follow an orbit, two-line elements or any function of the date, and a `Tree` keeps no field transforms.
 Interpolation works in the frame of its samples, whose results can then be converted, and carries no additional data that are not numbers. Covariances along a trajectory need Cartesian orbits, or orbits given by elements on which only the central body acts.
-Kept orbits have no attitude of their own but in tables, no matrices or additional data, and none are kept of mean elements or while detectors watch. At a date where
+Behind the interface for all propagators (`src/propagator.rs`) there are no matrices, no numbers that are computed or integrated on the way and no propagation of several satellites in step; the functions of each propagator have them as far as this table says.
+States of numerical propagation and of mean elements are in GCRF, and detectors work in GCRF, TEME and the frames of bodies. Where Orekit goes on with a state that is not a number, or for ever, a propagator gives an error.
+`src/stored.rs` alone gives no attitudes but those of tables and keeps neither mean elements nor what detectors watch; what a propagator of the interface leaves behind does. At a date where
 two steps of a propagation meet, an `IntegratedEphemeris` that was asked before may take the other step than Rust, which answers like a new one.
 Keep using Java for those.
 
@@ -194,6 +198,26 @@ Still refused, because Orekit's result cannot be used: times that are NaN, APM a
 Orekit puts in the present time, nor XML with `&` or `<` in a text, which Orekit does not escape. Writing does not keep all of a message, just as in Orekit (F85).
 Messages written piece by piece, or from other files, copy what Orekit does wrong there (F248 to F251): XML of a streamed OCM is not valid, and its dates are in UTC. Header and metadata come from a message with `CREATION_DATE`; an OCM has one kind
 of elements, not those that Orekit does not support either, and orbital elements only in the frames by name that do not turn.
+
+## Any propagator
+
+A function that takes `&mut dyn Propagator` works with all of them, and a list may hold different ones. `examples/propagators.rs` runs (`cargo run --release --example propagators`), and
+`docs/PORTING.md` gives the reasons for the interface.
+
+```rust
+fn passes<'a>(satellite: &mut dyn Propagator<'a>, scene: &Scene, node: &Detector, hours: f64) -> Result<Vec<Epoch>, Error> {
+    let (mut found, mut recorder) = (Vec::new(), Recorder::default());
+    let start = satellite.start().ok_or(Error::NoState)?;
+    let mut heard = |event: &Event| { found.push(event.state.date); Ok(Answer::Continue) };
+    let events = Events { scene, detectors: std::slice::from_ref(node), handler: &mut heard };
+    let end = satellite.go(start.shifted(3600.0 * hours), Along { steps: Some(&mut recorder), events: Some(events), keep: true })?;
+    println!("{} steps up to {:?}", recorder.states.len(), end.position());
+    // what is left behind is a propagator too
+    let mut way = satellite.ephemeris().expect("it was asked for");
+    println!("halfway {:?}", way.propagate(start.shifted(1800.0 * hours))?.position());
+    Ok(found)
+}
+```
 
 ## Running it
 

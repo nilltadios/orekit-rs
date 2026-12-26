@@ -1297,7 +1297,7 @@ m=src/math/eigen.rs
 try ThreeBody $m "-0.4375 * s * s)" "-0.4375 * (s * s))"
 try ThreeBody $m "if t[idx][l].abs() > t[l][idx].abs()" "if t[idx][l].abs() >= t[l][idx].abs()"
 try ThreeBody $m "HALF_ULP * norm * (w.abs()" "f64::EPSILON * norm * (w.abs()"
-try ThreeBody src/propagation/ode.rs "if stop { slope = track.step.rates(te); }" ""
+try ThreeBody src/propagation/ode.rs "if next.stop { next.slope = step.rates(te); }" ""
 m=src/propagation/free.rs
 try FreeMotion $m "to_body.scale(gm / (r2 * r2.sqrt()))" "to_body.scale(gm / r2 / r2.sqrt())"
 try FreeMotion $m "to_body.scale(Gradient::variable(6, gm) / (r2 * r2.sqrt()))" "to_body.normalize().scale(Gradient::variable(6, gm) / r2)"
@@ -2039,7 +2039,7 @@ try Impulse $m "exp(-sign * cost.of(delta_v) / (G0 * isp))" "exp(-cost.of(delta_
 try Impulse $m "mass: old.mass + mass, " ""
 try Impulse $m "rotation.apply_inverse(delta_v)" "rotation.apply(delta_v)"
 try Impulse $m "frozen: true, " ""
-try Impulse $m "at: Place::from(&orbit.shifted(0.0)?), " ""
+try Impulse $m "at: at()?, " ""
 try Impulse $m "        self.recent = [const { None }; 4];
 " ""
 try Impulse $m "for l in &mut self.live { l.restart(); }" ""
@@ -2113,7 +2113,7 @@ try Effects $f "facing: Some(plain.orbit)" "facing: None"
 try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
 try Effects $f "if dates[0] >= last[0]" "if dates[0] > last[0]"
 try Effects $f "spans.change(dates[0], flight.clone(), true);" "spans.change(dates[1], flight.clone(), true);"
-try Effects src/events/flying.rs "facing: None, at: Place" "at: Place"
+try Effects src/events/flying.rs "facing: None, turned: None, at:" "turned: None, at:"
 try Effects src/events/scene.rs "g.is_nan() && !self.at.p.x.is_nan()" "g.is_nan()"
 try Effects src/events/flying.rs "!scene.attitude.is_defined(p, v)" "false"
 try Effects src/ffi/flights.rs "if !self.equinoctial[0][0].is_nan()" "if false"
@@ -5584,7 +5584,7 @@ FORMULA="1200 0 KEPLER,BROUWER,ECKSTEIN,TLE,NAVIGATION,SBAS,GLONASS,INTELSAT" ST
 m=src/propagator/common.rs
 try Propagator $m "self.start = Some(state.date);" ""
 try Propagator $m "self.initial.clone().map(|s| self.complete(s))" "self.initial.clone()"
-try Propagator $m "        self.kept.clear();" ""
+try Propagator $m "        kept.clear();" ""
 try Propagator $m "path: &there })?, Tree::GCRF, frame, now)" "path: &there })?, Tree::GCRF, Tree::GCRF, now)"
 m=src/propagator/formula.rs
 try Propagator $m "if EVER.contains(&start) { return Err(Error::Infinite); }" ""
@@ -5657,7 +5657,7 @@ try Propagator $m "    fn initial(&self) -> Option<Option<State>> { Some(lock(&s
 try Propagator src/propagation/ode.rs "find_from(near.unwrap_or(self.near), t)" "find_from(self.near, t)"
 NUMERICAL="300 0 NUMERICAL" OTHERS="300 0 MEAN,FREE,INTEGRATED" CASES=$OTHERS
 m=src/propagator/integrated.rs
-try Propagator $m "        if from.date == target { return Ok(from); }" ""
+try Propagator $m "        if from.date == target {" "        if false {"
 try Propagator $m "        self.common.attitude_alone(from.date, from.path)?;" ""
 try Propagator $m "if ahead || !self.stays {" "if !self.stays {"
 try Propagator $m "if ahead || !self.stays {" "if true {"
@@ -5713,10 +5713,10 @@ try StepHandler $m "        self.all.remove(i);" ""
 try StepHandler $m "if !self.goes_on { self.states.clear(); }" "self.states.clear();"
 try StepHandler $m "self.states.push(step.current()?.clone());" "self.states.push(step.previous()?.clone());"
 m=src/propagator/formula.rs
-try StepHandler $m "handler.begin(&first, target)?;" "handler.begin(&first, start)?;"
+try StepHandler $m "                handler.begin(&first, target)?;" "                handler.begin(&first, start)?;"
 try StepHandler $m "ends: [&first, &end]" "ends: [&end, &end]"
 try StepHandler $m "forward: target >= start" "forward: target > start"
-try StepHandler $m "handler.finish(&end)?;" "handler.finish(&first)?;"
+try StepHandler $m "                handler.finish(&end)?;" "                handler.finish(&first)?;"
 try StepHandler $m "{ self.by.state(date) }" "{ self.by.state(date.shifted(1e-6)) }"
 CASES="60 0 NUMERICAL,FREE,MEAN"
 m=src/propagation/observed.rs
@@ -5724,12 +5724,89 @@ try StepHandler $m "std::mem::replace(&mut self.from, to)" "{ let from = self.fr
 try StepHandler $m "if self.cut { self.show(End { t: done.t, y: done.y, slope: done.slope, inside: true }); }" ""
 try StepHandler $m "true) && !self.inner.is_lost()" "true)"
 try StepHandler $m "self.cut = action == Action::Stop;" ""
-try StepHandler $m "{ self.cut = true; self.inner.restart(event, y) }" "{ self.inner.restart(event, y) }"
+try StepHandler $m "        self.cut = true;" ""
 try StepHandler $m "if !self.cut { self.show(" "{ self.show("
 try StepHandler $m "slope: step.slopes()[1], inside: false" "slope: step.slopes()[0], inside: false"
-try StepHandler $m "if !self.inner.events().is_empty() && self.failed.is_none() {" "if false {"
+try StepHandler $m "if !self.events().is_empty() && self.failed.is_none() {" "if false {"
 try StepHandler $m "forward: self.end > 0.0," "forward: true,"
 try StepHandler $m "if self.failed.is_some() { return [f64::NAN; N]; }" ""
 try StepHandler $m "if self.failed.is_some() { return Action::Stop; }" ""
+unset CASES
+# events on the way, by formula and by integration
+WAY="200 0 KEPLER,ECKSTEIN_HECHLER,TLE,ADAPTED,NAVIGATION" STEP="300 0 NUMERICAL,FREE,MEAN,INTEGRATED"
+CASES=$WAY
+m=src/propagator/formula.rs
+try PropagatorEvent $m "        watch.begin(&first, target)?;" ""
+try PropagatorEvent $m "{ handler.begin(&first, target)?; }" "{ handler.begin(&first, first.date)?; }"
+try PropagatorEvent $m "watch.look.events().map(|e| EventState::new(e, forward, first.date))" "watch.look.events().map(|e| EventState::new(e, true, first.date))"
+try PropagatorEvent $m "let gone = if begun { Ok(()) } else {" "let gone = {"
+try PropagatorEvent $m "None => { show([&last, &to])?; to }" "None => { show([&to, &to])?; to }"
+try PropagatorEvent $m "None => { show([&last, &to])?; to }" "None => to,"
+try PropagatorEvent $m "let end = self.state(date)?; show([&last, &end])?; end" "let end = self.state(date)?; end"
+try PropagatorEvent $m "let end = self.state(date)?; show([&last, &end])?; end" "show([&last, &last])?; to"
+try PropagatorEvent $m "let new = new.unwrap_or(last);" "let new = last;"
+try PropagatorEvent $m "self.reset_from(&new, forward)?;" "self.reset_from(&new, true)?;"
+try PropagatorEvent $m "                    watch.look.restart();" ""
+try PropagatorEvent $m "from = self.state(new.date)?;" "from = new;"
+try PropagatorEvent $m "if let Some(handler) = steps { handler.finish(&end)?; }" ""
+try PropagatorEvent $m "            watch.finish(&end)?;" ""
+try PropagatorEvent $m "self.watch.look.interval(event) { return Some(constant); }" "self.watch.look.interval(event) { return Some(constant / 2.0); }"
+try PropagatorEvent $m "ends: [&self.from, &here]" "ends: [&here, &here]"
+try PropagatorEvent $m "        self.from = here;" ""
+try PropagatorEvent $m "if self.bare { self.changed.push((after, state.clone())); return Ok(()); }" "if self.bare { return Ok(()); }"
+try PropagatorEvent $m "if self.bare { self.changed.push((after, state.clone())); return Ok(()); }" ""
+try PropagatorEvent $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
+try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Nothing } else { After::Numbers }"
+try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Start } else { After::Nothing }"
+m=src/propagator/joined.rs
+try PropagatorEvent $m "lock(&self.reference).reset_from(state, forward).map(|()| After::Nothing)" "Ok(After::Nothing)"
+m=src/propagator/events.rs
+try PropagatorEvent $m "        self.look.begin(first);" ""
+try PropagatorEvent $m "Answer::Change(Effect::Restart) => None," "Answer::Change(Effect::Restart) => Some(told.clone()),"
+try PropagatorEvent $m "if let Effect::Add { .. } = effect { &told } else { state }" "state"
+try PropagatorEvent $m "if let Effect::Add { .. } = effect { &told } else { state }" "&told"
+try PropagatorEvent $m "detector: k, state: &told," "detector: k, state,"
+try PropagatorEvent $m "let (told, increasing) = self" "let (told, _) = self"
+m=src/events/lookout.rs
+try PropagatorEvent $m "whole: orbit.filter(|o| o.is_whole())," "whole: None,"
+try PropagatorEvent $m "turned: Some(s.attitude.rotation)" "turned: None"
+try PropagatorEvent $m "threshold: d.threshold, max_calls" "threshold: 2.0 * d.threshold, max_calls"
+try PropagatorEvent $m "fn restart(&mut self) { for l in &mut self.live { l.restart(); } }" "fn restart(&mut self) { }"
+try PropagatorEvent $m "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward)" "effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, true)"
+try PropagatorEvent $m "self.detectors[k].interval.at(view, self.forward)" "self.detectors[k].interval.at(view, true)"
+CASES=$STEP
+try PropagatorEvent $m "Vector3::ZERO, ..*free }" "free.acceleration, ..*free }"
+try PropagatorEvent $m "mass_rate: 0.0, ..s.clone() })" "..s.clone() })"
+try PropagatorEvent $m "effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, self.forward)?" "effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, true)?"
+try PropagatorEvent $m "m.turns().then(|| !m.frozen())" "m.turns().then_some(true)"
+try PropagatorEvent $m "m.turns().then(|| !m.frozen())" "None"
+try PropagatorEvent src/propagator/events.rs "(self.changed, &new) { changed(new); }" "(self.changed, &new) { }"
+m=src/propagator/integrated.rs
+try PropagatorEvent $m "if let Some(watch) = &mut watch { watch.finish(&from)?; }" ""
+try PropagatorEvent $m "let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));" "let heard: Result<(), Error> = Ok(());"
+m=src/propagation/observed.rs
+try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }" ""
+try PropagatorEvent $m "        self.inner.noted(event.t);" ""
+try PropagatorEvent $m "        self.new = new;" "        drop(new);"
+try PropagatorEvent $m "        self.slope = slope();" "        self.slope = [0.0; N];"
+try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.look.restart(); }" ""
+try PropagatorEvent $m "        self.inner.resumed(t, &y);" ""
+try PropagatorEvent $m "Some(new) => (new.date.since(self.start)," "Some(new) => (event.t,"
+try PropagatorEvent $m "let action = match event.event.checked_sub(self.others()) {" "let action = match event.event.checked_sub(0) {"
+try PropagatorEvent $m "Some(kind) => orbit.angle_alone(kind)?" "Some(_) => last"
+m=src/propagation/mod.rs
+try PropagatorEvent $m "fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }" "fn noted(&mut self, _: f64) { }"
+try PropagatorEvent $m "        if let Some(r) = &mut self.recording { r.cut(); }" ""
+try PropagatorEvent $m "for w in self.watchers.iter_mut().flatten() { w.restart(); }" ""
+try PropagatorEvent $m "if let Some(g) = &mut self.guide { g.watching.restart(); }" ""
+m=src/dsst/course.rs
+try PropagatorEvent $m "fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }" "fn noted(&mut self, _: f64) { }"
+try PropagatorEvent $m "{ r.cut(); }
+        self.latest = None;
+        self.lost |=" "{ }
+        self.latest = None;
+        self.lost |="
+m=src/propagation/ode.rs
+try PropagatorEvent $m "if stop || !restarted && (t - end).abs() < ulp {" "if stop || (t - end).abs() < ulp {"
 unset CASES
 exit $missed

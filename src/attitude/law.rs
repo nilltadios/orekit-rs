@@ -105,6 +105,7 @@ impl Law {
     /// The rotation as Orekit computes it alone, which it does for forces and most events. Yaw compensation and steering are then left out (F320 in
     /// docs/UPSTREAM-FINDINGS.md), and most other laws round it in another way.
     pub(crate) fn rotation(&self, date: Epoch, around: &mut dyn Around) -> Option<Rotation> {
+        if let Self::Towards(..) | Self::Aligned { .. } = self && let Some(seen) = around.elsewhere(self, date) { return seen.map(|m| m.rotation); }
         Some(match self {
             Self::Local(axes, offset) => { let s = along(*axes, around)?; Attitude::Local(*axes, *offset).rotation(s.position, s.velocity, || Rotation::IDENTITY) }
             Self::Spinning { base, start, axis, rate } => {

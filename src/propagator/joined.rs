@@ -1,5 +1,5 @@
 //! Propagators made of others.
-use super::formula::{Adopted, Analytical, Formula, Point};
+use super::formula::{Adopted, After, Analytical, Formula, Point};
 use super::kept::Limited;
 use super::{Bounded, Error, Numbers, Path, Propagator, State, World};
 use crate::attitude::Law;
@@ -92,6 +92,8 @@ impl Formula for Adapted<'_> {
     }
     fn initial(&self) -> Option<Option<State>> { Some(lock(&self.reference).initial()) }
     fn reset(&mut self, state: &State, _: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, lock(&self.reference).reset(state)) }
+    /// The propagator keeps the numbers.
+    fn reset_from(&mut self, state: &State, forward: bool, _: World) -> Result<After, Error> { lock(&self.reference).reset_from(state, forward).map(|()| After::Nothing) }
 }
 
 impl<'a> Analytical<'a, Adapted<'a>> {

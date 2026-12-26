@@ -1,8 +1,10 @@
 //! Mean elements on their way past events, which may change the state or stop the propagation, and with other equations beside them.
 use super::osculating::{converted, Orbit, SEARCH};
 use super::{first, three_points, Auxiliary, Motion, State};
+use crate::analytical::flight;
 use crate::events::{Effect, Watching};
 use crate::orbits::{self, Anomaly};
+use crate::propagation::observed::Host;
 use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, Recording, Step, Variables};
 use crate::time::Epoch;
 
@@ -63,14 +65,29 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         let [a, ex, ey, hx, hy, longitude, mass] = elements;
         let orbit = orbits::Orbit::new(ELEMENTS, [a, ex, ey, hx, hy, longitude], self.motion.averaged.forces.mu)?;
         let new = self.watched.as_mut()?.watching.changed(effect, t, &there, orbit, mass)?;
+        y[..7].copy_from_slice(&self.mean(&new)?);
+        Some((new.date.since(start), y))
+    }
+
+    /// The mean elements for a new state of the kind that is wanted.
+    fn mean(&mut self, new: &flight::State) -> Option<State> {
         let mut orbit = Orbit::of(&new.orbit)?;
         if let Some(terms) = &self.motion.short {
             let averaged = &mut self.motion.averaged;
             orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu)?;
             if !terms.borrow_mut().keep(averaged.tesseral.as_ref()) { return None; }
         }
-        y[..7].copy_from_slice(&orbit.state(new.mass));
-        Some((new.date.since(start), y))
+        Some(orbit.state(new.mass))
+    }
+}
+
+impl Host<7> for Course<'_, '_, '_, 7> {
+    fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { self.mean(&flight::State { date: new.date, orbit: *new.orbit()?, mass: new.mass }) }
+    fn resumed(&mut self, t: f64, y: &State) {
+        if let Some(r) = &mut self.recording { r.cut(); }
+        self.latest = None;
+        self.lost |= self.states(t, y).is_none();
     }
 }
 

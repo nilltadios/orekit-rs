@@ -1,0 +1,114 @@
+//! Detectors that look at whole states, for all propagators behind one interface.
+use super::live::Live;
+use super::scene::{Frame, Place, Scene, Sky, View};
+use super::{Detector, Effect};
+use crate::analytical::flight;
+use crate::attitude::Attitude;
+use crate::math::Vector3;
+use crate::orbits::Orbit;
+use crate::propagation::{Action, Event};
+use crate::propagator::{Path, State};
+use crate::time::Epoch;
+use std::cell::Cell;
+
+/// Detectors at work during one propagation, with what they remember.
+pub(crate) struct Lookout<'c> {
+    scene: &'c Scene<'c>,
+    detectors: &'c [Detector],
+    live: Vec<Live<'c>>,
+    /// The frame of the states.
+    own: Frame,
+    forward: bool,
+    /// The latest dates.
+    skies: [Sky; 3], oldest: usize,
+    /// Where a detector had no value.
+    broken: Cell<Option<Epoch>>,
+}
+
+impl<'c> Lookout<'c> {
+    /// `orbits` tells whether the states are orbits. The reason if these detectors cannot look at them.
+    pub fn new(scene: &'c Scene<'c>, detectors: &'c [Detector], own: Frame, orbits: bool, forward: bool) -> Result<Self, &'static str> {
+        for d in detectors {
+            d.measure.check(orbits)?;
+            if !orbits && d.interval.needs_orbit() { return Err("the check interval requires an orbit"); }
+            if matches!(own, Frame::Of(_)) && d.measure.glides() { return Err("extrema of latitude, longitude and angular separation need GCRF"); }
+        }
+        if matches!(own, Frame::Of(_)) && scene.ephemeris.is_none() { return Err("another frame than GCRF needs an ephemeris"); }
+        Ok(Self { scene, detectors, live: Vec::new(), own, forward, skies: [Epoch::J2000; 3].map(Sky::new), oldest: 0, broken: Cell::new(None) })
+    }
+
+    /// Prepares the next detector.
+    pub fn begin(&mut self, start: &State) {
+        let live = self.look(start, |view| Live::new(&self.detectors[self.live.len()].measure, self.forward, Some(view)));
+        self.live.push(live);
+    }
+
+    /// Prepares what depends on the date alone.
+    fn see(&mut self, date: Epoch) {
+        if self.skies.iter().any(|s| s.date == date) { return; }
+        self.skies[self.oldest] = Sky::new(date);
+        self.oldest = (self.oldest + 1) % self.skies.len();
+    }
+
+    fn look<T>(&self, s: &State, ask: impl FnOnce(&View) -> T) -> T {
+        let new;
+        let sky = match self.skies.iter().find(|sky| sky.date == s.date) { Some(sky) => sky, None => { new = Sky::new(s.date); &new } };
+        let orbit = s.orbit();
+        let (at, mu) = orbit.map_or_else(|| (Place { p: s.position(), v: s.velocity(), a: None, orbit: None, paired: None }, f64::NAN), |o| (Place::from(o), o.mu));
+        ask(&View { scene: self.scene, sky, date: s.date, own: self.own, seen: None, mu, at, facing: None, whole: orbit.filter(|o| o.is_whole()), frozen: false, turned: Some(s.attitude.rotation), alone: None, rough: false, broken: &self.broken })
+    }
+
+    pub fn len(&self) -> usize { self.detectors.len() }
+    pub fn events(&self) -> impl Iterator<Item = Event> + use<'c> {
+        self.detectors.iter().map(|d| Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue })
+    }
+    /// Whether the detector looks at the attitude, and then whether at one with its rate.
+    pub fn turns(&self, k: usize) -> Option<bool> { let m = &self.detectors[k].measure; m.turns().then(|| !m.frozen()) }
+    pub fn broken(&self) -> Option<Epoch> { self.broken.get() }
+
+    pub fn value(&mut self, k: usize, s: &State) -> f64 {
+        self.see(s.date);
+        let mut live = std::mem::take(&mut self.live);
+        let g = self.look(s, |view| live[k].value(view));
+        self.live = live;
+        g
+    }
+
+    /// The longest interval to the next check, if that is always the same.
+    pub fn interval(&self, k: usize) -> Option<f64> { self.detectors[k].interval.constant() }
+    pub fn interval_at(&mut self, k: usize, s: &State) -> f64 {
+        self.see(s.date);
+        self.look(s, |view| self.detectors[k].interval.at(view, self.forward))
+    }
+
+    /// The state and the direction that the handler of the innermost filtered detector is told; `None` if the state cannot be shifted.
+    pub fn told(&self, k: usize, s: &State, increasing: bool) -> Option<(State, bool)> { self.live[k].told_as(s.clone(), increasing, &State::shifted) }
+
+    /// After an event that changed the motion.
+    pub fn restart(&mut self) { for l in &mut self.live { l.restart(); } }
+
+    /// Whether an impulse can go by this attitude.
+    pub fn fits(&self, law: &Attitude) -> bool { !matches!((self.own, law), (Frame::Of(_), Attitude::Nadir(_) | Attitude::Centre(_))) }
+
+    /// The state after an event, which has the same attitude and further numbers.
+    pub fn changed(&self, effect: &Effect, s: &State) -> Option<State> {
+        let (path, mass) = self.look(s, |view| match &s.path {
+            Path::Orbit(orbit) => effect.applied(&flight::State { date: s.date, orbit: *orbit, mass: s.mass }, view, self.forward).map(|new| (Path::Orbit(new.orbit), new.mass)),
+            Path::Free(free) => {
+                let mut new = crate::attitude::State { acceleration: Vector3::ZERO, ..*free };
+                let mass = match effect {
+                    Effect::Restart => return Some((s.path, s.mass)),
+                    Effect::Add { position, velocity, mass } => { (new.position, new.velocity) = (new.position + *position, new.velocity + *velocity); s.mass + mass }
+                    Effect::Impulse { attitude, .. } => { let (kick, mass) = effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, self.forward)?; new.velocity = new.velocity + kick; mass }
+                };
+                Some((Path::Free(new), mass))
+            }
+        })?;
+        Some(State { path, mass, mass_rate: 0.0, ..s.clone() })
+    }
+}
+
+impl Orbit {
+    /// Whether its position and velocity, or its Keplerian elements, do not say everything about it.
+    pub(super) fn is_whole(&self) -> bool { use crate::propagation::Variables::*; self.is_more() || matches!(self.variables, Circular(_) | Equinoctial(_)) }
+}

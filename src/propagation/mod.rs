@@ -419,11 +419,7 @@ impl Problem<7> for Motion<'_, '_> {
     }
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
-        self.cut = true;
-        if let Some(r) = &mut self.recording { r.cut(); }
-        if let Some(w) = &mut self.watching { w.restart(); }
-        for w in self.watchers.iter_mut().flatten() { w.restart(); }
-        if let Some(g) = &mut self.guide { g.watching.restart(); }
+        observed::Host::resumed(self, event.t, y);
         let source = if self.turning(event.event).is_some() { None } else { match self.watched(event.event) {
             Err(event) => Some(self.source(event)),
             Ok(k) => self.forces.maneuvers.and_then(|m| Some(Source::Impulse(m, m.prompted(k)?))),
@@ -451,6 +447,18 @@ impl Problem<7> for Motion<'_, '_> {
         let Some(mut recording) = self.recording.take() else { return };
         recording.accept(step, self);
         self.recording = Some(recording);
+    }
+}
+
+impl observed::Host<7> for Motion<'_, '_> {
+    fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { observed::numbers(new, if self.free.is_some() { None } else { Some(self.variables) }) }
+    fn resumed(&mut self, _: f64, _: &State) {
+        self.cut = true;
+        if let Some(r) = &mut self.recording { r.cut(); }
+        if let Some(w) = &mut self.watching { w.restart(); }
+        for w in self.watchers.iter_mut().flatten() { w.restart(); }
+        if let Some(g) = &mut self.guide { g.watching.restart(); }
     }
 }
 

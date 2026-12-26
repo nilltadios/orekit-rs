@@ -4,7 +4,9 @@ use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
 use crate::frames::{Frame, Spin, Transform, Tree};
+use crate::math::Rotation;
 use crate::time::Epoch;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -16,11 +18,11 @@ pub(super) struct Common<'a> {
     pub start: Option<Epoch>,
     /// Numbers that came with the initial state and that nothing computes: they stay as they are until an event changes them. As in Orekit they are taken at the
     /// start of a propagation, so that a new initial state shows its own only after the next one (finding NEW-2).
-    kept: Vec<(Arc<str>, Spans<Vec<f64>>)>,
+    kept: RefCell<Vec<(Arc<str>, Spans<Vec<f64>>)>>,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: Vec::new() } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default() } }
 
     /// The same frame and law from this state on, without the numbers that are kept.
     pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, ..Self::new(self.world, self.frame, self.law.clone()) } }
@@ -38,18 +40,30 @@ impl<'a> Common<'a> {
 
     /// At the start of a propagation.
     pub fn begin(&mut self) {
-        self.kept.clear();
-        if let Some(state) = &self.initial { self.kept.extend(state.data.iter().map(|(name, values)| (name.clone(), Spans::new(values.to_vec())))); }
+        let kept = self.kept.get_mut();
+        kept.clear();
+        if let Some(state) = &self.initial { kept.extend(state.data.iter().map(|(name, values)| (name.clone(), Spans::new(values.to_vec())))); }
+    }
+
+    /// After an event: numbers that nothing computes have other values from there on, or before it. Orekit goes by the start of the propagator for that, which is that of the propagation after this one.
+    pub fn change(&self, state: &State) {
+        let forward = self.start.is_none_or(|start| state.date.since(start) >= 0.0);
+        for (name, values) in self.kept.borrow_mut().iter_mut() { if let Some(new) = state.data.get(name) { values.change(state.date, new.to_vec(), forward); } }
     }
 
     /// Adds the numbers that nothing computes.
     pub fn complete(&self, mut state: State) -> State {
-        for (name, values) in &self.kept { state.data.put(name.clone(), values.at(state.date).clone()); }
+        for (name, values) in self.kept.borrow().iter() { state.data.put(name.clone(), values.at(state.date).clone()); }
         state
     }
 
     /// The attitude for a path that the law gets by itself.
     pub fn attitude_alone(&self, date: Epoch, path: Path) -> Result<Motion, Error> { self.attitude(date, &path.alone().ok_or(Error::Model(date))?) }
+    /// The same without its rate, which Orekit rounds in another way.
+    pub fn rotation_alone(&self, date: Epoch, path: Path) -> Result<Rotation, Error> {
+        let path = path.alone().ok_or(Error::Model(date))?;
+        self.law.rotation(date, &mut Here { world: self.world, frame: self.frame, date, path: &path }).ok_or(Error::Attitude(date))
+    }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }
 }
 

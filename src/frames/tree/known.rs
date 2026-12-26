@@ -32,6 +32,12 @@ impl<'a> Tree<'a> {
         frame == Self::GCRF || matches!(self.node(frame).way, Way::Teme | Way::Earth(..)) && self.realization(frame).is_none()
     }
 
+    /// The same frame as detectors of events know it, if satellites can be watched there.
+    pub(crate) fn for_events(&self, frame: Frame) -> Option<crate::events::Frame> {
+        use crate::events::Frame::{Gcrf, Of, Teme};
+        match self.node(frame).way { _ if frame == Self::GCRF => Some(Gcrf), Way::Teme => Some(Teme), Way::Body(_, f) => Some(Of(f)), _ => None }
+    }
+
     /// The realization to which an ITRF was brought.
     pub(crate) fn realization(&self, frame: Frame) -> Option<ItrfVersion> {
         if let Way::Earth(_, EarthFrame::Realization(version)) = self.node(frame).way { Some(version) } else { None }

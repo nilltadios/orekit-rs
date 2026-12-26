@@ -7,7 +7,7 @@ use crate::frames::Frame;
 use crate::gnss::{glonass::{fixed, sent, Course, Settings, MU}, StateMessage};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
-use crate::propagation::{observed::{accompany, Pace}, Variables};
+use crate::propagation::{observed::{accompany, Pace, Turned}, Variables};
 use crate::time::Epoch;
 
 /// The motion that the interface document of GLONASS describes. As in Orekit, what a propagation to a date gives has gone through the frame PZ-90.11 on the way, but not what a propagation from one date to
@@ -31,14 +31,13 @@ impl<'a> Dynamics<'a> for FromMessage {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
-        let Leg { common, from, target, steps: handler, keep, .. } = leg;
+        let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
         let (start, end, about) = (from.date, target.since(from.date), Some((Variables::Cartesian, MU)));
-        let show = |t: f64, y: &[f64; 7], slope: &[f64; 7]| state(common, about, start.shifted(t), y, slope);
-        let (p, v) = (from.position(), from.velocity());
+        let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned| state(common, about, start.shifted(t), y, slope, turned);
         let course = Course::new(&self.message, &common.world.earth.utc, &self.settings, start, keep);
-        let (done, course) = accompany(course, &show, handler, start, &[p.x, p.y, p.z, v.x, v.y, v.z, from.mass], end, Pace::Even(self.settings.step.abs()), |_| false)?;
+        let (done, course) = accompany(course, &show, handler, watch, start, &from.row(), end, Pace::Even(self.settings.step.abs()), |_| false)?;
         let done = done?;
-        let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope)?;
+        let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole)?;
         let kept = course.recording.map(|r| Analytical::kept(common.world, common.frame, common.law.clone(), Kept::new(start, done.t, target, about, r, None), &from.data)).transpose()?;
         Ok((last, kept.map(|k| Box::new(k) as _)))
     }

@@ -31,6 +31,7 @@
 //! # }
 //! ```
 mod common;
+mod events;
 mod formula;
 mod glonass;
 mod integrated;
@@ -39,6 +40,8 @@ mod kept;
 mod mean;
 mod state;
 mod steps;
+pub use events::{Answer, Event, EventHandler, Events};
+pub(crate) use events::Watch;
 pub use formula::{Adopted, Analytical, Fixed, Formula, Glonass, Point, Sbas};
 pub use glonass::FromMessage;
 pub use integrated::{Arrived, Coasting, Dynamics, Integrated, Leg, Numerical};
@@ -66,6 +69,7 @@ pub struct World<'a> { pub tree: &'a Tree<'a>, pub ground: Frame, pub earth: &'a
 #[derive(Default)]
 pub struct Along<'c> {
     pub steps: Option<&'c mut (dyn StepHandler + 'c)>,
+    pub events: Option<Events<'c>>,
     /// Whether [`Propagator::ephemeris`] is wanted afterwards: integrated propagators then keep all steps, the others can always give it.
     pub keep: bool,
 }
@@ -86,6 +90,8 @@ pub trait Propagator<'a>: Send {
     fn start(&self) -> Option<Epoch>;
     /// Goes from one date to another, forward or backward, with company, and gives the state at the end.
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error>;
+    /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does; the initial state and the start stay. Only propagators by formula can do that.
+    fn reset_from(&mut self, _state: &State, _forward: bool) -> Result<(), Error> { Err(Error::Fixed) }
     /// The motion between the ends of the last propagation, to be asked later; `None` if it cannot be had. It has a copy of all it needs, while Orekit's stays tied to the propagator.
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>>;
 
@@ -137,6 +143,12 @@ pub enum Error {
     Integration(Failure),
     /// A mass that is not above zero.
     Mass(f64),
+    /// These detectors cannot look at the states of this propagator, for this reason.
+    Detector(&'static str),
+    /// An event could not be found near this date, or a detector had no value there.
+    Event(Epoch),
+    /// Events have changed the state too often. Orekit would never end.
+    Endless(Epoch),
     /// What a handler said.
     Handler(String),
 }
@@ -156,6 +168,9 @@ impl fmt::Display for Error {
             Self::Path => write!(f, "an orbit is needed where there is a central body, and none where there is none"),
             Self::Integration(why) => write!(f, "the integration failed: {why:?}"),
             Self::Mass(mass) => write!(f, "the mass of the spacecraft is not positive: {mass} kg"),
+            Self::Detector(why) => f.write_str(why),
+            Self::Event(date) => write!(f, "no event could be located near {date:?}"),
+            Self::Endless(date) => write!(f, "events change the state again and again near {date:?}"),
             Self::Handler(why) => f.write_str(why),
         }
     }
