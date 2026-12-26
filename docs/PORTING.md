@@ -50,6 +50,66 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 
+## Parameters
+
+Orekit keeps everything that can be found or differentiated for in a `ParameterDriver`: a name, a reference value, a scale, limits, a value, whether it is selected, an interval of validity and a reference date. At the commit that is
+ported, a driver has one value for all dates. What changes over time is a `ParameterDriversSequence`, with one driver for each span (`span-<name>-<number>`, or only `<name>` if there is one span), or a model made of several ones
+in a `TimeSpanMap`. All drivers have an unlimited validity but those of a sequence.
+
+These are all places that make drivers. "∞" stands for no limit, `x` for a value from the user, who may also change a value after the reference was set. The last column says where the port has it.
+
+| Orekit | Name | Reference | Scale | Limits | In the port |
+| --- | --- | --- | --- | --- | --- |
+| **Forces** | | | | | |
+| `NewtonianAttraction`, `HolmesFeatherstoneAttractionModel`, `Relativity`, `LenseThirringRelativity`, all DSST forces, `AbstractPropagatorBuilder` | `central attraction coefficient` | x | 2^32 | 0, ∞ | numbers `Forces::mu` and `gm`; `Parameter::CentralAttraction` |
+| `AbstractBodyAttraction`, `DeSitterRelativity`, `DSSTThirdBody` | `<body> attraction coefficient` | x | 2^32 | 0, ∞ | numbers of the ephemeris; `Parameter::Attraction` and `Pull` |
+| `IsotropicDrag`, `BoxAndSolarArraySpacecraft` | `global drag factor` | 1 | 2^-3 | 0, ∞ | `forces::Hull`; `Parameter::DragFactor` |
+| `IsotropicDrag` by `IsotropicDragBuilder`, **a sequence** | `drag coefficient` | x | 2^-3 | x | `Drag::coefficient` and `forces::Hull`, one value without limits; `Parameter::DragCoefficient` |
+| `BoxAndSolarArraySpacecraft`, `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention`, `IsotropicRadiationSingleCoefficient` | `global radiation factor` | 1 | 2^-3 | 0, ∞ | `forces::Craft`; `Parameter::LightFactor` |
+| `IsotropicRadiationSingleCoefficient` | `reflection coefficient` | x | 2^-3 | x | `Sunlight::reflection` and `forces::Surface`, without limits; `Parameter::ReflectionCoefficient` |
+| `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention` | `absorption coefficient`, `reflection coefficient` | x | 2^-3 | 0, 1 | `forces::Surface`; `Parameter::Absorption`, `ReflectionCoefficient` |
+| `ECOM2` (all selected from the start) | `ECOM coefficient B0`, `Bcos<i>`, `Bsin<i>`, `D0`, `Dcos<i>`, `Dsin<i>`, `Y0` | x | 2^-22 | ∞ | `forces::Solar`; `Parameter::Own` |
+| `BasicConstantThrustPropulsionModel` | `<engine>thrust`, `<engine>flow rate` | x | 2^-5, 2^-12 | 0, ∞; ∞, 0 | `forces::Engine`, `propagation::Burn`; `Parameter::Own`, `Thrust` |
+| `ScaledConstantThrustPropulsionModel` | `<engine>TX scale factor`, `TY …`, `TZ …` | 1 | 2^-5 | ∞ | `forces::Engine`; `Parameter::Own` |
+| `SphericalConstantThrustPropulsionModel` | `<engine>thrust magnitude`, `thrust alpha`, `thrust declination` | x | 2^-5, 1, 1 | 0, ∞; ∞; ±π/2 | `forces::Engine`; `Parameter::Own` |
+| `PolynomialAccelerationModel` | `<prefix>[<i>]` | 0 | 2^-20 | ∞ | `forces::Size`; `Parameter::Own` |
+| `HarmonicAccelerationModel` | `<prefix> γ`, `<prefix> φ` | 0 | 2^-20, 2^-23 | ∞; ±2π | `forces::Size`; `Parameter::Own` |
+| `CR3BPForceModel` | `<system>CR3BP System Mass Ratio` | x | 2^32 | 0, ∞ | a number; no derivatives |
+| **Dates** (`DateDriver`) | | | | | |
+| `ParameterDrivenDateIntervalDetector` | `<burn>_START`, `_STOP`, `_MEDIAN` | 0 | 1 | ∞ | `events::Driven`; `Parameter::Timing` |
+| the same | `<burn>_DURATION` | x | 1 | 0, ∞ | the same |
+| **Orbits** | | | | | |
+| `OrbitParamsType.CARTESIAN` | `Px`, `Py`, `Pz`, `Vx`, `Vy`, `Vz` | x | from the accuracy of the position | ∞ | states of `estimation`, `conversion` |
+| `CIRCULAR` | `a`, `ex`, `ey`, `i`, `Ω`, `αv`, `αE` or `αM` | x | the same | a 0, ∞; ex, ey ±1; i 0, π | the same |
+| `EQUINOCTIAL` | `a`, `ex`, `ey`, `hx`, `hy`, `λv`, `λE` or `λM` | x | the same | a 0, ∞; ex, ey ±1 | the same |
+| `KEPLERIAN` | `a`, `e`, `i`, `ω`, `Ω`, `v`, `E` or `M` | x | the same | a 0, ∞; e 0, 1; i 0, π | the same |
+| `BrouwerLyddanePropagator` and its builder | `M2` | x | 2^-32 | ∞ | `analytical`, `conversion` |
+| `TLEPropagator`, `TleGenerationAlgorithm` | `BSTAR` | x | 2^-20 | ∞ | `tle::changing` |
+| `TleGenerationAlgorithm` | `TleMeanMotion`; `TleEccentricity`, `TleInclination`, `TlePeriapsisArgument`, `TleRighAscensionAscendingNode`, `TleMeanAnomaly` | x | 2^-32; 2^-22 | 0, ∞; e 0, 1; i 0, π; ∞ | `tle::changing` |
+| `GNSSOrbitalElementsFactory`, `NonKeplerianDriversFactory` | the 21 names in `gnss::factory::parameters` | see there | see there | see there | `gnss::factory::Kind`, complete, with values and references in `Factory` |
+| **Measurements** | | | | | |
+| `AbstractParticipant` (stations and satellites) | `<participant>-clock-bias`, `-clock-drift`, `-clock-acceleration` | 0 | 2^-10 | ∞ | `measurements::Clock`; numbers of the observations (`Observation::found`) |
+| `ConstantClockModel` | `a0` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Constant`, a number |
+| `PolynomialClockModel` | `<prefix>-clock-bias`, `-clock-drift`, `-clock-acceleration`, `-clock-term-<i>` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Polynomial`, numbers |
+| `GroundStation` | `<station>-offset-East`, `-North`, `-Zenith` | 0 | 1 | ∞ | `measurements::Station`; numbers of the observations |
+| `EstimatedEarthFrameProvider` | `prime-meridian-offset`, `polar-offset-X`, `polar-offset-Y`; `prime-meridian-drift`, `polar-drift-X`, `polar-drift-Y` | 0 | 2^-22 | ±π; ∞ | numbers of the observations |
+| `AmbiguityDriver` | `ambiguity-<emitter>-<receiver>-<wavelength>` | 0 | 2^26 | ∞ | numbers of the observations; `gnss::ambiguity` fixes them |
+| `Bias` | x | x | x | x | numbers of the observations (`Observation::bias`) |
+| `EstimatedModel` (troposphere) | `total zenith delay` | x | 1 | 0, ∞ | `measurements::ZenithSpan`; numbers of the observations |
+| `EstimatedIonosphericModel` | `vertical total electron content` | x | 2^3 | 0, 1000 | a correction with a number; numbers of the observations |
+
+What changes over time, besides the sequence of `IsotropicDrag`:
+
+| Orekit | Names of the later spans | In the port |
+| --- | --- | --- |
+| `TimeSpanDragForce` | the usual ones and ` - Before <date>` or ` - After <date>`, others as they are | `forces::Spans<Hull>`; `Parameter::Own` for all but the first span |
+| `TimeSpanParametricAcceleration` | as given | `forces::Spans<Size>`, each span with its own values |
+| `TimeSpanEstimatedModel` | as for `TimeSpanDragForce` | slices of `ZenithSpan`, without names |
+| `AggregatedClockModel` | as given | `clocks`, without parameters |
+| `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
+
+Values, scales and limits come together in three places: `forces::Adjustable` (forces), `estimation::Guess` (orbit determination, where the caller gives those of the observations) and `gnss::factory::Kind`.
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
