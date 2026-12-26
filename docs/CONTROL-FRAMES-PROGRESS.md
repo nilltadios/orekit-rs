@@ -1,25 +1,32 @@
 # Optimal control in other frames
 
-Started at 51c4381. The quick build passed ControlParity (25 comparisons) and ThreeBodyParity (8), both bit-identical. The 233 Rust tests passed.
-The inventory is in PORTING.md. The rates and Hamiltonians at one state now include absolute coordinates.
-Single shooting in turning frames depends on the propagation work on main. Multiple shooting and the Field interfaces are outside this change.
+Steps 1 and 2 are implemented. The full OtherFramesParity regression run is in progress. Everything else below passed. Multiple shooting and general Field interfaces are outside the requested work.
+
+## Starting point
+
+Started at 51c4381. The quick build passed ControlParity (25 checks) and ThreeBodyParity (8), both bit-identical. The 233 Rust tests passed. The inventory at the start is in PORTING.md (b2ac672).
 
 ## Equations in a frame
 
-Added the ordered terms, rates and both Hamiltonians, with ABI 145. The first 2,688-state comparison exposed signed zeros and refusal of a zero direction. After matching both, all states agreed, including 130 refusals.
-The terms are given in addition order with no implicit central attraction. The Hamiltonian in the existing convention and that of the Orekit provider (F155) are both available. No new upstream finding.
+0b7793c added ordered terms, rates and both Hamiltonians, with ABI 145. The first 2,688-state comparison exposed signed zeros and refusal of a zero direction. After matching both, all states agreed, including 130 refusals. There is no implicit central attraction. The Hamiltonian in the existing convention and that of the Orekit provider (F155) are both available.
 
-The release build succeeded. ControlParity (26 checks), ThreeBodyParity (8) and FreeMotionParity (11) reported bit-identical results. The new comparisons covered 44,800 states (129 refusals) and 22,400 states (65 refusals) respectively in ControlParity and FreeMotionParity.
-A second seed (27419) matched on 14,336 states, including 131 refusals. All 235 Rust tests passed. Clippy completed with 37 existing warnings.
-All 21 deliberate errors in control/equations.rs compiled and gave different answers. For these rebuilds the quick profile used optimization level 0 and 256 code generation units.
-
-Still open is single shooting in other frames, including the other integrators and boundary and search settings. It needs propagation in turning frames on main (OtherFramesParity.java).
+The release build succeeded. ControlParity (26 checks), ThreeBodyParity (8) and FreeMotionParity (11) reported bit-identical results. A second seed (27419) matched on 14,336 states including 131 refusals. All 235 Rust tests passed. Clippy completed with 37 existing warnings. All 21 deliberate errors compiled and gave different answers.
 
 ## Single shooting in a frame
 
-After the push of 0b7793c, fetched and merged main at 223e8db. It has OtherFramesParity and propagation in turning frames. The merge passed cargo check.
-The first implementation of step 2 builds the Rust library. It shares the Newton search, includes all five integration methods, handles absolute boundaries in different frames and accepts a Cartesian check in Rust. The internal gradient replay is for the Newton correction only. The first Java comparisons are in progress. Verification, deliberate errors and documentation remain open.
+After the push of 0b7793c, fetched and merged main at 223e8db in a5cea8c. It had OtherFramesParity and propagation in turning frames. The merge passed cargo check.
 
-The initial comparison found fixed-step builder refusals (NEW-1) and missing switch detectors in the standalone Java path comparison. The comparison now installs the same detectors as the Java search. The Rust side reproduces the refusal. The Java-only reproduction confirmed all five builders.
-After those changes, all five methods agreed on 640 paths and 640 searches in frames, and another 640 paths and 640 searches without Kepler. Each path includes three samples. Rust tests passed (233 library, 5 other, 4 documentation), Clippy completed with 37 warnings outside the changed files. The extra boundary checks, deliberate errors and full release comparisons are still to be verified.
-All 9 exact boundary checks and 20 searches with orbital boundaries also agreed.
+7801750 and e860725 added propagation and shooting with all five integration methods, absolute and orbital boundaries, a Cartesian predicate in Rust and the internal gradients required for Newton's method. The initial comparison found fixed-step builder refusals (NEW-1) and missing switch detectors in the standalone Java path comparison. The comparison now installs the same detectors as the search. The Rust side reproduces the refusal. The Java-only reproduction confirmed all five builders.
+
+All 28 further deliberate errors gave different values. For the 49 error checks the quick profile used optimization level 0 and 256 code generation units. The source was clean again before the release build.
+
+The release build passed, as did all 242 Rust tests (233 library, 5 integration and 4 documentation). Clippy completed with 37 warnings outside the changed files. The following release comparisons were bit-identical.
+
+| Suite | Checks | New cases |
+| --- | ---: | --- |
+| ControlParity | 33 | 44,800 states (129 refused), 1,280 paths, 1,280 searches, 9 exact boundary cases and 20 searches with orbital boundaries |
+| FreeMotionParity | 16 | 22,400 states (65 refused), 640 paths and 640 searches without Kepler |
+| ThreeBodyParity | 8 | Existing comparisons |
+| PropagationParity | 13 | Existing comparisons |
+
+Each path also checks three samples. Each search checks the start and end states, convergence, iteration count and refusal. A non-converged search returns the last candidate evaluated (F159). The fixed-step builders reject non-inertial frames (NEW-1). The two adaptive builders accept them with inertial forces.
