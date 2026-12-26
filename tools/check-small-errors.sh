@@ -5441,10 +5441,10 @@ m=src/lof/field.rs
 try FieldEncounter $m "let rot_acc = Triple::sum_of([1.0, 1.0, -1.0], [o_dot2, r2.apply(o_dot1), o2.cross(r2.apply(o1))]);" "let rot_acc = Triple::sum_of([1.0, 1.0, 1.0], [o_dot2, r2.apply(o_dot1), o2.cross(r2.apply(o1))]);"
 try FieldEncounter $m "let v_inv = cross_p - rv;" "let v_inv = cross_p + rv;"
 try FieldEncounter $m "let a_inv = Triple::sum_of([-1.0, 2.0, 1.0, -1.0], [ra, cross_v, cross_dot_p, cross_cross_p]);" "let a_inv = Triple::sum_of([-1.0, -2.0, 1.0, -1.0], [ra, cross_v, cross_dot_p, cross_cross_p]);"
-try FieldEncounter $m "let transformed_v = self.turn.rotation.apply(pv.velocity + self.place.velocity) - cross_p;" "let transformed_v = self.turn.rotation.apply(pv.velocity + self.place.velocity) + cross_p;"
+try FieldEncounter $m "let rate = o2 + r2.apply(o1);" "let rate = o2 - r2.apply(o1);"
 try FieldEncounter $m "jac[3][i] = oz * m[1][i] - oy * m[2][i];" "jac[3][i] = oz * m[1][i] + oy * m[2][i];"
 try FieldEncounter $m "if px.is_zero() && py.is_zero() {" "if false {"
-try FieldEncounter $m "if self.inertial || self.axes == Axes::Eqw {" "if self.inertial {"
+try FieldEncounter $m "if self.inertial || self.axes == Axes::Eqw {" "if false {"
 try FieldEncounter $m "let rate = r.apply(momentum).by(pv.position.norm_sq().inverse());" "let rate = Triple::ZERO;"
 m=src/collision/field/encounter.rs
 try FieldEncounter $m "let y_axis = z_axis.cross(self.other.position - origin.position);" "let y_axis = (self.other.position - origin.position).cross(z_axis);"
