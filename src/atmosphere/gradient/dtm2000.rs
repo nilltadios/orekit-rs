@@ -1,13 +1,11 @@
 //! DTM2000 with derivatives; see the version without.
-use super::none;
 use crate::atmosphere::dtm2000::{Indices, Row, Season, COUPLED, GASES};
-use crate::frames::dual::Timed;
-use crate::lof::Number;
-use crate::math::gradient::Gradient;
+use crate::ellipsoid::field::FieldGeodetic;
+use crate::math::scalar::Scalar;
 
-/// Density at a latitude, longitude and altitude with a local hour angle (0 at midnight); NaN below 120 km.
-pub(super) fn density<const N: usize>(season: &Season, [latitude, longitude, altitude]: [Gradient<N>; 3], hour_angle: Gradient<N>, indices: &Indices) -> Gradient<N> {
-    if !(altitude.v >= 120000.0) { return none(); }
+/// Density at a latitude, longitude and altitude with a local hour angle (0 at midnight); none below 120 km.
+pub(super) fn density<T: Scalar>(season: &Season, &FieldGeodetic { latitude, longitude, altitude }: &FieldGeodetic<T>, hour_angle: T, indices: &Indices) -> Option<T> {
+    if !(altitude.value() >= 120000.0) { return None; }
     const RADIUS: f64 = 6356.77;
     const BASE: f64 = 120.0;
     let km = altitude / 1000.0;
@@ -21,29 +19,29 @@ pub(super) fn density<const N: usize>(season: &Season, [latitude, longitude, alt
     let ratio = 1.0 + BASE / RADIUS;
     let scale = (sigma * 831.4 * top).inverse() * (980.665 / (ratio * ratio));
     let cooling = (t120 / t).log();
-    let mut rho = Gradient::ZERO;
+    let mut rho = T::ZERO;
     for (i, (diffusion, mass, molecule)) in GASES.into_iter().enumerate() {
         let gamma = scale * mass;
         let gas = g[i + 1].exp() * first[i + 1];
         rho = rho + gas * (cooling * (gamma + (1.0 + diffusion)) - height * gamma).exp() * molecule;
     }
-    rho * 1000.0
+    Some(rho * 1000.0)
 }
 
 /// Sums for each row of the table.
-struct Sums<'a, const N: usize> { a: &'a [Row; 97], rows: [Gradient<N>; 9] }
+struct Sums<'a, T: Scalar> { a: &'a [Row; 97], rows: [T; 9] }
 
-impl<const N: usize> Sums<'_, N> {
+impl<T: Scalar> Sums<'_, T> {
     /// Adds term number `k`.
     #[inline(always)]
-    fn add(&mut self, k: usize, v: Gradient<N>) { for (s, &a) in self.rows.iter_mut().zip(&self.a[k]) { *s = *s + v * a; } }
+    fn add(&mut self, k: usize, v: T) { for (s, &a) in self.rows.iter_mut().zip(&self.a[k]) { *s = *s + v * a; } }
     /// Adds one with a wave over the year.
     #[inline(always)]
-    fn wave(&mut self, k: usize, v: Gradient<N>, wave: &Row) { for ((s, &a), &w) in self.rows.iter_mut().zip(&self.a[k]).zip(wave) { *s = *s + v * w * a; } }
+    fn wave(&mut self, k: usize, v: T, wave: &Row) { for ((s, &a), &w) in self.rows.iter_mut().zip(&self.a[k]).zip(wave) { *s = *s + v * w * a; } }
 }
 
 /// The function G of the model for each row of the table.
-fn changes<const N: usize>(season: &Season, latitude: Gradient<N>, longitude: Gradient<N>, hour_angle: Gradient<N>, x: &Indices) -> [Gradient<N>; 9] {
+fn changes<T: Scalar>(season: &Season, latitude: T, longitude: T, hour_angle: T, x: &Indices) -> [T; 9] {
     let Season { a, waves: [year, half, year_odd, half_odd], .. } = season;
     // Legendre functions
     let (c, s) = latitude.sin_cos();
@@ -75,21 +73,21 @@ fn changes<const N: usize>(season: &Season, latitude: Gradient<N>, longitude: Gr
     let (sh, ch) = hour_angle.sin_cos();
     let (c2h, s2h) = (ch * ch - sh * sh, ch * sh * 2.0);
     let (c3h, s3h) = (c2h * ch - s2h * sh, s2h * ch + c2h * sh);
-    let one = Gradient::ONE;
+    let one = T::ONE;
 
     // flux and magnetic activity
     let (f, b) = (x.flux - x.mean_flux, x.mean_flux - 150.0);
     let (k, l) = (x.kp3, x.kp24);
     let (kk, ll) = (k * k, l * l);
-    let mut even = Sums { a, rows: [Gradient::ZERO; 9] };
+    let mut even = Sums { a, rows: [T::ZERO; 9] };
     for (k, v) in [(4, one * f), (5, one * (f * f)), (6, one * b), (69, one * (b * b)), (82, p10 * f), (83, p20 * f), (84, p30 * f),
         (85, p20 * b), (86, p30 * b), (87, p40 * b)] { even.add(k, v); }
-    let factor: [Gradient<N>; 9] = std::array::from_fn(|i| even.rows[i] * COUPLED[i] + 1.0);
+    let factor: [T; 9] = std::array::from_fn(|i| even.rows[i] * COUPLED[i] + 1.0);
     for (k, v) in [(2, p20), (3, p40), (7, one * k), (8, m20 * k), (60, one * kk), (61, m20 * kk), (68, m40 * k), (64, one * l), (65, m20 * l),
         (66, one * ll), (72, m40 * l), (73, m20 * ll), (74, p10), (75, one * (kk * kk)), (76, one * (ll * ll)), (77, p30), (78, p50), (79, p60)] { even.add(k, v); }
 
     // seasons, and waves over the day
-    let mut sums = Sums { a, rows: [Gradient::ZERO; 9] };
+    let mut sums = Sums { a, rows: [T::ZERO; 9] };
     for (k, v, w) in [(9, one, year), (10, p20, year), (12, one, half), (13, p20, half), (15, p10, year_odd), (16, p30, year_odd), (17, p50, year_odd), (19, p10, half_odd)] {
         sums.wave(k, v, w);
     }

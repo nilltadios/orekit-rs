@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F390
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F392
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1604,6 +1604,16 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 direction of a step for that of the propagation: for a step backwards at the end of a propagation forwards it calls `addValidBefore`, which puts the terms of this tiny step in the place of those of the step before it (and `addValidAfter` the other way round).
 All states that the generated ephemeris gives inside that long step then have the terms of its end. For a geostationary satellite with the Moon, osculating elements and a last step of 3 days followed by one of -5.8e-11 s, the ephemeris is 1.1 km from where the
 propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates.
+
+## The Earth's surroundings with derivatives
+
+The port copies F391. It does not copy F392: it keeps nothing between two calls.
+
+**F391. The mapping function of Niell loses the derivatives by the latitude.** `NiellMappingFunctionModel.mappingFactors(FieldTrackingCoordinates, ...)` takes `point.getLatitude().getReal()` to interpolate in its tables, so its factors only have derivatives by the
+elevation, the altitude and the date. The other mapping functions have them.
+
+**F392. `ViennaThree` may use the Legendre functions of another latitude.** The version for numbers with derivatives keeps those of the last latitude, and takes them again if the next one is `equals` to it. For `Gradient` and others, this allows derivatives that
+differ in the last digit, so the derivatives of the factors may depend on what was asked before, by about as much.
 
 ## Wasted work (seen in the source, not timed separately)
 

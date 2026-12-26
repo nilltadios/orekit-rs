@@ -98,18 +98,13 @@ impl<const N: usize> Gradient<N> {
     pub(crate) fn exp(self) -> Self { let e = fast::exp(self.v); self.compose(e, e) }
     pub(crate) fn log(self) -> Self { self.compose(fast::log(self.v), 1.0 / self.v) }
     pub(crate) fn log10(self) -> Self { self.compose(fast::log10(self.v), 1.0 / (self.v * fast::log(10.0))) }
-    pub(crate) fn sin(self) -> Self { Timed::sin_cos(self).0 }
-    pub(crate) fn cos(self) -> Self { Timed::sin_cos(self).1 }
     /// This number to a power that is constant.
     pub(crate) fn pow(self, p: f64) -> Self {
         if p == 0.0 { return Self::ONE; }
         let less = fast::pow(self.v, p - 1.0);
         self.compose(less * self.v, p * less)
     }
-    /// This number to a power with derivatives, by its logarithm.
-    pub(crate) fn power(self, p: Self) -> Self { (self.log() * p).exp() }
     pub(crate) fn to_degrees(self) -> Self { Self { v: fast::to_degrees(self.v), d: self.d.map(fast::to_degrees) } }
-    pub(crate) fn to_radians(self) -> Self { Self { v: fast::to_radians(self.v), d: self.d.map(fast::to_radians) } }
     pub(crate) fn tan(self) -> Self { let t = fast::tan(self.v); self.compose(t, 1.0 + t * t) }
     pub(crate) fn powi(self, n: i64) -> Self {
         if n == 0 { return Self::ONE; }

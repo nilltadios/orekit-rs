@@ -5248,6 +5248,29 @@ public final class UpstreamFindings {
             dMinus, dZero, dPlus);
     }
 
+    /** Delays in the troposphere with derivatives. */
+    static void fieldTroposphere() {
+        var utc = TimeScalesFactory.getUTC();
+        var field = GradientField.getField(1);
+        var date = new FieldAbsoluteDate<>(field, new AbsoluteDate(2020, 1, 28, 0, 0, 0, utc));
+        var sight = new FieldTrackingCoordinates<>(Gradient.constant(1, 0), Gradient.constant(1, 0.1), Gradient.constant(1, 1e7));
+        var niell = new NiellMappingFunctionModel(utc);
+        java.util.function.DoubleFunction<Gradient> at = l -> niell.mappingFactors(sight, new FieldGeodeticPoint<>(new Gradient(l, 1.0), Gradient.constant(1, 0), Gradient.constant(1, 0)), date)[0];
+        System.out.printf("F391 hydrostatic factor of Niell at 0.7 rad of latitude, elevation 0.1 rad: derivative by the latitude %.3e, by differences %.3e%n", at.apply(0.7).getPartialDerivative(0),
+            (at.apply(0.7001).getValue() - at.apply(0.6999).getValue()) / 2e-4);
+        java.util.function.Supplier<ViennaThree> vienna = () -> new ViennaThree(new ConstantViennaAProvider(new ViennaACoefficients(1.2e-3, 5e-4)), new ConstantAzimuthalGradientProvider(null), new CanonicalSaastamoinenModel(), utc);
+        java.util.function.BiFunction<ViennaThree, Double, Double> slope = (model, d) ->
+            model.mappingFactors(sight, new FieldGeodeticPoint<>(new Gradient(0.7, d), Gradient.constant(1, 0.3), Gradient.constant(1, 0)), date)[0].getPartialDerivative(0);
+        int different = 0;
+        for (int i = 0; i < 1000; i++) {
+            double d = 1 + i * 1e-3;
+            var used = vienna.get();
+            slope.apply(used, d);
+            if (!slope.apply(used, Math.nextUp(d)).equals(slope.apply(vienna.get(), Math.nextUp(d)))) different++;
+        }
+        System.out.println("F392 derivatives of the factors of Vienna 3 after a call whose latitude has a derivative smaller by one last digit: " + different + " of 1000 are not those of a new model");
+    }
+
     /** Parameters, their lists and their sequences. */
     static void parameters() {
         AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH, t1 = t0.shiftedBy(10), t2 = t0.shiftedBy(20);
@@ -5572,6 +5595,7 @@ public final class UpstreamFindings {
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         parameters();
+        fieldTroposphere();
         // last, because they can leave threads running
         movingFrames();
         freeMotion();
