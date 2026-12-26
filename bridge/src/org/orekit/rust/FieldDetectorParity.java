@@ -434,6 +434,8 @@ public final class FieldDetectorParity {
         if (open) orbit = new CartesianOrbit(orbit);
         double end = (open ? 6000 : Math.min(orbit.getKeplerianPeriod(), 90000)) * c.uniform(0.5, 2) * (forward ? 1 : -1);
         List<Given> states = new ArrayList<>();
+        // a filter that has jumped over two dates is asked just at the first of them
+        boolean just = !propagate && i % KINDS == 24 && r.nextBoolean();
         int set = r.nextInt(open ? 2 : 4);
         Pair in = any(inertial);
         if (propagate) states.add(state(kind, r.nextInt(3), set, orbit, in, new double[kind.size]));
@@ -442,7 +444,8 @@ public final class FieldDetectorParity {
             double at = 0;
             int way = r.nextInt(4);
             for (int k = 0; k < 12; k++) {
-                states.add(state(kind, way, set, FieldPropagatorParity.later(orbit, at), way == 3 ? any(frames) : in, cases.shift(kind)));
+                boolean first = just && k < 3;
+                states.add(state(kind, way, set, FieldPropagatorParity.later(orbit, first ? new double[] {0, 0.6, 0.2}[k] * end : at), way == 3 ? any(frames) : in, first ? new double[kind.size] : cases.shift(kind)));
                 at += (r.nextInt(4) == 0 ? -1 : 1) * c.uniform(0, 0.25) * end;
             }
         }
@@ -452,7 +455,13 @@ public final class FieldDetectorParity {
         List<Node> nodes = new ArrayList<>();
         int n = propagate ? r.nextInt(1, 4) : 1;
         for (int k = 0; k < n; k++) {
-            detector(nodes, kind, k == 0 ? i % KINDS : r.nextInt(KINDS), from, end, orbit.getPVCoordinates());
+            if (just) {
+                Node two = leaf(kind, 24, from, end, orbit.getPVCoordinates());
+                for (int j = 0; j < 3; j++) two.x[j] = number(kind, new double[] {0.2, 0.4, 2}[j] * end);
+                nodes.add(two);
+                if (r.nextBoolean()) step(nodes, kind, 30, 0, new double[0]);
+                step(nodes, kind, 34, r.nextInt(2), new double[0]);
+            } else detector(nodes, kind, k == 0 ? i % KINDS : r.nextInt(KINDS), from, end, orbit.getPVCoordinates());
             if (propagate && r.nextInt(3) == 0) step(nodes, kind, 35, r.nextInt(3), new double[] {Math.pow(10, c.uniform(-2, 6))}, c.uniform(0, 1) * end);
         }
         List<int[]> plans = new ArrayList<>();
