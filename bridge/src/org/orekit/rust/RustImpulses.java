@@ -68,6 +68,8 @@ public final class RustImpulses {
         public static Aim semiMajorAxis(double most, double wanted) { return of(1, most, wanted); }
         /** CircularizingImpulseProvider. */
         public static Aim circular(double most) { return of(2, most); }
+        /** RelativeManeuver: the satellite goes on as before, and this changes the velocity (m/s) of a chaser that {@link RustRelativeMotion#escort} carries along, in the axes of its theory. */
+        public static Aim chaser(int number, Vector3D deltaV) { return of(6, number, deltaV.getX(), deltaV.getY(), deltaV.getZ()); }
         /** MeanSmaChangeImpulseProvider with a FixedPointConverter. */
         public static Aim meanSemiMajorAxis(double most, double wanted, Mean mean) {
             double[] all = Arrays.copyOf(new double[] {3 + mean.theory.ordinal(), most, wanted, mean.tolerance, mean.limit, mean.damping}, NUMBERS);

@@ -1,6 +1,7 @@
 //! Impulses that are given or found from the state. They come as 13 numbers: 0 and a fixed change of velocity (m/s); 1, the largest size and the wanted semi-major
 //! axis; 2 and the largest size for a circular orbit; and for a mean semi-major axis 3 (Brouwer-Lyddane), 4 (Eckstein-Hechler) or 5 (SGP4), the largest size, the wanted
-//! axis, the tolerance, the limit and the damping of the search, and the reference radius, central attraction and un-normalized C20 to C60. The rest is not used.
+//! axis, the tolerance, the limit and the damping of the search, and the reference radius, central attraction and un-normalized C20 to C60; or 6, the number of a chaser and
+//! its change of velocity. The rest is not used.
 use super::events::Reader;
 use super::Context;
 use crate::analytical::{Search, Zonal};
@@ -20,6 +21,7 @@ pub(super) fn aim(&[kind, most, wanted, tolerance, limit, damping, radius, mu, c
         3 => mean(Theory::BrouwerLyddane(Zonal { radius, mu, c })),
         4 => mean(Theory::EcksteinHechler(Zonal { radius, mu, c })),
         5 => mean(Theory::Sgp4),
+        6 => Aim::Chaser { chaser: most as usize, delta_v: Vector3::new(wanted, tolerance, limit) },
         _ => return None,
     })
 }

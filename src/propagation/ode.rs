@@ -76,6 +76,8 @@ pub struct Outcome<const N: usize> {
     /// Number of calls to `slope`.
     pub calls: u32,
     pub events: Vec<Occurrence>,
+    /// Those events that changed the motion or made the integration start anew, with the state before.
+    pub changes: Vec<(Occurrence, [f64; N])>,
 }
 
 /// An accepted step.
@@ -281,7 +283,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
         while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
-        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new() });
+        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new(), changes: Vec::new() });
     }
     let forward = end > 0.0;
     let past_end = |t: f64| if forward { t >= end } else { t <= end };
@@ -299,7 +301,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
-    let mut started = false;
+    let (mut started, mut changes) = (false, Vec::new());
     let (every_point, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
     loop {
         // try steps until the error is acceptable
@@ -349,6 +351,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                 restarted = !stop;
                 if stop { slope = track.step.rates(te); }
                 if let Some(event) = occurred.last().filter(|_| restarted) {
+                    changes.push((*event, ye));
                     problem.meets(|| step.rates(te));
                     (t, y) = problem.restart(event, &ye);
                     slope = problem.slope(t, &y);
@@ -363,7 +366,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
-        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred }); }
+        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred, changes }); }
         let scaled = step.h * growth(error);
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
         if past_end(t + next) { next = end - t; }

@@ -38,6 +38,7 @@ mod earth_models;
 mod elements;
 mod environment;
 mod ephemeris;
+mod escorts;
 mod estimation;
 mod events;
 mod field_collision;

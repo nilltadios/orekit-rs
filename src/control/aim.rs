@@ -25,6 +25,9 @@ pub enum Aim {
     MeanSemiMajorAxis { most: f64, wanted: f64, mean: Mean },
     /// For a circular orbit in the same plane (`CircularizingImpulseProvider`).
     Circular { most: f64 },
+    /// The satellite itself goes on as before, though its propagation starts anew: instead this vector changes the velocity of the chaser with this number, in the axes of its theory
+    /// (`RelativeManeuver`); see [`Escort`](crate::relative::Escort).
+    Chaser { chaser: usize, delta_v: Vector3 },
 }
 
 impl From<Vector3> for Aim { fn from(delta_v: Vector3) -> Self { Self::Fixed(delta_v) } }
@@ -59,6 +62,7 @@ impl Aim {
     pub(crate) fn at(&self, site: &Site, forward: bool) -> Option<Vector3> {
         match *self {
             Self::Fixed(delta_v) => Some(if forward { delta_v } else { -delta_v }),
+            Self::Chaser { .. } => Some(Vector3::ZERO),
             Self::SemiMajorAxis { most, wanted } => Some(limited(for_axis(site, wanted)?, most)),
             Self::MeanSemiMajorAxis { most, wanted, mean } => {
                 let velocity = site.motion[1];

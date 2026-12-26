@@ -2,13 +2,16 @@
 //! Ankersen for elliptic ones: where it goes, the velocities that take it from place to place, and manoeuvres.
 pub mod field;
 pub mod field_maneuver;
+mod escort;
 mod paths;
+pub use escort::Escort;
 pub use paths::{coelliptic, football, in_frame, linear, Circle, TearDrop};
 
 use crate::lof::{Axes, Lof};
 use crate::math::fast::{cos, sin, sin_cos};
 use crate::math::{matrix, Vector3};
 use crate::orbits::{cartesian, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::array::from_fn;
 
@@ -31,6 +34,17 @@ impl Target {
             _ => return None,
         };
         Some(Self { date, mu, orbit })
+    }
+
+    /// Where a satellite is on its way.
+    pub fn of(orbit: &crate::orbits::Orbit, date: Epoch) -> Option<Self> {
+        let (set, kind) = match orbit.variables {
+            Variables::Cartesian => (0, Anomaly::True),
+            Variables::Keplerian(kind) => (1, kind),
+            Variables::Circular(kind) => (2, kind),
+            Variables::Equinoctial(kind) => (3, kind),
+        };
+        Self::new(date, orbit.mu, set, kind, orbit.values)
     }
 
     /// The same orbit at another date. `None` if Kepler's equation cannot be solved.

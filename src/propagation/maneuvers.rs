@@ -197,6 +197,9 @@ impl Maneuvers<'_> {
     /// The impulse that takes the place of a stop by detector `k`.
     pub(super) fn prompted(&self, k: usize) -> Option<usize> { self.impulses.iter().position(|i| i.trigger == Trigger::Detector(k)) }
 
+    /// The impulse that event number `event` of a propagation with these manoeuvres sets off: their own events come first, then those of the detectors that watch.
+    pub(crate) fn set_off(&self, event: usize) -> Option<&Impulse> { self.impulses.get(event).filter(|i| !matches!(i.trigger, Trigger::Detector(_))).or_else(|| Some(&self.impulses[self.prompted(event.checked_sub(self.impulses.len())?)?])) }
+
     /// Zero when impulse `i` is due; `y` is Cartesian.
     pub(super) fn impulse_switch(&self, i: usize, date: Epoch, y: &State) -> f64 {
         match self.impulses[i].trigger {
@@ -267,6 +270,7 @@ impl Forces<'_> {
     pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
         let m = self.maneuvers?;
         let impulse = &m.impulses[i];
+        if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
         let q = impulse.attitude.as_ref().map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));

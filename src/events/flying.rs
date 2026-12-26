@@ -34,9 +34,9 @@ pub enum Effect {
 #[derive(Clone, Debug)]
 pub struct Watch { pub detector: Detector, pub effect: Option<Effect> }
 
-/// The events in the order they were met, and the state at the end.
+/// The events in the order they were met, and the state at the end; and for those that had an effect the number of the detector and the state before.
 #[derive(Clone, Debug)]
-pub struct Flown { pub found: Vec<Found>, pub end: State }
+pub struct Flown { pub found: Vec<Found>, pub end: State, pub changes: Vec<(usize, State)> }
 
 /// A date with what was computed for it.
 struct Instant { date: Epoch, state: Option<State>, facing: Option<(Vector3, Vector3)>, sky: Sky }
@@ -57,6 +57,7 @@ struct Course<'a> {
     /// Where the motion model or a detector stopped working, and the same while looking for signs, which is of no consequence.
     broken: Cell<Option<Epoch>>, ignored: Cell<Option<Epoch>>,
     found: Vec<Found>,
+    changes: Vec<(usize, State)>,
     number: usize,
 }
 
@@ -100,6 +101,7 @@ impl<'a> Course<'a> {
         let k = self.instant(date);
         let mut old = self.recent[k].as_ref()?.state?;
         if let Effect::Add { .. } = effect { old = self.live[event].told_state(old, increasing)?; }
+        self.changes.push((event, old));
         let new = effect.applied(&old, &self.look(k, false), self.forward)?;
         self.flight.reset_from(&new, self.forward, Some(self.scene.earth)).ok()?;
         self.recent = [const { None }; 4];
@@ -130,7 +132,7 @@ impl Effect {
     pub(super) fn applied(&self, old: &State, view: &View, forward: bool) -> Option<State> {
         let orbit = &old.orbit;
         match *self {
-            Self::Restart => Some(*old),
+            Self::Restart | Self::Impulse { aim: Aim::Chaser { .. }, .. } => Some(*old),
             Self::Add { position, velocity, mass } => {
                 let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu)?;
                 Some(State { orbit, mass: old.mass + mass, ..*old })
@@ -203,16 +205,16 @@ pub fn fly(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, watches: &
     check(flight, watches).map_err(|_| from)?;
     let forward = to >= from;
     let mut course = Course { flight, scene, rough, watches, live: Vec::new(), forward, to, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
-        rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), number };
+        rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), changes: Vec::new(), number };
     let k = course.instant(from);
     course.live = watches.iter().map(|w| Live::new(&w.detector.measure, forward, Some(&course.look(k, false)))).collect();
     let end = course.run(from, to).map_err(|Lost(date)| course.broken.get().unwrap_or(date))?;
     let k = course.instant(end);
     let state = course.recent[k].as_ref().and_then(|r| r.state);
     let (Some(end), None) = (state, course.broken.get()) else { return Err(course.broken.get().unwrap_or(end)) };
-    let found = course.found;
+    let (found, changes) = (course.found, course.changes);
     flight.start = end.date;
-    Ok(Flown { found, end })
+    Ok(Flown { found, end, changes })
 }
 
 impl Course<'_> {

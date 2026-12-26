@@ -373,11 +373,11 @@ fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6,
     });
     if outside { return Err(Failure::Singular); }
     if variation.motion.lost() { return Err(Failure::Singular); }
-    let Outcome { t, y, slope, calls, events } = outcome?;
+    let Outcome { t, y, slope, calls, events, changes } = outcome?;
     if let Some(w) = &mut variation.motion.watching { w.end(t); }
     let y = in_variables(variables, mu, epoch, &y).ok_or(Failure::Singular)?;
     last(orbit(&y), Tangent(&y[7..]));
-    Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events })
+    Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events, changes: changes.iter().map(|(e, y)| (*e, *orbit(y))).collect() })
 }
 
 /// Values and their rates of change: position, velocity and mass, and the derivatives.
