@@ -305,13 +305,16 @@ impl Motion<'_, '_> {
     }
 
     fn cartesian_slope(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
-        match self.free { None => self.forces.derivative_along(date, y, &mut self.work, along), Some(free) => {
+        let mut slope = match self.free { None => self.forces.derivative_along(date, y, &mut self.work, along), Some(free) => {
             let slope = free.derivative_along(date, y, &mut self.work, along);
             // also in the trial of the first step
             self.left_range |= self.work.inside;
             // not a number ends the integration at once, and not only after an arc that may be very long
             if self.left_range { [f64::NAN; 7] } else { slope }
-        } }
+        } };
+        // Orekit adds the velocity to zeros, so that no component is -0
+        for v in &mut slope[..3] { *v += 0.0; }
+        slope
     }
 
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {

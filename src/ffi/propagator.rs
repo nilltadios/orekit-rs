@@ -63,7 +63,12 @@ impl Log {
         self.named(&s.data);
         self.named(&s.rates);
     }
-    fn result(&self, result: &Result<State, Error>) { match result { Ok(s) => { self.mark(1); self.state(s); } Err(_) => self.mark(-1) } }
+    /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit.
+    fn result(&self, result: Result<State, Error>) -> Option<State> {
+        let state = result.ok().filter(|s| s.motion().is_some() || s.position().x.is_nan());
+        match &state { Some(s) => { self.mark(1); self.state(s); } None => self.mark(-1) }
+        state
+    }
 }
 
 /// A handler that writes down all that it sees, and gives up at its `fails`th step.
@@ -407,9 +412,9 @@ impl<'a> Orders<'a> {
             let order = self.c.int()?;
             log.mark(1000 + order);
             match order {
-                0 => { let target = self.c.date()?; let r = p.propagate(target); log.result(&r); latest = r.ok().or(latest); }
-                1 => { let (start, target) = (self.c.date()?, self.c.date()?); let r = p.run(start, target, Along::default()); log.result(&r); latest = r.ok().or(latest); }
-                2 => match p.initial() { Some(s) if s.position().x.is_nan() => log.mark(-1), Some(s) => { log.mark(1); log.state(&s); latest = Some(s); } None => log.mark(0) },
+                0 => { let target = self.c.date()?; let r = p.propagate(target); latest = log.result(r).or(latest); }
+                1 => { let (start, target) = (self.c.date()?, self.c.date()?); let r = p.run(start, target, Along::default()); latest = log.result(r).or(latest); }
+                2 => match p.initial() { Some(s) if s.position().x.is_nan() => log.mark(-1), Some(s) => latest = log.result(Ok(s)).or(latest), None => log.mark(0) },
                 3 => if let Some(s) = self.state(&latest)? { let done = s.and_then(|s| p.reset(&s)); log.mark(if done.is_ok() { 1 } else { -1 }); },
                 4 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position(date, frame) { Ok(p) => log.vectors(&[p]), Err(_) => log.mark(-1) } }
                 5 => { let (date, frame) = (self.c.date()?, self.frame()?); match p.position_velocity(date, frame) { Ok((p, v)) => log.vectors(&[p, v]), Err(_) => log.mark(-1) } }
@@ -428,7 +433,7 @@ impl<'a> Orders<'a> {
                 12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); for one in p.provided() { log.put(one.name().bytes().map(i64::from)); } }
                 13 => p.withdraw(&self.name()?),
                 // keeps the way for that
-                9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); log.result(&r); latest = r.ok().or(latest); }
+                9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); latest = log.result(r).or(latest); }
                 // with detectors, and perhaps a handler of steps
                 11 => {
                     let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
@@ -443,8 +448,7 @@ impl<'a> Orders<'a> {
                     let mut witness = Witness { log: log.clone(), name: 90, parts: Vec::new(), fails: 0 };
                     let along = Along { steps: if seen { Some(&mut witness) } else { None }, events: Some(Events { scene: &scene, detectors: &detectors, handler: &mut listener }), keep };
                     let r = match start { Some(start) => p.run(start, target, along), None => p.go(target, along) };
-                    log.result(&r);
-                    latest = r.ok().or(latest);
+                    latest = log.result(r).or(latest);
                 }
                 // looks at the latest state in another frame, and a little later or earlier
                 10 => {
@@ -466,8 +470,7 @@ impl<'a> Orders<'a> {
                     company.calls = 0;
                     let along = Along { steps: Some(&mut company), ..Along::default() };
                     let r = match start { Some(start) => p.run(start, target, along), None => p.go(target, along) };
-                    log.result(&r);
-                    latest = r.ok().or(latest);
+                    latest = log.result(r).or(latest);
                     for tape in &company.tapes {
                         let states = &tape.0.borrow().states;
                         log.mark(states.len() as i64);

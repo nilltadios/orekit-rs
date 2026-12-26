@@ -33,7 +33,7 @@ import org.orekit.utils.*;
 /**
  * Compares the one interface of all propagators with Orekit's, bit for bit: the same calls one after the other on both sides, as propagations from anywhere to anywhere, new initial states, other laws, positions
  * in other frames, and what the last propagation leaves. Every number of every state is compared, and which calls fail.
- * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
+ * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
  */
 public final class PropagatorParity {
     static final double MU = AnalyticalParity.MU, RADIUS = AnalyticalParity.RADIUS;
@@ -43,6 +43,8 @@ public final class PropagatorParity {
     static final int GROUND = 3;
     /** Whether mean elements begin with steps of odd lengths, after which more last steps miss their end by a rounding error. */
     static boolean odd;
+    /** Whether the way is kept most of the time and then looked at. */
+    static boolean kept;
 
     enum Kind { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, SBAS, GLONASS, INTELSAT, NUMERICAL, MEAN, STORED, ADAPTED, FREE, INTEGRATED_GLONASS;
         boolean integrates() { return this == NUMERICAL || this == MEAN || ordinal() >= FREE.ordinal(); }
@@ -198,8 +200,10 @@ public final class PropagatorParity {
             order("keeping the way to " + target, 9, RustEvents.code(target), () -> {
                 EphemerisGenerator[] g = {null};
                 boolean moves = moves(target);
-                went(forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); }));
+                SpacecraftState s = forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); });
+                numbers(s.getPosition());
                 if (moves) way = g[0];
+                went(s);
             });
         }
         void propagate(AbsoluteDate target) { order("to " + target, 0, RustEvents.code(target), () -> went(alone(() -> forget(() -> p.propagate(target))))); }
@@ -225,7 +229,7 @@ public final class PropagatorParity {
         }
         void law(GuidanceParity.Both law) {
             bare = false;
-            order("law " + law.name(), 6, law.rust().code(), () -> p.setAttitudeProvider(kind == Kind.NUMERICAL ? GuidanceParity.limited(law.java()) : law.java())); }
+            order("law " + law.name(), 6, law.rust().code(), () -> p.setAttitudeProvider(kind == Kind.NUMERICAL || kind == Kind.FREE ? GuidanceParity.limited(law.java()) : law.java())); }
         void ephemeris() {
             if (bare) law(GuidanceParity.law(r, ForceParity.DATE, 1e6, frame));
             order("ephemeris", 7, new long[0], () -> {
@@ -745,7 +749,7 @@ public final class PropagatorParity {
             s.data = focus == Focus.DATA;
             var hearing = focus == Focus.EVENTS || s.data ? new PropagatorEventParity.Hearing(s, arena, open) : null;
             var company = new StepHandlerParity.Company(s.log);
-            for (int k = 0; k < orders; k++) switch (switch (focus) { case SPEED -> 0; case CALLS -> r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
+            for (int k = 0; k < orders; k++) switch (switch (focus) { case SPEED -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
                 case 20 -> PropagatorDataParity.provide(s, last, span);
                 case 21 -> PropagatorDataParity.withdraw(s);
                 case 19 -> {
@@ -764,7 +768,12 @@ public final class PropagatorParity {
                 case 10 -> s.position(last = date(r, last, span), r.nextInt(4));
                 case 11 -> s.velocity(last = date(r, last, span), r.nextInt(4));
                 case 12 -> s.law(s.law(last));
-                default -> { if (kind.integrates()) s.keep(last = date(r, last, span)); s.ephemeris(); }
+                default -> {
+                    AbsoluteDate from = last;
+                    if (kind.integrates()) s.keep(last = date(r, last, span));
+                    s.ephemeris();
+                    for (int times = kept ? 3 : 0; times > 0; times--) s.propagate(last.shiftedBy(from.durationFrom(last) * r.nextDouble()));
+                }
             }
             if (focus == Focus.EVENTS && kind.integrates()) hearing.recall();
             String differs;
@@ -779,6 +788,7 @@ public final class PropagatorParity {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         odd = series >= 10;
+        kept = series >= 20;
         ForceParity.compare((ctx, planets, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
             GnssParity.itrf = itrf;
