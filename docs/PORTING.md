@@ -77,18 +77,22 @@ satellite and whoever asks each have a frame of a `Tree`. Orekit's laws differ i
 
 | Orekit | works in | the port in GCRF | in any frame |
 |---|---|---|---|
-| `FrameAlignedProvider`, `FixedRate`, `TabulatedProvider` with `FixedFrameBuilder`, `TorqueFree` | their own frame, which may be any | `Law::Fixed`, `Turning`, `Table`, `Free` | piece 1 |
-| `LofOffset`, `TabulatedLofOffset` | an inertial one, then always the change to the frame asked for, also to itself | `Law::Local`, `Table` | piece 1 |
-| `CelestialBodyPointed` | their own frame, which may be any | `Law::Celestial` | piece 1 |
-| `TargetPointing`, `BodyCenterPointing`, `NadirPointing`, `LofOffsetPointing` | an inertial one and that of the body | `Law::Towards`, `seen` | piece 1 |
-| `SpinStabilized`, `AttitudeProviderModifier`, `AggregateBoundedAttitudeProvider` | the frame asked for | `Law::Spinning`, `Joined` | pieces 1 and 2 |
-| `YawCompensation`, `YawSteering` | the frame asked for; the rotation alone an inertial one, without the turn (F320) | `Yaw`, `compensated`, `steered` | piece 2 |
-| `AlignedAndConstrained`, `GroundPointTarget` | an inertial one and that of the ground | `Law::Aligned` without points on the ground | piece 2 |
-| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | piece 2 |
-| events, impulses, thrust, drag and light | the frame of the propagation | `Guidance` | piece 3 |
-| `gnss.attitude` | an inertial one | `Steering` | piece 4 |
+| `FrameAlignedProvider`, `FixedRate`, `TabulatedProvider` with `FixedFrameBuilder`, `TorqueFree` | their own frame, which may be any | `Law::Fixed`, `Turning`, `Table`, `Free` | `Along`, `Turning`, `Table`, `Free` |
+| `LofOffset`, `TabulatedLofOffset` | an inertial one, then always the change to the frame asked for, also to itself | `Law::Local`, `Table` | `Local`, `Table` |
+| `CelestialBodyPointed` | their own frame, which may be any | `Law::Celestial` | `Celestial` |
+| `TargetPointing`, `BodyCenterPointing`, `NadirPointing`, `LofOffsetPointing` | an inertial one and that of the body | `Law::Towards`, `seen` | `Ground` |
+| `SpinStabilized`, `AttitudeProviderModifier`, `AggregateBoundedAttitudeProvider` | the frame asked for | `Law::Spinning`, `Joined` | `Spinning`, `Frozen`, `Modified`, `Joined` |
+| `YawCompensation`, `YawSteering` | the frame asked for; the rotation alone an inertial one, without the turn (F320) | `Yaw`, `compensated`, `steered` | `Ground` |
+| `AlignedAndConstrained`, `GroundPointTarget` | an inertial one and that of the ground | `Law::Aligned` without points on the ground | `Aligned` |
+| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | `Switching`, told of events; `Guidance` finds them itself |
+| events, impulses, thrust, drag and light | the frame of the propagation | `Guidance` | `Law::Framed` in `Guidance` with `More::seen_in`; `events::fly_facing` |
+| `gnss.attitude` | an inertial one | `Steering` | `Navigation` |
 
 Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation. Left out are the `Field` versions of the laws.
+
+Navigation satellites remember their turns, and interpolated and shifting frames their samples, so an answer can depend on all questions before. Orekit's integrator asks for an attitude before the first slope, for each detector and step handler at the start,
+for the check interval of each detector, for the function and the response of an event, for the state that an impulse changes, for each detector after a restart, for each date that is wanted, and for the step handler and the result at the end. `Problem::begins`, `wanted`,
+`max_check` and `Motion::remembers` in `src/propagation` do the same, and nothing of it where no law or frame remembers. A sample that comes from a shifting frame has a rounded date, from which the next ones are counted (`Provider::dated`).
 
 ## Parameters
 
