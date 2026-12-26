@@ -233,9 +233,10 @@ pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, f
 impl<'a> Terms<'a> {
     pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, kept: None, all: None } }
 
-    /// Those of a step that begins at a date.
-    pub fn put(&mut self, from: Epoch, terms: ShortPeriods<'a>) {
+    /// Those of a step from a date to another one.
+    pub fn put(&mut self, [from, to]: [Epoch; 2], terms: ShortPeriods<'a>) {
         if self.kept.is_some() { return; }
+        if from == to { return self.put_for_good(terms); }
         if let Some(all) = &mut self.all { all.steps.push((from, terms.clone())); }
         self.begun = true;
         let last = std::mem::replace(&mut self.now, terms);
@@ -244,8 +245,7 @@ impl<'a> Terms<'a> {
     }
 
     /// Those of a step without length in dates. Orekit takes them for terms that hold always, and puts them where its first ones were: before all dates where a step began.
-    pub fn put_for_good(&mut self, terms: ShortPeriods<'a>) {
-        if self.kept.is_some() { return; }
+    fn put_for_good(&mut self, terms: ShortPeriods<'a>) {
         if let Some(all) = &mut self.all {
             *all.steps.last_mut().filter(|_| !self.forward).map_or(&mut all.first, |s| &mut s.1) = terms.clone();
         }

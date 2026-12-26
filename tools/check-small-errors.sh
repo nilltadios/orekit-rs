@@ -5636,7 +5636,7 @@ m=src/propagator/kept.rs
 try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 try Propagator $m "last || self.table.reaches(date) }" "last || true }"
 try Propagator $m "Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(date, &y),"
-try Propagator $m "        recording.ready(span[0].since(start));" ""
+try Propagator $m "        recording.ready(span[0].since(start), t);" ""
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
 try Propagator $m "Point { mass_rate: there.mass_rate," "Point { mass_rate: 0.0,"

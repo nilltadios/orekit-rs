@@ -266,8 +266,7 @@ impl Motion<'_, '_> {
         let Some(short) = &self.short else { return };
         let points = points.map(|(t, y)| (self.start.shifted(t), Orbit::mean(&y), y[6]));
         let terms = self.averaged.short_periods(&points);
-        let [(from, ..), _, (to, ..)] = points;
-        if from == to { short.borrow_mut().put_for_good(terms) } else { short.borrow_mut().put(from, terms) }
+        short.borrow_mut().put([points[0].0, points[2].0], terms);
     }
 }
 
