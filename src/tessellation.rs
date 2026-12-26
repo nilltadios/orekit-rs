@@ -1,7 +1,7 @@
 //! Tiles and points that cover zones on the ground, as `EllipsoidTessellator` makes them: a mesh grows from a point inside until it
 //! surrounds a zone, and its nodes are the corners of the tiles.
 mod aiming;
-mod java_map;
+pub(crate) mod java_map;
 mod mesh;
 pub use aiming::{Aiming, HalfTrack};
 use mesh::Mesh;

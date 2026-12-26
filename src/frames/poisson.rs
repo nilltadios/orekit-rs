@@ -36,7 +36,7 @@ pub struct Sum {
 pub fn polynomial(c: &[f64], t: f64) -> f64 { c.iter().rev().fold(0.0, |p, &a| p * t + a) }
 
 /// Derivative with respect to seconds of a polynomial in Julian centuries.
-pub(super) fn polynomial_rate(c: &[f64], t: f64) -> f64 {
+pub(crate) fn polynomial_rate(c: &[f64], t: f64) -> f64 {
     c.iter().enumerate().skip(1).rev().fold(0.0, |p, (i, &a)| p * t + i as f64 * a) / JULIAN_CENTURY
 }
 
@@ -46,7 +46,7 @@ pub struct Arguments { pub tc: f64, pub angle: [f64; 15], pub rate: [f64; 15] }
 impl Arguments {
     /// Those of the 2010 conventions.
     pub fn new(date: Epoch) -> Self { Self::of(&ARGUMENTS, date) }
-    pub(super) fn of(coefficients: &[&[f64]; 14], date: Epoch) -> Self {
+    pub(crate) fn of(coefficients: &[&[f64]; 14], date: Epoch) -> Self {
         let tc = date.since(Epoch::J2000) / JULIAN_CENTURY;
         let mut a = Self { tc, angle: [0.0; 15], rate: [0.0; 15] };
         for (o, c) in a.angle[1..].iter_mut().zip(coefficients) { *o = polynomial(c, tc); }

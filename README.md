@@ -118,6 +118,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Units as text, their products, quotients and powers, and conversions | `src/units.rs` | `UnitsParity` |
 | Leap seconds from `UTC-TAI.history`, `LeapSecond.dat` and Bulletins A; binary time codes of CCSDS (CUC, CDS, CCS); `.Z` files | `src/time`, `src/compress.rs` | `TimeFilesParity` |
 | Files by name in data folders, ZIP archives and `.gz`, `.Z` and Hatanaka files; leap seconds and Earth orientation from all files of a data folder | `src/data.rs`, `src/inflate.rs` | `DataParity` |
+| Polynomials, definitions of the arguments of the nutation and Poisson series from files of the user in the form of the tables of the IERS conventions, with their values and rates, one by one or put together | `src/iers` | `IersTablesParity` |
+| The names by which Orekit finds each kind of file with data | `src/context/names.rs` | `DataNamesParity` |
 
 Everything else in Orekit is **not** ported: accelerations
 in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
