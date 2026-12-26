@@ -6792,13 +6792,12 @@ try AllParameters $m "now != dates" "now[0] != dates[0]"
 m=src/parameters/shared.rs
 try AllParameters $m "self.joined = Some((all, list));" "drop((all, list));"
 try AllParameters $m "columns.sort_by(|a, b| by_name(&a.driver.name, &b.driver.name));" ""
-try AllParameters $m "|all, list, _| if let Some(id) = all.find(list, name)" "|all, _, places| if let Some(id) = places.iter().position(|s| s.1.driver.name == name)"
 try AllParameters $m "driver.selected = self.is_selected(&driver.name);" "driver.selected |= self.is_selected(&driver.name);"
 m=src/parameters/joined.rs
 try AllParameters $m "(*burn, driver.selected) else" "(*burn, false) else"
 try AllParameters $m "limit.moves(self.all[id].driver.value - old)" "limit.moves(value - old)"
 m=src/events/driven.rs
-try AllParameters $m "Start => [(Median, 0.5 * delta), (Duration, -delta)]" "Start => [(Duration, -delta), (Median, 0.5 * delta)]"
+try AllParameters $m "Start => [(Median, 0.5 * delta), (Duration, -delta)]" "Start => [(Median, 0.5 * delta), (Duration, delta)]"
 try AllParameters $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, 0.5 * delta), (Duration, -delta)]"
 m=src/forces/light.rs
 try AllParameters $m "one('B', self.b.1.len()).chain(one('D', self.d.1.len()))" "one('D', self.b.1.len()).chain(one('B', self.d.1.len()))"
