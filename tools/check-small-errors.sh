@@ -734,7 +734,7 @@ try MeanPartials $f "one / (hx2 + one + hy2)" "one / (hx2 + hy2 + one)"
 try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
 m=src/dsst/course.rs
-try MeanEvents $m "?.through(new.orbit.variables, averaged.forces.mu)?" "?"
+try MeanEvents $m "?.through(new.orbit.variables, averaged.forces.mu).as_ref().and_then(Orbit::of)?" "?"
 try MeanEvents $m ".keep(averaged.tesseral.as_ref())" ".keep(None)"
 try MeanEvents $m "self.latest = Some((t, [elements, there?]));" "self.latest = Some((t, [mean, there?]));"
 try MeanEvents $m "orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(" "orbit = orbit.through("
@@ -5682,7 +5682,7 @@ try Propagator $m "    type Memory = Option<usize>;
 CASES="300 0 MEAN"
 try Propagator src/propagator/mean.rs "self.given = self.wanted;" ""
 m=src/dsst/observed.rs
-try Propagator $m "    if given { mean" "    if false { mean"
+try Propagator $m "    if given {" "    if false {"
 try Propagator $m "terms.all = all;" "let _ = all;"
 try Propagator $m "if done.t == end { target } else { from.shifted(done.t) }" "from.shifted(done.t)"
 m=src/dsst/osculating.rs
