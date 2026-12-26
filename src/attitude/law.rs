@@ -1,9 +1,10 @@
 //! Attitude laws by what they look at: the satellite, the Earth and other bodies.
 use super::table::Table;
+use super::framed::{Framed, Moving, Sky};
 use super::{aligned, celestial, compensated, facing, spinning, steered, Attitude, Direction, Motion, State, Target, TorqueFree};
 use crate::bodies::Body;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::Spin;
+use crate::frames::{Frame, Spin, Tree};
 use crate::lof::Lof;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
@@ -41,6 +42,8 @@ pub enum Law {
     /// Laws that each hold from a date on, the first one also before; in the order of the dates (`AggregateBoundedAttitudeProvider`).
     Joined(Vec<(Epoch, Law)>),
     Free(TorqueFree),
+    /// One that works in any frames of a tree, which the propagation has to know (`More::seen_in`).
+    Framed(Box<Framed>),
 }
 
 /// What a law can look at, at one date; everything is computed only for laws that need it.
@@ -49,14 +52,27 @@ pub(crate) trait Around {
     /// From GCRF to the Earth-fixed frame.
     fn earth(&mut self) -> Spin;
     fn body(&mut self, body: Body) -> Option<State>;
+    /// The frames, how the satellite moves and the frame from which its attitude is seen, if there is a tree.
+    fn sky(&mut self) -> Option<(&Sky<'_>, Box<Moving<'_>>, Frame)> { None }
 }
 
 impl Law {
+    /// Whether all frames that it needs are in the tree and of the kind that Orekit accepts.
+    pub(super) fn fits(&self, tree: Option<&Tree<'_>>) -> bool {
+        match self {
+            Self::Framed(law) => tree.is_some_and(|tree| law.check(tree).is_ok()),
+            Self::Spinning { base, .. } => base.fits(tree),
+            Self::Joined(laws) => laws.iter().all(|l| l.1.fits(tree)),
+            _ => true,
+        }
+    }
+
     /// The date that the attitude for a date has, which a constant rate rounds.
     pub(crate) fn date(&self, date: Epoch) -> Epoch {
         match self {
             Self::Turning(start, _) => start.shifted(date.since(*start)),
             Self::Joined(laws) => joined(laws, date).map_or(date, |l| l.date(date)),
+            Self::Framed(law) => law.date(date),
             _ => date,
         }
     }
@@ -68,8 +84,7 @@ impl Law {
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
                 let s = along(*axes, around)?;
-                let axes = axes.motion(s.position, s.velocity, s.acceleration);
-                Motion { rotation: offset.compose(axes.rotation, Convention::VectorOperator), rate: offset.apply(axes.rate), acceleration: offset.apply(axes.acceleration) }
+                axes.motion(s.position, s.velocity, s.acceleration).turned(*offset)
             }
             Self::Spinning { base, start, axis, rate } => spinning(base.motion(date, around)?, *axis, *rate, date.since(*start)),
             Self::Towards(target, yaw) => {
@@ -94,6 +109,7 @@ impl Law {
             }
             Self::Joined(laws) => return joined(laws, date)?.motion(date, around),
             Self::Free(body) => body.at(date),
+            Self::Framed(law) => { let (sky, satellite, to) = around.sky()?; return law.motion(sky, &satellite, date, to); }
         })
     }
 
@@ -115,8 +131,16 @@ impl Law {
                 Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)
             }
             Self::Joined(laws) => return joined(laws, date)?.rotation(date, around),
+            Self::Framed(law) => { let (sky, satellite, to) = around.sky()?; return law.rotation(sky, &satellite, date, to); }
             _ => self.motion(date, around)?.rotation,
         })
+    }
+}
+
+impl Motion {
+    /// Followed by a constant rotation.
+    pub(super) fn turned(self, offset: Rotation) -> Self {
+        Self { rotation: offset.compose(self.rotation, Convention::VectorOperator), rate: offset.apply(self.rate), acceleration: offset.apply(self.acceleration) }
     }
 }
 

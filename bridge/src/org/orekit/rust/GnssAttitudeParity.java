@@ -23,17 +23,19 @@ public final class GnssAttitudeParity {
 
     record Both(Law rust, GNSSAttitudeProvider java) { }
 
-    static GNSSAttitudeProvider provider(Law l) {
+    static GNSSAttitudeProvider provider(Law l) { return provider(l, sun, GCRF); }
+
+    static GNSSAttitudeProvider provider(Law l, ExtendedPositionProvider sun, Frame inertial) {
         AbsoluteDate a = AbsoluteDate.PAST_INFINITY, b = AbsoluteDate.FUTURE_INFINITY;
         return switch (l.kind()) {
-            case GENERIC -> new GenericGNSS(a, b, sun, GCRF);
-            case GPS_IIA -> new GPSBlockIIA(l.rate(), l.bias(), a, b, sun, GCRF);
-            case GPS_IIF -> new GPSBlockIIF(l.rate(), l.bias(), a, b, sun, GCRF);
-            case GPS_IIR -> new GPSBlockIIR(l.rate(), a, b, sun, GCRF);
-            case GLONASS -> new Glonass(l.rate(), a, b, sun, GCRF);
-            case GALILEO -> new Galileo(l.rate(), a, b, sun, GCRF);
-            case BEIDOU_GEO -> new BeidouGeo(a, b, sun, GCRF);
-            case BEIDOU_MEO -> new BeidouMeo(a, b, sun, GCRF);
+            case GENERIC -> new GenericGNSS(a, b, sun, inertial);
+            case GPS_IIA -> new GPSBlockIIA(l.rate(), l.bias(), a, b, sun, inertial);
+            case GPS_IIF -> new GPSBlockIIF(l.rate(), l.bias(), a, b, sun, inertial);
+            case GPS_IIR -> new GPSBlockIIR(l.rate(), a, b, sun, inertial);
+            case GLONASS -> new Glonass(l.rate(), a, b, sun, inertial);
+            case GALILEO -> new Galileo(l.rate(), a, b, sun, inertial);
+            case BEIDOU_GEO -> new BeidouGeo(a, b, sun, inertial);
+            case BEIDOU_MEO -> new BeidouMeo(a, b, sun, inertial);
         };
     }
 

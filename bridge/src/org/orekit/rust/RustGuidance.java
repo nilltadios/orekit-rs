@@ -43,6 +43,9 @@ public final class RustGuidance implements AutoCloseable {
             return new Provider(RustEvents.code(2, laws.size(), laws.entrySet().stream().flatMapToLong(e -> Arrays.stream(RustEvents.code(e.getKey(), e.getValue()))).toArray()));
         }
 
+        /** One in any frame of the tree that the guidance has ({@link RustGuidance#in}). */
+        public static Provider of(RustFramedAttitudes.Law law) { return new Provider(RustEvents.code(5, law)); }
+
         /** SpinStabilized with any other law. */
         public static Provider spinning(Provider base, AbsoluteDate start, Vector3D axis, double rate) { return new Provider(RustEvents.code(4, base, start, axis, rate)); }
 
@@ -85,22 +88,40 @@ public final class RustGuidance implements AutoCloseable {
     private final MemorySegment out;
     private final int dates;
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
+    private final Frame own;
     final long[] code;
 
     /**
      * @param first the law at the start of the propagation, also of one backward ({@code resetActiveProvider})
      * @param dates the number of dates for which the propagation gives states
      */
-    public RustGuidance(List<Provider> laws, int first, List<Change> changes, int dates) {
+    public RustGuidance(List<Provider> laws, int first, List<Change> changes, int dates) { this(null, laws, first, changes, Map.of(), Map.of(), dates); }
+
+    /**
+     * With laws in any frame, and laws for single engines and impulses.
+     * @param in the tree, or null
+     * @param engines the attitudes by which engines push ({@code Maneuver.getAttitudeOverride}), by their place among the less common forces
+     * @param impulses the same for impulses ({@code ImpulseManeuver}), by their place among the impulses
+     */
+    public RustGuidance(In in, List<Provider> laws, int first, List<Change> changes, Map<Integer, Provider> engines, Map<Integer, Provider> impulses, int dates) {
         this.dates = dates;
+        own = in == null ? GCRF : in.frame;
         out = arena.allocate(80L * (dates + 1), 8);
-        code = RustEvents.code(out.address(), dates, laws, first, changes.size(), changes.stream().flatMapToLong(c -> Arrays.stream(code(c))).toArray());
+        code = RustEvents.code(out.address(), dates, in == null ? new long[1] : RustEvents.code(in.tree.handle.address(), in.motion), laws, first, changes.size(),
+            changes.stream().flatMapToLong(c -> Arrays.stream(code(c))).toArray(), own(engines), own(impulses));
     }
+
+    private static long[] own(Map<Integer, Provider> laws) {
+        return RustEvents.code(laws.size(), laws.entrySet().stream().flatMapToLong(e -> Arrays.stream(RustEvents.code(e.getKey(), e.getValue()))).toArray());
+    }
+
+    /** A tree of frames for one propagation at a time, which may grow, and the frame in which the motion is given, with its number. It must stay open as long as this. */
+    public record In(RustFrameTree tree, int motion, Frame frame) { }
 
     /** One law for the whole propagation. */
     public RustGuidance(Provider law, int dates) { this(List.of(law), 0, List.of(), dates); }
 
-    /** The attitudes at the dates of the propagation and, as the last one, at its end; relative to GCRF. Not to be used after a propagation that failed. */
+    /** The attitudes at the dates of the propagation and, as the last one, at its end; relative to the frame of the motion. Not to be used after a propagation that failed. */
     public AngularCoordinates[] attitudes() { return RustAttitudes.read(out, dates + 1); }
 
     /** What one of the functions above threw, which ends the propagation, or null. */
@@ -117,7 +138,7 @@ public final class RustGuidance implements AutoCloseable {
         long blend = t.blend == null ? 0 : asked(29, 3, 10, (at, in) -> numbers(t.blend.between(new TimeStampedAngularCoordinates(at[0], attitude(in, 0)),
             new TimeStampedAngularCoordinates(at[1], attitude(in, 10)), new TimeStampedPVCoordinates(at[2], state(in, 20)), at[2])));
         long path = t.path == null ? 0 : asked(0, 1, 9, (at, in) -> {
-            PVCoordinates s = t.path.getPVCoordinates(at[0], GCRF);
+            PVCoordinates s = t.path.getPVCoordinates(at[0], own);
             Vector3D p = s.getPosition(), v = s.getVelocity(), a = s.getAcceleration();
             return new double[] {p.getX(), p.getY(), p.getZ(), v.getX(), v.getY(), v.getZ(), a.getX(), a.getY(), a.getZ()};
         });

@@ -20,9 +20,8 @@ impl<T: Scalar> FieldGeodetic<T> {
     pub fn normalized(latitude: T, longitude: T, altitude: T) -> Self {
         let (zero, pi) = (T::ZERO, T::from(PI));
         let p = Self { latitude: normalize_angle(latitude, T::from(FRAC_PI_2)), longitude: normalize_angle(longitude, zero), altitude };
-        if p.latitude.value() <= FRAC_PI_2 { return p; }
-        // beyond the pole
-        Self { latitude: pi - p.latitude, longitude: normalize_angle(longitude + pi, zero), altitude }
+        // beyond the pole; a latitude that is not a number is not
+        if p.latitude.value() > FRAC_PI_2 { Self { latitude: pi - p.latitude, longitude: normalize_angle(longitude + pi, zero), altitude } } else { p }
     }
 
     /// Without derivatives. The angles are brought to the usual ranges once more, as in Orekit.

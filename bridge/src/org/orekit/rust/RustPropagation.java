@@ -61,6 +61,9 @@ public final class RustPropagation {
         }
 
         /** The same with less common forces, those of each job. */
+        /** With other planets: those of a tree of frames must be the same object. */
+        public Settings with(RustEphemeris planets) { return new Settings(gravity, planets, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces); }
+
         public Settings with(List<RustForces.More> forces) {
             return new Settings(gravity, ephemeris, bodies, relativity, weather, bulge, mu, radius, flattening, minStep, maxStep, fast, threads, tides, variables, angle, elements, forces);
         }

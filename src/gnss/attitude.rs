@@ -210,7 +210,12 @@ impl Turns {
 
 /// The Sun and the satellite at a date.
 struct Scene<'a> {
-    date: Epoch, satellite: &'a dyn Fn(Epoch) -> Option<State>, sun: &'a dyn Fn(Epoch) -> Option<State>,
+    date: Epoch, satellite: &'a dyn Fn(Epoch) -> Option<State>,
+    /// The position of the Sun alone, whose last bits can differ from that of its motion.
+    sun: &'a dyn Fn(Epoch) -> Option<Vector3>,
+    /// Asked for the Sun once more, as Orekit does together with the satellite for all yaw angles that do not come from a turn. It
+    /// can be elsewhere by then, since some frames remember the dates that they were asked for.
+    again: Option<&'a dyn Fn(Epoch) -> Option<State>>,
     here: State, light: State,
     /// Cosine of the angle between both.
     cos: f64,
@@ -221,8 +226,8 @@ struct Scene<'a> {
 }
 
 impl<'a> Scene<'a> {
-    fn new(date: Epoch, satellite: &'a dyn Fn(Epoch) -> Option<State>, sun: &'a dyn Fn(Epoch) -> Option<State>) -> Option<Self> {
-        let (here, light) = (satellite(date)?, sun(date)?);
+    fn new(date: Epoch, satellite: &'a dyn Fn(Epoch) -> Option<State>, light: State, sun: &'a dyn Fn(Epoch) -> Option<Vector3>, again: Option<&'a dyn Fn(Epoch) -> Option<State>>) -> Option<Self> {
+        let here = satellite(date)?;
         let State { position: p, velocity: v, acceleration: a } = here;
         let momentum = p.cross(v);
         if momentum.norm() == 0.0 || light.position.norm() == 0.0 { return None; }
@@ -234,12 +239,12 @@ impl<'a> Scene<'a> {
         let beta = Second { v: beta.v + 0.5 * PI, ..beta };
         let delta = ((if cos.v <= 0.0 { -cos } else { cos }) / beta.sin_cos().1).acos();
         let delta = Timed::copysign(delta, -delta.d);
-        Some(Self { date, satellite, sun, here, light, cos: cos.v, beta, delta, rate: momentum.scale(1.0 / p.norm_sq()).norm() })
+        Some(Self { date, satellite, sun, again, here, light, cos: cos.v, beta, delta, rate: momentum.scale(1.0 / p.norm_sq()).norm() })
     }
 
     fn beta_at(&self, date: Epoch) -> Option<f64> {
         let State { position: p, velocity: v, .. } = (self.satellite)(date)?;
-        Some(0.5 * PI - (self.sun)(date)?.position.angle(p.cross(v)))
+        Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))
     }
 
     /// The angle along the orbit from noon or midnight, for the angle between the satellite and there.
@@ -281,7 +286,7 @@ impl<'a> Scene<'a> {
         let approach = |dt: f64| {
             let date = self.date.shifted(dt);
             let (Some(light), Some(State { position: p, velocity: v, .. })) = ((self.sun)(date), (self.satellite)(date)) else { lost.set(true); return f64::NAN };
-            let wanted = p.cross(light.position.cross(p)).normalize();
+            let wanted = p.cross(light.cross(p)).normalize();
             let (s, c) = crate::math::fast::sin_cos(angle + dt * slope);
             let (up, normal) = (p.normalize(), p.cross(v).normalize());
             let x = Vector3::combine([-s, -c], [normal, up.cross(normal)]);
@@ -330,8 +335,14 @@ impl<'a> Scene<'a> {
     fn attitude(&self, yaw: Yaw) -> Option<Motion> {
         let State { position: p, velocity: v, acceleration: a } = self.here;
         match yaw {
-            Yaw::Usual => Motion::aligning([self.here.normalize(), self.light.cross(self.here).normalize()], [DOWN, Y], TOLERANCE),
-            Yaw::Still => Some(Lof { axes: Axes::LvlhCcsds, inertial: false }.motion(p, v, a)),
+            Yaw::Usual => {
+                let (here, light) = match self.again { Some(sun) => ((self.satellite)(self.date)?, sun(self.date)?), None => (self.here, self.light) };
+                Motion::aligning([here.normalize(), light.cross(here).normalize()], [DOWN, Y], TOLERANCE)
+            }
+            Yaw::Still => {
+                let s = if self.again.is_some() { (self.satellite)(self.date)? } else { self.here };
+                Some(Lof { axes: Axes::LvlhCcsds, inertial: false }.motion(s.position, s.velocity, s.acceleration))
+            }
             Yaw::Turning(yaw) => {
                 let r2 = p.norm_sq();
                 let jerk = Vector3::combine([-3.0 * p.dot(v) / r2, -a.norm() / r2.sqrt()], [a, v]);
@@ -355,7 +366,15 @@ impl Steering {
     /// Attitude relative to the inertial frame in which `satellite` and `sun` give the states around a date. `None` where they give
     /// none, and where Orekit finds no attitude.
     pub fn attitude(&mut self, date: Epoch, satellite: &dyn Fn(Epoch) -> Option<State>, sun: &dyn Fn(Epoch) -> Option<State>) -> Option<Motion> {
-        let scene = Scene::new(date, satellite, sun)?;
+        self.follow(date, Scene::new(date, satellite, sun(date)?, &|date| Some(sun(date)?.position), None)?)
+    }
+
+    /// The same where the position of the Sun is also computed alone, as in frames that are not aligned with GCRF.
+    pub(crate) fn seen(&mut self, date: Epoch, satellite: &dyn Fn(Epoch) -> Option<State>, sun: &dyn Fn(Epoch) -> Option<State>, sun_place: &dyn Fn(Epoch) -> Option<Vector3>) -> Option<Motion> {
+        self.follow(date, Scene::new(date, satellite, sun(date)?, sun_place, Some(sun))?)
+    }
+
+    fn follow(&mut self, date: Epoch, scene: Scene<'_>) -> Option<Motion> {
         let known = self.turns.from(date).filter(|&i| self.turns.nodes[i].turn.holds(date));
         let mut turn = known.map(|i| self.turns.nodes[i].turn);
         let motion = self.block.yaw(&scene, &mut turn).and_then(|yaw| scene.attitude(yaw));

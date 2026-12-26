@@ -23,7 +23,7 @@ pub use sunlight::Sunlight;
 pub use variables::Variables;
 
 use crate::atmosphere::{msis::Seasons, Drag};
-use crate::attitude::{self, Guide, World};
+use crate::attitude::{self, Course, Guide, World};
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::events::Watching;
 use crate::forces::{Force, Ground, More, Satellite};
@@ -76,8 +76,8 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, 
     turning: bool,
     /// Whether a satellite was found inside a body that hides the Sun, where Orekit ends a propagation.
     inside: bool,
-    /// The attitude at the date, if laws guide the satellite.
-    turned: Option<Rotation> }
+    /// The attitude at the date, if laws guide the satellite, and those of the engines that have laws of their own.
+    turned: Option<Rotation>, pushed: Vec<(usize, Rotation)> }
 
 /// Position (m), velocity (m/s) and mass (kg). Mass takes part in the step size control, as in Orekit.
 pub type State = [f64; 7];
@@ -141,7 +141,8 @@ impl Forces<'_> {
             for (i, force) in more.forces.iter().enumerate() {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
                 let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };
-                let pushed = force.acceleration(&s, &ground, &mut work.seasons);
+                let turned = work.pushed.iter().find(|q| q.0 == i).map(|q| Satellite { attitude: q.1, ..s });
+                let pushed = force.acceleration(turned.as_ref().unwrap_or(&s), &ground, &mut work.seasons);
                 work.inside |= pushed.x.is_nan() && force.ends_inside();
                 a = a + pushed;
                 along.more(i, force, &s, &more.scene.attitude, &ground, &mut work.seasons);
@@ -221,7 +222,7 @@ impl<'a, 'w> Motion<'a, 'w> {
             motion.burns |= more.burns();
             if let Some(plan) = &more.guidance {
                 motion.guided_from = Problem::events(&motion).len();
-                motion.guide = Some(Guide::new(plan, &more.scene, forces.mu, start, forward).ok_or(Failure::Singular)?);
+                motion.guide = Some(Guide::new(plan, &more.scene, more.sky(), forces.seen, forces.mu, start, forward).ok_or(Failure::Singular)?);
             }
         }
         if motion.guide.is_none() && forces.maneuvers.is_some_and(Maneuvers::follow_the_satellite) { return Err(Failure::NoAttitude); }
@@ -260,17 +261,19 @@ impl<'a, 'w> Motion<'a, 'w> {
     fn lost(&self) -> bool { self.left_range || self.guide.as_ref().is_some_and(|g| g.watching.broken()) || self.watchers.iter().flatten().any(Watching::broken) || self.watching.as_ref().is_some_and(|w| w.broken()) }
 }
 
-impl Motion<'_, '_> {
+impl<'a> Motion<'a, '_> {
     /// The state as an orbit, whose elements change at these rates, or else as if only the central body acted.
     fn orbit(&self, y: &State, slope: Option<&State>) -> Option<Orbit> {
         let (first, mu) = (|y: &State| std::array::from_fn(|i| y[i]), self.forces.mu);
         match slope { Some(slope) => Orbit::with_rates(self.variables, first(y), first(slope), mu), None => Orbit::new(self.variables, first(y), mu) }
     }
     /// Lets the laws that guide the satellite, if there are any, look at a state.
-    fn guided<T>(&mut self, y: &State, slope: Option<&State>, look: impl FnOnce(&mut Guide, &Orbit, &mut World) -> Option<T>) -> Option<T> {
-        let orbit = self.orbit(y, slope)?;
+    fn guided<T>(&mut self, y: &State, slope: Option<&State>, look: impl FnOnce(&mut Guide<'a>, &Course, &mut World) -> Option<T>) -> Option<T> {
+        let course = if self.free.is_some() {
+            Course::Straight(attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: slope.map_or(Vector3::ZERO, |s| Vector3::new(s[3], s[4], s[5])) })
+        } else { Course::Orbit(self.orbit(y, slope)?) };
         let (forces, work, scene) = (self.forces, &mut self.work, &self.forces.more?.scene);
-        look(self.guide.as_mut()?, &orbit, &mut World { earth: &mut |date| forces.to_earth_fixed(scene.earth, date, work), ephemeris: scene.ephemeris })
+        look(self.guide.as_mut()?, &course, &mut World { earth: &mut |date| forces.to_earth_fixed(scene.earth, date, work), ephemeris: scene.ephemeris })
     }
     fn attitude(&mut self, date: Epoch, y: &State, slope: Option<&State>) -> Option<attitude::Motion> { self.guided(y, slope, |guide, orbit, world| guide.motion(date, orbit, world)) }
     /// The number that an event of these laws has among them.
@@ -280,23 +283,24 @@ impl Motion<'_, '_> {
         let slope = self.slope;
         let frozen = match self.watched(event) {
             Ok(k) => self.watching.as_ref().is_none_or(|w| w.frozen(k)),
-            Err(event) => match self.source(event) { Source::More(_, i, k) => self.watchers[i].as_ref().is_none_or(|w| w.frozen(k)), _ => true },
+            Err(event) => self.plane(event).is_some() || match self.source(event) { Source::More(_, i, k) => self.watchers[i].as_ref().is_none_or(|w| w.frozen(k)), _ => true },
         };
         let Some(q) = self.guided(y, Some(&slope), |guide, orbit, world| if frozen { guide.rotation(date, orbit, world) } else { Some(guide.motion(date, orbit, world)?.rotation) }) else { return false };
         for w in self.watching.iter_mut().map(|w| &mut **w).chain(self.watchers.iter_mut().flatten()) { w.turned = Some(q); }
         true
     }
-    /// Tells the attitudes at the dates that are wanted and at the end.
-    fn tell(&mut self, seen: &[(usize, f64, State, State)], last: (Epoch, &State, &State)) -> Option<()> {
-        let start = self.start;
-        let known = |slope: &State| !slope[0].is_nan();
-        for (k, t, y, slope) in seen {
-            let motion = self.attitude(start.shifted(*t), y, Some(slope).filter(|s| known(s)))?;
-            self.guide.as_ref()?.tell(Some(*k), motion);
-        }
-        let motion = self.attitude(last.0, last.1, Some(last.2).filter(|s| known(s)))?;
-        self.guide.as_ref()?.tell(None, motion);
+    /// Tells the attitude at a date that is wanted, or at the end.
+    fn tell(&mut self, wanted: Option<usize>, date: Epoch, y: &State, slope: &State) -> Option<()> {
+        // there is no slope where a propagation ends at once
+        let motion = self.attitude(date, y, Some(slope).filter(|s| !s[0].is_nan()))?;
+        self.guide.as_ref()?.tell(wanted, motion);
         Some(())
+    }
+    /// The same after a propagation towards `end`, if somebody listens.
+    fn tell_end(&mut self, end: Epoch, o: &Outcome<7>) -> Option<()> {
+        if !self.guide.as_ref().is_some_and(Guide::tells) { return Some(()); }
+        let last = if o.t == end.since(self.start) { end } else { self.start.shifted(o.t) };
+        self.tell(None, last, &o.y, &o.slope)
     }
 
     fn cartesian_slope(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
@@ -314,7 +318,7 @@ impl Motion<'_, '_> {
         if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.guide.is_some() {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
-            if self.work.turned.is_none() { self.left_range = true; return [f64::NAN; 7]; }
+            if self.work.turned.is_none() || self.turn_engines(date, y).is_none() { self.left_range = true; return [f64::NAN; 7]; }
         }
         if self.variables == Variables::Cartesian { return self.cartesian_slope(date, y, along); }
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
@@ -422,12 +426,17 @@ impl Problem<7> for Motion<'_, '_> {
         if let Some(w) = &mut self.watching { w.restart(); }
         for w in self.watchers.iter_mut().flatten() { w.restart(); }
         if let Some(g) = &mut self.guide { g.watching.restart(); }
-        let source = if self.turning(event.event).is_some() { None } else { match self.watched(event.event) {
-            Err(event) => Some(self.source(event)),
-            Ok(k) => self.forces.maneuvers.and_then(|m| Some(Source::Impulse(m, m.prompted(k)?))),
-        } };
-        match source {
+        match self.cause(event.event) {
             Some(Source::Impulse(_, i)) => {
+                if self.guide.is_some() {
+                    // only an impulse that is given needs the attitude of a law of its own
+                    let slope = self.slope;
+                    match self.guided(y, Some(&slope), |guide, course, world| Some(guide.for_impulse(i, date, course, world))) {
+                        Some(None) => {}
+                        Some(Some(Some(q))) => self.met = q,
+                        _ => { self.left_range = true; return (event.t, [f64::NAN; 7]); }
+                    }
+                }
                 let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, self.met, &mut self.work);
                 self.left_range |= y.is_none();
                 // Orekit goes on from the date
@@ -445,6 +454,10 @@ impl Problem<7> for Motion<'_, '_> {
     // forces with changing parameters may send a satellite anywhere
     fn may_refuse(&self) -> bool { self.forces.more.is_some() }
     fn is_lost(&self) -> bool { self.guide.is_some() && self.left_range }
+    // at once, since some laws remember what they were asked
+    fn wanted(&mut self, index: usize, t: f64, y: &State, slope: impl FnOnce() -> State) {
+        if self.guide.as_ref().is_some_and(Guide::tells) { self.left_range |= self.tell(Some(index), self.start.shifted(t), y, &slope()).is_none(); }
+    }
     fn accepted(&mut self, step: &mut Step<7>) {
         let cut = std::mem::take(&mut self.cut);
         if let Some(ends) = self.ends.as_mut().filter(|_| !cut) { ends.push(step.t1); }
@@ -466,6 +479,24 @@ impl<'a> Motion<'a, '_> {
             let attitude = if guide.frozen(k) { attitude::Motion::still(guide.rotation(date, orbit, world)?) } else { guide.motion(date, orbit, world)? };
             Some(guide.switch(k, date, &at, a, orbit, attitude))
         })
+    }
+    /// Turns the engines that burn and have laws of their own; `None` if one has no attitude.
+    fn turn_engines(&mut self, date: Epoch, y: &State) -> Option<()> {
+        self.work.pushed.clear();
+        for (k, force) in self.guide.as_ref()?.engines().enumerate() {
+            if !self.work.engines.get(force).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
+            let q = self.guided(y, None, |guide, orbit, world| guide.for_engine(k, date, orbit, world))?;
+            self.work.pushed.push((force, q));
+        }
+        Some(())
+    }
+    /// What changes at an event of a force, a manoeuvre or a detector that gives an impulse.
+    fn cause(&self, event: usize) -> Option<Source<'a>> {
+        if self.turning(event).is_some() { return None; }
+        match self.watched(event) {
+            Err(event) => self.plane(event).is_none().then(|| self.source(event)),
+            Ok(k) => self.forces.maneuvers.and_then(|m| Some(Source::Impulse(m, m.prompted(k)?))),
+        }
     }
     /// The plane where a motion without a central body ends, if the event is that; it comes after the impulses.
     fn plane(&self, event: usize) -> Option<Plane> {
@@ -539,7 +570,7 @@ pub fn record(forces: &Forces, variables: Variables, start: Epoch, state: &State
 
 #[allow(clippy::too_many_arguments)]
 fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
-    mut output: impl FnMut(usize, &State, &dyn Fn() -> State), mut watching: Option<&mut Watching<'a>>, recording: Option<Recording<7>>, ends: Option<&mut Vec<f64>>)
+    output: impl FnMut(usize, &State, &dyn Fn() -> State), mut watching: Option<&mut Watching<'a>>, recording: Option<Recording<7>>, ends: Option<&mut Vec<f64>>)
     -> Result<(Outcome<7>, Option<Recording<7>>), Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
@@ -547,16 +578,9 @@ fn run<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &S
     let mut motion = Motion::new(forces, variables, start, forward, watching)?;
     (motion.recording, motion.ends) = (recording, ends.is_some().then(Vec::new));
     motion.begin(state);
-    let (tells, mut seen) = (motion.guide.as_ref().is_some_and(Guide::tells), Vec::new());
-    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, slope| {
-        if tells { seen.push((i, wanted[i], *y, slope())); }
-        output(i, y, slope);
-    });
+    let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, output);
     if motion.lost() { return Err(Failure::Singular); }
-    if let (true, Ok(o)) = (tells, &outcome) {
-        let last = if o.t == end.since(start) { end } else { start.shifted(o.t) };
-        motion.tell(&seen, (last, &o.y, &o.slope)).ok_or(Failure::Singular)?;
-    }
+    if let Ok(o) = &outcome { motion.tell_end(end, o).ok_or(Failure::Singular)?; }
     let Motion { watching, recording, ends: finished, .. } = motion;
     if let (Ok(o), Some(w)) = (&outcome, watching) { w.end(o.t); }
     if let (Ok(o), Some(ends)) = (&outcome, ends) {

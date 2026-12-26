@@ -55,6 +55,7 @@ mod fields;
 mod fields_of_view;
 mod flights;
 mod forces;
+mod framed;
 mod frames;
 mod free;
 mod generation;
@@ -89,7 +90,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 90;
+pub const ABI_VERSION: i32 = 120;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

@@ -274,7 +274,7 @@ public final class FieldFrameParity {
     }
 
     /** Something on an orbit, also for dates with derivatives, for which the orbit has none. */
-    private record Flying(Orbit orbit) implements ExtendedPositionProvider {
+    record Flying(Orbit orbit) implements ExtendedPositionProvider {
         @Override public Vector3D getPosition(AbsoluteDate date, Frame frame) { return orbit.getPosition(date, frame); }
         @Override public Vector3D getVelocity(AbsoluteDate date, Frame frame) { return orbit.getVelocity(date, frame); }
         @Override public TimeStampedPVCoordinates getPVCoordinates(AbsoluteDate date, Frame frame) { return orbit.getPVCoordinates(date, frame); }

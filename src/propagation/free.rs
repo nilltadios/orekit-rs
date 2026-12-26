@@ -7,7 +7,7 @@ pub use shooting::{Arc, Patch, Shooting};
 
 use super::partials::{Along, EpochVariation};
 use super::{integrate, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
-use crate::attitude::Attitude;
+use crate::attitude::{Attitude, Guide};
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
 use crate::events::Watching;
@@ -60,7 +60,7 @@ impl<'a> Free<'a> {
     /// engines, empirical accelerations and sunlight among the less common forces.
     pub fn new(ephemeris: &'a Ephemeris, frame: BodyFrame, pulls: Vec<Pull>, others: Forces<'a>, central: Option<f64>) -> Result<Self, &'static str> {
         let near_earth = others.gravity.is_some() || others.bodies.is_some_and(|(_, b)| !b.is_empty()) || others.relativity || others.sunlight.is_some() || others.drag.is_some() || others.tides.is_some();
-        if others.more.is_some_and(|m| m.guidance.is_some()) { return Err("laws that follow each other need an orbit"); }
+        if others.more.is_some_and(|m| m.guidance.as_ref().is_some_and(|g| !g.anywhere() || m.tree.is_none())) { return Err("laws that guide a satellite without an orbit need a tree of frames"); }
         if others.more.is_some_and(|m| !m.forces.iter().all(Force::anywhere)) && frame != BodyFrame::GCRF { return Err("most less common forces need GCRF"); }
         if near_earth && frame != BodyFrame::GCRF { return Err("forces near the Earth need GCRF"); }
         if pulls.iter().any(|p| matches!(p, Pull::Inertial(from) if !from.is_inertial())) { return Err("inertial forces need an inertial frame to refer to"); }
@@ -224,6 +224,7 @@ pub fn propagate_free_watching<'a>(free: &'a Free<'a>, start: Epoch, state: &Sta
     let mut motion = Motion::free(free, start, end >= start, state, watching)?;
     let outcome = integrate(&mut motion, state, end.since(start), steps, &wanted, |i, y, _| output(i, y));
     if motion.lost() { return Err(Failure::Singular); }
+    if let Ok(o) = &outcome { motion.tell_end(end, o).ok_or(Failure::Singular)?; }
     if let (Ok(o), Some(w)) = (&outcome, motion.watching) { w.end(o.t); }
     outcome
 }
@@ -277,6 +278,8 @@ impl<'a, 'w> Motion<'a, 'w> {
         }
         let mut motion = Self::new(&free.others, Variables::Cartesian, start, forward, watching)?;
         motion.free = Some(free);
+        // a plane where the motion ends has an event too
+        if motion.guide.is_some() && free.stop.is_some() { motion.guided_from += 1; }
         motion.begin(state);
         Ok(motion)
     }

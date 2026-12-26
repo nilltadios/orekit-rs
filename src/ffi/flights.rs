@@ -1,15 +1,21 @@
 //! Satellites on analytical models whose states change on the way.
 use super::events::{grids, hand_over, EventRow, Reader, Watcher};
+use super::field_tree::given;
+use super::framed::Laws;
 use super::gnss::broadcasts;
 use super::maneuvers::attitude;
 use super::matrices::all;
+use super::tree::Growing;
 use super::Context;
 use crate::analytical::flight::effects::{Impulse, SmallEffect};
 use crate::analytical::flight::{Flight, State, Theory};
 use crate::analytical::partials::Rows;
 use crate::analytical::{spread, Rejected, Zonal};
+use crate::attitude::{Framed, Sky};
+use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{fly_all, Effect, Scene, Search, Watch};
+use crate::events::{fly_all, fly_facing, Effect, Facing, Found, Scene, Search, Watch};
+use crate::frames::Frame;
 use crate::gnss::partials::{matrices_of, Inertial};
 use crate::gnss::Broadcast;
 use crate::math::Vector3;
@@ -221,13 +227,33 @@ impl Reader<'_> {
     }
 }
 
+impl From<&Found> for EventRow {
+    fn from(f: &Found) -> Self { Self { satellite: f.satellite as i64, detector: f.detector as i64, date: f.date, change: f.change as i64 } }
+}
+
+/// A tree of frames, the frame of a flight in it, the law, the laws of impulses, and where the attitude at the end goes.
+struct Turned<'a> { growing: &'a Growing, frame: Frame, law: Framed, impulses: Vec<(usize, Framed)>, attitude: *mut [f64; 10] }
+
+/// What follows the detectors if the attitude comes from one of `ffi::framed`: the address of the tree, the frame of the flight, the law, those of single impulses after the numbers of their
+/// detectors, and the address for the attitude at the end. The caller vouches for both addresses.
+fn facing<'a>(c: &mut Reader, ephemeris: Option<&Ephemeris>) -> Option<Turned<'a>> {
+    let growing = usize::try_from(c.int()?).ok()? as *mut Growing;
+    // it lives as long as the propagation, which is all that the tree is asked for
+    let ephemeris = ephemeris.map(|e| unsafe { &*std::ptr::from_ref(e) });
+    let mut laws = Laws::new(unsafe { growing.as_mut() }?, ephemeris);
+    let (frame, law) = (laws.frame(c)?, laws.law(c)?);
+    let impulses = c.list(|c| Some((usize::try_from(c.int()?).ok()?, laws.law(c)?)))?;
+    let attitude = usize::try_from(c.int()?).ok()? as *mut [f64; 10];
+    (c.at_end() && !attitude.is_null()).then(|| Turned { growing: unsafe { &*growing }, frame, law, impulses, attitude })
+}
+
 /// Where a propagation ended: its date, state and mass, NaN after a failure.
 #[repr(C)]
 pub struct End { date: Epoch, state: [f64; 7] }
 
 /// Propagates every satellite to its date in `to`, from its date in `from` or, if that is null, from where it is. The list in `watcher` holds for each
 /// satellite the number of its detectors and these, each followed by what it does to the state: see `Reader::effect`. `fast` interpolates the slow motions of the
-/// frames. The rest is as for `orekit_rs_events_find`.
+/// frames. A single satellite may have more after its detectors, see `facing`. The rest is as for `orekit_rs_events_find`.
 /// # Safety
 /// The pointers in `watcher` must point to what the numbers next to them say; `from`, `to` and `ends` to an item for each satellite.
 #[unsafe(no_mangle)]
@@ -248,7 +274,24 @@ pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<
         owned.push(watches.len()..watches.len() + own.len());
         watches.extend(own);
     }
-    if !reader.at_end() { return std::ptr::null_mut(); }
+    // a single satellite can have a law that works in the frames of a tree
+    if !reader.at_end() {
+        let [flight] = &mut flights[..] else { return std::ptr::null_mut() };
+        let Some(Turned { growing, frame, law, impulses, attitude }) = facing(&mut reader, scene.ephemeris) else { return std::ptr::null_mut() };
+        let mut sky = Sky::new(&growing.tree);
+        if let Some(ephemeris) = scene.ephemeris { sky = sky.with(ephemeris); }
+        for (frame, provider) in given(growing) { sky.give(frame, provider); }
+        let facing = Facing { sky: &sky, frame, law, impulses };
+        let (rows, end) = match fly_facing(flight, &scene, None, &facing, &watches, from.map(|d| d[0]), to[0], 0) {
+            Ok((f, motion)) => {
+                unsafe { *attitude = motion.to_array() };
+                (f.found.iter().map(EventRow::from).collect(), End { date: f.end.date, state: f.end.row() })
+            }
+            Err(date) => (vec![EventRow { satellite: 0, detector: 0, date, change: -1 }], End { date, state: [f64::NAN; 7] }),
+        };
+        ends[0] = end;
+        return hand_over(rows, count);
+    }
     // usually hundreds of dates are checked for each satellite and day
     let quick = scene.grids.is_none() && Search::quick(&ctx.earth, 30 * watches.len(), last.since(first));
     let rough_tables = grids(quick, first, last);
@@ -257,7 +300,7 @@ pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<
     for (i, (flown, end)) in fly_all(flights, &scene, rough.as_ref(), &watches, &owned, from, to, threads.max(1) as usize).into_iter().zip(ends).enumerate() {
         match flown {
             Ok(f) => {
-                rows.extend(f.found.iter().map(|f| EventRow { satellite: i as i64, detector: f.detector as i64, date: f.date, change: f.change as i64 }));
+                rows.extend(f.found.iter().map(|f| EventRow { satellite: i as i64, ..EventRow::from(f) }));
                 *end = End { date: f.end.date, state: f.end.row() };
             }
             Err(date) => {

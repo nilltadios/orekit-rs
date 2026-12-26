@@ -70,6 +70,26 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 
+## Attitudes in any frame
+
+`attitude::Law` and `Guidance` see attitudes from GCRF, with a satellite in GCRF: that is what a propagation needs, and it is fast. `attitude::Framed` (`src/attitude/framed.rs`) is for all else: the law, the
+satellite and whoever asks each have a frame of a `Tree`. Orekit's laws differ in where they work, which shows in the last bits, so each one goes Orekit's way:
+
+| Orekit | works in | the port in GCRF | in any frame |
+|---|---|---|---|
+| `FrameAlignedProvider`, `FixedRate`, `TabulatedProvider` with `FixedFrameBuilder`, `TorqueFree` | their own frame, which may be any | `Law::Fixed`, `Turning`, `Table`, `Free` | piece 1 |
+| `LofOffset`, `TabulatedLofOffset` | an inertial one, then always the change to the frame asked for, also to itself | `Law::Local`, `Table` | piece 1 |
+| `CelestialBodyPointed` | their own frame, which may be any | `Law::Celestial` | piece 1 |
+| `TargetPointing`, `BodyCenterPointing`, `NadirPointing`, `LofOffsetPointing` | an inertial one and that of the body | `Law::Towards`, `seen` | piece 1 |
+| `SpinStabilized`, `AttitudeProviderModifier`, `AggregateBoundedAttitudeProvider` | the frame asked for | `Law::Spinning`, `Joined` | pieces 1 and 2 |
+| `YawCompensation`, `YawSteering` | the frame asked for; the rotation alone an inertial one, without the turn (F320) | `Yaw`, `compensated`, `steered` | piece 2 |
+| `AlignedAndConstrained`, `GroundPointTarget` | an inertial one and that of the ground | `Law::Aligned` without points on the ground | piece 2 |
+| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | piece 2 |
+| events, impulses, thrust, drag and light | the frame of the propagation | `Guidance` | piece 3 |
+| `gnss.attitude` | an inertial one | `Steering` | piece 4 |
+
+Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation. Left out are the `Field` versions of the laws.
+
 ## Parameters
 
 Orekit keeps everything that can be found or differentiated for in a `ParameterDriver`: a name, a reference value, a scale, limits, a value, whether it is selected, an interval of validity and a reference date. At the commit that is

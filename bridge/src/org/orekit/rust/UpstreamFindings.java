@@ -5220,6 +5220,16 @@ public final class UpstreamFindings {
     }
 
     /** Parameters, their lists and their sequences. */
+    /** The rotation alone of a {@code FixedRate}, asked in another frame than its own. */
+    static void fixedRateElsewhere() {
+        AbsoluteDate t = AbsoluteDate.J2000_EPOCH;
+        Frame own = FramesFactory.getGCRF(), turned = new Frame(own, new Transform(t, new Rotation(Vector3D.PLUS_K, FastMath.toRadians(30), RotationConvention.FRAME_TRANSFORM)), "turned by 30 degrees", true);
+        var law = new FixedRate(new Attitude(t, own, new Rotation(Vector3D.PLUS_I, FastMath.toRadians(40), RotationConvention.FRAME_TRANSFORM), Vector3D.ZERO, Vector3D.ZERO));
+        Rotation whole = law.getAttitude(null, t, turned).getRotation(), alone = law.getAttitudeRotation(null, t, turned);
+        System.out.println("NEW-1 FixedRate asked in a frame turned by 30 degrees: getAttitudeRotation and getAttitude differ by " + FastMath.toDegrees(Rotation.distance(alone, whole))
+            + " degrees; in its own frame by " + FastMath.toDegrees(Rotation.distance(law.getAttitudeRotation(null, t, own), law.getAttitude(null, t, own).getRotation())));
+    }
+
     static void parameters() {
         AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH, t1 = t0.shiftedBy(10), t2 = t0.shiftedBy(20);
         var sequence = new ParameterDriversSequenceBuilder("x", 1, -10, 10, null).addReferenceValue(1.0, t0, t1).addReferenceValue(3.0, t1, t2).addReferenceValue(2.0, t1, t1).build();
@@ -5406,6 +5416,7 @@ public final class UpstreamFindings {
         worst("log", 1e6, x -> FastMath.log(Math.abs(x)), x -> StrictMath.log(Math.abs(x)));
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         parameters();
+        fixedRateElsewhere();
         // last, because they can leave threads running
         movingFrames();
         freeMotion();

@@ -1,0 +1,206 @@
+//! Attitude laws in any frame of a tree. They arrive as a list of integers, see [`Reader`].
+use super::attitudes::lof;
+use super::bodies::center;
+use super::events::Reader;
+use super::field_tree::given;
+use super::gnss_attitudes::block;
+use super::interpolation::Row;
+use super::tree::Growing;
+use crate::attitude::{Aligned, Blending, Direction, Event, Framed, Ground, Look, Mark, Motion, Moving, Refused, Relative, Sky, Switching, Table, Target, TorqueFree, Transition};
+use crate::bodies::Ephemeris;
+use crate::ellipsoid::Ellipsoid;
+use crate::gnss::attitude::Steering;
+use crate::frames::{on_orbit, Frame, Mover, Tree};
+use crate::math::{Rotation, Vector3};
+use crate::time::Epoch;
+use std::slice;
+use std::sync::{Arc, Mutex};
+
+/// What the laws are read with.
+pub(super) struct Laws<'r> { tree: &'r mut Tree<'static>, frames: &'r [Frame], ephemeris: Option<&'static Ephemeris>, pub(super) refused: Option<Refused> }
+
+fn number(c: &mut Reader) -> Option<i32> { i32::try_from(c.int()?).ok() }
+fn size(c: &mut Reader) -> Option<usize> { usize::try_from(c.int()?).ok() }
+fn rotation(c: &mut Reader) -> Option<Rotation> { Some(Rotation::new(c.double()?, c.double()?, c.double()?, c.double()?)) }
+fn motion(c: &mut Reader) -> Option<Motion> { Some(Motion { rotation: rotation(c)?, rate: c.vector()?, acceleration: c.vector()? }) }
+fn ellipsoid(c: &mut Reader) -> Option<Ellipsoid> { Some(Ellipsoid { radius: c.double()?, flattening: c.double()? }) }
+
+/// Goes on from a date with constant acceleration (`AbsolutePVCoordinates`).
+fn coasting(start: Epoch, [p, v, a]: [Vector3; 3]) -> impl Fn(Epoch) -> [Vector3; 3] + Send + Sync + 'static {
+    move |date| {
+        let dt = date.since(start);
+        [Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, a]), Vector3::combine([1.0, dt], [v, a]), a]
+    }
+}
+
+impl<'r> Laws<'r> {
+    pub(super) fn new(growing: &'r mut Growing, ephemeris: Option<&'static Ephemeris>) -> Self { Self { tree: &mut growing.tree, frames: &growing.frames, ephemeris, refused: None } }
+
+    pub(super) fn frame(&self, c: &mut Reader) -> Option<Frame> { self.frames.get(size(c)?).copied() }
+
+    /// 0 a body or barycenter of the ephemeris, 1 something with constant acceleration.
+    fn mark(&mut self, c: &mut Reader) -> Option<Mark> {
+        Some(match c.int()? {
+            0 => Mark::body(self.tree, self.ephemeris?, center(number(c)?)?),
+            1 => Mark::moving(Mover { frame: self.frame(c)?, path: coasting(c.date()?, [c.vector()?, c.vector()?, c.vector()?]) }),
+            _ => return None,
+        })
+    }
+
+    /// 0 to 2 towards a point, the centre or the nadir, 3 where an axis of another law looks, 4 and 5 another one of these with yaw compensation or steering.
+    fn ground(&mut self, c: &mut Reader) -> Option<Ground> {
+        let (kind, inertial) = (c.int()?, self.frame(c)?);
+        Some(match kind {
+            0..=2 => {
+                let body = self.frame(c)?;
+                Ground::Looking { inertial, body, target: match kind { 0 => Target::Point(c.vector()?), 1 => Target::Centre(ellipsoid(c)?), _ => Target::Nadir(ellipsoid(c)?) } }
+            }
+            3 => Ground::Sight { inertial, body: self.frame(c)?, ellipsoid: ellipsoid(c)?, by: Box::new(self.law(c)?), axis: c.vector()? },
+            4 => Ground::Compensated { inertial, base: Box::new(self.ground(c)?) },
+            5 => Ground::Steered { inertial, base: Box::new(self.ground(c)?), sun: self.mark(c)?, phasing: c.vector()? },
+            _ => return None,
+        })
+    }
+
+    /// A direction by its number in `Direction::ALL`, or -1 for a point on the ground.
+    fn look(&mut self, c: &mut Reader) -> Option<Look> {
+        Some(match c.int()? { -1 => Look::Point(c.vector()?), i => Look::At(*Direction::ALL.get(usize::try_from(i).ok()?)?) })
+    }
+
+    /// The laws in the order of the `match`.
+    /// Remembers the first law that Orekit refuses to make, as it makes them in the order in which they are read.
+    pub(super) fn law(&mut self, c: &mut Reader) -> Option<Framed> {
+        let law = self.any(c)?;
+        if self.refused.is_none() { self.refused = law.check(self.tree).err(); }
+        Some(law)
+    }
+
+    fn any(&mut self, c: &mut Reader) -> Option<Framed> {
+        Some(match c.int()? {
+            0 => Framed::Along(self.frame(c)?),
+            1 => { let frame = self.frame(c)?; Framed::fixed(self.tree, frame, rotation(c)?) }
+            2 => Framed::Turning(self.frame(c)?, c.date()?, motion(c)?),
+            3 => Framed::Local { inertial: self.frame(c)?, axes: lof(number(c)?, number(c)?)?, offset: rotation(c)? },
+            4 => Framed::Spinning { base: Box::new(self.law(c)?), start: c.date()?, axis: c.vector()?, rate: c.double()? },
+            5 => self.ground(c)?.into(),
+            6 => Framed::Celestial { frame: self.frame(c)?, body: self.mark(c)?, sky: c.vector()?, pointing: c.vector()?, phasing: c.vector()? },
+            7 => Framed::Aligned(Box::new(Aligned { inertial: self.frame(c)?, ground: self.frame(c)?, ellipsoid: ellipsoid(c)?, axes: [c.vector()?, c.vector()?],
+                looks: [self.look(c)?, self.look(c)?], sun: self.mark(c)? })),
+            8 => {
+                let table = Table::new(c.list(|c| Some((c.date()?, motion(c)?)))?, size(c)?, size(c)?)?;
+                Framed::Table(table, match c.int()? {
+                    0 => Relative::To(self.frame(c)?),
+                    1 => Relative::ToLocal(self.frame(c)?, lof(number(c)?, number(c)?)?),
+                    // something of the user: here relative to another law
+                    _ => {
+                        let base = self.law(c)?;
+                        Relative::Own(Arc::new(move |sky, satellite, date, to, offset| Some(offset.after(base.motion(sky, satellite, date, to)?))))
+                    }
+                })
+            }
+            9 => { let n = size(c)?; Framed::joined((0..n).map(|_| Some((c.date()?, self.law(c)?))).collect::<Option<_>>()?) }
+            10 => {
+                let (frame, start, motion) = (self.frame(c)?, c.date()?, motion(c)?);
+                let mut axis = || Some((c.double()?, c.vector()?));
+                Framed::Free(frame, TorqueFree::new(start, motion, [axis()?, axis()?, axis()?])?)
+            }
+            11 => Framed::Frozen(Box::new(self.law(c)?)),
+            12 => Framed::Modified(Box::new(self.law(c)?)),
+            // 13 are laws that follow each other
+            14 => Framed::Navigation { inertial: self.frame(c)?, sun: self.mark(c)?, steering: Arc::new(Mutex::new(Steering::new(block(number(c)?, c.double()?, c.double()?)?))) },
+            _ => return None,
+        })
+    }
+
+    /// A law that follows others when something happens: the laws, the first of them, the direction and what happens. All other laws stand alone.
+    fn all(&mut self, c: &mut Reader) -> Option<(Framed, Vec<Happening>)> {
+        if c.peek()? != 13 { return Some((self.law(c)?, Vec::new())); }
+        c.int()?;
+        let n = size(c)?;
+        let laws = (0..n).map(|_| self.law(c)).collect::<Option<_>>()?;
+        let switching = Switching::new(laws, size(c)?, c.flag()?)?;
+        let n = size(c)?;
+        Some((Framed::Switching(switching), (0..n).map(|_| self.happening(c)).collect::<Option<_>>()?))
+    }
+
+    /// The date, the frame of the state, the laws before and after, the accuracy, and for a transition its duration, what it matches at both ends (0 for attitudes of the user, which here
+    /// go on from the first end) and another path.
+    fn happening(&mut self, c: &mut Reader) -> Option<Happening> {
+        let (date, frame, laws, threshold) = (c.date()?, self.frame(c)?, [size(c)?, size(c)?], c.double()?);
+        let transition = if c.flag()? {
+            let duration = c.double()?;
+            let blend = match size(c)? {
+                0 => Blending::Own(Arc::new(|sky, _, [(start, a), _], from, date, to| Some(sky.turned(a, from, to, start)?.shifted(date.since(start))))),
+                n => Blending::Conditions(n),
+            };
+            Some(Transition { duration, blend, path: if c.flag()? { let Mark::Moving(path) = self.mark(c)? else { return None }; Some(path) } else { None } })
+        } else { None };
+        Some(Happening { date, frame, laws, threshold, transition })
+    }
+}
+
+struct Happening { date: Epoch, frame: Frame, laws: [usize; 2], threshold: f64, transition: Option<Transition> }
+
+impl Happening {
+    /// Tells the law what happens to the satellite, whose attitude is that by the law itself.
+    fn tell(&self, law: Framed, sky: &Sky<'_>, satellite: &Moving<'_>) -> Option<Framed> {
+        let [past, future] = self.laws;
+        let Some(transition) = &self.transition else {
+            let Framed::Switching(mut line) = law else { return None };
+            line.change(self.date, past, future);
+            return Some(Framed::Switching(line));
+        };
+        let attitude = (law.date(self.date), law.motion(sky, satellite, self.date, self.frame)?);
+        let Framed::Switching(mut line) = law else { return None };
+        line.turn(sky, satellite, &Event { date: self.date, frame: self.frame, attitude, threshold: self.threshold }, past, future, transition)?;
+        Some(Framed::Switching(line))
+    }
+}
+
+/// What `n` questions to a law give: each asks with `wants` 0 for the attitude with its rates, 1 for its rotation alone, and for laws that look at the ground 2 for
+/// what they look at as it moves and 3 for its position alone, then with the number of a frame. The answers have ten numbers after one that is 0 where there is
+/// none; `dated` gets the dates of the attitudes. The satellite is on `orbit` from the date `start` on, or with constant acceleration `coast` if that is not null, in the
+/// frame `source`; with neither it is at the origin of the latter. Returns 1 if the law cannot be made, with the text of the error unless that was only
+/// understood here, 2 if a question cannot be put, and 3 if a transition fails.
+/// # Safety
+/// `code` must point to `len` numbers, `asked`, `dates`, `out` and `dated` to `n` items each.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephemeris: Option<&'static Ephemeris>, code: *const i64, len: usize, source: i32, start: &Epoch, orbit: *const Row,
+        coast: *const [Vector3; 3], n: usize, asked: *const [i32; 2], dates: *const Epoch, out: *mut [f64; 11], dated: *mut Epoch) -> i32 {
+    let (asked, dates, out, dated) = unsafe { (slice::from_raw_parts(asked, n), slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(out, n), slice::from_raw_parts_mut(dated, n)) };
+    let mut code = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid::WGS84);
+    let mut laws = Laws::new(growing, ephemeris);
+    let law = laws.all(&mut code);
+    if let Some(e) = laws.refused { growing.fail(e); return 1; }
+    let Some((mut law, happenings)) = law.filter(|_| code.at_end()) else { growing.fail("no such law"); return 1 };
+    if let Err(e) = law.check(&growing.tree) { growing.fail(e); return 1; }
+    let frame = growing.frames[source as usize];
+    let satellite: Box<Moving<'_>> = match (unsafe { orbit.as_ref() }.map(Row::orbit), unsafe { coast.as_ref() }) {
+        (Some(Some(orbit)), _) => Box::new(on_orbit(frame, orbit, *start)),
+        (Some(None), _) => { growing.fail("no such orbit"); return 1 }
+        (_, Some(coast)) => Box::new(Mover { frame, path: coasting(*start, *coast) }),
+        _ => Box::new(Mover::origin(frame)),
+    };
+    let mut sky = Sky::new(&growing.tree);
+    if let Some(ephemeris) = ephemeris { sky = sky.with(ephemeris); }
+    for (frame, provider) in given(growing) { sky.give(frame, provider); }
+    for happening in &happenings {
+        let Some(next) = happening.tell(law, &sky, &satellite) else { return 3 };
+        law = next;
+    }
+    for (((&[wants, to], &date), out), dated) in asked.iter().zip(dates).zip(out).zip(dated) {
+        let to = growing.frames[to as usize];
+        let mut put = |numbers: Option<&[f64]>| { *out = [0.0; 11]; if let Some(numbers) = numbers { out[0] = 1.0; out[1..=numbers.len()].copy_from_slice(numbers); } };
+        let vectors = |v: &[Vector3]| v.iter().flat_map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>();
+        *dated = law.date(date);
+        match (wants, &law) {
+            (0, law) => put(law.motion(&sky, &satellite, date, to).map(Motion::to_array).as_ref().map(|a| &a[..])),
+            (1, law) => put(law.rotation(&sky, &satellite, date, to).map(|q| [q.q0, q.q1, q.q2, q.q3]).as_ref().map(|a| &a[..])),
+            (2, Framed::Ground(law)) => put(law.target(&sky, &satellite, date, to).map(|s| vectors(&[s.position, s.velocity, s.acceleration])).as_deref()),
+            (_, Framed::Ground(law)) => put(law.target_place(&sky, &satellite, date, to).map(|p| vectors(&[p])).as_deref()),
+            _ => return 2,
+        }
+    }
+    0
+}

@@ -64,6 +64,8 @@ pub trait Problem<const N: usize> {
     fn stepped(&mut self, _step: &mut Step<N>) {}
     /// The same after that, before the output inside it.
     fn accepted(&mut self, _step: &mut Step<N>) {}
+    /// Called before each output with its number, time, state and slope.
+    fn wanted(&mut self, _index: usize, _t: f64, _y: &[f64; N], _slope: impl FnOnce() -> [f64; N]) {}
 }
 
 #[derive(Clone, Debug)]
@@ -280,7 +282,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     mut output: impl FnMut(usize, &[f64; N], &dyn Fn() -> [f64; N])) -> Result<Outcome<N>, Failure> {
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
-        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
+        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { problem.wanted(i, 0.0, y0, || [f64::NAN; N]); output(i, y0, &|| [f64::NAN; N]); }
         return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new() });
     }
     let forward = end > 0.0;
@@ -360,6 +362,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         // the state at a restart belongs to the next step, which may start from another one
         while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || shows_end)) {
             let (t, y) = step.at(w, &mut problem);
+            problem.wanted(i, w, &y, || step.rates(t));
             output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
@@ -392,6 +395,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn is_lost(&self) -> bool { self.problem.is_lost() }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
+    fn wanted(&mut self, index: usize, t: f64, y: &[f64; N], slope: impl FnOnce() -> [f64; N]) { self.problem.wanted(index, t, y, slope) }
 }
 
 /// y + h * (weighted sum of slopes).

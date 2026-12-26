@@ -18,6 +18,9 @@ pub trait Path {
     fn motion(&self, date: Epoch) -> [Vector3; 3];
     /// The position alone, for changes of frame without rates. It may be rounded otherwise, or be known where the motion is not.
     fn position(&self, date: Epoch) -> Vector3 { self.motion(date)[0] }
+    /// Whether the position in another frame comes from the change of the whole motion, as where Orekit has no other way to ask for it.
+    #[doc(hidden)]
+    fn moves_whole(&self) -> bool { false }
     #[doc(hidden)]
     fn route(&self) -> Route<'_> { Route::Plain }
 }
@@ -27,7 +30,7 @@ impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
 }
 
 /// Something that moves along a path that is given in one frame of the tree.
-pub struct Mover<P> { pub frame: Frame, pub path: P }
+pub struct Mover<P: ?Sized> { pub frame: Frame, pub path: P }
 
 /// Always at the origin of the frame.
 pub struct Origin;
@@ -42,13 +45,14 @@ impl Mover<Origin> {
     pub fn origin(frame: Frame) -> Self { Self { frame, path: Origin } }
 }
 
-impl<P: Path> Mover<P> {
+impl<P: Path + ?Sized> Mover<P> {
     /// Without a motion there is no change of frame either, as in Orekit, so that tables of samples on the way stay as they are.
-    fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] {
+    pub(crate) fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] {
         let motion = self.path.motion(date);
         if motion.iter().all(|v| v.x.is_nan()) { motion } else { tree.state(self.frame, to, date, motion) }
     }
-    fn position(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> Vector3 {
+    pub(crate) fn position(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> Vector3 {
+        if self.path.moves_whole() { return self.state(tree, to, date)[0]; }
         let position = self.path.position(date);
         if position.x.is_nan() { position } else { tree.position(self.frame, to, date, position) }
     }
@@ -67,6 +71,13 @@ impl Path for OrbitPath {
 
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.
 pub fn on_orbit(frame: Frame, orbit: Orbit, date: Epoch) -> Mover<OrbitPath> { Mover { frame, path: OrbitPath { orbit, date } } }
+
+/// The way of a body or a barycenter of an ephemeris.
+pub(crate) struct Track<'e> { pub ephemeris: &'e Ephemeris, pub center: Center }
+
+impl Path for Track<'_> {
+    fn motion(&self, date: Epoch) -> [Vector3; 3] { self.ephemeris.leg(self.center, Moment::new(date)) }
+}
 
 /// The change from the frame above the given one, so that another frame can hang in the same way elsewhere or be interpolated.
 impl Provider for Frame {

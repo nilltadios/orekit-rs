@@ -249,6 +249,18 @@ impl Flight {
         Some(Placed { state, facing: Some((plain.orbit.position, plain.orbit.velocity)) })
     }
 
+    /// The orbit that the attitude follows, which knows nothing of the small effects.
+    pub(crate) fn faced(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<Orbit> {
+        if self.stuck { return None; }
+        if let Theory::Joined(parts) = &self.theory { return Some(parts.at(date).at(date, &mut ResonanceCursor::default(), to_inertial)?.orbit); }
+        Some(self.undisturbed(date, cursor, to_inertial)?.orbit)
+    }
+
+    /// Whether the orbits have the acceleration of Orekit's. For the theories with zonal terms and navigation satellites it follows from their formulas, which here give the velocity only.
+    pub(crate) fn accelerates(&self) -> bool {
+        match &self.theory { Theory::Kepler(_) | Theory::Tle(_) => true, Theory::Joined(parts) => parts.all().all(Flight::accelerates), _ => false }
+    }
+
     fn undisturbed(&self, date: Epoch, cursor: &mut ResonanceCursor, to_inertial: &dyn Fn(Inertial) -> Spin) -> Option<State> {
         let leg = self.legs.at(date);
         let cartesian = |p, v, mu| Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, mu);

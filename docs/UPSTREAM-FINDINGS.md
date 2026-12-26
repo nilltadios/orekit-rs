@@ -1569,6 +1569,14 @@ can still change all parameters with it, but it does not get changes itself: its
 model at the date, so a model gets them in the order of the whole list and not in its own. If names occur in several models in another order, the values are exchanged without a message: a polynomial with the parameters `a` = 1e-6 and `b` = 2e-6 after one
 with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients along time, whose usual names `span-drag coefficient-0` and so on are the same in all spans, where some of them are renamed or missing.
 
+## Attitudes in any frame
+
+The port copies NEW-1.
+
+**NEW-1. `FixedRate.getAttitudeRotation` is wrong in any other frame than that of its reference attitude.** It composes the rotation with the change from the reference frame to the frame asked for, where the change back is needed. `getAttitude` is right.
+For an attitude turned by 40 degrees about x in GCRF, asked in a frame turned by 30 degrees about z, the two differ by 56.3 degrees. All that uses the rotation alone gets the wrong one, such as `Maneuver` and `ImpulseManeuver` with an attitude of their own.
+The version with derivatives has the same mistake.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

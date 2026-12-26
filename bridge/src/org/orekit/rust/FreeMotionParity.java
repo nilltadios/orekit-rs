@@ -58,7 +58,9 @@ public final class FreeMotionParity {
     static final class Slow extends RuntimeException { }
 
     static double[] orRefusal(Callable<double[]> call) {
-        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException e) { if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; } });
+        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException | org.orekit.errors.OrekitIllegalArgumentException e) { if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; }
+            // F354: the state is not a number
+            catch (NullPointerException e) { if (e.getStackTrace()[0].getMethodName().equals("pointOnLimb")) return new double[] {1}; throw e; } });
     }
 
     /** Nanoseconds that Orekit and the port have taken since the last output. */

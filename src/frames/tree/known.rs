@@ -19,8 +19,9 @@ impl<'a> Tree<'a> {
         self.known(parent, Way::Teme, || "TEME".into(), true)
     }
 
-    /// A frame of the Sun, the Moon, a planet or a barycenter, with those above it. Asking again gives the same one. Frames at Lagrange points
-    /// stand still here, see [`Tree::lagrange`].
+    /// A frame of the Sun, the Moon, a planet or a barycenter, with those above it. Asking again gives the same one, but only for the same
+    /// ephemeris: a copy of it has frames of its own, and the way between both changes the last digits. Frames at Lagrange points stand still
+    /// here, see [`Tree::lagrange`].
     pub fn body(&mut self, ephemeris: &'a Ephemeris, frame: BodyFrame) -> Frame {
         let Some(parent) = frame.parent() else { return Self::GCRF };
         let parent = self.body(ephemeris, parent);

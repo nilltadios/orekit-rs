@@ -29,7 +29,7 @@ impl Center {
     pub(crate) fn name(self) -> &'static str {
         ["Mercury", "Venus", "Earth-Moon barycenter", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Moon", "Sun", "Earth", "solar system barycenter"][self as usize]
     }
-    pub(super) fn parent(self) -> Self {
+    pub(crate) fn parent(self) -> Self {
         match self { Self::Earth | Self::Moon | Self::EarthMoon => Self::Earth, Self::SolarSystem => Self::EarthMoon, _ => Self::SolarSystem }
     }
 }
@@ -118,7 +118,7 @@ impl Ephemeris {
     }
 
     /// Position, velocity and acceleration of a point from the one it hangs below, along ICRF.
-    fn leg(&self, center: Center, at: Moment) -> [Vector3; 3] {
+    pub(crate) fn leg(&self, center: Center, at: Moment) -> [Vector3; 3] {
         let Some(body) = center.track() else { return [Vector3::ZERO; 3] };
         let k = self.sign_and_scale(center);
         self.raw::<3>(body, at).map(|u| u.scale(k))

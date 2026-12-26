@@ -16,7 +16,7 @@ use std::slice;
 const CHANGE: usize = 19;
 
 /// The counterpart of `Coasting` for plain dates: one change that goes on, or one for each detail.
-struct Coasting { from: Epoch, changes: Vec<FullTransform> }
+pub(super) struct Coasting { from: Epoch, changes: Vec<FullTransform> }
 
 impl Coasting {
     fn at<T: Scalar>(&self, detail: usize, date: &FieldEpoch<T>) -> FieldTransform<T> {
@@ -33,11 +33,16 @@ impl<T: Scalar> FieldProvider<T> for Coasting {
 /// The tree for one kind of numbers, where the frames of the user know what they do.
 pub(super) fn field_tree<T: Scalar>(growing: &Growing) -> FieldTree<'_, T> {
     let mut tree = FieldTree::new(&growing.tree);
-    for (what, from, changes) in &growing.moving {
-        let frame = match *what { Moving::Frame(frame) => Some(frame), Moving::Orphan(orphan) => growing.tree.frame_of(orphan).ok() };
-        if let Some(frame) = frame { tree.give(frame, Coasting { from: *from, changes: changes.clone() }); }
-    }
+    for (frame, provider) in given(growing) { tree.give(frame, provider); }
     tree
+}
+
+/// The frames of the user that move, and how.
+pub(super) fn given(growing: &Growing) -> impl Iterator<Item = (Frame, Coasting)> {
+    growing.moving.iter().filter_map(|(what, from, changes)| {
+        let frame = match *what { Moving::Frame(frame) => frame, Moving::Orphan(orphan) => growing.tree.frame_of(orphan).ok()? };
+        Some((frame, Coasting { from: *from, changes: changes.clone() }))
+    })
 }
 
 fn one<T: Scalar>(tree: &FieldTree<'_, T>, what: i32, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<FieldTransform<T>, FrameError> {
