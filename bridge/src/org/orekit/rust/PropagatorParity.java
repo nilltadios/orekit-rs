@@ -517,9 +517,8 @@ public final class PropagatorParity {
             effects.add(() -> new J2DifferentialEffect(without, with, before, radius, StoredParity.MU, StoredParity.J2));
         }
         return new Piece<>(changes.size() + " changes of " + p.what, RustEvents.code(stored, p.code, changes.size(), RustStored.write(arena, changes).address()), () -> {
-            var a = new AdapterPropagator(p.within()) {
-                @Override public SpacecraftState basicPropagate(AbsoluteDate date) { SpacecraftState s = super.basicPropagate(date); Script.numbers(s.getPosition()); return s; }
-            };
+            var a = new AdapterPropagator(p.within());
+            a.addEffect(state -> { Script.numbers(state.getPosition()); return state; });
             effects.forEach(e -> a.addEffect(e.get()));
             return a;
         }, p.at, p.span);
@@ -790,12 +789,14 @@ public final class PropagatorParity {
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         odd = series >= 10;
         kept = series >= 20;
-        ForceParity.compare((ctx, planets, field, gravity) -> {
+        ForceParity.compare((ctx, few, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
             GnssParity.itrf = itrf;
             StateChangeParity.gcrf = gcrf;
             AbsoluteDate j2000 = AbsoluteDate.J2000_EPOCH;
-            try (RustFrameTree tree = new RustFrameTree(ctx); RustContext versions = RustEarthFrames.context(Setup.orekitData(), IERSConventions.IERS_2010, false); RustEphemeris bodies = new RustEphemeris(Setup.ephemeris(Setup.orekitData()), EnumSet.allOf(RustEphemeris.Body.class), j2000.shiftedBy(-1100 * 86400.0), j2000.shiftedBy(18000 * 86400.0))) {
+            try (RustFrameTree tree = new RustFrameTree(ctx); RustContext versions = RustEarthFrames.context(Setup.orekitData(), IERSConventions.IERS_2010, false); RustEphemeris bodies = new RustEphemeris(Setup.ephemeris(Setup.orekitData()), EnumSet.allOf(RustEphemeris.Body.class), j2000.shiftedBy(-1100 * 86400.0), j2000.shiftedBy(18000 * 86400.0));
+                 // long enough for many legs, one after the other
+                 RustEphemeris planets = new RustEphemeris(Setup.ephemeris(Setup.orekitData()), EnumSet.allOf(RustEphemeris.Body.class), ForceParity.DATE.shiftedBy(-1000 * 86400.0), ForceParity.DATE.shiftedBy(1000 * 86400.0))) {
                 tree.earth(ctx, RustEarthFrames.Name.EME2000.ordinal()); tree.teme(); tree.earth(ctx, RustEarthFrames.Name.ITRF.ordinal());
                 List<Frame> frames = new ArrayList<>(List.of(gcrf, FramesFactory.getEME2000(), EventParity.exact(FramesFactory.getTEME()), itrf));
                 Frame ground = FrameTreeParity.World.exact(FramesFactory.getPZ9011(IERSConventions.IERS_2010, true),
