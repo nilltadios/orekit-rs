@@ -5655,7 +5655,10 @@ CASES="150 0 bodies-forces"
 CASES="600 0 bodies-forces"
 try OtherFrames src/forces/mod.rs "density.is_nan() && !ground.goes_on(atmosphere, ellipsoid, s, seasons))" "density.is_nan())"
 CASES="150 0 bodies-forces"
+# seen only while such a sphere hides a part of the Sun
+CASES="900 0 forces"
 try OtherFrames src/propagation/free/seen.rs 'while !self.is_inertial(above) {' 'while !self.is_inertial(above) && !matches!(above, Node::Tree(_)) {'
+CASES="150 0 bodies-forces"
 try OtherFrames src/propagation/free/seen.rs "(Place::Earth, _) => (Some(self.ground), none)," "(Place::Earth, _) => (Some(Node::Earth), none),"
 # a point for the interpolation alone with a negative eccentricity, in one case of 600
 CASES="600 0 bodies-events"
