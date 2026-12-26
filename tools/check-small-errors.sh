@@ -6397,7 +6397,8 @@ try NamedMeasurement $m "Self::Model(model, _) => Self::Model(model, now.others)
 try NamedMeasurement $m "Self::Model(..) => self.modelled(date).map(|o| o.rate)" "Self::Model(..) => self.modelled(date).map(|o| o.bias)"
 m=src/measurements/partials.rs
 try NamedMeasurement $m "let shared: Found = from_fn(|i| if i < WITHOUT_SHIFT { own[i] } else {" "let shared: Found = from_fn(|i| if i < PARAMETERS { own[i] } else {"
-try NamedMeasurement $m "if own[i].is_none() { all.d[6 + i] = 0.0; }" ""
+# without this line only a station that never moves could get derivatives by a shift of the Earth, for which Orekit has no parameters
+try NamedMeasurement $m "if own[i].is_none() { all.d[6 + i] = 0.0; }" "if own[i].is_some() { all.d[6 + i] = 0.0; }"
 try NamedMeasurement $m "modelled.extend(observer.clock.variables());" ""
 try NamedMeasurement $m "if !emitter_first { station(observer, 3, 16); }" "if emitter_first { station(observer, 3, 16); }"
 try NamedMeasurement $m "Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value)" "Gradient::variable(unknowns.first + c.spare, value)"
