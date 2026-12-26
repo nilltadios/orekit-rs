@@ -381,6 +381,8 @@ public final class FieldRelativeMotionParity {
             double a = c.uniform(6.9e6, 4.2e7);
             double e = theory == 0 ? (i % 6 == 0 ? 0.0 : c.uniform(1e-4, 0.05)) : c.uniform(0.001, 0.75);
             double inc = c.uniform(0.05, 2.8);
+            boolean flat = i % 11 == 4; // both satellites in the plane z = 0, where zeros have signs
+            if (flat) inc = 0;
             double pa = c.uniform(-Math.PI, Math.PI);
             double raan = c.uniform(-Math.PI, Math.PI);
             double nu = c.uniform(-Math.PI, Math.PI);
@@ -401,6 +403,11 @@ public final class FieldRelativeMotionParity {
 
             Vector3D chP = new Vector3D(c.uniform(-5000, 5000), c.uniform(-5000, 5000), c.uniform(-5000, 5000));
             Vector3D chV = new Vector3D(c.uniform(-5, 5), c.uniform(-5, 5), c.uniform(-5, 5));
+            if (flat) {
+                double up = i % 2 == 0 ? -0.0 : 0.0, along = i % 3 == 0 ? -0.0 : 0.0; // across the orbit: z of QSW, y of LVLH_CCSDS
+                chP = theory == 0 || inertial == 1 ? new Vector3D(chP.getX(), chP.getY(), up) : new Vector3D(chP.getX(), up, chP.getZ());
+                chV = theory == 0 || inertial == 1 ? new Vector3D(chV.getX(), chV.getY(), along) : new Vector3D(chV.getX(), along, chV.getZ());
+            }
             Vector3D chA = i % 4 == 0 ? new Vector3D(c.uniform(-1e-3, 1e-3), c.uniform(-1e-3, 1e-3), c.uniform(-1e-3, 1e-3)) : Vector3D.ZERO;
             if (inertial != 0) {
                 PVCoordinates tpv = k0.getPVCoordinates(dc, GCRF);
