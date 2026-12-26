@@ -2,6 +2,7 @@ package org.orekit.rust;
 
 import java.lang.foreign.Arena;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.*;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
@@ -12,6 +13,7 @@ import org.orekit.propagation.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.EventFunction;
 import org.orekit.propagation.events.handlers.EventHandler;
+import org.orekit.propagation.integration.IntegratedEphemeris;
 import org.orekit.propagation.sampling.*;
 import org.orekit.rust.EventParity.*;
 import org.orekit.rust.ImpulseParity.Tied;
@@ -113,9 +115,21 @@ public final class PropagatorEventParity {
                 long[] orders = RustEvents.code(4, d, 0);
                 s.add("position at " + d + " or " + after + " s after an event", orders, () -> {
                     s.log.mark(1004);
-                    s.attempt(4, () -> s.log.vectors(Script.numbers(s.p.getPosition(met(r, 1, d, after, orders, 1), s.world.frames().getFirst()))));
+                    s.attempt(4, () -> { AbsoluteDate at = met(r, 1, d, after, orders, 1); s.log.vectors(Script.numbers(ending(s.p, () -> s.p.getPosition(at, s.world.frames().getFirst())))); });
                 });
             }
+        }
+
+        /** Orekit's answer from an ephemeris, or an exception where it goes on for ever after the end (F394): a detector counts the steps, and leaves again. */
+        private static <T> T ending(Propagator p, Supplier<T> ask) {
+            if (!(p instanceof IntegratedEphemeris) || p.getAttitudeProvider() == null) return ask.get();
+            List<EventDetector> before = new ArrayList<>(p.getEventDetectors());
+            int[] count = new int[1];
+            p.addEventDetector(new org.orekit.propagation.events.FunctionalDetector().withMaxCheck(1e9).withFunction(x -> {
+                if (++count[0] > 10_000) throw new org.orekit.errors.OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "no end");
+                return 1;
+            }));
+            try { return ask.get(); } finally { p.clearEventsDetectors(); before.forEach(p::addEventDetector); }
         }
 
         private Satellite seen() {
