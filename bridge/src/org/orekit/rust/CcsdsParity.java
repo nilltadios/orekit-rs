@@ -800,7 +800,12 @@ public final class CcsdsParity {
                 if (random.nextInt(k == rows ? 3 : 30) == 0) s.append("COMMENT number ").append(random.nextInt(100)).append("\n");
                 if (k > 0) s.append(String.format("2021-12-%02dT00:00:%02d", 1 + day / 60, day++ % 60)).append(random.doubles(type.equals("QUATERNION") ? 4 : 3, 0.1, 1).mapToObj(v -> " " + v).collect(Collectors.joining())).append("\n");
             }
+            String late = "2021-12-20T00:00:00" + (type.equals("QUATERNION") ? " 0.1 0.2 0.3 0.4\n" : " 0.1 0.2 0.3\n");
+            // without metadata, which end with the data, Orekit fails at an attitude
+            boolean twice = random.nextInt(20) == 0;
+            if (twice) s.append(late).append("DATA_START\n");
             s.append("DATA_STOP\n");
+            if (twice && random.nextInt(3) > 0) s.append(late);
             if (random.nextInt(20) == 0) s.append("COMMENT after the data\n");
         }
         return new Input(Kind.AEM, "made-up", s.toString().getBytes(StandardCharsets.UTF_8));

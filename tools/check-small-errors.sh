@@ -5827,7 +5827,6 @@ try Ccsds $m 'self.segments.iter_mut().rev().take(self.same)' 'self.segments.ite
 try Ccsds $m 'if self.open { self.same = 0; } else {' 'self.same = 0; if !self.open {'
 try Ccsds $m 'if self.undated { return Err(UNDATED.into()); }
         out.enter' out.enter
-CASES="200 0 AEM"
 try Ccsds $m 'self.layout.filter(|_| self.metadata.is_some())' 'self.layout'
 CASES="30 0 NDM"
 try Ccsds src/ccsds/ndm.rs 'if std::mem::replace(&mut closed, true) {' 'if false {'
