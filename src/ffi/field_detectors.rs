@@ -170,9 +170,9 @@ fn watch<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: &'static
     let events = std::mem::take(&mut logger.events);
     if case.logged == 1 {
         for e in &events {
-            log.note(200.0 + e.detector as f64, &e.state);
+            let _ = log.note(200.0 + e.detector as f64, &e.state);
             log.mark(if e.increasing { 1.0 } else { 0.0 });
-            match &e.answer { Answer::Continue => log.mark(0.0), Answer::Stop => log.mark(1.0), Answer::Restart => log.mark(2.0), Answer::Reset(new) => log.note(3.0, new) }
+            match &e.answer { Answer::Continue => log.mark(0.0), Answer::Stop => log.mark(1.0), Answer::Restart => log.mark(2.0), Answer::Reset(new) => drop(log.note(3.0, new)) }
         }
     }
     if let Err(Error::Endless(_)) = end { log.mark(-8.0); return log.rows.take(); }

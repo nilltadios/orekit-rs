@@ -53,11 +53,13 @@ impl<T: Row> Log<'_, T> {
     pub fn all(&self, x: impl IntoIterator<Item = T>) { self.rows.borrow_mut().extend(x); }
     pub fn mark(&self, code: f64) { self.all([T::from(code)]); }
     fn date(&self, at: &FieldEpoch<T>) { self.all([at.since_epoch(self.from)]); }
-    /// In short what there is to know.
-    pub fn note(&self, code: f64, state: &FieldState<T>) {
+    /// In short what there is to know. Fails like the handlers in Java where Orekit finds no place for the orbit.
+    pub fn note(&self, code: f64, state: &FieldState<T>) -> Result<(), Error> {
         self.mark(code);
         self.date(&state.at());
-        match state.path.stamped() { Some(s) => { self.all(s.place.position.0); self.all(s.place.velocity.0); } None => self.all([T::from(f64::NAN); 6]) }
+        let place = state.path.stamped().ok_or(Error::Orbit)?.place;
+        self.all(place.position.0);
+        self.all(place.velocity.0);
         self.all(state.attitude.stamped.turn.rotation.0);
         self.all(state.attitude.stamped.turn.rate.0);
         self.all([state.mass, state.mass_rate]);
@@ -69,6 +71,7 @@ impl<T: Row> Log<'_, T> {
             };
             self.all([first]);
         }
+        Ok(())
     }
     pub fn whole(&self, state: Result<&FieldState<T>, &Error>) {
         let mut row = vec![0.0; STATE * T::SIZE];
@@ -90,7 +93,7 @@ struct Data<'a, T> { what: i32, name: &'static str, number: i32, c: T, log: &'a 
 
 impl<T: Row> Provider<T> for Data<'_, T> {
     fn name(&self) -> &str { self.name }
-    fn begin(&self, initial: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(50.0 + f64::from(self.what), initial); self.log.date(target); Ok(()) }
+    fn begin(&self, initial: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(50.0 + f64::from(self.what), initial)?; self.log.date(target); Ok(()) }
     fn waits(&self, state: &FieldState<T>) -> bool { match self.what { 1 => state.extra.get(NAMES[self.number as usize]).is_none(), 5 => true, _ => false } }
     fn data(&self, state: &FieldState<T>) -> Result<Extra<T>, Error> {
         let t = state.at().since_epoch(self.log.from);
@@ -108,26 +111,26 @@ impl<T: Row> Provider<T> for Data<'_, T> {
 struct Seer<'a, T> { code: f64, log: &'a Log<'a, T>, middle: bool, last: i32 }
 
 impl<T: Row> StepHandler<T> for Seer<'_, T> {
-    fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(self.code, start); self.log.date(target); Ok(()) }
+    fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(self.code, start)?; self.log.date(target); Ok(()) }
     fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> {
         self.last -= 1;
         if self.last == 0 { return Err(Error::Told("no more".into())); }
         self.log.mark(if step.forward() { 1.0 } else { 2.0 });
-        self.log.note(self.code + 1.0, step.previous());
-        self.log.note(self.code + 2.0, step.current());
+        self.log.note(self.code + 1.0, step.previous())?;
+        self.log.note(self.code + 2.0, step.current())?;
         if self.middle {
             let (a, b) = (step.previous().at(), step.current().at());
-            self.log.note(self.code + 3.0, &step.at(&a.shifted_by(b.since(&a) * 0.3))?);
+            self.log.note(self.code + 3.0, &step.at(&a.shifted_by(b.since(&a) * 0.3))?)?;
         }
         Ok(())
     }
-    fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.log.note(self.code + 4.0, end); Ok(()) }
+    fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.log.note(self.code + 4.0, end)?; Ok(()) }
 }
 
 impl<T: Row> FixedStepHandler<T> for Seer<'_, T> {
-    fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>, seconds: T) -> Result<(), Error> { self.log.note(self.code, start); self.log.date(target); self.log.all([seconds]); Ok(()) }
-    fn step(&mut self, state: &FieldState<T>) -> Result<(), Error> { self.log.note(self.code + 1.0, state); Ok(()) }
-    fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.log.note(self.code + 4.0, end); Ok(()) }
+    fn begin(&mut self, start: &FieldState<T>, target: &FieldEpoch<T>, seconds: T) -> Result<(), Error> { self.log.note(self.code, start)?; self.log.date(target); self.log.all([seconds]); Ok(()) }
+    fn step(&mut self, state: &FieldState<T>) -> Result<(), Error> { self.log.note(self.code + 1.0, state)?; Ok(()) }
+    fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { self.log.note(self.code + 4.0, end)?; Ok(()) }
 }
 
 /// What to do after one event of a detector, by its number.
@@ -154,16 +157,16 @@ impl<T: Row> Watcher<'_, T> {
 }
 
 impl<T: Row> EventHandler<T> for Watcher<'_, T> {
-    fn begin(&mut self, detector: usize, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(100.0 + detector as f64, start); self.log.date(target); Ok(()) }
+    fn begin(&mut self, detector: usize, start: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.log.note(100.0 + detector as f64, start)?; self.log.date(target); Ok(()) }
     fn occurred(&mut self, event: &Event<T>) -> Result<Answer<T>, Error> {
-        self.log.note(if event.increasing { 110.0 } else { 120.0 } + event.detector as f64, event.state);
+        self.log.note(if event.increasing { 110.0 } else { 120.0 } + event.detector as f64, event.state)?;
         self.log.mark(if event.forward { 1.0 } else { 2.0 });
         self.seen[event.detector] += 1;
         let [_, _, number, what, which] = self.plans[event.detector];
         if self.seen[event.detector] != number { return Ok(Answer::Continue); }
         Ok(match what { 0 => Answer::Continue, 1 => Answer::Stop, 2 => Answer::Restart, 8 => return Err(Error::Told("enough".into())), _ => Answer::Reset(self.other(event.state, what, which, self.amounts[event.detector])?) })
     }
-    fn finish(&mut self, detector: usize, end: &FieldState<T>) -> Result<(), Error> { self.log.note(130.0 + detector as f64, end); Ok(()) }
+    fn finish(&mut self, detector: usize, end: &FieldState<T>) -> Result<(), Error> { self.log.note(130.0 + detector as f64, end)?; Ok(()) }
 }
 
 /// A propagator, or the part of one that it has just gone.
@@ -253,7 +256,7 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
                 let along = Along { steps: if handlers == 0 { None } else { Some(&mut steps) }, events: if used.is_empty() { None } else { Some(Events { detectors: &detectors, handler: &mut watcher }) } };
                 let end = with_model!(&mut model, m => if what == 0 { m.go(&date, along) } else { m.run(start, &date, along) });
                 drop(steps);
-                for state in &recorder.states { log.note(60.0, state); }
+                for state in &recorder.states { let _ = log.note(60.0, state); }
                 log.whole(end.as_ref());
                 // the propagator may be left halfway
                 if let Err(Error::Endless(_)) = end { log.mark(-7.0); return log.rows.take(); }
