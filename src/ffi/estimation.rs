@@ -126,7 +126,7 @@ unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observati
     let mut read = Vec::with_capacity(satellites.len());
     for s in satellites {
         let (Some(more), Some(parameters)) = (unsafe { forces::read(ctx, s.set, 1) }, unsafe { partials::read(s.wanted.known, s.wanted.parameters) }) else { return -5 };
-        if more.iter().any(|m| m.guidance.is_some() || derivatives && !m.differentiable()) { return -8; }
+        if more.iter().any(|o| o.more.guidance.is_some() || derivatives && !o.more.differentiable()) { return -8; }
         let names: Vec<usize> = if parameters.is_empty() { Vec::new() } else { unsafe { slice::from_raw_parts(s.names, parameters.len()) }.iter().map(|n| *n as usize).collect() };
         let job = unsafe { &*s.job };
         let Some(shared) = Shared::new(ctx, s.set, slice::from_ref(job), &more) else { return -1 };
@@ -138,7 +138,7 @@ unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observati
         let Some(all) = collect(ctx, s.set, 1, plan) else { return -5 };
         plans.push(all);
     }
-    let forces: Vec<Forces> = read.iter().zip(&plans).map(|((more, .., job, shared), plan)| Forces { more: more.first(), ..shared.forces(job, plan.first()) }).collect();
+    let forces: Vec<Forces> = read.iter().zip(&plans).map(|((more, .., job, shared), plan)| shared.with(job, plan.first(), more.first())).collect();
     let models: Vec<Model> = satellites.iter().zip(&read).zip(&forces).map(|((s, (_, parameters, ..)), forces)| Model { forces, earth: &ctx.earth, min_step: s.set.min_step, max_step: s.set.max_step,
         tolerance: s.wanted.tolerance, scale: s.wanted.scale, parameters, others: &others }).collect();
     if models.iter().any(|m| m.parameters.iter().any(|&p| m.guess(p).is_none())) { return -5; }

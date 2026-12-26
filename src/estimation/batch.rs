@@ -78,7 +78,7 @@ impl Way for Several<'_> {
             if !dates.is_empty() {
                 let state = places.state(k, values, s.state);
                 let changed = s.model.changed(&coefficients, k, &self.timings);
-                follow(&s.model.forces(&changed), s.model.parameters, s.start, &state, ends, &s.model.steps(&state), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())))
+                follow(&changed.forces(), s.model.parameters, s.start, &state, ends, &s.model.steps(&state, places.attraction(k, &values[places.orbits..])), &dates, |_, date, at| seen.push(Picture::new(date, &at, coefficients.len())))
                     .map_err(Unfit::Propagation)?;
             }
             pictures.push(seen.into_iter());
@@ -86,7 +86,7 @@ impl Way for Several<'_> {
         for (n, (&(_, i), of)) in next.iter().zip(&involved).enumerate() {
             let m = &self.measurements[i];
             let at: Vec<(usize, Picture)> = of.iter().filter_map(|&k| Some((k, pictures[k].next()?))).collect();
-            let of = |k: usize| at.iter().find(|p| p.0 == k).map(|(_, p)| (p.date, &p.state, &p.slope)).expect("each satellite of a measurement is followed to its date");
+            let of = |k: usize| at.iter().find(|p| p.0 == k).map(|(_, p)| (p.date, &p.state, &p.slope, places.attraction(k, &values[places.orbits..]))).expect("each satellite of a measurement is followed to its date");
             let Some(estimates) = places.estimates(m, others, of) else { see(n, None); continue };
             let partials = |p: usize, j: usize, tell: &mut dyn FnMut(usize, f64)| {
                 let (o, estimate) = (&m.parts()[p], &estimates[p]);

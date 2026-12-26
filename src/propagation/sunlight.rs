@@ -9,6 +9,8 @@ use crate::math::Vector3;
 pub struct Sunlight {
     /// Cross section (m^2) and reflection coefficient.
     pub area: f64, pub reflection: f64,
+    /// By which all pressure of light is multiplied; usually 1.
+    pub factor: f64,
     /// Equatorial radius (m) and flattening of the Earth, for its shadow.
     pub radius: f64, pub flattening: f64,
 }
@@ -35,7 +37,7 @@ impl Sunlight {
     /// Acceleration for positions in an inertial frame.
     pub fn acceleration(&self, p: Vector3, sun: Vector3, angles: &Angles, mass: f64) -> Vector3 {
         let [x, y, z] = Self::flux((p - sun).into(), angles).0;
-        Vector3::new(x, y, z).scale(1.0 * self.area * self.reflection / mass)
+        Vector3::new(x, y, z).scale(self.factor * self.area * self.reflection / mass)
     }
 
     /// Pressure at a position relative to the Sun, along the light.

@@ -9,7 +9,7 @@ use crate::time::Epoch;
 
 /// Changes of the gravity field for a list of waves.
 #[derive(Clone, Debug)]
-pub struct OceanTides { pub(super) field: Gravity, waves: Vec<Wave>, pole: Option<usize>, pub(super) conventions: Conventions }
+pub struct OceanTides { pub(crate) field: Gravity, waves: Vec<Wave>, pole: Option<usize>, pub(super) conventions: Conventions }
 
 #[derive(Clone, Debug)]
 struct Wave {

@@ -76,9 +76,9 @@ impl<'a> Shared<'a> {
         let (earth, &Settings { mu, radius, flattening, ephemeris, rate, .. }) = (&self.ctx.earth, self.set);
         Forces { mu, zonal: self.zonal.as_ref(), tesseral: self.tesseral.as_ref().map(|f| (f, rate)), j2_squared: self.j2_squared.as_ref(), earth: Some(earth),
             bodies: ephemeris.map(|e| (e, self.bodies.as_slice())),
-            sunlight: ephemeris.filter(|_| job.area != 0.0).map(|e| (Sunlight { area: job.area, reflection: job.reflection, radius, flattening }, e)),
+            sunlight: ephemeris.filter(|_| job.area != 0.0).map(|e| (Sunlight { area: job.area, reflection: job.reflection, factor: 1.0, radius, flattening }, e)),
             drag: self.air.filter(|_| job.drag_area != 0.0).map(|atmosphere|
-                Drag { atmosphere, earth, ellipsoid: Ellipsoid { radius, flattening }, area: job.drag_area, coefficient: job.drag_coefficient }) }
+                Drag { atmosphere, earth, ellipsoid: Ellipsoid { radius, flattening }, area: job.drag_area, coefficient: job.drag_coefficient, factor: 1.0 }) }
     }
 }
 

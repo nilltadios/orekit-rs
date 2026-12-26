@@ -6,6 +6,7 @@ mod gravity;
 mod icgem;
 pub mod normalization;
 mod maneuvers;
+mod named;
 mod ode;
 mod partials;
 pub(crate) mod sunlight;
@@ -16,6 +17,7 @@ pub use gravity::{Gravity, GravityWork, HessianWork};
 pub use icgem::{GravityFile, GravityFormat};
 pub(crate) use maneuvers::G0;
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
+pub use named::Named;
 pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
 pub use partials::{propagate_from_partials, propagate_watching_with_partials, propagate_with_partials, Beginning, Burner, Parameter, Tangent};
 pub(crate) use partials::{air, follow, of_force, pointing, reach, Snapshot};
@@ -50,6 +52,8 @@ pub struct Forces<'a> {
     pub bodies: Option<(&'a Ephemeris, &'a [(Body, f64)])>,
     /// Schwarzschild term of general relativity.
     pub relativity: bool,
+    /// Where these forces take another central attraction than usual.
+    pub central: Central,
     /// Pressure of sunlight; needs an ephemeris with the Sun and the Earth's orientation.
     pub sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>,
     pub drag: Option<Drag<'a>>,
@@ -60,6 +64,13 @@ pub struct Forces<'a> {
     /// The frames of a motion without a central body, which [`Free`] fills in; states are in GCRF otherwise.
     pub seen: Option<Seen<'a>>,
 }
+
+/// The central attraction of forces that do not take their usual one, which is that of its own field for gravity and for tides, and `Forces::mu` for relativity. In Orekit each force has a parameter
+/// for it, and all these get the same value only when [`Named::join`] says so.
+///
+/// `newtonian` is only for orbit determination, where `Forces::mu` is that of the first guess of the orbit: a Newtonian attraction with a value of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Central { pub gravity: Option<f64>, pub relativity: Option<f64>, pub solid_tides: Option<f64>, pub ocean_tides: Option<f64>, pub newtonian: Option<f64> }
 
 /// Work space for one propagation, remembering the last Earth rotation and tides: the last two stages of a step share a date.
 #[derive(Default)]
@@ -99,7 +110,7 @@ impl Forces<'_> {
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
         if let Some((gravity, earth)) = self.gravity {
             let q = self.to_earth_fixed(earth, date, work).rotation;
-            a = a + along.field(gravity, gravity.coefficients(), q, p, &mut work.gravity);
+            a = a + along.field(gravity, self.central.gravity.unwrap_or(gravity.mu), gravity.coefficients(), q, p, &mut work.gravity);
         }
         if let Some((ephemeris, bodies)) = self.bodies {
             let moment = Moment::new(date);
@@ -110,8 +121,9 @@ impl Forces<'_> {
             }
         }
         if self.relativity {
-            a = a + relativity(p, v, self.mu);
-            along.relativity(p, v, self.mu);
+            let gm = self.central.relativity.unwrap_or(self.mu);
+            a = a + relativity(p, v, gm);
+            along.relativity(p, v, gm);
         }
         if let Some((light, ephemeris, earth)) = &self.sunlight {
             let sun = ephemeris.position(Body::Sun, Moment::new(date));
@@ -128,7 +140,8 @@ impl Forces<'_> {
         if let Some(tides) = &self.tides {
             let (e, spin) = self.orientation(tides.earth, date, work);
             tides.update(date, &e, spin.rotation, &mut work.tides);
-            for (field, cs) in tides.fields(&work.tides) { a = a + along.field(field, cs, spin.rotation, p, &mut work.gravity); }
+            let own = [tides.solid.map(|_| self.central.solid_tides), tides.ocean.map(|_| self.central.ocean_tides)].into_iter().flatten();
+            for ((field, cs), mu) in tides.fields(&work.tides).zip(own) { a = a + along.field(field, mu.unwrap_or(field.mu), cs, spin.rotation, p, &mut work.gravity); }
         }
         if let Some(more) = self.more {
             let mut s = Satellite { date, p, v, mass: y[6], attitude: Rotation::IDENTITY, seen: self.seen.as_ref() };

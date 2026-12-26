@@ -17,7 +17,7 @@ pub use engine::{Engine, Segment, Thrust, Trigger};
 pub use light::{Hiding, Light, Place, Rediffused, Shadow, Solar};
 pub use partials::Adjustable;
 use partials::tabled;
-pub(crate) use partials::{Varied, COEFFICIENT};
+pub(crate) use partials::{Varied, ATTRACTION, CENTRAL_ATTRACTION, COEFFICIENT, LIGHT_FACTOR, REFLECTION, THRUST};
 pub use small::{Changed, SmallImpulse};
 pub use spans::Spans;
 pub(crate) use spans::corners;
@@ -137,18 +137,8 @@ impl<'a> More<'a> {
         }
     }
 
-    /// The parameter of the first force that has it.
-    pub(crate) fn adjustable(&self, parameter: Parameter) -> Option<Adjustable> {
-        self.parameters().into_iter().find(|a| a.parameter == parameter)
-    }
-
     /// Whether Orekit's derivatives of all forces are known here.
     pub(crate) fn differentiable(&self) -> bool { self.guidance.is_none() && self.forces.iter().all(Force::differentiable) }
-
-    /// Changes a parameter of all forces that have it.
-    pub(crate) fn adjust(&mut self, parameter: Parameter, value: f64) {
-        for (i, f) in self.forces.iter_mut().enumerate() { f.adjust(i, parameter, value); }
-    }
 
     /// Whether any force depends on the orientation of the Earth.
     pub(crate) fn turns(&self) -> bool {

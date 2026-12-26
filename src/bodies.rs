@@ -81,6 +81,7 @@ impl Track {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(Default))]
 pub struct Ephemeris { tracks: [Track; 11], earth_moon_ratio: f64, gm: [f64; 11], poles: Vec<(Center, Pole)> }
 
 /// Libration of the Moon from an ephemeris file: the angles phi, theta and psi (rad), as Orekit's `JPLLibration` gives them.

@@ -120,7 +120,7 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
     let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
     let Some(maneuvers) = collect(ctx, set, 1, unsafe { free.maneuvers() }) else { return -1 };
-    let Some(free) = (unsafe { read(ctx, set, free, Forces { more: more.first(), ..shared.forces(job, maneuvers.first()) }) }) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, shared.with(job, maneuvers.first(), more.first())) }) else { return -1 };
     let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
     // as for satellites with an orbit
     let quick = watcher.filter(|_| Search::quick(&ctx.earth, 100, job.end.since(job.start))).and_then(|_| super::events::grids(true, job.start.min(job.end), job.start.max(job.end)));
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings:
     if fixed.iter().any(|c| !c.fits(n, -1)) || wanted.iter().any(|c| !c.fits(n, 0)) { return -1; }
     let Some(more) = settings.iter().map(|set| unsafe { forces::read(ctx, set, 1) }).collect::<Option<Vec<_>>>() else { return -4 };
     let Some(maneuvers) = settings.iter().zip(motions).map(|(set, free)| collect(ctx, set, 1, unsafe { free.maneuvers() })).collect::<Option<Vec<_>>>() else { return -1 };
-    let others = maneuvers.iter().zip(&more).map(|(maneuvers, more)| Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() });
+    let others = maneuvers.iter().zip(&more).map(|(maneuvers, more)| Forces { maneuvers: maneuvers.first(), more: more.first().map(|o| &o.more), ..Forces::default() });
     let Some(motions) = settings.iter().zip(motions).zip(others).map(|((set, free), others)| unsafe { read(ctx, set, free, others) }).collect::<Option<Vec<_>>>() else { return -1 };
     let arcs: Vec<Arc> = motions.iter().zip(settings).zip(tolerances).map(|((motion, set), t)| Arc { motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: t[0], relative: t[1] } }).collect();
     let dates: Vec<usize> = fixed.iter().filter(|c| c.component < 0).map(|c| c.patch as usize).collect();

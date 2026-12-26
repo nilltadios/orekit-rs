@@ -172,7 +172,7 @@ impl<'a> Free<'a> {
         if let Some((tides, frame)) = &self.tides {
             tides.update_in(*frame, date, &mut work.tides_there);
             let there = self.ephemeris.static_transform(*frame, self.frame, moment).inverse();
-            for (field, cs) in tides.fields(&work.tides_there) { a = a + along.field(field, cs, there.rotation, there.translation + p, &mut work.gravity); }
+            for (field, cs) in tides.fields(&work.tides_there) { a = a + along.field(field, field.mu, cs, there.rotation, there.translation + p, &mut work.gravity); }
         }
         let mut a = self.others.add_accelerations(date, y, work, along, a);
         if let Some(mu) = self.central {

@@ -19,9 +19,9 @@ use std::array::from_fn;
 /// What to do along with adding up the accelerations: nothing, or adding up their derivatives. The accelerations that
 /// come cheaper together with their derivatives are computed here.
 pub(crate) trait Along {
-    /// Acceleration by a field with coefficients `cs`, at the inertial position `p`; `q` leads to the Earth-fixed frame.
-    fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
-        q.apply_inverse(field.acceleration_with(cs, q.apply(p), work))
+    /// Acceleration by a field with the central attraction `mu` and coefficients `cs`, at the inertial position `p`; `q` leads to the Earth-fixed frame.
+    fn field(&mut self, field: &Gravity, mu: f64, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
+        q.apply_inverse(field.acceleration_by(mu, cs, q.apply(p), work))
     }
     fn drag(&mut self, drag: &Drag, date: Epoch, [p, v]: [Vector3; 2], mass: f64, spin: &Spin, seasons: &mut Seasons) -> Vector3 {
         drag.acceleration(date, p, v, mass, spin, seasons)
@@ -122,15 +122,15 @@ impl<const P: usize> Along for Partials<'_, P> {
     fn add_partials(&mut self, parameter: Parameter, a: impl FnOnce() -> Triple<Gradient<7>>) { self.add::<6, 7>(a(), parameter); }
     fn add_epoch(&mut self, d: impl FnOnce() -> [f64; 3]) { for (sum, d) in self.epoch.iter_mut().zip(d()) { *sum += d; } }
 
-    fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
-        let (a, jacobian) = field.acceleration_and_jacobian(cs, q.apply(p), work, &mut self.work);
+    fn field(&mut self, field: &Gravity, mu: f64, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
+        let (a, jacobian) = field.acceleration_and_jacobian(mu, cs, q.apply(p), work, &mut self.work);
         let a = q.apply_inverse(a);
         let r = q.matrix();
         let half: [[f64; 3]; 3] = from_fn(|i| from_fn(|j| r[0][i] * jacobian[0][j] + r[1][i] * jacobian[1][j] + r[2][i] * jacobian[2][j]));
         for (row, half) in self.factor.iter_mut().zip(&half) {
             for j in 0..3 { row[j] += half[0] * r[0][j] + half[1] * r[1][j] + half[2] * r[2][j]; }
         }
-        self.add_column(Parameter::CentralAttraction, || [a.x / field.mu, a.y / field.mu, a.z / field.mu]);
+        self.add_column(Parameter::CentralAttraction, || [a.x / mu, a.y / mu, a.z / mu]);
         a
     }
 
@@ -143,12 +143,12 @@ impl<const P: usize> Along for Partials<'_, P> {
             (air::widened(drag.atmosphere.density_with_derivatives_in_gcrf(drag.earth, &drag.ellipsoid, date.into(), place, spin, seasons)), drag.density(date, fixed, spin, seasons))
         } else { let rho = air::density::<7>(|p| drag.density(date, p, spin, seasons), fixed, spin); (rho, rho.v) };
         let relative = air::wind(fixed, v, spin);
-        let coefficient = Gradient::variable(6, drag.coefficient);
+        let coefficient = Gradient::variable(6, drag.coefficient) * drag.factor;
         let k = relative.norm() * (rho * coefficient * (drag.area / 2.0)) / Gradient::constant(mass);
         self.add::<6, 7>(relative.scale(k), Parameter::DragCoefficient);
         self.add_column(Parameter::DragFactor, || {
             let relative = Triple(relative.0.map(|c| Gradient::<1>::constant(c.v)));
-            let k = relative.norm() * (Gradient::constant(rho.v) * (Gradient::variable(0, 1.0) * drag.coefficient) * (drag.area / 2.0)) / Gradient::constant(mass);
+            let k = relative.norm() * (Gradient::constant(rho.v) * (Gradient::variable(0, drag.factor) * drag.coefficient) * (drag.area / 2.0)) / Gradient::constant(mass);
             relative.scale(k).0.map(|a| a.d[0])
         });
         self.add_column(Parameter::Mass, || {
@@ -200,13 +200,13 @@ impl<const P: usize> Along for Partials<'_, P> {
         let part = |v: f64, of: fn(Vector3) -> f64| Gradient { v, d: from_fn(|i| if i < 3 { of(axes[i]) } else { 0.0 }) };
         let fixed = Triple([part(fixed.x, |v| v.x), part(fixed.y, |v| v.y), part(fixed.z, |v| v.z)]);
         let flux = Sunlight::flux(from_sun, &light.angles_of(fixed, q.apply(sun).into()));
-        self.add::<3, 4>(flux.scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.area)), Parameter::ReflectionCoefficient);
+        self.add::<3, 4>(flux.scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.factor * light.area)), Parameter::ReflectionCoefficient);
         self.add_column(Parameter::LightFactor, || {
-            let factor = Gradient::<1>::variable(0, 1.0) * (1.0 / mass) * light.area * light.reflection;
+            let factor = Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * light.area * light.reflection;
             flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
         });
         self.add_column(Parameter::Mass, || {
-            let factor = Gradient::<1>::variable(0, mass).inverse() * light.area * light.reflection;
+            let factor = Gradient::<1>::variable(0, mass).inverse() * light.factor * light.area * light.reflection;
             flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
         });
     }

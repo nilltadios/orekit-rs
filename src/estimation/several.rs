@@ -1,7 +1,7 @@
 //! What is looked for of several satellites at once, where each unknown is, and what measurements tell about them.
 use super::{scales, Estimate, Estimates, Guess, Model, Observation, Outlier, Unfit};
 use crate::math::matrix::Matrix6;
-use crate::propagation::{Snapshot, State};
+use crate::propagation::{Parameter, Snapshot, State};
 use crate::time::Epoch;
 
 /// A satellite whose orbit is looked for, like others with their own forces and dates.
@@ -78,7 +78,12 @@ pub(super) struct Places<'a> {
     parameters: Vec<Vec<Place>>,
     /// Where the numbers of the observations begin.
     pub known: usize, pub count: usize,
+    /// The central attraction for each satellite, unless it is looked for.
+    attraction: Vec<f64>,
 }
+
+/// Where a satellite is: the date, the state, how that changes, and the central attraction.
+pub(super) type At<'a> = (Epoch, &'a State, &'a State, f64);
 
 /// Where a parameter is among the unknowns and, by the order of the names, in the matrices of a filter.
 ///
@@ -104,7 +109,8 @@ impl<'a> Places<'a> {
         let parameters = sought.iter().map(|s| s.names.iter().take(s.model.parameters.len()).map(place).collect()).collect();
         let known = guesses.len();
         guesses.extend(sought.first().into_iter().flat_map(|s| s.model.others));
-        (Self { sought, first, orbits, parameters, known, count: guesses.len() }, guesses)
+        let attraction = sought.iter().map(|s| s.model.attraction()).collect();
+        (Self { sought, first, orbits, parameters, known, count: guesses.len(), attraction }, guesses)
     }
 
     /// Which coordinates of satellite `k` are looked for, and where they are.
@@ -119,6 +125,11 @@ impl<'a> Places<'a> {
 
     /// Parameters of the forces of satellite `k`.
     pub fn coefficients(&self, k: usize, values: &[f64]) -> Vec<f64> { self.parameters[k].iter().map(|p| values[p.value]).collect() }
+
+    /// The central attraction for satellite `k`, given the parameters, which are all unknowns but the coordinates.
+    pub fn attraction(&self, k: usize, parameters: &[f64]) -> f64 {
+        self.sought[k].model.parameters.iter().position(|&p| p == Parameter::CentralAttraction).map_or(self.attraction[k], |i| parameters[self.parameters[k][i].value - self.orbits])
+    }
 
     /// Puts together what a matrix for each satellite has about its unknowns and the numbers of the observations. The later ones replace what they have in common with those before.
     /// `others` is about the numbers of the observations only, if this is given on its own. Otherwise Orekit asks nothing about a satellite of which nothing is looked for, and takes
@@ -140,12 +151,12 @@ impl<'a> Places<'a> {
         all
     }
 
-    /// What the parts of a measurement should be, given the date of each satellite, its state and how that changes. `None` if a signal cannot be followed.
-    pub fn estimates<'b>(&self, m: &Measurement, others: &[f64], at: impl Fn(usize) -> (Epoch, &'b State, &'b State)) -> Option<Vec<Estimates>> {
+    /// What the parts of a measurement should be, given where each satellite is. `None` if a signal cannot be followed.
+    pub fn estimates<'b>(&self, m: &Measurement, others: &[f64], at: impl Fn(usize) -> At<'b>) -> Option<Vec<Estimates>> {
         let parts = m.parts();
         let mut all = parts.iter().map(|o| o.estimate(self.sought[0].model.earth, others, |i, clock| {
-            let (date, state, slope) = at(o.of[i]);
-            self.sought[o.of[i]].model.satellite(date, state, slope, clock)
+            let (date, state, slope, mu) = at(o.of[i]);
+            self.sought[o.of[i]].model.satellite(date, state, slope, mu, clock)
         })).collect::<Option<Vec<_>>>()?;
         if let Measurement::Together(..) = m {
             // Orekit remembers only when the signal of the last part was at each satellite, and takes that for all (F316 in docs/UPSTREAM-FINDINGS.md)
@@ -159,13 +170,16 @@ impl<'a> Places<'a> {
         Some(all)
     }
 
-    /// Only the values, from states at the date of the measurement.
-    pub fn values(&self, m: &Measurement, others: &[f64], states: &[State]) -> Option<Vec<[f64; 6]>> {
+    /// Only the values, from states at the date of the measurement, given the values of all unknowns.
+    pub fn values(&self, m: &Measurement, values: &[f64], states: &[State]) -> Option<Vec<[f64; 6]>> {
         let (of, date) = (m.satellites(), m.date());
         // Orekit picks the states out twice, which gives other satellites or none (F312 in docs/UPSTREAM-FINDINGS.md); if it finds none, this takes the right ones
         let twice = of.iter().all(|&k| k < of.len());
         let used = |k: usize| if twice { of.iter().position(|&x| x == k).map_or(k, |i| of[of[i]]) } else { k };
-        m.parts().iter().map(|o| o.value_between(self.sought[0].model.earth, others, |i, clock| self.sought[o.of[i]].model.satellite(date, &states[used(o.of[i])], &[0.0; 7], clock))).collect()
+        m.parts().iter().map(|o| o.value_between(self.sought[0].model.earth, &values[self.known..], |i, clock| {
+            let k = used(o.of[i]);
+            self.sought[o.of[i]].model.satellite(date, &states[k], &[0.0; 7], self.attraction(k, &values[self.orbits..]), clock)
+        })).collect()
     }
 
     /// Whether all measurements are of satellites that there are, and have parts.

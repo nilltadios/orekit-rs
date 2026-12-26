@@ -233,10 +233,10 @@ fn main() {
         h.add(failed.len() as f64);
     }
     let bodies = [Body::Moon, Body::Sun].map(|b| (b, planets.gm(b)));
-    let drag = |atmosphere| Some(Drag { atmosphere, earth, ellipsoid, area: 5.0, coefficient: 2.2 });
+    let drag = |atmosphere| Some(Drag { atmosphere, earth, ellipsoid, area: 5.0, coefficient: 2.2, factor: 1.0 });
     let grid = NutationGrid::new(start.shifted(-1e5), start.shifted(1e5));
     let full = || Forces { mu: MU, gravity: Some((&gravity, earth)), bodies: Some((&planets, &bodies)), relativity: true,
-        sunlight: Some((Sunlight { area: 10.0, reflection: 1.3, radius: ellipsoid.radius, flattening: ellipsoid.flattening }, &planets, earth)),
+        sunlight: Some((Sunlight { area: 10.0, reflection: 1.3, factor: 1.0, radius: ellipsoid.radius, flattening: ellipsoid.flattening }, &planets, earth)),
         drag: drag(Atmosphere::HarrisPriester { ephemeris: &planets, exponent: 4.0 }), tides: Some(Tides { earth, solid: Some((&solid, &planets)), ocean: Some(&ocean) }), ..Forces::default() };
     for (name, variables, forces) in [("numerical, all forces", Variables::Cartesian, full()),
         ("numerical, NRLMSISE-00", Variables::Cartesian, Forces { drag: drag(Atmosphere::Nrlmsise00(Activities::Measured(&weather))), ..full() }),

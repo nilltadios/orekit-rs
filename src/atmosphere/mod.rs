@@ -51,6 +51,8 @@ pub struct Drag<'a> {
     pub atmosphere: Atmosphere<'a>, pub earth: &'a Earth, pub ellipsoid: Ellipsoid,
     /// Cross section (m^2) and drag coefficient.
     pub area: f64, pub coefficient: f64,
+    /// By which all drag is multiplied; usually 1.
+    pub factor: f64,
 }
 
 impl Atmosphere<'_> {
@@ -150,6 +152,6 @@ impl Drag<'_> {
     /// Acceleration for a known density, at an Earth-fixed position but with the velocity `v` in GCRF.
     pub fn push(&self, density: f64, fixed: Vector3, v: Vector3, mass: f64, spin: &Spin) -> Vector3 {
         let relative = wind(fixed, v, spin);
-        relative.scale(relative.norm() * density * self.coefficient * self.area / (2.0 * mass))
+        relative.scale(relative.norm() * density * (self.factor * self.coefficient) * self.area / (2.0 * mass))
     }
 }

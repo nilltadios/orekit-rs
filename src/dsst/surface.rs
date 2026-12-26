@@ -35,8 +35,8 @@ struct Orbit<'a, T> { at: &'a Place<'a, T>, mu: T, n: T, oo_a: T, oo_ab: T, co2a
 
 impl<'a> Surface<'a> {
     pub fn new(force: Forces<'a>) -> Self {
-        let (coefficient, area) = force.sunlight.map(|s| (s.0.reflection, s.0.area)).or(force.drag.map(|d| (d.coefficient, d.area))).unwrap_or_default();
-        Self { force, work: Work::default(), strength: Strength { factor: 1.0, coefficient, area }, rule: None }
+        let (factor, coefficient, area) = force.sunlight.map(|(s, ..)| (s.factor, s.reflection, s.area)).or(force.drag.map(|d| (d.factor, d.coefficient, d.area))).unwrap_or_default();
+        Self { force, work: Work::default(), strength: Strength { factor, coefficient, area }, rule: None }
     }
 
     /// Changes the value of a parameter, if the force has it.
@@ -47,10 +47,9 @@ impl<'a> Surface<'a> {
             (Parameter::DragFactor, Forces { drag: Some(_), .. }) | (Parameter::LightFactor, Forces { sunlight: Some(_), .. }) => self.strength.factor = value,
             _ => return,
         }
-        // in Orekit's order of operations
-        let Strength { factor, coefficient, area } = self.strength;
-        if let Some(drag) = &mut self.force.drag { drag.coefficient = factor * coefficient; }
-        if let Some((light, ..)) = &mut self.force.sunlight { (light.area, light.reflection) = (factor * area, coefficient); }
+        let Strength { factor, coefficient, .. } = self.strength;
+        if let Some(drag) = &mut self.force.drag { (drag.factor, drag.coefficient) = (factor, coefficient); }
+        if let Some((light, ..)) = &mut self.force.sunlight { (light.factor, light.reflection) = (factor, coefficient); }
     }
 
     pub fn undecided(&self) -> bool { self.rule.is_none() }

@@ -60,6 +60,14 @@ pub(super) fn tabled(drivers: Vec<Driver>) -> Vec<Adjustable> {
 
 /// Small change of a coefficient of drag or light, or of a factor for them.
 pub(crate) const COEFFICIENT: f64 = 0.125;
+/// Small change of a thrust (N).
+pub(crate) const THRUST: f64 = 0.03125;
+/// Small change of the gravitational coefficient of a body (m3/s2).
+pub(crate) const ATTRACTION: f64 = (1_u64 << 32) as f64;
+
+pub(crate) const CENTRAL_ATTRACTION: &str = "central attraction coefficient";
+pub(crate) const LIGHT_FACTOR: &str = "global radiation factor";
+pub(crate) const REFLECTION: &str = "reflection coefficient";
 
 const ALL: [f64; 2] = Driver::FREE;
 const POSITIVE: [f64; 2] = Driver::POSITIVE;
@@ -75,9 +83,8 @@ fn from(reference: f64, (mut a, value): (Adjustable, &mut f64)) -> (Adjustable, 
 fn craft<'a>(c: &'a mut Craft) -> Vec<(Adjustable, &'a mut f64)> {
     use Parameter::{Absorption, LightFactor, ReflectionCoefficient};
     const SHARE: [f64; 2] = [0.0, 1.0];
-    const REFLECTION: &str = "reflection coefficient";
     let (factor, surface) = match c { Craft::Sphere { factor, surface, .. } => (factor, Some(surface)), Craft::Panels { factor, .. } => (factor, None) };
-    let mut all = vec![from(1.0, dial(LightFactor, "global radiation factor", factor, COEFFICIENT, POSITIVE))];
+    let mut all = vec![from(1.0, dial(LightFactor, LIGHT_FACTOR, factor, COEFFICIENT, POSITIVE))];
     match surface {
         None => {}
         Some(Surface::Single { reflection }) => all.push(dial(ReflectionCoefficient, REFLECTION, reflection, COEFFICIENT, ALL)),
@@ -172,14 +179,18 @@ impl Force<'_> {
         for (a, place) in self.dials(number) { if a.parameter == parameter { *place = value; } }
     }
 
+    /// Gives parameter `k` of force `number` the value of a driver, and also its selection if it is kept.
+    pub(crate) fn put(&mut self, number: usize, k: usize, driver: &Driver) {
+        if let Some(table) = self.table() { table[k].driver = driver.clone(); return; }
+        if let Some((_, place)) = self.dials(number).into_iter().nth(k) { *place = driver.value(); }
+    }
+
     /// The parameters that are numbers of the force, and where they are.
     fn dials(&mut self, number: usize) -> Vec<(Adjustable, &mut f64)> {
-        const THRUST: f64 = 0.03125;
-        const ATTRACTION: f64 = (1_u64 << 32) as f64;
         // those of this force alone get their numbers at the end
         let own = Parameter::Own { force: number, k: 0 };
         let mut all = match self {
-            Self::LenseThirring { gm } => return vec![dial(Parameter::CentralAttraction, "central attraction coefficient", gm, ATTRACTION, POSITIVE)],
+            Self::LenseThirring { gm } => return vec![dial(Parameter::CentralAttraction, CENTRAL_ATTRACTION, gm, ATTRACTION, POSITIVE)],
             Self::DeSitter { gm, .. } => return vec![dial(Parameter::Attraction(Body::Sun), "Sun attraction coefficient", gm, ATTRACTION, POSITIVE)],
             Self::OnlyJ2 { .. } | Self::Falling(_) | Self::Air { .. } | Self::Empirical(_) => return Vec::new(),
             Self::Light(l) => return craft(&mut l.craft),

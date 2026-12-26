@@ -141,6 +141,30 @@ What changes over time, besides the sequence of `IsotropicDrag`:
 | `AggregatedClockModel` | as given | `clocks`, without parameters |
 | `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
 
+### The parameters of forces: the plan
+
+In Orekit every force has a list of drivers. `NumericalPropagator` joins those of one name when it is asked for matrices, selected or not, so that the last force gives the value, and gives a column to each selected name, sorted by names. The builder of
+propagators for orbit determination joins them as soon as a force is added, after its own `central attraction coefficient`, which is that of the first orbit. Here `propagation::Named` does both before a propagation. What is there, and what is to do:
+
+| Parameters of | Value in propagation | Column in matrices | Orbit determination | Name, scale, limits |
+| --- | --- | --- | --- | --- |
+| Newton, gravity field, relativity, tides | one `mu`, own ones to do (`Central`) | there | to do | to do |
+| Lense-Thirring | there | there | to do | there |
+| Third bodies, de Sitter | there | there | to do | to do; there for de Sitter |
+| Drag of a sphere, `Drag` | coefficient; factor to do | the same | the same | to do |
+| Light on a sphere, `Sunlight` | coefficient; factor to do | the same | the same | to do |
+| Drag and light on other shapes, `Hulls` and `Craft` | there | there | there | there |
+| Lift ratio and absorption of panels | plain numbers in Orekit too: `BoxAndSolarArraySpacecraft` has only its factors | | | |
+| Light from the Earth (Knocke) | those of its `Craft` | there | there | there |
+| ECOM2 | there | there, 16 at most | there | names to do |
+| Empirical and harmonic accelerations | there | there | there | there |
+| Engines and burns: thrust, scale factors, direction | there | there | there | names to do |
+| Flow rate | there for engines | there for engines, to do for burns | the same | names to do |
+| Dates of burns | dates and durations | there (`Timing`) | there | `DateDriver`s to do |
+| J2 alone, inertial forces, `ProfileThrustPropulsionModel` | no parameters in Orekit | | | |
+| Mean elements (DSST) | one `mu`, coefficients | there | coefficients; attractions to do | to do |
+| How many | | 16, and 64 with dates of burns | 8 for each satellite | |
+
 What is left to move to `Driver`: the forces with single numbers (light, ECOM2, engines, attractions) make theirs when they are asked (`Force::dials`), without the names of ECOM2 and of engines, whose propulsion model would need Orekit's prefix, so that these are never
 joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
 limits.

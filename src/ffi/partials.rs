@@ -78,17 +78,19 @@ pub(super) fn parameter(p: i32) -> Option<Parameter> {
     })
 }
 
-/// The number of a parameter that forces can have; 0 for others.
+/// The number of a parameter that forces can have; `i32::MIN` for others.
 pub(super) fn number(p: Parameter) -> i32 {
     match p {
+        Parameter::CentralAttraction => 0,
         Parameter::DragCoefficient => 1,
         Parameter::ReflectionCoefficient => 2,
+        Parameter::Thrust(i) => 3 + i as i32,
         Parameter::DragFactor => -2,
         Parameter::LightFactor => -3,
         Parameter::Absorption => -4,
         Parameter::Attraction(body) => -10 - body as i32,
         Parameter::Own { force, k } => (1 << 30 | force << 16 | k) as i32,
-        _ => 0,
+        _ => i32::MIN,
     }
 }
 

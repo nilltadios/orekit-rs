@@ -1,6 +1,6 @@
 //! Extended Kalman filter, as `KalmanEstimator`.
 use super::smoother::{unscaled, Predicted, Step};
-use super::several::{about, Numbers, Picture, Places};
+use super::several::{about, At, Numbers, Picture, Places};
 use super::timings::Timings;
 use super::{rounded, Guess, Measurement, Noise, Observation, Sought, Unfit};
 use crate::covariance::Place;
@@ -65,13 +65,13 @@ impl<'a> Filter<'a> {
     /// Covariance of the coordinates and parameters. As in Orekit, those of the forces are in the order of their names here.
     pub fn covariance(&self) -> Matrix { unscaled(&self.covariance, &self.unknowns) }
 
-    /// Adds to the covariance of a prediction what has come since the last measurement. `at` has the date, the state and its change for each satellite.
-    pub(super) fn add_noise<'b>(&self, covariance: &mut Matrix, at: impl Fn(usize) -> (Epoch, &'b State, &'b State)) {
+    /// Adds to the covariance of a prediction what has come since the last measurement. `at` tells where each satellite is.
+    pub(super) fn add_noise<'b>(&self, covariance: &mut Matrix, at: impl Fn(usize) -> At<'b>) {
         let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
         let after = |noise: &Noise, k: usize| {
-            let (date, state, slope) = at(k);
+            let (date, state, slope, mu) = at(k);
             let place = Place { position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3) };
-            noise.after(date.since(self.dates[k]), &place, self.places.sought[k].model.forces.mu, None)
+            noise.after(date.since(self.dates[k]), &place, mu, None)
         };
         let others = self.others.map(|o| after(&o.noise, self.dates.len() - 1));
         add(covariance, &scaled(&self.places.together(|k| after(&self.errors[k].noise, k), others.as_deref()), &self.unknowns));
@@ -89,7 +89,7 @@ impl<'a> Filter<'a> {
             let coefficients: Vec<f64> = places.parameters(k).iter().map(|p| self.parameters[p.value - places.orbits]).collect();
             let changed = s.model.changed(&coefficients, k, &self.timings);
             let mut picture = None;
-            reach(&s.model.forces(&changed), s.model.parameters, self.dates[k], &self.states[k], m.date(), &s.model.steps(&self.states[k]), |date, at| picture = Some(Picture::new(date, &at, coefficients.len())))
+            reach(&changed.forces(), s.model.parameters, self.dates[k], &self.states[k], m.date(), &s.model.steps(&self.states[k], changed.forces().mu), |date, at| picture = Some(Picture::new(date, &at, coefficients.len())))
                 .map_err(Unfit::Propagation)?;
             let picture = picture.ok_or(Unfit::Stuck)?;
             let width = places.coordinates(k).count();
@@ -103,7 +103,7 @@ impl<'a> Filter<'a> {
         for (row, a) in transition.iter_mut().zip(unknowns) { for (x, b) in row.iter_mut().zip(unknowns) { *x = *x * b.scale / a.scale; } }
 
         // what the measurement tells about them
-        let at = |k: usize| { let p: &Picture = &pictures[k]; (p.date, &p.state, &p.slope) };
+        let at = |k: usize| { let p: &Picture = &pictures[k]; (p.date, &p.state, &p.slope, places.attraction(k, &self.parameters)) };
         let estimates = places.estimates(m, others, at).ok_or(Unfit::Measurement(self.count))?;
         let (numbers, satellites) = (m.numbers(), m.satellites());
         let sight: Matrix = m.rows().zip(&numbers.sigma).map(|((p, j), sigma)| {
@@ -151,7 +151,7 @@ impl<'a> Filter<'a> {
         self.in_blocks = !left_out;
         self.record(before, left_out);
         let places = &self.places;
-        let corrected = places.estimates(m, &self.parameters[places.known - places.orbits..], |k| (self.dates[k], &self.states[k], &[0.0; 7]));
+        let corrected = places.estimates(m, &self.parameters[places.known - places.orbits..], |k| (self.dates[k], &self.states[k], &[0.0; 7], places.attraction(k, &self.parameters)));
         Ok(estimates.iter().enumerate().map(|(p, e)| Filtered { predicted: e.0.value, corrected: corrected.as_ref().map_or([f64::NAN; 6], |c| c[p].0.value), left_out }).collect())
     }
 }

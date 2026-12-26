@@ -21,16 +21,14 @@ pub use several::{Measurement, Sought};
 pub use smoother::Smoothed;
 pub use unscented::Spread;
 
-use crate::atmosphere::Drag;
 use crate::ellipsoid::Ellipsoid;
-use crate::forces::{Force, More, COEFFICIENT};
 use crate::frames::Earth;
 use crate::math::gradient::Gradient;
 use crate::math::levenberg_marquardt::Stopped;
 use crate::math::Vector3;
 use crate::measurements::{changed, estimate_chosen, estimate_corrected, estimate_link_corrected, measure_corrected, measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, ByNumber, Clock, Corrections, Kind, Link, Observer, OneWay, Satellite, PARAMETERS};
 use crate::parameters::Driver;
-use crate::propagation::{Burner, Failure, Forces, Maneuvers, Parameter, State, Steps, Sunlight};
+use crate::propagation::{Failure, Forces, Named, Parameter, State, Steps};
 use crate::time::Epoch;
 use timings::Timings;
 
@@ -219,8 +217,8 @@ pub struct Model<'a> {
     pub min_step: f64, pub max_step: f64, pub tolerance: f64,
     /// Size of a small change of the position (m), by which the coordinates are scaled.
     pub scale: f64,
-    /// Find these parameters of the forces too, starting from their values, at most 8 and not those of the attraction. Orekit takes them in the order of their
-    /// names, which is that of [`More::columns`]; it gives all forces the same value for a name, see [`More::join`]. The thrust of a burn changes for the same change of the mass. With [`Parameter::Timing`] there can be up to 64; then dates are found as seconds after the first ones,
+    /// Find these parameters of the forces too, starting from their values. Orekit takes them in the order of their
+    /// names, which is that of [`Named::columns`]. All forces get the same value for a name, see [`Named::join`]; that of the central attraction comes from the last force that has one, and that of `forces` counts as the one of the first guess of the orbit. The thrust of a burn changes for the same change of the mass. With [`Parameter::Timing`] there can be up to 64; then dates are found as seconds after the first ones,
     /// and a filter with a spread of orbits is not possible.
     pub parameters: &'a [Parameter],
     /// Of several satellites, those of the first one count. Find these numbers of the observations too: what they show too much, terms of clocks, offsets of stations, ambiguities, delays at zenith and contents of layers of the ionosphere.
@@ -243,9 +241,6 @@ pub enum Unfit {
     NoMeasurements,
 }
 
-/// Small change of a thrust (N).
-const THRUST: f64 = 0.03125;
-
 /// Sizes of small changes of the coordinates.
 fn scales(state: &State, mu: f64, position: f64) -> [f64; 6] {
     let (p, v) = (Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5]));
@@ -253,74 +248,35 @@ fn scales(state: &State, mu: f64, position: f64) -> [f64; 6] {
     [position, position, position, speed, speed, speed]
 }
 
-/// Values of the parameters, and the manoeuvres and less common forces with them, if they change.
-struct Changed<'a> { values: Vec<(Parameter, f64)>, maneuvers: Option<Maneuvers<'a>>, more: Option<More<'a>> }
-
 impl Model<'_> {
     /// The first guess of a parameter of the forces; `None` if they do not have it, or it cannot be found here.
     pub fn guess(&self, parameter: Parameter) -> Option<Guess> {
-        let usual = match parameter {
-            Parameter::DragCoefficient => self.forces.drag.map(|d| Guess::new(d.coefficient, COEFFICIENT)),
-            Parameter::ReflectionCoefficient => self.forces.sunlight.map(|s| Guess::new(s.0.reflection, COEFFICIENT)),
-            Parameter::Thrust(i) => return Some(Guess { limits: [0.0, f64::INFINITY], ..Guess::new(self.forces.maneuvers?.burns.get(i)?.thrust(), THRUST) }),
-            Parameter::Timing(burner, limit) => return timings::guess(self.forces, burner, limit),
-            Parameter::CentralAttraction | Parameter::Attraction(_) | Parameter::Pull(_) | Parameter::Epoch | Parameter::Mass => return None,
-            // the usual forces have no factors, and all factors have one value
-            Parameter::DragFactor if self.forces.drag.is_some() => return None,
-            Parameter::LightFactor if self.forces.sunlight.is_some() => return None,
-            _ => None,
-        };
-        usual.or_else(|| self.forces.more?.adjustable(parameter).map(|a| Guess::from(&a.driver)))
+        if let Parameter::Timing(burner, limit) = parameter { return timings::guess(self.forces, burner, limit); }
+        Named::of_orbits(self.forces).find(parameter).map(|d| Guess::from(&d))
     }
 
-    /// What it takes to have [`Self::forces`] with other values of the parameters. Which of the satellites it is, is for the `timings`.
-    fn changed(&self, values: &[f64], satellite: usize, timings: &Timings) -> Changed<'_> {
-        let values: Vec<_> = self.parameters.iter().copied().zip(values.iter().copied()).collect();
-        let mut maneuvers = None;
-        for &(p, thrust) in &values {
-            if let (Parameter::Thrust(i), Some(m)) = (p, self.forces.maneuvers) {
-                let all: &mut Maneuvers = maneuvers.get_or_insert_with(|| m.clone());
-                all.burns[i] = all.burns[i].with_thrust(thrust);
-            }
-        }
-        for (burner, driven) in timings.of(satellite) {
-            if let (Burner::Burn(i), Some(m)) = (burner, self.forces.maneuvers) {
-                let all: &mut Maneuvers = maneuvers.get_or_insert_with(|| m.clone());
-                all.burns[i] = all.burns[i].between(driven.dates());
-            }
-        }
-        let more = self.forces.more.filter(|_| values.iter().any(|v| !matches!(v.0, Parameter::Thrust(_)))).map(|m| {
-            let mut more = m.clone();
-            for &(p, value) in &values { more.adjust(p, value); }
-            for (burner, driven) in timings.of(satellite) {
-                if let Burner::Engine(i) = burner && let Force::Engine(e) = &mut more.forces[i] { e.burn_between(driven.dates()); }
-            }
-            more
-        });
-        Changed { values, maneuvers, more }
+    /// [`Self::forces`] with other values of the parameters, one for each name. Which of the satellites it is, is for the `timings`.
+    fn changed(&self, values: &[f64], satellite: usize, timings: &Timings) -> Named<'_> {
+        let mut named = Named::of_orbits(self.forces);
+        named.adjust(&self.parameters.iter().copied().zip(values.iter().copied()).collect::<Vec<_>>());
+        for (burner, driven) in timings.of(satellite) { named.burn_between(burner, driven.dates()); }
+        named
     }
 
-    fn forces<'b>(&'b self, changed: &'b Changed<'b>) -> Forces<'b> {
-        let value = |wanted: Parameter, before: f64| changed.values.iter().find(|v| v.0 == wanted).map_or(before, |v| v.1);
-        Forces {
-            drag: self.forces.drag.map(|d| Drag { coefficient: value(Parameter::DragCoefficient, d.coefficient), ..d }),
-            sunlight: self.forces.sunlight.map(|(s, e, earth)| (Sunlight { reflection: value(Parameter::ReflectionCoefficient, s.reflection), ..s }, e, earth)),
-            maneuvers: changed.maneuvers.as_ref().or(self.forces.maneuvers),
-            more: changed.more.as_ref().or(self.forces.more),
-            ..*self.forces
-        }
-    }
+    /// The central attraction before any of the parameters changes, which is that of the last force that has it.
+    fn attraction(&self) -> f64 { self.changed(&[], 0, &Timings::default()).forces().mu }
 
-    fn steps(&self, state: &State) -> Steps<7> {
-        let [_, _, _, speed, ..] = scales(state, self.forces.mu, self.tolerance);
+    /// `mu` is the central attraction with the present parameters, as also below.
+    fn steps(&self, state: &State, mu: f64) -> Steps<7> {
+        let [_, _, _, speed, ..] = scales(state, mu, self.tolerance);
         let relative = self.tolerance / Vector3::new(state[0], state[1], state[2]).norm();
         Steps { min: self.min_step, max: self.max_step, relative: [relative; 7],
             absolute: std::array::from_fn(|i| match i { 0..3 => self.tolerance, 3..6 => speed, _ => 1e-6 }) }
     }
 
-    fn satellite(&self, date: Epoch, state: &State, slope: &State, clock: Clock) -> Satellite {
+    fn satellite(&self, date: Epoch, state: &State, slope: &State, mu: f64, clock: Clock) -> Satellite {
         let part = |y: &State, j: usize| Vector3::new(y[j], y[j + 1], y[j + 2]);
-        Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu: self.forces.mu, clock, elements: None }
+        Satellite { date, position: part(state, 0), velocity: part(state, 3), acceleration: part(slope, 3), mu, clock, elements: None }
     }
 }
 
