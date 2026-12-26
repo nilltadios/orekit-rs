@@ -139,6 +139,9 @@ Decisions that follow from it:
   (`src/propagation/events.rs`), whose `Clock` says what a date is. The date of a state can have other derivatives than the one asked for (NEW-3), and Orekit then uses that of the state, so a `Track` answers with both.
 - What detectors with derivatives watch is a `Measure` (`src/propagation/field/measures.rs`), a function of the state or something made of others; `Live` keeps what filters and dates remember during one propagation, with the rules of `src/events/live.rs`. Rates such as those of
   latitude and elevation need the derivative by time besides the others: they are found with `Derivative1` of the same numbers in a second tree (`Rates`), at a date that has lost its derivatives by parameters, as in Orekit (F294).
+- `Numerical` (`src/propagation/field/numerical.rs`) integrates with `ode.rs`, which does what Hipparchus' `EmbeddedRungeKuttaFieldIntegrator` and `FixedStepRungeKuttaFieldIntegrator` do. The weights of a method are computed in the
+  numbers that are integrated, since `UnivariateDerivative1` divides by multiplying with the inverse; `dp853.rs` therefore has fractions, written by `tools/gen_dp853.py`. A force is a `Force`, further numbers are `Equations`,
+  a manoeuvre is an `Engine` or an `Impulse`. As in Orekit slopes see attitudes without a rate unless a force needs it, detectors see states without data (NEW-8), and a failure leaves attitudes without a rate (NEW-13).
 
 ## Parameters
 

@@ -401,7 +401,7 @@ public class FieldPropagatorParity {
         double[] row() {
             states = a.states.stream().map(g -> FieldSpacecraftCases.read(kind, new Numbers<>(kind, g.x()), g)).toList();
             var held = new Object() { FieldAbstractPropagator<T> p; };
-            if (!works(() -> held.p = make())) { log.put(-1); return kind.row(log.all); }
+            if (!works(() -> held.p = ordered(make()))) { log.put(-1); return kind.row(log.all); }
             boolean part = false;
             for (Task t : a.tasks) {
                 FieldAbstractPropagator<T> p = held.p;
@@ -456,7 +456,7 @@ public class FieldPropagatorParity {
                         var got = new Object() { FieldBoundedPropagator<T> x; };
                         // without any step Orekit has a NullPointerException
                         good = works(() -> { try { got.x = (a.model == 4 ? generator : p.getEphemerisGenerator()).getGeneratedEphemeris(); } catch (NullPointerException e) { throw new NoSuchElementException(); } if (a.model == 4 && holey(got.x.getInitialState())) throw new NoSuchElementException(); });
-                        if (good) { date(got.x.getMinDate()); date(got.x.getMaxDate()); held.p = (FieldAbstractPropagator<T>) got.x; part = true; }
+                        if (good) { date(got.x.getMinDate()); date(got.x.getMaxDate()); held.p = ordered((FieldAbstractPropagator<T>) got.x); part = true; }
                     }
                 }
                 if (!good) log.put(-1);
@@ -486,6 +486,16 @@ public class FieldPropagatorParity {
             ended = false;
             if (!(p instanceof FieldNumericalPropagator<T>)) p.getMultiplexer().add(step -> { if (ended) throw new Endless(); ended = true; });
         }
+    }
+
+    /** Orekit puts data that nothing computes into states in the order of a HashMap, which nobody defines. With this map it is that of the initial state, as in the port. */
+    private static <T extends CalculusFieldElement<T>> FieldAbstractPropagator<T> ordered(FieldAbstractPropagator<T> p) {
+        try {
+            var field = FieldAbstractPropagator.class.getDeclaredField("unmanagedStates");
+            field.setAccessible(true);
+            field.set(p, new LinkedHashMap<>((Map<?, ?>) field.get(p)));
+            return p;
+        } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 
     /** Where the next propagation starts, which only heirs of the class may ask for. */
