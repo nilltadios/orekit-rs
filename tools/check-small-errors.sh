@@ -5825,6 +5825,8 @@ try Ccsds $m 'if self.undated { return Err(UNDATED.into()); }
         out.enter' out.enter
 CASES="200 0 AEM"
 try Ccsds $m 'self.layout.filter(|_| self.metadata.is_some())' 'self.layout'
+CASES="30 0 NDM"
+try Ccsds src/ccsds/ndm.rs 'if std::mem::replace(&mut closed, true) {' 'if false {'
 unset CASES
 m=src/ccsds/apm.rs
 try Ccsds $m 'if old { out.date("EPOCH", self.epoch); }' 'if old { out.date("EPOCH", Some(self.epoch.unwrap_or(Epoch(TimeOffset::NAN)))); }'

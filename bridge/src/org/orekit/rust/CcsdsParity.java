@@ -1205,6 +1205,8 @@ public final class CcsdsParity {
         for (int i = random.nextInt(4); i > 0; i--) {
             String text = new String(one(files).text, StandardCharsets.UTF_8);
             s.append(text.substring(text.indexOf("?>") + 2)).append('\n');
+            // the outer element may not end right after one of the same name
+            if (other.nextInt(5) == 0) s.append(other.nextBoolean() ? "<ndm></ndm>\n" : "<ndm>\n<ndm> x </ndm><COMMENT/></ndm>\n");
         }
         return new Input(Kind.NDM, "made-up", s.append(random.nextInt(9) == 0 ? "<COMMENT>late</COMMENT>\n</ndm>" : "</ndm>\n").toString().getBytes(StandardCharsets.UTF_8));
     }

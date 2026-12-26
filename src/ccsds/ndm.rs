@@ -70,12 +70,17 @@ impl Ndm {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut xml = Xml::new(text)?;
         let mut ndm = Self::default();
+        let mut closed = false;
         loop {
             let (from, line) = (xml.position(), xml.line());
             match xml.next().map_err(|e| format!("line {}: {e}", xml.line()))? {
                 None => return Ok(ndm),
-                Some(Event::Start { name: "ndm", .. }) | Some(Event::Text(_)) | Some(Event::End(_)) => {}
+                Some(Event::Start { name: "ndm", .. }) => closed = false,
+                Some(Event::Text(_)) => {}
+                // as in a single message, Orekit fails at an element that ends right after one of the same name in it
+                Some(Event::End(name)) => if std::mem::replace(&mut closed, true) { return Err(format!("line {line}: {name} within {name}")); }
                 Some(Event::Start { name: "COMMENT", .. }) => {
+                    closed = false;
                     let comment = inside(&mut xml)?.ok_or_else(|| format!("line {line}: a comment with elements"))?;
                     if comment.is_empty() || !ndm.messages.is_empty() { return Err(format!("line {line}: empty comment or comment after a message")); }
                     ndm.comments.push(normalized(&comment));
@@ -83,6 +88,7 @@ impl Ndm {
                 Some(Event::Start { name, .. }) => {
                     if !ROOTS.contains(&name) { return Err(format!("line {line}: unexpected {name}")); }
                     inside(&mut xml)?;
+                    closed = false;
                     let one = format!("<?xml version=\"1.0\"?>{}", &text[from..xml.position()]);
                     let mut own = how.another();
                     ndm.messages.push(File::read(name, one.as_bytes(), times, defaults, &mut own).map_err(|e| format!("{name} after line {line}: {e}"))?);
