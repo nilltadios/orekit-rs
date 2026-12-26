@@ -172,7 +172,7 @@ public final class ManeuverParity {
     static final int MOST = 10_000;
 
     /** Impulses of a satellite set each other off without end. */
-    static final class Endless extends RuntimeException { }
+    static class Endless extends RuntimeException { }
 
     /** The same impulse each time, up to a number of times: Orekit's ephemeris keeps every step in memory. */
     static ImpulseProvider limited(Vector3D change, int most) {

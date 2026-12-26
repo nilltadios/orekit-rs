@@ -11,7 +11,7 @@ use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
 use crate::gnss::attitude::Steering;
 use crate::frames::{on_orbit, Frame, Mover, Tree};
-use crate::math::{Rotation, Vector3};
+use crate::math::{Convention, Rotation, Vector3};
 use crate::time::Epoch;
 use std::slice;
 use std::sync::{Arc, Mutex};
@@ -91,7 +91,16 @@ impl<'r> Laws<'r> {
                 Framed::Table(table, match c.int()? {
                     0 => Relative::To(self.frame(c)?),
                     1 => Relative::ToLocal(self.frame(c)?, lof(number(c)?, number(c)?)?),
-                    // something of the user: here relative to another law
+                    // something of the user that remembers how often it was asked: it turns a little each time
+                    3 => {
+                        let (base, turned) = (self.law(c)?, Mutex::new(0));
+                        Relative::Own(Arc::new(move |sky, satellite, date, to, offset| {
+                            let angle = { let mut turned = turned.lock().ok()?; *turned += 1; 1e-3 * f64::from(*turned) };
+                            let turn = Motion::still(Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::VectorOperator));
+                            Some(offset.after(turn).after(base.motion(sky, satellite, date, to)?))
+                        }))
+                    }
+                    // the same without a memory, relative to another law
                     _ => {
                         let base = self.law(c)?;
                         Relative::Own(Arc::new(move |sky, satellite, date, to, offset| Some(offset.after(base.motion(sky, satellite, date, to)?))))
@@ -172,7 +181,11 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
     let mut code = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid::WGS84);
     let mut laws = Laws::new(growing, ephemeris);
     let law = laws.all(&mut code);
-    if let Some(e) = laws.refused { growing.fail(e); return 1; }
+    if let Some(e) = laws.refused {
+        // the law as a whole must be refused too
+        if law.is_some_and(|l| l.0.check(&growing.tree).is_ok()) { growing.fail("a law with a part that is refused"); } else { growing.fail(e); }
+        return 1;
+    }
     let Some((mut law, happenings)) = law.filter(|_| code.at_end()) else { growing.fail("no such law"); return 1 };
     if let Err(e) = law.check(&growing.tree) { growing.fail(e); return 1; }
     let frame = growing.frames[source as usize];

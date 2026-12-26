@@ -6346,8 +6346,6 @@ try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some(
 unset CASES
 CASES=400
 try AttitudeFrames src/attitude/framed.rs 'laws.sort_by_key(|l| l.0);' ''
-try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.check(tree),' 'Self::Spinning { base, .. } | Self::Frozen(base) => base.check(tree),'
-try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law.inertial),' ''
 try AttitudeFrames src/attitude/framed.rs 'Self::Turning(_, start, _) => start.shifted(date.since(*start)),' ''
 try AttitudeFrames src/attitude/framed.rs 'Self::Along(frame) => sky.change::<FullTransform>(to, *frame, date)?.turn,' 'Self::Along(frame) => sky.change::<FullTransform>(*frame, to, date)?.turn,'
 try AttitudeFrames src/attitude/framed.rs 'to, start.shifted(elapsed))?' 'to, date)?'
@@ -6382,6 +6380,10 @@ try AttitudeFrames src/attitude/framed/switching.rs '(d1, sky.turned(a1, slew.fr
 try AttitudeFrames src/attitude/framed/switching.rs 'if self.forward { self.line.after(date, phase, false); } else { self.line.before(date, phase, false); }' 'self.line.after(date, phase, false);'
 try AttitudeFrames src/ellipsoid/field.rs 'if p.latitude.value() > FRAC_PI_2 {' 'if !(p.latitude.value() <= FRAC_PI_2) {'
 try AttitudeFrames src/gnss/attitude.rs 'Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))' 'Some(0.5 * PI - (self.sun)(self.date)?.angle(p.cross(v)))'
+# laws that are refused are rare
+CASES=1200
+try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.check(tree),' 'Self::Spinning { base, .. } | Self::Frozen(base) => base.check(tree),'
+try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law.inertial),' ''
 # a direction that is not a number, and samples of samples that have rounded dates
 CASES="210 seed=11"
 try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'

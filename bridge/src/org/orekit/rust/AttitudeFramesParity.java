@@ -87,7 +87,7 @@ public final class AttitudeFramesParity {
     /** A law that Orekit accepts. */
     Usable usable() {
         while (true) {
-            Both law = remembers && r.nextBoolean() ? navigation() : law(r.nextInt(3));
+            Both law = remembers && r.nextBoolean() ? r.nextInt(3) == 0 ? counting() : navigation() : law(r.nextInt(3));
             try { return new Usable(law.kind, law.rust, law.orekit.call()); }
             catch (Exception e) { if (!(e instanceof RuntimeException x && expected(x))) throw new IllegalStateException(e); }
         }
@@ -234,6 +234,15 @@ public final class AttitudeFramesParity {
         return new Following(t, Look.at(t));
     }
 
+    /** A law of the user that shows how often it was asked. */
+    private Both counting() {
+        Both base = law(0);
+        var rows = AttitudeParity.table(r, near.shiftedBy(-1e6), 2);
+        rows.set(1, new TimeStampedAngularCoordinates(near.shiftedBy(1e6), rows.get(1).getRotation(), rows.get(1).getRotationRate(), rows.get(1).getRotationAcceleration()));
+        return new Both("a table with a builder that counts", () -> new TabulatedProvider(rows, 1, AngularDerivativesFilter.USE_R, rows.getFirst().getDate(), rows.getLast().getDate(), new Counting(new Added(base.orekit.call()), new int[1])),
+            Law.counting(base.rust, rows, 1, AngularDerivativesFilter.USE_R));
+    }
+
     /** A navigation satellite with its turns, which it remembers. */
     private Both navigation() {
         Pair own = own(true);
@@ -241,7 +250,16 @@ public final class AttitudeFramesParity {
         var kind = any(RustGnssAttitudes.Kind.values());
         double rate = GnssAttitudeParity.rate(r), bias = uniform(-0.017, 0.017);
         var model = new RustGnssAttitudes.Law(kind, rate, bias);
-        return new Both("a navigation satellite", () -> GnssAttitudeParity.provider(model, sun.orekit, own.orekit()), Law.navigation(own.rust(), sun.rust, model));
+        return new Both("a navigation satellite", () -> close(GnssAttitudeParity.provider(model, sun.orekit, own.orekit())), Law.navigation(own.rust(), sun.rust, model));
+    }
+
+    /** The same law, which does not look too far away. */
+    private AttitudeProvider close(AttitudeProvider law) {
+        return new AttitudeProvider() {
+            @Override public Attitude getAttitude(PVCoordinatesProvider satellite, AbsoluteDate d, Frame f) { return law.getAttitude(near(satellite), d, f); }
+            @Override public Rotation getAttitudeRotation(PVCoordinatesProvider satellite, AbsoluteDate d, Frame f) { return law.getAttitudeRotation(near(satellite), d, f); }
+            @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> satellite, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(satellite, d, f); }
+        };
     }
 
     /** One close to noon or midnight, with the Sun mostly close to the plane of its orbit. */
@@ -339,6 +357,15 @@ public final class AttitudeFramesParity {
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> build(Frame frame, FieldPVCoordinatesProvider<T> satellite, TimeStampedFieldAngularCoordinates<T> raw) { throw new UnsupportedOperationException(); }
     }
 
+    /** The same after a turn that grows with each question. */
+    record Counting(Added next, int[] asked) implements AttitudeBuilder {
+        @Override public Attitude build(Frame frame, PVCoordinatesProvider satellite, TimeStampedAngularCoordinates raw) {
+            var turn = new AngularCoordinates(new Rotation(Vector3D.PLUS_K, 1e-3 * ++asked[0], RotationConvention.VECTOR_OPERATOR));
+            return next.build(frame, satellite, raw.addOffset(turn));
+        }
+        @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> build(Frame frame, FieldPVCoordinatesProvider<T> satellite, TimeStampedFieldAngularCoordinates<T> raw) { throw new UnsupportedOperationException(); }
+    }
+
     /** A transition of the user: it goes on with the first attitude. */
     static final class GoingOn extends AbstractFixedDurationTransitionModel<GoingOn> {
         GoingOn(double duration, PVCoordinatesProvider path) { super(duration, path); }
@@ -429,7 +456,7 @@ public final class AttitudeFramesParity {
     record Moving(PVCoordinatesProvider orekit, Satellite rust, Pair in) { }
 
     /** Orekit is asked for a satellite at a date so far away that it would fill tables on the way there for hours. */
-    static final class TooFar extends RuntimeException { }
+    static final class TooFar extends ManeuverParity.Endless { }
 
     /** The same satellite, unless a law looks for it at no date at all, where Orekit may not come back (NEW-2), or too far away: one turn back can be millions of years for a satellite that hardly moves in a frame. */
     private PVCoordinatesProvider near(PVCoordinatesProvider satellite) {

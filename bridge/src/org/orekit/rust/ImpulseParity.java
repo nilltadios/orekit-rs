@@ -170,7 +170,7 @@ public final class ImpulseParity {
             if (stopped[0]) log.add(new Event(0, log.getLast().detector(), end.getDate(), Change.STOPPED));
             n.changes.add(changes[0]);
             return new Way(log, end, null, false);
-        } catch (Endless e) { return new Way(log, null, null, true); }
+        } catch (Endless | AttitudeFramesParity.TooFar e) { return new Way(log, null, null, true); }
         catch (RuntimeException e) {
             // the laws of AttitudeFramesParity have no derivatives of their own, which a navigation satellite needs for another state
             if (e instanceof UnsupportedOperationException && List.of(e.getStackTrace()).stream().anyMatch(s -> s.getClassName().contains("FieldGnssPropagator"))) return new Way(log, null, ATTITUDE, false);
@@ -178,7 +178,7 @@ public final class ImpulseParity {
             if (!StateChangeParity.known(e) && !(e instanceof OrekitInternalError) && !(e instanceof NullPointerException)) throw e;
             if (EventParity.ONE >= 0) { e.printStackTrace(); }
             Throwable cause = cause(e);
-            return new Way(log, null, attitude(cause) ? ATTITUDE : String.valueOf(cause.getMessage()), cause instanceof Endless);
+            return new Way(log, null, attitude(cause) ? ATTITUDE : String.valueOf(cause.getMessage()), cause instanceof Endless || cause instanceof AttitudeFramesParity.TooFar);
         }
     }
 

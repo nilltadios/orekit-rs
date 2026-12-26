@@ -79,6 +79,8 @@ public final class RustFramedAttitudes {
         }
         /** TabulatedProvider with an AttitudeBuilder that adds each rotation to the attitude by another law. */
         public static Law table(Law base, List<TimeStampedAngularCoordinates> rows, int samples, AngularDerivativesFilter filter) { return new Law(RustEvents.code(rows(rows, samples, filter), 2, base)); }
+        /** The same, but each question turns it by another 0.001 about the last axis before that. */
+        public static Law counting(Law base, List<TimeStampedAngularCoordinates> rows, int samples, AngularDerivativesFilter filter) { return new Law(RustEvents.code(rows(rows, samples, filter), 3, base)); }
         /** AggregateBoundedAttitudeProvider: each law holds from its date on, the first one also before. */
         public static Law joined(List<AbsoluteDate> dates, List<Law> laws) {
             long[] all = RustEvents.code(9, laws.size());

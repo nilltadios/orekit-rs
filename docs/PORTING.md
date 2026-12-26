@@ -92,7 +92,9 @@ Orekit computes the rotation alone (`getAttitudeRotation`) in another way than t
 
 Navigation satellites remember their turns, and interpolated and shifting frames their samples, so an answer can depend on all questions before. Orekit's integrator asks for an attitude before the first slope, for each detector and step handler at the start,
 for the check interval of each detector, for the function and the response of an event, for the state that an impulse changes, for each detector after a restart, for each date that is wanted, and for the step handler and the result at the end. `Problem::begins`, `wanted`,
-`max_check` and `Motion::remembers` in `src/propagation` do the same, and nothing of it where no law or frame remembers. A sample that comes from a shifting frame has a rounded date, from which the next ones are counted (`Provider::dated`).
+`max_check` and `Motion::remembers` in `src/propagation` do the same, and nothing of it where no law or frame remembers. A sample that comes from a shifting frame has a rounded date, from which the next ones are counted (`Provider::dated`, `FieldTree::sample`).
+An analytical propagation asks once for each state that Orekit makes there: at the start, at the target of each round, at each point where the events look, after each change, and again at the end; with small effects three times each, since
+the flight without them first goes to the date (`Course::turn` in `src/events/flying.rs`).
 
 ## Parameters
 
