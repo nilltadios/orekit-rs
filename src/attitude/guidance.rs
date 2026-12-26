@@ -285,11 +285,11 @@ impl<'a> Guide<'a> {
         }
     }
 
-    /// The rotation alone, which can differ: see [`Law::rotation`].
+    /// The rotation alone, which can differ: see [`Law::rotation`]. In a transition it is that of the whole attitude, also where rounding puts the date just outside.
     pub fn rotation(&self, date: Epoch, course: &Course, world: &mut World) -> Option<Rotation> {
-        match self.law(date) {
-            Ok(law) => law.rotation(date, &mut self.here(world, date, From::Course(course, date), None)),
-            Err(_) => Some(self.motion(date, course, world)?.rotation),
+        match self.line.at(date) {
+            Phase::Law(k) => self.plan.laws[*k].rotation(date, &mut self.here(world, date, From::Course(course, date), None)),
+            Phase::Turn(_) => Some(self.motion(date, course, world)?.rotation),
         }
     }
 

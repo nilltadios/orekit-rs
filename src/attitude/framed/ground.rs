@@ -1,7 +1,7 @@
 //! Laws that look at the ground of a body that turns in any frame.
 use super::{found, seen_from, still, Framed, Mark, Motion, Moving, Refused, Sky, State};
 use crate::attitude::moving::{meets, middle, over_ground, sight_shifts, towards_centre};
-use crate::attitude::{central, facing, pointing, steered, Target};
+use crate::attitude::{central, facing, steered, Target};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Chain, Frame, FullTransform, StaticTransform, Tree};
@@ -128,8 +128,9 @@ impl Ground {
         let own = self.inertial();
         let State { position: p, velocity, .. } = sky.state(satellite, date, own)?;
         let target = self.target_place(sky, satellite, date, own)?;
-        if (target - p).norm() == 0.0 { return None; }
-        let rotation = pointing(target, p, velocity);
+        // by the way that Orekit goes, since a quicker one gives zeros other signs
+        let sight = (target - p).normalize();
+        let rotation = Rotation::aligning([sight, sight.cross(velocity).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J]);
         // from the centre of the body there is no point to look at, but that is no error in Orekit
         seen_from(sky, if target.x.is_nan() { rotation } else { found(rotation)? }, own, to, date)
     }

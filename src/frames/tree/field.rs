@@ -66,14 +66,14 @@ pub trait FieldLevel<T: Scalar>: FieldStep<T, Still = Self::Plain> {
     fn latest(kept: &mut FieldKept<T>) -> &mut Latest<Self, Dated>;
     /// Between the samples of a table.
     #[doc(hidden)]
-    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut dyn FnMut(Epoch) -> FieldTransform<T>) -> Option<Self> { table.at(date, make).map(Self::cut) }
+    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut dyn FnMut(Epoch) -> (Epoch, FieldTransform<T>)) -> Option<Self> { table.at(date, make).map(Self::cut) }
 }
 
 impl<T: Scalar> FieldLevel<T> for FieldStaticTransform<T> {
     fn latest(kept: &mut FieldKept<T>) -> &mut Latest<Self, Dated> { &mut kept.fixed }
     type Plain = StaticTransform;
     fn given(provider: &dyn FieldProvider<T>, tree: &FieldTree<'_, T>, date: &FieldEpoch<T>) -> Result<Self, FrameError> { provider.fixed(tree, date) }
-    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut dyn FnMut(Epoch) -> FieldTransform<T>) -> Option<Self> { table.at_rest(date, make) }
+    fn shifted(table: &mut FieldShifting<T>, date: &FieldEpoch<T>, make: &mut dyn FnMut(Epoch) -> (Epoch, FieldTransform<T>)) -> Option<Self> { table.at_rest(date, make) }
 }
 
 impl<T: Scalar> FieldLevel<T> for FieldKinematicTransform<T> {
@@ -301,23 +301,43 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
             Kind::Body(ephemeris, body) => self.body(ephemeris, body, frame, &FieldMoment::new(*date)),
             Kind::Barycenter(ephemeris, primary, secondary) => ephemeris.field_barycenter(primary, secondary, date).map(L::cut).ok_or_else(|| self.undefined(frame)),
             Kind::Interpolated(raw, like) => self.tabulated(provider, raw, frame, date, || Table::Interpolated(FieldInterpolating::like(&like.lock().unwrap_or_else(PoisonError::into_inner)))),
-            Kind::Shifted(raw, like) => self.tabulated(provider, raw, frame, date, || Table::Shifted(FieldShifting::like(&like.lock().unwrap_or_else(PoisonError::into_inner)))),
+            Kind::Shifted(raw, like) => self.tabulated(provider, raw, frame, date, || Self::shifting(like)),
         }
     }
 
+    /// A sample for a table, with the date that it has: a shifting frame rounds it.
+    fn sample(&self, raw: &'t dyn Provider, frame: Frame, date: Epoch) -> Result<(Epoch, FieldTransform<T>), FrameError> {
+        match raw.kind() {
+            Kind::Like(other) if let Way::Given(provider) = &self.tree.node(other).way && !self.given.contains_key(&other) => self.sample(&**provider, other, date),
+            Kind::Shifted(below, like) => self.table(raw, below, frame, || Self::shifting(like), |table, make| match table {
+                Table::Shifted(table) => table.dated(&date.into(), make),
+                Table::Interpolated(_) => None,
+            }),
+            _ => Ok((date, self.provided(raw, frame, &date.into())?)),
+        }
+    }
+
+    fn shifting(like: &Mutex<Shifting>) -> Table<T> { Table::Shifted(FieldShifting::like(&like.lock().unwrap_or_else(PoisonError::into_inner))) }
+
     fn tabulated<L: FieldLevel<T>>(&self, provider: &'t dyn Provider, raw: &'t dyn Provider, frame: Frame, date: &FieldEpoch<T>, new: impl FnOnce() -> Table<T>) -> Result<L, FrameError> {
+        self.table(provider, raw, frame, new, |table, make| match table {
+            Table::Interpolated(table) => table.at(date, make).map(L::cut),
+            Table::Shifted(table) => L::shifted(table, date, make),
+        })
+    }
+
+    /// Something from the table of a frame, which is made if there is none.
+    fn table<R>(&self, provider: &'t dyn Provider, raw: &'t dyn Provider, frame: Frame, new: impl FnOnce() -> Table<T>,
+        read: impl FnOnce(&mut Table<T>, &mut dyn FnMut(Epoch) -> (Epoch, FieldTransform<T>)) -> Option<R>) -> Result<R, FrameError> {
         let table = Rc::clone(self.tables.borrow_mut().entry(std::ptr::from_ref(provider).cast()).or_insert_with(|| Rc::new(RefCell::new(new()))));
         let mut error = None;
-        let mut make = |t: Epoch| self.provided(raw, frame, &t.into()).unwrap_or_else(|e| { error = Some(e); FieldTransform::IDENTITY });
-        let change = match &mut *table.borrow_mut() {
-            Table::Interpolated(table) => table.at(date, &mut make).map(L::cut),
-            Table::Shifted(table) => L::shifted(table, date, &mut make),
-        };
+        let mut make = |t: Epoch| self.sample(raw, frame, t).unwrap_or_else(|e| { error = Some(e); (t, FieldTransform::IDENTITY) });
+        let found = read(&mut table.borrow_mut(), &mut make);
         if let Some(error) = error {
             // what was kept is wrong
             self.tables.borrow_mut().remove(&std::ptr::from_ref(provider).cast());
             return Err(error);
         }
-        change.ok_or_else(|| FrameError::NotInterpolated(self.tree.name(frame).into()))
+        found.ok_or_else(|| FrameError::NotInterpolated(self.tree.name(frame).into()))
     }
 }

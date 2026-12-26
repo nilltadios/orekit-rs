@@ -115,8 +115,8 @@ impl Switching {
         }
     }
 
-    /// The rotation alone; in a transition Orekit takes that of the whole attitude.
+    /// The rotation alone; in a transition Orekit takes that of the whole attitude, also where rounding puts the date just outside, so that one of the laws decides.
     pub(super) fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<crate::math::Rotation> {
-        match self.law(date) { Ok(law) => law.rotation(sky, satellite, date, to), Err(_) => Some(self.motion(sky, satellite, date, to)?.rotation) }
+        match self.phase(date) { Phase::Law(k) => self.laws[*k].rotation(sky, satellite, date, to), Phase::Slew(_) => Some(self.motion(sky, satellite, date, to)?.rotation) }
     }
 }

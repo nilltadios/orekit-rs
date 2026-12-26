@@ -352,6 +352,9 @@ public final class AttitudeFramesParity {
     /** What happens at an event; the transition is null if one law replaces the other at once. */
     record Told(SpacecraftState state, Pair frame, int past, int future, double threshold, AttitudeTransitionModel model, Turning turning) { }
 
+    /** Where the last transitions start and end. */
+    private final List<AbsoluteDate> moments = new ArrayList<>();
+
     /** Laws that follow each other, after some events that are not looked for, but told. */
     private Both following(Moving satellite) {
         List<Both> laws = new ArrayList<>();
@@ -359,6 +362,7 @@ public final class AttitudeFramesParity {
         boolean forward = r.nextBoolean(), atOnce = r.nextInt(3) == 0;
         int first = r.nextInt(laws.size()), now = first;
         List<Told> told = new ArrayList<>();
+        moments.clear();
         AbsoluteDate date = near.shiftedBy((forward ? -1 : 1) * uniform(500, 1000));
         for (int i = r.nextInt(1, 5); i > 0; i--) {
             Pair frame = satellite.in;
@@ -379,6 +383,8 @@ public final class AttitudeFramesParity {
             AttitudeTransitionModel model = atOnce ? null : filter == null ? new GoingOn(duration, seen) : new TanyginTransitionModel(duration, filter).withPVCoordinatesProvider(seen);
             told.add(forward ? new Told(state, frame, past, future, threshold, model, atOnce ? null : new Turning(duration, filter, path == null ? null : path.rust))
                 : new Told(state, frame, future, past, threshold, model, atOnce ? null : new Turning(duration, filter, path == null ? null : path.rust)));
+            moments.add(state.getDate());
+            if (!atOnce) moments.add(state.getDate().shiftedBy(forward ? duration : -duration));
             if (past == now) now = future;
             date = date.shiftedBy((forward ? 1 : -1) * (r.nextInt(4) == 0 ? 0.5 * duration : (atOnce ? 0 : duration) + uniform(0, 500)));
         }
@@ -396,7 +402,7 @@ public final class AttitudeFramesParity {
                     SpacecraftState s = told.get(i).state;
                     if (i == 0) for (EventDetector d : switches) d.init(s, forward ? end.shiftedBy(1e4) : end.shiftedBy(-1e4));
                     // a change at once needs no attitude
-                    if (!atOnce) s = s.withAttitude(sequence.law().getAttitude(satellite.orekit, s.getDate(), s.getFrame()));
+                    if (!atOnce) s = s.withAttitude(sequence.law().getAttitude(near(satellite.orekit), s.getDate(), s.getFrame()));
                     switches.get(i).getHandler().eventOccurred(s, switches.get(i), true);
                 }
             } catch (OrekitException | OrekitIllegalArgumentException e) { throw new org.hipparchus.exception.MathRuntimeException(e, org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, e.getMessage()); }
@@ -421,6 +427,24 @@ public final class AttitudeFramesParity {
 
     /** A satellite on both sides. */
     record Moving(PVCoordinatesProvider orekit, Satellite rust, Pair in) { }
+
+    /** Orekit is asked for a satellite at a date so far away that it would fill tables on the way there for hours. */
+    static final class TooFar extends RuntimeException { }
+
+    /** The same satellite, unless a law looks for it at no date at all, where Orekit may not come back (NEW-2), or too far away: one turn back can be millions of years for a satellite that hardly moves in a frame. */
+    private PVCoordinatesProvider near(PVCoordinatesProvider satellite) {
+        AbsoluteDate center = near;
+        return new PVCoordinatesProvider() {
+            void check(AbsoluteDate d) {
+                double away = Math.abs(d.durationFrom(center));
+                if (Double.isNaN(away)) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "a date that is not a number");
+                if (away > 1e10) throw new TooFar();
+            }
+            @Override public TimeStampedPVCoordinates getPVCoordinates(AbsoluteDate d, Frame f) { check(d); return satellite.getPVCoordinates(d, f); }
+            @Override public Vector3D getPosition(AbsoluteDate d, Frame f) { check(d); return satellite.getPosition(d, f); }
+            @Override public Vector3D getVelocity(AbsoluteDate d, Frame f) { check(d); return satellite.getVelocity(d, f); }
+        };
+    }
 
     private Moving satellite() {
         Pair in = r.nextInt(4) == 0 ? any(frames) : any(earth);
@@ -456,18 +480,22 @@ public final class AttitudeFramesParity {
         List<Question> questions = new ArrayList<>();
         List<Frame> asked = new ArrayList<>();
         boolean ground = law.rust.code()[0] == 5;
+        if (!law.kind.startsWith("laws that follow")) moments.clear();
         for (int i = 0; i < n; i++) {
             Pair to = r.nextInt(3) == 0 ? any(still) : r.nextInt(3) == 0 ? any(earth) : any(frames);
             Wanted wanted = Wanted.values()[r.nextInt(ground && r.nextBoolean() ? 4 : 2)];
             boolean again = i > 0 && r.nextInt(4) == 0;
-            questions.add(new Question(wanted, again ? questions.get(r.nextInt(i)).date() : close(r.nextInt(4) == 0 ? 1e5 : 1000), to.rust()));
+            // also exactly where a transition starts or ends
+            questions.add(new Question(wanted, !moments.isEmpty() && r.nextInt(4) == 0 ? any(moments) : again ? questions.get(r.nextInt(i)).date() : close(r.nextInt(4) == 0 ? 1e5 : 1000), to.rust()));
             asked.add(to.orekit());
         }
         AttitudeProvider orekit = null;
+        PVCoordinatesProvider seen = near(satellite.orekit);
         String error = "none", rustError = "none";
         List<Answer> answers = null;
         try { orekit = law.orekit.call(); } catch (OrekitException | OrekitIllegalArgumentException e) { error = e.getMessage(); }
         catch (org.hipparchus.exception.MathRuntimeException e) { error = "a vector without direction"; }
+        catch (TooFar e) { far++; return true; }
         try { answers = RustFramedAttitudes.ask(tree, world.ephemeris, law.rust, satellite.rust, questions); } catch (IllegalArgumentException e) { rustError = e.getMessage(); }
         if (!error.equals("none")) refused++;
         // this error has no text of its own on the other side
@@ -483,12 +511,13 @@ public final class AttitudeFramesParity {
             AbsoluteDate date = q.date();
             try {
                 switch (q.wanted()) {
-                    case ATTITUDE -> { Attitude it = orekit.getAttitude(satellite.orekit, q.date(), to); want = AttitudeParity.values(it.getOrientation()); date = it.getDate(); }
-                    case ROTATION -> { Rotation it = orekit.getAttitudeRotation(satellite.orekit, q.date(), to); want = new double[] {it.getQ0(), it.getQ1(), it.getQ2(), it.getQ3(), 0, 0, 0, 0, 0, 0}; }
-                    case TARGET -> want = target((GroundPointing) orekit, "getTargetPV", satellite.orekit, q.date(), to);
-                    case TARGET_POSITION -> want = target((GroundPointing) orekit, "getTargetPosition", satellite.orekit, q.date(), to);
+                    case ATTITUDE -> { Attitude it = orekit.getAttitude(seen, q.date(), to); want = AttitudeParity.values(it.getOrientation()); date = it.getDate(); }
+                    case ROTATION -> { Rotation it = orekit.getAttitudeRotation(seen, q.date(), to); want = new double[] {it.getQ0(), it.getQ1(), it.getQ2(), it.getQ3(), 0, 0, 0, 0, 0, 0}; }
+                    case TARGET -> want = target((GroundPointing) orekit, "getTargetPV", seen, q.date(), to);
+                    case TARGET_POSITION -> want = target((GroundPointing) orekit, "getTargetPosition", seen, q.date(), to);
                 }
-            } catch (RuntimeException e) { if (!expected(e)) throw e; }
+            } catch (TooFar e) { far++; return !remembers; }
+            catch (RuntimeException e) { if (!expected(e)) throw e; }
             String what = q.wanted().name().toLowerCase().replace('_', ' ');
             counts.computeIfAbsent(what + " of " + law.kind, k -> new Count()).add(want, a.values(), q.date() + " in " + to + " by " + satellite.orekit.getClass().getSimpleName());
             if (want != null && q.wanted() == Wanted.ATTITUDE) dates.add(new double[] {date.getSeconds(), date.getAttoSeconds()}, new double[] {a.date().getSeconds(), a.date().getAttoSeconds()}, "date of " + law.kind);
@@ -499,6 +528,8 @@ public final class AttitudeFramesParity {
     }
 
     private boolean remembers;
+    /** Laws that were left when Orekit would have had to look too far away. */
+    private int far;
 
     /** Frames of moving points as Orekit computes them itself, without the interpolation that remembers dates. */
     static List<Known> points(World world) throws Exception {
@@ -548,7 +579,7 @@ public final class AttitudeFramesParity {
         counts.forEach((name, c) -> report(name, c, ""));
         report("dates of attitudes", dates, "");
         report("laws that cannot be made", refusals, ", " + refused + " are refused in Orekit");
-        System.out.printf("INFO %,d questions in the frame of the satellite's orbit; %,d left out after an error, since frames that remember dates were not asked for them in Orekit%n", same, skipped);
+        System.out.printf("INFO %,d questions in the frame of the satellite's orbit; %,d left out after an error, since frames that remember dates were not asked for them in Orekit; %d laws left where Orekit looks centuries away%n", same, skipped, far);
         for (String wanted : List.of("attitude", "rotation")) for (String kind : List.of("the axes of a frame", "a rotation from a frame", "a constant rate", "local axes", "towards a body", "two axes along directions", "a table", "a table for local axes",
             "without torque", "a point on the ground", "the center of a body", "straight down", "where an axis of a law looks", "yaw compensation", "yaw steering", "spinning", "one after the other", "a table with a builder", "a navigation satellite", "a navigation satellite that spins", "laws that follow each other", "laws that follow each other at once", "without rates", "a modifier")) {
             Count c = counts.get(wanted + " of " + kind);

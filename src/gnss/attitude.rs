@@ -286,7 +286,10 @@ impl<'a> Scene<'a> {
         let approach = |dt: f64| {
             let date = self.date.shifted(dt);
             let (Some(light), Some(State { position: p, velocity: v, .. })) = ((self.sun)(date), (self.satellite)(date)) else { lost.set(true); return f64::NAN };
-            let wanted = p.cross(light.cross(p)).normalize();
+            let aside = p.cross(light.cross(p));
+            // with the Sun exactly above or below there is no yaw to reach, which is an error in Orekit
+            if aside == Vector3::ZERO { lost.set(true); }
+            let wanted = aside.normalize();
             let (s, c) = crate::math::fast::sin_cos(angle + dt * slope);
             let (up, normal) = (p.normalize(), p.cross(v).normalize());
             let x = Vector3::combine([-s, -c], [normal, up.cross(normal)]);
@@ -299,7 +302,7 @@ impl<'a> Scene<'a> {
             found = surround(approach, 0.5 * (found[0] + found[1] + around), [found[1], found[1] + around], around / 100.0, 100)?;
         }
         let dt = solve(approach, found[0], found[1], 1.0e-3, 100)?;
-        // Orekit stops at the first date for which there is no state
+        // Orekit stops at the first date for which there is no state or no yaw
         if lost.get() { return None; }
         turn.set_end(self.date.shifted(dt), self.date);
         Some(dt > 0.0)
