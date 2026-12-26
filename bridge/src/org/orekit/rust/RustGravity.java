@@ -15,9 +15,9 @@ public final class RustGravity implements AutoCloseable {
     private static final MethodHandle ACCELERATION = Native.bind("orekit_rs_gravity_acceleration",
         FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle READ = Native.bind("orekit_rs_gravity_read",
-        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle VARYING = Native.bind("orekit_rs_varying_gravity_new",
-        FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle FREE_VARYING = Native.bind("orekit_rs_varying_gravity_free", FunctionDescriptor.ofVoid(ADDRESS));
     final MemorySegment handle;
 
@@ -31,12 +31,15 @@ public final class RustGravity implements AutoCloseable {
     public static Coefficients read(byte[] file, int degree, int order, AbsoluteDate date) { return read(Format.ICGEM, file, degree, order, date); }
 
     /** The same for any format. */
-    public static Coefficients read(Format format, byte[] file, int degree, int order, AbsoluteDate date) {
+    public static Coefficients read(Format format, byte[] file, int degree, int order, AbsoluteDate date) { return read(format, file, degree, order, date, true, false, null); }
+
+    /** The same, with or without normalization, with zeros for coefficients that the file does not have if they may be missing, and strictly or like Orekit. */
+    public static Coefficients read(Format format, byte[] file, int degree, int order, AbsoluteDate date, boolean normalized, boolean missing, RustReading how) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment size = arena.allocateFrom(JAVA_LONG, degree, order), constants = arena.allocate(JAVA_DOUBLE, 2), cs = arena.allocate(JAVA_DOUBLE, 2L * (order + 1) * (degree + 1));
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
             int status = (int) READ.invokeExact(format.ordinal(), arena.allocateFrom(JAVA_BYTE, file), (long) file.length, RustTles.epochs(arena, java.util.List.of(date)),
-                size, constants, cs, message, message.byteSize(), length);
+                size, constants, cs, message, message.byteSize(), length, (missing ? 1 : 0) + (normalized ? 0 : 2), RustReading.handle(how));
             if (status != 0) throw new IllegalArgumentException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8));
             return new Coefficients((int) size.getAtIndex(JAVA_LONG, 0), (int) size.getAtIndex(JAVA_LONG, 1), constants.getAtIndex(JAVA_DOUBLE, 0), constants.getAtIndex(JAVA_DOUBLE, 1), cs.toArray(JAVA_DOUBLE));
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
@@ -46,11 +49,14 @@ public final class RustGravity implements AutoCloseable {
     public static final class Varying implements AutoCloseable {
         final MemorySegment handle;
 
-        /** Reads a file up to a degree and order. Its coefficients must be normalized. */
-        public Varying(Format format, byte[] file, int degree, int order) {
+        /** Reads a file up to a degree and order. */
+        public Varying(Format format, byte[] file, int degree, int order) { this(format, file, degree, order, false, null); }
+
+        /** The same, with zeros for coefficients that the file does not have if they may be missing, and strictly or like Orekit. */
+        public Varying(Format format, byte[] file, int degree, int order, boolean missing, RustReading how) {
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
-                handle = (MemorySegment) VARYING.invokeExact(format.ordinal(), arena.allocateFrom(JAVA_BYTE, file), (long) file.length, (long) degree, (long) order, message, message.byteSize(), length);
+                handle = (MemorySegment) VARYING.invokeExact(format.ordinal(), arena.allocateFrom(JAVA_BYTE, file), (long) file.length, (long) degree, (long) order, message, message.byteSize(), length, missing ? 1 : 0, RustReading.handle(how));
                 if (handle.address() == 0) throw new IllegalArgumentException(new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), java.nio.charset.StandardCharsets.UTF_8));
             } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
         }

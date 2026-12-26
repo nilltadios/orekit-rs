@@ -20,7 +20,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustDisplacement {
     private static final MethodHandle SOLID = Native.bind("orekit_rs_solid_displacement",
         FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
-    private static final MethodHandle NEW = Native.bind("orekit_rs_ocean_loading_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle NEW = Native.bind("orekit_rs_ocean_loading_new", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ocean_loading_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle SITE = Native.bind("orekit_rs_ocean_site", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle OCEAN = Native.bind("orekit_rs_ocean_displacement",
@@ -106,14 +106,18 @@ public final class RustDisplacement {
         private final MemorySegment handle;
         private final int size;
 
-        public Ocean(Path file) throws IOException {
-            byte[] text = Files.readAllBytes(file);
+        public Ocean(Path file) throws IOException { this(Files.readAllBytes(file), file.toString(), null); }
+
+        /** A file read strictly, or as {@code how} says. */
+        public Ocean(byte[] text, String file, RustReading how) throws IOException {
+            long line;
             try (Arena arena = Arena.ofConfined()) {
                 MemorySegment count = arena.allocate(8, 8), bad = arena.allocate(8, 8);
-                handle = (MemorySegment) NEW.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, count, bad);
-                if (handle.address() == 0) throw new IllegalArgumentException("cannot read " + file + ", line " + bad.get(JAVA_LONG, 0));
+                handle = (MemorySegment) NEW.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, count, bad, RustReading.handle(how));
+                line = bad.get(JAVA_LONG, 0);
                 size = Math.toIntExact(count.get(JAVA_LONG, 0));
             } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+            if (handle.address() == 0) throw new IOException("cannot read " + file + ", line " + line);
         }
 
         /** Number of sites. */

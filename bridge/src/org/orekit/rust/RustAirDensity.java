@@ -21,7 +21,7 @@ public final class RustAirDensity {
     private static final MethodHandle EXPONENTIAL = Native.bind("orekit_rs_exponential_density",
         FunctionDescriptor.ofVoid(JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle WEATHER = Native.bind("orekit_rs_weather_indices", FunctionDescriptor.ofVoid(ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
-    private static final MethodHandle NEW = Native.bind("orekit_rs_solar_indices_new", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
+    private static final MethodHandle NEW = Native.bind("orekit_rs_solar_indices_new", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_solar_indices_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle INDICES = Native.bind("orekit_rs_solar_indices", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
 
@@ -52,11 +52,15 @@ public final class RustAirDensity {
         final MemorySegment handle;
 
         public SolarIndices(RustContext context, Path solfsmy, Path dtcfile) throws IOException {
-            byte[] fluxes = Files.readAllBytes(solfsmy), storms = Files.readAllBytes(dtcfile);
+            this(context, Files.readAllBytes(solfsmy), Files.readAllBytes(dtcfile), solfsmy + " or " + dtcfile, null);
+        }
+
+        /** Files read strictly, or as {@code how} says. */
+        SolarIndices(RustContext context, byte[] fluxes, byte[] storms, String names, RustReading how) throws IOException {
             try (Arena arena = Arena.ofConfined()) {
-                handle = (MemorySegment) NEW.invokeExact(context.handle, arena.allocateFrom(JAVA_BYTE, fluxes), (long) fluxes.length, arena.allocateFrom(JAVA_BYTE, storms), (long) storms.length);
+                handle = (MemorySegment) NEW.invokeExact(context.handle, arena.allocateFrom(JAVA_BYTE, fluxes), (long) fluxes.length, arena.allocateFrom(JAVA_BYTE, storms), (long) storms.length, RustReading.handle(how));
             } catch (Throwable t) { throw RustTroposphere.wrap(t); }
-            if (handle.address() == 0) throw new IOException("cannot parse " + solfsmy + " or " + dtcfile);
+            if (handle.address() == 0) throw new IOException("cannot parse " + names);
         }
 
         /** NaN outside the files. */

@@ -21,6 +21,9 @@ impl<T: Clone> Timeline<T> {
         while self.at + 1 < self.spans.len() && self.end(self.at) <= date { self.at += 1; }
     }
 
+    /// Where the next search starts, as an index of [`Self::spans`].
+    pub(crate) fn place(&self) -> usize { self.at }
+
     /// The value at a date.
     pub fn get(&mut self, date: Epoch) -> &T { self.locate(date); &self.spans[self.at].1 }
 

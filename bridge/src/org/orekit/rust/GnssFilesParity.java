@@ -1126,10 +1126,14 @@ public final class GnssFilesParity {
     static final List<String> REFUSED = List.of("two types with the same name", "a block name with special characters", "more directions than such a file can have", "fewer than four days");
 
     /** There are problems in those files that are not read strictly, and only there. */
+    static final Set<String> REMARKS = Set.of("a line that is not one of a day, and does not count", "a number that is not finite", "a second line for a date, which cannot be read");
+
     static void problems(RustReading how, boolean strict, long lines) {
         List<RustReading.Problem> found = how.problems();
         // the strict way reads these, which Orekit cannot
-        if (found.stream().noneMatch(p -> p.what().endsWith("a gzip file in a .Z file"))) check("problems of a file that is " + (strict ? "" : "not ") + "read strictly, " + found, !strict, !found.isEmpty());
+        if (found.stream().noneMatch(p -> p.what().endsWith("a gzip file in a .Z file"))) check("problems of a file that is " + (strict ? "" : "not ") + "read strictly, " + found, !strict,
+            // the strict way passes over some as well, without a word
+            strict ? !REMARKS.containsAll(found.stream().map(RustReading.Problem::what).toList()) : !found.isEmpty());
         found.stream().map(RustReading.Problem::what).distinct().map(p -> p.replaceFirst("(?s)^(/.*?|\\S+\\.\\S+): ", "").replaceFirst("(?s)(cannot read|are not separated).*", "$1 ...")).forEach(p -> problems.merge(p, 1, Integer::sum));
         if (found.stream().anyMatch(p -> p.line() > lines)) fail("a problem beyond the last line: " + found);
     }

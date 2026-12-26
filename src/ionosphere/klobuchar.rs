@@ -1,10 +1,12 @@
 //! The model broadcast by GPS satellites.
-use super::{fields, number, Path};
+use super::{fields, Path};
 use crate::ellipsoid::Geodetic;
 use crate::frames::dual::Timed;
+use crate::gnss::{header::as_java, Lines};
 use crate::lof::Number;
 use crate::math::fast::{atan2, cos, powi, sin_cos, TWO_PI};
 use crate::math::gradient::{Gradient, Real};
+use crate::reading::Reading;
 use crate::time::{Epoch, Scale, TimeOffset};
 use std::f64::consts::PI;
 
@@ -16,12 +18,16 @@ pub struct Klobuchar { pub alpha: [f64; 4], pub beta: [f64; 4] }
 impl Klobuchar {
     /// Reads the coefficients from the header of a navigation file (lines ION ALPHA and ION BETA). The error is the
     /// number of the line that cannot be used, or 0 if one is missing.
-    pub fn parse(text: &str) -> Result<Self, usize> {
+    pub fn parse(text: &str) -> Result<Self, usize> { Self::read(text, &mut Reading::strict()) }
+
+    /// Reads the coefficients strictly or like Orekit, which also takes numbers that are not finite.
+    pub fn read(text: &str, how: &mut Reading) -> Result<Self, usize> {
         let (mut alpha, mut beta) = (None, None);
-        for (i, line) in text.lines().map(str::trim).enumerate() {
-            let read = || {
-                let mut f = fields(line).map(|f| number(&f.replace('D', "E")));
-                Some([f.next()??, f.next()??, f.next()??, f.next()??])
+        for (i, line) in Lines(text).map(|l| l.trim_matches(|c| c <= ' ')).enumerate() {
+            let mut read = || {
+                let mut f = fields(line);
+                let mut next = || how.finite(i + 1, as_java(&f.next()?.replace('D', "E")));
+                Some([next()?, next()?, next()?, next()?])
             };
             if line.ends_with("ALPHA") { alpha = Some(read().ok_or(i + 1)?); }
             if line.ends_with("BETA") { beta = Some(read().ok_or(i + 1)?); }

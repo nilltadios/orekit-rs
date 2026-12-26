@@ -1,6 +1,7 @@
 //! Solar and geomagnetic activity of the coming years, as NASA's Marshall Space Flight Center predicts it month by month.
 use super::dtm2000;
 use super::weather::Activity;
+use crate::gnss::Lines;
 use crate::math::fast::asinh;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 
@@ -48,7 +49,7 @@ impl Forecast {
     pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
         let k = self.strength as usize;
         let mut file = None;
-        for (i, line) in text.lines().enumerate() {
+        for (i, line) in Lines(text).enumerate() {
             let line = line.trim_matches(|c| c <= ' ');
             if line.is_empty() { continue; }
             let Some((year, month, values)) = read(line) else {

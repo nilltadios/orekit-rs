@@ -13,6 +13,7 @@ use crate::math::lanes::Lanes;
 use crate::math::{fast, Convention, Rotation, Vector3};
 use crate::orbits::{convert_anomaly, propagate_kepler, Anomaly, Elements, Keplerian};
 use crate::propagation::{propagate, propagate_watching, Failure, Forces, Gravity, GravityFile, GravityFormat, GravityWork, Maneuvers, Parameter, Steps, Sunlight, Variables};
+use crate::reading::Reading;
 use crate::sp3::{Sp3, Sp3State};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use crate::tle::{propagate_grid, Sgp4, Tle};
@@ -581,18 +582,18 @@ pub unsafe extern "C" fn orekit_rs_kepler_propagate(mu: f64, n: usize, elements:
     propagate_kepler(&orbits, mu, dates, unsafe { slice::from_raw_parts_mut(out, n * m) }, threads.max(1) as usize);
 }
 
-fn gravity_file(format: i32, text: &[u8], degree: usize, order: usize) -> Result<GravityFile, String> {
-    let formats = [GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
-    if format == 0 { return GravityFile::parse(text, degree, order); }
-    formats.get(format as usize - 1).ok_or("unknown format".into()).and_then(|f| GravityFile::parse_as(*f, text, degree, order))
+fn gravity_file(format: i32, text: &[u8], degree: usize, order: usize, options: i32, how: Option<&mut Reading>) -> Result<GravityFile, String> {
+    let formats = [GravityFormat::Icgem, GravityFormat::Shm, GravityFormat::Grgs, GravityFormat::Egm, GravityFormat::EgmWgs84, GravityFormat::Sha];
+    let read = if options & 2 != 0 { GravityFile::read_plain } else { GravityFile::read };
+    read(*formats.get(format as usize).ok_or("unknown format")?, text, degree, order, options & 1 != 0, how.unwrap_or(&mut Reading::strict()))
 }
 
-/// Reads a gravity field file, `format` as below, to keep its coefficients without normalization and how they change with time. Null after an error, which is copied to `message`.
+/// Reads a gravity field file, `format`, `options` and `how` as below, to keep its coefficients without normalization and how they change with time. Null after an error, which is copied to `message`.
 /// # Safety
 /// `text` must point to `len` bytes and `message` to `room`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_varying_gravity_new(format: i32, text: *const u8, len: usize, degree: usize, order: usize, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Arc<GravityFile> {
-    match gravity_file(format, unsafe { slice::from_raw_parts(text, len) }, degree, order).and_then(GravityFile::plain) {
+pub unsafe extern "C" fn orekit_rs_varying_gravity_new(format: i32, text: *const u8, len: usize, degree: usize, order: usize, message: *mut u8, room: usize, message_len: &mut usize, options: i32, how: Option<&mut Reading>) -> *mut Arc<GravityFile> {
+    match gravity_file(format, unsafe { slice::from_raw_parts(text, len) }, degree, order, options | 2, how) {
         Ok(file) => Box::into_raw(Box::new(Arc::new(file))),
         Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); std::ptr::null_mut() }
     }
@@ -604,18 +605,18 @@ pub unsafe extern "C" fn orekit_rs_varying_gravity_new(format: i32, text: *const
 pub unsafe extern "C" fn orekit_rs_varying_gravity_free(file: *mut Arc<GravityFile>) { drop(unsafe { Box::from_raw(file) }); }
 
 /// Reads a gravity field file; `format` is 0: ICGEM, 1: SHM, 2: GRGS, 3: EGM, 4: EGM with the constants of WGS 84, 5: SHA. `size` holds the wanted degree and order and gets those found; `constants` gets
-/// the reference radius and mu; `cs` gets (C, S) at `date`, by order and then degree from max(2, order), and must have
+/// the reference radius and mu; of the bits of `options` the first one lets coefficients be zero that the file does not have, which are an error without it, and the second one gives them without normalization; the file is read as `how` says if that is not null; `cs` gets (C, S) at `date`, by order and then degree from max(2, order), and must have
 /// room for the wanted size. Returns 0, or 1 after an error, which is copied to `message`.
 /// # Safety
 /// `text` must point to `len` bytes, `message` to `room`, `size` to 2 integers, `constants` to 2 doubles and `cs` to
 /// `2 * (degree + 1) * (order + 1)` doubles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_gravity_read(format: i32, text: *const u8, len: usize, date: &Epoch, size: *mut i64, constants: *mut f64, cs: *mut f64,
-        message: *mut u8, room: usize, message_len: &mut usize) -> i32 {
+        message: *mut u8, room: usize, message_len: &mut usize, options: i32, how: Option<&mut Reading>) -> i32 {
     let (text, size, constants) = unsafe { (slice::from_raw_parts(text, len), slice::from_raw_parts_mut(size, 2), slice::from_raw_parts_mut(constants, 2)) };
     let cs = unsafe { slice::from_raw_parts_mut(cs, 2 * (size[0] as usize + 1) * (size[1] as usize + 1)) };
     let (degree, order) = (size[0] as usize, size[1] as usize);
-    let (file, at) = match gravity_file(format, text, degree, order).and_then(|f| { let at = f.at(*date)?; Ok((f, at)) }) {
+    let (file, at) = match gravity_file(format, text, degree, order, options, how).and_then(|f| { let at = f.at(*date)?; Ok((f, at)) }) {
         Ok(read) => read,
         Err(e) => { *message_len = unsafe { ephemeris::copy_text(&e, message, room) }.min(room); return 1; }
     };
@@ -630,9 +631,9 @@ pub unsafe extern "C" fn orekit_rs_gravity_read(format: i32, text: *const u8, le
 /// # Safety
 /// `text` must point to `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_weather_new(ctx: &Context, text: *const u8, len: usize) -> *mut SpaceWeather {
+pub unsafe extern "C" fn orekit_rs_weather_new(ctx: &Context, text: *const u8, len: usize, how: Option<&mut Reading>) -> *mut SpaceWeather {
     let text = String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) });
-    SpaceWeather::parse(&text, &ctx.earth.utc).map_or(std::ptr::null_mut(), |w| Box::into_raw(Box::new(w)))
+    SpaceWeather::read(&text, &ctx.earth.utc, how.unwrap_or(&mut Reading::strict())).map_or(std::ptr::null_mut(), |w| Box::into_raw(Box::new(w)))
 }
 
 /// # Safety

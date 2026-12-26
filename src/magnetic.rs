@@ -5,6 +5,7 @@ use crate::frames::{Chain, FullTransform, StaticTransform};
 use crate::math::fast::{asin, atan2, cos, hypot, sin, sin_cos};
 use crate::math::second::Second;
 use crate::math::{Rotation, Vector3};
+use crate::reading::Reading;
 
 /// Spherical harmonics in Schmidt's normalization (nT), for one year.
 #[derive(Clone, Debug)]
@@ -42,37 +43,78 @@ pub struct MagneticModels { models: Vec<Model> }
 
 const fn index(n: usize, m: usize) -> usize { n * (n + 1) / 2 + m - 1 }
 
+/// How many terms a model of this degree has.
+const fn terms(degree: usize) -> usize { degree * (degree + 3) / 2 }
+
 impl MagneticModels {
     /// Reads WMM.COF or IGRF.COF, or a WMM file in its original format.
-    pub fn parse(text: &str) -> Option<Self> {
-        let mut lines = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|l| !l.is_empty()).peekable();
+    pub fn parse(text: &str) -> Option<Self> { Self::read(text, &mut Reading::strict()) }
+
+    /// Reads a file strictly or like Orekit, which takes the words of a file one after the other, whatever they are: where a number should be and is none, the last number before it counts, terms that
+    /// are missing are zero, and a term with an order above its degree is another one. `None` also for files that Orekit never finishes, because they end within a model.
+    pub fn read(text: &str, how: &mut Reading) -> Option<Self> {
+        let mut words = Words { rest: text, line: 1, slashes: false, number: 0.0, last: 1, ended: false };
         let mut models: Vec<Model> = Vec::new();
-        while let Some(head) = lines.next() {
-            let number = |i: usize| -> Option<f64> { head.get(i)?.parse().ok().filter(|v: &f64| v.is_finite()) };
-            let original = number(0).is_some();
-            let (epoch, degree, secular_degree, from, to, width) = if original {
-                let mut date = head.get(2)?.split('/').map(|s| s.parse::<u32>().ok());
-                let (month, day, year) = (date.next()??, date.next()??, date.next()??);
-                if head.len() != 3 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || year > 9999 { return None; }
-                (number(0)?, 12, 12, decimal_year(day, month, year), number(0)? + 5.0, 6)
-            } else {
+        // no more terms than the lines can give, or many times what any model has, so that a number cannot ask for all memory
+        let mut room = text.len() + 1_000_000;
+        while let Some(word) = words.next() {
+            let line = words.last;
+            let whole = |x: f64| x as i32;
+            let (epoch, degree, secular_degree, from, to);
+            if word == Word::Name {
                 // a name, the year, three degrees, the first and last years, the range of altitudes, the name again and a number
-                (number(1)?, head.get(2)?.parse().ok()?, head.get(3)?.parse().ok()?, number(5)?, number(6)?, 8)
-            };
-            // no more than a few times what any model has
-            if !(1..=200).contains(&degree) || secular_degree > degree { return None; }
-            let mut terms = Vec::with_capacity(index(degree, degree) + 1);
-            for (n, m) in (1..=degree).flat_map(|n| (0..=n).map(move |m| (n, m))) {
-                let line = lines.next()?;
-                if line.len() != width || line[0].parse() != Ok(n) || line[1].parse() != Ok(m) { return None; }
-                let mut v = [0.0; 4];
-                for (v, s) in v.iter_mut().zip(&line[2..]) { *v = s.parse().ok().filter(|v: &f64| v.is_finite())?; }
-                // changes beyond their degree do not count
-                if n > secular_degree { (v[2], v[3]) = (0.0, 0.0); }
-                terms.push(v);
+                epoch = words.number(how)?;
+                (degree, secular_degree) = (whole(words.number(how)?), whole(words.number(how)?));
+                words.next();
+                (from, to) = (words.number(how)?, words.number(how)?);
+                words.number(how)?;
+                words.number(how)?;
+                words.skip(how)?;
+            } else {
+                if word != Word::Number { how.at_line(line, "something that is not a number, for which the last one before it counts").ok()?; }
+                epoch = words.number;
+                words.slashes = true;
+                if words.next() != Some(Word::Name) { how.at_line(line, "a model without a name").ok()?; }
+                let (month, day, year) = (whole(words.number(how)?), whole(words.number(how)?), whole(words.number(how)?));
+                if !(1..=12).contains(&month) { return None; }
+                if !(1..=31).contains(&day) || !(0..=9999).contains(&year) { how.at_line(line, "a date that is not one").ok()?; }
+                (degree, secular_degree, from, to) = (12, 12, year_with_decimals(day, month, year), epoch + 5.0);
             }
-            if original { while lines.next_if(|l| l.iter().all(|s| s.bytes().all(|c| c == b'9'))).is_some() {} }
-            models.push(Model { epoch, from, to, degree, secular_degree, terms });
+            if words.last != line { how.at_line(line, "a model whose first line ends too early").ok()?; }
+            if !(1..=200).contains(&degree) || !(0..=degree).contains(&secular_degree) { how.at_line(line, "a degree that no model has").ok()?; }
+            let size = usize::try_from(degree).ok().filter(|&n| n < 10_000).map(|n| terms(n) + 1)?;
+            room = room.checked_sub(size)?;
+            let changing = usize::try_from(secular_degree.wrapping_add(1).wrapping_mul(secular_degree.wrapping_add(2)) / 2).ok().filter(|_| secular_degree.unsigned_abs() < 10_000)?;
+            let mut found = vec![[0.0; 4]; size];
+            // the term that has to be next
+            let mut next = (1, 0);
+            loop {
+                let here = (words.number(how)?, words.last);
+                // the last number of the file stands for all of a term from now on
+                let over = words.ended;
+                let (n, m) = (whole(here.0), whole(words.number(how)?));
+                let v = [words.number(how)?, words.number(how)?, words.number(how)?, words.number(how)?];
+                let done = (n, m) == (degree, degree);
+                // Orekit goes on for ever
+                if over && !done { return None; }
+                if (n, m) != next { how.at_line(here.1, "a term that is not the next one").ok()?; }
+                next = if m < n { (n, m.wrapping_add(1)) } else { (n.wrapping_add(1), 0) };
+                let i = usize::try_from(n.wrapping_mul(n.wrapping_add(1)).wrapping_div(2).wrapping_add(m)).ok()?;
+                let term = found.get_mut(i)?;
+                term[..2].copy_from_slice(&v[..2]);
+                // changes beyond their degree do not count
+                if n <= secular_degree && m <= secular_degree {
+                    if i >= changing { return None; }
+                    term[2..].copy_from_slice(&v[2..]);
+                }
+                if word == Word::Name { words.skip(how)?; }
+                if words.last != here.1 && !words.ended { how.at_line(here.1, "a line that ends too early").ok()?; }
+                if done { break; }
+            }
+            // two lines full of nines
+            if word != Word::Name { for _ in 0..2 { if words.next().is_some_and(|w| w != Word::Number || words.number < 1e40) { how.at_line(words.last, "a word that is lost after a model").ok()?; } } }
+            found.remove(0);
+            models.push(Model { epoch, from, to, degree: degree as usize, secular_degree: secular_degree.max(0) as usize, terms: found });
         }
         // of several models for one year the last counts
         models.reverse();
@@ -87,37 +129,138 @@ impl MagneticModels {
         let key = (year * 100.0) as i32;
         let next = self.models.partition_point(|m| m.key() <= key);
         let model = &self.models[next.checked_sub(1)?];
-        if model.epoch >= year || year.is_nan() { return Some(Field::new(model.degree, |i| [model.terms[i][0], model.terms[i][1]])); }
+        if model.epoch >= year || year.is_nan() { return Field::new(model.degree, |i| [model.terms[i][0], model.terms[i][1]]); }
         if year < model.from || year > model.to { return None; }
         if model.secular_degree > 0 {
             let dt = year - model.epoch;
-            return Some(Field::new(model.degree, |i| { let [g, h, dg, dh] = model.terms[i]; [g + dt * dg, h + dt * dh] }));
+            let changing = terms(model.secular_degree);
+            return Field::new(model.degree, |i| { let [g, h, dg, dh] = model.terms[i]; if i < changing { [g + dt * dg, h + dt * dh] } else { [g, h] } });
         }
         let other = self.models.get(next)?;
         let factor = (year - model.epoch) / (other.epoch - model.epoch);
         // terms that only one model has count as 0 in the other
         let term = |m: &Model, i: usize| m.terms.get(i).map_or([0.0; 2], |t| [t[0], t[1]]);
-        Some(Field::new(model.degree.max(other.degree), |i| {
+        Field::new(model.degree.max(other.degree), |i| {
             let (a, b) = (term(model, i), term(other, i));
             [a[0] + factor * (b[0] - a[0]), a[1] + factor * (b[1] - a[1])]
-        }))
+        })
     }
 }
 
-impl Model { fn key(&self) -> i32 { (self.epoch * 100.0 + 0.5).floor() as i32 } }
+impl Model { fn key(&self) -> i32 { (self.epoch * 100.0 + 0.5).floor() as i64 as i32 } }
 
-/// Year with decimals.
-pub fn decimal_year(day: u32, month: u32, year: u32) -> f64 {
-    const BEFORE: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-    let leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) as u32;
-    let in_year = BEFORE[month as usize - 1] + (day - 1) + if month > 2 { leap } else { 0 };
+/// The words of a file, as Java's `StreamTokenizer` finds them.
+struct Words<'a> {
+    rest: &'a str,
+    /// Lines are counted from 1.
+    line: usize,
+    /// Whether slashes are blanks; they start comments before.
+    slashes: bool,
+    /// The last number.
+    number: f64,
+    /// The line of the last word.
+    last: usize,
+    /// Whether a word was wanted after the last one.
+    ended: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Word { Number, Name, Other }
+
+impl Words<'_> {
+    fn advance(&mut self, n: usize) {
+        let (passed, rest) = self.rest.split_at(n);
+        self.line += passed.bytes().filter(|&b| b == b'\n').count() + passed.bytes().enumerate().filter(|&(i, b)| b == b'\r' && self.rest.as_bytes().get(i + 1) != Some(&b'\n')).count();
+        self.rest = rest;
+    }
+
+    fn next(&mut self) -> Option<Word> {
+        let blank = |c: char| c <= ' ' || c == '/' && self.slashes;
+        self.advance(self.rest.find(|c| !blank(c)).unwrap_or(self.rest.len()));
+        let line_ends = |s: &str| s.find(['\n', '\r']).unwrap_or(s.len());
+        let Some(first) = self.rest.chars().next() else { self.ended = true; return None };
+        self.last = self.line;
+        let digits = self.rest.strip_prefix('-').unwrap_or(self.rest);
+        if digits.starts_with(|c: char| c == '.' || c.is_ascii_digit()) {
+            let (mut value, mut power, mut point, mut n) = (0.0, 0, false, self.rest.len() - digits.len());
+            for b in digits.bytes() {
+                match b {
+                    b'.' if !point => point = true,
+                    b'0'..=b'9' => { value = value * 10.0 + f64::from(b - b'0'); power += point as i32; }
+                    _ => break,
+                }
+                n += 1;
+            }
+            if power > 0 { value /= (1..power).fold(10.0, |d, _| d * 10.0); }
+            self.number = if first == '-' { -value } else { value };
+            self.advance(n);
+            return Some(Word::Number);
+        }
+        let letter = |c: char| c.is_ascii_alphabetic() || c >= '\u{a0}';
+        match first {
+            '/' => { self.advance(line_ends(self.rest)); return self.next_line(); }
+            '"' | '\'' => {
+                let mut escaped = false;
+                let end = self.rest[1..].find(|c| { let end = matches!(c, '\n' | '\r') && !escaped || c == first && !escaped; escaped = c == '\\' && !escaped; end });
+                let n = end.map_or(self.rest.len(), |i| 1 + i + usize::from(self.rest[1 + i..].starts_with(first)));
+                self.advance(n);
+                return Some(Word::Other);
+            }
+            _ => {}
+        }
+        if letter(first) {
+            self.advance(self.rest.find(|c: char| !letter(c) && !c.is_ascii_digit() && c != '.' && c != '-').unwrap_or(self.rest.len()));
+            Some(Word::Name)
+        } else {
+            self.advance(first.len_utf8());
+            Some(Word::Other)
+        }
+    }
+
+    /// The next word after a comment.
+    fn next_line(&mut self) -> Option<Word> {
+        // many comments in a row must not fill the stack
+        while !self.slashes {
+            let start = self.rest.trim_start_matches(|c| c <= ' ');
+            if !start.starts_with('/') { break; }
+            let comment = self.rest.len() - start.len() + start.find(['\n', '\r']).unwrap_or(start.len());
+            self.advance(comment);
+        }
+        self.next()
+    }
+
+    /// The next word as a number: the last one before it if it is none.
+    fn number(&mut self, how: &mut Reading) -> Option<f64> {
+        if self.next() != Some(Word::Number) { how.at_line(self.last, "something that is not a number, for which the last one before it counts").ok()?; }
+        Some(self.number)
+    }
+
+    /// Passes the name of a model and a number.
+    fn skip(&mut self, how: &mut Reading) -> Option<()> {
+        let two = [self.next(), self.next()];
+        if two != [Some(Word::Name), Some(Word::Number)] { how.at_line(self.last, "a line without the name of its model and a number after it").ok()?; }
+        Some(())
+    }
+}
+
+/// See [`decimal_year`]; days may be beyond the month.
+fn year_with_decimals(day: i32, month: i32, year: i32) -> f64 {
+    let leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) as i32;
+    let in_year = BEFORE[month as usize - 1].wrapping_add(day.wrapping_sub(1)).wrapping_add(if month > 2 { leap } else { 0 });
     year as f64 + in_year as f64 / (365.0 + leap as f64)
 }
 
+/// Days of a year before each month.
+const BEFORE: [i32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+
+/// Year with decimals.
+pub fn decimal_year(day: u32, month: u32, year: u32) -> f64 { year_with_decimals(day as i32, month as i32, year as i32) }
+
 impl Field {
     /// `gh(i)` gives the coefficients for each degree from 1 and order from 0.
-    fn new(degree: usize, gh: impl Fn(usize) -> [f64; 2]) -> Self {
-        let mut terms = vec![Term::default(); index(degree, degree) + 1];
+    fn new(degree: usize, gh: impl Fn(usize) -> [f64; 2]) -> Option<Self> {
+        if degree == 0 { return None; }
+        let mut terms = vec![Term::default(); terms(degree)];
         let mut zonal = 1.0;
         for n in 1..=degree {
             zonal = zonal * (2 * n - 1) as f64 / n as f64;
@@ -130,7 +273,7 @@ impl Field {
                 terms[i] = Term { g, h, norm, k };
             }
         }
-        Self { degree, terms }
+        Some(Self { degree, terms })
     }
 
     /// The field at a point, given above the WGS84 ellipsoid.

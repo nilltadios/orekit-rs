@@ -156,6 +156,49 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | no files at all | gives an Earth without orientation: the pole does not move, and UT1 is UTC |
 | | *Both ways:* one to three days | has them, but fails for every date between them |
 | EOP from SINEX | no pole, length of day or UT1-UTC | takes 0 |
+| All in XML | *Both ways:* XML 1.1, which none of these formats uses | reads it |
+| Gravity, ICGEM | no line with the normalization, or one that says that there is none (no problem of the file) | reads it; the port does too, and `read_plain` gives the coefficients as they are |
+| Gravity, SHM | a second table | keeps the last one, with the reference date and the size of the drifts of the first one |
+| Gravity, SHA | an empty file, if missing coefficients are allowed | gives a field of zeros, whose radius and constant are not numbers |
+| Gravity, EGM | *Both ways:* a coefficient whose order is above its degree and within the wanted order | takes all memory |
+| All gravity fields | *Both ways:* a degree above 20,000 | reads them, if there is enough memory |
+| VMF1 and VMF3 | a second range | adds its lines to those of the first one |
+| | a range that no grid has | takes it |
+| | more lines than places in the grid | leaves out the last ones |
+| | numbers that are not finite | takes them |
+| | *Both ways:* a range without step, or with more lines than the file | never ends, or takes all memory |
+| GPT2, GPT2w, GPT3 | a first line that does not start with `%` | does not look at its first character |
+| | a column that is there twice | takes the last one, also where the numbers that follow belong to the first one |
+| | words in columns that are not used, numbers that are not finite | reads the line |
+| | a grid with a single longitude, also if one is not a number | takes it for all around the Earth |
+| | *Both ways:* a grid with a single latitude | fails for all places |
+| Klobuchar | numbers that are not finite | takes them |
+| IONEX | no end of the header | takes the header of the file before |
+| | a file that ends within a map, or without maps | gives the maps that are complete, if the count in the header fits |
+| | a map within a map | goes on with the first one |
+| | more values than places in the grid | leaves out the last ones |
+| | a range that no grid has | takes it; if rounding makes a line too few, there is one at 0 at the end |
+| | maps that are not in the order of their dates | gives values that depend on what was asked before; those of the port are the first answers after reading |
+| | a single map without a date | gives no map |
+| | numbers that are not finite | takes them |
+| Magnetic field | a word where a number should be, or a line that ends too early | takes the last number before it, and goes on with the next words, whatever they are |
+| | terms that are missing, or in another order | takes 0; takes a term with an order above its degree for another one |
+| | a degree that no model has, a date that is not one | takes them |
+| | *Both ways:* a file that ends within a model | never ends |
+| | *Both ways:* models with a million terms more than the file has bytes; a degree of 0 | makes room for them; fails for all places |
+| Solar indices for JB2008 | days further away than in any file, numbers that are not finite | takes them; next to the latter, answers for a date of the file depend on what was asked before, and those of the port are the first ones after reading |
+| | a second line for a date that cannot be read | does not look at it |
+| | *Both ways:* years beyond 1,000,000 | gives some date |
+| CSSI space weather | a second line for a date that cannot be read | does not look at it |
+| | lines of another length among those of the days, numbers that are not finite | skips them; takes them. Both also when reading strictly, but only then without a note |
+| | *Only like Orekit:* no line at which the daily or the monthly predictions begin | has no indices (`NullPointerException`); read strictly, the end of the file counts |
+| Marshall forecasts | nothing: what Orekit reads, the port reads too. For a single month Orekit has an exception, and the port no answer | |
+| Ocean loading (BLQ) | a place that cannot be read | loses the site |
+| | numbers without a site | loses them |
+| | a line with too few numbers | divides the digits of the last ones until there are enough |
+| | a latitude beyond a pole | takes the opposite side of the Earth |
+| | no site, numbers that are not finite | gives an empty list; takes them |
+| | *Both ways:* such a line of more than 1000 bytes | divides it, or takes very long |
 
 ## Checking
 

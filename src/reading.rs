@@ -61,6 +61,9 @@ impl Reading {
         if self.lenient { Ok(()) } else { Err(Noted) }
     }
 
+    /// Notes something that is no error for a strict reading either.
+    pub(crate) fn remark(&mut self, line: usize, what: impl Into<Cow<'static, str>>) { if self.lenient { self.problems.push(Problem { line: line as u32, what: what.into() }); } }
+
     /// Goes to a line, for [`Self::here`].
     pub(crate) fn at(&mut self, line: usize) { self.line = line as u32; }
 
@@ -79,6 +82,16 @@ impl Reading {
     /// Like [`Self::note`], for readers whose errors are texts.
     pub(crate) fn must(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), String> {
         self.note(line as u32, what).map_err(|_| self.problems.last().map_or(String::new(), Problem::to_string))
+    }
+
+    /// Like [`Self::note`], for readers whose errors are the numbers of lines.
+    pub(crate) fn at_line(&mut self, line: usize, what: impl Into<Cow<'static, str>>) -> Result<(), usize> { self.note(line as u32, what).map_err(|_| line) }
+
+    /// A number of a line; `None` if there is none, or if it is not finite and the reading is strict.
+    pub(crate) fn finite(&mut self, line: usize, number: Option<f64>) -> Option<f64> {
+        let number = number?;
+        if !number.is_finite() { self.note(line as u32, "a number that is not finite").ok()?; }
+        Some(number)
     }
 
     /// An error of Java and not of Orekit, which ends a search for files.

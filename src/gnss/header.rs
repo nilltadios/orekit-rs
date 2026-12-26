@@ -139,7 +139,7 @@ impl<'a> Row<'a> {
     }
 }
 
-pub(super) fn plain(raw: &str) -> Cow<'_, str> {
+pub(crate) fn plain(raw: &str) -> Cow<'_, str> {
     if raw.is_ascii() { return raw.into(); }
     raw.chars().flat_map(|c| std::iter::repeat_n(if c.is_ascii() { c } else { '?' }, c.len_utf16())).collect::<String>().into()
 }

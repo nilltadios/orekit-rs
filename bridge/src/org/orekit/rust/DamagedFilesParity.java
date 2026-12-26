@@ -260,13 +260,16 @@ public final class DamagedFilesParity {
         purposely("a name that is there twice or after the data", good, before("END_TIME", " START_TIME          2019 01 01 00 00 00.000000000000 000"), DamagedFilesParity::orbex);
         purposely("a name that is there twice or after the data", good, before("END_TIME", " START_TIME          2021 01 01 00 00 00.000000000000 000"), DamagedFilesParity::orbex);
         purposely("a name that is there twice or after the data", good, before("END_TIME", " END_TIME            2021 01 01 00 00 00.000000000000 000"), DamagedFilesParity::orbex);
+        purposely("a name that is there twice or after the data", good, first("^( START_TIME +.*) (\\S+) \\S+$", "$1             NaN 000\n START_TIME          2019 01 01 00 00 00.000000000000 000"), DamagedFilesParity::orbex);
+        purposely("a name that is there twice or after the data", good, first("^( END_TIME +.*) (\\S+) \\S+$", "$1 $2 000\n$1             NaN 000"), DamagedFilesParity::orbex);
+        purposely("a name that is there twice or after the data", good, first("^( DESCRIPTION +)(.*)$", "$1$2\n$1other words"), DamagedFilesParity::orbex);
         purposely("not the first lines of an ORBEX file", good, first("^%=.*$", ""), DamagedFilesParity::orbex);
         purposely("not the first lines of an ORBEX file", () -> "%=ORBEX 1.0\n*\n", text -> text, DamagedFilesParity::orbex);
         reportPurposes();
         GnssFilesParity.likeOrekit = false;
     }
 
-    static void gnss(Predicate<String> wanted, int rounds) throws IOException {
+    static void gnss(Predicate<String> wanted, int rounds) throws Exception {
         GnssFilesParity.likeOrekit = true;
         if (wanted.test("observations")) {
             var kind = new GnssFilesParity.Kind<RinexObservation>(RustGnssFiles.Kind.OBSERVATIONS, GnssFilesParity.Observations::java, GnssFilesParity.Observations::compare);
@@ -300,9 +303,13 @@ public final class DamagedFilesParity {
         for (var format : RustEarthFrames.EopFormat.values()) if (wanted.test(format.name())) DamagedEarth.orientation(format, rounds);
         for (var format : RustDates.LeapFormat.values()) if (wanted.test("LEAPS_" + format.name())) DamagedEarth.leaps(format, rounds);
         if (wanted.test("purposely")) DamagedEarth.onPurpose();
+        for (var format : RustGravity.Format.values()) if (wanted.test("GRAVITY_" + format.name())) DamagedModels.gravity(format, rounds);
+        if (wanted.test("purposely")) DamagedModels.onPurpose();
+        DamagedEnvironment.all(wanted, rounds);
         if (wanted.test("places")) places(rounds / 8);
         if (wanted.test("earth")) DamagedEarth.places(rounds / 4);
         if (wanted.test("arrays")) { run("array files", rounds, () -> damagedArrays(randomArrays()), DamagedFilesParity::keepBytes, DamagedFilesParity::arrays); arraysOnPurpose(); }
+        if (wanted.test("compressed")) compressedOnPurpose();
         if (wanted.test("almanacs")) for (var format : List.of(RustGnss.Format.YUMA, RustGnss.Format.SEM)) {
             boolean sem = format == RustGnss.Format.SEM;
             List<String> files = new ArrayList<>();
@@ -476,6 +483,30 @@ public final class DamagedFilesParity {
             if (GnssFilesParity.differ > before && KEEP != null) Files.move(root, Path.of(KEEP, name.replace(' ', '-') + ".files")); else DataParity.clear(root);
             return outcome;
         } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    /** Files of {@code compress} with codes of more bits than it makes, and without block mode although they use it. */
+    static void compressedOnPurpose() throws IOException {
+        GnssFilesParity.likeOrekit = true;
+        GnssFilesParity.R = R;
+        Path root = Path.of("target/damaged-places/compressed" + ProcessHandle.current().pid()).toAbsolutePath();
+        Files.createDirectories(root);
+        int read = 0;
+        for (int i = 0; i < 30; i++) {
+            byte[] content = new byte[i < 2 ? 500_000 : R.nextInt(3000, 30_000)];
+            R.nextBytes(content);
+            byte[] packed = TimeFilesParity.compressed(content, i < 2 ? 17 + i : R.nextInt(9, 14), R, i < 2 ? 0 : 500);
+            if (i >= 2) packed[2] &= 0x7F;
+            Files.write(root.resolve("file.all.Z"), packed);
+            // without block mode many are damaged from the first reset on
+            if (found("compressed file " + i, List.of(root), ".all", true) == 1) read++; else if (i < 2) GnssFilesParity.fail("not read");
+        }
+        if (read < 4) GnssFilesParity.fail("only " + read + " are read");
+        purposes.add(GnssFilesParity.problems.toString());
+        GnssFilesParity.problems.clear();
+        DataParity.clear(root);
+        reportPurposes();
+        GnssFilesParity.likeOrekit = false;
     }
 
     static int found(String name, List<Path> places, String ending, boolean every) {

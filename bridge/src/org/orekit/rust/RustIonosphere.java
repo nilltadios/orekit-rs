@@ -16,12 +16,12 @@ public final class RustIonosphere {
     public enum Interpolation { NEAREST_MAP, SIMPLE_LINEAR, ROTATED_LINEAR }
     public enum Version { GALILEO, ITU }
 
-    private static final MethodHandle KLOBUCHAR_PARSE = Native.bind("orekit_rs_klobuchar_parse", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+    private static final MethodHandle KLOBUCHAR_PARSE = Native.bind("orekit_rs_klobuchar_parse", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle KLOBUCHAR = Native.bind("orekit_rs_klobuchar", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle KLOBUCHAR_PATH = Native.bind("orekit_rs_klobuchar_path", FunctionDescriptor.ofVoid(ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle IONEX_NEW = Native.bind("orekit_rs_ionex_new", FunctionDescriptor.of(ADDRESS));
     private static final MethodHandle IONEX_FREE = Native.bind("orekit_rs_ionex_free", FunctionDescriptor.ofVoid(ADDRESS));
-    private static final MethodHandle IONEX_ADD = Native.bind("orekit_rs_ionex_add", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle IONEX_ADD = Native.bind("orekit_rs_ionex_add", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle IONEX = Native.bind("orekit_rs_ionex",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
     private static final MethodHandle NEQUICK = Native.bind("orekit_rs_nequick_content", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_INT));
@@ -31,16 +31,18 @@ public final class RustIonosphere {
 
     private RustIonosphere() { }
 
-    private static void line(long line, Path file) throws IOException {
+    private static void line(long line, Object file) throws IOException {
         if (line != 0) throw new IOException(line < 0 ? file + " is incomplete" : "cannot parse line " + line + " of " + file);
     }
 
     /** The four alpha, then the four beta coefficients in a navigation file. */
-    public static double[] klobuchar(Path file) throws IOException {
-        byte[] text = Files.readAllBytes(file);
+    public static double[] klobuchar(Path file) throws IOException { return klobuchar(Files.readAllBytes(file), file.toString(), null); }
+
+    /** The same for a file read strictly, or as {@code how} says. */
+    public static double[] klobuchar(byte[] text, String file, RustReading how) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(JAVA_DOUBLE, 8);
-            line((long) KLOBUCHAR_PARSE.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, out), file);
+            line((long) KLOBUCHAR_PARSE.invokeExact(arena.allocateFrom(JAVA_BYTE, text), (long) text.length, out, RustReading.handle(how)), file);
             return out.toArray(JAVA_DOUBLE);
         } catch (IOException e) { throw e; } catch (Throwable t) { throw wrap(t); }
     }
@@ -90,13 +92,19 @@ public final class RustIonosphere {
     public static final class Maps implements AutoCloseable {
         final MemorySegment handle;
 
-        public Maps(RustContext context, Path... files) throws IOException {
+        public Maps(RustContext context, Path... files) throws IOException { this(context, null, texts(files)); }
+
+        private static byte[][] texts(Path... files) throws IOException {
+            byte[][] texts = new byte[files.length][];
+            for (int i = 0; i < files.length; i++) texts[i] = Files.readAllBytes(files[i]);
+            return texts;
+        }
+
+        /** Files read strictly, or as {@code how} says. */
+        public Maps(RustContext context, RustReading how, byte[]... files) throws IOException {
             try { handle = (MemorySegment) IONEX_NEW.invokeExact(); } catch (Throwable t) { throw wrap(t); }
             try (Arena arena = Arena.ofConfined()) {
-                for (Path file : files) {
-                    byte[] text = Files.readAllBytes(file);
-                    line((long) IONEX_ADD.invokeExact(context.handle, handle, arena.allocateFrom(JAVA_BYTE, text), (long) text.length), file);
-                }
+                for (int i = 0; i < files.length; i++) line((long) IONEX_ADD.invokeExact(context.handle, handle, arena.allocateFrom(JAVA_BYTE, files[i]), (long) files[i].length, RustReading.handle(how)), "file " + (i + 1));
             } catch (IOException e) { close(); throw e; } catch (Throwable t) { throw wrap(t); }
         }
 

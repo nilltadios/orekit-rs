@@ -1,5 +1,5 @@
 //! The same delays with derivatives, rounded as Orekit does with numbers that carry them.
-use super::ionex::{File, TURN};
+use super::ionex::{File, Map, TURN};
 use super::vtec::{RADIUS, SIZE};
 use super::{slant, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
@@ -174,7 +174,7 @@ impl File {
         let (latitude, longitude) = (normalize_angle(latitude, FRAC_PI_2), normalize_angle(longitude, 0.0));
         let maps = [&self.maps[before], &self.maps[before + 1]];
         let dt = maps.map(|m| date.since(m.date));
-        let at = |i: usize, longitude: G| self.interpolate_with_derivatives(&maps[i].content, latitude, longitude);
+        let at = |i: usize, longitude: G| self.interpolate_with_derivatives(maps[i], latitude, longitude);
         let linear = |c: [G; 2]| (c[1] * dt[0] - c[0] * dt[1]) / number(dt[0] - dt[1]);
         match how {
             Interpolation::Nearest => at(if dt[0].abs() <= dt[1].abs() { 0 } else { 1 }, longitude),
@@ -183,8 +183,8 @@ impl File {
         }
     }
 
-    fn interpolate_with_derivatives(&self, content: &[f64], x: G, y: G) -> G {
-        let ([x0, x1, y0, y1], [z00, z01, z10, z11]) = self.around(content, x.v, y.v);
+    fn interpolate_with_derivatives(&self, map: &Map, x: G, y: G) -> G {
+        let ([x0, x1, y0, y1], [z00, z01, z10, z11]) = self.around(map, x.v, y.v);
         let (dx0, dx1, dy0, dy1) = (x - number(x0), x - number(x1), y - number(y0), y - number(y1));
         ((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))
     }

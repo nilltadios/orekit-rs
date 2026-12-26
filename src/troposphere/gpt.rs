@@ -1,8 +1,10 @@
 //! Global pressure and temperature: GPT, and GPT2, GPT2w and GPT3 with their grids.
 use super::tables::PRESSURE_TEMPERATURE;
-use super::{bilinear, fields, legendre, number, over, Weather};
+use super::{bilinear, fields, legendre, over, Weather};
 use crate::ellipsoid::Geodetic;
+use crate::gnss::{header::as_java, Lines};
 use crate::math::fast::{cos, exp, normalize_angle, pow, rint, sin, sin_cos, to_radians, TWO_PI};
+use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_YEAR};
 use std::f64::consts::PI;
 
@@ -83,13 +85,14 @@ impl Axis {
     /// 1 milliarcsecond.
     const TOLERANCE: f64 = PI / 180.0 / 3.6e6;
 
+    /// With an infinite step for a single line, or lines that are not numbers.
     fn new(values: impl Iterator<Item = f64> + Clone) -> Option<Self> {
-        let min = values.clone().fold(f64::INFINITY, f64::min);
+        let min = values.clone().fold(f64::INFINITY, |a, b| if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) });
         let max = values.clone().fold(f64::NEG_INFINITY, f64::max);
         let step = values.clone().map(|v| v - min).filter(|&d| d > Self::TOLERANCE).fold(f64::INFINITY, f64::min);
-        let axis = Self { min, step, n: 1 + rint((max - min) / step).min(1e6) as usize };
-        let regular = |v: f64| (v - (min + axis.closest(v) as f64 * step)).abs() <= Self::TOLERANCE;
-        (step.is_finite() && values.clone().all(regular)).then_some(axis)
+        let axis = Self { min, step, n: 1 + (rint((max - min) / step) as usize).min(1_000_000) };
+        let irregular = |v: f64| (v - (min + axis.closest(v) as f64 * step)).abs() > Self::TOLERANCE;
+        (!values.clone().any(irregular)).then_some(axis)
     }
 
     fn closest(&self, v: f64) -> usize { rint((v - self.min) / self.step) as usize }
@@ -98,12 +101,20 @@ impl Axis {
 
 impl Gpt {
     /// Reads a grid. The error is the number of the line that cannot be used, or 0 if the grid is irregular or incomplete.
-    pub fn parse(text: &str, version: Seasonal) -> Result<Self, usize> {
-        let mut lines = text.lines().map(str::trim);
-        let columns = lines.next().and_then(|l| Columns::new(l, version)).ok_or(1usize)?;
+    pub fn parse(text: &str, version: Seasonal) -> Result<Self, usize> { Self::read(text, version, &mut Reading::strict()) }
+
+    /// Reads a grid strictly or like Orekit, which does not mind what the first line starts with, takes the last of several columns with the same name and numbers that are not finite, and does not look
+    /// at columns that this version does not have.
+    pub fn read(text: &str, version: Seasonal, how: &mut Reading) -> Result<Self, usize> {
+        let mut lines = Lines(text).map(|l| l.trim_matches(|c| c <= ' '));
+        let columns = lines.next().and_then(|l| Columns::new(l, version, how)).ok_or(1usize)?;
         let mut read = Vec::new();
-        for (i, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) { read.push(columns.node(line).ok_or(i + 2)?); }
-        Self::arrange(read, version).ok_or(0)
+        for (i, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) { read.push(columns.node(line, i + 2, how).ok_or(i + 2)?); }
+        let grid = Self::arrange(read, version).ok_or(0usize)?;
+        // Orekit has no answer for a grid with a single latitude
+        if grid.latitudes.n < 2 { return Err(0); }
+        if grid.longitudes.n < 2 { how.at_line(0, "a grid with a single longitude")?; }
+        Ok(grid)
     }
 
     fn arrange(read: Vec<Node>, version: Seasonal) -> Option<Self> {
@@ -129,7 +140,8 @@ impl Gpt {
     fn cell(&self, point: &Geodetic) -> Option<Cell<'_>> {
         let longitude = normalize_angle(point.longitude, self.nodes[0].longitude + PI);
         let south = self.latitudes.below(point.latitude).min((self.latitudes.n - 2) as f64);
-        let west = self.longitudes.below(longitude);
+        // a grid with a longitude that is not a number has a single one
+        let west = Some(self.longitudes.below(longitude)).filter(|w| !w.is_nan()).unwrap_or(0.0);
         if !(south >= 0.0 && west >= 0.0 && west < self.longitudes.n as f64) { return None; }
         let (south, west) = (south as usize, west as usize);
         let node = |i: usize, j: usize| &self.nodes[i * self.longitudes.n + j % self.longitudes.n];
@@ -239,22 +251,42 @@ impl Local {
 struct Columns { count: usize, latitude: usize, longitude: usize, undulation: usize, height: usize, models: Vec<usize> }
 
 impl Columns {
-    fn new(header: &str, version: Seasonal) -> Option<Self> {
-        let names: Vec<_> = fields(header.strip_prefix('%')?).collect();
-        let find = |labels: &[&str]| names.iter().position(|n| labels.contains(n));
-        let model = |labels: &&[&str]| find(labels).filter(|&i| names.get(i + 1..i + 5) == Some(&["A1", "B1", "A2", "B2"]));
-        let pair = |a, b| find(&[a]).filter(|i| names.get(i + 1) == Some(&b));
-        let (latitude, undulation) = (pair("lat", "lon")?, pair("undu", "Hs")?);
-        Some(Self {
-            count: names.len(), latitude, longitude: latitude + 1, undulation, height: undulation + 1,
-            models: LABELS[..version.count()].iter().map(model).collect::<Option<_>>()?,
-        })
+    fn new(header: &str, version: Seasonal, how: &mut Reading) -> Option<Self> {
+        let mut rest = header.chars();
+        if rest.next()? != '%' { how.at_line(1, "the first line does not start with %").ok()?; }
+        let names: Vec<_> = fields(rest.as_str()).collect();
+        let (mut latitude, mut longitude, mut undulation, mut height, mut models) = (None, None, None, None, vec![None; version.count()]);
+        // the name that has to be next
+        let mut next = Some("lat");
+        for (i, &name) in names.iter().enumerate() {
+            if next.is_some_and(|n| n != name) { return None; }
+            let model = LABELS[..version.count()].iter().position(|l| l.contains(&name));
+            let (place, after) = match name {
+                "lat" => (Some(&mut latitude), Some("lon")),
+                "lon" => (Some(&mut longitude), None),
+                "undu" => (Some(&mut undulation), Some("Hs")),
+                "Hs" => (Some(&mut height), None),
+                "A1" => (None, Some("B1")),
+                "B1" => (None, Some("A2")),
+                "A2" => (None, Some("B2")),
+                "B2" => (None, None),
+                // a name that is not known is left out
+                _ => (model.map(|k| &mut models[k]), model.map(|_| "A1").or(next)),
+            };
+            if place.is_some_and(|p| p.replace(i).is_some()) { how.at_line(1, "a column is there twice, and the last one counts").ok()?; }
+            next = after;
+        }
+        Some(Self { count: names.len(), latitude: latitude?, longitude: longitude?, undulation: undulation?, height: height?, models: models.into_iter().collect::<Option<_>>()? })
     }
 
-    fn node(&self, line: &str) -> Option<Node> {
-        let v = fields(line).map(number).collect::<Option<Vec<_>>>().filter(|v| v.len() == self.count)?;
+    fn node(&self, line: &str, n: usize, how: &mut Reading) -> Option<Node> {
+        let v: Vec<Option<f64>> = fields(line).map(as_java).collect();
+        if v.len() != self.count { return None; }
         let mut models = [[f64::NAN; 5]; LABELS.len()];
-        for (m, &i) in models.iter_mut().zip(&self.models) { m.copy_from_slice(&v[i..i + 5]); }
-        Some(Node { latitude: to_radians(v[self.latitude]), longitude: to_radians(v[self.longitude]), undulation: v[self.undulation], height: v[self.height], models })
+        for (m, &i) in models.iter_mut().zip(&self.models) { for (k, m) in m.iter_mut().enumerate() { *m = (*v.get(i + k)?)?; } }
+        let node = Node { latitude: to_radians(v[self.latitude]?), longitude: to_radians(v[self.longitude]?), undulation: v[self.undulation]?, height: v[self.height]?, models };
+        if v.iter().any(Option::is_none) { how.at_line(n, "a number that is not one, in a column that is not used").ok()?; }
+        how.finite(n, v.iter().flatten().copied().find(|x| !x.is_finite()).or(Some(0.0)))?;
+        Some(node)
     }
 }

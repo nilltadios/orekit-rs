@@ -5593,9 +5593,7 @@ try DamagedFiles $m '"START OF FREQ RMS" => draft.in_errors = true' '"START OF F
 m=src/gnss/observation.rs
 CASES="3000 - observations"
 try DamagedFiles $m "if self.done == 1 { self.open_epoch()?; }" "if self.done == self.expected { self.open_epoch()?; }"
-try DamagedFiles $m "self.filled = next;
-        if next < total" "self.filled = next.max(5);
-        if next < total"
+try DamagedFiles $m "self.file.values.resize(from + next - self.filled, f64::NAN);" "self.file.values.resize(from + next - self.filled, 0.0);"
 CASES="10 - purposely"
 try DamagedFiles $m "if (l.types.len() as i64) < n { return" "if (l.types.len() as i64) < n.max(1) { return"
 try DamagedFiles $m "(l.system, factor, l.scaled) = (letter(row.text(0, 1))?, row.integer(2, 4)?, row.integer(8, 2)?);" "(l.scaled, factor) = (row.integer(8, 2)?, row.integer(2, 4)?); letter(row.text(0, 1))?;"
@@ -5612,9 +5610,8 @@ CASES="10 - purposely"
 try DamagedFiles $m "let n = if self.twice { self.current.len() } else { 1 };" "let n = 1;"
 try DamagedFiles $m "if self.clock.is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }" "if self.clock.take().is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }"
 m=src/gnss/clock.rs
-CASES="10 - purposely"
-try DamagedFiles $m "self.lines[i as usize].date.chronological());" "self.lines[i as usize].date);"
 CASES="3000 - clocks"
+try DamagedFiles $m "self.lines[i as usize].date.chronological());" "self.lines[i as usize].date);"
 try DamagedFiles $m "n.saturating_sub(2)" "n.saturating_sub(1)"
 try DamagedFiles $m "(l.clock, l.date.chronological())" "(l.clock, l.date)"
 try DamagedFiles $m "self.all_references.between(start, end, std::mem::take(&mut self.references));" "if start < end { self.all_references.between(start, end, std::mem::take(&mut self.references)); }"
@@ -5647,12 +5644,12 @@ try DamagedFiles $m "Some(GnssDate::new(values[12]? as i32, limited_time(values[
 m=src/orbex.rs
 CASES="3000 - orbex"
 try DamagedFiles $m "if !digits { return self.lose(\"not a date\"); }" "if !digits { self.close()?; return self.lose(\"not a date\"); }"
-try DamagedFiles $m "if i < 2 { reader.lose(" "if i < 2 && !line.is_empty() { reader.lose("
-try DamagedFiles $m "Some(i) => self.file.description[i].1 = value," "Some(_) => {}"
+try DamagedFiles $m "_ if ended => Err(" "_ if ended => Ok(()), _ if false => Err("
 try DamagedFiles $m "old.replace(new).is_some()" "{ let had = old.is_some(); old.get_or_insert(new); had }"
 CASES="10 - purposely"
 try DamagedFiles $m "self.lose(\"a date by the day of the year\")?;" ""
 try DamagedFiles $m "new.chronological() >= d.chronological()" "new >= d"
+try DamagedFiles $m "Some(i) => self.file.description[i].1 = value," "Some(_) => {}"
 m=src/daf.rs
 CASES="3000 - arrays"
 try DamagedFiles $m "number.wrapping_add(1))" "number.max(1) + 1)"
@@ -5664,18 +5661,19 @@ try DamagedFiles $m "matches!((&filters[i - 1], filter), (Filter::Unix, Filter::
 try DamagedFiles $m "return used.map_err(|e| if let Stop::Place(why) = e { Stop::File(why) } else { e });" "return used;"
 try DamagedFiles $m "Some(why) if !self.used => Err(Stop::File(why))" "Some(why) => Err(Stop::File(why))"
 try DamagedFiles $m "Archive::like_java(archive)" "Archive::new(archive)"
+CASES="10 - purposely"
+try DamagedFiles $m "Err(why) => { days.truncate(start); last = Some(why.why()); }" "Err(why) => last = Some(why.why())"
 CASES="3000 - earth"
 try DamagedFiles $m "if versions.is_none() && format != EopFormat::C04 { continue; }" ""
 try DamagedFiles $m "if empty { how.must(0, why).map_err(Stop::File)?; return Ok(()); }" ""
-try DamagedFiles $m "Err(why) => { days.truncate(start); last = Some(why.why()); }" "Err(why) => last = Some(why.why())"
 try DamagedFiles $m "if how.ends() { Self::All(why) } else { Self::File(why) }" "Self::File(why)"
 m=src/compress.rs
-CASES="6000 - places"
+CASES="10 - compressed"
 try DamagedFiles $m "if code == RESET && blocks {" "if code == RESET {"
-try DamagedFiles $m "if self.width > 16 { 5 } else { 4 }" "4"
+try DamagedFiles $m "codes.width < longest {" "codes.width < longest.min(16) {"
 m=src/frames/eop_files.rs
 CASES="10 - purposely"
-try DamagedFiles $m "how.must(n, \"there is no line between two tables\")?;" "how.must(n, \"there is no line between two tables\")?; return self.table(&mut [(n, line)].into_iter().chain([]).collect::<Vec<_>>().into_iter(), k, seen, how);"
+try DamagedFiles $m "how.must(n, \"there is no line between two tables\")?;" "how.must(n, \"there is no line between two tables\")?; continue;"
 try DamagedFiles $m "if at != date { how.must(" "let at = if how.is_strict() { at } else { date }; if at != date { how.must("
 try DamagedFiles $m "const NOTHING: Self = Self { date: None, at: None, mjd: 0, ut1_utc: 0.0, values: [0.0; 9], started: false };" "const NOTHING: Self = Self { started: false, ..Self::NEW };"
 try DamagedFiles $m "offsets[1] = None;" "offsets = [None; 2];"
@@ -5718,5 +5716,71 @@ CASES="1500 - BULLETIN_A"
 try DamagedFiles $m "Digits(least, most) => (digits(rest).min(*most), *least)," "Digits(least, most) => (digits(rest).min(*most), *most),"
 CASES="3000 - LEAPS_AGI"
 try DamagedFiles $m "for n in (least..=longest).rev().take(MOST_BACK)" "for n in (least..=longest).rev().take(1)"
+unset CASES
+
+# damaged files of gravity fields and of the Earth's environment
+unset CASES
+m=src/propagation/icgem.rs
+CASES="3000 - GRAVITY_ICGEM"
+try DamagedFiles $m "if self.drifts.is_empty() { std::array" "if true { std::array"
+try DamagedFiles $m "\"unnormalized\" => false," "\"unnormalized\" => true,"
+m=src/propagation/icgem/formats.rs
+CASES="10 - purposely"
+try DamagedFiles $m "let reference = table.as_ref().and_then(|t: &Table| t.reference);" "let reference = None;"
+try DamagedFiles $m "Table::new(wanted.degree.min(120), wanted.order.min(120)).finish(f64::NAN, f64::NAN, true)" "Table::new(wanted.degree.min(120), wanted.order.min(120)).finish(0.0, 0.0, true)"
+CASES="3000 - GRAVITY_SHM"
+try DamagedFiles $m "if d[0].is_nan() { *d = [0.0; 2]; }" ""
+try DamagedFiles $m "Some(drifts.map_or((n, m), |d| (d.0.max(n), d.1.max(m))));" "Some((n, m));"
+try DamagedFiles $m "plain: !line.to_lowercase().contains(\"fully normalized\")" "plain: !line.contains(\"fully normalized\")"
+CASES="3000 - GRAVITY_SHA"
+try DamagedFiles $m "file.constant.truncate(index(found.min(wanted.degree) + 1, 0));" ""
+m=src/troposphere/vienna.rs
+CASES="10 - purposely"
+try DamagedFiles $m "if !latitudes.is_empty() || !longitudes.is_empty() { how.at_line(n, \"a second range, which is added to the first one\")?; }" "if !latitudes.is_empty() || !longitudes.is_empty() { how.at_line(n, \"a second range, which is added to the first one\")?; latitudes.clear(); longitudes.clear(); }"
+try DamagedFiles $m "nodes[..size].rchunks(" "nodes[nodes.len() - size..].rchunks("
+CASES="3000 - VIENNA_ONE"
+try DamagedFiles $m "v >= end" "v > end"
+m=src/troposphere/gpt.rs
+CASES="10 - purposely"
+try DamagedFiles $m ".filter(|w| !w.is_nan()).unwrap_or(0.0);" ".unwrap_or(0.0);"
+try DamagedFiles $m "if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) }" "a.min(b)"
+try DamagedFiles $m "if place.is_some_and(|p| p.replace(i).is_some())" "if place.is_some_and(|p| if p.is_none() { *p = Some(i); false } else { true })"
+CASES="3000 - GPT2W"
+try DamagedFiles $m "// the last of several lines for a place counts" "let read: Vec<Node> = read.into_iter().rev().collect();"
+m=src/ionosphere/klobuchar.rs
+CASES="3000 - KLOBUCHAR"
+try DamagedFiles $m "if line.ends_with(\"ALPHA\") { alpha" "if line.ends_with(\"ALPHA\") && alpha.is_none() { alpha"
+m=src/ionosphere/ionex.rs
+CASES="10 - purposely"
+try DamagedFiles $m "self.header = reader.header.or(self.header);" "self.header = self.header.or(reader.header);"
+try DamagedFiles $m "self.ordered = self.pairs.spans().is_sorted_by_key(|s| s.0);" ""
+try DamagedFiles $m "let content = values[..size].rchunks(" "let content = values[values.len() - size..].rchunks("
+try DamagedFiles $m "if self.map.is_none() { self.map = Some(None); } else { how" "if self.map.is_none() { self.map = Some(None); } else { self.values.clear(); self.map = Some(None); how"
+CASES="2000 - IONEX"
+try DamagedFiles $m "exponent: -1," "exponent: 0,"
+m=src/magnetic.rs
+CASES="1500 - MAGNETIC"
+try DamagedFiles $m "let two = [self.next(), self.next()];" "let two = [self.next(), Some(Word::Number)];"
+try DamagedFiles $m "if n <= secular_degree && m <= secular_degree {" "if n <= secular_degree {"
+try DamagedFiles $m "if over && !done { return None; }" "if over { return None; }"
+try DamagedFiles $m "Some(self.number)" "Some(self.number * f64::from(u8::from(!self.ended)))"
+CASES="10 - purposely"
+try DamagedFiles $m "words.slashes = true;" ""
+m=src/atmosphere/solar.rs
+CASES="3000 - SOLAR"
+try DamagedFiles $m "line.starts_with(blank).then_some(\"\").into_iter()" "None.into_iter()"
+try DamagedFiles $m "let whole = day as i32;" "let whole = day.round() as i32;"
+CASES="10 - purposely"
+try DamagedFiles $m "day.wrapping_sub(1) as f64 * DAY" "day.max(1).wrapping_sub(1) as f64 * DAY"
+m=src/atmosphere/weather.rs
+CASES="3000 - WEATHER"
+try DamagedFiles $m "*last = Some(latest.ok_or_else(" "*last = Some(days.last().map(|d| d.date).ok_or_else("
+try DamagedFiles $m "for i in 0..8 { number(47 + 4 * i, 50 + 4 * i)?; }" ""
+try DamagedFiles $m "before.shifted(-21.0 * 3600.0) < self.days[0].date" "before < self.days[0].date"
+m=src/displacement/ocean.rs
+CASES="10 - purposely"
+try DamagedFiles $m "Geodetic::normalized(to_radians(site[1]), to_radians(site[0]), site[2])" "Geodetic { latitude: to_radians(site[1]), longitude: to_radians(site[0]), altitude: site[2] }"
+CASES="3000 - OCEAN"
+try DamagedFiles $m "for end in all.into_iter().chain([end]) {" "for end in [end] {"
 unset CASES
 exit $missed

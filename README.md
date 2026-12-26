@@ -152,7 +152,8 @@ Not ported from the models of the Earth's environment: versions with derivatives
 Predicted solar activity can only be chosen for the drag of `RustForces`. JB2006, JB2008, DTM2000 and the
 exponential model likewise, JB2006 with constant activity, and stations move with
 their displacements only in measurements, orbit determination and simulated measurements. GPT2 and its successors give NaN south of their grid, and densities
-below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files are refused, some of which Orekit reads in part (VMF, IONEX, magnetic field, solar activity, BLQ).
+below the lowest altitude of a model are NaN, where Orekit throws an exception. Damaged files of these models and of gravity fields that Orekit reads while losing or inventing data (VMF, GPT, IONEX, magnetic field, solar activity, BLQ)
+are refused by `parse`; `read` with `Reading::like_orekit()` gives the data that Orekit gives, and a list of what is wrong (table in `docs/PORTING.md`).
 
 Clock models are not used by measurements or orbit determination yet: their terms are numbers, not parameters with names, limits, or values that change over time.
 
@@ -167,7 +168,7 @@ Smoothers give smoothed ranges, not the histories of their filters. All of these
 
 Files with Earth orientation and leap seconds are refused if Orekit skips a line or a table of them, takes 0 for what is missing, or misreads their units by a factor of 1000 (F139 in
 `docs/UPSTREAM-FINDINGS.md`: Bulletin B and EOP C04 in XML, Bulletins A and B in CSV). With `Reading::like_orekit()` they give the data that Orekit gives, and a list of what is wrong; so do ORBEX and
-SPICE files, and the search for files (`Data::read_earth`). Refused in any case are fewer than four days of Earth orientation, which Orekit reads but cannot use. Gravity files in SHM format with two tables are refused. Ways through points are Earth-fixed, and trends start their fit from given coefficients.
+SPICE files, and the search for files (`Data::read_earth`). Refused in any case are fewer than four days of Earth orientation, which Orekit reads but cannot use. Ways through points are Earth-fixed, and trends start their fit from given coefficients.
 
 Earth orientation from SINEX: with several estimates the last day is wrong, as in Orekit (F205 in `docs/UPSTREAM-FINDINGS.md`). Several bias files read as one must have the same time system, or be read like Orekit. SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused in any case.
 

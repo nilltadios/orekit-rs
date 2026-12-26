@@ -1,5 +1,6 @@
 package org.orekit.rust;
 
+import java.io.IOException;
 import java.lang.foreign.*;
 import java.nio.file.*;
 import java.util.*;
@@ -199,13 +200,13 @@ public final class DisplacementParity {
                 // numbers without a place, which Orekit skips without a word
                 Files.writeString(made, Files.readString(blq.resolve("hardisp.blq")) + "  1".repeat(11) + "\n");
                 boolean refused = false;
-                try (var o = new RustDisplacement.Ocean(made)) { } catch (IllegalArgumentException e) { refused = true; }
+                try (var o = new RustDisplacement.Ocean(made)) { } catch (IOException e) { refused = true; }
                 c.expect("refuses numbers without a place", refused);
             } finally { Files.delete(made); }
             for (String name : new String[] {"corrupted.blq", "truncated.blq"}) {
                 boolean java = false, rust = false;
                 try { new OceanLoadingCoefficientsBlqParser().parse(new DataSource(blq.resolve(name).toFile())); } catch (OrekitException e) { java = true; }
-                try (var o = new RustDisplacement.Ocean(blq.resolve(name))) { } catch (IllegalArgumentException e) { rust = true; }
+                try (var o = new RustDisplacement.Ocean(blq.resolve(name))) { } catch (IOException e) { rust = true; }
                 c.expect("refuses " + name + " like Orekit", java && rust);
             }
         }

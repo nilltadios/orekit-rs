@@ -150,18 +150,46 @@ final class DamagedEarth {
             try {
                 List<Path> places = DataParity.orientation(R, root, c, DATA, tests, R.nextInt(1, 4));
                 long before = GnssFilesParity.differ;
-                int outcome = text(name + " " + c, "", BYTES, all -> new String(DataParity.bytes(EopFilesParity.flat(DataParity.days(places, c).stream().map(DamagedEarth::withVersion).toList())), StandardCharsets.UTF_8), (all, how) -> {
-                    try (RustContext made = RustEarthFrames.data(places, c, false, how)) { return new String(DataParity.bytes(RustEarthFrames.entries(made)), StandardCharsets.UTF_8); }
-                });
+                int outcome = days(name + " " + c, places, c);
                 if (GnssFilesParity.differ > before && KEEP != null) Files.move(root, Path.of(KEEP, name.replace(' ', '-') + ".files")); else DataParity.clear(root);
                 return outcome;
             } catch (IOException e) { throw new java.io.UncheckedIOException(e); }
         });
     }
 
+    /** The days of Earth orientation from folders and archives. */
+    static int days(String name, List<Path> places, IERSConventions c) {
+        return text(name, "", BYTES, all -> new String(DataParity.bytes(EopFilesParity.flat(DataParity.days(places, c).stream().map(DamagedEarth::withVersion).toList())), StandardCharsets.UTF_8), (all, how) -> {
+            try (RustContext made = RustEarthFrames.data(places, c, false, how)) { return new String(DataParity.bytes(RustEarthFrames.entries(made)), StandardCharsets.UTF_8); }
+        });
+    }
+
+    /** A good file and one that is cut off in an archive: the days of the good one are lost too, but not those of files in another format. */
+    static void lostWithOthers() throws IOException {
+        Path root = Path.of("target/damaged-places/lost" + ProcessHandle.current().pid()).toAbsolutePath(), tests = Path.of(System.getProperty("orekit.repo"), "src/test/resources");
+        Files.createDirectories(root.resolve("a"));
+        Files.createDirectories(root.resolve("b"));
+        byte[] finals = Files.readAllBytes(tests.resolve("rapid-data-columns/finals2000A.daily"));
+        var gz = new java.io.ByteArrayOutputStream();
+        try (var out = new java.util.zip.GZIPOutputStream(gz)) { out.write(finals); }
+        try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(root.resolve("a/some.zip")))) {
+            for (var e : Map.of("a/finals2000A.daily", finals).entrySet()) { zip.putNextEntry(new java.util.zip.ZipEntry(e.getKey())); zip.write(e.getValue()); }
+            zip.putNextEntry(new java.util.zip.ZipEntry("b/finals2000A.daily.gz"));
+            zip.write(gz.toByteArray(), 0, gz.size() / 2);
+        }
+        Files.copy(TimeFilesParity.files("eopc04.*").stream().filter(f -> f.toFile().isFile()).findFirst().orElseThrow(), root.resolve("b/eopc04_08_IAU2000.03"), StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(DATA.resolve("tai-utc.dat"), root.resolve("b/tai-utc.dat"), StandardCopyOption.REPLACE_EXISTING);
+        int read = days("days lost with others", List.of(root), IERSConventions.IERS_2010);
+        if (read != 1) GnssFilesParity.fail("no days are left");
+        purposes.add("days lost with others " + GnssFilesParity.problems);
+        GnssFilesParity.problems.clear();
+        DataParity.clear(root);
+    }
+
     static void onPurpose() throws IOException {
         GnssFilesParity.likeOrekit = true;
         GnssFilesParity.R = R;
+        lostWithOthers();
         for (var way : List.<Map.Entry<String, UnaryOperator<String>>>of(
             Map.entry("a table comes before the date of publication", first("I E R S   B U L", "I E R S   X U L")),
             Map.entry("there is no line between two tables", first("(\\d{5}(?: +[-\\d.]+)+ *\\n)(?: *\\n)+(?= +IERS Final Values)", "$1")),
