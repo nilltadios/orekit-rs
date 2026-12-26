@@ -86,9 +86,34 @@ struct Course<'a> {
     broken: Cell<Option<Epoch>>, ignored: Cell<Option<Epoch>>,
     found: Vec<Found>,
     number: usize,
+    /// Whether it matters how often and in which order the law is asked. Then it is asked once for every state that Orekit makes, and the attitudes of the latest ones are kept here.
+    remembers: bool, turns: Vec<Motion>,
 }
 
 impl<'a> Course<'a> {
+    /// The attitude at a date by the law that works in any frame.
+    fn turned(&self, date: Epoch) -> Option<Motion> {
+        let Facing { sky, law, frame, .. } = self.law?;
+        law.motion(sky, &Mover { frame: *frame, path: Way { flight: self.flight, scene: self.scene, cursor: RefCell::default() } }, date, *frame)
+    }
+
+    /// The attitude of another state at a date, as often as Orekit asks for it.
+    fn turn(&mut self, date: Epoch) -> Option<Motion> {
+        if self.flight.has_effects() {
+            // for each state the flight without the effects goes from where it is to the date
+            for date in [self.flight.below, date] { self.turned(date)?; }
+            self.flight.below = date;
+        }
+        self.turned(date)
+    }
+
+    /// The place of a state among the latest ones, with its own attitude.
+    fn seen(&mut self, &(date, turn): &At<Epoch, usize>) -> usize {
+        let k = self.instant(date);
+        if self.remembers && let Some(r) = &mut self.recent[k] { r.turned = self.turns.get(turn).copied(); }
+        k
+    }
+
     /// The place of a date among the latest ones, with the state there.
     fn instant(&mut self, date: Epoch) -> usize {
         if let Some(k) = self.recent.iter().position(|r| r.as_ref().is_some_and(|r| r.date == date)) { return k; }
@@ -96,16 +121,14 @@ impl<'a> Course<'a> {
         let place = self.flight.place(date, &mut self.cursor, &|frame| to_inertial(frame, &sky, scene, date));
         let (state, facing) = place.map_or((None, None), |p| (Some(p.state), p.facing));
         if state.is_none() && self.broken.get().is_none() { self.broken.set(Some(date)); }
-        let turned = self.law.filter(|_| state.is_some()).and_then(|Facing { sky, law, frame, .. }| {
-            law.motion(sky, &Mover { frame: *frame, path: Way { flight: self.flight, scene, cursor: RefCell::default() } }, date, *frame)
-        });
+        let turned = if state.is_some() && !self.remembers { self.turned(date) } else { None };
         let k = self.oldest;
         (self.recent[k], self.rough_skies[k]) = (Some(Instant { date, state, facing, turned, sky }), self.rough.map(|_| Sky::new(date)));
         self.oldest = (k + 1) % self.recent.len();
         // Orekit computes the attitude of every state, even if no event needs one
         let view = self.look(k, false);
         let (p, v) = view.facing.unwrap_or_else(|| view.at.motion());
-        let turns = if self.law.is_some() { turned.is_some() } else { scene.attitude.is_defined(p, v) };
+        let turns = if self.law.is_some() { self.remembers || turned.is_some() } else { scene.attitude.is_defined(p, v) };
         if self.broken.get().is_none() && !turns { self.broken.set(Some(date)); }
         k
     }
@@ -128,8 +151,8 @@ impl<'a> Course<'a> {
     }
 
     /// Changes the state at an event that has just occurred, and returns the date from which it holds.
-    fn change(&mut self, &Occurrence { event, t: date, increasing }: &Occurrence<Epoch>, effect: &Effect) -> Option<Epoch> {
-        let k = self.instant(date);
+    fn change(&mut self, &Occurrence { event, increasing, .. }: &Occurrence<Epoch>, at: &At<Epoch, usize>, effect: &Effect) -> Option<Epoch> {
+        let k = self.seen(at);
         let mut old = self.recent[k].as_ref()?.state?;
         if let Effect::Add { .. } = effect { old = self.live[event].told_state(old, increasing)?; }
         let mut view = self.look(k, false);
@@ -188,32 +211,37 @@ impl Effect {
 
 impl Track for Course<'_> {
     type Time = Epoch;
-    /// States are found when a function asks for them.
-    type State = ();
-    fn at(&mut self, t: Epoch) -> At<Epoch, ()> { (t, ()) }
-    fn switch(&mut self, event: usize, at: &At<Epoch, ()>) -> f64 {
-        let k = self.instant(at.0);
+    /// States are found when a function asks for them, except for the attitude by a law that remembers: this is its place among [`Course::turns`].
+    type State = usize;
+    fn at(&mut self, t: Epoch) -> At<Epoch, usize> {
+        if self.remembers {
+            match self.turn(t) { Some(turn) => self.turns.push(turn), None if self.broken.get().is_none() => self.broken.set(Some(t)), None => {} }
+        }
+        (t, self.turns.len().wrapping_sub(1))
+    }
+    fn switch(&mut self, event: usize, at: &At<Epoch, usize>) -> f64 {
+        let k = self.seen(at);
         let mut live = std::mem::take(&mut self.live);
         let g = live[event].value(&self.look(k, false));
         self.live = live;
         if g.is_nan() && self.lacks_place(k) && self.broken.get().is_none() { self.broken.set(Some(at.0)); }
         g
     }
-    fn sign(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+    fn sign(&mut self, event: usize, at: &At<Epoch, usize>) -> Option<f64> {
         self.rough?;
-        let k = self.instant(at.0);
+        let k = self.seen(at);
         self.ignored.set(None);
         let mut live = std::mem::take(&mut self.live);
         let g = live[event].value(&self.look(k, true));
         self.live = live;
         (g.abs() > 0.0 && self.ignored.get().is_none()).then_some(g)
     }
-    fn max_check(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+    fn max_check(&mut self, event: usize, at: &At<Epoch, usize>) -> Option<f64> {
         let interval = &self.watches[event].detector.interval;
-        Some(interval.constant().unwrap_or_else(|| { let k = self.instant(at.0); interval.at(&self.look(k, false), self.to >= at.0) }))
+        Some(interval.constant().unwrap_or_else(|| { let k = self.seen(at); interval.at(&self.look(k, false), self.to >= at.0) }))
     }
     fn is_lost(&self) -> bool { self.broken.get().is_some() }
-    fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
+    fn respond(&mut self, event: usize, at: &At<Epoch, usize>, increasing: bool, _: Action) -> Action {
         let (date, increasing) = self.live[event].told(at.0, increasing);
         self.found.push(Found { satellite: self.number, detector: event, date, change: if increasing { Change::Increasing } else { Change::Decreasing } });
         let action = self.watches[event].detector.response.to(increasing);
@@ -265,31 +293,37 @@ fn run(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, law: Option<&F
     check(flight, watches).map_err(|_| from)?;
     let forward = to >= from;
     let mut course = Course { flight, scene, rough, law, watches, live: Vec::new(), forward, to, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
-        rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), number };
-    let k = course.instant(from);
+        rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), number,
+        remembers: law.is_some_and(|f| f.sky.tree.remembers() || std::iter::once(&f.law).chain(f.impulses.iter().map(|l| &l.1)).any(Framed::remembers)), turns: Vec::new() };
+    let start = course.at(from);
+    let k = course.seen(&start);
     course.live = watches.iter().map(|w| Live::new(&w.detector.measure, forward, Some(&course.look(k, false)))).collect();
-    let end = course.run(from, to).map_err(|Lost(date)| course.broken.get().unwrap_or(date))?;
-    let k = course.instant(end);
+    let end = course.run(start, to).map_err(|Lost(date)| course.broken.get().unwrap_or(date))?;
+    // Orekit makes the last state again
+    let end = course.at(end);
+    let k = course.seen(&end);
     let (state, attitude) = course.recent[k].as_ref().map_or((None, None), |r| (r.state, r.turned));
-    let (Some(end), None) = (state, course.broken.get()) else { return Err(course.broken.get().unwrap_or(end)) };
+    let (Some(end), None) = (state, course.broken.get()) else { return Err(course.broken.get().unwrap_or(end.0)) };
     let found = course.found;
-    flight.start = end.date;
+    (flight.start, flight.below) = (end.date, end.date);
     Ok((Flown { found, end }, attitude))
 }
 
 impl Course<'_> {
     /// Returns where the propagation ends.
-    fn run(&mut self, mut from: Epoch, to: Epoch) -> Result<Epoch, Lost<Epoch>> {
+    fn run(&mut self, mut from: At<Epoch, usize>, to: Epoch) -> Result<Epoch, Lost<Epoch>> {
         let watches = self.watches;
         let mut states: Vec<_> = watches.iter().map(|Watch { detector: d, .. }| EventState::new(
-            Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue }, self.forward, from)).collect();
-        for (i, s) in states.iter_mut().enumerate() { s.begin(i, &(from, ()), self)?; }
-        for _ in 0..MOST_CHANGES {
+            Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls, action: Action::Continue }, self.forward, from.0)).collect();
+        for changes in 0..MOST_CHANGES {
             // Orekit computes the states at both ends first and gives up without them, even if an event would come before
-            for date in [from, to] { self.instant(date); }
+            let end = self.at(to);
+            for at in [&from, &end] { self.seen(at); }
             if let Some(date) = self.broken.get() { return Err(Lost(date)); }
+            if changes == 0 { for (i, s) in states.iter_mut().enumerate() { s.begin(i, &from, self)?; } }
             let mut occurred = Vec::new();
-            let Some((action, (date, ()))) = walk(&mut states, (from, ()), (to, ()), self, &mut occurred)? else { return Ok(to) };
+            let Some((action, at)) = walk(&mut states, from, end, self, &mut occurred)? else { return Ok(to) };
+            let date = at.0;
             let Some(last) = occurred.last() else { return Err(Lost(date)) };
             if action == Action::Stop {
                 self.found.push(Found { satellite: self.number, detector: last.event, date, change: Change::Stopped });
@@ -297,9 +331,11 @@ impl Course<'_> {
             }
             // after a failure to get here the state is not the one of Orekit
             let (None, Some(effect)) = (self.broken.get(), &watches[last.event].effect) else { return Err(Lost(date)) };
-            from = self.change(last, effect).ok_or(Lost(date))?;
+            let date = self.change(last, &at, effect).ok_or(Lost(date))?;
+            self.turns.clear();
+            from = self.at(date);
         }
-        Err(Lost(from))
+        Err(Lost(from.0))
     }
 }
 

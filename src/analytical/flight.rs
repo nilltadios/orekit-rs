@@ -80,6 +80,8 @@ pub struct Flight {
     stuck: bool,
     /// Where the next propagation starts.
     pub start: Epoch,
+    /// The same for the flight without the small effects, which in Orekit is where the last state was asked for.
+    pub(crate) below: Epoch,
 }
 
 /// A state, and the position and velocity that the attitude follows if they are others.
@@ -88,7 +90,7 @@ pub(crate) struct Placed { pub state: State, pub facing: Option<(Vector3, Vector
 impl Flight {
     /// From an osculating orbit; not for two-line elements and navigation satellites.
     pub fn new(theory: Theory, state: &State) -> Result<Self, Rejected> {
-        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, effects: None, stuck: false, start: state.date };
+        let mut flight = Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass: state.mass }), given: None, effects: None, stuck: false, start: state.date, below: state.date };
         flight.reset_initial(state, None)?;
         Ok(flight)
     }
@@ -104,7 +106,7 @@ impl Flight {
         Self::whole(Theory::Navigation(Box::new(satellite), frame), mass, start)
     }
 
-    fn whole(theory: Theory, mass: f64, start: Epoch) -> Self { Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, effects: None, stuck: false, start } }
+    fn whole(theory: Theory, mass: f64, start: Epoch) -> Self { Self { theory, legs: Spans::new(Leg { path: Path::Whole, mass }), given: None, effects: None, stuck: false, start, below: start } }
 
     /// Copies of flights one after the other, each with the first and the last date of its use, as in Orekit's `AggregateBoundedPropagator`: a flight is used
     /// from its first date up to that of the next one, also after its last date, and the earliest one also before. Of two with the same first date the later in
@@ -122,7 +124,7 @@ impl Flight {
 
     /// The same flight with small effects, as Orekit's `AdapterPropagator`. New states go to the flight without them, so the effects come on top
     /// of a state that already has them, as in Orekit (finding F270).
-    pub fn with_effects(self, effects: Vec<SmallEffect>) -> Self { Self { start: self.initial_date(), effects: Some(effects), stuck: self.starts_nowhere(), ..self } }
+    pub fn with_effects(self, effects: Vec<SmallEffect>) -> Self { Self { start: self.initial_date(), below: self.start, effects: Some(effects), stuck: self.starts_nowhere(), ..self } }
 
     /// The date of the initial state.
     fn initial_date(&self) -> Epoch {
@@ -187,7 +189,8 @@ impl Flight {
         };
         self.legs = Spans::new(Leg { path, mass });
         // with effects, Orekit moves only the start of the flight without them
-        self.start = if self.effects.is_some() { start } else if let Theory::Navigation(satellite, _) = &self.theory { satellite.message.toe.date } else { date };
+        self.below = if let Theory::Navigation(satellite, _) = &self.theory { satellite.message.toe.date } else { date };
+        self.start = if self.effects.is_some() { start } else { self.below };
         Ok(())
     }
 

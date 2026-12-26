@@ -15,6 +15,7 @@ import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.AbstractAnalyticalPropagator;
+import org.orekit.propagation.analytical.AdapterPropagator;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.EventHandler;
 import org.orekit.propagation.events.intervals.AdaptableInterval;
@@ -123,12 +124,20 @@ public final class ImpulseParity {
         return new Tied(kind, a, effect, how, add, mass, isp, cost, law);
     }
 
+    /** The state at a date. An adapter would take the satellite below it there, where that starts for the next state. */
+    private static SpacecraftState peek(AbstractAnalyticalPropagator p, AbsoluteDate date) {
+        if (!(p instanceof AdapterPropagator a)) return p.basicPropagate(date);
+        SpacecraftState s = ((AbstractAnalyticalPropagator) a.getPropagator()).basicPropagate(date);
+        for (var effect : a.getEffects()) s = effect.apply(s);
+        return s;
+    }
+
     /** The same for the angle between the orbital plane and the Sun that the satellite has at a date: others are hardly ever met within a day. */
     static void beta(SplittableRandom r, Pair s, Tied like, AbsoluteDate date, List<Tied> ties) {
         World w = like.asked.world();
         EventParity.Looked f = r.nextBoolean() ? new EventParity.Looked(s.java().getFrame(), RustEvents.Frame.OWN) : EventParity.frame(w, true);
         double x;
-        try { x = BetaAngleDetector.calculateBetaAngle(s.java().basicPropagate(date), EventParity.sun, f.java()); }
+        try { x = BetaAngleDetector.calculateBetaAngle(peek(s.java(), date), EventParity.sun, f.java()); }
         catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; return; }
         if (Double.isNaN(x)) return;
         Both b = new Both(h -> new BetaAngleDetector(x, EventParity.sun, f.java()).withDetectionSettings(w.s()).withHandler(h), Measure.beta(Target.SUN, f.rust(), x));
@@ -217,11 +226,13 @@ public final class ImpulseParity {
         // an adapter computes each state several times
         Patient patient = new Patient(law.java, new int[1], dress == null ? 15_000 : 40_000);
         StringBuilder story = new StringBuilder(name + ", " + (any == null ? law.rust : any.kind()));
-        try { plain.java().setAttitudeProvider(patient); plain.java().basicPropagate(plain.start()); }
+        // some laws and frames remember what they were asked for, so only the propagation itself may ask them
+        boolean fresh = any != null;
+        try { plain.java().setAttitudeProvider(fresh ? new FrameAlignedProvider(plain.java().getFrame()) : patient); plain.java().basicPropagate(plain.start()); }
         catch (OrekitException | org.hipparchus.exception.MathRuntimeException e) { n.refused.increment(); plain.rust().close(); return; }
         Pair s = dress == null ? plain : dress.of(plain, story);
         if (s == null) return;
-        s.java().setAttitudeProvider(patient);
+        if (!fresh) s.java().setAttitudeProvider(patient);
         Satellite seen = dress == null ? seen(s) : new Satellite(model == Model.TLE ? Motion.TLE : Motion.BROUWER_LYDDANE, null, null);
         Motion other = Motion.values()[r.nextInt(2)];
         List<Satellite> others = Stream.generate(() -> EventParity.satellite(r, other, null, EventParity.epoch)).limit(2).toList();
@@ -260,6 +271,9 @@ public final class ImpulseParity {
                     ties.set(i, new Tied(x.kind, x.asked, Effect.impulse(x.add[1], x.isp, x.cost, null), 3, x.add, x.mass, x.isp, x.cost, new Laws(own.orekit(), null)));
                     story.append("impulse ").append(i).append(" as ").append(own.kind()).append("; ");
                 }
+                if (fresh) s.java().setAttitudeProvider(patient);
+                // the attitudes are those of the satellite below
+                if (fresh && s.java() instanceof AdapterPropagator) plain.java().setAttitudeProvider(patient);
                 Way want = java(s.java(), ties, from, to, n);
                 // Orekit cannot give a navigation satellite that points to the ground another state (finding F75)
                 boolean ground = model == Model.NAVIGATION && law.java instanceof GroundPointing && want.error != null && want.error.contains("larger than the maximum");
