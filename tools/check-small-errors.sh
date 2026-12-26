@@ -6434,7 +6434,7 @@ try NamedAmbiguity $m "(near - least).abs().max((most - near).abs()) > 1e-15" "(
 try NamedAmbiguity $m "(rint(d.value()), d.limits())" "(d.value(), d.limits())"
 try NamedAmbiguity $m "covariance.get(first + places[i]).and_then(|row| row.get(first + places[j]))" "covariance.get(first + places[j]).and_then(|row| row.get(first + places[i]))"
 try NamedAmbiguity $m "covariance.get(first + places[i]).and_then(|row| row.get(first + places[j]))" "covariance.get(first + i).and_then(|row| row.get(first + j))"
-try NamedAmbiguity $m "if places.len() < ambiguities.len() { return Err(Unfixed::Others); }" ""
+try NamedAmbiguity $m "if places.len() < ambiguities.len() { return Err(Unfixed::Others); }" "if places.len() < ambiguities.len() { return Ok(Vec::new()); }"
 try NamedAmbiguity $m "covariance.len() != first + estimated.len()" "false"
 try NamedAmbiguity $m "places.len() != estimated.len()" "false"
 try NamedAmbiguity $m "all.set_most(estimated[place], integer as f64).map_err(Unfixed::Limit)?;" ""
