@@ -222,12 +222,15 @@ pub struct Chaser {
     pub theory: Theory, pub start: State,
     /// Mean motion of the target, or its true anomaly at the start.
     pub target: f64,
+    /// Eccentricity of the first orbit of the target if that is a hyperbola, or else 0.
+    pub open: f64,
 }
 
 impl Chaser {
     /// `target` should be at the date of `start` for [`Theory::YamanakaAnkersen`].
     pub fn new(theory: Theory, target: &Target, start: State) -> Self {
-        Self { theory, start, target: match theory { Theory::ClohessyWiltshire => target.mean_motion(), Theory::YamanakaAnkersen => target.true_anomaly() } }
+        let hyperbola = target.keplerian().filter(|k| k.a <= 0.0);
+        Self { theory, start, target: match theory { Theory::ClohessyWiltshire => target.mean_motion(), Theory::YamanakaAnkersen => target.true_anomaly() }, open: hyperbola.map_or(0.0, |k| k.e) }
     }
 
     /// From a state in the inertial frame of the target.
@@ -253,11 +256,13 @@ impl Chaser {
         self.theory.frame().transform(q, w, a).inverse().position_velocity(p, v)
     }
 
-    /// The same chaser after an impulse at the date of `target`, in the axes of the theory.
-    pub fn after_impulse(&self, target: &Target, impulse: Vector3) -> Self {
+    /// The same chaser after an impulse at the date of `target`, in the axes of the theory. `None` for Yamanaka and Ankersen's theory if the target has gone
+    /// to another orbit, and its first one, which Orekit keeps, has no place at the new anomaly.
+    pub fn after_impulse(&self, target: &Target, impulse: Vector3) -> Option<Self> {
         let (position, velocity) = self.at(target);
         let anomaly = match self.theory { Theory::ClohessyWiltshire => self.target, Theory::YamanakaAnkersen => target.true_anomaly() };
-        Self { start: State { date: target.date, position, velocity: velocity + impulse }, target: anomaly, ..*self }
+        if self.theory == Theory::YamanakaAnkersen && 1.0 + self.open * cos(anomaly) <= 0.0 { return None; }
+        Some(Self { start: State { date: target.date, position, velocity: velocity + impulse }, target: anomaly, ..*self })
     }
 }
 

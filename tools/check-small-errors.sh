@@ -7542,7 +7542,7 @@ try LambertCorrection $m "(outcome.t == end.since(start)).then_some(there)" "Som
 CASES="60 analytical"
 try LambertCorrection $m "end.orbit.position_alone()" "end.orbit.position"
 try LambertCorrection $m "(end.date == target).then(" "true.then("
-try LambertCorrection $m "let velocity = if way.nowhere() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {" "let velocity = if false { velocity } else if false {"
+try LambertCorrection $m "let velocity = if way.without_elements() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {" "let velocity = if false { velocity } else if false {"
 try LambertCorrection $m "satellite.message.elements[0].is_nan()" "false"
 try LambertCorrection $m "orbit, mass: self.correction.mass }" "orbit, mass: 1.0 }"
 unset CASES
@@ -7555,6 +7555,9 @@ try Escort $m "[0.0; 6], mu);" "[0.0; 6], mu * 1.0000000000000002);"
 CASES="150 KEPLER"
 try Escort $m "c.start.date >= date }" "true }"
 try Escort $m "Target::of(&state.orbit, state.date)?" "Target::of(&flown.end.orbit, state.date)?"
+# one case whose target has left its first orbit, a hyperbola
+CASES="2000 KEPLER"
+try Escort src/relative/mod.rs "1.0 + self.open * cos(anomaly) <= 0.0" "false"
 CASES="200 numerical"
 try Escort src/propagation/maneuvers.rs "if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }" ""
 try Escort src/propagation/ode.rs "changes.push((*event, ye));" "changes.push((*event, step.y1));"

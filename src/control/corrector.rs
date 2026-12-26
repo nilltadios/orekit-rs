@@ -104,7 +104,8 @@ struct Modelled<'c, 'a> { correction: &'c Correction, flight: &'c mut Flight, mu
 
 impl Modelled<'_, '_> {
     /// Orekit goes on correcting where it finds no elements for a navigation satellite, with states that are not numbers. With events it would look for these for ever, which fails here.
-    fn nowhere(&self) -> bool { self.watches.is_empty() && matches!(self.flight.theory(), Theory::Navigation(satellite, _) if satellite.message.elements[0].is_nan()) }
+    fn nowhere(&self) -> bool { self.watches.is_empty() && self.without_elements() }
+    fn without_elements(&self) -> bool { matches!(self.flight.theory(), Theory::Navigation(satellite, _) if satellite.message.elements[0].is_nan()) }
 }
 
 impl Way for Modelled<'_, '_> {
@@ -156,7 +157,7 @@ impl Correction {
     pub fn solve_flight(&self, flight: &mut Flight, mu: f64, scene: &Scene, rough: Option<&Scene>, watches: &[Watch], velocity: Vector3) -> Result<Corrected, Lost> {
         let mut way = Modelled { correction: self, flight, mu, scene, rough, watches, matrix: IDENTITY };
         way.turn(velocity)?;
-        let velocity = if way.nowhere() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {
+        let velocity = if way.without_elements() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {
             let start = way.flight.start;
             way.flight.at(start, &mut ResonanceCursor::default(), &|frame| frame.from_earth(scene.earth, start)).ok_or(Lost::At(start))?.orbit.velocity
         } else { velocity };

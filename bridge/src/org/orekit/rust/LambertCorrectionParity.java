@@ -225,13 +225,14 @@ public final class LambertCorrectionParity {
             Corrected want;
             // without events Orekit goes on with states that are not numbers
             StateChangeParity.CALM.set(watches.isEmpty());
+            StateChangeParity.PATIENT.set(true);
             try { want = orekit(p, how, new LambertBoundaryConditions(from, pv.getPosition(), to, target, frame), guess, mass); } catch (RuntimeException e) {
                 if (!known(e)) throw e;
                 if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 if (ImpulseParity.attitude(ImpulseParity.cause(e))) { synchronized (n) { n.left++; } return; }
                 error = " (" + e.getMessage() + ")";
                 want = Corrected.FAILED;
-            } finally { StateChangeParity.CALM.set(false); }
+            } finally { StateChangeParity.CALM.set(false); StateChangeParity.PATIENT.set(false); }
             Corrected got = rust.correct(new Scene(ctx, EventParity.earth, null), List.of(watches), List.of(new Joining(from, pv.getPosition(), guess, mass, mu, to, target)), how).getFirst();
             synchronized (n) { n.impulses += impulses; }
             String story = "case " + i + ", " + length + " s, " + how + ", " + impulses + " impulses" + error;

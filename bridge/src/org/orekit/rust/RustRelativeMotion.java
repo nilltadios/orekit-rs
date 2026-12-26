@@ -26,7 +26,7 @@ public final class RustRelativeMotion {
     private static final MethodHandle AROUND = Native.bind("orekit_rs_circumnavigation", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final List<LOFType> AXES = List.of(LOFType.TNW, LOFType.QSW, LOFType.LVLH, LOFType.LVLH_CCSDS, LOFType.VVLH, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED);
     /** Bytes of a target, a state and a chaser. */
-    public static final long TARGET = 80, STATE = 64, SIZE = 72;
+    public static final long TARGET = 80, STATE = 64, SIZE = 80;
 
     private RustRelativeMotion() { }
 
