@@ -73,7 +73,7 @@ no global one. Frames are small numbers, valid only for their tree. Asking needs
 ## The Earth's surroundings with derivatives
 
 What Orekit has with `CalculusFieldElement` in `models.earth`, and where the port has it. "For measurements" and "for drag" are derivatives by some fixed variables, which `src/measurements/correction` and `src/atmosphere/gradient` need: there
-the place and date of a station, or the date alone, are constants. "Missing" is still to be written for any `T: Scalar`; the last column is brought up to date with each piece.
+the place and date of a station, or the date alone, are constants. The last column has the functions for any `T: Scalar`.
 
 | Orekit | Before | Now for any numbers |
 | --- | --- | --- |
@@ -89,19 +89,23 @@ the place and date of a station, or the date alone, are constants. "Missing" is 
 | `EstimatedModel`, `TimeSpanEstimatedModel` | for measurements, also by the delay at zenith | `ZenithDelay<T>::field_delay`, `ZenithSpan::at` |
 | Grids of VMF (`ViennaModelCoefficientsLoader`) | plain | Orekit has none: constants for one place and date |
 | **Ionosphere** | | |
-| `KlobucharIonoModel`, `GlobalIonosphereMapModel`, `SsrVtecIonosphericModel` | for measurements, by the place of the satellite | missing |
-| `EstimatedIonosphericModel`, `SingleLayerModelMappingFunction` | the same, also by the content | missing |
-| `NeQuickGalileo`, `NeQuickItu`: content along a ray, density of electrons | the same | missing |
+| `KlobucharIonoModel`, `GlobalIonosphereMapModel`, `SsrVtecIonosphericModel` | for measurements, by the place of the satellite | `Source::field_delay`, `field_path_delay`; also `Klobuchar::field_delay`, `Ionosphere::field_delay` |
+| `EstimatedIonosphericModel`, `SingleLayerModelMappingFunction` | the same, also by the content | `Source::Layer`, whose content has derivatives too; `field_slant` |
+| `NeQuickGalileo`, `NeQuickItu`: content along a ray, density of electrons | the same | `NeQuick::field_content`, `field_density_at_level` |
 | **Air density** | | |
-| `HarrisPriester`, `SimpleExponentialAtmosphere`, `JB2006`, `JB2008`, `DTM2000`, `NRLMSISE00` | for drag, by position and date | missing |
-| Velocity of the air (`Atmosphere.getVelocity`) | for drag | missing |
+| `HarrisPriester`, `SimpleExponentialAtmosphere`, `JB2006`, `JB2008`, `DTM2000`, `NRLMSISE00` | for drag, by position and date | `Atmosphere::field_density`, `field_density_in_gcrf`; with coordinates and indices of one's own `gradient::jb2008`, `gradient::dtm2000` |
+| Velocity of the air (`Atmosphere.getVelocity`) | for drag | `gradient::field_wind` |
 | **Others** | | |
-| `Geoid`: intersection with a line, `transform` both ways | plain undulation | missing |
+| `Geoid`: intersection with a line, `transform` both ways | plain undulation | `Geoid::field_geodetic`, `field_position`, `field_intersection` |
 | `GeoMagneticField`, `displacement` | plain | Orekit has none |
 
 Orekit writes each of these models twice, for `double` and for `T`, and rounds differently in the two. So plain numbers keep their functions, and those named `field_...` are for any `T: Scalar`, also `f64`, where they have the bits of `Binary64`.
 What measurements need is no third version: it calls the same functions, with `Gradient<0>` for the place and the date, whose derivatives are not wanted, and `Gradient<6>` for the direction. Such functions take a `lift` from the one to the other.
-Where Orekit throws an exception, they give `None`. The order of factors matters for `Derivative2` and nested numbers: `a * b` and `b * a` have derivatives that differ in the last digit.
+Where Orekit throws an exception, they give `None`. The order of two factors changes no bit (three million random products of every kind), but that of three numbers does, and so does what is done at once: `x * x` is not `x.square()` in second derivatives, and `x / T::from(c)`
+multiplies by an inverse where `x / c` of a `Gradient` divides.
+The base of a signal through the ionosphere has no derivatives, but Orekit builds the frame there with numbers that could have them if the date has some, and as a plain one if not: `to_earth` in `src/ionosphere/partials.rs` does both.
+Harris-Priester in GCRF turns the position as if the date had no derivatives, but the Sun with them. The height of the geoid counts as a constant wherever a point is.
+What drag needs (`density_with_derivatives`) calls the same code as `field_density`, but finds geodetic coordinates, the Sun and the frame in its own way, for dates that move with constant rates.
 
 ## Parameters
 

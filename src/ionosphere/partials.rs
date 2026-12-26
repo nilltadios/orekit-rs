@@ -1,55 +1,61 @@
 //! The same delays with derivatives, rounded as Orekit does with numbers that carry them.
 use super::ionex::{File, TURN};
 use super::vtec::{RADIUS, SIZE};
-use super::{slant, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth};
+use super::{larger, slant, Interpolation, Ionex, Klobuchar, NeQuick, Path, ToEarth};
+use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::dual::Timed;
-use crate::geodetic;
+use crate::frames::{Chain, FieldStaticTransform};
 use crate::gnss::rtcm::{Ionosphere, Layer};
-use crate::lof::Number;
-use crate::math::fast::{sin_cos, TWO_PI};
+use crate::math::fast::TWO_PI;
+use crate::math::field_line::FieldLine;
 use crate::math::gradient::{Gradient, Real, Triple};
-use crate::math::quaternion::{apply, revert};
+use crate::math::scalar::Scalar;
 use crate::math::Vector3;
-use crate::time::{Epoch, Utc};
+use crate::orbits::field::normalize_angle;
+use crate::time::{Epoch, FieldEpoch, Utc};
 use crate::troposphere::field_legendre;
-use std::f64::consts::{FRAC_PI_2, PI};
+use std::array::from_fn;
+use std::f64::consts::PI;
 
-pub(crate) type G = Gradient<6>;
-type V = Triple<G>;
-
-fn number(v: f64) -> G { <G as Real>::constant(v) }
-
-fn normalize_angle(a: G, center: f64) -> G { G { v: crate::math::fast::normalize_angle(a.v, center), ..a } }
-
-/// What tells how large the delays are.
+/// What tells how large the delays are. The content of a layer may have derivatives itself.
 #[derive(Clone, Copy, Debug)]
-pub enum Source<'a> {
+pub enum Source<'a, T = f64> {
     Klobuchar(Klobuchar),
     /// The same content (TECU) at all zeniths, in a layer at some height (m).
-    Layer { height: f64, content: f64 },
+    Layer { height: f64, content: T },
     Maps(&'a Ionex, Interpolation),
     /// The SSR message 201 of the IGS.
     Message(&'a Ionosphere),
     NeQuick(NeQuick, &'a Utc),
 }
 
-/// See [`slant`].
-fn slant_with_derivatives(elevation: G, radius: f64, height: f64) -> G {
-    let k = (number(PI * 0.5) - elevation).abs().sin_cos().0 * (radius / (radius + height));
-    (-(k * k) + G::ONE).sqrt().inverse()
+/// Ratio of the content along a line of sight to that at zenith, for a layer at some height (m) above a sphere.
+pub fn field_slant<T: Scalar>(elevation: T, radius: f64, height: f64) -> T {
+    let k = Scalar::sin(Real::abs(T::from(PI) * 0.5 - elevation)) * (radius / (radius + height));
+    (-(k * k) + 1.0).sqrt().inverse()
 }
 
 /// Radius (m) of the sphere below a [`Source::Layer`].
-const LAYER: f64 = 6371e3;
+pub(crate) const LAYER: f64 = 6371e3;
 
 /// From the azimuth's tangent to an angle from 0 to a whole turn.
-pub(crate) fn azimuth(p: V) -> G {
+pub(crate) fn azimuth<T: Scalar>(p: Triple<T>) -> T {
     let a = p.0[0].atan2(p.0[1]);
-    if a.v < 0.0 { a + number(TWO_PI) } else { a }
+    if a.value() < 0.0 { a + TWO_PI } else { a }
 }
 
-impl Source<'_> {
+impl<'a> Source<'a> {
+    /// The same source for numbers with derivatives, where the content of a layer becomes such a number.
+    pub fn with<T: Scalar>(&self, number: impl FnOnce(f64) -> T) -> Source<'a, T> {
+        match *self {
+            Self::Klobuchar(k) => Source::Klobuchar(k),
+            Self::Layer { height, content } => Source::Layer { height, content: number(content) },
+            Self::Maps(maps, how) => Source::Maps(maps, how),
+            Self::Message(m) => Source::Message(m),
+            Self::NeQuick(m, utc) => Source::NeQuick(m, utc),
+        }
+    }
+
     /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth. None outside the dates of maps, or if there is no lowest point on the way.
     pub fn delay(&self, earth: &Ellipsoid, date: Epoch, ends: [Vector3; 2], frequency: f64) -> Option<f64> {
         let base = earth.lowest_between(ends[0], ends[1])?;
@@ -67,125 +73,121 @@ impl Source<'_> {
     }
 
     /// The same with its derivatives, and that with respect to the content of a layer. The second end stays where it is.
-    pub(crate) fn delay_with_derivatives(&self, earth: &Ellipsoid, date: Epoch, moving: V, fixed: Vector3, frequency: f64) -> Option<(G, f64)> {
-        let [x, y, z] = moving.0.map(|c| c.v);
-        let base = earth.lowest_between(Vector3::new(x, y, z), fixed)?;
-        let to_earth = ToEarth::new(earth, &base);
-        let q = [to_earth.0.rotation.q0, to_earth.0.rotation.q1, to_earth.0.rotation.q2, to_earth.0.rotation.q3].map(number);
-        let shift = apply(q, V::from(to_earth.0.offset).0).map(|c| -c);
-        let ends = [moving, fixed.into()].map(|p| Triple(apply(revert(q), (Triple(shift) + p).0)));
-        let path = Path { base, ends: ends.map(|p| { let [x, y, z] = p.0.map(|c| c.v); Vector3::new(x, y, z) }) };
-        // Orekit brings the coordinates to the usual ranges once more here
-        let point = Geodetic::normalized(base.latitude, base.longitude, base.altitude);
-        let mut sum = (G::ZERO, 0.0);
-        for (p, passes) in ends.into_iter().zip(path.passes()) {
-            if !passes { continue; }
-            let sine = p.0[2] / p.norm();
-            let elevation = Real::asin(sine);
-            let (delay, by_content) = match self {
-                Self::Klobuchar(k) => (k.with_derivatives(date, &point, azimuth(p), elevation, frequency), 0.0),
-                &Self::Layer { height, content } => {
-                    let (ratio, k) = (slant_with_derivatives(elevation, LAYER, height), 40.3e16 / (frequency * frequency));
-                    // at the zenith, Orekit has no derivatives at all
-                    (ratio * content * k, ratio.v * k + 0.0 / (1.0 - sine.v * sine.v).sqrt())
-                }
-                Self::Maps(maps, how) => {
-                    let sight = Triple(apply(q, (V::from(to_earth.0.offset) + p).0)) - to_earth.position(Vector3::ZERO).into();
-                    (maps.with_derivatives(earth, &to_earth, *how, date, sight.normalize(), elevation, frequency)?, 0.0)
-                }
-                Self::Message(m) => (m.with_derivatives(azimuth(p), elevation, &point, frequency), 0.0),
-                Self::NeQuick(m, utc) => {
-                    let satellite = geodetic::normalized(geodetic::coordinates(earth, apply(q, (V::from(to_earth.0.offset) + p).0)));
-                    (m.content_with_derivatives(&m.day(utc, date), &point, satellite) * (40.3e16 / (frequency * frequency)), 0.0)
-                }
-            };
-            sum = (sum.0 + delay, sum.1 + by_content);
+    pub(crate) fn delay_with_derivatives(&self, earth: &Ellipsoid, date: Epoch, moving: Triple<Gradient<6>>, fixed: Vector3, frequency: f64) -> Option<(Gradient<6>, f64)> {
+        if let Self::Layer { .. } = self {
+            let wider = Triple(moving.0.map(|c| Gradient { v: c.v, d: from_fn(|i| if i < 6 { c.d[i] } else { 0.0 }) }));
+            let Gradient { v, d } = self.with(|content| Gradient::<7>::variable(6, content)).field_delay(earth, &date.into(), wider, fixed, frequency)?;
+            return Some((Gradient { v, d: from_fn(|i| d[i]) }, d[6]));
         }
-        Some(sum)
+        self.with(Gradient::constant).field_delay(earth, &date.into(), moving, fixed, frequency).map(|delay| (delay, 0.0))
     }
 }
 
+impl<T: Scalar> Source<'_, T> {
+    /// Delay (m) of a signal of some frequency (Hz) between two points on or above the Earth, given in its frame. The second one has no derivatives, as in Orekit. `None` outside the
+    /// dates of maps, if there is no lowest point on the way, or where NeQuick gives nothing.
+    pub fn field_delay(&self, earth: &Ellipsoid, date: &FieldEpoch<T>, moving: Triple<T>, fixed: Vector3, frequency: f64) -> Option<T> {
+        let base = earth.lowest_between(moving.plain(), fixed)?;
+        let back = to_earth(earth, &base, date)?.inverse();
+        self.field_path_delay(earth, date, &base, [back.position(moving), back.position_fixed(fixed)], frequency)
+    }
+
+    /// The same for the two ends as seen from the base of the signal, which has no derivatives (see [`Path`]).
+    pub fn field_path_delay(&self, earth: &Ellipsoid, date: &FieldEpoch<T>, base: &Geodetic, ends: [Triple<T>; 2], frequency: f64) -> Option<T> {
+        let turn = to_earth(earth, base, date)?;
+        // Orekit brings the coordinates to the usual ranges once more here
+        let point = FieldGeodetic::fixed(base);
+        let passes = Path { base: *base, ends: ends.map(Triple::plain) }.passes();
+        let delay = |i: usize| {
+            if !passes[i] { return Some(T::ZERO); }
+            let (p, elevation) = (ends[i], ends[i].delta());
+            Some(match self {
+                Self::Klobuchar(k) => k.field_delay(date, &point, azimuth(p), elevation, frequency),
+                &Self::Layer { height, content } => content * field_slant(elevation, LAYER, height) * (40.3e16 / (frequency * frequency)),
+                Self::Maps(maps, how) => {
+                    // the base itself always comes from the plain frame
+                    let from = if date.has_zero_field() { turn.plain() } else { ToEarth::new(earth, base).frame::<T>().plain() }.position(Vector3::ZERO);
+                    maps.field_delay(earth, from, turn.position(p), *how, date, elevation, frequency)?
+                }
+                Self::Message(m) => m.field_delay(azimuth(p), elevation, &point, frequency),
+                Self::NeQuick(m, utc) => m.field_content(&m.day(utc, date.date), &point, &earth.field_geodetic(turn.position(p)))? * (40.3e16 / (frequency * frequency)),
+            })
+        };
+        Some(delay(0)? + delay(1)?)
+    }
+}
+
+/// From positions around a base to the Earth-fixed frame. Although the base has no derivatives, Orekit computes the frame in another way, with other last bits, at dates that have some.
+fn to_earth<T: Scalar>(earth: &Ellipsoid, base: &Geodetic, date: &FieldEpoch<T>) -> Option<FieldStaticTransform<T>> {
+    if date.has_zero_field() { return Some(ToEarth::new(earth, base).frame()); }
+    Some(earth.field_station(&FieldGeodetic::fixed(base))?.inverse())
+}
+
 impl Ionosphere {
-    fn with_derivatives(&self, azimuth: G, elevation: G, point: &Geodetic, frequency: f64) -> G {
-        let content = self.layers.iter().fold(G::ZERO, |sum, layer| sum + layer.with_derivatives(self.header.time, elevation, azimuth, point));
+    /// Delay (m) of a signal of some frequency (Hz) that arrives at a point from a direction; NaN for layers of a higher degree than messages can have.
+    pub fn field_delay<T: Scalar>(&self, azimuth: T, elevation: T, point: &FieldGeodetic<T>, frequency: f64) -> T {
+        let content = self.layers.iter().fold(T::ZERO, |sum, layer| sum + layer.field_slant(self.header.time, elevation, azimuth, point));
         content * 40.3e16 / (frequency * frequency)
     }
 }
 
 impl Layer {
     /// See [`Self::slant`].
-    fn with_derivatives(&self, time: f64, elevation: G, azimuth: G, point: &Geodetic) -> G {
-        if self.degree.max(self.order) >= SIZE { return number(f64::NAN); }
+    fn field_slant<T: Scalar>(&self, time: f64, elevation: T, azimuth: T, point: &FieldGeodetic<T>) -> T {
+        if self.degree.max(self.order) >= SIZE { return T::from(f64::NAN); }
+        let pi = T::from(PI);
         let ratio = (point.altitude + RADIUS) / (RADIUS + self.height);
-        let psi = number(PI * 0.5) - elevation - Real::asin(elevation.sin_cos().1 * ratio);
-        let ((sa, ca), (sl, cl), (sp, cp)) = (azimuth.sin_cos(), sin_cos(point.latitude), psi.sin_cos());
-        let latitude = Real::asin(cp * sl + sp * cl * ca);
-        let east = Real::asin(sp * sa / latitude.sin_cos().1);
-        let longitude = if self.beyond_pole(psi.v, ca.v, point.latitude) { number(point.longitude + PI) - east } else { number(point.longitude) + east };
+        let psi = pi * 0.5 - elevation - Real::asin(ratio * Scalar::cos(elevation));
+        let ((sa, ca), (sl, cl), (sp, cp)) = (azimuth.sin_cos(), point.latitude.sin_cos(), psi.sin_cos());
+        let latitude = Real::asin(sl * cp + cl * sp * ca);
+        let east = Real::asin(sp * sa / Scalar::cos(latitude));
+        let longitude = if self.beyond_pole(psi.value(), ca.value(), point.latitude.value()) { point.longitude + pi - east } else { point.longitude + east };
         let in_day = time - (time / 86400.0).floor() * 86400.0;
-        let from_sun = normalize_angle(longitude + number(PI * (in_day - 50400.0) / 43200.0), PI);
+        let from_sun = normalize_angle(longitude + pi * (in_day - 50400.0) / 43200.0, pi);
 
-        let p = field_legendre::<_, SIZE>(latitude.sin_cos().0);
-        let turns: [_; SIZE] = std::array::from_fn(|m| if m <= self.order { (from_sun * m as f64).sin_cos() } else { (G::ZERO, G::ZERO) });
-        let mut content = G::ZERO;
+        let p = field_legendre::<_, SIZE>(Scalar::sin(latitude));
+        let turns: [_; SIZE] = from_fn(|m| if m <= self.order { (from_sun * m as f64).sin_cos() } else { (T::ZERO, T::ZERO) });
+        let mut content = T::ZERO;
         for n in 0..=self.degree {
             for m in 0..=n.min(self.order) { content = content + (p[n][m] * turns[m].1 * self.cos[n][m] + p[n][m] * turns[m].0 * self.sin[n][m]); }
         }
-        content.at_least(0.0) / (elevation + psi).sin_cos().0
+        larger(0.0, content) / Scalar::sin(elevation + psi)
     }
 }
 
 impl Ionex {
+    /// The delay between a point below the signal and another point, both Earth-fixed, with the elevation of the latter.
     #[allow(clippy::too_many_arguments)]
-    fn with_derivatives(&self, earth: &Ellipsoid, to_earth: &ToEarth, how: Interpolation, date: Epoch, sight: V, elevation: G, frequency: f64) -> Option<G> {
-        let (file, before) = self.find(date)?;
-        let Some(p) = at_altitude(earth, to_earth.position(Vector3::ZERO), sight, file.height) else { return Some(G::ZERO) };
-        let content = file.with_derivatives(before, how, date, Real::asin(p.0[2] / p.norm()), p.0[1].atan2(p.0[0]));
-        let content = if file.slanted { content } else { content * slant_with_derivatives(elevation, file.radius, file.height) };
+    fn field_delay<T: Scalar>(&self, earth: &Ellipsoid, from: Vector3, to: Triple<T>, how: Interpolation, date: &FieldEpoch<T>, elevation: T, frequency: f64) -> Option<T> {
+        let Triple([x, y, z]) = to;
+        let sight = Triple([x - from.x, y - from.y, z - from.z]).unit()?;
+        let (file, before) = self.find(date.date)?;
+        let from = Triple::fixed(from);
+        let line = FieldLine::through(from, Triple::sum_of([1.0, 1.0e6], [from, sight]))?;
+        let Some(crossing) = earth.field_at_altitude(&line, T::from(file.height), from, None) else { return Some(T::ZERO) };
+        let content = file.field_content(before, how, date, crossing.delta(), crossing.alpha());
+        let content = if file.slanted { content } else { content * field_slant(elevation, file.radius, file.height) };
         Some(content * (40.3e16 / (frequency * frequency)))
     }
 }
 
-/// See the function of this name for plain numbers.
-fn at_altitude(earth: &Ellipsoid, from: Vector3, sight: V, altitude: f64) -> Option<V> {
-    let from = V::from(from);
-    let along = V::combine([G::ONE, number(1.0e6)], [from, sight]) - from;
-    let norm2 = along.norm_sq();
-    let direction = along.scale(norm2.sqrt().inverse());
-    let closest = V::combine([G::ONE, -from.dot(along) / norm2], [from, along]);
-    let radius = altitude + earth.radius;
-    let square = number(radius * radius) - closest.norm_sq();
-    if square.v < 0.0 { return None; }
-    let mut k = Real::copysign(square.sqrt(), (from - closest).dot(direction));
-    for _ in 0..100 {
-        let p = V::combine([G::ONE, k], [closest, direction]);
-        let [latitude, longitude, height] = geodetic::coordinates(earth, p.0);
-        let missing = number(altitude) - height;
-        if missing.v.abs() <= 1.0e-6 { return Some(p); }
-        let ((sp, cp), (sl, cl)) = (latitude.sin_cos(), longitude.sin_cos());
-        k = k + missing / Triple([cl * cp, sl * cp, sp]).dot(direction);
-    }
-    None
-}
-
 impl File {
-    fn with_derivatives(&self, before: usize, how: Interpolation, date: Epoch, latitude: G, longitude: G) -> G {
-        // of a point on a sphere, so never beyond a pole
-        let (latitude, longitude) = (normalize_angle(latitude, FRAC_PI_2), normalize_angle(longitude, 0.0));
+    fn field_content<T: Scalar>(&self, before: usize, how: Interpolation, date: &FieldEpoch<T>, latitude: T, longitude: T) -> T {
+        let FieldGeodetic { latitude, longitude, .. } = FieldGeodetic::normalized(latitude, longitude, T::ZERO);
         let maps = [&self.maps[before], &self.maps[before + 1]];
-        let dt = maps.map(|m| date.since(m.date));
-        let at = |i: usize, longitude: G| self.interpolate_with_derivatives(&maps[i].content, latitude, longitude);
-        let linear = |c: [G; 2]| (c[1] * dt[0] - c[0] * dt[1]) / number(dt[0] - dt[1]);
+        let dt = maps.map(|m| date.since_epoch(m.date));
+        let at = |i: usize, longitude: T| self.field_interpolate(&maps[i].content, latitude, longitude);
+        let linear = |c: [T; 2]| (dt[0] * c[1] - dt[1] * c[0]) / (dt[0] - dt[1]);
         match how {
-            Interpolation::Nearest => at(if dt[0].abs() <= dt[1].abs() { 0 } else { 1 }, longitude),
+            Interpolation::Nearest => at(if dt[0].value().abs() <= dt[1].value().abs() { 0 } else { 1 }, longitude),
             Interpolation::Linear => linear([at(0, longitude), at(1, longitude)]),
-            Interpolation::Rotated => linear([0, 1].map(|i| at(i, normalize_angle(number(dt[i] * TURN) + longitude, 0.0)))),
+            Interpolation::Rotated => linear([0, 1].map(|i| at(i, normalize_angle(dt[i] * TURN + longitude, T::ZERO)))),
         }
     }
 
-    fn interpolate_with_derivatives(&self, content: &[f64], x: G, y: G) -> G {
-        let ([x0, x1, y0, y1], [z00, z01, z10, z11]) = self.around(content, x.v, y.v);
-        let (dx0, dx1, dy0, dy1) = (x - number(x0), x - number(x1), y - number(y0), y - number(y1));
+    fn field_interpolate<T: Scalar>(&self, content: &[f64], x: T, y: T) -> T {
+        let ([x0, x1, y0, y1], [z00, z01, z10, z11]) = self.around(content, x.value(), y.value());
+        let (dx0, dx1, dy0, dy1) = (x - x0, x - x1, y - y0, y - y1);
         ((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))
     }
 }

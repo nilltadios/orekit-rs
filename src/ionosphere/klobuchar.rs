@@ -1,11 +1,11 @@
 //! The model broadcast by GPS satellites.
-use super::{fields, number, Path};
+use super::{fields, larger, number, Path};
+use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Geodetic;
-use crate::frames::dual::Timed;
-use crate::lof::Number;
 use crate::math::fast::{atan2, cos, powi, sin_cos, TWO_PI};
-use crate::math::gradient::{Gradient, Real};
-use crate::time::{Epoch, Scale, TimeOffset};
+use crate::math::scalar::Scalar;
+use crate::time::{Epoch, FieldEpoch, Scale, TimeOffset};
+use crate::troposphere::at_most;
 use std::f64::consts::PI;
 
 /// Coefficients of the amplitude and the period of the daily variation.
@@ -57,22 +57,22 @@ impl Klobuchar {
         })
     }
 
-    /// See [`Self::delay`].
-    pub(super) fn with_derivatives<const N: usize>(&self, date: Epoch, point: &Geodetic, azimuth: Gradient<N>, elevation: Gradient<N>, frequency: f64) -> Gradient<N> {
-        let number = <Gradient<N> as Real>::constant;
+    /// The same with derivatives. Of those of the date Orekit takes none.
+    pub fn field_delay<T: Scalar>(&self, date: &FieldEpoch<T>, point: &FieldGeodetic<T>, azimuth: T, elevation: T, frequency: f64) -> T {
         let (s, c) = azimuth.sin_cos();
-        let turns = elevation / number(PI);
-        let psi = ((turns + number(0.11)) / 0.0137).inverse() - number(0.022);
-        let latitude = (number(point.latitude * (1.0 / PI)) + psi * c).at_least(-0.416).at_most(0.416);
-        let longitude = number(point.longitude * (1.0 / PI)) + psi * s / (latitude * PI).sin_cos().1;
-        let magnetic = latitude + ((longitude - number(1.617)) * PI).sin_cos().1 * 0.064;
-        let polynomial = |k: &[f64; 4]| magnetic * (magnetic * (magnetic * k[3] + number(k[2])) + number(k[1])) + number(k[0]);
-        let t = longitude * 43200.0 + number(in_week(date));
-        let local = t - number((t.v / 86400.0).floor() * 86400.0);
-        let slant = (number(0.53) - turns).powi(3) * 16.0 + Gradient::ONE;
-        let x = (local - number(50400.0)) * (2.0 * PI) / polynomial(&self.beta).at_least(72000.0);
+        let pi = T::from(PI);
+        let turns = elevation / pi;
+        let psi = ((turns + 0.11) / 0.0137).inverse() - 0.022;
+        let latitude = at_most((point.latitude * pi.inverse() + psi * c).at_least(-0.416), 0.416);
+        let longitude = point.longitude * pi.inverse() + psi * s / Scalar::cos(latitude * pi);
+        let magnetic = latitude + Scalar::cos((longitude - 1.617) * pi) * 0.064;
+        let polynomial = |k: &[f64; 4]| magnetic * (magnetic * (magnetic * k[3] + k[2]) + k[1]) + k[0];
+        let t = longitude * 43200.0 + in_week(date.date);
+        let local = t - (t / 86400.0).floor() * 86400.0;
+        let slant = (-turns + 0.53).powi(3) * 16.0 + T::ONE;
+        let x = (local - 50400.0) * (pi * 2.0) / larger(72000.0, polynomial(&self.beta));
         let mut seconds = slant * (5.0 * 1e-9);
-        if x.v.abs() < 1.570 { seconds = seconds + slant * (polynomial(&self.alpha).at_least(0.0) * (Gradient::ONE - x.powi(2) * 0.5 + x.powi(4) / 24.0)); }
+        if x.value().abs() < 1.570 { seconds = seconds + slant * (larger(0.0, polynomial(&self.alpha)) * (T::ONE - x.powi(2) * 0.5 + x.powi(4) / 24.0)); }
         seconds * 299792458.0 * powi(1575.42e6 / frequency, 2)
     }
 }

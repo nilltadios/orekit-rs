@@ -1,21 +1,22 @@
-//! Air density with its derivatives. They go through the same operations as Orekit's versions for fields, which round differently from those
-//! for plain numbers, also in the values.
+//! Air density with derivatives. It goes through the same operations as Orekit's versions for fields, which round differently from those for plain numbers, also in the
+//! values. One code serves all numbers with derivatives; the forces have a way of their own into it, for dates that move with constant rates.
 mod dtm2000;
 mod jacchia_bowman;
 mod msis;
 
-use super::{jacchia_bowman::Version, tables::ALT_RHO, Atmosphere, Known};
-use crate::bodies::{Body, Ephemeris, Moment};
+use super::{tables::ALT_RHO, Atmosphere, Known};
+use crate::bodies::{Body, BodyFrame, Center, Ephemeris, Moment};
+use crate::coordinates::Triple;
+use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::dual::Timed;
-use crate::frames::{Earth, Spin};
+use crate::frames::{Earth, FieldKinematicTransform, FieldStaticTransform, Spin};
 use crate::geodetic;
-use crate::lof::Number;
-use crate::math::fast::{log, normalize_angle, sin_cos, to_radians};
-use crate::math::gradient::{Gradient, Triple};
+use crate::math::fast::{normalize_angle, sin_cos, to_radians};
+use crate::math::gradient::Gradient;
 use crate::math::quaternion::{apply, turned};
+use crate::math::scalar::Scalar;
 use crate::math::Rotation;
-use crate::time::{Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
+use crate::time::{Epoch, FieldEpoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 use std::f64::consts::PI;
 
 /// A date with its derivatives (s) with respect to `N` variables.
@@ -46,34 +47,61 @@ impl<const N: usize> Instant<N> {
 
 fn constant<const N: usize>(q: Rotation) -> [Gradient<N>; 4] { [q.q0, q.q1, q.q2, q.q3].map(Gradient::constant) }
 
+/// Where the density is asked for, Earth-fixed; the geodetic coordinates are found by the caller's own way.
+struct Site<'a, T: Scalar, C: Fn(Triple<T>) -> FieldGeodetic<T>> { earth: &'a Earth, ellipsoid: &'a Ellipsoid, date: FieldEpoch<T>, position: Triple<T>, geodetic: C }
+
 impl Atmosphere<'_> {
+    /// Density (kg/m^3) at a date and position with any derivatives; the position is Earth-fixed, and `to_earth` leads there from GCRF at the date. None where Orekit throws an exception: below
+    /// the lowest altitude of a model, and outside the dates of its tables and of the ephemeris.
+    pub fn field_density<T: Scalar>(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: &FieldEpoch<T>, p: Triple<T>, to_earth: &FieldStaticTransform<T>, seasons: &mut super::msis::Seasons)
+            -> Option<T> {
+        let site = Site { earth, ellipsoid, date: *date, position: p, geodetic: |p| ellipsoid.field_geodetic(p) };
+        self.density_at(&site, |e| Some(to_earth.position(e.field_position_in(Center::Sun, BodyFrame::GCRF, date)?)), seasons)
+    }
+
+    /// The same at a position in GCRF. For Harris-Priester Orekit turns it as if the date had no derivatives.
+    pub fn field_density_in_gcrf<T: Scalar>(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: &FieldEpoch<T>, p: Triple<T>, to_earth: &FieldStaticTransform<T>,
+            seasons: &mut super::msis::Seasons) -> Option<T> {
+        let fixed = if matches!(self, Self::HarrisPriester { .. }) { to_earth.plain().field_position(p) } else { to_earth.position(p) };
+        self.field_density(earth, ellipsoid, date, fixed, to_earth, seasons)
+    }
+
+    fn density_at<T: Scalar, C: Fn(Triple<T>) -> FieldGeodetic<T>>(&self, at: &Site<'_, T, C>, sun: impl Fn(&Ephemeris) -> Option<Triple<T>>, seasons: &mut super::msis::Seasons) -> Option<T> {
+        let (date, utc) = (at.date.date, &at.earth.utc);
+        match self {
+            Self::HarrisPriester { ephemeris, exponent } => harris_priester(at.ellipsoid, *exponent, sun(ephemeris)?, at.position),
+            Self::JacchiaBowman { version, ephemeris, activity } => {
+                let indices = match activity { Known::Table(t) => t.at(date), Known::Always(i) => Some(*i) }?;
+                let (sun, p) = ((at.geodetic)(sun(ephemeris)?), (at.geodetic)(at.position));
+                jacchia_bowman::density(*version, days(utc, &at.date), [sun.longitude, sun.latitude], [p.latitude, p.longitude, p.altitude], &indices)
+            }
+            Self::Dtm2000 { ephemeris, activity } => {
+                let indices = match activity { Known::Table(t) => t.for_dtm2000(utc, date), Known::Always(i) => Some(*i) }?;
+                let (Triple([x, y, _]), Triple([sx, sy, _])) = (at.position, sun(ephemeris)?);
+                let hour_angle = (y * sx - x * sy).atan2(x * sx + y * sy) + PI;
+                dtm2000::density(super::season(&mut seasons.dtm2000, utc, date), &(at.geodetic)(at.position), hour_angle, &indices)
+            }
+            Self::Exponential { density, altitude, scale } => Some((((at.geodetic)(at.position).altitude - *altitude) / -scale).exp() * *density),
+            Self::Nrlmsise00(activities) => {
+                let activity = activities.at(utc, date)?;
+                let day = seasons.day_of(at.earth, date);
+                let sec = at.date.shift + date.since(day.midnight);
+                let p = (at.geodetic)(at.position);
+                let (latitude, longitude) = (p.latitude.to_degrees(), p.longitude.to_degrees());
+                let solar_time = sec / 3600.0 + longitude / 15.0;
+                let solar_time = solar_time - (solar_time.value() / 24.0).floor() * 24.0;
+                msis::density(&msis::Place { day_of_year: day.of_year, sec, latitude, longitude, solar_time, altitude: p.altitude / 1000.0 }, &activity, seasons)
+            }
+        }
+    }
+
     /// Density (kg/m^3) with derivatives at an Earth-fixed position; NaN where the density without derivatives is. `spin` is the change from
     /// GCRF to Earth-fixed at the date.
     pub fn density_with_derivatives<const N: usize>(&self, earth: &Earth, ellipsoid: &Ellipsoid, at: Instant<N>, p: Place<N>, spin: &Spin,
             seasons: &mut super::msis::Seasons) -> Gradient<N> {
-        let (date, utc) = (at.date, &earth.utc);
-        match self {
-            Self::HarrisPriester { ephemeris, exponent } => harris_priester(ellipsoid, *exponent, at.sun(ephemeris, spin), p),
-            Self::JacchiaBowman { version, ephemeris, activity } => {
-                let Some(indices) = (match activity { Known::Table(t) => t.at(date), Known::Always(i) => Some(*i) }) else { return none() };
-                jacchia_bowman(*version, utc, ellipsoid, at, p, at.sun(ephemeris, spin), &indices)
-            }
-            Self::Dtm2000 { ephemeris, activity } => {
-                let Some(indices) = (match activity { Known::Table(t) => t.for_dtm2000(utc, date), Known::Always(i) => Some(*i) }) else { return none() };
-                dtm2000(utc, ellipsoid, date, p, at.sun(ephemeris, spin), &indices, &mut seasons.dtm2000)
-            }
-            Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
-            Self::Nrlmsise00(activities) => {
-                let Some(activity) = activities.at(utc, date) else { return none() };
-                let day = seasons.day_of(earth, date);
-                let sec = at.seconds(date.since(day.midnight));
-                let [latitude, longitude, altitude] = coordinates(ellipsoid, p);
-                let (latitude, longitude) = (latitude.to_degrees(), longitude.to_degrees());
-                let solar_time = sec / 3600.0 + longitude / 15.0;
-                let solar_time = solar_time - (solar_time.v / 24.0).floor() * 24.0;
-                msis::density(&msis::Place { day_of_year: day.of_year, sec, latitude, longitude, solar_time, altitude: altitude / 1000.0 }, &activity, seasons)
-            }
-        }
+        let geodetic = |p: Triple<Gradient<N>>| { let [latitude, longitude, altitude] = coordinates(ellipsoid, p.0); FieldGeodetic { latitude, longitude, altitude } };
+        let site = Site { earth, ellipsoid, date: FieldEpoch { date: at.date, shift: at.seconds(0.0) }, position: Triple(p), geodetic };
+        self.density_at(&site, |e| Some(Triple(at.sun(e, spin))), seasons).unwrap_or(Gradient { v: f64::NAN, d: [f64::NAN; N] })
     }
 
     /// The same at a position in GCRF. Harris-Priester turns it as if the date had no derivatives, as Orekit does.
@@ -84,59 +112,56 @@ impl Atmosphere<'_> {
     }
 }
 
+/// The modified Julian day in UTC with its fraction, which has the derivatives.
+fn days<T: Scalar>(utc: &Utc, date: &FieldEpoch<T>) -> T {
+    let now = Scale::Utc(utc).to_date_time(date.date);
+    let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
+    (date.shift + in_day.to_f64()) / JULIAN_DAY + now.date.mjd() as f64
+}
+
+/// Density by JB2008 at a modified Julian day in UTC and geodetic coordinates, with the Sun over some longitude and latitude; none below 90 km.
+pub fn jb2008<T: Scalar>(utc: &Utc, mjd: T, sun: [T; 2], p: &FieldGeodetic<T>, indices: &super::jacchia_bowman::Indices) -> Option<T> {
+    let day = mjd.value().floor();
+    let date = FieldEpoch::from_modified_julian_date(day as i32, (mjd - day) * JULIAN_DAY, Scale::Utc(utc));
+    jacchia_bowman::density(super::jacchia_bowman::Version::Jb2008, days(utc, &date), sun, [p.latitude, p.longitude, p.altitude], indices)
+}
+
+/// Density by DTM2000 at geodetic coordinates with a local hour angle (rad, 0 at midnight), on the day that `season` was made for; none below 120 km.
+pub fn dtm2000<T: Scalar>(season: &super::dtm2000::Season, p: &FieldGeodetic<T>, hour_angle: T, indices: &super::dtm2000::Indices) -> Option<T> {
+    dtm2000::density(season, p, hour_angle, indices)
+}
+
+/// Velocity of the air, which turns with the Earth, at a position in some frame; `from_earth` leads there from the Earth-fixed one.
+pub fn field_wind<T: Scalar>(from_earth: &FieldKinematicTransform<T>, p: Triple<T>) -> Triple<T> {
+    from_earth.position_velocity(from_earth.at_rest().static_inverse().position(p), Triple::ZERO).1
+}
+
 /// Latitude, longitude from -pi to less than pi, and altitude.
 fn coordinates<const N: usize>(ellipsoid: &Ellipsoid, p: Place<N>) -> [Gradient<N>; 3] {
     let [latitude, longitude, altitude] = geodetic::coordinates(ellipsoid, p);
     [latitude, Gradient { v: normalize_angle(longitude.v, 0.0), ..longitude }, altitude]
 }
 
-fn none<const N: usize>() -> Gradient<N> { Gradient { v: f64::NAN, d: [f64::NAN; N] } }
-
-/// Density by Harris and Priester from the Earth-fixed positions of the Sun and the satellite; NaN below the table and 0 above it.
-pub fn harris_priester<const N: usize>(earth: &Ellipsoid, exponent: f64, sun: Place<N>, p: Place<N>) -> Gradient<N> {
+/// Density by Harris and Priester from the Earth-fixed positions of the Sun and the satellite; none below the table and 0 above it.
+pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<T>, p: Triple<T>) -> Option<T> {
     let e2 = earth.flattening * (2.0 - earth.flattening);
-    let (sun, p) = (Triple(sun), Triple(p));
     let r = p.norm();
     let cl2 = -(p.0[2] / r).square() + 1.0;
     let altitude = r - ((cl2 * -e2 + 1.0).inverse() * (1.0 - e2)).sqrt() * earth.radius;
-    if altitude.v > ALT_RHO[ALT_RHO.len() - 1][0] { return Gradient::ZERO; }
-    if !(altitude.v >= ALT_RHO[0][0]) { return none(); }
+    let height = altitude.value();
+    if height > ALT_RHO[ALT_RHO.len() - 1][0] { return Some(T::ZERO); }
+    if !(height >= ALT_RHO[0][0]) { return None; }
     let (sin_lag, cos_lag) = sin_cos(to_radians(30.0));
     let [x, y, z] = sun.normalize().0;
     let bulge = Triple([x * cos_lag - y * sin_lag, x * sin_lag + y * cos_lag, z]);
     let half2 = (p.normalize().dot(bulge.normalize()) + 1.0) / 2.0;
     let half = half2.sqrt();
-    let day = if half.v > 1.0e-12 { half2 * half.pow(exponent - 2.0) } else { Gradient::ZERO };
-    let i = ALT_RHO[1..ALT_RHO.len() - 1].partition_point(|row| altitude.v > row[0]);
+    let day = if half.value() > 1.0e-12 { half2 * half.pow(exponent - 2.0) } else { T::ZERO };
+    let i = ALT_RHO[1..ALT_RHO.len() - 1].partition_point(|row| height > row[0]);
     let (low, high) = (&ALT_RHO[i], &ALT_RHO[i + 1]);
     let part = (-altitude + low[0]) / (low[0] - high[0]);
-    let between = |k: usize| (part * log(high[k] / low[k])).exp() * low[k];
+    let between = |k: usize| T::from(high[k] / low[k]).power(part) * low[k];
     let night = between(1);
-    if day.v == 0.0 { return night; }
-    night + (between(2) - night) * day
-}
-
-/// Density at an Earth-fixed position that falls exponentially from `density` at `altitude`.
-pub fn exponential<const N: usize>(ellipsoid: &Ellipsoid, density: f64, altitude: f64, scale: f64, p: Place<N>) -> Gradient<N> {
-    let [_, _, h] = coordinates(ellipsoid, p);
-    ((h - altitude) / -scale).exp() * density
-}
-
-/// Density by JB2006 or JB2008 at an Earth-fixed position, with that of the Sun; NaN below 90 km.
-pub fn jacchia_bowman<const N: usize>(version: Version, utc: &Utc, ellipsoid: &Ellipsoid, at: Instant<N>, p: Place<N>, sun: Place<N>,
-        indices: &super::jacchia_bowman::Indices) -> Gradient<N> {
-    let now = Scale::Utc(utc).to_date_time(at.date);
-    let in_day = TimeOffset::new((now.hour * 3600 + now.minute * 60) as i64, 0) + now.second;
-    let mjd = at.seconds(in_day.to_f64()) / JULIAN_DAY + now.date.mjd() as f64;
-    let [latitude, longitude, _] = coordinates(ellipsoid, sun);
-    jacchia_bowman::density(version, mjd, [longitude, latitude], coordinates(ellipsoid, p), indices)
-}
-
-/// Density by DTM2000 at an Earth-fixed position, with that of the Sun; NaN below 120 km. `season` is kept between calls.
-pub fn dtm2000<const N: usize>(utc: &Utc, ellipsoid: &Ellipsoid, date: Epoch, p: Place<N>, sun: Place<N>, indices: &super::dtm2000::Indices,
-        season: &mut Option<super::dtm2000::Season>) -> Gradient<N> {
-    let season = super::season(season, utc, date);
-    let ([x, y, _], [sx, sy, _]) = (p, sun);
-    let hour_angle = (y * sx - x * sy).atan2(x * sx + y * sy) + PI;
-    dtm2000::density(season, coordinates(ellipsoid, p), hour_angle, indices)
+    if day.value() == 0.0 { return Some(night); }
+    Some(night + (between(2) - night) * day)
 }

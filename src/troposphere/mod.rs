@@ -31,7 +31,7 @@ pub struct Delay<T = f64> { pub zenith: [T; 2], pub slant: [T; 2] }
 type G = Gradient<6>;
 
 /// The smaller of a number and a constant, which is also taken if both are equal.
-fn at_most<T: Scalar>(x: T, c: f64) -> T { if x.value() >= c { c.into() } else { x } }
+pub(crate) fn at_most<T: Scalar>(x: T, c: f64) -> T { if x.value() >= c { c.into() } else { x } }
 
 /// Days since noon of the last day of the previous year.
 pub fn day_of_year(utc: &Utc, date: Epoch) -> f64 {
