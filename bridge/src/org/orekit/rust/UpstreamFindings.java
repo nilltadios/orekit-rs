@@ -4841,7 +4841,7 @@ public final class UpstreamFindings {
             GravityFieldFactory.getConstantUnnormalizedProvider(4, 4, start)));
         java.util.function.DoubleFunction<SpacecraftState> about = a ->
             new SpacecraftState(new EquinoctialOrbit(a, 1e-3, 0, 1e-3, 0, 1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
-        mean.setInitialState(about.apply(3.2e7), PropagationType.MEAN);
+        mean.setInitialState(about.apply(3.6e7), PropagationType.MEAN);
         var record = mean.getEphemerisGenerator();
         mean.propagate(start.shiftedBy(86400));
         BoundedPropagator older = record.getGeneratedEphemeris();

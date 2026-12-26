@@ -1480,7 +1480,7 @@ state with "a" and `getInitialState` one without it. The port copies this.
 asks for the last step, and there is none. Propagators by formula give an ephemeris of one date. In the port there is no ephemeris (`None`).
 
 **NEW-13. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
-degree and order 4, a position from the ephemeris of a satellite without resonance moves by NNN m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
+degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
 later propagations do not change an ephemeris of the port.
 
 ## Wasted work (seen in the source, not timed separately)
