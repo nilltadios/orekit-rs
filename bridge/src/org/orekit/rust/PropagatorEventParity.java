@@ -219,7 +219,7 @@ public final class PropagatorEventParity {
                 }
             };
             EventDetector d = moving(FreeEventParity.patient(t.asked().both().java().apply(handler)), () -> { if (++values > VALUES) throw new ManeuverParity.Endless(); });
-            return t.how() == 3 ? new ImpulseManeuver(d, t.law() == null ? null : t.law().java(), ImpulseProvider.of(t.add()[1]), t.isp(), t.cost()) : d;
+            return t.how() == 3 ? new ImpulseManeuver(d, t.law() == null ? null : t.law().java(), t.size(), t.isp(), t.cost()) : d;
         }
     }
 
