@@ -1605,6 +1605,12 @@ direction of a step for that of the propagation: for a step backwards at the end
 All states that the generated ephemeris gives inside that long step then have the terms of its end. For a geostationary satellite with the Moon, osculating elements and a last step of 3 days followed by one of -5.8e-11 s, the ephemeris is 1.1 km from where the
 propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates.
 
+**NEW-1. Drag and light in DSST keep the number of points of their quadrature from the first orbit that they saw.** `AbstractGaussianContribution` looks for the smallest number of points that is good enough when it computes
+mean rates for the first time (`isDirty`), and uses it as long as the object lives, also when a propagator gets another initial state or when the same object is given to another propagator. The result of a propagation thus
+depends on what was propagated before. With an object that was used for a round orbit first, an orbit with a perigee radius of 6,900 km is after 10 days with sunlight 16 m (eccentricity 0.1), 12 m (0.4) and 497 m (0.7) from where a new
+object has it; with drag it is about 1 mm or less. The port looks for the number of points
+in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
