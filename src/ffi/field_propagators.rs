@@ -383,7 +383,7 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
             }
             2 => match &model { Model::Numerical(m) => log.whole(Ok(m.initial())), Model::Kepler(m) => log.whole(m.initial().as_ref()), Model::Stored(m) => log.whole(m.initial().as_ref()),
                 Model::KeplerPart(m) => log.whole(m.initial().as_ref()), Model::StoredPart(m) => log.whole(m.initial().as_ref()), Model::NumericalPart(m) => log.whole(m.initial().as_ref()) },
-            3 => match &model { Model::Numerical(_) => {} Model::Kepler(m) => log.whole(m.state(&date).as_ref()), Model::Stored(m) => log.whole(m.state(&date).as_ref()),
+            3 => match &model { Model::Numerical(_) => log.whole(Err(&Error::Fixed)), Model::Kepler(m) => log.whole(m.state(&date).as_ref()), Model::Stored(m) => log.whole(m.state(&date).as_ref()),
                 Model::KeplerPart(m) => log.whole(m.state(&date).as_ref()), Model::StoredPart(m) => log.whole(m.state(&date).as_ref()), Model::NumericalPart(m) => log.whole(m.state(&date).as_ref()) },
             11 => {
                 let Model::Numerical(m) = &mut model else { continue };

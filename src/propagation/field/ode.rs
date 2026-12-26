@@ -4,7 +4,8 @@ use super::Error;
 use crate::math::fast::pow;
 use crate::math::roots::bracket_root_of;
 use crate::math::scalar::Scalar;
-use crate::propagation::dp853::{A, C, D, DENSE_A, DENSE_C, E1, E2};
+use super::dp853::{Fraction, A, C, D};
+use crate::propagation::dp853::{E1, E2};
 use crate::propagation::events::{walk, At, Clock, Event, EventState, Lost, Track};
 use crate::propagation::Action;
 use std::rc::Rc;
@@ -52,13 +53,16 @@ struct Weights { a: Vec<Vec<f64>>, c: Vec<f64>, b: Vec<f64>,
 impl Method {
     fn check<T: Scalar>(&self, t: T, y: &[T]) -> Result<(), Error> { if let Self::DormandPrince853(control) = self { control.check(t, y) } else { Ok(()) } }
 
-    fn weights(&self) -> Weights {
+    /// Hipparchus computes the weights in the numbers that are integrated and then takes their values. Most numbers with derivatives divide by another one by multiplying with its inverse, so that
+    /// the last digits differ from those of plain numbers.
+    fn weights<T: Scalar>(&self) -> Weights {
         match self {
             Self::DormandPrince853(_) => {
-                let full = |(k, row): (usize, &&[(usize, f64)])| { let mut a = vec![0.0; k + 1]; for &(s, w) in *row { a[s] = w; } a };
+                let number = |(n, root, d): Fraction| { if root == 0.0 { T::from(n) / T::from(d) } else { (T::from(6.0).sqrt() * root + n) / d }.value() };
+                let full = |(k, row): (usize, &&[(usize, Fraction)])| { let mut a = vec![0.0; k + 1]; for &(s, w) in *row { a[s] = number(w); } a };
                 let mut b = vec![0.0; 16];
-                for &(s, w) in A[11] { b[s] = w; }
-                Weights { a: A.iter().chain(&DENSE_A).enumerate().map(full).collect(), c: C.iter().chain(&DENSE_C).copied().collect(), b, last: Some(12) }
+                for &(s, w) in A[11] { b[s] = number(w); }
+                Weights { a: A.iter().enumerate().map(full).collect(), c: C.into_iter().map(number).collect(), b, last: Some(12) }
             }
             Self::RungeKutta4(_) => Weights { a: vec![vec![0.5], vec![0.0, 0.5], vec![0.0, 0.0, 1.0]], c: vec![0.5, 0.5, 1.0], b: vec![1.0 / 6.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 6.0], last: None },
         }
@@ -67,7 +71,8 @@ impl Method {
     fn dense<T: Scalar>(&self) -> Vec<[T; 16]> {
         let Self::DormandPrince853(_) = self else { return Vec::new() };
         let mut d = vec![[T::ZERO; 16]; 7];
-        for (s, row) in &D { for j in [0, 3, 4, 5, 6] { d[j][*s] = T::from(row[j]); } }
+        // here it divides by a plain number
+        for (j, s, (n, _, q)) in D { d[j][s] = T::from(n) / q; }
         for s in 0..16 { (d[1][s], d[2][s]) = (-d[0][s], d[0][s] * 2.0); }
         d[1][0] = d[1][0] + 1.0;
         d[2][0] = d[2][0] - 1.0;
@@ -241,7 +246,7 @@ pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, mos
     problem.begin(&here, end)?;
     let forward = (end - start).value() > 0.0;
     let past_end = |t: T| { let over = (t - end).value(); if forward { over >= 0.0 } else { over <= 0.0 } };
-    let (weights, dense) = (method.weights(), Rc::new(method.dense::<T>()));
+    let (weights, dense) = (method.weights::<T>(), Rc::new(method.dense::<T>()));
     let growth = |error: f64| {
         let wanted = T::from(0.9) * pow(error, -1.0 / 8.0);
         let least = if (T::from(0.2) - wanted).value() >= 0.0 { T::from(0.2) } else { wanted };
