@@ -112,6 +112,7 @@ impl Forces<'_> {
 
     /// The rotation to the frame of a gravity field, and the position from its origin along the axes of the states.
     fn field_from(&self, earth: &Earth, date: Epoch, p: Vector3, work: &mut Work) -> (Rotation, Vector3) {
+        if self.seen.is_none() { return (self.to_earth_fixed(earth, date, work).rotation, p); }
         let Ground { spin, near, .. } = self.ground(earth, [false, true, false], date, work);
         near.up.map_or((spin.rotation, p), |[_, down]| (down.rotation, down.translation + p))
     }
@@ -123,11 +124,9 @@ impl Forces<'_> {
 
     /// The satellite and the Sun as the central body sees them, for its shadow.
     fn shaded(&self, earth: &Earth, date: Epoch, [p, sun]: [Vector3; 2], work: &mut Work) -> [Vector3; 2] {
+        let Some(seen) = &self.seen else { let q = self.to_earth_fixed(earth, date, work).rotation; return [q.apply(p), q.apply(sun)] };
         let ground = self.ground(earth, [true, false, false], date, work);
-        match (&self.seen, ground.near.down) {
-            (Some(seen), Some(down)) => [down.position(p), seen.on_ground(Body::Sun, date, ground.spin)],
-            _ => { let q = ground.spin.rotation; [q.apply(p), q.apply(sun)] }
-        }
+        [ground.down().position(p), seen.on_ground(Body::Sun, date, ground.spin)]
     }
 
     /// Adds the accelerations of a state to `a`, one at a time, leaving out the central attraction.
