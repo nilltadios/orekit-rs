@@ -260,7 +260,8 @@ pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, mos
             T::ZERO + first_step(problem, control, &here, forward, &mut left)?
         }
         // checked at each step below
-        Method::RungeKutta4(h) => T::from(if forward { *h } else { -*h }),
+        // going backward its derivatives are -0.0, which can be seen in what does not depend on anything
+        Method::RungeKutta4(h) => if forward { T::from(h.abs()) } else { -T::from(h.abs()) },
     };
     loop {
         let (h, slopes, y, error) = loop {
