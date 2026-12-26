@@ -180,7 +180,7 @@ impl Model for Equations<'_> {
     fn method(&self) -> Method { self.method }
     fn check_frame(&self) -> Result<(), Failure> {
         if self.tree.is_inertial(self.frame) { return Ok(()); }
-        // The fixed step builders construct a CartesianOrbit even from absolute coordinates (NEW-1).
+        // The fixed step builders construct a CartesianOrbit even from absolute coordinates (F411).
         if matches!(self.method, Method::Midpoint | Method::ClassicalRungeKutta | Method::Luther) {
             return Err(Failure::Frame("fixed step builder requires an inertial frame"));
         }
