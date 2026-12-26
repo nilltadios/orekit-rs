@@ -66,5 +66,5 @@ impl Scalar for Plain {
     fn remainder_of(self, b: f64) -> Self { Self(self.0.remainder_of(b)) }
     fn sum<const ARRAYS: bool>(pairs: &[(Self, Self)]) -> Self { Self(super::vector::sum_of_products::<ARRAYS>(pairs.len(), |i| (pairs[i].0.0, pairs[i].1.0))) }
     fn weighted<const ARRAYS: bool>(pairs: &[(f64, Self)]) -> Self { Self(super::vector::sum_of_products::<ARRAYS>(pairs.len(), |i| (pairs[i].0, pairs[i].1.0))) }
-    as_plain!(Scalar: addendum exp log log10 sin cos tan sinh cosh tanh asinh cbrt to_degrees to_radians; power hypot remainder);
+    as_plain!(Scalar: addendum exp log log1p log10 sin cos tan sinh cosh tanh asinh cbrt to_degrees to_radians; power hypot remainder);
 }

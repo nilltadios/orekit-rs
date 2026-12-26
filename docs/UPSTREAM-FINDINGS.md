@@ -1521,6 +1521,36 @@ elements for the rest of the propagation, however long it is. A geostationary sa
 50 m/s ends in an `OrekitException` "sample for interpolation is empty" (degree and order 4). With 0 m/s it goes on, and so does the propagation of type MEAN with 50 m/s. The short-period terms from before the event (F342) hold the same
 list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients.
 
+**NEW-1. `Laas2015.compute` swaps the lower and upper limits when they are closer than `absoluteAccuracy`.** Both the plain and the `Field` version then pass the upper bound as `lowerLimit` and the lower bound as `upperLimit`.
+With `absoluteAccuracy = 1e-3` on `(50, 0, 100, 200, 10)`, both give `lowerLimit = 2.203491e-3` and `upperLimit = 2.200736e-3`; with the default accuracy the limits are in the right order. The port copies this.
+
+**NEW-2. With numbers with derivatives, `Patera2005` ignores the integrator that it was made with.** `AbstractShortTermEncounter1DNumerical2DPOCMethod.compute(T, ...)` takes a new `FieldTrapezoidIntegrator` with at least 3 iterations instead (it does keep
+the limit of evaluations). The one of `new Patera2005()` has at least 5, so already the default gives something else: on `(40, 15, 1, 1, 39)`, 9.488273e-5 with `double`, which is right, and 1.813801e-51 with `Binary64`. The port copies this.
+
+**NEW-3. `Patera2005` is wrong if the miss distance is about the combined radius and the errors are not much larger than these.** If both differ by 0.1 m or less, it replaces `(1 - exp(-q)) / q` by a series of five terms, whose last one is
+divided by 720 instead of 120, and does so for any `q`, the square of the distance along the edge of the disk in units of the errors, halved. For a radius and a miss distance of 10 m and equal errors of 15 m it gives 0.162977 instead of 0.163382 (0.163451 with 120), for 10 m
+0.247656 instead of 0.267120 (0.275000), for 8 m 0.168111 instead of 0.320777 (0.422770), and for 6 m it fails with "-1.561 out of [0, 1] range" instead of 0.373015 (with 120, the sum would be 2.96). This holds with and without derivatives. The port copies this.
+
+**NEW-4. `Alfano2005` divides the disk into at most 10,000 pairs of strips for numbers with derivatives, but 100,000 without.** On `(0, 0, 0.005, 50, 50)`, `double` gives 0.6826894897, which is right, and `Binary64` 0.6826894885. The port copies this.
+
+**NEW-5. The derivatives of Hipparchus' `Erf.erf(T)` and `Erf.erfc(T)` are zero at 0.** `Gamma.regularizedGammaP` returns a constant if the square of the argument is 0, so also for 1e-200; the slope there is 1.128379. That gives `Alfano2005` wrong derivatives where the
+second satellite is exactly one radius from the first along the longer axis: on `(10, ym, 25, 35, 8)`, the one by `ym` is -2.084409e-4 at `ym = 8 ± 1e-6`, but -1.636657e-4 at `ym = 8`. The port copies this.
+
+**NEW-6. Hipparchus' Simpson integrators fail with a minimum of one iteration.** `SimpsonIntegrator` with `minimalIterationCount = 1` gives 1/6 for the integral of x from 0 to 1, instead of 1/2, and 1/4 for that of x³ + 1, instead of 5/4: it asks for the second stage of the
+trapezoid rule before the first, which it needs. `FieldSimpsonIntegrator` throws a `NullPointerException` there. With a larger minimum both compute the first stage twice, five evaluations instead of three for x. The port has only the one with derivatives, and refuses that minimum.
+
+**NEW-7. `Laas2015` and `Chan1997` give a probability of 0 for certain collisions.** Both start from `exp(-d² / 2)`, where d is the miss distance in units of the errors, which is 0 for d above 38.6. On `(30, 20, 0.1, 0.2, 50)`, satellites 36 m apart with a combined
+radius of 50 m and errors of 0.1 m and 0.2 m, both return 0, `Laas2015` with a lower limit of 0 and an upper one of NaN, while `Alfano2005` and `Patera2005` return 1. This holds with and without derivatives. The port copies this.
+
+**NEW-8. Some methods throw an exception for certain collisions.** `ProbabilityOfCollision` and `FieldProbabilityOfCollision` accept nothing above 1, also if only rounding makes it larger: on `(1, 0, 1, 2, 90)`, `Laas2015` and `Alfano2005` fail with "1 out of [0, 1] range". The
+port copies this.
+
+**NEW-9. `FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix` gives `NaN` derivatives for an isotropic projected covariance.** It computes eigenvalues from `sqrt(((sx2 - sy2) / 2)^2 + cross^2)`, which evaluates `sqrt(0)` when `sx2 == sy2` and `cross == 0`, producing `NaN` derivatives (`0 * Infinity`) that propagate into collision probability derivatives. With isotropic GCRF Cartesian covariances of `sigma = 50 m` (differentiated with respect to `sigma`), miss distance `20 m`, and combined radius `10 m`, `eigX = 5000.0` has derivative `NaN`, and `Chan1997` gives `P = 9.561924e-3` with `dP/dsigma = NaN` (finite difference `-3.654213e-4`). The port copies this.
+
+**NEW-10. `FieldShortTermEncounter2DDefinition.toEncounter()` discards the encounter frame type and TCA tolerance.** It delegates to the 5-argument `ShortTermEncounter2DDefinition` constructor, hardcoding `EncounterLOFType.DEFAULT` and `tcaTolerance = 1e-6`. Converting a `VALSECCHI` encounter silently changes its frame from `ValsecchiEncounterFrame` to `DefaultEncounterLOF`, and converting an encounter built with `dt = 5e-4 s` and `tcaTolerance = 1e-3 s` throws `OrekitException` (`DIFFERENT_TIME_OF_CLOSEST_APPROACH`). The port copies both.
+
+**NEW-11. `FieldCWNaturalCircumnavigation` drops the inclination derivative at zero inclination.** `computeChaserOrbit` skips rotating the injection velocity around V-bar and dividing by `cos(inclination)` whenever `inclination.getReal() == 0.0`, losing `d(velocity)/d(inclination)` even when `inclination` carries a non-zero derivative. For a circular target at `a = 7000 km` and `distanceAlongVBar = 500 m`, `d(vz)/di` in QSW is `0.269503513 m/s/rad` at `i = ±1e-6 rad`, but jumps to `0` at `i = 0`. The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

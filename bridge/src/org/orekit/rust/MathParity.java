@@ -156,6 +156,8 @@ public final class MathParity {
         one("tanh", 18, n, 30, FastMath::tanh);
         one("asinh", 19, n, 1e5, FastMath::asinh);
         one("cosh", 20, n, 30, FastMath::cosh);
+        one("log1p", 24, n, 1e9, FastMath::log1p);
+        one("log1p, near", 24, n / 4, (r, i) -> (i % 3 == 0 ? -1 : r.nextBoolean() ? 1e-6 : -1e-6) * (1 + (i % 7 == 0 ? 1e-15 : 1e-1) * (r.nextDouble() - 0.5)), FastMath::log1p);
         two("atan2", 0, n, 1e7, 1e7, FastMath::atan2);
         two("pow", 1, n, 100, 30, FastMath::pow);
         two("hypot", 2, n, 1e7, 1e7, FastMath::hypot);

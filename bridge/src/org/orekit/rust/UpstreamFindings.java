@@ -5072,6 +5072,152 @@ public final class UpstreamFindings {
         try { p.propagate(date.shiftedBy(-1e-10)); } catch (Observed e) { }
     }
 
+    private static String shown(java.util.function.Supplier<Object> f) { try { return String.valueOf(f.get()); } catch (RuntimeException e) { return e.getClass().getSimpleName() + ": " + e.getMessage(); } }
+
+    /** Patera's integral on the edge of the disk with the exact factor (last 0), or with the series that Orekit takes and the last term over `last`. */
+    private static double paterasEdge(double miss, double sigma, double radius, double last) {
+        org.hipparchus.analysis.UnivariateFunction f = t -> {
+            double x = miss + radius * Math.cos(t), y = radius * Math.sin(t), q = (x * x + y * y) / (2 * sigma * sigma);
+            double factor = last == 0 ? q == 0 ? 1 : -Math.expm1(-q) / q : 1 - q * (0.5 - q * (1.0 / 6 - q * (1.0 / 24 - q / last)));
+            return radius * (miss * Math.cos(t) + radius) / (2 * sigma * sigma) * factor;
+        };
+        return new org.hipparchus.analysis.integration.IterativeLegendreGaussIntegrator(40, 1e-13, 1e-16).integrate(10_000_000, f, 0, 2 * Math.PI) / (2 * Math.PI);
+    }
+
+    static void fieldCollisionMethods() {
+        var patera = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Patera2005();
+        var alfano = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Alfano2005();
+        var laas = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015();
+        var chan = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Chan1997();
+
+        for (double accuracy : new double[] {1e-3, 1e-30}) {
+            var loose = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Laas2015(accuracy, 37_000);
+            var plain = loose.compute(50.0, 0.0, 100.0, 200.0, 10.0);
+            var field = loose.compute(new Binary64(50.0), new Binary64(0.0), new Binary64(100.0), new Binary64(200.0), new Binary64(10.0));
+            System.out.printf("NEW-1 Laas2015 with an accuracy of %.0e: from %.6e to %.6e; with derivatives from %.6e to %.6e%n", accuracy, plain.getLowerLimit(), plain.getUpperLimit(), field.getLowerLimit().getReal(), field.getUpperLimit().getReal());
+        }
+
+        Binary64[] x = {new Binary64(40.0), new Binary64(15.0), new Binary64(1.0), new Binary64(1.0), new Binary64(39.0)};
+        System.out.printf("NEW-2 Patera2005: %.6e, with derivatives %.6e, with the integrator that it should take %.6e; finely %.6e%n", patera.compute(40.0, 15.0, 1.0, 1.0, 39.0).getValue(), patera.compute(x[0], x[1], x[2], x[3], x[4]).getValue().getReal(),
+            patera.compute(x[0], x[1], x[2], x[3], x[4], new org.hipparchus.analysis.integration.FieldTrapezoidIntegrator<>(Binary64Field.getInstance(), 5, 64), 50_000).getValue().getReal(),
+            patera.compute(40.0, 15.0, 1.0, 1.0, 39.0, new org.hipparchus.analysis.integration.TrapezoidIntegrator(1e-12, 1e-30, 10, 40), 10_000_000).getValue());
+
+        for (double sigma : new double[] {15, 10, 8, 6})
+            System.out.printf("NEW-3 Patera2005 at a miss distance of 10 m, radius 10 m, errors %.0f m: %s; right is %.6f, the series gives %.6f with 720 and %.6f with 120%n", sigma, shown(() -> String.format("%.6f", patera.compute(10.0, 0.0, sigma, sigma, 10.0).getValue())),
+                paterasEdge(10, sigma, 10, 0), paterasEdge(10, sigma, 10, 720), paterasEdge(10, sigma, 10, 120));
+
+        // the density hardly changes where the disk is thinner, so that a normal distribution along y remains
+        System.out.printf("NEW-4 Alfano2005: %.10f, with derivatives %.10f; right is %.10f%n", alfano.compute(0.0, 0.0, 0.005, 50.0, 50.0).getValue(),
+            alfano.compute(new Binary64(0.0), new Binary64(0.0), new Binary64(0.005), new Binary64(50.0), new Binary64(50.0)).getValue().getReal(),
+            org.hipparchus.special.Erf.erf(Math.sqrt(0.5)) - 2 * Math.exp(-0.5) / Math.sqrt(2 * Math.PI) * 0.005 * 0.005 / (2 * 50.0 * 50.0));
+
+        for (double at : new double[] {0, 1e-200, 1e-9}) System.out.printf("NEW-5 slope of erf at %.0e: %.6f, of erfc %.6f%n", at, org.hipparchus.special.Erf.erf(Gradient.variable(1, 0, at)).getPartialDerivative(0), org.hipparchus.special.Erf.erfc(Gradient.variable(1, 0, at)).getPartialDerivative(0));
+        for (double ym : new double[] {8 - 1e-6, 8, 8 + 1e-6}) System.out.printf("NEW-5 derivative of Alfano2005 by ym at %.6f: %.6e, from differences %.6e%n", ym,
+            alfano.compute(Gradient.constant(1, 10.0), Gradient.variable(1, 0, ym), Gradient.constant(1, 25.0), Gradient.constant(1, 35.0), Gradient.constant(1, 8.0)).getValue().getPartialDerivative(0),
+            (alfano.compute(10.0, ym + 1e-3, 25.0, 35.0, 8.0).getValue() - alfano.compute(10.0, ym - 1e-3, 25.0, 35.0, 8.0).getValue()) / 2e-3);
+
+        for (int minimum : new int[] {1, 2}) {
+            var plain = new org.hipparchus.analysis.integration.SimpsonIntegrator(minimum, 64);
+            var field = new org.hipparchus.analysis.integration.FieldSimpsonIntegrator<>(Binary64Field.getInstance(), minimum, 64);
+            System.out.println("NEW-6 Simpson with a minimum of " + minimum + ": x " + shown(() -> plain.integrate(100, t -> t, 0, 1)) + " after " + plain.getEvaluations() + ", x^3 + 1 " + shown(() -> plain.integrate(100, t -> t * t * t + 1, 0, 1))
+                + "; with derivatives, x " + shown(() -> field.integrate(100, t -> t, Binary64.ZERO, Binary64.ONE)));
+        }
+
+        System.out.println("NEW-7 36 m apart, radius 50 m: Laas2015 " + shown(() -> { var p = laas.compute(30.0, 20.0, 0.1, 0.2, 50.0); return p.getValue() + " from " + p.getLowerLimit() + " to " + p.getUpperLimit(); }) + ", Chan1997 " + shown(() -> chan.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue())
+            + ", Alfano2005 " + shown(() -> alfano.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue()) + ", Patera2005 " + shown(() -> patera.compute(30.0, 20.0, 0.1, 0.2, 50.0).getValue()));
+        System.out.println("NEW-8 1 m apart, radius 90 m: Laas2015 " + shown(() -> laas.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()) + ", Alfano2005 " + shown(() -> alfano.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()) + ", Patera2005 " + shown(() -> patera.compute(1.0, 0.0, 1.0, 2.0, 90.0).getValue()));
+    }
+
+    static void fieldEncounter() {
+        // NEW-9: FieldShortTermEncounter2DDefinition.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix()
+        // evaluates sqrt(((sx2 - sy2)/2)^2 + cross^2) at 0 for isotropic projected covariance, giving NaN derivatives.
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        FieldAbsoluteDate<Gradient> tca = FieldAbsoluteDate.getJ2000Epoch(field);
+        var o1 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(field, new Vector3D(0, -7.0e6, 0)),
+            new FieldVector3D<>(field, new Vector3D(7500, 0, 0))), gcrf, tca, Gradient.constant(1, mu));
+        var o2 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(field, new Vector3D(20, -7.0e6, 0)),
+            new FieldVector3D<>(field, new Vector3D(7500, 0, 7500))), gcrf, tca, Gradient.constant(1, mu));
+        Gradient sigma = Gradient.variable(1, 0, 50.0);
+        Gradient var = sigma.square();
+        Gradient[][] mIso = MathArrays.buildArray(field, 6, 6);
+        for (int i = 0; i < 3; i++) mIso[i][i] = var;
+        for (int i = 3; i < 6; i++) mIso[i][i] = Gradient.constant(1, 1.0);
+        var cIso = new FieldStateCovariance<>(new Array2DRowFieldMatrix<>(field, mIso, false), tca, gcrf,
+            OrbitParamsType.CARTESIAN, PositionAngleType.MEAN);
+        var defIso = new org.orekit.ssa.collision.shorttermencounter.probability.twod.FieldShortTermEncounter2DDefinition<>(
+            o1, cIso, o2, cIso, Gradient.constant(1, 10.0), org.orekit.frames.encounter.EncounterLOFType.DEFAULT, 1e-6);
+        var chan = new org.orekit.ssa.collision.shorttermencounter.probability.twod.Chan1997();
+        var projIso = defIso.computeProjectedCombinedPositionalCovarianceMatrix();
+        var diagIso = defIso.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix();
+        var pIso = chan.compute(defIso, 1e-15).getValue();
+        // Compare against finite difference with respect to sigma
+        double h = 1e-3;
+        var pPlus = chan.compute(20.0, 0.0, Math.sqrt(2) * (50.0 + h), Math.sqrt(2) * (50.0 + h), 10.0).getValue();
+        var pMinus = chan.compute(20.0, 0.0, Math.sqrt(2) * (50.0 - h), Math.sqrt(2) * (50.0 - h), 10.0).getValue();
+        double fd = (pPlus - pMinus) / (2 * h);
+        System.out.printf("NEW-9 isotropic covariance sigma=50 m (proj=[%.1f,%.1f;%.1f]): eigX=%.1f (d=%s), Chan1997 P=%.6e (dP/dsigma=%s, finite diff=%.6e)%n",
+            projIso.getEntry(0, 0).getReal(), projIso.getEntry(1, 1).getReal(), projIso.getEntry(0, 1).getReal(),
+            diagIso.getEntry(0, 0).getReal(), diagIso.getEntry(0, 0).getPartialDerivative(0),
+            pIso.getReal(), pIso.getPartialDerivative(0), fd);
+
+        // NEW-10: FieldShortTermEncounter2DDefinition.toEncounter() hardcodes EncounterLOFType.DEFAULT and tcaTolerance=1e-6.
+        var bField = Binary64Field.getInstance();
+        FieldAbsoluteDate<Binary64> bTca = FieldAbsoluteDate.getJ2000Epoch(bField);
+        var bo1 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(bField, new Vector3D(7.0e6, 0, 0)),
+            new FieldVector3D<>(bField, new Vector3D(0, 7500, 100))), gcrf, bTca, new Binary64(mu));
+        var bo2 = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(bField, new Vector3D(7.0e6 + 20, 15, 0)),
+            new FieldVector3D<>(bField, new Vector3D(0, -7500, 200))), gcrf, bTca, new Binary64(mu));
+        var bc = Fieldifier.fieldify(bField, new StateCovariance(MatrixUtils.createRealIdentityMatrix(6).scalarMultiply(100.0), AbsoluteDate.J2000_EPOCH, LOFType.QSW_INERTIAL));
+        var valDef = new org.orekit.ssa.collision.shorttermencounter.probability.twod.FieldShortTermEncounter2DDefinition<>(
+            bo1, bc, bo2, bc, new Binary64(10.0), org.orekit.frames.encounter.EncounterLOFType.VALSECCHI, 1e-6);
+        String beforeFrame = valDef.getEncounterFrame().getClass().getSimpleName();
+        String afterFrame = valDef.toEncounter().getEncounterFrame().getClass().getSimpleName();
+
+        var bo2Shift = new FieldCartesianOrbit<>(new FieldPVCoordinates<>(
+            new FieldVector3D<>(bField, new Vector3D(7.0e6 + 20, 15, 0)),
+            new FieldVector3D<>(bField, new Vector3D(0, -7500, 200))), gcrf, bTca.shiftedBy(5e-4), new Binary64(mu));
+        var tolDef = new org.orekit.ssa.collision.shorttermencounter.probability.twod.FieldShortTermEncounter2DDefinition<>(
+            bo1, bc, bo2Shift, bc, new Binary64(10.0), org.orekit.frames.encounter.EncounterLOFType.DEFAULT, 1e-3);
+        String tolErr;
+        try {
+            tolDef.toEncounter();
+            tolErr = "succeeded";
+        } catch (RuntimeException e) {
+            tolErr = e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+        System.out.printf("NEW-10 toEncounter(): frame %s -> %s; dt=5e-4 s with tol=1e-3 -> %s%n", beforeFrame, afterFrame, tolErr);
+    }
+
+    static void fieldRelativeManeuver() {
+        // NEW-11: FieldCWNaturalCircumnavigation skips the inclination rotation when inclination.getReal() == 0.0,
+        // dropping d(velocity)/d(inclination) instead of returning +deltaV along W-bar.
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        FieldAbsoluteDate<Gradient> t0 = FieldAbsoluteDate.getJ2000Epoch(field);
+        var target = new FieldKeplerianOrbit<>(Gradient.constant(1, 7.0e6), Gradient.constant(1, 0.0),
+            Gradient.constant(1, 0.8), Gradient.constant(1, 0.0), Gradient.constant(1, 0.0),
+            Gradient.constant(1, 0.0), PositionAngleType.TRUE, gcrf, t0, Gradient.constant(1, mu));
+        Gradient dist = Gradient.constant(1, 500.0);
+        double dMinus = new org.orekit.control.relative.natural.FieldCWNaturalCircumnavigation<>(
+            target, t0, dist, Gradient.variable(1, 0, -1e-6)).getChaserRelativePVCoordinates(LOFType.QSW)
+            .getVelocity().getZ().getPartialDerivative(0);
+        double dZero = new org.orekit.control.relative.natural.FieldCWNaturalCircumnavigation<>(
+            target, t0, dist, Gradient.variable(1, 0, 0.0)).getChaserRelativePVCoordinates(LOFType.QSW)
+            .getVelocity().getZ().getPartialDerivative(0);
+        double dPlus = new org.orekit.control.relative.natural.FieldCWNaturalCircumnavigation<>(
+            target, t0, dist, Gradient.variable(1, 0, 1e-6)).getChaserRelativePVCoordinates(LOFType.QSW)
+            .getVelocity().getZ().getPartialDerivative(0);
+        System.out.printf("NEW-11 FieldCWNaturalCircumnavigation d(vz)/di (QSW, dist=500 m, a=7000 km): at i=-1e-6 -> %.9e, at i=0 -> %.9e, at i=+1e-6 -> %.9e%n",
+            dMinus, dZero, dPlus);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -5197,6 +5343,9 @@ public final class UpstreamFindings {
         clockOfASatellite();
         geodeticTrajectories();
         segmentWithoutData();
+        fieldCollisionMethods();
+        fieldEncounter();
+        fieldRelativeManeuver();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

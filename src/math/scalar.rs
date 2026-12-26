@@ -35,6 +35,7 @@ pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Sel
 
     fn exp(self) -> Self;
     fn log(self) -> Self;
+    fn log1p(self) -> Self;
     fn log10(self) -> Self;
     fn sin(self) -> Self { Timed::sin_cos(self).0 }
     fn cos(self) -> Self { Timed::sin_cos(self).1 }
@@ -125,6 +126,7 @@ impl Scalar for f64 {
     fn size(self) -> f64 { self.abs() }
     fn exp(self) -> Self { fast::exp(self) }
     fn log(self) -> Self { fast::log(self) }
+    fn log1p(self) -> Self { fast::log1p(self) }
     fn log10(self) -> Self { fast::log10(self) }
     fn sin(self) -> Self { fast::sin(self) }
     fn cos(self) -> Self { fast::cos(self) }
@@ -171,6 +173,7 @@ impl<const N: usize> Scalar for Gradient<N> {
     fn size(self) -> f64 { self.size() }
     fn exp(self) -> Self { self.exp() }
     fn log(self) -> Self { self.log() }
+    fn log1p(self) -> Self { self.compose(fast::log1p(self.v), 1.0 / (1.0 + self.v)) }
     fn log10(self) -> Self { self.log10() }
     fn tan(self) -> Self { self.tan() }
     fn sinh(self) -> Self { self.sinh() }
@@ -342,6 +345,7 @@ impl<T: Scalar> Scalar for Derivative1<T> {
     scalar_by_parts!(v d);
     fn exp(self) -> Self { let e = self.v.exp(); self.compose(e, e) }
     fn log(self) -> Self { self.compose(self.v.log(), self.v.inverse()) }
+    fn log1p(self) -> Self { self.compose(self.v.log1p(), (self.v + 1.0).inverse()) }
     fn log10(self) -> Self { self.compose(self.v.log10(), (self.v * fast::log(10.0)).inverse()) }
     fn tan(self) -> Self { let t = self.v.tan(); self.compose(t, t * t + 1.0) }
     fn sinh(self) -> Self { if T::VARIES { self.sinh_cosh().0 } else { self.compose(self.v.sinh(), self.v.cosh()) } }
@@ -499,6 +503,7 @@ impl<T: Scalar> Scalar for Derivative2<T> {
     scalar_by_parts!(v d dd);
     fn exp(self) -> Self { self.compose([self.v.exp(); 3]) }
     fn log(self) -> Self { let i = self.v.inverse(); self.compose([self.v.log(), i, -(i * i)]) }
+    fn log1p(self) -> Self { let i = (self.v + 1.0).inverse(); self.compose([self.v.log1p(), i, -(i * i)]) }
     fn log10(self) -> Self {
         let inverse = self.v.inverse();
         let slope = inverse / fast::log(10.0);

@@ -39,9 +39,12 @@ mod environment;
 mod ephemeris;
 mod estimation;
 mod events;
+mod field_collision;
 mod field_coordinates;
 mod field_frames;
 mod field_orbits;
+mod field_relative;
+mod field_relative_maneuver;
 mod field_samples;
 mod field_ground;
 mod field_states;
@@ -85,7 +88,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 70;
+pub const ABI_VERSION: i32 = 75;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }
@@ -100,7 +103,7 @@ pub unsafe extern "C" fn orekit_rs_math1(op: i32, n: usize, x: *const f64, out: 
         6 => fast::exp, 7 => fast::log, 8 => fast::log10, 9 => fast::cbrt, 10 => fast::to_radians,
         11 => fast::to_degrees, 12 => |x| fast::sin_cos(x).0, 13 => |x| fast::sin_cos(x).1,
         14 => fast::rint, 15 => f64::floor, 16 => f64::ceil,
-        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh, 23 => |x| fast::round(x) as f64,
+        17 => fast::sinh, 18 => fast::tanh, 19 => fast::asinh, 20 => fast::cosh, 24 => fast::log1p, 23 => |x| fast::round(x) as f64,
         // four at a time
         21 | 22 => |x| x,
         _ => return 1,
