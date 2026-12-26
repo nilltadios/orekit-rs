@@ -216,6 +216,7 @@ public final class AttitudeFlightsParity {
                     var tools = new EventParity.Tools(ctx, world.ephemeris, List.of());
                     // laws after transitions, at once, and after transitions of one's own, then one law alone
                     IntStream.range(0, n).filter(i -> (ForceParity.ONE < 0 || i == ForceParity.ONE) && (only < 0 || (i % 5 == 4 ? 5 : i % 5) == only)).parallel().forEach(i -> {
+                        GuidanceParity.number.set(i);
                         try { near(frames, tools, field, gravity, i % 5 == 4 ? i / 5 % 4 : i % 5, i % 5 == 4, 9_000_011L * i + 1_000_000_007L * series + 3, counts); }
                         catch (Exception | Error e) { synchronized (counts[0]) { if (counts[0].bad++ == 0) { counts[0].first = "case " + i + ": " + e; e.printStackTrace(); } } }
                     });

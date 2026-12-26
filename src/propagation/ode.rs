@@ -53,6 +53,8 @@ pub trait Problem<const N: usize> {
     fn every_point(&self) -> bool { false }
     /// Whether `slope` may have no value somewhere. The reference then gives up at all points of a step, also of one that it would reject.
     fn may_refuse(&self) -> bool { false }
+    /// Called where the integration starts, and where it goes on `again` after an event, with the slope there.
+    fn begins(&mut self, _t: f64, _y: &[f64; N], _slope: &[f64; N], _again: bool) {}
     /// Whether output exactly at a restart belongs to the step that ends there, and not to the next one.
     fn shows_end(&self) -> bool { false }
     /// Whether slopes with a weight of zero count too, as in the reference, where they give no number once they are infinite.
@@ -297,6 +299,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
+    problem.begins(0.0, y0, &first, false);
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole() };
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
@@ -354,6 +357,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
                     problem.meets(|| step.rates(te));
                     (t, y) = problem.restart(event, &ye);
                     slope = problem.slope(t, &y);
+                    problem.begins(t, &y, &slope, true);
                 }
             }
         }
@@ -388,6 +392,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
     fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.meets(slope) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
+    fn begins(&mut self, t: f64, y: &[f64; N], slope: &[f64; N], again: bool) { self.problem.begins(t, y, slope, again); }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn may_refuse(&self) -> bool { self.problem.may_refuse() }
     fn shows_end(&self) -> bool { self.problem.shows_end() }

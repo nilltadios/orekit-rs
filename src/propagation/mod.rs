@@ -235,12 +235,12 @@ impl<'a, 'w> Motion<'a, 'w> {
         let (mu, start, forward) = (self.forces.mu, self.start, self.forward);
         let restart = |all: &mut Vec<Option<Watching>>| for w in all.iter_mut().flatten() { w.begin(mu, start, forward); };
         restart(&mut self.watchers);
+        let guided = self.guide.is_some() && (more.burns() || self.remembers());
+        let attitude = if guided { self.attitude(start, state, None) } else { None };
+        self.left_range |= guided && attitude.is_none();
         if !more.burns() { return; }
         let Some((y, a)) = self.cartesian(state) else { return };
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        let guided = self.guide.is_some();
-        let attitude = if guided { self.attitude(start, state, None) } else { None };
-        self.left_range |= guided && attitude.is_none();
         self.work.engines = more.forces.iter().zip(&mut self.watchers).map(|(force, watcher)| {
             let (Force::Engine(e), Some(w)) = (force, watcher) else { return None };
             let on = e.burning(forward, |k, dt| {
@@ -299,6 +299,8 @@ impl<'a> Motion<'a, '_> {
     /// The same after a propagation towards `end`, if somebody listens.
     fn tell_end(&mut self, end: Epoch, o: &Outcome<7>) -> Option<()> {
         if !self.guide.as_ref().is_some_and(Guide::tells) { return Some(()); }
+        // Orekit also asks for its step handler
+        if self.remembers() && !o.slope[0].is_nan() { self.attitude(self.start.shifted(o.t), &o.y, Some(&o.slope))?; }
         let last = if o.t == end.since(self.start) { end } else { self.start.shifted(o.t) };
         self.tell(None, last, &o.y, &o.slope)
     }
@@ -387,11 +389,7 @@ impl Problem<7> for Motion<'_, '_> {
     fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
         let (variables, state) = (self.variables, y);
         // Orekit asks for the attitude here too, which only shows if something remembers that
-        if self.guide.as_ref().is_some_and(|g| g.remembers) {
-            let date = self.start.shifted(t);
-            let asked = match self.turning(event) { Some(k) => self.turn_law(k, date, y).is_some(), None => self.turn_for(event, date, y) };
-            if !asked { self.left_range = true; return Some(f64::NAN); }
-        }
+        if self.remembers() && !self.turn_any(event, self.start.shifted(t), y) { self.left_range = true; return Some(f64::NAN); }
         if let Some(k) = self.turning(event) {
             let Some((y, a)) = self.cartesian(y) else { return Some(f64::NAN) };
             return self.guide.as_mut().map(|g| g.watching.max_check(k, t, &y, a, variables, state));
@@ -435,6 +433,7 @@ impl Problem<7> for Motion<'_, '_> {
         match self.cause(event.event) {
             Some(Source::Impulse(_, i)) => {
                 if self.guide.is_some() {
+                    if self.remembers() { let slope = self.slope; self.left_range |= self.attitude(date, y, Some(&slope)).is_none(); }
                     // only an impulse that is given needs the attitude of a law of its own
                     let slope = self.slope;
                     match self.guided(y, Some(&slope), |guide, course, world| Some(guide.for_impulse(i, date, course, world))) {
@@ -454,6 +453,14 @@ impl Problem<7> for Motion<'_, '_> {
             _ => {}
         }
         (event.t, *y)
+    }
+    // Orekit asks for an attitude for each detector here, and at the start for its step handler, which only shows if something remembers that
+    fn begins(&mut self, t: f64, y: &State, slope: &State, again: bool) {
+        let Some(guide) = self.guide.as_ref().filter(|g| g.remembers) else { return };
+        let (detectors, listens, date) = (self.guided_from + guide.watching.events().count(), guide.tells(), self.start.shifted(t));
+        self.slope = *slope;
+        let asked = if again { (0..detectors).all(|event| self.turn_any(event, date, y)) } else { (0..detectors + usize::from(listens)).all(|_| self.attitude(date, y, Some(slope)).is_some()) };
+        self.left_range |= !asked;
     }
     // elements that describe no orbit end the propagation, and so do laws without an attitude
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian || self.guide.is_some() }
@@ -488,6 +495,12 @@ impl<'a> Motion<'a, '_> {
         let slope = self.slope;
         self.guided(y, Some(&slope), |guide, orbit, world| if guide.frozen(k) { Some(attitude::Motion::still(guide.rotation(date, orbit, world)?)) } else { guide.motion(date, orbit, world) })
     }
+    /// Turns the satellite for any event; false if there is no attitude.
+    fn turn_any(&mut self, event: usize, date: Epoch, y: &State) -> bool {
+        match self.turning(event) { Some(k) => self.turn_law(k, date, y).is_some(), None => self.turn_for(event, date, y) }
+    }
+    /// Whether it matters how often and in which order attitudes are asked for.
+    fn remembers(&self) -> bool { self.guide.as_ref().is_some_and(|g| g.remembers) }
     /// Turns the engines that burn and have laws of their own; `None` if one has no attitude.
     fn turn_engines(&mut self, date: Epoch, y: &State) -> Option<()> {
         self.work.pushed.clear();

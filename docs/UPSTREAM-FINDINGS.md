@@ -1571,11 +1571,14 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 
 ## Attitudes in any frame
 
-The port copies NEW-1.
+The port copies NEW-1, but not NEW-2: there it gives a rotation without numbers, and the propagation ends with an error.
 
 **NEW-1. `FixedRate.getAttitudeRotation` is wrong in any other frame than that of its reference attitude.** It composes the rotation with the change from the reference frame to the frame asked for, where the change back is needed. `getAttitude` is right.
 For an attitude turned by 40 degrees about x in GCRF, asked in a frame turned by 30 degrees about z, the two differ by 56.3 degrees. All that uses the rotation alone gets the wrong one, such as `Maneuver` and `ImpulseManeuver` with an attitude of their own.
 The version with derivatives has the same mistake.
+
+**NEW-2. The rotation of the Earth at a date that is not a number never ends.** `EOPHistory` goes on adding corrections to its table up to such a date, which comes after all others: `getStaticTransformTo` from GCRF to ITRF was still running after 5 s, with tides and without.
+A numerical propagation gets there by itself: if the first derivatives are not numbers, neither is the first step, `AdaptiveStepsizeIntegrator.initializeStep` asks for the state after it, and an attitude or a force that needs the Earth does not come back.
 
 ## Wasted work (seen in the source, not timed separately)
 

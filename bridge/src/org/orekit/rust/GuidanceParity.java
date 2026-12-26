@@ -221,6 +221,9 @@ public final class GuidanceParity {
         }
     }
 
+    /** The number of the case, where that is not the one that decides about its kind. */
+    static final ThreadLocal<Integer> number = new ThreadLocal<>();
+
     /** A law that can be left out, so that the date of a step does not cost an attitude, which some laws remember and others do not have. */
     abstract static class Limited implements AttitudeProvider {
         boolean quiet;
@@ -233,13 +236,14 @@ public final class GuidanceParity {
     /** The date that a step reaches. */
     static AbsoluteDate end(org.orekit.propagation.Propagator p, OrekitStepInterpolator step) { return p.getAttitudeProvider() instanceof Limited law ? law.end(step) : step.getCurrentState().getDate(); }
 
-    /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). */
+    /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). It fails at a date that is not a number, where Orekit may not come back (NEW-2): a first step of that length follows a first
+     * slope without numbers, and the propagation fails in any case. */
     static Limited limited(AttitudeProvider law) {
         int[] calls = {0};
         return new Limited() {
-            void count() { if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
-            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { if (quiet) return new Attitude(d, f, AngularCoordinates.IDENTITY); count(); return law.getAttitude(p, d, f); }
-            @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitudeRotation(p, d, f); }
+            void count(AbsoluteDate d) { if (Double.isNaN(d.durationFrom(ForceParity.DATE))) throw new IllegalStateException("a date that is not a number"); if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
+            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { if (quiet) return new Attitude(d, f, AngularCoordinates.IDENTITY); count(d); return law.getAttitude(p, d, f); }
+            @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(d); return law.getAttitudeRotation(p, d, f); }
             @Override public <T extends CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, f); }
             @Override public Stream<EventDetector> getEventDetectors() { return law.getEventDetectors(); }
         };
@@ -425,7 +429,7 @@ public final class GuidanceParity {
             n.events += log.size();
             n.maneuvers += maneuvers.size() + prompting.size();
             if (wrong != null || EventParity.ONE >= 0) {
-                String text = "case " + i + ", " + set + " " + angle + " for " + length + " s, laws " + laws.stream().map(Both::name).toList() + " from " + first + " " + about + ", forces " + forces.stream().map(f -> f.name() + " " + f.java().getClass().getSimpleName()).toList()
+                String text = "case " + (number.get() == null ? i : number.get()) + ", " + set + " " + angle + " for " + length + " s, laws " + laws.stream().map(Both::name).toList() + " from " + first + " " + about + ", forces " + forces.stream().map(f -> f.name() + " " + f.java().getClass().getSimpleName()).toList()
                     + ", " + maneuvers.size() + " manoeuvres, detectors " + asked.stream().map(EventParity.Asked::kind).toList() + (prompted ? " with impulses at " + prompts.keySet() : "") + wrong + (error == null ? "" : " (" + error + ")");
                 if (wrong != null && n.bad++ == 0) n.first = text;
                 if (EventParity.VERBOSE || EventParity.ONE >= 0) System.out.println(text);

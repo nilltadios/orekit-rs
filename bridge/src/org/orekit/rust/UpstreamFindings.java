@@ -5219,7 +5219,6 @@ public final class UpstreamFindings {
             dMinus, dZero, dPlus);
     }
 
-    /** Parameters, their lists and their sequences. */
     /** The rotation alone of a {@code FixedRate}, asked in another frame than its own. */
     static void fixedRateElsewhere() {
         AbsoluteDate t = AbsoluteDate.J2000_EPOCH;
@@ -5230,6 +5229,21 @@ public final class UpstreamFindings {
             + " degrees; in its own frame by " + FastMath.toDegrees(Rotation.distance(law.getAttitudeRotation(null, t, own), law.getAttitude(null, t, own).getRotation())));
     }
 
+    /** The rotation of the Earth at a date that is not a number, with tides at the first question, and without them after another date. */
+    static void earthAtNoDate() throws Exception {
+        for (boolean before : new boolean[] {false, true}) {
+            Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, before), gcrf = FramesFactory.getGCRF();
+            if (before) gcrf.getStaticTransformTo(itrf, AbsoluteDate.J2000_EPOCH);
+            String[] found = {"still running after 5 s"};
+            Thread run = new Thread(() -> { try { found[0] = "q0 = " + gcrf.getStaticTransformTo(itrf, AbsoluteDate.J2000_EPOCH.shiftedBy(Double.NaN)).getRotation().getQ0(); } catch (RuntimeException e) { found[0] = e.toString(); } });
+            run.setDaemon(true);
+            run.start();
+            run.join(5000);
+            System.out.println("NEW-2 from GCRF to ITRF " + (before ? "without tides" : "with tides") + " at a date that is not a number: " + found[0]);
+        }
+    }
+
+    /** Parameters, their lists and their sequences. */
     static void parameters() {
         AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH, t1 = t0.shiftedBy(10), t2 = t0.shiftedBy(20);
         var sequence = new ParameterDriversSequenceBuilder("x", 1, -10, 10, null).addReferenceValue(1.0, t0, t1).addReferenceValue(3.0, t1, t2).addReferenceValue(2.0, t1, t1).build();
@@ -5417,6 +5431,7 @@ public final class UpstreamFindings {
         worst("cbrt", 1e6, FastMath::cbrt, StrictMath::cbrt);
         parameters();
         fixedRateElsewhere();
+        separately("earthAtNoDate");
         // last, because they can leave threads running
         movingFrames();
         freeMotion();
