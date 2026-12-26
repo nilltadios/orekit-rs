@@ -1,7 +1,7 @@
 //! Motion that is stored: what an integrated propagation leaves behind, tables, and several of them joined or corrected.
 use super::common::Common;
 use super::formula::{Analytical, Formula, Point};
-use super::{Bounded, Error, Path, World};
+use super::{Bounded, Error, Numbers, Path, World};
 use crate::attitude::{self, Law};
 use crate::frames::Frame;
 use crate::math::{Rotation, Vector3};
@@ -33,7 +33,9 @@ pub struct Kept<'a> {
     about: Option<(Variables, f64)>,
     recording: Arc<Recording<7>>,
     /// What makes osculating elements of mean ones.
-    short: Option<Arc<Slots<'a>>> }
+    short: Option<Arc<Slots<'a>>>,
+    /// Numbers that nothing computed, which are in all its states until something computes others.
+    data: Numbers }
 
 impl<'a> Kept<'a> {
     /// From the start to the time `t` after it, which is the date `end` unless something ended it before.
@@ -41,7 +43,7 @@ impl<'a> Kept<'a> {
         let last = if end.since(start) == t { end } else { start.shifted(t) };
         let span = if t < 0.0 { [last, start] } else { [start, last] };
         recording.ready(span[0].since(start));
-        Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new) }
+        Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new), data: Numbers::default() }
     }
 }
 
@@ -70,14 +72,17 @@ impl Formula for Kept<'_> {
         };
         if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
         let path = path(self.about, &y, &slope).ok_or(Error::Model(date))?;
-        Ok(Point { mass_rate: slope[6], facing: Some(path.alone().ok_or(Error::Model(date))?), ..Point::new(path, y[6]) })
+        Ok(Point { mass_rate: slope[6], facing: Some(path.alone().ok_or(Error::Model(date))?), data: self.data.clone(), ..Point::new(path, y[6]) })
     }
 }
 
 impl Limited for Kept<'_> { fn span(&self) -> [Epoch; 2] { self.span } }
 
 impl<'a> Analytical<'a, Kept<'a>> {
-    pub(super) fn kept(common: &Common<'a>, kept: Kept<'a>, data: &super::Numbers) -> Result<Self, Error> { Self::with(common.anew(None), kept, data) }
+    pub(super) fn kept(common: &Common<'a>, mut kept: Kept<'a>, data: &Numbers) -> Result<Self, Error> {
+        for (name, values) in data.others(&common.provided) { kept.data.put(name.clone(), values); }
+        Self::with(common.anew(None), kept, data)
+    }
 }
 
 /// States from a table or anything else that is [`Stored`], as `Ephemeris` gives them: with its own attitudes until the propagator gets a law.
@@ -103,6 +108,6 @@ impl<'a> Analytical<'a, Listed> {
     /// The orbits must be in this frame. Without a law the attitudes are those of the table.
     pub fn stored(world: World<'a>, frame: Frame, table: Arc<dyn Stored + Send + Sync>, law: Option<Law>) -> Result<Self, Error> {
         let turns = law.is_none();
-        Self::with_numbers(world, frame, Listed { table, turns }, law.unwrap_or(Law::Fixed(Rotation::IDENTITY)), &super::Numbers::default())
+        Self::with_numbers(world, frame, Listed { table, turns }, law.unwrap_or(Law::Fixed(Rotation::IDENTITY)), &Numbers::default())
     }
 }
