@@ -373,7 +373,9 @@ public final class FieldDetectorParity {
             case 21 -> { who[0] = r.nextInt(2); who[1] = r.nextInt(3) == 0 ? 1 - who[0] : 10 + any(stations).rust(); }
             case 22 -> { who[0] = r.nextInt(3) == 0 ? 10 + any(stations).rust() : 2; b[0] = height * c.uniform(0.2, 1.9); }
             case 23 -> who[0] = someone(true);
-            case 24 -> { b[0] = c.uniform(0.2, 0.8) * end; b[1] = b[0] + c.uniform(0.01, 0.3) * end; b[2] = r.nextBoolean() ? b[1] + c.uniform(0.01, 0.3) * end : b[0] - c.uniform(0.01, 0.3) * end; }
+            case 24 -> { b[0] = c.uniform(0.2, 0.8) * end; b[1] = b[0] + c.uniform(0.01, 0.3) * end; b[2] = r.nextBoolean() ? b[1] + c.uniform(0.01, 0.3) * end : b[0] - c.uniform(0.01, 0.3) * end;
+                // the first state just in the middle of two dates, of which the one given later is the earlier one: both are as far, but have other derivatives
+                if (r.nextInt(3) == 0) { b[0] = c.uniform(0.01, 0.3) * Math.abs(end); b[1] = b[0] + c.uniform(0.01, 0.3) * Math.abs(end); b[2] = -b[0]; } }
             case 25 -> { f[0] = c.uniform(-0.1, 0.1) * end; f[1] = c.uniform(-0.1, 0.1) * end; }
             default -> { }
         }
