@@ -5224,6 +5224,75 @@ public final class UpstreamFindings {
         System.out.printf("F373 toEncounter(): frame %s -> %s; dt=5e-4 s with tol=1e-3 -> %s%n", beforeFrame, afterFrame, tolErr);
     }
 
+    /** Numerical propagation with derivatives. */
+    private static org.orekit.propagation.numerical.FieldNumericalPropagator<Gradient> integrated(Gradient mu) {
+        var field = mu.getField();
+        var zero = field.getZero();
+        var orbit = new org.orekit.orbits.FieldCartesianOrbit<>(new org.orekit.utils.FieldPVCoordinates<>(new FieldVector3D<>(zero.add(7.0e6), zero, zero), new FieldVector3D<>(zero, zero.add(7500.0), zero.add(100.0))),
+            FramesFactory.getGCRF(), FieldAbsoluteDate.getJ2000Epoch(field), mu);
+        var made = new org.orekit.propagation.numerical.FieldNumericalPropagator<>(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaFieldIntegrator<>(field, zero.add(10.0)));
+        made.setOrbitParamsType(org.orekit.orbits.OrbitParamsType.CARTESIAN);
+        made.setInitialState(new org.orekit.propagation.FieldSpacecraftState<>(orbit));
+        return made;
+    }
+
+    static void fieldNumericalPropagation() {
+        var field = GradientField.getField(1);
+        var zero = field.getZero();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var start = FieldAbsoluteDate.getJ2000Epoch(field);
+        var later = start.shiftedBy(60.0);
+        java.util.function.ToDoubleFunction<org.orekit.propagation.FieldSpacecraftState<Gradient>> x = s -> s.getPosition().getX().getReal();
+        double more = x.applyAsDouble(integrated(zero.add(mu * (1 + 1e-6))).propagate(later)), less = x.applyAsDouble(integrated(zero.add(mu * (1 - 1e-6))).propagate(later));
+        System.out.println("NEW-6 derivative of x by mu after 60 s: " + integrated(Gradient.variable(1, 0, mu)).propagate(later).getPosition().getX().getPartialDerivative(0) + ", from differences " + (more - less) / (2e-6 * mu));
+        for (int count = 1; count < 3; count++) {
+            int n = count;
+            var numbers = new Gradient[n];
+            java.util.Arrays.fill(numbers, field.getOne());
+            var p = integrated(zero.add(mu));
+            p.setInitialState(p.getInitialState().addAdditionalData("more", numbers));
+            p.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.FieldAdditionalDerivativesProvider<>() {
+                @Override public String getName() { return "more"; }
+                @Override public int getDimension() { return n; }
+                @Override public org.orekit.propagation.integration.FieldCombinedDerivatives<Gradient> combinedDerivatives(org.orekit.propagation.FieldSpacecraftState<Gradient> s) {
+                    return new org.orekit.propagation.integration.FieldCombinedDerivatives<>(numbers.clone(), null);
+                }
+            });
+            p.addEventDetector(new org.orekit.propagation.events.FieldDateDetector<>(field, start.shiftedBy(30.0)).withHandler((s, d, up) -> org.hipparchus.ode.events.Action.RESET_STATE));
+            String what;
+            try { what = "arrives with " + p.propagate(later).getAdditionalState("more")[0].getReal(); } catch (RuntimeException e) { what = e.toString(); }
+            System.out.println("NEW-7 RESET_STATE with a provider of " + n + " derivative(s): " + what);
+        }
+        var turning = integrated(zero.add(mu));
+        turning.setInitialState(turning.getInitialState().addAdditionalData("one", zero));
+        turning.setAttitudeProvider(new org.orekit.attitudes.LofOffset(FramesFactory.getGCRF(), org.orekit.frames.LOFType.QSW));
+        boolean[] seen = {false};
+        turning.addEventDetector(new org.orekit.propagation.events.FieldFunctionalDetector<>(field).withFunction(s -> {
+            if (!seen[0]) System.out.println("NEW-8 the state of a detector has the data: " + s.hasAdditionalData("one") + ", spin " + s.getAttitude().getSpin().getNorm().getReal() + " rad/s");
+            seen[0] = true;
+            return zero.add(1.0);
+        }));
+        var stored = turning.getEphemerisGenerator();
+        System.out.println("NEW-8 the state at the end has them: " + turning.propagate(later).hasAdditionalData("one") + ", spin " + turning.getInitialState().getAttitude().getSpin().getNorm().getReal() + " rad/s");
+        var ephemeris = stored.getGeneratedEphemeris();
+        var before = ephemeris.propagate(start.shiftedBy(10.0)).getAttitude().getRotation().toRotation();
+        ephemeris.setAttitudeProvider(new org.orekit.attitudes.FrameAlignedProvider(FramesFactory.getGCRF()));
+        System.out.println("NEW-9 another law turns the satellite of the ephemeris by " + Rotation.distance(before, ephemeris.propagate(start.shiftedBy(10.0)).getAttitude().getRotation().toRotation()) + " rad");
+        var ignoring = integrated(zero.add(mu));
+        ignoring.setIgnoreCentralAttraction(true);
+        System.out.println("NEW-10 after setIgnoreCentralAttraction(true) there is still " + ignoring.getAllForceModels().getFirst().getClass().getSimpleName() + ", x after 60 s " + x.applyAsDouble(ignoring.propagate(later)));
+        var free = new org.orekit.propagation.numerical.FieldNumericalPropagator<>(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaFieldIntegrator<>(field, zero.add(10.0)));
+        free.setIgnoreCentralAttraction(true);
+        free.removeForceModels();
+        free.setOrbitParamsType(null);
+        String way;
+        try {
+            free.setInitialState(new org.orekit.propagation.FieldSpacecraftState<>(new org.orekit.utils.FieldAbsolutePVCoordinates<>(FramesFactory.getGCRF(), start, new FieldVector3D<>(zero.add(7.0e6), zero, zero), new FieldVector3D<>(zero, zero.add(7500.0), zero))));
+            way = "is accepted";
+        } catch (RuntimeException e) { way = e.toString(); }
+        System.out.println("NEW-11 a state without an orbit and without a central body: " + way);
+    }
+
     static void fieldSpacecraftStates() {
         Frame gcrf = FramesFactory.getGCRF();
         var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
@@ -5583,6 +5652,7 @@ public final class UpstreamFindings {
         fieldEncounter();
         fieldRelativeManeuver();
         fieldSpacecraftStates();
+        fieldNumericalPropagation();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

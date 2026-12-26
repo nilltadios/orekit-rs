@@ -1625,6 +1625,22 @@ search itself from ending: each of them finds the date with other derivatives th
 same dates in order of time, so that the earliest one is its first. With dates 100 s and then 50 s ahead, g is 50 s and that of a copy -50 s: every event of the copy goes the other way. The same holds for `FieldDateDetector`.
 The port has no such copies.
 
+**NEW-6. The numerical propagator loses the derivatives of the attraction.** `FieldNumericalPropagator.setMu` adds `new NewtonianAttraction(mu.getReal())`, also when it takes mu from the initial orbit. The motion then has no derivative by mu,
+and the orbits that come out have a mu without one. After 60 s the derivative of x by mu is 0 instead of -3.7e-11 1/(m²/s²)·m, which `FieldKeplerianPropagator` gives. The port copies it.
+
+**NEW-7. An event cannot reset the state if a provider has several derivatives.** `FieldAbstractIntegratedPropagator` makes room for as many numbers as there are derivative providers when a handler answers `RESET_STATE`, instead of for as many as these have in all. With one provider of
+two derivatives it ends in an `ArrayIndexOutOfBoundsException`. The port gives `Error::Length`.
+
+**NEW-8. Detectors in a numerical propagation see states without their additional data.** Unless its event function says that it depends on more than the main variables, a detector is asked with a state that has only orbit, mass and attitude, and the attitude has no rate. A detector whose g uses additional
+data gets an exception, and one that uses the spin gets 0, both without a hint. The propagator without derivatives does the same. The port copies it for all measures but those that say what they need.
+
+**NEW-9. An ephemeris with derivatives keeps its attitude law.** `FieldIntegratedEphemeris.setAttitudeProvider` has no effect on the states, since these take the attitude from the state mapper; `IntegratedEphemeris` passes the new law on to the mapper. The port copies it.
+
+**NEW-10. `setIgnoreCentralAttraction(true)` does not take the attraction away.** If the constructor or an initial state has already added the attraction of the central body to the forces, it stays there and goes on to act; without an initial state before it, the added attraction is NaN and so is all that follows. The
+propagator without derivatives does the same. In the port the central body no longer attracts.
+
+**NEW-11. Without a central body a state must have an orbit.** `FieldNumericalPropagator.resetInitialState` calls `state.getOrbit()` if no attraction is among the forces, which throws an exception for position and velocity in any frame. `NumericalPropagator` accepts them. The port copies it.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
