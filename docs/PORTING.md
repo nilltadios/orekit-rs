@@ -89,6 +89,8 @@ have, and those functions stay as they are for whoever needs no more than states
   Handlers hang into the integrator as a `Problem` around the `Problem` that is there (`Observed`), which hands each accepted step on, cut at the events. Without handlers and events it is not there, so that costs nothing.
 - **What a propagation leaves behind** is `ephemeris`: a propagator with a span of dates (`Bounded`) that owns its steps and borrows only the world. Orekit's is tied to the propagator that made it. Integrated propagators keep their steps only if `keep` says so.
   Its law and numbers are those of the moment when it is asked for (NEW-8).
+  Where an event changed the state there are two states at one date, and Orekit gives the one that is nearer to what it was asked before. The formula keeps that place (`Memory`), and the search for events notes with each date which
+  state it got, so that it can leave out questions that Orekit asks and still see the same.
   Tables and flights of `stored` (`Listed`), several such propagators one after the other (`Joined`) and any propagator with small effects (`Adapted`) are formulas as well. Copies of a joined or adapted propagator share its parts, as in Orekit.
 
 How the four kinds fit, which is what the trait was checked against before it was built: two-line elements know their initial state from their own date, cannot take another orbit and are asked at any date in any order; numerical
