@@ -5671,7 +5671,17 @@ try DamagedFiles $m "if code == RESET && blocks {" "if code == RESET {"
 try DamagedFiles $m "codes.width < longest {" "codes.width < longest.min(16) {"
 m=src/frames/eop_files.rs
 CASES="10 - purposely"
-try DamagedFiles $m 'if table(line).is_some_and(|k| !seen[k]) { how.must(n, "there is no line between two tables")?; }' 'if let Some(k) = table(line).filter(|&k| !seen[k]) { how.must(n, "there is no line between two tables")?; return self.table(lines, k, seen, how); }'
+try DamagedFiles $m 'for (n, line) in lines {
+            let row = if group == Group::Pole { row(&pattern, line, n, how)? } else { matched(&pattern, line).and_then(|words| Some((words[0].parse().ok()?, values(&words[1..])))) };
+            let Some((mjd, values)) = row else {
+                if self.all.days.len() == start { continue; }
+                // Orekit skips that table
+                if table(line).is_some_and(|k| !seen[k]) { how.must(n, "there is no line between two tables")?; }' 'for (n, line) in &mut *lines {
+            let row = if group == Group::Pole { row(&pattern, line, n, how)? } else { matched(&pattern, line).and_then(|words| Some((words[0].parse().ok()?, values(&words[1..])))) };
+            let Some((mjd, values)) = row else {
+                if self.all.days.len() == start { continue; }
+                // Orekit skips that table
+                if let Some(k) = table(line).filter(|&k| !seen[k]) { how.must(n, "there is no line between two tables")?; return self.table(lines, k, seen, how); }'
 try DamagedFiles $m "if at != date { how.must(" "let at = if how.is_strict() { at } else { date }; if at != date { how.must("
 try DamagedFiles $m "const NOTHING: Self = Self { date: None, at: None, mjd: 0, ut1_utc: 0.0, values: [0.0; 9], started: false };" "const NOTHING: Self = Self { started: false, ..Self::NEW };"
 try DamagedFiles $m "offsets[1] = None;" "offsets = [None; 2];"
