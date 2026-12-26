@@ -5,7 +5,7 @@ import java.util.*;
 import java.util.stream.*;
 import org.hipparchus.linear.*;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.*;
-import org.orekit.errors.OrekitException;
+import org.orekit.errors.*;
 import org.orekit.estimation.leastsquares.BatchLSEstimator;
 import org.orekit.estimation.measurements.ObservedMeasurement;
 import org.orekit.estimation.measurements.gnss.*;
@@ -128,14 +128,18 @@ public final class NamedAmbiguityParity {
             }
             for (int round = 0; round < 2; round++) {
                 List<String> fixed = null;
+                boolean unknown = false;
                 try { fixed = new AmbiguitySolver(ambiguities, solver(method, least), new SimpleRatioAmbiguityAcceptance(ratio)).fixIntegerAmbiguities(first, list.getDrivers().stream().map(d -> (ParameterDriver) d).toList(), MatrixUtils.createRealMatrix(covariance)).stream().map(ParameterDriver::getName).toList(); }
-                catch (RuntimeException e) { }
+                catch (RuntimeException e) { unknown = e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.UNSUPPORTED_PARAMETER_NAME; }
                 int[] got = named.fix(method, least, ratio, first, covariance);
                 List<String> names = list.getDrivers().stream().map(ParameterDriver::getName).toList();
                 List<String> same = got == null ? null : Arrays.stream(got).mapToObj(names::get).toList();
                 kinds.count(fixed == null ? "Orekit fails" : fixed.isEmpty() ? "not sure" : "fixed");
                 values++;
                 if (!Objects.equals(fixed, same)) { bad++; text.append("  case %d, method %d: fixed %s, not %s%n".formatted(i, method, same, fixed)); }
+                // where nothing was estimated there is no covariance to give to Orekit, as a matrix needs a row
+                if (whole > 0 && unknown != (got == null && named.unknown)) { bad++; text.append("  case %d: an unknown parameter for one of both%n".formatted(i)); }
+                kinds.count("an unknown parameter", unknown);
                 // some are changed before Orekit fails
                 if (fixed == null) return new Done(values, bad, text.toString());
                 values += 6 * names.size();
@@ -205,7 +209,7 @@ public final class NamedAmbiguityParity {
     /** The numbers of cases with random covariances and of fits. */
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 20000, fits = args.length > 1 ? Integer.parseInt(args[1]) : 48;
-        var kinds = new ParametersParity.Kinds("the same ambiguity again", "the same twice, not to be fixed", "with limits", "Orekit fails", "not sure", "fixed", "free again", "fixed after a fit", "not sure after a fit", "orbits with integers");
+        var kinds = new ParametersParity.Kinds("the same ambiguity again", "the same twice, not to be fixed", "with limits", "Orekit fails", "an unknown parameter", "not sure", "fixed", "free again", "fixed after a fit", "not sure after a fit", "orbits with integers");
         long bad = 0;
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());

@@ -65,9 +65,13 @@ public final class RustNamed implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment fixed = arena.allocate(JAVA_LONG, n + 1);
             long count = (long) FIX.invokeExact(handle, method, least, ratio, (long) first, arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(covariance).flatMapToDouble(Arrays::stream).toArray()), (long) n, fixed);
+            unknown = count == -1;
             return count < 0 ? null : LongStream.of(fixed.asSlice(0, 8 * count).toArray(JAVA_LONG)).mapToInt(x -> (int) x).toArray();
         } catch (Throwable t) { throw new IllegalStateException(t); }
     }
+
+    /** Whether {@link #fix} refused the last time because an ambiguity was not among the numbers that were looked for. */
+    boolean unknown;
 
     /** Lets the ambiguity {@code k} have any value again. */
     void unfix(int k) { try { UNFIX.invokeExact(handle, (long) k); } catch (Throwable t) { throw new IllegalStateException(t); } }
