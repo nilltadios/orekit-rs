@@ -209,6 +209,7 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | | *Both ways:* no metadata, no data or no objects, metadata without data at the end of an OEM | has only a header, `null`, or a `NullPointerException` |
 | APM, AEM, OEM | no `EPOCH` of the message, an attitude or a state vector | gives a date that is `null`; the port gives one that is not a number, and refuses as Orekit does to write it and to interpolate |
 | AEM | data without `DATA_START` (F333) | puts them at the end of those of the segment before, and gives both segments all of them |
+| AEM | metadata without `META_STOP` that lack keys, with no attitude after them | gives a segment with the metadata that are there; asking for its attitudes ends in a `NullPointerException`, those of other satellites are of use; the port gives an error or no attitude there |
 | | another `ATTITUDE_TYPE` for these data | keeps both, with fewer values where there are fewer; the port has zeros there |
 | TDM | data that end twice | gives a segment whose metadata and data are `null`; that of the port has none |
 | OEM | *Both ways:* an empty covariance in XML | gives one that is `null` |

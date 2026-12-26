@@ -276,11 +276,13 @@ impl Attitudes {
         if n < 1 || n > found as i64 { return Err(format!("interpolation through {n} attitudes in a segment of {found}")); }
         if n as usize * 2 > MOST_CONDITIONS { return Err(format!("interpolation through {n} attitudes is not supported")); }
         if self.undated { return Err(UNDATED.into()); }
+        self.metadata.require(&["ATTITUDE_TYPE"])?;
         self.start().ok_or_else(|| "START_TIME is missing".into())
     }
 
     /// The attitude at a date from this segment alone, see [`Aem::attitude`].
     pub fn at(&self, date: Epoch) -> Outcome<Option<Motion>> {
+        if self.metadata.require(&["REF_FRAME_A", "REF_FRAME_B"]).is_err() { return Ok(None); }
         let found = self.series.at(date, self.samples() as usize, self.layout.kind.has_rates())?;
         Ok(found.map(|m| if self.layout.to_body { m } else { m.revert() }))
     }
@@ -554,7 +556,14 @@ impl<'u> Parser<'u> for Reader<'u> {
             if self.segments.is_empty() { return Err("end of data without start".into()); }
             self.resume()?;
         }
-        let layout = self.layout()?;
+        let layout = match self.layout() {
+            // without a line that uses them, Orekit does not see that the metadata have no end and are incomplete
+            Err(_) if self.layout.is_none() => {
+                self.core.reads.odd("incomplete metadata without attitudes")?;
+                Layout { kind: Sort::Quaternion, scalar_first: false, to_body: true, order: None, body_rate: false }
+            }
+            layout => layout?,
+        };
         let metadata = self.metadata.take().ok_or("data without metadata")?;
         self.same += 1;
         if self.resumed {

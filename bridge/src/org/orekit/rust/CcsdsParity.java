@@ -33,6 +33,7 @@ import org.orekit.files.ccsds.section.*;
 import org.orekit.files.ccsds.utils.generation.*;
 import org.orekit.files.general.AttitudeEphemerisFile;
 import org.orekit.frames.*;
+import org.orekit.propagation.analytical.tle.TLE;
 import org.orekit.propagation.analytical.tle.TLEPropagator;
 import org.orekit.rust.RustCcsds.Kind;
 import org.orekit.rust.RustCcsds.Section;
@@ -312,8 +313,11 @@ public final class CcsdsParity {
         if (m.getSegments().isEmpty()) return;
         List<AbsoluteDate> dates = IntStream.range(0, 20).mapToObj(i -> m.getDate().shiftedBy(3000.0 * (i - 5))).toList();
         List<PVCoordinates> states = null;
+        boolean made = false;
         try {
-            TLEPropagator p = TLEPropagator.selectExtrapolator(m.generateTLE(), GroundParity.teme);
+            TLE tle = m.generateTLE();
+            made = true;
+            TLEPropagator p = TLEPropagator.selectExtrapolator(tle, GroundParity.teme);
             states = dates.stream().map(d -> { try { return p.getPVCoordinates(d); } catch (RuntimeException e) { return new PVCoordinates(org.hipparchus.geometry.euclidean.threed.Vector3D.NaN, org.hipparchus.geometry.euclidean.threed.Vector3D.NaN); } }).toList();
         } catch (RuntimeException e) { }
         try (Arena arena = Arena.ofConfined()) {
@@ -325,7 +329,9 @@ public final class CcsdsParity {
                 same("SGP4 without an epoch", states == null || states.stream().allMatch(s -> s.getPosition().isNaN()), !usable);
                 return;
             }
-            same("SGP4 can be used", states != null, usable);
+            same("SGP4 can be used", made, usable);
+            // Orekit refuses at once elements without a state at their epoch
+            if (made && states == null) same("SGP4 state at the epoch", Double.NaN, out.getAtIndex(JAVA_DOUBLE, 6L * 5));
             for (int i = 0; usable && states != null && i < dates.size(); i++) for (int k = 0; k < 6; k++)
                 same("SGP4 state", (k < 3 ? states.get(i).getPosition() : states.get(i).getVelocity()).toArray()[k % 3], out.getAtIndex(JAVA_DOUBLE, 6L * i + k));
         }
@@ -526,6 +532,8 @@ public final class CcsdsParity {
 
     /** Dates around and between those from a first to a last one, and the start of a segment. */
     static List<AbsoluteDate> dates(AbsoluteDate first, AbsoluteDate last, AbsoluteDate start) {
+        // without them Orekit cannot interpolate
+        if (first == null || last == null || start == null) return List.of(AbsoluteDate.J2000_EPOCH);
         double span = last.durationFrom(first);
         return Stream.concat(IntStream.rangeClosed(-1, 12).mapToObj(k -> first.shiftedBy(span * k / 11.0)), Stream.of(start)).toList();
     }
@@ -773,13 +781,22 @@ public final class CcsdsParity {
         int day = 0;
         for (int n = random.nextInt(2, 6), i = 0; i < n; i++) {
             String type = random.nextInt(4) == 0 ? "EULER_ANGLE" : "QUATERNION";
+            int metadata = s.length();
             s.append("META_START\nOBJECT_NAME = A").append(i).append("\nOBJECT_ID = 2100-017").append((char) ('A' + i)).append("\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nATTITUDE_DIR = A2B\nTIME_SYSTEM = TAI\n");
             s.append("START_TIME = 2021-12-01T00:00:00\nSTOP_TIME = 2022-01-01T00:00:00\nATTITUDE_TYPE = ").append(type).append("\nQUATERNION_TYPE = LAST\nEULER_ROT_SEQ = XYZ\n");
             // data are only read without DATA_START if META_STOP is missing too
-            int kind = i == 0 ? 0 : random.nextInt(4);
-            if (kind < 2) s.append(kind == 0 ? "META_STOP\nDATA_START\n" : "META_STOP\n");
+            int kind = i == 0 ? 0 : random.nextInt(5);
+            // and metadata without an end are not checked
+            boolean unfinished = kind > 1 && random.nextInt(3) == 0;
+            if (unfinished) {
+                String all = s.substring(metadata);
+                s.setLength(metadata);
+                all.lines().filter(l -> l.equals("META_START") || random.nextInt(4) != 0).forEach(l -> s.append(l).append("\n"));
+            }
+            if (kind < 2) s.append("META_STOP\n");
+            if (kind == 0 || kind == 4) s.append("DATA_START\n");
             // comments are refused after the first attitude
-            for (int rows = random.nextInt(4), k = kind == 1 ? -1 : rows; k >= 0; k--) {
+            for (int rows = random.nextInt(4), k = kind == 1 || unfinished && random.nextInt(3) > 0 ? -1 : rows; k >= 0; k--) {
                 if (random.nextInt(k == rows ? 3 : 30) == 0) s.append("COMMENT number ").append(random.nextInt(100)).append("\n");
                 if (k > 0) s.append(String.format("2021-12-%02dT00:00:%02d", 1 + day / 60, day++ % 60)).append(random.doubles(type.equals("QUATERNION") ? 4 : 3, 0.1, 1).mapToObj(v -> " " + v).collect(Collectors.joining())).append("\n");
             }

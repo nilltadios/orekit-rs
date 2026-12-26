@@ -5819,6 +5819,9 @@ m=src/ccsds/odm.rs
 try MessageTimes $m '.filter(|d| !d.0.is_nan()).ok_or("no EPOCH")?' '.ok_or("no EPOCH")?'
 m=src/ccsds/aem.rs
 CASES="30 0 AEM"
+try Ccsds $m 'Err(_) if self.layout.is_none() =>' 'Err(_) if false =>'
+try Ccsds $m 'self.metadata.require(&["ATTITUDE_TYPE"])?;' ''
+try Ccsds $m 'if self.metadata.require(&["REF_FRAME_A", "REF_FRAME_B"]).is_err() { return Ok(None); }' ''
 try Ccsds $m 'self.comments = Comments { lines: before.comments.clone(), closed: !self.epochs.is_empty() };' 'self.comments = Comments { lines: before.comments.clone(), closed: false };'
 try Ccsds $m 'self.segments.iter_mut().rev().take(self.same)' 'self.segments.iter_mut().rev().take(1)'
 try Ccsds $m 'if self.open { self.same = 0; } else {' 'self.same = 0; if !self.open {'
