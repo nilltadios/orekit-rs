@@ -24,11 +24,16 @@ impl GravityFile {
         if degree > self.degree || order > self.order { return Err(format!("the gravity field ends at degree {} and order {}", self.degree, self.order)); }
         let size = index(degree + 1, 0);
         let Varying { spans, containers, parts } = &self.varying;
-        let varying = Varying { spans: spans.clone(), containers: containers.iter().map(|c| c[..size].to_vec()).collect(), parts: parts.clone() };
+        let mut varying = Varying { spans: spans.clone(), containers: containers.iter().map(|c| c[..size].to_vec()).collect(), parts: parts.clone() };
         let mut constant = self.constant[..size].to_vec();
         // the first degrees are not in all files
-        if constant[0][0].is_nan() || constant[0][0] == 0.0 { constant[0][0] = 1.0; }
-        for x in constant.iter_mut().take(3).flatten() { if x.is_nan() { *x = 0.0; } }
+        let fill = |i: usize, cs: &mut [f64; 2]| {
+            if i == 0 && (cs[0].is_nan() || cs[0] == 0.0) { cs[0] = 1.0; }
+            for x in cs { if x.is_nan() { *x = 0.0; } }
+        };
+        for (i, cs) in constant.iter_mut().take(3).enumerate() { fill(i, cs); }
+        // with drifts for a whole file they are there
+        if !self.drifts.is_empty() { for i in 0..size.min(3) { if let Some(part) = varying.containers[0][i] { fill(i, &mut varying.parts[part].base); } } }
         let file = Self { degree, order: order.min(degree), constant, varying, drifts: self.drifts[..size.min(self.drifts.len())].to_vec(), ..*self };
         match (self.normalized, normalized) { (true, false) => file.scaled(|x, f| x * f), (false, true) => file.scaled(|x, f| x / f), _ => Ok(file) }
     }

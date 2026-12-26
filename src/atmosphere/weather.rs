@@ -108,10 +108,15 @@ impl Days {
                 if line.starts_with("BEGIN ") || line.starts_with("END ") { within = line.starts_with('B'); } else if within && !line.is_empty() { how.remark(n, "a line that is not one of a day, and does not count"); }
                 continue;
             }
+            // Orekit reads no other file after such a date
+            let mut impossible = false;
             let mut day = || -> Option<Option<Day>> {
                 let number = |a: usize, b: usize| as_java(&line[a..b]);
                 let int = |a: usize, b: usize| line[a..b].parse::<i32>().ok();
-                let date = Date::new(int(0, 4)?, int(5, 7)?, int(8, 10)?)?;
+                let (year, month, day) = (int(0, 4)?, int(5, 7)?, int(8, 10)?);
+                let date = Date::new(year, month, day);
+                impossible = date.is_none();
+                let date = date?;
                 let date = Scale::Utc(utc).to_epoch(&DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO });
                 let values = || {
                     let mut kp = [0.0; 8];
@@ -128,7 +133,9 @@ impl Days {
                 if ![day.mean_kp, day.ap, day.flux, day.mean_flux].iter().chain(&day.kp).all(|v| v.is_finite()) { how.remark(n, "a number that is not finite"); }
                 Some(Some(day))
             };
-            if let Some(day) = day().ok_or_else(|| format!("cannot read space weather line {n}"))? {
+            let day = day();
+            if impossible { return Err(how.end(n, "an impossible date")); }
+            if let Some(day) = day.ok_or_else(|| format!("cannot read space weather line {n}"))? {
                 latest = latest.max(Some(day.date));
                 days.push(day);
             }

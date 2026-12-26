@@ -86,12 +86,15 @@ impl Indexed {
     fn read_storms(&mut self, dtcfile: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         for (i, line) in Lines(dtcfile).enumerate().filter(|(_, l)| !l.is_empty()) {
+            // Orekit reads no other file after such a date
+            let mut impossible = false;
             let mut read = || -> Option<()> {
                 let f = words(line);
                 let (year, day) = (f.get(1)?.parse::<i32>().ok()?, f.get(2)?.parse::<i32>().ok()?);
                 if !(1900..2200).contains(&year) || !(1..=366).contains(&day) { how.at_line(i + 1, TOO_FAR).ok()?; }
-                if year.unsigned_abs() > 1_000_000 { return None; }
-                let start = at(utc, Date { year, month: 1, day: 1 }, 0).shifted(day.wrapping_sub(1) as f64 * DAY);
+                let first = Date::new(year, 1, 1);
+                impossible = first.is_none();
+                let start = at(utc, first?, 0).shifted(day.wrapping_sub(1) as f64 * DAY);
                 for hour in 0..24 {
                     let date = start.shifted(3600.0 * hour as f64);
                     let value = f.get(3 + hour).and_then(|s| s.parse::<i32>().ok());
@@ -100,7 +103,9 @@ impl Indexed {
                 }
                 Some(())
             };
-            read().ok_or_else(|| format!("cannot read DTCFILE line {}", i + 1))?;
+            let read = read();
+            if impossible { return Err(how.end(i + 1, "an impossible date")); }
+            read.ok_or_else(|| format!("cannot read DTCFILE line {}", i + 1))?;
         }
         Ok(())
     }

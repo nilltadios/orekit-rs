@@ -247,19 +247,84 @@ public final class DataSetParity {
         return new String(content, StandardCharsets.UTF_8).lines().map(l -> l.trim().split("\\s+")).anyMatch(w -> w.length > 1 && w[0].matches("\\d{1,9}") && w[1].matches("[+]?\\d{1,9}") && Integer.parseInt(w[1]) > Integer.parseInt(w[0]));
     }
 
+    /** A gravity field file with a line twice, or with other digits in one of its dates, which may then be no date. */
+    static byte[] wrong(SplittableRandom r, byte[] content) {
+        List<String> lines = new ArrayList<>(new String(content, StandardCharsets.UTF_8).lines().toList());
+        List<Integer> dated = IntStream.range(0, lines.size()).filter(i -> lines.get(i).matches("(gfct|trnd|dot|asin|acos|GRDOTA).*\\b[12]\\d{7}\\b.*")).boxed().toList();
+        if (lines.isEmpty()) return content;
+        if (dated.isEmpty() || r.nextInt(3) == 0) {
+            int from = r.nextInt(lines.size());
+            lines.add(r.nextInt(from, lines.size()), lines.get(from));
+            DataPlacesParity.saw("a line twice in a gravity field file");
+        } else {
+            int i = DataParity.pick(r, dated);
+            var date = java.util.regex.Pattern.compile("\\b[12]\\d{7}\\b").matcher(lines.get(i));
+            date.find();
+            int at = date.start() + r.nextInt(4, 8);
+            lines.set(i, lines.get(i).substring(0, at) + r.nextInt(10) + lines.get(i).substring(at + 1));
+            DataPlacesParity.saw("another date in a gravity field file");
+        }
+        return (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
     static double day(AbsoluteDate date) { return date.getComponents(TimeScalesFactory.getTDB()).offsetFrom(DateTimeComponents.JULIAN_EPOCH) / 86400; }
 
-    /** Asks for each body at a date, by itself: a place in GCRF needs several of them, and Orekit does not come to the second if it has none of the first, although it keeps what it has read. */
-    static void ask(CelestialBodies bodies, AbsoluteDate date) {
-        for (String name : Stream.concat(Stream.of(CelestialBodyFactory.EARTH_MOON, CelestialBodyFactory.EARTH), Arrays.stream(BODIES)).toList()) orNaN(6, () -> { CelestialBody b = bodies.getBody(name); return state(b, date, b.getInertiallyOrientedFrame().getParent()); });
+    /** How many days after a date to ask before: a few near it, and those at which Orekit just reads a record of a file, or no longer. */
+    static double[] before(Set1 set, double day) {
+        DoubleStream near = IntStream.rangeClosed(0, 22).mapToDouble(k -> k == 0 ? 0 : k < 3 ? 40 * (3 - 2 * k) : 10 * ((k - 1) / 2) * (1 - 2 * (k % 2)));
+        DoubleStream edges = DoubleStream.concat(set.spans.stream().flatMapToDouble(DoubleStream::of), set.records.stream().flatMap(List::stream).flatMapToDouble(DoubleStream::of)).distinct().flatMap(t -> DoubleStream.of(-52, -48, 48, 52).map(k -> t + k - day)).filter(t -> Math.abs(t) < 110);
+        return DoubleStream.concat(near, edges).distinct().toArray();
+    }
+
+    /** Asks for a body, the Moon, the Earth and the two centres of mass at a date, each by itself: a place in GCRF needs them, and Orekit does not come to the second if it has none of the first, although it keeps what it has read. */
+    static void ask(CelestialBodies bodies, AbsoluteDate date, String body) {
+        for (String name : List.of(CelestialBodyFactory.EARTH_MOON, CelestialBodyFactory.EARTH, CelestialBodyFactory.MOON, CelestialBodyFactory.SOLAR_SYSTEM_BARYCENTER, body)) orNaN(6, () -> { CelestialBody b = bodies.getBody(name); return state(b, date, b.getInertiallyOrientedFrame().getParent()); });
+    }
+
+    /** An ephemeris file that may be compressed and cut off, as far as it goes. */
+    static ByteBuffer unpacked(byte[] file) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (file.length > 1 && file[0] == 0x1F && file[1] == (byte) 0x8B) {
+            byte[] one = new byte[1];
+            try (InputStream in = new GzipFilter().filter(new DataSource("x.gz", () -> new ByteArrayInputStream(file))).getOpener().openStreamOnce()) { while (in.read(one) > 0) out.write(one); } catch (IOException e) { }
+        } else out.writeBytes(file);
+        ByteBuffer b = ByteBuffer.wrap(out.toByteArray());
+        if (b.capacity() >= 2860 && b.getInt(2840) >>> 15 != 0) b.order(ByteOrder.LITTLE_ENDIAN);
+        return b;
+    }
+
+    /** How long its records are, as Orekit counts them; 0 if there is no header. */
+    static int size(ByteBuffer b) {
+        if (b.capacity() < 2860) return 0;
+        int words = 2;
+        for (int i = 0; i < 13; i++) { int at = i == 12 ? 2844 : 2696 + 12 * i; words += b.getInt(at + 4) * b.getInt(at + 8) * (i == 11 ? 2 : 3); }
+        return 8 * (b.getInt(2840) == 100 ? b.getInt(2856) : words);
+    }
+
+    /** The dates, as days, of the records of an ephemeris file before one that is not whole or has dates outside those of the file. */
+    static List<double[]> records(ByteBuffer b) {
+        int size = size(b);
+        List<double[]> all = new ArrayList<>();
+        if (size >= 2860 && size <= b.capacity()) for (int at = 2 * size; at + size <= b.capacity() && b.getDouble(at) >= b.getDouble(2652) && b.getDouble(at + 8) <= b.getDouble(2660); at += size) all.add(new double[] {b.getDouble(at), b.getDouble(at + 8)});
+        return all;
     }
 
     /** Whether a date is between two ephemeris files that Orekit reads together: there it goes on with the last record before, which gives places far outside the solar system (NEW-8). */
-    static boolean between(List<double[]> spans, AbsoluteDate date) {
+    static boolean between(Set1 set, AbsoluteDate date) {
         double day = day(date);
-        boolean gap = spans.stream().noneMatch(s -> s[0] <= day && day <= s[1]) && spans.stream().anyMatch(s -> s[1] < day && day - s[1] < 100) && spans.stream().anyMatch(s -> day < s[0] && s[0] - day < 100);
+        boolean gap = between(set.spans, day) || set.records.stream().anyMatch(place -> between(place, day)) || between(set.records.stream().flatMap(List::stream).toList(), day) || lost(set, day);
         if (gap) DataPlacesParity.saw("a date between two ephemeris files left out");
         return gap;
+    }
+
+    /** Whether the date is behind the end of a file that is cut off, and another file goes on later: of several files for a date Orekit may have used that one. */
+    static boolean lost(Set1 set, double day) {
+        List<double[]> all = set.records.stream().flatMap(List::stream).toList();
+        return all.stream().anyMatch(s -> day < s[0] && s[0] - day < 100) && set.ends.stream().anyMatch(e -> e[0] < day && day <= e[1] && day - e[0] < 100);
+    }
+
+    static boolean between(List<double[]> spans, double day) {
+        return spans.stream().noneMatch(s -> s[0] <= day && day <= s[1]) && spans.stream().anyMatch(s -> s[1] < day && day - s[1] < 100) && spans.stream().anyMatch(s -> day < s[0] && s[0] - day < 100);
     }
 
     /** An archive that is cut off in its only file, which nobody wants. */
@@ -269,34 +334,35 @@ public final class DataSetParity {
         return Arrays.copyOf(archive.toByteArray(), r.nextInt(45, 60));
     }
 
-    /** A folder and the dates for which its files are. */
-    /** Also the highest degree for gravity fields. */
-    record Folder(Path path, List<double[]> spans, int degree) { }
+    /** A folder, and the highest degree for its gravity fields. */
+    record Folder(Path path, int degree) { }
 
-    static Folder folder(SplittableRandom r, Path at, Set<Kind> kinds, boolean odd) throws IOException {
+    /** The numbers of sets with one kind of files, many of them damaged, start here. */
+    static final int WORSE = 2_000_000;
+
+    static Folder folder(SplittableRandom r, Path at, Set<Kind> kinds, boolean odd, boolean worse, List<double[]> spans, List<double[]> changed, List<List<double[]>> records, List<double[]> ends) throws IOException {
         Files.createDirectories(at.resolve("sub.dir"));
-        List<double[]> spans = new ArrayList<>();
         List<Known> all = new ArrayList<>();
         // with numbers of its own, so that the others stay as they are
         SplittableRandom x = Seeds.random(31L * at.getParent().getFileName().toString().hashCode() + at.getFileName().toString().hashCode());
-        List<double[]> changed = new ArrayList<>();
         // else the first formats have something for nearly all wishes, and what is wrong in the last ones is not seen
-        String only = odd && x.nextInt(3) == 0 ? DataParity.pick(x, List.of("grim.*", "grim.*", "sha.*", "egm.*", "eigen.*coef", ".*gfc")) : null;
+        String only = odd && (worse || x.nextInt(3) == 0) ? DataParity.pick(x, List.of("grim.*", "grim.*", "sha.*", "egm.*", "eigen.*coef", ".*gfc")) : null;
         int degree = 50;
         List<Set<String>> archives = List.of(new HashSet<>(), new HashSet<>());
         for (Kind kind : kinds) {
             if (kind == Kind.LEAPS && r.nextInt(6) > 0) { all.add(GOOD.get(kind).getFirst()); if (r.nextInt(3) > 0) continue; }
-            for (int k = kind == Kind.WEATHER ? r.nextInt(3, 9) : r.nextInt(odd ? 0 : 1, 5); k > 0; k--) {
+            for (int k = kind == Kind.WEATHER ? r.nextInt(3, 9) : r.nextInt(odd ? 0 : 1, worse && kind == Kind.BODIES ? 7 : 5); k > 0; k--) {
                 boolean strange = odd && r.nextInt(4) == 0 && ODD.containsKey(kind);
                 Known file = DataParity.pick(r, (strange ? ODD : GOOD).get(kind));
                 if (kind == Kind.GRAVITY && only != null) {
                     List<Known> some = (strange ? ODD : GOOD).get(kind).stream().filter(f -> f.name.toLowerCase().matches(only)).toList();
                     if (!some.isEmpty()) file = DataParity.pick(x, some);
                     if (x.nextInt(4) == 0) file = new Known(file.name, damaged(x, file.content, true));
+                    if (worse && x.nextBoolean()) file = new Known(file.name, wrong(x, file.content));
                     DataPlacesParity.saw("a gravity field in a folder with one format");
                 }
                 if (strange) DataPlacesParity.saw("a strange file");
-                if (kind == Kind.WEATHER && odd && file.name.startsWith("S") && x.nextInt(4) == 0) { file = new Known(file.name, revised(x, file.content)); DataPlacesParity.saw("space weather with other values for the same days"); }
+                if (kind == Kind.WEATHER && odd && file.name.startsWith("S") && x.nextInt(worse ? 2 : 4) == 0) { file = new Known(file.name, revised(x, file.content)); DataPlacesParity.saw("space weather with other values for the same days"); }
                 if (!odd && kind == Kind.GRAVITY) {
                     // a strict set refuses what is not complete
                     int complete = COMPLETE.get(file.content);
@@ -304,8 +370,12 @@ public final class DataSetParity {
                     degree = Math.min(degree, complete);
                 }
                 if (kind == Kind.BODIES) {
+                    // Orekit reads all of them again for each date without a place
+                    if (worse && file.content.length > 200_000) continue;
+                    // those of which Orekit reads two at once
+                    if (worse && x.nextInt(3) > 0) file = DataParity.pick(x, GOOD.get(kind).stream().filter(f -> f.name.matches("unxp000[012].405")).toList());
                     // which of two files counts depends on the dates that were asked for before in Orekit, unless they are the same
-                    boolean change = odd && x.nextInt(6) == 0;
+                    boolean change = odd && x.nextInt(worse ? 3 : 6) == 0;
                     if (change) file = new Known(file.name, changed(x, file.content));
                     double[] span = span(file.content);
                     if (spans.stream().anyMatch(s -> s[0] <= span[1] && span[0] <= s[1] && !Arrays.equals(s, span))) continue;
@@ -321,20 +391,26 @@ public final class DataSetParity {
                 all.add(file);
             }
         }
-        if (odd && x.nextInt(8) == 0) {
+        if (odd && x.nextInt(worse ? 4 : 8) == 0) {
             Files.write(at.resolve(DataParity.pick(x, List.of("0.zip", "z.zip", "sub.dir/0.zip"))), cut(x));
             DataPlacesParity.saw("an archive that is cut off");
         }
         List<List<Known>> packed = List.of(new ArrayList<>(), new ArrayList<>());
+        List<double[]> whole = new ArrayList<>();
+        records.add(whole);
         for (Known file : all) {
             String name = file.name;
             byte[] content = file.content;
             // a strict set refuses what is behind the end of the compressed data
-            if (r.nextInt(5) == 0) { name += ".gz"; content = odd ? DataParity.zipped(r, content) : plainly(content); }
+            if (r.nextInt(worse ? 2 : 5) == 0) { name += ".gz"; content = odd ? DataParity.zipped(r, content) : plainly(content); }
             if (name.matches("(lnx|unx|inpop).*gz") && odd && x.nextInt(3) == 0) { content = Arrays.copyOf(content, x.nextInt(content.length / 2, content.length)); DataPlacesParity.saw("a compressed ephemeris file cut off"); }
             Known f = new Known(name, content);
-            int archive = r.nextInt(12);
-            if (archive < 2) { if (archives.get(archive).add(name)) packed.get(archive).add(f); } else {
+            ByteBuffer ephemeris = name.matches("(lnx|unx|inpop|linux).*") ? unpacked(content) : null;
+            if (ephemeris != null && size(ephemeris) > 10_000_000) { DataPlacesParity.saw("an ephemeris file left out, for whose records Orekit takes all memory"); continue; }
+            int archive = r.nextInt(worse ? 4 : 12);
+            boolean there = archive < 2 && !archives.get(archive).add(name);
+            if (!there && ephemeris != null) { List<double[]> left = records(ephemeris); whole.addAll(left); if (!left.isEmpty()) ends.add(new double[] {left.getLast()[1], span(file.content)[1]}); }
+            if (archive < 2) { if (!there) packed.get(archive).add(f); } else {
                 Path folder = at.resolve(r.nextInt(3) == 0 ? "sub.dir" : DataParity.pick(r, List.of(".", ".", "zerotide", "2008"))).normalize();
                 Files.createDirectories(folder);
                 Files.write(folder.resolve(name), content);
@@ -343,7 +419,7 @@ public final class DataSetParity {
         for (int k = 0; k < 2; k++) if (!packed.get(k).isEmpty()) try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(at.resolve(k == 0 ? "a.zip" : "z.zip")))) {
             for (Known f : packed.get(k)) { zip.putNextEntry(new java.util.zip.ZipEntry(f.name)); zip.write(f.content); zip.closeEntry(); }
         }
-        return new Folder(at, spans, degree);
+        return new Folder(at, degree);
     }
 
     // wishes
@@ -380,7 +456,7 @@ public final class DataSetParity {
         }
     }
 
-    record Set1(DataContext context, LazyLoadedDataContext frames, LazyLoadedDataContext bodies, Weather weather, List<double[]> spans, boolean strict, int degree, boolean own, double[] part) {
+    record Set1(DataContext context, LazyLoadedDataContext frames, LazyLoadedDataContext bodies, Weather weather, List<double[]> spans, boolean strict, int degree, boolean own, double[] part, boolean worse, List<List<double[]>> records, List<double[]> ends) {
         /** The bodies as this set finds them, without what was asked for before. */
         CelestialBodies fresh() {
             LazyLoadedCelestialBodies fresh = new LazyLoadedCelestialBodies(bodies.getDataProvidersManager(), bodies.getTimeScales(), FramesFactory.getGCRF());
@@ -534,7 +610,7 @@ public final class DataSetParity {
                 int body = r.nextInt(11);
                 double[] span = set.spans.isEmpty() ? new double[] {2.45e6, 2.4501e6} : DataParity.pick(r, set.spans);
                 // also near the ends of a file and outside
-                List<AbsoluteDate> dates = IntStream.range(0, 5).mapToObj(i -> AbsoluteDate.createJDDate((int) (r.nextInt(5) > 0 ? span[0] + r.nextDouble() * (span[1] - span[0]) : span[r.nextInt(2)] + r.nextDouble(-20, 20)), r.nextBoolean() ? 0 : r.nextDouble(86400), TimeScalesFactory.getTDB())).filter(d -> !between(set.spans, d)).filter(d -> set.part == null || set.part[0] <= day(d) && day(d) <= set.part[1]).toList();
+                List<AbsoluteDate> dates = IntStream.range(0, set.worse ? 2 : 5).mapToObj(i -> AbsoluteDate.createJDDate((int) (r.nextInt(5) > 0 ? span[0] + r.nextDouble() * (span[1] - span[0]) : span[r.nextInt(2)] + r.nextDouble(-20, 20)), r.nextBoolean() ? 0 : r.nextDouble(86400), TimeScalesFactory.getTDB())).filter(d -> !between(set, d)).filter(d -> set.part == null || set.part[0] <= day(d) && day(d) <= set.part[1]).toList();
                 script.add(line(o("body", number, body), words(dates)));
                 CelestialBody b = set.context.getCelestialBodies().getBody(BODIES[body]);
                 Frame gcrf = FramesFactory.getGCRF();
@@ -542,18 +618,18 @@ public final class DataSetParity {
                     double[] row = orNaN(6, () -> state(b, d, gcrf));
                     if (Double.isNaN(row[0])) {
                         // at the end of a file it is refused if a later file has been used before
-                        for (int k = 0; k <= 22 && Double.isNaN(row[0]); k++) {
-                            double before = k == 0 ? 0 : k < 3 ? 40 * (3 - 2 * k) : 10 * ((k - 1) / 2) * (1 - 2 * (k % 2));
+                        for (double before : before(set, day(d))) {
+                            if (!Double.isNaN(row[0])) break;
                             CelestialBodies fresh = set.fresh();
                             // in the first or last record of a file with long records, or of files less than 100 days apart, it is known only if a certain other date was asked for before
-                            if (before != 0) ask(fresh, d.shiftedBy(before * 86400));
+                            if (before != 0) ask(fresh, d.shiftedBy(before * 86400), BODIES[body]);
                             row = orNaN(6, () -> state(fresh.getBody(BODIES[body]), d, gcrf));
                         }
                         if (Double.isNaN(row[0])) {
                             // step by step from the start of the file on
                             CelestialBodies fresh = set.fresh();
                             AbsoluteDate start = AbsoluteDate.createJDDate((int) span[0], 0, TimeScalesFactory.getTDB()).shiftedBy(43200 + 10);
-                            for (AbsoluteDate t = start; t.isBefore(d); t = t.shiftedBy(10 * 86400)) if (d.durationFrom(t) < 400 * 86400.0) { AbsoluteDate now = t; ask(fresh, now); }
+                            for (AbsoluteDate t = start; t.isBefore(d); t = t.shiftedBy(10 * 86400)) if (d.durationFrom(t) < 400 * 86400.0) { AbsoluteDate now = t; ask(fresh, now, BODIES[body]); }
                             row = orNaN(6, () -> state(fresh.getBody(BODIES[body]), d, gcrf));
                         }
                         DataPlacesParity.saw(Double.isNaN(row[0]) ? "a date without a place of a body" : "a place of a body that Orekit refuses because of the dates before");
@@ -640,21 +716,24 @@ public final class DataSetParity {
         List<Set1> sets = new ArrayList<>();
         try {
             Set<Kind> kinds = EnumSet.of(Kind.LEAPS);
-            for (int k = r.nextInt(1, 3); k > 0; k--) kinds.add(Kind.values()[r.nextInt(7)]);
-            int several = r.nextInt(4) == 0 ? r.nextInt(2, 4) : 1;
+            boolean worse = i >= WORSE;
+            if (worse) kinds.add(List.of(Kind.BODIES, Kind.GRAVITY, Kind.BODIES, Kind.WEATHER, Kind.GRAVITY).get(i % 5)); else for (int k = r.nextInt(1, 3); k > 0; k--) kinds.add(Kind.values()[r.nextInt(7)]);
+            int several = r.nextInt(worse ? 20 : 4) == 0 ? r.nextInt(2, 4) : 1;
             for (int s = 0; s < several; s++) {
                 LazyLoadedDataContext context = new LazyLoadedDataContext();
-                List<double[]> spans = new ArrayList<>();
+                List<double[]> spans = new ArrayList<>(), changed = new ArrayList<>();
+                // of the ephemerides in each place
+                List<List<double[]>> records = new ArrayList<>();
+                // the last date that is left of each of them, and that of the whole file
+                List<double[]> ends = new ArrayList<>();
                 int degree = 50;
                 for (int k = r.nextInt(3); k >= 0; k--) {
-                    // more than one place only without ephemerides, which could overlap
-                    Folder f = folder(r, root.resolve("set" + s + "place" + k), kinds, !strict);
+                    Folder f = folder(r, root.resolve("set" + s + "place" + k), kinds, !strict, worse, spans, changed, records, ends);
                     context.getDataProvidersManager().addProvider(new DirectoryCrawler(f.path.toFile()));
                     script.add(DataPlacesParity.line("path", f.path));
                     l.add("-");
-                    spans.addAll(f.spans);
                     degree = Math.min(degree, f.degree);
-                    if (kinds.contains(Kind.BODIES)) break;
+                    if (kinds.contains(Kind.BODIES) && !worse) break;
                 }
                 if (!strict && x.nextInt(4) == 0) {
                     Path archive = root.resolve("set" + s + "cut.zip");
@@ -687,14 +766,14 @@ public final class DataSetParity {
                     DataPlacesParity.saw("a set with own names");
                 } else script.add(DataPlacesParity.line("set", strict ? "strict" : "like Orekit", gegout ? "gegout" : ""));
                 l.add("-");
-                sets.add(new Set1(context, context, context, new Weather(context), spans, strict, degree, own, part));
+                sets.add(new Set1(context, context, context, new Weather(context), spans, strict, degree, own, part, worse, records, ends));
             }
             if (several > 1) {
                 int[] of = r.ints(6, 0, several).toArray();
                 DataContext mixed = new CompositeDataContext(sets.get(of[0]).context.getTimeScales(), sets.get(of[1]).context.getFrames(), sets.get(of[2]).context.getCelestialBodies(), sets.get(of[3]).context.getGravityFields(), sets.get(of[4]).context.getGeoMagneticFields());
                 script.add(DataPlacesParity.line("mix", of[0], of[1], of[2], of[3], of[4], of[5]));
                 l.add("-");
-                sets.add(new Set1(mixed, sets.get(of[1]).frames, sets.get(of[2]).bodies, sets.get(of[5]).weather, sets.get(of[2]).spans, strict, sets.get(of[3]).degree, sets.get(of[2]).own, sets.get(of[2]).part));
+                sets.add(new Set1(mixed, sets.get(of[1]).frames, sets.get(of[2]).bodies, sets.get(of[5]).weather, sets.get(of[2]).spans, strict, sets.get(of[3]).degree, sets.get(of[2]).own, sets.get(of[2]).part, worse, sets.get(of[2]).records, sets.get(of[2]).ends));
                 DataPlacesParity.saw("a mixed set");
             }
             List<Kind> wanted = List.copyOf(kinds);
@@ -732,21 +811,23 @@ public final class DataSetParity {
         } catch (IOException | ReflectiveOperationException e) { throw new IllegalStateException(e); } finally { if (!DataParity.kept) DataParity.clear(root); }
     }
 
-    /** {@code DataSetParity 1000 17} runs only case 17 (or several, if there are more numbers), with the answers of both, and leaves the files in {@code target/data-parity}. */
+    /** {@code DataSetParity 1000 17} runs only case 17 (or several, if there are more numbers), with the answers of both, and leaves the files in {@code target/data-parity}; {@code DataSetParity 1000 damaged} runs only those with many damaged files. */
     public static void main(String[] args) throws Exception {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 6000;
         data = Setup.orekitData();
         Files.createDirectories(DataParity.TREES);
         files();
         COMPLETE.forEach((content, degree) -> GOOD.get(Kind.GRAVITY).stream().filter(f -> f.content == content).forEach(f -> System.out.println("  " + f.name + " is complete up to degree " + degree)));
-        if (args.length > 1) {
+        boolean damaged = args.length > 1 && args[1].equals("damaged");
+        if (args.length > 1 && !damaged) {
             DataParity.kept = true;
-            TimeFilesParity.report("chosen sets", Arrays.stream(args).skip(1).map(Integer::parseInt).map(i -> wishes(i, i >= 1_000_000)));
+            TimeFilesParity.report("chosen sets", Arrays.stream(args).skip(1).map(Integer::parseInt).map(i -> wishes(i, i >= 1_000_000 && i < WORSE)));
             System.out.println(TimeFilesParity.failures == 0 ? "ALL IDENTICAL" : "VALUES DIFFER");
             System.exit(TimeFilesParity.failures == 0 ? 0 : 1);
         }
-        TimeFilesParity.report("sets", IntStream.range(0, n).parallel().mapToObj(i -> wishes(i, false)));
-        TimeFilesParity.report("strict sets of good files", IntStream.range(1_000_000, 1_000_000 + n / 3).parallel().mapToObj(i -> wishes(i, true)));
+        if (!damaged) TimeFilesParity.report("sets", IntStream.range(0, n).parallel().mapToObj(i -> wishes(i, false)));
+        if (!damaged) TimeFilesParity.report("strict sets of good files", IntStream.range(1_000_000, 1_000_000 + n / 3).parallel().mapToObj(i -> wishes(i, true)));
+        TimeFilesParity.report("sets with many damaged files", IntStream.range(WORSE, WORSE + n).parallel().mapToObj(i -> wishes(i, false)));
         DataParity.clear(DataParity.TREES);
         System.out.println("  " + DataPlacesParity.SEEN);
         System.out.println(TimeFilesParity.failures == 0 ? "ALL IDENTICAL" : "VALUES DIFFER");
