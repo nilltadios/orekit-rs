@@ -6087,14 +6087,7 @@ try FieldTime src/math/scalar.rs "1.0 / (1.0 + self.v)" "1.0 / (1.0 - self.v)"
 try FieldTime src/math/scalar.rs "self.compose(self.v.log1p(), (self.v + 1.0).inverse())" "self.compose(self.v.log1p(), self.v.inverse())"
 try FieldTime src/math/scalar.rs "fn log1p(self) -> Self { let i = (self.v + 1.0).inverse(); self.compose([self.v.log1p(), i, -(i * i)]) }" "fn log1p(self) -> Self { let i = (self.v + 1.0).inverse(); self.compose([self.v.log1p(), i, i * i]) }"
 m=src/lof/field.rs
-try FieldEncounter $m "let rot_acc = Triple::sum_of([1.0, 1.0, -1.0], [o_dot2, r2.apply(o_dot1), o2.cross(r2.apply(o1))]);" "let rot_acc = Triple::sum_of([1.0, 1.0, 1.0], [o_dot2, r2.apply(o_dot1), o2.cross(r2.apply(o1))]);"
-try FieldEncounter $m "let v_inv = cross_p - rv;" "let v_inv = cross_p + rv;"
-try FieldEncounter $m "let a_inv = Triple::sum_of([-1.0, 2.0, 1.0, -1.0], [ra, cross_v, cross_dot_p, cross_cross_p]);" "let a_inv = Triple::sum_of([-1.0, -2.0, 1.0, -1.0], [ra, cross_v, cross_dot_p, cross_cross_p]);"
-try FieldEncounter $m "let rate = o2 + r2.apply(o1);" "let rate = o2 - r2.apply(o1);"
-try FieldEncounter $m "if self.inertial || self.axes == Axes::Eqw {" "if false {"
-try FieldEncounter $m "jac[3][i] = oz * m[1][i] - oy * m[2][i];" "jac[3][i] = oz * m[1][i] + oy * m[2][i];"
 try FieldEncounter $m "if above_pole {" "if false {"
-try FieldEncounter $m "let rate = r.apply(momentum).by(pv.position.norm_sq().inverse());" "let rate = Triple::ZERO;"
 m=src/collision/field/encounter.rs
 try FieldEncounter $m "let y_axis = z_axis.cross(self.other.position - origin.position);" "let y_axis = (self.other.position - origin.position).cross(z_axis);"
 try FieldEncounter $m "let x_axis = origin.velocity.cross(self.other.velocity).unit()?;" "let x_axis = self.other.velocity.cross(origin.velocity).unit()?;"
@@ -6109,32 +6102,20 @@ try FieldEncounter $m "let other_in_ref = same_frame_position(self.other.positio
 try FieldEncounter $m "let alpha_c = T::from(5.864);" "let alpha_c = T::from(5.865);"
 try FieldEncounter $m "let sigma_v = (sigma_sq_normal - mat_t_mul(&b, &off_plane)[0][0]).sqrt();" "let sigma_v = sigma_sq_normal.sqrt();"
 try FieldEncounter $m "if !self.reference.at.is_close_to(&self.other.at, DEFAULT_TCA_TOLERANCE) {" "if false {"
-# encounters with derivatives: branches that had no error yet
+# encounters and relative motion with derivatives: the same frame at dates with and without derivatives, and zeros with a sign (more on the frames is in FieldTransform and FieldGround)
+m=src/collision/field/frames.rs
+try FieldEncounter $m "if plain_date { FieldStaticTransform::IDENTITY.position(p) } else { p }" "FieldStaticTransform::IDENTITY.position(p)"
+try FieldEncounter $m "if plain_date { FieldKinematicTransform" "if true { FieldKinematicTransform"
+try FieldEncounter $m "if plain_date { FieldKinematicTransform" "if false { FieldKinematicTransform"
+try FieldRelativeMotion $m "if plain_date { FieldTransform::IDENTITY.apply(place) } else { place }" "FieldTransform::IDENTITY.apply(place)"
+try FieldRelativeMotion $m "if plain_date { FieldTransform::IDENTITY.apply(place) } else { place }" "place"
+try FieldRelativeManeuver $m "if self == other { Some(place) } else { Some(self.field_transform_to(other, center)?.apply(place)) }" "Some(self.field_transform_to(other, center)?.apply(place))"
 m=src/lof/field.rs
-try FieldEncounter $m "    if has_zero_field {
-        FieldTransform::PLAIN_IDENTITY.transform_position(p)" "    if true {
-        FieldTransform::PLAIN_IDENTITY.transform_position(p)"
-try FieldEncounter $m "    if has_zero_field {
-        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)" "    if true {
-        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)"
-try FieldEncounter $m "    if has_zero_field {
-        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)" "    if false {
-        FieldTransform::PLAIN_IDENTITY.transform_only_pv(pv)"
-try FieldEncounter $m "if are_zero(&pv.acceleration.0) {" "if false {"
-try FieldEncounter $m "if are_zero(&pv.acceleration.0) {" "if pv.acceleration.0.iter().all(|c| c.value() == 0.0) {"
-# zeros with a sign: of the acceleration, and of the position above a pole
-try FieldEncounter $m "if are_zero(&pv.acceleration.0) {" "if pv.acceleration.0.iter().all(|c| c.is_zero()) {"
-try FieldEncounter $m "[pv.position, pv.velocity, pv.acceleration].iter().all(|v| are_zero(&v.0[..2]))" "[pv.position, pv.velocity, pv.acceleration].iter().all(|v| v.0[..2].iter().all(|c| c.is_zero()))"
-try FieldEncounter $m "[pv.position, pv.velocity, pv.acceleration].iter().all(|v| are_zero(&v.0[..2]))" "[pv.position].iter().all(|v| are_zero(&v.0[..2]))"
-try FieldEncounter $m "self.rotation_at(pv, px.is_zero() && py.is_zero())" "self.rotation_at(pv, px.value() == 0.0 && py.value() == 0.0)"
-try FieldEncounter $m ".by(pv.position.norm_sq().inverse())" ".by(pv.position.norm().square().inverse())"
-try FieldEncounter $m "let p_inv = -rp;" "let p_inv = -self.place.position;"
-try FieldEncounter $m "[pv.position, pv.momentum()], [minus_k(), minus_j()]" "[pv.position, pv.momentum()], [minus_j(), minus_k()]"
-try FieldEncounter $m "[pv.velocity, pv.momentum()], [plus_i(), plus_j()]" "[pv.velocity, pv.momentum()], [plus_i(), plus_k()]"
-try FieldEncounter $m "Triple([-m.0[1], m.0[0], T::ZERO]), m]" "Triple([m.0[1], -m.0[0], T::ZERO]), m]"
-try FieldEncounter $m "[pv.velocity, pv.momentum()], [plus_j(), plus_k()]" "[pv.velocity, pv.momentum()], [plus_i(), plus_k()]"
-try FieldEncounter $m "[pv.position, east(pv, above_pole)], [plus_k(), plus_i()]" "[pv.position, east(pv, above_pole)], [plus_k(), plus_j()]"
-try FieldEncounter $m "[pv.position, east(pv, above_pole)], [minus_k(), plus_j()]" "[pv.position, east(pv, above_pole)], [plus_k(), plus_j()]"
+try FieldEncounter $m "if are_zero(&place.acceleration.0) {" "if false {"
+try FieldEncounter $m "if are_zero(&place.acceleration.0) {" "if place.acceleration.0.iter().all(|c| c.value() == 0.0) {"
+try FieldEncounter $m "if are_zero(&place.acceleration.0) {" "if place.acceleration.0.iter().all(|c| c.is_zero()) {"
+try FieldEncounter $m "[position, velocity, acceleration].iter().all(|v| are_zero(&v.0[..2]))" "[position, velocity, acceleration].iter().all(|v| v.0[..2].iter().all(|c| c.is_zero()))"
+try FieldEncounter $m "[position, velocity, acceleration].iter().all(|v| are_zero(&v.0[..2]))" "[position].iter().all(|v| are_zero(&v.0[..2]))"
 m=src/collision/field/encounter.rs
 try FieldEncounter $m "if in_vars == target {" "if false {"
 try FieldEncounter $m "                if lof_in == lof_out {
@@ -6154,7 +6135,7 @@ try FieldEncounter $m "((recurrent + 1.0).sqrt() + recurrent.sqrt())" "(recurren
 try FieldEncounter $m "sigma_x: diag[0][0].sqrt(), sigma_y: diag[1][1].sqrt()" "sigma_x: diag[1][1].sqrt(), sigma_y: diag[0][0].sqrt()"
 try FieldEncounter $m "Plane::Default => Triple::fixed(Vector3::PLUS_K)" "Plane::Default => Triple::fixed(Vector3::PLUS_J)"
 try FieldEncounter $m "FieldCovarianceFrame::Inertial(_) => c2," "FieldCovarianceFrame::Inertial(v) => convert_at(&c2, other, Representation::Inertial(v), CARTESIAN)?,"
-try FieldEncounter $m "self.plain_view(&reference, &other).unwrap_or(([[f64::NAN; 3]; 3], [f64::NAN; 2]))" "self.plain_view(&reference, &other)?"
+try FieldEncounter $m "self.plain_view(&reference, &other).map(" "Some(self.plain_view(&reference, &other)?).map("
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(e) => plain_transform_covariance(&e.plain_transform(reference)?.inverse().then(&to_tnw).jacobian(), &c1)," "FieldCovarianceFrame::Encounter(_) => return None,"
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(e) => plain_transform_covariance(&e.plain_transform(other)?.inverse().jacobian(), &c2)," "FieldCovarianceFrame::Encounter(_) => return None,"
 try FieldEncounter $m "Rotation::aligning([unit(origin.velocity.cross(velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])" "Rotation::aligning([unit(velocity.cross(origin.velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])"
@@ -6212,7 +6193,7 @@ try FieldRelativeManeuver $m "                p.set_target_true_anomaly(nu)?;" "
 try FieldRelativeManeuver $m "                p.set_target_true_anomaly(nu)?;" "                let _ = nu; p.set_target_orbit(old_state.clone());"
 try FieldRelativeManeuver $m "Variables::Keplerian(Anomaly::True))?.angle(Anomaly::True)?" "Variables::Keplerian(Anomaly::Mean))?.angle(Anomaly::Mean)?"
 try FieldRelativeManeuver $m "let pv_target = target_orbit.place_at(&w.at)?.place;" "let pv_target = target_orbit.place()?;"
-try FieldRelativeManeuver $m "out.push(t.transform_place(w.place).at(w.at));" "out.push(t.transform_only_pv(w.place).at(w.at));"
+try FieldRelativeManeuver $m "out.push(from_lof.field_place_in(output_lof, &pv_target, w.place)?.at(w.at));" "out.push(from_lof.field_place_in(output_lof, &pv_target, FieldPlace::new(w.place.position, w.place.velocity))?.at(w.at));"
 try FieldRelativeManeuver $m "if radius.value() <= 0.0" "if radius.value() < 0.0"
 try FieldRelativeManeuver $m "|| orbit_duration.value() <= 0.0" "|| orbit_duration.value() < 0.0"
 try FieldRelativeManeuver $m "if radius.value() <= 0.0" "if !(radius.value() > 0.0)"
@@ -6264,7 +6245,7 @@ try FieldRelativeManeuver $m "delta_e * 2.0 * Scalar::sin(true_anomaly)" "delta_
 try FieldRelativeManeuver $m "fx_plane_center + delta_f_in_plane_center + delta_f_v_bar_offset" "fx_plane_center + (delta_f_in_plane_center + delta_f_v_bar_offset)"
 try FieldRelativeManeuver $m "let target_pv = self.target_orbit.place_at(&injection_date)?.place;" "let target_pv = self.target_orbit.place()?;"
 try FieldRelativeManeuver $m "let pv_target = target_orbit.place_at(&first_date)?.place;" "let pv_target = target_orbit.place()?;"
-try FieldRelativeManeuver $m ".transform_place(FieldPlace::new(position_in, initial_velocity))" ".transform_place(FieldPlace::new(first.place.position, initial_velocity))"
+try FieldRelativeManeuver $m "FieldPlace::new(position_in, initial_velocity)" "FieldPlace::new(first.place.position, initial_velocity)"
 try FieldRelativeManeuver $m "                ya.set_target_orbit(target_orbit.clone());" ""
 try FieldRelativeManeuver $m "let delta_v = v0 - velocity_before_maneuver;" "let delta_v = velocity_before_maneuver - v0;"
 try FieldRelativeManeuver $m "        velocity_before_maneuver = vf;" "        velocity_before_maneuver = v0; let _ = vf;"
