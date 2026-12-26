@@ -209,6 +209,8 @@ public final class SeveralEstimationParity {
         }
 
         @Override protected EstimatedMeasurement<Whole> theoreticalEvaluation(int iteration, int evaluation, SpacecraftState[] states) { throw new IllegalStateException(); }
+        /** Without those of satellites that have no part in it, which would get reference dates too early. */
+        @Override public List<ParameterDriver> getParametersDrivers() { return m.getParametersDrivers(); }
         @Override public String getMeasurementType() { return "whole"; }
     }
 

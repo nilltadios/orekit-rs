@@ -186,6 +186,11 @@ impl<'a> Satellite<'a> {
         let a = self.whole_acceleration();
         (Vector3::combine([1.0, dt, 0.5 * dt * dt], [self.position, self.velocity, a]), Vector3::combine([1.0, dt], [self.velocity, a]))
     }
+    /// `None` where Orekit throws because it also moves the state there, though it takes the place from [`Satellite::straight`]. In a minute no orbit is too far for this.
+    fn reaches(&self, date: Epoch) -> Option<()> {
+        let dt = date.since(self.date);
+        if dt.abs() <= 60.0 { Some(()) } else { self.after(dt).map(|_| ()) }
+    }
     /// The date a state has after a shift to `date`, which goes through a rounded number of seconds.
     fn stamp(&self, date: Epoch) -> Epoch { self.date.shifted(date.since(self.date)) }
 }
@@ -427,7 +432,8 @@ fn handed_on(received: Epoch, measured: Epoch) -> Epoch { measured.shifted(recei
 /// The measurement that `satellite` should give at `date`: one number, or two angles. `None` if the orbit cannot be followed.
 pub fn measure(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<[f64; 2]> {
     let measured = date;
-    let date = observer.clock.correct(date)?;
+    // the station that sends a signal has a clock then, but maybe not now
+    let date = if let Kind::OneWay(_) = kind { measured } else { observer.clock.correct(date)? };
     let (receiver, receiver_velocity) = observer.at(earth, date);
     let signal = Signal { satellite, date, receiver };
     let one = |x: f64| Some([x, 0.0]);

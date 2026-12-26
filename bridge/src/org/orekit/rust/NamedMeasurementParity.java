@@ -115,6 +115,23 @@ public final class NamedMeasurementParity {
                 w.select(e.getKey(), e.getValue(), true);
             }
         }
+        // corrections try values around those of a station, which stay between the limits of its parameters
+        if (r.nextInt(3) == 0) {
+            Map<String, double[]> limits = new HashMap<>();
+            for (var e : w.list()) {
+                ParameterDriver d = e.getKey();
+                boolean angle = EstimationParity.ofEarth(d.getName());
+                if (!angle && !d.getName().contains("-offset-")) continue;
+                // the same for all of a name, as an orbit determination has them
+                double step = 20 * d.getScale();
+                if (!limits.containsKey(d.getName())) limits.put(d.getName(), angle && r.nextBoolean() ? null : new double[] {d.getValue() - step * r.nextDouble(), d.getValue() + step * r.nextDouble()});
+                double[] near = limits.get(d.getName());
+                if (near == null) continue;
+                w.least(d, e.getValue(), near[0]);
+                w.most(d, e.getValue(), near[1]);
+                kinds.count("limits near the value", true);
+            }
+        }
         List<ParameterDriver> all = w.seen().stream().flatMap(s -> s.java().getParametersDrivers().stream()).toList();
         ParameterDriversList list = null;
         List<String> names;
@@ -208,7 +225,7 @@ public final class NamedMeasurementParity {
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 40000, only = args.length > 1 ? Integer.parseInt(args[1]) : -1;
         var kinds = new ParametersParity.Kinds(Stream.concat(Arrays.stream(Kind.values()).map(Kind::toString), Stream.of("constant", "polynomial", "no terms", "more than three terms", "of a satellite", "samples", "one after the other", "sum", "difference", "parameters in common", "the usual clock", "a clock of several",
-            "joined by names", "each by itself", "nothing selected", "parameters shared within one that takes them", "parameters shared within one that Orekit refuses", "with corrections", "a constant offset that is selected",
+            "joined by names", "each by itself", "nothing selected", "limits near the value", "parameters shared within one that takes them", "parameters shared within one that Orekit refuses", "with corrections", "a constant offset that is selected",
             "between satellites RANGE ONE", "between satellites RANGE_RATE ONE", "between satellites PHASE ONE", "between satellites RANGE TWO", "between satellites RANGE KNOWN", "between satellites RANGE_RATE KNOWN", "between satellites PHASE KNOWN")).toArray(String[]::new));
         long[] seeds = Seeds.random(1301).longs(cases).toArray();
         List<Done> done;

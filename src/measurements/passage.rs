@@ -47,7 +47,7 @@ impl Passage {
 /// The passage of the signal of a measurement at `date`, without derivatives.
 pub(crate) fn passage(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch) -> Option<Passage> {
     let measured = date;
-    let date = observer.clock.correct(date)?;
+    let date = if let Kind::OneWay(_) = kind { measured } else { observer.clock.correct(date)? };
     let signal = Signal { satellite, date, receiver: observer.at(earth, date).0 };
     let place = |o: &Observer, d: Epoch| Some(o.at(earth, d).0);
     let after = |d: Epoch| d.since(satellite.date);

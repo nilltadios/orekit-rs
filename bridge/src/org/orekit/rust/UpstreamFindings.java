@@ -5272,6 +5272,21 @@ public final class UpstreamFindings {
         String result;
         try { result = String.valueOf(polynomial.toGradient(1, Map.of()).getOffset(at).getBias().getValue()); } catch (NullPointerException e) { result = e.getClass().getSimpleName(); }
         System.out.println("NEW-2 one term without a reference date: bias " + polynomial.getOffset(date).getBias() + ", with derivatives " + result);
+
+        var gcrf = FramesFactory.getGCRF();
+        var sender = new CartesianOrbit(new PVCoordinates(new Vector3D(2.65e7, 0, 0), new Vector3D(0, 3870, 0)), gcrf, date, Constants.WGS84_EARTH_MU);
+        var receiver = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 1e6, 0), new Vector3D(0, 7500, 0)), gcrf, date, Constants.WGS84_EARTH_MU);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var model = new org.orekit.models.earth.ionosphere.KlobucharIonoModel(earth, new double[] {1e-8, 0, 0, 0}, new double[] {1e5, 0, 0, 0});
+        for (boolean corrected : new boolean[] {false, true}) {
+            var range = new org.orekit.estimation.measurements.gnss.OneWayGNSSRange(new org.orekit.estimation.measurements.ObserverSatellite("G01", sender, new org.orekit.time.clocks.ConstantClockModel(1e-6)), date, 0, 1, 1,
+                new org.orekit.estimation.measurements.ObservableSatellite(0, null, new org.orekit.time.clocks.ConstantClockModel(0)));
+            if (corrected) range.addModifier(new org.orekit.estimation.measurements.modifiers.OneWayGNSSRangeIonosphericDelayModifier(model, 1575.42e6));
+            var states = new org.orekit.propagation.SpacecraftState[] {new org.orekit.propagation.SpacecraftState(receiver)};
+            try { result = String.valueOf(range.estimate(0, 0, states).getEstimatedValue()[0]); } catch (RuntimeException e) { result = e.getMessage(); }
+            System.out.println("NEW-3 one-way range from a satellite with a constant clock, " + (corrected ? "with" : "without") + " the delay of the ionosphere: " + range.estimateWithoutDerivatives(0, 0, states).getEstimatedValue()[0]
+                + ", with derivatives " + result);
+        }
     }
 
     public static void main(String[] args) throws Exception {

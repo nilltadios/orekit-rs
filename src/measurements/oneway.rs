@@ -53,6 +53,7 @@ impl<T: Real> Way<T> {
 /// To `local`, which moves with a constant acceleration from its state to `date`, as Orekit has it here.
 pub(super) fn way(local: &Satellite, date: Epoch, clock: &Clock, sender: impl Fn(Epoch) -> Option<(Vector3, Vector3)>) -> Option<Way<f64>> {
     let arrival = local.clock.correct(date)?;
+    local.reaches(arrival)?;
     let receiver = local.straight(arrival.since(local.date));
     let time = super::delay(receiver.0, arrival, 0.0, false, |d| Some(sender(d)?.0))?;
     let sent = arrival.shifted(-time);
@@ -91,7 +92,9 @@ pub(super) fn way_from<'s, const N: usize>(clock: &Clock, sender: impl Fn(Epoch)
         Some((there.p, there.v))
     };
     let clocks = [unknowns.clock(0, &satellite.clock), unknowns.clock(3, clock)];
-    way_with_derivatives(Orbit::whole(satellite, 0), Moment::still(date), clocks, |d| Some(moving(d)?.0), moving)
+    let way = way_with_derivatives(Orbit::whole(satellite, 0), Moment::still(date), clocks, |d| Some(moving(d)?.0), moving)?;
+    satellite.reaches(way.dates[1])?;
+    Some(way)
 }
 
 /// Angle (rad) by which the phase of a circularly polarized signal turns with the antennas, the one nearest to the `previous` one.

@@ -104,8 +104,8 @@ public final class NamedEstimationParity {
     /** Of L1, L5, and what a wide lane, a narrow lane and a combination without the first effect of the ionosphere have. */
     static final double[] WAVELENGTHS = {0.19, 0.25, 0.7514, 0.10890, 0.006};
 
-    static How how(SplittableRandom r, int n, AbsoluteDate date, boolean phases) {
-        int type = phases ? List.of(Kind.PHASE.ordinal(), Kind.PHASE.ordinal(), Kind.ONE_WAY_PHASE.ordinal(), 15, n > 1 ? 18 : 15).get(r.nextInt(5)) : n > 1 ? r.nextInt(20) : r.nextInt(16);
+    static How how(SplittableRandom r, int n, AbsoluteDate date, int phases) {
+        int type = phases > 0 ? List.of(Kind.PHASE.ordinal(), Kind.PHASE.ordinal(), Kind.ONE_WAY_PHASE.ordinal(), 15, n > 1 ? 18 : 15).get(r.nextInt(5)) : n > 1 ? r.nextInt(20) : r.nextInt(16);
         Kind kind = type < 13 ? Kind.values()[type] : null;
         Link link = type < 13 ? null : type == 19 ? Link.RANGE : Link.values()[(type - 13) % 3];
         Way way = type < 13 ? null : type == 19 ? Way.TWO : type > 15 ? Way.ONE : Way.KNOWN;
@@ -113,7 +113,7 @@ public final class NamedEstimationParity {
         int second = link == null ? (from + 1 + r.nextInt(2)) % 3 : way == Way.KNOWN ? of : (of + 1 + r.nextInt(n - 1)) % n;
         List<CorrectionParity.Sort> sorts = new ArrayList<>(List.of(CorrectionParity.Sort.values()));
         Collections.shuffle(sorts, new Random(r.nextLong()));
-        return new How(kind, link, way, r.nextBoolean(), of, from, second, phases ? WAVELENGTHS[r.nextInt(r.nextInt(3) == 0 ? 5 : 2)] : 0.19, date, sorts.subList(0, r.nextInt(3) > 0 ? 0 : r.nextInt(1, 4)), r.nextLong());
+        return new How(kind, link, way, r.nextBoolean(), of, from, second, phases > 0 ? WAVELENGTHS[r.nextInt(phases)] : 0.19, date, sorts.subList(0, r.nextInt(3) > 0 ? 0 : r.nextInt(1, 4)), r.nextLong());
     }
 
     static double[] sigma(SplittableRandom r, How h) {
@@ -153,10 +153,10 @@ public final class NamedEstimationParity {
         if (i % 5 != 1) Arrays.sort(when);
         for (int k = 0; k < count; k++) {
             AbsoluteDate date = k > 0 && r.nextInt(5) == 0 ? looks.isEmpty() ? middle : looks.getLast().how.date() : middle.shiftedBy(span * (side + when[k]));
-            How h = how(r, n, date, phases);
+            How h = how(r, n, date, !phases ? 0 : i % 4 == 0 ? WAVELENGTHS.length : 2);
             // positions show the orbits, but Orekit fails for them if the clock of the satellite is to be found (F195 in docs/UPSTREAM-FINDINGS.md)
-            if (r.nextInt(4) == 0 && who.participants.get(h.of()).getParametersDrivers().stream().noneMatch(ParameterDriver::isSelected)) h = new How(null, null, null, false, h.of(), 0, 0, 0, date, List.of(), 0);
-            double[] sigma = sigma(r, h), weight = r.doubles(sigma.length, 0.1, 3).toArray();
+            if (r.nextInt(phases ? 2 : 4) == 0 && who.participants.get(h.of()).getParametersDrivers().stream().noneMatch(ParameterDriver::isSelected)) h = new How(null, null, null, false, h.of(), 0, 0, 0, date, List.of(), 0);
+            double[] sigma = Arrays.stream(sigma(r, h)).map(s -> phases ? 1e-3 * s : s).toArray(), weight = r.doubles(sigma.length, 0.1, 3).toArray();
             if (h.kind() == null && h.link() == null) Arrays.fill(weight, weight[0]);
             var look = new Look(h, new double[sigma.length], sigma, weight, r.nextInt(12) > 0 ? null : new Outlier(r.nextInt(6), 0.5 + 3 * r.nextDouble(), r.nextBoolean()));
             var m = setting.world(new ParametersParity.Kinds(), List.of(look), false).seen().getFirst().java();
@@ -179,7 +179,7 @@ public final class NamedEstimationParity {
             CartesianOrbit at = i % 4 > 1 ? (CartesianOrbit) truths.get(k).shiftedBy(1000 * r.nextDouble()) : truths.get(k);
             PVCoordinates pv = at.getPVCoordinates();
             var guess = new CartesianOrbit(new PVCoordinates(new Vector3D(1, pv.getPosition(), error, SeveralEstimationParity.box(r)), new Vector3D(1, pv.getVelocity(), error / 1000, SeveralEstimationParity.box(r))), GCRF, at.getDate(), MU);
-            crafts.add(new Craft(scene, 0, 0, "", false, guess, 100 + 1000 * r.nextDouble(), Math.pow(10, 2 * r.nextDouble()), r.nextBoolean() ? 0.01 : 1, new int[0], List.of(), List.of(), List.of(), new int[0]));
+            crafts.add(new Craft(scene, 0, 0, "", false, guess, 100 + 1000 * r.nextDouble(), Math.pow(10, 2 * r.nextDouble()), (r.nextBoolean() ? 0.01 : 1) * (phases ? 1e-4 : 1), new int[0], List.of(), List.of(), List.of(), new int[0]));
         }
         return both(r, i, setting, looks, crafts, error, kinds);
     }

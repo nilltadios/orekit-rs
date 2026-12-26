@@ -53,3 +53,26 @@ fn set_dates(all: &mut Drivers, list: &List, date: Epoch) {
     let ids: Vec<usize> = all.of(list).collect();
     Numbers::before(all, ids, date);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_give_the_numbers() {
+        let mut all = Drivers::new();
+        let ids: Vec<usize> = ["b", "a", "b", "c"].iter().map(|name| all.insert(Driver::of(name, 1.0, 2.0, Driver::FREE))).collect();
+        all.set(ids[0], 5.0);
+        for id in [ids[0], ids[1]] { all.select(id, true); }
+        all.set_reference_date(ids[3], Some(Epoch::J2000));
+        let start = Epoch::J2000.shifted(60.0);
+        let numbers = Numbers::of_fit(&mut all, ids.iter().copied(), start).unwrap();
+        // sorted, those of the same name are one, and one is not looked for
+        assert_eq!([1, 0, 2, 3].map(|k| numbers.of(&all, &all[ids[k]])), [Some(0), Some(1), Some(1), None]);
+        assert_eq!([0, 3].map(|k| all[ids[k]].reference_date), [Some(start), Some(Epoch::J2000)]);
+        let guesses = numbers.guesses(&all);
+        assert_eq!([guesses[1].value, guesses[1].scale, guesses[1].start], [1.0, 2.0, 2.0]);
+        numbers.take(&mut all, &[7.0, 8.0]);
+        assert_eq!([0, 1, 2, 3].map(|k| all[ids[k]].value()), [8.0, 7.0, 8.0, 1.0]);
+    }
+}

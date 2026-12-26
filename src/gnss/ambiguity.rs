@@ -528,6 +528,31 @@ mod tests {
     }
 
     #[test]
+    fn parameters_are_fixed() {
+        let (mut all, mut cache) = (Drivers::new(), Cache::default());
+        let ids: Vec<usize> = ["G01", "G02", "G03", "G02"].iter().map(|s| cache.parameter(&mut all, s, "station", 0.19)).collect();
+        assert_eq!(ids[1], ids[3]);
+        assert_eq!(all[ids[0]].name, "ambiguity-G01-station-154.24");
+        let ids = &ids[..3];
+        for (&id, value) in ids.iter().zip(ESTIMATES) { all.set(id, value); all.select(id, true); }
+        // after two others, and in another order
+        let order = [2, 0, 1];
+        let estimated = order.map(|k| ids[k]);
+        let covariance: Vec<Vec<f64>> = (0..5).map(|i| (0..5).map(|j| if i < 2 || j < 2 { f64::NAN } else { COVARIANCE[order[i - 2]][order[j - 2]] }).collect()).collect();
+        let values = |all: &Drivers| ids.iter().map(|&id| all[id].value()).collect::<Vec<f64>>();
+        let solver = |ratio| Solver { method: Method::Lambda, ratio };
+        assert_eq!(solver(0.5).fix(&mut all, ids, &estimated, 2, &covariance), Ok(vec![]));
+        assert_eq!(values(&all), ESTIMATES);
+        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated[..2], 2, &covariance), Err(Unfixed::Unknown("ambiguity-G02-station-154.24".into())));
+        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated, 2, &covariance).map(|f| f.len()), Ok(3));
+        assert_eq!(values(&all), [5.0, 3.0, 4.0]);
+        assert!(free(&all, ids).is_empty());
+        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated, 2, &covariance), Err(Unfixed::Others));
+        unfix(&mut all, ids[1]);
+        assert_eq!(free(&all, ids), [ids[1]]);
+    }
+
+    #[test]
     fn another_test_may_choose_any_candidate() {
         let covariance = |i: usize, j: usize| COVARIANCE[i][j];
         for method in [Method::Lambda, Method::ModifiedLambda] {

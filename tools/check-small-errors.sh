@@ -6355,7 +6355,7 @@ try ClockParameters $m "found.filter(|_| self.varies)" "found"
 try ClockParameters $m "Clock::Constant(term(*id, false))" "Clock::Constant(term(*id, true))"
 try ClockParameters $m "if self.has_dates() && self.is_complete(at.date)" "if self.is_complete(at.date)"
 try ClockParameters $m "if self.has_dates() && self.is_complete(at.date)" "if self.has_dates()"
-try ClockParameters $m "reference.is_some() && !terms.is_empty()" "reference.is_some()"
+try ClockParameters $m "Self::Polynomial { reference, .. } => reference.is_some()," "Self::Polynomial { .. } => true,"
 try ClockParameters $m "s.0 <= date)].last()" "s.0 < date)].last()"
 try ClockParameters $m "pair.iter().all(|c| c.is_complete(date))" "pair.iter().any(|c| c.is_complete(date))"
 try ClockParameters $m "reference.is_none() && terms.len() != 1" "reference.is_none() && terms.len() > 1"
@@ -6367,4 +6367,76 @@ try ClockParameters $m "fit.next().filter(|_| fit.next().is_none())" "fit.next()
 try ClockParameters $m "terms.first().and_then(|&id| all[id].reference_date)" "terms.last().and_then(|&id| all[id].reference_date)"
 try ClockParameters $m "terms.first().map(|&id| all[id].validity)" "terms.last().map(|&id| all[id].validity)"
 try ClockParameters $m "Some([a.max(c), b.min(d)])" "Some([a, b.min(d)])"
+# the clocks, offsets and shifts of stations and satellites as parameters of measurements; only corrections look at the limits
+unset CASES
+CASES=3000
+m=src/measurements/participants.rs
+try NamedMeasurement $m 'format!("sat-{number}")' 'format!("sat{number}")'
+try NamedMeasurement $m '["East", "North", "Zenith"]' '["North", "East", "Zenith"]'
+try NamedMeasurement $m '0.0, 1.0, Driver::FREE' '0.0, 2.0, Driver::FREE'
+try NamedMeasurement $m 'EarthShift::SCALE, limits' '1e-6, limits'
+try NamedMeasurement $m 'of(offset, [-PI, PI])' 'of(offset, Driver::FREE)'
+try NamedMeasurement $m 'pair("polar-offset-X", "polar-drift-X"), pair("polar-offset-Y", "polar-drift-Y")' 'pair("polar-offset-Y", "polar-drift-Y"), pair("polar-offset-X", "polar-drift-X")'
+try NamedMeasurement $m '[&self.clock.parameters()[..], self.offset.as_ref().map_or(&[], |o| o),' '[self.offset.as_ref().map_or(&[], |o| o), &self.clock.parameters()[..],'
+try NamedMeasurement $m 'pole: [drift(2), drift(4)]' 'pole: [drift(4), drift(2)]'
+try NamedMeasurement $m 'all[ids[k]].reference_date.unwrap_or' 'all[ids[0]].reference_date.unwrap_or'
+try NamedMeasurement $m '{ *limits = all[*id].limits(); }
+        for' '{ let _ = (limits, id); }
+        for'
+try NamedMeasurement $m '{ *limits = all[*id].limits(); }
+        Now' '{ let _ = (limits, id); }
+        Now'
+try NamedMeasurement $m 'Role::Observer => [6, 16], Role::Second => [12, 22]' 'Role::Observer => [6, 22], Role::Second => [12, 16]'
+try NamedMeasurement $m 'Role::Observer => [6, 16], Role::Second => [12, 22]' 'Role::Observer => [12, 16], Role::Second => [6, 22]'
+try NamedMeasurement $m 'found[offset + k] = number(&all[*id]);' 'found[offset + 2 - k] = number(&all[*id]);'
+try NamedMeasurement $m 'station.with_clock(self.clock()).within(&self.limits)' 'station.within(&self.limits)'
+m=src/measurements/correction/atmosphere.rs
+try NamedMeasurement $m "collect(numbers, model.bias?.found, 0.0 * slope.v);" "for number in model.clock.variables() { collect(numbers, Some(number), 0.0 * slope.v); }"
+m=src/measurements.rs
+try NamedMeasurement $m "Self::Model(model, _) => Self::Model(model, now.others)" "Self::Model(model, others) => Self::Model(model, others)"
+try NamedMeasurement $m "Self::Model(..) => self.modelled(date).map(|o| o.rate)" "Self::Model(..) => self.modelled(date).map(|o| o.bias)"
+m=src/measurements/partials.rs
+try NamedMeasurement $m "let shared: Found = from_fn(|i| if i < WITHOUT_SHIFT { own[i] } else {" "let shared: Found = from_fn(|i| if i < PARAMETERS { own[i] } else {"
+try NamedMeasurement $m "if own[i].is_none() { all.d[6 + i] = 0.0; }" ""
+try NamedMeasurement $m "modelled.extend(observer.clock.variables());" ""
+try NamedMeasurement $m "if !emitter_first { station(observer, 3, 16); }" "if emitter_first { station(observer, 3, 16); }"
+try NamedMeasurement $m "Gradient::variable(unknowns.first + c.of(n).unwrap_or(c.spare), value)" "Gradient::variable(unknowns.first + c.spare, value)"
+m=src/measurements/correction/links.rs
+try NamedMeasurement $m "let last = !matches!(kind, Link::Range { .. });" "let last = true;"
+try NamedMeasurement $m "6 => found[AMBIGUITY]" "6 => None"
+m=src/gnss/ambiguity.rs
+try NamedMeasurement $m "place == self.ids.len()" "place + 1 >= self.ids.len()"
+# orbit determination with them: which number a parameter is, from where it starts and from when it counts
+unset CASES
+CASES=60
+m=src/estimation/numbers.rs
+try NamedEstimation $m "all.filter(&mut list, true);" ""
+try NamedEstimation $m "all.sort(&mut list);" ""
+try NamedEstimation $m "all[id].name == parameter.name" "all[id].name <= parameter.name"
+try NamedEstimation $m "all.set_reference_date(id, Some(last));" "all.set_reference_date(id, Some(last.shifted(1.0)));"
+m=src/estimation.rs
+try NamedEstimation $m "Quantity::Between(if let Link::OneWay(kind) = kind { Link::OneWay(kind.changed(now)) } else { kind }, clock.changed(3, now))" "Quantity::Between(if let Link::OneWay(kind) = kind { Link::OneWay(kind.changed(now)) } else { kind }, clock)"
+try NamedEstimation $m "clock: sender.clock.changed(3, now)" "clock: sender.clock"
+try NamedEstimation $m "Observation { quantity, clock: self.clock.changed(0, now)," "Observation { quantity, clock: self.clock,"
+# a clock that is ahead by years moves a satellite so far that its orbit cannot be followed
+CASES="120 63"
+m=src/measurements.rs
+try NamedEstimation $m "if dt.abs() <= 60.0 { Some(()) }" "if dt.abs() <= 1e99 { Some(()) }"
+# ambiguities that are parameters, and how they are fixed at integers
+unset CASES
+CASES="6000 12"
+m=src/gnss/ambiguity.rs
+try NamedAmbiguity $m "all[id].selected && is_free(&all[id])" "is_free(&all[id])"
+try NamedAmbiguity $m "all[id].selected && is_free(&all[id])" "all[id].selected"
+try NamedAmbiguity $m "(near - least).abs().max((most - near).abs()) > 1e-15" "(near - least).abs().min((most - near).abs()) > 1e-15"
+try NamedAmbiguity $m "(near - least).abs().max((most - near).abs()) > 1e-15" "(near - least).abs().max((most - near).abs()) > 0.5"
+try NamedAmbiguity $m "(rint(d.value()), d.limits())" "(d.value(), d.limits())"
+try NamedAmbiguity $m "covariance.get(first + places[i]).and_then(|row| row.get(first + places[j]))" "covariance.get(first + places[j]).and_then(|row| row.get(first + places[i]))"
+try NamedAmbiguity $m "covariance.get(first + places[i]).and_then(|row| row.get(first + places[j]))" "covariance.get(first + i).and_then(|row| row.get(first + j))"
+try NamedAmbiguity $m "if places.len() < ambiguities.len() { return Err(Unfixed::Others); }" ""
+try NamedAmbiguity $m "covariance.len() != first + estimated.len()" "false"
+try NamedAmbiguity $m "places.len() != estimated.len()" "false"
+try NamedAmbiguity $m "all.set_most(estimated[place], integer as f64).map_err(Unfixed::Limit)?;" ""
+try NamedAmbiguity $m "all.set_most(ambiguity, f64::INFINITY)" "all.set_most(ambiguity, 1e9)"
+try NamedAmbiguity $m "const SCALE: f64 = 67_108_864.0;" "const SCALE: f64 = 1.0;"
 exit $missed

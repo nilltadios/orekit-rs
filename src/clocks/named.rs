@@ -82,10 +82,10 @@ impl Clock<Term> {
         if self.has_dates() && self.is_complete(at.date) { self.offset_by(at, variable) } else { None }
     }
 
-    /// Whether all polynomials that count at this date have terms and a reference date.
+    /// Whether all polynomials that count at this date have a reference date, which is that of the first term.
     fn is_complete(&self, date: Epoch) -> bool {
         match self {
-            Self::Polynomial { reference, terms } => reference.is_some() && !terms.is_empty(),
+            Self::Polynomial { reference, .. } => reference.is_some(),
             Self::Aggregated(spans) => spans[..spans.partition_point(|s| s.0 <= date)].last().and_then(|s| s.1.as_ref()).is_none_or(|c| c.is_complete(date)),
             Self::Sum(pair) | Self::Difference(pair) => pair.iter().all(|c| c.is_complete(date)),
             Self::Constant(_) | Self::Sampled(_) => true,
