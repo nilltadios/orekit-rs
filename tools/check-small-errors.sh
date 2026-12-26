@@ -5677,9 +5677,12 @@ try OtherFrames src/propagation/free/seen.rs "        self.way(self.placed(frame
     }
     /// The change from another"
 try OtherFrames src/atmosphere/harris_priester.rs "if sun == Vector3::ZERO { return f64::NAN; }" ""
+# an engine that switches where an interval depends on the period
+CASES="1000 0 free engine-by-events,engine-between-events"
 try OtherFrames src/events/watching.rs "if self.orbits { mu } else { f64::NAN }" "mu"
+CASES="400 0 free"
 CASES="240 0 mean"
-try OtherFrames src/dsst.rs "seen.from_ground::<StaticTransform>(date, spin).rotation" "seen.to_ground(date, spin).rotation.revert()"
+try OtherFrames src/dsst.rs "seen.from_ground::<StaticTransform>(date, spin).rotation" "{ let _ = (seen, spin); earth.gcrf_to_itrf(date, None).rotation.revert() }"
 try OtherFrames src/dsst.rs "if seen.needs_earth() { earth.gcrf_to_itrf(date, None) } else { Spin::IDENTITY };" "Spin::IDENTITY; let _ = earth;"
 try OtherFrames src/dsst.rs "|seen| seen.body(body, date)) }" "|_| ephemeris.position(body, moment)) }"
 try OtherFrames src/dsst.rs 'self.forces.seen.is_some_and(|seen| !seen.has_orbits())' "false"
