@@ -6365,7 +6365,7 @@ try ClockParameters $m "if term > 2 {" "if term > 3 {"
 try ClockParameters $m ".contains(&suffix));" ".ends_with(&suffix));"
 try ClockParameters $m "fit.next().filter(|_| fit.next().is_none())" "fit.next()"
 try ClockParameters $m "terms.first().and_then(|&id| all[id].reference_date)" "terms.last().and_then(|&id| all[id].reference_date)"
-try ClockParameters $m "terms.first().map(|&id| all[id].validity)" "terms.last().map(|&id| all[id].validity)"
+try ClockParameters $m "terms.first().map(|&id| all[id].validity)" "terms.first().map(|&id| [all[id].validity[0], all[id].validity[0]])"
 try ClockParameters $m "Some([a.max(c), b.min(d)])" "Some([a, b.min(d)])"
 # the clocks, offsets and shifts of stations and satellites as parameters of measurements; only corrections look at the limits
 unset CASES
@@ -6377,7 +6377,7 @@ try NamedMeasurement $m '0.0, 1.0, Driver::FREE' '0.0, 2.0, Driver::FREE'
 try NamedMeasurement $m 'EarthShift::SCALE, limits' '1e-6, limits'
 try NamedMeasurement $m 'of(offset, [-PI, PI])' 'of(offset, Driver::FREE)'
 try NamedMeasurement $m 'pair("polar-offset-X", "polar-drift-X"), pair("polar-offset-Y", "polar-drift-Y")' 'pair("polar-offset-Y", "polar-drift-Y"), pair("polar-offset-X", "polar-drift-X")'
-try NamedMeasurement $m '[&self.clock.parameters()[..], self.offset.as_ref().map_or(&[], |o| o),' '[self.offset.as_ref().map_or(&[], |o| o), &self.clock.parameters()[..],'
+try NamedMeasurement $m '[&self.clock.parameters()[..], self.offset.as_ref().map_or(&[], |o| o),' '[self.offset.as_ref().map_or(&[][..], |o| o), &self.clock.parameters()[..],'
 try NamedMeasurement $m 'pole: [drift(2), drift(4)]' 'pole: [drift(4), drift(2)]'
 try NamedMeasurement $m 'all[ids[k]].reference_date.unwrap_or' 'all[ids[0]].reference_date.unwrap_or'
 try NamedMeasurement $m '{ *limits = all[*id].limits(); }
@@ -6391,7 +6391,7 @@ try NamedMeasurement $m 'Role::Observer => [6, 16], Role::Second => [12, 22]' 'R
 try NamedMeasurement $m 'found[offset + k] = number(&all[*id]);' 'found[offset + 2 - k] = number(&all[*id]);'
 try NamedMeasurement $m 'station.with_clock(self.clock()).within(&self.limits)' 'station.within(&self.limits)'
 m=src/measurements/correction/atmosphere.rs
-try NamedMeasurement $m "collect(numbers, model.bias?.found, 0.0 * slope.v);" "for number in model.clock.variables() { collect(numbers, Some(number), 0.0 * slope.v); }"
+try NamedMeasurement $m "if let Clock::Model(model, _) = station.clock { collect(numbers, model.bias?.found, 0.0 * slope.v); }" "for number in station.clock.variables() { collect(numbers, Some(number), 0.0 * slope.v); }"
 m=src/measurements.rs
 try NamedMeasurement $m "Self::Model(model, _) => Self::Model(model, now.others)" "Self::Model(model, others) => Self::Model(model, others)"
 try NamedMeasurement $m "Self::Model(..) => self.modelled(date).map(|o| o.rate)" "Self::Model(..) => self.modelled(date).map(|o| o.bias)"
