@@ -88,7 +88,7 @@ public final class DataParity {
 
     /** A file with its name: plain, compressed, or an archive. */
     static Map.Entry<String, byte[]> file(SplittableRandom r, int depth) throws IOException {
-        if (depth < 3 && r.nextInt(4) == 0) return Map.entry(pick(r, List.of("a.zip", "B.zip", "c.jar", ".zip")), depth == 0 && damage > 0 && r.nextInt(100) < 2 * damage ? harmed(r, archive(r, 2), 2) : archive(r, depth));
+        if (depth < 3 && r.nextInt(4) == 0) return Map.entry(pick(r, List.of("a.zip", "B.zip", "c.jar", ".zip")), depth == 0 && damage > 0 && r.nextInt(100) < 2 * damage ? harmed(r, archive(r, 2)) : archive(r, depth));
         String name = pick(r, NAMES);
         // how much of a damaged file Java hands on depends on its buffers if one is in another, and files of observations are read here: see DamagedFilesParity.observations
         if (damage > 0 && name.endsWith("d")) name = "zimm0320.19o";
@@ -115,8 +115,8 @@ public final class DataParity {
         return false;
     }
 
-    static byte[] harmed(SplittableRandom r, byte[] archive, int depth) throws IOException {
-        for (int m = 0; oneLayer && layers(archive); m++) archive = m < 50 ? archive(r, depth) : new byte[0];
+    static byte[] harmed(SplittableRandom r, byte[] archive) throws IOException {
+        for (int m = 0; oneLayer && layers(archive); m++) archive = m < 50 ? archive(r, 3) : new byte[0];
         return damaged(r, archive);
     }
 

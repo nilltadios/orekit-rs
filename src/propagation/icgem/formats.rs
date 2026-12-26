@@ -78,7 +78,7 @@ impl GravityFile {
         let lines = Lines(&text).enumerate().map(|(i, line)| (i + 1, line));
         let wanted = Wanted { degree, order, bytes: text.len(), missing };
         match format {
-            GravityFormat::Icgem => Self::icgem(&text, degree, order, missing),
+            GravityFormat::Icgem => Self::icgem(&text, degree, order, missing, how),
             GravityFormat::Shm => shm(lines, wanted, how),
             GravityFormat::Grgs => grgs(lines, wanted),
             GravityFormat::Egm => egm(lines, wanted)?.finish(3.986004415e14, 6378136.3, missing),
@@ -119,6 +119,7 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, ho
         // Orekit compares only so many letters of this one
         let name = if line.starts_with("GRCOEF") { "GRCOEF" } else { tab[0] };
         if name == "SHM" && table.is_some() { how.must(n, "a second table, which replaces the first one")?; }
+        let mut impossible = false;
         let mut read = || -> Option<()> {
             match name {
                 "EARTH" => constants = Some((number(tab.get(1)?)?, number(tab.get(2)?)?)),
@@ -136,7 +137,10 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, ho
                     if drift {
                         drifts = Some(drifts.map_or((n, m), |d| (d.0.max(n), d.1.max(m))));
                         let part = |a, b| tab.get(7)?.get(a..b)?.parse::<i32>().ok();
-                        let date = noon(part(0, 4)?, part(4, 6)?, part(6, 8)?)?;
+                        let day = [part(0, 4)?, part(4, 6)?, part(6, 8)?];
+                        let date = noon(day[0], day[1], day[2]);
+                        impossible = date.is_none();
+                        let date = date?;
                         if *table.reference.get_or_insert(date) != date { return None; }
                     }
                 }
@@ -144,7 +148,7 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, ho
             }
             Some(())
         };
-        read().ok_or_else(|| cannot_read(n, line))?;
+        if read().is_none() { return Err(if impossible { how.end(n, "an impossible date") } else { cannot_read(n, line) }); }
     }
     let (mu, radius) = constants.ok_or("there is no radius of the Earth")?;
     let mut table = table.filter(|_| found).ok_or("there are no coefficients")?;
@@ -214,16 +218,17 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Ou
                     let rest = real(real(rest)?.1)?.1;
                     if !rest.is_empty() && !rest.starts_with(blank) || !rest.trim_matches(blank).bytes().all(|c| c.is_ascii_digit()) { return None; }
                     found = true;
-                    let table: &mut Table = table.as_mut()?;
+                    // the lines of a file that is too short are looked at nevertheless
+                    let Some(table): Option<&mut Table> = table.as_mut() else { return short.then_some(()) };
                     if let Some((n, m)) = table.wanted(at(0, 3)?, at(3, 6)?) { twice = table.add(n, m, [c, s], dot == "DOT").is_none(); }
                 }
             }
             Some(())
         };
         read().ok_or_else(|| cannot_read(n, line))?;
-        if short { return Err("the file is too short for its coefficients".into()); }
         if twice { return Err(format!("the coefficient in line {n} is there twice")); }
     }
+    if short { return Err("the file is too short for its coefficients".into()); }
     table.filter(|_| found).ok_or("there are no coefficients")?.finish(constants.0, constants.1, wanted.missing)
 }
 

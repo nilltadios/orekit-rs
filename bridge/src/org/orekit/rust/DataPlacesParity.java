@@ -21,11 +21,12 @@ public final class DataPlacesParity {
         @Override public DataSource filter(DataSource original) {
             if (!original.getName().endsWith(from)) return original;
             return new DataSource(original.getName().substring(0, original.getName().length() - from.length()) + to, () -> {
-                byte[] content;
-                try (InputStream in = original.getOpener().openStreamOnce()) { content = in.readAllBytes(); }
+                // closed only by its reader: closing the stream of an archive goes to its next file, which may be damaged
+                InputStream in = original.getOpener().openStreamOnce();
+                byte[] content = in.readAllBytes();
                 if (key == 0 && content.length % 5 == 4) throw new IOException("not taken");
                 for (int i = 0; i < content.length; i++) content[i] ^= (byte) key;
-                return new ByteArrayInputStream(content);
+                return new ByteArrayInputStream(content) { @Override public void close() throws IOException { in.close(); } };
             });
         }
     }
@@ -104,7 +105,7 @@ public final class DataPlacesParity {
                         at = Path.of(at + (r.nextBoolean() ? ".zip" : ".jar"));
                         Files.createDirectories(root);
                         byte[] archive = DataParity.archive(r, 0);
-                        if (damaged && r.nextInt(2) == 0) { archive = DataParity.harmed(r, archive, 0); saw("a damaged archive"); }
+                        if (damaged && r.nextInt(2) == 0) { archive = DataParity.harmed(r, archive); saw("a damaged archive"); }
                         Files.write(at, archive);
                         manager.addProvider(new ZipJarCrawler(at.toFile()));
                         script.add(line("path", at));

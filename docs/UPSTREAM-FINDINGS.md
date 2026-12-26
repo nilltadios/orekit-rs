@@ -1633,8 +1633,9 @@ of the tests, the Moon has a place on 30 September 1969, but it is a `TimeStampe
 **NEW-8. Between two ephemeris files that do not touch, the Moon is far outside the solar system.** In a gap of less than 100 days between files, dates near the first file are refused, but in the middle, where both are read, `PosVelChebyshev` goes on with the last piece before the gap
 without a check of its span. 31.5 days after the end of `unxp0001.405`, the Moon is at a distance of 41,259,019,946 km, which is 1.7 light days.
 
-**NEW-9. A damaged line in a gravity file of the GRGS keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
+**NEW-9. A damaged line in a gravity file of the GRGS, or a date that does not exist in others, keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
 With a broken `grim_a` beside a good `grim_b` there is no gravity field; with files in the SHM format there is one.
+In the ICGEM and SHM formats the same happens with a date that does not exist, such as 20051301: `DateComponents` throws an `OrekitIllegalArgumentException`, which is no `OrekitException`. With the date 2005xx01 in the first file, the good one is read.
 
 ## Wasted work (seen in the source, not timed separately)
 

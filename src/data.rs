@@ -28,9 +28,16 @@ pub struct DataFile {
     pub content: Vec<u8>,
     /// Why there is no more content, if the file or its archive is damaged. Only [`Data::read`] like Orekit gives such files.
     pub damage: Option<String>,
+    /// All bytes of a damaged file: Java's readers of text lose some of them, and `content` has only its whole lines.
+    whole: Option<Vec<u8>>,
 }
 
-impl DataFile { pub fn text(&self) -> Cow<'_, str> { String::from_utf8_lossy(&self.content) } }
+impl DataFile {
+    pub fn text(&self) -> Cow<'_, str> { String::from_utf8_lossy(&self.content) }
+
+    /// All bytes for readers of records, which do not lose anything before the damage.
+    pub(crate) fn records(&self) -> &[u8] { self.whole.as_deref().unwrap_or(&self.content) }
+}
 
 /// Places with data: folders, ZIP archives, and lists of files; and the filters through which the files go, see [`Filters`].
 pub struct Data { places: Vec<Place>, filters: Filters, loaded: Mutex<Vec<String>> }
@@ -160,6 +167,17 @@ impl Data {
         let end = self.search(wanted, how, read, more);
         if !how.is_strict() { how.append(noted); }
         end
+    }
+
+    /// Hands over all files of each place, with the number of the place, and says for each whether it could be read apart from what is in the files. `parse` says whether a file was used.
+    pub(crate) fn by_place(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, mut parse: impl FnMut(usize, &DataFile, &mut Reading) -> bool) -> Vec<bool> {
+        self.places.iter().enumerate().map(|(i, place)| {
+            let mut noted = how.another();
+            let read = |file: &DataFile| if parse(i, file, &mut noted) { Ok(()) } else { Err(Stop::Unfit) };
+            let fine = Search { wanted: &wanted, parse: read, keep: |_, ()| true, how: &mut *how, done: false, data: self }.place(place).is_ok();
+            how.append(noted);
+            fine
+        }).collect()
     }
 
     /// A search by someone who has enough already. Like Orekit, it opens the places that are archives nevertheless, so that a damaged one is an error.
@@ -295,8 +313,9 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
             }
         }
         // the lines of a Hatanaka file have been cut before
-        if damage.is_some() && filters.last() != Some(&Filter::Hatanaka) { cut(&mut content, parts); }
-        let file = DataFile { name, path, content, damage };
+        let mut whole = None;
+        if damage.is_some() && filters.last() != Some(&Filter::Hatanaka) { whole = Some(content.clone()); cut(&mut content, parts); }
+        let file = DataFile { name, path, content, damage, whole };
         let read = match &file.damage {
             Some(why) if self.how.is_strict() => Err(Stop::Place(why.clone())),
             // the damage comes after what can be read

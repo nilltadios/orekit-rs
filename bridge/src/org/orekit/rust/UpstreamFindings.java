@@ -4466,6 +4466,18 @@ public final class UpstreamFindings {
             try { said = "read up to degree " + two.getGravityFields().getNormalizedProvider(2, 2).getMaxDegree(); } catch (OrekitException e) { said = e.getMessage().lines().findFirst().orElse("").replace(root.toString(), ""); }
             System.out.println("NEW-9 a broken file before a good one, format of the " + (grgs ? "GRGS: " : "GFZ: ") + said);
         }
+        // the same with one wrong date in the format of the ICGEM, which is no number or no month
+        for (String date : List.of("2005xx01", "20051301")) {
+            Path at = Files.createDirectories(root.resolve("dates" + date));
+            Files.writeString(at.resolve("a.gfc"), field(2, 0.001).replaceFirst("gfc 2 0 (.*)", "gfct 2 0 $1 " + date));
+            Files.writeString(at.resolve("b.gfc"), field(2, 0.002));
+            LazyLoadedDataContext two = new LazyLoadedDataContext();
+            two.getDataProvidersManager().addProvider(new DirectoryCrawler(at.toFile()));
+            two.getGravityFields().addPotentialCoefficientsReader(new ICGEMFormatReader(".*gfc", true, two.getTimeScales().getTT()));
+            String said;
+            try { said = "read up to degree " + two.getGravityFields().getNormalizedProvider(2, 2).getMaxDegree(); } catch (RuntimeException e) { said = e.getClass().getSimpleName() + ", " + e.getMessage().lines().findFirst().orElse("").replace(root.toString(), ""); }
+            System.out.println("NEW-9 a file with the date " + date + " before a good one, format of the ICGEM: " + said);
+        }
         try (Stream<Path> all = Files.walk(root)) { for (Path p : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(p); }
     }
 

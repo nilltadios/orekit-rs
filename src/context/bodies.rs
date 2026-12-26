@@ -1,6 +1,6 @@
 //! Ephemerides of the Sun, the Moon and the planets.
 use super::{names, Kept, Named, Outcome, Source};
-use crate::bodies::files::Files;
+use crate::bodies::files::{At, Files};
 use crate::bodies::{Constants, Ephemeris};
 use crate::data::Stop;
 use crate::time::Epoch;
@@ -35,10 +35,22 @@ impl Bodies {
                 let mut last = None;
                 for named in kinds {
                     let mut files = Files::default();
-                    let read = data.each(|name| named(name), how, |file, how| Stop::of(files.add(&file.content, file.damage.is_some(), how), how, file.damage.as_deref()), |_, ()| true).map_err(Stop::why);
-                    if how.is_strict() { read.clone()?; }
+                    let (read, places) = if how.is_strict() {
+                        data.each(|name| named(name), how, |file, how| files.add(&file.content, how).map_err(Stop::File), |_, ()| true).map_err(Stop::why)?;
+                        (Ok(()), Vec::new())
+                    } else {
+                        let mut read = Ok(());
+                        let places = data.by_place(|name| named(name), how, |place, file, how| {
+                            let at = At { place, archive: file.path.rsplit_once("!/").map(|p| p.0.to_string()) };
+                            let (used, why) = files.add_like_orekit(file.records(), at, file.damage.is_some(), how);
+                            let why = why.as_ref().or(file.damage.as_ref()).map(|why| format!("{}: {why}", file.path));
+                            if let Some(why) = why { _ = how.note(0, why.clone()); read = Err(why); }
+                            used
+                        });
+                        (read, places)
+                    };
                     // Orekit takes constants also from a file that it cannot use otherwise
-                    if let Some(both) = files.finish(self.span, how) { return Ok(both); }
+                    if let Some(both) = files.finish(self.span, &places, how) { return Ok(both); }
                     last = read.err().or(last);
                 }
                 Err(last.unwrap_or_else(|| "there is no file with ephemerides".into()))

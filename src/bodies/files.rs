@@ -116,21 +116,70 @@ impl Meaning {
 #[derive(Default)]
 pub(crate) struct Files { constants: Option<Constants>, read: Vec<OneFile> }
 
-/// What was read of a file; the dates from its header; and if there is an error behind it, the start of the last record before that.
-struct OneFile { tracks: [Track; 11], dates: [Epoch; 2], error: Option<Epoch> }
+/// What was read of a file, with the first and the last date of its records, whose pieces hold for a number of days whatever the last date is; the dates from its header; and what is wrong behind these records, or with the whole file if there are none.
+struct OneFile { tracks: [Track; 11], records: Vec<[Epoch; 2]>, days: f64, dates: [Epoch; 2], fault: Option<Fault>, at: At }
+
+/// Where a file is: its place by the number, and the archive.
+#[derive(Clone, Default)]
+pub(crate) struct At { pub(crate) place: usize, pub(crate) archive: Option<String> }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fault {
+    /// Orekit goes on with the next file.
+    File,
+    /// The file is damaged, and Orekit does not read the others of its archive, or of its place if it is in none.
+    Place,
+}
 
 /// How far around a date Orekit reads the files (s).
 const AROUND: f64 = 50.0 * JULIAN_DAY;
 
 impl OneFile {
-    /// Whether Orekit comes to an error in this file if it reads what it needs for a date.
-    fn fails(&self, date: Epoch) -> bool { self.error.is_some() && self.dates[0].since(date) < AROUND && date.since(self.dates[1]) < AROUND }
+    /// Whether a piece with this start is in a record. Days of TCB are a little shorter.
+    fn holds(&self, record: &[Epoch; 2], start: Epoch) -> bool { (-1.0..self.days * JULIAN_DAY - 1.0).contains(&start.since(record[0])) }
+
+    /// The starts of the pieces in the records that touch these dates.
+    fn pieces(&self, body: usize, from: Epoch, to: Epoch) -> impl Iterator<Item = Epoch> + '_ {
+        let needed = self.dates[0] < to && self.dates[1] > from;
+        let records: Vec<&[Epoch; 2]> = self.records.iter().filter(|r| needed && r[0] <= to && r[1] >= from).collect();
+        let starts = &self.tracks[body].starts;
+        let earliest = records.iter().map(|r| r[0]).min().unwrap_or(to).shifted(-1.0);
+        let (first, last) = (starts.partition_point(|s| s.0 < earliest), starts.partition_point(|s| records.iter().any(|r| s.0.since(r[0]) < self.days * JULIAN_DAY)));
+        starts[first..last.max(first)].iter().map(|s| s.0).filter(move |&start| records.iter().any(|r| self.holds(r, start)))
+    }
+
+    /// What Orekit finds wrong if it reads what it needs around a date. It ends at the first record that begins too late.
+    fn fault_at(&self, date: Epoch) -> Option<Fault> {
+        let needed = self.dates[0].since(date) < AROUND && date.since(self.dates[1]) < AROUND;
+        self.fault.filter(|_| needed && self.records.last().is_none_or(|last| last[0].since(date) <= AROUND))
+    }
 }
 
 impl Files {
-    /// Adds a file. The first file with a header gives the constants. If the reading is like Orekit's, the records before one that is wrong are kept, also those before the
-    /// place from which on a file is `damaged`.
-    pub(crate) fn add(&mut self, bytes: &[u8], damaged: bool, how: &mut Reading) -> Outcome {
+    /// Adds a file. The first file with a header gives the constants.
+    pub(crate) fn add(&mut self, bytes: &[u8], how: &Reading) -> Outcome {
+        let (file, why) = self.read_file(bytes, how)?;
+        why.map_or(Ok(()), Err)?;
+        self.read.push(file);
+        Ok(())
+    }
+
+    /// The same like Orekit, which has the records before one that is wrong, also those before the place from which on a file is `damaged`. The
+    /// answer is whether Orekit can use the file for some dates, and the reason if there is not all.
+    pub(crate) fn add_like_orekit(&mut self, bytes: &[u8], at: At, damaged: bool, how: &Reading) -> (bool, Option<String>) {
+        let whole = Header::new(bytes).is_ok();
+        let always = [-1.0e15, 1.0e15].map(|t| Epoch::J2000.shifted(t));
+        // it never comes to what is behind a file that is damaged in its header, not even to take constants from there
+        if self.read.iter().any(|f| f.fault == Some(Fault::Place) && f.dates == always && f.at.place == at.place && (f.at.archive.is_none() || f.at.archive == at.archive)) { return (false, None); }
+        let (file, why) = self.read_file(bytes, how).unwrap_or_else(|why| (OneFile { tracks: Default::default(), records: Vec::new(), days: 0.0, dates: always, fault: None, at: At::default() }, Some(why)));
+        // a header that is cut off is as bad as any other damage
+        let fault = if why.is_some() && (whole || !damaged) { Some(Fault::File) } else if damaged { Some(Fault::Place) } else { None };
+        self.read.push(OneFile { fault, at, ..file });
+        (file.dates != always, why)
+    }
+
+    /// What is in a file, and what is wrong with it after that.
+    fn read_file(&mut self, bytes: &[u8], how: &Reading) -> Outcome<(OneFile, Option<String>)> {
         let header = Header::new(bytes)?;
         let constants = self.constants.get_or_insert_with(|| header.constants());
         let [au, ratio] = [2680, 2688].map(|at| header.head.double(at));
@@ -139,18 +188,17 @@ impl Files {
         if (constants.astronomical_unit() - au).abs() >= 10.0 { return Err("the astronomical unit is not that of the other files".into()); }
         if (constants.earth_moon_ratio() - ratio).abs() >= 1.0e-5 { return Err("the ratio of the masses of the Earth and the Moon is not that of the other files".into()); }
         let meaning = Meaning::of(&header, constants);
-        let mut found: [Track; 11] = Default::default();
         if how.is_strict() && bytes.len() < 3 * header.size { return Err(bad("no data")); }
-        let end = tracks(&header, &meaning, &mut found);
-        let last = match end { Ok(last) => last, Err((why, last)) => { if !how.is_strict() && let Some(last) = last { self.read.push(OneFile { tracks: found.map(Track::in_order), dates: meaning.dates(&header), error: Some(last) }); } return Err(why); } };
-        self.read.push(OneFile { tracks: found.map(Track::in_order), dates: meaning.dates(&header), error: last.filter(|_| damaged) });
-        Ok(())
+        let (mut tracks, mut records): ([Track; 11], _) = (Default::default(), Vec::new());
+        let why = read_records(&header, &meaning, &mut tracks, &mut records)?;
+        Ok((OneFile { tracks: tracks.map(Track::in_order), records, days: header.head.double(2668), dates: meaning.dates(&header), fault: None, at: At::default() }, why))
     }
 
     /// What there is between two dates, or everything. Bodies without records are nowhere at all dates.
-    pub(crate) fn finish(mut self, span: Option<(Epoch, Epoch)>, how: &Reading) -> Option<(Ephemeris, Constants)> {
+    /// Like Orekit, `places` says for each place whether nothing was wrong with it apart from the content of its files; strictly there are none.
+    pub(crate) fn finish(mut self, span: Option<(Epoch, Epoch)>, places: &[bool], how: &Reading) -> Option<(Ephemeris, Constants)> {
         let constants = self.constants.take()?;
-        if !how.is_strict() { self.without_errors(); }
+        if !how.is_strict() { self.without_errors(places); }
         let mut tracks: [Vec<Track>; 11] = Default::default();
         for file in self.read { for (all, track) in tracks.iter_mut().zip(file.tracks) { join(all, track); } }
         if !how.is_strict() { for all in &mut tracks { without_lonely(all); } }
@@ -168,42 +216,80 @@ impl Files {
         Some((Ephemeris { tracks, others, earth_moon_ratio: constants.earth_moon_ratio(), gm, poles: Vec::new() }, constants))
     }
 
-    /// Orekit forgets what it has read for a date if it comes to an error and no other file is without one. It ends at the first record that begins too late, so only the last one before the error
-    /// can never be used, and none if there are less than fifty days before that.
-    fn without_errors(&mut self) {
-        let kept: Vec<_> = self.read.iter().enumerate().map(|(i, file)| {
-            let Some(last) = file.error else { return Default::default() };
-            let alone = |date: Epoch| self.read.iter().enumerate().all(|(k, other)| k == i || other.fails(date));
-            let first = file.tracks.iter().filter_map(|t| t.starts.first()).map(|s| s.0).min();
-            let last = first.filter(|&first| last.since(first) <= AROUND).unwrap_or(last);
-            std::array::from_fn::<_, 11, _>(|b| Some((0..file.tracks[b].starts.len()).filter(|&p| { let start = file.tracks[b].starts[p].0; start < last || !alone(start) }).collect::<Vec<_>>()))
-        }).collect();
-        for (file, kept) in self.read.iter_mut().zip(kept) { for (track, kept) in file.tracks.iter_mut().zip(kept) { if let Some(kept) = kept { *track = track.only(&kept); } } }
+    /// The files that Orekit reads for a body around a date; none if that fails, since it forgets what it has read then. It ends at the first place in which a file is read without an error, and
+    /// nothing else must have ended the search there. It takes no more files when it has pieces from before to after what is needed, and
+    /// one piece is not enough.
+    fn read_for(&self, places: &[bool], body: usize, date: Epoch) -> Option<Vec<bool>> {
+        let [start, end] = [-AROUND, AROUND].map(|t| date.shifted(t));
+        let mut read = vec![false; self.read.len()];
+        let (mut first, mut last) = (end, start);
+        for (place, fine) in places.iter().enumerate() {
+            let (mut good, mut left, mut ends): (Vec<&At>, Vec<&At>, bool) = (Vec::new(), Vec::new(), !fine);
+            for (file, read) in self.read.iter().zip(&mut read).filter(|f| f.0.at.place == place) {
+                if first < start && last > end { break; }
+                if left.iter().any(|at| at.archive == file.at.archive) { continue; }
+                *read = true;
+                for piece in file.pieces(body, start, end) { (first, last) = (first.min(piece), last.max(piece)); }
+                match file.fault_at(date) {
+                    None => good.push(&file.at),
+                    Some(Fault::File) => {}
+                    Some(Fault::Place) if file.at.archive.is_some() => left.push(&file.at),
+                    Some(Fault::Place) => { ends = true; break; }
+                }
+            }
+            if !ends && good.iter().any(|at| left.iter().all(|l| l.archive != at.archive)) { return Some(read).filter(|_| first < last); }
+        }
+        None
+    }
+
+    /// Leaves the records that Orekit gives if it is asked for the right dates before: it keeps those that it has read around a date, if that succeeds.
+    fn without_errors(&mut self, places: &[bool]) {
+        if places.iter().all(|&fine| fine) && self.read.iter().all(|f| f.fault.is_none()) {
+            let first = self.read.iter().map(|f| f.at.place).min();
+            return self.read.retain(|f| Some(f.at.place) == first);
+        }
+        let ends = self.read.iter().filter(|f| f.fault.is_some()).flat_map(|f| [Some(f.dates[0]), Some(f.dates[1]), f.records.last().map(|r| r[0])]).flatten();
+        let ends: Vec<Epoch> = ends.collect();
+        let kept: Vec<[Vec<usize>; 11]> = (0..self.read.len()).map(|i| std::array::from_fn(|body| {
+            // what it reads changes at these dates only
+            let mut changes: Vec<Epoch> = ends.iter().copied().chain(self.read.iter().flat_map(|f| f.tracks[body].starts.iter().map(|s| s.0))).flat_map(|d| [d.shifted(-AROUND), d.shifted(AROUND)]).collect();
+            changes.sort();
+            let file = &self.read[i];
+            let reached = |&[from, to]: &[Epoch; 2]| {
+                let (first, last) = (from.shifted(1.0 - AROUND), to.shifted(AROUND - 1.0));
+                let between = &changes[changes.partition_point(|&d| d < first)..changes.partition_point(|&d| d <= last)];
+                let dates = [first, last].into_iter().chain(between.iter().flat_map(|&d| [d.shifted(-1.0), d.shifted(1.0)]).filter(|&d| first <= d && d <= last));
+                dates.into_iter().any(|date| self.read_for(places, body, date).is_some_and(|read| read[i]))
+            };
+            let kept: Vec<[Epoch; 2]> = file.records.iter().filter(|r| reached(r)).copied().collect();
+            let starts = &file.tracks[body].starts;
+            (0..starts.len()).filter(|&p| kept.iter().any(|r| file.holds(r, starts[p].0))).collect()
+        })).collect();
+        for (file, kept) in self.read.iter_mut().zip(kept) { for (track, kept) in file.tracks.iter_mut().zip(kept) { if kept.len() < track.starts.len() { *track = track.only(&kept); } } }
     }
 }
 
-/// Reads the records of a file and gives the start of the last one. The tracks have what came before an error, and with it is the start of the last record before it, if there is one.
-fn tracks(header: &Header, meaning: &Meaning, tracks: &mut [Track; 11]) -> Result<Option<Epoch>, (String, Option<Epoch>)> {
+/// Reads the records of a file, up to one with an error, which is the result then. An error is one of the header.
+fn read_records(header: &Header, meaning: &Meaning, tracks: &mut [Track; 11], records: &mut Vec<[Epoch; 2]>) -> Outcome<Option<String>> {
     let Header { head, size, .. } = header;
     let date = |record: &Record, at: usize| meaning.scale.to_epoch(&record.date(at));
-    if ![2652, 2660].iter().all(|&at| is_day(head.double(at))) { return Err((bad("bad header"), None)); }
+    if ![2652, 2660].iter().all(|&at| is_day(head.double(at))) { return Err(bad("bad header")); }
     let [first, last] = meaning.dates(header);
     let days = head.double(2668);
     let index: [[i64; 3]; 11] = std::array::from_fn(|i| [0, 4, 8].map(|k| head.int(2696 + 12 * i + k)));
-    if last <= first || index.iter().flatten().any(|&v| v < 0) || (2828..2840).step_by(4).any(|at| head.int(at) < 0) || !(days > 0.0 && days < 100.0) { return Err((bad("bad header"), None)); }
+    if last <= first || index.iter().flatten().any(|&v| v < 0) || (2828..2840).step_by(4).any(|at| head.int(at) < 0) || !(days > 0.0 && days < 100.0) { return Err(bad("bad header")); }
     for (id, [first, terms, pieces]) in index.map(|v| v.map(|n| n as usize)).into_iter().enumerate() {
         if pieces == 0 || terms == 0 { continue; }
         let end = (first as u128).wrapping_sub(1).wrapping_add((meaning.components * (pieces - 1) + 3) as u128 * terms as u128);
-        if first < 3 || end > *size as u128 / 8 { return Err((bad(&format!("the data for {:?} lie outside its records", Body::ALL[id])), None)); }
+        if first < 3 || end > *size as u128 / 8 { return Err(bad(&format!("the data for {:?} lie outside its records", Body::ALL[id]))); }
         (tracks[id].duration, tracks[id].terms, tracks[id].tcb) = (piece(days, pieces).to_f64(), terms, meaning.tcb);
     }
-    let mut before = None;
     for record in head.bytes[(2 * size).min(head.bytes.len())..].chunks_exact(*size) {
         let record = Record { bytes: record, big: head.big };
-        if ![0, 8].iter().all(|&at| is_day(record.double(at))) { return Err((bad("a record without dates"), before)); }
+        if ![0, 8].iter().all(|&at| is_day(record.double(at))) { return Ok(Some(bad("a record without dates"))); }
         let (from, to) = (date(&record, 0), date(&record, 8));
-        if from < first || to > last { return Err((bad("a record outside the dates of the file"), before)); }
-        before = Some(from);
+        if from < first || to > last { return Ok(Some(bad("a record outside the dates of the file"))); }
+        records.push([from, to]);
         for (track, [first, terms, pieces]) in tracks.iter_mut().zip(index.map(|v| v.map(|n| n as usize))) {
             if track.terms == 0 { continue; }
             for i in 0..pieces {
@@ -214,7 +300,7 @@ fn tracks(header: &Header, meaning: &Meaning, tracks: &mut [Track; 11]) -> Resul
             }
         }
     }
-    Ok(before)
+    Ok(None)
 }
 
 /// Whether a number can be a Julian day, as those of Orekit's dates.
