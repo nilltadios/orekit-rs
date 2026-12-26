@@ -34,6 +34,8 @@ pub trait Stored {
     fn at(&self, date: Epoch) -> Option<State>;
     /// The covariance at a date, if there are covariances.
     fn covariance(&self, _date: Epoch) -> Option<Matrix6> { None }
+    /// Whether a propagator can go to a date outside of the span, if there is a state at all.
+    fn reaches(&self, _date: Epoch) -> bool { true }
 }
 
 /// States at some dates and how to interpolate between them.
@@ -106,6 +108,8 @@ impl Flight {
 impl Stored for Flight {
     fn span(&self) -> (Epoch, Epoch) { self.span }
 
+    fn reaches(&self, date: Epoch) -> bool { self.recording.reaches(date.since(self.start)) }
+
     /// Dates up to a second outside are extrapolated. At the date of an impulse, the state is the one before or after it,
     /// as in Orekit.
     fn at(&self, date: Epoch) -> Option<State> {
@@ -141,6 +145,7 @@ impl Chain {
 impl Stored for Chain {
     fn span(&self) -> (Epoch, Epoch) { (self.parts[0].span().0, self.parts[self.parts.len() - 1].span().1) }
     fn at(&self, date: Epoch) -> Option<State> { self.part(date).at(date) }
+    fn reaches(&self, date: Epoch) -> bool { self.part(date).reaches(date) }
 }
 
 /// What J2 adds over time to a small change of an orbit: the perigee and the node drift at other rates.

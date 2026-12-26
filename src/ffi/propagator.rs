@@ -267,13 +267,17 @@ impl<'a> Orders<'a> {
             }
             8 => {
                 let Numerics::Orbits(n) = self.numerics else { return None };
-                Ok(Box::new(Integrated::numerical(world, n.forces(), Variables::from_ids(n.set.variables, n.set.angle)?, n.steps(), law)))
+                let mut p = Integrated::numerical(world, n.forces(), Variables::from_ids(n.set.variables, n.set.angle)?, n.steps(), law);
+                p.stays = mass != 0.0;
+                Ok(Box::new(p))
             }
             9 => {
                 let Numerics::Mean(shared, set, job) = self.numerics else { return None };
                 let [given, wanted] = set.kinds();
                 let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-                Ok(Box::new(Integrated::mean(world, Averaging::new(shared.forces(job), steps, given, wanted), law)))
+                let mut p = Integrated::mean(world, Averaging::new(shared.forces(job), steps, given, wanted), law);
+                p.stays = mass != 0.0;
+                Ok(Box::new(p))
             }
             10 => self.bounded()?.map(|b| b as _),
             11 => {
@@ -285,7 +289,9 @@ impl<'a> Orders<'a> {
             }
             12 => {
                 let Numerics::Free(ctx, n, of) = self.numerics else { return None };
-                Ok(Box::new(Integrated::free(world, frame, unsafe { read(ctx, n.set, of, n.forces()) }?, n.steps(), law)))
+                let mut p = Integrated::free(world, frame, unsafe { read(ctx, n.set, of, n.forces()) }?, n.steps(), law);
+                p.stays = mass != 0.0;
+                Ok(Box::new(p))
             }
             13 => {
                 let (ground, date, time) = (self.frame()?, self.c.date()?, self.c.double()?);

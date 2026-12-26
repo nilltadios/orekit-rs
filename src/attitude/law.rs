@@ -70,8 +70,7 @@ impl Law {
             Self::Fixed(q) => Motion::still(*q),
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
-                let s = along(*axes, around)?;
-                let mut axes = axes.motion(s.position, s.velocity, s.acceleration);
+                let mut axes = turning(*axes, along(*axes, around)?)?;
                 // Orekit puts the turn together with others, so nothing stays zero without a rotation
                 if axes.rotation.q0.is_nan() { axes.rate = Vector3::new(f64::NAN, f64::NAN, f64::NAN); axes.acceleration = axes.rate; }
                 Motion { rotation: offset.compose(axes.rotation, Convention::VectorOperator), rate: offset.apply(axes.rate), acceleration: offset.apply(axes.acceleration) }
@@ -96,8 +95,7 @@ impl Law {
             Self::Table(table, axes) => {
                 let offset = table.at(date)?;
                 let Some(axes) = axes else { return Some(offset) };
-                let s = along(*axes, around)?;
-                offset.after(axes.motion(s.position, s.velocity, s.acceleration))
+                offset.after(turning(*axes, along(*axes, around)?)?)
             }
             Self::Joined(laws) => return joined(laws, date)?.motion(date, around),
             Self::Free(body) => body.at(date),
@@ -129,6 +127,12 @@ impl Law {
 
 /// The satellite, if it has these axes: Orekit fails for one that has not, as straight up.
 fn along(axes: Lof, around: &mut dyn Around) -> Option<State> { around.satellite().filter(|s| axes.is_defined(s.position, s.velocity)) }
+
+/// The motion of the axes. Right above a pole Orekit fails for a satellite that moves on, with axes that point to the East.
+fn turning(axes: Lof, s: State) -> Option<Motion> {
+    let motion = axes.motion(s.position, s.velocity, s.acceleration);
+    (!motion.rotation.q0.is_nan() || s.position.x.is_nan() || s.velocity.x.is_nan()).then_some(motion)
+}
 
 fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }
 

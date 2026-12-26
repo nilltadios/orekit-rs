@@ -5594,7 +5594,7 @@ try Propagator $m "        let first = self.state(start)?;" "        let first =
 try Propagator $m "        self.last[1] = end.date;" ""
 try Propagator $m "        self.common.start = Some(end.date);" ""
 try Propagator $m "if end.position().x.is_nan() {" "if false {"
-try Propagator $m "own: self.common.anew(self.initial()), last: EVER" "own: self.common.clone(), last: EVER"
+try Propagator $m "own: self.common.anew(Some(self.initial()?)), last: EVER" "own: self.common.clone(), last: EVER"
 try Propagator $m "last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))" "last: EVER, span: [a, b] }))"
 try Propagator $m "        std::mem::swap(&mut self.of.last, &mut self.last);
         let done" "        let done"

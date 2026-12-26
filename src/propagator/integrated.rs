@@ -27,8 +27,6 @@ pub trait Dynamics<'a>: Send {
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
     /// The state where the last one ended is the initial state from now on.
     fn arrived(&mut self) {}
-    /// A new initial state from outside.
-    fn started(&mut self) {}
 }
 
 /// A propagator that integrates. It starts without a state, and after a propagation it goes on from the end of that.
@@ -51,6 +49,8 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         let from = self.common.initial().ok_or(Error::NoState)?;
         if from.date == target { return Ok(from); }
         if from.mass <= 0.0 { return Err(Error::Mass(from.mass)); }
+        // the law must turn the satellite from the first moment on, even if nothing else asks how
+        self.common.attitude_alone(from.date, from.path)?;
         let (end, kept) = self.dynamics.go(Leg { common: &self.common, from, target, steps: along.steps, keep: along.keep, ahead })?;
         self.kept = kept;
         if ahead || !self.stays {
@@ -73,7 +73,6 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         self.common.accepts(state)?;
         self.dynamics.accepts(state)?;
         self.common.set(state.clone());
-        self.dynamics.started();
         Ok(())
     }
 

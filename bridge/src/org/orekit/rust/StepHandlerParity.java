@@ -100,7 +100,7 @@ public final class StepHandlerParity {
             boolean[] over = new boolean[1];
             // a handler of one propagation: it must not hear when it is removed after a failure
             s.p.getMultiplexer().add(new OrekitStepHandler() {
-                @Override public void init(SpacecraftState x, AbsoluteDate t) { company.init(x, t); }
+                @Override public void init(SpacecraftState x, AbsoluteDate t) { PropagatorParity.Script.numbers(x.getPosition()); company.init(x, t); }
                 @Override public void handleStep(OrekitStepInterpolator i) { company.handleStep(i); }
                 @Override public void finish(SpacecraftState x) { if (!over[0]) company.finish(x); }
             });

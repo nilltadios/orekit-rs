@@ -59,7 +59,8 @@ impl<P: Problem<N>, const N: usize> Problem<N> for Observed<'_, '_, P, N> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         if self.failed.is_some() { return [f64::NAN; N]; }
         let slope = self.inner.slope(t, y);
-        if !std::mem::replace(&mut self.begun, true) {
+        // nothing begins where the forces fail at once
+        if !std::mem::replace(&mut self.begun, true) && !self.inner.is_lost() {
             let begun = (self.show)(t, y, &slope).and_then(|first| self.handler.begin(&first, self.start.shifted(self.end)));
             self.failed = begun.err();
         }
@@ -82,8 +83,10 @@ impl<P: Problem<N>, const N: usize> Problem<N> for Observed<'_, '_, P, N> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.cut = true; self.inner.restart(event, y) }
     fn every_point(&self) -> bool { self.inner.every_point() }
     fn is_lost(&self) -> bool { self.inner.is_lost() || self.failed.is_some() }
+    /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
+        if !self.inner.events().is_empty() && self.failed.is_none() { self.failed = (self.show)(step.t1, &step.y1, &step.slopes()[1]).err(); }
         self.step = Some(step.clone());
         (self.from, self.cut) = (End { t: step.t0, y: step.y0, slope: step.slopes()[0], inside: false }, false);
     }
@@ -112,10 +115,18 @@ impl<P: Problem<N>, const N: usize> propagator::Step for Look<'_, '_, P, N> {
     }
 }
 
+/// A handler of nothing.
+struct Silent;
+impl StepHandler for Silent { fn step(&mut self, _: &dyn propagator::Step) -> Result<(), Error> { Ok(()) } }
+
 /// Integrates a problem with a handler or without. The caller looks whether the problem has got lost.
 pub(crate) fn accompany<P: Problem<N>, const N: usize>(mut problem: P, show: &Shown<N>, handler: Option<&mut (dyn StepHandler + '_)>, start: Epoch, y: &[f64; N], end: f64, pace: Pace<N>, lost: impl Fn(&P) -> bool)
     -> Result<(Result<Outcome<N>, Failure>, P), Error> {
-    let Some(handler) = handler else { return Ok((pace.integrate(&mut problem, y, end), problem)) };
+    let handler = match handler {
+        Some(handler) => handler,
+        None if problem.events().is_empty() => return Ok((pace.integrate(&mut problem, y, end), problem)),
+        None => &mut Silent,
+    };
     let mut observed = Observed::new(problem, show, handler, start, end);
     let done = pace.integrate(&mut observed, y, end);
     if let Some(why) = observed.failed() { return Err(why); }

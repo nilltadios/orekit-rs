@@ -155,6 +155,9 @@ impl<'a, F: Formula> Analytical<'a, F> {
     pub fn states(&self, dates: &[Epoch], mut each: impl FnMut(usize, Result<State, Error>)) { for (i, &date) in dates.iter().enumerate() { each(i, self.state(date)); } }
 }
 
+/// Refuses a state that is not a number. Where Kepler's equation has no solution, Orekit goes on with one and fails only when it is asked for the position.
+fn usable(s: State) -> Result<State, Error> { if s.position().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) } }
+
 /// The way of one propagation from the last event, or from its start, to its end.
 struct Leg<'x, 'a, F: Formula> { by: &'x Analytical<'a, F>, ends: [&'x State; 2], forward: bool }
 
@@ -186,7 +189,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         if EVER.contains(&start) { return Err(Error::Infinite); }
         self.common.begin();
         self.last[0] = start;
-        let first = self.state(start)?;
+        let first = usable(self.state(start)?)?;
         let end = match along.steps {
             None => self.state(target)?,
             Some(handler) => {
@@ -199,8 +202,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
         };
         self.last[1] = end.date;
         self.common.start = Some(end.date);
-        // where Kepler's equation has no solution, Orekit fails when it is asked for the position
-        if end.position().x.is_nan() { Err(Error::Model(end.date)) } else { Ok(end) }
+        usable(end)
     }
 
     fn position(&mut self, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
@@ -215,7 +217,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
     /// Between the dates of the last propagation, or without limits before the first one. It gives states outside of its span too.
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
         let [a, b] = self.last;
-        Some(Box::new(View { of: self.clone(), own: self.common.anew(self.initial()), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
+        Some(Box::new(View { of: self.clone(), own: self.common.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
     }
 }
 
@@ -253,7 +255,7 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> { self.with(|p| p.run(start, target, along)) }
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
         let [a, b] = self.last;
-        Some(Box::new(View { own: self.own.anew(self.initial()), last: EVER, span: if a <= b { [a, b] } else { [b, a] }, ..self.clone() }))
+        Some(Box::new(View { own: self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] }, ..self.clone() }))
     }
 }
 

@@ -60,6 +60,8 @@ impl Formula for Kept<'_> {
     fn start(&self) -> Epoch { self.span[0] }
     fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
         if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }
+        let beyond = date < self.span[0] || date > self.span[1];
+        if beyond && !self.recording.reaches(date.since(self.start)) { return Err(Error::Outside(date)); }
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
         let y = match &self.short { Some(short) => short.add_to(date, &y), None => y };
         if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
@@ -83,7 +85,8 @@ impl Formula for Listed {
     const ANEW: bool = true;
     fn start(&self) -> Epoch { self.table.span().0 }
     fn at(&self, date: Epoch, _: World, _: Frame, _: &mut ()) -> Result<Point, Error> {
-        let there = self.table.at(date).ok_or(Error::Outside(date))?;
+        let (first, last) = self.table.span();
+        let there = self.table.at(date).filter(|_| first <= date && date <= last || self.table.reaches(date)).ok_or(Error::Outside(date))?;
         Ok(Point { mass_rate: there.mass_rate, attitude: self.turns.then_some(there.attitude), ..Point::new(Path::Orbit(there.orbit), there.mass) })
     }
     fn turned(&mut self) { self.turns = false; }

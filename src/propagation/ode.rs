@@ -227,6 +227,8 @@ impl<const N: usize> Recording<N> {
         let step = &self.steps[self.pieces[piece].2];
         (if step.is_point() { step.y1 } else { step.inside(t).1 }, step.rates(t))
     }
+    /// Whether a time next to the ends can be extrapolated. A step without length has only the state at its end; Orekit's propagator fails there or never returns.
+    pub(crate) fn reaches(&self, t: f64) -> bool { self.find(t).is_some_and(|i| { let step = &self.steps[self.pieces[i].2]; !step.is_point() || t == step.t1 }) }
     /// The same if the search was somewhere else before, as in Orekit after each question.
     pub(crate) fn at_from(&self, t: f64, near: &mut Option<usize>) -> Option<([f64; N], [f64; N])> {
         *near = Some(self.find_from(near.unwrap_or(self.near), t)?);

@@ -163,7 +163,7 @@ public final class GuidanceParity {
     }
 
     /** @param odd whether a rate may not be a number, so that some attitudes are not either */
-    private static Both table(SplittableRandom r, AbsoluteDate from, AbsoluteDate to, boolean odd) {
+    static Both table(SplittableRandom r, AbsoluteDate from, AbsoluteDate to, boolean odd) {
         int samples = r.nextInt(1, 6), n = samples + r.nextInt(1, 40);
         var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
         double span = to.durationFrom(from);
