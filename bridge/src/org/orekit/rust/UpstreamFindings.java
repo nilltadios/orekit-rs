@@ -5219,6 +5219,19 @@ public final class UpstreamFindings {
         String way;
         try { twoBody.propagate(target); way = "arrives"; } catch (org.orekit.errors.OrekitException e) { way = "still tries to reach its target, " + there.getDate().durationFrom(target).getReal() + " s away"; }
         System.out.println("NEW-4 propagate after " + steps[0] + " steps: " + way);
+        // a copy of a date detector whose second date is the earlier one
+        AbsoluteDate now = AbsoluteDate.J2000_EPOCH;
+        var orbitNow = new KeplerianOrbit(7.0e6, 0.01, 0.8, 0, 0, 0, PositionAngleType.TRUE, gcrf, now, Constants.EIGEN5C_EARTH_MU);
+        var plainState = new org.orekit.propagation.SpacecraftState(orbitNow);
+        var dates = new org.orekit.propagation.events.DateDetector(now.shiftedBy(100.0));
+        dates.addEventDate(now.shiftedBy(50.0));
+        var fieldState = new org.orekit.propagation.FieldSpacecraftState<>(field, plainState);
+        var fieldNow = new FieldAbsoluteDate<>(field, now);
+        @SuppressWarnings("unchecked")
+        var fieldDates = new org.orekit.propagation.events.FieldDateDetector<>(field, fieldNow.shiftedBy(100.0));
+        fieldDates.addEventDate(fieldNow.shiftedBy(50.0));
+        System.out.println("NEW-5 dates 100 s and 50 s ahead: g " + dates.g(plainState) + " s, of a copy " + dates.withMaxCheck(60.0).g(plainState) + " s; with derivatives " + fieldDates.g(fieldState).getReal() + " s, of a copy "
+            + fieldDates.withMaxCheck(60.0).g(fieldState).getReal() + " s");
     }
 
     static void fieldRelativeManeuver() {

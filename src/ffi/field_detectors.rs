@@ -152,7 +152,7 @@ fn watch<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: &'static
             let mut live = Live::new(&d.measure, case.forward == 1);
             for (k, state) in states[..states.len() - 1].iter().enumerate() {
                 let Some(state) = state else { log.mark(-6.0); continue };
-                if k == some(case.restart) { live.restart(); }
+                if k == some(case.restart) { live.restart(case.forward == 1); }
                 log.all([live.value(tree, state).unwrap_or(T::from(f64::NAN))]);
                 log.mark(d.interval.at(tree, state, case.forward == 1).unwrap_or(f64::NAN));
             }

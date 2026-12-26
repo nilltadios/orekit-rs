@@ -132,7 +132,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
         for _ in 0..MOST_CHANGES {
             let to = Rc::new(self.state(target)?);
             let ends = [&from, &to].map(|end| (end.at(), Here { asked: end.at(), state: Some(end.clone()) }));
-            let mut course = Course { by: self, watch: watch.as_mut(), steps: steps.as_deref_mut(), forward, from, new: None, failed: None };
+            let mut course = Course { by: self, watch: watch.as_mut(), steps: steps.as_deref_mut(), forward, from, to: to.at(), new: None, failed: None };
             let gone = if begun { Ok(()) } else { states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &ends[0], &mut course)) };
             begun = true;
             let gone = gone.and_then(|()| walk(&mut states, ends[0].clone(), ends[1].clone(), &mut course, &mut Vec::new()));
@@ -150,7 +150,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
                 Some(_) => {
                     let new = new.unwrap_or(last);
                     self.reset_from(&new, forward)?;
-                    if let Some(watch) = &mut watch { watch.restart(); }
+                    if let Some(watch) = &mut watch { watch.restart(!target.is_before(&new.at())); }
                     from = Rc::new(self.state(&new.at())?);
                     continue;
                 }
@@ -198,6 +198,8 @@ impl<T: Scalar> Clone for Here<T> { fn clone(&self) -> Self { Self { asked: self
 struct Course<'x, 't, 'l, 'c, 'h, T: Scalar, F> { by: &'x Analytical<'t, 'l, T, F>, watch: Option<&'x mut Watch<'c, T>>, steps: Option<&'x mut (dyn StepHandler<T> + 'h)>, forward: bool,
     /// Up to where the handler of steps has seen all.
     from: Rc<FieldState<T>>,
+    /// Where the way ends, which is behind after an event whose new state lies after the target.
+    to: FieldEpoch<T>,
     /// The state after the latest event, if it is another one.
     new: Option<Rc<FieldState<T>>>,
     failed: Option<Error> }
@@ -223,7 +225,7 @@ impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
     fn switch(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> f64 { self.with(at.1.state.as_deref(), |watch, state, tree| watch.value(tree, event, state)).unwrap_or(f64::NAN) }
     fn max_check(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> Option<f64> {
         // without a state nothing is left to look for
-        let forward = self.forward;
+        let forward = self.to.since(&at.0).value() >= 0.0;
         Some(self.with(at.1.state.as_deref(), |watch, state, tree| watch.interval(tree, event, state, forward)).unwrap_or(f64::INFINITY))
     }
     fn is_lost(&self) -> bool { self.failed.is_some() }

@@ -5,7 +5,7 @@ use crate::magnetic::{Field, FieldWork};
 use crate::analytical::flight::State;
 use crate::math::{fast, roots, Vector3};
 use crate::orbits::{cartesian, Elements};
-use crate::time::{Epoch, Scale};
+use crate::time::{Epoch, FieldEpoch, Scale};
 use std::f64::consts::PI;
 
 /// What a filter makes of a value.
@@ -59,6 +59,8 @@ impl Shape {
     }
 }
 
+const PLACES: usize = 100;
+
 /// Which shape was used from which date on. Like Orekit, it forgets all but the latest hundred.
 pub(crate) struct History {
     pub(crate) forward: bool,
@@ -85,7 +87,7 @@ impl History {
             let shape = next(self.current());
             if shape != self.current() {
                 self.changes.push_back((self.latest, shape));
-                if self.changes.len() > 100 { self.changes.pop_front(); }
+                if self.changes.len() > PLACES { self.changes.pop_front(); }
             }
             self.latest = Some(date);
             return shape;
@@ -112,6 +114,17 @@ impl History {
 
     /// The next date counts as new, whatever it is.
     pub(crate) fn restart(&mut self) { self.latest = None; }
+
+    /// The same, perhaps in the other direction. Orekit then goes on at the other end of its list, where the places without a change have the date before all others.
+    pub(crate) fn restart_towards(&mut self, forward: bool) {
+        self.restart();
+        if forward == self.forward { return; }
+        let first = if self.forward { FieldEpoch::<f64>::PAST_INFINITY } else { FieldEpoch::FUTURE_INFINITY }.date;
+        for change in &mut self.changes { change.0.get_or_insert(first); }
+        self.changes.make_contiguous().reverse();
+        self.changes.resize(PLACES, (Some(first), Shape::Unset));
+        self.forward = forward;
+    }
 }
 
 /// Unrolls an angle so that its distance from a target crosses zero only there (`PositionAngleDetector`).

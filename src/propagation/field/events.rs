@@ -85,8 +85,8 @@ impl<'c, T: Scalar> Watch<'c, T> {
             Answer::Reset(new) => (Action::ResetDerivatives, Some(new)),
         })
     }
-    /// After a change of the motion.
-    pub fn restart(&mut self) { for live in &mut self.live { live.restart(); } }
+    /// After a change of the motion. The target may lie in another direction from the new state.
+    pub fn restart(&mut self, forward: bool) { for live in &mut self.live { live.restart(forward); } }
     pub fn finish(&mut self, end: &FieldState<T>) -> Result<(), Error> { (0..self.detectors.len()).try_for_each(|k| self.handler.finish(k, end)) }
 }
 

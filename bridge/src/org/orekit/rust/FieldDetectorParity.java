@@ -449,14 +449,18 @@ public final class FieldDetectorParity {
         states.add(state(kind, 2, 0, new CartesianOrbit(near), any(inertial), new double[kind.size]));
         List<Node> nodes = new ArrayList<>();
         int n = propagate ? r.nextInt(1, 4) : 1;
-        for (int k = 0; k < n; k++) detector(nodes, kind, k == 0 ? i % KINDS : r.nextInt(KINDS), from, end, orbit.getPVCoordinates());
+        for (int k = 0; k < n; k++) {
+            detector(nodes, kind, k == 0 ? i % KINDS : r.nextInt(KINDS), from, end, orbit.getPVCoordinates());
+            if (propagate && r.nextInt(3) == 0) step(nodes, kind, 35, r.nextInt(3), new double[] {Math.pow(10, c.uniform(-2, 6))}, c.uniform(0, 1) * end);
+        }
         List<int[]> plans = new ArrayList<>();
         List<double[]> amounts = new ArrayList<>();
         for (int k = 0; k < n; k++) {
             int[] answers = {0, 0, 0, 0, 1, 2, 3, 4, 6, 8};
             int answer = answers[r.nextInt(answers.length)];
             plans.add(new int[] {0, 0, r.nextInt(1, 4), answer, 0});
-            amounts.add(number(kind, answer == 6 ? c.uniform(0, 0.05) * end : c.uniform(1, 40)));
+            // some states lie behind the target, from where filters look back
+            amounts.add(number(kind, answer == 6 ? c.uniform(0, r.nextInt(2) == 0 ? 1.2 : 0.05) * end : c.uniform(1, 40)));
         }
         return new Case(states, nodes, n, r.nextInt(12), forward, r.nextBoolean(), from, from.shiftedBy(end), plans, amounts, r.nextInt(3) == 0 ? cases.shift(kind) : new double[kind.size]);
     }

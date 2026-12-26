@@ -469,10 +469,11 @@ impl<'c, 'd, T: Scalar> Live<'c, 'd, T> {
         }
     }
 
-    /// After an event that changed the motion: filters forget the date and value from which they go on, but not what they did.
-    pub fn restart(&mut self) {
-        if let Memory::Enabled(history, before) = &mut self.memory { history.restart(); *before = f64::NAN; }
-        for p in &mut self.parts { p.restart(); }
+    /// After an event that changed the motion: filters forget the date and value from which they go on, but not what they did. Those that ask for a condition also look
+    /// where the target lies from the new state, which is behind if the handler gave a state after it.
+    pub fn restart(&mut self, forward: bool) {
+        if let Memory::Enabled(history, before) = &mut self.memory { history.restart_towards(forward); *before = f64::NAN; }
+        for p in &mut self.parts { p.restart(forward); }
     }
 
     /// The state, if it is another one, and the direction that the handler of the innermost filtered detector is told.
