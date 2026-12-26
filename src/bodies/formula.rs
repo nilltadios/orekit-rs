@@ -52,7 +52,7 @@ struct Kind<T>(Arc<dyn For<T>>);
 pub struct Formula<P> { turning: Arc<P>, kinds: Vec<(TypeId, Arc<dyn Any + Send + Sync>)> }
 
 impl<P: Turning> Formula<P> {
-    pub fn new(turning: P) -> Self { Self { turning: Arc::new(turning), kinds: Vec::new() }.kind::<f64>().kind::<Derivative1>().kind::<Derivative2>() }
+    pub fn new(turning: P) -> Self { Self { turning: Arc::new(turning), kinds: Vec::new() }.kind::<Derivative1>().kind::<Derivative2>().with::<f64>() }
 
     /// Also for dates with numbers of this type, with the first two derivatives by time that frames need.
     pub fn with<T: Scalar>(self) -> Self { self.kind::<T>().kind::<Derivative1<T::Part>>().kind::<Derivative2<T::Part>>() }
@@ -150,4 +150,38 @@ impl Plain for Second {
     fn equator(turns: &Turns, date: Epoch) -> [Self; 4] {
         turns.equator(&FieldEpoch::<f64>::from(date).accelerating()).map_or([Self { v: f64::NAN, d: 0.0, dd: 0.0 }; 4], |q| q.0.map(|q| Self { v: q.v, d: q.d, dd: q.dd }))
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::gradient::Gradient;
+
+    /// A pole that moves along a meridian, and a day of about ten hours.
+    struct Tilting;
+
+    impl Turning for Tilting {
+        fn pole<T: Scalar>(&self, date: &FieldEpoch<T>) -> Triple<T> {
+            let tilt = date.since_epoch(Epoch::J2000) * 1e-9 + 0.3;
+            Triple([tilt, T::ZERO, T::ONE])
+        }
+        fn meridian<T: Scalar>(&self, date: &FieldEpoch<T>) -> T { date.since_epoch(Epoch::J2000) * 1.7e-4 }
+    }
+
+    fn date() -> FieldEpoch<Gradient<1>> { FieldEpoch::from(Epoch::J2000).shifted_by(Gradient::variable(0, 0.0)) }
+
+    #[test]
+    fn rates_are_derivatives_by_the_date() {
+        let turns = Turns(Formula::new(Tilting).with::<Gradient<1>>().kinds);
+        let (turn, by_date) = (turns.fixed(&FieldEpoch::<f64>::from(Epoch::J2000)), turns.meridian(&date()));
+        assert!((turn.rate.0[2] - 1.7e-4).abs() < 1e-17 && by_date.d[0] == 1.7e-4);
+        let (still, moving) = (turns.equator(&date()).unwrap(), turns.moving_equator(&FieldEpoch::<f64>::from(Epoch::J2000)).unwrap());
+        assert!(still.0[0].v == moving.rotation.0[0]);
+        // the pole tilts by 1e-9 / (1 + 0.3²) rad/s
+        assert!((moving.rate.norm() - 1e-9 / 1.09).abs() < 1e-22);
+    }
+
+    #[test]
+    #[should_panic(expected = "Formula::with")]
+    fn numbers_that_were_not_named_say_so() { Turns(Formula::new(Tilting).kinds).meridian(&date()); }
 }

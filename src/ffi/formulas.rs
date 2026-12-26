@@ -73,7 +73,7 @@ impl Turning for Sample {
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_set_formula(ephemeris: &mut Ephemeris, body: i32, sample: &Sample) -> i32 {
     let Some(body) = center(body) else { return -1 };
-    ephemeris.set_formula(body, Formula::new(*sample).with::<f64>().with::<Gradient<0>>().with::<Gradient<1>>().with::<Gradient<6>>().with::<Gradient<20>>()
+    ephemeris.set_formula(body, Formula::new(*sample).with::<Gradient<0>>().with::<Gradient<1>>().with::<Gradient<6>>().with::<Gradient<20>>()
         .with::<Derivative1>().with::<Derivative2>().with::<Derivative1<Gradient<6>>>().with::<Derivative2<Gradient<6>>>());
     0
 }
