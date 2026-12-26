@@ -30,7 +30,7 @@ const ZENITH_DELAY: &str = "total zenith delay";
 
 impl<'a> ZenithSpan<'a> {
     /// The one that counts at a date.
-    pub fn at<'s>(spans: &'s [Self], date: Epoch) -> Option<&'s Self> { spans.iter().rfind(|s| s.since <= date).or(spans.first()) }
+    pub fn at(spans: &[Self], date: Epoch) -> Option<&Self> { spans.iter().rfind(|s| s.since <= date).or(spans.first()) }
 
     /// A model for all dates with its parameter, whose value is that delay (`EstimatedModel`).
     pub fn always(model: ZenithDelay<'a>) -> (ZenithDelay<'a>, Vec<Driver>) { (model, vec![Driver::of(ZENITH_DELAY, model.delay, 1.0, Driver::POSITIVE)]) }

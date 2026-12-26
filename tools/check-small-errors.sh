@@ -6369,7 +6369,7 @@ try FieldWeather $m "rh * cipm_enhancement(p, t) * saturated
             Self::Wang1988 => rh * ((T" "saturated * cipm_enhancement(p, t) * rh
             }
             Self::Wang1988 => rh * ((T"
-try FieldWeather $m "rh * (dh * -6.396e-4).exp())?, ..*self }" "rh * (dh * -6.396e-4).exp())?, altitude: self.altitude, ..*self }"
+try FieldWeather $m "altitude: h, pressure: p, temperature: t, vapor: humidity.field_vapor(p, t, rh * (" "altitude: self.altitude, pressure: p, temperature: t, vapor: humidity.field_vapor(p, t, rh * ("
 try FieldWeather $m "vapor: humidity.field_vapor(p, t, rh" "vapor: humidity.field_vapor(self.pressure, t, rh"
 try FieldWeather $m "let t = self.temperature - dh * 6.5e-3;
         let p = self.pressure * (" "let t = self.temperature - dh * 6.5e-3;
@@ -6380,7 +6380,7 @@ try FieldWeather $m "/ T::from((x1 - x0) * (y1 - y0))" "/ ((x1 - x0) * (y1 - y0)
 try FieldWeather $m "(dy0 * z11 - dy1 * z10) * dx0" "(dy0 * z11 * dx0 - dy1 * z10 * dx0)"
 try FieldWeather $m "[angle, angle * 2.0].map(|a| a.sin_cos())" "[angle, T::from(angle.value()) * 2.0].map(|a| a.sin_cos())"
 try FieldWeather $m "(date.shift + self.since_start" "(date.shift * 0.999 + self.since_start"
-try FieldWeather $m "let height = altitude - ground;" "let height = -ground + altitude;"
+try FieldWeather $m "let height = altitude - ground;" "let height = T::from(altitude.value()) - ground;"
 try FieldWeather $m "(self.factor * (decrease + 1.0)).exp()" "(self.factor * decrease + self.factor).exp()"
 try FieldWeather $m "l.factor.exp() * l.pressure" "l.factor.exp() * l.pressure.value()"
 try FieldWeather $m "altitude: self.point.altitude, pressure: pressure * 100.0" "altitude: T::from(self.point.altitude.value()), pressure: pressure * 100.0"

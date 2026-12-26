@@ -5219,7 +5219,6 @@ public final class UpstreamFindings {
             dMinus, dZero, dPlus);
     }
 
-    /** Parameters, their lists and their sequences. */
     /** Delays in the troposphere with derivatives. */
     static void fieldTroposphere() {
         var utc = TimeScalesFactory.getUTC();
@@ -5243,6 +5242,7 @@ public final class UpstreamFindings {
         System.out.println("NEW-2 derivatives of the factors of Vienna 3 after a call whose latitude has a derivative smaller by one last digit: " + different + " of 1000 are not those of a new model");
     }
 
+    /** Parameters, their lists and their sequences. */
     static void parameters() {
         AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH, t1 = t0.shiftedBy(10), t2 = t0.shiftedBy(20);
         var sequence = new ParameterDriversSequenceBuilder("x", 1, -10, 10, null).addReferenceValue(1.0, t0, t1).addReferenceValue(3.0, t1, t2).addReferenceValue(2.0, t1, t1).build();
