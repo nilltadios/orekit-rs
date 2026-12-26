@@ -152,6 +152,8 @@ pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<
     let height = altitude.value();
     if height > ALT_RHO[ALT_RHO.len() - 1][0] { return Some(T::ZERO); }
     if !(height >= ALT_RHO[0][0]) { return None; }
+    // around the Sun itself Orekit finds no direction
+    if sun.norm().value() == 0.0 { return None; }
     let (sin_lag, cos_lag) = sin_cos(to_radians(30.0));
     let [x, y, z] = sun.normalize().0;
     let bulge = Triple([x * cos_lag - y * sin_lag, x * sin_lag + y * cos_lag, z]);
@@ -165,4 +167,17 @@ pub fn harris_priester<T: Scalar>(earth: &Ellipsoid, exponent: f64, sun: Triple<
     let night = between(1);
     if day.value() == 0.0 { return Some(night); }
     Some(night + (between(2) - night) * day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_density_around_the_sun() {
+        let earth = Ellipsoid { radius: 6378137.0, flattening: 1.0 / 298.257 };
+        let at = |x: f64| harris_priester(&earth, 4.0, Triple([x, 0.0, 0.0].map(Gradient::<1>::constant)), Triple([6.8e6, 0.0, 0.0].map(Gradient::constant)));
+        assert_eq!(at(1.0e11).map(|rho| rho.v), Some(5.02190637214091e-12));
+        assert!(at(0.0).is_none());
+    }
 }
