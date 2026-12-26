@@ -36,15 +36,25 @@ public final class PropagatorEventParity {
         final Arena arena;
         final List<AutoCloseable> open;
         final List<AbsoluteDate> met = new ArrayList<>();
+        /** Start and end of the last propagation; no end if it did not keep its way. */
+        AbsoluteDate begun, kept;
 
         Hearing(Script s, Arena arena, List<AutoCloseable> open) { this.s = s; this.arena = arena; this.open = open; }
 
-        AbsoluteDate met(AbsoluteDate otherwise) { return met.isEmpty() || s.r.nextBoolean() ? otherwise : met.get(s.r.nextInt(met.size())); }
+        /** Puts the date of an event that was met on the way into the orders for Rust, or leaves the date that is there. */
+        AbsoluteDate met(SplittableRandom r, int one, AbsoluteDate otherwise, double after, long[] orders, int at) {
+            if (met.isEmpty() || r.nextInt(one) > 0) return otherwise;
+            AbsoluteDate d = met.get(r.nextInt(met.size())).shiftedBy(after);
+            orders[at] = d.getSeconds();
+            orders[at + 1] = d.getAttoSeconds();
+            return d;
+        }
 
         /** One propagation, from a date or on from where the satellite is. */
         void with(AbsoluteDate start, AbsoluteDate from, AbsoluteDate to) {
             SplittableRandom r = s.r;
             // detectors of the port look at states in GCRF and TEME, and of bodies without a central attraction
+            kept = null;
             if (s.kind != Kind.FREE && s.f != 0 && s.f != 2) { if (start == null) s.propagate(to); else s.propagate(start, to); return; }
             Satellite seen = seen();
             Motion other = Motion.values()[r.nextInt(2)];
@@ -74,14 +84,38 @@ public final class PropagatorEventParity {
             if (s.kind == Kind.FREE && s.f != 0 && s.f != 2) ties.replaceAll(t -> t.how() != 3 || t.law() == null || inertial == s.frame && t.law().rust().id() != 1 && t.law().rust().id() != 2 ? t : new Tied(t.kind(), t.asked(), RustFlights.Effect.impulse(t.add()[1], t.isp(), t.cost(), null), 3, t.add(), t.mass(), t.isp(), t.cost(), null));
             List<Boolean> own = ties.stream().map(t -> t.how() == 2 && r.nextBoolean()).toList();
             boolean keep = s.kind.integrates() && r.nextInt(3) == 0, steps = r.nextBoolean();
+            kept = keep ? to : null;
+            begun = from;
             // the comparison closes these at its end
             Models o = Models.of(s.world.ctx(), arena, others);
             open.add(o);
             Scene scene = new Scene(s.world.ctx(), EventParity.earth, s.world.planets()).with(o.fleet());
             long watcher = RustEvents.watcher(arena, scene, RustEvents.code(ties.stream().map(Tied::rust).toList())).address();
-            long[] code = RustEvents.code(start != null, start == null ? new long[0] : RustEvents.code(start), to, keep, steps, own, watcher);
-            s.order((start == null ? "on" : "from " + start) + " to " + to + " with " + ties.stream().map(t -> t.kind() + " " + t.asked().response() + " -> " + List.of("nothing", "restart", "new state", "impulse").get(t.how()) + (t.how() == 3 ? t.law() == null ? "" : " by law " + t.law().rust().id() : "")).toList()
-                + (keep ? ", kept" : "") + (steps ? ", with steps" : ""), 11, code, () -> run(ties, own, keep, steps, start, to));
+            long[] code = RustEvents.code(11, start != null, start == null ? new long[0] : RustEvents.code(start), to, keep, steps, own, watcher);
+            // others than those that were chosen before
+            SplittableRandom again = new SplittableRandom(to.getAttoSeconds());
+            s.add((start == null ? "on" : "from " + start) + " to " + to + " with " + ties.stream().map(t -> t.kind() + " " + t.asked().response() + " -> " + List.of("nothing", "restart", "new state", "impulse").get(t.how()) + (t.how() == 3 ? t.law() == null ? "" : " by law " + t.law().rust().id() : "")).toList()
+                + (keep ? ", kept" : "") + (steps ? ", with steps" : ""), code, () -> {
+                s.log.mark(1011);
+                AbsoluteDate a = start == null || !s.returns ? start : met(again, 4, start, 0, code, 2), b = s.returns ? met(again, 4, to, 0, code, start == null ? 2 : 4) : to;
+                s.attempt(11, () -> run(ties, own, keep, steps, a, b));
+            });
+        }
+
+        /** Asks the ephemeris of the last propagation, if it kept its way, near the events too. */
+        void recall() {
+            if (kept == null) return;
+            s.ephemeris();
+            for (int n = 0; n < 6; n++) {
+                AbsoluteDate d = begun.shiftedBy(s.r.nextDouble(-0.05, 1.05) * kept.durationFrom(begun));
+                double after = n % 3 == 0 ? 0 : s.r.nextDouble(-60, 60);
+                SplittableRandom r = s.r.split();
+                long[] orders = RustEvents.code(4, d, 0);
+                s.add("position at " + d + " or " + after + " s after an event", orders, () -> {
+                    s.log.mark(1004);
+                    s.attempt(4, () -> s.log.vectors(Script.numbers(s.p.getPosition(met(r, 1, d, after, orders, 1), s.world.frames().getFirst()))));
+                });
+            }
         }
 
         private Satellite seen() {
@@ -110,7 +144,8 @@ public final class PropagatorEventParity {
             });
             try {
                 EphemerisGenerator[] way = {null};
-                boolean moves = s.moves(to) || start != null && !start.equals(to);
+                // there is no ephemeris of a propagation without length (NEW-12)
+                boolean moves = start == null ? s.moves(to) : !start.equals(to);
                 s.went(s.forget(() -> { if (keep) way[0] = p.getEphemerisGenerator(); return start == null ? p.propagate(to) : p.propagate(start, to); }));
                 if (moves) s.way = way[0];
             } catch (RuntimeException e) {

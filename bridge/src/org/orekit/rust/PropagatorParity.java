@@ -118,6 +118,8 @@ public final class PropagatorParity {
         PropagationType given;
         /** Whether propagations that integrate begin at the same state again and again. */
         final boolean stays;
+        /** Whether propagations with detectors also begin and end where events were met before. */
+        boolean returns;
         /** What a motion without a central body is, and the number of the frame. */
         FreeMotionParity.Trip trip;
         int f;
@@ -717,8 +719,9 @@ public final class PropagatorParity {
     /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, or many propagations to measure the time. */
     enum Focus { CALLS, STEPS, EVENTS, DATA, SPEED }
 
-    static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, Focus focus, Count n) throws Exception {
+    static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, boolean returns, Focus focus, Count n) throws Exception {
         Script s = new Script(w, r, kind);
+        s.returns = returns;
         List<AutoCloseable> open = new ArrayList<>();
         try (Arena arena = Arena.ofConfined()) {
             AbsoluteDate at = make(s, kind, message, arena, open, i), last = at;
@@ -731,7 +734,7 @@ public final class PropagatorParity {
                 case 20 -> PropagatorDataParity.provide(s, last, span);
                 case 21 -> PropagatorDataParity.withdraw(s);
                 case 19 -> {
-                    AbsoluteDate from = hearing.met(last), to = r.nextInt(4) == 0 ? hearing.met(date(r, last, span)) : date(r, last, span);
+                    r.nextInt(4); AbsoluteDate from = last, to = date(r, last, span);
                     if (r.nextInt(3) > 0) hearing.with(null, last, last = to); else hearing.with(from, from, last = to);
                 }
                 case 14 -> { s.reset(start(s, kind, date(r, last, span))); }
@@ -748,6 +751,7 @@ public final class PropagatorParity {
                 case 12 -> s.law(s.law(last));
                 default -> { if (kind.integrates()) s.keep(last = date(r, last, span)); s.ephemeris(); }
             }
+            if (focus == Focus.EVENTS && kind.integrates()) hearing.recall();
             String differs;
             try { differs = s.compare(n); } catch (ManeuverParity.Endless e) { synchronized (n) { n.long_++; } if (EventParity.VERBOSE) System.out.println("case " + i + " is long: " + s.story); return; }
             if (differs != null) synchronized (n) { if (Boolean.getBoolean("all")) System.out.println("case " + i + ": " + differs); if (n.bad++ == 0) n.first = "case " + i + ": " + differs; }
@@ -792,7 +796,7 @@ public final class PropagatorParity {
                     (focus == Focus.SPEED ? all.sequential() : all.parallel()).forEach(i -> {
                         // the first half is for the JVM to finish compiling
                         if (focus == Focus.SPEED && i == cases / 2) n.calls = n.orekit = n.rust = 0;
-                        try { one(w, kind, new SplittableRandom(1_000_003L * kind.ordinal() + i + 1_000_000_007L * series), messages == null ? null : messages.get(i), i, focus, n); }
+                        try { one(w, kind, new SplittableRandom(1_000_003L * kind.ordinal() + i + 1_000_000_007L * series), messages == null ? null : messages.get(i), i, series > 0 && series % 2 == 0, focus, n); }
                         catch (Exception | Error e) { synchronized (n) { if (n.bad++ == 0) { n.first = "case " + i + ": " + e; e.printStackTrace(); } } }
                     });
                     ForceParity.failures += n.bad;

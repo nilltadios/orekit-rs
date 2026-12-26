@@ -4829,6 +4829,12 @@ public final class UpstreamFindings {
             @Override public double[] getAdditionalData(SpacecraftState s) { return new double[] {1}; }
         });
         System.out.println("NEW-11 \"a\" in the initial state of an Ephemeris: " + stored.getInitialState().hasAdditionalData("a") + ", in the state at the same date: " + stored.propagate(start).hasAdditionalData("a"));
+        var still = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
+        still.setInitialState(new SpacecraftState(orbit));
+        var nothing = still.getEphemerisGenerator();
+        still.propagate(start);
+        try { result = "" + nothing.getGeneratedEphemeris(); } catch (NullPointerException e) { result = e.toString(); }
+        System.out.println("NEW-12 the ephemeris of a propagation to the date where it starts: " + result);
     }
 
     public static void main(String[] args) throws Exception {

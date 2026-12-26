@@ -5808,10 +5808,11 @@ unset CASES
 m=src/propagator/formula.rs
 CASES="12 3 NAVIGATION"
 try PropagatorEvent src/events/flying.rs "o.acceleration()?; Some(Place::from(&o))" "Some(Place::from(&o))"
-try PropagatorEvent $m "            self.changed.push((after, state.clone()));" ""
-try PropagatorEvent $m "            self.changed.push((after, state.clone()));
+CASES="273 0 NAVIGATION"
+try PropagatorData $m "            self.changed.push((after, state.clone()));" ""
+try PropagatorData $m "            self.changed.push((after, state.clone()));
             return Ok(());" "            self.changed.push((after, state.clone()));"
-try PropagatorEvent $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
+try PropagatorData $m "{ _ = self.of.follow(after, &state); }" "{ _ = (after, state); }"
 CASES="420 3 BROUWER_LYDDANE"
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Start } else { After::Nothing }"
 # rare starts and searches
