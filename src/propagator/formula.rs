@@ -74,6 +74,10 @@ pub trait Formula: Send {
     fn start(&self) -> Epoch;
     /// The satellite at a date, in the frame of the propagator.
     fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut Self::Memory) -> Result<Point, Error>;
+    /// Which of several states at a date a question now gives, if that depends on the questions before. It counts as one of them.
+    fn asked(&self, _date: Epoch, _memory: &mut Self::Memory) -> Option<usize> { None }
+    /// The memory right after that question.
+    fn after(_place: usize) -> Self::Memory { Self::Memory::default() }
     /// Whether a propagation can end at a date, if there is a state.
     fn reaches(&self, _date: Epoch) -> bool { true }
     /// Starts anew from a state.
@@ -196,6 +200,22 @@ impl<'a, F: Formula> Analytical<'a, F> {
         Ok(State { mass_rate: point.mass_rate, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) })
     }
 
+    fn asked(&self, date: Epoch) -> Option<usize> {
+        let mut memory = self.memory.take();
+        let place = self.formula.asked(date, &mut memory);
+        self.memory.set(memory);
+        place
+    }
+
+    /// The state that an earlier question gave.
+    fn state_as_asked(&self, date: Epoch, place: Option<usize>) -> Result<State, Error> {
+        let Some(place) = place else { return self.state(date) };
+        let now = self.memory.replace(F::after(place));
+        let state = self.state(date);
+        self.memory.set(now);
+        state
+    }
+
     fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
 
     /// States at several dates, one after the other, without the calls through an interface and without a start.
@@ -219,9 +239,10 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
         let mut states: Vec<_> = watch.look.events().map(|e| EventState::new(e, forward, first.date)).collect();
         let (mut from, mut begun) = (first, false);
         for _ in 0..MOST_CHANGES {
+            let there = self.asked(from.date);
             let to = self.arrive(target)?;
-            let ends = [(from.date, ()), (target, ())];
-            let mut course = Course { by: self, watch: &mut watch, steps: steps.as_deref_mut(), forward, recent: [from.clone(), to.clone()], from, new: None, failed: None };
+            let ends = [(from.date, there), (target, self.asked(target))];
+            let mut course = Course { by: self, watch: &mut watch, steps: steps.as_deref_mut(), forward, recent: [(there, from.clone()), (ends[1].1, to.clone())], from, new: None, failed: None };
             let gone = if begun { Ok(()) } else { states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &ends[0], &mut course)) };
             begun = true;
             let gone = gone.and_then(|()| walk(&mut states, ends[0], ends[1], &mut course, &mut Vec::new()));
@@ -230,7 +251,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             let mut show = |ends: [&State; 2]| match &mut steps { Some(handler) => handler.step(&Leg { by: self, ends, forward }), None => Ok(()) };
             let end = match gone.map_err(|lost| watch.lost(lost))? {
                 None => { show([&last, &to])?; to }
-                Some((Action::Stop, (date, ()))) => { let end = self.state(date)?; show([&last, &end])?; end }
+                Some((Action::Stop, (date, _))) => { let end = self.state(date)?; show([&last, &end])?; end }
                 Some(_) => {
                     let new = new.unwrap_or(last);
                     self.reset_from(&new, forward)?;
@@ -249,41 +270,42 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
 
 /// The way between two changes of the state, on which detectors look for events.
 struct Course<'x, 'a, 'c, 'h, F: Formula> { by: &'x Analytical<'a, F>, watch: &'x mut Watch<'c>, steps: Option<&'x mut (dyn StepHandler + 'h)>, forward: bool,
-    /// The latest states, and the one up to where the handler of steps has seen all.
-    recent: [State; 2], from: State,
+    /// The latest states, with which of several at their dates they are, and the one up to where the handler of steps has seen all.
+    recent: [(Option<usize>, State); 2], from: State,
     /// The state after the latest event, if it is another one.
     new: Option<State>,
     failed: Option<Error> }
 
 impl<F: Formula> Course<'_, '_, '_, '_, F> {
     /// Does something with the state at a date; `None` if there is none or its position or velocity is not a number, which ends the search.
-    fn with<T>(&mut self, date: Epoch, act: impl FnOnce(&mut Watch, &State) -> T) -> Option<T> {
+    fn with<T>(&mut self, &(date, place): &At<Epoch, Option<usize>>, act: impl FnOnce(&mut Watch, &State) -> T) -> Option<T> {
         if self.failed.is_some() { return None; }
-        if self.recent[0].date != date {
-            if self.recent[1].date != date { match self.by.state(date) { Ok(s) => self.recent[1] = s, Err(why) => { self.failed = Some(why); return None; } } }
+        let is_it = |(p, s): &(Option<usize>, State)| s.date == date && *p == place;
+        if !is_it(&self.recent[0]) {
+            if !is_it(&self.recent[1]) { match self.by.state_as_asked(date, place) { Ok(s) => self.recent[1] = (place, s), Err(why) => { self.failed = Some(why); return None; } } }
             self.recent.swap(0, 1);
         }
-        let [here, _] = &self.recent;
+        let [(_, here), _] = &self.recent;
         if here.position().x.is_nan() || here.velocity().x.is_nan() { self.failed = Some(Error::Model(date)); return None; }
-        Some(act(self.watch, &self.recent[0]))
+        Some(act(self.watch, here))
     }
 }
 
 impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
     type Time = Epoch;
-    /// States are found when a function asks for them.
-    type State = ();
-    fn at(&mut self, t: Epoch) -> At<Epoch, ()> { (t, ()) }
-    fn switch(&mut self, event: usize, at: &At<Epoch, ()>) -> f64 { self.with(at.0, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
-    fn max_check(&mut self, event: usize, at: &At<Epoch, ()>) -> Option<f64> {
+    /// States are found when a function asks for them. This is which of several at the date Orekit gets.
+    type State = Option<usize>;
+    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { (t, self.by.asked(t)) }
+    fn switch(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> f64 { self.with(at, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
+    fn max_check(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> Option<f64> {
         if let Some(constant) = self.watch.look.interval(event) { return Some(constant); }
         // without a state nothing is left to look for
-        Some(self.with(at.0, |w, s| w.look.interval_at(event, s)).unwrap_or(f64::INFINITY))
+        Some(self.with(at, |w, s| w.look.interval_at(event, s)).unwrap_or(f64::INFINITY))
     }
     fn is_lost(&self) -> bool { self.failed.is_some() || self.watch.look.broken().is_some() }
     /// The handler of steps sees the way up to an event before that is told.
-    fn respond(&mut self, event: usize, at: &At<Epoch, ()>, increasing: bool, _: Action) -> Action {
-        let Some(here) = self.with(at.0, |_, s| s.clone()) else { return Action::Stop };
+    fn respond(&mut self, event: usize, at: &At<Epoch, Option<usize>>, increasing: bool, _: Action) -> Action {
+        let Some(here) = self.with(at, |_, s| s.clone()) else { return Action::Stop };
         let shown = match &mut self.steps { Some(handler) => handler.step(&Leg { by: self.by, ends: [&self.from, &here], forward: self.forward }), None => Ok(()) };
         let answer = shown.and_then(|()| self.watch.occurred(event, &here, increasing));
         self.from = here;

@@ -124,7 +124,7 @@ impl<const N: usize> Step<N> {
         self.inside(t)
     }
     /// Whether the step is too short to interpolate.
-    fn is_point(&self) -> bool { (self.t1 - self.t0).abs() <= self.t1.abs().next_up() - self.t1.abs() }
+    pub(crate) fn is_point(&self) -> bool { (self.t1 - self.t0).abs() <= self.t1.abs().next_up() - self.t1.abs() }
     /// The same once the step is prepared, also a little beyond it.
     pub(crate) fn inside(&self, t: f64) -> At<N> {
         let length = self.t1 - self.t0;
@@ -231,8 +231,12 @@ impl<const N: usize> Recording<N> {
     pub(crate) fn reaches(&self, t: f64) -> bool { self.find(t).is_some_and(|i| { let step = &self.steps[self.pieces[i].2]; !step.is_point() || t == step.t1 }) }
     /// The same if the search was somewhere else before, as in Orekit after each question.
     pub(crate) fn at_from(&self, t: f64, near: &mut Option<usize>) -> Option<([f64; N], [f64; N])> {
+        self.asked(t, near).map(|piece| self.of(piece, t))
+    }
+    /// Which piece that is. There are two where an event changed the state.
+    pub(crate) fn asked(&self, t: f64, near: &mut Option<usize>) -> Option<usize> {
         *near = Some(self.find_from(near.unwrap_or(self.near), t)?);
-        near.map(|piece| self.of(piece, t))
+        *near
     }
 
     /// Starts the search as Orekit does, which first asks for the earliest time.

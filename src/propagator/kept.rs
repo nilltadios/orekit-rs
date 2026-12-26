@@ -61,6 +61,8 @@ impl Formula for Kept<'_> {
     type Memory = Option<usize>;
     const ANEW: bool = true;
     fn start(&self) -> Epoch { self.span[0] }
+    fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }
+    fn after(place: usize) -> Option<usize> { Some(place) }
     fn reaches(&self, date: Epoch) -> bool { self.span[0] <= date && date <= self.span[1] || self.recording.reaches(date.since(self.start)) }
     fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
         if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }

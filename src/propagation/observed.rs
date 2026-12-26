@@ -71,7 +71,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 
     /// Shows what happens at the end of a successful integration.
     pub fn finish(&mut self, done: &Outcome<N>) -> Result<(), Error> {
-        if self.cut { self.show(End { t: done.t, y: done.y, slope: done.slope, inside: true }); }
+        if self.cut { self.show(End { t: done.t, y: done.y, slope: done.slope, inside: self.within() }); }
         if let Some(why) = self.failed.take() { return Err(why); }
         self.handler.finish(&(self.show)(done.t, &done.y, &done.slope, Turned::Whole)?)
     }
@@ -81,6 +81,9 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 
     /// How many detectors there are beside the problem's own ones, which come first.
     fn others(&self) -> usize { self.watch.as_ref().map_or(0, |w| w.look.len()) }
+
+    /// Whether an event in the step comes before its end, which Orekit says of all steps but those that are too short to interpolate.
+    fn within(&self) -> bool { self.step.as_ref().is_none_or(|step| !step.is_point()) }
 
     /// Something that one of these says about a state.
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
@@ -135,7 +138,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     /// The handler sees the step up to an event before anything happens there.
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action {
         let slope = self.step.as_mut().map(|step| { step.at(event.t, &mut self.inner); step.rates(event.t) });
-        self.show(End { t: event.t, y: *y, slope: slope.unwrap_or([f64::NAN; N]), inside: true });
+        self.show(End { t: event.t, y: *y, slope: slope.unwrap_or([f64::NAN; N]), inside: self.within() });
         if self.failed.is_some() { return Action::Stop; }
         let action = match event.event.checked_sub(self.others()) {
             Some(own) => self.inner.respond(&Occurrence { event: own, ..*event }, y, action),
