@@ -244,9 +244,9 @@ pub unsafe extern "C" fn orekit_rs_field_relative_provider(
             let chaser_base = epoch_of(d[1]);
             let query_base = epoch_of(d[3]);
             if theory == 0 {
-                let prov = if op == 3 {
+                let prov = if op >= 3 {
                     let mut p = FieldClohessyWiltshireProvider::from_target(t0);
-                    p.set_initial_chaser_lof(chaser);
+                    if op == 3 { p.set_initial_chaser_lof(chaser); }
                     Some(p)
                 } else if inertial != 0 {
                     FieldClohessyWiltshireProvider::from_inertial(t0, chaser)
@@ -277,9 +277,9 @@ pub unsafe extern "C" fn orekit_rs_field_relative_provider(
                 put_stamped_opt(Some(prov.extract_chaser_pvt(&query)), query_base, &mut r);
                 put_stamped_opt(prov.extract_chaser_pvt_inertial(&query), query_base, &mut r);
             } else {
-                let prov = if op == 3 {
+                let prov = if op >= 3 {
                     let mut p = FieldYamanakaAnkersenProvider::from_target(t0);
-                    p.set_initial_chaser_lof(chaser);
+                    if op == 3 { p.set_initial_chaser_lof(chaser); }
                     Some(p)
                 } else if inertial != 0 {
                     FieldYamanakaAnkersenProvider::from_inertial(t0, chaser)
