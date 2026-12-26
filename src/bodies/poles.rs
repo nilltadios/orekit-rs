@@ -1,5 +1,6 @@
 //! Rotation of the Sun, the Moon and the planets: poles and prime meridians of the IAU working group's report, as in Orekit's
 //! `PredefinedIAUPoles`.
+use super::formula::Plain;
 use super::{Center, Ephemeris, Moment};
 use crate::frames::dual::Dual;
 use crate::lof::{from_axes_with, Number};
@@ -135,10 +136,14 @@ impl Pole {
 
 impl Ephemeris {
     /// Quaternion of the change from ICRF to axes along the equator of a body.
-    pub(super) fn equator<T: Angle>(&self, center: Center, at: Moment) -> [T; 4] { equator(center, self.pole_of(center), at) }
+    pub(super) fn equator<T: Angle + Plain>(&self, center: Center, at: Moment) -> [T; 4] {
+        if let Some(turns) = self.formula_of(center) { return T::equator(turns, at.date); }
+        equator(center, self.pole_of(center), at)
+    }
 
     /// Angle of the prime meridian of a body from the node (rad), or zero for a point that is not a body.
     pub fn prime_meridian(&self, center: Center, at: Moment) -> f64 {
+        if let Some(turns) = self.formula_of(center) { return turns.meridian(&at.date.into()); }
         self.pole_of(center).map_or_else(|| prime_meridian(center, at), |p| p.meridian.at(since_j2000(at)))
     }
 

@@ -42,6 +42,7 @@ mod events;
 mod field_coordinates;
 mod field_intelsat;
 mod field_orbits;
+mod formulas;
 mod field_samples;
 mod field_dates;
 mod field_interpolation;
