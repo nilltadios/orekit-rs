@@ -104,6 +104,30 @@ What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type
 Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
 give them), and several satellites side by side (`PropagatorsParallelizer`). The last needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
 
+## Builders and factories
+
+Orekit makes orbits, integrators and propagators from numbers for estimations and searches. This table is the plan of `src/builders`, made from the code of both sides. `Field...`, least squares models, Kalman filters, builders of messages and factories
+that only keep global state are left out.
+
+| Orekit | In the port before | Now |
+| --- | --- | --- |
+| **1. Orbits from numbers and back** (`orbits`) | | |
+| `OrbitalStateFactory`, `AbstractOrbitalStateFactory`, `AbstractOrbitFactory`, `CartesianOrbitFactory`, `KeplerianOrbitFactory`, `CircularOrbitFactory`, `EquinoctialOrbitFactory` | scales inside of `conversion.rs` | `OrbitFactory` |
+| `OrbitParamsType`: `getDrivers`, `mapOrbitToArray`, `mapArrayToOrbit`, `convertType` | `Orbit::values`, `Orbit::new`, `Orbit::convert` | the drivers in `OrbitFactory` |
+| **2. Integrators** (`propagation.conversion`, Hipparchus) | | |
+| Dormand-Prince 8(5,3), classical Runge-Kutta | `integrate`, for GLONASS `integrate_evenly` | unchanged, chosen by `Scheme` |
+| Euler, midpoint, Gill, 3/8, Luther, Higham-Hall 5(4), Dormand-Prince 5(4), Gragg-Bulirsch-Stoer, Adams-Bashforth, Adams-Moulton | nothing | `src/propagation/ode/`, chosen by `Scheme` |
+| `ToleranceProvider`, `CartesianToleranceProvider` | the usual one inside of `conversion.rs` | `Errors` |
+| `ODEIntegratorBuilder` and its twelve versions with numbers | nothing | `IntegratorBuilder` |
+| **3. Propagators from normalized numbers** (`propagation.conversion`, `propagation.analytical.gnss`, `propagation.numerical`) | | |
+| `PropagatorBuilder`, `AbstractPropagatorBuilder`, `AbstractAnalyticalPropagatorBuilder`, `AbstractIntegratedPropagatorBuilder` | nothing public; fits have lists of unknowns of their own | `PropagatorBuilder` |
+| Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, ephemeris, numerical, DSST | the propagators | one `Recipe` for each |
+| `GNSSPropagatorBuilder` | `gnss::Factory`, the propagator | the same |
+| `SBASPropagatorBuilder`, `GLONASSAnalyticalPropagatorBuilder`, `GLONASSNumericalPropagatorBuilder` | the propagators, made from plain data | their usual settings |
+| **4. Intervals between checks** (`propagation.events.intervals`) | | |
+| `PeriodBasedAdaptableInterval`, `ApsideDetectionAdaptableIntervalFactory`, `AdaptableInterval.of`, `getDatesDetectionInterval`, `ElevationDetectionAdaptableIntervalFactory` | `events::Interval` | unchanged |
+| `getMinGap`, `getSingleDateDetectionAdaptableInterval`, `getDatesDetectionConstantInterval`, the usual limits of the elevation | callers did it | functions of `Interval` |
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
