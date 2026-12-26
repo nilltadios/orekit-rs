@@ -1,6 +1,6 @@
 package org.orekit.rust;
 
-import java.lang.foreign.Arena;
+import java.lang.foreign.*;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.*;
@@ -42,6 +42,7 @@ public final class LambertCorrectionParity {
     /** What became of the transfers of one kind. */
     static final class Count {
         int cases, found, corrected, missed, stopped, failed, left, unknown, impulses, burns, bad;
+        long after;
         long corrections;
         final List<String> first = new ArrayList<>();
 
@@ -55,7 +56,7 @@ public final class LambertCorrectionParity {
             failures += bad;
             first.stream().sorted().limit(3).forEach(System.out::println);
             System.out.printf("%-4s %s: %,d transfers with %,d impulses and %,d burns, %,d values: %,d found (%,d of them after corrections, %.1f each), %,d not, %,d stopped by an event, %,d failed in both, %,d left out, %,d of them without derivatives in the port; %,d differ%n", bad == 0 ? "PASS" : "FAIL",
-                name, cases, impulses, burns, 8L * cases, found, corrected, corrections / Math.max(1.0, corrected), missed, stopped, failed, left, unknown, bad);
+                name, cases, impulses, burns, 8L * cases + after, found, corrected, corrections / Math.max(1.0, corrected), missed, stopped, failed, left, unknown, bad);
         }
     }
 
@@ -233,7 +234,19 @@ public final class LambertCorrectionParity {
             } finally { StateChangeParity.CALM.set(false); }
             Corrected got = rust.correct(new Scene(ctx, EventParity.earth, null), List.of(watches), List.of(new Joining(from, pv.getPosition(), guess, mass, mu, to, target)), how).getFirst();
             synchronized (n) { n.impulses += impulses; }
-            n.add(want, got, stopped[0], "case " + i + ", " + length + " s, " + how + ", " + impulses + " impulses" + error);
+            String story = "case " + i + ", " + length + " s, " + how + ", " + impulses + " impulses" + error;
+            n.add(want, got, stopped[0], story);
+            if (want.failed() || got.failed()) return;
+            // both stay on the last orbit that was tried
+            MemorySegment out = arena.allocate(56, 8);
+            rust.states(ctx, RustTles.epochs(arena, List.of(to)), 1, out, 1);
+            StateChangeParity.CALM.set(watches.isEmpty());
+            double[] x = StateChangeParity.seen(p, to), y = out.toArray(ValueLayout.JAVA_DOUBLE);
+            StateChangeParity.CALM.set(false);
+            synchronized (n) {
+                n.after += 7;
+                if (!(Double.isNaN(x[0]) && Double.isNaN(y[0])) && !IntStream.range(0, 7).allMatch(k -> MathParity.same(x[k], y[k]))) { n.bad++; n.first.add(story + ", afterwards\n  java=" + Arrays.toString(x) + "\n  rust=" + Arrays.toString(y)); }
+            }
         }
     }
 
