@@ -56,6 +56,8 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Generation && $2 == *"g.values[k.."* ]] && cases="10000 6657"
   # each in one case of 800
   [[ $test == Generation && $2 =~ is_nan|next_up|ends.push ]] && cases=400
+  # one satellite of 500 meets a force at the end of a step that throws it out of its orbit
+  [[ $test == ForceParameters && $2 == *may_refuse* ]] && cases=500
   # these are fixed cases
   [[ $test == Generation && $3 == *dedup* ]] && cases="400 111"
   [[ $test == Generation && $2 == *first\[0\]* ]] && cases="400 9912"
@@ -5778,4 +5780,6 @@ try ParametersEstimation $m "value: d.reference, scale: d.scale" "value: d.value
 try ParametersEstimation $m "limits: d.limits(), start" "limits: Driver::FREE, start"
 try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
 try ParametersEstimation $m "d.set(d.value());" ""
+m=src/propagation/mod.rs
+try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some() }" "fn may_refuse(&self) -> bool { false }"
 exit $missed

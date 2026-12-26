@@ -66,10 +66,15 @@ public final class ParametersEstimationParity {
                 double delay = uniform(r, 1.5, 3);
                 var model = new EstimatedModel(new ModifiedSaastamoinenModel(DelayPartialsParity.weather(weather)), DelayPartialsParity.function(mapping, a, utc), delay);
                 ParameterDriver d = model.getParametersDrivers().getFirst();
-                if (r.nextInt(5) == 0) { d.setName(List.of("\ud835\udefc", "a", "total zenith delay 2").get(r.nextInt(3))); kinds.count("another name of a delay"); }
+                boolean named = r.nextInt(5) == 0;
+                if (named) { d.setName(List.of("\ud835\udefc", "a", "total zenith delay 2").get(r.nextInt(3))); kinds.count("another name of a delay"); }
                 d.setSelected(r.nextInt(3) > 0);
-                if (r.nextInt(3) == 0) { d.setMinValue(delay - 0.05 * r.nextDouble()); d.setMaxValue(delay + 0.05 * r.nextDouble()); }
-                var rust = new RustParameters.Delay(delay, List.of(Adjusted.of(0, d)));
+                boolean limited = r.nextInt(3) == 0;
+                if (limited) { d.setMinValue(delay - 0.05 * r.nextDouble()); d.setMaxValue(delay + 0.05 * r.nextDouble()); }
+                // otherwise it has its own limits on both sides
+                boolean changed = named || limited || d.isSelected();
+                if (!changed) kinds.count("a delay as it was made");
+                var rust = new RustParameters.Delay(delay, changed ? List.of(Adjusted.of(0, d)) : List.of());
                 parts.add(model);
                 models.add(new RustDelayModels.Troposphere(new RustDelayModels.Whole(RustTroposphere.Model.MODIFIED_SAASTAMOINEN, 0, new RustDelayModels.Constant(weather)), new RustDelayModels.Function(mapping, a, null)));
                 if (k == 0) { first = rust; spans = new TimeSpanEstimatedModel(model, utc); continue; }
@@ -140,7 +145,7 @@ public final class ParametersEstimationParity {
 
     static void run(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         var kinds = new ParametersParity.Kinds("one delay at zenith", "delays by spans of time", "another name of a delay", "several delays to be found", "a delay that is known", "a force at one of its limits", "a delay at one of its limits",
-            "drag by spans of time", "coefficients along time", "empirical by spans of time", "a name of several forces to be found", "parameters of forces that are known", "nothing of the forces to be found", "a first value outside the limits",
+            "drag by spans of time", "coefficients along time", "empirical by spans of time", "a name of several forces to be found", "parameters of forces that are known", "nothing of the forces to be found", "a first value outside the limits", "a delay as it was made",
             "with the change of the density by formulas", "with other values once joined", "backwards");
         Counts counts = new Counts();
         long[] seeds = Seeds.random(91).longs(cases).toArray();
@@ -169,7 +174,9 @@ public final class ParametersEstimationParity {
         move(real.selected(), moved);
 
         // measurements of the true orbit
-        AttitudeProvider law = law(Seeds.random(turned));
+        AttitudeProvider drawn = law(Seeds.random(turned));
+        boolean[] still = {false};
+        AttitudeProvider law = new ForceParametersParity.Calm(drawn, () -> still[0] = true);
         var p = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), (Frame) null, null, real.java.toArray(ForceModel[]::new));
         p.setAttitudeProvider(law);
         p.setInitialState(new SpacecraftState(truth, law.getAttitude(truth, start, GCRF)).withMass(500));
@@ -201,7 +208,7 @@ public final class ParametersEstimationParity {
         var settings = new RustPropagation.Settings(null, planets, Set.of(), false, rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
         Forces known = Forces.draw(seed, around, new ParametersParity.Kinds());
         Delays air = Delays.draw(other, around, new ParametersParity.Kinds());
-        More more = More.of(RustManeuvers.Law.of(law), known.rust);
+        More more = More.of(RustManeuvers.Law.of(drawn), known.rust);
         var alone = RustForces.describe(ctx, settings, more);
         var described = RustForces.describe(ctx, settings, more.joined());
         boolean ranges = seen.stream().anyMatch(s -> s.plan.kind() != null);
@@ -248,7 +255,7 @@ public final class ParametersEstimationParity {
             Forces fresh = Forces.draw(seed, around, new ParametersParity.Kinds());
             Delays delay = Delays.draw(other, around, new ParametersParity.Kinds());
             var w = new EstimationParity.World(earth, points, List.of());
-            var builder = builder(guess, scale, tolerance, law(Seeds.random(turned)), fresh.java);
+            var builder = builder(guess, scale, tolerance, new ForceParametersParity.Calm(law(Seeds.random(turned)), () -> still[0] = true), fresh.java);
             List<ObservedMeasurement<?>> measurements = seen.stream().<ObservedMeasurement<?>>map(s -> s.java(w, start, delay.java)).toList();
             if (way == 0) java[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
             else {
@@ -282,6 +289,7 @@ public final class ParametersEstimationParity {
         own.count("backwards", length < 0);
         String what = "     case " + i + ", " + known.java.stream().map(f -> f.getClass().getSimpleName()).toList() + " " + names + " " + delays + ": ";
         synchronized (counts) {
+            own.count("where Orekit finds no rate of the attitude (F75)", still[0]);
             kinds.add(own);
             counts.cases++;
             counts.parameters += names.size() + delays.size();

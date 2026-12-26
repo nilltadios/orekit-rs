@@ -163,6 +163,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
+    fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn shows_end(&self) -> bool { self.shows_end }
 }
 
