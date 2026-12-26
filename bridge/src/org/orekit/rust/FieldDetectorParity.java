@@ -366,7 +366,7 @@ public final class FieldDetectorParity {
             case 13 -> f[0] = c.uniform(-0.5, 0.5);
             case 14 -> { for (int k = 0; k < 4; k++) { f[2 * k] = 0.2 + 1.5 * k + c.uniform(0, 1); f[2 * k + 1] = c.uniform(-0.4, 0.4); } }
             case 16 -> { who[0] = r.nextInt(2); b[0] = c.uniform(-0.3, 0.1); }
-            case 17 -> { who[0] = r.nextInt(3) == 0 ? 1 : 0; who[1] = r.nextInt(2); f[0] = who[0] == 0 ? SUN : 1.7374e6; b[0] = r.nextInt(3) == 0 ? 0 : c.uniform(-0.05, 0.05); }
+            case 17 -> { who[0] = r.nextInt(3) == 0 ? 1 : 0; who[1] = r.nextInt(2); f[0] = who[0] == 0 ? SUN : 1.7374e6; b[0] = r.nextInt(3) == 0 ? 0 : c.uniform(-0.05, 0.05); if (r.nextInt(5) == 0) f[0] = 1e12; /* a light around the satellite */ }
             case 18 -> { who[0] = r.nextInt(2); b[0] = EARTH * c.uniform(0.9, 1.1); }
             case 19 -> { who[0] = someone(true); b[0] = c.uniform(-1, 1); }
             case 20 -> { who[0] = someone(false); who[1] = 10 + any(stations).rust(); if (who[0] == who[1]) who[0] = 0; b[0] = c.uniform(0, 2); }
