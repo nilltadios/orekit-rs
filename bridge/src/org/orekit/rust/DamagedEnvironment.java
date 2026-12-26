@@ -657,6 +657,7 @@ final class DamagedEnvironment {
         purposely("a latitude beyond a pole", DamagedEnvironment::ocean, first("(lon/lat: +\\S+) +\\S+", "$1 " + pick(List.of("95.5", "-271", "90.0001"))), ocean);
         purposely("no site", () -> "", text -> text, ocean);
         purposely("a line with too few numbers, whose last ones are divided", DamagedEnvironment::ocean, some(l -> l.matches("[ .\\d-]+") && l.length() > 70, l -> l.replaceFirst(" +\\S+$", "")), ocean);
+        for (String last : List.of("1.5e12", "2E-03", "7e+12")) purposely("a line with too few numbers, whose last ones are divided", DamagedEnvironment::ocean, some(l -> l.matches("[ .\\d-]+") && l.length() > 70, l -> "  .1".repeat(9) + " " + last), ocean);
         for (String odd : List.of("1e999", "-1e400")) purposely("a number that is not finite", DamagedEnvironment::ocean, first("(lon/lat: +\\S+ +\\S+) +\\S+", "$1 " + odd), ocean);
         reportPurposes();
         GnssFilesParity.likeOrekit = false;
