@@ -77,6 +77,7 @@ have, and those functions stay as they are for whoever needs no more than states
   detectors see, also of the `ephemeris`. A `Provider` has a name and says if it waits for others (`waits` is Orekit's `yields`); `Computed` makes one from a function and the names that it needs. It is shared (`Arc`), since the ephemeris has it
   too, so it must be `Send + Sync`. `Provided::Change` is `AbstractStateModifier`. A propagator that integrates refuses that: in Orekit the forces would see the changed states, but the forces of the port work on
   the bare numbers of the integration and do not make a state for each stage. For the same reason `Provided::Numbers` are not computed at stages.
+  Nor does an integration ask its law for an attitude where nothing needs one, at stages and where a detector that looks elsewhere is evaluated inside a step: a law that has none exactly there ends the propagation in Orekit alone.
 - **Errors come back** as `Result<_, Error>`, an enum with the date where there is one; Orekit throws there. Handlers return a `Result` too, so that `?` works in them and ends the propagation. After an error a propagator can be used
   again: as in Orekit, its initial state is the one before the call unless the error came after a reset.
   A formula that gives something that is not a number is an error at once, where Orekit goes on and fails only when somebody asks for a position; so is a start at an infinite date, which Orekit's integrators walk towards.
