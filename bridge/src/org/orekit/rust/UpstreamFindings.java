@@ -5462,6 +5462,11 @@ public final class UpstreamFindings {
             String what;
             try { what = "ends after " + ephemeris.propagate(end.shiftedBy(0.5)).getDate().durationFrom(start) + " s"; } catch (IllegalStateException e) { what = "has not ended after 100,000 steps"; }
             System.out.println("F396 an ephemeris with a last step of " + before + " s, asked 0.5 s after its end, " + what);
+            var last = generator.getGeneratedEphemeris();
+            int[] told = {0};
+            last.addEventDetector(new DateDetector(end).withHandler((x, d, increasing) -> { told[0]++; return org.hipparchus.ode.events.Action.CONTINUE; }));
+            last.propagate(end);
+            System.out.println("F396 a date detector for the end of the same ephemeris is told " + told[0] + " times on the way there");
         }
         var burning = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
         burning.setInitialState(new SpacecraftState(orbit));
