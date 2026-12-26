@@ -101,8 +101,24 @@ terms of their step; a stored orbit has a first and a last date, refuses new sta
 What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type of its own from numbers, since a propagator is made from plain data; and propagators with derivatives are a second trait of the same form with a state of
 `T: Scalar`, as nothing here says that numbers are `f64` but `State` itself.
 
-Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
-give them), and several satellites side by side (`PropagatorsParallelizer`). The last needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
+### Matrices, numbers beside the motion, and the ephemerides that keep them
+
+What Orekit has, what the port has without the interface, and the plan of the work behind it. The order of the rows is that of the work.
+
+| Orekit | in the port before | behind the interface |
+| --- | --- | --- |
+| `AdditionalDerivativesProvider`, `CombinedDerivatives`: several of them, those that wait (`yields`), increments of the main rates | equations of the user for mean elements alone (`dsst::propagate_with_equations`) | planned: `Equations`, given with `integrate` |
+| what an event and a new state do to such numbers, which step handlers and detectors see | nothing | planned, the same |
+| `IntegratedEphemeris` with unmanaged and computed numbers | `Kept` | is there |
+| `IntegratedEphemeris` with integrated numbers and their rates | nothing | planned: `Kept` keeps them beside its steps |
+| `setupMatricesComputation`, `clearMatricesComputation`, `MatricesHarvester` | nothing | planned: `matrices` gives a `Harvester` |
+| `NumericalPropagationHarvester`, also without a central body | `propagation::partials` | planned, with the same equations |
+| `DSSTHarvester` | `dsst::propagate_with_partials` | planned, with the same equations |
+| `AbstractAnalyticalMatricesHarvester` (Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, GNSS) | `analytical::partials`, `analytical::flight::matrices`, `tle::partials`, `gnss::partials` | planned, with the same functions |
+| matrices from `IntegratedEphemeris`, `Ephemeris`, `AggregateBoundedPropagator` | nothing | planned: what Orekit gives or refuses there |
+| `Field...`, `PropagatorsParallelizer`, orbit determination | in part | left out |
+
+Not there yet either: several satellites side by side (`PropagatorsParallelizer`). That needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
 
 ## Checking
 
