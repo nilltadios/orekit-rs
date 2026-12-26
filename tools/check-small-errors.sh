@@ -6825,10 +6825,12 @@ try AllParameters $m "Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * 
 try AllParameters $m "self.flow[k] += 1.0;" "self.flow[k] -= 1.0;"
 m=src/propagation/partials/mod.rs
 try AllParameters $m "if timed(parameters) {" "if false {"
-try AllParameters $m "(flows || forces.more" "(false || forces.more"
 m=src/propagation/partials/whole.rs
 try AllParameters $m "matrix: first.as_flattened().to_vec(), columns: vec![0.0; 6 * count]" "matrix: first.as_flattened().to_vec(), columns: vec![1e-9; 6 * count]"
 CASES="300 orbits"
+# only orbit determination asks for the mass here
+m=src/propagation/partials/mod.rs
+try AllParameters $m "(flows || forces.more" "(false || forces.more"
 m=src/propagation/named.rs
 try AllParameters $m "central(base.mu).with(self.mu)); }
         if let Some((field, _)) = base.gravity" "central(own.gravity.unwrap_or(base.mu)).with(self.mu)); }
