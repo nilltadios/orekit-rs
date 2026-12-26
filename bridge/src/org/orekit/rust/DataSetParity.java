@@ -309,6 +309,13 @@ public final class DataSetParity {
         return all;
     }
 
+    /** Adds the dates of the records that are left of an ephemeris file, and where it should end. */
+    static void left(ByteBuffer ephemeris, List<double[]> whole, List<double[]> ends) {
+        List<double[]> left = records(ephemeris);
+        whole.addAll(left);
+        if (!left.isEmpty()) ends.add(new double[] {left.getLast()[1], ephemeris.getDouble(2660)});
+    }
+
     /** Whether a date is between two ephemeris files that Orekit reads together: there it goes on with the last record before, which gives places far outside the solar system (NEW-8). */
     static boolean between(Set1 set, AbsoluteDate date) {
         double day = day(date);
@@ -408,16 +415,30 @@ public final class DataSetParity {
             ByteBuffer ephemeris = name.matches("(lnx|unx|inpop|linux).*") ? unpacked(content) : null;
             if (ephemeris != null && size(ephemeris) > 10_000_000) { DataPlacesParity.saw("an ephemeris file left out, for whose records Orekit takes all memory"); continue; }
             int archive = r.nextInt(worse ? 4 : 12);
-            boolean there = archive < 2 && !archives.get(archive).add(name);
-            if (!there && ephemeris != null) { List<double[]> left = records(ephemeris); whole.addAll(left); if (!left.isEmpty()) ends.add(new double[] {left.getLast()[1], span(file.content)[1]}); }
-            if (archive < 2) { if (!there) packed.get(archive).add(f); } else {
+            if (archive < 2) { if (archives.get(archive).add(name)) packed.get(archive).add(f); } else {
+                if (ephemeris != null) left(ephemeris, whole, ends);
                 Path folder = at.resolve(r.nextInt(3) == 0 ? "sub.dir" : DataParity.pick(r, List.of(".", ".", "zerotide", "2008"))).normalize();
                 Files.createDirectories(folder);
                 Files.write(folder.resolve(name), content);
             }
         }
-        for (int k = 0; k < 2; k++) if (!packed.get(k).isEmpty()) try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(at.resolve(k == 0 ? "a.zip" : "z.zip")))) {
-            for (Known f : packed.get(k)) { zip.putNextEntry(new java.util.zip.ZipEntry(f.name)); zip.write(f.content); zip.closeEntry(); }
+        for (int k = 0; k < 2; k++) if (!packed.get(k).isEmpty()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (var zip = new java.util.zip.ZipOutputStream(out)) { for (Known f : packed.get(k)) { zip.putNextEntry(new java.util.zip.ZipEntry(f.name)); zip.write(f.content); zip.closeEntry(); } }
+            byte[] archive = out.toByteArray();
+            // what Java hands on of compressed files in it would depend on its buffers
+            if (worse && x.nextInt(3) == 0 && packed.get(k).stream().noneMatch(f -> f.name.endsWith(".gz"))) { archive = Arrays.copyOf(archive, x.nextInt(archive.length / 3, archive.length)); DataPlacesParity.saw("an archive with data that is cut off"); }
+            Files.write(at.resolve(k == 0 ? "a.zip" : "z.zip"), archive);
+            byte[] one = new byte[1];
+            try (var zip = new java.util.zip.ZipInputStream(new ByteArrayInputStream(archive))) {
+                for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) if (entry.getName().matches("(lnx|unx|inpop|linux).*")) {
+                    ByteArrayOutputStream content = new ByteArrayOutputStream();
+                    IOException end = null;
+                    try { while (zip.read(one) > 0) content.write(one); } catch (IOException e) { end = e; }
+                    left(unpacked(content.toByteArray()), whole, ends);
+                    if (end != null) throw end;
+                }
+            } catch (IOException e) { }
         }
         return new Folder(at, degree);
     }

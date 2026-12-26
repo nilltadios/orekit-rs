@@ -1,4 +1,5 @@
 //! The ephemerides of a folder: several files put together, also those of the INPOP series, as Orekit's `JPLEphemeridesLoader` does it.
+use crate::data::Ending;
 use super::{bad, just_after, piece_start, Body, Center, Ephemeris, Record, Track};
 use crate::reading::Reading;
 use crate::time::{Epoch, Scale, TimeOffset, JULIAN_DAY};
@@ -128,9 +129,9 @@ pub(crate) struct Files { constants: Option<Constants>, read: Vec<OneFile> }
 /// What was read of a file, with the first and the last date of its records, whose pieces hold for a number of days whatever the last date is; the dates from its header; and what is wrong behind these records, or with the whole file if there are none.
 struct OneFile { tracks: [Track; 11], records: Vec<[Epoch; 2]>, days: f64, dates: [Epoch; 2], fault: Option<Fault>, at: At }
 
-/// Where a file is: its place by the number, and the archive.
+/// Where a file is: its place by the number, and the archive (the outer one, if there is another in it).
 #[derive(Clone, Default)]
-pub(crate) struct At { pub(crate) place: usize, pub(crate) archive: Option<String> }
+pub(crate) struct At { pub(crate) place: usize, pub(crate) archive: Option<String>, pub(crate) ending: Ending }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fault {
@@ -176,6 +177,20 @@ impl Files {
         self.read.push(file);
         Ok(())
     }
+
+    /// Notes which archives end too early behind the files with ephemerides in them.
+    pub(crate) fn end_archives(&mut self, archives: &[String]) {
+        for path in archives {
+            let outer = path.split_once("!/").map_or(path.as_str(), |p| p.0);
+            if let Some(last) = self.read.iter_mut().rfind(|f| f.at.archive.as_deref() == Some(outer)) && last.at.ending == Ending::Fine { last.at.ending = Ending::Cut("the archive ends too early".into()); }
+        }
+    }
+
+    /// Whether there is a header, which is where Orekit takes the constants from.
+    pub(crate) fn check_header(bytes: &[u8]) -> Outcome<()> { Header::new(bytes).map(|_| ()) }
+
+    /// Whether what is there ends within the header.
+    pub(crate) fn is_cut(bytes: &[u8]) -> bool { Header::is_cut(bytes) }
 
     /// The same like Orekit, which has the records before one that is wrong, also those before the place from which on a file is `damaged`. The
     /// answer is whether Orekit can use the file for some dates, and the reason if there is not all.
@@ -239,16 +254,14 @@ impl Files {
         for (place, fine) in places.iter().enumerate() {
             let (mut good, mut left, mut ends): (Vec<&At>, Vec<&At>, bool) = (Vec::new(), Vec::new(), !fine);
             for (file, read) in self.read.iter().zip(&mut read).filter(|f| f.0.at.place == place) {
-                if first < start && last > end { break; }
+                let enough = first < start && last > end;
                 if left.iter().any(|at| at.archive == file.at.archive) { continue; }
-                *read = true;
-                for piece in file.pieces(body, date) { (first, last) = (first.min(piece), last.max(piece)); }
-                match file.fault_at(date) {
-                    None => good.push(&file.at),
-                    Some(Fault::File) => {}
-                    Some(Fault::Place) if file.at.archive.is_some() => left.push(&file.at),
-                    Some(Fault::Place) => { ends = true; break; }
-                }
+                if !enough { *read = true; for piece in file.pieces(body, date) { (first, last) = (first.min(piece), last.max(piece)); } }
+                let fault = file.fault_at(date).filter(|_| !enough);
+                // the end of an archive is an error also if nothing is read any more
+                let place = match file.at.ending { Ending::Fine => fault == Some(Fault::Place), Ending::Cut(_) => true, Ending::Next(_) => fault != Some(Fault::File) };
+                if place && file.at.archive.is_none() { ends = true; break; }
+                if place { left.push(&file.at); } else if fault.is_none() && !enough { good.push(&file.at); }
             }
             if !ends && good.iter().any(|at| left.iter().all(|l| l.archive != at.archive)) { return Some(read).filter(|_| first < last); }
         }
@@ -257,7 +270,7 @@ impl Files {
 
     /// Leaves the records that Orekit gives if it is asked for the right dates before: it keeps those that it has read around a date, if that succeeds.
     fn without_errors(&mut self, places: &[bool]) {
-        if places.iter().all(|&fine| fine) && self.read.iter().all(|f| f.fault.is_none()) {
+        if places.iter().all(|&fine| fine) && self.read.iter().all(|f| f.fault.is_none() && f.at.ending == Ending::Fine) {
             let first = self.read.iter().map(|f| f.at.place).min();
             return self.read.retain(|f| Some(f.at.place) == first);
         }

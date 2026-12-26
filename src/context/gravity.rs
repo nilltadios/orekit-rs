@@ -54,7 +54,7 @@ impl GravityFields {
                         let read = GravityFile::read_raw(reader.format, &file.content, most, orders, reader.missing, how);
                         // for a line of such a file Orekit has an exception of the kind that keeps it from reading the other files of a folder
                         let breaks = reader.format == GravityFormat::Grgs && read.as_ref().is_err_and(|why| why.starts_with("cannot read line"));
-                        let mut field = Stop::of(read, how, file.damage.as_deref()).map_err(|e| match e { Stop::File(why) if breaks => Stop::Place(why), e => e })?;
+                        let mut field = file.closed(read, how).map_err(|e| match e { Stop::File(why) if breaks => Stop::Place(why), e => e })?;
                         if matches!(reader.format, GravityFormat::Egm | GravityFormat::EgmWgs84) { field.tides = TideSystem::of_egm(&file.path); }
                         **kept.borrow_mut() = Some(field);
                         Ok(())
@@ -99,7 +99,7 @@ impl TideReader {
                 let read = match &heights { None => Waves::read_coefficients(&file.text(), degree, order), Some((load, amplitudes)) => Waves::read_heights(&file.text(), degree, order, *load, amplitudes) };
                 // nothing is wrong with a file that is only too small
                 if how.is_strict() && file.damage.is_none() && matches!(read, Err(NoWaves::Short(_))) { return Err(Stop::Unfit); }
-                **kept.borrow_mut() = Some(Arc::new(Stop::of(read.map_err(String::from), how, file.damage.as_deref())?));
+                **kept.borrow_mut() = Some(Arc::new(file.closed(read.map_err(String::from), how)?));
                 Ok(())
             }, |_, ()| !fits(*kept.borrow())).map_err(Stop::why)?;
         }
@@ -112,7 +112,7 @@ fn amplitudes(data: &Data, how: &mut Reading) -> Outcome<HashMap<i32, f64>> {
     let mut all = HashMap::new();
     data.each(names::tide_amplitudes, how, |file, how| {
         let read = Some(read_amplitudes(&file.text())).filter(|a| !a.is_empty()).ok_or_else(|| "there are no amplitudes of ocean tides".into());
-        Stop::of(read, how, file.damage.as_deref())
+        file.closed(read, how)
     }, |_, found| { all = found; false }).map_err(Stop::why)?;
     Ok(all)
 }

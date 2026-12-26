@@ -33,7 +33,7 @@ impl SpaceWeather {
     /// a strict reading takes the end of the file for them.
     pub fn read(text: &str, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
         let mut days = Days::default();
-        days.add(text, utc, how)?;
+        days.add(text, true, utc, how)?;
         days.finish(how)
     }
 
@@ -76,13 +76,14 @@ impl SpaceWeather {
 }
 
 impl Days {
-    /// Adds a file.
-    pub(crate) fn add(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+    /// Adds a file. If it is not `whole`, its days count, but not the first and last date.
+    pub(crate) fn add(&mut self, text: &str, whole: bool, utc: &Utc, how: &mut Reading) -> Result<(), String> {
         let read = self.read(text, utc, how);
         // the first of several lines for a date counts
         self.days.sort_by_key(|d| d.date);
         self.days.dedup_by_key(|d| d.date);
         read?;
+        if !whole { return Ok(()); }
         let (Some(first), Some(last)) = (self.days.first(), self.days.last()) else { return Err("no space weather data".into()) };
         self.span = Some([first.date, last.date]);
         Ok(())

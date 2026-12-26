@@ -39,14 +39,20 @@ impl Bodies {
                         data.each(|name| named(name), how, |file, how| files.add(&file.content, how).map_err(Stop::File), |_, ()| true).map_err(Stop::why)?;
                         (Ok(()), Vec::new())
                     } else {
-                        let mut read = Ok(());
-                        let places = data.by_place(|name| named(name), how, |place, file, how| {
-                            let at = At { place, archive: file.path.rsplit_once("!/").map(|p| p.0.to_string()) };
+                        let (mut read, before) = (Ok(()), how.problems().len());
+                        let (places, dead) = data.by_place(|name| named(name), how, |place, file, how| {
+                            let at = At { place, archive: file.path.split_once("!/").map(|p| p.0.to_string()), ending: file.ending.clone() };
                             let (used, why) = files.add_like_orekit(file.records(), at, file.damage.is_some(), how);
                             let why = why.as_ref().or(file.damage.as_ref()).map(|why| format!("{}: {why}", file.path));
                             if let Some(why) = why { _ = how.note(0, why.clone()); read = Err(why); }
                             used
                         });
+                        files.end_archives(&dead);
+                        // Orekit looks for the constants first and is content with one file, but what is damaged behind that is an error, and then it does not look into another place
+                        if how.problems().len() > before {
+                            let constants = data.each(|name| named(name), how, |file, _| Files::check_header(file.records()).map_err(|why| if file.damage.is_some() && Files::is_cut(file.records()) { Stop::Place(why) } else { Stop::File(why) }), |_, ()| false);
+                            if let Err(why) = constants { last = Some(why.why()); continue; }
+                        }
                         (read, places)
                     };
                     // Orekit takes constants also from a file that it cannot use otherwise

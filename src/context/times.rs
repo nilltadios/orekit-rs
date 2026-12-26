@@ -37,7 +37,7 @@ fn read(data: &Data, kinds: &[(LeapSeconds, Named)], how: &mut Reading) -> Outco
     for (kind, named) in kinds {
         let read = match kind { LeapSeconds::Usno => Utc::read_tai_utc_dat, LeapSeconds::Iers => Utc::read_history, LeapSeconds::Agi => Utc::read_agi };
         let mut found = None;
-        data.each(|name| named(name), how, |file, how| Stop::of(read(&file.text(), how), how, file.damage.as_deref()), |_, utc| { found = Some(utc); false }).map_err(Stop::why)?;
+        data.each(|name| named(name), how, |file, how| file.closed(read(&file.text(), how), how), |_, utc| { found = Some(utc); false }).map_err(Stop::why)?;
         if let Some(utc) = found { return Ok(utc); }
     }
     Err("there is no file with leap seconds".into())

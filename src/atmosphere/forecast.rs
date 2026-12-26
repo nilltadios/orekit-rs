@@ -51,15 +51,15 @@ impl Forecast {
     ///
     /// As in Orekit, the lines before the wrong one are kept: they fill gaps between the months of the good files.
     pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
-        let read = self.collect(text, utc);
+        let read = self.collect(text, true, utc);
         self.finish(utc);
         read
     }
 
-    /// The same without the averages, which [`Self::finish`] then makes once for many files.
-    pub(crate) fn collect(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
+    /// The same without the averages, which [`Self::finish`] then makes once for many files. The dates of a file that is not `whole` do not count, although its months do.
+    pub(crate) fn collect(&mut self, text: &str, whole: bool, utc: &Utc) -> Result<(), usize> {
         let read = self.read(text, utc);
-        if read.is_ok() { self.span = self.all(); }
+        if read.is_ok() && whole { self.span = self.all(); }
         read
     }
 

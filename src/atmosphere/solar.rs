@@ -29,12 +29,13 @@ const TOO_FAR: &str = "a day further away than in any file";
 fn at(utc: &Utc, date: Date, hour: i32) -> Epoch { Scale::Utc(utc).to_epoch(&DateTime { date, hour, minute: 0, second: TimeOffset::ZERO }) }
 
 impl Indexed {
-    /// Adds a file SOLFSMY.TXT.
-    pub(crate) fn add_fluxes(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+    /// Adds a file SOLFSMY.TXT. If it is not `whole`, its days count, but not the first and last date.
+    pub(crate) fn add_fluxes(&mut self, text: &str, whole: bool, utc: &Utc, how: &mut Reading) -> Result<(), String> {
         let read = self.read_fluxes(text, utc, how);
         self.fluxes.sort_by_key(|f| f.0.chronological());
         self.fluxes.dedup_by_key(|f| f.0);
         read?;
+        if !whole { return Ok(()); }
         let (Some(first), Some(last)) = (self.fluxes.first(), self.fluxes.last()) else { return Err("no solar indices".into()) };
         self.span = Some([first.0, last.0]);
         Ok(())
@@ -117,7 +118,7 @@ impl SolarIndices {
     /// Reads the two files strictly or like Orekit, which takes any day and numbers that are not finite, and does not look at the values of a second line for a date.
     pub fn read(solfsmy: &str, dtcfile: &str, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
         let mut all = Indexed::default();
-        all.add_fluxes(solfsmy, utc, how)?;
+        all.add_fluxes(solfsmy, true, utc, how)?;
         all.add_storms(dtcfile, utc, how)?;
         all.finish()
     }
