@@ -109,7 +109,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         if self.failed.is_some() { return [f64::NAN; N]; }
         let slope = self.inner.slope(t, y);
         // nothing begins where the forces fail at once
-        if !std::mem::replace(&mut self.begun, true) && !self.inner.is_lost() && !slope.iter().any(|x| x.is_nan()) {
+        if !std::mem::replace(&mut self.begun, true) && !slope.iter().any(|x| x.is_nan()) {
             let target = self.start.shifted(self.end);
             let begun = (self.show)(t, y, &slope, Turned::Whole).and_then(|first| {
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }

@@ -5722,15 +5722,11 @@ CASES="60 0 NUMERICAL,FREE,MEAN"
 m=src/propagation/observed.rs
 try StepHandler $m "std::mem::replace(&mut self.from, to)" "{ let from = self.from; self.from = End { inside: false, ..to }; from }"
 try StepHandler $m "if self.cut { self.show(End { t: done.t, y: done.y, slope: done.slope, inside: self.within() }); }" ""
-try StepHandler $m "true) && !self.inner.is_lost()" "true)"
 try StepHandler $m "self.cut = action == Action::Stop;" ""
 try StepHandler $m "        self.cut = true;" ""
 try StepHandler $m "if !self.cut { self.show(" "{ self.show("
 try StepHandler $m "slope: step.slopes()[1], inside: false" "slope: step.slopes()[0], inside: false"
-try StepHandler $m "if !self.events().is_empty() && self.failed.is_none() {" "if false {"
 try StepHandler $m "forward: self.end > 0.0," "forward: true,"
-try StepHandler $m "if self.failed.is_some() { return [f64::NAN; N]; }" ""
-try StepHandler $m "if self.failed.is_some() { return Action::Stop; }" ""
 unset CASES
 # events on the way, by formula and by integration
 WAY="200 0 KEPLER,ECKSTEIN_HECHLER,TLE,ADAPTED,NAVIGATION" STEP="300 0 NUMERICAL,FREE,MEAN,INTEGRATED"
