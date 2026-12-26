@@ -33,7 +33,7 @@ import org.orekit.utils.*;
 /**
  * Compares the one interface of all propagators with Orekit's, bit for bit: the same calls one after the other on both sides, as propagations from anywhere to anywhere, new initial states, other laws, positions
  * in other frames, and what the last propagation leaves. Every number of every state is compared, and which calls fail.
- * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, from 30 on numerical ones begin low in the atmosphere), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
+ * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, from 30 on numerical ones begin low in the atmosphere, from 40 on the sizes of impulses at events are found from the state), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
  */
 public final class PropagatorParity {
     static final double MU = AnalyticalParity.MU, RADIUS = AnalyticalParity.RADIUS;
@@ -793,8 +793,9 @@ public final class PropagatorParity {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         odd = series >= 10;
-        low = series >= 30;
-        kept = series >= 20;
+        low = series >= 30 && series < 40;
+        kept = series >= 20 && series < 40;
+        AimParity.on = series >= 40;
         ForceParity.compare((ctx, few, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
             GnssParity.itrf = itrf;

@@ -26,6 +26,72 @@ public final class LambertParity {
             t.shiftedBy(at(p, i + 6)), new Vector3D(at(p, i + 3), at(p, i + 4), at(p, i + 5)), null));
     }
 
+    static final class Count {
+        long problems, solutions, few, lost, jacobians, noJacobian, values, bad;
+        final Map<Object, Long> kinds = new TreeMap<>(Comparator.comparing(Object::toString));
+        String first;
+        void differ(String text) { if (bad++ == 0) first = text; }
+    }
+
+    static boolean same(double[] a, double[] b) { return IntStream.range(0, a.length).allMatch(i -> MathParity.same(a[i], b[i])); }
+
+    /** Any settings and numbers of revolutions, with the kinds of solutions, why there are none, and the derivatives of the velocities. */
+    static long solver(int n, MemorySegment p) {
+        Count c = new Count();
+        IntStream.range(0, n).parallel().forEach(i -> {
+            SplittableRandom r = Seeds.random(1_000_003L * i + 17);
+            long k = 7L * i;
+            Vector3D[] ends = {new Vector3D(at(p, k), at(p, k + 1), at(p, k + 2)), new Vector3D(at(p, k + 3), at(p, k + 4), at(p, k + 5))};
+            double time = at(p, k + 6), mu = r.nextInt(4) == 0 ? 4.9028e12 : MU;
+            boolean posigrade = r.nextBoolean();
+            // exactly a parabola, or the path with the least energy
+            if (i % 4 == 1) {
+                double a = ends[0].getNorm2(), b = ends[1].getNorm2(), d = ends[1].subtract(ends[0]).getNorm2(), s = (a + b + d) / 2, sigma = Math.sqrt(1 - Math.min(1, d / s));
+                if (ends[0].crossProduct(ends[1]).getZ() < 0 == posigrade) sigma = -sigma;
+                time = (r.nextBoolean() ? 2.0 / 3 * (1 - sigma * sigma * sigma) : Math.acos(sigma) + sigma * Math.sqrt(1 - sigma * sigma)) / Math.sqrt(2 * mu / (s * s * s)) * (r.nextInt(5) == 0 ? -1 : 1);
+            }
+            var search = r.nextInt(3) == 0 ? new HouseholderParameters(2000, 1e-5, 1e-7) : new HouseholderParameters(r.nextInt(4) == 0 ? r.nextInt(5) : 50 + r.nextInt(100), Math.pow(10, -2 - 10 * r.nextDouble()), Math.pow(10, -2 - 10 * r.nextDouble()));
+            int turns = r.nextInt(4) - 1;
+            AbsoluteDate t = AbsoluteDate.J2000_EPOCH;
+            var conditions = new LambertBoundaryConditions(t, ends[0], t.shiftedBy(time), ends[1], null);
+            var solver = new LambertSolver(mu, search);
+            List<LambertSolution> want = null;
+            int most = -1;
+            try { want = turns < 0 ? solver.solve(posigrade, conditions) : solver.solve(posigrade, turns, conditions); }
+            catch (OrekitException e) { if (e.getSpecifier() == org.orekit.errors.OrekitMessages.LAMBERT_INVALID_NUMBER_OF_REVOLUTIONS) most = (int) e.getParts()[1]; }
+            catch (MathRuntimeException e) { }
+            var got = RustLambert.solve(mu, search, posigrade, ends, time, turns);
+            String about = "case " + i + ", " + time + " s, " + turns + " revolutions";
+            synchronized (c) {
+                c.problems++;
+                if (want == null) { if (most >= 0) c.few++; else c.lost++; }
+                if ((want == null) != (got.found() == null) || most != got.most() || want != null && want.size() != got.found().size()) { c.differ(about + ": " + want + " and " + got); return; }
+            }
+            if (want == null) return;
+            for (int j = 0; j < want.size(); j++) {
+                LambertSolution a = want.get(j);
+                var b = got.found().get(j);
+                var v = a.getBoundaryVelocities();
+                boolean fine = a.getNRev() == b.revolutions() && a.getPathType() == b.path() && a.getOrbitType() == b.orbit() && a.getPosigrade() == posigrade
+                    && same(v.getInitialVelocity().toArray(), b.velocities()[0].toArray()) && same(v.getTerminalVelocity().toArray(), b.velocities()[1].toArray());
+                double[] x = null;
+                try { x = Arrays.stream(solver.computeJacobian(conditions, v).getData()).flatMapToDouble(Arrays::stream).toArray(); } catch (OrekitException | MathRuntimeException e) { }
+                double[] y = RustLambert.jacobian(mu, ends[0], v.getInitialVelocity(), t.shiftedBy(time).durationFrom(t));
+                synchronized (c) {
+                    c.solutions++; c.values += 6;
+                    c.kinds.merge((a.getNRev() > 0 ? "revolutions, " : "direct, ") + a.getOrbitType() + " " + a.getPathType() + (time < 0 ? " backward" : ""), 1L, Long::sum);
+                    if (!fine) c.differ(about + ": " + a + " and " + b);
+                    if (x == null) c.noJacobian++; else { c.jacobians++; c.values += 48; }
+                    if ((x == null) != (y == null) || x != null && !same(x, y)) c.differ(about + ": derivatives " + Arrays.toString(x) + " and " + Arrays.toString(y));
+                }
+            }
+        });
+        System.out.printf("%s any settings: %,d problems, %,d solutions, none for %,d since they allow fewer revolutions and for %,d since a search fails; %,d matrices of derivatives, %,d refused; %,d values; %,d differ%n%s",
+            c.bad == 0 ? "PASS" : "FAIL", c.problems, c.solutions, c.few, c.lost, c.jacobians, c.noJacobian, c.values, c.bad, c.bad == 0 ? "" : "  first: " + c.first + "\n");
+        System.out.println("INFO " + c.kinds);
+        return c.bad;
+    }
+
     public static void main(String[] args) {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 200_000;
         SplittableRandom r = Seeds.random(5);
@@ -71,6 +137,7 @@ public final class LambertParity {
                 System.out.printf("%s %s: %,d problems, %,d solutions in Rust, %,d in Orekit, which gave up on %d problems; %,d values differ%n",
                     ok ? "PASS" : "FAIL", posigrade ? "posigrade" : "retrograde", n, found, bad[1], bad[2], bad[0]);
             }
+            failures += solver(n / 4, p);
             // all solutions up to 3 revolutions in Rust; Orekit returns every one, so use short transfers only
             int m = 0;
             for (int i = 0; i < n && m < 20_000; i++) if (i % 200 != 3 && i % 50 != 2 && Math.abs(at(p, 7L * i + 6)) < 5000) MemorySegment.copy(p, 56L * i, p, 56L * m++, 56);

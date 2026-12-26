@@ -343,11 +343,11 @@ public final class ControlParity {
                         corrector.setMaxIter(most);
                         var v = corrector.solve(java, guesses.get(i));
                         return v == null ? new Corrected(false, null, null, most) : new Corrected(false, v.getInitialVelocity(), v.getTerminalVelocity(), corrector.getCurrentIter());
-                    } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { return new Corrected(true, null, null, most); }
+                    } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { return Corrected.FAILED; }
                 }).toArray(Corrected[]::new);
                 var set = RustPropagation.Settings.of(gravity, mu, false, 4);
                 set = new RustPropagation.Settings(gravity, w.planets, Set.of(RustEphemeris.Body.MOON), false, null, 4, mu, set.radius(), set.flattening(), 0.001, 1000, false, 4).integrating(type, angle, false);
-                List<Corrected> got = RustControl.correct(w.ctx, set, jobs, targets, accuracy, org.hipparchus.util.Precision.EPSILON, most);
+                List<Corrected> got = RustControl.correct(w.ctx, set, jobs, targets, new RustControl.Correcting(accuracy, org.hipparchus.util.Precision.EPSILON, most));
                 for (int i = 0; i < n; i++) {
                     Corrected x = want[i], y = got.get(i);
                     if (x.failed()) refused++; else if (x.initial() == null) missed++; else turns += x.iterations();

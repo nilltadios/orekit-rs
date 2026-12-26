@@ -158,7 +158,7 @@ impl<const N: usize> Course<'_, N> {
 }
 
 /// Decomposition of a matrix with pivots, as Hipparchus' `LUDecomposition`.
-pub(super) struct Lu<const N: usize> { rows: [[f64; N]; N], pivot: [usize; N] }
+pub(crate) struct Lu<const N: usize> { rows: [[f64; N]; N], pivot: [usize; N] }
 
 impl<const N: usize> Lu<N> {
     /// `None` if it would have to divide by an element smaller than `threshold`.

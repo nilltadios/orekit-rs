@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F408
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F410
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -70,6 +70,7 @@ F228 is about regions on the ground: the port takes the cap around a region from
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it. F336 is about antennas of receivers: the port reads the file in the same way.
+F409 and F410 are about impulse planning: the port copies F409, and has no least-squares converter for impulses (F410).
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
@@ -1673,6 +1674,12 @@ of the field model that it returns ends in a `NullPointerException`. The constru
 **F408. The ionospheric correction of a one-way range has derivatives only if the clock of the sender has a parameter named like a bias.** `OneWayGNSSRangeModifierUtil.modify` asks for `getClockModel().getBiasDriver()` without checking what the clock is. That
 looks for a parameter whose name contains `-clock-bias`, and throws if there is none, as for constant and sampled clocks, or more than one, as for sums, though its comment promises null. So a `OneWayGNSSRange` with an `OneWayGNSSRangeIonosphericDelayModifier`
 cannot be used in an orbit determination with such a clock, even if nothing of the clock is to be found. The derivative by the bias that it adds is always 0, as the delay does not depend on it.
+
+**F409. A Lambert transfer back in time ignores the number of turns.** `LambertSolver.solve(posigrade, nRevs, conditions)` hands a transfer whose end lies before its start to the version of `solve` without a number of turns. The caller gets the solutions for all
+numbers of turns, and too large a number, which is an error forward in time, is none backward.
+
+**F410. An impulse for a mean semi-major axis cannot use the least-squares converter.** `MeanSmaChangeImpulseProvider` takes any `OsculatingToMeanConverter` and always converts an orbit with derivatives, which `LeastSquaresConverter` answers with an
+`UnsupportedOperationException` without a message. The provider can be built with it, and fails at the first impulse. With `FixedPointConverter` the same impulse is found.
 
 ## Wasted work (seen in the source, not timed separately)
 

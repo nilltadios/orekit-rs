@@ -176,6 +176,21 @@ impl<'a> Averaged<'a> {
         }
         Some(all)
     }
+
+    /// Osculating equinoctial elements with the mean longitude argument for mean ones with the true longitude argument, by the zonal terms alone. `None` if one of the two is not an ellipse.
+    pub(crate) fn osculating_by_zonal<T: Term + smooth::Settling>(&mut self, date: Epoch, [a, ex, ey, hx, hy, true_]: [T; 6]) -> Option<[T; 6]> {
+        let to = |kind| smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, kind);
+        let longitudes = [to(Anomaly::Mean)?, to(Anomaly::Eccentric)?, true_];
+        let mut all = [a, ex, ey, hx, hy, longitudes[0]];
+        let [a, k, h, q, p, l] = all.map(T::value);
+        if !self.restart(date, &[a, k, h, q, p, l, 0.0], true) { return None; }
+        let x = Auxiliary { e: (ex.square() + ey.square()).sqrt(), ..Auxiliary::new(all) };
+        let zonal = self.zonal.as_mut()?;
+        let terms = zonal.short_period(date, &x, <T as crate::math::gradient::Real>::constant(self.central.unwrap_or(zonal.field.mu)), Vector3::PLUS_K);
+        let sum = Angle::True(2).total(longitudes, || T::ZERO, terms.len(), |i| terms[i]);
+        for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
+        (all[1].value() * all[1].value() + all[2].value() * all[2].value() < 1.0).then_some(all)
+    }
 }
 
 type Changing<'a> = Box<dyn Fn(Epoch, &State) -> Partials + 'a>;

@@ -1,84 +1,86 @@
 //! See [`crate::analytical::EcksteinHechler`].
 use super::moving::Moving;
-use super::{mean_elements, normalized, number, Circular, State, Timely};
+use super::{mean_elements, normalized, Circular, Equinoctial, State, Timely, Varying};
 use crate::analytical::{Rejected, Search, Zonal};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
-use crate::math::gradient::{Gradient, Triple};
+use crate::math::gradient::Triple;
 use crate::orbits::smooth::Settling;
 use crate::orbits::Anomaly;
 use std::f64::consts::PI;
 use std::ops::Mul;
 
-impl<const N: usize> Mul<Gradient<N>> for Timely<N> { type Output = Self; #[inline(always)] fn mul(self, b: Gradient<N>) -> Self { Self(self.0 * b) } }
+impl<T: Varying> Mul<T> for Timely<T> { type Output = Self; #[inline(always)] fn mul(self, b: T) -> Self { Self(self.0 * b) } }
 
 /// What the elements need of a number: with its time derivative, or without it, as long as only the values are of interest.
-trait Flow<const N: usize>: Timed + Mul<Gradient<N>, Output = Self> {
-    fn new(v: Gradient<N>, d: Gradient<N>) -> Self;
-    fn now(self) -> Gradient<N>;
-    fn shift(self, b: Gradient<N>) -> Self;
+trait Flow<T: Varying>: Timed + Mul<T, Output = Self> {
+    fn new(v: T, d: T) -> Self;
+    fn now(self) -> T;
+    fn shift(self, b: T) -> Self;
 }
 
-impl<const N: usize> Flow<N> for Moving<Gradient<N>> {
-    fn new(v: Gradient<N>, d: Gradient<N>) -> Self { Self { v, d } }
-    fn now(self) -> Gradient<N> { self.v }
-    fn shift(self, b: Gradient<N>) -> Self { Moving::shift(self, b) }
+impl<T: Varying> Flow<T> for Moving<T> {
+    fn new(v: T, d: T) -> Self { Self { v, d } }
+    fn now(self) -> T { self.v }
+    fn shift(self, b: T) -> Self { Moving::shift(self, b) }
 }
 
-impl<const N: usize> Flow<N> for Timely<N> {
-    fn new(v: Gradient<N>, _: Gradient<N>) -> Self { Self(v) }
-    fn now(self) -> Gradient<N> { self.0 }
-    fn shift(self, b: Gradient<N>) -> Self { Self(self.0 + b) }
+impl<T: Varying> Flow<T> for Timely<T> {
+    fn new(v: T, _: T) -> Self { Self(v) }
+    fn now(self) -> T { self.0 }
+    fn shift(self, b: T) -> Self { Self(self.0 + b) }
 }
 
 /// The names are those of the model for plain numbers.
-pub struct Model<const N: usize> {
-    mean: Circular<N>,
-    mean_latitude: Gradient<N>,
-    n: Gradient<N>,
-    perigee_rate: Gradient<N>,
-    node_rate: Gradient<N>,
-    latitude_rate: Gradient<N>,
-    eps1: Gradient<N>,
-    eps2: Gradient<N>,
-    kh: Gradient<N>,
-    kl: Gradient<N>,
-    a: [Gradient<N>; 9],
-    ex: [Gradient<N>; 5],
-    ey: [Gradient<N>; 5],
-    node: [Gradient<N>; 5],
-    i: [Gradient<N>; 5],
-    latitude: [Gradient<N>; 5],
+pub struct Model<T: Varying> {
+    mean: Circular<T>,
+    mean_latitude: T,
+    n: T,
+    perigee_rate: T,
+    node_rate: T,
+    latitude_rate: T,
+    eps1: T,
+    eps2: T,
+    kh: T,
+    kl: T,
+    a: [T; 9],
+    ex: [T; 5],
+    ey: [T; 5],
+    node: [T; 5],
+    i: [T; 5],
+    latitude: [T; 5],
 }
 
-impl<const N: usize> Model<N> {
+impl<T: Varying> Model<T> {
     /// The model whose osculating state at the start is this one.
-    pub fn from_osculating(start: State<N>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
+    pub fn from_osculating(start: State<T>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
         let orbit = Circular::from_state(start, mu)?;
-        let theory = |mean: &Circular<N>| {
-            let found = Self::from_mean(*mean, field, false)?.at_start();
-            if found.ex.v * found.ex.v + found.ey.v * found.ey.v >= 1.0 { return Err(Rejected::NotElliptic); }
-            found.equinoctial()
-        };
-        let mean = mean_elements(orbit, orbit.equinoctial()?, field.radius, search, theory, Circular::from_equinoctial)?;
+        let mean = mean_elements(orbit, orbit.equinoctial()?, field.radius, search, 1.0, |mean| Self::elements_for(*mean, field), Circular::from_equinoctial)?;
         Self::from_mean(mean, field, true)
     }
 
+    /// Osculating elements at the date of these mean ones.
+    pub fn elements_for(mean: Circular<T>, field: &Zonal) -> Result<Equinoctial<T>, Rejected> {
+        let found = Self::from_mean(mean, field, false)?.at_start();
+        if found.ex.value() * found.ex.value() + found.ey.value() * found.ey.value() >= 1.0 { return Err(Rejected::NotElliptic); }
+        found.equinoctial()
+    }
+
     /// Without what `moves` the orbit, it holds at the start only.
-    pub fn from_mean(mean: Circular<N>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
-        let one = Gradient::ONE;
+    pub fn from_mean(mean: Circular<T>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
+        let one = T::ONE;
         let Circular { a, ex, ey, i, .. } = mean;
-        let q = number(field.radius) / a;
+        let q = T::from(field.radius) / a;
         let mut ql = q;
         let [g2, g3, g4, g5, g6] = field.c.map(|c| { ql = ql * q; ql * c });
         let (s1, c1) = i.sin_cos();
         let s2 = s1 * s1;
         let s4 = s2 * s2;
         let s6 = s2 * s4;
-        if s2.v < 1.0e-10 { return Err(Rejected::AlmostEquatorial); }
-        if (s2.v - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Rejected::AlmostCriticalInclination); }
-        if (ex.square() + ey.square()).sqrt().v > 0.1 { return Err(Rejected::TooEccentric); }
-        let poly = |x: Gradient<N>, f: f64, c: f64| (x * f).plus(c);
+        if s2.value() < 1.0e-10 { return Err(Rejected::AlmostEquatorial); }
+        if (s2.value() - 4.0 / 5.0).abs() < 1.0e-3 { return Err(Rejected::AlmostCriticalInclination); }
+        if (ex.square() + ey.square()).sqrt().value() > 0.1 { return Err(Rejected::TooEccentric); }
+        let poly = |x: T, f: f64, c: f64| (x * f).plus(c);
 
         let rdpom = g2 * -0.75 * poly(s2, -5.0, 4.0);
         let q = s1 * 3.0 / (rdpom * 8.0);
@@ -87,16 +89,16 @@ impl<const N: usize> Model<N> {
         let secular = || {
             let rdpomp = g4 * 7.5 * (poly(s2, -31.0 / 8.0, 1.0) + s4 * (49.0 / 16.0))
                 - g6 * 13.125 * (one - s2 * 8.0 + s4 * (129.0 / 8.0) - s6 * (297.0 / 32.0));
-            let q = number(3.0) / (rdpom * 32.0);
+            let q = T::from(3.0) / (rdpom * 32.0);
             let eps1 = q * g4 * s2 * poly(s2, -35.0, 30.0) - q * 175.0 * g6 * s2 * (s2 * -3.0 + s4 * 2.0625).plus(1.0);
             let node_rate = c1 * (g2 * 1.50 - g2 * 2.25 * g2 * poly(s2, -19.0 / 6.0, 2.5) + g4 * 0.9375 * poly(s2, 7.0, -4.0)
                 + g6 * 3.28125 * (poly(s2, -9.0, 2.0) + s4 * 8.25));
             let latitude_rate = rdl + g2 * 2.25 * (g2 * (poly(s2, -263.0 / 12.0, 9.0) + s4 * (341.0 / 24.0)))
                 + g4 * (15.0 / 16.0) * (poly(s2, -31.0, 8.0) + s4 * 24.5)
                 + g6 * (105.0 / 32.0) * (poly(s2, 25.0, -10.0 / 3.0) - s4 * 48.75 + s6 * 27.5);
-            ((number(field.mu) / a).sqrt() / a, eps1, [rdpom + rdpomp, node_rate, latitude_rate])
+            ((T::from(field.mu) / a).sqrt() / a, eps1, [rdpom + rdpomp, node_rate, latitude_rate])
         };
-        let (n, eps1, [perigee_rate, node_rate, latitude_rate]) = if moves { secular() } else { (Gradient::ZERO, Gradient::ZERO, [Gradient::ZERO; 3]) };
+        let (n, eps1, [perigee_rate, node_rate, latitude_rate]) = if moves { secular() } else { (T::ZERO, T::ZERO, [T::ZERO; 3]) };
 
         // periodic terms
         let qq = g2 / rdl * -1.5;
@@ -105,7 +107,7 @@ impl<const N: usize> Model<N> {
         let qc = g6 * (105.0 / 16.0) * s2;
         let qd = g3 * -0.75 * s1;
         let qe = g5 * 3.75 * s1;
-        let kh = number(0.375) / rdpom;
+        let kh = T::from(0.375) / rdpom;
         let (third, fourth) = (qq * (7.0 / 12.0) * s2, qq * (17.0 / 8.0) * s2);
         let q = -(c1 * qq);
         let p = qq * 0.5 * s1 * c1;
@@ -134,25 +136,25 @@ impl<const N: usize> Model<N> {
     }
 
     /// Osculating elements at the start.
-    pub fn at_start(&self) -> Circular<N> {
-        let [a, ex, ey, i, node, latitude] = self.elements::<Timely<N>>(0.0).map(Flow::now);
+    pub fn at_start(&self) -> Circular<T> {
+        let [a, ex, ey, i, node, latitude] = self.elements::<Timely<T>>(0.0).map(Flow::now);
         Circular { a, ex, ey, i, node, latitude, kind: Anomaly::Mean }
     }
 
     /// Osculating a, ex, ey, i, node and mean latitude argument `dt` seconds after the start.
-    fn elements<T: Flow<N>>(&self, dt: f64) -> [T; 6] {
+    fn elements<X: Flow<T>>(&self, dt: f64) -> [X; 6] {
         let Self { ref mean, n, eps1, eps2, .. } = *self;
-        let one = Gradient::ONE;
-        let turn = T::new(number(dt), one) * n;
+        let one = T::ONE;
+        let turn = X::new(T::from(dt), one) * n;
         let (sx, cx) = (turn * self.perigee_rate).sin_cos();
         let x = cx * mean.ex + sx * (eps2 - (one - eps1) * mean.ey);
         let y = (sx * (eps1.plus(1.0) * mean.ex) + cx * (mean.ey - eps2)).shift(eps2);
-        let angle = |start: Gradient<N>, rate: Gradient<N>| T::new(normalized(start + rate * turn.now(), PI), rate * n);
+        let angle = |start: T, rate: T| X::new(normalized(start + rate * turn.now(), PI), rate * n);
         let node = angle(mean.node, self.node_rate);
         let latitude = angle(self.mean_latitude, self.latitude_rate);
 
         let (s1, c1) = latitude.sin_cos();
-        let next = |(s, c): (T, T)| (c * s1 + s * c1, c * c1 - s * s1);
+        let next = |(s, c): (X, X)| (c * s1 + s * c1, c * c1 - s * s1);
         let (s2, c2) = next((s1, c1));
         let (s3, c3) = next((s2, c2));
         let (s4, c4) = next((s3, c3));
@@ -162,7 +164,7 @@ impl<const N: usize> Model<N> {
         let ([xc1, xc2, xc3, xc4], [xs1, xs2, xs3, xs4]) = ([c1, c2, c3, c4].map(|c| x * c), [s1, s2, s3, s4].map(|s| x * s));
         let ([yc1, yc2, yc3, yc4], [ys1, ys2, ys3, ys4]) = ([c1, c2, c3, c4].map(|c| y * c), [s1, s2, s3, s4].map(|s| y * s));
         let sum3 = xc3 + ys3;
-        let sum = |x: [T; 5], k: [Gradient<N>; 5]| x[0] * k[0] + x[1] * k[1] + x[2] * k[2] + x[3] * k[3] + x[4] * k[4];
+        let sum = |x: [X; 5], k: [T; 5]| x[0] * k[0] + x[1] * k[1] + x[2] * k[2] + x[3] * k[3] + x[4] * k[4];
 
         let k = self.a;
         let a = xc1 * k[0] + ys1 * k[1] + s1 * k[2] + c2 * k[3] + sum3 * k[4] + s3 * k[5] + c4 * k[6] + s5 * k[7] + c6 * k[8];
@@ -177,8 +179,8 @@ impl<const N: usize> Model<N> {
     }
 
     /// Position and its time derivative `dt` seconds after the start.
-    pub fn state(&self, dt: f64) -> State<N> {
-        let [a, ex, ey, i, node, latitude] = self.elements::<Moving<Gradient<N>>>(dt);
+    pub fn state(&self, dt: f64) -> State<T> {
+        let [a, ex, ey, i, node, latitude] = self.elements::<Moving<T>>(dt);
         let ((so, co), (si, ci)) = (node.sin_cos(), i.sin_cos());
         let (s, c) = eccentric_sin_cos(latitude, ex, ey);
         let (ex2, ey2, exy) = (ex * ex, ey * ey, ex * ey);
@@ -192,9 +194,9 @@ impl<const N: usize> Model<N> {
 }
 
 /// Sine and cosine of the eccentric latitude argument.
-fn eccentric_sin_cos<const N: usize>(mean: Moving<Gradient<N>>, ex: Moving<Gradient<N>>, ey: Moving<Gradient<N>>) -> (Moving<Gradient<N>>, Moving<Gradient<N>>) {
-    let zero = Moving { v: Gradient::ZERO, d: Gradient::ZERO };
-    let (one, mut above) = (Moving { v: Gradient::ONE, ..zero }, zero);
+fn eccentric_sin_cos<T: Varying>(mean: Moving<T>, ex: Moving<T>, ey: Moving<T>) -> (Moving<T>, Moving<T>) {
+    let zero = Moving { v: T::ZERO, d: T::ZERO };
+    let (one, mut above) = (Moving { v: T::ONE, ..zero }, zero);
     let (mut s, mut c) = mean.sin_cos();
     for _ in 0..50 {
         let f2 = ex * s - ey * c;
@@ -204,7 +206,7 @@ fn eccentric_sin_cos<const N: usize>(mean: Moving<Gradient<N>>, ex: Moving<Gradi
         let shift = (f0 * f12).over(f1 * f12 - f0 * f2);
         above = above - shift;
         (s, c) = (mean + above).sin_cos();
-        if !(shift.v.v.abs() > 1.0e-12) { break; }
+        if !(shift.value().abs() > 1.0e-12) { break; }
     }
     (s, c)
 }

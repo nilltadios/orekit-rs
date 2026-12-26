@@ -87,8 +87,8 @@ public final class MeanEventsParity {
         for (int i = r.nextInt(12) == 0 || "none".equals(only) ? 0 : 1 + r.nextInt(3); i > 0; i--) {
             String kind;
             do kind = only != null ? only : r.nextInt(3) > 0 ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new World(r, seen, others, null, null, null, null, null), all); while (kind.equals("later or earlier"));
-            ties.add(ImpulseParity.tied(r, EventParity.gcrf, calm ? 4 : 6, seen, others, start.date(), job.end(), kind));
-            if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = ImpulseParity.tied(r, EventParity.gcrf, 4, seen, others, start.date(), job.end(), kind); ties.add(new Tied(a.kind(), a.asked(), b.effect(), b.how(), b.add(), b.mass(), b.isp(), b.cost(), b.law())); }
+            ties.add(ImpulseParity.tied(r, EventParity.gcrf, calm ? 4 : 6, seen, others, start.date(), job.end(), kind, seen.orbit()));
+            if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = ImpulseParity.tied(r, EventParity.gcrf, 4, seen, others, start.date(), job.end(), kind, seen.orbit()); ties.add(new Tied(a.kind(), a.asked(), b.effect(), b.how(), b.add(), b.mass(), b.isp(), b.cost(), b.law(), b.size())); }
         }
         boolean beside = r.nextInt(3) == 0, pushes = r.nextBoolean();
         double[] own = r.doubles(OWN).toArray();
@@ -157,6 +157,13 @@ public final class MeanEventsParity {
     }
 
     public static void main(String[] args) throws Exception {
+        long bad = run(args);
+        System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
+        System.exit(bad == 0 ? 0 : 1);
+    }
+
+    /** How many propagations differ. */
+    static long run(String... args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 150, only = EventParity.ONE;
         List<String> parts = new ArrayList<>(List.of(String.join(" ", args).replaceFirst("\\S+ ?", "").split(",")));
         String kind = parts.getLast().startsWith("kind=") ? parts.removeLast().substring(5) : null;
@@ -185,7 +192,6 @@ public final class MeanEventsParity {
             }
         }
         if (!compared) throw new IllegalArgumentException("no title is one of " + parts);
-        System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
-        System.exit(bad == 0 ? 0 : 1);
+        return bad;
     }
 }

@@ -324,7 +324,7 @@ impl Forces<'_> {
 }
 
 /// What was found on the way: times, values and their slopes.
-struct Leg { t: f64, y: Vec<f64>, slope: Vec<f64>, calls: u32, events: Vec<Occurrence>, seen: Vec<(usize, Vec<f64>, Vec<f64>)> }
+struct Leg { t: f64, y: Vec<f64>, slope: Vec<f64>, calls: u32, events: Vec<Occurrence>, changes: Vec<(Occurrence, State)>, seen: Vec<(usize, Vec<f64>, Vec<f64>)> }
 
 /// How many parameters can be followed, with the mass.
 pub(super) const MOST: usize = 65;
@@ -364,8 +364,9 @@ impl Plan {
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
         if whole.motion.lost() { return Err(Failure::Singular); }
-        let Outcome { t, y, slope, calls, events } = outcome?;
-        Ok(Leg { t, y: y[..self.size].to_vec(), slope: slope[..self.size].to_vec(), calls, events, seen })
+        let Outcome { t, y, slope, calls, events, changes } = outcome?;
+        let changes = changes.iter().map(|(e, y)| (*e, *orbit(y))).collect();
+        Ok(Leg { t, y: y[..self.size].to_vec(), slope: slope[..self.size].to_vec(), calls, events, changes, seen })
     }
 
     /// Derivatives of the integrated coordinates by the parameter with number `k`, which must be a date or duration, for the values at a time.
@@ -467,7 +468,7 @@ pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epo
     let derivatives = |t: f64, y: &[f64]| plan.derivatives(variables, forces.mu, given, (t, if t == span { end } else { start.shifted(t) }), forward, y).ok_or(Failure::Singular);
     for (i, y, _) in &leg.seen { output(*i, orbit(y), &derivatives(times[*i], y)?); }
     last(orbit(&leg.y), &derivatives(leg.t, &leg.y)?);
-    Ok(Outcome { t: leg.t, y: *orbit(&leg.y), slope: *orbit(&leg.slope), calls: leg.calls, events: leg.events })
+    Ok(Outcome { t: leg.t, y: *orbit(&leg.y), slope: *orbit(&leg.slope), calls: leg.calls, events: leg.events, changes: leg.changes })
 }
 
 #[cfg(test)]

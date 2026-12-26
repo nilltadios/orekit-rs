@@ -43,7 +43,7 @@ pub use course::{Equations, Watched};
 use osculating::{ChangingTerms, Terms};
 use push::{parameter, Pushed};
 use surface::{Place, Surface};
-use term::Term;
+pub(crate) use term::Term;
 
 /// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
 /// hy) and mean longitude argument (rad), in this order.

@@ -63,7 +63,7 @@ type G = Gradient<6>;
 /// Position and velocity.
 impl<'a> Theory<'a> {
     /// What DSST decides once for all evaluations is kept in `averaged`.
-    fn osculating(&self, mean: State<6>, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Option<State<6>> {
+    fn osculating(&self, mean: State<G>, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Option<State<G>> {
         let mean = Keplerian::from_state(mean, mu);
         if mean.a.v <= 0.0 { return None; }
         match self {
@@ -94,7 +94,7 @@ impl<'a> Theory<'a> {
 /// The components of the inclination vector; `None` for an inclination of half a turn.
 fn inclination(i: G, node: G) -> Option<[G; 2]> { ((i.v - PI).abs() >= 1.0e-10).then(|| inclination_vector(i, node)) }
 
-fn circular(k: &Keplerian<6>) -> Option<Circular<6>> {
+fn circular(k: &Keplerian<G>) -> Option<Circular<G>> {
     let [hx, hy] = inclination(k.i, k.node)?;
     let h = (hx.square() + hy.square()).sqrt();
     let node = hy.atan2(hx);
@@ -106,7 +106,7 @@ fn circular(k: &Keplerian<6>) -> Option<Circular<6>> {
 }
 
 /// Position and velocity for circular elements.
-fn place(orbit: &Circular<6>, mu: f64) -> Option<State<6>> {
+fn place(orbit: &Circular<G>, mu: f64) -> Option<State<G>> {
     let (sn, cn) = orbit.node.sin_cos();
     let (ex, ey) = (orbit.ex * cn - orbit.ey * sn, orbit.ey * cn + orbit.ex * sn);
     let [hx, hy] = inclination(orbit.i, orbit.node)?;

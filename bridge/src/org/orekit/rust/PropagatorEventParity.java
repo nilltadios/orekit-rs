@@ -67,23 +67,29 @@ public final class PropagatorEventParity {
             var inertial = s.frame.isPseudoInertial() ? s.frame : EventParity.gcrf;
             // a change that leaves most satellites on orbits
             double powers = r.nextInt(4) > 0 ? 4.5 : 6;
+            // sizes of impulses that are found from the state, for AimParity.on only
+            Orbit near = null;
+            if (AimParity.on) {
+                SpacecraftState at = s.p.getInitialState();
+                near = at.isOrbitDefined() ? at.getOrbit() : EventParity.satellite(new SplittableRandom(1), Motion.KEPLER, null, from).orbit();
+            }
             for (int n = 1 + r.nextInt(4); n > 0; n--) {
                 String kind = r.nextBoolean() ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new EventParity.World(r, seen, others, null, null, null, null, null), all);
                 if (!EventParity.common().contains(kind) || kind.equals("later or earlier") && !EventParity.shifts(seen.motion()) || !EventParity.allowed(seen, kind)) continue;
-                ties.add(ImpulseParity.tied(r, inertial, powers, seen, others, from, to, kind));
+                ties.add(ImpulseParity.tied(r, inertial, powers, seen, others, from, to, kind, near));
                 // two at one date: the same detector with another effect
-                if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date"); ties.add(new Tied(a.kind(), a.asked(), b.effect(), b.how(), b.add(), b.mass(), b.isp(), b.cost(), b.law())); }
+                if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date", near); ties.add(new Tied(a.kind(), a.asked(), b.effect(), b.how(), b.add(), b.mass(), b.isp(), b.cost(), b.law(), b.size())); }
                 // exactly at the start or at the end
                 if (r.nextInt(8) == 0) {
-                    Tied a = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date");
+                    Tied a = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date", near);
                     AbsoluteDate at = r.nextBoolean() ? from : to;
                     var w = a.asked().world();
                     Both b = new Both(h -> new SingleDateDetector(new org.orekit.propagation.events.functions.SingleDateEventFunction(at), w.s(), h), Measure.date(at));
-                    ties.add(new Tied("end", new Asked("end", w, b, a.asked().response()), a.effect(), a.how(), a.add(), a.mass(), a.isp(), a.cost(), a.law()));
+                    ties.add(new Tied("end", new Asked("end", w, b, a.asked().response()), a.effect(), a.how(), a.add(), a.mass(), a.isp(), a.cost(), a.law(), a.size()));
                 }
             }
             // laws that look at the Earth need a frame of its own, and Orekit's need one that is inertial
-            if (s.kind == Kind.FREE && s.f != 0 && s.f != 2) ties.replaceAll(t -> t.how() != 3 || t.law() == null || inertial == s.frame && t.law().rust().id() != 1 && t.law().rust().id() != 2 ? t : new Tied(t.kind(), t.asked(), RustFlights.Effect.impulse(t.add()[1], t.isp(), t.cost(), null), 3, t.add(), t.mass(), t.isp(), t.cost(), null));
+            if (s.kind == Kind.FREE && s.f != 0 && s.f != 2) ties.replaceAll(t -> t.how() != 3 || t.law() == null || inertial == s.frame && t.law().rust().id() != 1 && t.law().rust().id() != 2 ? t : new Tied(t.kind(), t.asked(), RustFlights.Effect.impulse(t.add()[1], t.isp(), t.cost(), null), 3, t.add(), t.mass(), t.isp(), t.cost(), null, ImpulseProvider.of(t.add()[1])));
             List<Boolean> own = ties.stream().map(t -> t.how() == 2 && r.nextBoolean()).toList();
             boolean keep = s.kind.integrates() && r.nextInt(3) == 0, steps = r.nextBoolean();
             kept = keep ? to : null;

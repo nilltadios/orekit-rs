@@ -25,8 +25,8 @@ const NONE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 #[derive(Clone, Copy)]
 pub struct ChaserIn { start: State, target: f64 }
 impl ChaserIn {
-    fn get(&self, id: i32) -> Chaser { Chaser { theory: theory(id), start: self.start, target: self.target } }
-    fn of(c: Chaser) -> Self { Self { start: c.start, target: c.target } }
+    pub(super) fn get(&self, id: i32) -> Chaser { Chaser { theory: theory(id), start: self.start, target: self.target } }
+    pub(super) fn of(c: Chaser) -> Self { Self { start: c.start, target: c.target } }
 }
 
 /// Describes a chaser that starts in the axes of the theory, or in the inertial frame of the target if `inertial` is 1. Returns 1 if the orbit of the target does not exist.

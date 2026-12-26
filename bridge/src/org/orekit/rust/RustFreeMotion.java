@@ -80,6 +80,7 @@ public final class RustFreeMotion {
     private static final BodyFrame GCRF = new BodyFrame(Center.EARTH, Axes.ICRF);
     private static final MethodHandle PROPAGATE = Native.bind("orekit_rs_free_propagate_limited",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle CORRECT = Native.bind("orekit_rs_free_correct", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle SHOOT = Native.bind("orekit_rs_free_shoot",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT));
 
@@ -127,6 +128,24 @@ public final class RustFreeMotion {
             double[][] sampled = new double[dates.size()][];
             for (int i = 0; i < sampled.length; i++) sampled[i] = Arrays.copyOfRange(a, width * i, width * (i + 1));
             return new Result(a[end], Arrays.copyOfRange(a, end + 1, end + 8), Arrays.copyOfRange(a, end + 8, a.length), sampled, events);
+        }
+    }
+
+    /**
+     * Corrects the velocity at the start of the job so that it leads to a position in the frame of the motion, as {@link RustControl#correct} does.
+     * @param scene as for {@link #propagate}, or null for no detectors
+     */
+    public static RustControl.Corrected correct(RustContext c, RustPropagation.Settings set, Motion motion, RustPropagation.Job job, Vector3D target, RustControl.Correcting how, RustEvents.Scene scene,
+            List<RustEvents.Detector> detectors) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment free = arena.allocate(Motion.SIZE, 8), row = arena.allocate(RustControl.Corrected.SIZE, 8), wanted = arena.allocateFrom(JAVA_DOUBLE, target.toArray()), manner = how.write(arena),
+                watcher = scene == null ? MemorySegment.NULL : RustEvents.watcher(arena, scene, detectors);
+            motion.write(arena, free);
+            int[] status = new int[1];
+            RustPropagation.run(set, List.of(job), List.of(), (s, n, all, m, epochs, unused, calls) -> { status[0] = (int) CORRECT.invokeExact(c.handle, s, free, all, wanted, manner, watcher, row); return 0; });
+            if (status[0] == -5) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
+            if (status[0] != 0) throw new IllegalArgumentException(status[0] == -6 ? "these detectors cannot be used here" : "unknown body or frame, or forces that do not fit the frame");
+            return RustControl.Corrected.read(row).getFirst();
         }
     }
 

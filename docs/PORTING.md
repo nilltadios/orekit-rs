@@ -484,6 +484,26 @@ What Orekit has in `time.clocks`, for the participants of `estimation.measuremen
 | `Phase`, `OneWayGNSSPhase`, `InterSatellitesPhase` with their driver | values and derivatives by a number | the same number from the name. Orekit combines phases of two frequencies only as numbers (`gnss::combination`), without parameters; one with the wavelength of the combination has an ambiguity like any other | done |
 | `AmbiguitySolver` | the solvers and acceptance tests that it uses (`gnss::ambiguity`) | fixes the parameters of an orbit determination by its covariance | done |
 
+## Impulse planning
+
+What Orekit has for the size of impulses, Lambert transfers and relative manoeuvres, and where it is here.
+
+| Orekit | Here |
+|---|---|
+| `forces.maneuvers.ImpulseProvider.of`, `ImpulseManeuver` | `control::Aim::Fixed` in `propagation::Impulse` and `events::Effect::Impulse` |
+| `control.heuristics`: `AbstractInPlaneImpulseProvider`, `OsculatingSmaChangeImpulseProvider`, `CircularizingImpulseProvider` | `control::Aim::SemiMajorAxis`, `Circular` |
+| `MeanSmaChangeImpulseProvider` with `FixedPointConverter` | `control::Aim::MeanSemiMajorAxis` for the theories of Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST |
+| `MeanSmaChangeImpulseProvider` with `LeastSquaresConverter` | nothing: Orekit's converter refuses orbits with derivatives, so that every such impulse fails (F410) |
+| `MeanSmaChangeImpulseProvider` with `DSSTTheory` | the same for `DSSTZonal` up to degree 6 with the axis of the frame; missing for other forces, which would tie every impulse to the data of those |
+| `LambertSolver.solve`, `LambertBoundaryConditions`, `LambertBoundaryVelocities`, `LambertSolution` | `lambert` |
+| `LambertSolver.computeJacobian` | `lambert::jacobian` |
+| `LambertDifferentialCorrector` | `control::Correction`, along numerical propagation, motion without a central body and analytical models |
+| `control.relative` with its subpackages, `propagation.relative` | `relative`, `relative::paths` |
+| `propagation.relative.maneuver` (`AbstractRelativeManeuver` and its classes) | `control::Aim::Chaser` for what starts it, `relative::Escort` for the chasers of a propagation |
+| `FieldAbstractInPlaneImpulseProvider`, `FieldSmaChangingImpulseProvider`, `FieldCircularizingImpulseProvider`, `FieldImpulseProvider` | `control::FieldAim`; Orekit has none for the mean semi-major axis |
+| `FieldImpulseManeuver` | `control::FieldImpulse`, for one state; its events need a propagator with derivatives |
+| `Field...` in `control.relative` and `propagation.relative` | `relative::field`, `relative::field_maneuver` |
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random

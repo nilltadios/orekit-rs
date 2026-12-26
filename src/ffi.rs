@@ -20,6 +20,7 @@ use crate::tle::{propagate_grid, Sgp4, Tle};
 use std::slice;
 use std::sync::Arc;
 
+mod aims;
 mod analytical;
 mod attitudes;
 mod bodies;
@@ -38,8 +39,10 @@ mod earth_models;
 mod elements;
 mod environment;
 mod ephemeris;
+mod escorts;
 mod estimation;
 mod events;
+mod field_aims;
 mod field_collision;
 mod field_coordinates;
 mod field_frames;
@@ -78,6 +81,7 @@ mod gnss_processing;
 mod ground;
 mod guidance;
 mod interpolation;
+mod lambert;
 mod parameters;
 mod partials;
 mod propagator;
@@ -97,7 +101,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 142;
+pub const ABI_VERSION: i32 = 143;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

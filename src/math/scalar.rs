@@ -99,7 +99,7 @@ pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Sel
     // sums of many products, for functions that are compiled for wider vectors
     #[inline(always)] fn product(self, b: Self) -> Self { self * b }
     /// This number and the product of two others.
-    #[inline(always)] fn plus(self, a: Self, b: Self) -> Self { self + a * b }
+    #[inline(always)] fn plus_product(self, a: Self, b: Self) -> Self { self + a * b }
     #[inline(always)] fn plus_scaled(self, a: Self, k: f64) -> Self { self + a * k }
 }
 
@@ -192,7 +192,7 @@ impl<const N: usize> Scalar for Gradient<N> {
         p
     }
     #[inline(always)]
-    fn plus(mut self, a: Self, b: Self) -> Self {
+    fn plus_product(mut self, a: Self, b: Self) -> Self {
         self.v += a.v * b.v;
         for i in 0..N { self.d[i] += a.d[i] * b.v + a.v * b.d[i]; }
         self
