@@ -6434,4 +6434,45 @@ try AllParameters $m "named.join();" ""
 m=src/estimation.rs
 try AllParameters $m "known.or_else(|| timings::guess(self.forces, burner, limit))" "timings::guess(self.forces, burner, limit)"
 
+unset CASES
+# the same for the forces on mean elements
+CASES=60
+m=src/dsst/named.rs
+try MeanParameters $m '{} attraction coefficient' '{} attraction coefficients'
+try MeanParameters $m "Driver::of(name, reference, ATTRACTION, Driver::POSITIVE).with(gm)" "Driver::of(name, reference, ATTRACTION, Driver::FREE).with(gm)"
+try MeanParameters $m "Driver::of(name, 1.0, COEFFICIENT, Driver::POSITIVE).with(value)" "Driver::of(name, value, COEFFICIENT, Driver::POSITIVE)"
+try MeanParameters $m "Driver::of(name, reference, COEFFICIENT, Driver::FREE).with(value)" "Driver::of(name, reference, COEFFICIENT, Driver::POSITIVE).with(value)"
+try MeanParameters $m "central(field.mu, self.zonal)" "central(self.zonal, self.zonal)"
+try MeanParameters $m "central(field.mu, self.tesseral)" "central(base.mu, self.tesseral)"
+try MeanParameters $m "central(base.by_body(i), mu)" "central(base.mu, mu)"
+try MeanParameters $m "central(made_with(given.sunlight), *mu)" "central(base.mu, *mu)"
+try MeanParameters $m "central(made_with(given.drag), *mu)" "central(base.mu, *mu)"
+try MeanParameters $m "central(made_with(given.newtonian), self.newtonian.unwrap_or(self.mu))" "central(base.mu, self.newtonian.unwrap_or(self.mu))"
+try MeanParameters $m "Slot::Zonal => self.zonal = value" "Slot::Zonal => self.zonal = value * (1.0 + 1e-15)"
+try MeanParameters $m "Slot::Tesseral => self.tesseral = value" "Slot::Tesseral => self.tesseral = value * (1.0 + 1e-15)"
+try MeanParameters $m "Slot::Body(i) => self.bodies[i].1 = value" "Slot::Body(i) => self.bodies[i].1 = value * (1.0 + 1e-15)"
+try MeanParameters $m "Slot::ByBody(i) => self.by_bodies[i] = value" "Slot::ByBody(i) => self.by_bodies[i] = value * (1.0 + 1e-15)"
+try MeanParameters $m "light.factor = value;" "light.factor = 1.0;"
+try MeanParameters $m "light.reflection = value;" "light.reflection = value.max(0.5);"
+try MeanParameters $m "drag.factor = value;" "drag.factor = 1.0;"
+try MeanParameters $m "drag.coefficient = value;" "drag.coefficient = value.max(1.0);"
+try MeanParameters $m "Slot::Newtonian => self.newtonian = Some(value)" "Slot::Newtonian => self.newtonian = None"
+m=src/dsst.rs
+try MeanParameters $m "central: [own.zonal, own.tesseral]" "central: [own.tesseral, own.zonal]"
+try MeanParameters $m "self.central.bodies.map_or(self.mu, |all| all[i])" "self.mu"
+try MeanParameters $m "mu: own.sunlight.unwrap_or(forces.mu)" "mu: forces.mu"
+try MeanParameters $m "mu: own.drag.unwrap_or(forces.mu)" "mu: forces.mu"
+try MeanParameters $m "let (own, mu) = (forces.given(), forces.central.newtonian.unwrap_or(forces.mu));" "let (own, mu) = (forces.given(), forces.mu);"
+# each force only in the columns of its own parameters
+try MeanParameters $m "if of.has(p) { s[i] += d; }" "s[i] += d;"
+try MeanParameters $m "Parameter::Attraction(of)) => b == of" "Parameter::Attraction(_)) => b == b"
+try MeanParameters $m "| Parameter::LightFactor) |" ") |"
+m=src/dsst/osculating.rs
+try MeanParameters $m "self.surface.iter().map(Surface::source)" "self.surface.iter().map(|_| Source::Light)"
+try MeanParameters $m "parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu)" "parameter(Parameter::Attraction(*b), *gm, parameters), central(by_zonal)"
+CASES="30 all 4x4 with own values with parameters"
+m=src/dsst/named.rs
+try MeanBatch $m "central(base.mu, self.mu)" "central(self.zonal, self.mu)"
+try MeanBatch $m "Slot::Orbit => self.mu = value" "Slot::Orbit => {}"
+
 exit $missed

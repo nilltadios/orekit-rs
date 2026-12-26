@@ -60,6 +60,8 @@ impl MeanModel<'_> {
         named.join();
         let known: Option<Vec<Guess>> = self.parameters.iter().map(|&p| guess(&named, p)).collect();
         let Some(known) = known.filter(|_| spread.is_some() || self.forces.have_derivatives(self.parameters)) else { return Err(Unfit::Propagation(Failure::NoDerivatives)) };
+        // Orekit's builder sets each value from the scaled one, which can round it
+        for (&p, g) in self.parameters.iter().zip(&known) { if let Some(d) = named.find(p) { named.set(&d.name, g.at(g.start)); } }
         let scales: Vec<f64> = scales(&self.state, self.forces.mu, self.scale).into_iter().chain(known.iter().map(|g| g.scale)).collect();
         let (way, covariance) = match spread {
             Some(s) => (Way::Unscented(s), self.covariance.to_vec()),

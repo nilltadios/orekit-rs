@@ -175,10 +175,6 @@ Where a shadow ends, Orekit adds the change of the acceleration to the matrices,
 (`new ExactEarth(false, true)`). The ordinary matrices of the port use the plain transform instead, as `ExactEarth(false)` does in the older comparisons; the last bits of the matrices
 differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's. The older way keeps its results.
 
-### The parameters of forces: open differences
-
-- `MeanEstimationParity 40 "all 4x4 with own values"`: 1,539 of 36,674 values of the extended filter with parameters differ, first at the first measurement of case 44. Not looked at yet.
-
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
