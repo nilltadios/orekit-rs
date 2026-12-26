@@ -5,7 +5,12 @@ use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::collections::BTreeSet;
 
-pub struct SpaceWeather { days: Vec<Day>, last_observed: Epoch, last_predicted: Epoch }
+pub struct SpaceWeather { days: Vec<Day>, span: [Epoch; 2], last_observed: Epoch, last_predicted: Epoch }
+
+/// The days of one or more files, before all of them have been read. As in Orekit, the first of several lines for a date counts, and those before an error in a file are kept, though the dates
+/// go only from the first to the last day that there was after a good file.
+#[derive(Default)]
+pub(crate) struct Days { days: Vec<Day>, span: Option<[Epoch; 2]>, last_observed: Option<Epoch>, last_predicted: Option<Epoch> }
 
 /// One line: a day, or a month in the long-term predictions.
 struct Day { date: Epoch, kp: [f64; 8], mean_kp: f64, ap: f64, flux: f64, mean_flux: f64 }
@@ -27,18 +32,74 @@ impl SpaceWeather {
     /// Reads a file strictly or like Orekit, which does not look at the values of a second line for a date. It cannot use a file without the lines at which the daily and the monthly predictions begin;
     /// a strict reading takes the end of the file for them.
     pub fn read(text: &str, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
-        let mut days: Vec<Day> = Vec::new();
+        let mut days = Days::default();
+        days.add(text, utc, how)?;
+        days.finish(how)
+    }
+
+    /// The entries around a date; none outside the file's dates.
+    fn around(&self, date: Epoch) -> Option<(&Day, &Day)> {
+        let last = self.days.len() - 1;
+        if date < self.span[0] || date > self.span[1] { return None; }
+        let i = (self.days.partition_point(|d| d.date <= date) - 1).min(last - 1);
+        Some((&self.days[i], &self.days[i + 1]))
+    }
+
+    /// Constant over the day, but interpolated between the long-term predictions.
+    fn value(&self, date: Epoch, pick: impl Fn(&Day) -> f64) -> Option<f64> {
+        if date > self.last_predicted { self.interpolated(date, pick) } else { Some(pick(self.around(date)?.0)) }
+    }
+
+    fn interpolated(&self, date: Epoch, pick: impl Fn(&Day) -> f64) -> Option<f64> {
+        let (a, b) = self.around(date)?;
+        let dt = b.date.since(a.date);
+        Some(pick(a) * (b.date.since(date) / dt) + pick(b) * (date.since(a.date) / dt))
+    }
+
+    /// None also within the first 57 hours of the file if it does not go back as far as the magnetic indices that Orekit wants for NRLMSISE-00, although the model uses only the one of the day.
+    pub fn at(&self, date: Epoch) -> Option<Activity> {
+        let before = date.shifted(-36.0 * 3600.0);
+        if before <= self.last_predicted && before.shifted(-21.0 * 3600.0) < self.span[0] { return None; }
+        Some(Activity { flux: self.value(date.shifted(-DAY), |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, ap: self.value(date, |d| d.ap)? })
+    }
+
+    /// Activity as DTM2000 needs it, with the delays that Orekit applies: none.
+    pub fn for_dtm2000(&self, date: Epoch, utc: &Utc) -> Option<dtm2000::Indices> {
+        let kp24 = self.value(date, |d| d.mean_kp)?;
+        let kp3 = if date > self.last_observed { kp24 } else {
+            let day = self.around(date)?.0;
+            let in_day = date.since_exact(day.date) + (utc.offset_from_tai(date) - utc.offset_from_tai(day.date));
+            day.kp[((in_day.to_f64() / 3600.0 / 3.0) as usize).min(7)]
+        };
+        Some(dtm2000::Indices { flux: self.interpolated(date, |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, kp3, kp24 })
+    }
+}
+
+impl Days {
+    /// Adds a file.
+    pub(crate) fn add(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+        let read = self.read(text, utc, how);
+        // the first of several lines for a date counts
+        self.days.sort_by_key(|d| d.date);
+        self.days.dedup_by_key(|d| d.date);
+        read?;
+        let (Some(first), Some(last)) = (self.days.first(), self.days.last()) else { return Err("no space weather data".into()) };
+        self.span = Some([first.date, last.date]);
+        Ok(())
+    }
+
+    fn read(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+        let Self { days, last_observed: observed, last_predicted: predicted, .. } = self;
         let mut seen = BTreeSet::new();
         // of the days so far
-        let mut latest = None;
-        let (mut last_observed, mut last_predicted) = (None, None);
+        let mut latest = days.last().map(|d| d.date);
         // whether lines like those of a day are expected
         let mut within = false;
         for (i, line) in Lines(text).enumerate() {
             let n = i + 1;
             let line = line.trim_matches(|c| c <= ' ');
             // as in Orekit, the second one comes after the monthly predictions and so covers them too
-            for (start, last) in [("BEGIN DAILY_PREDICTED", &mut last_observed), ("BEGIN MONTHLY_FIT", &mut last_predicted)] {
+            for (start, last) in [("BEGIN DAILY_PREDICTED", &mut *observed), ("BEGIN MONTHLY_FIT", &mut *predicted)] {
                 if line == start { *last = Some(latest.ok_or_else(|| format!("no days before space weather line {n}"))?); }
             }
             let line = plain(line);
@@ -72,50 +133,14 @@ impl SpaceWeather {
                 days.push(day);
             }
         }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self, how: &Reading) -> Result<SpaceWeather, String> {
+        let Self { days, span, last_observed, last_predicted } = self;
         if !how.is_strict() && (last_observed.is_none() || last_predicted.is_none()) { return Err("no line at which the daily or the monthly predictions begin, without which Orekit has no indices".into()); }
-        // the first of several lines for a date counts
-        days.sort_by_key(|d| d.date);
-        days.dedup_by_key(|d| d.date);
-        if days.len() < 2 { return Err("no space weather data".into()); }
-        let last = days[days.len() - 1].date;
-        Ok(Self { days, last_observed: last_observed.unwrap_or(last), last_predicted: last_predicted.unwrap_or(last) })
-    }
-
-    /// The entries around a date; none outside the file's dates.
-    fn around(&self, date: Epoch) -> Option<(&Day, &Day)> {
-        let last = self.days.len() - 1;
-        if date < self.days[0].date || date > self.days[last].date { return None; }
-        let i = (self.days.partition_point(|d| d.date <= date) - 1).min(last - 1);
-        Some((&self.days[i], &self.days[i + 1]))
-    }
-
-    /// Constant over the day, but interpolated between the long-term predictions.
-    fn value(&self, date: Epoch, pick: impl Fn(&Day) -> f64) -> Option<f64> {
-        if date > self.last_predicted { self.interpolated(date, pick) } else { Some(pick(self.around(date)?.0)) }
-    }
-
-    fn interpolated(&self, date: Epoch, pick: impl Fn(&Day) -> f64) -> Option<f64> {
-        let (a, b) = self.around(date)?;
-        let dt = b.date.since(a.date);
-        Some(pick(a) * (b.date.since(date) / dt) + pick(b) * (date.since(a.date) / dt))
-    }
-
-    /// None also within the first 57 hours of the file if it does not go back as far as the magnetic indices that Orekit wants for NRLMSISE-00, although the model uses only the one of the day.
-    pub fn at(&self, date: Epoch) -> Option<Activity> {
-        let before = date.shifted(-36.0 * 3600.0);
-        if before <= self.last_predicted && before.shifted(-21.0 * 3600.0) < self.days[0].date { return None; }
-        Some(Activity { flux: self.value(date.shifted(-DAY), |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, ap: self.value(date, |d| d.ap)? })
-    }
-
-    /// Activity as DTM2000 needs it, with the delays that Orekit applies: none.
-    pub fn for_dtm2000(&self, date: Epoch, utc: &Utc) -> Option<dtm2000::Indices> {
-        let kp24 = self.value(date, |d| d.mean_kp)?;
-        let kp3 = if date > self.last_observed { kp24 } else {
-            let day = self.around(date)?.0;
-            let in_day = date.since_exact(day.date) + (utc.offset_from_tai(date) - utc.offset_from_tai(day.date));
-            day.kp[((in_day.to_f64() / 3600.0 / 3.0) as usize).min(7)]
-        };
-        Some(dtm2000::Indices { flux: self.interpolated(date, |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, kp3, kp24 })
+        let span = span.filter(|_| days.len() > 1).ok_or("no space weather data")?;
+        Ok(SpaceWeather { days, span, last_observed: last_observed.unwrap_or(span[1]), last_predicted: last_predicted.unwrap_or(span[1]) })
     }
 }
 

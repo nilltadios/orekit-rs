@@ -236,6 +236,13 @@ What Orekit has in its package `data` and in the lazily loaded contexts, and wha
 | `IERSConventions`: its tables come from the class path | generated code | |
 | `NetworkCrawler`, `ClasspathCrawler`, `Field` versions | left out | |
 
+What came of it: `src/data/places.rs` (1: places, lists, filters, paths, truncation), `src/context` (2 and 3) with a file for each part of a set, `src/bodies/files.rs` (several ephemeris files as one), `src/propagation/icgem/limited.rs`
+(a part of a gravity field that has been read), `src/iers` (4). A part of a set reads its files when it is first asked for and keeps the value in a `OnceLock`; an error is not kept. Only `GravityFields` has a lock that everyone needs who asks, since what it remembers of the files
+decides which is used next, as in Orekit; the fields that it gives belong to the caller. Search and choice are in `Data::each`: a reader says with `Stop` whether a file, the rest of a place, or everything after an error is left out.
+
+`DataPlacesParity` and `DataSetParity` make random folders, archives and lists with good, damaged and strange files, put the same questions to Orekit and the port, and compare each answer, whether there is an error, and which files were read. `DataPlacesParity 1 17` or `DataSetParity 1 17` runs only case 17, shows both answers
+and keeps the files in `target/data-parity`. Not compared are: archives with other layers inside that are damaged by other bytes (what Java hands on depends on the sizes of its buffers), files for which Orekit never ends or takes all memory, ephemeris files that overlap but differ, dates in a gap between two of them (NEW-8), and what comes after a file with
+which a reader of Orekit breaks off (`NumberFormatException` and others that are not an `OrekitException`): there the port has an error or goes on. Whether there is a place of a body depends in Orekit on the dates that were asked for before (NEW-7); if it has none, it is asked again without them, near the date, and step by step from the start of the file.
 ## Damaged and unfinished files
 
 Orekit reads many damaged files without a message, but loses or makes up data. The port has one reader for each kind of file, which works in two ways (`src/reading.rs`):

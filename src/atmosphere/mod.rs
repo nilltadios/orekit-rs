@@ -13,6 +13,7 @@ mod weather;
 pub use forecast::{Forecast, Strength};
 pub use solar::SolarIndices;
 pub use weather::{Activity, SpaceWeather};
+pub(crate) use {solar::Indexed, weather::Days};
 
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;

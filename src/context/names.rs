@@ -148,5 +148,5 @@ fn cut<'s>(s: &'s str, pattern: &str) -> Option<&'s str> {
         '?' => !is_end(c),
         _ => c == p,
     }));
-    fit.then(|| chars.as_str())
+    fit.then_some(chars.as_str())
 }

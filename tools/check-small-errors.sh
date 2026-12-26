@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), of files that are damaged, and of tables, names and places of files with data and of sets of them, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -6827,5 +6827,135 @@ try DataNames $m 'rest.trim_start_matches('\''.'\'') == "N"' 'rest == ".N"'
 try DataNames $m 'matches!(c, '\''\n'\'' | '\''\r'\'' | '\''\u{85}'\'' | '\''\u{2028}'\'' | '\''\u{2029}'\'')' 'matches!(c, '\''\n'\'' | '\''\r'\'')'
 try DataNames $m 'matches!(c, '\''0'\'' | '\''a'\''..='\''x'\'')' 'matches!(c, '\''0'\''..='\''9'\'' | '\''a'\''..='\''x'\'')'
 try DataNames $m 'n.is_empty() && one_line(n)' 'one_line(n)'
+unset CASES
+# where files come from: which is chosen, in which order they are read, and when a search ends
+CASES=1000
+m=src/data/places.rs
+try DataPlaces $m "vec![Filter::Gzip, Filter::Unix, Filter::Hatanaka]" "vec![Filter::Gzip, Filter::Unix]"
+try DataPlaces $m "self.order.extend(Self::default().order);" ""
+try DataPlaces $m "self.order.push(Filter::Given(self.given.len()));" "self.order.insert(0, Filter::Given(self.given.len()));"
+try DataPlaces $m "filter(|p| !p.as_os_str().is_empty())" "filter(|p| p.as_os_str() != \"?\")"
+try DataPlaces $m "if !path.exists() {" "if false {"
+try DataPlaces $m "if !path.is_dir() && !is_archive {" "if false {"
+try DataPlaces $m "if !loaded.iter().any(|l| l == path) { loaded" "{ loaded"
+try DataPlaces $m "{name}-truncated-after-line-{lines}" "{name}-truncated-after-{lines}"
+try DataPlaces $m ".take(most)" ".take(most + 1)"
+try DataPlaces $m "[line, \"\\n\"]" "[line, \"\"]"
+m=src/data.rs
+try DataPlaces $m "Ok(true) => return Ok(()), Ok(false) | Err(Stop::Unfit | Stop::Enough) => {}" "Ok(_) | Err(Stop::Unfit | Stop::Enough) => {}"
+try DataPlaces $m "last.map_or(Ok(()), |why| Err(Stop::File(why)))" "Ok(())"
+try DataPlaces $m "if self.done { break; }" ""
+try DataPlaces $m "if is_archive(&name) { used.map(|_| true) } else { used }" "used"
+try DataPlaces $m "if let Stop::Place(why) = e { Stop::File(why) } else { e }" "e"
+try DataPlaces $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "a.0.cmp(&b.0)"
+try DataPlaces $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "b.0.encode_utf16().cmp(a.0.encode_utf16())"
+try DataPlaces $m "for (name, path) in entries { if !self.done {" "for (name, path) in entries { {"
+try DataPlaces $m "if !entry.name.ends_with('/') && !self.done {" "if !entry.name.ends_with('/') {"
+try DataPlaces $m "Err(Stop::File(why)) => self.last = Some(why)" "Err(Stop::File(_)) => {}"
+try DataPlaces $m "Some(why) if !self.used =>" "Some(why) =>"
+try DataPlaces $m "name.ends_with(\".zip\") || name.ends_with(\".jar\")" "name.ends_with(\".zip\")"
+try DataPlaces $m "Search { wanted: |_: &str| false, parse: |_: &DataFile| Ok(()), keep: |_, ()| false, how, done: true, data: self }.places(&self.places)" "Ok(())"
+try DataPlaces $m "|c| out = c).map_err(Stop::Place)" "|c| out = c).map_err(Stop::File)"
+try DataPlaces $m "self.data.note(&file.path); " ""
+# sets of data: the same files and values as those of Orekit's lazy contexts and factories
+CASES=900
+m=src/context/mod.rs
+try DataSet $m "let value = read()?;" "let value = { _ = read()?; read()? };"
+try DataSet $m "if self.like_orekit { Reading::like_orekit() } else { Reading::strict() }" "Reading::strict()"
+try DataSet $m "if self.like_orekit { Reading::like_orekit() } else { Reading::strict() }" "Reading::like_orekit()"
+m=src/context/times.rs
+try DataSet $m "LeapSeconds::Usno, Arc::new(names::tai_utc)), (LeapSeconds::Iers, Arc::new(names::utc_tai_history))" "LeapSeconds::Iers, Arc::new(names::utc_tai_history)), (LeapSeconds::Usno, Arc::new(names::tai_utc))"
+try DataSet $m ", (LeapSeconds::Agi, Arc::new(names::agi_leap_seconds))" ""
+try DataSet $m "{ found = Some(utc); false }" "{ found = Some(utc); true }"
+m=src/context/earths.rs
+try DataSet $m "times: Arc::clone(times), files: Arc::new(files), longest_gap: 5.0" "times: Arc::clone(times), files: Arc::new(files), longest_gap: 50000.0"
+try DataSet $m "+ tides as usize" ""
+try DataSet src/data.rs "w[1].date.since(w[0].date) > longest_gap" "w[1].date.since(w[0].date) >= 6.0 * longest_gap"
+m=src/context/bodies.rs
+try DataSet $m "Arc::new(names::jpl), Arc::new(names::jpl_2021)" "Arc::new(names::jpl_2021), Arc::new(names::jpl)"
+try DataSet $m ", Arc::new(names::inpop)" ""
+try DataSet $m "file.damage.as_deref()), |_, ()| true)" "file.damage.as_deref()), |_, ()| false)"
+try DataSet $m "file.damage.is_some(), how)" "false, how)"
+m=src/bodies/files.rs
+try DataSet $m "self.constants.get_or_insert_with(|| header.constants())" "&*self.constants.insert(header.constants())"
+try DataSet $m "(1.4e11..=1.6e11)" "(1.0e9..=1.6e13)"
+try DataSet $m "(80.0..=82.0)" "(8.0..=820.0)"
+try DataSet $m "own.components = 6;" ""
+try DataSet $m "(own.scale, own.tcb) = (Scale::Tcb, true);" ""
+try DataSet $m "self.without_errors();" ""
+try DataSet $m "without_lonely(all);" ""
+try DataSet $m "error: last.filter(|_| damaged)" "error: None"
+try DataSet $m "start < last || !alone(start)" "start < last"
+try DataSet $m "start < last || !alone(start)" "start <= last || !alone(start)"
+try DataSet $m ".unwrap_or(last);
+" ".unwrap_or(last); let last = if first.is_some() { file.error.unwrap() } else { last };
+"
+try DataSet $m "if from < first || to > last { return" "if from < first { return"
+try DataSet $m "if name.is_empty() || self.size" "if self.size"
+try DataSet $m "Some(c) => c.1 = value, None" "Some(_) => {} None"
+try DataSet $m "(\"AU\", 2680), (\"EMRAT\", 2688)" "(\"AU\", 2680)"
+try DataSet $m "others.extend(all.map(|track| (body, track)));" ""
+try DataSet $m "order.sort_by_key(|&i| self.starts[i].0);" ""
+try DataSet $m "if i == 11 { 2 } else { 3 }" "3"
+m=src/context/gravity.rs
+try DataSet $m "(GravityFormat::Icgem, Arc::new(names::icgem)), (GravityFormat::Shm, Arc::new(names::shm)), (GravityFormat::Egm, Arc::new(names::egm))" "(GravityFormat::Shm, Arc::new(names::shm)), (GravityFormat::Egm, Arc::new(names::egm)), (GravityFormat::Icgem, Arc::new(names::icgem))"
+try DataSet $m "(GravityFormat::Grgs, Arc::new(names::grgs)), (GravityFormat::Sha, Arc::new(names::sha))" "(GravityFormat::Sha, Arc::new(names::sha)), (GravityFormat::Grgs, Arc::new(names::grgs))"
+try DataSet $m "if enough(kept) { data.nothing(how).map_err(Stop::why)?; } else {" "{"
+try DataSet $m "if enough(kept) { data.nothing(how).map_err(Stop::why)?; } else {" "if enough(kept) {} else {"
+try DataSet $m "if reader.format == GravityFormat::Sha { [usize::MAX; 2] } else { [degree, order] }" "[degree, order]"
+try DataSet $m "                        **kept.borrow_mut() = None;
+                        let read = GravityFile" "                        let read = GravityFile"
+try DataSet $m "Stop::File(why) if breaks => Stop::Place(why), e => e" "e => e"
+try DataSet $m "field.tides = TideSystem::of_egm(&file.path);" ""
+try DataSet $m "|_, ()| !enough(*kept.borrow())" "|_, ()| true"
+try DataSet $m "readers.push(TideReader { heights: None, kept: None });
+                match" "match"
+try DataSet $m "Err(why) => { if how.is_strict() { readers.clear(); } return" "Err(why) => { readers.clear(); return"
+try DataSet $m "if fits(kept) { data.nothing(how).map_err(Stop::why)?; } else {" "if fits(kept) {} else {"
+try DataSet $m "                **kept.borrow_mut() = None;
+                let read = match" "                let read = match"
+try DataSet $m "|_, ()| !fits(*kept.borrow())" "|_, ()| true"
+try DataSet $m "{ return Err(Stop::Unfit); }" "{}"
+try DataSet $m "{ all = found; false }" "{ all = found; true }"
+try DataSet $m "Some(read_amplitudes(&file.text())).filter(|a| !a.is_empty())" "Some(read_amplitudes(&file.text()))"
+m=src/propagation/icgem/limited.rs
+try DataSet $m "path.contains(\"2008\")" "path.contains(\"1996\")"
+try DataSet $m "if path.contains(\"zerotide\") { Self::ZeroTide } else if" "if"
+try DataSet $m "else if path.contains(\"tidefree\") { Self::TideFree } " ""
+try DataSet $m "if constant[0][0].is_nan() || constant[0][0] == 0.0 { constant[0][0] = 1.0; }" ""
+try DataSet $m "for x in constant.iter_mut().take(3).flatten() { if x.is_nan() { *x = 0.0; } }" ""
+try DataSet $m "order: order.min(degree)" "order: self.order"
+try DataSet $m "(true, false) => file.scaled(|x, f| x * f)" "(true, false) => file.scaled(|x, f| x / (1.0 / f))"
+m=src/propagation/icgem/formats.rs
+try DataSet $m "if twice { return" "if false { return"
+m=src/context/magnetic.rs
+try DataSet $m "self.igrf.get(|| self.read(0))" "self.igrf.get(|| self.read(1))"
+try DataSet $m "{ found = Some(models); false }" "{ found = Some(models); true }"
+m=src/context/weather.rs
+try DataSet $m "if !all.has_fluxes() { return" "if false { return"
+try DataSet $m "how, file.damage.as_deref()), |_, ()| true)" "how, file.damage.as_deref()), |_, ()| false)"
+try DataSet $m "if line == 0 { \"there are no predictions\".into() }" "if line == 0 { String::new() }"
+try DataSet src/atmosphere/forecast.rs "if read.is_ok() { self.span = self.all(); }" "self.span = self.all();"
+try DataSet src/atmosphere/solar.rs "self.span = Some([first.0, last.0]);" "self.span.get_or_insert([first.0, last.0]);"
+try DataSet src/atmosphere/solar.rs "        read?;
+        let (Some(first)" "        let (Some(first)"
+try DataSet src/atmosphere/weather.rs "        read?;
+        let (Some(first)" "        let (Some(first)"
+try DataSet src/atmosphere/weather.rs "self.days.dedup_by_key(|d| d.date);" "self.days.reverse(); self.days.sort_by_key(|d| d.date); self.days.dedup_by_key(|d| d.date);"
+try DataSet src/context/earths.rs "From { longest_gap: seconds, ..f }" "From { ..f }"
+try DataSet src/context/earths.rs "|name, format| files(name, conventions, format)" "|name, format| names::orientation(name, conventions, format)"
+try DataSet src/bodies/files.rs "start <= to && from.since(start) <= self.duration + 0.001" "start <= to && start >= from"
+try DataSet src/context/gravity.rs "most, orders, reader.missing, how)" "most, orders, false, how)"
+# what only damaged files show, or a date right at the start of a piece
+try DataSet src/propagation/icgem/formats.rs "short = found.is_none();" "if found.is_none() { return None; }"
+try DataSet src/frames/eop.rs "Err(_) if kind != Kind::Values && i % 2 == 1 => f64::NAN," ""
+try DataSet src/bodies/files.rs "if ![0, 8].iter().all(|&at| is_day(record.double(at))) { return Err((bad(\"a record without dates\"), before)); }" ""
+try DataSet src/bodies.rs "from.0 + scale.offset_from_tai(from) + noon" "TimeOffset { seconds: (from.0 + scale.offset_from_tai(from) + TimeOffset { seconds: 0, attos: 500_000_000_000_000_000 }).seconds, attos: 0 } + noon"
+CASES="1 407"
+try DataSet src/bodies/files.rs "all[k].starts[piece].0 = just_after(start);" ""
+CASES="1 1122"
+try DataSet src/data.rs "return Err(Stop::Enough); }" "return Ok(()); }"
+CASES="1 4703"
+try DataSet src/context/weather.rs "if all.has_one_month() { return" "if false { return"
 unset CASES
 exit $missed

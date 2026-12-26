@@ -1,5 +1,5 @@
 //! Gravity field files in the SHM format of GFZ, the GRGS format, and those of the EGM and SHA models.
-use super::{blank, complete, fits, index, number, wanted, words, GravityFile, Part, Spans, Varying};
+use super::{blank, complete, fits, index, number, wanted, words, GravityFile, Part, Spans, TideSystem, Varying};
 use crate::gnss::Lines;
 use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
@@ -19,10 +19,10 @@ pub enum GravityFormat {
 }
 
 /// Coefficients (C, S) by `index` with NaN where there is none, and drifts per year since a date. They are normalized unless `plain`.
-struct Table { degree: usize, order: usize, plain: bool, values: Vec<[f64; 2]>, drifts: Vec<[f64; 2]>, reference: Option<Epoch> }
+struct Table { degree: usize, order: usize, plain: bool, values: Vec<[f64; 2]>, drifts: Vec<[f64; 2]>, reference: Option<Epoch>, tides: TideSystem }
 
 impl Table {
-    fn new(degree: usize, order: usize) -> Self { Self { degree, order: order.min(degree), plain: false, values: vec![[f64::NAN; 2]; index(degree + 1, 0)], drifts: Vec::new(), reference: None } }
+    fn new(degree: usize, order: usize) -> Self { Self { degree, order: order.min(degree), plain: false, values: vec![[f64::NAN; 2]; index(degree + 1, 0)], drifts: Vec::new(), reference: None, tides: TideSystem::Unknown } }
 
     fn wanted(&self, n: i32, m: i32) -> Option<(usize, usize)> { wanted(n, m, self.degree, self.order) }
 
@@ -37,7 +37,7 @@ impl Table {
     }
 
     fn finish(self, mu: f64, radius: f64, missing: bool) -> Outcome<GravityFile> {
-        let Self { degree, order, plain, mut values, drifts, reference } = self;
+        let Self { degree, order, plain, mut values, drifts, reference, tides } = self;
         complete(&mut values, degree, order, missing)?;
         let mut varying = Varying::default();
         if !drifts.is_empty() {
@@ -48,7 +48,7 @@ impl Table {
                 varying.parts.push(Part { trend: drift.map(|d| d * (1.0 / JULIAN_YEAR)), ..Part::new(std::mem::replace(&mut values[i], [0.0; 2]), reference) });
             }
         }
-        Ok(GravityFile { mu, radius, degree, order, constant: values, varying, drifts, normalized: !plain })
+        Ok(GravityFile { mu, radius, degree, order, constant: values, varying, drifts, normalized: !plain, tides })
     }
 }
 
@@ -72,7 +72,7 @@ impl GravityFile {
         if file.normalized { file.plain() } else { Ok(file) }
     }
 
-    fn read_raw(format: GravityFormat, text: &[u8], degree: usize, order: usize, missing: bool, how: &mut Reading) -> Outcome<Self> {
+    pub(crate) fn read_raw(format: GravityFormat, text: &[u8], degree: usize, order: usize, missing: bool, how: &mut Reading) -> Outcome<Self> {
         // headers may hold names in any encoding
         let text = String::from_utf8_lossy(text);
         let lines = Lines(&text).enumerate().map(|(i, line)| (i + 1, line));
@@ -124,7 +124,9 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, ho
                 "EARTH" => constants = Some((number(tab.get(1)?)?, number(tab.get(2)?)?)),
                 "SHM" => {
                     let reference = table.as_ref().and_then(|t: &Table| t.reference);
-                    table = Some(Table { plain: !line.to_lowercase().contains("fully normalized"), reference, ..wanted.table(tab.get(1)?.parse::<i32>().ok()?.try_into().ok()?)? });
+                    let line = line.to_lowercase();
+                    let tides = if line.contains("exclusive permanent tide") { TideSystem::TideFree } else { TideSystem::Unknown };
+                    table = Some(Table { plain: !line.contains("fully normalized"), tides, reference, ..wanted.table(tab.get(1)?.parse::<i32>().ok()?.try_into().ok()?)? });
                 }
                 "GRCOF2" | "GRCOEF" | "GRDOTA" => {
                     let (table, drift) = (table.as_mut()?, name == "GRDOTA");
@@ -172,6 +174,7 @@ fn count(text: &str) -> Option<i32> { text.parse().ok().filter(|_| text.bytes().
 
 fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Outcome<GravityFile> {
     let (mut constants, mut reference, mut table, mut found) = ((f64::NAN, f64::NAN), None, None, false);
+    let (mut twice, mut short) = (false, false);
     for (n, line) in lines {
         let words = || words(line);
         let mut read = || -> Option<()> {
@@ -197,7 +200,9 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Ou
                     let ["MAXIMAL", "DEGREE", ":", found, ..] = words[..] else { return None };
                     // something must follow, if only a blank
                     if words.len() == 4 && !line.ends_with(blank) { return None; }
-                    table = Some(Table { reference, ..wanted.table(count(found)? as usize)? });
+                    let found = wanted.table(count(found)? as usize);
+                    short = found.is_none();
+                    table = found.map(|t| Table { reference, ..t });
                 }
                 6 => (words().join(" ").trim_end_matches(" LIB") == "L M DOT CBAR SBAR SIGMA C SIGMA S" && ["SIGMA C", "SIGMA S"].iter().all(|s| line.contains(s))).then_some(())?,
                 _ => {
@@ -210,12 +215,14 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Ou
                     if !rest.is_empty() && !rest.starts_with(blank) || !rest.trim_matches(blank).bytes().all(|c| c.is_ascii_digit()) { return None; }
                     found = true;
                     let table: &mut Table = table.as_mut()?;
-                    if let Some((n, m)) = table.wanted(at(0, 3)?, at(3, 6)?) { table.add(n, m, [c, s], dot == "DOT")?; }
+                    if let Some((n, m)) = table.wanted(at(0, 3)?, at(3, 6)?) { twice = table.add(n, m, [c, s], dot == "DOT").is_none(); }
                 }
             }
             Some(())
         };
         read().ok_or_else(|| cannot_read(n, line))?;
+        if short { return Err("the file is too short for its coefficients".into()); }
+        if twice { return Err(format!("the coefficient in line {n} is there twice")); }
     }
     table.filter(|_| found).ok_or("there are no coefficients")?.finish(constants.0, constants.1, wanted.missing)
 }

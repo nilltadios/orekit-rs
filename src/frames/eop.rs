@@ -102,8 +102,8 @@ impl<'a> Columns<'a, '_> {
         let blank = [' ', '\t'];
         let mut rest = Some(part);
         if kind == Kind::Sourced { rest = part.trim_start_matches(blank).strip_prefix(['I', 'P']); }
-        let mut out = [0.0; N];
-        for (i, v) in out.iter_mut().enumerate() {
+        let mut out = [""; N];
+        for v in &mut out {
             // digits may be missing on both sides of the point
             let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
             let next = rest.map(|r| r.trim_start_matches(blank));
@@ -113,15 +113,20 @@ impl<'a> Columns<'a, '_> {
                 next[point..].starts_with('.').then(|| next.split_at(point + 1 + digits(&next[point + 1..])))
             });
             let Some((number, after)) = split else { return Err(format!("finals2000A line {}: bad number {:?}", self.n, next.unwrap_or(part))) };
+            *v = number;
+            rest = Some(after);
+        }
+        if rest != Some("") { return Err(format!("finals2000A line {}: bad number {:?}", self.n, rest.unwrap_or(""))); }
+        // Java looks at the numbers only when all of them are in their places
+        let mut numbers = [0.0; N];
+        for (i, (v, number)) in numbers.iter_mut().zip(out).enumerate() {
             *v = match number.parse() {
                 Ok(v) => v,
                 Err(_) if kind != Kind::Values && i % 2 == 1 => f64::NAN,
                 Err(_) => return Err(self.how.end(self.n, format!("bad number {number:?}"))),
             };
-            rest = Some(after);
         }
-        if rest != Some("") { return Err(format!("finals2000A line {}: bad number {:?}", self.n, rest.unwrap_or(""))); }
-        Ok(Some(out))
+        Ok(Some(numbers))
     }
 }
 

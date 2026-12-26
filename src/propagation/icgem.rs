@@ -3,13 +3,16 @@
 //! Of several tables in a file in SHM format, Orekit gives only the last one, but with the reference date of the first and zero for drifts that only the ones before have. If coefficients may be missing,
 //! an empty file in SHA format gives a field of zeros without a radius. Such files are refused, or read like Orekit with [`GravityFile::read`]. All other files that Orekit reads are read, and coefficients that a file does not have can be zero, also as in Orekit.
 mod formats;
+mod limited;
 pub use formats::GravityFormat;
+pub use limited::TideSystem;
 use super::Gravity;
 use crate::gnss::{header::as_java, Lines};
 use crate::math::fast::{sin_cos, TWO_PI};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
 
 /// Contents of a file, up to a chosen degree and order.
+#[derive(Clone)]
 pub struct GravityFile {
     pub mu: f64,
     /// Reference radius (m).
@@ -23,15 +26,19 @@ pub struct GravityFile {
     drifts: Vec<[f64; 2]>,
     /// Whether the coefficients were normalized in the file.
     normalized: bool,
+    /// What the file says about the permanent tide. The files of EGM models say nothing, see [`TideSystem::of_egm`].
+    pub tides: TideSystem,
 }
 
 /// The time-varying parts of coefficients: `containers` holds for each time which `parts` the coefficients have then, by `index`. Several containers may have the same part.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Varying { spans: Option<Spans>, containers: Vec<Vec<Option<usize>>>, parts: Vec<Part> }
 
 /// The time-varying part of one coefficient (C, S): base + drift + annual and other periodic terms.
+#[derive(Clone)]
 struct Part { base: [f64; 2], reference: Epoch, trend: [f64; 2], cos: Vec<Wave>, sin: Vec<Wave> }
 
+#[derive(Clone)]
 struct Wave { cs: [f64; 2], reference: Epoch, rate: f64 }
 
 impl Part {
@@ -40,6 +47,7 @@ impl Part {
 
 /// Where spans of time begin, in order, and which container holds in each, if any; the first begins before all dates. It changes step by step as Orekit's `TimeSpanMap` does,
 /// because values of ICGEM 2.0 files depend on that: a span may get a copy of its neighbour, and a search goes on from the span of the last one, which counts if dates are not in order.
+#[derive(Clone)]
 struct Spans { list: Vec<(Option<Epoch>, Option<usize>)>, last: usize }
 
 impl Spans {
@@ -190,7 +198,7 @@ impl GravityFile {
 
     /// Reads a file in ICGEM format with its coefficients as they are.
     fn icgem(text: &str, degree: usize, order: usize, missing: bool) -> Result<Self, String> {
-        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Varying::default(), drifts: Vec::new(), normalized: true };
+        let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Varying::default(), drifts: Vec::new(), normalized: true, tides: TideSystem::Unknown };
         let wanted = (degree, order);
         let (mut version, mut sigmas, mut in_header, mut empty) = (1.0, None, true, true);
         let mut rates: Vec<f64> = Vec::new();
@@ -223,7 +231,7 @@ impl GravityFile {
                 if *version > 2.0 { return None; }
             }
             "product_type" if value != "gravity_field" => return None,
-            "tide_system" if !matches!(value, "zero_tide" | "tide_free" | "unknown") => return None,
+            "tide_system" => self.tides = match value { "zero_tide" => TideSystem::ZeroTide, "tide_free" => TideSystem::TideFree, "unknown" => TideSystem::Unknown, _ => return None },
             "norm" => self.normalized = match value { "fully_normalized" => true, "unnormalized" => false, _ => return None },
             "radius" => self.radius = number(value)?,
             "max_degree" => {

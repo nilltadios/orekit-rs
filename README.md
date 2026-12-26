@@ -121,6 +121,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Files by name in data folders, ZIP archives and `.gz`, `.Z` and Hatanaka files; leap seconds and Earth orientation from all files of a data folder | `src/data.rs`, `src/inflate.rs` | `DataParity` |
 | Polynomials, definitions of the arguments of the nutation and Poisson series from files of the user in the form of the tables of the IERS conventions, with their values and rates, one by one or put together | `src/iers` | `IersTablesParity` |
 | The names by which Orekit finds each kind of file with data | `src/context/names.rs` | `DataNamesParity` |
+| Where data come from: several places one after the other, lists of files, contents in memory, filters of the user, a path as in `orekit.data.path`, the first lines of a file (`TruncatingFilter`) | `src/data/places.rs` | `DataPlacesParity` |
+| Sets of data as with `DataContext`: leap seconds, Earth orientation, ephemerides from several files of the JPL and the IMCCE, gravity fields, ocean tides, magnetic field and space weather, each found and read when it is first asked for; sets put together from parts of others | `src/context`, `src/bodies/files.rs` | `DataSetParity` |
 
 Everything else in Orekit is **not** ported: accelerations
 in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
@@ -185,7 +187,9 @@ SPICE files, and the search for files (`Data::read_earth`). Refused in any case 
 
 Earth orientation from SINEX: with several estimates the last day is wrong, as in Orekit (F205 in `docs/UPSTREAM-FINDINGS.md`). Several bias files read as one must have the same time system, or be read like Orekit. SPICE files whose summaries go round in a circle, which Orekit reads without end, are refused in any case.
 
-Files with data are searched for in folders, archives and single files, not on the class path or a network. Where Orekit skips a damaged file or archive because it found others, `Data::find` gives an error; `Data::read` can do the same as Orekit.
+Files with data are searched for in folders, archives, lists of files and memory, not on the class path or a network. `DataSet::from_folder` finds the usual files of a folder such as `orekit-data`, and `DataSet::from_environment` those of the
+folders and archives in the variable `OREKIT_DATA_PATH`; there is no set for a whole program unless it keeps one itself (`examples/data.rs`). Such a set refuses damaged files: `forecast` of the whole folder `orekit-data` is an error, because `MSAFE/nov2001f10.txt` has text after its table. `Source::like_orekit` leaves such files out
+as Orekit does, and says which. The Earth orientation is always interpolated with Orekit's usual degree. Ephemeris files that overlap but have other values are joined in the order of their names, while in Orekit it depends on the dates that were asked for before; between files that do not touch there is no place of a body, where Orekit gives a wrong one. Where Orekit skips a damaged file or archive because it found others, `Data::find` gives an error; `Data::read` can do the same as Orekit.
 Joined clock files lose data as in Orekit: of those that start at the same date only the first given is used, and where files overlap, lines of both are kept but one, so that the clock has no value next to dates that come twice (F220 in the part on units, times and compressed files in `docs/UPSTREAM-FINDINGS.md`).
 
 Units with numbers of more than 31 bits are refused; Orekit takes other numbers, and so does `Unit::read` with `Reading::like_orekit()`. A point
