@@ -110,7 +110,7 @@ public class FieldPropagatorParity {
 
         Run(FieldKind<T> kind, List<Pair> frames, Case a) { this.kind = kind; this.frames = frames; this.a = a; this.log = new Results<>(kind); }
 
-        void date(FieldAbsoluteDate<T> at) { log.put(at.durationFrom(a.from)); }
+        void date(FieldAbsoluteDate<T> at) { if (!hushed) log.put(at.durationFrom(a.from)); }
 
         @SuppressWarnings("unchecked")
         void note(double code, FieldSpacecraftState<T> s) {
@@ -471,7 +471,11 @@ public class FieldPropagatorParity {
         private FieldVector3D<T> position(FieldAbstractPropagator<T> p, FieldAbsoluteDate<T> date, Frame frame) {
             FieldVector3D<T> x = p.getPosition(date, frame);
             if (p.getInitialState().isOrbitDefined()) return x;
-            if (p instanceof FieldNumericalPropagator<T>) return new FieldSpacecraftCases.Place<>(p.propagate(date).getAbsPVA()).getPosition(frame);
+            if (p instanceof FieldNumericalPropagator<T>) {
+                // what is told in this second propagation is not of the one asked for
+                hushed = true;
+                try { return new FieldSpacecraftCases.Place<>(p.propagate(date).getAbsPVA()).getPosition(frame); } finally { hushed = false; }
+            }
             FieldAbsolutePVCoordinates<T> place = ((FieldAbstractAnalyticalPropagator<T>) p).basicPropagate(date).getAbsPVA();
             return new FieldSpacecraftCases.Place<>(place).getPosition(frame);
         }
