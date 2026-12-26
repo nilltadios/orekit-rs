@@ -305,6 +305,8 @@ impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
     fn is_lost(&self) -> bool { self.failed.is_some() || self.watch.look.broken().is_some() }
     /// The handler of steps sees the way up to an event before that is told.
     fn respond(&mut self, event: usize, at: &At<Epoch, Option<usize>>, increasing: bool, _: Action) -> Action {
+        // another detector may have failed right here
+        if self.is_lost() { return Action::Stop; }
         let Some(here) = self.with(at, |_, s| s.clone()) else { return Action::Stop };
         let shown = match &mut self.steps { Some(handler) => handler.step(&Leg { by: self.by, ends: [&self.from, &here], forward: self.forward }), None => Ok(()) };
         let answer = shown.and_then(|()| self.watch.occurred(event, &here, increasing));

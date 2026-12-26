@@ -108,8 +108,9 @@ impl<'a> Averaged<'a> {
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
     fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
 
-    fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool {
-        let x = Auxiliary::of(first);
+    fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool { self.restart_from(date, Auxiliary::of(first), short) }
+
+    fn restart_from(&mut self, date: Epoch, x: Auxiliary, short: bool) -> bool {
         let (Forces { zonal, tesseral, earth, .. }, central) = (self.forces, self.central);
         if !x.is_elliptic() { return false; }
         self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central.unwrap_or(f.mu), to_inertial(earth, date).apply(Vector3::PLUS_K), short));
@@ -524,6 +525,11 @@ impl<T: Term> Auxiliary<T> {
 
 impl Auxiliary {
     fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
+
+    /// The same, but with the eccentricity and the mean longitude as an orbit in other variables gives them, which are rounded in another way.
+    fn seen_in(orbit: &crate::orbits::Orbit, state: &State) -> Option<Self> {
+        Some(Self { e: orbit.shape()?[1], longitude: normalize_angle(orbit.mean_longitude()?, PI), ..Self::of(state) })
+    }
 
     /// Orekit lets a be negative, as it may become for a while in the search for mean elements.
     fn is_elliptic(&self) -> bool { self.k * self.k + self.h * self.h < 1.0 }

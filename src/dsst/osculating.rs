@@ -33,9 +33,9 @@ impl Orbit {
     fn longitude(&self, kind: Anomaly) -> f64 { Equinoctial::convert(self.0.kind, self.0.longitude, self.0.ex, self.0.ey, kind) }
 
     /// As a mean orbit comes back from Orekit's search for it: in the variables of the osculating one, which rounds it if these are position and velocity.
-    pub fn through(self, variables: Variables, mu: f64) -> Option<Self> {
+    pub fn through(self, variables: Variables, mu: f64) -> Option<crate::orbits::Orbit> {
         let Equinoctial { a, ex, ey, hx, hy, longitude, kind } = self.0;
-        Self::of(&crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu)?.convert(variables)?)
+        crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu)?.convert(variables)
     }
 
     /// With the mean longitude.
@@ -99,14 +99,17 @@ pub struct ShortPeriods<'a> { earth: Option<&'a Earth>, dates: Vec<Epoch>,
 
 impl<'a> Averaged<'a> {
     /// The terms near some dates in order of time or against it, given with orbits and masses. Of two at the same date, as in a very short step, the later one counts.
-    pub(super) fn short_periods(&mut self, points: &[(Epoch, Orbit, f64)]) -> ShortPeriods<'a> {
+    pub(super) fn short_periods(&mut self, points: &[(Epoch, Orbit, f64)]) -> ShortPeriods<'a> { self.short_periods_of(points, Auxiliary::of) }
+
+    /// The same with other quantities for the elements.
+    pub(super) fn short_periods_of(&mut self, points: &[(Epoch, Orbit, f64)], quantities: impl Fn(&State) -> Auxiliary) -> ShortPeriods<'a> {
         let mut points = points.to_vec();
         points.sort_by_key(|p| p.0);
         let mut terms: Vec<(Angle, Vec<Vec<Elements>>)> = Vec::new();
         let mut dates: Vec<Epoch> = Vec::with_capacity(points.len());
         for (date, orbit, mass) in &points {
             let state = orbit.state(*mass);
-            let x = Auxiliary::of(&state);
+            let x = quantities(&state);
             let here = self.terms(&Place { x: &x, longitude: state[5], date: *date, mass: *mass, parameters: &[] }, orbit.longitude(Anomaly::True));
             if dates.last() == Some(date) { for (_, all) in &mut terms { all.pop(); } } else { dates.push(*date); }
             if terms.is_empty() { terms = here.into_iter().map(|(angle, t)| (angle, vec![t])).collect(); }

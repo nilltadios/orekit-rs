@@ -138,13 +138,16 @@ public final class PropagatorParity {
             try { return p instanceof AbstractIntegratedPropagator && p.getInitialState() == null; } catch (NullPointerException e) { return true; }
         }
 
+        /** Whether the averaged gravity was asked for coefficients that it had not made ready. */
+        static boolean beyond(RuntimeException e) { return e.getStackTrace()[0].getClassName().contains(".DSSTTesseral") || e.getStackTrace()[0].getClassName().endsWith(".HansenTesseralLinear"); }
+
         /** Calls that failed, and events that handlers heard of. */
         long refused, events;
         void attempt(int number, Runnable run) {
             int before = log.all.size();
-            try { run.run(); } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException e) {
+            try { run.run(); } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 // without an initial state Orekit fails somewhere
-                if (e instanceof NullPointerException && !stateless()) throw e;
+                if ((e instanceof NullPointerException && !stateless() || e instanceof ArrayIndexOutOfBoundsException) && !beyond(e)) throw e;
                 // what handlers saw stays
                 if (number != 8 && number != 11 && !data) log.all.cut(before);
                 log.mark(-1);
@@ -269,7 +272,7 @@ public final class PropagatorParity {
                 if (i < want.length && i < got.length && (want[i] == got[i] || Double.isNaN(Double.longBitsToDouble(want[i])) && Double.isNaN(Double.longBitsToDouble(got[i])))) continue;
                 int k = 0;
                 while (k + 1 < from.size() && from.get(k + 1) <= i) k++;
-                if (EventParity.ONE >= 0) for (int j = Math.max(from.get(k), i - 60); j < Math.max(want.length, got.length) && j < i + 45; j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
+                if (EventParity.ONE >= 0) for (int j = Math.max(from.get(k), i - 60); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
                 return story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
             }
             return null;

@@ -74,7 +74,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         let mut orbit = Orbit::of(&new.orbit)?;
         if let Some(terms) = &self.motion.short {
             let averaged = &mut self.motion.averaged;
-            orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu)?;
+            orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu).as_ref().and_then(Orbit::of)?;
             if !terms.borrow_mut().keep(averaged.tesseral.as_ref()) { return None; }
         }
         Some(orbit.state(new.mass))

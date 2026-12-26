@@ -1,7 +1,7 @@
 //! Mean elements on their way with a handler of steps, as Orekit shows them (`DSSTPropagator`).
 use super::course::Course;
 use super::osculating::{converted, Slots, Terms, SEARCH};
-use super::{Averaged, Forces, Motion, Orbit, State};
+use super::{Auxiliary, Averaged, Forces, Motion, Orbit, State};
 use crate::propagation::{observed::{accompany, Pace, Turned}, Recording, Steps};
 use crate::propagator::{self, Error, StepHandler, Watch};
 use crate::time::Epoch;
@@ -25,11 +25,17 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let (end, nothing) = (target.since(from), || Error::Model(from));
     let mut mean = Orbit::of(orbit).ok_or_else(nothing)?;
     let averaged = place.get_or_insert_with(|| Averaged::with(forces, None, from, &mean.state(mass)));
-    if given { mean = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, forces.mu)).ok_or_else(nothing)?; }
+    let mut own = *orbit;
+    if given {
+        own = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, forces.mu)).ok_or_else(nothing)?;
+        mean = Orbit::of(&own).ok_or_else(nothing)?;
+    }
     let y = mean.state(mass);
-    if !averaged.restart(from, &y, short) { return Err(nothing()); }
+    // Orekit makes the first terms from the orbit in its own variables
+    let x = Auxiliary::seen_in(&own, &y).ok_or_else(nothing)?;
+    if !averaged.restart_from(from, x, short) { return Err(nothing()); }
     let terms = short.then(|| {
-        let first = averaged.short_periods(&[(from, mean, mass)]);
+        let first = averaged.short_periods_of(&[(from, mean, mass)], |_| x);
         let all = keep.then(|| Slots::new(first.clone(), end >= 0.0));
         let mut terms = Terms::new(first, from, end >= 0.0);
         terms.all = all;
