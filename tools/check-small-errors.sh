@@ -2108,9 +2108,9 @@ try Impulse $m "for l in &mut self.live { l.restart(); }" ""
 try Impulse $m "self.flight.reset_from(&new, self.forward," "self.flight.reset_from(&new, true,"
 try Impulse $m "Self { p: from_elements, " "Self { p, "
 try Impulse $m "(from_elements != p).then_some(p)" "None"
-try Impulse $m "flight.start = end.date;" ""
+try Impulse $m "(flight.start, flight.below) = (end.date, end.date);" ""
 try Impulse $m "action == Action::Stop && self.watches[event].effect.is_some()" "self.watches[event].effect.is_some()"
-try Impulse $m "from = self.change(last, effect).ok_or(Lost(date))?;" "from = self.change(last, effect).ok_or(Lost(date))?.shifted(0.001);"
+try Impulse $m "self.change(last, &at, effect).ok_or(Lost(date))?;" "self.change(last, &at, effect).ok_or(Lost(date))?.shifted(0.001);"
 m=src/analytical/flight.rs
 try Impulse $m "values[i] = normalize_angle(values[i], self.values[i]);" ""
 try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" ""
@@ -2168,8 +2168,8 @@ try Effects $f "if date <= self.date && !self.before" "if date <= self.date"
 try Effects $f "let along = (self.perigee_rate + self.node_rate) * dt;" "let along = self.perigee_rate * dt + self.node_rate * dt;"
 try Effects $f "o.angle(Anomaly::True)?.0 + along" "o.values[5] + along"
 f=src/analytical/flight.rs
-try Effects $f "Self { start: self.initial_date(), effects" "Self { effects"
-try Effects $f "self.start = if self.effects.is_some() { start } else if" "self.start = if"
+try Effects $f "Self { start: self.initial_date(), below" "Self { below"
+try Effects $f "self.start = if self.effects.is_some() { start } else { self.below };" "self.start = self.below;"
 try Effects $f "(self.start, self.given) = (if self.effects.is_some() { start } else { date }," "(self.start, self.given) = (date,"
 try Effects $f "facing: Some((plain.orbit.position, plain.orbit.velocity))" "facing: None"
 try Effects $f "parts.iter().rev().min_by_key" "parts.iter().min_by_key"
@@ -5130,7 +5130,7 @@ try Guidance $g "let earth = (world.earth)(other);" "let earth = (world.earth)(d
 try Guidance $g "(other.date(turn.date), there)" "(turn.date, there)"
 try Guidance $g "(self.plan.laws[now].date(date), attitude)" "(date, attitude)"
 try Guidance $g "if self.forward { [turn.anchor, there] } else { [there, turn.anchor] }" "[turn.anchor, there]"
-try Guidance $g "Ok(law) => law.rotation(date, &mut self.here(world, date, From::Course(course, date), None))," "Ok(_) => Some(self.motion(date, course, world)?.rotation),"
+try Guidance $g "Phase::Law(k) => self.plan.laws[*k].rotation(date, &mut self.here(world, date, From::Course(course, date), None))," "Phase::Law(_) => Some(self.motion(date, course, world)?.rotation),"
 try Guidance $g "self.plan.changes.get(k).is_none_or(|c| c.turning.is_none()) && self.watching.frozen(k)" "self.watching.frozen(k)"
 try Guidance $g "attitude.shifted(-d).rotation" "attitude.rotation"
 try Guidance $g "self.watching.alone = Some(alone);" ""
@@ -5802,13 +5802,13 @@ try FieldFrame $i "self.kept.neighbors(date.date, " "self.kept.neighbors(date.sh
 try FieldFrame $i "FieldTransform::interpolate(&near, date, self.conditions)" "FieldTransform::interpolate(&near, &date.date.into(), self.conditions)"
 try FieldFrame $i "kept: Kept::new(plain.kept.neighbors, plain.kept.grid) } }
 
-    /// The change of frame at a date; \`make\` computes the exact one. None" "kept: Kept::new(plain.kept.neighbors + 1, plain.kept.grid) } }
+    /// The change of frame at a date; \`make\` computes the exact one, with the date that it has then. None" "kept: Kept::new(plain.kept.neighbors + 1, plain.kept.grid) } }
 
-    /// The change of frame at a date; \`make\` computes the exact one. None"
+    /// The change of frame at a date; \`make\` computes the exact one, with the date that it has then. None"
 try FieldFrame $i "if away(a.0) < away(b.0) { a } else { b }" "if away(a.0) <= away(b.0) { a } else { b }"
 try FieldFrame $i "let away = |t: Epoch| date.since_epoch(t).value().abs();" "let away = |t: Epoch| date.since_epoch(t).value();"
 try FieldFrame $i "interpolating.at(&t.into(), make)" "Some(make(t))"
-try FieldFrame $i "Some((change?, date.since_epoch(t)))" "Some((change?, T::from(date.since_epoch(t).value())))"
+try FieldFrame $i "Some((t, change?, date.since_epoch(t)))" "Some((t, change?, T::from(date.since_epoch(t).value())))"
 unset CASES
 # bodies, their frames and those of two bodies at dates with derivatives, frames on moving things, and frames that keep the changes to a peer
 CASES="10 bodies"
@@ -6351,7 +6351,10 @@ try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law
 try AttitudeFrames src/attitude/framed.rs 'Self::Turning(_, start, _) => start.shifted(date.since(*start)),' ''
 try AttitudeFrames src/attitude/framed.rs 'Self::Along(frame) => sky.change::<FullTransform>(to, *frame, date)?.turn,' 'Self::Along(frame) => sky.change::<FullTransform>(*frame, to, date)?.turn,'
 try AttitudeFrames src/attitude/framed.rs 'to, start.shifted(elapsed))?' 'to, date)?'
-try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { axis, .. } if axis.norm() == 0.0 => return None,' ''
+try AttitudeFrames src/attitude/framed.rs '            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return None,
+            Self::Spinning { base, start, axis, rate } => spinning' '            Self::Spinning { base, start, axis, rate } => spinning'
+try AttitudeFrames src/attitude/framed.rs '            Self::Spinning { axis, .. } if axis.norm() == 0.0 => return None,
+            Self::Spinning { base, start, axis, rate } => {' '            Self::Spinning { base, start, axis, rate } => {'
 try AttitudeFrames src/attitude/framed.rs 'motion.after(sky.change::<FullTransform>(to, *frame, date)?.turn) }' 'sky.turned(motion, *frame, to, date)? }'
 try AttitudeFrames src/attitude/framed.rs 'Relative::ToLocal(inertial, axes) => offset.after(sky.local(*axes, satellite, *inertial, date, to)?)' 'Relative::ToLocal(inertial, axes) => sky.turned(offset.after(sky.local(*axes, satellite, *inertial, date, *inertial)?), *inertial, to, date)?'
 try AttitudeFrames src/attitude/framed.rs '&|date| sky.mark_place(sun, date, *inertial))?;' '&|date| Some(sky.mark(sun, date, *inertial)?.position))?;'
@@ -6374,6 +6377,7 @@ try AttitudeFrames src/attitude/framed/switching.rs 'let there = match slew.seen
 try AttitudeFrames src/attitude/framed/switching.rs 'if past == future { return Some(self.change(event.date, past, future)); }' ''
 try AttitudeFrames src/attitude/framed/switching.rs 'if range[1].since(range[0]) < event.threshold { return None; }' ''
 try AttitudeFrames src/attitude/framed/switching.rs 'if date > s.range[1] => s.laws[1],' 'if date >= s.range[1] => s.laws[1],'
+try AttitudeFrames src/attitude/framed/switching.rs 'match self.phase(date) { Phase::Law(k) => self.laws[*k].rotation(sky, satellite, date, to), Phase::Slew(_) =>' 'match self.law(date) { Ok(law) => law.rotation(sky, satellite, date, to), Err(_) =>'
 try AttitudeFrames src/attitude/framed/switching.rs '(d1, sky.turned(a1, slew.frame, to, d1)?)' '(d1, sky.turned(a1, slew.frame, to, d0)?)'
 try AttitudeFrames src/attitude/framed/switching.rs 'if self.forward { self.line.after(date, phase, false); } else { self.line.before(date, phase, false); }' 'self.line.after(date, phase, false);'
 try AttitudeFrames src/ellipsoid/field.rs 'if p.latitude.value() > FRAC_PI_2 {' 'if !(p.latitude.value() <= FRAC_PI_2) {'
@@ -6383,31 +6387,59 @@ CASES="210 seed=11"
 try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'
 CASES="300 seed=11"
 try AttitudeFrames src/frames/interpolated.rs '(t.shifted(dt), f.shifted(dt))' '(date, f.shifted(dt))'
-# propagations with such attitudes: the numbers are those of cases, the series, and the kind, which is 3 for one law that may remember, 5 for impulses at events, 6 without a central body and 7 for analytical propagation
+CASES="1200 seed=11"
+try AttitudeFrames src/frames/interpolated/field.rs '(t.shifted(dt.value()), change.shifted_by(dt))' '(date.date, change.shifted_by(dt))'
+# the sign of a zero, and a Sun in line with a satellite
+CASES="1200 seed=14"
+try AttitudeFrames src/attitude/framed/ground.rs 'Rotation::aligning([sight, sight.cross(velocity).normalize()], [Vector3::PLUS_K, Vector3::PLUS_J])' 'crate::attitude::pointing(target, p, velocity)'
+CASES="1200 seed=15"
+try AttitudeFrames src/gnss/attitude.rs 'if aside == Vector3::ZERO { lost.set(true); }' ''
+# propagations with such attitudes: the numbers are those of cases, the series, and the kind, which is 3 for one law that may remember, 4 for laws and frames that remember, 5 for impulses at events, 6 without a
+# central body and 7 for analytical propagation
 CASES="1000 0 0"
-try AttitudeFlights src/propagation/mod.rs 'self.attitude(date, y, Some(&slope)).is_none(); }' 'false; }'
 try AttitudeFlights src/propagation/ode.rs 'problem.begins(t, &y, &slope, true);' ''
 CASES="500 0 3"
 try AttitudeFlights src/propagation/mod.rs 'Some(Some(Some(q))) => self.met = q,' 'Some(Some(Some(_))) => {}'
-try AttitudeFlights src/propagation/mod.rs 'let q = self.guided(y, None, |guide' 'let slope = self.slope; let q = self.guided(y, Some(&slope), |guide'
 try AttitudeFlights src/propagation/mod.rs 'force.acceleration(turned.as_ref().unwrap_or(&s), &ground' 'force.acceleration(&s, &ground'
-try AttitudeFlights src/propagation/ode.rs 'problem.begins(0.0, y0, &first, false);' ''
-try AttitudeFlights src/propagation/mod.rs '(0..detectors + usize::from(listens))' '(0..detectors)'
+CASES="1000 0 4"
+try AttitudeFlights src/propagation/mod.rs 'self.left_range |= self.attitude(date, y, Some(&slope)).is_none(); }' '}'
+try AttitudeFlights src/propagation/mod.rs 'if !self.work.engines.get(force).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }' ''
+try AttitudeFlights src/propagation/mod.rs 'if self.forces.maneuvers.is_some_and(|m| m.is_found(event)) { return true; }' ''
+try AttitudeFlights src/propagation/mod.rs '(found..events + usize::from(listens))' '(0..events + usize::from(listens))'
+try AttitudeFlights src/propagation/mod.rs '(found..events + usize::from(listens))' '(found..events)'
 try AttitudeFlights src/propagation/mod.rs 'if self.remembers() && !self.turn_any(' 'if false && !self.turn_any('
 try AttitudeFlights src/propagation/mod.rs 'if self.remembers() && !o.slope[0].is_nan()' 'if false'
 try AttitudeFlights src/propagation/mod.rs '(more.burns() || self.remembers())' 'more.burns()'
-try AttitudeFlights src/propagation/mod.rs 'self.left_range |= self.tell(Some(index), self.start.shifted(t), y, &slope()).is_none();' 'self.tell(Some(index), self.start.shifted(t), y, &slope());'
+try AttitudeFlights src/propagation/mod.rs '{ self.left_range |= self.tell(Some(index), self.start.shifted(t), y, &slope()).is_none(); }' '{ self.tell(Some(index), self.start.shifted(t), y, &slope()); }'
+try AttitudeFlights src/propagation/ode.rs 'problem.begins(0.0, y0, &first, false);' ''
+try AttitudeFlights src/propagation/ode.rs 'self.problem.tells() && if self.step.h' 'self.problem.tells() && false && if self.step.h'
 try AttitudeFlights src/attitude/guidance.rs 'sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || ' ''
 try AttitudeFlights src/attitude/guidance.rs ' || plan.all().any(Law::remembers)' ''
+try AttitudeFlights src/attitude/guidance.rs 'Phase::Turn(_) => Some(self.motion(date, course, world)?.rotation),' 'Phase::Turn(_) => if let Ok(law) = self.law(date) { law.rotation(date, &mut self.here(world, date, From::Course(course, date), None)) } else { Some(self.motion(date, course, world)?.rotation) },'
+try AttitudeFlights src/frames/interpolated.rs '        // there are no samples up to such a date
+        if !date.is_finite() { return FullTransform::UNDEFINED; }' ''
 CASES="600 0 6"
 try AttitudeFlights src/propagation/free.rs 'if motion.guide.is_some() && free.stop.is_some() { motion.guided_from += 1; }' ''
 try AttitudeFlights src/propagation/mod.rs 'acceleration: slope.map_or(Vector3::ZERO,' 'acceleration: slope.map_or(Vector3::PLUS_I,'
 try AttitudeFlights src/attitude/guidance.rs 'Self::Straight(s) => Box::new(Mover { frame, path: move |date: Epoch| s.after(date.since(start)).parts() }),' 'Self::Straight(s) => Box::new(Mover { frame, path: move |_: Epoch| s.parts() }),'
-CASES="600 0 7"
+CASES="1000 0 7"
 try AttitudeFlights src/events/flying.rs 'dates.dedup();' ''
 try AttitudeFlights src/events/flying.rs 'fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }' 'fn moves_whole(&self) -> bool { true }'
 try AttitudeFlights src/events/flying.rs '(i + 1, l.clone())' '(*i, l.clone())'
 try AttitudeFlights src/events/flying.rs 'Detector { response: Response::Restart, ..corners(&dates).ok_or(start)? }' 'corners(&dates).ok_or(start)?'
 try AttitudeFlights src/events/flying.rs '&on_orbit(f.frame, old.orbit, old.date), old.date, f.frame' '&on_orbit(f.frame, old.orbit.shifted(1e-3)?, old.date), old.date, f.frame'
+CASES="2000 0 7"
+try AttitudeFlights src/events/flying.rs 'for date in [self.flight.below, date] { self.turned(date)?; }' ''
+try AttitudeFlights src/events/flying.rs 'for date in [self.flight.below, date] {' 'for date in [date] {'
+try AttitudeFlights src/events/flying.rs '            self.flight.below = date;
+' ''
+try AttitudeFlights src/events/flying.rs 'let end = course.at(end);' 'let end = (end, course.turns.len().wrapping_sub(1));'
+try AttitudeFlights src/events/flying.rs 'let end = self.at(to);
+            for at in [&from, &end]' 'let end = self.at(to); self.at(to);
+            for at in [&from, &end]'
+try AttitudeFlights src/events/flying.rs 'if self.remembers && let Some(r) = &mut self.recent[k] { r.turned = self.turns.get(turn).copied(); }' 'if self.remembers && let Some(r) = &mut self.recent[k] { r.turned = self.turns.last().copied().filter(|_| turn > 0); }'
+try AttitudeFlights src/events/flying.rs 'f.sky.tree.remembers() || std::iter::once' 'std::iter::once'
+try AttitudeFlights src/events/flying.rs '.any(Framed::remembers))' '.any(|_| false))'
+try AttitudeFlights src/analytical/flight.rs 'below: self.start, effects' 'below: self.initial_date(), effects'
 unset CASES
 exit $missed
