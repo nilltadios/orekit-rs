@@ -160,6 +160,8 @@ public final class PropagatorParity {
 
         /** Whether the averaged gravity was asked for coefficients that it had not made ready, or an ellipsoid for its limb where there is none. */
         static boolean beyond(RuntimeException e) {
+            // the virtual machine leaves these away where it has compiled a method and an index was too large several times: only numbers that are too short come so often
+            if (e.getStackTrace().length == 0) return e instanceof ArrayIndexOutOfBoundsException;
             String where = e.getStackTrace()[0].getClassName();
             return where.contains(".DSSTTesseral") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid") || PropagatorEquationsParity.short_(e);
         }
@@ -317,7 +319,12 @@ public final class PropagatorParity {
             long before = System.nanoTime();
             for (Runnable x : java) {
                 from.add(log.all.size());
+                long no = refused;
+                String of = p instanceof AggregateBoundedPropagator ? "joined" : p instanceof IntegratedEphemeris ? "kept" : "itself";
                 x.run();
+                // which calls there are, on what, and how many of them were refused
+                String call = CALLS[(int) code.get(done)[0]] + " (" + of + ")";
+                synchronized (n) { long[] all = n.all.computeIfAbsent(call, k -> new long[2]); all[0]++; if (refused > no) all[1]++; }
                 if (stopped) { log.all.cut(from.getLast()); break; }
                 done++;
                 if (p == null) break;
@@ -346,7 +353,10 @@ public final class PropagatorParity {
     /** Another state for a propagator: made from the latest one, or new. */
     record Start(String what, long[] code, UnaryOperator<SpacecraftState> java) { }
 
-    static final class Count { long harvested, long_, cases, values, events, refused, stopped, bad, calls, orekit, rust; String first; }
+    /** The calls by their numbers. */
+    private static final String[] CALLS = {"to", "from to", "initial state", "reset", "position", "velocity", "law", "ephemeris", "steps", "keep", "look", "detectors", "compute", "no longer compute", "integrate", "matrices", "harvest", "to join", "join"};
+
+    static final class Count { final Map<String, long[]> all = new TreeMap<>(); long harvested, long_, cases, values, events, refused, stopped, bad, calls, orekit, rust; String first; }
 
     /** Orbits as both sides make them. */
     record Made(long[] code, Orbit orbit) { }
@@ -938,6 +948,7 @@ public final class PropagatorParity {
                     if (focus == Focus.SPEED) System.out.printf("%s: %.2f us for a call in Orekit, %.2f us in Rust, with all numbers of the state copied out in both%n", kind, 1e-3 * n.orekit / n.calls, 1e-3 * n.rust / n.calls);
                     System.out.printf("%-4s %s: %,d propagators, %,d values%s (%,d calls refused by both, %,d propagators only up to a failure of Orekit, %,d that take too long left out%s), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.events > 0 ? String.format(", %,d events", n.events) : "", n.refused, n.stopped, n.long_, n.harvested > 0 ? String.format(", %,d matrices read", n.harvested) : "", n.bad,
                         n.bad == 0 ? "" : "  first: " + n.first + "\n");
+                    if (focus == Focus.EQUATIONS || focus == Focus.MATRICES) System.out.println("INFO calls, and those refused by both: " + n.all.entrySet().stream().map(c -> c.getKey() + " " + c.getValue()[0] + "/" + c.getValue()[1]).collect(java.util.stream.Collectors.joining(", ")));
                 }
             }
         });

@@ -98,6 +98,8 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
             return Ok(from);
         }
         if from.mass <= 0.0 { return Err(Error::Mass(from.mass)); }
+        // the forces decide nothing if the state lacks numbers
+        beside(&self.common.integrated, &from)?;
         self.dynamics.begins(&from);
         // the law must turn the satellite from the first moment on, even if nothing else asks how
         self.common.attitude_alone(from.date, from.path)?;

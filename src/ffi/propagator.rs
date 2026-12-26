@@ -44,7 +44,7 @@ impl Log {
         all.sort_by_key(|n| n.0);
         self.mark(all.len() as i64);
         for (name, values) in all {
-            self.put(name.bytes().map(i64::from));
+            self.put(name.encode_utf16().map(i64::from));
             self.numbers(values);
         }
     }
@@ -53,7 +53,7 @@ impl Log {
         match harvester.matrix(state) { Ok(Some(m)) => { self.mark(1); self.numbers(m.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
         match harvester.columns(state) { Ok(Some(c)) => { self.mark(c.len() as i64); self.numbers(c.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
     }
-    fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().into_iter().map(|e| e.0)) { self.put(name.bytes().map(i64::from)); } }
+    fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().into_iter().map(|e| e.0)) { self.put(name.encode_utf16().map(i64::from)); } }
     fn state(&self, s: &State) {
         self.date(s.date);
         match &s.path {

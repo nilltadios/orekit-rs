@@ -485,7 +485,8 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for View<'a, F> {
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> { self.with(|p| p.run(start, target, along)) }
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> {
         let [a, b] = self.last;
-        Some(Box::new(View { own: self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] }, ..self.clone() }))
+        let of = Analytical { followed: self.of.followed.clone(), ..self.of.clone() };
+        Some(Box::new(View { of, own: self.own.anew(Some(usable(self.initial()?).ok()?)), last: EVER, span: if a <= b { [a, b] } else { [b, a] } }))
     }
 }
 
