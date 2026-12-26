@@ -66,8 +66,7 @@ public final class FieldRelativeMotionParity {
     }
 
     private static long[] dateParts(AbsoluteDate d) {
-        TimeOffset dt = d.accurateDurationFrom(AbsoluteDate.J2000_EPOCH);
-        return new long[] {dt.getSeconds(), dt.getAttoSeconds()};
+        return new long[] {d.getSeconds(), d.getAttoSeconds()};
     }
 
     private void fillNumber(double[] buf, int idx, int size, double val, double dScale, boolean zeroDerivs) {
@@ -360,11 +359,11 @@ public final class FieldRelativeMotionParity {
             int op = switch (i % 8) {
                 case 2, 3 -> 1; // setTargetOrbit
                 case 5 -> 2;    // YA setTargetTrueAnomaly
-                case 6, 7 -> 3; // 1-arg constructor + setInitialChaserPVTLof
+                case 6, 7 -> i % 16 >= 14 ? 4 : 3; // 1-arg constructor, + setInitialChaserPVTLof for 3
                 default -> 0;
             };
             if (theory == 0 && op == 2) op = 0;
-            if (op == 3) inertial = 0;
+            if (op >= 3) inertial = 0;
 
             AbsoluteDate d0 = new AbsoluteDate(2024, 1 + (i % 12), 1 + (i % 27), i % 24, (i * 5) % 60, c.uniform(0, 59), TimeScalesFactory.getUTC());
             double chaserDt = (i % 4 == 0) ? 0.0 : c.uniform(-3000, 3000);
@@ -385,13 +384,17 @@ public final class FieldRelativeMotionParity {
             double pa = c.uniform(-Math.PI, Math.PI);
             double raan = c.uniform(-Math.PI, Math.PI);
             double nu = c.uniform(-Math.PI, Math.PI);
+            boolean open = i % 16 == 9 || i % 16 == 10, round = i % 16 == 13;
+            if (open) { a = -a; e = c.uniform(1.1, 2.0); nu = c.uniform(-1.0, 1.0); }
+            if (round) e = 0.0;
             KeplerianOrbit k0 = new KeplerianOrbit(a, e, inc, pa, raan, nu, PositionAngleType.TRUE, GCRF, d0, MU);
             KeplerianOrbit ku = (KeplerianOrbit) k0.shiftedBy(du.durationFrom(d0));
             KeplerianOrbit kq = (KeplerianOrbit) k0.shiftedBy(dq.durationFrom(d0));
 
-            int t0Way = i % 3, t0Set = i % 4, t0Ang = (i / 4) % 3;
-            int upWay = (i + 1) % 3, upSet = (i + 1) % 4, upAng = (i / 3) % 3;
-            int qWay = (i + 2) % 3, qSet = (i + 2) % 4, qAng = (i / 2) % 3;
+            int sets = open ? 2 : 4;
+            int t0Way = i % 3, t0Set = i % sets, t0Ang = (i / 4) % 3;
+            int upWay = (i + 1) % 3, upSet = (i + 1) % sets, upAng = (i / 3) % 3;
+            int qWay = (i + 2) % 3, qSet = (i + 2) % sets, qAng = (i / 2) % 3;
             boolean forced = i % 7 == 0;
             int base = i * PROV_GIVEN;
             packOrbit(x, base, kind.size, t0Way, t0Set, t0Ang, a, e, inc, pa, raan, nu, forced, i % 2 == 0);
@@ -405,7 +408,7 @@ public final class FieldRelativeMotionParity {
                 chV = tpv.getVelocity().add(chV);
             }
             packStamped(x, base + 14, kind.size, chP, chV, chA, i % 3 == 0);
-            packOrbit(x, base + 24, kind.size, upWay, upSet, upAng, ku.getA() * 1.001, Math.min(0.8, ku.getE() + 0.002), inc, pa, raan, ku.getTrueAnomaly(), false, i % 2 == 1);
+            packOrbit(x, base + 24, kind.size, upWay, upSet, upAng, ku.getA() * 1.001, open ? ku.getE() + 0.002 : Math.min(0.8, ku.getE() + 0.002), inc, pa, raan, ku.getTrueAnomaly(), false, i % 2 == 1);
             packOrbit(x, base + 38, kind.size, qWay, qSet, qAng, kq.getA(), kq.getE(), inc, pa, raan, kq.getTrueAnomaly(), forced && i % 2 == 0, i % 3 == 1);
             fillNumber(x, base + 52, kind.size, c.uniform(-Math.PI, Math.PI), 1e-4, false);
 
@@ -442,9 +445,9 @@ public final class FieldRelativeMotionParity {
                 T extraNu = kind.read(itemX, 52 * kind.size);
                 if (theory == 0) {
                     FieldClohessyWiltshireProvider<T> p;
-                    if (op == 3) {
+                    if (op >= 3) {
                         p = new FieldClohessyWiltshireProvider<>(t0);
-                        p.setInitialChaserPVTLof(ch);
+                        if (op == 3) p.setInitialChaserPVTLof(ch);
                     } else if (inertial != 0) {
                         p = new FieldClohessyWiltshireProvider<>(t0, ch, GCRF);
                     } else {
@@ -454,9 +457,9 @@ public final class FieldRelativeMotionParity {
                     prov = p;
                 } else {
                     FieldYamanakaAnkersenProvider<T> p;
-                    if (op == 3) {
+                    if (op >= 3) {
                         p = new FieldYamanakaAnkersenProvider<>(t0);
-                        p.setInitialChaserPVTLof(ch);
+                        if (op == 3) p.setInitialChaserPVTLof(ch);
                     } else if (inertial != 0) {
                         p = new FieldYamanakaAnkersenProvider<>(t0, ch, GCRF);
                     } else {
@@ -565,7 +568,10 @@ public final class FieldRelativeMotionParity {
                 dates[i * 6 + k * 2 + 1] = dp[1];
             }
 
-            int way = i % 3, set = i % 4, ang = (i / 4) % 3;
+            boolean open = includeSingular && (i % 16 == 11 || i % 16 == 12);
+            if (open) { a = -a; e = c.uniform(1.1, 2.0); nu = c.uniform(-0.8, 0.8); }
+            if (includeSingular && i % 16 == 15) e = 0.0;
+            int way = i % 3, set = i % (open ? 2 : 4), ang = (i / 4) % 3;
             boolean forced = i % 8 == 0;
             boolean zeroShift = includeSingular && i < 6;
             int base = i * RDV_GIVEN;
