@@ -115,7 +115,7 @@ public final class AttitudeFlightsParity {
                 changes.add(new RustGuidance.Change(a.rust(), up, down, past, future, atOnce ? null : way.rust()));
             }
             if (atOnce) quick.resetActiveProvider(laws.get(first).java()); else slow.resetActiveProvider(laws.get(first).java());
-            AttitudeProvider law = GuidanceParity.limited(laws.size() == 1 ? laws.getFirst().java() : atOnce ? quick : slow);
+            GuidanceParity.Limited law = GuidanceParity.limited(laws.size() == 1 ? laws.getFirst().java() : atOnce ? quick : slow);
 
             List<FreeEventParity.Watch> watches = new ArrayList<>();
             while (r.nextInt(5) < 3) {
@@ -130,7 +130,7 @@ public final class AttitudeFlightsParity {
             Motion motion = t.motion().with(c.laws().rust(), watches.stream().map(FreeEventParity.Watch::rust).filter(Objects::nonNull).toList());
             List<Event> log = new ArrayList<>();
             boolean[] stopped = {false};
-            SpacecraftState[] last = new SpacecraftState[1];
+            AbsoluteDate[] last = new AbsoluteDate[1];
             List<double[]> attitudes = new ArrayList<>();
             List<AbsoluteDate> dates = FreeMotionParity.dates(r, start, length, SAMPLES);
             List<String> about = Stream.concat(Stream.of(laws.stream().map(GuidanceParity.Both::name).toList() + " from " + first + " with " + changes.size() + " changes" + (atOnce ? " at once" : "") + ", " + engines.size() + " engines"),
@@ -151,12 +151,11 @@ public final class AttitudeFlightsParity {
                         p.setAttitudeProvider(law);
                         for (int k = 0; k < watches.size(); k++) p.addEventDetector(watches.get(k).java(k, log, stopped));
                         p.getMultiplexer().add(x -> {
-                            last[0] = x.getCurrentState();
-                            AbsoluteDate until = last[0].getDate();
+                            AbsoluteDate until = last[0] = law.end(x);
                             for (AbsoluteDate d; attitudes.size() < SAMPLES && (forward ? !(d = dates.get(attitudes.size())).isAfter(until) : !(d = dates.get(attitudes.size())).isBefore(until)); ) attitudes.add(AttitudeParity.values(x.getInterpolatedState(d).getAttitude().getOrientation()));
                         });
                     }, () -> RustFreeMotion.propagateLimited(w.ctx, trip.set(), motion, trip.job(), dates, scene, watches.stream().map(x -> x.asked().rust()).toList(), FreeEventParity.ZERO_LIMIT, Partials.NONE), () -> {
-                        if (stopped[0]) log.add(new Event(0, log.getLast().detector(), last[0].getDate(), RustEvents.Change.STOPPED));
+                        if (stopped[0]) log.add(new Event(0, log.getLast().detector(), last[0], RustEvents.Change.STOPPED));
                         while (attitudes.size() < SAMPLES) attitudes.add(new double[10]);
                         attitudes.add(AttitudeParity.values(propagator[0].getInitialState().getAttitude().getOrientation()));
                         return ThreeBodyParity.flat(ThreeBodyParity.flat(attitudes.toArray()), FreeEventParity.flat(log, start));

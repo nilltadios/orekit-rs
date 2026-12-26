@@ -386,6 +386,12 @@ impl Problem<7> for Motion<'_, '_> {
     }
     fn max_check(&mut self, event: usize, t: f64, y: &State) -> Option<f64> {
         let (variables, state) = (self.variables, y);
+        // Orekit asks for the attitude here too, which only shows if something remembers that
+        if self.guide.as_ref().is_some_and(|g| g.remembers) {
+            let date = self.start.shifted(t);
+            let asked = match self.turning(event) { Some(k) => self.turn_law(k, date, y).is_some(), None => self.turn_for(event, date, y) };
+            if !asked { self.left_range = true; return Some(f64::NAN); }
+        }
         if let Some(k) = self.turning(event) {
             let Some((y, a)) = self.cartesian(y) else { return Some(f64::NAN) };
             return self.guide.as_mut().map(|g| g.watching.max_check(k, t, &y, a, variables, state));
@@ -474,11 +480,13 @@ impl<'a> Motion<'a, '_> {
     /// The function of event `k` of the laws that guide the satellite.
     fn switch_law(&mut self, k: usize, date: Epoch, y: &State) -> Option<f64> {
         let (at, a) = self.cartesian(y)?;
+        let (slope, attitude) = (self.slope, self.turn_law(k, date, y)?);
+        self.guided(y, Some(&slope), |guide, orbit, _| Some(guide.switch(k, date, &at, a, orbit, attitude)))
+    }
+    /// The attitude that such an event is shown.
+    fn turn_law(&mut self, k: usize, date: Epoch, y: &State) -> Option<attitude::Motion> {
         let slope = self.slope;
-        self.guided(y, Some(&slope), |guide, orbit, world| {
-            let attitude = if guide.frozen(k) { attitude::Motion::still(guide.rotation(date, orbit, world)?) } else { guide.motion(date, orbit, world)? };
-            Some(guide.switch(k, date, &at, a, orbit, attitude))
-        })
+        self.guided(y, Some(&slope), |guide, orbit, world| if guide.frozen(k) { Some(attitude::Motion::still(guide.rotation(date, orbit, world)?)) } else { guide.motion(date, orbit, world) })
     }
     /// Turns the engines that burn and have laws of their own; `None` if one has no attitude.
     fn turn_engines(&mut self, date: Epoch, y: &State) -> Option<()> {

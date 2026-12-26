@@ -223,7 +223,9 @@ impl Around for Here<'_, '_, '_> {
 }
 
 /// The guidance of one propagation.
-pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool, sky: Option<(Sky<'a>, Frame)>, pub watching: Watching<'a> }
+pub(crate) struct Guide<'a> { plan: &'a Guidance, line: Timeline, forward: bool, sky: Option<(Sky<'a>, Frame)>, pub watching: Watching<'a>,
+    /// Whether it matters which attitudes were asked for before, by a law or a frame that remembers.
+    pub remembers: bool }
 
 impl<'a> Guide<'a> {
     /// `None` if a detector, a change or a law cannot be used. `seen` is for motion without a central body.
@@ -233,7 +235,8 @@ impl<'a> Guide<'a> {
         let mut watching = Watching::new(scene, None, &plan.detectors).ok()?;
         if let Some(seen) = seen { watching.within(seen).ok()?; }
         watching.begin(mu, start, forward);
-        Some(Self { plan, line: Timeline(vec![(None, Phase::Law(plan.first))]), forward, sky, watching })
+        let remembers = sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || plan.all().any(Law::remembers);
+        Some(Self { plan, line: Timeline(vec![(None, Phase::Law(plan.first))]), forward, sky, watching, remembers })
     }
 
     fn here<'x, 'y>(&'x self, world: &'x mut World<'y>, date: Epoch, from: From<'x>, earth: Option<Spin>) -> Here<'x, 'y, 'a> { Here { world, sky: self.sky.as_ref(), date, from, earth } }

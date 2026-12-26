@@ -27,6 +27,15 @@ pub enum Ground {
 impl From<Ground> for Framed { fn from(law: Ground) -> Self { Self::Ground(law) } }
 
 impl Ground {
+    /// The law whose axis meets the ground, if there is one.
+    pub(super) fn sight(&self) -> Option<&Framed> {
+        match self {
+            Self::Looking { .. } => None,
+            Self::Sight { by, .. } => Some(by),
+            Self::Compensated { base, .. } | Self::Steered { base, .. } => base.sight(),
+        }
+    }
+
     /// The frame of the body.
     pub fn body(&self) -> Frame {
         match self {

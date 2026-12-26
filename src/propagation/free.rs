@@ -7,7 +7,7 @@ pub use shooting::{Arc, Patch, Shooting};
 
 use super::partials::{Along, EpochVariation};
 use super::{integrate, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
-use crate::attitude::{Attitude, Guide};
+use crate::attitude::Attitude;
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
 use crate::events::Watching;

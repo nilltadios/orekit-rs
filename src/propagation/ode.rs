@@ -40,7 +40,7 @@ pub trait Problem<const N: usize> {
     fn sign(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
-    /// Offers the slope of a state before `switch`, `sign` or `respond` is called for it.
+    /// Offers the slope of a state before `switch`, `sign`, `max_check` or `respond` is called for it.
     fn show(&mut self, _slope: impl FnOnce() -> [f64; N]) {}
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: &Occurrence, _y: &[f64; N], action: Action) -> Action { action }
@@ -99,7 +99,7 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     fn at(&mut self, t: f64) -> (f64, Self::State) { let (t, y) = self.step.at(t, self.problem); (t, (y, Place::Inside)) }
     fn switch(&mut self, event: usize, at: &(f64, Self::State)) -> f64 { self.show(at); self.problem.switch(event, at.0, &at.1.0) }
     fn sign(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.sign(event, at.0, &at.1.0) }
-    fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.problem.max_check(event, at.0, &at.1.0) }
+    fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.max_check(event, at.0, &at.1.0) }
     fn respond(&mut self, event: usize, at: &(f64, Self::State), increasing: bool, action: Action) -> Action {
         self.show(at);
         self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)

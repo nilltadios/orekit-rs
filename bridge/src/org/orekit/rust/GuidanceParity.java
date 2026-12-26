@@ -221,12 +221,24 @@ public final class GuidanceParity {
         }
     }
 
+    /** A law that can be left out, so that the date of a step does not cost an attitude, which some laws remember and others do not have. */
+    abstract static class Limited implements AttitudeProvider {
+        boolean quiet;
+        AbsoluteDate end(OrekitStepInterpolator step) {
+            quiet = true;
+            try { return step.getCurrentState().getDate(); } finally { quiet = false; }
+        }
+    }
+
+    /** The date that a step reaches. */
+    static AbsoluteDate end(org.orekit.propagation.Propagator p, OrekitStepInterpolator step) { return p.getAttitudeProvider() instanceof Limited law ? law.end(step) : step.getCurrentState().getDate(); }
+
     /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). */
-    static AttitudeProvider limited(AttitudeProvider law) {
+    static Limited limited(AttitudeProvider law) {
         int[] calls = {0};
-        return new AttitudeProvider() {
+        return new Limited() {
             void count() { if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
-            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitude(p, d, f); }
+            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { if (quiet) return new Attitude(d, f, AngularCoordinates.IDENTITY); count(); return law.getAttitude(p, d, f); }
             @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitudeRotation(p, d, f); }
             @Override public <T extends CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, f); }
             @Override public Stream<EventDetector> getEventDetectors() { return law.getEventDetectors(); }
@@ -351,11 +363,13 @@ public final class GuidanceParity {
             for (var f : forces) p.addForceModel(f.java());
             for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
             for (int k = 0; k < asked.size(); k++) p.addEventDetector(prompts.containsKey(k) ? prompts.get(k) : EventParity.recording(asked.get(k), k, log, ended));
-            p.setAttitudeProvider(limited(java));
+            Limited law = limited(java);
+            p.setAttitudeProvider(law);
             int[] next = {0}, steps = {0};
             p.getMultiplexer().add(interpolator -> {
                 if (++steps[0] > MOST) throw new ManeuverParity.Endless();
-                for (; next[0] < SAMPLES && (back ? !dates.get(next[0]).isBefore(interpolator.getCurrentState().getDate()) : !dates.get(next[0]).isAfter(interpolator.getCurrentState().getDate())); next[0]++) {
+                AbsoluteDate until = law.end(interpolator);
+                for (; next[0] < SAMPLES && (back ? !dates.get(next[0]).isBefore(until) : !dates.get(next[0]).isAfter(until)); next[0]++) {
                     SpacecraftState s = interpolator.getInterpolatedState(dates.get(next[0]));
                     states[next[0]] = ManeuverParity.result(s);
                     attitudes[next[0]] = AttitudeParity.values(s.getAttitude().getOrientation());

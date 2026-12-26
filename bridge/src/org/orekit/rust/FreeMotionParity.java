@@ -151,7 +151,7 @@ public final class FreeMotionParity {
             p.getMultiplexer().add(new OrekitStepHandler() {
                 int next, steps;
                 @Override public void handleStep(OrekitStepInterpolator i) {
-                    AbsoluteDate until = i.getCurrentState().getDate();
+                    AbsoluteDate until = GuidanceParity.end(p, i);
                     if (++steps > (mode == Partials.NONE ? 20000 : 3000)) throw new Slow();
                     while (next < dates.size() && (forward ? !dates.get(next).isAfter(until) : !dates.get(next).isBefore(until))) sampled.add(all.read(i.getInterpolatedState(dates.get(next++))));
                 }

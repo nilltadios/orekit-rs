@@ -113,6 +113,17 @@ impl Framed {
         }
     }
 
+    /// Whether an attitude can depend on the dates that were asked for before. That of something of the user counts too.
+    pub(crate) fn remembers(&self) -> bool {
+        match self {
+            Self::Navigation { .. } | Self::Table(_, Relative::Own(_)) | Self::Switching(_) => true,
+            Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.remembers(),
+            Self::Ground(law) => law.sight().is_some_and(Self::remembers),
+            Self::Joined(laws) => laws.iter().any(|l| l.1.remembers()),
+            _ => false,
+        }
+    }
+
     /// The date that the attitude for a date has, which a constant rate rounds.
     pub fn date(&self, date: Epoch) -> Epoch {
         match self {

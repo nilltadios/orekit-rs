@@ -67,6 +67,16 @@ impl Law {
         }
     }
 
+    /// See [`Framed::remembers`].
+    pub(super) fn remembers(&self) -> bool {
+        match self {
+            Self::Framed(law) => law.remembers(),
+            Self::Spinning { base, .. } => base.remembers(),
+            Self::Joined(laws) => laws.iter().any(|l| l.1.remembers()),
+            _ => false,
+        }
+    }
+
     /// The date that the attitude for a date has, which a constant rate rounds.
     pub(crate) fn date(&self, date: Epoch) -> Epoch {
         match self {
