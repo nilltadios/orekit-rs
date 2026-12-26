@@ -6377,7 +6377,8 @@ try NamedMeasurement $m '0.0, 1.0, Driver::FREE' '0.0, 2.0, Driver::FREE'
 try NamedMeasurement $m 'EarthShift::SCALE, limits' '1e-6, limits'
 try NamedMeasurement $m 'of(offset, [-PI, PI])' 'of(offset, Driver::FREE)'
 try NamedMeasurement $m 'pair("polar-offset-X", "polar-drift-X"), pair("polar-offset-Y", "polar-drift-Y")' 'pair("polar-offset-Y", "polar-drift-Y"), pair("polar-offset-X", "polar-drift-X")'
-try NamedMeasurement $m '[&self.clock.parameters()[..], self.offset.as_ref().map_or(&[], |o| o),' '[self.offset.as_ref().map_or(&[][..], |o| o), &self.clock.parameters()[..],'
+# in other cases this one gives angles the limits of other parameters, which ends in an exception
+CASES="3000 250" try NamedMeasurement $m '[&self.clock.parameters()[..], self.offset.as_ref().map_or(&[], |o| o),' '[self.offset.as_ref().map_or(&[][..], |o| o), &self.clock.parameters()[..],'
 try NamedMeasurement $m 'pole: [drift(2), drift(4)]' 'pole: [drift(4), drift(2)]'
 try NamedMeasurement $m 'all[ids[k]].reference_date.unwrap_or' 'all[ids[0]].reference_date.unwrap_or'
 try NamedMeasurement $m '{ *limits = all[*id].limits(); }
