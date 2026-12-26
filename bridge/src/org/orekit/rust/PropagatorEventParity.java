@@ -145,7 +145,7 @@ public final class PropagatorEventParity {
             try {
                 EphemerisGenerator[] way = {null};
                 // there is no ephemeris of a propagation without length (NEW-12)
-                boolean moves = start == null ? s.moves(to) : !start.equals(to);
+                boolean moves = keep && (start == null ? s.moves(to) : !start.equals(to));
                 s.went(s.forget(() -> { if (keep) way[0] = p.getEphemerisGenerator(); return start == null ? p.propagate(to) : p.propagate(start, to); }));
                 if (moves) s.way = way[0];
             } catch (RuntimeException e) {
