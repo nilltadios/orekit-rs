@@ -6,11 +6,11 @@ use crate::math::second::Second;
 use crate::math::Vector3;
 use crate::time::Epoch;
 
-const SYNCHRONOUS_RADIUS_KM: f64 = 42164.57;
+pub(crate) const SYNCHRONOUS_RADIUS_KM: f64 = 42164.57;
 /// Half a degree in radians, rounded as in the definition of the elements.
-const HALF_DEGREE: f64 = 0.0087266462;
+pub(crate) const HALF_DEGREE: f64 = 0.0087266462;
 /// Rotation of the Earth (degrees per day).
-const EARTH_RATE: f64 = 360.98564;
+pub(crate) const EARTH_RATE: f64 = 360.98564;
 
 /// Eleven elements, in degrees and days.
 #[repr(C)]

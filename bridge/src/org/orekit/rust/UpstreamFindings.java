@@ -5345,6 +5345,46 @@ public final class UpstreamFindings {
         System.out.println("NEW-14 an ephemeris begins " + right + " s after the start of the propagation with y = " + there0 + " m, after another one that failed at once " + moved.getMinDate().durationFrom(start).getReal() + " s after it with y = " + y0 + " m");
     }
 
+    static void fieldMessages() {
+        Frame gcrf = FramesFactory.getGCRF();
+        var utc = TimeScalesFactory.getUTC();
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        Gradient zero = field.getZero();
+        double bstar = 1e-3, day = 86400;
+        java.util.function.DoubleFunction<TLE> plain = b -> new TLE(1, 'U', 2000, 1, "A", 0, 1, AbsoluteDate.J2000_EPOCH, 15.5 * Math.PI / 43200, 0, 0, 1e-3, 0.9, 1, 1, 1, 1, b, utc);
+        TLE t = plain.apply(bstar);
+        var tle = new org.orekit.propagation.analytical.tle.FieldTLE<>(1, 'U', 2000, 1, "A", 0, 1, new FieldAbsoluteDate<>(field, t.getDate()), zero.add(t.getMeanMotion()), zero, zero, zero.add(t.getE()), zero.add(t.getI()),
+            zero.add(t.getPerigeeArgument()), zero.add(t.getRaan()), zero.add(t.getMeanAnomaly()), 1, Gradient.variable(1, 0, bstar), utc);
+        var satellite = org.orekit.propagation.analytical.tle.FieldTLEPropagator.selectExtrapolator(tle);
+        java.util.function.DoubleFunction<Vector3D> after = b -> TLEPropagator.selectExtrapolator(plain.apply(b)).propagate(t.getDate().shiftedBy(day)).getPosition();
+        Vector3D slope = after.apply(bstar + 1e-7).subtract(after.apply(bstar - 1e-7)).scalarMultiply(1 / 2e-7);
+        var there = satellite.propagate(new FieldAbsoluteDate<>(field, t.getDate().shiftedBy(day))).getPosition();
+        System.out.println("NEW-15 derivative of x after a day by B*: " + there.getX().getPartialDerivative(0) + " m, from differences " + slope.getX() + " m");
+
+        Frame teme = FramesFactory.getTEME();
+        for (double a : new double[] {7.2e6, 2.0e7}) {
+            var high = new org.orekit.propagation.FieldSpacecraftState<>(field, new SpacecraftState(new CartesianOrbit(new KeplerianOrbit(a, 0.01, 0.9, 1, 1, 1, PositionAngleType.MEAN, teme, t.getDate(), 3.986008e14))));
+            var changed = org.orekit.propagation.analytical.tle.FieldTLEPropagator.selectExtrapolator(tle);
+            changed.resetInitialState(high);
+            System.out.println("NEW-17 low satellite with a new state at " + a + " m: at the same date it is " + changed.propagate(high.getDate()).getPosition().subtract(high.getPosition()).getNorm().getReal() + " m away from there");
+        }
+
+        TimeScales scales = DataContext.getDefault().getTimeScales();
+        GNSSDate toe = new GNSSDate(2253, 432000, SatelliteSystem.GPS, scales);
+        var k = new KeplerianOrbit(2.656e7, 0.01, 0.96, 1, 1, 1, PositionAngleType.MEAN, gcrf, toe.getDate(), 3.986005e14);
+        double hour = 3600, corrected = 4e-9;
+        Frame earth = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        java.util.function.DoubleFunction<GPSLegacyNavigationMessage> message = dn -> new GPSLegacyNavigationMessage(scales, "LNAV", 1, toe, k, 0, dn, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, toe, 0, 0, 0, 0, 0, 0, 0);
+        Gradient[] more = org.hipparchus.util.MathArrays.buildArray(field, org.orekit.propagation.analytical.gnss.data.NonKeplerianDriversFactory.SIZE);
+        more[org.orekit.propagation.analytical.gnss.data.NonKeplerianDriversFactory.DELTA_N0_INDEX] = Gradient.variable(1, 0, corrected);
+        var moving = new org.orekit.propagation.analytical.gnss.FieldGnssPropagator<>(message.apply(corrected).toField(new FieldKeplerianOrbit<>(field, k), more, zero::newInstance), gcrf, earth,
+            org.orekit.attitudes.FrameAlignedProvider.of(gcrf), zero.add(1000));
+        java.util.function.DoubleFunction<Vector3D> later = dn -> new GNSSPropagator<>(message.apply(dn), gcrf, earth, org.orekit.attitudes.FrameAlignedProvider.of(gcrf), 1000).propagate(toe.getDate().shiftedBy(hour)).getPosition();
+        slope = later.apply(corrected + 1e-9).subtract(later.apply(corrected - 1e-9)).scalarMultiply(1 / 2e-9);
+        System.out.println("NEW-16 derivative of x after an hour by the correction of the mean motion: " + moving.propagate(new FieldAbsoluteDate<>(field, toe.getDate().shiftedBy(hour))).getPosition().getX().getPartialDerivative(0)
+            + " m s, from differences " + slope.getX() + " m s; the elements have " + moving.getOrbitalElements().getDeltaN0().getPartialDerivative(0));
+    }
+
     static void fieldSpacecraftStates() {
         Frame gcrf = FramesFactory.getGCRF();
         var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
@@ -5705,6 +5745,7 @@ public final class UpstreamFindings {
         fieldRelativeManeuver();
         fieldSpacecraftStates();
         fieldNumericalPropagation();
+        fieldMessages();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

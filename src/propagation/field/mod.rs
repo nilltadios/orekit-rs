@@ -1,11 +1,15 @@
 //! Propagation with derivatives by whatever the numbers depend on: the counterpart of Orekit's classes with `Field` in their names in `org.orekit.propagation`.
 //! The numbers are any [`Scalar`](crate::math::scalar::Scalar), frames are asked of a [`FieldTree`](crate::frames::FieldTree).
+mod brouwer_lyddane;
 mod common;
+mod eckstein_hechler;
 mod dp853;
 mod events;
 mod forces;
 mod formula;
+mod gnss;
 mod integrated;
+mod intelsat;
 mod interpolation;
 mod kepler;
 mod laws;
@@ -15,6 +19,14 @@ mod ode;
 mod state;
 mod steps;
 mod stored;
+mod tle;
+mod zonal;
+pub use brouwer_lyddane::BrouwerLyddane;
+pub use eckstein_hechler::EcksteinHechler;
+pub use gnss::{FieldBroadcast, Navigation};
+pub use intelsat::{FieldEleven, Intelsat};
+pub use tle::Elements;
+pub use zonal::Averaged;
 pub use common::{Change, Provided, Provider};
 pub use events::{Along, Answer, Detector, Event, EventHandler, Events, EventsLogger, Function, Logged};
 pub use formula::{Analytical, Between, Formula};
@@ -31,6 +43,7 @@ pub use state::{Extra, FieldAttitude, FieldPath, FieldState, Named, PlainPath, P
 pub use steps::{Every, FixedStepHandler, Handlers, Recorder, Step, StepHandler};
 pub use stored::Stored;
 
+use crate::analytical::Rejected;
 use crate::frames::FrameError;
 use crate::time::Epoch;
 use std::fmt;
@@ -60,6 +73,8 @@ pub enum Error {
     Attitude,
     /// The satellite is inside the body that is in the way of the light.
     Inside,
+    /// The model does not allow this orbit.
+    Model(Rejected),
     /// This propagator cannot start from another state.
     Fixed,
     /// Something is computed under this name already.
@@ -102,6 +117,7 @@ impl fmt::Display for Error {
             Self::Frame(why) => why.fmt(f),
             Self::Attitude => write!(f, "the attitude law gives nothing here"),
             Self::Inside => write!(f, "inside the body that is in the way of the light"),
+            Self::Model(why) => write!(f, "no model for this orbit: {why:?}"),
             Self::Fixed => write!(f, "this propagator cannot start from another state"),
             Self::Name(name) => write!(f, "\"{name}\" is computed already"),
             Self::Outside(at) => write!(f, "nothing is known at {at:?}"),
@@ -121,6 +137,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl From<Rejected> for Error { fn from(why: Rejected) -> Self { Self::Model(why) } }
 impl From<FrameError> for Error { fn from(why: FrameError) -> Self { if why == FrameError::NoOrbit { Self::Orbit } else { Self::Frame(why) } } }
 
 #[cfg(test)]

@@ -127,6 +127,9 @@ impl<'a> Tree<'a> {
         Self { nodes: vec![root], bare: Conventions::ALL.map(|c| Earth { utc: utc.clone(), eop: Eop::uncorrected(c) }), orphans: Vec::new() }
     }
 
+    /// The leap seconds that it knows.
+    pub fn utc(&self) -> &Utc { &self.bare[0].utc }
+
     /// Hangs a frame below another one.
     pub fn hang(&mut self, parent: Frame, by: impl Into<Hanging<'a>>, name: impl Into<String>, inertial: bool) -> Frame {
         self.add(parent, by.into().0, name.into(), inertial)

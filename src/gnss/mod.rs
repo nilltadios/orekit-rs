@@ -61,9 +61,9 @@ impl System {
     /// Central attraction (m^3/s^2) to use with the elements.
     pub fn mu(self) -> f64 { if matches!(self, Self::Galileo | Self::Beidou) { 3.986004418e14 } else { 3.986005e14 } }
     /// Earth rotation rate (rad/s) to use with the elements.
-    fn earth_rate(self) -> f64 { if self == Self::Beidou { 7.2921150e-5 } else { 7.2921151467e-5 } }
+    pub(crate) fn earth_rate(self) -> f64 { if self == Self::Beidou { 7.2921150e-5 } else { 7.2921151467e-5 } }
     /// Seconds after which week numbers repeat.
-    fn cycle(self) -> f64 { WEEK * match self { Self::Galileo => 4096.0, Self::Beidou => 8192.0, _ => 1024.0 } }
+    pub(crate) fn cycle(self) -> f64 { WEEK * match self { Self::Galileo => 4096.0, Self::Beidou => 8192.0, _ => 1024.0 } }
 }
 
 /// Which message; the same satellite can send several. `Unnamed` is what RINEX before version 4 gives for Galileo and BeiDou.

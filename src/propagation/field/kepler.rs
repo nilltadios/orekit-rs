@@ -23,6 +23,7 @@ impl<T: Scalar> Kepler<T> {
 }
 
 impl<T: Scalar> Formula<T> for Kepler<T> {
+    const ASKS_FORMER: bool = true;
     fn path(&self, _: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> {
         let (FieldPath::Orbit(orbit, frame), _) = self.spans.at(at) else { return Err(Error::Path) };
         // as in Orekit the derivatives of the date of the orbit are left out here, and are there twice in the date of the result (finding NEW-3)
@@ -33,15 +34,15 @@ impl<T: Scalar> Formula<T> for Kepler<T> {
     fn mass(&self, _: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error> { Ok(self.spans.at(at).1) }
 
     /// The attraction of the central body stays what it was.
-    fn reset(&mut self, state: &FieldState<T>) -> Result<FieldState<T>, Error> {
+    fn reset(&mut self, _: &FieldTree<'_, T>, _: &dyn FieldLaw<T>, state: &FieldState<T>) -> Result<FieldState<T>, Error> {
         let path = Self::fixed(&state.path, self.mu)?;
         self.spans = FieldSpans::always((path.clone(), state.mass));
         Ok(FieldState { path, mass_rate: T::ZERO, ..state.clone() })
     }
-    fn reset_from(&mut self, state: &FieldState<T>, forward: bool) -> Result<(), Error> {
+    fn reset_from(&mut self, _: &FieldTree<'_, T>, _: &dyn FieldLaw<T>, state: &FieldState<T>, forward: bool) -> Result<Option<FieldState<T>>, Error> {
         let new = (state.path.clone(), state.mass);
         if forward { self.spans.change_after(state.path.at(), new, false); } else { self.spans.change_before(state.path.at(), new, false); }
-        Ok(())
+        Ok(None)
     }
 }
 

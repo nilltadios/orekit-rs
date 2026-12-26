@@ -9,6 +9,7 @@
 //! | [`Derivative2`] | `UnivariateDerivative2` |
 //! | `Derivative1<Gradient<N>>` | `FieldUnivariateDerivative1<Gradient>` |
 //! | `Derivative2<Gradient<N>>` | `FieldUnivariateDerivative2<Gradient>` |
+//! | [`super::field_gradient::FieldGradient`] | `FieldGradient` |
 //!
 //! Each rounds as its own class does, so the same formula has other last bits in the derivatives of each.
 use super::fast;
@@ -254,7 +255,7 @@ by_parts!(Derivative1: v d; d);
 by_parts!(Derivative2: v d dd; d dd);
 
 /// [`Scalar::sum`] of `n` pairs. Up to 12 of them, which is what four numbers with two derivatives need, take no memory from the heap.
-fn sum<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (T, T)) -> T {
+pub(super) fn sum<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (T, T)) -> T {
     const FEW: usize = 12;
     if n > FEW { return T::sum::<ARRAYS>(&(0..n).map(pair).collect::<Vec<_>>()); }
     let few: [(T, T); FEW] = std::array::from_fn(|i| if i < n { pair(i) } else { (T::ZERO, T::ZERO) });
@@ -262,7 +263,7 @@ fn sum<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (T, T)) 
 }
 
 /// The same for [`Scalar::weighted`].
-fn weighted<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (f64, T)) -> T {
+pub(super) fn weighted<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (f64, T)) -> T {
     const FEW: usize = 4;
     if n > FEW { return T::weighted::<ARRAYS>(&(0..n).map(pair).collect::<Vec<_>>()); }
     let few: [(f64, T); FEW] = std::array::from_fn(|i| if i < n { pair(i) } else { (0.0, T::ZERO) });

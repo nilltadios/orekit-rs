@@ -14,6 +14,10 @@ use std::sync::Arc;
 
 /// How a satellite moves, for [`Analytical`].
 pub trait Formula<T: Scalar>: Clone {
+    /// Whether each mass is that of the initial state with all that is computed for it at that moment.
+    const MASS_OF_FIRST: bool = false;
+    /// Whether the former initial state is asked for before a new one is taken, which fails where something for it cannot be computed.
+    const ASKS_FORMER: bool = false;
     /// The frame of its states, if that is another one than that of the initial state.
     fn frame(&self) -> Option<Frame> { None }
     /// The names of data that the formula gives itself.
@@ -35,9 +39,11 @@ pub trait Formula<T: Scalar>: Clone {
     }
 
     /// Starts anew from a state, and gives the one that it starts from then.
-    fn reset(&mut self, _state: &FieldState<T>) -> Result<FieldState<T>, Error> { Err(Error::Fixed) }
-    /// Changes the motion from the date of a state on, or before it, up to the next change.
-    fn reset_from(&mut self, _state: &FieldState<T>, _forward: bool) -> Result<(), Error> { Err(Error::Fixed) }
+    fn reset(&mut self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>, _state: &FieldState<T>) -> Result<FieldState<T>, Error> { Err(Error::Fixed) }
+    /// Whether the propagator has the new initial state already when the formula refuses it.
+    fn takes_at_once(&self) -> bool { false }
+    /// Changes the motion from the date of a state on, or before it, up to the next change, and gives the new initial state if that is another one then.
+    fn reset_from(&mut self, _tree: &FieldTree<'_, T>, _law: &dyn FieldLaw<T>, _state: &FieldState<T>, _forward: bool) -> Result<Option<FieldState<T>>, Error> { Err(Error::Fixed) }
 }
 
 /// Where a formula says that the satellite is, for its attitude law.
@@ -52,12 +58,15 @@ impl<T: Scalar, F: Formula<T>> Whereabouts<T> for Moving<'_, F> {
 pub struct Between<F>(F);
 
 impl<T: Scalar, F: Formula<T>> Formula<T> for Between<F> {
+    const MASS_OF_FIRST: bool = F::MASS_OF_FIRST;
+    const ASKS_FORMER: bool = F::ASKS_FORMER;
     fn frame(&self) -> Option<Frame> { self.0.frame() }
     fn first(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>) -> Option<Result<FieldState<T>, Error>> { self.0.first(tree, law) }
     fn path(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> { self.0.path(tree, at) }
     fn mass(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<T, Error> { self.0.mass(tree, at) }
-    fn reset(&mut self, state: &FieldState<T>) -> Result<FieldState<T>, Error> { self.0.reset(state) }
-    fn reset_from(&mut self, state: &FieldState<T>, forward: bool) -> Result<(), Error> { self.0.reset_from(state, forward) }
+    fn takes_at_once(&self) -> bool { self.0.takes_at_once() }
+    fn reset(&mut self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, state: &FieldState<T>) -> Result<FieldState<T>, Error> { self.0.reset(tree, law, state) }
+    fn reset_from(&mut self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, state: &FieldState<T>, forward: bool) -> Result<Option<FieldState<T>>, Error> { self.0.reset_from(tree, law, state, forward) }
 }
 
 /// A propagator by formula. `'l` is how long its law and what it computes live.
@@ -90,19 +99,21 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
         self.formula.first(self.tree, &*common.law).unwrap_or_else(|| common.first())
     }
 
-    /// Starts anew from another state. As in Orekit the former one is asked for first, which fails where something for it cannot be computed.
+    /// Starts anew from another state.
     pub fn reset(&mut self, state: &FieldState<T>) -> Result<(), Error> {
         if self.original.is_some() { self.common.set(state.clone()); }
-        self.initial()?;
-        let new = self.formula.reset(state)?;
+        if F::ASKS_FORMER { self.initial()?; }
+        if self.formula.takes_at_once() { self.original.as_deref_mut().unwrap_or(&mut self.common).set(state.clone()); }
+        let new = self.formula.reset(self.tree, &*self.common.law, state)?;
         self.original.as_deref_mut().unwrap_or(&mut self.common).set(new);
         Ok(())
     }
 
-    /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does; the initial state and the start stay.
+    /// Changes the motion from the date of a state on, or before it, up to the next change, as an event does. The initial state and the start stay, but not for navigation satellites.
     pub fn reset_from(&mut self, state: &FieldState<T>, forward: bool) -> Result<(), Error> {
-        self.formula.reset_from(state, forward)?;
-        self.original.as_deref_mut().unwrap_or(&mut self.common).changed(state);
+        let new = self.formula.reset_from(self.tree, &*self.common.law, state, forward)?;
+        let common = self.original.as_deref_mut().unwrap_or(&mut self.common);
+        match new { Some(new) => common.set(new), None => common.changed(state) }
         Ok(())
     }
 
@@ -115,7 +126,11 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
     pub fn withdraw(&mut self, name: &str) { self.common.withdraw(name); }
 
     /// The state at a date with all its data, without going there.
-    pub fn state(&self, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.formula.finish(self.common.complete(self.formula.state(self.tree, &*self.common.law, at)?)?) }
+    pub fn state(&self, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
+        let mut state = self.formula.state(self.tree, &*self.common.law, at)?;
+        if F::MASS_OF_FIRST { state.mass = self.initial()?.mass; }
+        self.formula.finish(self.common.complete(state)?)
+    }
 
     /// Goes on to a date.
     pub fn propagate(&mut self, target: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.go(target, Along::default()) }

@@ -6,5 +6,5 @@ package org.orekit.rust;
  */
 public final class FieldNumericalPropagatorParity {
     private FieldNumericalPropagatorParity() { }
-    public static void main(String[] args) throws Throwable { FieldPropagatorParity.run(args.length > 0 ? Integer.parseInt(args[0]) : 100, new FieldPropagatorParity(112, true)); }
+    public static void main(String[] args) throws Throwable { FieldPropagatorParity.run(args.length > 0 ? Integer.parseInt(args[0]) : 100, new FieldPropagatorParity(112, 4)); }
 }

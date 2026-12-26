@@ -1,10 +1,12 @@
 package org.orekit.rust;
 
+import org.orekit.gnss.*;
+import org.orekit.data.DataContext;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.function.Supplier;
+import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.*;
 import org.hipparchus.analysis.polynomials.PolynomialFunction;
@@ -25,6 +27,10 @@ import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
+import org.orekit.propagation.analytical.gnss.FieldGnssPropagator;
+import org.orekit.propagation.analytical.gnss.data.*;
+import org.orekit.propagation.analytical.intelsat.*;
+import org.orekit.propagation.analytical.tle.*;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.*;
 import org.orekit.propagation.integration.*;
@@ -52,9 +58,12 @@ public class FieldPropagatorParity {
     private final EnvironmentCheck c;
     private final SplittableRandom r;
     private final FieldSpacecraftCases cases;
-    private final boolean integrated;
+    private final int kinds;
+    private Pair teme;
+    private List<Pair> turning;
 
-    FieldPropagatorParity(int seed, boolean integrated) { c = new EnvironmentCheck(seed); r = c.random; cases = new FieldSpacecraftCases(c); this.integrated = integrated; }
+    /** All for two-body motion and known states, or else 4 for integration, 5 for the models of zonal terms, 7 for two-line elements, 8 for those of Intelsat, 9 for navigation satellites. */
+    FieldPropagatorParity(int seed, int kinds) { c = new EnvironmentCheck(seed); r = c.random; cases = new FieldSpacecraftCases(c); this.kinds = kinds; }
 
     /** An attitude law: along a frame, or along the path with angles. */
     private record Law(int axes, double[] angles, Pair frame) {
@@ -142,7 +151,7 @@ public class FieldPropagatorParity {
             var state = new Object() { FieldSpacecraftState<T> s; };
             boolean good = works(() -> state.s = make.get());
             // Orekit's interpolation puts the names in the order of a HashMap
-            cases.describe(log, frames, a.from, a.model < 2 || a.model == 4, () -> { if (!good) throw new NoSuchElementException(); return state.s; });
+            cases.describe(log, frames, a.from, a.model != 2 && a.model != 3, () -> { if (!good) throw new NoSuchElementException(); return state.s; });
         }
 
         final class Seer implements FieldOrekitStepHandler<T>, FieldOrekitFixedStepHandler<T> {
@@ -391,11 +400,64 @@ public class FieldPropagatorParity {
                 FieldOrbit<T> orbit = first.getOrbit();
                 return a.model == 0 ? new FieldKeplerianPropagator<>(orbit) : new FieldKeplerianPropagator<>(orbit, a.laws.getFirst().orekit(), kind.read(a.mu, 0), kind.read(a.mass, 0));
             }
+            if (a.model == 9) {
+                List<T> c = new ArrayList<>();
+                a.data.forEach(d -> c.add(kind.read(d.c, 0)));
+                a.watches.forEach(w -> { c.add(kind.read(w.c, 0)); c.add(kind.read(w.threshold, 0)); });
+                BiFunction<Integer, Double, T> small = (k, size) -> c.get(k % c.size()).multiply(a.numeric.relative[k % 7] * size);
+                Frame fixed = frames.stream().filter(f -> f.rust() == a.points).findFirst().orElseThrow().orekit();
+                TimeScales t = DataContext.getDefault().getTimeScales();
+                GNSSDate toe = new GNSSDate(first.getDate().toAbsoluteDate(), RustGnss.SYSTEMS.get(a.numeric.set), t);
+                T[] more = MathArrays.buildArray(kind.field, NonKeplerianDriversFactory.SIZE);
+                double[] sizes = {1e-5, 1e-13, 1e-17, 1e-13, 1e-13, 1e-6, 1e-6, 1e-2, 1e-2, 1e-6, 1e-6};
+                for (int k = 0; k < sizes.length; k++) more[k + 1] = small.apply(k, sizes[k]);
+                KeplerianOrbit any = new KeplerianOrbit(2.6e7, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, a.frame.orekit(), toe.getDate(), 3.986005e14);
+                return switch (a.numeric.set) {
+                    case 0 -> navigation(new GPSAlmanac(t, 1, toe, any, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "", 0, 0, 0, 0), first, more, fixed);
+                    case 1 -> navigation(new GalileoAlmanac(t, 1, toe, any, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, 0, 0, 0, 0), first, more, fixed);
+                    case 2 -> navigation(new BeidouAlmanac(t, 1, toe, any, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, 0), first, more, fixed);
+                    case 3 -> navigation(new QZSSAlmanac(t, 1, toe, any, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "", 0), first, more, fixed);
+                    default -> navigation(new NavICAlmanac(t, 1, toe, any, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe), first, more, fixed);
+                };
+            }
+            if (a.model == 8) {
+                List<T> c = new ArrayList<>();
+                a.data.forEach(d -> c.add(kind.read(d.c, 0)));
+                a.watches.forEach(w -> { c.add(kind.read(w.c, 0)); c.add(kind.read(w.threshold, 0)); });
+                IntFunction<T> small = k -> c.get(k % c.size()).multiply(a.numeric.relative[k % 7]);
+                Frame fixed = frames.stream().filter(f -> f.rust() == a.points).findFirst().orElseThrow().orekit();
+                return new FieldIntelsatElevenElementsPropagator<>(new FieldIntelsatElevenElements<>(first.getDate(), small.apply(0).multiply(100.0), small.apply(1), small.apply(2).multiply(0.01), small.apply(3), small.apply(4).multiply(0.1),
+                    small.apply(5), small.apply(6).multiply(0.1), small.apply(7), small.apply(8).multiply(0.1), small.apply(9), small.apply(10).multiply(0.1)), a.frame.orekit(), fixed, a.laws.getFirst().orekit(), kind.read(a.mass, 0));
+            }
+            if (a.model == 7) {
+                FieldKeplerianOrbit<T> k = (FieldKeplerianOrbit<T>) OrbitParamsType.KEPLERIAN.convertType(first.getOrbit());
+                T none = kind.field.getZero();
+                FieldTLE<T> tle = new FieldTLE<>(1, 'U', 2000, 1, "A", 0, 1, k.getDate(), k.getKeplerianMeanMotion(), none, none, k.getE(), k.getI(), k.getPeriapsisArgument(), k.getRightAscensionOfAscendingNode(), k.getMeanAnomaly(), 1,
+                    kind.read(a.mu, 0), TimeScalesFactory.getUTC());
+                return FieldTLEPropagator.selectExtrapolator(tle, a.laws.getFirst().orekit(), kind.read(a.mass, 0), a.frame.orekit());
+            }
+            if (a.model > 4) {
+                Numeric n = a.numeric;
+                double[] f = n.absolute;
+                PropagationType type = n.set == 1 ? PropagationType.MEAN : PropagationType.OSCULATING;
+                T mu = kind.read(a.mu, 0), mass = kind.read(a.mass, 0);
+                AttitudeProvider law = a.laws.getFirst().orekit();
+                return a.model == 5 ? new FieldEcksteinHechlerPropagator<>(first.getOrbit(), law, mass, f[0], mu, f[2], f[3], f[4], f[5], f[6], type)
+                    : new FieldBrouwerLyddanePropagator<>(first.getOrbit(), law, mass, f[0], mu, f[2], f[3], f[4], f[5], type, n.steps[0]);
+            }
             // the last state is for events
             List<FieldSpacecraftState<T>> known = states.subList(0, states.size() - 1);
             if (known.contains(null)) throw new NoSuchElementException();
             FieldSpacecraftStateInterpolator<T> how = new FieldSpacecraftStateInterpolator<>(a.points, a.threshold, a.frame.orekit(), a.frame.orekit());
             return a.model == 2 ? new FieldEphemeris<>(known, how) : new FieldEphemeris<>(known, how, a.laws.getFirst().orekit());
+        }
+
+        /** A navigation satellite, from the elements of the first state or from that itself. */
+        private <O extends GNSSOrbitalElements<O>> FieldAbstractPropagator<T> navigation(O base, FieldSpacecraftState<T> first, T[] more, Frame fixed) {
+            FieldKeplerianOrbit<T> k = (FieldKeplerianOrbit<T>) OrbitParamsType.KEPLERIAN.convertType(first.getOrbit());
+            FieldGnssOrbitalElements<T, O> elements = base.toField(k, more, x -> kind.field.getZero().newInstance(x));
+            AttitudeProvider law = a.laws.getFirst().orekit();
+            return a.numeric.angle == 1 ? new FieldGnssPropagator<>(first, elements, fixed, law, kind.read(a.mass, 0)) : new FieldGnssPropagator<>(elements, a.frame.orekit(), fixed, law, kind.read(a.mass, 0));
         }
 
         double[] row() {
@@ -437,6 +499,8 @@ public class FieldPropagatorParity {
                         }
                         var end = new Object() { FieldSpacecraftState<T> s; boolean endless; };
                         boolean arrived = works(() -> { try { end.s = t.what == 0 ? p.propagate(date) : p.propagate(start, date); } catch (Endless e) { end.endless = true; } });
+                        // the search for the date of an event puts it into an exception of its own
+                        end.endless |= asked > MOST;
                         if ((t.handlers & 16) != 0) recorder.copyStates().forEach(s -> note(60, s));
                         whole(() -> { if (!arrived || end.endless) throw new NoSuchElementException(); return end.s; });
                         if (end.endless) { log.put(-7); return kind.row(log.all); }
@@ -476,8 +540,9 @@ public class FieldPropagatorParity {
                 hushed = true;
                 try { return new FieldSpacecraftCases.Place<>(p.propagate(date).getAbsPVA()).getPosition(frame); } finally { hushed = false; }
             }
-            FieldAbsolutePVCoordinates<T> place = ((FieldAbstractAnalyticalPropagator<T>) p).basicPropagate(date).getAbsPVA();
-            return new FieldSpacecraftCases.Place<>(place).getPosition(frame);
+            // a formula gives an orbit, whatever the initial state is that it refused
+            FieldSpacecraftState<T> there = ((FieldAbstractAnalyticalPropagator<T>) p).basicPropagate(date);
+            return there.isOrbitDefined() ? x : new FieldSpacecraftCases.Place<>(there.getAbsPVA()).getPosition(frame);
         }
 
         /** Nobody hears of what is asked for only a place, but it must end. */
@@ -614,11 +679,34 @@ public class FieldPropagatorParity {
             absolute, relative, forces, equations);
     }
 
+    /** Mean elements for each part of SGP4 and SDP4: perigees around all limits of the atmosphere, nearly circular orbits, those of half a day and a day, and orbits near the equator. */
+    private Orbit catalogued(Orbit orbit) {
+        int what = r.nextInt(10);
+        double mu = orbit.getMu(), e = switch (what) { case 0 -> c.uniform(0, 1.5e-4); case 5, 6, 7 -> c.uniform(0.5, 0.76); case 8 -> c.uniform(0, 0.3); default -> c.uniform(0, 0.2); };
+        double turns = switch (what) { case 5, 6, 7 -> c.uniform(1.894, 2.117); case 8 -> c.uniform(0.81, 1.19); case 9 -> c.uniform(0.3, 6); default -> 0; };
+        double a = turns > 0 ? Math.cbrt(mu * Math.pow(86400 / (2 * Math.PI * turns), 2)) : (6378135 + 1000 * (what < 4 ? c.uniform(80, 240) : c.uniform(220, 1500))) / (1 - e);
+        double i = switch (r.nextInt(8)) { case 0 -> c.uniform(0, 0.05); case 1 -> c.uniform(0.05, 0.25); case 2 -> c.uniform(2.9, 3.14); default -> c.uniform(0.2, 2.9); };
+        return new KeplerianOrbit(a, e, i, c.uniform(-3, 3), c.uniform(-3, 3), c.uniform(-3, 3), PositionAngleType.MEAN, orbit.getFrame(), orbit.getDate(), mu);
+    }
+
+    /** The field of the Earth, at times another one, with drag or without, for osculating or mean elements. */
+    private Numeric zonal(double end) {
+        double[] field = {Constants.EIGEN5C_EARTH_EQUATORIAL_RADIUS, Constants.EIGEN5C_EARTH_MU, Constants.EIGEN5C_EARTH_C20, Constants.EIGEN5C_EARTH_C30, Constants.EIGEN5C_EARTH_C40, Constants.EIGEN5C_EARTH_C50, Constants.EIGEN5C_EARTH_C60};
+        if (r.nextInt(4) == 0) for (int i = 2; i < 7; i++) field[i] *= c.uniform(-2, 2);
+        // the drag changes the orbit by as much as it can or a little
+        double m2 = r.nextInt(3) == 0 ? 0 : r.nextInt(12) == 0 ? c.uniform(-1, 1) / end : c.uniform(-1e-9, 1e-9) / end;
+        return new Numeric(0, r.nextInt(5) == 0 ? 1 : 0, 0, 0, false, 0, new double[] {m2, 0, 0, 0, 0}, field, new double[7], List.of(), List.of());
+    }
+
     private Case one(FieldKind<?> kind, List<Pair> frames, List<Pair> inertial, AbsoluteDate from) {
-        int model = integrated ? 4 : r.nextInt(8);
-        if (!integrated) model = model < 2 ? 0 : model < 6 ? 1 : model - 4;
+        boolean integrated = kinds == 4, zonal = kinds == 5, lines = kinds == 7;
+        int model = integrated ? 4 : zonal ? 5 + r.nextInt(2) : lines ? 7 : kinds >= 8 ? kinds : r.nextInt(8);
+        if (kinds == 0) model = model < 2 ? 0 : model < 6 ? 1 : model - 4;
         boolean known = model == 2 || model == 3;
         Orbit orbit = FrameTreeParity.orbit(r, FramesFactory.getGCRF(), from);
+        // mostly orbits that the model allows
+        if (zonal && r.nextInt(12) > 0) orbit = new KeplerianOrbit(c.uniform(6.8e6, 2e7), r.nextInt(8) == 0 ? 0 : model == 5 ? c.uniform(0, 0.09) : c.uniform(0, 0.6), r.nextInt(10) == 0 ? c.uniform(0, 0.01) : c.uniform(0.05, 3.1), c.uniform(0, 6), c.uniform(0, 6), c.uniform(-3, 3), PositionAngleType.TRUE, orbit.getFrame(), from, orbit.getMu());
+        if (lines && r.nextInt(12) > 0) orbit = catalogued(orbit);
         boolean open = orbit.getE() >= 1;
         // elements of other kinds cannot go on
         if (open) orbit = new CartesianOrbit(orbit);
@@ -638,7 +726,7 @@ public class FieldPropagatorParity {
         // for new beginnings and for events
         Orbit other = later(orbit, c.uniform(0, 1) * end);
         states.add(state(kind, r.nextInt(20) == 0 ? 3 : r.nextInt(3), r.nextInt(open ? 2 : 4), other, r.nextInt(8) == 0 ? any(inertial) : in, r.nextInt(3) == 0 ? cases.lengths(true) : lengths, own(kind)));
-        int points = known ? r.nextInt(1, Math.max(2, states.size() - 1) + (r.nextInt(12) == 0 ? 1 : 0)) : 2;
+        int points = kinds >= 8 ? any(turning).rust() : known ? r.nextInt(1, Math.max(2, states.size() - 1) + (r.nextInt(12) == 0 ? 1 : 0)) : 2;
 
         List<Law> laws = IntStream.range(0, 3).mapToObj(i -> law(frames, inertial)).toList();
         List<Data> data = new ArrayList<>();
@@ -659,7 +747,7 @@ public class FieldPropagatorParity {
             if (i > 0 && what == 0 && watches.getFirst().what == 0 && r.nextBoolean()) value = watches.getFirst().c;
             watches.add(new Watch(what, value, number(kind, Math.pow(10, c.uniform(-9, 0))), end / c.uniform(1.5, 12), r.nextInt(10) == 0 ? 3 : 100, r.nextInt(1, 3), answer > 9 ? 0 : answer, r.nextInt(6)));
         }
-        Numeric numeric = integrated ? numeric(kind, frames, orbit, way == 3, lengths, from, end, period) : Numeric.NONE;
+        Numeric numeric = integrated ? numeric(kind, frames, orbit, way == 3, lengths, from, end, period) : zonal ? zonal(end) : kinds >= 8 ? new Numeric(0, kinds == 9 ? r.nextInt(5) : 0, kinds == 9 ? r.nextInt(2) : 0, 0, false, 0, new double[5], new double[7], IntStream.range(0, 7).mapToDouble(i -> c.uniform(-0.1, 0.1)).toArray(), List.of(), List.of()) : Numeric.NONE;
         List<Task> tasks = new ArrayList<>();
         int n = r.nextInt(3, 8);
         for (int i = 0; i < n; i++) {
@@ -673,7 +761,7 @@ public class FieldPropagatorParity {
                 switch (what) { case 6, 7, 12 -> r.nextInt(4); case 8, 11 -> r.nextInt(3); case 9 -> r.nextInt(2) == 0 ? 0 : states.size() - 1; default -> r.nextInt(2); },
                 from.shiftedBy(at), shift, from.shiftedBy(start), r.nextInt(4) == 0 ? own(kind) : new double[kind.size], number(kind, end / c.uniform(1.5, 9) * (r.nextInt(5) == 0 ? -1 : 1))));
         }
-        return new Case(model, points, r.nextInt(6) == 0 ? any(inertial) : in, r.nextBoolean() ? 1e-3 : 0.02 * end, from, states, number(kind, orbit.getMu() * (r.nextInt(3) == 0 ? c.uniform(0.99, 1.01) : 1)), number(kind, c.uniform(50, 2000)), laws, data, watches, tasks, numeric);
+        return new Case(model, points, lines ? teme : r.nextInt(6) == 0 ? any(inertial) : in, r.nextBoolean() ? 1e-3 : 0.02 * end, from, states, lines ? number(kind, r.nextInt(5) == 0 ? 0 : Math.pow(10, c.uniform(-7, -2)) * (r.nextInt(5) == 0 ? -1 : 1)) : number(kind, orbit.getMu() * (r.nextInt(3) == 0 ? c.uniform(0.99, 1.01) : 1)), number(kind, c.uniform(50, 2000)), laws, data, watches, tasks, numeric);
     }
 
     private void all(FieldKind<?> kind, RustFrameTree tree, List<Pair> frames, List<Pair> inertial, List<AbsoluteDate> dates, int n) {
@@ -709,7 +797,7 @@ public class FieldPropagatorParity {
             + ", near " + near(want, j, kind.size) + " and " + near(got, j, kind.size) + ", " + (a.model == 4 ? "order " + a.numeric.method + ", set " + a.numeric.set + "/" + a.numeric.angle + ", attraction " + a.numeric.attraction + ", forces " + a.numeric.forces.stream().map(f -> f.what).toList() + ", first " + a.numeric.firstForces + ", " : "") + "detectors " + a.watches.stream().map(w -> w.what + ">" + w.answer).toList() + ", data " + a.data.stream().map(d -> d.what + "." + d.name).toList() + "]";
     }
 
-    public static void main(String[] args) throws Throwable { run(args.length > 0 ? Integer.parseInt(args[0]) : 150, new FieldPropagatorParity(110, false)); }
+    public static void main(String[] args) throws Throwable { run(args.length > 0 ? Integer.parseInt(args[0]) : 150, new FieldPropagatorParity(110, 0)); }
 
     static void run(int n, FieldPropagatorParity p) throws Throwable {
         Path data = Setup.orekitData();
@@ -719,6 +807,8 @@ public class FieldPropagatorParity {
             List<Known> known = world.earth();
             List<Pair> frames = new ArrayList<>(List.of(known.getFirst().in(tree), known.getLast().in(tree)));
             for (int i = 1; i < known.size(); i += 5) { Pair f = known.get(i).in(tree); if (frames.stream().noneMatch(g -> g.rust() == f.rust() || g.orekit() == f.orekit())) frames.add(f); }
+            p.teme = known.getLast().in(tree);
+            p.turning = List.copyOf(frames);
             for (int i = 0; i < 5; i++) frames.add(FrameTreeParity.hang(p.r, tree, p.any(frames), dates.get(p.r.nextInt(dates.size())), "frame " + i));
             List<Pair> inertial = frames.stream().filter(f -> f.orekit().isPseudoInertial()).toList();
             for (FieldKind<?> kind : FieldOrbitParity.kinds()) p.all(kind, tree, frames, inertial, dates, n);

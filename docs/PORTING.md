@@ -142,6 +142,9 @@ Decisions that follow from it:
 - `Numerical` (`src/propagation/field/numerical.rs`) integrates with `ode.rs`, which does what Hipparchus' `EmbeddedRungeKuttaFieldIntegrator` and `FixedStepRungeKuttaFieldIntegrator` do. The weights of a method are computed in the
   numbers that are integrated, since `UnivariateDerivative1` divides by multiplying with the inverse; `dp853.rs` therefore has fractions, written by `tools/gen_dp853.py`. A force is a `Force`, further numbers are `Equations`,
   a manoeuvre is an `Engine` or an `Impulse`. As in Orekit slopes see attitudes without a rate unless a force needs it, detectors see states without data (NEW-8), and a failure leaves attitudes without a rate (NEW-13).
+- An analytical model with derivatives is a `Formula` (`src/propagation/field/formula.rs`), whose `Analytical` makes the steps. Rates of a model come from `Derivative1` or `Derivative2` of `T::Part`, since Orekit's `FieldUnivariateDerivative2` of a number has the
+  derivatives of that number inside. `FieldGradient<T, N>` (`src/math/field_gradient.rs`) is Hipparchus' class of that name and not a `Gradient` of another number: its products are not compensated, and second derivatives inside count the order of factors.
+  Searches for mean elements end by values alone, so derivatives can be one step behind, as in Orekit (`settle` in `zonal.rs`).
 
 ## Parameters
 

@@ -1647,6 +1647,12 @@ propagator without derivatives does the same. In the port the central body no lo
 
 **NEW-14. The ephemeris of a propagation gets the dates of the next one if that fails at once.** `getGeneratedEphemeris` takes the steps from the last propagation that got as far as its first state, but the date from which their times count, and the frame, from the mapper, which `integrateDynamics` replaces before anything can fail. If the next propagation fails at its start, for example because the attitude law throws an exception there, the ephemeris still has the motion of the one before, but from the end of that one on instead of from its start. The port copies it.
 
+**NEW-15. `FieldTLEPropagator` loses part of the derivatives by B\*.** Part of the drag takes B\* from the parameters of the propagator, whose `ParameterDriver` holds only the value, the rest from the elements. For a satellite with 15.5 revolutions per day and B\* = 0.001 the derivative of x after a day by B\* is 7,174,423 m, while differences of two propagations give 7,175,743 m. The initial state, which is made with the B\* of the elements, has all of them. The port copies it.
+
+**NEW-16. `FieldGnssPropagator` loses all derivatives of the elements that are not Keplerian.** The constructor puts the values of the rates, of the corrections of the mean motion and of the harmonic terms into parameter drivers, and the motion is computed from these. For a GPS orbit whose correction of the mean motion is the variable, the derivative of x after an hour is 0, while differences of two propagations give 4.92e9 m s; `getOrbitalElements` still has the derivative 1. The port copies it.
+
+**NEW-17. `FieldTLEPropagator` keeps SGP4 or SDP4 after a new state.** `selectExtrapolator` chooses the class by the period of the first elements. `resetInitialState`, and an event that resets the state, find new elements with the model that fits the new period, but the propagator then uses them with the model of the old one. A satellite with 15.5 revolutions per day that gets a state with a semi-major axis of 20,000 km is 4,204 m away from this state at the same date; with 7,200 km it is 0.03 mm. The port copies it.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
