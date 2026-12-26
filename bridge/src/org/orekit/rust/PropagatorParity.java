@@ -33,7 +33,7 @@ import org.orekit.utils.*;
 /**
  * Compares the one interface of all propagators with Orekit's, bit for bit: the same calls one after the other on both sides, as propagations from anywhere to anywhere, new initial states, other laws, positions
  * in other frames, and what the last propagation leaves. Every number of every state is compared, and which calls fail.
- * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, from 30 on numerical ones begin low in the atmosphere), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
+ * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, and events change numbers on ephemerides of the others, from 30 on numerical ones begin low in the atmosphere), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
  */
 public final class PropagatorParity {
     static final double MU = AnalyticalParity.MU, RADIUS = AnalyticalParity.RADIUS;
@@ -754,7 +754,7 @@ public final class PropagatorParity {
             s.data = focus == Focus.DATA;
             var hearing = focus == Focus.EVENTS || s.data ? new PropagatorEventParity.Hearing(s, arena, open) : null;
             var company = new StepHandlerParity.Company(s.log);
-            for (int k = 0; k < orders; k++) switch (switch (focus) { case SPEED -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
+            for (int k = 0; k < orders; k++) switch (kept && focus == Focus.EVENTS && !kind.integrates() && k < 5 ? new int[] {14, 0, 13, 19, 6}[k] : switch (focus) { case SPEED -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
                 case 20 -> PropagatorDataParity.provide(s, last, span);
                 case 21 -> PropagatorDataParity.withdraw(s);
                 case 19 -> {
@@ -777,7 +777,7 @@ public final class PropagatorParity {
                     AbsoluteDate from = last;
                     if (kind.integrates()) s.keep(last = date(r, last, span));
                     s.ephemeris();
-                    for (int times = kept ? 3 : 0; times > 0; times--) s.propagate(last.shiftedBy(from.durationFrom(last) * r.nextDouble()));
+                    for (int times = kept && kind.integrates() ? 3 : 0; times > 0; times--) s.propagate(last.shiftedBy(from.durationFrom(last) * r.nextDouble()));
                 }
             }
             if (focus == Focus.EVENTS && kind.integrates()) hearing.recall();
