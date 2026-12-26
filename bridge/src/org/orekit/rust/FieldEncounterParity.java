@@ -47,7 +47,7 @@ public final class FieldEncounterParity {
         FunctionDescriptor.of(JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FIELD_CDM = Native.bind("orekit_rs_field_cdm_encounter",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_INT,
-            JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, ADDRESS, ADDRESS));
+            JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FIELD_CDM_METHOD = Native.bind("orekit_rs_field_cdm_method",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
 
@@ -375,6 +375,9 @@ public final class FieldEncounterParity {
                 v = new Vector3D(0, 0, 100);
                 a = new Vector3D(0, 0, -8);
             }
+            // above a pole with derivatives that point elsewhere: there is no east
+            boolean leaving = i == 11 || i == 23;
+            if (leaving) p = new Vector3D(0, 0, 7e6);
             Vector3D p2 = zeroMiss ? p : p.add(new Vector3D(c.uniform(-1000, 1000), c.uniform(-1000, 1000), c.uniform(-1000, 1000)));
             Vector3D v2 = parallelVel ? v.scalarMultiply(1.1) : v.add(new Vector3D(c.uniform(-6000, 6000), c.uniform(-6000, 6000), c.uniform(-6000, 6000)));
             Vector3D a2 = Vector3D.ZERO;
@@ -392,7 +395,7 @@ public final class FieldEncounterParity {
             }
             for (int k = 0; k < 9; k++) fillNumber(x, base + 21 + k, kind.size, c.uniform(-50, 50), 1.0, false);
 
-            int lofA = polar || standing ? (i == 0 || standing ? 15 : 16) : (equatorial ? 12 : i % LOFS.length);
+            int lofA = polar || standing || leaving ? (i == 0 || standing || i == 11 ? 15 : 16) : (equatorial ? 12 : i % LOFS.length);
             int lofB = i % 7 == 0 ? lofA : (lofA + 1 + (i % (LOFS.length - 1))) % LOFS.length;
             int plane = i % 2;
             ints[i * LOF_INTS] = lofA;
@@ -475,12 +478,16 @@ public final class FieldEncounterParity {
             int srcAngle = (i / 8) % 3;
             int tgtSet = (i / 3) % 4;
             int tgtAngle = (i / 12) % 3;
-            int tgtLof = i % 6 == 0 && srcKind == 1 ? srcSetOrLof : (i * 5 + 3) % LOFS.length;
+            // the variables that it has already
+            if (i % 14 == 4) { tgtSet = srcSetOrLof; tgtAngle = srcAngle; }
+            int tgtLof = i % 6 == 3 ? srcSetOrLof : (i * 5 + 3) % LOFS.length;
             int plane = i % 2;
 
             double posS = srcKind == 0 && srcSetOrLof != 0 ? 1e-4 : c.uniform(5.0, 200.0);
             double velS = srcKind == 0 && srcSetOrLof != 0 ? 1e-5 : c.uniform(0.01, 2.0);
             packCov(x, base + 14, kind.size, randomSymCov(posS, velS, i % 11 == 0), posS * 1e-2, false);
+            // a zero with a sign, which only a product loses
+            if (i % 6 == 3 || i % 14 == 4) for (int entry : new int[] {1, 6}) x[(base + 14 + entry) * kind.size] = -0.0;
 
             Vector3D p2 = p.add(new Vector3D(c.uniform(-500, 500), c.uniform(-500, 500), c.uniform(-500, 500)));
             Vector3D v2 = v.add(new Vector3D(c.uniform(-5000, 5000), c.uniform(-5000, 5000), c.uniform(-5000, 5000)));
@@ -614,8 +621,13 @@ public final class FieldEncounterParity {
             int refWay = i % 3, refSet = i % 4, refAng = (i / 4) % 3;
             int othWay = (i + 1) % 3, othSet = (i + 2) % 4, othAng = (i / 3) % 3;
             if (sameVelocity || samePlace) { refWay = othWay = 2; refSet = othSet = 0; }
+            // a derivative (or plain coordinate) that is not a number, at dates with and without derivatives
+            boolean undefined = i % 30 == 12 || i % 30 == 13;
+            if (undefined) { othWay = 2; othSet = 0; }
             packOrbit(x, base, size, refWay, refSet, refAng, circular, forced, i % 3 != 0, p1, v1);
             packOrbit(x, base + 50, size, othWay, othSet, othAng, circular, forced && i % 2 == 0, i % 3 != 0, p2, v2);
+
+            if (undefined) x[(base + 50) * size + size - 1] = Double.NaN;
 
             // Covariance representations (including LOF and inertial Cartesian/Keplerian/Circular/Equinoctial)
             int refCovKind = i % 3 == 0 ? 0 : 1;
@@ -632,8 +644,11 @@ public final class FieldEncounterParity {
                 othCovKind = 1; othCovSetOrLof = 3;
             }
 
+            boolean without = i % 30 == 16; // satellites known without an error
             double[] c1, c2;
-            if (tinyCov) {
+            if (without) {
+                c1 = new double[36]; c2 = new double[36];
+            } else if (tinyCov) {
                 c1 = randomSymCov(1e-7, 1e-9, true);
                 c2 = randomSymCov(1e-7, 1e-9, true);
             } else if (isotropic) {
@@ -649,8 +664,8 @@ public final class FieldEncounterParity {
                 c1 = randomSymCov(s1, s1 * 1e-3, false);
                 c2 = randomSymCov(s2, s2 * 1e-3, false);
             }
-            packCov(x, base + 14, size, c1, tinyCov ? 1e-16 : 0.1, isotropic && i == 2);
-            packCov(x, base + 64, size, c2, tinyCov ? 1e-16 : 0.1, isotropic && i == 2);
+            packCov(x, base + 14, size, c1, tinyCov ? 1e-16 : 0.1, isotropic && i == 2 || without);
+            packCov(x, base + 64, size, c2, tinyCov ? 1e-16 : 0.1, isotropic && i == 2 || without);
 
             double r1 = largeRadius ? 40.0 : Math.pow(10, c.uniform(-0.5, 1.5));
             double r2 = largeRadius ? 35.0 : Math.pow(10, c.uniform(-0.5, 1.5));
@@ -732,6 +747,7 @@ public final class FieldEncounterParity {
             } else {
                 FieldShortTermEncounter2DDefinition<T> d = def;
                 wantList.add(kind.field.getOne());
+                wantList.add(d.getTca().durationFrom(b.refDates[i]));
                 try {
                     FieldPVCoordinates<T> rel = d.computeOtherRelativeToReferencePVInReferenceInertial();
                     wantList.add(kind.field.getOne());
@@ -883,9 +899,12 @@ public final class FieldEncounterParity {
                 int rc;
                 try (Arena a = Arena.ofConfined()) {
                     MemorySegment sr = a.allocateFrom(JAVA_DOUBLE, radiiBuf);
+                    // a number that nobody may use where the message names no center
+                    MemorySegment sm = a.allocateFrom(JAVA_DOUBLE, List.of(m.getMetadataObject1(), m.getMetadataObject2()).stream()
+                        .mapToDouble(md -> md.getOrbitCenter().flatMap(center -> center.getBody()).map(body -> body.getGM()).orElse(-1.0)).toArray());
                     MemorySegment so = a.allocate(JAVA_DOUBLE, got.length);
                     rc = (int) FIELD_CDM.invokeExact(ctx.handle, msg.handle, kind.code, planeCode, zeroTol,
-                        intKind, minIt, maxIt, relAcc, absAcc, maxEval, sr, so);
+                        intKind, minIt, maxIt, relAcc, absAcc, maxEval, sm, sr, so);
                     MemorySegment.copy(so, JAVA_DOUBLE, 0, got, 0, got.length);
                 }
 
@@ -916,6 +935,7 @@ public final class FieldEncounterParity {
 
                 List<T> wantList = new ArrayList<>(CDM_RESULTS);
                 wantList.add(kind.field.getOne());
+                wantList.add(def.getReferenceAtTCA().getMu()); wantList.add(def.getOtherAtTCA().getMu());
                 try {
                     FieldVector2D<T> pos = def.computeOtherPositionInRotatedCollisionPlane(zeroTol);
                     FieldMatrix<T> diag = def.computeProjectedAndDiagonalizedCombinedPositionalCovarianceMatrix();

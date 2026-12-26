@@ -51,11 +51,11 @@ const COV_INTS: usize = 10;
 /// + ref_radius (1) + other_radius (1).
 const ENC_GIVEN: usize = 14 + 36 + 14 + 36 + 2;
 /// FieldShortTermEncounter2D outputs:
-/// ctor ok (1) + relPV (1+6) + projFromInertial (1+6) + combTNW (1+36) + combEnc (1+36)
+/// ctor ok (1) + time of closest approach since the first date (1) + relPV (1+6) + projFromInertial (1+6) + combTNW (1+36) + combEnc (1+36)
 /// + projCov (1+4) + diagCov (1+4) + otherInPlane (1+2) + otherInRotPlane (1+2)
 /// + miss (1+1) + d2 (1+1) + d (1+1) + duration (1+1)
 /// + 6 default methods (24) + custom Laas (4) + custom Patera (4).
-const ENC_RESULTS: usize = 1 + 7 + 7 + 37 + 37 + 5 + 5 + 3 + 3 + 2 + 2 + 2 + 2 + 6 * PROBABILITY + 2 * PROBABILITY;
+const ENC_RESULTS: usize = 1 + 1 + 7 + 7 + 37 + 37 + 5 + 5 + 3 + 3 + 2 + 2 + 2 + 2 + 6 * PROBABILITY + 2 * PROBABILITY;
 /// Plain double params for encounter: tca_tolerance, zero_threshold, laas_acc, rel_acc, abs_acc.
 const ENC_DOUBLES: usize = 5;
 /// Plain int params for encounter:
@@ -65,9 +65,9 @@ const ENC_DOUBLES: usize = 5;
 const ENC_INTS: usize = 18;
 
 /// CDM encounter outputs:
-/// ctor ok (1) + params (1+4) + miss (1+1) + d2 (1+1) + duration (1+1)
+/// ctor ok (1) + attractions (2) + params (1+4) + miss (1+1) + d2 (1+1) + duration (1+1)
 /// + 6 default methods (24) + custom Patera (4).
-const CDM_RESULTS: usize = 1 + 5 + 2 + 2 + 2 + 6 * PROBABILITY + PROBABILITY;
+const CDM_RESULTS: usize = 1 + 2 + 5 + 2 + 2 + 2 + 6 * PROBABILITY + PROBABILITY;
 
 const METHODS: [Method; 6] = [
     Method::Chan1997,
@@ -489,6 +489,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounters(
                 continue;
             };
             r.put(T::ONE);
+            r.put(def.tca.since_epoch(Epoch(TimeOffset { seconds: dates[i][0][0], attos: dates[i][0][1] })));
             put_arr(def.relative_pv().map(|pv| [pv.position.0[0], pv.position.0[1], pv.position.0[2], pv.velocity.0[0], pv.velocity.0[1], pv.velocity.0[2]]), &mut r);
             put_mat(def.projection_matrix_from_inertial(), &mut r);
             put_mat(def.combined_covariance_in_tnw().map(|c| c.matrix), &mut r);
@@ -620,7 +621,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounter_method(
 /// Evaluates encounter parameters and all 2D probability methods (plus custom `Patera2005`) from a parsed CDM with field radii.
 /// Returns 0 on success (encounter built from CDM), -1 if the file is not a CDM or cannot build a conjunction.
 /// # Safety
-/// `radii` must point to `2 * T::SIZE` doubles (`[primary_radius, secondary_radius]`) and `out` to `CDM_RESULTS * T::SIZE` doubles.
+/// `attractions` are those of the centers that the message names. `radii` must point to `2 * T::SIZE` doubles (`[primary_radius, secondary_radius]`) and `out` to `CDM_RESULTS * T::SIZE` doubles.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_field_cdm_encounter(
@@ -635,6 +636,7 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_encounter(
     rel_acc: f64,
     abs_acc: f64,
     max_eval: i32,
+    attractions: &[f64; 2],
     radii: *const f64,
     out: *mut f64,
 ) -> i32 {
@@ -650,6 +652,7 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_encounter(
         rel_acc: f64,
         abs_acc: f64,
         max_eval: i32,
+        attractions: [f64; 2],
         radii: *const f64,
         out: *mut f64,
     ) -> i32 {
@@ -659,13 +662,14 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_encounter(
         let r2: T = num.next();
         let out = unsafe { slice::from_raw_parts_mut(out, CDM_RESULTS * T::SIZE) };
         let mut r = Results(out);
-        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, r1 + r2, plane) else {
+        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, attractions, r1 + r2, plane) else {
             r.put(T::ZERO);
             r.nothing::<T>(CDM_RESULTS - 1);
             r.end();
             return -1;
         };
         r.put(T::ONE);
+        r.all([def.reference.mu, def.other.mu]);
         put_arr(def.encounter_parameters(zero).map(|e| [e.x, e.y, e.sigma_x, e.sigma_y]), &mut r);
         put_one(def.miss_distance(), &mut r);
         put_one(def.squared_mahalanobis_distance(zero), &mut r);
@@ -682,7 +686,7 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_encounter(
         r.end();
         0
     }
-    unsafe { for_kind!(kind, run(ctx, cdm, plane_of(plane), zero_threshold, int_kind, min_it, max_it, rel_acc, abs_acc, max_eval, radii, out)) }
+    unsafe { for_kind!(kind, run(ctx, cdm, plane_of(plane), zero_threshold, int_kind, min_it, max_it, rel_acc, abs_acc, max_eval, *attractions, radii, out)) }
 }
 
 /// Evaluates a single default 2D probability method (`0..6`) from a parsed CDM with a field combined radius (for timing).
@@ -703,7 +707,7 @@ pub unsafe extern "C" fn orekit_rs_field_cdm_method(
         let radius = T::read(unsafe { slice::from_raw_parts(radius, T::SIZE) });
         let out = unsafe { slice::from_raw_parts_mut(out, PROBABILITY * T::SIZE) };
         let mut r = Results(out);
-        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, radius, Plane::Default) else {
+        let Ok(def) = FieldShortTermEncounter2D::from_cdm(cdm, &ctx.earth, [3.986004418e14; 2], radius, Plane::Default) else {
             put_probability::<T>(None, &mut r);
             r.end();
             return -1;

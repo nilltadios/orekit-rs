@@ -328,15 +328,20 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
     /// Creates an encounter definition from a parsed CCSDS Conjunction Data Message, lifting the states and RTN covariances
     /// to constant field elements and using `combined_radius`, matching `AbstractShortTermEncounter2DPOCMethod.compute(Cdm, T, double)`.
-    pub fn from_cdm(cdm: &Cdm, earth: &Earth, combined_radius: T, plane: Plane) -> Result<Self, &'static str> {
+    ///
+    /// `attractions` are those of the bodies that the message names as `ORBIT_CENTER` of its two objects (m^3/s^2), which Orekit takes
+    /// from the ephemerides of the planets. Without such an entry it is that of the Earth in WGS84. The probabilities do not depend on it.
+    pub fn from_cdm(cdm: &Cdm, earth: &Earth, attractions: [f64; 2], combined_radius: T, plane: Plane) -> Result<Self, &'static str> {
         let tca = cdm.relative.date("TCA").ok_or("no time of closest approach")?;
         let conj = Conjunction::from_message(cdm, earth)?;
-        let make_orbit = |p: Place| -> Option<FieldOrbit<T>> {
-            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], WGS84_EARTH_MU)?;
+        let make_orbit = |i: usize| -> Option<FieldOrbit<T>> {
+            let p = conj.places[i];
+            let mu = if cdm.objects[i].metadata.get("ORBIT_CENTER").is_some() { attractions[i] } else { WGS84_EARTH_MU };
+            let orbit = Orbit::new(Variables::Cartesian, [p.position.x, p.position.y, p.position.z, p.velocity.x, p.velocity.y, p.velocity.z], mu)?;
             FieldOrbit::fixed(&orbit, tca)
         };
-        let ref_orbit = make_orbit(conj.places[0]).ok_or("invalid primary orbit")?;
-        let other_orbit = make_orbit(conj.places[1]).ok_or("invalid secondary orbit")?;
+        let ref_orbit = make_orbit(0).ok_or("invalid primary orbit")?;
+        let other_orbit = make_orbit(1).ok_or("invalid secondary orbit")?;
         let rtn = Lof { axes: Axes::Qsw, inertial: true };
         let ref_cov = FieldStateCovariance::fixed_lof(&conj.covariances[0], tca, rtn);
         let other_cov = FieldStateCovariance::fixed_lof(&conj.covariances[1], tca, rtn);
