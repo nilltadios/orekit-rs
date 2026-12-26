@@ -5778,4 +5778,5 @@ m=src/estimation.rs
 try ParametersEstimation $m "value: d.reference, scale: d.scale" "value: d.value(), scale: d.scale"
 try ParametersEstimation $m "limits: d.limits(), start" "limits: Driver::FREE, start"
 try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
+try ParametersEstimation $m "d.set(d.value());" ""
 exit $missed

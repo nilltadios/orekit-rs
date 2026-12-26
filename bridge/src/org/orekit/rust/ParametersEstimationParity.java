@@ -140,7 +140,7 @@ public final class ParametersEstimationParity {
 
     static void run(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         var kinds = new ParametersParity.Kinds("one delay at zenith", "delays by spans of time", "another name of a delay", "several delays to be found", "a delay that is known", "a force at one of its limits", "a delay at one of its limits",
-            "drag by spans of time", "coefficients along time", "empirical by spans of time", "a name of several forces to be found", "parameters of forces that are known", "nothing of the forces to be found",
+            "drag by spans of time", "coefficients along time", "empirical by spans of time", "a name of several forces to be found", "parameters of forces that are known", "nothing of the forces to be found", "a first value outside the limits",
             "with the change of the density by formulas", "with other values once joined", "backwards");
         Counts counts = new Counts();
         long[] seeds = Seeds.random(91).longs(cases).toArray();
@@ -276,6 +276,7 @@ public final class ParametersEstimationParity {
         own.count("a name of several forces to be found", known.java.stream().flatMap(f -> f.getParametersDrivers().stream()).filter(d -> names.contains(d.getName())).count() > names.size() && !taken.isEmpty());
         own.count("parameters of forces that are known", known.java.stream().flatMap(f -> f.getParametersDrivers().stream()).anyMatch(d -> !d.isSelected() && !d.getName().equals(CENTRAL)));
         own.count("nothing of the forces to be found", names.isEmpty());
+        own.count("a first value outside the limits", Forces.draw(seed, around, new ParametersParity.Kinds()).selected().anyMatch(d -> !(d.getValue() >= d.getMinValue() && d.getValue() <= d.getMaxValue())));
         own.count("with the change of the density by formulas", ForcePartialsParity.Names.byFormulas(known.java, names, true));
         own.count("with other values once joined", !Arrays.equals(alone.drivers(), described.drivers()));
         own.count("backwards", length < 0);

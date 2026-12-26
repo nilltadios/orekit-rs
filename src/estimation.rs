@@ -202,9 +202,13 @@ impl Guess {
     }
 }
 
-/// What an estimation needs of a parameter: the reference, from which changes are counted, and how far away its value is.
+/// What an estimation needs of a parameter: the reference, from which changes are counted, and how far away its value is. A value outside the limits, which only a reference can be that nobody has set, starts at the nearest one.
 impl From<&Driver> for Guess {
-    fn from(d: &Driver) -> Self { Self { value: d.reference, scale: d.scale, limits: d.limits(), start: d.normalized() } }
+    fn from(d: &Driver) -> Self {
+        let mut d = d.clone();
+        d.set(d.value());
+        Self { value: d.reference, scale: d.scale, limits: d.limits(), start: d.normalized() }
+    }
 }
 
 /// The forces, how to integrate, and what to look for besides the orbit.
