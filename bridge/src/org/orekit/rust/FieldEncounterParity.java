@@ -85,8 +85,7 @@ public final class FieldEncounterParity {
     }
 
     private static long[] dateParts(AbsoluteDate d) {
-        TimeOffset dt = d.accurateDurationFrom(AbsoluteDate.J2000_EPOCH);
-        return new long[] {dt.getSeconds(), dt.getAttoSeconds()};
+        return new long[] {d.getSeconds(), d.getAttoSeconds()};
     }
 
     private static <T extends CalculusFieldElement<T>> T[] readArr(FieldKind<T> kind, double[] x, int offset, int len) {
@@ -621,13 +620,13 @@ public final class FieldEncounterParity {
             int refWay = i % 3, refSet = i % 4, refAng = (i / 4) % 3;
             int othWay = (i + 1) % 3, othSet = (i + 2) % 4, othAng = (i / 3) % 3;
             if (sameVelocity || samePlace) { refWay = othWay = 2; refSet = othSet = 0; }
-            // a derivative (or plain coordinate) that is not a number, at dates with and without derivatives
+            // a derivative (or plain coordinate) that is not a number or infinite, at dates with and without derivatives
             boolean undefined = i % 30 == 12 || i % 30 == 13;
             if (undefined) { othWay = 2; othSet = 0; }
             packOrbit(x, base, size, refWay, refSet, refAng, circular, forced, i % 3 != 0, p1, v1);
             packOrbit(x, base + 50, size, othWay, othSet, othAng, circular, forced && i % 2 == 0, i % 3 != 0, p2, v2);
 
-            if (undefined) x[(base + 50) * size + size - 1] = Double.NaN;
+            if (undefined) x[(base + 50) * size + size - 1] = i % 60 < 30 ? Double.NaN : Double.POSITIVE_INFINITY;
 
             // Covariance representations (including LOF and inertial Cartesian/Keplerian/Circular/Equinoctial)
             int refCovKind = i % 3 == 0 ? 0 : 1;
