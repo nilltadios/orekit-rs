@@ -233,7 +233,8 @@ public final class NamedMeasurementParity {
         ground = earth();
         try (RustContext ctx = new RustContext(data)) {
             AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
-            Moving.open(data, ground, start.shiftedBy(-86400), start.shiftedBy(120 * 86400));
+            // some clocks move the signals by years
+            Moving.open(data, ground, new AbsoluteDate(1955, 1, 1, TimeScalesFactory.getUTC()), new AbsoluteDate(2045, 1, 1, TimeScalesFactory.getUTC()));
             var shown = new java.util.concurrent.atomic.AtomicInteger();
             done = IntStream.range(0, cases).parallel().filter(i -> only < 0 || i == only).mapToObj(i -> {
                 var own = new ParametersParity.Kinds();

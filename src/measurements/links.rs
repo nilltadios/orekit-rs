@@ -49,7 +49,7 @@ pub(super) fn trace(kind: Link, satellites: [&Satellite; 2], date: Epoch) -> Opt
             ((up + down) / 2.0 * C, Traced::new(satellites, Some(turn.shifted(-up)), turn, arrival)?)
         }
         Link::OneWay(kind) => {
-            let way = oneway::way(local, date, &remote.clock, |d| remote.at(d))?;
+            let way = oneway::way_between(local, date, &remote.clock, |d| remote.at(d))?;
             let ends = way.ends();
             (kind.value(way, kind.ambiguity()), Traced::one_way(ends))
         }

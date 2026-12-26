@@ -50,10 +50,16 @@ impl<T: Real> Way<T> {
     }
 }
 
-/// To `local`, which moves with a constant acceleration from its state to `date`, as Orekit has it here.
+/// To `local`, from a station or a satellite on a known path.
 pub(super) fn way(local: &Satellite, date: Epoch, clock: &Clock, sender: impl Fn(Epoch) -> Option<(Vector3, Vector3)>) -> Option<Way<f64>> {
+    let way = way_between(local, date, clock, sender)?;
+    local.reaches(way.dates[1])?;
+    Some(way)
+}
+
+/// To `local`, which moves with a constant acceleration from its state to `date`, as Orekit has it here. Between two satellites it does not move the state as well.
+pub(super) fn way_between(local: &Satellite, date: Epoch, clock: &Clock, sender: impl Fn(Epoch) -> Option<(Vector3, Vector3)>) -> Option<Way<f64>> {
     let arrival = local.clock.correct(date)?;
-    local.reaches(arrival)?;
     let receiver = local.straight(arrival.since(local.date));
     let time = super::delay(receiver.0, arrival, 0.0, false, |d| Some(sender(d)?.0))?;
     let sent = arrival.shifted(-time);
