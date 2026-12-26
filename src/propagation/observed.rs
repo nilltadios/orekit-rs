@@ -24,7 +24,7 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn resumed(&mut self, t: f64, y: &[f64; N]);
     /// Whether one of its own events gives the satellite another state, as impulses do.
     fn gives_state(&self, _event: usize) -> bool { false }
-    /// Whether the forces or what they watch had no value somewhere, for which Orekit ends the propagation before anybody hears of an event of the same step.
+    /// Whether the forces or what they watch had no value somewhere, for which Orekit ends the propagation before anybody hears of the same step or an event in it.
     fn has_failed(&self) -> bool { self.is_lost() }
 }
 
@@ -68,7 +68,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     fn show(&mut self, to: End<N>) {
         // what follows an event begins inside of the step, even of one too short to interpolate
         let from = std::mem::replace(&mut self.from, End { inside: true, ..to });
-        if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
+        if self.inner.has_failed() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
         let Some(step) = self.step.as_mut().filter(|_| self.failed.is_none()) else { return };
         let look = Look { show: self.show, start: self.start, forward: self.end > 0.0, ends: [from, to], states: Default::default(), within: RefCell::new((&mut self.inner, step)) };
         self.failed = self.handler.step(&look).err();

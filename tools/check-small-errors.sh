@@ -7112,6 +7112,10 @@ CASES="3000 31 NUMERICAL"
 m=src/propagation/observed.rs
 try StepHandler $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
 try StepHandler $m "{ self.inner.may_refuse() }" "{ false }"
+# an engine that starts by an eclipse, on an orbit into the Earth: one case
+CASES="3000 32 NUMERICAL"
+try StepHandler $m "if self.inner.has_failed() || self.watch" "if self.watch"
+CASES="3000 31 NUMERICAL"
 try Propagator src/propagation/mod.rs "lowest < LOW * LOW" "false"
 unset CASES
 # weather and delays with derivatives, for all types of numbers
