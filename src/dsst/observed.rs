@@ -20,11 +20,16 @@ pub(crate) type Seen<'x> = dyn Fn(Epoch, &State, &State, Turned) -> Result<propa
 /// What is left of it: the time, the state at the end, and all steps with their short-period terms if they are wanted.
 pub(crate) type Gone<'a> = (f64, propagator::State, Option<(Recording<7>, Option<Slots<'a>>)>);
 
+/// The equations, which are made for the first state.
+pub(crate) fn made<'p, 'a>(place: &'p mut Option<Averaged<'a>>, forces: Forces<'a>, date: Epoch, first: &Orbit, mass: f64) -> &'p mut Averaged<'a> {
+    place.get_or_insert_with(|| Averaged::with(forces, None, date, &first.state(mass)))
+}
+
 pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>) -> Result<Gone<'a>, Error> {
     let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep } = way;
     let (end, nothing) = (target.since(from), || Error::Model(from));
     let mut mean = Orbit::of(orbit).ok_or_else(nothing)?;
-    let averaged = place.get_or_insert_with(|| Averaged::with(forces, None, from, &mean.state(mass)));
+    let averaged = made(place, forces, from, &mean, mass);
     let mut own = *orbit;
     if given {
         own = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, forces.mu)).ok_or_else(nothing)?;

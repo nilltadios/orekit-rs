@@ -23,6 +23,8 @@ pub type Arrived<'a> = (State, Option<Kept<'a>>);
 pub trait Dynamics<'a>: Send {
     /// Whether a motion can start with this state.
     fn accepts(&self, state: &State) -> Result<(), Error>;
+    /// What the forces decide about the first state from which a motion is tried, even if the law of the propagator then fails.
+    fn begins(&mut self, _from: &State) {}
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
     /// What is told of the state after a propagation to a date from wherever the satellite is.
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
@@ -59,6 +61,7 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
             return Ok(from);
         }
         if from.mass <= 0.0 { return Err(Error::Mass(from.mass)); }
+        self.dynamics.begins(&from);
         // the law must turn the satellite from the first moment on, even if nothing else asks how
         self.common.attitude_alone(from.date, from.path)?;
         let (end, kept) = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead })?;
