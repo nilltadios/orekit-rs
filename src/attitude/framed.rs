@@ -9,7 +9,8 @@
 //! # use orekit_rs::frames::{on_orbit, Tree};
 //! # use orekit_rs::lof::Lof;
 //! # use orekit_rs::math::{Rotation, Vector3};
-//! # use orekit_rs::orbits::{Orbit, Variables};
+//! # use orekit_rs::orbits::Orbit;
+//! # use orekit_rs::propagation::Variables;
 //! # use orekit_rs::time::{Epoch, Utc};
 //! # let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();
 //! let mut tree = Tree::new(&utc);
