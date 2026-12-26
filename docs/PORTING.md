@@ -108,7 +108,7 @@ These are all places that make drivers. "∞" stands for no limit, `x` for a val
 | `EstimatedEarthFrameProvider` | `prime-meridian-offset`, `polar-offset-X`, `polar-offset-Y`; `prime-meridian-drift`, `polar-drift-X`, `polar-drift-Y` | 0 | 2^-22 | ±π; ∞ | numbers of the observations |
 | `AmbiguityDriver` | `ambiguity-<emitter>-<receiver>-<wavelength>` | 0 | 2^26 | ∞ | numbers of the observations; `gnss::ambiguity` fixes them |
 | `Bias` | x | x | x | x | numbers of the observations (`Observation::bias`) |
-| `EstimatedModel` (troposphere) | `total zenith delay` | x | 1 | 0, ∞ | `measurements::ZenithSpan`; numbers of the observations |
+| `EstimatedModel` (troposphere) | `total zenith delay` | x | 1 | 0, ∞ | `measurements::ZenithSpan::always`, complete; its value as one of the numbers of the observations |
 | `EstimatedIonosphericModel` | `vertical total electron content` | x | 2^3 | 0, 1000 | a correction with a number; numbers of the observations |
 
 What changes over time, besides the sequence of `IsotropicDrag`:
@@ -117,7 +117,7 @@ What changes over time, besides the sequence of `IsotropicDrag`:
 | --- | --- | --- |
 | `TimeSpanDragForce` | the usual ones and ` - Before <date>` or ` - After <date>`, others as they are | `parameters::Models<Exposed>`, then `forces::Hulls`; `Parameter::Own` for all but the usual names |
 | `TimeSpanParametricAcceleration` | as given | `parameters::Models<Size>`, then `forces::Empirical`; `Parameter::Own` |
-| `TimeSpanEstimatedModel` | as for `TimeSpanDragForce` | slices of `ZenithSpan`, without names |
+| `TimeSpanEstimatedModel` | as for `TimeSpanDragForce` | `parameters::Models<ZenithDelay>`, then `ZenithSpan::following` with the names, whose places among all numbers of the observations the caller tells |
 | `AggregatedClockModel` | as given | `clocks`, without parameters |
 | `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
 

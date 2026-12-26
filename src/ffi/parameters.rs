@@ -1,8 +1,11 @@
 //! Parameters, their lists and their sequences: a list of things to do with them, and what they are afterwards.
 use super::events::Reader;
+use super::Context;
 use crate::ellipsoid::Ellipsoid;
+use crate::measurements::ZenithSpan;
 use crate::parameters::{named, with_part, DateDriver, Driver, Drivers, Error, List, Sequence, SequenceBuilder};
-use crate::time::Epoch;
+use crate::time::{Epoch, Scale};
+use crate::troposphere::{Delay, Factors, Whole, Zenith, ZenithDelay};
 use std::slice;
 
 /// Numbers for the caller: doubles as their bits, dates as seconds and attoseconds, names as their length and their bytes, eight to a number.
@@ -210,4 +213,46 @@ pub unsafe extern "C" fn orekit_rs_parameters(code: *const i64, n: usize, names:
     };
     if done.is_none() { return -1; }
     unsafe { results.give(out, room) }
+}
+
+/// Delays at zenith that follow each other in time, as in Orekit's `TimeSpanEstimatedModel`. `code` has the names of the numbers that are to be found; then a model, which is its delay (m) and what is changed of its parameter; and
+/// then others that take its place before or after a date. Gives for each span of time its start, which model it has, its delay and which of the numbers this is, or -1; and then all parameters. `out` gets as many numbers as there is
+/// `room`; returns how many there are, or -1 for models that make no sense.
+/// # Safety
+/// `code` must point to `n` numbers, and `out` to `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_zenith_parameters(ctx: &Context, code: *const i64, n: usize, out: *mut i64, room: usize) -> i64 {
+    let code = Reader::new(unsafe { slice::from_raw_parts(code, n) }, Ellipsoid { radius: f64::NAN, flattening: f64::NAN });
+    zenith(code, Scale::Utc(&ctx.earth.utc)).map_or(-1, |results| unsafe { results.give(out, room) })
+}
+
+fn zenith(mut c: Reader, utc: Scale) -> Option<Out> {
+    let names = c.list(Reader::text)?;
+    let mut count = 0.0;
+    // the hydrostatic delay tells which one it is
+    let mut next = |c: &mut Reader| {
+        let hydrostatic = Zenith::Of(Whole::Constant(Delay { zenith: [count, 0.0], slant: [0.0; 2] }));
+        count += 1.0;
+        let (model, mut drivers) = ZenithSpan::always(ZenithDelay { delay: c.double()?, hydrostatic, factors: Factors::One });
+        edit(c, &mut drivers)?;
+        Some((model, drivers))
+    };
+    let mut models = ZenithSpan::followed(next(&mut c)?);
+    for _ in 0..c.int()? {
+        let (before, date, model) = (c.flag()?, c.date()?, next(&mut c)?);
+        if before { models.before(model, date, utc); } else { models.after(model, date, utc); }
+    }
+    let (drivers, spans) = ZenithSpan::following(models, |d| names.iter().position(|n| *n == d.name));
+    let mut out = Out::default();
+    out.int(spans.len() as i64);
+    for s in &spans {
+        let Zenith::Of(Whole::Constant(Delay { zenith: [k, _], .. })) = s.model.hydrostatic else { return None };
+        out.date(s.since);
+        out.int(k as i64);
+        out.double(s.model.delay);
+        out.int(s.found.map_or(-1, |k| k as i64));
+    }
+    out.int(drivers.len() as i64);
+    for d in &drivers { out.driver(d); }
+    Some(out)
 }

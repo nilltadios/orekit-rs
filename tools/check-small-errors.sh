@@ -5767,4 +5767,15 @@ try ForceParameters $m "all.sort_by(|a, b| by_name(&a.driver.name, &b.driver.nam
 try ForceParameters $m "all.dedup_by_key(|a| a.parameter);" ""
 try ForceParameters $m "all.retain(|a| a.driver.selected);" ""
 try ForceParameters $m "a.driver = driver.clone(); }" "a.driver.set(driver.value()); }"
+unset CASES
+m=src/measurements/correction/atmosphere.rs
+try ParametersEstimation $m "&drivers[takes[0]]" "&drivers[0]"
+try ParametersEstimation $m "delay: d.value(), ..model" "..model"
+try ParametersEstimation $m "1.0, Driver::POSITIVE" "1.0, Driver::FREE"
+try ParametersEstimation $m "&[ZENITH_DELAY]" "&[]"
+try ParametersEstimation $m '"total zenith delay"' '"zenith delay"'
+m=src/estimation.rs
+try ParametersEstimation $m "value: d.reference, scale: d.scale" "value: d.value(), scale: d.scale"
+try ParametersEstimation $m "limits: d.limits(), start" "limits: Driver::FREE, start"
+try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
 exit $missed
