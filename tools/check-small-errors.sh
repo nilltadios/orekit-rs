@@ -6355,9 +6355,7 @@ try AllParameters $m "Driver::of(name, gm, ATTRACTION, Driver::POSITIVE)" "Drive
 try AllParameters $m "Driver::of(name, 1.0, COEFFICIENT, Driver::POSITIVE).with(value)" "Driver::of(name, value, COEFFICIENT, Driver::POSITIVE)"
 try AllParameters $m "Driver::of(name, reference, COEFFICIENT, Driver::FREE).with(value)" "Driver::of(name, reference, COEFFICIENT, Driver::POSITIVE).with(value)"
 try AllParameters $m "central(field.mu).with(own.gravity.unwrap_or(field.mu))" "central(own.gravity.unwrap_or(field.mu))"
-try AllParameters $m "own.relativity.unwrap_or(self.mu)" "own.relativity.unwrap_or(base.mu)"
 try AllParameters $m "Slot::Gravity => self.central.gravity = Some(value)" "Slot::Gravity => self.central.gravity = None"
-try AllParameters $m "Slot::Relativity => self.central.relativity = Some(value)" "Slot::Relativity => self.central.relativity = None"
 try AllParameters $m "Slot::SolidTides => self.central.solid_tides = Some(value)" "Slot::SolidTides => self.central.solid_tides = None"
 try AllParameters $m "Slot::OceanTides => self.central.ocean_tides = Some(value)" "Slot::OceanTides => self.central.ocean_tides = None"
 try AllParameters $m "Slot::Body(i) => self.bodies[i].1 = value," "Slot::Body(i) => self.bodies[i].1 = value + value * 1e-15,"
@@ -6418,6 +6416,10 @@ try AllParameters $m "(flows || forces.more" "(false || forces.more"
 m=src/propagation/partials/whole.rs
 try AllParameters $m "matrix: first.as_flattened().to_vec(), columns: vec![0.0; 6 * count]" "matrix: first.as_flattened().to_vec(), columns: vec![1e-9; 6 * count]"
 CASES="300 orbits"
+# after joining, relativity has the attraction of the orbit unless that is to be found
+m=src/propagation/named.rs
+try AllParameters $m "own.relativity.unwrap_or(self.mu)" "own.relativity.unwrap_or(base.mu)"
+try AllParameters $m "Slot::Relativity => self.central.relativity = Some(value)" "Slot::Relativity => self.central.relativity = None"
 m=src/propagation/named.rs
 try AllParameters $m "central(base.mu).with(self.mu)); }
         if let Some((field, _)) = base.gravity" "central(own.gravity.unwrap_or(base.mu)).with(self.mu)); }

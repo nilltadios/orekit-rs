@@ -70,7 +70,7 @@ pub struct Forces<'a> {
 }
 
 /// The averaged equations for orbits near one of them, which decides how many terms count.
-pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, j2_squared: Option<Field<'a>>, 
+pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, j2_squared: Option<Field<'a>>,
     /// The attraction of each body and that of the Earth with it.
     bodies: Vec<(Body, [f64; 2], ThirdBody)>, surface: Vec<Surface<'a>>,
     /// Attraction of the Earth in the zonal and in the tesseral terms.
@@ -158,7 +158,7 @@ impl<'a> Averaged<'a> {
         let x = Auxiliary::of(state);
         if !x.is_elliptic() { return [f64::NAN; 6]; }
         let mut sum = [0.0; 6];
-        let mut add = |rates: Elements| for (s, r) in sum.iter_mut().zip(rates) { *s += r; };
+        let mut add = |_: Source, rates: Elements| for (s, r) in sum.iter_mut().zip(rates) { *s += r; };
         self.all(&Place { x: &x, longitude: state[5], date, mass: state[6], parameters: &[] }, &mut add);
         if self.outside() { [f64::NAN; 6] } else { sum }
     }
@@ -182,29 +182,47 @@ impl<'a> Averaged<'a> {
         let v = variables::<N>(state);
         let x = Auxiliary::new(v);
         let mut sum = Partials::nothing(parameters.len(), 0.0);
-        let mut add = |rates: [Gradient<N>; 6]| sum.add(&rates);
+        let mut add = |of: Source, rates: [Gradient<N>; 6]| sum.add(&rates, of, parameters);
         self.all(&Place { x: &x, longitude: v[5], date, mass: state[6], parameters }, &mut add);
         if self.outside() { return Partials::nothing(parameters.len(), f64::NAN); }
-        add(newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));
+        add(Source::Earth, newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));
         sum
     }
 
     /// Rates by one force after the other, without the central attraction.
-    fn all<T: Pushed>(&mut self, at: &Place<T>, add: &mut impl FnMut([T; 6])) {
+    fn all<T: Pushed>(&mut self, at: &Place<T>, add: &mut impl FnMut(Source, [T; 6])) {
         let (mu, &Place { x, date, parameters, .. }) = (self.forces.mu, at);
         let central = |own| parameter(Parameter::CentralAttraction, own, parameters);
         let [by_zonal, by_tesseral] = self.central;
         if self.zonal.is_some() || self.tesseral.is_some() {
             let axes = to_inertial(self.forces.earth, date);
-            if let Some(z) = &mut self.zonal { add(z.rates(date, x, central(by_zonal), axes.apply(Vector3::PLUS_K))); }
-            if let Some(t) = &mut self.tesseral { add(t.rates(date, x, central(by_tesseral), axes)); }
+            if let Some(z) = &mut self.zonal { add(Source::Earth, z.rates(date, x, central(by_zonal), axes.apply(Vector3::PLUS_K))); }
+            if let Some(t) = &mut self.tesseral { add(Source::Earth, t.rates(date, x, central(by_tesseral), axes)); }
         }
-        if let Some(f) = &mut self.j2_squared { add(j2_squared(x, mu, f.at(date, |m| m == 0))); }
+        if let Some(f) = &mut self.j2_squared { add(Source::Square, j2_squared(x, mu, f.at(date, |m| m == 0))); }
         if let Some((e, _)) = self.forces.bodies {
             let moment = Moment::new(date);
-            for (b, [gm, mu], t) in &self.bodies { add(t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), e.position(*b, moment))); }
+            for (b, [gm, mu], t) in &self.bodies { add(Source::Body(*b), t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), e.position(*b, moment))); }
         }
-        for s in &mut self.surface { add(s.rates(at)); }
+        for s in &mut self.surface { add(s.source(), s.rates(at)); }
+    }
+}
+
+/// Which force something comes from.
+#[derive(Clone, Copy)]
+enum Source { Earth, Body(Body), Light, Air,
+    /// The square of the oblateness, whose attraction is no parameter.
+    Square }
+
+impl Source {
+    fn has(self, p: Parameter) -> bool {
+        match (self, p) {
+            (Self::Square, _) => false,
+            (_, Parameter::CentralAttraction) => true,
+            (Self::Body(b), Parameter::Attraction(of)) => b == of,
+            (Self::Light, Parameter::ReflectionCoefficient | Parameter::LightFactor) | (Self::Air, Parameter::DragCoefficient | Parameter::DragFactor) => true,
+            _ => false,
+        }
     }
 }
 
@@ -215,10 +233,11 @@ pub struct Partials { pub elements: Matrix6, pub parameters: Vec<Elements> }
 impl Partials {
     fn nothing(parameters: usize, x: f64) -> Self { Self { elements: [[x; 6]; 6], parameters: vec![[x; 6]; parameters] } }
 
-    fn add<const N: usize>(&mut self, numbers: &[Gradient<N>; 6]) {
+    /// Adds what one force does. As in Orekit it changes only the columns of its own parameters, since derivatives that are no numbers would show in the others.
+    fn add<const N: usize>(&mut self, numbers: &[Gradient<N>; 6], of: Source, parameters: &[Parameter]) {
         for (i, x) in numbers.iter().enumerate() {
             for (s, d) in self.elements[i].iter_mut().zip(x.d) { *s += d; }
-            for (s, d) in self.parameters.iter_mut().zip(&x.d[6..]) { s[i] += d; }
+            for ((s, d), &p) in self.parameters.iter_mut().zip(&x.d[6..]).zip(parameters) { if of.has(p) { s[i] += d; } }
         }
     }
 }

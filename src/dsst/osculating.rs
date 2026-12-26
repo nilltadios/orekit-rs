@@ -2,8 +2,8 @@
 use super::tesseral::{turn, Tesseral};
 use super::term::Term;
 use super::push::{parameter, Pushed};
-use super::surface::Place;
-use super::{to_inertial, variables, Auxiliary, Averaged, Elements, Forces, Partials, State};
+use super::surface::{Place, Surface};
+use super::{to_inertial, variables, Auxiliary, Averaged, Elements, Forces, Partials, Source, State};
 use crate::analytical::Search;
 use crate::bodies::Moment;
 use crate::frames::Earth;
@@ -133,6 +133,12 @@ impl<'a> Averaged<'a> {
         terms
     }
 
+    /// Where each of [`Self::terms`] comes from.
+    fn sources(&self) -> Vec<Source> {
+        let earth = [self.zonal.is_some(), self.tesseral.is_some()].into_iter().filter(|&there| there).map(|_| Source::Earth);
+        earth.chain(self.bodies.iter().map(|b| Source::Body(b.0))).chain(self.surface.iter().map(Surface::source)).collect()
+    }
+
     /// The terms near a mean orbit, with derivatives. The equations must be made for short-period terms.
     pub(crate) fn changing_terms(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> ChangingTerms<'a> {
         let mut groups = parameters.chunks(8);
@@ -147,14 +153,14 @@ impl<'a> Averaged<'a> {
     fn changing<const N: usize>(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> Changing<'a> {
         let v = variables::<N>(state);
         let terms = self.terms(&Place { x: &Auxiliary::new(v), longitude: v[5], date, mass: state[6], parameters }, Pushed::true_longitude(v[5], v[1], v[2]));
-        let (earth, count) = (self.forces.earth, parameters.len());
+        let (earth, count, sources, parameters) = (self.forces.earth, parameters.len(), self.sources(), parameters.to_vec());
         Box::new(move |date, state| {
             let v = variables::<N>(state);
             let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
             let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return Partials::nothing(count, f64::NAN) };
             let theta = turn(&Auxiliary::new(v), to_inertial(earth, date));
             let mut sum = Partials::nothing(count, 0.0);
-            for (angle, terms) in &terms { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i])); }
+            for ((angle, terms), &of) in terms.iter().zip(&sources) { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i]), of, &parameters); }
             sum
         })
     }

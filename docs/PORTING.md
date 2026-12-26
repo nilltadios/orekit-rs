@@ -177,8 +177,6 @@ differ. `More::by_name`, which forces with parameters by their names use, takes 
 
 ### The parameters of forces: open differences
 
-- Mean elements: where the attraction of a body is 0, Orekit's derivatives of its short-period terms are not numbers. Orekit adds them to the columns of the parameters of this
-  force only, the port to all columns. `MeanParametersParity 60`: 3,444 of 350,952 values of "elements and matrices". Known, to be corrected.
 - `MeanEstimationParity 40 "all 4x4 with own values"`: 1,539 of 36,674 values of the extended filter with parameters differ, first at the first measurement of case 44. Not looked at yet.
 
 ## Checking

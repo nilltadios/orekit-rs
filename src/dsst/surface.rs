@@ -4,7 +4,7 @@ use super::push::{parameter, Push, Pushed, Strength};
 use super::quadrature::RULES;
 use super::roots;
 use super::zonal::rho_sigma;
-use super::Auxiliary;
+use super::{Auxiliary, Source};
 use crate::bodies::{Body, Moment};
 use crate::math::fast::normalize_angle;
 use crate::math::gradient::Triple;
@@ -51,6 +51,8 @@ impl<'a> Surface<'a> {
         if let Some(drag) = &mut self.force.drag { (drag.factor, drag.coefficient) = (factor, coefficient); }
         if let Some((light, ..)) = &mut self.force.sunlight { (light.factor, light.reflection) = (factor, coefficient); }
     }
+
+    pub fn source(&self) -> Source { if self.force.drag.is_some() { Source::Air } else { Source::Light } }
 
     pub fn undecided(&self) -> bool { self.rule.is_none() }
 
