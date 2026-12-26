@@ -7091,11 +7091,10 @@ try PropagatorData $m "else if self.formula.starts_plain()" "else if false"
 try PropagatorData src/stored.rs "fn starts_plain(&self) -> bool { false }" "fn starts_plain(&self) -> bool { true }"
 CASES="300 0 STORED"
 try PropagatorData $m "_ if !self.formula.reaches(date) => return Err(Error::Outside(date))," ""
-# what a handler beside an integration passes on of the problem
-unset CASES
+# what a handler beside an integration passes on of the problem, which matters low in the atmosphere; `whole` does not matter yet, since nobody can give equations beside mean elements
+CASES="3000 30 NUMERICAL"
 m=src/propagation/observed.rs
 try Propagator $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
 try Propagator $m "{ self.inner.may_refuse() }" "{ false }"
-try Propagator $m "{ self.inner.whole() }" "{ false }"
 unset CASES
 exit $missed

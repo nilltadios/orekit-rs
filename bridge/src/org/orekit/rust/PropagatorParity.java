@@ -33,7 +33,7 @@ import org.orekit.utils.*;
 /**
  * Compares the one interface of all propagators with Orekit's, bit for bit: the same calls one after the other on both sides, as propagations from anywhere to anywhere, new initial states, other laws, positions
  * in other frames, and what the last propagation leaves. Every number of every state is compared, and which calls fail.
- * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
+ * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, from 30 on numerical ones begin low in the atmosphere), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
  */
 public final class PropagatorParity {
     static final double MU = AnalyticalParity.MU, RADIUS = AnalyticalParity.RADIUS;
@@ -43,6 +43,8 @@ public final class PropagatorParity {
     static final int GROUND = 3;
     /** Whether mean elements begin with steps of odd lengths, after which more last steps miss their end by a rounding error. */
     static boolean odd;
+    /** Whether numerical propagators begin with a perigee of 60 to 140 km and drag, which has no value further down. */
+    static boolean low;
     /** Whether the way is kept most of the time and then looked at. */
     static boolean kept;
 
@@ -366,7 +368,7 @@ public final class PropagatorParity {
         UnaryOperator<SpacecraftState> java = x -> x;
         List<Object> code = new ArrayList<>(List.of(fresh));
         if (fresh) {
-            Orbit o = kind == Kind.FREE ? null : orbit(r, kind, date, frame);
+            Orbit o = kind == Kind.FREE ? null : low && kind == Kind.NUMERICAL ? OtherFramesParity.above(6438e3 + 80e3 * r.nextDouble(), 0.7 * r.nextDouble(), r, frame, date, EventParity.MU) : orbit(r, kind, date, frame);
             Made m = kind == Kind.FREE ? null : made(r, o, type(r, o), r.nextInt(3) == 0);
             var q = new AngularCoordinates(AttitudeParity.rotation(r), vector(r, 1e-3), r.nextBoolean() ? Vector3D.ZERO : vector(r, 1e-6));
             double mass = r.nextDouble(1, 5000);
@@ -696,6 +698,7 @@ public final class PropagatorParity {
         List<ForceParity.Both> forces = new ArrayList<>();
         List<String> kinds = new ArrayList<>();
         for (int n = r.nextInt(3); n > 0; n--) kinds.add(ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())));
+        if (low && kind == Kind.NUMERICAL) kinds.add("drag on a sphere");
         for (String k : kinds) forces.add(force(k, r, new ForceParity.Around(o, at, length)));
         List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), at, length, null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
         GuidanceParity.Both law = GuidanceParity.law(r, at, length, s.frame);
@@ -790,6 +793,7 @@ public final class PropagatorParity {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         odd = series >= 10;
+        low = series >= 30;
         kept = series >= 20;
         ForceParity.compare((ctx, few, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
