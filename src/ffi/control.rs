@@ -1,10 +1,13 @@
 //! Optimal low thrust and corrected Lambert transfers for the C interface. States hold position, velocity, mass and the seven adjoint variables of these.
 use super::environment::fill;
-use super::{Context, Job, Settings, Shared};
+use super::events::{Grids, Watcher};
+use super::maneuvers::{collect, Maneuver};
+use super::{forces, Context, Job, Settings, Shared};
 use crate::bodies::{Body, Ephemeris};
-use crate::control::{Correction, Cost, Dynamics, Oblateness, Shooting, State};
+use crate::control::{Corrected, Correction, Cost, Dynamics, Oblateness, Shooting, State};
+use crate::events::Watching;
 use crate::math::Vector3;
-use crate::propagation::{Steps, Variables};
+use crate::propagation::{Forces, Steps, Variables};
 use crate::time::Epoch;
 use std::slice;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -124,27 +127,57 @@ pub unsafe extern "C" fn orekit_rs_control_shoot(ctx: &Context, set: &ControlIn,
     0
 }
 
-/// Corrects the velocity at the start of each of `n` jobs so that they arrive at the wanted positions; `mass` counts for forces that depend on it. For each, `out` gets the velocities at
-/// both ends and the number of corrections, or NaN with a last value of 1 if the iterations end elsewhere and 2 if they fail. Returns 1 for unknown variables or tides without an ephemeris.
+/// The velocities at both ends and the number of corrections, and 0 if they lead to the wanted position, 1 if not or if an event stops the motion before, or 2 if the motion fails or the
+/// equations have no solution. What there is not is not a number.
+pub(super) type CorrectedRow = [f64; 8];
+
+/// How to correct: the largest miss in each coordinate (m), the smallest element to divide by, and the number of iterations.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Correcting { tolerance: f64, singular: f64, max_iterations: u32 }
+
+impl Correcting {
+    pub(super) fn between(&self, dates: [Epoch; 2], positions: [Vector3; 2], mass: f64) -> Correction {
+        Correction { dates, positions, mass, tolerance: self.tolerance, max_iterations: self.max_iterations, singular: self.singular }
+    }
+}
+
+pub(super) fn corrected<E>(result: Result<Corrected, E>) -> CorrectedRow {
+    const NONE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+    let (velocities, iterations, status) = result.map_or((None, f64::NAN, 2.0), |c| (c.velocities, c.iterations as f64, if c.velocities.is_some() { 0.0 } else { 1.0 }));
+    let [a, b] = velocities.unwrap_or([NONE; 2]);
+    [a.x, a.y, a.z, b.x, b.y, b.z, iterations, status]
+}
+
+/// Corrects the velocity at the start of each of `n` jobs so that they arrive at the wanted positions, with `count` manoeuvres on the way and while the detectors in `watcher`, unless it is null,
+/// look for events, which may stop a satellite. Returns 1 for unknown variables or tides without an ephemeris, 2 for manoeuvres and 3 for detectors that are not understood or cannot be used,
+/// 4 for unknown forces and 5 for forces whose derivatives are not known here.
 /// # Safety
-/// `jobs`, `targets` and `out` must point to `n` items.
+/// `jobs`, `targets` and `out` must point to `n` items and `plan` to `count`; `watcher` as for `orekit_rs_propagate_events`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, targets: *const Vector3, tolerance: f64, singular: f64, max_iterations: u32,
-    out: *mut [f64; 7]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, targets: *const Vector3, how: &Correcting, count: usize, plan: *const Maneuver,
+    watcher: Option<&Watcher>, out: *mut CorrectedRow) -> i32 {
     let (jobs, targets) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(targets, n)) };
-    let (Some(variables), Some(shared)) = (Variables::from_ids(set.variables, set.angle), Shared::new(ctx, set, jobs, &[])) else { return 1 };
+    let Some(more) = (unsafe { forces::read(ctx, set, n) }) else { return 4 };
+    if more.iter().any(|m| !m.differentiable()) { return 5; }
+    let (Some(variables), Some(shared)) = (Variables::from_ids(set.variables, set.angle), Shared::new(ctx, set, jobs, &more)) else { return 1 };
+    let Some(maneuvers) = collect(ctx, set, n, if count == 0 { &[] } else { unsafe { slice::from_raw_parts(plan, count) } }) else { return 2 };
+    let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
+    let watched = match (watcher, &orbits) {
+        (Some(watcher), Some(orbits)) => match unsafe { watcher.read(&ctx.earth, &exact, orbits) } {
+            Some((detectors, scene)) if Watching::new(&scene, None, &detectors).is_ok() => Some((detectors, scene)),
+            _ => return 3,
+        },
+        _ => None,
+    };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, set.threads, |i| {
         let job = &jobs[i];
         let [x, y, z, vx, vy, vz, mass] = job.state;
-        let correction = Correction { dates: [job.start, job.end], positions: [Vector3::new(x, y, z), targets[i]], mass, tolerance, max_iterations, singular };
+        let correction = how.between([job.start, job.end], [Vector3::new(x, y, z), targets[i]], mass);
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-        let status = |s: f64| { let mut row = [f64::NAN; 7]; row[6] = s; row };
-        match correction.solve(&shared.forces(job, None), variables, Vector3::new(vx, vy, vz), &steps) {
-            Ok(Some(c)) => { let [a, b] = c.velocities; [a.x, a.y, a.z, b.x, b.y, b.z, c.iterations as f64] }
-            Ok(None) => status(1.0),
-            Err(_) => status(2.0),
-        }
+        let mut watching = watched.as_ref().and_then(|(detectors, scene)| Watching::new(scene, None, detectors).ok());
+        corrected(correction.solve(&Forces { more: more.get(i), ..shared.forces(job, maneuvers.get(i)) }, variables, Vector3::new(vx, vy, vz), &steps, watching.as_mut()))
     });
     0
 }

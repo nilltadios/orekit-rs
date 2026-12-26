@@ -1,4 +1,5 @@
 //! Satellites on analytical models whose states change on the way.
+use super::control::{corrected, CorrectedRow, Correcting};
 use super::events::{grids, hand_over, EventRow, Reader, Watcher};
 use super::gnss::broadcasts;
 use super::maneuvers::attitude;
@@ -18,6 +19,7 @@ use crate::propagation::{Cost, Variables};
 use crate::stored::J2Effect;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
+use std::ops::Range;
 use std::slice;
 
 /// An orbit with the mass (kg) at a date: its values and their rates, for Cartesian coordinates the velocity and acceleration, its central
@@ -225,6 +227,18 @@ impl Reader<'_> {
 #[repr(C)]
 pub struct End { date: Epoch, state: [f64; 7] }
 
+/// What is watched, and which part of it belongs to each of `n` satellites.
+pub(super) fn read_watches(n: usize, code: &[i64], scene: &Scene) -> Option<(Vec<Watch>, Vec<Range<usize>>)> {
+    let mut reader = Reader::new(code, scene.ellipsoid).with(scene.ephemeris);
+    let (mut watches, mut owned) = (Vec::new(), Vec::with_capacity(n));
+    for _ in 0..n {
+        let own = reader.list(|r| Some(Watch { detector: r.detector()?, effect: r.effect(scene.ellipsoid)? }))?;
+        owned.push(watches.len()..watches.len() + own.len());
+        watches.extend(own);
+    }
+    reader.at_end().then_some((watches, owned))
+}
+
 /// Propagates every satellite to its date in `to`, from its date in `from` or, if that is null, from where it is. The list in `watcher` holds for each
 /// satellite the number of its detectors and these, each followed by what it does to the state: see `Reader::effect`. `fast` interpolates the slow motions of the
 /// frames. The rest is as for `orekit_rs_events_find`.
@@ -241,14 +255,7 @@ pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<
     let (Some(first), Some(last)) = (starts().min(), starts().max()) else { return hand_over(Vec::new(), count) };
     let (orbits, tables) = (unsafe { watcher.others.orbits() }, grids(fast != 0, first, last));
     let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &tables, &orbits) }) else { return std::ptr::null_mut() };
-    let mut reader = Reader::new(code, scene.ellipsoid).with(scene.ephemeris);
-    let (mut watches, mut owned) = (Vec::new(), Vec::with_capacity(n));
-    for _ in 0..n {
-        let Some(own) = reader.list(|r| Some(Watch { detector: r.detector()?, effect: r.effect(scene.ellipsoid)? })) else { return std::ptr::null_mut() };
-        owned.push(watches.len()..watches.len() + own.len());
-        watches.extend(own);
-    }
-    if !reader.at_end() { return std::ptr::null_mut(); }
+    let Some((watches, owned)) = read_watches(n, code, &scene) else { return std::ptr::null_mut() };
     // usually hundreds of dates are checked for each satellite and day
     let quick = scene.grids.is_none() && Search::quick(&ctx.earth, 30 * watches.len(), last.since(first));
     let rough_tables = grids(quick, first, last);
@@ -267,4 +274,25 @@ pub unsafe extern "C" fn orekit_rs_flights_run(ctx: &Context, flights: &mut Vec<
         }
     }
     hand_over(rows, count)
+}
+
+/// Two dates and places to join, with a guess of the velocity at the first one, the mass there and the central attraction.
+#[repr(C)]
+pub struct Joining { dates: [Epoch; 2], positions: [Vector3; 2], velocity: Vector3, mass: f64, mu: f64 }
+
+/// Corrects the velocity of each satellite at the start of its job so that it leads to the wanted position, as `orekit_rs_lambert_correct` does; each stays on the last orbit that was tried.
+/// `watcher` is as for `orekit_rs_flights_run`. Returns 1 if what it holds is not understood.
+/// # Safety
+/// `jobs` and `out` must point to an item for each satellite.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_flights_correct(ctx: &Context, flights: &mut Vec<Flight>, watcher: &Watcher, jobs: *const Joining, how: &Correcting, out: *mut CorrectedRow) -> i32 {
+    let n = flights.len();
+    let (jobs, out) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts_mut(out, n)) };
+    let (orbits, exact) = (unsafe { watcher.others.orbits() }, None);
+    let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &exact, &orbits) }) else { return 1 };
+    let Some((watches, owned)) = read_watches(n, code, &scene) else { return 1 };
+    for (((flight, job), own), out) in flights.iter_mut().zip(jobs).zip(owned).zip(out) {
+        *out = corrected(how.between(job.dates, job.positions, job.mass).solve_flight(flight, job.mu, &scene, None, &watches[own], job.velocity));
+    }
+    0
 }

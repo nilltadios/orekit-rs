@@ -9,7 +9,7 @@ mod jet;
 mod shooting;
 pub use aim::{Aim, Mean, Theory};
 pub(crate) use aim::Site;
-pub use corrector::{Corrected, Correction};
+pub use corrector::{Corrected, Correction, Lost};
 pub(crate) use shooting::Lu;
 pub use shooting::{Shooting, Shot};
 

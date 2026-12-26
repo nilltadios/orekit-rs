@@ -1,11 +1,13 @@
 //! Motion without a central body for the C interface.
 use super::bodies::{center, frame, FrameOf};
+use super::control::{corrected, CorrectedRow, Correcting};
 use super::maneuvers::{collect, Maneuver};
 use super::three_body::{status, Constraint};
 use super::tides::TideModels;
 use super::events::{hand_over, EventRow, Grids, Watched, Watcher};
 use super::{forces, Context, Job, Settings, Shared};
 use crate::events::{Search, Watching};
+use crate::math::Vector3;
 use crate::propagation::{propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
 use crate::time::Epoch;
 use std::slice;
@@ -143,6 +145,33 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
     }) };
     if let Some(watched) = watched { *rows = hand_over(watched.rows.into_inner().unwrap(), found); }
     match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(_) => 1 }
+}
+
+/// Corrects the velocity at the start of the job so that it leads to `target`, in the frame of the motion: as `orekit_rs_lambert_correct`, with the settings and errors of `orekit_rs_free_propagate`.
+/// # Safety
+/// As for `orekit_rs_free_propagate`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_free_correct(ctx: &Context, set: &Settings, free: &FreeOf, job: &Job, target: &Vector3, how: &Correcting, watcher: Option<&Watcher>, out: &mut CorrectedRow) -> i32 {
+    let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
+    let Some(maneuvers) = collect(ctx, set, 1, unsafe { free.maneuvers() }) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, Forces { more: more.first(), ..shared.forces(job, maneuvers.first()) }) }) else { return -1 };
+    let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
+    let watched = match (watcher, &orbits) {
+        (Some(watcher), Some(orbits)) => match unsafe { watcher.read(&ctx.earth, &exact, orbits) } {
+            Some((detectors, scene)) if Watching::new(&scene, None, &detectors).is_ok_and(|mut w| free.allows(&mut w).is_ok()) => Some((detectors, scene)),
+            _ => return -6,
+        },
+        _ => None,
+    };
+    let mut watching = watched.as_ref().and_then(|(detectors, scene)| Watching::new(scene, None, detectors).ok());
+    let [x, y, z, vx, vy, vz, mass] = job.state;
+    let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
+    let result = how.between([job.start, job.end], [Vector3::new(x, y, z), *target], mass).solve_free(&free, Vector3::new(vx, vy, vz), &steps, watching.as_mut());
+    if let Err(Failure::NoDerivatives) = result { return -5; }
+    *out = corrected(result);
+    0
 }
 
 /// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, of which only the ephemeris, the steps and the less

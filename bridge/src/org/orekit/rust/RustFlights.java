@@ -21,6 +21,7 @@ import static java.lang.foreign.ValueLayout.*;
  * satellites in GCRF or EME2000, the others in the inertial frame of their states.
  */
 public final class RustFlights implements AutoCloseable {
+    private static final MethodHandle CORRECT = Native.bind("orekit_rs_flights_correct", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle NEW = Native.bind("orekit_rs_flights_new", FunctionDescriptor.of(ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle OF_TLES = Native.bind("orekit_rs_flights_of_tles", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle OF_MESSAGES = Native.bind("orekit_rs_flights_of_messages", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT));
@@ -301,6 +302,37 @@ public final class RustFlights implements AutoCloseable {
                 double[] s = e.asSlice(16).toArray(JAVA_DOUBLE);
                 return new End(date(e, 0), new PVCoordinates(new Vector3D(s[0], s[1], s[2]), new Vector3D(s[3], s[4], s[5])), s[6]);
             }).toList());
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /**
+     * Two positions to join in the frame of a satellite, with a guess of the velocity at the first one.
+     * @param mu central attraction of its initial state
+     */
+    public record Joining(AbsoluteDate start, Vector3D from, Vector3D velocity, double mass, double mu, AbsoluteDate end, Vector3D to) { }
+
+    /**
+     * Gives each satellite the velocity that leads it to the wanted position, with {@code LambertDifferentialCorrector}; see {@link RustControl#correct}.
+     * @param watches as for {@link #run}: impulses on the way, and events that may stop the satellite
+     */
+    public List<RustControl.Corrected> correct(Scene scene, List<List<Watch>> watches, List<Joining> jobs, RustControl.Correcting how) {
+        if (watches.size() != size || jobs.size() != size) throw new IllegalArgumentException("lists of different length");
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment in = arena.allocate(120L * size, 8), rows = arena.allocate(RustControl.Corrected.SIZE * size, 8);
+            for (int i = 0; i < size; i++) {
+                Joining j = jobs.get(i);
+                MemorySegment.copy(RustTles.epochs(arena, List.of(j.start, j.end)), 0, in, 120L * i, 32);
+                double[] rest = new double[11];
+                System.arraycopy(j.from.toArray(), 0, rest, 0, 3);
+                System.arraycopy(j.to.toArray(), 0, rest, 3, 3);
+                System.arraycopy(j.velocity.toArray(), 0, rest, 6, 3);
+                rest[9] = j.mass;
+                rest[10] = j.mu;
+                MemorySegment.copy(rest, 0, in, JAVA_DOUBLE, 120L * i + 32, 11);
+            }
+            long[] code = watches.stream().flatMapToLong(w -> LongStream.of(RustEvents.code(w))).toArray();
+            if ((int) CORRECT.invokeExact(scene.context().handle, handle, RustEvents.watcher(arena, scene, code), in, how.write(arena), rows) != 0) throw new IllegalArgumentException("these detectors cannot be used here");
+            return RustControl.Corrected.read(rows);
         } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
     }
 
