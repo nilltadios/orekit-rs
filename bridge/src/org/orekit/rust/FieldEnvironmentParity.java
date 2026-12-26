@@ -107,6 +107,9 @@ public final class FieldEnvironmentParity {
         });
     }
 
+    /** So many numbers up or down. */
+    private static double near(double x, int ulps) { return x + ulps * FastMath.ulp(x); }
+
     private static List<Case> cases(FieldEarthCases p, FieldKind<?> kind, int n, AbsoluteDate last) {
         EnvironmentCheck c = p.c;
         SplittableRandom r = p.r;
@@ -122,7 +125,7 @@ public final class FieldEnvironmentParity {
             double h = switch (r.nextInt(5)) {
                 case 0 -> 1e3 * steps[r.nextInt(steps.length)] + r.nextInt(-3, 4) * 1e-9;
                 case 1 -> low ? c.uniform(-200, 130e3) : c.uniform(88e3, 130e3);
-                case 2 -> low ? c.uniform(60e3, 520e3) : c.uniform(1e6, 3e6);
+                case 2 -> !low ? c.uniform(1e6, 3e6) : r.nextBoolean() ? c.uniform(0, 32e3) : c.uniform(60e3, 520e3);
                 case 3 -> c.uniform(120e3, 700e3);
                 default -> points[i].getAltitude();
             };
@@ -140,12 +143,17 @@ public final class FieldEnvironmentParity {
             }
             Vector3D q = earth.transform(at);
             if (r.nextInt(80) == 0) q = new Vector3D(0, 0, FastMath.copySign(earth.getB() + h, q.getZ()));
+            // exactly where the lower atmosphere of NRLMSISE-00 ends, which only happens over a pole
+            if (low && r.nextInt(8) == 0) {
+                q = new Vector3D(0, 0, earth.getB() + 72500);
+                for (int k = 0; k < 20 && earth.transform(q, body, date).getAltitude() / 1000 != 72.5; k++) q = new Vector3D(0, 0, FastMath.nextUp(q.getZ()));
+            }
             Transform up = body.getTransformTo(FramesFactory.getGCRF(), date.shiftedBy(shift));
             if (inertial) q = up.transformPosition(q);
             double[] x = new double[count(0) * kind.size];
             p.put(kind, x, 0, 1, shift);
             p.put(kind, x, 1, r.nextInt(4) == 0 ? 1e5 : 10, q.toArray());
-            GeodeticPoint place = r.nextInt(3) == 0 ? others[i] : new GeodeticPoint(others[i].getLatitude(), others[i].getLongitude(), r.nextInt(3) == 0 ? 1e3 * JACCHIA[r.nextInt(JACCHIA.length)] : c.uniform(85e3, 2.5e6));
+            GeodeticPoint place = r.nextInt(3) == 0 ? others[i] : new GeodeticPoint(others[i].getLatitude(), others[i].getLongitude(), r.nextInt(3) == 0 ? near(1e3 * JACCHIA[r.nextInt(JACCHIA.length)], r.nextInt(-2, 6)) : c.uniform(85e3, 2.5e6));
             p.put(kind, x, 4, 1, place.getLatitude(), place.getLongitude());
             p.put(kind, x, 6, 1e3, place.getAltitude());
             p.put(kind, x, 7, 1, r.nextInt(6) == 0 ? r.nextInt(48000, 62000) : c.uniform(48000, 62000), c.uniform(-FastMath.PI, FastMath.PI), c.uniform(-0.41, 0.41), c.uniform(0, 2 * FastMath.PI));

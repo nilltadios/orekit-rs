@@ -62,7 +62,10 @@ final class RandomDelays implements AutoCloseable {
     private final List<TroposphericModel> javaTables = new ArrayList<>();
     private final List<RustEarthModels.Table> tables = new ArrayList<>();
 
-    /** With so many tables of delays, of which all but the first are random and may not reach the zenith or the horizon. */
+    /** A table of the same delay everywhere, whose splines are constants: their derivatives are zeros, with a sign. */
+    private static final String FLAT = "Table of delays\n0 10 30 60 90\n" + String.join("\n", List.of("0", "500", "1500", "3000", "5000").stream().map(h -> h + " 2.3 2.3 2.3 2.3 2.3").toList()) + "\n";
+
+    /** With so many tables of delays, of which all but the first two are random and may not reach the zenith or the horizon. */
     RandomDelays(Path orekit, TimeScales scales, int count) throws IOException {
         utc = scales.getUTC();
         Path[] files = Arrays.stream(new String[] {"gpt2_5.grd", "gpt2_5w.grd", "gpt3_5.grd"}).map(f -> orekit.resolve("src/test/resources/gpt-grid").resolve(f)).toArray(Path[]::new);
@@ -72,7 +75,7 @@ final class RandomDelays implements AutoCloseable {
         itu = new RustEarthModels.Itu(EarthModelsParity.ituFiles(orekit));
         if (EarthModelsParity.c == null) EarthModelsParity.c = new EnvironmentCheck(9);
         for (int k = 0; tables.size() < count; k++) {
-            byte[] text = k == 0 ? Files.readAllBytes(EarthModelsParity.table(orekit)) : EarthModelsParity.randomTable().getBytes(StandardCharsets.UTF_8);
+            byte[] text = k == 0 ? Files.readAllBytes(EarthModelsParity.table(orekit)) : (k == 1 ? FLAT : EarthModelsParity.randomTable()).getBytes(StandardCharsets.UTF_8);
             // some are refused, see EarthModelsParity
             RustEarthModels.Table table;
             try { table = new RustEarthModels.Table(text); } catch (IOException e) { continue; }

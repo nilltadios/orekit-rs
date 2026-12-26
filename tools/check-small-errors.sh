@@ -6394,7 +6394,7 @@ try FieldWeather $m "((second - node[3 * k + 2]) * OMEGA)" "(second * OMEGA - no
 try FieldWeather $m "let temperature = tm / -(alpha / ratio - 1.0);" "let temperature = tm * (-(alpha / ratio - 1.0)).inverse();"
 try FieldWeather $m "(-(alpha * height / temperature - 1.0))" "(-(alpha * (height / temperature) - 1.0))"
 try FieldWeather $m ".power(surface / (alpha * DRY));" ".power(surface / alpha / DRY);"
-try FieldWeather $m "at(|c| c.pressure / c.gravity) * g" "at(|c| c.pressure * g / c.gravity)"
+try FieldWeather $m "at(|c| c.pressure / c.gravity) * g" "at(|c| c.pressure * c.gravity.inverse()) * g"
 try FieldWeather $m "(c.gravity * (c.decrease + 1.0) * c.mean_temperature)" "(c.gravity * ((c.decrease + 1.0) * c.mean_temperature))"
 try FieldWeather $m "mean_temperature: tm - lapse * height, decrease," "mean_temperature: tm - lapse * height.value(), decrease,"
 try FieldWeather $m "date.day_of_year(Scale::Utc(utc)) * JULIAN_DAY" "date.day_of_year(Scale::Tai) * JULIAN_DAY"
@@ -6405,19 +6405,19 @@ CASES=3000
 m=src/troposphere/mapping.rs
 try FieldTroposphere $m "(a / (b / (c + 1.0) + 1.0) + 1.0)" "(a / (b / (c + T::ONE) + 1.0) + T::ONE)"
 try FieldTroposphere $m "if point.altitude.value() < 0.0 { T::ZERO } else { point.altitude }" "point.altitude.at_least(0.0)"
-try FieldTroposphere $m "let [mean, amplitude, w] = niell(latitude.value());" "let [mean, amplitude, w] = niell(latitude.value().abs());"
-try FieldTroposphere $m "number(2.0 * PI) * ((day - first_day(latitude.value())) / 365.25)" "(day - first_day(latitude.value())) / 365.25 * (2.0 * PI)"
+try FieldTroposphere $m "let [mean, amplitude, w] = niell(latitude.value());" "let [mean, amplitude, w] = niell(latitude.value() * 0.999);"
+try FieldTroposphere $m "number(2.0 * PI) * ((day - first_day(latitude.value())) / 365.25)" "number(2.0 * PI) * (day - first_day(latitude.value())) / 365.25"
 try FieldTroposphere $m "-(season * amplitude[i]) + mean[i]" "-(season * amplitude[i]) + number(mean[i])"
 try FieldTroposphere $m "mean[i] + amplitude[i] * Scalar::cos(season - phase)" "mean[i] + amplitude[i] * Scalar::cos(season)"
 try FieldTroposphere $m "(day - first_day(latitude.value())) / 365.0" "(day - first_day(latitude.value())) / 365.25"
-try FieldTroposphere $m "number(2.0 * PI) * (day / 365.25)" "day / 365.25 * (2.0 * PI)"
+try FieldTroposphere $m "number(2.0 * PI) * (day / 365.25)" "number(2.0 * PI) * day / 365.25"
 try FieldTroposphere $m "field_vienna_three(latitude, point.longitude).map(|f| f[0] + f[1] * c1 + f[2] * s1 + f[3] * c2" "field_vienna_three(latitude, point.longitude).map(|f| f[0] + (f[1] * c1 + f[2] * s1) + f[3] * c2"
 try FieldTroposphere $m "(sine.inverse() - field_fraction(HEIGHT.map(U::from), sine)) * lift(altitude)" "sine.inverse() * lift(altitude) - field_fraction(HEIGHT.map(U::from), sine) * lift(altitude)"
 try FieldTroposphere $m "[h, WET_CHAO].map" "[h, CHAO].map"
 try FieldTroposphere $m "let south = sin(latitude.value()) <= 0.0;" "let south = latitude.value() < 0.0;"
-try FieldTroposphere $m "(T::from(c11 / 2.0) * (Scalar::cos(angle) + 1.0) + T::from(c10))" "((Scalar::cos(angle) + 1.0) * (c11 / 2.0) + T::from(c10))"
+try FieldTroposphere $m "(T::from(c11 / 2.0) * (Scalar::cos(angle) + 1.0) + T::from(c10))" "(T::from(c11 / 2.0) * Scalar::cos(angle) + c11 / 2.0 + T::from(c10))"
 try FieldTroposphere $m "(p * row[2 * i] * c + p * row[2 * i + 1] * s) * 1.0e-5" "(p * c * row[2 * i] + p * s * row[2 * i + 1]) * 1.0e-5"
-try FieldTroposphere $m "let mut turns = [T::ZERO.sin_cos(); 13];" "let mut turns = [(T::ZERO, T::ONE); 13];"
+try FieldTroposphere $m "let mut turns = [T::ZERO.sin_cos(); 13];" "let mut turns = [(T::ZERO, T::ZERO); 13];"
 try FieldTroposphere $m "(T::combine([s1, c1], [c, s]), T::combine([c1, -s1], [c, s]))" "(s1 * c + c1 * s, T::combine([c1, -s1], [c, s]))"
 try FieldTroposphere $m "*f = *f + (c * *a + s * *b);" "*f = *f + c * *a + s * *b;"
 m=src/troposphere/tabulated.rs
@@ -6426,12 +6426,12 @@ try FieldTroposphere $m "x[1..4].iter().filter(|&&k| !before(v, k)).count()" "x[
 try FieldTroposphere $m "|sum, &k| sum * t + k)" "|sum, &k| sum * t.value() + k)"
 try FieldTroposphere $m "let used = piece.iter().rposition(|k| !k.is_zero()).unwrap_or(0);" "let used = 3;"
 try FieldTroposphere $m "let used = piece.iter().rposition(|&k| k != 0.0).unwrap_or(0);" "let used = 3;"
-try FieldTroposphere $m "a * number(t) * 2.0 + b" "a * 2.0 * t + b * number(1.0)"
+try FieldTroposphere $m "a * number(t) * 2.0 + b" "a * number(t) * 2.0 - b"
 try FieldTroposphere $m "- a * number(t1) * number(t1)) / number(t1)" "- a * number(t1 * t1)) / number(t1)"
 try FieldTroposphere $m "(above * slope[1] + below * slope[2]) / (above + below) };
     let parabola = |at: usize, k: usize| {
         let (t, t1, t2) = (x[at] - x[k], x[k + 1] - x[k], x[k + 2] - x[k]);
-        let a = (y[k + 2] - y[k] - number" "(slope[1] * above + slope[2] * below) / (above + below) };
+        let a = (y[k + 2] - y[k] - number" "(above * slope[2] + below * slope[1]) / (above + below) };
     let parabola = |at: usize, k: usize| {
         let (t, t1, t2) = (x[at] - x[k], x[k + 1] - x[k], x[k + 2] - x[k]);
         let a = (y[k + 2] - y[k] - number"
@@ -6440,7 +6440,7 @@ try FieldTroposphere $m "at_most(if altitude.value() < 0.0 { T::ZERO } else { al
 m=src/troposphere/mod.rs
 try FieldTroposphere $m "if x.value() >= c { c.into() }" "if x.value() > c { c.into() }"
 try FieldTroposphere $m "T::from((y[i + 1] - y[i]) / (x[i + 1] - x[i])) * (v - x[i]) + y[i]
-" "(v - x[i]) * ((y[i + 1] - y[i]) / (x[i + 1] - x[i])) + y[i]
+" "T::from(y[i + 1] - y[i]) * (v - x[i]) / (x[i + 1] - x[i]) + y[i]
 "
 try FieldTroposphere $m "((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))" "((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / T::from((x1 - x0) * (y1 - y0))"
 m=src/troposphere/delays.rs
@@ -6601,7 +6601,7 @@ try FieldEnvironment $m "(BASE + RADIUS))" "(BASE + RADIUS) * (1.0 + 3e-16))"
 try FieldEnvironment $m "(c * 5.5 * p50 - p40 * 2.5) / 3.0" "(c * 5.5 * p50 - p40 * 2.5) * (1.0 / 3.0)"
 try FieldEnvironment $m "(c.square(), s * s)" "(c * c, s.square())"
 try FieldEnvironment $m "longitude - -1.2392" "T::from(longitude.value()) - -1.2392"
-try FieldEnvironment $m "(82, p10 * f)" "(82, p10 * f * 1.0001)"
+try FieldEnvironment $m "(83, p20 * f)" "(83, p20 * f * 1.0001)"
 m=src/atmosphere/gradient/msis.rs
 try FieldEnvironment $m "if lowest { d2 * q * q } else { d2 * q.square() }" "d2 * q.square()"
 try FieldEnvironment $m "if lowest { x * x } else { x.square() }" "x.square()"
