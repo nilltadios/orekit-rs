@@ -3,14 +3,17 @@
 //! What is found from the state lies in the plane of the orbit, and like Orekit's it is meant for a satellite whose axes are those of the inertial frame: the impulse is
 //! taken in the satellite frame. It does not know the direction of time either, so that going backward does not undo it.
 pub mod field;
-use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, equinoctial_from_state, mean_elements, state, Circular, Keplerian, State, Varying};
-use crate::analytical::{Search, Zonal};
+use crate::analytical::partials::{brouwer_lyddane, eckstein_hechler, equinoctial_from_state, mean_elements, state, Circular, Equinoctial, Keplerian, State, Varying};
+use crate::analytical::{Rejected, Search, Zonal};
 use crate::coordinates::FieldPlace;
+use crate::dsst::{self, Averaged, Term};
 use crate::frames::{Earth, FieldTree, Frame, Tree};
 use crate::math::gradient::Triple;
 use crate::math::scalar::{Derivative1, Scalar};
 use crate::math::Vector3;
 use crate::orbits::field::FieldOrbit;
+use crate::orbits::smooth::{argument, Origin};
+use crate::orbits::Anomaly;
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, Scale};
 use crate::tle::{self, partials};
@@ -40,7 +43,9 @@ pub struct Mean { pub theory: Theory, pub search: Search, pub damping: f64 }
 #[derive(Clone, Copy, Debug)]
 pub enum Theory { BrouwerLyddane(Zonal), EcksteinHechler(Zonal),
     /// That of two-line elements.
-    Sgp4 }
+    Sgp4,
+    /// That of mean elements (`DSSTTheory`) with the zonal terms of this field alone (`DSSTZonal`) and its axis along that of the frame.
+    Dsst(Zonal) }
 
 /// Where a satellite is when an impulse happens.
 #[derive(Clone, Copy)]
@@ -126,12 +131,12 @@ impl Mean {
         Some([a.v, a.d])
     }
 
-    fn at_speed<T: Varying>(&self, speed: T, direction: Vector3, site: &Site, frames: &Frames) -> Option<T> {
+    fn at_speed<T: Varying + Term>(&self, speed: T, direction: Vector3, site: &Site, frames: &Frames) -> Option<T> {
         self.semi_major_axis([site.position.into(), Triple([direction.x, direction.y, direction.z].map(|x| speed * x))], site, frames)
     }
 
     /// The same for another position and velocity.
-    fn semi_major_axis<T: Varying>(&self, now: State<T>, site: &Site, frames: &Frames) -> Option<T> {
+    fn semi_major_axis<T: Varying + Term>(&self, now: State<T>, site: &Site, frames: &Frames) -> Option<T> {
         let Self { theory, search, damping } = *self;
         let mu = site.mu?;
         match theory {
@@ -146,6 +151,20 @@ impl Mean {
                 let elements = |mean: &Circular<T>| eckstein_hechler::Model::elements_for(*mean, &field);
                 Some(mean_elements(Circular::from_state(now, mu).ok()?, osculating, field.radius, search, damping, elements, Circular::from_equinoctial).ok()?.a)
             }
+            Theory::Dsst(field) => {
+                const RADIUS: f64 = 6378136.6;
+                let osculating = equinoctial_from_state(now, mu).ok()?;
+                let harmonics = zonal(&field);
+                let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None };
+                let [a, ex, ey, hx, hy, l] = osculating.map(T::value);
+                let elements = |mean: &Equinoctial<T>| {
+                    let mut averaged = Averaged::with(forces, None, site.date, &[a, ex, ey, hx, hy, l, 0.0]);
+                    let [a, ex, ey, hx, hy, l] = averaged.osculating_by_zonal(site.date, *mean).ok_or(Rejected::NotElliptic)?;
+                    Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True).ok_or(Rejected::NotElliptic)?])
+                };
+                // Orekit gives the mean orbit back as position and velocity, like the osculating one
+                Some(semi_major_axis(state(&mean_elements(osculating, osculating, RADIUS, search, damping, elements, |x| *x).ok()?, mu), mu))
+            }
             Theory::Sgp4 => {
                 const RADIUS: f64 = 6378135.0;
                 if semi_major_axis(now, mu).value() < RADIUS { return None; }
@@ -158,6 +177,13 @@ impl Mean {
             }
         }
     }
+}
+
+/// The field with the zonal terms of degree 2 to 6 alone.
+fn zonal(field: &Zonal) -> dsst::Harmonics {
+    let rows = |c: [f64; 7]| c.iter().map(|&c| { let mut row = vec![0.0; 7]; row[0] = c; row }).collect();
+    let [c2, c3, c4, c5, c6] = field.c;
+    dsst::Harmonics { mu: field.mu, radius: field.radius, degree: 6, order: 0, c: rows([1.0, 0.0, c2, c3, c4, c5, c6]), s: rows([0.0; 7]), varying: None }
 }
 
 fn semi_major_axis<T: Scalar>([p, v]: State<T>, mu: f64) -> T {

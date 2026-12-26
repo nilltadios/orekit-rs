@@ -9,12 +9,13 @@ import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.bodies.OneAxisEllipsoid;
 import org.orekit.control.heuristics.*;
 import org.orekit.errors.*;
-import org.orekit.forces.gravity.potential.GravityFieldFactory;
+import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.maneuvers.ImpulseProvider;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.SpacecraftState;
 import org.orekit.propagation.conversion.osc2mean.*;
+import org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal;
 import org.orekit.rust.RustImpulses.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
@@ -30,18 +31,26 @@ public final class AimParity {
     /** Whether the other comparisons draw sizes that depend on the state. */
     static boolean on = false;
 
-    static final String[] KINDS = {"fixed", "semi-major axis", "circular", "mean by Brouwer-Lyddane", "mean by Eckstein-Hechler", "mean by SGP4"};
+    static final String[] KINDS = {"fixed", "semi-major axis", "circular", "mean by Brouwer-Lyddane", "mean by Eckstein-Hechler", "mean by SGP4", "mean by DSST"};
     /** By kind: computed, limited, not numbers, without a result, in a propagation backward. */
-    static final LongAdder[][] SEEN = IntStream.range(0, 6).mapToObj(i -> Stream.generate(LongAdder::new).limit(5).toArray(LongAdder[]::new)).toArray(LongAdder[][]::new);
+    static final LongAdder[][] SEEN = IntStream.range(0, 7).mapToObj(i -> Stream.generate(LongAdder::new).limit(5).toArray(LongAdder[]::new)).toArray(LongAdder[][]::new);
 
     /** The same size on both sides. */
     record Size(ImpulseProvider java, Aim rust) { }
 
     static Size size(SplittableRandom r, Orbit near, Vector3D change) { return size(r, near.getA(), near.getMu(), change); }
 
+    /** That of mean elements with the zonal terms of a field: its radius, its attraction and C20 to C60. */
+    static MeanTheory dsst(double[] field) {
+        double[][] c = new double[7][7];
+        c[0][0] = 1;
+        for (int n = 2; n < 7; n++) c[n][0] = field[n];
+        return new DSSTTheory(List.of(new DSSTZonal(GravityFieldFactory.getUnnormalizedProvider(field[0], field[1], TideSystem.TIDE_FREE, c, new double[7][7]))));
+    }
+
     /** A random way to find the size, for an orbit near this one; {@code change} is a usual size. */
     static Size size(SplittableRandom r, double a, double mu, Vector3D change) {
-        int kind = r.nextInt(12) == 0 ? 0 : 1 + r.nextInt(5);
+        int kind = r.nextInt(12) == 0 ? 0 : 1 + r.nextInt(6);
         double most = switch (r.nextInt(8)) { case 0, 1, 2 -> change.getNorm2(); case 3 -> r.nextDouble(-50, 50); case 4 -> r.nextInt(4) == 0 ? 0 : 1; default -> Double.POSITIVE_INFINITY; };
         // mostly a small step, sometimes one that this orbit cannot make
         double wanted = r.nextInt(12) == 0 ? a * r.nextDouble(-1, 3) : a * (1 + (r.nextBoolean() ? 1 : -1) * Math.pow(10, -6 + 5 * r.nextDouble()));
@@ -55,6 +64,7 @@ public final class AimParity {
             case 3 -> new BrouwerLyddaneTheory(field[0], field[1], field[2], field[3], field[4], field[5], r.nextBoolean() ? 0 : 1e-13);
             case 4 -> new EcksteinHechlerTheory(field[0], field[1], field[2], field[3], field[4], field[5], field[6]);
             case 5 -> new TLETheory(TimeScalesFactory.getUTC(), EventParity.teme);
+            case 6 -> dsst(field);
             default -> null;
         };
         ImpulseProvider java = switch (kind) {
@@ -137,13 +147,13 @@ public final class AimParity {
     /** What Orekit's Newton method works with, whose derivatives hardly show in where it ends. */
     static void axes(RustContext ctx, List<Place> places, List<CartesianOrbit> orbits, List<Size> sizes) {
         List<double[]> got = RustImpulses.meanAxes(ctx, places);
-        long[][] n = new long[3][3];
+        long[][] n = new long[4][3];
         IntStream.range(0, places.size()).parallel().forEach(i -> {
             Place p = places.get(i);
             double[] x = p.aim().numbers();
             int kind = (int) x[0] - 3;
             if (kind < 0) return;
-            MeanTheory theory = kind == 0 ? new BrouwerLyddaneTheory(x[6], x[7], x[8], x[9], x[10], x[11], 0) : kind == 1 ? new EcksteinHechlerTheory(x[6], x[7], x[8], x[9], x[10], x[11], x[12]) : new TLETheory(TimeScalesFactory.getUTC(), EventParity.teme);
+            MeanTheory theory = kind == 0 ? new BrouwerLyddaneTheory(x[6], x[7], x[8], x[9], x[10], x[11], 0) : kind == 1 ? new EcksteinHechlerTheory(x[6], x[7], x[8], x[9], x[10], x[11], x[12]) : kind == 2 ? new TLETheory(TimeScalesFactory.getUTC(), EventParity.teme) : dsst(Arrays.copyOfRange(x, 6, 13));
             UnivariateDerivative1 want = null, t = new UnivariateDerivative1(p.speed(), 1);
             var field = t.getField();
             CartesianOrbit o = orbits.get(i);
@@ -161,11 +171,11 @@ public final class AimParity {
                 if (!same && n[kind][2]++ < 3) System.out.println("     case " + i + (p.inTeme() ? " in TEME" : "") + "\n  java=" + (want == null ? error : want.getValue() + ", " + want.getFirstDerivative()) + "\n  rust=" + Arrays.toString(rust));
             }
         });
-        for (int k = 0; k < 3; k++) report("mean semi-major axis with its derivative, " + KINDS[k + 3], n[k][2], String.format("%,d orbits, %,d refused by Orekit", n[k][0], n[k][1]));
+        for (int k = 0; k < 4; k++) report("mean semi-major axis with its derivative, " + KINDS[k + 3], n[k][2], String.format("%,d orbits, %,d refused by Orekit", n[k][0], n[k][1]));
     }
 
     static void seen(String part) {
-        for (int k = 0; k < 6; k++) {
+        for (int k = 0; k < 7; k++) {
             long[] n = Arrays.stream(SEEN[k]).mapToLong(LongAdder::sumThenReset).toArray();
             System.out.printf("INFO %s, %s: %,d computed (%,d cut to the limit, %,d not numbers), %,d without a result, %,d backward%n", part, KINDS[k], n[0], n[1], n[2], n[3], n[4]);
         }

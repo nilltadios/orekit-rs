@@ -153,9 +153,9 @@ What Orekit has for the size of impulses, Lambert transfers and relative manoeuv
 |---|---|
 | `forces.maneuvers.ImpulseProvider.of`, `ImpulseManeuver` | `control::Aim::Fixed` in `propagation::Impulse` and `events::Effect::Impulse` |
 | `control.heuristics`: `AbstractInPlaneImpulseProvider`, `OsculatingSmaChangeImpulseProvider`, `CircularizingImpulseProvider` | `control::Aim::SemiMajorAxis`, `Circular` |
-| `MeanSmaChangeImpulseProvider` with `FixedPointConverter` | `control::Aim::MeanSemiMajorAxis` for the theories of Brouwer-Lyddane, Eckstein-Hechler and SGP4 |
+| `MeanSmaChangeImpulseProvider` with `FixedPointConverter` | `control::Aim::MeanSemiMajorAxis` for the theories of Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST |
 | `MeanSmaChangeImpulseProvider` with `LeastSquaresConverter` | nothing: Orekit's converter refuses orbits with derivatives, so that every such impulse fails (NEW-2) |
-| `MeanSmaChangeImpulseProvider` with `DSSTTheory` | missing: it needs the short periods with derivatives (`FieldDSSTPropagator`) |
+| `MeanSmaChangeImpulseProvider` with `DSSTTheory` | the same for `DSSTZonal` up to degree 6 with the axis of the frame; missing for other forces, which would tie every impulse to the data of those |
 | `LambertSolver.solve`, `LambertBoundaryConditions`, `LambertBoundaryVelocities`, `LambertSolution` | `lambert` |
 | `lambert` |
 | `LambertDifferentialCorrector` | `control::Correction`, along numerical propagation, motion without a central body and analytical models |

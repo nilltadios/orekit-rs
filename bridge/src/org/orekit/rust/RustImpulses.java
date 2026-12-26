@@ -69,7 +69,7 @@ public final class RustImpulses {
         /** CircularizingImpulseProvider. */
         public static Aim circular(double most) { return of(2, most); }
         /** RelativeManeuver: the satellite goes on as before, and this changes the velocity (m/s) of a chaser that {@link RustRelativeMotion#escort} carries along, in the axes of its theory. */
-        public static Aim chaser(int number, Vector3D deltaV) { return of(6, number, deltaV.getX(), deltaV.getY(), deltaV.getZ()); }
+        public static Aim chaser(int number, Vector3D deltaV) { return of(7, number, deltaV.getX(), deltaV.getY(), deltaV.getZ()); }
         /** MeanSmaChangeImpulseProvider with a FixedPointConverter. */
         public static Aim meanSemiMajorAxis(double most, double wanted, Mean mean) {
             double[] all = Arrays.copyOf(new double[] {3 + mean.theory.ordinal(), most, wanted, mean.tolerance, mean.limit, mean.damping}, NUMBERS);
@@ -80,8 +80,8 @@ public final class RustImpulses {
         @Override public long[] code() { return Arrays.stream(numbers).mapToLong(Double::doubleToRawLongBits).toArray(); }
     }
 
-    /** What defines mean elements: BrouwerLyddaneTheory, EcksteinHechlerTheory and TLETheory with its usual template. */
-    public enum Theory { BROUWER_LYDDANE, ECKSTEIN_HECHLER, SGP4 }
+    /** What defines mean elements: BrouwerLyddaneTheory, EcksteinHechlerTheory, TLETheory with its usual template, and DSSTTheory with DSSTZonal alone, whose axis is that of the frame. */
+    public enum Theory { BROUWER_LYDDANE, ECKSTEIN_HECHLER, SGP4, DSST }
 
     /**
      * How they are found.
