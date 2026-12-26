@@ -1485,7 +1485,7 @@ later propagations do not change an ephemeris of the port.
 
 **NEW-14. A last step backwards spoils the ephemeris of DSST with osculating elements.** The end of the last step can lie one rounding error behind the end of the propagation. Hipparchus then
 makes up for that with a step against the direction, and Orekit, which puts the short-period terms of a step where its two dates say, gives those of this one to the whole step before. They come from points less than
-a nanosecond apart. This happened in LAST; positions of a low satellite in the ephemeris moved by up to FAR m against those that handlers had seen. The port copies this.
+a nanosecond apart. This happened in 30 of 1000 propagations over random times; positions of a low satellite in the ephemeris moved by up to 800 m against those that handlers had seen. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

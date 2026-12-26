@@ -33,7 +33,7 @@ import org.orekit.utils.*;
 /**
  * Compares the one interface of all propagators with Orekit's, bit for bit: the same calls one after the other on both sides, as propagations from anywhere to anywhere, new initial states, other laws, positions
  * in other frames, and what the last propagation leaves. Every number of every state is compared, and which calls fail.
- * Arguments: cases of each kind, a number for other random cases, and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
+ * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
  */
 public final class PropagatorParity {
     static final double MU = AnalyticalParity.MU, RADIUS = AnalyticalParity.RADIUS;
@@ -41,6 +41,8 @@ public final class PropagatorParity {
     static final List<OrbitParamsType> SETS = List.of(OrbitParamsType.CARTESIAN, OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL);
     static final List<PositionAngleType> ANGLES = List.of(PositionAngleType.MEAN, PositionAngleType.ECCENTRIC, PositionAngleType.TRUE);
     static final int GROUND = 3;
+    /** Whether mean elements begin with steps of odd lengths, after which more last steps miss their end by a rounding error. */
+    static boolean odd;
 
     enum Kind { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, SBAS, GLONASS, INTELSAT, NUMERICAL, MEAN, STORED, ADAPTED, FREE, INTEGRATED_GLONASS;
         boolean integrates() { return this == NUMERICAL || this == MEAN || ordinal() >= FREE.ordinal(); }
@@ -532,7 +534,8 @@ public final class PropagatorParity {
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         PropagationType given = PropagationType.values()[r.nextInt(2)], wanted = PropagationType.values()[r.nextInt(2)];
         var job = MeanElementsParity.job(r, m, 1, tol, name);
-        var set = s.world.averaged.settings(name).elements(given, wanted);
+        var usual = s.world.averaged.settings(name).elements(given, wanted);
+        var set = odd ? usual.from(usual.minStep() * r.nextDouble(1, 2)) : usual;
         s.header = RustEvents.code(2, set.write(arena).address(), RustMeanElements.writeJobs(arena, List.of(job)).address());
         s.given = given;
         GuidanceParity.Both law = GuidanceParity.law(r, at, s.span, s.frame);
@@ -775,6 +778,7 @@ public final class PropagatorParity {
     static void compare(String[] args, Focus focus) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
+        odd = series >= 10;
         ForceParity.compare((ctx, planets, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
             GnssParity.itrf = itrf;
