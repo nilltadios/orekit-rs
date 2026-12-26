@@ -191,6 +191,8 @@ pub struct Numerical<'t, 'l, T: Scalar> {
     stored: Option<Stored<T>>,
     /// Where the last propagation was to end.
     target: Option<FieldEpoch<T>>,
+    /// Whether attitudes have no rate until the next slope is computed. Orekit leaves it so where it could not make a state that needs none (finding NEW-13).
+    frozen: Cell<bool>,
 }
 
 /// The steps of the last propagation, and the date that its times count from.
@@ -201,7 +203,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     pub fn new(tree: &'t FieldTree<'t, T>, method: Method, law: impl FieldLaw<T> + 'l, initial: FieldState<T>) -> Self {
         let variables = initial.orbit().map(|_| Variables::Equinoctial(Anomaly::Eccentric));
         let model = Model { variables, forces: Vec::new(), equations: Vec::new(), mu: T::from(f64::NAN), centered: true };
-        Self { tree, common: Common::new(Arc::new(law), initial), model, method, most: None, goes_on: true, stores: false, stored: None, target: None }
+        Self { tree, common: Common::new(Arc::new(law), initial), model, method, most: None, goes_on: true, stores: false, stored: None, target: None, frozen: Cell::new(false) }
     }
 
     /// Which elements are integrated; none for position and velocity without an orbit.
@@ -214,7 +216,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     pub fn add_force(&mut self, force: impl Force<T> + 'l) { self.model.forces.push(Arc::new(force)); }
     pub fn clear_forces(&mut self) { self.model.forces.clear(); }
     /// Another attitude law for what follows. The initial state stays as it is.
-    pub fn set_law(&mut self, law: impl FieldLaw<T> + 'l) { self.common.law = Arc::new(law); }
+    pub fn set_law(&mut self, law: impl FieldLaw<T> + 'l) { self.common.law = Arc::new(law); self.frozen.set(false); }
 
     fn names(&self) -> Vec<Arc<str>> { self.model.equations.iter().map(|e| e.name().into()).collect() }
     /// Integrates more numbers from now on, under a name that is not used yet.
@@ -256,7 +258,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         let kept = self.common.first()?.extra.iter().filter(|(name, _)| !self.common.is_computed(name) && !names.contains(name)).map(|(name, thing)| (name.clone(), thing.clone())).collect();
         let formula = Integrated {
             model: self.model.clone(), steps: Steps { steps: steps.clone(), forward: *forward, index: Cell::new(steps.len() - 1) }, frame: self.frame(), reference: *reference, start,
-            span: if to.value() < from.value() { [end, start] } else { [start, end] }, law: self.common.law.clone(), kept,
+            span: if to.value() < from.value() { [end, start] } else { [start, end] }, law: self.common.law.clone(), spin: !self.frozen.get(), kept,
         };
         // only what is computed is used of this state
         let mut made = Analytical::with(self.tree, formula, self.common.law.clone(), self.common.initial.clone());
@@ -303,7 +305,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
             let (owners, switches): (Vec<_>, Vec<_>) = model.forces.iter().enumerate().flat_map(|(i, f)| f.switches().into_iter().enumerate().map(move |(k, d)| ((i, k), d))).unzip();
             let forward = end.value() >= 0.0;
             let live = switches.iter().map(|d| Live::new(&d.measure, forward)).collect();
-            let mut flight = Flight { tree: self.tree, model, common: &mut self.common, frame: initial.frame(), reference, initial: &initial, watch, switches: &switches, owners, forward, live, seen: Vec::new(), steps, spin: false, stored: stores.then_some(&mut self.stored) };
+            let mut flight = Flight { tree: self.tree, model, common: &mut self.common, frame: initial.frame(), reference, initial: &initial, watch, switches: &switches, owners, forward, live, seen: Vec::new(), steps, spin: false, frozen: &self.frozen, stored: stores.then_some(&mut self.stored) };
             let last = integrate(&mut flight, &self.method, self.most, T::ZERO, y, end)?;
             // the date asked for, with its derivatives, if it is the same but for these
             let at = if target.since(&reference).value() == last.t.value() { *target } else { reference.shifted_by(last.t) };
@@ -332,15 +334,23 @@ struct Flight<'x, 'l, 'c, 's, T: Scalar> {
     seen: Vec<Option<(f64, T)>>,
     steps: &'x mut Option<&'c mut (dyn StepHandler<T> + 'c)>,
     spin: bool,
+    frozen: &'x Cell<bool>,
     stored: Option<&'x mut Option<Stored<T>>>,
 }
 
 impl<T: Scalar> Flight<'_, '_, '_, '_, T> {
     fn watched(&self) -> usize { self.watch.as_ref().map_or(0, Watch::count) }
 
+    /// The state without data, for slopes and for detectors.
+    fn bare(&self, spin: bool, point: (T, &[T], Option<&[T]>)) -> Result<FieldState<T>, Error> {
+        self.frozen.set(!spin);
+        let state = self.model.state(self.tree, &*self.common.law, spin, self.frame, self.reference.shifted_by(point.0), point.1, point.2)?;
+        self.frozen.set(false);
+        Ok(state)
+    }
     /// The state with all that belongs to it.
     fn whole(&self, at: FieldEpoch<T>, point: &Point<T>) -> Result<FieldState<T>, Error> {
-        let mut state = self.model.state(self.tree, &*self.common.law, true, self.frame, at, &point.y, Some(&point.slope))?;
+        let mut state = self.model.state(self.tree, &*self.common.law, !self.frozen.get(), self.frame, at, &point.y, Some(&point.slope))?;
         self.model.more(&mut state, &point.y, Some(&point.slope));
         self.common.complete(state)
     }
@@ -359,7 +369,7 @@ impl<T: Scalar> Flight<'_, '_, '_, '_, T> {
     fn seen_by(&self, event: usize, point: &Point<T>) -> Result<FieldState<T>, Error> {
         let measure = match &*self.watch { Some(watch) if event < watch.count() => watch.measure(event), _ => &self.switches[event - self.watched()].measure };
         if measure.needs_all() { return self.here(point); }
-        self.model.state(self.tree, &*self.common.law, false, self.frame, self.reference.shifted_by(point.t), &point.y, Some(&point.slope))
+        self.bare(false, (point.t, &point.y, Some(&point.slope)))
     }
 }
 
@@ -375,7 +385,7 @@ impl<T: Scalar> Step<T> for Leg<'_, Flight<'_, '_, '_, '_, T>, T> {
 impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
     fn prepare(&mut self, t: T, y: &[T], end: T) -> Result<(), Error> {
         let (at, target) = (self.reference.shifted_by(t), self.reference.shifted_by(end));
-        let first = self.model.state(self.tree, &*self.common.law, true, self.frame, at, y, None)?;
+        let first = self.model.state(self.tree, &*self.common.law, !self.frozen.get(), self.frame, at, y, None)?;
         let mut state = self.common.complete(first.clone())?;
         // numbers that are integrated too are those of the initial state here
         for e in &self.model.equations { state.extra.put(e.name(), self.initial.numbers(e.name())?.to_vec()); }
@@ -392,7 +402,7 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
 
     fn slope(&mut self, t: T, y: &[T]) -> Result<Vec<T>, Error> {
         let at = self.reference.shifted_by(t);
-        let state = self.common.complete(self.model.state(self.tree, &*self.common.law, self.spin, self.frame, at, y, None)?)?;
+        let state = self.common.complete(self.bare(self.spin, (t, y, None))?)?;
         let mut rates = self.model.rates(self.tree, &state)?.to_vec();
         if self.model.equations.is_empty() { return Ok(rates); }
         let mut state = self.model.state(self.tree, &*self.common.law, true, self.frame, at, y, Some(&rates))?;

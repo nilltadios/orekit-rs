@@ -1643,6 +1643,8 @@ propagator without derivatives does the same. In the port the central body no lo
 
 **NEW-12. An ephemeris asked for after another equation was added holds null.** The generator of `FieldAbstractIntegratedPropagator` takes the names and dimensions of the equations that the propagator has when `getGeneratedEphemeris` is called, but the numbers of the propagation before. If that had fewer of them, `FieldIntegratedEphemeris.updateAdditionalData` copies with `Arrays.copyOfRange`, which fills up with null: the states of the ephemeris have the new name, and null as its values. The port refuses to make this ephemeris.
 
+**NEW-13. After a failure attitudes have no spin until the next derivatives are computed.** `FieldAbstractIntegratedPropagator` gives its mapper the attitude law without rates while it makes the state for the derivatives, or for a detector that needs only the main variables, and the full law afterwards, but not in a `finally` block. If the state cannot be made, for example because the attitude law throws an exception, the law without rates stays. The next propagation tells the forces and equations a start without spin, and the ephemeris of the failed propagation has no spin at any date. `setAttitudeProvider` ends it. `AbstractIntegratedPropagator` is written the same way. The port copies it for numbers with derivatives.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

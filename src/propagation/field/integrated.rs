@@ -66,6 +66,8 @@ pub struct Integrated<'l, T: Scalar> {
     pub(super) reference: FieldEpoch<T>, pub(super) start: FieldEpoch<T>, pub(super) span: [FieldEpoch<T>; 2],
     /// Another law that is given to it changes nothing, as in Orekit (finding NEW-9).
     pub(super) law: Arc<dyn FieldLaw<T> + 'l>,
+    /// Whether attitudes have their rate (finding NEW-13).
+    pub(super) spin: bool,
     /// Data of the initial state that nothing computes.
     pub(super) kept: Vec<(Arc<str>, Extra<T>)>,
 }
@@ -86,7 +88,7 @@ impl<T: Scalar> Formula<T> for Integrated<'_, T> {
     fn state(&self, tree: &FieldTree<'_, T>, _: &dyn FieldLaw<T>, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
         let point = self.point(at)?;
         let date = if at.since(&self.reference).value() == point.t.value() { *at } else { self.reference.shifted_by(point.t) };
-        let mut state = self.model.state(tree, &*self.law, true, self.frame, date, &point.y, Some(&point.slope))?;
+        let mut state = self.model.state(tree, &*self.law, self.spin, self.frame, date, &point.y, Some(&point.slope))?;
         for (name, thing) in &self.kept { state.extra.put(name.clone(), thing.clone()); }
         Ok(state)
     }

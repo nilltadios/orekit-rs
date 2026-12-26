@@ -5305,6 +5305,32 @@ public final class UpstreamFindings {
             if (name.equals("early")) growing.propagate(later);
         }
         System.out.println("NEW-12 an ephemeris after another equation: \"late\" is " + java.util.Arrays.toString((Object[]) generator.getGeneratedEphemeris().propagate(start.shiftedBy(10.0)).getAdditionalData("late")));
+        // a law that fails 25 s after the start, once
+        boolean[] broken = {true};
+        var law = new org.orekit.attitudes.LofOffset(FramesFactory.getGCRF(), org.orekit.frames.LOFType.QSW) {
+            @Override public <T extends org.hipparchus.CalculusFieldElement<T>> org.hipparchus.geometry.euclidean.threed.FieldRotation<T> getAttitudeRotation(org.orekit.utils.FieldPVCoordinatesProvider<T> path, FieldAbsoluteDate<T> at, Frame frame) {
+                if (broken[0] && at.toAbsoluteDate().durationFrom(AbsoluteDate.J2000_EPOCH) > 25) throw new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "no attitude");
+                return super.getAttitudeRotation(path, at, frame);
+            }
+        };
+        var failing = integrated(zero.add(mu));
+        failing.setInitialState(failing.getInitialState().addAdditionalData("more", zero));
+        failing.setAttitudeProvider(law);
+        List<Double> spins = new ArrayList<>();
+        failing.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.FieldAdditionalDerivativesProvider<>() {
+            @Override public String getName() { return "more"; }
+            @Override public int getDimension() { return 1; }
+            @Override public void init(org.orekit.propagation.FieldSpacecraftState<Gradient> s, FieldAbsoluteDate<Gradient> target) { spins.add(s.getAttitude().getSpin().getNorm().getReal()); }
+            @Override public org.orekit.propagation.integration.FieldCombinedDerivatives<Gradient> combinedDerivatives(org.orekit.propagation.FieldSpacecraftState<Gradient> s) {
+                return new org.orekit.propagation.integration.FieldCombinedDerivatives<>(new Gradient[] {zero.add(1.0)}, null);
+            }
+        });
+        var part = failing.getEphemerisGenerator();
+        try { failing.propagate(later); } catch (org.orekit.errors.OrekitException e) { way = e.getMessage(); }
+        double spin = part.getGeneratedEphemeris().propagate(start.shiftedBy(5.0)).getAttitude().getSpin().getNorm().getReal();
+        broken[0] = false;
+        failing.propagate(later);
+        System.out.println("NEW-13 spin that an equation is told at the start of a propagation that fails, and of the next one: " + spins + " rad/s; in the ephemeris of the first " + spin + " rad/s");
     }
 
     static void fieldSpacecraftStates() {
