@@ -123,10 +123,13 @@ public final class RustDisplacement {
         /** Number of sites. */
         public int size() { return size; }
 
-        public GeodeticPoint site(int i) {
+        public GeodeticPoint site(int i) { double[] p = place(i); return new GeodeticPoint(p[0], p[1], p[2]); }
+
+        /** Latitude and longitude (rad) and altitude (m), as they are in Rust; a {@link GeodeticPoint} would bring them into their usual range. */
+        double[] place(int i) {
             double[] p = new double[3];
             read(i, p);
-            return new GeodeticPoint(p[0], p[1], p[2]);
+            return p;
         }
 
         public String name(int i) { return read(i, new double[3]); }

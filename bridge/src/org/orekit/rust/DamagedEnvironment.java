@@ -515,8 +515,7 @@ final class DamagedEnvironment {
                 if (n > 0) rust.displacement(context, earth, 1, RustTles.epochs(arena, List.of(date)), n, where, which, out, 1);
                 StringBuilder s = new StringBuilder("sites");
                 for (int i = 0; i < n; i++) {
-                    GeodeticPoint g = rust.site(i);
-                    s.append("\n").append(rust.name(i).replace('\ufffd', '?')).append("|").append(bits(g.getLatitude(), g.getLongitude(), g.getAltitude())).append("|").append(bits(out.asSlice(24L * i, 24).toArray(JAVA_DOUBLE)));
+                    s.append("\n").append(rust.name(i).replace('\ufffd', '?')).append("|").append(bits(rust.place(i))).append("|").append(bits(out.asSlice(24L * i, 24).toArray(JAVA_DOUBLE)));
                 }
                 return s.toString();
             }

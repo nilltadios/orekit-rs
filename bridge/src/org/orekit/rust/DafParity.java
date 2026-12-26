@@ -12,7 +12,7 @@ import org.orekit.files.spice.binary.daf.generic.*;
 /** Compares array files of SPICE that Rust reads and writes with those of Orekit, bit for bit: files of Orekit's tests, random ones, and copies with damage. */
 public final class DafParity {
     /** Reasons why only Rust refuses files. */
-    static final List<String> STRICTER = List.of("unknown order of bytes", "wrong size", "wrong place", "wrong number", "wrong addresses", "is missing");
+    static final List<String> STRICTER = List.of("unknown order of bytes", "wrong size", "wrong place", "wrong number", "addresses that are too large", "is missing");
 
     static DAF read(byte[] file) { return new DAFParser().parse(new DataSource("file.bsp", () -> new ByteArrayInputStream(file))); }
 
