@@ -64,6 +64,12 @@ impl Formula for Kept<'_> {
     fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }
     fn after(place: usize) -> Option<usize> { Some(place) }
     fn reaches(&self, date: Epoch) -> bool { self.span[0] <= date && date <= self.span[1] || self.recording.reaches(date.since(self.start)) }
+    fn dated(&self, date: Epoch) -> Epoch {
+        let outside = date < self.span[0] || date > self.span[1];
+        // farther away there is an error instead
+        if !outside || date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return date; }
+        self.recording.held(date.since(self.start)).map_or(date, |t| self.start.shifted(t))
+    }
     fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
         if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
@@ -100,6 +106,10 @@ impl Formula for Listed {
         Ok(Point { mass_rate: there.mass_rate, attitude: self.turns.then_some(there.attitude), ..Point::new(Path::Orbit(there.orbit), there.mass) })
     }
     fn reaches(&self, date: Epoch) -> bool { let (first, last) = self.table.span(); first <= date && date <= last || self.table.reaches(date) }
+    fn dated(&self, date: Epoch) -> Epoch {
+        let (first, last) = self.table.span();
+        if first <= date && date <= last || date < first.shifted(-BEYOND) || date > last.shifted(BEYOND) { date } else { self.table.dated(date) }
+    }
     fn turned(&mut self) { self.turns = false; }
     fn starts_plain(&self) -> bool { self.table.starts_plain() }
 }

@@ -7065,6 +7065,9 @@ CASES="1500 7 NUMERICAL"
 try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "false"
 # an engine that starts by an eclipse, on an orbit into the Earth: one case
 try PropagatorEvent src/propagation/observed.rs " || self.inner.has_failed()" ""
+# an event at the very end of an ephemeris whose last step has no length: few cases
+CASES="400 20 FREE"
+try PropagatorEvent src/propagator/formula.rs "let t = self.by.formula.dated(t); (t, self.by.asked(t))" "(t, self.by.asked(t))"
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 m=src/propagator/provided.rs
@@ -7105,7 +7108,7 @@ try PropagatorData src/stored.rs "fn starts_plain(&self) -> bool { false }" "fn 
 CASES="300 0 STORED"
 try PropagatorData $m "_ if !self.formula.reaches(date) => return Err(Error::Outside(date))," ""
 # what a handler beside an integration passes on of the problem, which matters low in the atmosphere; `whole` does not matter yet, since nobody can give equations beside mean elements
-CASES="3000 30 NUMERICAL"
+CASES="3000 31 NUMERICAL"
 m=src/propagation/observed.rs
 try StepHandler $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
 try StepHandler $m "{ self.inner.may_refuse() }" "{ false }"

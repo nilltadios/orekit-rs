@@ -80,6 +80,8 @@ pub trait Formula: Send {
     fn after(_place: usize) -> Self::Memory { Self::Memory::default() }
     /// Whether a propagation can end at a date, if there is a state.
     fn reaches(&self, _date: Epoch) -> bool { true }
+    /// The date of the state that a question for a date gives, which is another one after a last step without length: there event functions stay as they are.
+    fn dated(&self, date: Epoch) -> Epoch { date }
     /// Starts anew from a state.
     fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Error::Fixed)) }
     /// The initial state, if that is somebody else's.
@@ -295,7 +297,7 @@ impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
     type Time = Epoch;
     /// States are found when a function asks for them. This is which of several at the date Orekit gets.
     type State = Option<usize>;
-    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { (t, self.by.asked(t)) }
+    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { let t = self.by.formula.dated(t); (t, self.by.asked(t)) }
     fn switch(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> f64 { self.with(at, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
     fn max_check(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> Option<f64> {
         if let Some(constant) = self.watch.look.interval(event) { return Some(constant); }
