@@ -5,6 +5,7 @@ use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector, Found};
 use crate::analytical::flight::{Flight, State};
 use crate::attitude::Attitude;
+use crate::control::{Aim, Site};
 use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
 use crate::math::Vector3;
@@ -24,9 +25,9 @@ pub enum Effect {
     /// Adds to the position (m), velocity (m/s) and mass (kg), in the inertial frame. Where a shifted detector does not keep the date, this
     /// starts from the state at the date that it tells, and the propagation goes on from there, as in Orekit.
     Add { position: Vector3, velocity: Vector3, mass: f64 },
-    /// Changes the velocity by `delta_v` (m/s) in the satellite frame (`ImpulseManeuver`), which a propagation backwards undoes. The
+    /// Changes the velocity by what `aim` says in the satellite frame (`ImpulseManeuver`); a propagation backwards undoes a fixed change. The
     /// satellite is turned as [`Scene::attitude`] says, unless the impulse has its own `attitude`.
-    Impulse { delta_v: Vector3, isp: f64, cost: Cost, attitude: Option<Attitude> },
+    Impulse { aim: Aim, isp: f64, cost: Cost, attitude: Option<Attitude> },
 }
 
 /// A detector and what happens where it would stop the propagation, which goes on then; `None` lets it stop.
@@ -134,14 +135,16 @@ impl Effect {
                 let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu)?;
                 Some(State { orbit, mass: old.mass + mass, ..*old })
             }
-            Self::Impulse { delta_v, isp, cost, attitude } => {
+            Self::Impulse { aim, isp, cost, attitude } => {
                 let rotation = match attitude {
                     Some(Attitude::Fixed(rotation)) => rotation,
                     // Orekit shifts the orbit to its own date, which can fail for a hyperbola
                     Some(attitude) => View { scene: &Scene { attitude, ..*view.scene }, frozen: true, facing: None, at: Place::from(&orbit.shifted(0.0)?), ..*view }.attitude(),
                     None => view.attitude(),
                 };
-                let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
+                let (sign, (p, v)) = (if forward { 1.0 } else { -1.0 }, view.at.motion());
+                let site = Site { date: view.date, position: view.at.p, motion: [p, v], mu: Some(orbit.mu), earth: view.scene.earth, in_teme: view.own == Frame::Teme };
+                let delta_v = aim.at(&site, forward)?;
                 let mass = old.mass * exp(-sign * cost.of(delta_v) / (G0 * isp));
                 Some(State { orbit: orbit.after_impulse(rotation.apply_inverse(delta_v))?, mass, ..*old })
             }

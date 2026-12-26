@@ -263,10 +263,12 @@ public final class RustFlights implements AutoCloseable {
         /** Adds to position, velocity and mass in the frame of the satellite: a handler that returns such a state on a CartesianOrbit. */
         public static Effect add(Vector3D position, Vector3D velocity, double mass) { return new Effect(RustEvents.code(2, position, velocity, mass)); }
         /** ImpulseManeuver; attitude overrides the one of the scene unless it is null. */
-        public static Effect impulse(Vector3D deltaV, double isp, Control3DVectorCostType cost, RustManeuvers.Law attitude) {
-            if (attitude == null) return new Effect(RustEvents.code(3, deltaV, isp, cost, false));
+        public static Effect impulse(Vector3D deltaV, double isp, Control3DVectorCostType cost, RustManeuvers.Law attitude) { return impulse(RustImpulses.Aim.of(deltaV), isp, cost, attitude); }
+        /** The same with a size that may depend on the state. */
+        public static Effect impulse(RustImpulses.Aim aim, double isp, Control3DVectorCostType cost, RustManeuvers.Law attitude) {
+            if (attitude == null) return new Effect(RustEvents.code(3, aim, isp, cost, false));
             Rotation q = attitude.rotation();
-            return new Effect(RustEvents.code(3, deltaV, isp, cost, true, attitude.id(), q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()));
+            return new Effect(RustEvents.code(3, aim, isp, cost, true, attitude.id(), q.getQ0(), q.getQ1(), q.getQ2(), q.getQ3()));
         }
     }
 

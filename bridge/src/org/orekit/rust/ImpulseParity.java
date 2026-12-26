@@ -71,7 +71,7 @@ public final class ImpulseParity {
     }
 
     /** A detector on both sides with what it does to the state. */
-    record Tied(String kind, Asked asked, Effect effect, int how, Vector3D[] add, double mass, double isp, Control3DVectorCostType cost, Laws law) {
+    record Tied(String kind, Asked asked, Effect effect, int how, Vector3D[] add, double mass, double isp, Control3DVectorCostType cost, Laws law, ImpulseProvider size) {
         Watch rust() { return new Watch(asked.rust(), effect); }
 
         EventDetector java(int index, List<Event> log, boolean[] stopped, int[] changes) {
@@ -94,17 +94,17 @@ public final class ImpulseParity {
                 }
             };
             EventDetector d = asked.both().java().apply(told);
-            return how == 3 ? new ImpulseManeuver(d, law == null ? null : law.java, ImpulseProvider.of(add[1]), isp, cost) : d;
+            return how == 3 ? new ImpulseManeuver(d, law == null ? null : law.java, size, isp, cost) : d;
         }
     }
 
     static Tied tied(SplittableRandom r, Pair s, Satellite seen, List<Satellite> others, AbsoluteDate from, AbsoluteDate to, String kind, boolean calm) {
         // changes that leave most orbits where the models work; the strongest ones turn even hyperbolas around, whose anomaly then changes by more than half a turn
-        return tied(r, s.java().getFrame(), calm ? 4.5 : s.model() == Model.KEPLER ? 7 : 6, seen, others, from, to, kind);
+        return tied(r, s.java().getFrame(), calm ? 4.5 : s.model() == Model.KEPLER ? 7 : 6, seen, others, from, to, kind, AimParity.on ? s.java().propagateOrbit(s.start()) : null);
     }
 
     /** With changes of the velocity (m/s) between 0.001 and that times so many powers of ten. */
-    static Tied tied(SplittableRandom r, org.orekit.frames.Frame frame, double powers, Satellite seen, List<Satellite> others, AbsoluteDate from, AbsoluteDate to, String kind) {
+    static Tied tied(SplittableRandom r, org.orekit.frames.Frame frame, double powers, Satellite seen, List<Satellite> others, AbsoluteDate from, AbsoluteDate to, String kind, Orbit near) {
         Asked a = EventParity.asked(r, seen, others, from, to, kind);
         int how = switch (r.nextInt(10)) { case 0, 1, 2 -> 0; case 3 -> 1; case 4 -> 2; default -> 3; };
         if (how > 0 && r.nextBoolean()) a = new Asked(a.kind(), a.world(), a.both(), Response.STOP);
@@ -112,13 +112,15 @@ public final class ImpulseParity {
         Vector3D[] add = {r.nextBoolean() ? Vector3D.ZERO : StateChangeParity.kick(r, 100 * size), StateChangeParity.kick(r, size)};
         Laws law = r.nextInt(3) == 0 ? null : law(r, frame);
         var cost = Control3DVectorCostType.values()[r.nextInt(3)];
+        // sizes that depend on the state, only for AimParity
+        AimParity.Size chosen = how == 3 && AimParity.on ? AimParity.size(r, near, add[1]) : new AimParity.Size(ImpulseProvider.of(add[1]), RustImpulses.Aim.of(add[1]));
         Effect effect = switch (how) {
             case 0 -> Effect.NONE;
             case 1 -> Effect.RESTART;
             case 2 -> Effect.add(add[0], add[1], mass);
-            default -> Effect.impulse(add[1], isp, cost, law == null ? null : law.rust);
+            default -> Effect.impulse(chosen.rust(), isp, cost, law == null ? null : law.rust);
         };
-        return new Tied(kind, a, effect, how, add, mass, isp, cost, law);
+        return new Tied(kind, a, effect, how, add, mass, isp, cost, law, chosen.java());
     }
 
     /** The same for the angle between the orbital plane and the Sun that the satellite has at a date: others are hardly ever met within a day. */
@@ -130,7 +132,7 @@ public final class ImpulseParity {
         catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; return; }
         if (Double.isNaN(x)) return;
         Both b = new Both(h -> new BetaAngleDetector(x, EventParity.sun, f.java()).withDetectionSettings(w.s()).withHandler(h), Measure.beta(Target.SUN, f.rust(), x));
-        ties.add(new Tied("beta on the way", new Asked("beta angle", w, b, like.asked.response()), like.effect, like.how, like.add, like.mass, like.isp, like.cost, like.law));
+        ties.add(new Tied("beta on the way", new Asked("beta angle", w, b, like.asked.response()), like.effect, like.how, like.add, like.mass, like.isp, like.cost, like.law, like.size));
     }
 
     static final class Count { final LongAdder cases = new LongAdder(), propagations = new LongAdder(), events = new LongAdder(), changes = new LongAdder(), impulses = new LongAdder(), stops = new LongAdder(),
@@ -225,11 +227,11 @@ public final class ImpulseParity {
                     if (kind.equals("later or earlier") && !EventParity.shifts(seen.motion())) continue;
                     ties.add(tied(r, s, seen, others, begin, to, kind, calm));
                     // two at one date: the same detector with another effect
-                    if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = tied(r, s, seen, others, begin, to, kind, calm); ties.add(new Tied(a.kind, a.asked, b.effect, b.how, b.add, b.mass, b.isp, b.cost, b.law)); }
+                    if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = tied(r, s, seen, others, begin, to, kind, calm); ties.add(new Tied(a.kind, a.asked, b.effect, b.how, b.add, b.mass, b.isp, b.cost, b.law, b.size)); }
                     // an impulse exactly at the start
                     if (r.nextInt(12) == 0) { Tied a = tied(r, s, seen, others, begin, to, "date", calm); World w = a.asked.world();
                         Both b = new Both(h -> new org.orekit.propagation.events.SingleDateDetector(new org.orekit.propagation.events.functions.SingleDateEventFunction(begin), w.s(), h), Measure.date(begin));
-                        ties.add(new Tied("start", new Asked("start", w, b, Response.STOP), a.effect, a.how, a.add, a.mass, a.isp, a.cost, a.law)); }
+                        ties.add(new Tied("start", new Asked("start", w, b, Response.STOP), a.effect, a.how, a.add, a.mass, a.isp, a.cost, a.law, a.size)); }
                     if (r.nextInt(8) == 0) beta(r, s, tied(r, s, seen, others, begin, to, "beta angle", calm), begin.shiftedBy(r.nextDouble() * to.durationFrom(begin)), ties);
                 }
                 story.append("\n  from ").append(from == null ? "there, " : "").append(begin.durationFrom(s.start())).append(" to ").append(to.durationFrom(s.start())).append(" s: ");
@@ -280,6 +282,13 @@ public final class ImpulseParity {
     }
 
     public static void main(String[] args) throws Exception {
+        long bad = run(args);
+        System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
+        System.exit(bad == 0 ? 0 : 1);
+    }
+
+    /** How many propagations differ. */
+    static long run(String... args) throws Exception {
         Path data = Setup.orekitData();
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
         String only = args.length > 1 ? args[1] : "";
@@ -309,8 +318,7 @@ public final class ImpulseParity {
             }
             if (args.length == 0) for (Model model : Model.values()) if (model != Model.NAVIGATION_EME2000) timing(t, model, utc);
         }
-        System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
-        System.exit(bad == 0 ? 0 : 1);
+        return bad;
     }
 
     /** A satellite that crosses the equator several times a day; on an equatorial orbit Orekit's search for nodes does not end (F77). */

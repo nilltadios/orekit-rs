@@ -428,7 +428,7 @@ impl Problem<7> for Motion<'_, '_> {
         } };
         match source {
             Some(Source::Impulse(_, i)) => {
-                let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, self.met, &mut self.work);
+                let y = self.forces.after_impulse(i, (self.forward, self.free.is_none()), date, self.variables, y, self.met, &mut self.work);
                 self.left_range |= y.is_none();
                 // Orekit goes on from the date
                 return (date.since(self.start), y.unwrap_or([f64::NAN; 7]));

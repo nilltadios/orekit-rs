@@ -3,9 +3,12 @@
 //! wanted state. [`Correction`] improves Lambert's solution for any forces.
 //!
 //! As in Orekit, a few costs are not what their names promise: see `docs/UPSTREAM-FINDINGS.md`.
+mod aim;
 mod corrector;
 mod jet;
 mod shooting;
+pub use aim::{Aim, Mean, Theory};
+pub(crate) use aim::Site;
 pub use corrector::{Corrected, Correction};
 pub use shooting::{Shooting, Shot};
 

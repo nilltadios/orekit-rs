@@ -209,12 +209,12 @@ impl Reader<'_> {
             1 => Some(Effect::Restart),
             2 => Some(Effect::Add { position: self.vector()?, velocity: self.vector()?, mass: self.double()? }),
             3 => {
-                let (delta_v, isp, cost) = (self.vector()?, self.double()?, *Cost::ALL.get(usize::try_from(self.int()?).ok()?)?);
+                let (aim, isp, cost) = (self.aim()?, self.double()?, *Cost::ALL.get(usize::try_from(self.int()?).ok()?)?);
                 let own = if self.flag()? {
                     let id = i32::try_from(self.int()?).ok()?;
                     Some(attitude(id, &[self.double()?, self.double()?, self.double()?, self.double()?], ellipsoid)?)
                 } else { None };
-                Some(Effect::Impulse { delta_v, isp, cost, attitude: own })
+                Some(Effect::Impulse { aim, isp, cost, attitude: own })
             }
             _ => return None,
         })

@@ -1,53 +1,50 @@
 //! Deep-space part of SDP4 with derivatives; see [`crate::tle`]'s module of the same name.
 use super::{Common, Elements, Now};
-use crate::analytical::partials::{normalized, number};
-use crate::frames::dual::Timed;
-use crate::lof::Number;
+use crate::analytical::partials::{normalized, Varying};
 use crate::math::fast::sin_cos;
-use crate::math::gradient::Gradient;
 use crate::orbits::smooth::Settling;
 use crate::time::DateTime;
 use crate::tle::deep::{cubics, sky, Body, Sky, STEP, THDT, ZEL, ZES, ZNL, ZNS};
 use std::f64::consts::PI;
 
 /// What the pull of the Sun and the Moon depends on: eccentricity, inclination, sines and cosines of inclination, argument of perigee and node, mean motion, e^2, 1 - e^2 and its root.
-pub(in crate::tle) struct Place<const N: usize> {
-    pub e: Gradient<N>, pub i: Gradient<N>, pub turn: (Gradient<N>, Gradient<N>), pub perigee: (Gradient<N>, Gradient<N>), pub node: (Gradient<N>, Gradient<N>),
-    pub n: Gradient<N>, pub e2: Gradient<N>, pub beta2: Gradient<N>, pub beta: Gradient<N>,
+pub(in crate::tle) struct Place<T> {
+    pub e: T, pub i: T, pub turn: (T, T), pub perigee: (T, T), pub node: (T, T),
+    pub n: T, pub e2: T, pub beta2: T, pub beta: T,
 }
 
 /// Secular rates due to one body, and the coefficients of its periodic terms.
-pub(in crate::tle) struct Pull<const N: usize> {
-    se: Gradient<N>, si: Gradient<N>, sl: Gradient<N>, sgh: Gradient<N>, sh: Gradient<N>,
-    e: [Gradient<N>; 2], i: [Gradient<N>; 2], l: [Gradient<N>; 3], gh: [Gradient<N>; 3], h: [Gradient<N>; 2],
+pub(in crate::tle) struct Pull<T> {
+    se: T, si: T, sl: T, sgh: T, sh: T,
+    e: [T; 2], i: [T; 2], l: [T; 3], gh: [T; 3], h: [T; 2],
 }
 
-enum Resonance<const N: usize> {
+enum Resonance<T> {
     None,
     /// 24-hour orbits.
-    Synchronous([Gradient<N>; 3]),
+    Synchronous([T; 3]),
     /// 12-hour eccentric orbits: d2201, d2211, d3210, d3222, d4410, d4422, d5220, d5232, d5421, d5433.
-    HalfDay { d: [Gradient<N>; 10], omegaq: Gradient<N>, omgdot: Gradient<N> },
+    HalfDay { d: [T; 10], omegaq: T, omgdot: T },
 }
 
-pub(super) struct Deep<const N: usize> {
-    sun: Pull<N>, moon: Pull<N>, zmos: f64, zmol: f64,
-    sse: Gradient<N>, ssi: Gradient<N>, ssl: Gradient<N>, ssg: Gradient<N>, ssh: Gradient<N>,
-    resonance: Resonance<N>, thgr: f64, xlamo: Gradient<N>, xfact: Gradient<N>, xnq: Gradient<N>,
+pub(super) struct Deep<T> {
+    sun: Pull<T>, moon: Pull<T>, zmos: f64, zmol: f64,
+    sse: T, ssi: T, ssl: T, ssg: T, ssh: T,
+    resonance: Resonance<T>, thgr: f64, xlamo: T, xfact: T, xnq: T,
 }
 
 /// Elements while the deep-space corrections are being applied.
-pub(in crate::tle) struct Slow<const N: usize> { pub xll: Gradient<N>, pub omgadf: Gradient<N>, pub xnode: Gradient<N>, pub em: Gradient<N>, pub xinc: Gradient<N>, pub xn: Gradient<N> }
+pub(in crate::tle) struct Slow<T> { pub xll: T, pub omgadf: T, pub xnode: T, pub em: T, pub xinc: T, pub xn: T }
 
 /// Last whole resonance step reached, for reuse at a later time in the same direction; it does not change results.
 #[derive(Clone, Copy)]
-pub(super) struct Cursor<const N: usize> { time: f64, xli: Gradient<N>, xni: Gradient<N> }
+pub(super) struct Cursor<T> { time: f64, xli: T, xni: T }
 
-impl<const N: usize> Default for Cursor<N> { fn default() -> Self { Self { time: 0.0, xli: Gradient::ZERO, xni: Gradient::ZERO } } }
+impl<T: Varying> Default for Cursor<T> { fn default() -> Self { Self { time: 0.0, xli: T::ZERO, xni: T::ZERO } } }
 
 /// Inlined, so that who needs only some of it computes no more.
 #[inline(always)]
-pub(in crate::tle) fn pull<const N: usize>(b: &Body, place: &Place<N>) -> Pull<N> {
+pub(in crate::tle) fn pull<T: Varying>(b: &Body, place: &Place<T>) -> Pull<T> {
     let &Place { e, i, turn: (sini0, cosi0), perigee: (sing, cosg), node: (sinq, cosq), n, e2: e0sq, beta2: beta02, beta: beta0 } = place;
     let (sinh, cosh) = (sinq * b.cosh - cosq * b.sinh, cosq * b.cosh + sinq * b.sinh);
     let a1 = cosh * b.cosg + sinh * b.sing * b.cosi;
@@ -92,7 +89,7 @@ pub(in crate::tle) fn pull<const N: usize>(b: &Body, place: &Place<N>) -> Pull<N
         si: s2 * b.zn * (z11 + z13),
         sl: s3 * -b.zn * ((z1 + z3).plus(-14.0) - e0sq * 6.0),
         sgh: s4 * b.zn * (z31 + z33).plus(-6.0),
-        sh: if i.v < PI / 60.0 { Gradient::ZERO } else { s2 * -b.zn * (z21 + z23) },
+        sh: if i.value() < PI / 60.0 { T::ZERO } else { s2 * -b.zn * (z21 + z23) },
         e: [s1 * s6 * 2.0, s1 * s7 * 2.0],
         i: [s2 * z12 * 2.0, s2 * (z13 - z11) * 2.0],
         l: [s3 * z2 * -2.0, s3 * (z3 - z1) * -2.0, s3 * (e0sq * -9.0).plus(-21.0) * b.ze * -2.0],
@@ -102,35 +99,35 @@ pub(in crate::tle) fn pull<const N: usize>(b: &Body, place: &Place<N>) -> Pull<N
 }
 
 /// Changes of eccentricity, inclination, mean anomaly, argument of perigee and node (times the sine of the inclination) by the body whose mean anomaly is `zm`.
-pub(in crate::tle) fn effects<const N: usize>(p: &Pull<N>, zm: f64, ze: f64) -> [Gradient<N>; 5] {
+pub(in crate::tle) fn effects<T: Varying>(p: &Pull<T>, zm: f64, ze: f64) -> [T; 5] {
     let (sinzf, coszf) = sin_cos(zm + sin_cos(zm).0 * (2.0 * ze));
     let (f2, f3) = (sinzf * sinzf * 0.5 - 0.25, sinzf * coszf * -0.5);
-    let two = |c: &[Gradient<N>]| c[0] * f2 + c[1] * f3;
+    let two = |c: &[T]| c[0] * f2 + c[1] * f3;
     [two(&p.e), two(&p.i), two(&p.l) + p.l[2] * sinzf, two(&p.gh) + p.gh[2] * sinzf, two(&p.h)]
 }
 
-impl<const N: usize> Deep<N> {
-    pub fn new(tle: &Elements<N>, c: &Common<N>, epoch: &DateTime) -> Self {
+impl<T: Varying> Deep<T> {
+    pub fn new(tle: &Elements<T>, c: &Common<T>, epoch: &DateTime) -> Self {
         let &Common { cosi0, sini0, xmdot, omgdot, xnodot, xn0dp: xnq, .. } = c;
         let Sky { greenwich: thgr, anomalies: [zmos, zmol], bodies } = sky(epoch);
         let place = Place { e: tle.e, i: tle.i, turn: (sini0, cosi0), perigee: tle.pa.sin_cos(), node: tle.raan.sin_cos(), n: xnq, e2: c.e0sq, beta2: c.beta02, beta: c.beta0 };
         let [sun, moon] = bodies.map(|b| pull(&b, &place));
-        let unless_flat = |x: Gradient<N>| if tle.i.v < PI / 60.0 { Gradient::ZERO } else { x };
+        let unless_flat = |x: T| if tle.i.value() < PI / 60.0 { T::ZERO } else { x };
         let ssh = unless_flat(sun.sh / sini0);
         let ssg = sun.sgh - cosi0 * ssh + moon.sgh - unless_flat(cosi0 / sini0 * moon.sh);
         let ssh = ssh + unless_flat(moon.sh / sini0);
         let ssl = sun.sl + moon.sl;
-        let (resonance, xlamo, bfact) = if (0.00826..=0.00924).contains(&xnq.v) && tle.e.v >= 0.5 {
+        let (resonance, xlamo, bfact) = if (0.00826..=0.00924).contains(&xnq.value()) && tle.e.value() >= 0.5 {
             (half_day(tle, c), (tle.anomaly + tle.raan + tle.raan).plus(-(thgr + thgr)), (xmdot + xnodot + xnodot).plus(-(THDT + THDT)) + ssl + ssh + ssh)
-        } else if xnq.v < 0.0052359877 && xnq.v > 0.0034906585 {
+        } else if xnq.value() < 0.0052359877 && xnq.value() > 0.0034906585 {
             (synchronous(c), (tle.anomaly + tle.raan + tle.pa).plus(-thgr), (xmdot + omgdot + xnodot).plus(-THDT) + ssl + ssg + ssh)
         } else {
-            (Resonance::None, Gradient::ZERO, Gradient::ZERO)
+            (Resonance::None, T::ZERO, T::ZERO)
         };
         Self { zmos, zmol, sse: sun.se + moon.se, ssi: sun.si + moon.si, ssl, ssg, ssh, sun, moon, resonance, thgr, xlamo, xfact: bfact - xnq, xnq }
     }
 
-    pub fn secular(&self, t: f64, tle: &Elements<N>, c: &Common<N>, cursor: &mut Cursor<N>) -> Slow<N> {
+    pub fn secular(&self, t: f64, tle: &Elements<T>, c: &Common<T>, cursor: &mut Cursor<T>) -> Slow<T> {
         let mut s = Slow {
             xll: tle.anomaly + c.xmdot * t + self.ssl * t,
             omgadf: tle.pa + c.omgdot * t + self.ssg * t,
@@ -146,7 +143,7 @@ impl<const N: usize> Deep<N> {
     }
 
     /// Integrates the resonance equations from the epoch to `t` in whole steps plus a remainder.
-    fn integrate(&self, t: f64, cur: &mut Cursor<N>) -> (Gradient<N>, Gradient<N>) {
+    fn integrate(&self, t: f64, cur: &mut Cursor<T>) -> (T, T) {
         if !(cur.time > 0.0 && t > cur.time || cur.time < 0.0 && t < cur.time) { *cur = Cursor { time: 0.0, xli: self.xlamo, xni: self.xnq }; }
         loop {
             let left = t - cur.time;
@@ -162,17 +159,17 @@ impl<const N: usize> Deep<N> {
         }
     }
 
-    fn derivatives(&self, xli: Gradient<N>, time: f64) -> (Gradient<N>, Gradient<N>) {
-        type Angle<const N: usize> = (Gradient<N>, Gradient<N>);
+    fn derivatives(&self, xli: T, time: f64) -> (T, T) {
+        type Angle<T> = (T, T);
         // sine and cosine of a sum, of a difference, and of an angle less a constant
-        let sum = |(s, c): Angle<N>, (so, co): Angle<N>| (s * co + so * c, c * co - so * s);
-        let less = |(s, c): Angle<N>, (so, co): Angle<N>| (s * co - so * c, c * co + so * s);
-        let term = |k: Gradient<N>, (s, c): Angle<N>, (cp, sp): (f64, f64)| (k * (s * cp - c * sp), k * (c * cp + s * sp));
-        let twice = |(s, c): Angle<N>| (s * c * 2.0, (c * c * 2.0).plus(-1.0));
+        let sum = |(s, c): Angle<T>, (so, co): Angle<T>| (s * co + so * c, c * co - so * s);
+        let less = |(s, c): Angle<T>, (so, co): Angle<T>| (s * co - so * c, c * co + so * s);
+        let term = |k: T, (s, c): Angle<T>, (cp, sp): (f64, f64)| (k * (s * cp - c * sp), k * (c * cp + s * sp));
+        let twice = |(s, c): Angle<T>| (s * c * 2.0, (c * c * 2.0).plus(-1.0));
         let one = xli.sin_cos();
         let two = twice(one);
         match &self.resonance {
-            Resonance::None => (Gradient::ZERO, Gradient::ZERO),
+            Resonance::None => (T::ZERO, T::ZERO),
             Resonance::Synchronous(del) => {
                 let a = term(del[0], one, (0.99139134268488593, 0.13093206501640101));
                 let b = term(del[1], two, (0.87051638752972937, -0.49213943048915526));
@@ -188,7 +185,7 @@ impl<const N: usize> Deep<N> {
                 let omega = (*omegaq + *omgdot * time).sin_cos();
                 let omega2 = twice(omega);
                 let (plus, minus) = (sum(one, omega), less(one, omega));
-                let add = |a: Angle<N>, b: Angle<N>| (a.0 + b.0, a.1 + b.1);
+                let add = |a: Angle<T>, b: Angle<T>| (a.0 + b.0, a.1 + b.1);
                 let first = [term(d[1], one, G22), term(d[2], plus, G32), term(d[3], minus, G32), term(d[6], plus, G52), term(d[7], minus, G52)]
                     .into_iter().fold(term(d[0], sum(one, omega2), G22), add);
                 let second = [term(d[5], two, G44), term(d[8], sum(two, omega), G54), term(d[9], less(two, omega), G54)]
@@ -199,23 +196,23 @@ impl<const N: usize> Deep<N> {
     }
 
     /// Lunar and solar periodic terms.
-    pub fn periodic(&self, t: f64, s: &mut Slow<N>) {
+    pub fn periodic(&self, t: f64, s: &mut Slow<T>) {
         let a = effects(&self.sun, t * ZNS + self.zmos, ZES);
         let b = effects(&self.moon, t * ZNL + self.zmol, ZEL);
         s.change(std::array::from_fn(|k| a[k] + b[k]));
     }
 }
 
-impl<const N: usize> Slow<N> {
+impl<T: Varying> Slow<T> {
     /// Adds what [`effects`] tells.
-    pub fn change(&mut self, [pe, pinc, pl, pgh, ph]: [Gradient<N>; 5]) {
+    pub fn change(&mut self, [pe, pinc, pl, pgh, ph]: [T; 5]) {
         let xinc = self.xinc + pinc;
         let (sinis, cosis) = xinc.sin_cos();
         self.em = self.em + pe;
         self.xll = self.xll + pl;
         self.omgadf = self.omgadf + pgh;
         self.xinc = normalized(xinc, 0.0);
-        if self.xinc.v.abs() >= 0.2 {
+        if self.xinc.value().abs() >= 0.2 {
             let v = ph / sinis;
             self.omgadf = self.omgadf - cosis * v;
             self.xnode = self.xnode + v;
@@ -232,13 +229,13 @@ impl<const N: usize> Slow<N> {
     }
 
     /// With this semi-major axis.
-    pub fn now(self, a: Gradient<N>) -> Now<N> {
+    pub fn now(self, a: T) -> Now<T> {
         let (sini0, cosi0) = self.xinc.sin_cos();
         Now { a, e: self.em, i: self.xinc, omega: self.omgadf, xl: self.xll + self.omgadf + self.xnode, xnode: self.xnode, cosi0, sini0 }
     }
 }
 
-fn synchronous<const N: usize>(c: &Common<N>) -> Resonance<N> {
+fn synchronous<T: Varying>(c: &Common<T>) -> Resonance<T> {
     let &Common { e0sq, cosi0, sini0, xn0dp, .. } = c;
     let aqnv = c.a0dp.inverse();
     let p1 = cosi0.plus(1.0);
@@ -252,7 +249,7 @@ fn synchronous<const N: usize>(c: &Common<N>) -> Resonance<N> {
     Resonance::Synchronous([base * f311 * g310 * 2.1460748E-6 * aqnv, base * f220 * g200 * (2.0 * 1.7891679E-6), base * f330 * g300 * aqnv * (3.0 * 2.2123015E-7)])
 }
 
-fn half_day<const N: usize>(tle: &Elements<N>, c: &Common<N>) -> Resonance<N> {
+fn half_day<T: Varying>(tle: &Elements<T>, c: &Common<T>) -> Resonance<T> {
     let (e, e2, ci, si, theta2) = (tle.e, c.e0sq, c.cosi0, c.sini0, c.theta2);
     let e3 = e * e2;
     let g201 = (-e.plus(-0.64) * 0.440).plus(-0.306);
@@ -267,7 +264,7 @@ fn half_day<const N: usize>(tle: &Elements<N>, c: &Common<N>) -> Resonance<N> {
     let f523 = si * (s2 * (ci * -4.0 + theta2 * 10.0).plus(-2.0) * 4.92187512 + (ci * 2.0 - theta2 * 3.0).plus(1.0) * 6.56250012);
     let f542 = si * 29.53125 * ((ci * -8.0).plus(2.0) + theta2 * (ci * 8.0 + theta2 * 10.0).plus(-12.0));
     let f543 = si * 29.53125 * ((ci * -8.0).plus(-2.0) + theta2 * (ci * 8.0 - theta2 * 10.0).plus(12.0));
-    let [g211, g310, g322, g410, g422, g520, g533, g521, g532] = cubics(e.v).map(|k| (e * k[1] + e2 * k[2] + e3 * k[3]) + number(k[0]));
+    let [g211, g310, g322, g410, g422, g520, g533, g521, g532] = cubics(e.value()).map(|k| (e * k[1] + e2 * k[2] + e3 * k[3]) + T::from(k[0]));
     let aqnv = c.a0dp.inverse();
     let t2 = c.xn0dp * c.xn0dp * aqnv * aqnv * 3.0;
     let t3 = t2 * aqnv;

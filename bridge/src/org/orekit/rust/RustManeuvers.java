@@ -7,6 +7,7 @@ import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.attitudes.*;
 import org.orekit.forces.maneuvers.Control3DVectorCostType;
 import org.orekit.frames.*;
+import org.orekit.rust.RustImpulses.Aim;
 import org.orekit.time.AbsoluteDate;
 import org.orekit.utils.PVCoordinates;
 
@@ -16,7 +17,7 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustManeuvers {
     private static final MethodHandle ATTITUDE = Native.bind("orekit_rs_attitude", FunctionDescriptor.of(JAVA_INT,
         ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    static final int SIZE = 144;
+    static final int SIZE = 144 + 8 * RustImpulses.NUMBERS;
     private static final List<LOFType> AXES = List.of(LOFType.TNW, LOFType.QSW, LOFType.LVLH_CCSDS, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED);
 
     private RustManeuvers() { }
@@ -60,36 +61,45 @@ public final class RustManeuvers {
     /** Which crossings set off an impulse: all, ascending nodes or periapsides, or descending nodes or apoapsides. */
     public enum Crossing { ALL, INCREASING, DECREASING }
 
-    /** One manoeuvre, made by the methods below. Burns act after all other forces, in the order given. */
+    /** One manoeuvre, made by the methods below. Burns act after all other forces, in the order given. The aim is that of an impulse, which has no vector or thrust. */
     public record Maneuver(int kind, AbsoluteDate date, double duration, Vector3D vector, double thrust, double isp, Law law, Control3DVectorCostType cost,
-        double maxCheck, double threshold, Crossing crossing, boolean own) {
+        double maxCheck, double threshold, Crossing crossing, boolean own, Aim aim) {
+        private static final Aim NONE = Aim.of(Vector3D.ZERO);
         /** Constant thrust (N) in a direction of the satellite frame. */
         public static Maneuver burn(AbsoluteDate date, double duration, double thrust, double isp, Vector3D direction, Law law, Control3DVectorCostType cost) {
             if (!(thrust >= 0 && isp > 0)) throw new IllegalArgumentException("thrust or specific impulse out of range");
-            return new Maneuver(0, date, duration, direction, thrust, isp, law, cost, 0, 0, Crossing.ALL, false);
+            return new Maneuver(0, date, duration, direction, thrust, isp, law, cost, 0, 0, Crossing.ALL, false, NONE);
         }
 
         /** Change of velocity (m/s) in the satellite frame at a date. */
-        public static Maneuver impulse(AbsoluteDate date, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(1, date, 0, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false);
+        public static Maneuver impulse(AbsoluteDate date, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) { return impulse(date, Aim.of(deltaV), isp, law, cost); }
+        /** The same with a size that may depend on the state. */
+        public static Maneuver impulse(AbsoluteDate date, Aim aim, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(1, date, 0, Vector3D.ZERO, 0, isp, law, cost, 0, 0, Crossing.ALL, false, aim);
         }
 
         /** The same at the nodes in GCRF, with the settings of the event search (s). */
-        public static Maneuver atNodes(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false);
+        public static Maneuver atNodes(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) { return atNodes(crossing, maxCheck, threshold, Aim.of(deltaV), isp, law, cost); }
+        /** The same with a size that may depend on the state. */
+        public static Maneuver atNodes(Crossing crossing, double maxCheck, double threshold, Aim aim, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(2, AbsoluteDate.J2000_EPOCH, 0, Vector3D.ZERO, 0, isp, law, cost, maxCheck, threshold, crossing, false, aim);
         }
 
         /** The same whenever the detector with this number, of those that watch the propagation, would stop it; the propagation then goes on. */
-        public static Maneuver atEvents(int detector, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(4, AbsoluteDate.J2000_EPOCH, detector, deltaV, 0, isp, law, cost, 0, 0, Crossing.ALL, false);
+        public static Maneuver atEvents(int detector, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) { return atEvents(detector, Aim.of(deltaV), isp, law, cost); }
+        /** The same with a size that may depend on the state. */
+        public static Maneuver atEvents(int detector, Aim aim, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(4, AbsoluteDate.J2000_EPOCH, detector, Vector3D.ZERO, 0, isp, law, cost, 0, 0, Crossing.ALL, false, aim);
         }
 
         /** The same burn or impulse in the attitude of the satellite itself, which has to be this law, and not in one that replaces it: Orekit rounds the two in different ways. */
-        public Maneuver inOwnAttitude() { return new Maneuver(kind, date, duration, vector, thrust, isp, law, cost, maxCheck, threshold, crossing, true); }
+        public Maneuver inOwnAttitude() { return new Maneuver(kind, date, duration, vector, thrust, isp, law, cost, maxCheck, threshold, crossing, true, aim); }
 
         /** The same at the apsides. */
-        public static Maneuver atApsides(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) {
-            return new Maneuver(3, AbsoluteDate.J2000_EPOCH, 0, deltaV, 0, isp, law, cost, maxCheck, threshold, crossing, false);
+        public static Maneuver atApsides(Crossing crossing, double maxCheck, double threshold, Vector3D deltaV, double isp, Law law, Control3DVectorCostType cost) { return atApsides(crossing, maxCheck, threshold, Aim.of(deltaV), isp, law, cost); }
+        /** The same with a size that may depend on the state. */
+        public static Maneuver atApsides(Crossing crossing, double maxCheck, double threshold, Aim aim, double isp, Law law, Control3DVectorCostType cost) {
+            return new Maneuver(3, AbsoluteDate.J2000_EPOCH, 0, Vector3D.ZERO, 0, isp, law, cost, maxCheck, threshold, crossing, false, aim);
         }
     }
 
@@ -129,6 +139,7 @@ public final class RustManeuvers {
         MemorySegment.copy(numbers, 0, o, JAVA_DOUBLE, 24, numbers.length);
         int[] flags = {100, m.kind, m.crossing.ordinal(), m.law.id, m.cost.ordinal(), m.own ? 1 : 0};
         MemorySegment.copy(flags, 0, o, JAVA_INT, 120, flags.length);
+        MemorySegment.copy(m.aim.numbers(), 0, o, JAVA_DOUBLE, 144, RustImpulses.NUMBERS);
     }
 
     /** Rotations from GCRF to the satellite for states in GCRF; radius and flattening are those of the Earth. */

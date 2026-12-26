@@ -35,7 +35,7 @@ pub struct Maneuver {
     satellite: usize,
     /// Start of a burn and its duration (s), or when an impulse occurs. Instead of the duration, an impulse of kind 4 has the number of its detector.
     date: Epoch, duration: f64,
-    /// Direction of thrust, or change of velocity (m/s), in the satellite frame.
+    /// Direction of thrust in the satellite frame, for burns.
     vector: Vector3,
     /// In N, for burns.
     thrust: f64,
@@ -53,6 +53,8 @@ pub struct Maneuver {
     cost: i32,
     /// Not 0 if a burn or an impulse takes the attitude of the satellite itself, which has to be the same law.
     own: i32,
+    /// What an impulse is to do.
+    aim: super::aims::Row,
 }
 
 /// The same as `orekit_rs_propagate`, with `count` manoeuvres. Returns -2 if one of them is not understood.
@@ -99,7 +101,7 @@ fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> 
         4 => Trigger::Detector(m.duration as usize),
         _ => return None,
     };
-    satellite.impulses.push(Impulse { trigger, delta_v: m.vector, isp: m.isp, cost, attitude, own: m.own != 0 });
+    satellite.impulses.push(Impulse { trigger, aim: super::aims::aim(&m.aim)?, isp: m.isp, cost, attitude, own: m.own != 0 });
     Some(())
 }
 

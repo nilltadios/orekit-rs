@@ -151,8 +151,12 @@ public final class ManeuverParity {
             int kind = i % 5 == 4 ? r.nextInt(3) : 0;
             if (kind > 0) change = change.scalarMultiply(0.1);
             EventDetector trigger = kind == 0 ? new DateDetector(impulse) : kind == 1 ? new NodeDetector(settings, handler, GCRF) : new ApsideDetector(settings, handler);
-            all.add(new Both(kind == 0 ? Maneuver.impulse(impulse, change, isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, period / 5, threshold, change, isp, law, cost)
-                : Maneuver.atApsides(crossing, period / 5, threshold, change, isp, law, cost), null, new ImpulseManeuver(trigger, override, limited(change, most), isp, cost)));
+            // sizes that depend on the state, only for AimParity
+            double n = 2 * Math.PI / period;
+            AimParity.Size size = AimParity.on ? AimParity.size(r, Math.cbrt(Constants.EIGEN5C_EARTH_MU / (n * n)), Constants.EIGEN5C_EARTH_MU, change) : null;
+            RustImpulses.Aim aim = size == null ? RustImpulses.Aim.of(change) : size.rust();
+            all.add(new Both(kind == 0 ? Maneuver.impulse(impulse, aim, isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, period / 5, threshold, aim, isp, law, cost)
+                : Maneuver.atApsides(crossing, period / 5, threshold, aim, isp, law, cost), null, new ImpulseManeuver(trigger, override, limited(size == null ? ImpulseProvider.of(change) : size.java(), most), isp, cost)));
         }
         return all;
     }
@@ -175,9 +179,11 @@ public final class ManeuverParity {
     static final class Endless extends RuntimeException { }
 
     /** The same impulse each time, up to a number of times: Orekit's ephemeris keeps every step in memory. */
-    static ImpulseProvider limited(Vector3D change, int most) {
+    static ImpulseProvider limited(Vector3D change, int most) { return limited(ImpulseProvider.of(change), most); }
+
+    static ImpulseProvider limited(ImpulseProvider change, int most) {
         int[] done = {0};
-        return (state, forward) -> { if (++done[0] > most) throw new Endless(); return forward ? change : change.negate(); };
+        return (state, forward) -> { if (++done[0] > most) throw new Endless(); return change.getImpulse(state, forward); };
     }
 
     static double[] result(SpacecraftState s) { double[] v = Arrays.copyOf(PropagationParity.values(s.getPVCoordinates()), 7); v[6] = s.getMass(); return v; }

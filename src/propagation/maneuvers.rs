@@ -2,6 +2,7 @@
 use super::partials::Along;
 use super::{Action, Event, Forces, State, Variables, Work};
 use crate::attitude::Attitude;
+use crate::control::{Aim, Site};
 use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
 use crate::math::fast::{exp, normalize_angle};
@@ -151,8 +152,8 @@ pub struct Watch {
 #[derive(Clone, Copy, Debug)]
 pub struct Impulse {
     pub trigger: Trigger,
-    /// Change of velocity (m/s) in the satellite frame; it is undone when going backward.
-    pub delta_v: Vector3,
+    /// Change of velocity in the satellite frame. A fixed one is undone when going backward.
+    pub aim: Aim,
     /// Specific impulse (s).
     pub isp: f64,
     pub cost: Cost,
@@ -263,13 +264,14 @@ impl Forces<'_> {
 
     /// State right after impulse `i`, given the attitude of the satellite; `None` if the variables cannot describe it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn after_impulse(&self, i: usize, forward: bool, date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
+    pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
         let m = self.maneuvers?;
         let impulse = &m.impulses[i];
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
         let q = impulse.attitude.as_ref().map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));
-        let (delta_v, sign) = if forward { (impulse.delta_v, 1.0) } else { (-impulse.delta_v, -1.0) };
+        let sign = if forward { 1.0 } else { -1.0 };
+        let delta_v = impulse.aim.at(&Site { date, position: p, motion: [p, v], mu: orbit.then_some(self.mu), earth: m.earth, in_teme: false }, forward)?;
         let v = v + q.apply_inverse(delta_v);
         let mass = mass * exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp));
         let [a, b, c, d, e, f] = match variables {
