@@ -1,7 +1,9 @@
 //! Units as text, such as `km**2/s`, `°/√s` or `6rev/d³`, with the grammar and the scales of Orekit's `Unit.parse`, and conversions between them.
 //!
-//! A point is a multiplication, as in Orekit: `2.5m` is 2 times 5 m.
+//! A point is a multiplication, as in Orekit: `2.5m` is 2 times 5 m. Of numbers that do not fit in 32 bits, Orekit takes the last 32; [`Unit::parse`] refuses them, and
+//! [`Unit::read`] with a [`Reading`] like Orekit does the same.
 use crate::math::fast;
+use crate::reading::Reading;
 
 /// A scale to SI units, and the powers of mass, length, time, current and angle.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,8 +68,11 @@ impl Unit {
     pub const fn km(power: i8, per_second: i8) -> Self { Self::new(if power == 1 { 1.0e3 } else { 1.0e6 }, [0, power, -per_second, 0, 0]) }
 
     /// None if the unit is unknown. `n/a` is not a unit either: it stands for the usual unit of a value.
-    pub fn parse(text: &str) -> Option<Self> {
-        let mut lexer = Lexer { text, last: None, pushed: false };
+    pub fn parse(text: &str) -> Option<Self> { Self::read(text, &mut Reading::strict()) }
+
+    /// The same, strictly or like Orekit, see [`crate::reading`].
+    pub fn read(text: &str, how: &mut Reading) -> Option<Self> {
+        let mut lexer = Lexer { text, last: None, pushed: false, how };
         let terms = lexer.chain()?;
         if lexer.next()?.is_some() { return None; }
         let mut unit = Self::ONE;
@@ -87,13 +92,13 @@ impl Unit {
     pub fn from_si(&self, value: f64) -> f64 { value / self.scale }
 
     /// None if a power of a dimension does not fit in 32 bits, as in the next functions.
-    pub fn times(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale * other.scale, Some) }
+    pub fn times(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale * other.scale, Fraction::plus) }
 
-    pub fn over(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale / other.scale, |q| Some(Fraction(q.0.checked_neg()?, q.1))) }
+    pub fn over(&self, other: &Self) -> Option<Self> { self.combine(other, self.scale / other.scale, Fraction::minus) }
 
-    fn combine(&self, other: &Self, scale: f64, sign: fn(Fraction) -> Option<Fraction>) -> Option<Self> {
+    fn combine(&self, other: &Self, scale: f64, of: fn(Fraction, Fraction) -> Option<Fraction>) -> Option<Self> {
         let mut powers = self.powers;
-        for (p, q) in powers.iter_mut().zip(other.powers) { *p = p.plus(sign(q)?)?; }
+        for (p, q) in powers.iter_mut().zip(other.powers) { *p = of(*p, q)?; }
         Some(Self { scale, powers })
     }
 
@@ -159,22 +164,34 @@ impl Fraction {
     fn new(num: i64, den: i64) -> Option<Self> {
         let (mut a, mut b) = (num.abs(), den.abs());
         while b != 0 { (a, b) = (b, a % b); }
-        if den == 0 { return None; }
+        // the smallest number has no opposite
+        if den == 0 || den < 0 && [num, den].contains(&(i32::MIN as i64)) { return None; }
         let a = a * den.signum();
         Some(Self((num / a).try_into().ok()?, (den / a).try_into().ok()?))
     }
 
-    fn plus(self, o: Self) -> Option<Self> {
-        if self.1 == 1 && o.1 == 1 { return Some(Self(self.0.checked_add(o.0)?, 1)); }
-        Self::new((self.0 as i64 * o.1 as i64).checked_add(o.0 as i64 * self.1 as i64)?, self.1 as i64 * o.1 as i64)
+    fn plus(self, o: Self) -> Option<Self> { if self.0 == 0 { Some(o) } else { self.sum(o, 1) } }
+
+    fn minus(self, o: Self) -> Option<Self> { if self.0 == 0 { o.negated() } else { self.sum(o, -1) } }
+
+    fn sum(self, o: Self, sign: i64) -> Option<Self> {
+        if self.1 == 1 && o.1 == 1 { return Some(Self((self.0 as i64 + sign * o.0 as i64).try_into().ok()?, 1)); }
+        if o.0 == 0 { return Some(self); }
+        let (a, b, den) = (self.0 as i64 * o.1 as i64, o.0 as i64 * self.1 as i64, self.1 as i64 * o.1 as i64);
+        // without a common divisor each product must fit, not only the result
+        let common = Self::new(self.1 as i64, o.1 as i64)?.1 != o.1;
+        if !common && [a, b].iter().any(|x| i32::try_from(*x).is_err()) { return None; }
+        Self::new(a.checked_add(sign * b)?, den)
     }
+
+    fn negated(self) -> Option<Self> { Some(Self(self.0.checked_neg()?, self.1)) }
 
     fn times(self, o: Self) -> Option<Self> { Self::new(self.0 as i64 * o.0 as i64, self.1 as i64 * o.1 as i64) }
 }
 
 /// The name of a unit as messages have it, such as `km**2/s`; None for `n/a` and for units with a factor that is no whole number.
 pub(crate) fn in_messages(text: &str) -> Option<String> {
-    let mut lexer = Lexer { text, last: None, pushed: false };
+    let mut lexer = Lexer { text, last: None, pushed: false, how: &mut Reading::strict() };
     let terms = lexer.chain()?;
     if lexer.next()?.is_some() { return None; }
     if terms.iter().any(|t| (t.scale - f64::from(t.scale.round_ties_even() as i32)).abs() > 1.0e-12) { return None; }
@@ -195,10 +212,10 @@ pub(crate) fn in_messages(text: &str) -> Option<String> {
     Some(over.iter().map(name).fold(times, |all, t| format!("{all}/{t}")))
 }
 
-struct Lexer<'a> { text: &'a str, last: Option<Token<'a>>, pushed: bool }
+struct Lexer<'a, 'h> { text: &'a str, last: Option<Token<'a>>, pushed: bool, how: &'h mut Reading }
 
 /// The outer Option of these functions is None on errors, the inner one at the end of the text.
-impl<'a> Lexer<'a> {
+impl<'a> Lexer<'a, '_> {
     fn next(&mut self) -> Option<Option<Token<'a>>> {
         if std::mem::take(&mut self.pushed) { return Some(self.last); }
         self.text = self.text.trim_start_matches(is_blank);
@@ -255,15 +272,16 @@ impl<'a> Lexer<'a> {
         let plain = |c: char| if raised { superscript(c) } else { Some(c) };
         let sign = plain(first).filter(|c| matches!(c, '+' | '-'));
         let digits = if sign.is_some() { &self.text[first.len_utf8()..] } else { self.text };
-        let (mut value, mut n) = (0i32, 0);
+        let (mut value, mut n, mut large) = (0i32, 0, false);
         for c in digits.chars() {
             let Some(digit) = plain(c).and_then(|c| c.to_digit(10)) else { break };
-            // Orekit goes on with other numbers
-            value = value.checked_mul(10)?.checked_add(digit as i32)?;
+            large |= value.checked_mul(10).and_then(|v| v.checked_add(digit as i32)).is_none();
+            value = value.wrapping_mul(10).wrapping_add(digit as i32);
             n += c.len_utf8();
         }
+        if large { self.how.here("a number in a unit that does not fit in 32 bits").ok()?; }
         self.text = &digits[n..];
-        (n > 0).then_some(Token::Integer(if sign == Some('-') { -value } else { value }))
+        (n > 0).then_some(Token::Integer(if sign == Some('-') { value.wrapping_neg() } else { value }))
     }
 
     fn chain(&mut self) -> Option<Vec<Term<'a>>> {
@@ -272,7 +290,7 @@ impl<'a> Lexer<'a> {
             match self.next()? {
                 Some(Token::Times) => chain.extend(self.operand()?),
                 Some(Token::Over) => {
-                    for t in self.operand()? { chain.push(Term { scale: 1.0 / t.scale, base: t.base, power: Fraction(t.power.0.checked_neg()?, t.power.1) }); }
+                    for t in self.operand()? { chain.push(Term { scale: 1.0 / t.scale, base: t.base, power: t.power.negated()? }); }
                 }
                 _ => { self.pushed = true; return Some(chain); }
             }

@@ -84,7 +84,8 @@ final class DamagedEarth {
             case XML -> () -> window(pick(all), ELEMENT);
             case CSV -> () -> { String t = pick(all); int end = t.indexOf('\n') + 1; return t.substring(0, end) + window(t.substring(end), LINE); };
             case FINALS -> () -> window(pick(all), LINE);
-            case C04 -> () -> window(pick(all), DAY);
+            // titles of the columns that end after the ones that matter, where Orekit wants a blank
+            case C04 -> () -> window(R.nextInt(10) > 0 ? pick(all) : pick(all).replaceFirst("(?m)^( *Date .*? LOD +\\S+ +\\S+).*$", "$1" + pick(List.of("", " "))), DAY);
         };
     }
 
@@ -214,7 +215,10 @@ final class DamagedEarth {
         read = orientation(EopFormat.CSV);
         purposely("there is no column dY", good(EopFormat.CSV), first("^(MJD.*;dX;.*);dY;(.*)$", "$1;no;$2"), read);
         purposely("values in thousandths of a second", good(EopFormat.CSV), text -> text, read);
+        // of two columns with a name, the last one counts
+        purposely("values in thousandths of a second", good(EopFormat.CSV), first(";sigma_x_pole;", ";x_pole;"), read);
         purposely("characters that are not ASCII", good(EopFormat.FINALS), first("^(.{40}.*?) ", "$1\u00e9"), orientation(EopFormat.FINALS));
+        purposely("characters that are not ASCII", good(EopFormat.FINALS), first("^(.{15})..", "$1\ud83d\ude80"), orientation(EopFormat.FINALS));
         purposely("characters that are not ASCII", good(EopFormat.FINALS), first("^(.{185,})$", "$1\ud83d\ude80"), orientation(EopFormat.FINALS));
         purposely("values before the version of the ITRF", good(EopFormat.C04), first("^.*EOP.*C04.*$", ""), orientation(EopFormat.C04));
         for (var format : List.of(LeapFormat.AGI, LeapFormat.TAI_UTC)) {

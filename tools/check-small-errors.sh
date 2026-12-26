@@ -5686,16 +5686,17 @@ try DamagedFiles $m "Some(days.map_or((mjd, mjd), |(a, b)| (a.min(mjd), b.max(mj
 CASES="2000 - XML"
 try DamagedFiles $m "if !rapid || place.is_nan() { *place" "if !rapid { *place"
 try DamagedFiles $m "let [x_rate, y_rate] = if with_rates { [x_rate, y_rate] } else { [f64::NAN; 2] };" ""
-CASES="2000 - CSV"
+CASES="10 - purposely"
 try DamagedFiles $m "header.iter().rposition(|h| *h == name)" "header.iter().position(|h| *h == name)"
 CASES="3000 - stations"
-try DamagedFiles $m "map(|v| if v.is_nan() { 0.0 } else { v });" ";"
+try DamagedFiles $m "map(|v| if v.is_nan() { 0.0 } else { v });" "map(|v| if v.is_nan() { 1.0 } else { v });"
 m=src/frames/eop.rs
 CASES="10 - purposely"
 try DamagedFiles $m "c.len_utf16())" "1)"
 m=src/frames/eop_c04.rs
+CASES="10 - purposely"
+try DamagedFiles $m "header.itrf = Some(ItrfVersion::I2014); }" "header.itrf = Some(ItrfVersion::I2020); }"
 CASES="3000 - C04"
-try DamagedFiles $m "None if days.is_empty() => header.read(line)?," "None if days.is_empty() => {}"
 try DamagedFiles $m "words.len() > n || words.len() == n && rest.ends_with(' ')" "words.len() >= n"
 m=src/time/leaps.rs
 CASES="3000 - LEAPS_HISTORY"

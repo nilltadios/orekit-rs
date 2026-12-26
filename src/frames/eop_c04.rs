@@ -45,12 +45,12 @@ impl Header {
         Ok(())
     }
 
-    /// Whether a line has values, but its date or hour does not exist.
+    /// Whether a line has values, but its date or hour does not exist, or its day has too large a number.
     fn impossible(&self, line: &str) -> bool {
         let words: Vec<&str> = line.split(' ').filter(|w| !w.is_empty()).collect();
-        let whole = |k: usize| words[k].parse::<i32>().ok();
-        let date = || Date::new(whole(0)?, whole(1)?, whole(2)?).filter(|_| self.layout != Layout::WithRates || whole(3).is_some_and(|h| h < 24));
-        let columns = match self.layout { Layout::Unknown => return false, Layout::WithRates => 21, _ => 16 };
+        let whole = |k: usize| words[k].split('.').next()?.parse::<i32>().ok();
+        let (day, columns) = match self.layout { Layout::Unknown => return false, Layout::WithRates => (4, 21), _ => (3, 16) };
+        let date = || Date::new(whole(0)?, whole(1)?, whole(2)?).filter(|_| (day == 3 || whole(3).is_some_and(|h| h < 24)) && whole(day).is_some());
         words.len() == columns && self.fits(line) && date().is_none()
     }
 
@@ -109,7 +109,7 @@ fn read(text: &str, utc: &Utc, conventions: Conventions, how: &mut Reading, last
         }
         match header.entry(line, utc, conventions) {
             Some(Ok(day)) => days.push(day),
-            None if days.is_empty() => header.read(line)?,
+            None if days.is_empty() => {}
             _ => return Err(format!("EOP C04 line {}: cannot parse {line:?}", n + 1)),
         }
     }
