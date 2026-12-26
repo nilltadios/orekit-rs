@@ -5935,7 +5935,7 @@ try AlmanacFrames src/frames/tree/bodies.rs "Place::Body(axes(center.parent()))"
 # Intelsat's elements with derivatives
 CASES=60
 m=src/analytical/intelsat/field.rs
-try IntelsatField $m ".part()) / 86400.0;" ".part()) * (1.0 / 86400.0);"
+try IntelsatField $m "t.times(rate).to_radians()" "t.to_radians().times(rate)"
 try IntelsatField $m "date.since(&self.epoch).part()" "date.since(&FieldEpoch::from(self.epoch.date)).part()"
 try IntelsatField $m "((rate - m1) * 3.0)" "(rate * 3.0)"
 try IntelsatField $m ".times(size) * 1000.0" ".times(size * 1000.0)"
