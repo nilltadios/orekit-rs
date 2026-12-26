@@ -5723,7 +5723,7 @@ m=src/parameters/sequence.rs
 try Parameters $m "if single { self.name.clone() }" "if false { self.name.clone() }"
 try Parameters $m "if next.is_none() { break }" "if !found.is_empty() { break }"
 try Parameters $m "if end < start { return" "if end <= start { return"
-try Parameters $m "spans.after(from, number, false);" "spans.after(from, number, true);"
+try Parameters $m "spans.after(from, number, false);" "spans.before(from, number, false);"
 try Parameters $m "held.partition_point(|s| s.0 <= Epoch::PAST_INFINITY).max(1) - 1" "0"
 try Parameters $m "s.0 <= date).max(1)" "s.0 < date).max(1)"
 try Parameters $m ".checked_sub(self.before)" ".checked_sub(0)"
