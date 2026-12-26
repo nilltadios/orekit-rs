@@ -26,12 +26,13 @@ public final class NamedAmbiguityParity {
     /** The three methods of Orekit. */
     static IntegerLeastSquareSolver solver(int method, double least) { return switch (method) { case 0 -> new LambdaMethod(); case 1 -> new ModifiedLambdaMethod(); default -> new IntegerBootstrapping(least); }; }
 
-    /** Symmetric but for the last digits, which show from where a number is read. */
+    /** Symmetric but for a little, which shows from where a number is read. */
     static double[][] covariance(SplittableRandom r, int n, double size) {
+        double other = r.nextBoolean() ? 1.03 : 1 + 1e-10;
         double[][] a = Stream.generate(() -> r.doubles(n, -1, 1).toArray()).limit(n).toArray(double[][]::new), out = new double[n][n];
         for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) {
             for (int k = 0; k < n; k++) out[i][j] += a[i][k] * a[j][k];
-            out[i][j] = size * (out[i][j] + (i == j ? 0.1 : 0)) * (i < j ? 1 + 1e-10 : 1);
+            out[i][j] = size * (out[i][j] + (i == j ? 0.1 : 0)) * (i < j ? other : 1);
         }
         return out;
     }
