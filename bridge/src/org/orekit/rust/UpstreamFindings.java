@@ -4696,6 +4696,30 @@ public final class UpstreamFindings {
         System.out.printf("NEW-8 toEncounter(): frame %s -> %s; dt=5e-4 s with tol=1e-3 -> %s%n", beforeFrame, afterFrame, tolErr);
     }
 
+    static void fieldRelativeManeuver() {
+        // NEW-9: FieldCWNaturalCircumnavigation skips the inclination rotation when inclination.getReal() == 0.0,
+        // dropping d(velocity)/d(inclination) instead of returning +deltaV along W-bar.
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        FieldAbsoluteDate<Gradient> t0 = FieldAbsoluteDate.getJ2000Epoch(field);
+        var target = new FieldKeplerianOrbit<>(Gradient.constant(1, 7.0e6), Gradient.constant(1, 0.0),
+            Gradient.constant(1, 0.8), Gradient.constant(1, 0.0), Gradient.constant(1, 0.0),
+            Gradient.constant(1, 0.0), PositionAngleType.TRUE, gcrf, t0, Gradient.constant(1, mu));
+        Gradient dist = Gradient.constant(1, 500.0);
+        double dMinus = new org.orekit.control.relative.natural.FieldCWNaturalCircumnavigation<>(
+            target, t0, dist, Gradient.variable(1, 0, -1e-6)).getChaserRelativePVCoordinates(LOFType.QSW)
+            .getVelocity().getZ().getPartialDerivative(0);
+        double dZero = new org.orekit.control.relative.natural.FieldCWNaturalCircumnavigation<>(
+            target, t0, dist, Gradient.variable(1, 0, 0.0)).getChaserRelativePVCoordinates(LOFType.QSW)
+            .getVelocity().getZ().getPartialDerivative(0);
+        double dPlus = new org.orekit.control.relative.natural.FieldCWNaturalCircumnavigation<>(
+            target, t0, dist, Gradient.variable(1, 0, 1e-6)).getChaserRelativePVCoordinates(LOFType.QSW)
+            .getVelocity().getZ().getPartialDerivative(0);
+        System.out.printf("NEW-9 FieldCWNaturalCircumnavigation d(vz)/di (QSW, dist=500 m, a=7000 km): at i=-1e-6 -> %.9e, at i=0 -> %.9e, at i=+1e-6 -> %.9e%n",
+            dMinus, dZero, dPlus);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -4804,6 +4828,7 @@ public final class UpstreamFindings {
         segmentWithoutData();
         fieldCollisionMethods();
         fieldEncounter();
+        fieldRelativeManeuver();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
         System.out.println("F1    FastMath.rint(-0.5) = " + FastMath.rint(-0.5) + ", Math.rint(-0.5) = " + Math.rint(-0.5));

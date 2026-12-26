@@ -1411,6 +1411,8 @@ same rotation has +90° in the first 1,365 calls and -90° after them (the numbe
 
 **NEW-8. `FieldShortTermEncounter2DDefinition.toEncounter()` discards the encounter frame type and TCA tolerance.** It delegates to the 5-argument `ShortTermEncounter2DDefinition` constructor, hardcoding `EncounterLOFType.DEFAULT` and `tcaTolerance = 1e-6`. Converting a `VALSECCHI` encounter silently changes its frame from `ValsecchiEncounterFrame` to `DefaultEncounterLOF`, and converting an encounter built with `dt = 5e-4 s` and `tcaTolerance = 1e-3 s` throws `OrekitException` (`DIFFERENT_TIME_OF_CLOSEST_APPROACH`). The port copies both.
 
+**NEW-9. `FieldCWNaturalCircumnavigation` drops the inclination derivative at zero inclination.** `computeChaserOrbit` skips rotating the injection velocity around V-bar and dividing by `cos(inclination)` whenever `inclination.getReal() == 0.0`, losing `d(velocity)/d(inclination)` even when `inclination` carries a non-zero derivative. For a circular target at `a = 7000 km` and `distanceAlongVBar = 500 m`, `d(vz)/di` in QSW is `0.269503513 m/s/rad` at `i = ±1e-6 rad`, but jumps to `0` at `i = 0`. The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
