@@ -509,11 +509,8 @@ impl Problem<7> for Motion<'_, '_> {
         self.margins = NO_MARGINS;
         low <= 2.0 * (high - low)
     }
-    fn refuses(&mut self, t: f64, y: &State) -> bool {
-        // gravity has a value everywhere, other forces do not
-        let forces = self.forces;
-        (self.burns || forces.drag.is_some() || forces.sunlight.is_some() || forces.more.is_some()) && (self.slope(t, y).iter().any(|r| r.is_nan()) || self.work.inside)
-    }
+    // gravity has a value everywhere, other forces do not
+    fn may_refuse(&self) -> bool { self.burns || self.forces.drag.is_some() || self.forces.sunlight.is_some() || self.forces.more.is_some() }
     fn is_lost(&self) -> bool { self.guide.is_some() && self.left_range }
     fn accepted(&mut self, step: &mut Step<7>) {
         let cut = std::mem::take(&mut self.cut);

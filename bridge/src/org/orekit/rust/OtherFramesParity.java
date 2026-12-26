@@ -212,6 +212,10 @@ public final class OtherFramesParity {
 
     static CartesianOrbit orbit(SplittableRandom r, Frame frame, AbsoluteDate date, double mu, double radius) {
         double perigee = radius + 300e3 + r.nextDouble() * (r.nextInt(3) == 0 ? 3e7 : 1e6), e = r.nextInt(3) == 0 ? r.nextDouble() * 0.7 : r.nextDouble() * 0.01;
+        return above(perigee, e, r, frame, date, mu);
+    }
+
+    static CartesianOrbit above(double perigee, double e, SplittableRandom r, Frame frame, AbsoluteDate date, double mu) {
         return new CartesianOrbit(new KeplerianOrbit(perigee / (1 - e), e, 0.01 + 3.1 * r.nextDouble(), r.nextDouble() * 6, r.nextDouble() * 6, r.nextDouble() * 6, PositionAngleType.MEAN, frame, date, mu));
     }
 
@@ -409,13 +413,18 @@ public final class OtherFramesParity {
     static final List<OrbitParamsType> SETS = List.of(OrbitParamsType.CARTESIAN, OrbitParamsType.KEPLERIAN, OrbitParamsType.CIRCULAR, OrbitParamsType.EQUINOCTIAL);
 
     /** The less common forces. */
-    static void forces(Setting s, int i, Count n) throws Exception {
+    static void forces(Setting s, int i, Count n) throws Exception { forces(s, i, n, false); }
+
+    /** The same on orbits whose perigee is about where the models of the air end, which the end of a step may miss that is rejected. */
+    static void low(Setting s, int i, Count n) throws Exception { forces(s, i, n, true); }
+
+    static void forces(Setting s, int i, Count n, boolean low) throws Exception {
         SplittableRandom r = new SplittableRandom(1_000_003L * i + 77_777_777L * series + 2);
         AbsoluteDate start = s.date.shiftedBy(r.nextDouble() * 1e6);
         double mu = s.home.mu(), length = (r.nextInt(3) == 0 ? -1 : 1) * (1000 + r.nextDouble() * 2e4);
         try (RustFrameTree tree = new RustFrameTree(s.ctx)) {
             Around at = Around.draw(r, s, tree, start);
-            CartesianOrbit o = orbit(r, at.frame.orekit(), start, mu, s.home.radius);
+            CartesianOrbit o = low ? above(s.home.radius + 60e3 + r.nextDouble() * 80e3, r.nextDouble() * 0.7, r, at.frame.orekit(), start, mu) : orbit(r, at.frame.orekit(), start, mu, s.home.radius);
             var around = new ForceParity.Around(o, start, length, null, at.laws.orekit(), x -> law(x, at.laws.orekit(), EventParity.earth), at.among);
             List<String> kinds = new ArrayList<>(List.of(ForceParity.KINDS.get(i / s.earths.size() % ForceParity.KINDS.size())));
             if (r.nextInt(3) > 0) for (int k = r.nextInt(3); k > 0; k--) kinds.add(r.nextInt(kinds.size() + 1), any(r, ForceParity.KINDS));
@@ -838,6 +847,7 @@ public final class OtherFramesParity {
     static final List<Part> PARTS = List.of(
         new Part("earth", "orbits around the Earth in other inertial frames", 600, s -> s.earths.subList(0, 1), OtherFramesParity::usual),
         new Part("forces", "less common forces there", 1200, s -> s.earths, OtherFramesParity::forces),
+        new Part("low", "less common forces on low orbits", 2400, s -> s.earths, OtherFramesParity::low),
         new Part("events", "events there", 1200, s -> s.earths, OtherFramesParity::events),
         new Part("bodies", "orbits around other bodies", 600, s -> s.others, OtherFramesParity::usual),
         new Part("bodies-forces", "less common forces there", 600, s -> s.others, OtherFramesParity::forces),

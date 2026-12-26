@@ -62,7 +62,7 @@ opposite one, all differ in the last digits, so each force must ask for its own.
 | `Force::Light`, cone and cylinder | Sun in GCRF | `getPosition(date, state)`, the shadow of a sphere around the origin of `state` | `forces`, `bodies-forces` |
 | `Force::Rediffused` | Sun and latitude in GCRF | `KnockeRediffusedForceModel`: the Sun in `state`; the latitude of a cell is counted from the z axis of `state` | `forces` |
 | `Force::Solar` | Sun and shadow in GCRF | `ECOM2`: the Sun in `state`, an error if that is the origin; its events look at a sphere in GCRF, with the static `state → GCRF` | `forces` |
-| `Force::Air` | as `drag` | as `drag`; the attitude of panels as seen from `state` | `forces` |
+| `Force::Air` | as `drag` | as `drag`; the attitude of panels as seen from `state` | `forces`, `low` |
 | `Force::Empirical` | directions along GCRF | an inertial direction is taken as it is in `state`; the others by the attitude | `forces` |
 | `Force::Engine` | detectors and attitude in GCRF | as the engines of `maneuvers`, detectors as below; whether it burns at the start is asked of the initial state, whose attitude comes with its rate (full), later ones without (static) | `forces`, `bodies-forces` |
 | `Force::Falling` | `InertialForces` seen from the solar system | full `reference → state`; the reference must be pseudo-inertial | `forces` |
@@ -89,7 +89,7 @@ Decisions that follow from it:
   or `getStaticInverse()`. What several forces need at one date (`forces::Near`) is found once for it, each kind when a force first asks.
 - A turning frame without inertial forces, an orbit in a turning frame, sunlight on DSST orbits around the Sun and the shadow of the Sun itself are errors, as Orekit throws there.
 - Orekit evaluates 16 points in every step that it tries, and gives up if one has no value, though the step would be rejected or the point serves the interpolation only. The port leaves out the last four unless one could have no value:
-  with engines or guidance and elements, for elements near a limit (`Problem::doubts`), and at the end of a rejected step if forces may have no value there (`Problem::refuses`).
+  with engines or guidance and elements, for elements near a limit (`Problem::doubts`), and in a rejected step if forces may have no value somewhere (`Problem::may_refuse`), which the part `low` shows.
 - What needs changes of frame with derivatives by the date is refused in a tree: the nadir with its rate from another frame than GCRF, the edges of shadows in matrices, and extrema of latitude, longitude and angular separation.
 - In frames that turn with a planet the comparison takes short motions only: the attraction of distant bodies about distant origins makes accelerations there that cost Orekit tens of thousands of steps.
 

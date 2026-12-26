@@ -5684,6 +5684,10 @@ try OtherFrames src/propagation/free/varied.rs "let p = Gradient::moved(p, |u| q
 CASES="600 2 bodies-forces"
 try OtherFrames src/propagation/mod.rs "if dt == 0.0 { return w.at_start(k, &y, a); }" "if dt == 0.0 { return w.switch(k, 0.0, &y, a); }"
 try OtherFrames src/forces/light.rs "if y.x.is_nan() { return y; }" ""
+# points of a rejected step where the air has no density
+CASES="1600 0 low"
+try OtherFrames src/propagation/ode.rs "if !every_point && problem.may_refuse() {" "if false {"
+try OtherFrames src/propagation/ode.rs "if step.k[12..].iter().flatten().any(|r| r.is_nan())" "if step.k[12].iter().any(|r| r.is_nan())"
 CASES="800 1 mean"
 try OtherFrames src/dsst/osculating.rs "Auxiliary::of(&state).is_elliptic().then_some(state)" "Some(state)"
 unset CASES

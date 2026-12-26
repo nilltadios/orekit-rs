@@ -51,8 +51,8 @@ pub trait Problem<const N: usize> {
     fn every_point(&self) -> bool { false }
     /// The same for a single step, which has called `slope` at all its points but the last, `y`.
     fn doubts(&mut self, _y: &[f64; N]) -> bool { false }
-    /// Whether the reference gives up at the end of a step that it then rejects, since it asks for the slope there too.
-    fn refuses(&mut self, _t: f64, _y: &[f64; N]) -> bool { false }
+    /// Whether `slope` may have no value somewhere. The reference then gives up at all points of a step, also of one that it would reject.
+    fn may_refuse(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
     /// Called with each step that is accepted, before events are looked for in it.
@@ -301,7 +301,11 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
-            if !every_point && problem.refuses(step.t0 + h, &step.y1) { return Err(Failure::NotANumber(step.t0 + h)); }
+            if !every_point && problem.may_refuse() {
+                step.end_slope(&mut problem);
+                step.prepare(&mut problem);
+                if step.k[12..].iter().flatten().any(|r| r.is_nan()) { return Err(Failure::NotANumber(step.t0 + h)); }
+            }
             next = limit(h * growth(error))?;
         };
         step.t1 = step.t0 + step.h;
@@ -362,7 +366,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.problem.doubts(y) }
-    fn refuses(&mut self, t: f64, y: &[f64; N]) -> bool { self.problem.refuses(t, y) }
+    fn may_refuse(&self) -> bool { self.problem.may_refuse() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
