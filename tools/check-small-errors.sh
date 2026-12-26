@@ -6897,6 +6897,10 @@ try MeanPartials $m "if numbers.iter().any(|x| x.v.is_nan()) { *self = Self::not
 CASES="40 all 4x4 with own values"
 m=src/estimation/mean.rs
 try MeanEstimation $m "named.set(&d.name, g.at(g.start));" "let _ = (&d.name, g);"
+# what a filter tells is rounded once more than what it goes on with; one value of a hundred thousand shows it
+CASES="300 orbits seed=7"
+m=src/estimation/filter.rs
+try AllParameters $m "state[c] = again(state[c], i);" "let _ = (c, i);"
 
 unset CASES
 # forces of one name have the same limits; these have others

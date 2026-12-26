@@ -318,7 +318,7 @@ public final class AllParametersParity {
 
     static void run(World w, int cases) {
         var kinds = new ParametersParity.Kinds("gravity with its own attraction", "a body with its own attraction", "relativity with its own attraction", "the usual light with a factor", "the usual drag with a factor", "solid tides", "ocean tides",
-            "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "a flow that changes the mass", "no column", "the central attraction with a column", "a body with a column",
+            "solid and ocean tides", "a Newtonian attraction with its own value", "Lense-Thirring", "de Sitter", "other values once joined", "values set once joined", "beyond a limit", "a selected duration below zero", "a flow that changes the mass", "no column", "the central attraction with a column", "a body with a column",
             "more than 8 columns", "more than 16 columns", "ECOM2", "ECOM2 selected from the start", "an engine between two dates", "an engine in intervals", "a burn", "engines or burns with a name in common", "a date or a duration with a column", "a flow with a column",
             "a selected date or duration set", "the change of the density by formulas", "propagations that fail in both", "backwards", "two bodies or more");
         long[] bad = new long[6], all = new long[6];
@@ -377,7 +377,7 @@ public final class AllParametersParity {
                 if (first && !left) { d.setSelected(selected); changes.add(new RustForces.Named(d.getName(), selected, Double.NaN)); }
                 double value = Double.NaN;
                 if (r.nextInt(4) == 0) {
-                    value = dated(d.getName()) ? d.getName().endsWith("_DURATION") ? d.getValue() * uniform(r, -0.1, 1.5) : d.getValue() + uniform(r, -100, 100) : d.getScale() > 1e9 ? r.nextInt(8) == 0 ? -1 : d.getValue() * (1 + uniform(r, -1e-4, 1e-4)) : r.nextInt(8) == 0 ? -4 * d.getScale() : d.getValue() + d.getScale() * uniform(r, -0.5, 0.5);
+                    value = dated(d.getName()) ? d.getName().endsWith("_DURATION") ? d.getValue() * uniform(r, -0.6, 1.5) : d.getValue() + uniform(r, -100, 100) : d.getScale() > 1e9 ? r.nextInt(8) == 0 ? -1 : d.getValue() * (1 + uniform(r, -1e-4, 1e-4)) : r.nextInt(8) == 0 ? -4 * d.getScale() : d.getValue() + d.getScale() * uniform(r, -0.5, 0.5);
                     // without an attraction there is no orbit
                     if (value == -1 && d.getName().equals(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT)) value = mu;
                     // what a selected date moves depends on the order
@@ -386,6 +386,7 @@ public final class AllParametersParity {
                     changes.add(new RustForces.Named(d.getName(), d.isSelected(), value));
                     own.count("values set once joined");
                     own.count("beyond a limit", d.getValue() != value);
+                    own.count("a selected duration below zero", d.isSelected() && d.getName().endsWith("_DURATION") && value < 0);
                 }
                 if (first || left) continue;
                 d.setSelected(selected);

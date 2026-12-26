@@ -145,6 +145,7 @@ impl Filter<'_> {
         self.dates.fill(m.date());
         self.count += 1;
         self.record(before, left_out);
+        self.make_again();
         let mut parts = vec![Filtered { predicted: [f64::NAN; 6], corrected: [f64::NAN; 6], left_out }; m.parts().len()];
         for ((p, j), x) in m.rows().zip(predicted) { parts[p].predicted[j] = x; }
         if let Some(corrected) = corrected { for (part, c) in parts.iter_mut().zip(corrected) { part.corrected = c; } }

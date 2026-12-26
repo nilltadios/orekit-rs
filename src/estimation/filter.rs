@@ -16,6 +16,8 @@ pub struct Filter<'a> {
     pub(super) places: Places<'a>, errors: &'a [Errors<'a>], others: Option<Errors<'a>>,
     /// Where each satellite is, with its mass.
     pub(super) dates: Vec<Epoch>, pub(super) states: Vec<State>,
+    /// The same as Orekit tells it, rounded once more.
+    shown: Vec<State>,
     /// Coefficients, thrusts and numbers of the observations.
     pub(super) parameters: Vec<f64>,
     /// First guesses and scales; those of the orbits follow them.
@@ -51,7 +53,7 @@ impl<'a> Filter<'a> {
         // satellites with a parameter in common start from the first guess of the first of them, which moves the burns of the others
         let start: Vec<f64> = unknowns.iter().map(|u| u.at(u.start)).collect();
         for (k, s) in sought.iter().enumerate() { timings.set(k, s.model.parameters, &places.coefficients(k, &start)); }
-        Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), parameters: start[places.orbits..].to_vec(),
+        Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), shown: sought.iter().map(|s| s.state).collect(), parameters: start[places.orbits..].to_vec(),
             point: unknowns.iter().map(|u| u.start).collect(), places, unknowns, covariance, count: 0, in_blocks: false, steps: None,
             timings }
     }
@@ -59,7 +61,7 @@ impl<'a> Filter<'a> {
     /// When each satellite is where it is: after a measurement, at the date of that.
     pub fn dates(&self) -> &[Epoch] { &self.dates }
     /// Position, velocity and mass of each satellite.
-    pub fn states(&self) -> &[State] { &self.states }
+    pub fn states(&self) -> &[State] { &self.shown }
     /// Parameters of the forces in the order in which they first appear, and numbers of the observations, as far as they are looked for.
     pub fn parameters(&self) -> &[f64] { &self.parameters }
     /// Covariance of the coordinates and parameters. As in Orekit, those of the forces are in the order of their names here.
@@ -75,6 +77,18 @@ impl<'a> Filter<'a> {
         };
         let others = self.others.map(|o| after(&o.noise, self.dates.len() - 1));
         add(covariance, &scaled(&self.places.together(|k| after(&self.errors[k].noise, k), others.as_deref()), &self.unknowns));
+    }
+
+    /// Orekit makes propagators a second time after each measurement, to return them, which rounds what is looked for again: the forces have these values from then on, while the orbit
+    /// from which the next propagation starts was made before.
+    pub(super) fn make_again(&mut self) {
+        let (places, unknowns) = (&self.places, &self.unknowns);
+        let again = |value: f64, i: usize| unknowns[i].at((value - unknowns[i].value) / unknowns[i].scale);
+        self.shown.clone_from(&self.states);
+        for (k, state) in self.shown.iter_mut().enumerate() { for (c, i) in places.coordinates(k) { state[c] = again(state[c], i); } }
+        for i in places.orbits..places.known { self.parameters[i - places.orbits] = again(self.parameters[i - places.orbits], i); }
+        let values: Vec<f64> = std::iter::repeat_n(0.0, places.orbits).chain(self.parameters.iter().copied()).collect();
+        for (k, s) in places.sought.iter().enumerate() { self.timings.set(k, s.model.parameters, &places.coefficients(k, &values)); }
     }
 
     /// Goes on to the date of a measurement and corrects the orbits and the parameters by it. Gives the result for each part. After an error, the filter is as before.
@@ -152,7 +166,9 @@ impl<'a> Filter<'a> {
         self.record(before, left_out);
         let places = &self.places;
         let corrected = places.estimates(m, &self.parameters[places.known - places.orbits..], |k| (self.dates[k], &self.states[k], &[0.0; 7], places.attraction(k, &self.parameters)));
-        Ok(estimates.iter().enumerate().map(|(p, e)| Filtered { predicted: e.0.value, corrected: corrected.as_ref().map_or([f64::NAN; 6], |c| c[p].0.value), left_out }).collect())
+        let corrected = corrected.map(|c| c.iter().map(|e| e.0.value).collect::<Vec<_>>());
+        self.make_again();
+        Ok(estimates.iter().enumerate().map(|(p, e)| Filtered { predicted: e.0.value, corrected: corrected.as_ref().map_or([f64::NAN; 6], |c| c[p]), left_out }).collect())
     }
 }
 
