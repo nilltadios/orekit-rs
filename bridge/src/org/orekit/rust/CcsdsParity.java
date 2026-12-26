@@ -451,7 +451,7 @@ public final class CcsdsParity {
             List<TimeStampedAngularCoordinates> list = m.getSegments().get(i).getAngularCoordinates();
             RustCcsds.Table table = rust.table(i);
             same("number of attitudes", (long) list.size(), table.rows());
-            for (int k = 0; k < list.size(); k++) {
+            for (int k = 0; k < Math.min(list.size(), table.rows()); k++) {
                 same("date of attitude", date(list.get(k).getDate()), table.date(k));
                 double[] want = motion(list.get(k));
                 for (int j = 0; j < 10; j++) same("attitude in the file, value " + j, want[j], j < table.width() ? table.value(k, j) : 0.0);
@@ -764,6 +764,28 @@ public final class CcsdsParity {
             s.append('\n');
         }
         return new Input(Kind.AEM, "made-up", s.append("DATA_STOP\n").toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Segments of attitudes with and without META_STOP and DATA_START, which Orekit joins with those before them. */
+    static Input joined() {
+        StringBuilder s = new StringBuilder("CCSDS_AEM_VERS = " + one(List.of("1.0", "2.0")) + "\nCREATION_DATE = 2021-04-13T08:41:42\nORIGINATOR = X\n");
+        int day = 0;
+        for (int n = random.nextInt(2, 6), i = 0; i < n; i++) {
+            String type = random.nextInt(4) == 0 ? "EULER_ANGLE" : "QUATERNION";
+            s.append("META_START\nOBJECT_NAME = A").append(i).append("\nOBJECT_ID = 2100-017").append((char) ('A' + i)).append("\nREF_FRAME_A = EME2000\nREF_FRAME_B = SC_BODY_1\nATTITUDE_DIR = A2B\nTIME_SYSTEM = TAI\n");
+            s.append("START_TIME = 2021-12-01T00:00:00\nSTOP_TIME = 2022-01-01T00:00:00\nATTITUDE_TYPE = ").append(type).append("\nQUATERNION_TYPE = LAST\nEULER_ROT_SEQ = XYZ\n");
+            // data are only read without DATA_START if META_STOP is missing too
+            int kind = i == 0 ? 0 : random.nextInt(4);
+            if (kind < 2) s.append(kind == 0 ? "META_STOP\nDATA_START\n" : "META_STOP\n");
+            // comments are refused after the first attitude
+            for (int rows = random.nextInt(4), k = kind == 1 ? -1 : rows; k >= 0; k--) {
+                if (random.nextInt(k == rows ? 3 : 30) == 0) s.append("COMMENT number ").append(random.nextInt(100)).append("\n");
+                if (k > 0) s.append(String.format("2021-12-%02dT00:00:%02d", 1 + day / 60, day++ % 60)).append(random.doubles(type.equals("QUATERNION") ? 4 : 3, 0.1, 1).mapToObj(v -> " " + v).collect(Collectors.joining())).append("\n");
+            }
+            s.append("DATA_STOP\n");
+            if (random.nextInt(20) == 0) s.append("COMMENT after the data\n");
+        }
+        return new Input(Kind.AEM, "made-up", s.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     private static final Pattern NUMBER = Pattern.compile("(?<![\\w.:+-])-?\\d+\\.\\d+(?:[eE][-+]?\\d+)?(?![\\w.:-])");
@@ -1375,6 +1397,7 @@ public final class CcsdsParity {
         String only = args.length > 2 ? args[2] : "";
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes of type " + type, 5 * copies, () -> attitudes(type));
         if (only.isEmpty() || only.equals("AEM")) for (String type : TYPES) failed += madeUp("attitudes in XML of type " + type, copies, () -> inXml(attitudes(type)));
+        if (only.isEmpty() || only.equals("AEM")) failed += madeUp("attitudes without DATA_START", 20 * copies, true, CcsdsParity::joined);
         if (only.isEmpty() || only.equals("APM")) failed += madeUp("attitudes in many forms", 20 * copies, CcsdsParity::attitude);
         if (only.isEmpty() || only.equals("OCM")) for (OrbitElementsType type : OrbitElementsType.values()) failed += madeUp("orbits of type " + type.name(), copies, () -> orbits(type));
         if (only.isEmpty() || only.equals("ACM")) for (AttitudeElementsType type : AttitudeElementsType.values()) for (RateElementsType rate : RateElementsType.values())
