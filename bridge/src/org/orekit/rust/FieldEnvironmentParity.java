@@ -142,10 +142,10 @@ public final class FieldEnvironmentParity {
                 at = new GeodeticPoint(side * bright.getDelta(), bright.getAlpha() + lag + (side < 0 ? FastMath.PI : 0), h);
             }
             Vector3D q = earth.transform(at);
-            if (r.nextInt(80) == 0) q = new Vector3D(0, 0, FastMath.copySign(earth.getB() + h, q.getZ()));
+            if (r.nextInt(80) == 0) q = new Vector3D(0, 0, FastMath.copySign(earth.getC() + h, q.getZ()));
             // exactly where the lower atmosphere of NRLMSISE-00 ends, which only happens over a pole
             if (low && r.nextInt(8) == 0) {
-                q = new Vector3D(0, 0, earth.getB() + 72500);
+                q = new Vector3D(0, 0, earth.getC() + 72500);
                 for (int k = 0; k < 20 && earth.transform(q, body, date).getAltitude() / 1000 != 72.5; k++) q = new Vector3D(0, 0, FastMath.nextUp(q.getZ()));
             }
             Transform up = body.getTransformTo(FramesFactory.getGCRF(), date.shiftedBy(shift));

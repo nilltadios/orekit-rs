@@ -7016,10 +7016,13 @@ try FieldEnvironment $m "(BASE + RADIUS))" "(BASE + RADIUS) * (1.0 + 3e-16))"
 try FieldEnvironment $m "(c * 5.5 * p50 - p40 * 2.5) / 3.0" "(c * 5.5 * p50 - p40 * 2.5) * (1.0 / 3.0)"
 try FieldEnvironment $m "(c.square(), s * s)" "(c * c, s.square())"
 try FieldEnvironment $m "longitude - -1.2392" "T::from(longitude.value()) - -1.2392"
-try FieldEnvironment $m "(83, p20 * f)" "(83, p20 * f * 1.0001)"
+try FieldEnvironment $m "(85, p20 * b)" "(85, p20 * b * 1.0001)"
 m=src/atmosphere/gradient/msis.rs
 try FieldEnvironment $m "if lowest { d2 * q * q } else { d2 * q.square() }" "d2 * q.square()"
+# only last bits of derivatives of second order near the ground
+CASES=20000
 try FieldEnvironment $m "if lowest { x * x } else { x.square() }" "x.square()"
+CASES=1200
 try FieldEnvironment $m "if alt.value() > ZMIX {" "if alt.value() > 62.0 {"
 try FieldEnvironment $m "if y.value() < -10.0 { dd }" "if y.value() < -9.0 { dd }"
 try FieldEnvironment $m "if ground.value() < ZN2[0] {" "if ground.value() <= ZN2[0] {"
