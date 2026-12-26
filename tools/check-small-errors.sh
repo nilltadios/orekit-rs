@@ -913,8 +913,8 @@ try Force src/propagation/mod.rs "self.left_range |= g.is_nan() && matches!(forc
 try Force src/forces/spans.rs "self.later.iter().map(|s| s.0).collect::<Vec<_>>()" "self.later.iter().map(|s| s.0.shifted(1e-6)).collect::<Vec<_>>()"
 try Force src/forces/spans.rs ".rev().find(|s| s.0 <= date)" ".find(|s| s.0 <= date)"
 m=src/forces/empirical.rs
-try Force $m "sum + (sum * dt + c)" "sum * dt + c"
-try Force $m "multiple as f64 * std::f64::consts::TAU / period" "multiple as f64 * (std::f64::consts::TAU / period)"
+try Force $m "sum + (sum * dt + parameter(k))" "sum * dt + parameter(k)"
+try Force $m "multiple as f64 * TAU / period" "multiple as f64 * (TAU / period)"
 m=src/forces/engine.rs
 try Force $m "flow: -cost.of(unit.scale(thrust)) / (G0 * isp)" "flow: cost.of(unit.scale(thrust)) * (-1.0 / (G0 * isp))"
 try Force $m "q.apply_inverse(vector.normalize()).scale(size / mass)" "q.apply_inverse(vector).scale(1.0 / mass)"
@@ -946,8 +946,7 @@ m=src/forces/partials/craft.rs
 try ForcePartials $m "if f.v < f64::EPSILON / 2.0 { return axis.orthogonal().into(); }" ""
 try ForcePartials $m "-(k * d)]" "-(k * d.v)]"
 try ForcePartials $m "plus(dot * panel.reflection / pressure, -(diffuse / 3.0))" "(dot * panel.reflection / pressure - Gradient::constant(diffuse) * (1.0 / 3.0))"
-try ForcePartials $m "k: 2 * span + i" "k: 2 * span + 1 - i"
-try ForcePartials $m "{ [DragFactor, DragCoefficient] }" "{ [DragCoefficient, DragFactor] }"
+try ForcePartials src/forces/partials/mod.rs "DRAG_FACTOR => Parameter::DragFactor," "DRAG_FACTOR => Parameter::DragCoefficient,"
 try ForcePartials $m "f.abs() * (1.0 - panel.lift)" "f.abs() - f.abs() * panel.lift"
 m=src/forces/partials/light.rs
 try ForcePartials $m "let first = 2 * self.b.1.len() + 1;" "let first = 2 * self.b.1.len();"
@@ -958,7 +957,6 @@ try ForcePartials $m "plus(if k == 0 { edge.abs() } else { edge } / aside, -1.0)
 try ForcePartials $m "plus((p - towards.scale(along)).norm() / Gradient::constant(radius), -1.0)" "plus((p - towards.scale(along)).norm(), -radius)"
 m=src/forces/partials/mod.rs
 try ForcePartials $m "p.dot(j) * 3.0 / r2" "p.dot(j) * (3.0 / r2.v)"
-try ForcePartials $m "self.sizes.values().take(k)" "self.sizes.values().take(0)"
 try ForcePartials $m "vector.normalize().rotate_back(q).scale(norm / x.mass())" "vector.rotate_back(q).scale(Gradient::constant(1.0 / x.at.mass))"
 try ForcePartials $m "if norm.v == 0.0 {" "if false {"
 try ForcePartials $m "Triple::from(turning).cross(x.v)" "Triple::from(turning).cross(x.at.v.into())"
@@ -968,7 +966,6 @@ try ForceEstimation $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen + x.w
 try ForcePartials $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen + x.with_mass as usize > 9"
 try ForcePartials $m "Triple::<Gradient<3>>::variables(0, x.at.p).0" "Triple::<Gradient<3>>::variables(0, x.at.p + Vector3::PLUS_I.scale(1.0e-9)).0"
 try ForcePartials src/propagation/partials/air.rs "Gradient { v: rho.v, d: from_fn(|i| if i < 3 { rho.d[i] } else { 0.0 }) }" "Gradient { v: rho.v, d: from_fn(|i| if i < 2 { rho.d[i] } else { 0.0 }) }"
-try ForceEstimation src/forces/partials/craft.rs "if matches!(self, Self::Sphere { .. }) { 2 } else { 1 }" "2"
 try ForceEstimation src/propagation/partials/mod.rs "variation.partials.with_mass = true;" ""
 try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
 try ForceEstimation src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow" "{ let _ = p; self.flow"
@@ -4236,7 +4233,7 @@ try Force $m "Self::OnlyJ2 { .. } | Self::Air { .. } => true" "Self::OnlyJ2 { ..
 try Force $m "Self::Rediffused(r) => r.craft.turns()," "Self::Rediffused(_) => false,"
 try Force $m "Self::Engine(e) => e.attitude.as_ref().is_some_and(looks_down)" "Self::Engine(_) => false"
 try Force $m "Attitude::Nadir(_) | Attitude::Centre(_)" "Attitude::Centre(_)"
-try Force $m "Self::Air { hull, .. } => hull.values().any(Hull::turns)" "Self::Air { hull, .. } => hull.values().all(Hull::turns)"
+try Force src/forces/drag.rs "self.shapes.values().flatten().any(|s| s.hull.turns())" "self.shapes.values().flatten().all(|s| s.hull.turns())"
 CASES=12
 m=src/propagation/dp853.rs
 try Propagation $m "4.0/13.0," "4.0/13.1,"
@@ -6290,7 +6287,8 @@ try Parameters $m "if end < start { return" "if end <= start { return"
 try Parameters $m "spans.after(from, number, false);" "spans.before(from, number, false);"
 try Parameters $m "held.partition_point(|s| s.0 <= Epoch::PAST_INFINITY).max(1) - 1" "0"
 try Parameters $m "s.0 <= date).max(1)" "s.0 < date).max(1)"
-try Parameters $m ".checked_sub(self.before)" ".checked_sub(0)"
+try Parameters $m "self.span(date).checked_sub(self.before)" "self.span(date).checked_sub(0)"
+try Parameters $m "k.checked_sub(self.before)" "k.checked_sub(0)"
 try Parameters $m ".filter(|k| *k < self.drivers.len())" ""
 try Parameters $m "rposition(|s| s.1.is_some())" "position(|s| s.1.is_some())"
 unset CASES
