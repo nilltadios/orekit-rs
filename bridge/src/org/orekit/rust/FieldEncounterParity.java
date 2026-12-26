@@ -621,13 +621,13 @@ public final class FieldEncounterParity {
             int othWay = (i + 1) % 3, othSet = (i + 2) % 4, othAng = (i / 3) % 3;
             if (sameVelocity || samePlace) { refWay = othWay = 2; refSet = othSet = 0; }
             // a derivative (or plain coordinate) that is not a number or infinite, at dates with and without derivatives
-            boolean undefined = i % 30 == 12 || i % 30 == 13;
-            if (undefined) { othWay = 2; othSet = 0; }
+            boolean undefined = i % 30 == 12 || i % 30 == 13, infinite = i % 30 == 18 || i % 30 == 19;
+            if (undefined || infinite) { othWay = 2; othSet = 0; }
             packOrbit(x, base, size, refWay, refSet, refAng, circular, forced, i % 3 != 0, p1, v1);
             packOrbit(x, base + 50, size, othWay, othSet, othAng, circular, forced && i % 2 == 0, i % 3 != 0, p2, v2);
 
-            if (undefined) x[(base + 50) * size + size - 1] = i % 60 < 30 ? Double.NaN : Double.POSITIVE_INFINITY;
-            if (undefined && i % 3 == 0 && size > 1) x[(base + 63) * size + size - 1] = 1e-4;
+            if (undefined || infinite) x[(base + 50) * size + size - 1] = infinite ? Double.POSITIVE_INFINITY : Double.NaN;
+            if ((undefined || infinite) && i % 3 == 0 && size > 1) x[(base + 63) * size + size - 1] = 1e-4;
 
             // Covariance representations (including LOF and inertial Cartesian/Keplerian/Circular/Equinoctial)
             int refCovKind = i % 3 == 0 ? 0 : 1;
