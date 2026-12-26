@@ -344,7 +344,7 @@ public final class ForceParity {
 
     static org.orekit.propagation.events.EventDetector java(EventParity.Asked a) {
         var d = a.both().java().apply(new StopOnEvent());
-        return a.world().satellite().in() == null ? d : FreeEventParity.patient(d);
+        return a.world().satellite().in() == null && a.world().satellite().among() == null ? d : FreeEventParity.patient(d);
     }
 
     static Triggered trigger(String kind, SplittableRandom r, Around w) {

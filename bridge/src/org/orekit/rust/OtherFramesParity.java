@@ -218,6 +218,9 @@ public final class OtherFramesParity {
     /** Orekit refuses something for a known reason; everything else is a mistake of this comparison. */
     static boolean expected(RuntimeException e) { return e instanceof OrekitException || e instanceof OrekitIllegalArgumentException || e instanceof org.hipparchus.exception.MathRuntimeException; }
 
+    /** What {@link FreeEventParity#patient} says. */
+    static final String WITHOUT_END = "a search without end";
+
     /** The first words of a message, for counting. */
     static String reason(RuntimeException e) { return String.valueOf(e.getMessage()).replaceAll("[-+]?[\\d,.]+(E[-+]?\\d+)?", "#").replaceAll("[\"“].*[\"”]", "...").replaceAll("^(.{60}).*", "$1"); }
 
@@ -232,7 +235,7 @@ public final class OtherFramesParity {
             return new Outcome(want, null);
         } catch (ManeuverParity.Endless e) { return null; } catch (RuntimeException e) {
             if (!expected(e)) throw e;
-            return failed(dates.size(), reason(e));
+            return failed(dates.size(), String.valueOf(e.getMessage()).contains(WITHOUT_END) ? WITHOUT_END : reason(e));
         }
     }
 
@@ -429,6 +432,7 @@ public final class OtherFramesParity {
                 for (var b : forces) p.addForceModel(b.java());
                 want = follow(p, start.shiftedBy(length), dates);
             } catch (OrekitException | OrekitIllegalArgumentException e) { want = failed(SAMPLES, reason(e)); }
+            if (WITHOUT_END.equals(want.error)) { n.add(() -> n.waiting++); return; }
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, start.shiftedBy(length), 0, 0, 0, 0);
             var settings = ForceParity.settings(s.world.ephemeris, null, mu).integrating(set, angle, false).with(List.of(RustForces.More.of(Law.of(law, at.laws.orekit()), forces.stream().map(ForceParity.Both::rust).toList())));
             try (RustPlace place = at.place(s)) {
@@ -476,7 +480,7 @@ public final class OtherFramesParity {
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < SAMPLES; k++) if (length * dates.get(k).durationFrom(ended.getDate()) < 0) sampled[k] = ManeuverParity.result(ephemeris.propagate(dates.get(k)));
             } catch (ManeuverParity.Endless e) { n.add(() -> n.endless++); return; } catch (RuntimeException e) {
-                if (String.valueOf(e.getMessage()).contains("a search without end")) { n.add(() -> n.waiting++); return; }
+                if (String.valueOf(e.getMessage()).contains(WITHOUT_END)) { n.add(() -> n.waiting++); return; }
                 if (!expected(e) && !(e instanceof OrekitInternalError)) throw e;
                 error = reason(e);
                 last = ElementsParity.nan(7);
