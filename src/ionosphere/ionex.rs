@@ -235,7 +235,12 @@ impl Reader {
             "INTERVAL" => {}
             _ => if let Some(epoch) = &mut self.map {
                 if line.len() > 60 {
-                    if line.ends_with("EPOCH OF CURRENT MAP") { *epoch = Some(date(line, utc)?); return Some(()); }
+                    if line.ends_with("EPOCH OF CURRENT MAP") {
+                        let start = date(line, utc)?;
+                        if start.0.is_nan() { how.refuse(how.line(), "a map without a number for its seconds"); return None; }
+                        *epoch = Some(start);
+                        return Some(());
+                    }
                     if line.ends_with("LAT/LON1/LON2/DLON/H") || line.ends_with("END OF TEC MAP") { return Some(()); }
                 }
                 for start in (0..line.len()).step_by(5) { self.values.push(line.get(start..start + 5)?.trim_matches(|c| c <= ' ').parse().ok()?); }

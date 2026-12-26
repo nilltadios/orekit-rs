@@ -6539,7 +6539,7 @@ CASES="3000 - KLOBUCHAR"
 try DamagedFiles $m "if line.ends_with(\"ALPHA\") { alpha" "if line.ends_with(\"ALPHA\") && alpha.is_none() { alpha"
 m=src/ionosphere/ionex.rs
 CASES="10 - purposely"
-try DamagedFiles $m "real(line, 30, 13)?)" "real(line, 30, 13).filter(|s| !s.is_nan())?)"
+try DamagedFiles $m "if start.0.is_nan() { how.refuse(" "if false { how.refuse("
 try DamagedFiles src/gnss/sinex.rs "if value.is_nan() { return Err(how.refuse(how.line(), \"an orientation of the Earth that is not a number\")); }" ""
 try DamagedFiles src/gnss/clock.rs "number(words.next()?)?)" "words.next()?.parse().ok()?)"
 try DamagedFiles src/gnss/clock.rs "second => number(&second.replace('D', \"E\"))?," "second => number(&second.replace('D', \"E\")).filter(|s| !s.is_nan())?,"

@@ -337,6 +337,7 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | Klobuchar | numbers that are not finite | takes them |
 | IONEX | no end of the header | takes the header of the file before |
 | | a file that ends within a map, or without maps | gives the maps that are complete, if the count in the header fits |
+| | *Both ways:* a map with `NaN` for its seconds | puts it after all others |
 | | a map within a map | goes on with the first one |
 | | more values than places in the grid | leaves out the last ones |
 | | a range that no grid has | takes it; if rounding makes a line too few, there is one at 0 at the end |

@@ -249,7 +249,12 @@ final class DamagedEnvironment {
 
     record Ray(AbsoluteDate date, IonosphereParity.Signal signal) { }
 
+    static final java.util.regex.Pattern UNDATED = java.util.regex.Pattern.compile("(?m)^.{30}\\s*[-+]?NaN.*EPOCH OF CURRENT MAP");
+
     static int ionex(String name, String text) {
+        if (UNDATED.matcher(text).find()) return endless(name, "a map without a number for its seconds", text, (bytes, reading) -> {
+            new RustIonosphere.Maps(context, reading, Arrays.stream(text.split("\0", -1)).map(s -> s.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new)).close(); return "";
+        });
         byte[][] files = Arrays.stream(text.split("\0", -1)).map(s -> s.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new);
         var how = RustIonosphere.Interpolation.values()[R.nextInt(3)];
         return DamagedEnvironment.<Ray>compare(name + ", " + how, text, 1, () -> {
@@ -601,7 +606,7 @@ final class DamagedEnvironment {
         UnaryOperator<String> noMaps = text -> text.substring(0, text.indexOf("END OF HEADER") + 13).replaceFirst("(?m)^.{60}# OF MAPS IN FILE.*$", header("     0", "# OF MAPS IN FILE")) + "\n";
         purposely("a file without maps", maps, noMaps, ionex);
         purposely("a file without maps", two, text -> { int cut = text.indexOf('\0'); return noMaps.apply(text.substring(0, cut)) + text.substring(cut); }, ionex);
-        DamagedFilesParity.read("seconds of a map that are not a number", maps, text -> text.replaceFirst("(?m)^(.{30}).{13}(.*EPOCH OF CURRENT MAP)", "$1          NaN$2"), ionex);
+        purposely("a map without a number for its seconds", maps, text -> text.replaceFirst("(?m)^(.{30}).{13}(.*EPOCH OF CURRENT MAP)", "$1          NaN$2"), ionex);
         purposely("a map without a date", maps, text -> { int end = text.indexOf("END OF TEC MAP"); return text.substring(0, end + 14).replaceFirst("(?m)^.{60}# OF MAPS IN FILE.*$", header("     1", "# OF MAPS IN FILE")).replaceFirst("(?m)^.{60}EPOCH OF CURRENT MAP.*\n", "") + "\n"; }, ionex);
         for (int k = 0; k < 8; k++) purposely("maps that are not in the order of their dates", maps, text -> {
             // from four maps on, answers depend on the way of searching
