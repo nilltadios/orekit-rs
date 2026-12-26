@@ -5756,7 +5756,7 @@ try ForceParameters $m '[{i}]' '[{i} ]'
 try ForceParameters $m '1.0 / (1 << 23) as f64, [-TAU, TAU]' '1.0 / (1 << 23) as f64, [-TAU, 3.0]'
 m=src/forces/partials/mod.rs
 try ForceParameters $m "hull.parameters.iter().filter(|a| x.parameters.contains(&a.parameter)).count()" "hull.parameters.iter().filter(|a| x.parameters.contains(&a.parameter)).count().min(2)"
-try ForceParameters $m "let Some(shape) = hull.at(x.at.date) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };" "let Some(shape) = hull.at(x.at.date) else { return None };"
+try ForceParameters $m "let Some(shape) = hull.at(x.at.date) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };" "let Some(shape) = hull.at(x.at.date.shifted(600.0)) else { return Some(Triple([Gradient::constant(f64::NAN); 3])) };"
 try ForceParameters $m "|| part(shape.coefficient)" "|| Gradient::constant(hull.value(shape.coefficient))"
 try ForceParameters $m "takes.iter().rev().fold(Gradient::ZERO, |sum, &k| sum + (sum * dt + parameter(k)))" "takes.iter().rev().fold(Gradient::ZERO, |sum, &k| sum + (parameter(k) + sum * dt * 1.0000000001))"
 m=src/forces/mod.rs

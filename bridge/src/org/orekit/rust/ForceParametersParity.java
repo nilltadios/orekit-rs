@@ -66,7 +66,11 @@ public final class ForceParametersParity {
             return all;
         }
 
-        AbsoluteDate date() { return w.dates(r, 1).getFirst(); }
+        /** Some are whole seconds, whose names have only zeros as decimals. */
+        AbsoluteDate date() {
+            AbsoluteDate date = w.dates(r, 1).getFirst();
+            return date.getAttoSeconds() % 8 == 0 ? date.shiftedBy(new TimeOffset(0L, -date.getAttoSeconds())) : date;
+        }
 
         Model<Hull, DragSensitive> hull() {
             if (r.nextInt(4) == 0) {
@@ -212,7 +216,7 @@ public final class ForceParametersParity {
     }
 
     static void run(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int cases) {
-        var kinds = new ParametersParity.Kinds("drag", "drag by spans of time", "empirical", "empirical by spans of time", "one coefficient in a sequence", "coefficients along time", "another name", "limits", "refused by both",
+        var kinds = new ParametersParity.Kinds("drag", "drag by spans of time", "empirical", "empirical by spans of time", "one coefficient in a sequence", "coefficients along time", "another name", "limits", "refused by both", "a name with a whole second",
             "accelerations where there is no coefficient", "propagations that fail in both", "backwards", "with a name of several forces", "with other values once joined", "with central attraction", "with the change of the density by formulas");
         Counts counts = new Counts();
         long[] seeds = Seeds.random(90).longs(cases).toArray();
@@ -288,6 +292,7 @@ public final class ForceParametersParity {
                 System.out.printf("%s: matrices over %.0f s in %s by %s, first %d: want %s got %s%n", what, length, set, names, first, Arrays.toString(full[0]), Arrays.toString(by.states().last()[0]) + Arrays.toString(Arrays.copyOf(by.tangents()[0], size)));
             own.count("propagations that fail in both", Double.isNaN(alone[0][0]) && Double.isNaN(states.last()[0][0]));
             own.count("backwards", length < 0);
+            own.count("a name with a whole second", java.stream().flatMap(f -> f.getParametersDrivers().stream()).anyMatch(d -> d.getName().endsWith(".000")));
             own.count("with central attraction", central);
             own.count("with other values once joined", !Arrays.equals(want, joined));
             own.count("with the change of the density by formulas", Names.byFormulas(java, names, false));
