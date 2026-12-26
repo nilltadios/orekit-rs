@@ -66,8 +66,7 @@ public final class FieldRelativeMotionParity {
     }
 
     private static long[] dateParts(AbsoluteDate d) {
-        TimeOffset dt = d.accurateDurationFrom(AbsoluteDate.J2000_EPOCH);
-        return new long[] {dt.getSeconds(), dt.getAttoSeconds()};
+        return new long[] {d.getSeconds(), d.getAttoSeconds()};
     }
 
     private void fillNumber(double[] buf, int idx, int size, double val, double dScale, boolean zeroDerivs) {
