@@ -8,6 +8,7 @@ use crate::coordinates::{FieldPlace, Triple};
 use crate::frames::{FieldTree, Frame};
 use crate::lof::Lof;
 use crate::math::scalar::Scalar;
+use crate::math::field_rotation::FieldRotation;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::field::FieldOrbit;
 use crate::forces::{Segment, Spans, Thrust};
@@ -103,6 +104,9 @@ pub(super) enum Law { Frame(AlongFrame), Path(AlongPath) }
 impl<T: Row> FieldLaw<T> for Law {
     fn attitude(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldAttitude<T>, Error> {
         match self { Self::Frame(law) => law.attitude(tree, path, at, frame), Self::Path(law) => law.attitude(tree, path, at, frame) }
+    }
+    fn rotation(&self, tree: &FieldTree<'_, T>, path: &dyn Whereabouts<T>, at: &FieldEpoch<T>, frame: Frame) -> Result<FieldRotation<T>, Error> {
+        match self { Self::Frame(law) => law.rotation(tree, path, at, frame), Self::Path(law) => law.rotation(tree, path, at, frame) }
     }
 }
 
