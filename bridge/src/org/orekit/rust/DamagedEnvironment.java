@@ -330,9 +330,11 @@ final class DamagedEnvironment {
 
     // ---- solar activity
 
-    static String solar() {
+    static String solar() { return solar(R.nextInt(2_450_450, 2_460_000)); }
+
+    static String solar(int first) {
         StringBuilder s = new StringBuilder("# F10, S10, M10, Y10 data\n");
-        int first = R.nextInt(2_450_450, 2_460_000), n = R.nextInt(8, 14);
+        int n = R.nextInt(8, 14);
         DateComponents day = new DateComponents(DateComponents.JULIAN_EPOCH, first);
         for (int i = 0; i < n; i++) {
             DateComponents d = new DateComponents(day, i);
@@ -599,10 +601,13 @@ final class DamagedEnvironment {
         purposely("a file without maps", maps, noMaps, ionex);
         purposely("a file without maps", two, text -> { int cut = text.indexOf('\0'); return noMaps.apply(text.substring(0, cut)) + text.substring(cut); }, ionex);
         purposely("a map without a date", maps, text -> { int end = text.indexOf("END OF TEC MAP"); return text.substring(0, end + 14).replaceFirst("(?m)^.{60}# OF MAPS IN FILE.*$", header("     1", "# OF MAPS IN FILE")).replaceFirst("(?m)^.{60}EPOCH OF CURRENT MAP.*\n", "") + "\n"; }, ionex);
-        purposely("maps that are not in the order of their dates", maps, text -> {
-            List<String> dates = text.lines().filter(l -> l.contains("EPOCH OF CURRENT MAP")).toList();
-            String a = pick(dates), b = pick(dates);
-            return text.replace(a, "\1").replace(b, a).replace("\1", b);
+        for (int k = 0; k < 8; k++) purposely("maps that are not in the order of their dates", maps, text -> {
+            // from four maps on, answers depend on the way of searching
+            List<String> dates = text.lines().filter(l -> l.contains("EPOCH OF CURRENT MAP")).toList(), others = new ArrayList<>(dates);
+            Collections.shuffle(others, R);
+            for (int i = 0; i < dates.size(); i++) text = text.replace(dates.get(i), "\1" + i + "\2");
+            for (int i = 0; i < dates.size(); i++) text = text.replace("\1" + i + "\2", others.get(i));
+            return text;
         }, ionex);
         purposely("a map starts within another one, which goes on", maps, before("EPOCH OF CURRENT MAP", header("     9", "START OF TEC MAP")), ionex);
         purposely("a map with more values than its grid has, which do not count", maps, before("END OF TEC MAP", "  123  456"), ionex);
@@ -629,13 +634,14 @@ final class DamagedEnvironment {
 
         Reader solar = DamagedEnvironment::solar;
         purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(DTC) \\d+", "$1 " + pick(List.of("1492", "2305"))), solar);
-        purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(DTC \\d+) +\\d+", "$1 " + pick(List.of("400", "0", "-7"))), solar);
+        for (int day : new int[] {400, 0, -7}) purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(DTC \\d+) +\\d+", "$1 " + day), solar);
         purposely("a day further away than in any file", DamagedEnvironment::solar, first("^(  \\d+ +\\d+) +\\d+", "$1 1234567"), solar);
         purposely("a number that is not finite", DamagedEnvironment::solar, on("", word(5, "NaN")), solar);
         purposely("a number that is not finite", DamagedEnvironment::solar, first("^(  \\d+ +\\d+) +\\S+", "$1 NaN"), solar);
         purposely("a second line for a date, which cannot be read", DamagedEnvironment::solar, first("^(DTC .*)( +\\S+)$", "$1$2\n$1"), solar);
         purposely("a second line for a date, which cannot be read", DamagedEnvironment::solar, first("^(  \\d+ +\\d+ +\\S+)(.*)$", "$1$2\n$1 x"), solar);
         refused("a line of fluxes that does not start with a blank", DamagedEnvironment::solar, first("^  (\\d{4} )", "$1"), solar);
+        read("a part of a day with a leap second", () -> solar(2_453_730), text -> text.replace("2453736.0", "2453736.7"), solar);
 
         Reader weather = DamagedEnvironment::weather;
         purposely("a line that is not one of a day, and does not count", DamagedEnvironment::weather, some(l -> l.length() == 130, l -> l + pick(List.of("0", " x")).replace(" ", "1")), weather);

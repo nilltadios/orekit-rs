@@ -5771,8 +5771,8 @@ try DamagedFiles $m "words.slashes = true;" ""
 m=src/atmosphere/solar.rs
 CASES="3000 - SOLAR"
 try DamagedFiles $m "line.starts_with(blank).then_some(\"\").into_iter()" "None.into_iter()"
-try DamagedFiles $m "let whole = day as i32;" "let whole = day.round() as i32;"
 CASES="10 - purposely"
+try DamagedFiles $m "let whole = day as i32;" "let whole = day.round() as i32;"
 try DamagedFiles $m "day.wrapping_sub(1) as f64 * DAY" "day.max(1).wrapping_sub(1) as f64 * DAY"
 m=src/atmosphere/weather.rs
 CASES="3000 - WEATHER"
