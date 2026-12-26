@@ -224,7 +224,8 @@ public final class IersTablesParity {
         StringBuilder text = new StringBuilder(r.nextInt(4) == 0 ? "" : " ");
         for (int k = 1; k <= c.total(); k++) {
             String cell = cells[k] != null ? cells[k] : k == c.optional() ? one(r, "", "K1", "OO1", "-", "2N2") : k == 1 ? "" + index : one(r, "12.5", "x", "Mf", "0", "-7");
-            if (cell.isEmpty()) text.append(one(r, " ", " ", "\t")); else text.append(k == 1 ? "" : one(r, " ", " ", "  ", "\t")).append(cell);
+            // with only one blank the line has a column less, and does not count
+            if (cell.isEmpty()) text.append(r.nextInt(12) == 0 ? "" : one(r, " ", " ", "\t")); else text.append(k == 1 ? "" : one(r, " ", " ", "  ", "\t")).append(cell);
         }
         if (cells[c.total()] == null && c.optional() == c.total()) text.append(r.nextInt(5) == 0 ? "" : " ");
         String made = text.append(one(r, "", "", " ")).toString();

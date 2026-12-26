@@ -6346,8 +6346,8 @@ unset CASES
 # tables in the form of those of the IERS conventions, and the names of files
 CASES=1200
 m=src/iers/polynomial.rs
-try IersTables $m 'Self::ArcSeconds => fast::to_radians(1.0 / 3600.0)' 'Self::ArcSeconds => fast::to_radians(1.0) / 3600.0'
-try IersTables $m 'Self::MicroArcSeconds => fast::to_radians(1.0 / 3_600_000_000.0)' 'Self::MicroArcSeconds => 1.0e-6 * fast::to_radians(1.0 / 3600.0)'
+try IersTables $m 'Self::ArcSeconds => fast::to_radians(1.0 / 3600.0)' 'Self::ArcSeconds => 4.8481368110953e-6'
+try IersTables $m 'Self::MicroArcSeconds => fast::to_radians(1.0 / 3_600_000_000.0)' 'Self::MicroArcSeconds => 1.0e-3 * (1.0e-3 * fast::to_radians(1.0 / 3600.0))'
 try IersTables $m 'sign * (value * unit.unwrap_or(self.unit).factor())' 'sign * (value * self.unit.factor())'
 try IersTables $m 'all[power as usize] = coefficient;' 'all[power as usize] += coefficient;'
 try IersTables $m '&["-", "\u{2212}"]' '&["-"]'
@@ -6362,14 +6362,14 @@ try IersTables $m 'if found[5].is_none() { found[5..].fill(Some(vec![0.0])); }' 
 try IersTables $m '{ found[k] = Some(polynomial); }' '{ found[k].get_or_insert(polynomial); }'
 try IersTables $m '*rate = polynomial_rate(c, all.tc);' '*rate = polynomial_rate(c, 0.0);'
 try IersTables $m '(sidereal.angle[0], sidereal.rate[0])' '(sidereal.angle[0], 0.0)'
-try IersTables $m 'rest = Some(after.strip_prefix("\r\n").unwrap_or(&after[1..]))' 'rest = Some(&after[1..])'
+try IersTables $m 'text.find(['\''\n'\'', '\''\r'\''])' 'text.find('\''\n'\'')'
 try IersTables $m 'Arguments::sidereal(conventions, date, ut1_tai)' 'Arguments::sidereal(Conventions::Iers2010, date, ut1_tai)'
 m=src/iers/poisson.rs
 try IersTables $m 'if fields[0].parse() != Ok(*n)' 'if false && fields[0].parse() != Ok(*n)'
 try IersTables $m 'amplitudes.push((degree as usize + d, pair));' 'amplitudes.push((d, pair));'
 try IersTables $m '*value = factor * fields[k - 1]' '*value = 1.0 * fields[k - 1]'
 try IersTables $m 'if amplitudes.is_empty() { continue; }' ''
-try IersTables $m 'if next == 0 { number = Some(1); }' 'if next == 0 { number = Some(1); announced = count; }'
+try IersTables $m 'else if count != announced { return' 'else if false && count != announced { return'
 try IersTables $m 'if announced > 0 && count != announced' 'if false && count != announced'
 try IersTables $m '*m = m.wrapping_neg(); }' '*m = *m; }'
 try IersTables $m '|| number != doodson_number(other)' ''
