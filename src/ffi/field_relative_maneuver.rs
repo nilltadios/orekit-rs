@@ -31,7 +31,7 @@ const FORCED_DATES: usize = 9;
 const FORCED_INTS: usize = 10;
 const FORCED_OUT_INTS: usize = 4;
 const FORCED_OUT_DATES: usize = 2 * MAX_WP;
-const FORCED_RESULTS: usize = 1 + 2 * MAX_WP * 10;
+const FORCED_RESULTS: usize = 1 + 2 * MAX_WP * 10 + 3;
 
 const MAX_MAN: usize = 12;
 const COMP_GIVEN: usize = 112;
@@ -483,6 +483,12 @@ pub unsafe extern "C" fn orekit_rs_field_forced_motion(
                     oi[3] = 0;
                     od.fill([0, 0]);
                     r.nothing::<T>(2 * MAX_WP * 10);
+                }
+                if p[0] == 0 {
+                    let [radius, angle] = [4, 8].map(|k| Numbers(&payload_x[k * T::SIZE..]).next::<T>());
+                    for c in FieldCircularMotion::circular_position(radius, angle).0 { r.put(c); }
+                } else {
+                    r.nothing::<T>(3);
                 }
             } else {
                 oi[0] = 0;

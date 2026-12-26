@@ -438,6 +438,7 @@ public final class FieldRelativeManeuverParity {
                 fillNumber(x, payloadOff + 3, size, caseIdx % 2 == 0 ? signedZero() : 0.0, 1e-2, caseIdx % 2 == 0);
                 fillNumber(x, payloadOff + 4, size, tol, 0.0, true);
                 if (caseIdx == 26) x[(payloadOff + 1) * size + size - 1] = Double.NaN;
+                if (caseIdx == 30 || caseIdx == 34) x[(payloadOff + (caseIdx == 30 ? 1 : 2)) * size] = Double.NaN; // a distance that is not a number
                 return new int[] {2, 2, nOrb, maxIt, 0};
             }
             default -> { // FieldCustomMotion
@@ -848,6 +849,9 @@ public final class FieldRelativeManeuverParity {
                     refused++;
                     putNan(wantList, kind, 2 * MAX_WP * 10);
                 }
+                if (motion instanceof FieldCircularMotion<T> circle) {
+                    putVec(wantList, circle.circularPosition(kind.read(itemX, (14 + 4) * kind.size), kind.read(itemX, (14 + 8) * kind.size)));
+                } else putNan(wantList, kind, 3);
             } else {
                 refused++;
                 putNan(wantList, kind, FORCED_RESULTS);
@@ -1106,6 +1110,9 @@ public final class FieldRelativeManeuverParity {
                 inc = c.uniform(0.2, 2.5);
                 pa = 0;
             }
+            // a phase of half a turn and a node at -0: only the sign of zero tells the formulas of the second and third quadrant apart
+            boolean half = i == 29 || i == 31;
+            if (half) { inc = c.uniform(0.2, 2.5); pa = 0; raan = -0.0; }
             AbsoluteDate td = new AbsoluteDate(2024, 1 + (i % 12), 1 + (i % 27), i % 24, (i * 9) % 60, c.uniform(0, 59), TimeScalesFactory.getUTC());
             if (i == 37 || i == 39) inc = 0; // along the equator, with and without a distance across
             AbsoluteDate sd = (i % 4 == 0) ? td : td.shiftedBy(c.uniform(-3000, 3000));
@@ -1147,7 +1154,8 @@ public final class FieldRelativeManeuverParity {
                 double across = (i % 6 == 1) ? signedZero() : c.uniform(-3000, 3000);
                 double along = (i % 8 == 1) ? signedZero() : c.uniform(-3000, 3000);
                 double drift = (i % 10 == 1) ? signedZero() : c.uniform(-2000, 2000);
-                double phase = (i < 20) ? ((i / 2) * (Math.PI / 4.0) - pa) : c.uniform(-7.0, 7.0);
+                if (half) across = i == 29 ? 800 : -800;
+                double phase = half ? Math.PI : (i < 20) ? ((i / 2) * (Math.PI / 4.0) - pa) : c.uniform(-7.0, 7.0);
                 fillNumber(x, base + 14, kind.size, bSemi, 1.0, false);
                 fillNumber(x, base + 15, kind.size, across, 1.0, false);
                 fillNumber(x, base + 16, kind.size, along, 1.0, false);
