@@ -63,19 +63,14 @@ impl Formula for Kept<'_> {
     fn start(&self) -> Epoch { self.span[0] }
     fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }
     fn after(place: usize) -> Option<usize> { Some(place) }
+    fn dated(&self, date: Epoch, place: &Option<usize>) -> Epoch { place.and_then(|place| self.recording.only(place)).filter(|&t| t != date.since(self.start)).map_or(date, |t| self.start.shifted(t)) }
     fn reaches(&self, date: Epoch) -> bool { self.span[0] <= date && date <= self.span[1] || self.recording.reaches(date.since(self.start)) }
-    fn dated(&self, date: Epoch) -> Epoch {
-        let outside = date < self.span[0] || date > self.span[1];
-        // farther away there is an error instead
-        if !outside || date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return date; }
-        self.recording.held(date.since(self.start)).map_or(date, |t| self.start.shifted(t))
-    }
     fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
         if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
         let y = match &self.short {
             // there must be a mean orbit too
-            Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?,
+            Some(short) => path(self.about, &y, &slope).map(|_| short.add_to(self.dated(date, near), &y)).ok_or(Error::Model(date))?,
             None => y,
         };
         if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
@@ -106,7 +101,7 @@ impl Formula for Listed {
         Ok(Point { mass_rate: there.mass_rate, attitude: self.turns.then_some(there.attitude), ..Point::new(Path::Orbit(there.orbit), there.mass) })
     }
     fn reaches(&self, date: Epoch) -> bool { let (first, last) = self.table.span(); first <= date && date <= last || self.table.reaches(date) }
-    fn dated(&self, date: Epoch) -> Epoch {
+    fn dated(&self, date: Epoch, _: &()) -> Epoch {
         let (first, last) = self.table.span();
         if first <= date && date <= last || date < first.shifted(-BEYOND) || date > last.shifted(BEYOND) { date } else { self.table.dated(date) }
     }
