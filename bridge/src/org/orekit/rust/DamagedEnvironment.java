@@ -590,6 +590,10 @@ final class DamagedEnvironment {
         Reader ionex = DamagedEnvironment::ionex;
         purposely("a file without the end of its header, which has that of the file before", two, text -> { int cut = text.indexOf('\0'); return text.substring(0, cut) + text.substring(cut).replaceFirst("(?m)^ *END OF HEADER\\s*?\n", ""); }, ionex);
         refused("the first file without the end of its header", maps, text -> text.replaceFirst("(?m)^ *END OF HEADER\\s*?\n", ""), ionex);
+        purposely("a map starts within another one, which goes on", maps, text -> {
+            int last = text.lastIndexOf('\n', text.lastIndexOf("LAT/LON1/LON2/DLON/H")) + 1;
+            return text.substring(0, last) + header("     1", "START OF TEC MAP") + "\n" + text.substring(last);
+        }, ionex);
         purposely("the file ends within a map", maps, text -> text + header("     9", "START OF TEC MAP") + "\n", ionex);
         UnaryOperator<String> noMaps = text -> text.substring(0, text.indexOf("END OF HEADER") + 13).replaceFirst("(?m)^.{60}# OF MAPS IN FILE.*$", header("     0", "# OF MAPS IN FILE")) + "\n";
         purposely("a file without maps", maps, noMaps, ionex);
