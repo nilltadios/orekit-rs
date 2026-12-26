@@ -239,8 +239,9 @@ impl<const N: usize> Recording<N> {
         *near
     }
 
-    /// Starts the search as Orekit does, which first asks for the earliest time.
-    pub fn ready(&mut self, earliest: f64) {
+    /// Starts the search as Orekit does, which first asks for the earliest time. `end` is where the integration ended, which may be before the end of its last step.
+    pub fn ready(&mut self, earliest: f64, end: f64) {
+        if let Some(last) = self.pieces.last_mut() { last.1 = end; }
         self.near = self.pieces.len().saturating_sub(1);
         self.near = self.find(earliest).unwrap_or(self.near);
     }

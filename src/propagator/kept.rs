@@ -42,7 +42,7 @@ impl<'a> Kept<'a> {
     pub(super) fn new(start: Epoch, t: f64, end: Epoch, about: Option<(Variables, f64)>, mut recording: Recording<7>, short: Option<Slots<'a>>) -> Self {
         let last = if end.since(start) == t { end } else { start.shifted(t) };
         let span = if t < 0.0 { [last, start] } else { [start, last] };
-        recording.ready(span[0].since(start));
+        recording.ready(span[0].since(start), t);
         Self { start, span, about, recording: Arc::new(recording), short: short.map(Arc::new), data: Numbers::default() }
     }
 }

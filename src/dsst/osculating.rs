@@ -223,21 +223,33 @@ impl<'a> Slots<'a> {
 
 /// The terms in use on the way. Orekit chooses them by the date, so that a state where a step backwards begins belongs to the step before.
 pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, from: Epoch, forward: bool,
+    /// Whether there was a step.
+    begun: bool,
     /// All of them, if they stay as they are from now on.
     kept: Option<Box<[ShortPeriods<'a>; 2]>>,
     /// Those of all steps, with the dates where these begin, if they are wanted later.
     pub all: Option<Slots<'a>> }
 
 impl<'a> Terms<'a> {
-    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, kept: None, all: None } }
+    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, kept: None, all: None } }
 
     /// Those of a step that begins at a date.
     pub fn put(&mut self, from: Epoch, terms: ShortPeriods<'a>) {
         if self.kept.is_some() { return; }
         if let Some(all) = &mut self.all { all.steps.push((from, terms.clone())); }
+        self.begun = true;
         let last = std::mem::replace(&mut self.now, terms);
         // after an event right where a step begins, those of that step are gone
         if from != self.from { (self.from, self.before) = (from, last); }
+    }
+
+    /// Those of a step without length in dates. Orekit takes them for terms that hold always, and puts them where its first ones were: before all dates where a step began.
+    pub fn put_for_good(&mut self, terms: ShortPeriods<'a>) {
+        if self.kept.is_some() { return; }
+        if let Some(all) = &mut self.all {
+            *all.steps.last_mut().filter(|_| !self.forward).map_or(&mut all.first, |s| &mut s.1) = terms.clone();
+        }
+        if !self.forward { self.now = terms; } else if !self.begun { (self.now, self.before) = (terms.clone(), terms); }
     }
 
     /// Keeps them for all steps to come. In Orekit the terms by the Earth's gravity still follow the resonances of the new orbit: pairs that are resonant now are left out, and

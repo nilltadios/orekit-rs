@@ -102,7 +102,7 @@ impl Flight {
         let (outcome, mut recording) = record(forces, variables, start, state, end, steps)?;
         let last = if end.since(start) == outcome.t { end } else { start.shifted(outcome.t) };
         let span = if outcome.t < 0.0 { (last, start) } else { (start, last) };
-        recording.ready(span.0.since(start));
+        recording.ready(span.0.since(start), outcome.t);
         Ok(Self { start, span, variables, mu: forces.mu, recording })
     }
 }
