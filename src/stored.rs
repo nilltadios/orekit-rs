@@ -36,7 +36,7 @@ pub trait Stored {
     fn covariance(&self, _date: Epoch) -> Option<Matrix6> { None }
     /// Whether a propagator can go to a date outside of the span, if there is a state at all.
     fn reaches(&self, _date: Epoch) -> bool { true }
-    /// Whether the initial state of a propagator with this lacks the numbers that it computes, as with Orekit's `Ephemeris` (F401).
+    /// Whether the initial state of a propagator with this lacks the numbers that it computes, as with Orekit's `Ephemeris` (F403).
     fn starts_plain(&self) -> bool { true }
 }
 

@@ -5412,18 +5412,18 @@ public final class UpstreamFindings {
             var p = new KeplerianPropagator(orbit, law);
             p.setStepHandler(100, s -> seen.add(s.getDate().durationFrom(start)));
             p.propagate(start.shiftedBy(way));
-            System.out.println("F391 steps of 100 s over " + way + " s: " + seen);
+            System.out.println("F393 steps of 100 s over " + way + " s: " + seen);
         }
         var p = new KeplerianPropagator(orbit, law);
         p.resetInitialState(new SpacecraftState(orbit).addAdditionalData("n", 1.0));
         p.propagate(start.shiftedBy(10));
         p.resetInitialState(new SpacecraftState(orbit).addAdditionalData("n", 2.0));
-        System.out.println("F392 after a new state with n = 2, the initial state has n = " + p.getInitialState().getAdditionalState("n")[0] + ", and the end of the next propagation n = " + p.propagate(start.shiftedBy(20)).getAdditionalState("n")[0]);
+        System.out.println("F394 after a new state with n = 2, the initial state has n = " + p.getInitialState().getAdditionalState("n")[0] + ", and the end of the next propagation n = " + p.propagate(start.shiftedBy(20)).getAdditionalState("n")[0]);
         var failing = new KeplerianPropagator(orbit, law);
         failing.getMultiplexer().add(i -> { throw new OrekitException(org.orekit.errors.OrekitMessages.INTERNAL_ERROR, "the handler"); });
         try { failing.propagate(start.shiftedBy(100)); } catch (OrekitException e) { }
         failing.getMultiplexer().add(new org.orekit.propagation.sampling.OrekitStepHandler() {
-            @Override public void init(SpacecraftState s, AbsoluteDate target) { System.out.println("F393 a handler added after a failed propagation starts at once, for the target at " + target.durationFrom(start) + " s"); }
+            @Override public void init(SpacecraftState s, AbsoluteDate target) { System.out.println("F395 a handler added after a failed propagation starts at once, for the target at " + target.durationFrom(start) + " s"); }
             @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator i) { }
         });
         AbsoluteDate end = start.shiftedBy(1000);
@@ -5438,7 +5438,7 @@ public final class UpstreamFindings {
             ephemeris.getMultiplexer().add(i -> { if (++steps[0] == 100_000) throw new IllegalStateException(); });
             String what;
             try { what = "ends after " + ephemeris.propagate(end.shiftedBy(0.5)).getDate().durationFrom(start) + " s"; } catch (IllegalStateException e) { what = "has not ended after 100,000 steps"; }
-            System.out.println("F394 an ephemeris with a last step of " + before + " s, asked 0.5 s after its end, " + what);
+            System.out.println("F396 an ephemeris with a last step of " + before + " s, asked 0.5 s after its end, " + what);
         }
         var burning = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
         burning.setInitialState(new SpacecraftState(orbit));
@@ -5448,16 +5448,16 @@ public final class UpstreamFindings {
         burning.propagate(end);
         var first = way.getGeneratedEphemeris();
         double rate = first.propagate(start.shiftedBy(500)).getMassRate();
-        System.out.println("F395 mass rate " + rate + " kg/s in an ephemeris, " + first.getEphemerisGenerator().getGeneratedEphemeris().propagate(start.shiftedBy(500)).getMassRate() + " kg/s in the one made from it");
+        System.out.println("F397 mass rate " + rate + " kg/s in an ephemeris, " + first.getEphemerisGenerator().getGeneratedEphemeris().propagate(start.shiftedBy(500)).getMassRate() + " kg/s in the one made from it");
         var table = new org.orekit.propagation.analytical.Ephemeris(java.util.stream.IntStream.range(0, 5).mapToObj(k -> new SpacecraftState(orbit.shiftedBy(60 * k))).toList(),
             new SpacecraftStateInterpolator(2, orbit.getFrame(), orbit.getFrame()), null);
         table.addEventDetector(new org.orekit.propagation.events.DateDetector(start.shiftedBy(100)));
         String result;
         try { result = "" + table.propagate(start.shiftedBy(200)).getDate(); } catch (UnsupportedOperationException e) { result = e.toString(); }
-        System.out.println("F396 a date detector 100 s after the start of an Ephemeris without attitude provider: " + result);
+        System.out.println("F398 a date detector 100 s after the start of an Ephemeris without attitude provider: " + result);
         var almanac = new org.orekit.propagation.analytical.gnss.data.GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0, 0, 0, 0, 0, 0, 0);
         var circular = new org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagatorBuilder(almanac).build();
-        System.out.println("F397 a GLONASS almanac with eccentricity 0 at its date: position " + circular.getInitialState().getPosition() + ", velocity " + circular.getInitialState().getVelocity()
+        System.out.println("F399 a GLONASS almanac with eccentricity 0 at its date: position " + circular.getInitialState().getPosition() + ", velocity " + circular.getInitialState().getVelocity()
             + "; 1 s later: velocity " + circular.propagate(almanac.getDate().shiftedBy(1)).getVelocity());
         var kept = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
         kept.setInitialState(new SpacecraftState(orbit).addAdditionalData("a", new double[] {1}));
@@ -5466,32 +5466,32 @@ public final class UpstreamFindings {
         java.util.function.Supplier<String> numbers = () -> generator.getGeneratedEphemeris().propagate(start.shiftedBy(10)).getAdditionalDataValues().getData().stream().map(e -> e.getKey() + " = " + ((double[]) e.getValue())[0]).toList().toString();
         String early = numbers.get();
         kept.resetInitialState(new SpacecraftState(orbit).addAdditionalData("a", new double[] {2}).addAdditionalData("b", new double[] {3}));
-        System.out.println("F398 numbers in an ephemeris of a propagation with a = 1: " + early + "; asked for after another initial state: " + numbers.get());
+        System.out.println("F400 numbers in an ephemeris of a propagation with a = 1: " + early + "; asked for after another initial state: " + numbers.get());
         var modified = new KeplerianPropagator(orbit);
         java.util.function.Supplier<org.orekit.propagation.AbstractStateModifier> modifier = () -> new org.orekit.propagation.AbstractStateModifier() { @Override public SpacecraftState change(SpacecraftState s) { return s; } };
         modified.addAdditionalDataProvider(modifier.get());
         try { modified.addAdditionalDataProvider(modifier.get()); result = "taken"; } catch (org.orekit.errors.OrekitException e) { result = e.getMessage(); }
-        System.out.println("F399 a second AbstractStateModifier: " + result);
+        System.out.println("F401 a second AbstractStateModifier: " + result);
         java.util.function.Supplier<org.orekit.propagation.AbstractStateModifier> lighter = () -> new org.orekit.propagation.AbstractStateModifier() { @Override public SpacecraftState change(SpacecraftState s) { return s.withMass(0.9 * s.getMass()); } };
         var toe = new GNSSDate(2300, 0.0, SatelliteSystem.GPS);
         var gps = new GPSAlmanac(DataContext.getDefault().getTimeScales(), 1, toe, new KeplerianOrbit(26.56e6, 0.01, 0.96, 0.5, 1, 0.3, PositionAngleType.MEAN, orbit.getFrame(), toe.getDate(), 3.986005e14), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, toe, "SEM", 1, 0, 0, 0);
         var navigation = new GNSSPropagator<>(gps, orbit.getFrame(), FramesFactory.getITRF(IERSConventions.IERS_2010, true), FrameAlignedProvider.of(orbit.getFrame()), 1000);
         for (org.orekit.propagation.AbstractPropagator one : java.util.List.of(new KeplerianPropagator(orbit), navigation)) {
             one.addAdditionalDataProvider(lighter.get());
-            System.out.println("F400 " + one.getClass().getSimpleName() + " of 1000 kg with 0.9 of its mass: " + one.getInitialState().getMass() + " kg at first, " + one.propagate(one.getInitialState().getDate().shiftedBy(60)).getMass() + " kg later");
+            System.out.println("F402 " + one.getClass().getSimpleName() + " of 1000 kg with 0.9 of its mass: " + one.getInitialState().getMass() + " kg at first, " + one.propagate(one.getInitialState().getDate().shiftedBy(60)).getMass() + " kg later");
         }
         var stored = new org.orekit.propagation.analytical.Ephemeris(java.util.stream.IntStream.range(0, 5).mapToObj(k -> new SpacecraftState(orbit.shiftedBy(60 * k))).toList(), 2);
         stored.addAdditionalDataProvider(new org.orekit.propagation.AdditionalDataProvider<double[]>() {
             @Override public String getName() { return "a"; }
             @Override public double[] getAdditionalData(SpacecraftState s) { return new double[] {1}; }
         });
-        System.out.println("F401 \"a\" in the initial state of an Ephemeris: " + stored.getInitialState().hasAdditionalData("a") + ", in the state at the same date: " + stored.propagate(start).hasAdditionalData("a"));
+        System.out.println("F403 \"a\" in the initial state of an Ephemeris: " + stored.getInitialState().hasAdditionalData("a") + ", in the state at the same date: " + stored.propagate(start).hasAdditionalData("a"));
         var still = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
         still.setInitialState(new SpacecraftState(orbit));
         var nothing = still.getEphemerisGenerator();
         still.propagate(start);
         try { result = "" + nothing.getGeneratedEphemeris(); } catch (NullPointerException e) { result = e.toString(); }
-        System.out.println("F402 the ephemeris of a propagation to the date where it starts: " + result);
+        System.out.println("F404 the ephemeris of a propagation to the date where it starts: " + result);
         // the first orbit has no resonance with the Earth's rotation, the second one has
         var mean = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(43200), PropagationType.OSCULATING);
         mean.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTTesseral(FramesFactory.getITRF(IERSConventions.IERS_2010, true), Constants.WGS84_EARTH_ANGULAR_VELOCITY,
@@ -5505,7 +5505,7 @@ public final class UpstreamFindings {
         Vector3D before = older.getPosition(start.shiftedBy(3600), FramesFactory.getGCRF());
         mean.setInitialState(about.apply(4.2164e7), PropagationType.MEAN);
         mean.propagate(start.shiftedBy(86400));
-        System.out.printf("F403 a position from an ephemeris of DSST changes by %.3g m when its propagator has propagated a geostationary satellite%n",
+        System.out.printf("F405 a position from an ephemeris of DSST changes by %.3g m when its propagator has propagated a geostationary satellite%n",
             older.getPosition(start.shiftedBy(3600), FramesFactory.getGCRF()).distance(before));
     }
 

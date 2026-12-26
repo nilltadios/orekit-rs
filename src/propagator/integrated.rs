@@ -114,7 +114,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         self.dynamics.told(self.common.world, end)
     }
 
-    /// As in Orekit, all but the way is that of the moment when this is asked: the law, what is computed, and also the numbers of the initial state, though that is another one than before the propagation (F398).
+    /// As in Orekit, all but the way is that of the moment when this is asked: the law, what is computed, and also the numbers of the initial state, though that is another one than before the propagation (F400).
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> { Some(Box::new(Analytical::kept(&self.common, self.kept.clone()?, &self.common.initial().ok()?.data).ok()?)) }
 }
 

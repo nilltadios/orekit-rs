@@ -120,7 +120,7 @@ public final class PropagatorEventParity {
             }
         }
 
-        /** Orekit's answer from an ephemeris, or an exception where it goes on for ever after the end (F394): a detector counts the steps, and leaves again. */
+        /** Orekit's answer from an ephemeris, or an exception where it goes on for ever after the end (F396): a detector counts the steps, and leaves again. */
         private static <T> T ending(Propagator p, Supplier<T> ask) {
             if (!(p instanceof IntegratedEphemeris) || p.getAttitudeProvider() == null) return ask.get();
             List<EventDetector> before = new ArrayList<>(p.getEventDetectors());
@@ -139,7 +139,7 @@ public final class PropagatorEventParity {
 
         private void run(List<Tied> ties, List<Boolean> own, boolean keep, boolean steps, AbsoluteDate start, AbsoluteDate to) {
             Propagator p = s.p;
-            // Orekit throws an UnsupportedOperationException for detectors without an attitude law (F396)
+            // Orekit throws an UnsupportedOperationException for detectors without an attitude law (F398)
             if (p.getAttitudeProvider() == null) { s.stopped = true; return; }
             List<EventDetector> before = new ArrayList<>(p.getEventDetectors());
             p.clearEventsDetectors();
@@ -158,7 +158,7 @@ public final class PropagatorEventParity {
             });
             try {
                 EphemerisGenerator[] way = {null};
-                // there is no ephemeris of a propagation without length (F402)
+                // there is no ephemeris of a propagation without length (F404)
                 boolean moves = start == null ? s.moves(to) : !start.equals(to);
                 s.went(s.forget(() -> { if (keep) way[0] = p.getEphemerisGenerator(); return start == null ? p.propagate(to) : p.propagate(start, to); }));
                 if (moves) s.way = way[0];
