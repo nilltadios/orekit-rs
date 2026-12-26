@@ -30,7 +30,7 @@ public final class MeanForcesParity {
 
         /** With coefficients as {@code GravityFields.getUnnormalizedProvider} has them. */
         UnnormalizedSphericalHarmonicsProvider java(byte[] file, int order) throws Exception {
-            var reader = GravityFileParity.reader(format);
+            var reader = GravityFileParity.reader(format, false);
             reader.setMaxParseDegree(degree);
             reader.setMaxParseOrder(order);
             reader.loadData(new ByteArrayInputStream(file), "file");

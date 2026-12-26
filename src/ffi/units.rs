@@ -1,16 +1,19 @@
 //! Units.
 use super::ccsds::Text;
 use super::crd::Lines;
+use crate::reading::Reading;
 use crate::units::{Converter, Unit};
 use std::slice;
 
 /// Reads two units, `a` and `b`, and describes them, their product and quotient, `a` to a power and the conversion of `value` from `a` to `b`,
-/// a line for each; the lines of what does not exist are `none`. To be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
+/// a line for each; the lines of what does not exist are `none`. `how` says how the two are read, strictly if there is nothing. To be read with `orekit_rs_ccsds_text_length` and `orekit_rs_ccsds_text_take`.
 /// # Safety
 /// `a` and `b` must point to `a_len` and `b_len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_units(a: *const u8, a_len: usize, b: *const u8, b_len: usize, numerator: i32, denominator: i32, value: f64) -> *mut Text {
-    let read = |text, len| Unit::parse(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }));
+pub unsafe extern "C" fn orekit_rs_units(a: *const u8, a_len: usize, b: *const u8, b_len: usize, numerator: i32, denominator: i32, value: f64, how: Option<&mut Reading>) -> *mut Text {
+    let mut strict = Reading::strict();
+    let how = how.unwrap_or(&mut strict);
+    let mut read = |text, len| Unit::read(&String::from_utf8_lossy(unsafe { slice::from_raw_parts(text, len) }), how);
     let (a, b) = (read(a, a_len), read(b, b_len));
     let both = a.zip(b);
     let mut out = Lines::default();

@@ -54,7 +54,11 @@ public final class TimeFilesParity {
     static String asRead(LeapFormat format, String line) {
         Matcher m = (format == LeapFormat.AGI ? AGI : HISTORY).matcher(line);
         if (!m.matches()) return line;
-        if (format == LeapFormat.AGI) return line.trim().split("\\s+").length == 7 ? line : IntStream.rangeClosed(1, 7).mapToObj(m::group).collect(Collectors.joining(" "));
+        if (format == LeapFormat.AGI) {
+            // a drift that is too large for a number is none for Orekit
+            String drift = m.group(7).matches(".*[1-9].*[eE][+]?0*(19|[2-9]\\d|[1-9]\\d\\d+)") ? "0.0" : m.group(7);
+            return line.trim().split("\\s+").length == 7 && drift.equals(m.group(7)) ? line : IntStream.rangeClosed(1, 7).mapToObj(i -> i == 7 ? drift : m.group(i)).collect(Collectors.joining(" "));
+        }
         // some months have more days, but a line for those that Rust refuses counts as a difference only up to the 28th
         String last = m.group(4).trim().matches("0*([1-9]|1\\d|2[0-8])") ? m.group(4) : "1";
         return m.group(1) + day(m.group(2), m.group(3)) + m.group(3) + day(last, m.group(5)) + m.group(5);

@@ -46,7 +46,7 @@ public final class RustCcsds implements AutoCloseable {
         }
         public AbsoluteDate date(String key) {
             String v = of(key, "d");
-            return v == null ? null : new AbsoluteDate(new TimeOffset(Long.parseLong(v.split(" ")[0]), Long.parseLong(v.split(" ")[1])));
+            return v == null ? null : RustGnssFiles.date(Long.parseLong(v.split(" ")[0]), Long.parseLong(v.split(" ")[1]));
         }
         /** A text, or the name of a frame or centre. */
         public String text(String key) {
@@ -62,7 +62,7 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_ccsds_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ccsds_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_ccsds_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS));
@@ -96,7 +96,10 @@ public final class RustCcsds implements AutoCloseable {
      * Reads a message, which may have dates in UT1 or GMST if the context includes tides, as Orekit has them there.
      * @param mission date from which MET, MRT and SCLK and all dates that are numbers of seconds count, or null; OCM and ACM have their own one, and TDM and CDM none
      */
-    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission) throws IOException {
+    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission) throws IOException { this(context, kind, file, mu, mass, mission, null); }
+
+    /** The same, read as {@code how} says; strictly if it is {@code null}. */
+    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission, RustReading how) throws IOException {
         this.context = context;
         this.mission = mission;
         this.part = false;
@@ -104,7 +107,7 @@ public final class RustCcsds implements AutoCloseable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
             handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, date(arena, mission), arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
-                message, message.byteSize(), length);
+                message, message.byteSize(), length, RustReading.handle(how));
             if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != null) throw new IOException(error);
@@ -191,7 +194,7 @@ public final class RustCcsds implements AutoCloseable {
      * @param values as many numbers per row as the width says
      */
     public record Table(long rows, int width, MemorySegment epochs, MemorySegment kinds, MemorySegment values) {
-        public AbsoluteDate date(long row) { return new AbsoluteDate(new TimeOffset(epochs.getAtIndex(JAVA_LONG, 2 * row), epochs.getAtIndex(JAVA_LONG, 2 * row + 1))); }
+        public AbsoluteDate date(long row) { return RustGnssFiles.date(epochs.getAtIndex(JAVA_LONG, 2 * row), epochs.getAtIndex(JAVA_LONG, 2 * row + 1)); }
         public double value(long row, int column) { return values.getAtIndex(JAVA_DOUBLE, row * width + column); }
     }
 

@@ -22,6 +22,7 @@ impl Oem {
         out.start(&FORMAT, WIDTH, 1000 * (1 + self.metadata.len()) + 210 * points, &self.header)?;
         for (m, segment) in self.metadata.iter().zip(&self.file.segments) {
             out.mission_time(m.time_system)?;
+            if m.undated { return Err("state vector without EPOCH".into()); }
             out.enter("segment", "");
             write_metadata(out, m);
             out.enter("data", "");

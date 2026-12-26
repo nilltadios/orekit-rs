@@ -18,13 +18,16 @@ public final class RustFreeMotion {
      * {@code CR3BPForceModel}, {@code SingleBodyAbsoluteAttraction}, {@code SingleBodyRelativeAttraction}, {@code ThirdBodyAttraction} (and {@code ThirdBodyAttractionEpoch}) and
      * {@code InertialForces}. The order matches the Rust side.
      */
-    public enum Kind { RESTRICTED, ABSOLUTE, RELATIVE, THIRD, INERTIAL }
+    public enum Kind { RESTRICTED, ABSOLUTE, RELATIVE, THIRD, INERTIAL, INERTIAL_IN }
     /**
      * An acceleration.
      * @param value gravitational coefficient of the body, or the mass ratio for {@code RESTRICTED}
      * @param from the frame that {@code INERTIAL} refers to
      */
-    public record Pull(Kind kind, Center body, double value, BodyFrame from) {
+    public record Pull(Kind kind, Center body, double value, BodyFrame from, int inTree) {
+        public Pull(Kind kind, Center body, double value, BodyFrame from) { this(kind, body, value, from, 0); }
+        /** Inertial forces with respect to a frame in the tree of a {@link RustPlace}. */
+        public static Pull inertial(int inTree) { return new Pull(Kind.INERTIAL_IN, Center.EARTH, 0, GCRF, inTree); }
         public static Pull restricted(double massRatio) { return new Pull(Kind.RESTRICTED, Center.EARTH, massRatio, GCRF); }
         public static Pull of(Kind kind, Center body, double gm) { return new Pull(kind, body, gm, GCRF); }
         public static Pull inertial(BodyFrame from) { return new Pull(Kind.INERTIAL, Center.EARTH, 0, from); }
@@ -54,7 +57,7 @@ public final class RustFreeMotion {
             for (int i = 0; i < pulls.size(); i++) {
                 Pull p = pulls.get(i);
                 all.set(JAVA_INT, 80L * i, p.kind.ordinal());
-                all.set(JAVA_INT, 80L * i + 4, p.body.ordinal());
+                all.set(JAVA_INT, 80L * i + 4, p.kind == Kind.INERTIAL_IN ? p.inTree : p.body.ordinal());
                 all.set(JAVA_DOUBLE, 80L * i + 8, p.value);
                 MemorySegment.copy(p.from.write(arena), 0, all, 80L * i + 16, 64);
             }

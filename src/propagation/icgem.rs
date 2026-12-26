@@ -1,7 +1,11 @@
-//! Gravity field files in ICGEM format, versions 1.0 and 2.0, and in some others, with fully normalised coefficients.
+//! Gravity field files in ICGEM format, versions 1.0 and 2.0, and in some others. Coefficients without normalization get it, as from Orekit.
+//!
+//! Of several tables in a file in SHM format, Orekit gives only the last one, but with the reference date of the first and zero for drifts that only the ones before have. If coefficients may be missing,
+//! an empty file in SHA format gives a field of zeros without a radius. Such files are refused, or read like Orekit with [`GravityFile::read`]. All other files that Orekit reads are read, and coefficients that a file does not have can be zero, also as in Orekit.
 mod formats;
 pub use formats::GravityFormat;
 use super::Gravity;
+use crate::gnss::{header::as_java, Lines};
 use crate::math::fast::{sin_cos, TWO_PI};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
 
@@ -17,7 +21,7 @@ pub struct GravityFile {
     varying: Varying,
     /// Drifts per year by `index`, if they come from a table.
     drifts: Vec<[f64; 2]>,
-    /// Whether the coefficients are normalized, as they were in the file.
+    /// Whether the coefficients were normalized in the file.
     normalized: bool,
 }
 
@@ -131,6 +135,15 @@ impl Varying {
     }
 }
 
+/// An error if a coefficient is missing, unless they may be.
+fn complete(values: &mut [[f64; 2]], degree: usize, order: usize, missing: bool) -> Result<(), String> {
+    if missing { for cs in values.iter_mut().filter(|cs| cs[0].is_nan()) { *cs = [0.0; 2]; } }
+    for n in 2..=degree {
+        for m in 0..=n.min(order) { if values[index(n, m)][0].is_nan() { return Err(format!("coefficient {n}, {m} is missing")); } }
+    }
+    Ok(())
+}
+
 fn index(n: usize, m: usize) -> usize { n * (n + 1) / 2 + m }
 
 /// Degree and order.
@@ -147,7 +160,19 @@ fn wanted(n: i32, m: i32, degree: usize, order: usize) -> Option<(usize, usize)>
     (m <= n && n <= degree && m <= order).then_some((n, m))
 }
 
-fn number(s: &str) -> Option<f64> { s.replace(['D', 'd'], "E").parse().ok() }
+/// As Java reads it from the text in capitals, so that `NaN` is not a number.
+fn number(s: &str) -> Option<f64> {
+    if s.bytes().all(|b| b.is_ascii_digit() || b".+-eE".contains(&b)) { as_java(s) } else { as_java(&s.to_uppercase().replace('D', "E")) }
+}
+
+/// More than any file has: a damaged number must not take all memory.
+const LARGEST: usize = 20_000;
+
+/// Whether a file of so many bytes can have all coefficients (or need not), of which each takes a line.
+fn fits(degree: usize, order: usize, bytes: usize, missing: bool) -> bool {
+    let order = order.min(degree);
+    degree <= LARGEST && (missing || index(order + 1, 0) + (degree - order) * (order + 1) <= bytes / 8 + 3)
+}
 
 /// yyyymmdd (meaning noon) or yyyymmdd.hhmm, in terrestrial time.
 fn date(s: &str) -> Option<Epoch> {
@@ -155,22 +180,24 @@ fn date(s: &str) -> Option<Epoch> {
     let day = Date::new(int(0, 4)?, int(4, 6)?, int(6, 8)?)?;
     let (hour, minute) = if s.len() > 8 { (int(9, 11)?, int(11, 13)?) } else { (12, 0) };
     // 60 minutes occur, but nothing after the end of the day
-    if hour * 60 + minute > 24 * 60 { return None; }
+    if !(0..=24 * 60).contains(&(hour as i64 * 60 + minute as i64)) { return None; }
     Some(Scale::Tt.to_epoch(&DateTime { date: day, hour, minute, second: TimeOffset::ZERO }))
 }
 
 impl GravityFile {
     /// Reads coefficients up to `degree` and `order`, or as many as the file has.
-    pub fn parse(text: &[u8], degree: usize, order: usize) -> Result<Self, String> {
+    pub fn parse(text: &[u8], degree: usize, order: usize) -> Result<Self, String> { Self::parse_as(GravityFormat::Icgem, text, degree, order) }
+
+    /// Reads a file in ICGEM format with its coefficients as they are.
+    fn icgem(text: &str, degree: usize, order: usize, missing: bool) -> Result<Self, String> {
         let mut file = Self { mu: f64::NAN, radius: f64::NAN, degree, order, constant: Vec::new(), varying: Varying::default(), drifts: Vec::new(), normalized: true };
+        let wanted = (degree, order);
         let (mut version, mut sigmas, mut in_header, mut empty) = (1.0, None, true, true);
         let mut rates: Vec<f64> = Vec::new();
-        for (i, line) in text.split(|&b| b == b'\n').enumerate() {
-            // headers may hold names in any encoding
-            let line = String::from_utf8_lossy(line);
-            let tab = words(&line);
+        for (i, line) in Lines(text).enumerate() {
+            let tab = words(line.trim_matches(|c| c <= ' '));
             let Some(&key) = tab.first() else { continue };
-            let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header) } else {
+            let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, wanted, &|degree, order| fits(degree, order, text.len(), missing)) } else {
                 match key {
                     "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => { empty = false; file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut rates) }
                     _ => Some(()),
@@ -181,16 +208,12 @@ impl GravityFile {
         if in_header || empty || sigmas.is_none() || file.constant.is_empty() || file.mu.is_nan() || file.radius.is_nan() {
             return Err("not a complete ICGEM gravity field file".into());
         }
-        for n in 2..=file.degree {
-            for m in 0..=n.min(file.order) {
-                if file.constant[index(n, m)][0].is_nan() { return Err(format!("coefficient {n}, {m} is missing")); }
-            }
-        }
+        complete(&mut file.constant, file.degree, file.order, missing)?;
         file.varying = file.varying.finish();
         Ok(file)
     }
 
-    fn header(&mut self, tab: &[&str], version: &mut f64, sigmas: &mut Option<usize>, in_header: &mut bool) -> Option<()> {
+    fn header(&mut self, tab: &[&str], version: &mut f64, sigmas: &mut Option<usize>, in_header: &mut bool, wanted: (usize, usize), fits: &dyn Fn(usize, usize) -> bool) -> Option<()> {
         if tab[0] == "end_of_head" { *in_header = false; }
         let Some(&value) = tab.get(1) else { return Some(()) };
         match tab[0] {
@@ -201,15 +224,16 @@ impl GravityFile {
             }
             "product_type" if value != "gravity_field" => return None,
             "tide_system" if !matches!(value, "zero_tide" | "tide_free" | "unknown") => return None,
-            "norm" if value != "fully_normalized" => return None,
+            "norm" => self.normalized = match value { "fully_normalized" => true, "unnormalized" => false, _ => return None },
             "radius" => self.radius = number(value)?,
             "max_degree" => {
-                self.degree = self.degree.min(value.parse::<i32>().ok()?.try_into().ok()?);
-                self.order = self.order.min(self.degree);
+                self.degree = wanted.0.min(value.parse::<i32>().ok()?.try_into().ok()?);
+                self.order = wanted.1.min(self.degree);
+                if !fits(self.degree, self.order) { return None; }
                 self.constant = vec![[f64::NAN; 2]; index(self.degree + 1, 0)];
             }
-            "errors" => *sigmas = Some(match value.to_lowercase().as_str() {
-                "no" => 0, "calibrated" | "formal" => 2, "calibrated_and_formal" => 4, _ => return None,
+            "errors" => *sigmas = Some(match value.to_uppercase().as_str() {
+                "NO" => 0, "CALIBRATED" | "FORMAL" => 2, "CALIBRATED_AND_FORMAL" => 4, _ => return None,
             }),
             k if k.ends_with("gravity_constant") => self.mu = number(value)?,
             _ => {}
@@ -299,8 +323,9 @@ impl GravityFile {
                     }
                 }
             }
-            // one without a value at this date has its constant part, which is mostly zero
-            put(n, m, std::array::from_fn(|k| self.constant[index(n, m)][k] + cs[k]));
+            // one without a value at this date has its constant part, which is mostly zero; the sum with a zero would lose the sign of another one
+            let constant = self.constant[index(n, m)];
+            put(n, m, if self.drifts.is_empty() { std::array::from_fn(|k| constant[k] + cs[k]) } else if container[index(n, m)].is_some() { cs } else { constant });
         }
         Ok(())
     }
@@ -311,11 +336,18 @@ impl GravityFile {
     /// Whether there are coefficients that change with time.
     pub fn is_varying(&self) -> bool { self.varying.spans.is_some() }
 
-    /// The field without normalization, as `GravityFields.getUnnormalizedProvider` gives it for this file. An error if the file has none, or if the degree is too high.
-    pub fn plain(mut self) -> Result<Self, String> {
+    /// The field without normalization, as `GravityFields.getUnnormalizedProvider` gives it for this file. An error if the degree is too high, or if the file has none: then the
+    /// coefficients have changed already, and [`Self::read_plain`] gives those of the file.
+    pub fn plain(self) -> Result<Self, String> {
         if !self.normalized { return Err("the coefficients of this file are not normalized".into()); }
+        self.scaled(|x, f| x * f)
+    }
+
+    /// The field with coefficients that a function made of one and of a factor multiplies.
+    fn scaled(mut self, scale: impl Fn(f64, f64) -> f64) -> Result<Self, String> {
         let factors = super::normalization::factors(self.degree, self.order).ok_or("coefficients of such a degree need normalization")?;
-        let of = |i: usize| { let (n, m) = place(i); factors[n].get(m).copied().unwrap_or(1.0) };
+        let factor = |i: usize| { let (n, m) = place(i); factors[n].get(m).copied().unwrap_or(1.0) };
+        let of = |i: usize| scale(1.0, factor(i));
         for (i, cs) in self.constant.iter_mut().enumerate() { let f = of(i); *cs = cs.map(|x| x * f); }
         let Varying { containers, parts, .. } = &mut self.varying;
         // each part belongs to one coefficient, though several containers may have it
@@ -326,9 +358,8 @@ impl GravityFile {
             let waves = part.cos.iter_mut().chain(&mut part.sin).map(|w| &mut w.cs);
             for cs in [&mut part.base, &mut part.trend].into_iter().chain(waves) { *cs = cs.map(|x| f * x); }
             // Orekit puts the year and the factor together first
-            if let Some(drift) = self.drifts.get(i) { part.trend = drift.map(|d| d * (1.0 / JULIAN_YEAR * f)); }
+            if let Some(drift) = self.drifts.get(i) { let f = scale(1.0 / JULIAN_YEAR, factor(i)); part.trend = drift.map(|d| d * f); }
         }
-        self.normalized = false;
         Ok(self)
     }
 

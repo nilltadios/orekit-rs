@@ -29,7 +29,7 @@ public final class RustEphemerisFile implements AutoCloseable {
     public record Segment(long[] start, long[] stop, int points, long samples, int derivatives, int covariances, String frame) { }
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_ephemeris_file_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle IIRV = Native.bind("orekit_rs_iirv_new",
         FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ephemeris_file_free", FunctionDescriptor.ofVoid(ADDRESS));
@@ -61,13 +61,16 @@ public final class RustEphemerisFile implements AutoCloseable {
     public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting) throws IOException { this(context, format, file, setting, null); }
 
     /** Reads a file; the dates of an OEM may count from that of a mission, see RustCcsds. */
-    public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting, AbsoluteDate mission) throws IOException {
-        this(context, read(context, format, file, setting, mission), mission);
+    public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting, AbsoluteDate mission) throws IOException { this(context, format, file, setting, mission, null); }
+
+    /** The same, read as {@code how} says; strictly if it is {@code null}. Only an OEM knows both ways: the others are read like Orekit in any case. */
+    public RustEphemerisFile(RustContext context, Format format, byte[] file, int setting, AbsoluteDate mission, RustReading how) throws IOException {
+        this(context, read(context, format, file, setting, mission, how), mission);
     }
 
-    private static MemorySegment read(RustContext context, Format format, byte[] file, int setting, AbsoluteDate mission) throws IOException {
+    private static MemorySegment read(RustContext context, Format format, byte[] file, int setting, AbsoluteDate mission, RustReading how) throws IOException {
         return made((arena, message, length) -> (MemorySegment) NEW.invokeExact(context.handle, format.ordinal(), setting, RustCcsds.date(arena, mission), arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
-            message, message.byteSize(), length));
+            message, message.byteSize(), length, RustReading.handle(how)));
     }
 
     private interface Maker { MemorySegment make(Arena arena, MemorySegment message, MemorySegment length) throws Throwable; }

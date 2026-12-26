@@ -78,6 +78,7 @@ public final class FreeMotionParity {
             case RELATIVE -> new SingleBodyRelativeAttraction(BodyFramesParity.body(p.body()));
             case THIRD -> new ThirdBodyAttractionEpoch(BodyFramesParity.body(p.body()));
             case INERTIAL -> new InertialForces(BodyFramesParity.frame(p.from()));
+            case INERTIAL_IN -> throw new IllegalArgumentException("a frame of a tree");
         };
     }
 

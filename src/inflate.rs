@@ -27,17 +27,25 @@ fn checksum(bytes: &[u8]) -> u32 { !bytes.iter().fold(!0, |c, b| CHECKSUMS[(c as
 
 /// The content of a file made by `gzip`, of all parts if there are several. What follows the last part and is not a part is left out.
 pub fn gunzip(file: &[u8]) -> Outcome<Vec<u8>> {
-    let (mut out, mut rest) = (Vec::with_capacity(4 * file.len()), after_header(file).ok_or("this file was not made by gzip")?);
+    let mut out = Vec::with_capacity(4 * file.len());
+    gunzip_into(file, &mut out).map(|()| out).map_err(|(why, _)| why)
+}
+
+/// The same; after an error `out` has what Java hands over of a damaged file. The error says also whether all of the content is there and only the check after it fails.
+pub(crate) fn gunzip_into(file: &[u8], out: &mut Vec<u8>) -> Result<(), (String, bool)> {
+    let mut rest = after_header(file).ok_or(("this file was not made by gzip".to_string(), false))?;
     loop {
         let start = out.len();
-        rest = inflate(rest, &mut out)?;
-        let (end, next) = rest.split_first_chunk::<8>().ok_or(EARLY)?;
-        if number(&end[..4]) != checksum(&out[start..]) || number(&end[4..]) != (out.len() - start) as u32 { return Err(DAMAGED.into()); }
-        let Some(next) = after_header(next) else { return Ok(out) };
+        rest = inflate(rest, out).map_err(|why| (why, false))?;
+        let (end, next) = rest.split_first_chunk::<8>().ok_or((EARLY.to_string(), true))?;
+        if number(&end[..4]) != checksum(&out[start..]) || number(&end[4..]) != (out.len() - start) as u32 { return Err((DAMAGED.into(), true)); }
+        let Some(next) = after_header(next) else { return Ok(()) };
         rest = next;
     }
 }
 
+/// Bytes that Java's classes for compressed files take at once.
+const TAKEN: usize = 512;
 const EARLY: &str = "unexpected end of the file";
 const DAMAGED: &str = "this file is damaged";
 
@@ -59,18 +67,30 @@ fn after_header(file: &[u8]) -> Option<&[u8]> {
 }
 
 /// A file or folder in a ZIP archive.
-pub struct Entry { pub name: String, pub content: Vec<u8> }
+pub struct Entry {
+    pub name: String,
+    pub content: Vec<u8>,
+    /// Why there is no more of the content, and nothing after it. The content is what Java hands over then.
+    pub damage: Option<String>,
+    /// Whether the archive has another size of an uncompressed file than that of its content, which Java does not use; `damage` if not read like Java.
+    pub two_sizes: bool,
+}
 
 /// The files and folders in a ZIP archive, in their order there.
-pub struct Archive<'a> { rest: &'a [u8] }
+pub struct Archive<'a> { rest: &'a [u8], like_java: bool }
 
 impl<'a> Archive<'a> {
-    pub fn new(file: &'a [u8]) -> Self { Self { rest: file } }
+    pub fn new(file: &'a [u8]) -> Self { Self { rest: file, like_java: false } }
+
+    /// The same archive, with a wrong size that Java does not use.
+    pub fn like_java(file: &'a [u8]) -> Self { Self { rest: file, like_java: true } }
 
     fn entry(&mut self) -> Outcome<Option<Entry>> {
         let Some((head, rest)) = self.rest.split_first_chunk::<30>().filter(|h| h.0.starts_with(b"PK\x03\x04")) else { return Ok(None) };
         let [flags, method, name, extra] = [6, 8, 26, 28].map(|at| number(&head[at..at + 2]) as usize);
-        let [sum, packed, size] = [14, 18, 22].map(|at| number(&head[at..at + 4]));
+        let [sum, mut packed, size] = [14, 18, 22].map(|at| number(&head[at..at + 4]));
+        let two_sizes = self.like_java && method == 0 && flags & 8 == 0 && packed != size;
+        if two_sizes { packed = size; }
         let (name, rest) = rest.split_at_checked(name).ok_or(EARLY)?;
         let (name, rest) = (std::str::from_utf8(name).map_err(|_| DAMAGED)?.to_string(), rest.get(extra..).ok_or(EARLY)?);
         let sizes_follow = flags & 8 != 0;
@@ -78,10 +98,11 @@ impl<'a> Archive<'a> {
         let mut content = Vec::new();
         let after = match method {
             0 if sizes_follow || packed == u32::MAX => return Err(format!("the size of {name} is not known")),
-            0 => { let (all, after) = rest.split_at_checked(packed as usize).ok_or(EARLY)?; content.extend(all); after }
-            8 => inflate(rest, &mut content)?,
+            0 => { let n = rest.len().min(packed as usize); content.extend(&rest[..n]); if n < packed as usize { Err(EARLY.into()) } else { Ok(&rest[n..]) } }
+            8 => inflate(rest, &mut content),
             _ => return Err(format!("{name} is compressed in an unknown way")),
         };
+        let after = match after { Ok(after) => after, Err(why) => { self.rest = &[]; return Ok(Some(Entry { name, content, damage: Some(why), two_sizes })); } };
         let used = (rest.len() - after.len()) as u32;
         let (correct, after) = if !sizes_follow { (sum == checksum(&content) && (packed == used || packed == u32::MAX) && (size == content.len() as u32 || size == u32::MAX), after) } else {
             let after = after.strip_prefix(b"PK\x07\x08").unwrap_or(after);
@@ -90,9 +111,10 @@ impl<'a> Archive<'a> {
             let n = if fits(4) { 4 } else { 8 };
             (fits(n) && number(&after[..4]) == checksum(&content), after.get(4 + 2 * n..).unwrap_or_default())
         };
-        if !correct { return Err(format!("{name} is damaged")); }
-        self.rest = after;
-        Ok(Some(Entry { name, content }))
+        // the last bytes are taken with the check
+        if !correct && method == 0 { content.truncate(content.len().saturating_sub(1) / TAKEN * TAKEN); }
+        self.rest = if correct { after } else { &[] };
+        Ok(Some(Entry { name, content, damage: (!correct).then(|| DAMAGED.into()), two_sizes }))
     }
 }
 
@@ -103,9 +125,20 @@ impl Iterator for Archive<'_> {
     fn next(&mut self) -> Option<Outcome<Entry>> { self.entry().inspect_err(|_| self.rest = &[]).transpose() }
 }
 
-/// Appends the content of a compressed stream (RFC 1951), and gives what follows it.
+/// Appends the content of a compressed stream (RFC 1951), and gives what follows it. After an error, `out` has what Java hands over: at damage, only the content from before the
+/// bytes that are taken with it.
 fn inflate<'a>(bytes: &'a [u8], out: &mut Vec<u8>) -> Outcome<&'a [u8]> {
-    let (mut bits, start) = (Bits { bytes, at: 0, held: 0, count: 0 }, out.len());
+    let (mut bits, start) = (Bits::new(bytes), out.len());
+    let end = blocks(&mut bits, out, start);
+    if end.as_ref().is_err_and(|why| why != EARLY) {
+        out.truncate(start);
+        // ends early
+        _ = blocks(&mut Bits::new(&bytes[..(bytes.len() - bits.rest().len()) / TAKEN * TAKEN]), out, start);
+    }
+    end.map(|()| bits.rest())
+}
+
+fn blocks(bits: &mut Bits, out: &mut Vec<u8>, start: usize) -> Outcome {
     loop {
         let last = bits.take(1)? == 1;
         match bits.take(2)? {
@@ -115,12 +148,13 @@ fn inflate<'a>(bytes: &'a [u8], out: &mut Vec<u8>) -> Outcome<&'a [u8]> {
                 let (n, inverse) = (bits.take(16)?, bits.take(16)?);
                 if n != !inverse & 0xFFFF { return Err(DAMAGED.into()); }
                 let rest = bits.rest();
-                out.extend(rest.get(..n as usize).ok_or(EARLY)?);
-                bits = Bits { bytes: &rest[n as usize..], at: 0, held: 0, count: 0 };
+                let n = n as usize;
+                out.extend(&rest[..n.min(rest.len())]);
+                *bits = Bits::new(rest.get(n..).ok_or(EARLY)?);
             }
             1 => {
                 let lengths: Vec<u8> = (0..288).map(|i| match i { ..144 => 8, 144..256 => 9, 256..280 => 7, _ => 8 }).collect();
-                copy(&mut bits, &Codes::new(&lengths)?, &Codes::new(&[5; 32])?, out, start)?;
+                copy(bits, &Codes::new(&lengths)?, &Codes::new(&[5; 32])?, out, start)?;
             }
             2 => {
                 let [literals, distances, n] = [(5, 257), (5, 1), (4, 4)].map(|(width, least)| bits.take(width).map(|v| v as usize + least));
@@ -128,14 +162,14 @@ fn inflate<'a>(bytes: &'a [u8], out: &mut Vec<u8>) -> Outcome<&'a [u8]> {
                 if literals > 286 || distances > 30 { return Err(DAMAGED.into()); }
                 let mut lengths = [0; 19];
                 for &place in &PLACES[..n?] { lengths[place] = bits.take(3)? as u8; }
-                let lengths = lengths_of_codes(&mut bits, &Codes::new(&lengths)?, literals + distances)?;
+                let lengths = lengths_of_codes(bits, &Codes::new(&lengths)?, literals + distances)?;
                 // without an end
                 if lengths[256] == 0 { return Err(DAMAGED.into()); }
-                copy(&mut bits, &Codes::new(&lengths[..literals])?, &Codes::new(&lengths[literals..])?, out, start)?;
+                copy(bits, &Codes::new(&lengths[..literals])?, &Codes::new(&lengths[literals..])?, out, start)?;
             }
             _ => return Err(DAMAGED.into()),
         }
-        if last { return Ok(bits.rest()); }
+        if last { return Ok(()); }
     }
 }
 
@@ -172,6 +206,8 @@ fn copy(bits: &mut Bits, literals: &Codes, distances: &Codes, out: &mut Vec<u8>,
 struct Bits<'a> { bytes: &'a [u8], at: usize, held: u64, count: u32 }
 
 impl<'a> Bits<'a> {
+    fn new(bytes: &'a [u8]) -> Self { Self { bytes, at: 0, held: 0, count: 0 } }
+
     /// The next bits, with zeros after the end.
     fn peek(&mut self) -> u64 {
         while self.count <= 56 && let Some(&b) = self.bytes.get(self.at) {

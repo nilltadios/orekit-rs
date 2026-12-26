@@ -9,7 +9,7 @@ import static java.lang.foreign.ValueLayout.*;
 
 /** Solar and geomagnetic activity from a CSSI space weather file; also air density and geodetic coordinates in Rust. */
 public final class RustWeather implements AutoCloseable {
-    private static final MethodHandle NEW = Native.bind("orekit_rs_weather_new", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle NEW = Native.bind("orekit_rs_weather_new", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_weather_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle DENSITY = Native.bind("orekit_rs_density", FunctionDescriptor.of(JAVA_INT,
         ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
@@ -17,10 +17,12 @@ public final class RustWeather implements AutoCloseable {
         FunctionDescriptor.ofVoid(JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
     final MemorySegment handle;
 
-    public RustWeather(RustContext context, Path file) throws IOException {
-        byte[] text = Files.readAllBytes(file);
+    public RustWeather(RustContext context, Path file) throws IOException { this(context, Files.readAllBytes(file), file.toString(), null); }
+
+    /** A file read strictly, or as {@code how} says. */
+    RustWeather(RustContext context, byte[] text, String file, RustReading how) throws IOException {
         try (Arena arena = Arena.ofConfined()) {
-            handle = (MemorySegment) NEW.invokeExact(context.handle, arena.allocateFrom(JAVA_BYTE, text), (long) text.length);
+            handle = (MemorySegment) NEW.invokeExact(context.handle, arena.allocateFrom(JAVA_BYTE, text), (long) text.length, RustReading.handle(how));
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (handle.address() == 0) throw new IOException("cannot parse " + file);
     }
