@@ -4867,7 +4867,7 @@ public final class UpstreamFindings {
     }
 
     static void fieldRelativeManeuver() {
-        // NEW-9: FieldCWNaturalCircumnavigation skips the inclination rotation when inclination.getReal() == 0.0,
+        // NEW-11: FieldCWNaturalCircumnavigation skips the inclination rotation when inclination.getReal() == 0.0,
         // dropping d(velocity)/d(inclination) instead of returning +deltaV along W-bar.
         Frame gcrf = FramesFactory.getGCRF();
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -4886,7 +4886,7 @@ public final class UpstreamFindings {
         double dPlus = new org.orekit.control.relative.natural.FieldCWNaturalCircumnavigation<>(
             target, t0, dist, Gradient.variable(1, 0, 1e-6)).getChaserRelativePVCoordinates(LOFType.QSW)
             .getVelocity().getZ().getPartialDerivative(0);
-        System.out.printf("NEW-9 FieldCWNaturalCircumnavigation d(vz)/di (QSW, dist=500 m, a=7000 km): at i=-1e-6 -> %.9e, at i=0 -> %.9e, at i=+1e-6 -> %.9e%n",
+        System.out.printf("NEW-11 FieldCWNaturalCircumnavigation d(vz)/di (QSW, dist=500 m, a=7000 km): at i=-1e-6 -> %.9e, at i=0 -> %.9e, at i=+1e-6 -> %.9e%n",
             dMinus, dZero, dPlus);
     }
 

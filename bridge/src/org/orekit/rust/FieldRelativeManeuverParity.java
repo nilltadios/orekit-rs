@@ -371,6 +371,13 @@ public final class FieldRelativeManeuverParity {
                 fillNumber(x, payloadOff + 6, size, raan, 1e-4, false);
                 fillNumber(x, payloadOff + 7, size, dur, 0.5, false);
                 fillNumber(x, payloadOff + 8, size, startAng, 1e-4, false);
+                switch (caseIdx) { // not numbers, or not finite
+                    case 24 -> x[(payloadOff + 4) * size] = Double.NaN;
+                    case 28 -> x[(payloadOff + 6) * size + size - 1] = Double.POSITIVE_INFINITY;
+                    case 32 -> x[(payloadOff + 7) * size + size - 1] = Double.NaN;
+                    case 36 -> x[(payloadOff + 5) * size + size - 1] = Double.NaN;
+                    default -> { }
+                }
                 return new int[] {0, 2, pts, revs, retro};
             }
             case 1 -> { // FieldLinearMotion
@@ -429,6 +436,7 @@ public final class FieldRelativeManeuverParity {
                 fillNumber(x, payloadOff + 2, size, man, 0.5, false);
                 fillNumber(x, payloadOff + 3, size, caseIdx % 2 == 0 ? signedZero() : 0.0, 1e-2, caseIdx % 2 == 0);
                 fillNumber(x, payloadOff + 4, size, tol, 0.0, true);
+                if (caseIdx == 26) x[(payloadOff + 1) * size + size - 1] = Double.NaN;
                 return new int[] {2, 2, nOrb, maxIt, 0};
             }
             default -> { // FieldCustomMotion
@@ -567,6 +575,13 @@ public final class FieldRelativeManeuverParity {
             KeplerianOrbit k0 = new KeplerianOrbit(a, e, inc, pa, raan, nu, PositionAngleType.TRUE, GCRF, d0, mu);
             KeplerianOrbit km = (KeplerianOrbit) k0.shiftedBy(manDt);
             KeplerianOrbit ka = (KeplerianOrbit) k0.shiftedBy(afterDt);
+            boolean stateCirc = exactCirc;
+            if (i % 5 == 2 && !hyper) { // a state that is not on the orbit given for the target
+                km = new KeplerianOrbit(km.getA() * 1.0001, km.getE() * 0.999, inc, pa, raan, km.getTrueAnomaly() + 0.01, PositionAngleType.TRUE, GCRF, dm, mu);
+            } else if (i % 21 == 7) { // an ellipse on the far side, whose anomaly the hyperbola of the target does not have
+                km = new KeplerianOrbit(1e7, 0.1, inc, pa, raan, 3.0, PositionAngleType.TRUE, GCRF, dm, mu);
+                stateCirc = false;
+            }
 
             int tSet = hyper ? (i % 2) : (i % 4);
             int mSet = hyper ? ((i + 1) % 2) : ((i + 1) % 4);
@@ -587,11 +602,12 @@ public final class FieldRelativeManeuverParity {
                 chV = tpv.getVelocity().add(chV);
             }
             packStamped(x, base + 14, kind.size, chP, chV, Vector3D.ZERO, i % 3 == 0, false);
-            packOrbit(x, base + 24, kind.size, mWay, mSet, mAng, km.getA(), km.getE(), inc, pa, raan, km.getTrueAnomaly(), mu, false, i % 2 == 1, exactCirc);
+            packOrbit(x, base + 24, kind.size, mWay, mSet, mAng, km.getA(), km.getE(), inc, pa, raan, km.getTrueAnomaly(), mu, false, i % 2 == 1, stateCirc);
             for (int k = 0; k < 3; k++) {
                 double dv = (i % 8 == 0) ? signedZero() : c.uniform(-10.0, 10.0);
                 fillNumber(x, base + 38 + k, kind.size, dv, 0.05, i % 8 == 0 && k == 0);
             }
+            if (i % 40 == 33) x[(base + 38) * kind.size + kind.size - 1] = Double.NaN;
             fillNumber(x, base + 41, kind.size, initDt == 0.0 ? signedZero() : 0.0, 1e-2, initDt == 0.0);
             packOrbit(x, base + 42, kind.size, aWay, aSet, aAng, ka.getA(), ka.getE(), inc, pa, raan, ka.getTrueAnomaly(), mu, false, i % 3 == 1, exactCirc);
 
@@ -1087,8 +1103,10 @@ public final class FieldRelativeManeuverParity {
             if (natKind == 1 && i < 20) {
                 // Force coverage of all 4 quadrants and exact boundaries for CoElliptic
                 inc = c.uniform(0.2, 2.5);
+                pa = 0;
             }
             AbsoluteDate td = new AbsoluteDate(2024, 1 + (i % 12), 1 + (i % 27), i % 24, (i * 9) % 60, c.uniform(0, 59), TimeScalesFactory.getUTC());
+            if (i == 37 || i == 39) inc = 0; // along the equator, with and without a distance across
             AbsoluteDate sd = (i % 4 == 0) ? td : td.shiftedBy(c.uniform(-3000, 3000));
             absDates[i] = new AbsoluteDate[] {td, sd};
             for (int k = 0; k < NAT_DATES; k++) {
@@ -1107,7 +1125,7 @@ public final class FieldRelativeManeuverParity {
 
             if (natKind == 0) {
                 double dist = (i == 0 || i == 2) ? signedZero() : c.uniform(-5000, 5000);
-                // i == 4, 6 explicitly test inclination == +0.0 and -0.0 WITH non-zero derivatives (NEW-9!)
+                // i == 4, 6 explicitly test inclination == +0.0 and -0.0 WITH non-zero derivatives (NEW-11!)
                 double incl = switch (i) {
                     case 4 -> 0.0;
                     case 6 -> -0.0;
@@ -1118,6 +1136,7 @@ public final class FieldRelativeManeuverParity {
                 fillNumber(x, base + 14, kind.size, (i % 4 == 0) ? signedZero() : 0.0, 1e-2, i % 4 == 0);
                 fillNumber(x, base + 15, kind.size, dist, 1.0, false);
                 fillNumber(x, base + 16, kind.size, incl, 1e-3, i % 12 == 0); // non-zero derivs on i=4,6!
+                if (i == 22 || i == 26) x[(base + 16) * kind.size + (i == 22 ? 0 : kind.size - 1)] = Double.NaN;
                 fillNumber(x, base + 17, kind.size, 0.0, 0.0, true);
                 fillNumber(x, base + 18, kind.size, 0.0, 0.0, true);
                 fillNumber(x, base + 19, kind.size, 0.0, 0.0, true);
@@ -1133,6 +1152,7 @@ public final class FieldRelativeManeuverParity {
                 fillNumber(x, base + 16, kind.size, along, 1.0, false);
                 fillNumber(x, base + 17, kind.size, drift, 1.0, false);
                 fillNumber(x, base + 18, kind.size, phase, 1e-4, false);
+                if (i == 23 || i == 27) x[(base + 18) * kind.size + (i == 23 ? 0 : kind.size - 1)] = Double.NaN;
                 fillNumber(x, base + 19, kind.size, 0.0, 0.0, true);
             }
 

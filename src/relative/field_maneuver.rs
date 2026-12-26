@@ -540,7 +540,7 @@ impl<T: Scalar> FieldNaturalCircumnavigation<T> {
 
     /// Clohessy-Wiltshire natural circumnavigation (`FieldCWNaturalCircumnavigation`).
     ///
-    /// Copies Orekit's `if (inclination.getReal() != 0.0)` guard (see `NEW-9` in
+    /// Copies Orekit's `if (inclination.getReal() != 0.0)` guard (see `NEW-11` in
     /// `docs/UPSTREAM-FINDINGS.md`), which skips the inclination rotation and drops
     /// `d(velocity)/d(inclination)` when `inclination` has real value 0.
     pub fn cw(
@@ -818,7 +818,7 @@ mod tests {
         assert!((imp[0].v_exhaust.v - 300.0 * G0_STANDARD_GRAVITY).abs() < 1e-12);
         assert!((imp[0].v_exhaust.d[0] - G0_STANDARD_GRAVITY).abs() < 1e-12);
 
-        // Natural circumnavigation NEW-9 behavior: inclination = 0 with d/di = 1 drops derivative
+        // Natural circumnavigation NEW-11 behavior: inclination = 0 with d/di = 1 drops derivative
         let nat_zero = FieldNaturalCircumnavigation::cw(target.clone(), t0.into(), G::from(500.0), G::variable(1, 0.0)).unwrap();
         let nat_eps = FieldNaturalCircumnavigation::cw(target.clone(), t0.into(), G::from(500.0), G::variable(1, 1e-9)).unwrap();
         let pv_zero = nat_zero.chaser_relative_pv(CW_LOF).unwrap();
