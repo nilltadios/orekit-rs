@@ -33,7 +33,7 @@ pub struct Shot { pub converged: bool, pub iterations: u32, pub start: State, pu
 impl Shooting {
     /// Starts from the adjoint variables in `state`. The path that is found is optimal if that of the mass is 0 at the end, or if it has none.
     pub fn solve(&self, dynamics: &Dynamics, start: Epoch, state: &State, steps: &Steps<7>) -> Result<Shot, Failure> {
-        self.run(dynamics, start, state, steps, &mut |p, v| self.reached(p, v))
+        self.run(dynamics, start, state, steps, &|p, v| self.reached(p, v))
     }
 
     /// Initial and wanted coordinates are both in the propagation frame.
@@ -44,10 +44,10 @@ impl Shooting {
     /// Supply the Cartesian boundary check on the actual position and velocity. The terminal mass adjoint is tested separately.
     pub fn solve_checking(&self, equations: &Equations, start: Epoch, state: &State, steps: &Steps<7>,
         check: impl Fn(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
-        self.run(equations, start, state, steps, &mut |p, v| check(p, v))
+        self.run(equations, start, state, steps, &check)
     }
 
-    fn run(&self, dynamics: &impl Model, start: Epoch, state: &State, steps: &Steps<7>, check: &mut dyn FnMut(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
+    fn run(&self, dynamics: &impl Model, start: Epoch, state: &State, steps: &Steps<7>, check: &dyn Fn(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
         let mut state = *state;
         if dynamics.engine().with_mass() { return self.search::<7, 8>(dynamics, start, state, steps, check); }
         state[13] = 0.0;
@@ -56,8 +56,8 @@ impl Shooting {
 
     /// `N` is the number of adjoint variables, `M` one more.
     fn search<const N: usize, const M: usize>(&self, dynamics: &impl Model, start: Epoch, state: State, steps: &Steps<7>,
-        check: &mut dyn FnMut(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
-        let mut fly = |state: State, iterations| {
+        check: &dyn Fn(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
+        let fly = |state: State, iterations| {
             let path = dynamics.path(start, &state, self.date, steps, &[], |_, _| {})?;
             let y = path.last;
             let converged = check(Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]))

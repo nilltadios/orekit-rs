@@ -179,7 +179,12 @@ impl Model for Equations<'_> {
     fn engine(&self) -> &Dynamics<'_> { &self.engine }
     fn method(&self) -> Method { self.method }
     fn check_frame(&self) -> Result<(), Failure> {
-        if !self.tree.is_inertial(self.frame) && !self.terms.iter().any(|t| matches!(t, Term::Inertial(_))) {
+        if self.tree.is_inertial(self.frame) { return Ok(()); }
+        // The fixed step builders construct a CartesianOrbit even from absolute coordinates (NEW-1).
+        if matches!(self.method, Method::Midpoint | Method::ClassicalRungeKutta | Method::Luther) {
+            return Err(Failure::Frame("fixed step builder requires an inertial frame"));
+        }
+        if !self.terms.iter().any(|t| matches!(t, Term::Inertial(_))) {
             return Err(Failure::Frame("missing inertial forces"));
         }
         Ok(())
@@ -247,6 +252,7 @@ impl Model for Equations<'_> {
 mod tests {
     use super::*;
     use crate::time::Utc;
+    use crate::control::Shooting;
 
     fn tree() -> Tree<'static> {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();
@@ -254,6 +260,67 @@ mod tests {
     }
 
     const STATE: State = [1., 2., 3., 4., 5., 6., 100., 1., 2., 3., 2., 3., 4., 0.];
+
+    const STEPS: Steps<7> = Steps { min: 1e-5, max: 1., absolute: [1e-8; 7], relative: [1e-10; 7] };
+
+    fn target(date: Epoch) -> Shooting {
+        Shooting { date, position: Vector3::new(11., 14., 17.), velocity: Vector3::new(6., 7., 8.),
+            tolerances: [1e-9, 1e-9, 1e-9], max_iterations: 6, scales: [1.; 7], miss_scales: [1.; 2], factor: 1., singular: 1e-12 }
+    }
+
+    #[test]
+    fn shooting_in_empty_space_with_each_method() {
+        let tree = tree();
+        let start = Epoch::J2000;
+        let mut initial = STATE;
+        initial[7..].fill(0.);
+        let mut target = target(start.shifted(2.));
+        for method in [Method::Midpoint, Method::ClassicalRungeKutta, Method::Luther, Method::DormandPrince54, Method::DormandPrince853] {
+            let motion = Equations::new(&tree, Tree::GCRF, &[], Cost::EnergyWithoutMass, 0.).unwrap().with_method(method);
+            target.max_iterations = 2;
+            let shot = target.solve_in(&motion, start, &initial, &STEPS).unwrap();
+            assert!(!shot.converged && shot.iterations == 1);
+            assert_eq!(shot.start, initial);
+            target.max_iterations = 3;
+            let shot = target.solve_in(&motion, start, &initial, &STEPS).unwrap();
+            assert!(shot.converged && shot.iterations == 2, "{method:?} {shot:?}");
+            for x in &shot.start[10..13] { assert!((x - 1.).abs() < 1e-10); }
+            let accepted = target.solve_checking(&motion, start, &initial, &STEPS, |p, _| p.x < 10.).unwrap();
+            assert!(accepted.converged && accepted.iterations == 0);
+        }
+    }
+
+    #[test]
+    fn boundary_and_mass_tests_are_strict() {
+        let tree = tree();
+        let start = Epoch::J2000;
+        let motion = Equations::new(&tree, Tree::GCRF, &[], Cost::Energy, 0.01).unwrap();
+        let mut target = target(start);
+        target.max_iterations = 0;
+        target.tolerances = [-1., -1., -1.];
+        target.position = Vector3::new(1., 2., 3.);
+        target.velocity = Vector3::new(4., 5., 6.);
+        let reached = |target: &Shooting, y: State| target.solve_in(&motion, start, &y, &STEPS).unwrap().converged;
+        assert!(reached(&target, STATE));
+        for i in [0, 4, 13] {
+            let mut y = STATE;
+            y[i] -= 1.;
+            assert!(!reached(&target, y));
+        }
+    }
+
+    #[test]
+    fn a_turning_frame_needs_inertial_forces_and_an_adaptive_builder() {
+        let mut tree = tree();
+        let frame = tree.fixed(Tree::GCRF, FullTransform::IDENTITY, "turning", false);
+        let start = Epoch::J2000;
+        let run = |method, terms: &[Term]| Equations::new(&tree, frame, terms, Cost::EnergyWithoutMass, 0.).unwrap()
+            .with_method(method).propagate(start, &STATE, start.shifted(-1.), &STEPS, &[], |_, _| {});
+        assert!(matches!(run(Method::DormandPrince54, &[]), Err(Failure::Frame(_))));
+        let forces = [Term::Inertial(Tree::GCRF)];
+        assert!(matches!(run(Method::Luther, &forces), Err(Failure::Frame(_))));
+        assert!(run(Method::DormandPrince54, &forces).is_ok());
+    }
 
     #[test]
     fn a_turn_changes_both_sets_of_adjoint_variables() {

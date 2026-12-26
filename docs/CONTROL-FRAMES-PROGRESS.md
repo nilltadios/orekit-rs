@@ -19,3 +19,7 @@ Still open is single shooting in other frames, including the other integrators a
 
 After the push of 0b7793c, fetched and merged main at 223e8db. It has OtherFramesParity and propagation in turning frames. The merge passed cargo check.
 The first implementation of step 2 builds the Rust library. It shares the Newton search, includes all five integration methods, handles absolute boundaries in different frames and accepts a Cartesian check in Rust. The internal gradient replay is for the Newton correction only. The first Java comparisons are in progress. Verification, deliberate errors and documentation remain open.
+
+The initial comparison found fixed-step builder refusals (NEW-1) and missing switch detectors in the standalone Java path comparison. The comparison now installs the same detectors as the Java search. The Rust side reproduces the refusal. The Java-only reproduction confirmed all five builders.
+After those changes, all five methods agreed on 640 paths and 640 searches in frames, and another 640 paths and 640 searches without Kepler. Each path includes three samples. Rust tests passed (233 library, 5 other, 4 documentation), Clippy completed with 37 warnings outside the changed files. The extra boundary checks, deliberate errors and full release comparisons are still to be verified.
+All 9 exact boundary checks and 20 searches with orbital boundaries also agreed.

@@ -5401,12 +5401,34 @@ public final class UpstreamFindings {
         return "%.1f %.1f %.1f".formatted(1e9 * field.getX(), 1e9 * field.getY(), 1e9 * field.getZ());
     }
 
+    /** NEW-1. The fixed step builders construct an orbit in the frame of absolute coordinates. */
+    static void shootingBuilders() {
+        var frame = new Frame(FramesFactory.getGCRF(), Transform.IDENTITY, "non-inertial", false);
+        var pv = new AbsolutePVCoordinates(frame, AbsoluteDate.J2000_EPOCH, Vector3D.PLUS_I, Vector3D.PLUS_J);
+        var tolerance = org.orekit.propagation.ToleranceProvider.getDefaultToleranceProvider(1.e-3);
+        for (var settings : List.of(ShootingIntegrationSettingsFactory.getMidpointIntegratorSettings(1),
+                ShootingIntegrationSettingsFactory.getClassicalRungeKuttaIntegratorSettings(1),
+                ShootingIntegrationSettingsFactory.getLutherIntegratorSettings(1),
+                ShootingIntegrationSettingsFactory.getDormandPrince54IntegratorSettings(0.01, 1, tolerance),
+                ShootingIntegrationSettingsFactory.getDormandPrince853IntegratorSettings(0.01, 1, tolerance))) {
+            var builder = settings.getIntegratorBuilder();
+            try {
+                builder.buildIntegrator(pv);
+                System.out.println("NEW-1 " + builder.getClass().getSimpleName() + " accepted absolute coordinates");
+            } catch (org.orekit.errors.OrekitIllegalArgumentException e) {
+                if (e.getSpecifier() != org.orekit.errors.OrekitMessages.NON_PSEUDO_INERTIAL_FRAME) throw e;
+                System.out.println("NEW-1 " + builder.getClass().getSimpleName() + " threw " + e.getSpecifier());
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
         Setup.orekitData();
         for (String part : args) UpstreamFindings.class.getDeclaredMethod(part).invoke(null);
         if (args.length > 0) System.exit(0);
+        shootingBuilders();
         zeroApsideInterval();
         separately("damagedArrays");
         separately("hugeFiles");

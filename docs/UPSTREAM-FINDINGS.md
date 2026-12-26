@@ -1616,3 +1616,10 @@ propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km
 
 `FastMath` sin, cos, tan, atan, exp, log and cbrt stay within 1 ulp of `StrictMath` on 3 million random arguments per
 case. A suspected null pointer in `TODProvider.getNonInterpolatingProvider` cannot be reached: the caller checks first.
+
+**NEW-1. The three fixed-step builders for shooting reject absolute coordinates in a turning frame.**
+`AbstractIntegratorBuilder.buildIntegrator(AbsolutePVCoordinates)` constructs a `CartesianOrbit` with an arbitrary
+gravitational coefficient of 1 in the given frame. Its constructor throws `NON_PSEUDO_INERTIAL_FRAME` before
+the propagator can use the inertial forces. This happens for midpoint, classical Runge-Kutta and Luther.
+The two Dormand-Prince builders take tolerances from the absolute coordinates and accept the same input.
+Run `tools/java.sh UpstreamFindings shootingBuilders` for the five builders in the same non-inertial frame.

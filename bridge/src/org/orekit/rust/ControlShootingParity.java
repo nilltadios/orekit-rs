@@ -92,6 +92,7 @@ public final class ControlShootingParity {
             try {
                 var example = solver(java, at, new AbsolutePVCoordinates(frame.orekit(), p.end(), pv(y)), how);
                 var propagator = example.buildPropagator(initial, y[6]);
+                ((CartesianAdjointDynamicsProvider) java.getAdjointDynamicsProvider()).buildAdditionalDerivativesProvider().getCost().getEventDetectors().forEach(propagator::addEventDetector);
                 var generator = propagator.getEphemerisGenerator();
                 path[0] = values(propagator.propagate(p.end()));
                 var ephemeris = generator.getGeneratedEphemeris();
@@ -121,7 +122,7 @@ public final class ControlShootingParity {
                 if (VERBOSE) System.out.println(label + " search refused " + e);
                 want = new Shot(true, false, 0, none(), none());
             }
-            Shot got = rust.shoot(from.rust(), to.rust(), how, List.of(input), List.of(end)).getFirst();
+            Shot got = rust.shoot(from.rust(), to.rust(), how, List.of(input), List.of(end.getPVCoordinates())).getFirst();
             if (want.failed()) failed++;
             if (want.converged()) reached++;
             iterations += want.iterations();
@@ -133,12 +134,79 @@ public final class ControlShootingParity {
         }
     }
 
+    /** Exactly on each tolerance, on either side, and with a negative iteration limit. */
+    static long boundaries(World w, RustFrameTree tree) {
+        var r = Seeds.random(755);
+        var s = settings(w, FORCES.getFirst(), Kind.UNBOUNDED_ENERGY, r, false);
+        var provider = new Setting(w, FORCES.getFirst(), s).provider(new CartesianAdjointEquationTerm[0]);
+        var tolerance = ToleranceProvider.getDefaultToleranceProvider(1.);
+        var method = Method.DORMAND_PRINCE_853;
+        var java = new ShootingPropagationSettings(List.of(), provider, GCRF, integration(method, s, tolerance), new FrameAlignedProvider(GCRF));
+        var rust = new Transfer(tree, 0, s, List.of(), method);
+        long bad = 0;
+        for (int i = 0; i < 3; i++) {
+            for (double limit : new double[] {Math.nextDown(1.), 1., Math.nextUp(1.)}) {
+                double[] y = {7.e6, 0, 0, 0, 7000, 0, 1000, 0, 0, 0, 1, 2, 3, i == 2 ? 1 : 0};
+                double[] wanted = y.clone();
+                if (i != 2) wanted[i * 3] += 1;
+                var start = new AbsolutePVCoordinates(GCRF, w.date, pv(y));
+                var end = new AbsolutePVCoordinates(GCRF, w.date, pv(wanted));
+                var how = Search.of(-limit, -limit, -1);
+                how.tolerances()[2] = -limit;
+                var shot = solver(java, start, end, how).solve(y[6], Arrays.copyOfRange(y, 7, 14));
+                var job = new Job(w.date, y, tolerance.getTolerances(start), w.date);
+                var got = rust.shoot(0, 0, how, List.of(job), List.of(pv(wanted))).getFirst();
+                if (shot.isConverged() != got.converged() || got.failed() || got.iterations() != shot.getIterationCount()) bad++;
+                bad += differ(values(shot.getInitialState()), got.start()) + differ(values(shot.getTerminalState()), got.end());
+            }
+        }
+        System.out.printf("%s Cartesian and mass boundaries, 9 searches, %d differ%n", bad == 0 ? "PASS" : "FAIL", bad);
+        return bad;
+    }
+
+    /** Cartesian orbits in another pseudo-inertial frame, including a different frame at the target. */
+    static long orbits(World w, RustFrameTree tree, Pair frame) {
+        var r = Seeds.random(756);
+        var s = settings(w, FORCES.getFirst(), Kind.UNBOUNDED_ENERGY_NEGLECTING_MASS, r, true);
+        var setting = new Setting(w, FORCES.getFirst(), s);
+        long bad = 0;
+        int count = 0;
+        for (var method : Method.values()) {
+            for (int k = 0; k < 4; k++) {
+                Problem p = draw(w, s, r, k, 5000.);
+                var initial = new org.orekit.orbits.CartesianOrbit(p.orbit().getPVCoordinates(), frame.orekit(), s.mu());
+                var tolerance = ToleranceProvider.getDefaultToleranceProvider(p.accuracy());
+                var java = new ShootingPropagationSettings(setting.models(), setting.provider(), frame.orekit(), integration(method, s, tolerance), new FrameAlignedProvider(frame.orekit()));
+                var rust = new Transfer(tree, frame.rust(), s, List.of(Term.kepler(s.mu())), method);
+                var job = new Job(initial.getDate(), p.state(), tolerance.getTolerances(initial, org.orekit.orbits.OrbitParamsType.CARTESIAN), p.end());
+                var desired = initial.shiftedBy(p.end().durationFrom(initial.getDate()));
+                var other = k % 2 == 0 ? frame : new Pair(GCRF, 0);
+                var target = new org.orekit.orbits.CartesianOrbit(desired.getPVCoordinates(other.orekit()), other.orekit(), s.mu());
+                var how = Search.of(0.01, 1.e-6, 4);
+                var solver = new NewtonFixedBoundaryCartesianSingleShooting(java, new FixedTimeBoundaryOrbits(initial, target),
+                    new NormBasedCartesianConditionChecker(4, 0.01, 1.e-6));
+                var got = rust.shoot(frame.rust(), other.rust(), how, List.of(job), List.of(target.getPVCoordinates())).getFirst();
+                try {
+                    var shot = solver.solve(p.state()[6], setting.adjoint(p.state()));
+                    if (shot.isConverged() != got.converged() || got.failed() || got.iterations() != shot.getIterationCount()) bad++;
+                    bad += differ(values(shot.getInitialState()), got.start()) + differ(values(shot.getTerminalState()), got.end());
+                } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) {
+                    if (!got.failed()) bad++;
+                }
+                count++;
+            }
+        }
+        System.out.printf("%s orbital boundaries in other frames, %d searches, %d differ%n", bad == 0 ? "PASS" : "FAIL", count, bad);
+        return bad;
+    }
+
     static long compare(World w, int n, boolean free) {
         long bad = 0;
         try (var tree = new RustFrameTree(w.ctx)) {
             Pair earth = new Pair(GCRF, 0), moon = bodyFrame(w, tree, Center.MOON, Axes.FIXED);
             Pair lunar = bodyFrame(w, tree, Center.MOON, Axes.EQUATOR);
             Pair icrf = bodyFrame(w, tree, Center.SOLAR_SYSTEM_BARYCENTER, Axes.ICRF);
+            if (!free) bad += boundaries(w, tree) + orbits(w, tree, lunar);
             for (Method method : Method.values()) {
                 var r = Seeds.random((free ? 733 : 713) + method.ordinal());
                 var results = new Results();
@@ -172,7 +240,9 @@ public final class ControlShootingParity {
 
     public static void main(String[] args) throws Exception {
         try (World w = new World()) {
-            if (compare(w, args.length > 0 ? Integer.parseInt(args[0]) : 8, false) != 0) System.exit(1);
+            long bad = compare(w, args.length > 0 ? Integer.parseInt(args[0]) : 8, args.length > 1 && args[1].equals("free"));
+            System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " VALUES DIFFER");
+            System.exit(bad == 0 ? 0 : 1);
         }
     }
 }

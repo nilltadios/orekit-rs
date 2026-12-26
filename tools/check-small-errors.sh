@@ -1212,6 +1212,40 @@ try RelativeMotion $m "quadrant < 1.5 * PI" "quadrant < 1.4 * PI"
 try RelativeMotion $m "2.0 * b / (2.0 * target.a)" "b / target.a * 1.0000000000000002"
 try RelativeMotion $m "+ along / target.a" "+ along / (target.a - drift)"
 unset CASES
+# Fixed-time transfers in a frame, including absolute coordinates. Run with ControlShooting.
+CASES=1
+m=src/control/integration.rs
+try ControlShooting $m "sum(&k, &[0., 1.])" "sum(&k, &[0., 0.999])"
+try ControlShooting $m "1./6., 1./3., 1./3., 1./6." "1./6., 1./3., 1./3., 0.166"
+try ControlShooting $m "(-21.+9.*Q)/392." "(-21.+9.*Q)/393."
+try ControlShooting $m "f(19372.,6561.)" "f(19371.,6561.)"
+try ControlShooting $m "p * (1.0 / q)" "p / q"
+try ControlShooting $m "forward, steps, 5., scale" "forward, steps, 6., scale"
+try ControlShooting $m "let ratio = h * sum / tolerance;" "let ratio = h * sum / (1.01 * tolerance);"
+try ControlShooting $m "pow(e, -0.2)" "pow(e, -0.21)"
+try ControlShooting $m "steps.max.copysign(end)" "(steps.max * 0.9).copysign(end)"
+try ControlShooting $m "if cut.is_some() { first" "if false { first"
+try ControlShooting $m "x * since } else" "0.99 * x * since } else"
+try ControlShooting $m "q - x * 9. + 6." "q - x * 9. + 5.99"
+try ControlShooting $m "833.+343.*q" "833.+342.*q"
+try ControlShooting $m "87487479700./32700410799." "87487479700./32700400799."
+m=src/control/equations.rs
+try ControlShooting $m "if matches!(self.method, Method::Midpoint" "if false && matches!(self.method, Method::Midpoint"
+try ControlShooting $m "if !self.terms.iter().any" "if false && !self.terms.iter().any"
+try ControlShooting $m "self.tree.state(from, self.frame, date," "self.tree.state(from, self.frame, date.shifted(1.),"
+try ControlShooting $m "if propagating && matches!(term" "if false && matches!(term"
+try ControlShooting $m "Gradient::constant(gm) / (r2 * r2.sqrt())" "Gradient::constant(gm * 1.01) / (r2 * r2.sqrt())"
+try ControlShooting $m "field.adjoint(gm, rotation, local, along)" "field.adjoint(gm, None, local, along)"
+try ControlShooting $m "let a = base - Triple::weighted" "let a = base + Triple::weighted"
+try ControlShooting $m "velocity[i] + component(i + 3)" "velocity[i] - component(i + 3)"
+m=src/control/shooting.rs
+try ControlShooting $m "norm() < self.tolerances[0].abs()" "norm() <= self.tolerances[0].abs()"
+try ControlShooting $m "norm() < self.tolerances[1].abs()" "norm() <= self.tolerances[1].abs()"
+try ControlShooting $m "y[13].abs() < self.tolerances[2].abs()" "y[13].abs() <= self.tolerances[2].abs()"
+try ControlShooting $m "let unit = 1.0 / self.miss_scales[i / 3]" "let unit = 1.0 / self.miss_scales[0]"
+try ControlShooting $m "if next[7].is_nan() { break; }" "if next[7].is_nan() { shot.iterations = iteration; break; }"
+try ControlShooting src/ffi/control.rs "self.max_iterations.max(0) as u32" "self.max_iterations.max(2) as u32"
+unset CASES
 # Adjoint equations in moving frames and with no orbit. Run with Control src/control/equations.rs.
 CASES="48 frames"
 m=src/control/equations.rs
