@@ -242,11 +242,14 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     pub fn frame(&self) -> Frame { self.common.initial.frame() }
 
     pub fn propagate(&mut self, target: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.go(target, Along::default()) }
-    /// The motion of the last propagation, if its steps were stored, also as far as it came before a failure. Law, attraction and what is computed are those of now.
+    /// The motion of the last propagation, if its steps were stored, also as far as it came before a failure. Law, attraction and what is computed are those of now, so that nothing more may be
+    /// integrated along since then.
     pub fn ephemeris(&self) -> Result<Analytical<'t, 'l, T, Integrated<'l, T>>, Error> {
         let (Some(Stored { steps, reference, forward }), Some(target)) = (&self.stored, &self.target) else { return Err(Error::Steps) };
         let (Some(first), Some(last)) = (steps.first(), steps.last()) else { return Err(Error::Steps) };
         let (from, to) = (first.from.t, last.to.t);
+        // equations that were added since then have no numbers in the steps, for which Orekit takes null (finding NEW-12)
+        if let Some(e) = self.model.equations.last() && steps.iter().any(|s| s.from.y.len() < MAIN + self.model.count()) { return Err(Error::Length(e.name().into())); }
         let start = reference.shifted_by(from);
         let end = if target.since(reference).value() == to.value() { *target } else { reference.shifted_by(to) };
         let names = self.names();

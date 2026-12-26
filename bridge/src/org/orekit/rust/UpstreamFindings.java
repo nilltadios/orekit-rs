@@ -5291,6 +5291,20 @@ public final class UpstreamFindings {
             way = "is accepted";
         } catch (RuntimeException e) { way = e.toString(); }
         System.out.println("NEW-11 a state without an orbit and without a central body: " + way);
+        var growing = integrated(zero.add(mu));
+        growing.setInitialState(growing.getInitialState().addAdditionalData("early", zero).addAdditionalData("late", zero));
+        var generator = growing.getEphemerisGenerator();
+        for (String name : new String[] {"early", "late"}) {
+            growing.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.FieldAdditionalDerivativesProvider<Gradient>() {
+                @Override public String getName() { return name; }
+                @Override public int getDimension() { return 1; }
+                @Override public org.orekit.propagation.integration.FieldCombinedDerivatives<Gradient> combinedDerivatives(org.orekit.propagation.FieldSpacecraftState<Gradient> s) {
+                    return new org.orekit.propagation.integration.FieldCombinedDerivatives<>(new Gradient[] {zero.add(1.0)}, null);
+                }
+            });
+            if (name.equals("early")) growing.propagate(later);
+        }
+        System.out.println("NEW-12 an ephemeris after another equation: \"late\" is " + java.util.Arrays.toString((Object[]) generator.getGeneratedEphemeris().propagate(start.shiftedBy(10.0)).getAdditionalData("late")));
     }
 
     static void fieldSpacecraftStates() {

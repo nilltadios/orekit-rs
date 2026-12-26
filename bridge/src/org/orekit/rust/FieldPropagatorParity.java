@@ -348,6 +348,11 @@ public class FieldPropagatorParity {
             };
         }
 
+        /** Whether Orekit has put null where numbers are missing (finding NEW-12). */
+        private static <S extends CalculusFieldElement<S>> boolean holey(FieldSpacecraftState<S> s) {
+            return s.getAdditionalDataValues().getData().stream().anyMatch(e -> e.getValue() instanceof Object[] numbers && Arrays.asList(numbers).contains(null));
+        }
+
         /** Without numbers the integrator of order 8 never ends, since nothing is ever too large. */
         private void check(T[] y) { for (int i = 0; i < 7; i++) if (Double.isNaN(y[i].getReal())) throw new Endless(); }
 
@@ -450,7 +455,7 @@ public class FieldPropagatorParity {
                     default -> {
                         var got = new Object() { FieldBoundedPropagator<T> x; };
                         // without any step Orekit has a NullPointerException
-                        good = works(() -> { try { got.x = (a.model == 4 ? generator : p.getEphemerisGenerator()).getGeneratedEphemeris(); } catch (NullPointerException e) { throw new NoSuchElementException(); } });
+                        good = works(() -> { try { got.x = (a.model == 4 ? generator : p.getEphemerisGenerator()).getGeneratedEphemeris(); } catch (NullPointerException e) { throw new NoSuchElementException(); } if (a.model == 4 && holey(got.x.getInitialState())) throw new NoSuchElementException(); });
                         if (good) { date(got.x.getMinDate()); date(got.x.getMaxDate()); held.p = (FieldAbstractPropagator<T>) got.x; part = true; }
                     }
                 }
