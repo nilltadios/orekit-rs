@@ -119,6 +119,13 @@ impl<'a> Watching<'a> {
         live[k].value(&View { frozen, ..view })
     }
 
+    /// At the state that a propagation starts from, whose attitude comes with its rate. If that is not known, the attitude alone, which differs by rounding.
+    pub(crate) fn at_start(&mut self, k: usize, y: &State, a: Option<f64>) -> f64 {
+        let frozen = self.seen.as_ref().is_some_and(|seen| !seen.fits_with_rate(&self.scene.attitude));
+        let (view, live) = self.view(self.start, y, a, None);
+        live[k].value(&View { frozen, ..view })
+    }
+
     pub(crate) fn sign(&mut self, k: usize, t: f64, y: &State, a: Option<f64>) -> Option<f64> {
         let rough = Some(self.rough?);
         let frozen = self.frozen(k);

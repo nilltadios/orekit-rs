@@ -5681,5 +5681,10 @@ try OtherFrames src/propagation/partials/air.rs "down.rotation.apply(e), Vector3
 try OtherFrames src/propagation/partials/forces.rs "Spin { rotation: ground.down().rotation, ..Spin::IDENTITY }" "Spin { rotation: spin.rotation, ..Spin::IDENTITY }"
 try OtherFrames src/propagation/partials/forces.rs "if elsewhere.is_some() { ground.down().position(p) }" "if elsewhere.is_some() { ground.down().rotation.apply(p) }"
 try OtherFrames src/propagation/free/varied.rs "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| q.apply(u));" "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| u);"
+CASES="600 2 bodies-forces"
+try OtherFrames src/propagation/mod.rs "if dt == 0.0 { return w.at_start(k, &y, a); }" "if dt == 0.0 { return w.switch(k, 0.0, &y, a); }"
+try OtherFrames src/forces/light.rs "if y.x.is_nan() { return y; }" ""
+CASES="800 1 mean"
+try OtherFrames src/dsst/osculating.rs "Auxiliary::of(&state).is_elliptic().then_some(state)" "Some(state)"
 unset CASES
 exit $missed

@@ -297,7 +297,7 @@ impl<'a, 'w> Motion<'a, 'w> {
             let (Force::Engine(e), Some(w)) = (force, watcher) else { return None };
             let on = e.burning(forward, |k, dt| {
                 w.turned = attitude.map(|a| a.shifted(dt).rotation);
-                if dt == 0.0 { return w.switch(k, 0.0, &y, a); }
+                if dt == 0.0 { return w.at_start(k, &y, a); }
                 // without an orbit Orekit goes straight on, since it knows no acceleration yet
                 let moved = if self.free.is_some() { Some((Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, Vector3::ZERO]), Vector3::combine([1.0, dt], [v, Vector3::ZERO]))) } else { shifted(p, v, mu, dt) };
                 let Some((p, v)) = moved else { return f64::NAN };

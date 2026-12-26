@@ -257,10 +257,11 @@ impl<'a> ShortPeriods<'a> {
     }
 }
 
-/// Osculating elements for mean ones. `None` if the orbit is not an ellipse.
+/// Osculating elements for mean ones. `None` if one of the orbits is not an ellipse.
 pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Option<State> {
     let orbit = Orbit::mean(mean);
-    Some(Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]))
+    let state = Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]);
+    Auxiliary::of(&state).is_elliptic().then_some(state)
 }
 
 /// When Orekit stops looking for mean elements, unless told otherwise.

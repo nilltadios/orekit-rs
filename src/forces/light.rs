@@ -300,6 +300,8 @@ impl Solar<'_> {
         let sun = s.body(self.ephemeris, Body::Sun);
         let z = s.p.cross(s.v);
         let y = z.cross(sun).normalize();
+        // without waves nothing else would show that Orekit finds no axes, as for the Sun in the origin
+        if y.x.is_nan() { return y; }
         let x = y.cross(z).normalize();
         let d = (sun - s.p).normalize();
         let along = d.cross(s.p).normalize();
