@@ -12,26 +12,26 @@ pub use delays::{slant, MendesPavlis, Model};
 pub use gpt::{pressure_temperature, Climate, Gpt, Seasonal};
 pub use itu::{Itu, GRIDS};
 pub use mapping::{Mapping, Site};
-pub use source::{Air, Arrival, Coefficients, Factors, Gradients, Source, Whole, Zenith, ZenithDelay};
+pub use source::{Air, Arrival, Coefficients, Factors, FieldArrival, Gradients, Source, Whole, Zenith, ZenithDelay};
 pub use tabulated::Table;
 pub use vienna::ViennaGrid;
 pub use weather::{Humidity, Weather};
 
 use crate::math::fast::{pow, powi};
 use crate::math::gradient::{Gradient, Real};
-use crate::lof::Number;
+use crate::math::scalar::Scalar;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
 use std::sync::LazyLock;
 
 /// Delays as distances (m): hydrostatic and wet, at zenith and along the line of sight.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
-pub struct Delay { pub zenith: [f64; 2], pub slant: [f64; 2] }
+pub struct Delay<T = f64> { pub zenith: [T; 2], pub slant: [T; 2] }
 
 type G = Gradient<6>;
 
-/// a / b by the inverse, as Orekit divides numbers with derivatives.
-fn over(a: f64, b: f64) -> f64 { a * (1.0 / b) }
+/// The smaller of a number and a constant, which is also taken if both are equal.
+pub(crate) fn at_most<T: Scalar>(x: T, c: f64) -> T { if x.value() >= c { c.into() } else { x } }
 
 /// Days since noon of the last day of the previous year.
 pub fn day_of_year(utc: &Utc, date: Epoch) -> f64 {
@@ -54,10 +54,22 @@ fn linear(x: &[f64], y: &[f64], v: f64) -> f64 {
     (v - x[i]) * ((y[i + 1] - y[i]) / (x[i + 1] - x[i])) + y[i]
 }
 
+/// The same with derivatives.
+fn field_linear<T: Scalar>(x: &[f64], y: &[f64], v: T) -> T {
+    let i = interval(x, v.value());
+    T::from((y[i + 1] - y[i]) / (x[i + 1] - x[i])) * (v - x[i]) + y[i]
+}
+
 /// Between two values of x and two of y; `z` is z(x0, y0), z(x0, y1), z(x1, y0), z(x1, y1).
-fn bilinear<T: Real>([x0, x1]: [f64; 2], [y0, y1]: [f64; 2], [z00, z01, z10, z11]: [f64; 4], x: f64, y: T) -> T {
-    let (dx0, dx1, dy0, dy1) = (x - x0, x1 - x, y - T::constant(y0), T::constant(y1) - y);
+fn bilinear([x0, x1]: [f64; 2], [y0, y1]: [f64; 2], [z00, z01, z10, z11]: [f64; 4], x: f64, y: f64) -> f64 {
+    let (dx0, dx1, dy0, dy1) = (x - x0, x1 - x, y - y0, y1 - y);
     ((dy0 * z11 + dy1 * z10) * dx0 + (dy0 * z01 + dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))
+}
+
+/// The same with derivatives by both, for which Orekit rounds in another way.
+fn field_bilinear<T: Scalar>([x0, x1]: [f64; 2], [y0, y1]: [f64; 2], [z00, z01, z10, z11]: [f64; 4], x: T, y: T) -> T {
+    let (dx0, dx1, dy0, dy1) = (x - x0, x - x1, y - y0, y - y1);
+    ((dy0 * z11 - dy1 * z10) * dx0 - (dy0 * z01 - dy1 * z00) * dx1) / ((x1 - x0) * (y1 - y0))
 }
 
 /// Largest degree of a spherical harmonic here.
@@ -88,9 +100,9 @@ pub(crate) fn legendre<const N: usize>(t: f64) -> [[f64; N]; N] {
 }
 
 /// The same with derivatives, for which Orekit rounds the powers differently.
-pub(crate) fn legendre_with_derivatives<const N: usize, const K: usize>(t: Gradient<K>) -> [[Gradient<K>; N]; N] {
-    let square = -t.square() + Gradient::ONE;
-    from_powers(std::array::from_fn(|k| t.powi(k as i64)), std::array::from_fn(|m| square.pow(0.5 * m as f64)))
+pub(crate) fn field_legendre<T: Scalar, const N: usize>(t: T) -> [[T; N]; N] {
+    let square = -t.square() + 1.0;
+    from_powers(std::array::from_fn(|k| t.powi(k as i32)), std::array::from_fn(|m| square.pow(0.5 * m as f64)))
 }
 
 /// From the powers of the argument and of its cosine.

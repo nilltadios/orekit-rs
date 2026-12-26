@@ -2,6 +2,7 @@
 use super::environment::{boxed, fill, nequick};
 use super::Context;
 use crate::atmosphere::{Forecast, Strength};
+use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::gnss::rtcm::{Content, Ionosphere};
 use crate::ionosphere::{Interpolation, Ionex, Klobuchar, Path, Source};
@@ -146,7 +147,10 @@ pub unsafe extern "C" fn orekit_rs_nequick_content_partials(ctx: &Context, versi
         out: *mut [f64; 8], threads: i32) -> i32 {
     let Some(model) = nequick(version, parameters) else { return 1 };
     let (d, r, s) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(receivers, n), slice::from_raw_parts(satellites, n)) };
-    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| row((model.content_with_derivatives(&model.day(&ctx.earth.utc, d[i]), &r[i], s[i].map(gradient)), 0.0)));
+    fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| {
+        let [latitude, longitude, altitude] = s[i].map(gradient);
+        model.field_content(&model.day(&ctx.earth.utc, d[i]), &FieldGeodetic::fixed(&r[i]), &FieldGeodetic { latitude, longitude, altitude }).map_or([f64::NAN; 8], |c| row((c, 0.0)))
+    });
     0
 }
 
@@ -159,7 +163,7 @@ pub unsafe extern "C" fn orekit_rs_nequick_density_partials(ctx: &Context, versi
     let (d, p) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(places, n)) };
     fill(unsafe { slice::from_raw_parts_mut(out, n) }, threads, |i| {
         let [level, latitude, longitude, altitude] = p[i].map(gradient);
-        row((model.density_at_level_with_derivatives(&model.day(&ctx.earth.utc, d[i]), level, [latitude, longitude, altitude]), 0.0))
+        row((model.field_density_at_level(&model.day(&ctx.earth.utc, d[i]), level, [latitude, longitude, altitude]).unwrap_or(Gradient::constant(f64::NAN)), 0.0))
     });
     0
 }

@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F390
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F392
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1636,6 +1636,16 @@ without a check of its span. 31.5 days after the end of `unxp0001.405`, the Moon
 **NEW-9. A damaged line in a gravity file of the GRGS, or a date that does not exist in others, keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
 With a broken `grim_a` beside a good `grim_b` there is no gravity field; with files in the SHM format there is one.
 In the ICGEM and SHM formats and in files with space weather of CSSI the same happens with a date that does not exist, such as 20051301: `DateComponents` throws an `OrekitIllegalArgumentException`, which is no `OrekitException`. With the date 2005xx01 in the first file, the good one is read.
+
+## The Earth's surroundings with derivatives
+
+The port copies F391. It does not copy F392: it keeps nothing between two calls.
+
+**F391. The mapping function of Niell loses the derivatives by the latitude.** `NiellMappingFunctionModel.mappingFactors(FieldTrackingCoordinates, ...)` takes `point.getLatitude().getReal()` to interpolate in its tables, so its factors only have derivatives by the
+elevation, the altitude and the date. The other mapping functions have them.
+
+**F392. `ViennaThree` may use the Legendre functions of another latitude.** The version for numbers with derivatives keeps those of the last latitude, and takes them again if the next one is `equals` to it. For `Gradient` and others, this allows derivatives that
+differ in the last digit, so the derivatives of the factors may depend on what was asked before, by about as much.
 
 ## Wasted work (seen in the source, not timed separately)
 

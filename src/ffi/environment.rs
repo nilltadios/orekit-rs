@@ -517,9 +517,9 @@ pub unsafe extern "C" fn orekit_rs_density_gradient(ctx: &Context, ephemeris: Op
     0
 }
 
-fn dtm2000_indices(x: &[f64]) -> dtm2000::Indices { dtm2000::Indices { flux: x[0], mean_flux: x[1], kp3: x[2], kp24: x[3] } }
+pub(super) fn dtm2000_indices(x: &[f64]) -> dtm2000::Indices { dtm2000::Indices { flux: x[0], mean_flux: x[1], kp3: x[2], kp24: x[3] } }
 
-fn jacchia_bowman_indices(x: &[f64]) -> jacchia_bowman::Indices {
+pub(super) fn jacchia_bowman_indices(x: &[f64]) -> jacchia_bowman::Indices {
     jacchia_bowman::Indices { f10: x[0], f10b: x[1], s10: x[2], s10b: x[3], m10: x[4], m10b: x[5], y10: x[6], y10b: x[7], storm: x[8] }
 }
 

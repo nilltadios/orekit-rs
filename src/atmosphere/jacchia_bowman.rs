@@ -2,6 +2,7 @@
 use crate::ellipsoid::Geodetic;
 use crate::math::fast::{cos, exp, log, log10, pow, sin, sin_cos, to_degrees};
 use crate::math::lanes::Lanes;
+use crate::math::scalar::Scalar;
 use crate::math::vector::linear_combination;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::LazyLock;
@@ -309,12 +310,12 @@ fn local_exospheric(night: f64, sun_lat: f64, lat: f64, hour_angle: f64) -> f64 
 }
 
 /// Day of the year with its fraction, for years from 1950.
-pub(super) fn day_of_year(mjd: f64) -> f64 {
+pub(super) fn day_of_year<T: Scalar>(mjd: T) -> T {
     let since = mjd - 33281.0;
-    let whole = since as i32;
+    let whole = since.value() as i32;
     let day = (whole + 364) % 1461;
     let year = (day / 365).min(3);
-    (day - 365 * year + 1) as f64 + (since - whole as f64)
+    since - whole as f64 + (day - 365 * year + 1) as f64
 }
 
 fn seasonal_latitude(km: f64, mjd: f64, lat: f64) -> f64 {

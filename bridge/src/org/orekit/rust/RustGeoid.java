@@ -21,6 +21,8 @@ public final class RustGeoid implements AutoCloseable {
         } catch (Throwable t) { throw RustTroposphere.wrap(t); }
     }
 
+    MemorySegment handle() { return handle; }
+
     /** Heights (m) at points of latitude, longitude and an altitude that does not matter. */
     public void undulation(long n, MemorySegment points, MemorySegment out, int threads) {
         RustTroposphere.check(n, points, 3); RustTroposphere.check(n, out, 1);
