@@ -94,6 +94,8 @@ impl Motion {
 fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Option<Vector3> {
     let squares = v.map(Vector3::norm_sq);
     let sizes = squares.map(f64::sqrt);
+    // Orekit goes on with directions that are not numbers
+    if sizes.iter().any(|s| s.is_nan()) { return Some(Vector3::new(f64::NAN, f64::NAN, f64::NAN)); }
     let threshold = tolerance * f64::max(sizes[0], sizes[1]);
     let [a, b] = v;
     let mut columns = [[0.0, -a.z, a.y, 0.0, -b.z, b.y], [a.z, 0.0, -a.x, b.z, 0.0, -b.x], [-a.y, a.x, 0.0, -b.y, b.x, 0.0]];

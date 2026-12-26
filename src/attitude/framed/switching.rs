@@ -71,7 +71,7 @@ impl Switching {
     }
 
     /// Lets a transition from one law to another begin at an event or, backward, end there. Whether it does: the law on this side must hold. `None` where Orekit fails: there may be no
-    /// attitude on the other side, or the transition is shorter than the accuracy of the event.
+    /// attitude on the other side, or the transition is shorter than the accuracy of the event. The satellite is the one that goes on from the state at the event.
     pub fn turn(&mut self, sky: &Sky<'_>, satellite: &Moving<'_>, event: &Event, past: usize, future: usize, transition: &Transition) -> Option<bool> {
         let Transition { duration, blend, path } = transition;
         let usable = *duration > 0.0 && duration.is_finite() && !matches!(blend, Blending::Conditions(n) if !(1..=3).contains(n));

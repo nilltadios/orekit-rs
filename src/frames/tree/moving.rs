@@ -1,7 +1,7 @@
 //! Frames at things that move, and changes of frame that are interpolated between exact ones.
 use super::field::{Kind, Route};
 use super::steps::{UNKNOWN, UNTURNED};
-use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
+use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree, Way};
 use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Detail, Ephemeris, LagrangeFrame, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Interpolating, Motion, Shifting};
@@ -84,6 +84,7 @@ impl Provider for Frame {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { tree.step(*self, date) }
     fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { tree.step(*self, date) }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { tree.step(*self, date) }
+    fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { if let Way::Given(p) = &tree.node(*self).way { p.dated(tree, date) } else { (date, tree.step(*self, date)) } }
     fn kind(&self) -> Kind<'_> { Kind::Like(*self) }
 }
 
@@ -92,14 +93,15 @@ fn locked<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> { kept.lock().unwrap_or_else(
 struct Between<P> { raw: P, kept: Mutex<Interpolating> }
 
 impl<P: Provider> Provider for Between<P> {
-    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).between(date, &mut |t| self.raw.dated(tree, t)) }
     fn kind(&self) -> Kind<'_> { Kind::Interpolated(&self.raw, &self.kept) }
 }
 
 struct Continued<P> { raw: P, kept: Mutex<Shifting> }
 
 impl<P: Provider> Provider for Continued<P> {
-    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { self.dated(tree, date).1 }
+    fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { locked(&self.kept).dated(date, &mut |t| self.raw.dated(tree, t)) }
     fn kind(&self) -> Kind<'_> { Kind::Shifted(&self.raw, &self.kept) }
 }
 

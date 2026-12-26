@@ -142,8 +142,8 @@ impl<'r> Laws<'r> {
 struct Happening { date: Epoch, frame: Frame, laws: [usize; 2], threshold: f64, transition: Option<Transition> }
 
 impl Happening {
-    /// Tells the law what happens to the satellite, whose attitude is that by the law itself.
-    fn tell(&self, law: Framed, sky: &Sky<'_>, satellite: &Moving<'_>) -> Option<Framed> {
+    /// Tells the law what happens to the satellite, whose attitude is that by the law itself. `at` gives the satellite as it goes on from a state at a date.
+    fn tell(&self, law: Framed, sky: &Sky<'_>, satellite: &Moving<'_>, at: &dyn Fn(Epoch) -> Option<Box<Moving<'static>>>) -> Option<Framed> {
         let [past, future] = self.laws;
         let Some(transition) = &self.transition else {
             let Framed::Switching(mut line) = law else { return None };
@@ -152,7 +152,7 @@ impl Happening {
         };
         let attitude = (law.date(self.date), law.motion(sky, satellite, self.date, self.frame)?);
         let Framed::Switching(mut line) = law else { return None };
-        line.turn(sky, satellite, &Event { date: self.date, frame: self.frame, attitude, threshold: self.threshold }, past, future, transition)?;
+        line.turn(sky, &*at(self.date)?, &Event { date: self.date, frame: self.frame, attitude, threshold: self.threshold }, past, future, transition)?;
         Some(Framed::Switching(line))
     }
 }
@@ -176,17 +176,26 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
     let Some((mut law, happenings)) = law.filter(|_| code.at_end()) else { growing.fail("no such law"); return 1 };
     if let Err(e) = law.check(&growing.tree) { growing.fail(e); return 1; }
     let frame = growing.frames[source as usize];
-    let satellite: Box<Moving<'_>> = match (unsafe { orbit.as_ref() }.map(Row::orbit), unsafe { coast.as_ref() }) {
-        (Some(Some(orbit)), _) => Box::new(on_orbit(frame, orbit, *start)),
+    let (orbit, coast) = (unsafe { orbit.as_ref() }.map(Row::orbit), unsafe { coast.as_ref() });
+    let satellite: Box<Moving<'_>> = match (&orbit, coast) {
+        (Some(Some(orbit)), _) => Box::new(on_orbit(frame, *orbit, *start)),
         (Some(None), _) => { growing.fail("no such orbit"); return 1 }
         (_, Some(coast)) => Box::new(Mover { frame, path: coasting(*start, *coast) }),
         _ => Box::new(Mover::origin(frame)),
+    };
+    // a transition begins with a state of its own, whose way can be rounded otherwise
+    let at = |date: Epoch| -> Option<Box<Moving<'static>>> {
+        Some(match (&orbit, coast) {
+            (Some(orbit), _) => Box::new(on_orbit(frame, orbit.as_ref()?.shifted(date.since(*start))?, date)),
+            (_, Some(coast)) => Box::new(Mover { frame, path: coasting(date, coasting(*start, *coast)(date)) }),
+            _ => Box::new(Mover::origin(frame)),
+        })
     };
     let mut sky = Sky::new(&growing.tree);
     if let Some(ephemeris) = ephemeris { sky = sky.with(ephemeris); }
     for (frame, provider) in given(growing) { sky.give(frame, provider); }
     for happening in &happenings {
-        let Some(next) = happening.tell(law, &sky, &satellite) else { return 3 };
+        let Some(next) = happening.tell(law, &sky, &satellite, &at) else { return 3 };
         law = next;
     }
     for (((&[wants, to], &date), out), dated) in asked.iter().zip(dates).zip(out).zip(dated) {

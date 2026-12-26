@@ -13,7 +13,7 @@ impl<T: Scalar> FieldInterpolating<T> {
 
     /// The change of frame at a date; `make` computes the exact one. None if the samples cannot be interpolated.
     pub fn at(&mut self, date: &FieldEpoch<T>, make: &mut dyn FnMut(Epoch) -> FieldTransform<T>) -> Option<FieldTransform<T>> {
-        let near: Vec<_> = self.kept.neighbors(date.date, make).copied().collect();
+        let near: Vec<_> = self.kept.neighbors(date.date, &mut |t| (t, make(t))).copied().collect();
         FieldTransform::interpolate(&near, date, self.conditions)
     }
 }
@@ -28,7 +28,7 @@ impl<T: Scalar> FieldShifting<T> {
     fn nearest(&mut self, date: &FieldEpoch<T>, make: &mut dyn FnMut(Epoch) -> FieldTransform<T>) -> Option<(FieldTransform<T>, T)> {
         let Self { interpolating, kept } = self;
         let away = |t: Epoch| date.since_epoch(t).value().abs();
-        let &(t, change) = kept.neighbors(date.date, &mut |t| interpolating.at(&t.into(), make)).reduce(|a, b| if away(a.0) < away(b.0) { a } else { b })?;
+        let &(t, change) = kept.neighbors(date.date, &mut |t| (t, interpolating.at(&t.into(), make))).reduce(|a, b| if away(a.0) < away(b.0) { a } else { b })?;
         Some((change?, date.since_epoch(t)))
     }
 
