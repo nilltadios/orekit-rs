@@ -145,6 +145,26 @@ What is left to move to `Driver`: the forces with single numbers (light, ECOM2, 
 joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
 limits.
 
+## Impulse planning
+
+What Orekit has for the size of impulses, Lambert transfers and relative manoeuvres, and where it is here. Rows marked "to do" are the plan of the work on the branch `cloud-impulse-control`.
+
+| Orekit | Here |
+|---|---|
+| `forces.maneuvers.ImpulseProvider.of`, `ImpulseManeuver` | `control::Aim::Fixed` in `propagation::Impulse` and `events::Effect::Impulse` |
+| `control.heuristics`: `AbstractInPlaneImpulseProvider`, `OsculatingSmaChangeImpulseProvider`, `CircularizingImpulseProvider` | `control::Aim::SemiMajorAxis`, `Circular` |
+| `MeanSmaChangeImpulseProvider` with `FixedPointConverter` | `control::Aim::MeanSemiMajorAxis` for the theories of Brouwer-Lyddane, Eckstein-Hechler and SGP4 |
+| `MeanSmaChangeImpulseProvider` with `LeastSquaresConverter` | nothing: Orekit's converter refuses orbits with derivatives, so that every such impulse fails |
+| `MeanSmaChangeImpulseProvider` with `DSSTTheory` | to do: needs the short periods for `Derivative1` |
+| `LambertSolver.solve`, `LambertBoundaryConditions`, `LambertBoundaryVelocities`, `LambertSolution` | `lambert`; to do: its settings, the type of the orbit, a given number of turns |
+| `LambertSolver.computeJacobian` | to do |
+| `LambertDifferentialCorrector` | `control::Correction` for numerical propagation without manoeuvres; to do: burns, impulses, events that stop it, analytical models, what is known after a failure |
+| `control.relative` with its subpackages, `propagation.relative` | `relative`, `relative::paths` |
+| `propagation.relative.maneuver` (`AbstractRelativeManeuver` and its classes) | the impulse alone in `relative::Chaser::after_impulse`; to do: started by events of a propagation |
+| `FieldAbstractInPlaneImpulseProvider`, `FieldSmaChangingImpulseProvider`, `FieldCircularizingImpulseProvider`, `FieldImpulseProvider` | to do; Orekit has none for the mean semi-major axis |
+| `FieldImpulseManeuver` | to do as far as one state goes; its events need a propagator with derivatives |
+| `Field...` in `control.relative` and `propagation.relative` | `relative::field`, `relative::field_maneuver` |
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
