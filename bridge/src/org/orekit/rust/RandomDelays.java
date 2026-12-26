@@ -78,7 +78,7 @@ final class RandomDelays implements AutoCloseable {
         5000 5.1 4.7 4.3 3.7 3.1 2.3 1.71 1.3
         """;
 
-    /** With so many tables of delays, of which all but the first three are random and may not reach the zenith or the horizon. */
+    /** With so many tables of delays, of which all but the first and the last two are random and may not reach the zenith or the horizon. */
     RandomDelays(Path orekit, TimeScales scales, int count) throws IOException {
         utc = scales.getUTC();
         Path[] files = Arrays.stream(new String[] {"gpt2_5.grd", "gpt2_5w.grd", "gpt3_5.grd"}).map(f -> orekit.resolve("src/test/resources/gpt-grid").resolve(f)).toArray(Path[]::new);
@@ -88,7 +88,7 @@ final class RandomDelays implements AutoCloseable {
         itu = new RustEarthModels.Itu(EarthModelsParity.ituFiles(orekit));
         if (EarthModelsParity.c == null) EarthModelsParity.c = new EnvironmentCheck(9);
         for (int k = 0; tables.size() < count; k++) {
-            byte[] text = k == 0 ? Files.readAllBytes(EarthModelsParity.table(orekit)) : (k == 1 ? FLAT : k == 2 ? THROUGH_ZERO : EarthModelsParity.randomTable()).getBytes(StandardCharsets.UTF_8);
+            byte[] text = k == 0 ? Files.readAllBytes(EarthModelsParity.table(orekit)) : (tables.size() == count - 2 ? FLAT : tables.size() == count - 1 ? THROUGH_ZERO : EarthModelsParity.randomTable()).getBytes(StandardCharsets.UTF_8);
             // some are refused, see EarthModelsParity
             RustEarthModels.Table table;
             try { table = new RustEarthModels.Table(text); } catch (IOException e) { continue; }
@@ -98,10 +98,10 @@ final class RandomDelays implements AutoCloseable {
     }
 
     /** The table whose delays are all the same. */
-    Both flat() { return table(1); }
+    Both flat() { return table(tables.size() - 2); }
 
     /** The one that goes on below the horizon and the sea. */
-    Both throughZero() { return table(2); }
+    Both throughZero() { return table(tables.size() - 1); }
 
     private Both table(int k) { return new Both(javaTables.get(k), new Troposphere(new FromTable(tables.get(k)))); }
 

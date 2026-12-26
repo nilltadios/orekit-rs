@@ -6920,7 +6920,7 @@ try FieldIonosphere $m "x.powi(2) * 0.5 + x.powi(4) / 24.0" "x.powi(2) / 2.0 + x
 try FieldIonosphere $m "if x.value().abs() < 1.570 {" "if x.value().abs() < 1.5707 {"
 CASES="2000 quick"
 m=src/ionosphere/partials.rs
-try FieldIonosphere $m "Real::abs(T::from(PI) * 0.5 - elevation)" "(T::from(PI) * 0.5 - elevation)"
+try FieldIonosphere $m "Real::abs(T::from(PI) * 0.5 - elevation)" "Real::abs(T::from(PI) * 0.5 - elevation * (1.0 + 3e-16))"
 try FieldIonosphere $m "(-(k * k) + 1.0).sqrt().inverse()" "((-k + 1.0) * (k + 1.0)).sqrt().inverse()"
 try FieldIonosphere $m "if a.value() < 0.0 { a + TWO_PI }" "if a.value() < 0.0 { a }"
 try FieldIonosphere $m "content * field_slant(elevation, LAYER, height) *" "content * field_slant(T::from(elevation.value()), LAYER, height) *"
