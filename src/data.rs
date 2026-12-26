@@ -217,10 +217,11 @@ impl<T, W: Fn(&str) -> bool, P: FnMut(&DataFile) -> Result<T, Stop>, K: FnMut(Da
     fn path(&mut self, path: PathBuf, name: &str) -> Used {
         let at = path.to_string_lossy().into_owned();
         if !path.is_dir() {
-            let content = fs::read(&path).map_err(|e| format!("{at}: {e}"));
-            if !is_archive(name) { return self.file(name, at, || content.map(|c| (c, None))); }
+            // only what is wanted: a folder may hold large files of other kinds
+            let content = || fs::read(&path).map_err(|e| format!("{}: {e}", path.display()));
+            if !is_archive(name) { return self.file(name, at, || content().map(|c| (c, None))); }
             // a damaged archive does not keep those beside it from being read
-            let used = match content { Ok(content) => self.archive(&at, &content, None), Err(why) => Err(self.stop(Stop::Place(why))) };
+            let used = match content() { Ok(content) => self.archive(&at, &content, None), Err(why) => Err(self.stop(Stop::Place(why))) };
             return used.map_err(|e| if let Stop::Place(why) = e { Stop::File(why) } else { e });
         }
         let entries = fs::read_dir(&path).and_then(|all| all.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>()).map_err(|e| self.stop(Stop::File(format!("{at}: {e}"))))?;
