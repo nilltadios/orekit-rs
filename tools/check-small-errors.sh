@@ -6370,8 +6370,6 @@ CASES="3000 - observations"
 try DamagedFiles $m "68_usize.saturating_sub(length)" "68_usize.saturating_sub(length - self.out.iter().rposition(|&b| b == b'\\n').map_or(0, |i| i + 1))"
 CASES="10 - purposely"
 try DamagedFiles $m "let n = if self.twice { self.current.len() } else { 1 };" "let n = 1;"
-try DamagedFiles $m "if b < 128 { b as u16 } else { self.0[b as usize - 128] }" "if b < 128 { b as u16 } else { b'?' as u16 }"
-try DamagedFiles $m "let length = if self.out.is_ascii() { self.out.len() }" "let length = if !self.out.is_empty() { self.out.len() }"
 try DamagedFiles src/gnss/sinex.rs "c == n || n == '.' && " "c == n || n == '.' && c != ' ' && "
 try DamagedFiles $m "if self.clock.is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }" "if self.clock.take().is_some() { how.note(self.line, \"a missing clock offset in the compressed file\").ok()?; }"
 m=src/gnss/clock.rs
@@ -6437,6 +6435,8 @@ try DamagedFiles $m "if empty { how.must(0, why).map_err(Stop::File)?; return Ok
 try DamagedFiles $m "if how.ends() { Self::All(why) } else { Self::File(why) }" "Self::File(why)"
 m=src/compress.rs
 CASES="10 - compressed"
+try DamagedFiles src/gnss/hatanaka.rs "if b < 128 { b as u16 } else { self.0[b as usize - 128] }" "if b < 128 { b as u16 } else { b'?' as u16 }"
+try DamagedFiles src/gnss/hatanaka.rs "let length = if self.out.is_ascii() { self.out.len() }" "let length = if !self.out.is_empty() { self.out.len() }"
 try DamagedFiles $m "if code == RESET && blocks {" "if code == RESET {"
 try DamagedFiles $m "codes.width < longest {" "codes.width < longest.min(16) {"
 m=src/frames/eop_files.rs
@@ -6541,6 +6541,7 @@ m=src/ionosphere/ionex.rs
 CASES="10 - purposely"
 try DamagedFiles $m "if start.0.is_nan() { how.refuse(" "if false { how.refuse("
 try DamagedFiles src/gnss/sinex.rs "if value.is_nan() { return Err(how.refuse(how.line(), \"an orientation of the Earth that is not a number\")); }" ""
+try DamagedFiles src/data.rs "if read.is_ok() && !how.is_strict()" "if false"
 try DamagedFiles src/gnss/clock.rs "number(words.next()?)?)" "words.next()?.parse().ok()?)"
 try DamagedFiles src/gnss/clock.rs "second => number(&second.replace('D', \"E\"))?," "second => number(&second.replace('D', \"E\")).filter(|s| !s.is_nan())?,"
 try DamagedFiles $m 'if size < values.len() {' 'if false {'

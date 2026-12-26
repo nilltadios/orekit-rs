@@ -187,10 +187,28 @@ final class DamagedEarth {
         DataParity.clear(root);
     }
 
+    /** A compressed Bulletin B that is cut off after its final values: nothing is lost. */
+    static void damagedAfterwards() throws IOException {
+        Path root = Path.of("target/damaged-places/after" + ProcessHandle.current().pid()).toAbsolutePath();
+        Files.createDirectories(root);
+        Path file = TimeFilesParity.files("bulletinb_IAU2000-217\\.txt").stream().filter(f -> f.toFile().isFile()).findFirst().orElseThrow();
+        var gz = new java.io.ByteArrayOutputStream();
+        try (var out = new java.util.zip.GZIPOutputStream(gz)) { out.write(Files.readAllBytes(file)); }
+        Files.write(root.resolve("bulletinb_IAU2000-217.txt.gz"), Arrays.copyOf(gz.toByteArray(), gz.size() - 20));
+        Files.copy(DATA.resolve("tai-utc.dat"), root.resolve("tai-utc.dat"), StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(DATA.resolve("itrf-versions.conf"), root.resolve("itrf-versions.conf"), StandardCopyOption.REPLACE_EXISTING);
+        int read = days("a file damaged after what is read", List.of(root), IERSConventions.IERS_2010);
+        if (read != 1 || GnssFilesParity.problems.keySet().stream().noneMatch(p -> p.endsWith(", after what is read"))) GnssFilesParity.fail("not read with a remark: " + read + ", " + GnssFilesParity.problems);
+        purposes.add("a file damaged after what is read " + GnssFilesParity.problems);
+        GnssFilesParity.problems.clear();
+        DataParity.clear(root);
+    }
+
     static void onPurpose() throws IOException {
         GnssFilesParity.likeOrekit = true;
         GnssFilesParity.R = R;
         lostWithOthers();
+        damagedAfterwards();
         for (var way : List.<Map.Entry<String, UnaryOperator<String>>>of(
             Map.entry("a table comes before the date of publication", first("I E R S   B U L", "I E R S   X U L")),
             Map.entry("there is no line between two tables", first("(\\d{5}(?: +[-\\d.]+)+ *\\n)(?: *\\n)+(?= +IERS Final Values)", "$1")),

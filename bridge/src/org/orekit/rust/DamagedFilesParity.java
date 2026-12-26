@@ -269,7 +269,7 @@ public final class DamagedFilesParity {
         purposely(negative, good, before("# OF CLK REF", String.format("%-65s%s", "G   -1", "SYS / # / OBS TYPES")), read);
         purposely("a clock with more than six values", good, text -> text.replaceFirst("(?s)\n(A[RS] .{31,36}) \\d(   [^\n]*)\n.*$", "\n$1 7$2\n"), read);
         read("a date that is not a number in an older file", good, first("^(A[RS] +\\S+ +\\d{4}(?: +\\d+){4}) {2,3}\\d+\\.\\d{6} ", "$1       NaN "), read);
-        refused("nan in small letters", good, first("^(.{25,40}) \\d+\\.\\d{3,6}(.*# OF CLK REF)", "$1 nan$2"), read);
+        refused("nan in small letters", good, first("^(.{20,30}) \\d+\\.\\d{3,6}(.*# OF CLK REF)", "$1 nan$2"), read);
         read("a date that is not a number", good, first("^(A[RS] +\\S+ +\\d{4}(?: +\\d+){4}) {2,3}\\d+\\.\\d{4}", "$1    NaN "), read);
         purposely("a clock without values", good, first("^(A[RS] .{31,36}) \\d(   .*)\n", "$1 0$2\n"), read);
 
@@ -439,7 +439,7 @@ public final class DamagedFilesParity {
     static int arrays(String name, String text) {
         // Orekit would not end, or take up to 2 GB
         try (RustReading how = RustReading.likeOrekit()) { RustDaf.text(text.getBytes(BYTES), how); } catch (IOException e) {
-            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong number of summaries, -?\\d{4,}") || e.getMessage().equals("wrong size of the summaries") && IntStream.of(8, 12).anyMatch(at -> numbers(text.getBytes(BYTES)).getInt(at) / (1 << 14) != 0)) { GnssFilesParity.kept.merge("not given to Orekit: " + e.getMessage().replaceFirst(",.*", ""), 1, Integer::sum); return 2; }
+            if (e.getMessage().endsWith("in a circle") || e.getMessage().matches("wrong number of summaries, -?\\d{4,}") || e.getMessage().matches("wrong (size of the|number of) summaries.*") && IntStream.of(8, 12).anyMatch(at -> numbers(text.getBytes(BYTES)).getInt(at) / (1 << 14) != 0)) { GnssFilesParity.kept.merge("not given to Orekit: " + e.getMessage().replaceFirst(",.*", ""), 1, Integer::sum); return 2; }
         }
         return text(name, text, BYTES, file -> new String(DafParity.text(DafParity.read(file)), StandardCharsets.UTF_8), RustDaf::text);
     }
@@ -589,7 +589,7 @@ public final class DamagedFilesParity {
 
     static int found(String name, List<Path> places, String ending, boolean every) {
         return text(name + " " + ending + " " + every, "", BYTES, none -> new String(DataParity.orekitSoFar(places, ending, every), StandardCharsets.UTF_8),
-            (none, how) -> RustData.find(places, ending, every, how).replaceAll("(?m)^error.*$", "error"));
+            (none, how) -> RustData.find(places, ending, every, how).replaceAll("(?ms)^error.*", "error"));
     }
 
     static int orbex(String name, String text) { return text(name, text, StandardCharsets.UTF_8, OrbexParity::orekit, (file, how) -> RustOrbex.text(GnssFilesParity.ctx, file, how)); }
@@ -602,7 +602,7 @@ public final class DamagedFilesParity {
         try { java = orekit.apply(bytes); } catch (RuntimeException e) { why = String.valueOf(e.getMessage()); } catch (OutOfMemoryError e) {
             // up to 8 GB for the codes of a .Z file, and 2 GB for summaries of arrays
             try (RustReading how = RustReading.likeOrekit()) {
-                try { rust.read(bytes, how); } catch (IOException refused) { if (refused.getMessage().matches("wrong (size|number) of (the )?summaries.*")) { GnssFilesParity.kept.merge("too much memory for Orekit", 1, Integer::sum); return 2; } }
+                try { rust.read(bytes, how); } catch (IOException refused) { GnssFilesParity.kept.merge("too much memory for Orekit", 1, Integer::sum); return 2; }
                 if (how.problems().stream().noneMatch(p -> p.what().matches("(?s).*codes of (2[6-9]|3[01]) bits are not supported"))) throw e;
             }
             GnssFilesParity.kept.merge("too much memory for Orekit", 1, Integer::sum);

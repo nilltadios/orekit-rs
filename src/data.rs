@@ -181,8 +181,11 @@ pub(crate) enum Stop {
 
 impl Stop {
     /// What a reader gives for a file, which may be damaged after its content.
-    fn of<T>(read: Outcome<T>, how: &Reading, damage: Option<&str>) -> Result<T, Self> {
-        if let Some(why) = damage && !how.before_end(&read) { return Err(Self::Place(why.into())); }
+    fn of<T>(read: Outcome<T>, how: &mut Reading, damage: Option<&str>) -> Result<T, Self> {
+        if let Some(why) = damage {
+            if !how.before_end(&read) { return Err(Self::Place(why.into())); }
+            if read.is_ok() && !how.is_strict() { _ = how.note(0, format!("{why}, after what is read")); }
+        }
         read.map_err(|why| if how.ends() { Self::All(why) } else { Self::File(why) })
     }
 
