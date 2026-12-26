@@ -5775,7 +5775,10 @@ m=src/propagator/integrated.rs
 try PropagatorEvent $m "if let Some(watch) = &mut watch { watch.finish(&from)?; }" ""
 try PropagatorEvent $m "let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));" "let heard: Result<(), Error> = Ok(());"
 m=src/propagation/observed.rs
-try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }" ""
+try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
+                self.handler.begin(&first, target)" "self.handler.begin(&first, target)?;
+                if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
+                Ok(())"
 try PropagatorEvent $m "if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" ""
 try PropagatorEvent $m "&& !slope.iter().any(|x| x.is_nan())" ""
 try PropagatorEvent $m "        self.inner.noted(event.t);" ""
