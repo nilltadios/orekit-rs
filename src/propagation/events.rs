@@ -225,6 +225,8 @@ impl<T: Clock> EventState<T> {
 
     /// Moves past a state reached by another event; true if this event turns out to come first.
     fn advance<S: Copy>(&mut self, i: usize, at: &At<T, S>, track: &mut impl Track<Time = T, State = S>) -> Result<bool, Lost<T>> {
+        // Orekit calls it an internal error if its own event would be left behind
+        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost(at.0)); }
         let mut first = false;
         if !self.earliest.is_some_and(|e| self.before(at.0, e)) {
             let g = self.sign(i, at, track);

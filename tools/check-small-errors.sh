@@ -5841,6 +5841,8 @@ try Propagator src/dsst/osculating.rs "            if let Some(all) = &mut self.
                 let last"
 CASES="34 20 FREE"
 try Propagator src/propagation/mod.rs "for v in &mut slope[..3] { *v += 0.0; }" ""
+CASES="1977 0 FREE"
+try PropagatorEvent src/propagation/events.rs "        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost(at.0)); }" ""
 CASES="446 0 NAVIGATION"
 try PropagatorData src/propagator/formula.rs "return done;" "return Ok(());"
 CASES="354 5 NAVIGATION"
