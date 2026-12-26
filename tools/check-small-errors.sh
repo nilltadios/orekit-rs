@@ -1420,7 +1420,7 @@ try OtherTides $m "solid.filter(|c| *c != ocean.conventions).map(|_| arguments(o
 try OtherTides $m "other => Arguments::sidereal(other, date" "_ => Arguments::sidereal(Conventions::Iers2003, date"
 try OtherTides src/tides/ocean.rs "pole && conventions == Conventions::Iers2010" "pole"
 m=src/propagation/free.rs
-try OtherTides $m "tides.update_in(*frame, date, &mut work.tides_there);" "tides.update_in(self.frame, date, &mut work.tides_there);"
+try OtherTides $m "tides.update_in(*frame, date, &mut work.tides_there);" "tides.update_in(BodyFrame::GCRF, date, &mut work.tides_there);"
 try OtherTides $m "there.rotation, there.translation + p, &mut work.gravity" "there.rotation, p, &mut work.gravity"
 m=src/events/ellipse.rs
 try Geometry $m "(1.0 - c * c).sqrt()" "sin_cos(acos(c)).0"
