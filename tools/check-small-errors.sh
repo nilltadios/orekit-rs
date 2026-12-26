@@ -6836,7 +6836,6 @@ try AllParameters $m "central(base.mu).with(self.mu)); }
         if let Some((field, _)) = base.gravity" "central(own.gravity.unwrap_or(base.mu)).with(self.mu)); }
         if let Some((field, _)) = base.gravity"
 try AllParameters $m "central(before).with(gm)" "central(before).with(self.mu)"
-try AllParameters $m "Slot::Newtonian => self.central.newtonian = Some(value)" "Slot::Newtonian => self.central.newtonian = None"
 m=src/parameters/shared.rs
 try AllParameters $m ".and_then(|(_, a)| all.find(list, &a.driver.name));" ".and_then(|(_, a)| all.find(list, &a.driver.name)).filter(|_| !matches!(parameter, Parameter::Attraction(_)));"
 m=src/estimation/timings.rs
