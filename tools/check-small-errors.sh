@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages) notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -6342,4 +6342,30 @@ try ParametersEstimation $m "start: d.normalized()" "start: 0.0"
 try ParametersEstimation $m "d.set(d.value());" ""
 m=src/propagation/mod.rs
 try ForceParameters $m "fn may_refuse(&self) -> bool { self.forces.more.is_some() }" "fn may_refuse(&self) -> bool { false }"
+unset CASES
+m=src/control/aim.rs
+CASES="60 alone"
+try Aim $m "let most = most.abs(); " ""
+try Aim $m "v.normalize().scale(most)" "v.scale(most / v.norm())"
+try Aim $m "Some(if forward { delta_v } else { -delta_v })" "Some(delta_v)"
+try Aim $m "Some(limited(direction.scale(speed) - velocity, most))" "Some(direction.scale(speed) - velocity)"
+try Aim $m "Some(unit(v)?.scale(speed - v.norm()))" "Some(unit(v)?.scale(speed) - v)"
+try Aim $m "unit(p.cross(v).cross(site.position))" "unit(p.cross(v)).map(|w| w.cross(site.position))"
+try Aim $m "(for_axis(site, wanted)? + velocity).norm()" "velocity.norm()"
+try Aim $m "const ACCURACY: f64 = 1.0e-6;" "const ACCURACY: f64 = 1.0e-4;"
+try Aim $m "for _ in 0..100 {" "for _ in 0..3 {"
+try Aim $m "{ return Some(next); }" "{ return Some(x); }"
+try Aim $m "if semi_major_axis(now, mu).value() < RADIUS { return None; }" ""
+try Aim $m "there.velocity], tle::MU)" "there.velocity], mu)"
+try Aim $m "r / (-r * v.norm_sq() / T::from(mu) + 2.0)" "r * mu / (-r * v.norm_sq() + 2.0 * mu)"
+try Aim $m "own: if site.in_teme { teme } else { Tree::GCRF }" "own: Tree::GCRF"
+try Aim src/analytical/partials/mod.rs "*x = *x + d * damping;" "*x = *x + d;"
+CASES="100 free"
+try Aim src/propagation/maneuvers.rs "mu: orbit.then_some(self.mu)" "mu: Some(3.986004415e14)"
+CASES="60 numerical"
+try Aim src/propagation/maneuvers.rs "let sign = if forward { 1.0 } else { -1.0 };" "let sign = 1.0;"
+CASES="60 analytical TLE"
+try Aim src/events/flying.rs "in_teme: view.own == Frame::Teme" "in_teme: false"
+CASES="60 analytical KEPLER"
+try Aim src/events/flying.rs "(if forward { 1.0 } else { -1.0 }, view.at.motion())" "(1.0, view.at.motion())"
 exit $missed
