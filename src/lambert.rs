@@ -1,16 +1,31 @@
 //! Lambert's problem: the two-body orbits joining two positions in a given time (Izzo's method, 2014).
+use crate::control::Lu;
 use crate::math::fast::{acos, asinh, exp, log, pow, powi};
+use crate::math::gradient::{Gradient, Triple};
 use crate::math::Vector3;
+use crate::orbits::smooth::kepler_ahead_by;
+use std::array::from_fn;
 use std::f64::consts::PI;
 
-const MAX_ITERATIONS: usize = 2000;
-const ABSOLUTE: f64 = 1.0e-5;
-const RELATIVE: f64 = 1.0e-7;
+/// When a search ends: with a last step below `relative * |x| + absolute`, or without a result after `most` steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Search { pub most: u32, pub absolute: f64, pub relative: f64 }
+
+impl Default for Search { fn default() -> Self { Self { most: 2000, absolute: 1.0e-5, relative: 1.0e-7 } } }
+
 /// Hipparchus's `Precision.EPSILON`, 2^-53.
 const EPSILON: f64 = f64::EPSILON / 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Path { Low, High, MinimumEnergy }
+
+/// What kind of orbit joins the positions without a full revolution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape { Ellipse, Parabola, Hyperbola }
+
+/// Why there are no solutions.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused { TooManyRevolutions { most: u32 }, NotConverged }
 
 /// One solution: velocities at both ends, and the full revolutions in between.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,7 +35,7 @@ pub struct Transfer { pub revolutions: u32, pub path: Path, pub start: Vector3, 
 pub struct Lambert {
     sigma: f64, tau: f64, gamma: f64, rho: f64, zeta: f64,
     r: [f64; 2], radial: [Vector3; 2], along: [Vector3; 2],
-    shortest: Path, max_revolutions: u32, backward: bool,
+    shortest: Path, shape: Shape, max_revolutions: u32, backward: bool, search: Search,
     /// 1 - sigma^2, 2 sigma^3, and the times of flight for x = 0 and x = 1.
     one_minus_sigma2: f64, two_sigma3: f64, tau_min_energy: f64, tau_parabolic: f64,
 }
@@ -53,8 +68,11 @@ fn series(z: f64) -> f64 {
 impl Lambert {
     /// Transfer from `p1` to `p2` in `dt` seconds, which may be negative. `posigrade` orbits have a positive z component
     /// of angular momentum. None if the positions are aligned with the centre or the setup does not converge.
-    pub fn new(mu: f64, posigrade: bool, p1: Vector3, p2: Vector3, dt: f64) -> Option<Self> {
-        if dt < 0.0 { return Some(Self { backward: true, ..Self::new(mu, posigrade, p2, p1, -dt)? }); }
+    pub fn new(mu: f64, posigrade: bool, p1: Vector3, p2: Vector3, dt: f64) -> Option<Self> { Self::searching(Search::default(), mu, posigrade, [p1, p2], dt) }
+
+    /// The same with other limits of the searches.
+    pub fn searching(search: Search, mu: f64, posigrade: bool, [p1, p2]: [Vector3; 2], dt: f64) -> Option<Self> {
+        if dt < 0.0 { return Some(Self { backward: true, ..Self::searching(search, mu, posigrade, [p2, p1], -dt)? }); }
         let r = [p1.norm(), p2.norm()];
         let distance = (p2 - p1).norm();
         let s = (r[0] + r[1] + distance) / 2.0;
@@ -75,8 +93,10 @@ impl Lambert {
         let tau = (2.0 * mu / (s * s * s)).sqrt() * dt;
         let rho = (r[0] - r[1]) / distance;
         let shortest = if (tau_min_energy - tau).abs() <= EPSILON { Path::MinimumEnergy } else if tau < tau_min_energy { Path::Low } else { Path::High };
+        let past = tau - 2.0 / 3.0 * (1.0 - (sigma * sigma * sigma));
+        let shape = if past.abs() <= EPSILON { Shape::Parabola } else if past > 0.0 { Shape::Ellipse } else { Shape::Hyperbola };
         let mut l = Self {
-            sigma, tau, gamma: (mu * s / 2.0).sqrt(), rho, zeta: (1.0 - rho * rho).sqrt(), r, radial, along, shortest,
+            sigma, tau, gamma: (mu * s / 2.0).sqrt(), rho, zeta: (1.0 - rho * rho).sqrt(), r, radial, along, shortest, shape, search,
             max_revolutions: (tau / PI).floor() as u32, backward: false,
             one_minus_sigma2: 1.0 - sigma * sigma, two_sigma3: 2.0 * sigma * sigma * sigma,
             tau_min_energy, tau_parabolic: 2.0 * (1.0 - (sigma * sigma * sigma)) / 3.0,
@@ -87,6 +107,21 @@ impl Lambert {
     }
 
     pub fn max_revolutions(&self) -> u32 { self.max_revolutions }
+
+    /// The kind of the orbit without a full revolution; others are ellipses.
+    pub fn shape(&self) -> Shape { self.shape }
+
+    /// All solutions, or those with this many full revolutions: the direct one, then the low and the high path for each number. If the search for one of them fails there
+    /// are none. As in Orekit (NEW-1) a negative time of flight gives all of them, whatever number is asked for.
+    pub fn solutions(&self, revolutions: Option<u32>) -> Result<Vec<Transfer>, Refused> {
+        let turns = match revolutions.filter(|_| !self.backward) {
+            Some(n) if n > self.max_revolutions => return Err(Refused::TooManyRevolutions { most: self.max_revolutions }),
+            Some(n) => n..=n,
+            None => 0..=self.max_revolutions,
+        };
+        let found: Option<Vec<_>> = turns.flat_map(|n| if n == 0 { vec![self.direct()] } else { self.with_revolutions(n).to_vec() }).collect();
+        found.ok_or(Refused::NotConverged)
+    }
 
     /// The transfer without a full revolution. None if the search does not converge.
     pub fn direct(&self) -> Option<Transfer> { self.transfer(self.guess(), 0, self.shortest) }
@@ -101,7 +136,7 @@ impl Lambert {
     }
 
     fn transfer(&self, guess: f64, revolutions: u32, path: Path) -> Option<Transfer> {
-        let x = self.search(guess, revolutions)?;
+        let x = self.find(guess, revolutions)?;
         let (y, sigma) = (self.y(x), self.sigma);
         let (minus, plus) = (sigma * y - x, sigma * y + x);
         let transverse = self.gamma * self.zeta * (y + sigma * x);
@@ -145,12 +180,12 @@ impl Lambert {
     }
 
     /// Householder iteration for the x whose time of flight is `tau`.
-    fn search(&self, mut x: f64, revolutions: u32) -> Option<f64> {
-        for _ in 0..MAX_ITERATIONS {
+    fn find(&self, mut x: f64, revolutions: u32) -> Option<f64> {
+        for _ in 0..self.search.most {
             let (f, derivatives) = self.time(x, self.y(x), revolutions as f64 * PI, self.tau);
             let [d1, d2, d3] = derivatives(f + self.tau);
             let next = x - f * ((d1 * d1 - (f * d2 / 2.0)) / (d1 * (d1 * d1 - f * d2) + (d3 * f * f / 6.0)));
-            if (next - x).abs() < RELATIVE * x.abs() + ABSOLUTE { return Some(next); }
+            if (next - x).abs() < self.search.relative * x.abs() + self.search.absolute { return Some(next); }
             if next.is_nan() { return None; }
             x = next;
         }
@@ -161,17 +196,33 @@ impl Lambert {
     fn shortest_time(&self, n: u32) -> Option<f64> {
         let turns = n as f64 * PI;
         let mut x = 0.1;
-        for _ in 0..MAX_ITERATIONS {
+        for _ in 0..self.search.most {
             let (t, derivatives) = self.time(x, self.y(x), turns, 0.0);
             let [d1, d2, d3] = derivatives(t);
             let next = x - 2.0 * d1 * d2 / (2.0 * d2 * d2 - d1 * d3);
-            if (next - x).abs() < RELATIVE * x.abs() + ABSOLUTE { return Some(self.time(next, self.y(next), turns, 0.0).0); }
+            if (next - x).abs() < self.search.relative * x.abs() + self.search.absolute { return Some(self.time(next, self.y(next), turns, 0.0).0); }
             if next.is_nan() { return None; }
             x = next;
         }
         None
     }
 }
+
+/// How the velocities at both ends (rows 1 to 3 and 4 to 6) of a transfer change with the date and position of the start (columns 1 to 4) and of the end. The transfer is
+/// given by its start and the time of flight. `None` if the motion cannot be computed or the positions do not determine the velocities.
+pub fn jacobian(mu: f64, position: Vector3, velocity: Vector3, dt: f64) -> Option<[[f64; 8]; 6]> {
+    let (p, v) = (Triple::variables(5, position), Triple::variables(1, velocity));
+    let dt = Gradient::<8>::variable(4, dt) - Gradient::variable(0, 0.0);
+    let (p2, v2) = kepler_ahead_by(p, v, Gradient::from(mu), |n| n * dt)?;
+    let unit = |k: usize| from_fn(|i| if i == k { 1.0 } else { 0.0 });
+    let known = [unit(0), p.0[0].d, p.0[1].d, p.0[2].d, unit(4), p2.0[0].d, p2.0[1].d, p2.0[2].d];
+    let inverse = Lu::new(known, SINGULAR)?.solve(from_fn(unit));
+    let wanted = [v.0[0].d, v.0[1].d, v.0[2].d, v2.0[0].d, v2.0[1].d, v2.0[2].d];
+    Some(wanted.map(|row| from_fn(|j| (0..8).fold(0.0, |sum, k| sum + row[k] * inverse[k][j]))))
+}
+
+/// Hipparchus' limit for a decomposition.
+const SINGULAR: f64 = 1.0e-11;
 
 #[cfg(test)]
 mod tests {

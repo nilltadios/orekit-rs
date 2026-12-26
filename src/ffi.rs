@@ -73,6 +73,7 @@ mod gnss_processing;
 mod ground;
 mod guidance;
 mod interpolation;
+mod lambert;
 mod parameters;
 mod partials;
 mod random;
