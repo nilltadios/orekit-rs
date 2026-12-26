@@ -262,12 +262,13 @@ impl NeQuick {
     }
 
     fn field_modip<T: Scalar>(&self, latitude: T, longitude: T) -> T {
-        // not an angle
-        if !(latitude.value().abs() < 10.0 && longitude.value().abs() < 10.0) { return T::from(f64::NAN); }
         let (columns, rows) = self.cells();
         let x = (latitude + FRAC_PI_2) / (PI / rows) + 1.0;
+        // at the poles Orekit does not look at the longitude
         if x.value() < 1.0 { return T::from(-90.0); }
         if x.value() >= rows + 1.0 { return T::from(90.0); }
+        // not an angle
+        if x.value().is_nan() || !(longitude.value().abs() < 10.0) { return T::from(f64::NAN); }
         let mut y = (longitude + PI) / (TWO_PI / columns) + 1.0;
         while y.value() < 1.0 { y = y + columns; }
         while y.value() >= columns + 1.0 { y = y - columns; }
