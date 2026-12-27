@@ -1,6 +1,7 @@
 package org.orekit.rust;
 
 import java.util.*;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.*;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
@@ -20,6 +21,7 @@ import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.KeplerianPropagator;
 import org.orekit.propagation.conversion.*;
 import org.orekit.propagation.events.EventDetectionSettings;
+import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.rust.ForceParity.*;
 import org.orekit.rust.ForcePartialsParity.Names;
 import org.orekit.rust.RustEstimation.*;
@@ -121,7 +123,7 @@ public final class ForceEstimationParity {
      * an infinite force there ends the propagation with "NaN appears during integration", although the step would be rejected and tried again with a shorter one (F290).
      */
     static final class Steady extends DormandPrince853IntegratorBuilder {
-        static final java.util.concurrent.atomic.LongAdder saved = new java.util.concurrent.atomic.LongAdder();
+        static final LongAdder saved = new LongAdder();
         Steady(double tolerance) { super(0.001, 300, tolerance); }
         @Override protected DormandPrince853Integrator buildIntegrator(double[][] tolerances) {
             return new DormandPrince853Integrator(getMinStep(), getMaxStep(), tolerances[0], tolerances[1]) {
@@ -313,6 +315,9 @@ public final class ForceEstimationParity {
         var p = PropagationParity.java(o, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, OrbitParamsType.CARTESIAN), (Frame) null, null, force);
         p.setAttitudeProvider(law);
         p.setInitialState(new SpacecraftState(o, law.getAttitude(o, o.getDate(), GCRF)).withMass(500));
+        // an engine can go on and off every microsecond, see ForceParity; a minute has far fewer steps else
+        int[] steps = {0};
+        p.getMultiplexer().add((OrekitStepInterpolator step) -> { if (++steps[0] > 10_000) throw new ManeuverParity.Endless(); });
         var harvester = p.setupMatricesComputation("stm", null, null);
         return Double.isNaN(harvester.getStateTransitionMatrix(p.propagate(o.getDate().shiftedBy(length))).getEntry(0, 0));
     }
@@ -341,6 +346,7 @@ public final class ForceEstimationParity {
         String[] ways = {"matrices", "matrices with a detector", "derivatives of one force", "fit", "extended filter", "unscented filter"};
         long[] seeds = Seeds.random(78).longs(cases).toArray();
         long[][] counts = new long[ways.length][3];
+        LongAdder endless = new LongAdder();
         IntStream.range(0, cases).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
             CartesianOrbit drawn = PropagationParity.orbit(r, DATE.shiftedBy(r.nextDouble() * 1e6), field.getMu());
@@ -357,7 +363,11 @@ public final class ForceEstimationParity {
             AttitudeProvider turning = law(r);
             var law = RustManeuvers.Law.of(turning);
             // over the whole time, and until the last observation
-            boolean[] lost = met == null ? new boolean[2] : new boolean[] {loses(o, 60, turning, b.java()), loses(o, 48, turning, b.java())};
+            boolean[] lost = new boolean[2];
+            boolean fails = false;
+            if (met != null) try { lost = new boolean[] {loses(o, 60, turning, b.java()), loses(o, 48, turning, b.java())}; } catch (ManeuverParity.Endless e) { endless.increment(); return; }
+            // Orekit cannot propagate with a detector of the magnetic field here, since there are no files for UTC, so it does not say whether anything is lost
+            catch (OrekitException e) { fails = true; }
             var more = More.of(law, List.of(b.rust()));
             var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, ToleranceProvider.getDefaultToleranceProvider(1).getTolerances(o, OrbitParamsType.CARTESIAN), end, 0, 1.3, 0, 0);
@@ -370,22 +380,30 @@ public final class ForceEstimationParity {
             var all = settings.with(List.of(more));
             var date = new RustEvents.Detector(RustEvents.Measure.date(end));
             for (int way = 0; way < ways.length; way++) {
-                boolean expected = way < 2 && lost[0] || (way == 3 || way == 4) && lost[1], refused = false;
+                boolean expected = way < 2 && lost[0] || (way == 3 || way == 4) && lost[1], refused = false, some = false;
                 String reason = "";
                 try {
                     switch (way) {
                         case 0 -> RustPartials.run(ctx, all, List.of(job), List.of(), parameters);
                         case 1 -> RustEvents.propagate(new RustEvents.Scene(ctx, EventParity.earth, planets).with(law), all, List.of(job), null, List.of(date), List.of(), parameters);
                         case 2 -> RustForces.derivatives(ctx, settings, more, List.of(start), new double[][] {values(o, 500)}, parameters);
-                        case 3 -> RustEstimation.fit(ctx, all, job, model, seen, Method.GAUSS_NEWTON, 1e-3, 3, 3);
-                        default -> RustEstimation.filter(ctx, all, job, model, seen, way == 4 ? null : new Spread(1, 2, 0), covariance, new double[n][n]);
+                        case 3 -> {
+                            int iterations = RustEstimation.fit(ctx, all, job, model, seen, Method.GAUSS_NEWTON, 1e-3, 3, 3).iterations();
+                            // -4 is that these are too few
+                            some = iterations >= 0 || iterations == -4;
+                        }
+                        default -> {
+                            double[][] after = RustEstimation.filter(ctx, all, job, model, seen, way == 4 ? null : new Spread(1, 2, 0), covariance, new double[n][n]);
+                            some = !Double.isNaN(after[after.length - 1][0]);
+                        }
                     }
                 } catch (IllegalArgumentException e) {
                     refused = e.getMessage().equals(RustPropagation.NO_DERIVATIVES);
                     if (!refused) reason = e.getMessage();
                 }
-                // corrections of the orbit and of the thrust move what starts and stops the engine, so that it can happen before the last observation after all
-                if (met != null && refused && !expected && way > 2 && way < 5) expected = fails(o, turning, b.java(), chosen, seen, way == 4 ? covariance : null);
+                if (fails) expected = refused;
+                // a fit takes other steps, and its corrections of the orbit and of the thrust move what starts and stops the engine, so that Orekit's own fit tells whether anything is lost
+                if (met != null && refused != expected && way > 2 && way < 5 && some != fails(o, turning, b.java(), chosen, seen, way == 4 ? covariance : null)) expected = refused;
                 synchronized (counts) {
                     counts[way][0]++;
                     if (expected) counts[way][1]++;
@@ -393,7 +411,7 @@ public final class ForceEstimationParity {
                 }
             }
         });
-        for (int way = 0; way < ways.length; way++) report("refused, " + ways[way], counts[way][2], counts[way][0], String.format(" (%d of the cases to be refused)", counts[way][1]));
+        for (int way = 0; way < ways.length; way++) report("refused, " + ways[way], counts[way][2], counts[way][0], String.format(" (%d of the cases to be refused, %s with over 10,000 steps left out)", counts[way][1], endless));
     }
 
     /** A position, or position and velocity, for Orekit. */

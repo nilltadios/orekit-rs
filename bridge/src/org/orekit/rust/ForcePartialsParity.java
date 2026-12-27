@@ -22,6 +22,7 @@ import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.events.EventDetectionSettings;
 import org.orekit.propagation.numerical.*;
+import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.rust.ForceParity.*;
 import org.orekit.rust.RustEvents.*;
 import org.orekit.rust.RustForces.More;
@@ -244,7 +245,7 @@ public final class ForcePartialsParity {
         // and four more have an engine whose detectors the satellite meets; or all of them have one
         int more = engines ? 0 : (cases + 9) / 10, total = cases + 6 * more, others = total - (engines ? total : 4 * more);
         long[] seeds = Seeds.random(20 + set.ordinal()).longs(total).toArray();
-        long[] bad = new long[3], all = new long[3], how = new long[7];
+        long[] bad = new long[3], all = new long[3], how = new long[8];
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate given = DATE.shiftedBy(r.nextDouble() * 1e6);
@@ -298,6 +299,9 @@ public final class ForcePartialsParity {
             if (watched) for (int n = 1 + r.nextInt(3); n > 0; n--) asked.add(detector(r, around));
             List<Event> log = new ArrayList<>();
             boolean[] stopped = {false};
+            // an engine can go on and off every microsecond, see ForceParity
+            int[] steps = {0};
+            p.getMultiplexer().add((OrekitStepInterpolator step) -> { if (++steps[0] > 20_000) throw new ManeuverParity.Endless(); });
 
             int size = matrices ? 36 + 6 * chosen.size() : 0;
             double[][] want = new double[SAMPLES + 1][];
@@ -312,6 +316,7 @@ public final class ForcePartialsParity {
                 if (stopped[0]) log.add(new Event(0, log.getLast().detector(), last.getDate(), Change.STOPPED));
                 var ephemeris = generator.getGeneratedEphemeris();
                 for (int k = 0; k < SAMPLES; k++) want[k + 1] = beyond(dates.get(k), last.getDate(), length) ? ElementsParity.nan(7 + size) : values.apply(ephemeris.propagate(dates.get(k)));
+            } catch (ManeuverParity.Endless e) { synchronized (how) { how[7]++; } return;
             } catch (OrekitException | OrekitIllegalArgumentException | OrekitInternalError | MathRuntimeException e) {
                 if (ONE >= 0) e.printStackTrace(System.out);
                 if (watched && EventParity.refused(law, e.getMessage())) return;
@@ -364,7 +369,7 @@ public final class ForcePartialsParity {
         });
         String[] what = {"states", "matrices", "parameters"};
         for (int k = 0; k < 3; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, total), bad[k], all[k],
-            k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices, %d with the change of the density by formulas, %d refused since Orekit loses the derivatives)", how[0], how[1], how[2], how[3], how[5], how[6]));
+            k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices, %d with the change of the density by formulas, %d refused since Orekit loses the derivatives, %d with over 20,000 steps left out)", how[0], how[1], how[2], how[3], how[5], how[6], how[7]));
     }
 
     /** After the end of a propagation that a detector stopped. */
