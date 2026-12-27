@@ -16,6 +16,9 @@ memory. Java Orekit (`$OREKIT_REPO`, see `tools/env.sh`) is the reference and is
   `tools/java.sh UpstreamFindings <method> ...` runs only the named methods; use it instead of the whole program.
   On a branch, number new findings `NEW-1`, `NEW-2`, …; the merge gives them their numbers (`tools/number-findings.sh`). Single letters are not safe: `C1`
   and `E1` are also gravity coefficients, satellites and signals.
+- Before a finding is written down, look whether it is known: `git fetch`, then `uv run python tools/similar-findings.py "class, method and what happens"`. It also shows the new findings of
+  the other branches. Each finding names the class and the method where Orekit goes wrong, not only what one sees; two findings about the same place are found by that. A known defect that is met
+  again gets no second entry: another case, a number or a condition that the entry does not have yet goes into it, and its reproduction gets the new case.
 
 ## Frames of any kind
 
