@@ -6424,7 +6424,7 @@ try AttitudeFlights src/attitude/guidance.rs 'Phase::Turn(_) => Some(self.motion
 try AttitudeFlights src/frames/interpolated.rs '        // there are no samples up to such a date
         if !date.is_finite() { return FullTransform::UNDEFINED; }' ''
 CASES="600 0 6"
-try AttitudeFlights src/propagation/free.rs 'if motion.guide.is_some() && free.stop.is_some() { motion.guided_from += 1; }' ''
+try AttitudeFlights src/propagation/free.rs 'if let Ok(o) = &outcome { motion.tell_end(end, o).ok_or(Failure::Singular)?; }' ''
 try AttitudeFlights src/propagation/mod.rs 'acceleration: slope.map_or(Vector3::ZERO,' 'acceleration: slope.map_or(Vector3::PLUS_I,'
 try AttitudeFlights src/attitude/guidance.rs 'Self::Straight(s) => Box::new(Mover { frame, path: move |date: Epoch| s.after(date.since(start)).parts() }),' 'Self::Straight(s) => Box::new(Mover { frame, path: move |_: Epoch| s.parts() }),'
 CASES="1000 0 7"
