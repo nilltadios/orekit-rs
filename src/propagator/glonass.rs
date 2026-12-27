@@ -35,7 +35,7 @@ impl<'a> Dynamics<'a> for FromMessage {
         let (start, end, about) = (from.date, target.since(from.date), Some((Variables::Cartesian, MU)));
         let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned| state(common, about, start.shifted(t), y, slope, turned);
         let course = Course::new(&self.message, &common.world.earth.utc, &self.settings, start, keep);
-        let (done, course) = accompany(course, &show, handler, watch, start, &from.row(), end, Pace::Even(self.settings.step.abs()), |_| false)?;
+        let (done, course) = accompany(course, &show, handler, watch, start, &from.row(), end, Pace::Even(self.settings.step.abs()))?;
         let done = done?;
         let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole)?;
         Ok((last, course.recording.map(|r| Kept::new(start, done.t, target, about, r, None))))

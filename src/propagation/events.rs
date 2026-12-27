@@ -38,6 +38,8 @@ pub(crate) trait Clock: Copy + PartialOrd {
     fn interval(a: Self, b: Self) -> (f64, f64);
     /// The time that stands for `x` in that interval.
     fn inside(a: Self, b: Self, x: f64) -> Self;
+    /// Whether a state of this time is one for an event at another time.
+    fn serves(self, event: Self) -> bool;
 }
 
 impl Clock for f64 {
@@ -46,6 +48,7 @@ impl Clock for f64 {
     fn next(self, forward: bool) -> Self { if forward { self.next_up() } else { self.next_down() } }
     fn interval(a: Self, b: Self) -> (f64, f64) { (a.min(b), a.max(b)) }
     fn inside(_: Self, _: Self, x: f64) -> Self { x }
+    fn serves(self, event: Self) -> bool { (self - event).abs() <= self.abs().next_up() - self.abs() }
 }
 
 impl Clock for Epoch {
@@ -53,6 +56,7 @@ impl Clock for Epoch {
     fn shifted(self, dt: f64) -> Self { Epoch::shifted(self, dt) }
     fn next(self, forward: bool) -> Self { Epoch::shifted(self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
     fn interval(a: Self, b: Self) -> (f64, f64) { let d = b.since(a); (d.min(0.0), d.max(0.0)) }
+    fn serves(self, event: Self) -> bool { self == event }
     /// Counted from the nearer end, so that both ends are reproduced exactly.
     fn inside(a: Self, b: Self, x: f64) -> Self {
         let d = b.since(a);
@@ -77,6 +81,8 @@ pub(crate) trait Track {
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// Whether the motion could not be computed somewhere, which ends the search.
     fn is_lost(&self) -> bool { false }
+    /// Called instead of `respond` when the search gives up at an event, after which nothing follows.
+    fn give_up(&mut self, _at: &At<Self::Time, Self::State>) {}
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: usize, _at: &At<Self::Time, Self::State>, _increasing: bool, action: Action) -> Action { action }
 }
@@ -295,6 +301,8 @@ pub(crate) fn walk<T: Clock, S: Copy>(states: &mut [EventState<T>], mut from: At
                     continue 'events;
                 }
             }
+            // a step without length has only the state at its end, which Orekit refuses for an event at another time
+            if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost(at.0)); }
             let s = &mut states[current];
             let increasing = pending.increasing == s.forward;
             occurred.push(Occurrence { event: current, t: at.0, increasing });

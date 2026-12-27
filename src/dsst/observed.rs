@@ -57,7 +57,7 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
             if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }
             see(date, &of_kind(date, y), slope, turned)
         };
-        accompany(course, &show, handler, watch, from, &y, end, Pace::Free(steps), |c| c.lost).and_then(|(done, mut course)| {
+        accompany(course, &show, handler, watch, from, &y, end, Pace::Free(steps)).and_then(|(done, mut course)| {
             let recording = course.recording.take();
             Ok((course.finish(done)?, recording))
         })

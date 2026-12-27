@@ -64,6 +64,8 @@ pub trait Problem<const N: usize> {
     fn whole(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
+    /// Called instead of `respond` when the search for events gives up at one, after which nothing follows.
+    fn give_up(&mut self, _t: f64, _y: &[f64; N]) {}
     /// Called with each step that is accepted, before events are looked for in it.
     fn stepped(&mut self, _step: &mut Step<N>) {}
     /// The same after that, before the output inside it.
@@ -111,6 +113,7 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
         self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)
     }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
+    fn give_up(&mut self, at: &(f64, Self::State)) { self.problem.give_up(at.0, &at.1.0) }
 }
 
 impl<const N: usize, P: Problem<N>> Stretch<'_, N, P> {
@@ -485,6 +488,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn shows_end(&self) -> bool { self.problem.shows_end() }
     fn whole(&self) -> bool { self.problem.whole() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
+    fn give_up(&mut self, t: f64, y: &[f64; N]) { self.problem.give_up(t, y) }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }

@@ -22,10 +22,10 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn adopt(&mut self, new: &propagator::State) -> Option<[f64; N]>;
     /// After an event that interrupts the integration, which goes on from these numbers.
     fn resumed(&mut self, t: f64, y: &[f64; N]);
-    /// Whether one of its own events gives the satellite another state, as impulses do.
+    /// Whether the motion cannot go on, though nobody may have noticed. Handlers and detectors hear of nothing then, since Orekit fails right there.
+    fn is_over(&self) -> bool { self.is_lost() }
+    /// Whether an event of its own gives a new state, and not only other forces.
     fn gives_state(&self, _event: usize) -> bool { false }
-    /// Whether the forces or what they watch had no value somewhere, for which Orekit ends the propagation before anybody hears of the same step or an event in it.
-    fn has_failed(&self) -> bool { self.is_lost() }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -68,10 +68,16 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     fn show(&mut self, to: End<N>) {
         // what follows an event begins inside of the step, even of one too short to interpolate
         let from = std::mem::replace(&mut self.from, End { inside: true, ..to });
-        if self.inner.has_failed() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
+        if self.inner.is_over() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
         let Some(step) = self.step.as_mut().filter(|_| self.failed.is_none()) else { return };
         let look = Look { show: self.show, start: self.start, forward: self.end > 0.0, ends: [from, to], states: Default::default(), within: RefCell::new((&mut self.inner, step)) };
         self.failed = self.handler.step(&look).err();
+    }
+
+    /// The same up to an event.
+    fn show_up_to(&mut self, t: f64, y: &[f64; N]) {
+        let slope = self.step.as_mut().map(|step| { step.at(t, &mut self.inner); step.rates(t) });
+        self.show(End { t, y: *y, slope: slope.unwrap_or([f64::NAN; N]), inside: self.within() });
     }
 
     /// Shows what happens at the end of a successful integration.
@@ -141,12 +147,12 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         self.slope = slope();
         self.inner.show(|| self.slope);
     }
+    fn give_up(&mut self, t: f64, y: &[f64; N]) { self.show_up_to(t, y); }
     /// The handler sees the step up to an event before anything happens there.
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action {
-        // another detector may have failed in this step
-        if self.is_lost() || self.inner.has_failed() { return Action::Stop; }
-        let slope = self.step.as_mut().map(|step| { step.at(event.t, &mut self.inner); step.rates(event.t) });
-        self.show(End { t: event.t, y: *y, slope: slope.unwrap_or([f64::NAN; N]), inside: self.within() });
+        // another detector may have failed right here
+        if self.is_lost() { return Action::Stop; }
+        self.show_up_to(event.t, y);
         if self.failed.is_some() { return Action::Stop; }
         let action = match event.event.checked_sub(self.others()) {
             Some(own) => self.inner.respond(&Occurrence { event: own, ..*event }, y, action),
@@ -159,8 +165,9 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         self.cut = true;
         if let Some(watch) = &mut self.watch { watch.look.restart(); }
         if let Some(own) = event.event.checked_sub(self.others()) {
-            // Orekit puts the numbers that nothing computes into every new state, which going backward undoes a change of them at the same date
-            if let Some(watch) = self.watch.as_mut().filter(|_| self.inner.gives_state(own)) && let Ok(state) = (self.show)(event.t, y, &self.slope, Turned::Whole) { watch.tell(&state); }
+            if self.inner.gives_state(own) && let Some(watch) = &mut self.watch {
+                match (self.show)(event.t, y, &self.slope, Turned::Whole) { Ok(state) => watch.changed_beside(&state), Err(why) => self.failed = Some(why) }
+            }
             return self.inner.restart(&Occurrence { event: own, ..*event }, y);
         }
         let (t, y) = match self.new.take() {
@@ -174,7 +181,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.inner.doubts(y) }
     fn may_refuse(&self) -> bool { self.inner.may_refuse() }
     fn whole(&self) -> bool { self.inner.whole() }
-    fn is_lost(&self) -> bool { self.inner.is_lost() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
+    fn is_lost(&self) -> bool { self.inner.is_over() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
     /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
@@ -211,9 +218,9 @@ impl<P: Problem<N>, const N: usize> propagator::Step for Look<'_, '_, P, N> {
 struct Silent;
 impl StepHandler for Silent { fn step(&mut self, _: &dyn propagator::Step) -> Result<(), Error> { Ok(()) } }
 
-/// Integrates a problem with a handler and detectors or without. The caller looks whether the problem has got lost.
+/// Integrates a problem with a handler and detectors or without. The caller looks whether the problem is over.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn accompany<P: Host<N>, const N: usize>(mut problem: P, show: &Shown<N>, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>, start: Epoch, y: &[f64; N], end: f64, pace: Pace<N>, lost: impl Fn(&P) -> bool)
+pub(crate) fn accompany<P: Host<N>, const N: usize>(mut problem: P, show: &Shown<N>, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>, start: Epoch, y: &[f64; N], end: f64, pace: Pace<N>)
     -> Result<(Result<Outcome<N>, Failure>, P), Error> {
     let handler = match handler {
         Some(handler) => handler,
@@ -223,7 +230,7 @@ pub(crate) fn accompany<P: Host<N>, const N: usize>(mut problem: P, show: &Shown
     let mut observed = Observed::new(problem, show, handler, watch, start, end);
     let done = pace.integrate(&mut observed, y, end);
     if let Some(why) = observed.failed() { return Err(why); }
-    if let (Ok(done), false) = (&done, lost(&observed.inner)) { observed.finish(done)?; }
+    if let (Ok(done), false) = (&done, observed.inner.is_over()) { observed.finish(done)?; }
     Ok((done, observed.inner))
 }
 
@@ -252,7 +259,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(Failure::Singular.into()); }
     motion.recording = keep.then(Recording::default);
-    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::Free(steps), Motion::lost)?;
+    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::Free(steps))?;
     if motion.lost() { return Err(Failure::Singular.into()); }
     Ok((outcome?, motion.recording))
 }
