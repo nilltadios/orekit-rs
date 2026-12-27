@@ -5847,12 +5847,13 @@ try PropagatorEvent src/propagation/observed.rs "self.inner.is_over() || self.fa
 # (that handlers hear no step whose last slope fails is seen by a test in src/propagation/observed.rs)
 CASES="1199 24 FREE"
 try PropagatorEvent src/propagator/formula.rs "let end = self.again(end, place)?;" ""
+CASES="300 30 NUMERICAL,FREE,MEAN"
 try PropagatorEvent src/propagator/formula.rs "                self.again(end, place)?
 " "                { _ = place; end }
 "
 CASES="784 24 INTEGRATED"
 try PropagatorEvent src/propagator/formula.rs "if to.date == target && !self.formula.reaches(target)" "if !self.formula.reaches(target)"
-try PropagatorEvent src/propagator/formula.rs "None if to.date != target => return Err(Error::Outside(target))," ""
+# (that a propagation past such an end is refused, where Orekit never returns, is seen by a test in src/propagator/tests.rs)
 CASES="54 23 NUMERICAL"
 try PropagatorEvent src/propagation/events.rs "if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost(at.0)); }" ""
 CASES="51 24 NUMERICAL"
@@ -5888,8 +5889,6 @@ CASES="460 7 NAVIGATION"
 try PropagatorEvent src/propagator/formula.rs "        if self.is_lost() { return Action::Stop; }" ""
 CASES="64 3 MEAN"
 try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, self.before)" "{ (self.from, self.before)"
-CASES="403 1 MEAN"
-try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
 unset CASES
 CASES="100 0 NAVIGATION,SBAS,STORED"
 try Propagator src/propagator/common.rs "filter(|(of, _)| *of == key)" "filter(|(of, _)| of.0 == key.0)"

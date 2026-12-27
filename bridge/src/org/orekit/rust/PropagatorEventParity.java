@@ -39,7 +39,9 @@ public final class PropagatorEventParity {
         /** Start and end of the last propagation; no end if it did not keep its way. */
         AbsoluteDate begun, kept;
 
-        Hearing(Script s, Arena arena, List<AutoCloseable> open) { this.s = s; this.arena = arena; this.open = open; }
+        final StepHandlerParity.Company company;
+
+        Hearing(Script s, Arena arena, List<AutoCloseable> open) { this.s = s; this.arena = arena; this.open = open; company = new StepHandlerParity.Company(s.log); }
 
         /** Puts the date of an event that was met on the way into the orders for Rust, or leaves the date that is there. */
         AbsoluteDate met(SplittableRandom r, int one, AbsoluteDate otherwise, double after, long[] orders, int at) {
@@ -114,6 +116,17 @@ public final class PropagatorEventParity {
                 s.add("position at " + d + " or " + after + " s after an event", orders, () -> {
                     s.log.mark(1004);
                     s.attempt(4, () -> s.log.vectors(Script.numbers(s.p.getPosition(met(r, 1, d, after, orders, 1), s.world.frames().getFirst()))));
+                });
+            }
+            for (int n = PropagatorParity.looked ? 3 : 0; n > 0; n--) {
+                AbsoluteDate start = begun.shiftedBy(s.r.nextDouble() * kept.durationFrom(begun)), end = kept;
+                SplittableRandom r = s.r.split();
+                var first = List.of(new StepHandlerParity.Change(4, null, 0, 0, 0, false), new StepHandlerParity.Change(0, s.r.doubles(2).toArray(), 0, 0, 0, false));
+                long[] orders = RustEvents.code(8, true, start, end, 2, first.get(0).code(), first.get(1).code(), 0);
+                s.add("from " + start + " to an event or to " + end + " with " + first, orders, () -> {
+                    // a question outside of the way leaves a state behind where Orekit would begin the next handler
+                    s.p.getMultiplexer().finish(null);
+                    StepHandlerParity.go(s, company, first, new java.util.TreeMap<>(), start, met(r, 1, end, 0, orders, 4));
                 });
             }
         }

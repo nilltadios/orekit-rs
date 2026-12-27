@@ -45,6 +45,8 @@ public final class PropagatorParity {
     static boolean odd;
     /** Whether the way is kept most of the time and then looked at. */
     static boolean kept;
+    /** Whether handlers of steps look at the way that was kept, up to the date of an event. */
+    static boolean looked;
 
     enum Kind { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, SBAS, GLONASS, INTELSAT, NUMERICAL, MEAN, STORED, ADAPTED, FREE, INTEGRATED_GLONASS;
         boolean integrates() { return this == NUMERICAL || this == MEAN || ordinal() >= FREE.ordinal(); }
@@ -791,6 +793,7 @@ public final class PropagatorParity {
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         odd = series >= 10;
         kept = series >= 20;
+        looked = series >= 30;
         ForceParity.compare((ctx, few, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
             GnssParity.itrf = itrf;
