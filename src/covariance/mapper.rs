@@ -1,5 +1,6 @@
 //! Covariances along a trajectory, moved from one orbit to the next with two-body motion:
 //! `LinearKeplerianCovarianceMapper` and `LinearKeplerianCovarianceHandler`.
+use super::frames::change_frame_dated;
 use super::{change_frame, change_type, convert_at, LocalFrame, Reference, Representation};
 use crate::frames::{Frame, Tree};
 use crate::lof::{Axes, Lof};
@@ -64,7 +65,7 @@ pub fn map_in<L: LocalFrame + Copy + PartialEq + From<Lof>>(tree: &Tree<'_>, cov
     let ahead = from.orbit.shifted(dt)?;
     let (there, axes) = (At(to.frame, Cartesian), if let Local(axes) = about { axes } else { BETWEEN.into() });
     let moved = change_type::<L>(tree, &moved, &ahead, At(to.frame, with_kind(to.orbit.variables)?), Cartesian)?;
-    let (local, _) = change_frame(tree, &moved, to.date, &ahead, from.frame, there, Local(axes))?;
+    let (local, _) = change_frame_dated(tree, &moved, to.date, (from.date.shifted(dt), &ahead), from.frame, there, Local(axes))?;
     let At(_, variables) = about else { return Some((local, about)) };
     let (found, _) = change_frame(tree, &local, to.date, to.orbit, to.frame, Local(axes), there)?;
     if variables == Cartesian { return Some((found, there)); }

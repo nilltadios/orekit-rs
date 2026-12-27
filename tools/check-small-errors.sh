@@ -7466,7 +7466,7 @@ m=src/covariance/frames.rs
 try Covariance $m "(At(a, variables), _) if !inertial(a) && variables != Cartesian => return None," ""
 try Covariance $m "(At(a, _), At(b, _)) if a == b => (*covariance, from)," ""
 try Covariance $m "let variables = if inertial(b) { variables } else { Cartesian };" ""
-try Covariance $m "tree.state(home, frame, date, [orbit.position, orbit.velocity, orbit.acceleration()?])" "[orbit.position, orbit.velocity, orbit.acceleration()?]"
+try Covariance $m "tree.state(home, frame, seen, [orbit.position, orbit.velocity, orbit.acceleration()?])" "[orbit.position, orbit.velocity, orbit.acceleration()?]"
 try Covariance $m "if inertial(a) { (states(covariance, variables, Cartesian)?, a) } else" "if a == home { (states(covariance, variables, Cartesian)?, a) } else"
 try Covariance $m "let at = if inertial(b) { b } else { home };" "let at = home;"
 try Covariance $m "(Local(a), Local(b)) if a == b => (*covariance, to)," ""
@@ -7484,11 +7484,11 @@ try Covariance $m "= about && tree.is_inertial(frame) {" "= about && frame == ho
 try Covariance $m "date.shifted(dt), &later, home, there, about" "date.shifted(dt), orbit, home, there, about"
 try Covariance $m "date.shifted(dt), &later, home, there, about" "date, &later, home, there, about"
 try Covariance $m "Orbit::new(variables, values, orbit.mu)?.transition(dt)" "same.transition(dt)"
-try Covariance $m "same.angle_alone(kind)?" "same.angle(kind)?.0"
+try Covariance $m "if let Some(kind) = variables.angle() { values[5] = same.angle_alone(kind)?; }" ""
 m=src/covariance/propagated.rs
 try Covariance $m "first: change_type(tree, &there, orbit, now, variables)?" "first: there"
 try Covariance $m "let now = Reference::Frame(self.frame, self.variables);" "let now = Reference::Frame(self.frame, Variables::Cartesian);"
-try Covariance $m "Reference::Local(_) => Variables::Cartesian };" "Reference::Local(_) => self.variables };"
+try Covariance $m "Reference::Local(_) => Variables::Cartesian };" "Reference::Local(_) => Variables::Keplerian(crate::orbits::Anomaly::Mean) };"
 try Covariance $m "let Reference::Local(_) = self.about else { return Some((there, now)) };" ""
 unset CASES
 # local orbital frames that turn, with the acceleration of each model
@@ -7515,6 +7515,10 @@ try Interpolation $m "(tree, &moved, &ahead, At(" "(tree, &moved, to.orbit, At("
 try Interpolation $m "&local, to.date, to.orbit, to.frame, Local(axes), there" "&local, to.date, &ahead, to.frame, Local(axes), there"
 try Interpolation $m "change_type(tree, &found, &ahead, there, variables)?" "change_type(tree, &found, to.orbit, there, variables)?"
 try Interpolation $m "let first = change_type(tree, &first, from.orbit, now, from.orbit.variables)?;" "let first = change_type(tree, &first, to.orbit, now, from.orbit.variables)?;"
+# only for the next orbit in a frame that moves fast
+CASES="3000 trees"
+try Interpolation $m "(from.date.shifted(dt), &ahead)" "(to.date, &ahead)"
+CASES="1000 trees"
 m=src/orbits/orbit.rs
 try Interpolation $m "if self.forced { return self.forced_transition(y, kind, dt); }" "if self.forced { return None; }"
 try Interpolation $m "self.rates.map(Real::constant)" "[Real::constant(0.0); 6]"

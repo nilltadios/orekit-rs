@@ -98,11 +98,16 @@ impl LocalFrame for AlongField<'_> {
 /// matter. As Orekit does, this takes the derivatives of elements from the orbit in `home`, whatever frame the elements are given in. `None` if
 /// the variables or the local orbital frame cannot describe the orbit, for elements in a frame that turns, and if `home` does.
 pub fn change_frame<L: LocalFrame + Copy + PartialEq>(tree: &Tree<'_>, covariance: &Matrix6, date: Epoch, orbit: &Orbit, home: Frame, from: Reference<L>, to: Reference<L>) -> Option<(Matrix6, Reference<L>)> {
+    change_frame_dated(tree, covariance, date, (date, orbit), home, from, to)
+}
+
+/// The same with an orbit whose date may differ from that of the covariance by a rounding error. Other frames see the orbit at its own date.
+pub(super) fn change_frame_dated<L: LocalFrame + Copy + PartialEq>(tree: &Tree<'_>, covariance: &Matrix6, date: Epoch, (seen, orbit): (Epoch, &Orbit), home: Frame, from: Reference<L>, to: Reference<L>) -> Option<(Matrix6, Reference<L>)> {
     use Reference::{Frame as At, Local};
     use Variables::Cartesian;
     let states = |c: &Matrix6, from, to| convert_at(c, orbit, Representation::Inertial(from), Representation::Inertial(to));
     let between = |c: &Matrix6, from, to| transform_covariance(&tree.transform::<Transform>(from, to, date).jacobian(), c);
-    let into = |axes: L, frame| axes.change(tree, date, tree.state(home, frame, date, [orbit.position, orbit.velocity, orbit.acceleration()?]));
+    let into = |axes: L, frame| axes.change(tree, date, tree.state(home, frame, seen, [orbit.position, orbit.velocity, orbit.acceleration()?]));
     let inertial = |frame| tree.is_inertial(frame);
     if !inertial(home) { return None; }
     Some(match (from, to) {
