@@ -434,7 +434,11 @@ impl Problem<7> for Motion<'_, '_> {
         match self.cause(event.event) {
             Some(Source::Impulse(_, i)) => {
                 if self.guide.is_some() {
-                    if self.remembers() { let slope = self.slope; self.left_range |= self.attitude(date, y, Some(&slope)).is_none(); }
+                    // Orekit asks once more here, and this answer turns the impulse
+                    if self.remembers() {
+                        let slope = self.slope;
+                        match self.attitude(date, y, Some(&slope)) { Some(a) => self.met = a.rotation, None => self.left_range = true }
+                    }
                     // only an impulse that is given needs the attitude of a law of its own
                     let slope = self.slope;
                     match self.guided(y, Some(&slope), |guide, course, world| Some(guide.for_impulse(i, date, course, world))) {

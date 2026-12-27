@@ -53,7 +53,7 @@ public final class AttitudeFramesParity {
     private static final Center[][] PAIRS = {{Center.SUN, Center.EARTH}, {Center.EARTH, Center.MOON}, {Center.SUN, Center.JUPITER}, {Center.EARTH_MOON, Center.MOON}};
     static int failures;
 
-    private final SplittableRandom r;
+    private SplittableRandom r;
     private final Map<String, Count> counts = new TreeMap<>();
     private final Count dates = new Count(), refusals = new Count();
     private long refused, same, skipped;
@@ -87,7 +87,7 @@ public final class AttitudeFramesParity {
     /** A law that Orekit accepts. */
     Usable usable() {
         while (true) {
-            Both law = remembers && r.nextBoolean() ? r.nextInt(3) == 0 ? counting() : navigation() : law(r.nextInt(3));
+            Both law = remembers && r.nextInt(4) > 0 ? r.nextInt(3) > 0 ? counting() : navigation() : law(r.nextInt(3));
             try { return new Usable(law.kind, law.rust, law.orekit.call()); }
             catch (Exception e) { if (!(e instanceof RuntimeException x && expected(x))) throw new IllegalStateException(e); }
         }
@@ -236,11 +236,12 @@ public final class AttitudeFramesParity {
 
     /** A law of the user that shows how often it was asked. */
     private Both counting() {
-        Both base = law(0);
-        var rows = AttitudeParity.table(r, near.shiftedBy(-1e6), 2);
-        rows.set(1, new TimeStampedAngularCoordinates(near.shiftedBy(1e6), rows.get(1).getRotation(), rows.get(1).getRotationRate(), rows.get(1).getRotationAcceleration()));
-        return new Both("a table with a builder that counts", () -> new TabulatedProvider(rows, 1, AngularDerivativesFilter.USE_R, rows.getFirst().getDate(), rows.getLast().getDate(), new Counting(new Added(base.orekit.call()), new int[1])),
-            Law.counting(base.rust, rows, 1, AngularDerivativesFilter.USE_R));
+        Pair own = any(still);
+        Both base = r.nextInt(4) == 0 ? law(0) : new Both("the axes of a frame", () -> new FrameAlignedProvider(own.orekit()), Law.along(own.rust()));
+        Rotation axes = rotation();
+        var rows = java.util.stream.Stream.of(-1e6, 1e6).map(dt -> new TimeStampedAngularCoordinates(near.shiftedBy(dt), axes, Vector3D.ZERO, Vector3D.ZERO)).toList();
+        return new Both("a table with a builder that counts", () -> new TabulatedProvider(rows, 2, AngularDerivativesFilter.USE_R, rows.getFirst().getDate(), rows.getLast().getDate(), new Counting(new Added(base.orekit.call()), new int[1])),
+            Law.counting(base.rust, rows, 2, AngularDerivativesFilter.USE_R));
     }
 
     /** A navigation satellite with its turns, which it remembers. */
@@ -381,6 +382,8 @@ public final class AttitudeFramesParity {
 
     /** Where the last transitions start and end. */
     private final List<AbsoluteDate> moments = new ArrayList<>();
+    /** The dates that the attitudes have there, which can be rounded otherwise. */
+    private final List<AbsoluteDate> turning = new ArrayList<>();
 
     /** Laws that follow each other, after some events that are not looked for, but told. */
     private Both following(Moving satellite) {
@@ -430,6 +433,7 @@ public final class AttitudeFramesParity {
                     if (i == 0) for (EventDetector d : switches) d.init(s, forward ? end.shiftedBy(1e4) : end.shiftedBy(-1e4));
                     // a change at once needs no attitude
                     if (!atOnce) s = s.withAttitude(sequence.law().getAttitude(near(satellite.orekit), s.getDate(), s.getFrame()));
+                    if (!atOnce) turning.addAll(List.of(s.getDate(), s.getAttitude().getDate()));
                     switches.get(i).getHandler().eventOccurred(s, switches.get(i), true);
                 }
             } catch (OrekitException | OrekitIllegalArgumentException e) { throw new org.hipparchus.exception.MathRuntimeException(e, org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, e.getMessage()); }
@@ -516,6 +520,7 @@ public final class AttitudeFramesParity {
             questions.add(new Question(wanted, !moments.isEmpty() && r.nextInt(4) == 0 ? any(moments) : again ? questions.get(r.nextInt(i)).date() : close(r.nextInt(4) == 0 ? 1e5 : 1000), to.rust()));
             asked.add(to.orekit());
         }
+        turning.clear();
         AttitudeProvider orekit = null;
         PVCoordinatesProvider seen = near(satellite.orekit);
         String error = "none", rustError = "none";
@@ -523,6 +528,9 @@ public final class AttitudeFramesParity {
         try { orekit = law.orekit.call(); } catch (OrekitException | OrekitIllegalArgumentException e) { error = e.getMessage(); }
         catch (org.hipparchus.exception.MathRuntimeException e) { error = "a vector without direction"; }
         catch (TooFar e) { far++; return true; }
+        // between both dates of a start
+        if (!turning.isEmpty()) for (AbsoluteDate d : turning) for (Wanted w : List.of(Wanted.ROTATION, Wanted.ATTITUDE)) { questions.add(new Question(w, d, questions.getFirst().frame())); asked.add(asked.getFirst()); }
+        n = questions.size();
         try { answers = RustFramedAttitudes.ask(tree, world.ephemeris, law.rust, satellite.rust, questions); } catch (IllegalArgumentException e) { rustError = e.getMessage(); }
         if (!error.equals("none")) refused++;
         // this error has no text of its own on the other side
@@ -600,6 +608,16 @@ public final class AttitudeFramesParity {
                 for (int i = 0; i < (remembers ? 0 : 6); i++) {
                     Both law = navigation();
                     compare(r.nextInt(5) != 0 ? law : new Both("a navigation satellite that spins", () -> new SpinStabilized(law.orekit.call(), near, Vector3D.PLUS_K, 0.01), Law.spinning(law.rust, near, Vector3D.PLUS_K, 0.01)), navigating(), 12);
+                }
+                // at the centre of the Earth there is no point below, which other laws seldom meet
+                if (!remembers && k % 4 != 0) {
+                    SplittableRandom usual = r;
+                    r = Seeds.random(k);
+                    Both law;
+                    do law = law(1); while (!law.kind.equals("two axes along directions") && law.rust.code()[0] != 5);
+                    Pair in = any(still);
+                    compare(law, new Moving(new FrameAdapter(FramesFactory.getGCRF()), new Satellite(RustFrameTree.GCRF, null, null), in), 4);
+                    r = usual;
                 }
             }
         }

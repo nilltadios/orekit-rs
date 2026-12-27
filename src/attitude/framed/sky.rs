@@ -1,7 +1,7 @@
 //! What laws look at: frames, bodies and the satellite, none of which there need be.
 use super::{Moving, Motion, State};
 use crate::bodies::{BodyAxes, BodyFrame, Center, Ephemeris};
-use crate::frames::{Chain, FieldProvider, FieldStaticTransform, FieldTree, Frame, FullTransform, Level, Mover, Path, StaticTransform, Track, Tree};
+use crate::frames::{FieldProvider, FieldStaticTransform, FieldTree, Frame, FullTransform, Level, Mover, Path, StaticTransform, Track, Tree};
 use crate::lof::Lof;
 use crate::math::scalar::Derivative2;
 use crate::math::second::Second;
@@ -49,7 +49,6 @@ impl<'s> Sky<'s> {
 
     /// The change at a date that moves on.
     pub(super) fn moving_change(&self, from: Frame, to: Frame, date: Epoch) -> Option<FieldStaticTransform<Second>> {
-        if from == to { return Some(FieldStaticTransform::IDENTITY); }
         let date = FieldEpoch::from(date).shifted_by(Second { v: 0.0, d: 1.0, dd: 0.0 });
         self.moving.transform(from, to, &date).ok()
     }

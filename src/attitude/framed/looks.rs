@@ -5,7 +5,7 @@ use crate::attitude::Direction;
 use crate::coordinates::Triple;
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::Ellipsoid;
-use crate::frames::{Chain, Frame, StaticTransform};
+use crate::frames::{Frame, StaticTransform};
 use crate::math::second::Second;
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
@@ -52,8 +52,11 @@ impl Aligned {
     fn moving(&self, look: Look, sky: &Sky<'_>, s: State, date: Epoch) -> Option<[Second; 3]> {
         // the change is applied also in the same frame, where it takes the sign from zeros: at the centre of the Earth they decide where east is
         let ground = |axis: fn(&FieldGeodetic<Second>) -> Triple<Second>| {
+            let (place, seen) = (Triple(s.numbers()), |place| axis(&self.ellipsoid.field_geodetic(place)));
+            // Orekit then changes nothing, not even the sign of a zero, which decides about the side of the Earth at its centre
+            if self.inertial == self.ground { return Some(seen(place).0); }
             let change = sky.moving_change(self.inertial, self.ground, date)?;
-            Some(change.static_inverse().vector(axis(&self.ellipsoid.field_geodetic(change.position(Triple(s.numbers()))))).0)
+            Some(change.static_inverse().vector(seen(change.position(place))).0)
         };
         let direction = match look {
             Look::Point(p) => s.to(sky.moved(State::fixed(p), self.ground, self.inertial, date)?).direction(),
@@ -74,8 +77,11 @@ impl Aligned {
             Look::At(direction) => direction,
         };
         let sun = if direction == Direction::Sun { sky.mark_place(&self.sun, date, self.inertial)? } else { Vector3::ZERO };
-        let change = if look.from_ground() { sky.change(self.inertial, self.ground, date)? } else { StaticTransform::IDENTITY };
-        let direction = direction.at_once(p, velocity, || sun, |axis| change.rotation.revert().apply(axis(&self.ellipsoid.geodetic(change.position(p)))));
+        let change: Option<StaticTransform> = if look.from_ground() && self.inertial != self.ground { Some(sky.change(self.inertial, self.ground, date)?) } else { None };
+        let direction = direction.at_once(p, velocity, || sun, |axis| {
+            let seen = |place| axis(&self.ellipsoid.geodetic(place));
+            change.map_or_else(|| seen(p), |c| c.rotation.revert().apply(seen(c.position(p))))
+        });
         (look.from_ground() || !direction.x.is_nan()).then_some(direction)
     }
 }

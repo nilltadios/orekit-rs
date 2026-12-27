@@ -17,7 +17,9 @@ use std::slice;
 use std::sync::{Arc, Mutex};
 
 /// What the laws are read with.
-pub(super) struct Laws<'r> { tree: &'r mut Tree<'static>, frames: &'r [Frame], ephemeris: Option<&'static Ephemeris>, pub(super) refused: Option<Refused> }
+pub(super) struct Laws<'r> { tree: &'r mut Tree<'static>, frames: &'r [Frame], ephemeris: Option<&'static Ephemeris>, pub(super) refused: Option<Refused>,
+    /// Whether that law is inside something of the user, where nobody else can see it.
+    hidden: bool }
 
 fn number(c: &mut Reader) -> Option<i32> { i32::try_from(c.int()?).ok() }
 fn size(c: &mut Reader) -> Option<usize> { usize::try_from(c.int()?).ok() }
@@ -34,7 +36,7 @@ fn coasting(start: Epoch, [p, v, a]: [Vector3; 3]) -> impl Fn(Epoch) -> [Vector3
 }
 
 impl<'r> Laws<'r> {
-    pub(super) fn new(growing: &'r mut Growing, ephemeris: Option<&'static Ephemeris>) -> Self { Self { tree: &mut growing.tree, frames: &growing.frames, ephemeris, refused: None } }
+    pub(super) fn new(growing: &'r mut Growing, ephemeris: Option<&'static Ephemeris>) -> Self { Self { tree: &mut growing.tree, frames: &growing.frames, ephemeris, refused: None, hidden: false } }
 
     pub(super) fn frame(&self, c: &mut Reader) -> Option<Frame> { self.frames.get(size(c)?).copied() }
 
@@ -75,6 +77,14 @@ impl<'r> Laws<'r> {
         Some(law)
     }
 
+    /// The same for a law inside something of the user.
+    fn inner(&mut self, c: &mut Reader) -> Option<Framed> {
+        let before = self.refused.is_some();
+        let law = self.law(c)?;
+        self.hidden |= !before && self.refused.is_some();
+        Some(law)
+    }
+
     fn any(&mut self, c: &mut Reader) -> Option<Framed> {
         Some(match c.int()? {
             0 => Framed::Along(self.frame(c)?),
@@ -93,7 +103,7 @@ impl<'r> Laws<'r> {
                     1 => Relative::ToLocal(self.frame(c)?, lof(number(c)?, number(c)?)?),
                     // something of the user that remembers how often it was asked: it turns a little each time
                     3 => {
-                        let (base, turned) = (self.law(c)?, Mutex::new(0));
+                        let (base, turned) = (self.inner(c)?, Mutex::new(0));
                         Relative::Own(Arc::new(move |sky, satellite, date, to, offset| {
                             let angle = { let mut turned = turned.lock().ok()?; *turned += 1; 1e-3 * f64::from(*turned) };
                             let turn = Motion::still(Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::VectorOperator));
@@ -102,7 +112,7 @@ impl<'r> Laws<'r> {
                     }
                     // the same without a memory, relative to another law
                     _ => {
-                        let base = self.law(c)?;
+                        let base = self.inner(c)?;
                         Relative::Own(Arc::new(move |sky, satellite, date, to, offset| Some(offset.after(base.motion(sky, satellite, date, to)?))))
                     }
                 })
@@ -181,9 +191,10 @@ pub unsafe extern "C" fn orekit_rs_framed_attitudes(growing: &mut Growing, ephem
     let mut code = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid::WGS84);
     let mut laws = Laws::new(growing, ephemeris);
     let law = laws.all(&mut code);
+    let hidden = laws.hidden;
     if let Some(e) = laws.refused {
         // the law as a whole must be refused too
-        if law.is_some_and(|l| l.0.check(&growing.tree).is_ok()) { growing.fail("a law with a part that is refused"); } else { growing.fail(e); }
+        if !hidden && law.is_some_and(|l| l.0.check(&growing.tree).is_ok()) { growing.fail("a law with a part that is refused"); } else { growing.fail(e); }
         return 1;
     }
     let Some((mut law, happenings)) = law.filter(|_| code.at_end()) else { growing.fail("no such law"); return 1 };
