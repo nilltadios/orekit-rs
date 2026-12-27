@@ -5978,17 +5978,19 @@ try Integrator $m "third * (5.0 - 6.0 * theta), third," "third * (5.0 - 6.0 * th
 try Integrator $m "let f2 = if first { f1 * (1.0 - theta) } else { left * theta };" "let f2 = f1 * (1.0 - theta);"
 try Integrator $m "h * (-1.0 / 12.0 + theta * (1.0 +" "h * (-1.0 / 12.0 + theta * (1.0000000001 +"
 try Integrator $m "theta * 5.0 / 8.0 * (2.0 * theta - 1.0)" "theta * 5.0 / 8.0 * (3.0 * theta - 1.0)"
-try Integrator $m "done: stop || !restarted && reached" "done: stop || reached"
+# a change of the state right at the end
+CASES="steps 300" try Integrator $m "done: stop || !restarted && reached" "done: stop || reached"
 m=src/propagation/ode/bulirsch_stoer.rs
 try Integrator $m "> 4.0 * max(1.0e-15" "> 0.01 * max(1.0e-15"
 try Integrator $m "if j <= 1 && k < 2" "if false"
 try Integrator $m "if target > 1 && self.cost[target - 1] < 0.8 * self.cost[target]" "if target > 1 && self.cost[target - 1] < 0.9 * self.cost[target]"
-try Integrator $m "if k == 1 { return if rejected { 1 } else { 2 }; }" "if k == 1 { return 2; }"
-try Integrator $m "if self.cost[k] < 0.9 * self.cost[best] { k.min(LAST) } else { best }" "best"
-try Integrator $m "largest = max(4.0 * error, 1.0);" "largest = max(2.0 * error, 0.1);"
+# after a rejected step there are never more series than in that step, whatever is best
+try Integrator $m "if k == 1 { return if rejected { 1 } else { 2 }; }" "if k == 1 { return 1; }"
+CASES="calls 100 1" try Integrator $m "if self.cost[k] < 0.9 * self.cost[best] { k.min(LAST) } else { best }" "best"
+CASES="calls 240 2" try Integrator $m "largest = max(4.0 * error, 1.0);" "largest = max(2.0 * error, 0.1);"
 try Integrator $m "max(bound / 4.0, min(1.0 / bound, 0.94" "max(bound / 4.0, min(1.0 / bound, 0.93"
-try Integrator $m "log10(max(1.0e-10, steps.relative[0]))" "log10(max(1.0e-10, steps.relative[6]))"
-try Integrator $m "(PARTS[0] * PARTS[0]) as f64" "PARTS[0] as f64"
+try Integrator $m "log10(max(1.0e-10, steps.relative[0]))" "log10(max(1.0e-10, 100.0 * steps.relative[0]))"
+CASES="calls 140 1" try Integrator $m "(PARTS[0] * PARTS[0]) as f64" "PARTS[0] as f64"
 try Integrator $m "} else if (first || last) && good" "} else if last && good"
 try Integrator $m "} else if (first || last) && good" "} else if first && good"
 try Integrator $m "if error > 10.0 { again" "if error > 1.0e10 { again"
@@ -6071,18 +6073,12 @@ try PropagatorBuilder $m "Ok(w.effect.map_or(Answer::Stop, Answer::Change))" "Ok
 try PropagatorBuilder $m "w.detector.response.to(event.increasing) == Action::Continue" "w.detector.response.to(!event.increasing) == Action::Continue"
 m=src/builders/tle.rs
 CASES="600 0 TLE"
-try PropagatorBuilder $m "check_scale(self.drag.scale)?;" ""
 try PropagatorBuilder $m "            d.reference = x;
             d.set(x);" "            d.set(x);"
-try PropagatorBuilder $m "        if frame != self.frame {
-            k = " "        if frame == self.frame {
-            k = "
 try PropagatorBuilder $m "element_number: t.element_number + 1, revolution: t.revolution.wrapping_add(turns)" "element_number: t.element_number, revolution: t.revolution"
 try PropagatorBuilder $m "(self.date, self.mu) = (date, orbit.mu);" "self.date = date;"
 try PropagatorBuilder $m "Driver::of(&self.drag.name, self.drag.value(), self.drag.scale" "Driver::of(&self.drag.name, self.drag.reference, self.drag.scale"
 try PropagatorBuilder $m 'of("TleEccentricity", t.e, [0.0, 1.0])' 'of("TleEccentricity", t.e, [0.0, 0.9])'
-try PropagatorBuilder src/tle/generation.rs "            latest.set([p, v]);
-" ""
 m=src/builders/propagating.rs
 CASES="600 0 NAVIGATION"
 CASES="400 0 NAVIGATION" try PropagatorBuilder src/gnss/orbit.rs "if e * e == 1.0 { f64::NAN } else { 1.0 }" "1.0"

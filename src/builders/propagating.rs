@@ -18,7 +18,7 @@ use crate::propagation::{Forces, Variables};
 use crate::propagator::{placed, Analytical, Averaging, Impelled, Integrated, Propagator, World};
 use crate::stored::Stored;
 use crate::time::Epoch;
-use crate::tle::Sgp4;
+use crate::tle::{Sgp4, Tle};
 use std::array::from_fn;
 use std::sync::Arc;
 
@@ -318,6 +318,9 @@ impl<'a> PropagatorBuilder<'a> {
         if let Recipe::Mean { given, .. } = &mut self.recipe { *given = new; }
         self.reset(orbit, frame, date)
     }
+
+    /// The two-line elements for the values as they are now, if the builder is one for them.
+    pub fn elements(&self) -> Option<Tle> { if let Start::Tle(f) = &self.start { Some(f.tle(&self.world.earth.utc)) } else { None } }
 
     /// The normalized values of the selected parameters.
     pub fn numbers(&self) -> Vec<f64> { self.parameters().filter(|d| d.selected).map(Driver::normalized).collect() }

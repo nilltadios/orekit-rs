@@ -4,7 +4,7 @@ use super::Error;
 use crate::frames::{Frame, FullTransform, Tree};
 use crate::analytical::Search;
 use crate::math::fast::normalize_angle;
-use crate::orbits::{Anomaly, Elements, Keplerian, Orbit};
+use crate::orbits::{Anomaly, Elements, Orbit};
 use crate::parameters::{check_scale, Driver};
 use crate::time::{Epoch, Scale, Utc};
 use crate::tle::{Tle, MU};
@@ -59,11 +59,8 @@ impl TleFactory {
     pub fn reset(&mut self, orbit: &Orbit, frame: Frame, date: Epoch, tree: &Tree, utc: &Utc) -> Result<(), Error> {
         let own = [orbit.position, orbit.velocity, orbit.acceleration().ok_or(Error::NoOrbit)?];
         let [p, v, _] = if frame == self.frame { own } else { tree.transform::<FullTransform>(frame, self.frame, date).apply(own) };
-        let (mut k, [p, v]) = Tle::mean_of(&self.template, date, p, v, utc, self.search).map_err(|_| Error::NoOrbit)?;
-        // Orekit turns what is in TEME already once more, by nothing
-        if frame != self.frame {
-            k = Keplerian::from_state(p, v, MU, Anomaly::Eccentric).ok_or(Error::NoOrbit)?;
-        }
+        // Orekit then turns what is in TEME already once more, by nothing
+        let k = Tle::mean_of(&self.template, date, p, v, utc, self.search).map_err(|_| Error::NoOrbit)?;
         let values = [(MU / k.a.abs()).sqrt() / k.a.abs(), k.e, k.i, k.perigee, k.node, k.angle(Anomaly::Mean)];
         for (d, x) in self.drivers.iter_mut().zip(values) {
             d.reference = x;

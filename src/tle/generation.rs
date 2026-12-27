@@ -14,11 +14,11 @@ impl Tle {
 
     /// Elements whose position (m) and velocity (m/s) in TEME are these at `epoch`; the drag term and the numbers of the element set come from `template`. Drag has no effect at the epoch itself.
     pub fn from_state(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
-        Ok(template.with_elements(&Self::mean_of(template, epoch, p, v, utc, search)?.0, epoch, utc))
+        Ok(template.with_elements(&Self::mean_of(template, epoch, p, v, utc, search)?, epoch, utc))
     }
 
-    /// Only the elements, with angles as the search leaves them, and the position and velocity from which they come.
-    pub(crate) fn mean_of(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<(Keplerian, [Vector3; 2]), Rejected> {
+    /// Only the elements, with angles as the search leaves them.
+    pub(crate) fn mean_of(template: &Tle, epoch: Epoch, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Keplerian, Rejected> {
         let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
         let given = kepler(p, v)?;
         let theory = |mean: Keplerian| {
@@ -28,13 +28,10 @@ impl Tle {
             let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok_or(Rejected::NotElliptic)?;
             Ok([r / (2.0 - r * v.norm_sq() / MU), e.ex, e.ey, -w.y / (1.0 + w.z), w.x / (1.0 + w.z), e.longitude])
         };
-        let latest = std::cell::Cell::new([p, v]);
-        let mean = mean_elements(given, equinoctial(&given), 6378135.0, search, theory, |x| {
+        mean_elements(given, equinoctial(&given), 6378135.0, search, theory, |x| {
             let (p, v) = state(x, MU);
-            latest.set([p, v]);
             Keplerian::from_state(p, v, MU, Anomaly::Eccentric).expect("Keplerian elements describe any orbit")
-        })?;
-        Ok((mean, latest.get()))
+        })
     }
 
     /// The same satellite with other mean elements.

@@ -247,6 +247,13 @@ impl<'a> Orders<'a> {
                 // the copy of Rust keeps all as it is
                 #[allow(clippy::redundant_clone)]
                 13 => b = b.clone(),
+                14 => {
+                    let t = b.elements()?;
+                    log.numbers(&[t.mean_motion, t.e, t.i, t.pa, t.raan, t.mean_anomaly, t.bstar]);
+                    log.mark(t.element_number as i64);
+                    log.mark(t.revolution as i64);
+                    log.date(t.epoch);
+                }
                 _ => return None,
             }
         }
