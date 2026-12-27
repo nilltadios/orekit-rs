@@ -43,7 +43,23 @@ public final class AlmanacParity {
         double time = r.nextInt(6) == 0 ? r.nextInt(24) * 3600 : 86400 * r.nextDouble();
         // day 27 of four years counts differently (F186)
         DateComponents day = r.nextInt(20) == 0 ? new DateComponents(2000 + 4 * r.nextInt(8), 1, 27) : new DateComponents(r.nextInt(1997, 2032), r.nextInt(1, 13), r.nextInt(1, 29));
-        return new GLONASSAlmanac(i % 24, 0, day.getDay(), day.getMonth(), day.getYear(), time, some(r, 3.2), some(r, 0.05), pa, e, some(r, 3000), some(r, 0.01), 0, 0, 0);
+        double lambda = some(r, 3.2), incline = some(r, 0.05), longer = some(r, 3000), rate = some(r, 0.01);
+        // for ever otherwise (F357); what Rust gives then is compared below. The corrections change the eccentricity by less than 0.002
+        while (!ends(e, pa, incline, longer) || !ends(e + 0.002, pa, incline, longer)) e -= 0.01;
+        return new GLONASSAlmanac(i % 24, 0, day.getDay(), day.getMonth(), day.getYear(), time, lambda, incline, pa, e, longer, rate, 0, 0, 0);
+    }
+
+    /** Whether Orekit's search for the semi-major axis ends, by its formulas without the corrections. */
+    static boolean ends(double e, double pa, double incline, double longer) {
+        double period = 40544 + longer, node = period, last = 0, s = Math.sin(Math.toRadians(64.8) + incline), open = 1 - e * e, along = 1 + e * Math.cos(pa);
+        if (e >= 1) return false;
+        for (int k = 0; k < 1000; k++) {
+            double a = Math.cbrt(Math.pow(node / (2 * Math.PI), 2) * 3.986004418e14), size = 6378136 / (a * open);
+            if (Math.abs(a - last) <= 0.01) return true;
+            node = period / (1 - 1.5 * 1.08262575e-3 * size * size * ((2 - 2.5 * s * s) * Math.pow(open, 1.5) / (along * along) + along * along * along / open));
+            last = a;
+        }
+        return false;
     }
 
     static void glonass(RustContext ctx, Frame itrf, int n) {

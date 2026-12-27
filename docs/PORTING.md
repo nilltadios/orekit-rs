@@ -628,6 +628,7 @@ How it is made, and what to know about it:
   Where the pole lies along the node, or along the axis z of ICRF with the usual node, there is no such frame: Orekit throws an exception, functions with derivatives give `None`, and the frames at plain dates are not numbers.
 - Orekit asks for the place of a body by one change of frame from the origin of the ephemeris (`Tree::center`), not by way of GCRF; the last digits differ. Attitude laws that look at a body in another frame than GCRF need that.
 - The frames of a tree must agree with themselves: where a provider of the user gives a static, a kinematic and a full change that contradict each other, Orekit takes now the one and now the other, and the port always the one that the call names.
+  The inertial frames of the Moon and the planets do so in the last digits of their rates, so a propagator or a state asked for position and velocity in a frame (`position_velocity`) takes the full change as Orekit's `getPVCoordinates(date, frame)` does.
 
 ## Checking
 
