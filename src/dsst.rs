@@ -258,6 +258,7 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     fn stepped(&mut self, step: &mut Step<N>) {
         if self.short.is_none() { return; }
         let points = three_points(step, self);
+        // without them the next slope is no number either
         self.renew(points);
     }
 }
@@ -272,12 +273,16 @@ fn three_points<const N: usize>(step: &mut Step<N>, problem: &mut impl Problem<N
 }
 
 impl Motion<'_, '_> {
-    /// Makes the short-period terms of a step from its [`three_points`].
-    fn renew(&mut self, points: [(f64, State); 3]) {
-        let Some(short) = &self.short else { return };
+    /// Makes the short-period terms of a step from its [`three_points`]. False if Orekit finds none, since there is no ellipse somewhere or Kepler's equation has no solution there (see [`Averaged::rates`]).
+    fn renew(&mut self, points: [(f64, State); 3]) -> bool {
+        let Some(short) = &self.short else { return true };
+        let Averaged { zonal, tesseral, bodies, surface, .. } = &self.averaged;
+        let any = zonal.is_some() || tesseral.is_some() || !bodies.is_empty() || !surface.is_empty();
+        if points.iter().any(|(_, y)| y[1] * y[1] + y[2] * y[2] >= 1.0 || any && !argument::solvable(y[1], y[2], y[5])) { return false; }
         let points = points.map(|(t, y)| (self.start.shifted(t), Orbit::mean(&y), y[6]));
         let terms = self.averaged.short_periods(&points);
         short.borrow_mut().put([points[0].0, points[2].0], terms);
+        true
     }
 }
 

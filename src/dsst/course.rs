@@ -82,6 +82,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
 }
 
 impl Host<7> for Course<'_, '_, '_, 7> {
+    fn refused(&self) -> bool { self.lost }
     fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
     fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { self.mean(&flight::State { date: new.date, orbit: *new.orbit()?, mass: new.mass }) }
     fn resumed(&mut self, t: f64, y: &State) {
@@ -108,7 +109,7 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         self.latest = None;
         if self.motion.short.is_none() { return; }
         let points = three_points(step, self);
-        self.motion.renew(points);
+        self.lost |= !self.motion.renew(points);
     }
     fn events(&self) -> Vec<Event> { self.watched.iter().flat_map(|w| w.watching.events()).collect() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.ask(t, y, |w, there, a| w.switch(event, t, there, a)).unwrap_or(f64::NAN) }

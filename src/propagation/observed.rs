@@ -22,6 +22,8 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn adopt(&mut self, new: &propagator::State) -> Option<[f64; N]>;
     /// After an event that interrupts the integration, which goes on from these numbers.
     fn resumed(&mut self, t: f64, y: &[f64; N]);
+    /// Whether the forces refuse the step that was just taken, of which nobody hears then.
+    fn refused(&self) -> bool { false }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -168,6 +170,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
+        if self.inner.refused() && self.failed.is_none() { self.failed = Some(Error::Model(self.start.shifted(step.t1))); }
         if !self.events().is_empty() && self.failed.is_none() { self.failed = (self.show)(step.t1, &step.y1, &step.slopes()[1], Turned::Whole).err(); }
         self.step = Some(step.clone());
         (self.from, self.cut) = (End { t: step.t0, y: step.y0, slope: step.slopes()[0], inside: false }, false);
