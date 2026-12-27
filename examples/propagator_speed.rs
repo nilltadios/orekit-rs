@@ -89,7 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     integrated("Numerical propagation of a day, 6 zonal terms", &first, 86400.0, Box::new(Integrated::numerical(world, forces(), elements, steps, law.clone())),
         || { black_box(propagation::propagate(&forces(), elements, date, &start, date.shifted(86400.0), &steps, &[], |_, _| ()).is_ok()); });
 
-    let averaged = || dsst::Forces { mu: MU, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, seen: None };
+    let averaged = || dsst::Forces { mu: MU, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
     let steps = Steps { min: 60.0, max: 43200.0, ..steps };
     integrated("Mean elements for 30 days, 6 zonal terms", &first, 30.0 * 86400.0, Box::new(Integrated::mean(world, Averaging::new(averaged(), steps, Kind::Mean, Kind::Mean), law)),
         || { black_box(dsst::propagate(averaged(), [Kind::Mean; 2], date, &start, date.shifted(30.0 * 86400.0), &steps, &[], |_, _| ()).is_ok()); });

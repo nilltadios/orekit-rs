@@ -78,7 +78,7 @@ pub unsafe extern "C" fn orekit_rs_fit_mean(ctx: &Context, set: &dsst::Settings,
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let kinds = [set.from_osculating, set.to_osculating].map(|o| if o != 0 { Kind::Osculating } else { Kind::Mean });
     let integrator = Integrator { min_step: set.min_step, max_step: set.max_step, tolerance: wanted.tolerance };
-    unsafe { wanted.fit(&Model::Dsst(shared.forces(job), kinds, integrator), n, places, out) }
+    shared.with(job, |forces| unsafe { wanted.fit(&Model::Dsst(forces, kinds, integrator), n, places, out) })
 }
 
 /// Fits an orbit with the forces of a numerical propagation. If `integrated` is not zero, the derivatives are integrated too.
@@ -105,7 +105,7 @@ pub unsafe extern "C" fn orekit_rs_fit_tle(ctx: &Context, lines: &[u8; 138], bst
 
 /// Mean position and velocity by least squares, the root mean square of the residuals and the number of iterations, with Brouwer-Lyddane
 /// if `kind` is 1, Eckstein-Hechler if it is 2, DSST if it is 3, else SGP4; result as above. `numbers` has, for the first two, the reference radius, the attraction and the coefficients of degree 2 to 6.
-/// `set` and `job` are for DSST, of the job only the mass and the areas and coefficients count.
+/// `set` and `job` are for DSST, of the job only the mass and the areas and coefficients count; it must have no values of its own.
 /// # Safety
 /// `set` must have fields as for `orekit_rs_propagate_mean`.
 #[unsafe(no_mangle)]
@@ -137,7 +137,7 @@ fn theory<'a>(ctx: &'a Context, kind: i32, &[radius, mu, c @ ..]: &[f64; 7], sha
     Some(match (kind, shared, job) {
         (1, ..) => Theory::BrouwerLyddane(field),
         (2, ..) => Theory::EcksteinHechler(field),
-        (3, Some(shared), Some(job)) => Theory::Dsst(shared.forces(job), job.state[6]),
+        (3, Some(shared), Some(job)) if !job.has_values() => Theory::Dsst(shared.forces(job), job.state[6]),
         (3, ..) => return None,
         _ => Theory::Sgp4(&ctx.earth.utc),
     })

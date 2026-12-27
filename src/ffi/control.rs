@@ -161,7 +161,7 @@ pub(super) fn corrected<E>(result: Result<Corrected, E>) -> CorrectedRow {
 
 /// Corrects the velocity at the start of each of `n` jobs so that they arrive at the wanted positions, with `count` manoeuvres on the way and while the detectors in `watcher`, unless it is null,
 /// look for events, which may stop a satellite. Returns 1 for unknown variables or tides without an ephemeris, 2 for manoeuvres and 3 for detectors that are not understood or cannot be used,
-/// 4 for unknown forces and 5 for forces whose derivatives are not known here.
+/// 4 for forces that are unknown or have own values of their parameters, and 5 for forces whose derivatives are not known here.
 /// # Safety
 /// `jobs`, `targets` and `out` must point to `n` items and `plan` to `count`; `watcher` as for `orekit_rs_propagate_events`.
 #[unsafe(no_mangle)]
@@ -170,7 +170,8 @@ pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings
     watcher: Option<&Watcher>, out: *mut CorrectedRow) -> i32 {
     let (jobs, targets) = unsafe { (slice::from_raw_parts(jobs, n), slice::from_raw_parts(targets, n)) };
     let Some(more) = (unsafe { forces::read(ctx, set, n) }) else { return 4 };
-    if more.iter().any(|m| !m.differentiable()) { return 5; }
+    if more.iter().any(|o| o.plain().is_none()) { return 4; }
+    if more.iter().any(|o| !o.more.differentiable()) { return 5; }
     let (Some(variables), Some(shared)) = (Variables::from_ids(set.variables, set.angle), Shared::new(ctx, set, jobs, &more)) else { return 1 };
     let Some(maneuvers) = collect(ctx, set, n, if count == 0 { &[] } else { unsafe { slice::from_raw_parts(plan, count) } }) else { return 2 };
     let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
@@ -187,7 +188,7 @@ pub unsafe extern "C" fn orekit_rs_lambert_correct(ctx: &Context, set: &Settings
         let correction = how.between([job.start, job.end], [Vector3::new(x, y, z), targets[i]], mass);
         let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
         let mut watching = watched.as_ref().and_then(|(detectors, scene)| Watching::new(scene, None, detectors).ok());
-        corrected(correction.solve(&Forces { more: more.get(i), ..shared.forces(job, maneuvers.get(i)) }, variables, Vector3::new(vx, vy, vz), &steps, watching.as_mut()))
+        corrected(correction.solve(&Forces { more: more.get(i).map(|o| &o.more), ..shared.forces(job, maneuvers.get(i)) }, variables, Vector3::new(vx, vy, vz), &steps, watching.as_mut()))
     });
     0
 }

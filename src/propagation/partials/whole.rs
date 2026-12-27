@@ -28,6 +28,9 @@ pub struct Beginning { with_mass: bool, matrix: Vec<f64>, columns: Vec<f64>,
     jacobian: Matrix6 }
 
 impl Beginning {
+    /// The same from the derivatives of the Cartesian state, with nothing for the parameters.
+    pub(super) fn of_cartesian(jacobian: Matrix6, first: &Matrix6, count: usize) -> Self { Self { with_mass: false, matrix: first.as_flattened().to_vec(), columns: vec![0.0; 6 * count], jacobian } }
+
     /// For derivatives of the variables, given those of the variables with respect to Cartesian coordinates, as `setInitialStateTransitionMatrix` and `setInitialColumn`: a
     /// matrix by rows, with a row and a column for the mass if that is wanted, or else the identity; and a column for each of `count` parameters, or else zeros.
     /// `None` if the variables are singular there.
@@ -486,7 +489,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, start) = (Earth { utc, eop: Eop::EMPTY }, Epoch::J2000);
         let burn = Burn::new(start.shifted(times[0]), times[1] - times[0], 400.0, 300.0, Vector3::new(0.0, 1.0, 0.0), Cost::Norm, Attitude::Fixed(Rotation::IDENTITY));
-        let maneuvers = Maneuvers { burns: vec![burn], impulses: vec![], earth: &earth };
+        let maneuvers = Maneuvers { burns: vec![burn], names: vec![], impulses: vec![], earth: &earth };
         let forces = Forces { mu: 3.986004415e14, maneuvers: Some(&maneuvers), ..Forces::default() };
         let end = start.shifted(6000.0);
         if parameters.is_empty() { return propagate(&forces, Variables::Cartesian, start, &STATE, end, &STEPS, &[], |_, _| {}).map(|o| (o.y, vec![])); }

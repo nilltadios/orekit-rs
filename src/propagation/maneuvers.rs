@@ -1,5 +1,5 @@
 //! Manoeuvres: engines that burn between two dates, and instantaneous changes of velocity.
-use super::partials::Along;
+use super::partials::{Along, Parameter};
 use super::{Action, Event, Forces, Seen, State, Variables, Work};
 use crate::attitude::Attitude;
 use crate::control::{Aim, Site};
@@ -49,6 +49,8 @@ pub struct Burn {
     pub(super) attitude: Option<Attitude>,
     /// See [`Self::in_own_attitude`].
     pub(super) own: bool,
+    /// Its thrust and its flow, if they are parameters of another engine too, since they have the same name.
+    pub(super) shared: [Option<Parameter>; 2],
 }
 
 impl Burn {
@@ -64,7 +66,7 @@ impl Burn {
         let unit = direction.normalize();
         let vector = unit.scale(thrust);
         let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
-        Self { start, stop, first: [start, stop], gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude: attitude.into(), own: false }
+        Self { start, stop, first: [start, stop], gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude: attitude.into(), own: false, shared: [None; 2] }
     }
 
     /// Thrust (N).
@@ -83,7 +85,13 @@ impl Burn {
     pub(crate) fn between(self, [start, stop]: [Epoch; 2]) -> Self { Self { start, stop, ..self } }
 
     /// Rate of change of the mass (kg/s).
-    pub(super) fn flow(&self) -> f64 { self.flow }
+    pub fn flow(&self) -> f64 { self.flow }
+
+    /// The same with another rate of change of the mass (kg/s), not positive.
+    pub fn with_flow(self, flow: f64) -> Self { Self { flow, ..self } }
+
+    /// What its thrust and its flow are called if it is burn `i`.
+    pub(super) fn parameters(&self, i: usize) -> [Parameter; 2] { [self.shared[0].unwrap_or(Parameter::Thrust(i)), self.shared[1].unwrap_or(Parameter::Flow(i))] }
 
     /// Acceleration for a mass, given its attitude.
     pub(super) fn push(&self, q: Rotation, mass: f64) -> Vector3 { q.apply_inverse(self.direction).scale(self.thrust / mass) }
@@ -182,6 +190,8 @@ impl Impulse {
 pub struct Maneuvers<'a> {
     /// Their accelerations are added in this order, after all other forces but the central attraction.
     pub burns: Vec<Burn>,
+    /// The name of each burn, maybe an empty one, which comes before those of its parameters; those of a burn without a name are its own.
+    pub names: Vec<Option<String>>,
     pub impulses: Vec<Impulse>,
     /// Orientation of the Earth, for attitudes that look at it.
     pub earth: &'a Earth,

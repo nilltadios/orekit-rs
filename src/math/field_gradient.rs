@@ -88,6 +88,9 @@ impl<T: Scalar, const N: usize> Real for FieldGradient<T, N> {
 
 impl<T: Scalar, const N: usize> Scalar for FieldGradient<T, N> {
     type Part = Self;
+    const COUNT: usize = (1 + N) * T::COUNT;
+    fn nth(&self, i: usize) -> f64 { let (k, i) = (i / T::COUNT, i % T::COUNT); if k == 0 { self.v.nth(i) } else { self.d[k - 1].nth(i) } }
+    fn set_nth(&mut self, i: usize, v: f64) { let (k, i) = (i / T::COUNT, i % T::COUNT); if k == 0 { self.v.set_nth(i, v); } else { self.d[k - 1].set_nth(i, v); } }
     fn part(self) -> Self { self }
     fn whole(part: Self) -> Self { part }
     fn addendum(self) -> Self { Self { v: T::ZERO, ..self } }

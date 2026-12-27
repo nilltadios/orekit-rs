@@ -8,7 +8,7 @@ use crate::math::fast::{acos, atan2, sin, sin_cos};
 use crate::math::gradient::{Real, Triple};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::propagation::sunlight::{lit_fraction, Angles, Sunlight, SUN_RADIUS};
-use crate::propagation::{Action, Event};
+use crate::propagation::{Action, Event, Parameter};
 use crate::time::{Epoch, JULIAN_YEAR};
 use std::f64::consts::PI;
 
@@ -279,9 +279,25 @@ impl Rediffused<'_> {
 /// times and so on for `b`.
 #[derive(Clone)]
 pub struct Solar<'a> { pub ephemeris: &'a Ephemeris, /// Of the Earth, for its shadow (m).
-    pub radius: f64, pub d: (f64, Vec<[f64; 2]>), pub b: (f64, Vec<[f64; 2]>), pub y: f64 }
+    pub radius: f64, pub d: (f64, Vec<[f64; 2]>), pub b: (f64, Vec<[f64; 2]>), pub y: f64,
+    /// The value that Orekit makes all of them with, from which they count.
+    pub reference: f64,
+    /// Parameters that are those of another force, since they have the same name.
+    pub(super) shared: Vec<(usize, Parameter)> }
 
-impl Solar<'_> {
+impl<'a> Solar<'a> {
+    /// Coefficients along the direction to the Sun, along the axis of the solar panels, and across both: constants with cosines and sines.
+    pub fn new(ephemeris: &'a Ephemeris, radius: f64, reference: f64, d: (f64, Vec<[f64; 2]>), y: f64, b: (f64, Vec<[f64; 2]>)) -> Self { Self { ephemeris, radius, d, b, y, reference, shared: Vec::new() } }
+
+    /// The names, in the same order as the values.
+    pub(super) fn names(&self) -> impl Iterator<Item = String> + use<> {
+        let one = |axis: char, n: usize| {
+            let waves = move |wave: &'static str| (0..n).map(move |i| format!("ECOM coefficient {axis}{wave}{i}"));
+            std::iter::once(format!("ECOM coefficient {axis}0")).chain(waves("cos")).chain(waves("sin"))
+        };
+        one('B', self.b.1.len()).chain(one('D', self.d.1.len())).chain(std::iter::once("ECOM coefficient Y0".into()))
+    }
+
     /// In Orekit's order: `b` with all cosines before the sines, then `d` in the same way, then `y`.
     pub(super) fn parameters_mut(&mut self) -> Vec<&mut f64> {
         let mut all = Vec::new();

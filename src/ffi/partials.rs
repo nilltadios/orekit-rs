@@ -7,11 +7,9 @@ use super::{propagate_batch, Context, Job, Settings};
 use crate::math::matrix::Matrix6;
 use crate::bodies::Body;
 use crate::events::{Limit, Watching};
-use crate::propagation::{propagate_from_partials, propagate_watching_with_partials, Beginning, Burner, Failure, Forces, Outcome, Parameter, State, Steps, Tangent, Variables};
+use crate::propagation::{propagate_from_partials, propagate_watching_with_partials, Beginning, Burner, Failure, Forces, Outcome, Parameter, MOST_PARAMETERS, State, Steps, Tangent, Variables};
 use crate::time::Epoch;
 use std::slice;
-
-const MOST: usize = 16;
 
 /// What to differentiate for, and where to put it: for each satellite, the derivatives at its end and then those at each
 /// date, each as a matrix of 36 values by rows and 6 values for each parameter.
@@ -53,15 +51,17 @@ impl<'a> Derivatives<'a> {
 /// # Safety
 /// `parameters` must point to `count` numbers.
 pub(super) unsafe fn read(count: usize, parameters: *const i32) -> Option<Vec<Parameter>> {
-    if count > MOST { return None; }
+    if count > MOST_PARAMETERS { return None; }
     unsafe { slice::from_raw_parts(parameters, count) }.iter().map(|&p| parameter(p)).collect()
 }
 
+const OWN: usize = 1 << 30;
+const FLOWS: usize = 1 << 29;
+const BURNS: i32 = -1 << 30;
+const ENGINES: i32 = -1 << 29;
+
 pub(super) fn parameter(p: i32) -> Option<Parameter> {
-    const OWN: usize = 1 << 30;
-    const BURNS: i32 = -1 << 30;
-    const ENGINES: i32 = -1 << 29;
-    let timing = |k: i32, burner: fn(usize) -> Burner| Parameter::Timing(burner(k as usize / 4), [Limit::Start, Limit::Stop, Limit::Median, Limit::Duration][k as usize % 4]);
+    let timing = |k: i32, burner: fn(usize) -> Burner| Parameter::Timing(burner(k as usize / 4), Limit::ALL[k as usize % 4]);
     Some(match p {
         -1 => Parameter::Epoch,
         0 => Parameter::CentralAttraction,
@@ -74,21 +74,26 @@ pub(super) fn parameter(p: i32) -> Option<Parameter> {
         BURNS..ENGINES => timing(p - BURNS, Burner::Burn),
         ENGINES..-100_000 => timing(p - ENGINES, Burner::Engine),
         ..-4 => Parameter::Attraction(*Body::ALL.get(usize::try_from(-10 - p).ok()?)?),
-        _ => { let p = p as usize; if p >= OWN { Parameter::Own { force: (p - OWN) >> 16, k: p & 0xffff } } else { Parameter::Thrust(p - 3) } }
+        _ => { let p = p as usize; if p >= OWN { Parameter::Own { force: (p - OWN) >> 16, k: p & 0xffff } } else if p >= FLOWS { Parameter::Flow(p - FLOWS) } else { Parameter::Thrust(p - 3) } }
     })
 }
 
-/// The number of a parameter that forces can have; 0 for others.
+/// The number of a parameter that forces can have; `i32::MIN` for others.
 pub(super) fn number(p: Parameter) -> i32 {
     match p {
+        Parameter::CentralAttraction => 0,
         Parameter::DragCoefficient => 1,
         Parameter::ReflectionCoefficient => 2,
+        Parameter::Thrust(i) => 3 + i as i32,
+        Parameter::Flow(i) => (FLOWS + i) as i32,
+        Parameter::Timing(Burner::Burn(i), limit) => BURNS + 4 * i as i32 + limit as i32,
+        Parameter::Timing(Burner::Engine(i), limit) => ENGINES + 4 * i as i32 + limit as i32,
         Parameter::DragFactor => -2,
         Parameter::LightFactor => -3,
         Parameter::Absorption => -4,
         Parameter::Attraction(body) => -10 - body as i32,
         Parameter::Own { force, k } => (1 << 30 | force << 16 | k) as i32,
-        _ => 0,
+        _ => i32::MIN,
     }
 }
 
@@ -109,7 +114,7 @@ pub(super) fn propagate<'a>(forces: &'a Forces<'a>, variables: Variables, start:
 
 /// The same as `orekit_rs_propagate_maneuvers`, with derivatives of the variables that are integrated with respect to their
 /// starting values and to `count` parameters. For each satellite, `tangents` gets those at its end and at each date: a matrix of 36 values by rows, then
-/// 6 values for each parameter. With the date of the start among the parameters, they are those of the Cartesian state instead. Returns -3 for an unknown parameter or more than 16.
+/// 6 values for each parameter. With the date of the start among the parameters, they are those of the Cartesian state instead. Returns -3 for an unknown parameter or more than 64.
 /// # Safety
 /// As for `orekit_rs_propagate_maneuvers`; `parameters` must point to `count` numbers and `tangents` to
 /// `n * (dates + 1) * (36 + 6 * count)` doubles.
@@ -145,7 +150,7 @@ pub(super) fn propagate_from(forces: &Forces, variables: Variables, start: Epoch
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_propagate_from_partials(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch,
     out: *mut [f64; 7], calls: *mut i64, maneuver_count: usize, maneuvers: *const Maneuver, count: usize, parameters: *const i32, with_mass: i32, matrices: *const f64, columns: *const f64, tangents: *mut f64) -> i64 {
-    if count > 64 { return -3; }
+    if count > MOST_PARAMETERS { return -3; }
     let Some(parameters) = unsafe { slice::from_raw_parts(parameters, count) }.iter().map(|&p| parameter(p)).collect::<Option<Vec<_>>>() else { return -3 };
     if parameters.contains(&Parameter::Epoch) { return -3; }
     let Some(all) = collect(ctx, set, n, unsafe { slice::from_raw_parts(maneuvers, maneuver_count) }) else { return -2 };

@@ -44,7 +44,7 @@ impl Escorts {
 /// As for `orekit_rs_propagate_events`, and the pointers in `escorts` must point to as many items as it says.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_escort_numerical(ctx: &Context, set: &Settings, job: &mut Job, count: usize, plan: *const Maneuver, watcher: Option<&Watcher>, escorts: &Escorts) -> i32 {
-    let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };
+    let Some(more) = (unsafe { forces::read(ctx, set, 1) }).filter(|all| all.iter().all(|o| o.plain().is_some())) else { return -4 };
     let (Some(variables), Some(shared)) = (Variables::from_ids(set.variables, set.angle), Shared::new(ctx, set, slice::from_ref(job), &more)) else { return -1 };
     let Some(maneuvers) = collect(ctx, set, 1, if count == 0 { &[] } else { unsafe { slice::from_raw_parts(plan, count) } }) else { return -2 };
     let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
@@ -57,7 +57,7 @@ pub unsafe extern "C" fn orekit_rs_escort_numerical(ctx: &Context, set: &Setting
     };
     let mut watching = watched.as_ref().and_then(|(detectors, scene)| Watching::new(scene, None, detectors).ok());
     let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-    let forces = Forces { more: more.first(), ..shared.forces(job, maneuvers.first()) };
+    let forces = Forces { more: more.first().map(|o| &o.more), ..shared.forces(job, maneuvers.first()) };
     let (epochs, chasers) = unsafe { (escorts.epochs(), escorts.chasers()) };
     let mut states: Vec<Option<State>> = vec![None; epochs.len()];
     let mut run = || {

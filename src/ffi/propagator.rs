@@ -18,7 +18,6 @@ use crate::frames::Frame;
 use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
-use crate::forces::More;
 use crate::propagation::{Action, Forces, Maneuvers, Steps, Variables};
 use crate::propagator::*;
 use crate::time::Epoch;
@@ -206,7 +205,7 @@ impl StepHandler for Company {
 /// The forces on a satellite that is propagated numerically, and how: these are read before the orders.
 enum Numerics<'a> { None, Orbits(Numerical<'a>), Mean(mean::Shared<'a>, &'a mean::Settings<'a>, &'a mean::Job), Free(&'a Context, Numerical<'a>, &'a FreeOf<'a>) }
 
-struct Numerical<'a> { set: &'a Settings<'a>, job: &'a Job, shared: Shared<'a>, more: Vec<More<'a>>, maneuvers: Vec<Maneuvers<'a>> }
+struct Numerical<'a> { set: &'a Settings<'a>, job: &'a Job, shared: Shared<'a>, more: Vec<forces::Own<'a>>, maneuvers: Vec<Maneuvers<'a>> }
 
 impl<'a> Numerics<'a> {
     unsafe fn read(ctx: &'a Context, c: &mut Reader) -> Option<Self> {
@@ -215,6 +214,7 @@ impl<'a> Numerics<'a> {
             1 => Self::Orbits(unsafe { Numerical::read(ctx, c) }?),
             2 => {
                 let (set, job) = unsafe { ((c.int()? as usize as *const mean::Settings).as_ref()?, (c.int()? as usize as *const mean::Job).as_ref()?) };
+                if job.has_values() { return None; }
                 Self::Mean(unsafe { mean::Shared::new(ctx, set) }, set, job)
             }
             3 => Self::Free(ctx, unsafe { Numerical::read(ctx, c) }?, unsafe { (c.int()? as usize as *const FreeOf).as_ref() }?),
@@ -229,10 +229,10 @@ impl<'a> Numerical<'a> {
         let [set, job, count, maneuvers] = [c.int()? as usize, c.int()? as usize, c.int()? as usize, c.int()? as usize];
         let (set, job) = unsafe { ((set as *const Settings).as_ref()?, (job as *const Job).as_ref()?) };
         let maneuvers = collect(ctx, set, 1, if count == 0 { &[] } else { unsafe { slice::from_raw_parts(maneuvers as *const Maneuver, count) } })?;
-        let more = unsafe { forces::read(ctx, set, 1) }?;
+        let more = unsafe { forces::read(ctx, set, 1) }.filter(|all| all.iter().all(|o| o.plain().is_some()))?;
         Some(Self { set, job, shared: Shared::new(ctx, set, slice::from_ref(job), &more)?, more, maneuvers })
     }
-    fn forces(&self) -> Forces<'_> { Forces { more: self.more.first(), ..self.shared.forces(self.job, self.maneuvers.first()) } }
+    fn forces(&self) -> Forces<'_> { Forces { more: self.more.first().map(|o| &o.more), ..self.shared.forces(self.job, self.maneuvers.first()) } }
     fn steps(&self) -> Steps<7> { Steps { min: self.set.min_step, max: self.set.max_step, absolute: self.job.absolute, relative: self.job.relative } }
 }
 

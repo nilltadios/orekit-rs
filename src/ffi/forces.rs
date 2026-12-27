@@ -1,9 +1,9 @@
 //! Less common forces. They arrive as a list of integers, as detectors do; an object stands there as its address.
 use super::events::Reader;
-use super::maneuvers::attitude;
+use super::maneuvers::{attitude, collect, Maneuver};
 use super::parameters::Out;
 use crate::attitude::Attitude;
-use super::{guidance, Context, Settings};
+use super::{guidance, Context, Job, Settings, Shared};
 use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Activities, Atmosphere, Forecast, Known, SolarIndices, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
@@ -12,13 +12,68 @@ use crate::forces::{drag::DRAG_COEFFICIENT, gravity, Changed, Craft, Direction, 
     Segment, Shadow, Size, SmallImpulse, Solar, Spans, Surface, Thrust, Trigger};
 use crate::math::{Rotation, Vector3};
 use crate::parameters::{Driver, Models, SequenceBuilder};
-use crate::propagation::{of_force, Cost};
+use crate::propagation::{self, of_force, Central, Cost, Named};
 use crate::time::{Epoch, Scale, Utc};
 use std::slice;
 use std::sync::Arc;
 
 /// Reads forces; `None` if the list makes no sense, or an ephemeris or space weather is missing.
 struct Forces<'a> { code: Reader<'a>, utc: Option<&'a Utc>, ephemeris: Option<&'a Ephemeris>, weather: Option<&'a SpaceWeather>, ellipsoid: Ellipsoid }
+
+/// What the parameters of the usual forces are, where that is not as usual.
+#[derive(Default)]
+struct Values {
+    central: Central,
+    /// The attraction of the bodies, if one of them has another one than the ephemeris.
+    bodies: Vec<(Body, f64)>,
+    /// Those of drag and of light, if they are not 1.
+    factors: [Option<f64>; 2],
+    /// Whether all parameters of one name have the same value.
+    joined: bool,
+    /// Names, whether matrices have a column for them, and their values, or not a number for those that they have. With any of these, the parameters are joined.
+    changes: Vec<(String, bool, f64)>,
+}
+
+/// The less common forces on a satellite, and the parameters of all.
+pub(super) struct Own<'a> { pub more: More<'a>, values: Values,
+    /// Whether there are values other than the usual ones.
+    given: bool }
+
+impl<'a> Own<'a> {
+    /// The less common forces, for what does not know own values of the parameters; `None` if there are any.
+    pub fn plain(&self) -> Option<&More<'a>> { (!self.given).then_some(&self.more) }
+
+    /// The usual forces with their own values, and with these less common ones.
+    pub fn with<'b>(&'b self, mut forces: propagation::Forces<'b>) -> propagation::Forces<'b> where 'a: 'b {
+        let [drag, light] = self.values.factors;
+        if let (Some(d), Some(factor)) = (&mut forces.drag, drag) { d.factor = factor; }
+        if let (Some((s, ..)), Some(factor)) = (&mut forces.sunlight, light) { s.factor = factor; }
+        if let (Some((_, bodies)), false) = (&mut forces.bodies, self.values.bodies.is_empty()) { *bodies = &self.values.bodies; }
+        propagation::Forces { more: Some(&self.more), central: self.values.central, ..forces }
+    }
+
+    /// The same for a propagation, where a Newtonian attraction that was given is that of the forces, and only the orbit at the start has that of the settings.
+    pub fn alone<'b>(&'b self, forces: propagation::Forces<'b>) -> propagation::Forces<'b> where 'a: 'b {
+        let mut forces = self.with(forces);
+        if let Some(mu) = forces.central.newtonian.take() {
+            forces.central.relativity.get_or_insert(forces.mu);
+            forces.mu = mu;
+        }
+        forces
+    }
+
+    /// Those with other values by their names, if there are any.
+    pub fn named<'b>(&self, forces: &'b propagation::Forces<'b>) -> Option<Named<'b>> {
+        if !self.values.joined && self.values.changes.is_empty() { return None; }
+        let mut named = Named::new(forces);
+        named.join();
+        for (name, selected, value) in &self.values.changes {
+            named.select(name, *selected);
+            if !value.is_nan() { named.set(name, *value); }
+        }
+        Some(named)
+    }
+}
 
 impl<'a> Forces<'a> {
     fn body(&mut self) -> Option<Body> { Body::ALL.get(usize::try_from(self.code.int()?).ok()?).copied() }
@@ -145,7 +200,7 @@ impl<'a> Forces<'a> {
                 shadow: self.shadow()?, craft: self.craft()?, ephemeris: ephemeris? }),
             5 => Force::Rediffused(Rediffused { radius: self.code.double()?, resolution: self.code.double()?, reference: self.code.date()?,
                 craft: self.craft()?, ephemeris: ephemeris? }),
-            6 => Force::Solar(Solar { radius: self.code.double()?, d: self.waves()?, y: self.code.double()?, b: self.waves()?, ephemeris: ephemeris? }),
+            6 => Force::Solar(Solar::new(ephemeris?, self.code.double()?, self.code.double()?, self.waves()?, self.code.double()?, self.waves()?)),
             7 => {
                 let (atmosphere, along, hull) = (self.atmosphere()?, self.code.flag()?, self.hull()?);
                 let hull = if along {
@@ -212,7 +267,8 @@ impl<'a> Forces<'a> {
             _ => return None,
         };
         let attitude = if self.code.flag()? { Some(self.law()?) } else { None };
-        Engine::new(trigger, thrust, attitude)
+        let mut name = || Some(if self.code.flag()? { Some(self.code.text()?) } else { None });
+        Some(Engine::new(trigger, thrust, attitude)?.named(name()?, name()?))
     }
 
     fn law(&mut self) -> Option<Attitude> {
@@ -236,11 +292,27 @@ impl<'a> Forces<'a> {
         Some(More::new(forces, Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] }, guidance))
     }
 
+    /// After -3 what differs from the usual by names, then the forces.
+    fn own(&mut self, ctx: &'a Context, set: &Settings) -> Option<Own<'a>> {
+        if self.code.peek() != Some(-3) { return Some(Own { more: self.more(ctx)?, values: Values::default(), given: false }); }
+        let c = &mut self.code;
+        c.int();
+        let own = |x: f64| Some(x).filter(|x| !x.is_nan());
+        let central = Central { gravity: own(c.double()?), relativity: own(c.double()?), solid_tides: own(c.double()?), ocean_tides: own(c.double()?), newtonian: own(c.double()?) };
+        let given = c.list(|c| Some((*Body::ALL.get(usize::try_from(c.int()?).ok()?)?, c.double()?)))?;
+        let mut bodies = Vec::new();
+        if let (Some(ephemeris), false) = (set.ephemeris, given.is_empty()) {
+            bodies = set.attracting().map(|b| (b, given.iter().find(|g| g.0 == b).map_or(ephemeris.gm(b), |g| g.1))).collect();
+        }
+        let values = Values { central, bodies, factors: [own(c.double()?), own(c.double()?)], joined: c.flag()?, changes: c.list(|c| Some((c.text()?, c.flag()?, c.double()?)))? };
+        Some(Own { more: self.more(ctx)?.by_name(), values, given: true })
+    }
+
     /// The forces on each of `n` satellites.
-    fn read(ctx: &'a Context, set: &Settings<'a>, code: &'a [i64], n: usize) -> Option<Vec<More<'a>>> {
+    fn read(ctx: &'a Context, set: &Settings<'a>, code: &'a [i64], n: usize) -> Option<Vec<Own<'a>>> {
         let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
         let mut reader = Self { code: Reader::new(code, ellipsoid).with(set.ephemeris).within(set.place), utc: Some(&ctx.earth.utc), ephemeris: set.ephemeris, weather: set.weather, ellipsoid };
-        let all: Vec<More> = (0..n).map(|_| reader.more(ctx)).collect::<Option<_>>()?;
+        let all: Vec<Own> = (0..n).map(|_| reader.own(ctx, set)).collect::<Option<_>>()?;
         reader.code.at_end().then_some(all)
     }
 }
@@ -254,7 +326,7 @@ pub(super) fn atmosphere<'a>(code: &'a [i64], ephemeris: Option<&'a Ephemeris>, 
 /// The less common forces on each of `n` satellites, or nothing if there are none at all; `None` if they are not understood.
 /// # Safety
 /// `set.forces` must point to as many integers as it says, and an address among them to solar indices.
-pub(super) unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings<'a>, n: usize) -> Option<Vec<More<'a>>> {
+pub(super) unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings<'a>, n: usize) -> Option<Vec<Own<'a>>> {
     if set.forces_length == 0 { return Some(Vec::new()); }
     Forces::read(ctx, set, unsafe { slice::from_raw_parts(set.forces, set.forces_length) }, n)
 }
@@ -270,7 +342,7 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
     states: *const [f64; 7], out: *mut Vector3) -> i64 {
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     if all.is_empty() { return 0; }
-    let More { forces, scene, guidance: None } = &all[0] else { return -4 };
+    let More { forces, scene, guidance: None, .. } = &all[0].more else { return -4 };
     let mut seasons = Seasons::default();
     if forces.is_empty() { return 0; }
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len())) };
@@ -290,7 +362,7 @@ pub unsafe extern "C" fn orekit_rs_force_accelerations(ctx: &Context, set: &Sett
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_force_parameters(ctx: &Context, set: &Settings, out: *mut i64, room: usize) -> i64 {
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
-    let Some(more) = all.first() else { return 0 };
+    let Some(Own { more, .. }) = all.first() else { return 0 };
     let (mut results, columns) = (Out::default(), more.columns());
     results.int(columns.len() as i64);
     for a in &columns { results.int(super::partials::number(a.parameter).into()); }
@@ -299,6 +371,25 @@ pub unsafe extern "C" fn orekit_rs_force_parameters(ctx: &Context, set: &Setting
         let own = force.adjustable(i);
         results.int(own.len() as i64);
         for a in &own { results.driver(&a.driver); }
+    }
+    unsafe { results.give(out, room) }
+}
+
+/// The parameters of all forces of one satellite: how many there are, and for each its number as in `ffi::partials` and what it is; then the same for those that matrices have a column for, joined and in the order of the columns.
+/// Returns how many numbers these are, of which `out` gets as many as there is `room`, -4 if the forces are not understood, -1 if the tides lack an ephemeris or -2 for unknown manoeuvres.
+/// # Safety
+/// `set.forces` as for a propagation; `maneuvers` must point to `count` manoeuvres of satellite 0 and `out` to `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_named_parameters(ctx: &Context, set: &Settings, job: &Job, count: usize, maneuvers: *const Maneuver, out: *mut i64, room: usize) -> i64 {
+    let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &all) else { return -1 };
+    let Some(burns) = collect(ctx, set, 1, if count == 0 { &[] } else { unsafe { slice::from_raw_parts(maneuvers, count) } }) else { return -2 };
+    let usual = shared.alone(job, burns.first(), all.first());
+    let named = all.first().and_then(|o| o.named(&usual)).unwrap_or_else(|| Named::new(&usual));
+    let mut results = Out::default();
+    for list in [named.parameters(), named.columns()] {
+        results.int(list.len() as i64);
+        for a in &list { results.int(super::partials::number(a.parameter).into()); results.driver(&a.driver); }
     }
     unsafe { results.give(out, room) }
 }
@@ -313,7 +404,7 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
     count: usize, parameters: *const i32, out: *mut f64) -> i64 {
     let Some(all) = (unsafe { read(ctx, set, 1) }) else { return -4 };
     let Some(parameters) = (unsafe { super::partials::read(count, parameters) }) else { return -3 };
-    let Some(More { forces, scene, guidance }) = all.first().filter(|m| !m.forces.is_empty()) else { return 0 };
+    let Some(More { forces, scene, guidance, .. }) = all.first().map(|o| &o.more).filter(|m| !m.forces.is_empty()) else { return 0 };
     if guidance.is_some() { return -5; }
     if !forces.iter().all(Force::differentiable) { return -5; }
     let size = 18 + 3 * count;

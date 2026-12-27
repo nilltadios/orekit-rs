@@ -1,5 +1,6 @@
 //! Parameters of the same name, which always have the same value.
 use super::{by_name, check_scale, Driver, Error, Side};
+use crate::events::Limit;
 use crate::time::Epoch;
 
 /// Parameters by their numbers, some of which are joined, as those in Orekit's `ParameterDriversList`s.
@@ -11,7 +12,9 @@ pub struct Drivers { all: Vec<Joined>, groups: Vec<Group> }
 
 /// A parameter, and the group that it belongs to.
 #[derive(Clone, Debug)]
-struct Joined { driver: Driver, group: Option<usize> }
+struct Joined { driver: Driver, group: Option<usize>,
+    /// For a date or the duration of a burn: the numbers of its start, stop, middle and duration, and which of them it is.
+    burn: Option<([usize; 4], Limit)> }
 
 #[derive(Clone, Debug)]
 struct Group { common: usize, members: Vec<usize> }
@@ -30,7 +33,7 @@ impl Drivers {
 
     /// Takes a parameter and returns its number.
     pub fn insert(&mut self, driver: Driver) -> usize {
-        self.all.push(Joined { driver, group: None });
+        self.all.push(Joined { driver, group: None, burn: None });
         self.all.len() - 1
     }
 
@@ -67,7 +70,32 @@ impl Drivers {
         self.spread(id, tell);
     }
 
-    pub fn set(&mut self, id: usize, value: f64) { self.change(id, |d| d.set(value), |to, from| to.set(from.value)); }
+    /// Says that these are the start, the stop, the middle and the duration of one burn: a change of one that is selected moves two others, before those that are joined with it hear of it.
+    pub(crate) fn bind(&mut self, burn: [usize; 4]) { for (id, limit) in burn.into_iter().zip(Limit::ALL) { self.all[id].burn = Some((burn, limit)); } }
+
+    pub fn set(&mut self, id: usize, value: f64) {
+        let id = self.current(id);
+        self.place(id, value);
+        let Some(g) = self.all[id].group else { return };
+        let common = self.groups[g].common;
+        if id != common { self.place(common, self.all[id].driver.value); }
+        for k in 0..self.groups[g].members.len() {
+            let member = self.groups[g].members[k];
+            if member != id { self.place(member, self.all[common].driver.value); }
+        }
+    }
+
+    /// Changes one alone, and what depends on it.
+    fn place(&mut self, id: usize, value: f64) {
+        let Joined { driver, burn, .. } = &mut self.all[id];
+        let old = driver.value;
+        driver.set(value);
+        let (Some((burn, limit)), true) = (*burn, driver.selected) else { return };
+        for (other, share) in limit.moves(self.all[id].driver.value - old) {
+            let other = burn[other as usize];
+            self.set(other, self.all[other].driver.value + share);
+        }
+    }
     pub fn set_normalized(&mut self, id: usize, normalized: f64) { self.set(id, self[id].physical(normalized)); }
     pub fn set_reference(&mut self, id: usize, reference: f64) { self.change(id, |d| d.reference = reference, |to, from| to.reference = from.reference); }
     pub fn set_reference_date(&mut self, id: usize, date: Option<Epoch>) { self.change(id, |d| d.reference_date = date, |to, from| to.reference_date = from.reference_date); }
@@ -127,7 +155,7 @@ impl Drivers {
         check_scale(driver.scale)?;
         driver.set(driver.value);
         let (g, common) = (self.groups.len(), self.all.len());
-        self.all.push(Joined { driver, group: Some(g) });
+        self.all.push(Joined { driver, group: Some(g), burn: None });
         self.groups.push(Group { common, members: vec![id] });
         self.all[id].group = Some(g);
         Ok(common)
