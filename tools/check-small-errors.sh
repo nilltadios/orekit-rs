@@ -7820,15 +7820,21 @@ try ForceFit $m "let (values, others) = self.split(&elements, &point);
 m=src/conversion/parameters.rs
 try ForceFit $m "return Err(Unfit::Inconsistent(i));" "return Err(Unfit::NoSuchName(i));"
 m=src/propagation/partials/mod.rs
+CASES="600 DERIVATIVES 93"
 try ForceFit $m "fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }" "fn shows_end(&self, _: usize) -> bool { false }"
+# the first search goes backward if the first place is before the start and there are few
+CASES="600 DERIVATIVES 315"
 try ForceFit $m "fn overdue(&self) -> bool { self.overdue }" "fn overdue(&self) -> bool { false }"
 # places and measurements later than an impulse by less than what the seconds can show
+CASES="600 DERIVATIVES 381"
 try ForceFit $m "if onward { date <= there }" "if onward { date <= there || true }"
 m=src/propagation/partials/whole.rs
+CASES="600 DERIVATIVES 154"
 try ForceFit $m "if fits { plan.shown" "if false { plan.shown"
+CASES="600 DERIVATIVES 508"
 try ForceFit $m "Plan { overdue: fits," "Plan { overdue: false,"
 # orbit determination with measurements exactly where there is an impulse, or later than one by less than what the seconds can show
-CASES="40 0 28 edges"
+CASES="24 0 16 edges"
 m=src/propagation/partials/mod.rs
 try BurnEstimation $m "variation.shown = shown(start, wanted, &seconds, forward);" ""
 CASES="24 0 18 edges"
@@ -7839,6 +7845,10 @@ try BurnEstimation $m "Course::<N>::new(&calm, parameters, start, state, steps)"
 CASES="40 0 25 edges"
 m=src/propagation/partials/whole.rs
 try BurnEstimation $m "if k + 1 < ends.len() { &calm } else { forces }" "forces"
+# a place before the start where there is no mass left
+CASES="600 DERIVATIVES 346"
+m=src/conversion.rs
+try ForceFit $m "if state[6] <= 0.0 || " "if "
 # a place that the first step puts into the centre of the Earth, where the satellite cannot be turned
 CASES="100 DERIVATIVES 2"
 m=src/conversion.rs
