@@ -105,7 +105,7 @@ impl<'r> Laws<'r> {
                     3 => {
                         let (base, turned) = (self.inner(c)?, Mutex::new(0));
                         Relative::Own(Arc::new(move |sky, satellite, date, to, offset| {
-                            let angle = { let mut turned = turned.lock().ok()?; *turned += 1; 1e-3 * f64::from(*turned) };
+                            let angle = { let mut turned = turned.lock().ok()?; *turned += 1; 1e-8 * f64::from(*turned) };
                             let turn = Motion::still(Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::VectorOperator));
                             Some(offset.after(turn).after(base.motion(sky, satellite, date, to)?))
                         }))

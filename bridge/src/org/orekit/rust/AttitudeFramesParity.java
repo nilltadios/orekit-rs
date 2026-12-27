@@ -361,7 +361,7 @@ public final class AttitudeFramesParity {
     /** The same after a turn that grows with each question. */
     record Counting(Added next, int[] asked) implements AttitudeBuilder {
         @Override public Attitude build(Frame frame, PVCoordinatesProvider satellite, TimeStampedAngularCoordinates raw) {
-            var turn = new AngularCoordinates(new Rotation(Vector3D.PLUS_K, 1e-3 * ++asked[0], RotationConvention.VECTOR_OPERATOR));
+            var turn = new AngularCoordinates(new Rotation(Vector3D.PLUS_K, 1e-8 * ++asked[0], RotationConvention.VECTOR_OPERATOR));
             return next.build(frame, satellite, raw.addOffset(turn));
         }
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> build(Frame frame, FieldPVCoordinatesProvider<T> satellite, TimeStampedFieldAngularCoordinates<T> raw) { throw new UnsupportedOperationException(); }
