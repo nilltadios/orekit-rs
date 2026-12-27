@@ -298,6 +298,13 @@ public final class FieldFrameParity {
                 Center o = b == Center.SUN ? List.of(Center.JUPITER, Center.EARTH, Center.MARS).get(r.nextInt(3)) : b == Center.EARTH ? Center.MOON : Center.SUN;
                 AbsoluteDate date = close(any(centers));
                 FormulaPolesParity.Sample sample = FormulaPolesParity.Sample.random(r, date);
+                // some that Orekit refuses for each kind of numbers
+                if (k % 10 == 9) {
+                    double[] p = sample.p().clone();
+                    // the node is the pole itself, for others the rounding can leave an angle between them
+                    p[10] = 1;
+                    sample = new FormulaPolesParity.Sample(sample.pole(), 3, sample.meridian(), p);
+                }
                 sample.count(tally);
                 CelestialBody turned = MovingFramesParity.turned(BodyFramesParity.body(b), sample), other = turning.getOrDefault(o, BodyFramesParity.body(o));
                 sample.give(ephemeris, b);
