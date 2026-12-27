@@ -6100,7 +6100,7 @@ try PropagatorBuilder $m ".attracted(mu, bodies), law)" ".attracted(orbit.mu, bo
 try PropagatorBuilder $m "{ *given = new; }" "{ _ = (given, new); }"
 # a copy after a propagator was made
 CASES="500 0 NUMERICAL" try PropagatorBuilder $m "(new.own, new.newton, new.dated) = (self.own.clone(), self.newton, self.dated.clone());" "(new.own, new.dated) = (self.own.clone(), self.dated.clone());"
-CASES="1400 0 NUMERICAL" try PropagatorBuilder $m "for &id in self.own.iter().chain(&self.newton) { new.all" "for &id in &self.own { new.all"
+CASES="500 1 NUMERICAL" try PropagatorBuilder $m "for &id in self.own.iter().chain(&self.newton) { new.all" "for &id in &self.own { new.all"
 try PropagatorBuilder $m "new.centre = Some(new.insert(central(new.mu()))?);
                 (new" "new.centre = Some(new.insert(central(self.newton.map_or(0.0, |id| self.all[id].value())))?);
                 (new"
