@@ -48,6 +48,23 @@ impl Log {
         }
     }
     pub(super) fn state(&self, s: &State) {
+        self.path(s);
+        match s.motion() { Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), None => self.numbers(&[f64::NAN; 9]) }
+        self.numbers(&s.attitude.to_array());
+        self.numbers(&[s.mass, s.mass_rate]);
+        self.named(&s.data);
+        self.named(&s.rates);
+    }
+    /// The same for a handler, which in Orekit fails where the position cannot be found, after the elements.
+    fn seen(&self, s: &State) -> Result<(), Error> {
+        if s.motion().is_none() {
+            self.path(s);
+            return Err(Error::Handler("no position".into()));
+        }
+        self.state(s);
+        Ok(())
+    }
+    fn path(&self, s: &State) {
         self.date(s.date);
         match &s.path {
             Path::Orbit(o) => {
@@ -57,11 +74,6 @@ impl Log {
             }
             Path::Free(_) => self.mark(-1),
         }
-        match s.motion() { Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), None => self.numbers(&[f64::NAN; 9]) }
-        self.numbers(&s.attitude.to_array());
-        self.numbers(&[s.mass, s.mass_rate]);
-        self.named(&s.data);
-        self.named(&s.rates);
     }
     /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit.
     pub fn result(&self, result: Result<State, Error>) -> Option<State> {
@@ -87,16 +99,16 @@ impl StepHandler for Witness {
         self.log.mark(3000 + self.name);
         self.log.put([step.forward(), step.interpolated()[0], step.interpolated()[1]].map(i64::from));
         let (from, to) = (step.previous()?, step.current()?);
-        for s in [from, to] { self.log.state(s); }
-        for part in &self.parts { self.log.state(&step.at(from.date.shifted(part * to.date.since(from.date)))?); }
+        for s in [from, to] { self.log.seen(s)?; }
+        for part in &self.parts { self.log.seen(&step.at(from.date.shifted(part * to.date.since(from.date)))?)?; }
         self.sees()
     }
-    fn finish(&mut self, end: &State) -> Result<(), Error> { self.log.mark(4000 + self.name); self.log.state(end); Ok(()) }
+    fn finish(&mut self, end: &State) -> Result<(), Error> { self.log.mark(4000 + self.name); self.log.seen(end) }
 }
 
 impl FixedStepHandler for Witness {
     fn begin(&mut self, start: &State, target: Epoch, seconds: f64) -> Result<(), Error> { self.log.numbers(&[seconds]); StepHandler::begin(self, start, target) }
-    fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.state(state); self.sees() }
+    fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.seen(state)?; self.sees() }
     fn finish(&mut self, end: &State) -> Result<(), Error> { StepHandler::finish(self, end) }
 }
 
@@ -110,7 +122,7 @@ impl EventHandler for Listener {
         let (k, s) = (event.detector, event.state);
         self.log.mark(6000 + k as i64);
         self.log.put([event.increasing, event.forward].map(i64::from));
-        self.log.state(s);
+        self.log.seen(s)?;
         let (response, effect, own) = self.plans[k];
         if response.to(event.increasing) != Action::Stop { return Ok(Answer::Continue); }
         Ok(match (effect, &s.path) {
@@ -124,7 +136,7 @@ impl EventHandler for Listener {
             (Some(effect), _) => Answer::Change(effect),
         })
     }
-    fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.state(end); Ok(()) }
+    fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.seen(end) }
 }
 
 /// Something computed for each state: numbers of several kinds, some of which wait for others or fail from a date on.

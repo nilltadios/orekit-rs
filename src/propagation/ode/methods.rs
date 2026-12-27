@@ -220,10 +220,10 @@ pub(super) fn starting<P: Problem<N>, const N: usize>(run: &mut Run<P, N>, count
                 if s < 11 { k[s + 1] = run.slope(t + h * dp853::C[s], &next)?; }
             }
             k[12] = run.slope(t + h * dp853::C[11], &next)?;
-            // these serve nothing here, but a force may refuse the points
-            if run.problem.every_point() { for (row, c) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C) { run.slope(t + h * c, &super::weighted(&y, h, row, &k))?; } }
+            // these serve nothing here, but a force may refuse the points, and Hipparchus adds the slopes with a weight of zero, which shows if they are no numbers
+            if run.problem.every_point() { for (s, (row, c)) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C).enumerate() { k[13 + s] = run.slope(t + h * c, &super::weighted(&y, h, row, &k))?; } }
             let error = super::error::<N>(P::CONTROLLED, &k, &y, &next, h, |i, scale| steps.tolerance(i, scale));
-            if error.is_nan() { return Err(Failure::NotANumber(t + h)); }
+            if error.is_nan() || k[13..].iter().flatten().any(|r| !r.is_finite()) { return Err(Failure::NotANumber(t + h)); }
             if error < 1.0 { break (next, error); }
             h = steps.filter(h * growth(error, 8.0), end > 0.0, false)?;
         };
@@ -413,7 +413,12 @@ mod tests {
     /// A spring that notes when it is asked, wherever the points are if `everywhere`.
     struct Noting { everywhere: bool, times: Vec<f64> }
     impl Problem<2> for Noting {
-        fn slope(&mut self, t: f64, y: &[f64; 2]) -> [f64; 2] { self.times.push(t); [y[1], -y[0]] }
+        fn slope(&mut self, t: f64, y: &[f64; 2]) -> [f64; 2] {
+            // all points are near the motion, also those that serve nothing; the first step is tried with Euler's method
+            assert!(self.times.len() < 2 || (y[0] - t.cos()).abs() < 0.02, "{t} {y:?}");
+            self.times.push(t);
+            [y[1], -y[0]]
+        }
         fn every_point(&self) -> bool { self.everywhere }
     }
 

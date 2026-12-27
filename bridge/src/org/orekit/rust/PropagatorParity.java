@@ -182,6 +182,9 @@ public final class PropagatorParity {
                 boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
                     && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
                 // the same for a law that ends inside of a step that is not taken
+                // a table that a propagator left behind still asks the law from before, which the port no longer knows
+                stopped |= kind == Kind.STORED && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).map(x -> Arrays.stream(x.getStackTrace()).map(StackTraceElement::getClassName).toList())
+                    .anyMatch(x -> x.stream().anyMatch(c -> c.startsWith("org.orekit.attitudes.")) && x.stream().anyMatch(c -> c.endsWith(".Ephemeris")) && x.stream().anyMatch(c -> c.endsWith("BoundedPropagatorView")));
                 stopped |= unneeded && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
@@ -276,7 +279,9 @@ public final class PropagatorParity {
             });
         }
         void reset(Start s) { order("reset " + s.what, 3, s.code, () -> { SpacecraftState x = s.java.apply(latest); if (x != null) { restart(x); log.mark(1); } }); }
-        private void restart(SpacecraftState x) { if (given != null && p instanceof DSSTPropagator d) { d.setInitialState(x, given); given = null; } else p.resetInitialState(x); if (ends) numbers(p.getInitialState().getPosition()); }
+        private void restart(SpacecraftState x) { if (given != null && p instanceof DSSTPropagator d) { d.setInitialState(x, given); given = null; } else p.resetInitialState(x); if (ends) numbers(place(x)); }
+        /** Where the propagator begins now. What is computed for that state may fail, which nobody asked for. */
+        private Vector3D place(SpacecraftState x) { try { return p.getInitialState().getPosition(); } catch (OrekitException e) { if (!PropagatorDataParity.ENOUGH.equals(e.getMessage())) throw e; return x.getPosition(); } }
 
         /** Runs both sides; the first difference, or null. */
         String compare(Count n) {

@@ -6126,6 +6126,8 @@ try PropagatorBuilder $m "self.solid = other(s.mu()).map(|mu| s.attracting(mu));
 try PropagatorBuilder $m "self.ocean = other(o.mu()).map(|mu| o.attracting(mu));" "other(o.mu());"
 try PropagatorBuilder $m "self.gravity = other(g.mu).map(|mu| { let mut g = g.clone(); g.mu = mu; g });" "other(g.mu);"
 try PropagatorBuilder $m "if f.relativity { f.relative_mu = other(f.mu).or(Some(f.mu)); }" ""
+CASES="300 0 NUMERICAL STEPS"
+try PropagatorBuilder src/propagation/ode/methods.rs "k[13 + s] = run.slope" "run.slope"
 CASES="200 11 NUMERICAL"
 try PropagatorBuilder $m "f.relative_mu = other(f.mu).or(Some(f.mu));" "other(f.mu);"
 CASES="200 0 NUMERICAL"

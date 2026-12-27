@@ -72,7 +72,7 @@ impl Variables {
 fn turn<T: Smooth>(variables: Variables, open: bool, [e, ex, ey]: [T; 3], x: T, to: Anomaly) -> Option<T> {
     match variables {
         Variables::Cartesian => None,
-        Variables::Keplerian(from) => Some(anomaly_on(open, from, x, e, to).unwrap_or(T::constant(f64::NAN))),
+        Variables::Keplerian(from) => anomaly_on(open, from, x, e, to),
         Variables::Circular(from) => argument(Origin::Latitude, from, x, ex, ey, to),
         Variables::Equinoctial(from) => argument(Origin::Longitude, from, x, ex, ey, to),
     }
@@ -119,7 +119,7 @@ impl Orbit {
     pub fn new(variables: Variables, values: [f64; 6], mu: f64) -> Option<Self> {
         if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, Vector3::ZERO, mu); }
         // the anomaly of a hyperbola, which Orekit cannot always find
-        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] <= 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
+        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] < 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
         Self::with_rates(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu)
     }
 
