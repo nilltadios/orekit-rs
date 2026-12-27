@@ -5919,7 +5919,6 @@ unset CASES
 q=src/propagator/equations.rs l=src/propagation/observed/load.rs x=src/propagator/matrices.rs f=src/propagation/observed/flow.rs k=src/propagator/kept.rs i=src/propagator/integrated.rs n=src/propagator/mean.rs m=src/propagator/formula.rs
 CASES="150 0 NUMERICAL"
 try PropagatorEquations $q "if waited >= left.len() { break; }" "if waited > 0 { break; }"
-try PropagatorEquations $q "            waited = 0;" ""
 try PropagatorEquations $q "{ *rate += more; }" "{ *rate = more; }"
 try PropagatorEquations $q "if own.len() < count || more.len() > 7" "if more.len() > 7"
 try PropagatorEquations $q "if own.len() < count || more.len() > 7" "if own.len() != count || more.len() > 7"
@@ -5933,6 +5932,8 @@ try PropagatorEquations $k "state.rates.put(name.clone(), rates);" ""
 CASES="150 0 MEAN"
 try PropagatorEquations $q "{ *rate += more; }" "{ *rate -= more; }"
 CASES="1500 0 NUMERICAL"
+# only three that wait for each other show it
+try PropagatorEquations $q "            waited = 0;" ""
 try PropagatorEquations src/propagation/ode.rs "{ *sum += weight * k; }" "{ _ = (sum, k, weight); }"
 # an attitude that stays as it is after a failure, numbers at an event of a force where a detector has just changed them, and laws that give no number at the start
 try PropagatorEquations $q "if self.common.still.get() {" "if false {"
