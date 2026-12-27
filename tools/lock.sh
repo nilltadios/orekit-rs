@@ -1,6 +1,6 @@
 # Sourced: waits until few enough copies of this repository use the same resource, then holds it until exit.
 # Heavy builds and Java runs take turns, so that several worktrees cannot run the machine out of memory:
-# on Linux two quick builds and two Java runs, on the smaller Mac one of each.
+# one build, and on Linux two Java runs, on the smaller Mac one.
 #   lock build|java        lock build all, lock java all: nobody else, for a full build or several Java runs at once
 lock() {
   local path="${XDG_RUNTIME_DIR:-/tmp}/orekit-rs-$1" slots=1 since=$SECONDS

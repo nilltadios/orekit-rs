@@ -7,11 +7,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/env.sh
 . tools/lock.sh
-# quick builds need about 1 GB, so two may run; a full build runs alone
-if [ "${OREKIT_RS_PROFILE:-}" = quick ]; then BUILD_GB=2; lock build; else lock build all; fi
+# every build needs up to 5 GB, so each runs alone; quick ones compile two parts of the library at once instead of four, which take the most memory
+lock build all; jobs=4; if [ "${OREKIT_RS_PROFILE:-}" = quick ]; then jobs=2; fi
 dir=target
 if [ -n "${OREKIT_RS_CPU:-}" ]; then export RUSTFLAGS="-C target-cpu=$OREKIT_RS_CPU ${OREKIT_RS_FLAGS:-}"; dir=target/$OREKIT_RS_CPU; fi
-capped cargo build --profile "${OREKIT_RS_PROFILE:-release}" -j 4 --target-dir "$dir" "$@"
+capped cargo build --profile "${OREKIT_RS_PROFILE:-release}" -j $jobs --target-dir "$dir" "$@"
 [ -n "${SKIP_JAVA:-}" ] && exit 0
 rm -rf bridge/out && mkdir -p bridge/out
 javac -d bridge/out -cp "$OREKIT_CP" $(find bridge/src -name '*.java')
