@@ -1,7 +1,8 @@
 //! Fitting an orbit model to the states of another.
 use super::dsst;
 use super::interpolation::{list, Row};
-use super::events::Reader;
+use super::events::{Reader, Watcher};
+use super::flights::read_watches;
 use super::maneuvers::{collect, Maneuver};
 use super::parameters::Out;
 use super::{forces, Context, Job, Settings, Shared};
@@ -76,12 +77,12 @@ fn code(e: Unfit) -> i64 {
     match e { Unfit::NoOrbit => 1, Unfit::Search(Stopped::TooManyIterations) => 2, Unfit::Search(_) => 3, Unfit::NoSuchName(_) => 4, Unfit::NotCartesian => 5, Unfit::Unreached => 6, Unfit::Inconsistent(_) => 7 }
 }
 
-/// Fits two-body motion if `kind` is 0, Brouwer-Lyddane if 1, else Eckstein-Hechler. `field` may be null for the first.
-/// This and the next functions return how many numbers `report` has, of which `out` gets as many as there is room for, or -1 for a wrong field and -2 for names that cannot be read.
+/// Fits two-body motion if `kind` is 0, Brouwer-Lyddane if 1, else Eckstein-Hechler. `field` may be null for the first. If `watcher` is not null, its list has impulses for one satellite as for `orekit_rs_flights_run`.
+/// This and the next functions return how many numbers `report` has, of which `out` gets as many as there is room for, or -1 for a wrong field, -2 for names that cannot be read and -5 for unknown manoeuvres.
 /// # Safety
-/// `places` must point to `n` places.
+/// `places` must point to `n` places, and what is in `watcher` to what the numbers next to it say.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_fit_analytical(kind: i32, field: Option<&[f64; 7]>, wanted: &Wanted, n: usize, places: *const Place, out: &Room) -> i64 {
+pub unsafe extern "C" fn orekit_rs_fit_analytical(ctx: &Context, kind: i32, field: Option<&[f64; 7]>, watcher: Option<&Watcher>, wanted: &Wanted, n: usize, places: *const Place, out: &Room) -> i64 {
     let model = match (kind, field) {
         (0, _) => Model::Keplerian,
         (_, None) => return -1,
@@ -90,7 +91,11 @@ pub unsafe extern "C" fn orekit_rs_fit_analytical(kind: i32, field: Option<&[f64
             if kind == 1 { Model::BrouwerLyddane(field, wanted.m2) } else { Model::EcksteinHechler(field) }
         }
     };
-    unsafe { wanted.fit(&model, n, places, out) }
+    let Some(watcher) = watcher else { return unsafe { wanted.fit(&model, n, places, out) } };
+    let (orbits, exact) = (unsafe { watcher.others.orbits() }, None);
+    let Some((code, scene)) = (unsafe { watcher.scene(&ctx.earth, &exact, &orbits) }) else { return -5 };
+    let Some((impulses, _)) = read_watches(1, code, &scene) else { return -5 };
+    unsafe { wanted.fit(&Model::Impelled(&model, &scene, &impulses), n, places, out) }
 }
 
 /// Fits mean elements with the forces of a semi-analytical propagation, for which `job` only gives the areas and coefficients.
@@ -98,7 +103,6 @@ pub unsafe extern "C" fn orekit_rs_fit_analytical(kind: i32, field: Option<&[f64
 /// `places` must point to `n` places, and `set` to fields as for `orekit_rs_propagate_mean`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_fit_mean(ctx: &Context, set: &dsst::Settings, job: &dsst::Job, wanted: &Wanted, n: usize, places: *const Place, out: &Room) -> i64 {
-    if set.place.is_some() { return -1; }
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let kinds = [set.from_osculating, set.to_osculating].map(|o| if o != 0 { Kind::Osculating } else { Kind::Mean });
     let integrator = Integrator { min_step: set.min_step, max_step: set.max_step, tolerance: wanted.tolerance };
@@ -106,17 +110,21 @@ pub unsafe extern "C" fn orekit_rs_fit_mean(ctx: &Context, set: &dsst::Settings,
 }
 
 /// Fits an orbit with the forces of a numerical propagation. If `integrated` is not zero, the derivatives are integrated too. -4 if the less common forces are not understood, -5 for unknown manoeuvres.
+/// If `watcher` is not null, its detectors set off impulses, as for `orekit_rs_events_find`.
 /// # Safety
 /// `places` must point to `n` places, `maneuvers` to `count` manoeuvres of satellite 0, and `set.forces` as for a propagation.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_fit_numerical(ctx: &Context, set: &Settings, job: &Job, count: usize, maneuvers: *const Maneuver, integrated: i32, wanted: &Wanted, n: usize, places: *const Place, out: &Room) -> i64 {
+pub unsafe extern "C" fn orekit_rs_fit_numerical(ctx: &Context, set: &Settings, job: &Job, count: usize, maneuvers: *const Maneuver, watcher: Option<&Watcher>, integrated: i32, wanted: &Wanted, n: usize, places: *const Place, out: &Room) -> i64 {
     let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };
     let Some(shared) = Shared::new(ctx, set, std::slice::from_ref(job), &more) else { return -1 };
     let Some(plan) = collect(ctx, set, 1, unsafe { list(maneuvers, count) }) else { return -5 };
     let forces = shared.with(job, plan.first(), more.first());
     let integrator = Integrator { min_step: set.min_step, max_step: set.max_step, tolerance: wanted.tolerance };
-    unsafe { wanted.fit(&Model::Numerical(&forces, integrator, integrated != 0), n, places, out) }
+    let Some(watcher) = watcher else { return unsafe { wanted.fit(&Model::Numerical(&forces, integrator, integrated != 0), n, places, out) } };
+    let (orbits, exact) = (unsafe { watcher.others.orbits() }, None);
+    let Some((detectors, scene)) = (unsafe { watcher.read_in(set.place, &ctx.earth, &exact, &orbits) }) else { return -5 };
+    unsafe { wanted.fit(&Model::Watched(&forces, integrator, integrated != 0, &scene, &detectors), n, places, out) }
 }
 
 /// Fits two-line elements, given as 138 ASCII bytes, to places in TEME; also their drag term if `bstar` is not zero, which

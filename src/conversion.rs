@@ -6,8 +6,10 @@ pub use least_squares::{mean_elements, Mean, Theory};
 pub use parameters::M2;
 pub(crate) use least_squares::with_derivatives;
 
+use crate::analytical::flight::{self, Flight, Theory as Path};
 use crate::analytical::{BrouwerLyddane, Circular, EcksteinHechler, Zonal};
 use crate::dsst::{self, Averaged, Kind};
+use crate::events::{fly, Detector, Scene, Watch, Watching};
 use crate::forces::CENTRAL_ATTRACTION;
 use crate::math::fast::normalize_angle;
 use crate::math::levenberg_marquardt::{minimize, Optimum, Rule, Sample, Stopped};
@@ -15,7 +17,7 @@ use crate::math::lanes::Lanes;
 use crate::math::Vector3;
 use crate::parameters::Driver;
 use crate::orbits::{Anomaly, Elements, Keplerian, Orbit};
-use crate::propagation::{pass_with_partials, propagate, Forces, Named, Parameter, Steps, Variables};
+use crate::propagation::{pass_with_partials, propagate_watching, Forces, Named, Parameter, Steps, Variables};
 use crate::time::Epoch;
 use crate::tle::{Sgp4, Tle};
 use parameters::Parameters;
@@ -51,7 +53,7 @@ pub struct Fit {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unfit {
-    /// The model does not reach all places, or not from an orbit that was tried.
+    /// The model does not reach all places, or not from an orbit that was tried, or there are no places.
     NoOrbit,
     Search(Stopped),
     /// The model has no parameter with this one of the names that were given; [`Model::names`] says which ones it has.
@@ -169,10 +171,14 @@ pub enum Model<'a> {
     /// With the drag coefficient M2.
     BrouwerLyddane(Zonal, f64),
     EcksteinHechler(Zonal),
+    /// One of those above with impulses: where each happens and what it does there.
+    Impelled(&'a Model<'a>, &'a Scene<'a>, &'a [Watch]),
     /// Only for equinoctial elements, with any longitude. They are of the first kind, and what is compared of the second. The forces have the attraction of the first guess of the orbit.
     Dsst(dsst::Forces<'a>, [Kind; 2], Integrator),
     /// With whether to integrate the derivatives too, for Cartesian coordinates only, instead of taking differences. The attraction as above.
     Numerical(&'a Forces<'a>, Integrator, bool),
+    /// The same with detectors that set off impulses of its forces ([`crate::propagation::Trigger::Detector`]) and with what they see. Derivatives by the dates of burns are not known then.
+    Watched(&'a Forces<'a>, Integrator, bool, &'a Scene<'a>, &'a [Detector]),
 }
 
 impl Model<'_> {
@@ -213,6 +219,9 @@ impl Integrator {
     }
 }
 
+/// What looks for events on the way, if anything does.
+fn watching<'a>(watched: Option<(&'a Scene<'a>, &'a [Detector])>) -> Result<Option<Watching<'a>>, &'static str> { watched.map(|(scene, detectors)| Watching::new(scene, None, detectors)).transpose() }
+
 impl Unknowns<'_> {
     /// All six elements.
     fn list(&self) -> Option<Vec<Unknown>> {
@@ -238,18 +247,19 @@ impl Unknowns<'_> {
     /// The model that fits the places best.
     pub fn fit(&self, model: &Model, places: &[Place], request: Request) -> Result<Fit, Unfit> {
         let elements = self.list().ok_or(Unfit::NoOrbit)?;
-        if matches!(model, Model::Numerical(_, _, true)) && self.orbit.variables != Variables::Cartesian { return Err(Unfit::NotCartesian); }
+        let (integrating, watched) = match model { Model::Numerical(_, integrator, true) => (Some(integrator), None), Model::Watched(_, integrator, true, scene, detectors) => (Some(integrator), Some((*scene, *detectors))), _ => (None, None) };
+        if integrating.is_some() && self.orbit.variables != Variables::Cartesian { return Err(Unfit::NotCartesian); }
         let mut parameters = Parameters::new(model, self.orbit.mu);
         parameters.find(self.free)?;
         let start: Vec<f64> = self.elements.iter().filter(|e| **e).map(|_| 0.0).chain(parameters.found().iter().map(Driver::normalized)).collect();
-        let Best { point, rms, evaluations } = if let Model::Numerical(_, integrator, true) = model {
+        let Best { point, rms, evaluations } = if let Some(integrator) = integrating {
             let end = places.last().ok_or(Unfit::NoOrbit)?.date.shifted(AFTER);
             if end <= self.start || places.iter().any(|p| p.date > end) { return Err(Unfit::Unreached); }
             request.best(&start, places, |x, places| {
                 let (values, others) = self.split(&elements, x);
                 parameters.set_normalized(others);
                 let Parameters::Forces(named) = &parameters else { return None };
-                self.integrated(named, integrator, request, &elements, values, places)
+                self.integrated(named, integrator, watched, request, &elements, values, places)
             })
         } else {
             request.best(&start, places, request.by_changes(|x, places| {
@@ -265,7 +275,7 @@ impl Unknowns<'_> {
     }
 
     fn places<'a>(&self, model: &Model<'a>, parameters: &mut Parameters<'a>, values: [f64; 6], places: &[Place]) -> Places {
-        let variables = self.orbit.variables;
+        let (variables, (model, impulses)) = (self.orbit.variables, match *model { Model::Impelled(model, scene, watches) => (model, Some((scene, watches))), _ => (model, None) });
         let m2 = parameters.formula(M2).map(Driver::value);
         let mu = match (model, &*parameters) {
             (_, Parameters::Forces(named)) => named.forces().mu,
@@ -276,6 +286,17 @@ impl Unknowns<'_> {
         };
         let orbit = Orbit::new(variables, values, mu)?;
         let dates = places.iter().map(|p| p.date);
+        if let Some((scene, watches)) = impulses {
+            let path = match *model {
+                Model::Keplerian => Path::Kepler(mu),
+                Model::BrouwerLyddane(field, _) => Path::BrouwerLyddane(field, m2?),
+                Model::EcksteinHechler(field) => Path::EcksteinHechler(field),
+                _ => return None,
+            };
+            let mut flight = Flight::new(path, &flight::State { date: self.start, orbit, mass: self.mass }).ok()?;
+            // the satellite goes on from each place, after the impulses up to there
+            return dates.map(|date| fly(&mut flight, scene, None, watches, None, date, 0).ok().map(|f| [f.end.orbit.position, f.end.orbit.velocity])).collect();
+        }
         match (model, parameters) {
             (Model::Keplerian, _) => {
                 let mut mean = orbit.values;
@@ -312,12 +333,13 @@ impl Unknowns<'_> {
                 *kept = averaged;
                 all
             }
-            (Model::Numerical(_, integrator, _), Parameters::Forces(named)) => {
+            (Model::Numerical(_, integrator, _) | Model::Watched(_, integrator, ..), Parameters::Forces(named)) => {
                 let (steps, forces) = (integrator.steps(&orbit)?, named.forces());
                 let (mut from, mut y) = (self.start, self.state(&orbit));
+                let mut watching = watching(if let Model::Watched(.., scene, detectors) = *model { Some((scene, detectors)) } else { None }).ok()?;
                 dates.map(|date| {
                     if date != from {
-                        y = propagate(&forces, variables, from, &y, date, &steps, &[], |_, _| ()).ok()?.y;
+                        y = propagate_watching(&forces, variables, from, &y, date, &steps, &[], |_, _| (), watching.as_mut()).ok()?.y;
                         from = date;
                     }
                     split(variables.to_cartesian(&y, forces.mu)?)
@@ -330,7 +352,7 @@ impl Unknowns<'_> {
     fn state(&self, orbit: &Orbit) -> [f64; 7] { std::array::from_fn(|i| if i < 6 { orbit.values[i] } else { self.mass }) }
 
     /// The derivatives come from the state transition matrix. Orekit goes on for 10 s after the last place, and takes places before the start from the first step.
-    fn integrated(&self, named: &Named, integrator: &Integrator, request: Request, elements: &[Unknown], values: [f64; 6], places: &[Place]) -> Slopes {
+    fn integrated(&self, named: &Named, integrator: &Integrator, watched: Option<(&Scene, &[Detector])>, request: Request, elements: &[Unknown], values: [f64; 6], places: &[Place]) -> Slopes {
         let (forces, columns) = (named.forces(), named.columns());
         let orbit = Orbit::new(Variables::Cartesian, values, forces.mu)?;
         let dates: Vec<Epoch> = places.iter().map(|p| p.date).collect();
@@ -339,14 +361,19 @@ impl Unknowns<'_> {
         // what is not reached stays zero
         let (width, size) = (request.width(), request.width() * places.len());
         let (mut values, mut slopes) = (vec![0.0; size], vec![vec![0.0; size]; looked_for.len() + columns.len()]);
+        // Orekit asks at every place how the satellite is turned; a place before the start may be anywhere if the first step is short
+        let mut turned = true;
+        let mut watching = watching(watched).ok()?;
         pass_with_partials(&forces, self.start, &self.state(&orbit), &parameters, dates.last()?.shifted(AFTER), &integrator.steps(&orbit)?, &dates, |place, state, tangent| {
+            let [p, v] = [Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5])];
+            turned &= forces.more.is_none_or(|more| more.scene.attitude.is_defined(p, v));
             let (matrix, rows) = (tangent.matrix(), width * place..width * (place + 1));
             values[rows.clone()].copy_from_slice(&state[..width]);
             let (by_elements, by_parameters) = slopes.split_at_mut(looked_for.len());
             for (slope, &j) in by_elements.iter_mut().zip(&looked_for) { for (i, to) in slope[rows.clone()].iter_mut().enumerate() { *to = matrix[i][j] * elements[j].scale; } }
             for (k, (slope, a)) in by_parameters.iter_mut().zip(&columns).enumerate() { for (to, x) in slope[rows.clone()].iter_mut().zip(tangent.column(k)) { *to = x * a.driver.scale; } }
-        }).ok()?;
-        Some((values, slopes))
+        }, watching.as_mut()).ok()?;
+        turned.then_some((values, slopes))
     }
 }
 

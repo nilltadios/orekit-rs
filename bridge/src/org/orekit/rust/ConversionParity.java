@@ -66,7 +66,7 @@ public final class ConversionParity {
             double[] f = zonal(start), none = new double[7];
             var body = new double[] {Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING};
             return switch (s.kind) {
-                case KEPLERIAN, BROUWER_LYDDANE, ECKSTEIN_HECHLER -> RustConversion.analytical(Model.values()[s.kind.ordinal()], s.kind == Kind.KEPLERIAN ? null : f, g, places, request);
+                case KEPLERIAN, BROUWER_LYDDANE, ECKSTEIN_HECHLER -> RustConversion.analytical(ctx, Model.values()[s.kind.ordinal()], s.kind == Kind.KEPLERIAN ? null : f, g, places, request);
                 case DSST -> RustConversion.mean(ctx, new RustMeanElements.Settings(field.getMu(), field, s.tesseral ? field : null, null, start, MeanElementsParity.RATE, null, Set.of(), null, 4,
                         body[0], body[1], 100, 432000, s.given, s.wanted),
                     new RustMeanElements.Job(new RustMeanElements.Mean(start, new double[6], 1), start, new double[][] {none, none}, 0, 0, 0, 0), g, places, request);

@@ -7,17 +7,17 @@ import java.util.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.propagation.analytical.tle.TLE;
 import org.orekit.rust.RustInterpolation.Row;
-import org.orekit.time.AbsoluteDate;
+import org.orekit.time.*;
 import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /** Fits an orbit model to states that another one gives: the counterpart of {@code FiniteDifferencePropagatorConverter}, {@code JacobianPropagatorConverter} and {@code LeastSquaresConverter}. */
 public final class RustConversion {
-    private static final MethodHandle ANALYTICAL = Native.bind("orekit_rs_fit_analytical", FunctionDescriptor.of(JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle ANALYTICAL = Native.bind("orekit_rs_fit_analytical", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle MEAN = Native.bind("orekit_rs_fit_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle NUMERICAL = Native.bind("orekit_rs_fit_numerical",
-        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle TLES = Native.bind("orekit_rs_fit_tle",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle OSCULATING = Native.bind("orekit_rs_osculating_with_derivatives", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
@@ -61,10 +61,14 @@ public final class RustConversion {
     public record Fit(Failure failure, List<String> names, double[] values, double rms, int evaluations, List<long[]> parameters) { }
 
     /** @param field reference radius, attraction and coefficients without normalization of degree 2 to 6; null for two-body motion */
-    public static Fit analytical(Model model, double[] field, Guess guess, List<Place> places, Request request) {
+    public static Fit analytical(RustContext c, Model model, double[] field, Guess guess, List<Place> places, Request request) { return analytical(c, model, field, null, List.of(), guess, places, request); }
+
+    /** The same with impulses, each a detector and what it does to the state; the scene says how the satellite is turned. */
+    public static Fit analytical(RustContext c, Model model, double[] field, RustEvents.Scene scene, List<RustFlights.Watch> impulses, Guess guess, List<Place> places, Request request) {
         return fit(guess, places, request, (arena, wanted, all, out) -> {
             MemorySegment f = field == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, field);
-            return (long) ANALYTICAL.invokeExact(model.ordinal(), f, wanted, (long) places.size(), all, out);
+            MemorySegment watcher = scene == null ? MemorySegment.NULL : RustEvents.watcher(arena, scene, RustEvents.code(impulses));
+            return (long) ANALYTICAL.invokeExact(c.handle, model.ordinal(), f, watcher, wanted, (long) places.size(), all, out);
         });
     }
 
@@ -76,16 +80,23 @@ public final class RustConversion {
 
     /** @param integrated whether to integrate derivatives too, for Cartesian coordinates only, as {@code JacobianPropagatorConverter} */
     public static Fit numerical(RustContext c, RustPropagation.Settings set, RustPropagation.Job job, List<RustManeuvers.Maneuver> maneuvers, boolean integrated, Guess guess, List<Place> places, Request request) {
+        return numerical(c, set, job, maneuvers, null, List.of(), integrated, guess, places, request);
+    }
+
+    /** The same with detectors that set off impulses, see {@link RustManeuvers.Maneuver#atEvents}; the scene may be null if there are none. */
+    public static Fit numerical(RustContext c, RustPropagation.Settings set, RustPropagation.Job job, List<RustManeuvers.Maneuver> maneuvers, RustEvents.Scene scene, List<RustEvents.Detector> detectors, boolean integrated,
+        Guess guess, List<Place> places, Request request) {
         return fit(guess, places, request, (arena, wanted, all, out) -> {
             long[] size = new long[1];
-            MemorySegment plan = RustManeuvers.write(arena, List.of(maneuvers));
+            MemorySegment plan = RustManeuvers.write(arena, List.of(maneuvers)), watcher = detectors.isEmpty() ? MemorySegment.NULL : RustEvents.watcher(arena, scene, detectors);
             RustPropagation.run(set, List.of(job), List.of(), (s, n, jobs, m, epochs, none, calls) -> {
-                size[0] = (long) NUMERICAL.invokeExact(c.handle, s, jobs, (long) maneuvers.size(), plan, integrated ? 1 : 0, wanted, (long) places.size(), all, out);
+                size[0] = (long) NUMERICAL.invokeExact(c.handle, s, jobs, (long) maneuvers.size(), plan, watcher, integrated ? 1 : 0, wanted, (long) places.size(), all, out);
                 return 0;
             });
             return size[0];
         });
     }
+
 
     /** Mean motion, e, i, argument of perigee, node and mean anomaly for the date of the first guess, then the drag term if it is free. The places are in TEME. */
     public static Fit tle(RustContext c, TLE guess, boolean freeBStar, List<Place> places, Request r) {

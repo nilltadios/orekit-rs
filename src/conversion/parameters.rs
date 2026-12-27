@@ -23,10 +23,11 @@ impl<'a> Parameters<'a> {
     pub fn new(model: &Model<'a>, mu: f64) -> Self {
         let attraction = Driver::of(CENTRAL_ATTRACTION, mu, ATTRACTION, Driver::POSITIVE);
         let mut all = match model {
+            Model::Impelled(model, ..) => return Self::new(model, mu),
             Model::BrouwerLyddane(_, m2) => Self::Formula(vec![Driver::of(M2, *m2, M2_SCALE, Driver::FREE), attraction]),
             Model::Keplerian | Model::EcksteinHechler(_) => Self::Formula(vec![attraction]),
             Model::Dsst(forces, ..) => { let mut named = dsst::Named::of_orbits(*forces); named.join(); Self::Mean(named, None) }
-            Model::Numerical(forces, ..) => { let mut named = propagation::Named::of_orbits(forces); named.join(); Self::Forces(named) }
+            Model::Numerical(forces, ..) | Model::Watched(forces, ..) => { let mut named = propagation::Named::of_orbits(forces); named.join(); Self::Forces(named) }
         };
         for driver in all.all() { all.select(&driver.name, false); }
         all

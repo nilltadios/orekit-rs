@@ -368,14 +368,16 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
 
 /// The same in Cartesian coordinates from the identity, for fits to states: what is `wanted` at the date of an event comes from before it, as Orekit shows it on the way, and what is wanted before the start from the first step.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn pass_with_partials(forces: &Forces, start: Epoch, state: &State, parameters: &[Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, Tangent)) -> Result<(), Failure> {
+pub(crate) fn pass_with_partials<'a>(forces: &'a Forces<'a>, start: Epoch, state: &State, parameters: &'a [Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<(), Failure> {
     if timed(parameters) {
+        if watching.is_some() { return Err(Failure::NoDerivatives); }
         let first = Beginning::of_cartesian(IDENTITY, &IDENTITY, parameters.len());
         return whole::pass(true, forces, Variables::Cartesian, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |_, _| {}).map(|_| ());
     }
     if !forces.differentiable() { return Err(Failure::NoDerivatives); }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
-    let mut motion = Motion::new(forces, Variables::Cartesian, start, end >= start, None)?;
+    if let Some(w) = &mut watching { w.begin(forces.mu, start, end >= start); }
+    let mut motion = Motion::new(forces, Variables::Cartesian, start, end >= start, watching)?;
     motion.begin(state);
     run_sized(motion, state, &IDENTITY, parameters, end.since(start), steps, &wanted, true, output, |_, _| {}).map(|_| ())
 }
