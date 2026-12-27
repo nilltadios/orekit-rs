@@ -7,6 +7,21 @@ use crate::time::Epoch;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit { Start, Stop, Median, Duration }
 
+impl Limit {
+    pub(crate) const ALL: [Self; 4] = [Self::Start, Self::Stop, Self::Median, Self::Duration];
+
+    /// What a change of this one moves, if it is selected, and by how much.
+    pub(crate) fn moves(self, delta: f64) -> [(Self, f64); 2] {
+        use Limit::*;
+        match self {
+            Start => [(Median, 0.5 * delta), (Duration, -delta)],
+            Stop => [(Median, 0.5 * delta), (Duration, delta)],
+            Median => [(Start, delta), (Stop, delta)],
+            Duration => [(Start, -(0.5 * delta)), (Stop, 0.5 * delta)],
+        }
+    }
+}
+
 /// The interval from a start to a stop, or around the middle. A change of one of the four that is selected moves the others
 /// that depend on it, by the same rules as in Orekit; the others can be set, too, but then nothing else changes.
 #[derive(Clone, Copy, Debug)]
@@ -28,8 +43,12 @@ impl Driven {
         fine
     }
 
+    /// The duration that it had first (s).
+    pub(crate) fn first_duration(&self) -> f64 { self.stop.since(self.start) }
+
     pub fn value(&self, limit: Limit) -> f64 { self.values[limit as usize] }
-    fn put(&mut self, limit: Limit, value: f64) -> f64 {
+    /// Changes one value and nothing else, and says by how much.
+    pub(crate) fn put(&mut self, limit: Limit, value: f64) -> f64 {
         let old = std::mem::replace(&mut self.values[limit as usize], if limit == Limit::Duration { fast::max(value, 0.0) } else { value });
         self.value(limit) - old
     }
@@ -41,16 +60,9 @@ impl Driven {
     pub(crate) fn set_all(all: &mut [&mut Self], limit: Limit, value: f64) { for i in 0..all.len() { Self::set_one(all, i, limit, value); } }
 
     fn set_one(all: &mut [&mut Self], i: usize, limit: Limit, value: f64) {
-        use Limit::*;
         let delta = all[i].put(limit, value);
         if !all[i].selected[limit as usize] { return; }
-        let shares = match limit {
-            Start => [(Median, 0.5 * delta), (Duration, -delta)],
-            Stop => [(Median, 0.5 * delta), (Duration, delta)],
-            Median => [(Start, delta), (Stop, delta)],
-            Duration => [(Start, -(0.5 * delta)), (Stop, 0.5 * delta)],
-        };
-        for (other, share) in shares {
+        for (other, share) in limit.moves(delta) {
             let moved = all[i].value(other) + share;
             for d in all.iter_mut() { d.put(other, moved); }
         }

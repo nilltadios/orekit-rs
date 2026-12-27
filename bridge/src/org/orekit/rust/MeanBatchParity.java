@@ -122,7 +122,7 @@ public final class MeanBatchParity {
             area += 0.2 * (r.nextDouble() - 0.5);
             drag += 0.2 * (r.nextDouble() - 0.5);
         }
-        var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag);
+        var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag, real.values());
         return new Case(guess, given, kind, Math.pow(10, 2 * r.nextDouble()), parameters, java, seen, shown, r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT, i % 5 == 0 ? 1e-6 : 1e-3);
     }
 
@@ -163,7 +163,7 @@ public final class MeanBatchParity {
             Moving.open(data, earth, date.shiftedBy(-60 * 86400), date.shiftedBy(60 * 86400));
             var world = MeanElementsParity.World.of(date, earth, planets, weather);
             for (String title : List.of("zonal 6", "J2 squared", "tesseral 4x4", "Moon", "planets", "sunlight", "Harris-Priester drag", "all 6x6", "zonal 6 with parameters", "tesseral 4x4 with parameters", "Moon with parameters",
-                "sunlight with parameters", "Harris-Priester drag with parameters", "NRLMSISE-00 drag with parameters", "all 6x6 with parameters", "zonal 6 in equal steps", "zonal 6 of other attraction", "zonal 6 of other attraction with parameters", "all 4x4 of other attraction with parameters")) {
+                "sunlight with parameters", "Harris-Priester drag with parameters", "NRLMSISE-00 drag with parameters", "all 6x6 with parameters", "all 4x4 with own values", "all 4x4 with own values with parameters", "zonal 6 in equal steps", "zonal 6 of other attraction", "zonal 6 of other attraction with parameters", "all 4x4 of other attraction with parameters")) {
                 if (args.length > 1 && Arrays.stream(titles.split(",")).noneMatch(title::equals)) continue;
                 compared = true;
                 boolean named = title.endsWith(" with parameters");

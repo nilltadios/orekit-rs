@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut numerical = Integrated::numerical(world, Forces { mu: MU, gravity: Some((&gravity, &earth)), ..Forces::default() }, Variables::Equinoctial(Anomaly::Mean), steps, law.clone());
     numerical.reset(&first)?;
 
-    let averaged = dsst::Forces { mu: MU, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, seen: None };
+    let averaged = dsst::Forces { mu: MU, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
     let mut mean = Integrated::mean(world, Averaging::new(averaged, Steps { min: 60.0, max: 43200.0, ..steps }, Kind::Osculating, Kind::Osculating), law.clone());
     mean.reset(&first)?;
 

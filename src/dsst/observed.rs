@@ -22,7 +22,7 @@ pub(crate) type Gone<'a> = (f64, propagator::State, Option<(Recording<7>, Option
 
 /// The equations, which are made for the first state.
 pub(crate) fn made<'p, 'a>(place: &'p mut Option<Averaged<'a>>, forces: Forces<'a>, date: Epoch, first: &Orbit, mass: f64) -> &'p mut Averaged<'a> {
-    place.get_or_insert_with(|| Averaged::with(forces, None, date, &first.state(mass)))
+    place.get_or_insert_with(|| Averaged::with(forces, date, &first.state(mass)))
 }
 
 pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>) -> Result<Gone<'a>, Error> {

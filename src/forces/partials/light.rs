@@ -108,13 +108,13 @@ impl Solar<'_> {
         let along = d.cross(x.p).normalize();
         let across = d.cross(along);
         let u = x.p.dot(y).atan2(x.p.dot(along_x));
-        let sum = |(constant, waves): &(f64, Vec<[f64; 2]>), first: usize, turn: usize| waves.iter().enumerate().fold(x.own(first, *constant), |sum, (i, &[c, s])| {
+        let sum = |(constant, waves): &(f64, Vec<[f64; 2]>), first: usize, turn: usize| waves.iter().enumerate().fold(x.own(&self.shared, first, *constant), |sum, (i, &[c, s])| {
             let (sine, cosine) = (u * (2 * i + turn) as f64).sin_cos();
-            sum + cosine * x.own(first + 1 + i, c) + sine * x.own(first + 1 + waves.len() + i, s)
+            sum + cosine * x.own(&self.shared, first + 1 + i, c) + sine * x.own(&self.shared, first + 1 + waves.len() + i, s)
         });
         let first = 2 * self.b.1.len() + 1;
         let last = first + 2 * self.d.1.len() + 1;
-        Triple::combine3([sum(&self.d, first, 2), x.own(last, self.y), sum(&self.b, 0, 1)], [d, along, across])
+        Triple::combine3([sum(&self.d, first, 2), x.own(&self.shared, last, self.y), sum(&self.b, 0, 1)], [d, along, across])
     }
 }
 

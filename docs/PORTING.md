@@ -194,22 +194,22 @@ These are all places that make drivers. "∞" stands for no limit, `x` for a val
 | Orekit | Name | Reference | Scale | Limits | In the port |
 | --- | --- | --- | --- | --- | --- |
 | **Forces** | | | | | |
-| `NewtonianAttraction`, `HolmesFeatherstoneAttractionModel`, `Relativity`, `LenseThirringRelativity`, all DSST forces, `AbstractPropagatorBuilder` | `central attraction coefficient` | x | 2^32 | 0, ∞ | numbers `Forces::mu` and `gm`; `Parameter::CentralAttraction` |
-| `AbstractBodyAttraction`, `DeSitterRelativity`, `DSSTThirdBody` | `<body> attraction coefficient` | x | 2^32 | 0, ∞ | numbers of the ephemeris; `Parameter::Attraction` and `Pull` |
-| `IsotropicDrag`, `BoxAndSolarArraySpacecraft` | `global drag factor` | 1 | 2^-3 | 0, ∞ | `forces::Exposed`, in the table of `Hulls`; `Parameter::DragFactor` |
+| `NewtonianAttraction`, `HolmesFeatherstoneAttractionModel`, `Relativity`, `LenseThirringRelativity`, all DSST forces, `AbstractPropagatorBuilder` | `central attraction coefficient` | x | 2^32 | 0, ∞ | numbers `Forces::mu`, `propagation::Central`, `dsst::Central` and `gm`, as drivers in `Named`; `Parameter::CentralAttraction` |
+| `AbstractBodyAttraction`, `DeSitterRelativity`, `DSSTThirdBody` | `<body> attraction coefficient` | x | 2^32 | 0, ∞ | numbers of the ephemeris or of the caller, as drivers in `Named`; `Parameter::Attraction` and `Pull` |
+| `IsotropicDrag`, `BoxAndSolarArraySpacecraft` | `global drag factor` | 1 | 2^-3 | 0, ∞ | `forces::Exposed`, in the table of `Hulls`; `Drag::factor`; `Parameter::DragFactor` |
 | `IsotropicDrag` by `IsotropicDragBuilder`, **a sequence** | `drag coefficient` | x | 2^-3 | x | `forces::Exposed`, in the table of `Hulls`, complete; `Parameter::DragCoefficient` and `Own`. The usual drag `Drag::coefficient` has one value without limits |
-| `BoxAndSolarArraySpacecraft`, `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention`, `IsotropicRadiationSingleCoefficient` | `global radiation factor` | 1 | 2^-3 | 0, ∞ | `forces::Craft`; `Parameter::LightFactor` |
+| `BoxAndSolarArraySpacecraft`, `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention`, `IsotropicRadiationSingleCoefficient` | `global radiation factor` | 1 | 2^-3 | 0, ∞ | `forces::Craft`; `Sunlight::factor`; `Parameter::LightFactor` |
 | `IsotropicRadiationSingleCoefficient` | `reflection coefficient` | x | 2^-3 | x | `Sunlight::reflection` and `forces::Surface`, without limits; `Parameter::ReflectionCoefficient` |
 | `IsotropicRadiationClassicalConvention`, `IsotropicRadiationCNES95Convention` | `absorption coefficient`, `reflection coefficient` | x | 2^-3 | 0, 1 | `forces::Surface`; `Parameter::Absorption`, `ReflectionCoefficient` |
-| `ECOM2` (all selected from the start) | `ECOM coefficient B0`, `Bcos<i>`, `Bsin<i>`, `D0`, `Dcos<i>`, `Dsin<i>`, `Y0` | x | 2^-22 | ∞ | `forces::Solar`; `Parameter::Own` |
-| `BasicConstantThrustPropulsionModel` | `<engine>thrust`, `<engine>flow rate` | x | 2^-5, 2^-12 | 0, ∞; ∞, 0 | `forces::Engine`, `propagation::Burn`; `Parameter::Own`, `Thrust` |
-| `ScaledConstantThrustPropulsionModel` | `<engine>TX scale factor`, `TY …`, `TZ …` | 1 | 2^-5 | ∞ | `forces::Engine`; `Parameter::Own` |
-| `SphericalConstantThrustPropulsionModel` | `<engine>thrust magnitude`, `thrust alpha`, `thrust declination` | x | 2^-5, 1, 1 | 0, ∞; ∞; ±π/2 | `forces::Engine`; `Parameter::Own` |
+| `ECOM2` (all selected from the start) | `ECOM coefficient B0`, `Bcos<i>`, `Bsin<i>`, `D0`, `Dcos<i>`, `Dsin<i>`, `Y0` | x | 2^-22 | ∞ | `forces::Solar`, complete; `Parameter::Own` |
+| `BasicConstantThrustPropulsionModel` | `<engine>thrust`, `<engine>flow rate` | x | 2^-5, 2^-12 | 0, ∞; ∞, 0 | `forces::Engine`, `propagation::Burn`, `Maneuvers::names`, complete; `Parameter::Own`, `Thrust`, `Flow` |
+| `ScaledConstantThrustPropulsionModel` | `<engine>TX scale factor`, `TY …`, `TZ …` | 1 | 2^-5 | ∞ | `forces::Engine`, complete; `Parameter::Own` |
+| `SphericalConstantThrustPropulsionModel` | `<engine>thrust magnitude`, `thrust alpha`, `thrust declination` | x | 2^-5, 1, 1 | 0, ∞; ∞; ±π/2 | `forces::Engine`, complete; `Parameter::Own` |
 | `PolynomialAccelerationModel` | `<prefix>[<i>]` | 0 | 2^-20 | ∞ | `forces::Size`, in the table of `Empirical`, complete; `Parameter::Own` |
 | `HarmonicAccelerationModel` | `<prefix> γ`, `<prefix> φ` | 0 | 2^-20, 2^-23 | ∞; ±2π | the same |
 | `CR3BPForceModel` | `<system>CR3BP System Mass Ratio` | x | 2^32 | 0, ∞ | a number; no derivatives |
 | **Dates** (`DateDriver`) | | | | | |
-| `ParameterDrivenDateIntervalDetector` | `<burn>_START`, `_STOP`, `_MEDIAN` | 0 | 1 | ∞ | `events::Driven`; `Parameter::Timing` |
+| `ParameterDrivenDateIntervalDetector` | `<burn>_START`, `_STOP`, `_MEDIAN` | 0 | 1 | ∞ | `events::Driven`, as drivers in `Named`; `Parameter::Timing` |
 | the same | `<burn>_DURATION` | x | 1 | 0, ∞ | the same |
 | **Orbits** | | | | | |
 | `OrbitParamsType.CARTESIAN` | `Px`, `Py`, `Pz`, `Vx`, `Vy`, `Vz` | x | from the accuracy of the position | ∞ | states of `estimation`, `conversion` |
@@ -241,9 +241,53 @@ What changes over time, besides the sequence of `IsotropicDrag`:
 | `AggregatedClockModel` | as given | `clocks::Model::Aggregated` |
 | `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
 
-What is left to move to `Driver`: the forces with single numbers (light, ECOM2, engines, attractions) make theirs when they are asked (`Force::dials`), without the names of ECOM2 and of engines, whose propulsion model would need Orekit's prefix, so that these are never
-joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), those of the observations come from `estimation::Numbers`, or the caller gives them as numbers; `gnss::factory::Kind` has its own names, scales and
-limits.
+### The parameters of forces
+
+In Orekit every force has a list of drivers. `NumericalPropagator` joins those of one name when it is asked for matrices, selected or not, so that the last force gives the value, and gives a column to each selected name, sorted by names. The builder of
+propagators for orbit determination joins them as soon as a force is added, after its own `central attraction coefficient`, which is that of the first orbit. `propagation::Named` does both before a propagation, and `dsst::Named` for mean elements; both keep what
+belongs to names in `parameters::Names` and only say where each force has its values (`Owner`). The calculation of forces sees numbers in their places, and no names.
+
+| Parameters of | Value in propagation | Column in matrices | In orbit determination |
+| --- | --- | --- | --- |
+| Newton, gravity field, relativity, tides | `propagation::Central`, one for each | `CentralAttraction`, all of them together | the same |
+| Lense-Thirring | in the force | the same | the same |
+| Third bodies, de Sitter | list of bodies; in the force | `Attraction(body)` | the same |
+| Drag and light on a sphere, `Drag` and `Sunlight` | factor and coefficient | `DragFactor`, `DragCoefficient`, `LightFactor`, `ReflectionCoefficient` | the same |
+| Drag and light on other shapes, `Hulls` and `Craft`, also Knocke's light from the Earth | tables | the usual ones and `Own` | the same |
+| Lift ratio, absorption and reflection of panels | plain numbers in Orekit too: `BoxAndSolarArraySpacecraft` has only its factors | none | none |
+| ECOM2, selected from the start | `forces::Solar` | `Own` | the same |
+| Empirical and harmonic accelerations | tables | `Own` | the same |
+| Engines and burns: thrust, scale factors, direction, flow | `forces::Engine`, `propagation::Burn` | `Own`, `Thrust`, `Flow` | the same |
+| Dates of burns | `events::Driven`; `parameters::Drivers::bind` moves the other two of a burn | `Timing`, not while detectors watch | not by the unscented filter |
+| J2 alone, inertial forces, `ProfileThrustPropulsionModel` | no parameters in Orekit | none | none |
+| Mean elements (DSST) | `dsst::Central`, factors, coefficients, bodies | the same as above | not by the unscented filter |
+| How many | | 64, and 16 for mean elements, whose forces have no more | the same |
+
+Forces that have the same name for a parameter get the same `Parameter`, that of the first one (`share`). What is left to move to `Driver`: `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), those of the observations
+come from `estimation::Numbers`, or the caller gives them as numbers; `gnss::factory::Kind` has its own names, scales and limits.
+
+The speed before (`main` at `51c43811`) and after, with `main` at `223e8dbc` merged. Portable release builds on 4 cores in the cloud, 2026-12-27, two rounds that took turns, in ms per satellite-day:
+
+| Task | Before | After |
+| --- | --- | --- |
+| `PropagationBench`, 8x8, exact; `fast` | 10.68, 10.83; 0.39, 0.40 | 10.69, 11.16; 0.43, 0.49 |
+| 36x36, exact; `fast` | 11.37, 11.70; 1.25, 1.47 | 11.94, 11.82; 1.34, 1.38 |
+| 120x120, exact; `fast` | 19.61, 19.66; 9.20, 9.23 | 20.36, 20.46; 9.47, 9.62 |
+| `PartialsBench`, two-body, with matrices; without | 0.204, 0.273; 0.098, 0.110 | 0.186, 0.243; 0.084, 0.095 |
+| 36x36, exact, with matrices; without | 13.13, 13.15; 11.59, 12.36 | 12.94, 12.75; 11.75, 12.37 |
+| 36x36, `fast`, with matrices; without | 2.21, 2.45; 1.43, 1.54 | 2.08, 2.30; 1.39, 1.34 |
+| the same with Moon, Sun, relativity, light, drag and 3 parameters | 9.72, 9.54; 4.97, 4.93 | 9.20, 9.79; 4.87, 5.36 |
+| `ManeuverBench`, two-body; 36x36, exact | 0.057, 0.075; 12.38, 12.40 | 0.087, 0.065; 12.41, 12.61 |
+| `MeanBench`, 29 tasks | 1 | 1.00 in the middle, 0.91 to 1.07 (Orekit itself 1.005) |
+
+`PropagationBench` times some milliseconds only, and the later library always ran second. Its jobs were therefore repeated on one thread, 4 to 100 times in each of four runs for each library that took turns in both orders. The mean of
+the middle times after, against before: 8x8 exact +1.1%, `fast` +0.3%; 36x36 +0.3%, -2.0%; 120x120 -0.5%, -1.6%. The runs themselves are up to 10% apart, so there is no difference that can be measured.
+
+### Shadows and attitudes that look down
+
+Where a shadow ends, Orekit adds the change of the acceleration to the matrices, with attitudes that `NadirPointing` takes from the transform of dates with derivatives
+(`new ExactEarth(false, true)`). The ordinary matrices of the port use the plain transform instead, as `ExactEarth(false)` does in the older comparisons; the last bits of the matrices
+differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's. The older way keeps its results.
 
 ## Damaged and unfinished files
 

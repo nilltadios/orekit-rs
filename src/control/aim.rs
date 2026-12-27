@@ -155,10 +155,10 @@ impl Mean {
                 const RADIUS: f64 = 6378136.6;
                 let osculating = equinoctial_from_state(now, mu).ok()?;
                 let harmonics = zonal(&field);
-                let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, seen: None, bodies: None, sunlight: None, drag: None };
+                let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, seen: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
                 let [a, ex, ey, hx, hy, l] = osculating.map(T::value);
                 let elements = |mean: &Equinoctial<T>| {
-                    let mut averaged = Averaged::with(forces, None, site.date, &[a, ex, ey, hx, hy, l, 0.0]);
+                    let mut averaged = Averaged::with(forces, site.date, &[a, ex, ey, hx, hy, l, 0.0]);
                     let [a, ex, ey, hx, hy, l] = averaged.osculating_by_zonal(site.date, *mean).ok_or(Rejected::NotElliptic)?;
                     Ok([a, ex, ey, hx, hy, argument(Origin::Longitude, Anomaly::Mean, l, ex, ey, Anomaly::True).ok_or(Rejected::NotElliptic)?])
                 };

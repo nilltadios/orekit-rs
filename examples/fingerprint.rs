@@ -233,10 +233,10 @@ fn main() {
         h.add(failed.len() as f64);
     }
     let bodies = [Body::Moon, Body::Sun].map(|b| (b, planets.gm(b)));
-    let drag = |atmosphere| Some(Drag { atmosphere, earth, ellipsoid, area: 5.0, coefficient: 2.2 });
+    let drag = |atmosphere| Some(Drag { atmosphere, earth, ellipsoid, area: 5.0, coefficient: 2.2, factor: 1.0 });
     let grid = NutationGrid::new(start.shifted(-1e5), start.shifted(1e5));
     let full = || Forces { mu: MU, gravity: Some((&gravity, earth)), bodies: Some((&planets, &bodies)), relativity: true,
-        sunlight: Some((Sunlight { area: 10.0, reflection: 1.3, radius: ellipsoid.radius, flattening: ellipsoid.flattening }, &planets, earth)),
+        sunlight: Some((Sunlight { area: 10.0, reflection: 1.3, factor: 1.0, radius: ellipsoid.radius, flattening: ellipsoid.flattening }, &planets, earth)),
         drag: drag(Atmosphere::HarrisPriester { ephemeris: &planets, exponent: 4.0 }), tides: Some(Tides { earth, solid: Some((&solid, &planets)), ocean: Some(&ocean) }), ..Forces::default() };
     for (name, variables, forces) in [("numerical, all forces", Variables::Cartesian, full()),
         ("numerical, NRLMSISE-00", Variables::Cartesian, Forces { drag: drag(Atmosphere::Nrlmsise00(Activities::Measured(&weather))), ..full() }),
@@ -291,7 +291,7 @@ fn main() {
             let local = |k: usize| Attitude::Local(Lof { axes: all_axes[k % 8], inertial: false }, offset);
             let push = Vector3::new(0.1, 0.02, -0.03);
             let impulse = |trigger, attitude| Impulse { trigger, aim: push.into(), isp: 300.0, cost: Cost::Norm, attitude: Some(attitude), own: false };
-            let maneuvers = Maneuvers { earth,
+            let maneuvers = Maneuvers { earth, names: vec![],
                 burns: vec![Burn::new(start.shifted(0.2 * span), 900.0, 2.0, 250.0, push, Cost::SumOfComponents, local(i)), Burn::new(start.shifted(0.6 * span), 1500.0, 1.0, 250.0, push, Cost::Norm, Attitude::Nadir(ellipsoid))],
                 impulses: vec![impulse(Trigger::Date(start.shifted(0.4 * span)), Attitude::Centre(ellipsoid)), impulse(Trigger::Node(watch), local(i + 1)), impulse(Trigger::Apside(watch), Attitude::Fixed(offset))] };
             let steps = Steps { min: 1e-6, max: 1000.0, absolute: [1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6], relative: [1e-14; 7] };
@@ -433,7 +433,7 @@ fn main() {
             let first = if i % 4 == 0 { IDENTITY } else { inverse(&variables.jacobian(&y, MU).unwrap(), f64::MIN_POSITIVE).unwrap() };
             let span = if i < 4 { 3e4 } else { -3e4 };
             let push = Vector3::new(0.1, 0.02, -0.03);
-            let maneuvers = Maneuvers { earth, burns: vec![Burn::new(start.shifted(0.3 * span), 900.0, 2.0, 250.0, push, Cost::Norm, Attitude::Local(Lof { axes: Axes::Tnw, inertial: false }, Rotation::IDENTITY))],
+            let maneuvers = Maneuvers { earth, names: vec![], burns: vec![Burn::new(start.shifted(0.3 * span), 900.0, 2.0, 250.0, push, Cost::Norm, Attitude::Local(Lof { axes: Axes::Tnw, inertial: false }, Rotation::IDENTITY))],
                 impulses: vec![Impulse { trigger: Trigger::Date(start.shifted(0.6 * span)), aim: push.into(), isp: 300.0, cost: Cost::Norm, attitude: Some(Attitude::Centre(ellipsoid)), own: false }] };
             let forces = Forces { maneuvers: Some(&maneuvers), drag: if i % 2 == 0 { full().drag } else { drag(Atmosphere::Nrlmsise00(Activities::Measured(&weather))) }, ..full() };
             let scale = if i % 4 == 0 { [1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6] } else { [1e-2, 1e-9, 1e-9, 1e-9, 1e-9, 1e-9, 1e-6] };

@@ -3,7 +3,7 @@ use super::Spans;
 use crate::attitude::Attitude;
 use crate::events::{Detector, Measure};
 use crate::math::{Rotation, Vector3};
-use crate::propagation::{Action, Cost, Event, G0};
+use crate::propagation::{Action, Cost, Event, Parameter, G0};
 use crate::time::Epoch;
 
 /// When an engine burns.
@@ -85,6 +85,10 @@ pub struct Engine {
     pub(super) detectors: Vec<Detector>,
     /// Whether the trigger has two detectors.
     between: bool,
+    /// What Orekit calls it in the names of the parameters of its thrust, and of the dates of its burns.
+    pub(super) name: Option<String>, pub(crate) burn_name: Option<String>,
+    /// Parameters of its thrust that are those of another force, since they have the same name.
+    pub(super) shared: Vec<(usize, Parameter)>,
 }
 
 impl Engine {
@@ -92,8 +96,12 @@ impl Engine {
     pub fn new(trigger: Trigger, thrust: Thrust, attitude: Option<Attitude>) -> Option<Self> {
         let (mut detectors, between) = match trigger { Trigger::While(d) => (vec![d], false), Trigger::Between(start, stop) => (vec![start, stop], true) };
         if let Thrust::Profile { segments, .. } = &thrust { detectors.push(segments.detector()?); }
-        Some(Self { thrust, attitude, detectors, between })
+        Some(Self { thrust, attitude, detectors, between, name: None, burn_name: None, shared: Vec::new() })
     }
+
+    /// With names, maybe empty ones, for its parameters: that of the propulsion model comes before those of the thrust, and that of `DateBasedManeuverTriggers` before those of the dates. A parameter
+    /// without a name is one of this engine alone.
+    pub fn named(self, thrust: Option<String>, burn: Option<String>) -> Self { Self { name: thrust, burn_name: burn, ..self } }
 
     /// The dates between which it burns, if a detector for two dates says so.
     pub(crate) fn dates(&self) -> Option<[Epoch; 2]> {
