@@ -341,12 +341,17 @@ public final class ForceParity {
         return new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own, w.laws)), new Maneuver(own, t.java, p.java));
     }
 
+    /** Detectors that leave out some events of others. */
+    private static final List<String> FILTERS = List.of("one direction", "enabled", EventParity.ENABLED_TURN);
+
     /** An engine that a detector starts or stops, and about when the satellite meets that detector. */
     record Met(Both engine, AbsoluteDate at) {
         /** The propagation is long enough to meet something. */
         static Met draw(SplittableRandom r, Around w) {
+            // often filtered: Orekit asks filters with derivatives at the events alone
+            boolean filtered = r.nextInt(3) == 0;
             while (true) {
-                var d = detector(r, w);
+                var d = filtered ? detector(r, w, FILTERS::contains) : detector(r, w);
                 List<AbsoluteDate> dates = new ArrayList<>();
                 var p = new KeplerianPropagator(w.orbit);
                 p.addEventDetector(d.both().java().apply((s, detector, up) -> { dates.add(s.getDate()); return Action.CONTINUE; }));
@@ -375,8 +380,10 @@ public final class ForceParity {
     static double moment(SplittableRandom r) { return FastMath.pow(10, uniform(r, -3, 1.5)); }
 
     /** Any detector that numerical propagation and engines allow. */
-    static EventParity.Asked detector(SplittableRandom r, Around w) {
-        List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
+    static EventParity.Asked detector(SplittableRandom r, Around w) { return detector(r, w, k -> !k.equals("position angle") && !k.equals("later or earlier")); }
+
+    private static EventParity.Asked detector(SplittableRandom r, Around w, java.util.function.Predicate<String> wanted) {
+        List<String> kinds = EventParity.KINDS.keySet().stream().filter(wanted).toList();
         var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(w.orbit), w.in, w.among);
         kinds = kinds.stream().filter(k -> EventParity.allowed(s, k)).toList();
         while (true) try { return EventParity.asked(r, s, List.of(), w.start, w.start.shiftedBy(w.length), kinds.get(r.nextInt(kinds.size()))); }

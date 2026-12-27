@@ -218,11 +218,14 @@ public final class BurnPartialsParity {
             }
             var settings = new RustPropagation.Settings(usual ? gravity : null, planets, usual ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), usual, files ? rustWeather : null, 4, field.getMu(),
                 RADIUS, FLATTENING, 0.001, 1000, false, 1).integrating(set, angle, false).with(List.of(More.of(RustManeuvers.Law.of(law), forces.stream().map(Both::rust).toList())));
+            boolean lost = Arrays.stream(want).anyMatch(row -> row != null && ForcePartialsParity.lost(row));
             final RustPartials.Later got;
             try { got = RustPartials.runFrom(ctx, settings, List.of(job), List.of(burns.stream().map(Engine::rust).toList()), dates, chosen.stream().map(names.ids::get).toList(),
                 new RustPartials.Start(mass, matrix == null ? null : new double[][] {matrix}, columns == null ? null : new double[][] {columns})); } catch (IllegalArgumentException e) {
-                if (e.getMessage().equals(RustPropagation.NO_DERIVATIVES) && Arrays.stream(want).anyMatch(ForcePartialsParity::lost)) { synchronized (bad) { how[10]++; } return; }
+                // some fail in Orekit before it can lose anything: the comparison has no files for engines that look at the magnetic field
+                if (e.getMessage().equals(RustPropagation.NO_DERIVATIVES) && (lost || Double.isNaN(want[0][0]))) { synchronized (bad) { how[lost ? 10 : 0]++; } return; }
                 throw new IllegalStateException("case " + i + " " + kinds + " " + chosen + " " + law.getClass() + forces.stream().map(Both::name).toList(), e); }
+            if (lost) throw new IllegalStateException("case " + i + " " + kinds + ": Orekit loses the derivatives, and the port does not say so");
             long[] wrong = new long[6], count = new long[6];
             int wrongest = -1;
             long moved = 0;

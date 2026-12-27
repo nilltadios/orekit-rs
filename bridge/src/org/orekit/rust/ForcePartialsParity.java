@@ -340,7 +340,7 @@ public final class ForcePartialsParity {
                 refused = true;
             }
             if (refused && (lost || Double.isNaN(want[0][0]))) { synchronized (bad) { how[lost ? 6 : 0]++; } return; }
-            if (refused) { synchronized (bad) { bad[1]++; if (how[4]++ < 3) System.out.printf("     case %d, %s %s: refused%n", i, kinds, forces.stream().map(Both::name).toList()); } return; }
+            if (refused || lost) { synchronized (bad) { bad[1]++; if (how[4]++ < 3) System.out.printf("     case %d, %s %s: %s%n", i, kinds, forces.stream().map(Both::name).toList(), refused ? "refused" : "not refused"); } return; }
             long[] wrong = new long[3], count = new long[3];
             int first = -1;
             for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7 + size; j++) {

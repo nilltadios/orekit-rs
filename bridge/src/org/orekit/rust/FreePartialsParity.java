@@ -122,6 +122,8 @@ public final class FreePartialsParity {
 
     /** Leaves out what Rust refuses for a known reason, or since Orekit loses the derivatives. */
     static Case settle(Craft c, Wanted wanted, Case done, AtomicInteger left) {
+        // a number where Orekit has none: the port has to say so
+        if (!wanted.refused.get() && lost(done.orekit()) && done.rust().length > 11) done.rust()[11] = 0;
         if (!wanted.refused.get() || done.orekit().length == 1 || !unknown(c, wanted.mode) && !lost(done.orekit())) return new Case(done.about() + ", " + wanted.mode + " " + wanted.names, done.orekit(), done.rust());
         left.incrementAndGet();
         return new Case("unknown", new double[1], new double[1]);
