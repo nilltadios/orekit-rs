@@ -118,6 +118,15 @@ impl<'a> Averaged<'a> {
         true
     }
 
+    /// What the gravity fields have for derivatives.
+    fn reach(&self) -> (Option<usize>, Option<i32>) { (self.zonal.as_ref().map(|z| z.reach), self.tesseral.as_ref().map(Tesseral::squares)) }
+
+    /// Keeps that for another orbit after an event: Orekit makes only what the elements need anew, and fails where derivatives then need more.
+    fn keep_reach(&mut self, (zonal, tesseral): (Option<usize>, Option<i32>)) {
+        if let (Some(z), Some(reach)) = (&mut self.zonal, zonal) { z.reach = reach; }
+        if let (Some(t), Some(most)) = (&mut self.tesseral, tesseral) { t.keep_squares(most); }
+    }
+
     /// Changes the value of a parameter. That of the Earth's attraction then counts for the gravity fields too.
     pub(crate) fn set(&mut self, parameter: Parameter, value: f64) {
         if parameter == Parameter::CentralAttraction { (self.forces.mu, self.central) = (value, Some(value)); }
@@ -160,7 +169,7 @@ impl<'a> Averaged<'a> {
     }
 
     fn partials_of<const N: usize>(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> Partials {
-        if !Auxiliary::of(state).is_elliptic() { return Partials::nothing(parameters.len(), f64::NAN); }
+        if !Auxiliary::of(state).is_elliptic() || self.zonal.as_ref().is_some_and(|z| z.powers > z.reach) { return Partials::nothing(parameters.len(), f64::NAN); }
         let v = variables::<N>(state);
         let x = Auxiliary::new(v);
         let mut sum = Partials::nothing(parameters.len(), 0.0);

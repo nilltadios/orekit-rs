@@ -5952,6 +5952,8 @@ try PropagatorEquations src/propagation/mod.rs "t == 0.0 && self.work.inside" "f
 try PropagatorEquations $i "self.common.still.set(*why != Failure::NoForce);" "self.common.still.set(true);"
 CASES="4000 51 NUMERICAL"
 try PropagatorEquations $i "if self.common.still.get() { self.common.rotation_alone(from.date, path)?; }" "if false { }"
+CASES="3000 81 NUMERICAL"
+try PropagatorEquations $l "loaded.ready = Some(loaded.slope(0.0, &y));" ""
 CASES="1500 0 FREE"
 try PropagatorEquations src/propagator/state.rs "acceleration: Vector3::ZERO, ..*s" "..*s"
 CASES="4000 51 MEAN"
@@ -5981,6 +5983,9 @@ try PropagatorMatrices $n "for (s, t) in all.as_flattened_mut().iter_mut().zip(o
 CASES="1000 32 MEAN"
 # a column of seven numbers
 try PropagatorMatrices $n "is_some_and(|c| c.len() > 6)" "is_some_and(|c| c.len() > 7)"
+CASES="2000 71 MEAN"
+# derivatives after an event
+try PropagatorMatrices src/dsst/course.rs "averaged.keep_reach(reach);" ""
 CASES="1000 61 MEAN"
 # a propagation that ends where it begins
 try PropagatorMatrices $i "self.dynamics.looks(&first)?;" ""

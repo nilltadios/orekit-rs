@@ -23,6 +23,8 @@ pub struct Tesseral<'a> {
     resonances: Vec<(i32, i32)>,
     /// Hansen coefficients by s and j; all of them exist with short-period terms, and only those of the first resonances without.
     hansen: HashMap<[i32; 2], hansen::Tesseral>, newcomb: Newcomb, short: bool,
+    /// Those for derivatives with their highest power of the squared eccentricity, if these are others: see [`super::Averaged::keep_reach`].
+    former: Option<(i32, HashMap<[i32; 2], hansen::Tesseral>)>,
     tables: Tables,
 }
 
@@ -74,9 +76,9 @@ impl<'a> Tesseral<'a> {
             (j > 0 && j <= frequencies(field) && (resonance - j as f64).abs() <= tolerance).then_some((m, j))
         }).collect();
         let tables = Tables { v: v(field.degree + 1), jacobi: HashMap::new(), ratios: HashMap::new() };
-        let mut t = Self { field: Field::new(field), rate, e_powers, resonances, hansen: HashMap::new(), newcomb: Newcomb::default(), short, tables };
+        let mut t = Self { field: Field::new(field), rate, e_powers, resonances, hansen: HashMap::new(), newcomb: Newcomb::default(), short, former: None, tables };
         if !short {
-            for (m, j) in t.resonances.clone() { for s in t.range(j) { t.add_hansen(s, j, m); } }
+            for (m, j) in t.resonances.clone() { for s in t.range(j) { let new = made(&t.field, &mut t.newcomb, t.e_powers / 2, [s, j], m); t.hansen.insert([s, j], new); } }
         }
         t
     }
@@ -87,20 +89,20 @@ impl<'a> Tesseral<'a> {
         (0..=(self.e_powers + j).min(degree)).flat_map(|s| [Some(s), (s > 0 && s <= (self.e_powers - j).min(degree)).then_some(-s)]).flatten().collect()
     }
 
-    fn add_hansen(&mut self, s: i32, j: i32, m: i32) {
-        let Self { field, e_powers, newcomb, .. } = self;
-        let new = hansen::Tesseral::new(field.degree as i32, s, j, m.max(2).max(s.abs()), *e_powers / 2, |rho, sigma, n, s| newcomb.get(rho, sigma, n, s));
-        self.hansen.insert([s, j], new);
-    }
+    /// The highest power of the squared eccentricity in the Hansen coefficients for derivatives.
+    pub(super) fn squares(&self) -> i32 { self.former.as_ref().map_or(self.e_powers / 2, |f| f.0) }
+    pub(super) fn keep_squares(&mut self, most: i32) { self.former = (most != self.e_powers / 2).then(|| (most, HashMap::new())); }
 
     /// Sum over s of the derivatives of the potential for one angle. `None` without Hansen coefficients.
     fn sum<T: Term>(&mut self, m: i32, j: i32, range: &[i32], place: &Place<T>) -> Option<[[T; 2]; 7]> {
         let mut sums = [[T::ZERO; 2]; 7];
+        let Self { field, e_powers, hansen, newcomb, former, tables, .. } = self;
+        let (squares, hansen) = match former { Some((squares, former)) if T::either(|| false, || true) => (*squares, former), _ => (*e_powers / 2, hansen) };
         for &s in range {
             let key = [if j < 0 { -s } else { s }, j.abs()];
-            if self.short && key[1] <= frequencies(&self.field) && !self.hansen.contains_key(&key) { self.add_hansen(key[0], key[1], 0); }
-            let hansen = self.hansen.get(&key)?.at(place.x.e * place.x.e, place.c.chi);
-            let part = self.tables.sum(&self.field, m, j, s, &hansen, place);
+            if self.short && key[1] <= frequencies(field) && !hansen.contains_key(&key) { hansen.insert(key, made(field, newcomb, squares, key, 0)); }
+            let hansen = hansen.get(&key)?.at(place.x.e * place.x.e, place.c.chi);
+            let part = tables.sum(field, m, j, s, &hansen, place);
             for (sum, p) in sums.as_flattened_mut().iter_mut().zip(part.as_flattened()) { *sum = *sum + *p; }
         }
         Some(sums)
@@ -148,6 +150,11 @@ impl<'a> Tesseral<'a> {
             [by_cos, by_sin].map(|by| by.map(|b| b * time))
         }).collect()
     }
+}
+
+/// Hansen coefficients for s and j.
+fn made(field: &Harmonics, newcomb: &mut Newcomb, squares: i32, [s, j]: [i32; 2], m: i32) -> hansen::Tesseral {
+    hansen::Tesseral::new(field.degree as i32, s, j, m.max(2).max(s.abs()), squares, |rho, sigma, n, s| newcomb.get(rho, sigma, n, s))
 }
 
 /// Largest j.

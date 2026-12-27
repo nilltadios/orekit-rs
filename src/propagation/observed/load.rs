@@ -34,11 +34,14 @@ pub(crate) type Laden<'x> = dyn Fn(f64, &State, &State, Turned, [&[f64]; 2]) -> 
 pub(crate) struct Freight<'x> { pub load: &'x mut dyn Load, pub x: Vec<f64> }
 
 /// A motion with numbers beside it, of which there may be fewer than places.
-struct Loaded<'x, P, const N: usize> { inner: P, load: &'x mut dyn Load, count: usize, steps: Option<Vec<Step<N>>>, failed: Option<Error> }
+struct Loaded<'x, P, const N: usize> { inner: P, load: &'x mut dyn Load, count: usize, steps: Option<Vec<Step<N>>>, failed: Option<Error>,
+    /// The slope at the start, until the integration asks for it.
+    ready: Option<[f64; N]> }
 
 impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
+        if let Some(known) = self.ready.take() { return known; }
         if self.failed.is_some() { return [f64::NAN; N]; }
         let mut motion = self.inner.slope(t, first(y));
         let mut slope = [0.0; N];
@@ -126,11 +129,15 @@ fn carried<P: Host<7>, const N: usize>(problem: P, load: &mut dyn Load, x: &[f64
     let count = x.len();
     let beside = |y: &[f64; N]| y[7..7 + count].to_vec();
     let all: &Shown<N> = &|t, y, slope, turned| show(t, first(y), first(slope), turned, [&y[7..7 + count], &slope[7..7 + count]]);
-    let loaded = Loaded::<P, N> { inner: problem, load, count, steps: keep.then(Vec::new), failed: None };
+    let mut loaded = Loaded::<P, N> { inner: problem, load, count, steps: keep.then(Vec::new), failed: None, ready: None };
+    // equations that fail at the start do so before detectors and handlers hear of it
+    let y = joined(y, x);
+    loaded.ready = Some(loaded.slope(0.0, &y));
+    if let Some(why) = loaded.failed { return Err(why); }
     let wide;
     let pace = match pace { Pace::Free(steps) => { wide = widened::<N>(steps); Pace::Free(&wide) } Pace::Even(length) => Pace::Even(length) };
     let mut silent = Silent;
-    let (done, loaded) = accompany(loaded, all, Some(handler.unwrap_or(&mut silent)), watch, start, &joined(y, x), end, pace, |l| l.failed.is_some() || lost(&l.inner))?;
+    let (done, loaded) = accompany(loaded, all, Some(handler.unwrap_or(&mut silent)), watch, start, &y, end, pace, |l| l.failed.is_some() || lost(&l.inner))?;
     if let Some(why) = loaded.failed { return Err(why); }
     let mut landed = Landed { x: Default::default(), steps: loaded.steps.map(|steps| Arc::new(Steps { steps, count }) as _) };
     let done = done.map(|done| {
