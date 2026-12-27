@@ -260,6 +260,22 @@ At such an event Orekit corrects the matrices as at the edge of a shadow (`Switc
 - The detector is the first of all edges and triggers whose value with derivatives is within 1e-11 of the plain one (`SAME`). If there is none, nothing is corrected (NEW-3), so the last digits of both ways matter: ITRF is one step below GCRF there (`OneStep`), while a `Tree` goes from frame to frame.
 - Filters around a detector have a second memory for these values (`Sieve`), which only sees the events.
 - Detectors of dates alone, among them the night at a place, are left out, as Orekit does not correct anything there; dates of burns are parameters of their own.
+- When an engine is on is kept by the dates of the changes, not by the order in which they are found (`Firing::change` in `src/propagation/maneuvers.rs`): the two can differ by a rounding error at one crossing (NEW-5).
+
+The speed before (`0e2ff436`) and after. Portable release builds on 4 cores in the cloud, 2026-12-27, runs in the order before, after, after, before, in ms per satellite-day:
+
+| Task | Before | After |
+| --- | --- | --- |
+| `PropagationBench`, 8x8, exact; `fast` | 12.74, 12.66; 0.51, 0.50 | 12.39, 12.60; 0.50, 0.52 |
+| 36x36, exact; `fast` | 13.68, 13.79; 1.65, 1.59 | 13.71, 13.66; 1.70, 1.78 |
+| 120x120, exact; `fast` | 25.24, 25.15; 11.70, 11.60 | 24.82, 25.16; 11.56, 11.91 |
+| `PartialsBench`, two-body, with matrices; without | 0.255, 0.248; 0.118, 0.137 | 0.238, 0.246; 0.110, 0.111 |
+| 36x36, exact, with matrices; without | 14.85, 15.39; 13.98, 14.76 | 15.85, 15.29; 14.20, 14.06 |
+| 36x36, `fast`, with matrices; without | 2.94, 2.72; 1.65, 1.66 | 2.96, 2.73; 1.81, 1.68 |
+| the same with Moon, Sun, relativity, light, drag and 3 parameters | 12.32, 12.50; 5.95, 5.89 | 12.22, 12.07; 6.05, 5.85 |
+| `ManeuverBench`, two-body; 36x36, exact | 0.078, 0.095; 14.36, 14.39 | 0.094, 0.091; 14.23, 14.28 |
+
+Runs of the same library are up to 20% apart, so there is no difference that can be measured.
 
 ## Damaged and unfinished files
 
