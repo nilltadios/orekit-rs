@@ -1,17 +1,21 @@
-//! Optimal low thrust by Pontryagin's principle in Cartesian coordinates (GCRF). The orbit and the mass are integrated along with their
+//! Optimal low thrust by Pontryagin's principle in Cartesian coordinates in any frame. The orbit and the mass are integrated along with their
 //! adjoint variables, which say at any time what thrust minimizes a cost; [`Shooting`] looks for the adjoint variables that lead to a
 //! wanted state. [`Correction`] improves Lambert's solution for any forces.
 //!
 //! As in Orekit, a few costs are not what their names promise: see `docs/UPSTREAM-FINDINGS.md`.
 mod corrector;
+mod equations;
+pub use equations::{Equations, Term};
 mod jet;
+mod integration;
+pub use integration::Method;
 mod shooting;
 pub use corrector::{Corrected, Correction};
 pub use shooting::{Shooting, Shot};
 
 use crate::bodies::{Body, Ephemeris, Moment};
 use crate::frames::Earth;
-use crate::math::gradient::Triple;
+use crate::math::gradient::{Gradient, Triple};
 use crate::math::{fast, Vector3};
 use crate::propagation::{integrate, Action, Event, Failure, Occurrence, Problem, Step, Steps};
 use crate::time::Epoch;
@@ -212,10 +216,24 @@ impl Dynamics<'_> {
         self.path(start, state, end, steps, &wanted, |i, y| output(i, y)).map(|p| p.last)
     }
 
+}
+
+/// The original GCRF equations and those in a frame share integration, event handling and Newton's method.
+trait Model: Sized {
+    fn engine(&self) -> &Dynamics<'_>;
+    fn method(&self) -> Method;
+    fn nominal(&self, date: Epoch, y: &State) -> Option<State>;
+    fn varied<const N: usize>(&self, date: Epoch, y: &State<Gradient<N>>) -> State<Gradient<N>>;
+    fn check_frame(&self) -> Result<(), Failure> { Ok(()) }
+
     fn path(&self, start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[f64], mut output: impl FnMut(usize, &State)) -> Result<Path, Failure> {
+        self.check_frame()?;
         let widened = |v: &[f64; 7]| from_fn(|i| v.get(i).copied().unwrap_or(0.0));
         let steps = Steps { min: steps.min, max: steps.max, absolute: widened(&steps.absolute), relative: widened(&steps.relative) };
         let mut flight = Flight { dynamics: self, start, begun: Vec::new(), empty: false };
+        if self.method() != Method::DormandPrince853 {
+            return integration::follow(&mut flight, state, end.since(start), &steps, wanted, output);
+        }
         let outcome = integrate(&mut flight, state, end.since(start), &steps, wanted, |i, y, _| output(i, y));
         if flight.empty { return Err(Failure::Singular); }
         let outcome = outcome?;
@@ -227,24 +245,34 @@ impl Dynamics<'_> {
     }
 }
 
+impl Model for Dynamics<'_> {
+    fn engine(&self) -> &Dynamics<'_> { self }
+    fn method(&self) -> Method { Method::DormandPrince853 }
+    fn nominal(&self, date: Epoch, y: &State) -> Option<State> { Some(self.rates(date, y)) }
+    fn varied<const N: usize>(&self, date: Epoch, y: &State<Gradient<N>>) -> State<Gradient<N>> { self.slope(date, y) }
+}
+
 /// Where a path leads, with the times at which its steps end and those at which the control changes.
 struct Path { last: State, ends: Vec<f64>, switches: Vec<Occurrence> }
 
-struct Flight<'a> { dynamics: &'a Dynamics<'a>, start: Epoch, begun: Vec<f64>,
+struct Flight<'a, D> { dynamics: &'a D, start: Epoch, begun: Vec<f64>,
     /// Set when no mass was left.
     empty: bool }
 
-impl Problem<14> for Flight<'_> {
+impl<D: Model> Problem<14> for Flight<'_, D> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &State) -> State {
         if y[6] <= 0.0 { self.empty = true; return [f64::NAN; 14]; }
-        self.dynamics.slope(self.start.shifted(t), y)
+        match self.dynamics.nominal(self.start.shifted(t), y) {
+            Some(rates) => rates,
+            None => { self.empty = true; [f64::NAN; 14] }
+        }
     }
     fn events(&self) -> Vec<Event> {
-        let (max_check, threshold, max_calls) = self.dynamics.detection;
-        vec![Event { max_check, threshold, max_calls, action: Action::ResetDerivatives }; self.dynamics.switches()]
+        let (max_check, threshold, max_calls) = self.dynamics.engine().detection;
+        vec![Event { max_check, threshold, max_calls, action: Action::ResetDerivatives }; self.dynamics.engine().switches()]
     }
-    fn switch(&mut self, event: usize, _t: f64, y: &State) -> f64 { self.dynamics.switch(event, y) }
+    fn switch(&mut self, event: usize, _t: f64, y: &State) -> f64 { self.dynamics.engine().switch(event, y) }
     fn accepted(&mut self, step: &mut Step<14>) { self.begun.push(step.t0); }
 }
 
