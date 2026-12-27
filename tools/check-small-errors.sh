@@ -7028,9 +7028,7 @@ try Propagator src/dsst/osculating.rs "            if let Some(all) = &mut self.
 CASES="34 20 FREE"
 try Propagator src/propagation/mod.rs "for v in &mut slope[..3] { *v += 0.0; }" ""
 CASES="96 20 FREE"
-try PropagatorEvent src/propagator/formula.rs "self.by.formula.dated(t, &place.map(F::after).unwrap_or_default())" "t"
-CASES="3000 20 STORED"
-try PropagatorEvent src/propagator/kept.rs "{ date } else { self.table.dated(date) }" "{ date } else { date }"
+try PropagatorEvent src/propagator/formula.rs "let own = self.formula.dated(date, &memory);" "let own = date;"
 CASES="1977 0 FREE"
 try PropagatorEvent src/propagation/events.rs "        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost(at.0)); }" ""
 CASES="446 0 NAVIGATION"
@@ -7069,6 +7067,9 @@ CASES="1500 7 NUMERICAL"
 try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "false"
 # an engine that starts by an eclipse, on an orbit into the Earth: one case
 try PropagatorEvent src/propagation/observed.rs " || self.inner.has_failed()" ""
+# a step that ends on no ellipse, and would be rejected: one case
+CASES="1500 7 MEAN"
+try PropagatorData src/dsst.rs "y[1] * y[1] + y[2] * y[2] >= 0.9" "false"
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 m=src/propagator/provided.rs
