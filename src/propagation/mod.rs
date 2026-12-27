@@ -329,8 +329,10 @@ impl Motion<'_, '_> {
     }
 
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
+        // what was wrong first counts
+        if self.left_range { return [f64::NAN; 7]; }
         let date = self.start.shifted(t);
-        self.work.mute |= !self.left_range && y.iter().any(|y| y.is_nan()) && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned));
+        self.work.mute |= y.iter().any(|y| y.is_nan()) && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned));
         if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.guide.is_some() {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));

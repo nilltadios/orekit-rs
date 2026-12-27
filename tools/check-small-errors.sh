@@ -5960,6 +5960,9 @@ try PropagatorEquations src/propagation/mod.rs "if self.work.unturned && self.va
 try PropagatorEquations src/propagation/mod.rs " || self.watchers.iter().flatten().any(Watching::broken) }
     fn accepted" " }
     fn accepted"
+CASES="10000 231 NUMERICAL"
+# what was wrong first counts
+try PropagatorEquations src/propagation/mod.rs "if self.left_range { return [f64::NAN; 7]; }" ""
 CASES="4000 104 NUMERICAL"
 # elements that are no numbers after an attitude that is none
 try PropagatorEquations src/propagation/mod.rs " && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned))" ""

@@ -72,7 +72,11 @@ public final class PropagatorParity {
             values.forEach((name, x) -> { name.chars().forEach(this::mark); numbers(x); });
         }
 
+        /** Whether a state was seen that is too far away for its law. */
+        boolean lost;
         void state(SpacecraftState s) {
+            // a way of less than a nanosecond, followed for up to a second beyond its end, leads so far that some laws overflow in Orekit, which the port calls a failure
+            lost |= s.getPosition().getNorm() > 1e40 && Double.isNaN(s.getAttitude().getRotation().getQ0());
             date(s.getDate());
             if (s.isOrbitDefined()) {
                 Orbit o = s.getOrbit();
@@ -191,12 +195,12 @@ public final class PropagatorParity {
                 refused++;
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // nor does the port look for the attitude where a detector is evaluated that does not need it
-                unneeded |= kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
+                boolean search = kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
                 // nor for the attitude by a law of derivatives, which nobody sees
                 boolean law = unseen(e);
                 unneeded |= law;
                 // the same for a law that ends inside of a step that is not taken
-                stopped |= unneeded && !laden() && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
+                stopped |= search || unneeded && !laden() && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
         }
@@ -206,8 +210,7 @@ public final class PropagatorParity {
         /** States that are not numbers are errors of the port. */
         static Vector3D numbers(Vector3D p) { if (Double.isNaN(p.getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers"); return p; }
         void went(SpacecraftState s) {
-            // a way of less than a nanosecond, followed for up to a second beyond its end, leads so far that some laws overflow in Orekit, which the port calls a failure
-            if (numbers(s.getPosition()).getNorm() > 1e40 && Double.isNaN(s.getAttitude().getRotation().getQ0())) stopped = true;
+            numbers(s.getPosition());
             log.mark(1); log.state(s); latest = s;
         }
 
@@ -370,6 +373,7 @@ public final class PropagatorParity {
                 long no = refused;
                 String of = p instanceof AggregateBoundedPropagator ? "joined" : p instanceof IntegratedEphemeris ? "kept" : "itself";
                 x.run();
+                stopped |= log.lost;
                 // which calls there are, on what, and how many of them were refused
                 String call = CALLS[(int) code.get(done)[0]] + " (" + of + ")";
                 synchronized (n) { long[] all = n.all.computeIfAbsent(call, k -> new long[2]); all[0]++; if (refused > no) all[1]++; }
