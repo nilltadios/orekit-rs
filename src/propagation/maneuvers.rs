@@ -101,8 +101,15 @@ impl Firing {
     /// `on` tells whether the engine burns from the start.
     pub(super) fn starting(start: Epoch, forward: bool, on: bool) -> Self { Self { forward, changes: if on { vec![(start, true)] } else { Vec::new() } } }
 
-    /// Notes whether the engine burns after a date, in the direction of the propagation.
-    pub(super) fn change(&mut self, date: Epoch, on: bool) { self.changes.push((date, on)); }
+    /// Notes whether the engine burns after a date, in the direction of the propagation, up to the next change that is
+    /// already known: a search that trembles around a root also steps back a little.
+    pub(super) fn change(&mut self, date: Epoch, on: bool) {
+        let at = self.changes.partition_point(|c| if self.forward { c.0 < date } else { c.0 > date });
+        match self.changes.get_mut(at) {
+            Some(known) if known.0 == date => known.1 = on,
+            _ => self.changes.insert(at, (date, on)),
+        }
+    }
 
     pub(super) fn on(&self, date: Epoch) -> bool {
         self.changes.iter().rev().find(|c| if self.forward { c.0 <= date } else { date < c.0 }).is_some_and(|c| c.1)

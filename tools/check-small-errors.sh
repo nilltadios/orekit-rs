@@ -5964,6 +5964,9 @@ try PropagatorEquations src/propagation/mod.rs " || self.watchers.iter().flatten
 CASES="10000 231 NUMERICAL"
 # what was wrong first counts
 try PropagatorEquations src/propagation/mod.rs "if self.left_range { return [f64::NAN; 7]; }" ""
+CASES="10000 241 NUMERICAL"
+# an engine's events that step back a little
+try PropagatorEquations src/propagation/maneuvers.rs "_ => self.changes.insert(at, (date, on))," "_ => self.changes.push((date, on)),"
 CASES="4000 104 NUMERICAL"
 # elements that are no numbers after an attitude that is none
 try PropagatorEquations src/propagation/mod.rs " && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned))" ""
