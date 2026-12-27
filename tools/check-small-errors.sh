@@ -6902,4 +6902,61 @@ unset CASES
 m=src/parameters/joined.rs
 try Parameters $m "if id != common { self.place(common, self.all[id].driver.value); }" "if id != common { self.place(common, value); }"
 
+unset CASES
+# engines that detectors start and stop: what these measure with derivatives, and the matrices there
+CASES="200 engines"
+m=src/events/varied.rs
+try ForcePartials $m "let time = if forward { time } else { -time };" ""
+try ForcePartials $m "acceleration: Triple::fixed(a) }" "acceleration: Triple::fixed(a * 0.999) }"
+try ForcePartials $m "Ok(cirf?.then(&tirf?.then(&itrf?)))" "Ok(cirf?.then(&tirf?).then(&itrf?))"
+try ForcePartials $m "a.v < b.v || a.v.is_nan() && !(b.v < a.v)" "a.v > b.v"
+try ForcePartials $m "if b.v < a.v || a.v.is_nan() { a }" "if b.v > a.v { a }"
+try ForcePartials $m "Some(path.position()?.dot(path.motion()?[1]))" "Some(path.position()?.dot(path.motion()?[1]) * 2.0)"
+try ForcePartials $m "Some(least(date.since_epoch(*start), -date.since_epoch(*end)))" "Some(constant(least(date.since_epoch(*start), -date.since_epoch(*end)).v))"
+try ForcePartials $m "path.seen_in(&world.fields(), [from, to])?.0[2])" "path.seen_in(&world.fields(), [from, from])?.0[2])"
+try ForcePartials $m ".dot_fixed(normal.normalize())" ".dot_fixed(*normal)"
+try ForcePartials $m "point.latitude - *limit" "constant(point.latitude.v) - *limit"
+try ForcePartials $m "point.altitude - *limit" "constant(point.altitude.v) - *limit"
+try ForcePartials $m "scene.ellipsoid.field_geodetic(p).latitude.d }" "p.delta().d }"
+try ForcePartials $m "{ p.alpha().d }" "{ constant(p.alpha().d.v) }"
+try ForcePartials $m "Some(through(elevation, air) - *minimum)" "Some(through(elevation, air) * 1.0001 - *minimum)"
+try ForcePartials $m "elevation + a.at(elevation.v)" "elevation * (1.0 + a.at(elevation.v) / elevation.v)"
+try ForcePartials $m "- mask.elevation(sight.azimuth.v)" "- mask.elevation(-sight.azimuth.v)"
+try ForcePartials $m "first(p, v)).ok()?.delta().d)" "first(p, v)).ok()?.alpha().d)"
+try ForcePartials $m "Some(-through(elevation, air) + *dusk)" "Some(through(elevation, air) - *dusk)"
+try ForcePartials $m "separation - hidden + size" "separation - hidden + size.v"
+try ForcePartials $m "separation - hidden - size" "separation - hidden - size.v"
+try ForcePartials $m "Some((first(p, v) - observer).angle_to(beacon - observer)?.d)" "Some((first(p, v) - observer).angle_to(beacon)?.d)"
+# filters around detectors have their own memory for these
+try ForcePartials $m "if let Sieve::Enabled(_, asked) = sieve { *asked = false; }" ""
+try ForcePartials $m "Self::Opposite => -g," "Self::Opposite => g,"
+try ForcePartials $m "most(constant(f64::MIN_POSITIVE), most(-g, g))" "most(constant(f64::MIN_POSITIVE), g)"
+try ForcePartials $m "let enabled = self.parts[1].value(s) > 0.0;" "let enabled = self.parts[1].value(s) < 0.0;"
+try ForcePartials $m "Measure::Not(_) => -self.parts[0].unfiltered(s, path)" "Measure::Not(_) => self.parts[0].unfiltered(s, path)"
+m=src/propagation/partials/mod.rs
+try ForcePartials $m "{ w.stand(k); }" "{ let _ = (w, k); }"
+try ForcePartials $m "const SAME: f64 = 1.0e-11;" "const SAME: f64 = 1.0e-16;"
+try ForcePartials $m "([x, y, z, u, v, w], if forward" "([x, y, z, 0.0 * u, 0.0 * v, 0.0 * w], if forward"
+try ForcePartials $m "if forward { time } else { -time })" "time)"
+try ForcePartials $m "(self.underivable, self.left_range) = (true, true);" ""
+m=src/forces/engine.rs
+try ForcePartials $m "!self.detectors[k].measure.of_dates()" "true"
+# those are refused in orbit determination and by their own number
+CASES=200
+m=src/ffi/estimation.rs
+try ForceEstimation $m "Unfit::Propagation(Failure::NoDerivatives) => -8," ""
+# the shadow of a Moon that is no ball
+CASES=
+m=src/forces/partials/light.rs
+try ForcePartials $m "let date = FieldEpoch { date: s.date, shift: Gradient::variable(3, 0.0) };" "let date = FieldEpoch { date: s.date, shift: Gradient::constant(0.0) };"
+try ForcePartials $m "turned.position(FieldTriple(Triple::moving(s.p, AXES, s.v).0))" "FieldTriple(Triple::moving(s.p, AXES, s.v).0)"
+# the same without a central body, and shadows of balls and cylinders along axes that turn
+CASES="1600 0 behind-the-Moon"
+try FreePartials $m "Place::Moon => TURNING_MOON, Place::Earth" "Place::Moon => return None, Place::Earth"
+CASES="1600 0 sunlight-with-a-cone,sunlight-with-a-cylinder"
+m=src/propagation/free/seen.rs
+try FreePartials $m "of(|x| x.d[0], p.0)" "of(|x| 0.0 * x.d[0], p.0)"
+m=src/forces/partials/light.rs
+try FreePartials $m "Some(Gradient { v: self.round_edge(k, p, Triple::from(seen.body(Body::Sun, s.date)))?.v, ..edge })" "{ let _ = seen; Some(edge) }"
+
 exit $missed
