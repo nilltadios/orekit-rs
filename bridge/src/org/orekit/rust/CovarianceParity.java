@@ -173,7 +173,8 @@ public final class CovarianceParity {
         int rounds = args.length > 0 ? Integer.parseInt(args[0]) : 100;
         GnssParity.itrf = new Frame(FramesFactory.getGCRF(), new ExactEarth(false), "exact ITRF");
         try (RustContext ctx = new RustContext(data)) {
-            for (int i = 0; i < rounds; i++) {
+            // with "trees" only the covariances in frames of trees
+            for (int i = 0; i < rounds && !List.of(args).contains("trees"); i++) {
                 models(Theory.KEPLER, PropagationType.OSCULATING, 40, 10L * i);
                 for (PropagationType type : PropagationType.values()) {
                     models(Theory.BROUWER_LYDDANE, type, 10, 10L * i + 1 + type.ordinal());
@@ -185,6 +186,10 @@ public final class CovarianceParity {
         }
         total.forEach((name, t) -> System.out.printf("%-4s %s: %,d values of covariances, %,d not a number, %,d thrown on%s, %,d differ%n", t[3] == 0 ? "PASS" : "FAIL", name, t[0], t[1], t[2],
             t[4] == 0 ? "" : String.format(", %,d not compared because Orekit finds no anomaly", t[4]), t[3]));
+        try (OrbitCovariances orbits = new OrbitCovariances(data)) {
+            orbits.changes(10 * rounds, 1);
+        }
+        failures += InterpolationParity.failures + BodyFramesParity.failures;
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

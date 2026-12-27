@@ -1,0 +1,92 @@
+//! Covariances of orbits in the frames of a tree.
+use super::covariance::{representation, Kind};
+use super::interpolation::Row;
+use super::tree::Growing;
+use crate::collision::Plane;
+use crate::covariance::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Reference, Representation, Side};
+use crate::frames::Frame;
+use crate::lof::Lof;
+use crate::magnetic::Field;
+use crate::math::matrix::Matrix6;
+use crate::math::Vector3;
+use crate::orbits::Anomaly;
+use crate::propagation::Variables;
+use crate::time::Epoch;
+use std::slice;
+
+/// What a covariance is about. If `other` is 0 that is `kind`, in the frame number `frame` of a tree if it is no local orbital frame. 1 and 2 stand for the frames of an encounter
+/// with an object at `state`, by the planes of Orekit's `DefaultEncounterLOF` and `ValsecchiEncounterFrame`, and 3 to 8 for the frame along the magnetic field `field`
+/// with the sides of [`Side`], for positions in the frame `inertial` and with the Earth's frame `ground`.
+#[repr(C)]
+pub struct About { kind: Kind, frame: i32, other: i32, state: [Vector3; 2], field: *const Field, inertial: i32, ground: i32 }
+
+pub(super) enum Held<'a> { Frame(Frame, Variables), Type(Lof), Encounter(Encounter), Along(AlongField<'a>) }
+
+impl About {
+    /// `None` for unknown numbers or names.
+    /// # Safety
+    /// The name must have the length that is given, and `field` point to a field if it is needed.
+    pub(super) unsafe fn hold(&self, tree: &Growing) -> Option<Held<'_>> {
+        const SIDES: [Side; 6] = [Side::Position, Side::Velocity, Side::Momentum, Side::Center, Side::Backward, Side::Down];
+        let frame = |i: i32| tree.frames.get(usize::try_from(i).ok()?).copied();
+        Some(match self.other {
+            0 => match unsafe { representation(&self.kind) }? {
+                Representation::Inertial(variables) => Held::Frame(frame(self.frame)?, variables),
+                Representation::Local(axes) => Held::Type(axes),
+            },
+            1 | 2 => Held::Encounter(Encounter { plane: if self.other == 1 { Plane::Default } else { Plane::Valsecchi }, other: self.state }),
+            i => {
+                let side = *SIDES.get(usize::try_from(i).ok()?.checked_sub(3)?)?;
+                Held::Along(AlongField { field: unsafe { self.field.as_ref() }?, side, inertial: frame(self.inertial)?, ground: frame(self.ground)? })
+            }
+        })
+    }
+}
+
+impl Held<'_> {
+    pub(super) fn reference(&self) -> Reference<AnyLocal<'_>> {
+        let other = |frame| Reference::Local(AnyLocal::Other(frame));
+        match self {
+            Self::Frame(frame, variables) => Reference::Frame(*frame, *variables),
+            Self::Type(axes) => Reference::Local(AnyLocal::Type(*axes)),
+            Self::Encounter(frame) => other(frame as &dyn LocalFrame),
+            Self::Along(frame) => other(frame),
+        }
+    }
+}
+
+/// The numbers of [`Variables::from_ids`], or -1 twice in a local orbital frame.
+fn ids<L>(tree: &Growing, about: &Reference<L>) -> [i32; 3] {
+    let Reference::Frame(frame, variables) = about else { return [-1; 3] };
+    let set = match variables { Variables::Cartesian => 0, Variables::Keplerian(_) => 1, Variables::Circular(_) => 2, Variables::Equinoctial(_) => 3 };
+    [set, variables.angle().map_or(0, |kind| match kind { Anomaly::Mean => 0, Anomaly::Eccentric => 1, Anomaly::True => 2 }), tree.frames.iter().position(|f| f == frame).map_or(-2, |i| i as i32)]
+}
+
+/// Brings `n` covariances about `from`, each with its date and with its orbit in the frame `home`, to the frame of `to` if `what` is 0, to the variables of `to` if it is 1, or if it
+/// is 2 to the date `dt` seconds later. Local orbital frames other than those of a name are the same only if `from` and `to` are one pointer. What the results are about goes to
+/// `about`: the variables, the kind of angle and the frame, or -1 in a local orbital frame. Those that Orekit refuses become NaN. Returns -1 for unknown numbers or names.
+/// # Safety
+/// `dates`, `orbits`, `covariances` and `about` must point to `n` items, `from` and `to` to what they say.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_orbit_covariances(tree: &Growing, n: usize, dates: *const Epoch, orbits: *const Row, home: i32, what: i32, dt: f64, from: *const About, to: *const About,
+    covariances: *mut Matrix6, about: *mut [i32; 3]) -> i32 {
+    let (dates, orbits) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(orbits, n)) };
+    let (all, abouts) = unsafe { (slice::from_raw_parts_mut(covariances, n), slice::from_raw_parts_mut(about, n)) };
+    let (Some(given), Some(wanted), Some(&home)) = (unsafe { (*from).hold(tree) }, unsafe { (*to).hold(tree) }, tree.frames.get(home as usize)) else { return -1 };
+    let before = given.reference();
+    let after = if std::ptr::eq(from, to) { before } else { wanted.reference() };
+    for (((c, row), &date), about) in all.iter_mut().zip(orbits).zip(dates).zip(abouts) {
+        let changed = row.orbit().and_then(|orbit| match what {
+            0 => change_frame(&tree.tree, c, date, &orbit, home, before, after),
+            1 => {
+                let Reference::Frame(_, variables) = after else { return None };
+                let result = match before { Reference::Frame(frame, _) => Reference::Frame(frame, variables), local => local };
+                Some((change_type(&tree.tree, c, &orbit, before, variables)?, result))
+            }
+            _ => Some((shifted(&tree.tree, c, date, &orbit, home, before, dt)?, before)),
+        });
+        (*c, *about) = changed.map_or(([[f64::NAN; 6]; 6], [-2; 3]), |(c, r)| (c, ids(tree, &r)));
+    }
+    0
+}

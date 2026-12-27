@@ -6,6 +6,7 @@ import java.util.stream.*;
 import org.hipparchus.analysis.polynomials.SmoothStepFactory;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.*;
+import org.hipparchus.util.FastMath;
 import org.orekit.attitudes.*;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
@@ -29,6 +30,13 @@ public final class InterpolationParity {
     /** An orbit in Orekit and as the port takes it. */
     record Both(Orbit orbit, Row row) { }
 
+    /** Where orbits are given, and the attraction of the body there. */
+    record Home(Frame frame, double mu) {
+        /** The same motion around this body: all is larger or smaller, in the same time. */
+        PVCoordinates like(PVCoordinates s) { return this == EARTH ? s : new PVCoordinates(FastMath.cbrt(mu / MU), s); }
+    }
+    static final Home EARTH = new Home(GCRF, MU);
+
     /** A trajectory with or without other forces, near circles, the equator and escape too, whose orbits are given in different ways. */
     static final class Track {
         final List<AbsoluteDate> dates = new ArrayList<>();
@@ -36,7 +44,9 @@ public final class InterpolationParity {
         final double step;
 
         /** @param same whether all orbits are of one type */
-        Track(SplittableRandom r, AbsoluteDate start, int n, OrbitParamsType type, boolean same) {
+        Track(SplittableRandom r, AbsoluteDate start, int n, OrbitParamsType type, boolean same) { this(r, start, n, type, same, EARTH); }
+
+        Track(SplittableRandom r, AbsoluteDate start, int n, OrbitParamsType type, boolean same, Home home) {
             step = Math.pow(10, 1 + 2 * r.nextDouble());
             Vector3D force = r.nextInt(3) == 0 ? Vector3D.ZERO : CollisionParity.vector(r, Math.pow(10, -5 * r.nextDouble()));
             double noise = r.nextInt(3) == 0 ? 0 : Math.pow(10, 3 * r.nextDouble());
@@ -53,7 +63,7 @@ public final class InterpolationParity {
                 double r2 = p.getNorm2Sq();
                 PVCoordinates place = new PVCoordinates(p, v, pushed ? new Vector3D(1, force, -MU / (r2 * Math.sqrt(r2)), p) : Vector3D.ZERO);
                 OrbitParamsType t = same || r.nextInt(3) > 0 ? type : TYPES[r.nextInt(4)];
-                orbits.add(both(r, t, place, dates.get(i), mixed ? r.nextBoolean() : elements));
+                orbits.add(both(r, t, home.like(place), dates.get(i), mixed ? r.nextBoolean() : elements, home));
             }
         }
 
@@ -70,28 +80,30 @@ public final class InterpolationParity {
         }
 
         /** Elements without rates, on which only the central body acts. */
-        static Orbit alone(OrbitParamsType type, double[] y, PositionAngleType angle, AbsoluteDate date) {
+        static Orbit alone(OrbitParamsType type, double[] y, PositionAngleType angle, AbsoluteDate date) { return alone(type, y, angle, date, EARTH); }
+
+        static Orbit alone(OrbitParamsType type, double[] y, PositionAngleType angle, AbsoluteDate date, Home home) {
             return switch (type) {
-                case KEPLERIAN -> new KeplerianOrbit(y[0], y[1], y[2], y[3], y[4], y[5], angle, GCRF, date, MU);
-                case CIRCULAR -> new CircularOrbit(y[0], y[1], y[2], y[3], y[4], y[5], angle, GCRF, date, MU);
-                default -> new EquinoctialOrbit(y[0], y[1], y[2], y[3], y[4], y[5], angle, GCRF, date, MU);
+                case KEPLERIAN -> new KeplerianOrbit(y[0], y[1], y[2], y[3], y[4], y[5], angle, home.frame, date, home.mu);
+                case CIRCULAR -> new CircularOrbit(y[0], y[1], y[2], y[3], y[4], y[5], angle, home.frame, date, home.mu);
+                default -> new EquinoctialOrbit(y[0], y[1], y[2], y[3], y[4], y[5], angle, home.frame, date, home.mu);
             };
         }
 
-        static Both both(SplittableRandom r, OrbitParamsType type, PVCoordinates place, AbsoluteDate date, boolean elements) {
+        static Both both(SplittableRandom r, OrbitParamsType type, PVCoordinates place, AbsoluteDate date, boolean elements, Home home) {
             Orbit o;
             try {
-                o = InterpolationParity.through(type, place, date);
-            } catch (RuntimeException e) { return both(r, OrbitParamsType.CARTESIAN, place, date, false); }
-            if (!elements || type == OrbitParamsType.CARTESIAN) return new Both(o, Row.through(type, place, MU));
+                o = InterpolationParity.through(type, place, date, home);
+            } catch (RuntimeException e) { return both(r, OrbitParamsType.CARTESIAN, place, date, false, home); }
+            if (!elements || type == OrbitParamsType.CARTESIAN) return new Both(o, Row.through(type, place, home.mu));
             double[] y = new double[6], d = new double[6];
             PositionAngleType angle = ANGLES[r.nextInt(3)];
             try {
                 type.mapOrbitToArray(o, angle, y, d);
-                if (r.nextInt(4) == 0) return new Both(alone(type, y, angle, date), new Row(type, angle, false, false, MU, y, null, null));
-                Orbit made = type.mapArrayToOrbit(y, d, angle, date, MU, GCRF);
+                if (r.nextInt(4) == 0) return new Both(alone(type, y, angle, date, home), new Row(type, angle, false, false, home.mu, y, null, null));
+                Orbit made = type.mapArrayToOrbit(y, d, angle, date, home.mu, home.frame);
                 return new Both(made, Row.of(made));
-            } catch (RuntimeException e) { return new Both(o, Row.through(type, place, MU)); }
+            } catch (RuntimeException e) { return new Both(o, Row.through(type, place, home.mu)); }
         }
 
         List<Row> rows() { return orbits.stream().map(Both::row).toList(); }
@@ -130,7 +142,7 @@ public final class InterpolationParity {
             PositionAngleType angle = ((PositionAngleBased<?>) o).getCachedPositionAngleType();
             double[] y = new double[6], d = new double[6];
             o.getType().mapOrbitToArray(o, angle, y, d);
-            return numbers(new Row(o.getType(), angle, false, o.hasNonKeplerianAcceleration(), MU, y, d, new PVCoordinates(Vector3D.NaN, Vector3D.NaN, Vector3D.NaN)));
+            return numbers(new Row(o.getType(), angle, false, o.hasNonKeplerianAcceleration(), o.getMu(), y, d, new PVCoordinates(Vector3D.NaN, Vector3D.NaN, Vector3D.NaN)));
         }
     }
 
@@ -216,12 +228,14 @@ public final class InterpolationParity {
         count.report("orbits at corners");
     }
 
-    static Orbit through(OrbitParamsType type, PVCoordinates s, AbsoluteDate date) {
+    static Orbit through(OrbitParamsType type, PVCoordinates s, AbsoluteDate date) { return through(type, s, date, EARTH); }
+
+    static Orbit through(OrbitParamsType type, PVCoordinates s, AbsoluteDate date, Home home) {
         return switch (type) {
-            case CARTESIAN -> new CartesianOrbit(s, GCRF, date, MU);
-            case KEPLERIAN -> new KeplerianOrbit(s, GCRF, date, MU);
-            case CIRCULAR -> new CircularOrbit(s, GCRF, date, MU);
-            default -> new EquinoctialOrbit(s, GCRF, date, MU);
+            case CARTESIAN -> new CartesianOrbit(s, home.frame, date, home.mu);
+            case KEPLERIAN -> new KeplerianOrbit(s, home.frame, date, home.mu);
+            case CIRCULAR -> new CircularOrbit(s, home.frame, date, home.mu);
+            default -> new EquinoctialOrbit(s, home.frame, date, home.mu);
         };
     }
 
@@ -387,16 +401,19 @@ public final class InterpolationParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 3000;
-        Setup.orekitData();
+        java.nio.file.Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
-        for (OrbitParamsType type : TYPES) orbits(n, start, type);
-        corners(start);
-        hardlyForced(4 * n, start);
-        for (OrbitParamsType type : TYPES) states(n, start, type);
-        states(n, start, null);
-        covariances(n, start, true);
-        covariances(n, start, false);
-        mapped(2 * n, start);
+        // with "trees" only the covariances in frames of trees
+        if (!List.of(args).contains("trees")) {
+            for (OrbitParamsType type : TYPES) orbits(n, start, type);
+            corners(start);
+            hardlyForced(4 * n, start);
+            for (OrbitParamsType type : TYPES) states(n, start, type);
+            states(n, start, null);
+            covariances(n, start, true);
+            covariances(n, start, false);
+            mapped(2 * n, start);
+        }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

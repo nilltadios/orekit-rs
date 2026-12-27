@@ -1,0 +1,94 @@
+package org.orekit.rust;
+
+import java.lang.foreign.*;
+import java.lang.invoke.MethodHandle;
+import java.util.List;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.linear.*;
+import org.orekit.orbits.*;
+import org.orekit.rust.RustBodyFrames.Reference;
+import org.orekit.rust.RustCovariance.Representation;
+import org.orekit.rust.RustInterpolation.Row;
+import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.PVCoordinates;
+
+import static java.lang.foreign.ValueLayout.*;
+
+/** Covariances of orbits in the frames of a tree, as {@code StateCovariance} has them. */
+public final class RustOrbitCovariances {
+    private static final MethodHandle CHANGE = Native.bind("orekit_rs_orbit_covariances", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_DOUBLE,
+        ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+    private RustOrbitCovariances() { }
+
+    /** A local orbital frame that is no {@code LOFType}. */
+    public sealed interface Other { }
+
+    /** The frame of the plane of an encounter with something: {@code DefaultEncounterLOF}, or {@code ValsecchiEncounterFrame}. */
+    public record Encounter(boolean valsecchi, PVCoordinates other) implements Other { }
+
+    /** {@code LocalMagneticFieldFrame} with two frames of the tree. */
+    public record Magnetic(RustMagneticField field, Reference side, int inertial, int ground) implements Other { }
+
+    /** What a covariance is about: {@code kind}, in this frame of the tree if it is no local orbital frame, or, if that is not null, position and velocity in another local frame. */
+    public record About(Representation kind, int frame, Other other) {
+        static final long SIZE = 96;
+
+        MemorySegment write(Arena arena) {
+            MemorySegment s = arena.allocate(SIZE, 8);
+            MemorySegment.copy(kind.write(arena), 0, s, 0, 24);
+            s.set(JAVA_INT, 24, frame);
+            switch (other) {
+                case null -> { }
+                case Encounter e -> {
+                    s.set(JAVA_INT, 28, e.valsecchi ? 2 : 1);
+                    for (int i = 0; i < 6; i++) s.set(JAVA_DOUBLE, 32 + 8 * i, (i < 3 ? e.other.getPosition() : e.other.getVelocity()).toArray()[i % 3]);
+                }
+                case Magnetic m -> {
+                    s.set(JAVA_INT, 28, 3 + m.side.ordinal());
+                    s.set(ADDRESS, 80, m.field.handle);
+                    s.set(JAVA_INT, 88, m.inertial);
+                    s.set(JAVA_INT, 92, m.ground);
+                }
+            }
+            return s;
+        }
+    }
+
+    /** A covariance, not numbers where Orekit throws, and the variables that it is about, none in a local orbital frame. */
+    public record Changed(RealMatrix covariance, OrbitParamsType type, PositionAngleType angle, int frame) {
+        static Changed read(MemorySegment matrices, MemorySegment kinds, int i) {
+            RealMatrix m = new Array2DRowRealMatrix(6, 6);
+            for (int k = 0; k < 36; k++) m.setEntry(k / 6, k % 6, matrices.getAtIndex(JAVA_DOUBLE, 36L * i + k));
+            int set = kinds.getAtIndex(JAVA_INT, 3L * i), angle = kinds.getAtIndex(JAVA_INT, 3L * i + 1), frame = kinds.getAtIndex(JAVA_INT, 3L * i + 2);
+            return new Changed(m, set < 0 ? null : RustCovariance.SETS[set], set <= 0 ? null : RustCovariance.ANGLES[angle], frame);
+        }
+    }
+
+    /** As {@code changeCovarianceFrame}, for many covariances with their orbits in the frame {@code home}. Two local orbital frames that are no {@code LOFType} count as one only if {@code from == to}. */
+    public static Changed[] inFrame(RustFrameTree tree, List<AbsoluteDate> dates, List<Row> orbits, int home, About from, About to, RealMatrix[] covariances) {
+        return change(tree, dates, orbits, home, 0, 0, from, to, covariances);
+    }
+
+    /** As {@code changeCovarianceType}; of {@code to} only the variables count. */
+    public static Changed[] ofType(RustFrameTree tree, List<AbsoluteDate> dates, List<Row> orbits, int home, About from, About to, RealMatrix[] covariances) {
+        return change(tree, dates, orbits, home, 1, 0, from, to, covariances);
+    }
+
+    /** As {@code shiftedBy}. */
+    public static Changed[] shifted(RustFrameTree tree, List<AbsoluteDate> dates, List<Row> orbits, int home, About about, double dt, RealMatrix[] covariances) {
+        return change(tree, dates, orbits, home, 2, dt, about, about, covariances);
+    }
+
+    private static Changed[] change(RustFrameTree tree, List<AbsoluteDate> dates, List<Row> orbits, int home, int what, double dt, About from, About to, RealMatrix[] covariances) {
+        int n = dates.size();
+        return RustFrameTree.call(arena -> {
+            MemorySegment all = RustCovariance.write(arena, covariances), kinds = arena.allocate(JAVA_INT, 3L * n), given = from.write(arena), wanted = from == to ? given : to.write(arena);
+            int code = (int) CHANGE.invokeExact(tree.handle, (long) n, RustTles.epochs(arena, dates), RustInterpolation.write(arena, orbits), home, what, dt, given, wanted, all, kinds);
+            if (code != 0) throw new IllegalArgumentException("unknown frame");
+            Changed[] out = new Changed[n];
+            for (int i = 0; i < n; i++) out[i] = Changed.read(all, kinds, i);
+            return out;
+        });
+    }
+}

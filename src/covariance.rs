@@ -4,7 +4,7 @@ pub mod along;
 mod frames;
 mod interpolation;
 mod mapper;
-pub use frames::{change_frame, Reference};
+pub use frames::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Reference, Side};
 pub use interpolation::{Interpolator, Method, SmoothStep};
 pub use mapper::{follow, map};
 
