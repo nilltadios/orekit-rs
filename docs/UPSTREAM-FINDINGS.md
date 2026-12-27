@@ -1607,7 +1607,7 @@ propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km
 ## Sets of data
 
 The port copies NEW-2, NEW-4, NEW-5 and NEW-9 (NEW-4 and NEW-9 only where it reads like Orekit), has no filter that never ends (NEW-1) and never a part of a path (NEW-3), gives bytes as they are (NEW-6), gives the places that
-Orekit refuses in NEW-7, and none where it gives wrong ones in NEW-8.
+Orekit refuses in NEW-7, and none where it gives wrong ones in NEW-8. In NEW-10 it gives the first value, and the second only at the last piece of a file.
 
 **NEW-1. A `TruncatingFilter` that is used with other filters never ends.** `FiltersManager.applyRelevantFilters` applies the filters again until none of them is for the file any more, but `TruncatingFilter` is for every file, also for the
 one that it has just made. The loading of any file then goes on until there is no memory left. The filter can only be applied by hand.
@@ -1636,6 +1636,9 @@ without a check of its span. 31.5 days after the end of `unxp0001.405`, the Moon
 **NEW-9. A damaged line in a gravity file of the GRGS, or a date that does not exist in others, keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
 With a broken `grim_a` beside a good `grim_b` there is no gravity field; with files in the SHM format there is one.
 In the ICGEM and SHM formats and in files with space weather of CSSI the same happens with a date that does not exist, such as 20051301: `DateComponents` throws an `OrekitIllegalArgumentException`, which is no `OrekitException`. With the date 2005xx01 in the first file, the good one is read.
+
+**NEW-10. The last digit of a place depends on the dates asked for before.** The cache of `JPLEphemeridesLoader` looks for two pieces of an ephemeris from a date on, so that at exactly the start of the last piece that is in memory it takes the one before that, at its end. Which one is the last depends on the first
+date. Mars has x = 8.040851202056657E10 m on 23 April 2003 at 0 h TDB, where a record of DE440 begins, but 8.040851202056656E10 m if it was asked for on 1 April before.
 
 ## The Earth's surroundings with derivatives
 

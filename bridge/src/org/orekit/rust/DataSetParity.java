@@ -93,6 +93,8 @@ public final class DataSetParity {
         Path finals = data.resolve("Earth-Orientation-Parameters");
         GOOD.put(Kind.EARTH, new ArrayList<>(List.of(new Known("finals2000A.all", thinned(read(finals.resolve("IAU-2000/finals2000A.all")), 0, 15000, 15600)), new Known("finals.all", thinned(read(finals.resolve("IAU-1980/finals.all")), 0, 15000, 15600)),
             new Known("finals2000A.daily", thinned(read(finals.resolve("IAU-2000/finals2000A.all")), 0, 15590, 15700)))));
+        // a line with a point that is no number, and with less numbers than it should have: the first is an end for all files, but the second is found before it
+        ODD.computeIfAbsent(Kind.EARTH, k -> new ArrayList<>()).add(new Known("finals2000A.data", new String(GOOD.get(Kind.EARTH).getFirst().content, StandardCharsets.UTF_8).replaceFirst("(?m)^(.{18}).{9}(.{10}).{9}", "$1    .    $2         ").getBytes(StandardCharsets.UTF_8)));
         good(Kind.EARTH, "itrf-versions.conf", data.resolve("itrf-versions.conf"));
         Pattern5.eop().forEach(f -> odd(Kind.EARTH, f.getFileName().toString().replaceAll("\\.(gz|Z)$", ""), f));
         Path p = TESTS.resolve("potential");

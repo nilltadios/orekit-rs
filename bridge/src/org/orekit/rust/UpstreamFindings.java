@@ -4517,6 +4517,15 @@ public final class UpstreamFindings {
             try { said = String.format("%.0f km", moon.get().getPosition(AbsoluteDate.createJDDate((int) day, 0, tdb), gcrf).getNorm() / 1000); } catch (OrekitException e) { said = e.getClass().getSimpleName(); }
             System.out.println("NEW-8 distance of the Moon at the Julian day " + (int) day + ", where files end at 2440688.5 and begin at 2440752.5: " + said);
         }
+        // where a record begins
+        AbsoluteDate start = new AbsoluteDate(new DateComponents(2003, 4, 23), tdb);
+        for (boolean first : new boolean[] {false, true}) {
+            var de440 = new DataProvidersManager();
+            de440.addProvider(new DirectoryCrawler(Setup.orekitData().resolve("DE-440-ephemerides").toFile()));
+            CelestialBody mars = new LazyLoadedCelestialBodies(de440, TimeScalesFactory.getTimeScales(), gcrf).getMars();
+            if (first) mars.getPosition(new AbsoluteDate(new DateComponents(2003, 4, 1), tdb), gcrf);
+            System.out.println("NEW-10 x of Mars on 23 April 2003" + (first ? ", after a question for 1 April: " : ": ") + mars.getPosition(start, gcrf).getX());
+        }
     }
 
     static void burnDates() {

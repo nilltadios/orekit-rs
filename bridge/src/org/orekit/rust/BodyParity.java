@@ -26,10 +26,12 @@ public final class BodyParity {
             dates.add(switch (i % 3) { case 0 -> day; case 1 -> day.shiftedBy((r.nextDouble() - 0.5) * 1e-6); default -> day.shiftedBy(r.nextDouble() * 86400); });
         }
         long failures = compare(data, from, to, dates);
-        // where pieces begin in the last record of a part of the file, which is not the end of the file
-        AbsoluteDate end = new AbsoluteDate(2003, 5, 1, tdb).shiftedBy(r.nextInt(32) * 86400.0);
-        System.out.println("each day before " + end.toString(tdb) + ", at which a part of the file ends");
-        failures += compare(data, end.shiftedBy(-200 * 86400.0), end, IntStream.rangeClosed(-40, 0).mapToObj(i -> end.shiftedBy(i * 86400.0)).toList());
+        // where pieces begin in the last record of a part of the file. Orekit has loaded the pieces after them, since it is asked for the first of these dates before the others:
+        // at exactly the start of the last piece that it has, it would take the one before
+        DateComponents start = new DateComponents(DateComponents.JULIAN_EPOCH, 2452753 + 32 * r.nextInt(20));
+        System.out.println("each day of the last record of a part of the file, from " + start);
+        failures += compare(data, new AbsoluteDate(new DateComponents(start, -200), tdb), new AbsoluteDate(new DateComponents(start, 31), tdb),
+            IntStream.range(0, 32).mapToObj(i -> new AbsoluteDate(new DateComponents(start, i), tdb)).toList());
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }
