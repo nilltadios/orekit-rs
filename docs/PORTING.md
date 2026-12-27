@@ -123,6 +123,10 @@ Numbers beside the motion are one row that follows the seven of the motion in th
 integrator stays a loop over a fixed number of values, and without such numbers it is the one of before. A matrix is such a row too. Its rates need the derivatives of the forces at the same point, which the motion
 hands over as a `Flow`; a motion that nobody asks for them (`Varied` or not) does not compute them. At the edge of a shadow it hands over a `Jump`.
 
+What a state is can depend on what was asked for before. An ephemeris remembers which step it looked at last, and where two steps meet that decides which one it takes, so propagators by formula that can hold such a
+search (`Formula::SEARCHES`) ask for the end once more after the handlers. Mean elements keep the truncation of the gravity models from the latest orbit that was converted, and the derivatives that of the first one (NEW-20).
+Equations that fail at the start do so before detectors hear of the propagation, and their first rates are kept for the integrator.
+
 A matrix by formula is computed for each state. What reads it and what puts it into the states share one memory of the latest date, since Orekit's do.
 
 Not there yet either: several satellites side by side (`PropagatorsParallelizer`). That needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
