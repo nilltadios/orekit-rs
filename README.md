@@ -356,9 +356,13 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | AEM of 50,000 quaternions, 3.6 MB: reading | 109 ms | 14.5 ms | 8 |
 | OCM of 50,000 states, 5.2 MB: reading | 134 ms | 19.4 ms | 7 |
 | Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
+| Any propagator, calls with random laws, exact frames, 1 thread (4 cores in the cloud, 2026-12-27): two-body motion; Brouwer-Lyddane; Eckstein-Hechler | 72; 156; 206 us/call | 48; 76; 100 us | 1.5; 2.0; 2.1 |
+| Same: two-line elements; GPS and others; SBAS; GLONASS; Intelsat | 212; 145; 164; 284; 212 us/call | 104; 104; 99; 132; 114 us | 2.0; 1.4; 1.7; 2.2; 1.9 |
+| Same: stored orbits; with small effects or joined | 29; 100 us/call | 17; 53 us | 1.6; 1.9 |
+| Same: numerical propagation; mean elements; no central body; numerical GLONASS | 7.4; 8.5; 1.4; 9.0 ms/call | 1.6; 3.9; 0.34; 0.12 ms | 4.5; 2.2; 4.0; 77 |
 
 The rows from Keplerian orbits down are printed by the parity tests, those with matrices by `PartialsBench`, those about 128 and 32
-satellites by `EventBench`, those of CCSDS messages (the best of at least ten runs) by `CcsdsBench`, the ones above them by `PiecesBench`.
+satellites by `EventBench`, those of CCSDS messages (the best of at least ten runs) by `CcsdsBench`, those of any propagator by `PropagatorBench`, the ones above them by `PiecesBench`.
 
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 4.5 against 1.9 ms for passes),
 because it evaluates 1,312 nutation terms at every date it needs. Searches for events look for sign changes with interpolated frames and compute exact ones only around
@@ -372,6 +376,10 @@ second order 720 and 142 us; what a station sees of a satellite 847 and 57 us wi
 
 Weather and delays with derivatives (same machine, 1 thread, printed by `FieldWeatherParity`, `FieldTroposphereParity` and `FieldIonosphereParity`, the mean over all their cases): weather with six parameters takes 20 us in Orekit and 3.2 us in Rust, with twenty 57 and
 6.5 us; delays in the troposphere 114 and 6.3 us with six, 184 and 14.6 us with twenty; delays in the ionosphere, most of which is NeQuick, 9.9 and 0.38 ms with six, 18.2 and 1.2 ms with twenty.
+
+What the interface for all propagators adds to the functions behind it (same machine as above, 1 thread, printed by `examples/propagator_speed.rs`), for one date by the function, as a whole state with its attitude, and as a call of
+`&mut dyn Propagator`, which looks at its start as well: two-body motion 460, 610 and 1,250 ns, Eckstein-Hechler 770, 1,840 and 3,840 ns, Brouwer-Lyddane 1,250, 1,730 and 3,570 ns, two-line elements 150, 780 and 1,640 ns. A numerical day and 30 days of mean
+elements take as long as with the functions, within the noise of the machine, and about a quarter more if the steps are kept.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 

@@ -453,6 +453,7 @@ have, and those functions stay as they are for whoever needs no more than states
 - **Integrated** ones are one loop too (`Integrated<D>`) for every `Dynamics`: `Numerical`, `Coasting` (no central body), `Averaging` (mean elements) and `FromMessage` (numerical GLONASS). Such a one gets a `Leg`, from a state to a date, and
   gives back where that ended. The loop has what they share: first to the start of the span, where impulses rest and detectors do not look, then to its end, and which state is the initial one then (`stays` is `setResetAtEnd(false)`).
   Handlers hang into the integrator as a `Problem` around the `Problem` that is there (`Observed`), which hands each accepted step on, cut at the events. Without handlers and events it is not there, so that costs nothing.
+- **Exact transforms** to the frame of the Earth take most of the time of a formula. A propagator keeps its latest one (`Site`), since each propagation looks at its start, where the one before ended, as Orekit does.
 - **What a propagation leaves behind** is `ephemeris`: a propagator with a span of dates (`Bounded`) that owns its steps and borrows only the world. Orekit's is tied to the propagator that made it. Integrated propagators keep their steps only if `keep` says so.
   Its law and numbers are those of the moment when it is asked for (F400).
   Where an event changed the state there are two states at one date, and Orekit gives the one that is nearer to what it was asked before. The formula keeps that place (`Memory`), and the search for events notes with each date which

@@ -1,4 +1,5 @@
 //! Propagators made of others.
+use super::common::Site;
 use super::formula::{Adopted, After, Analytical, Formula, Point};
 use super::kept::Limited;
 use super::{Bounded, Error, Numbers, Path, Propagator, State, World};
@@ -28,7 +29,7 @@ impl<'a> Joined<'a> {
 impl<'a> Formula for Joined<'a> {
     type Memory = ();
     fn start(&self) -> Epoch { self.parts[0].0 }
-    fn at(&self, date: Epoch, _: World, _: Frame, _: &mut ()) -> Result<Point, Error> {
+    fn at(&self, date: Epoch, _: Site, _: &mut ()) -> Result<Point, Error> {
         let there = whole(self.part(date).propagate(date)?);
         Ok(if self.turned { Point { attitude: None, mass_rate: 0.0, ..there } } else { there })
     }
@@ -82,7 +83,7 @@ pub struct Adapted<'a> { reference: Shared<dyn Propagator<'a> + 'a>, effects: Ve
 impl Formula for Adapted<'_> {
     type Memory = ();
     fn start(&self) -> Epoch { self.start }
-    fn at(&self, date: Epoch, _: World, _: Frame, _: &mut ()) -> Result<Point, Error> {
+    fn at(&self, date: Epoch, _: Site, _: &mut ()) -> Result<Point, Error> {
         let before = lock(&self.reference).propagate(date)?;
         let mut after = self.effects.iter().try_fold(before.clone(), |state, effect| effect(state))?;
         // numbers that an effect has forgotten
