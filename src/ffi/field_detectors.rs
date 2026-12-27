@@ -39,7 +39,7 @@ pub struct Case {
     states: i32, nodes: i32, detectors: i32,
     /// The frames in which the ephemeris gives the Sun and the Moon.
     bodies: [i32; 2],
-    /// Before which state detectors hear of a change of the motion; whether time runs forward.
+    /// Before which state detectors hear of a change of the motion, or above 100 after how many states each time, then in the other direction; whether time runs forward at first.
     restart: i32, forward: i32, logged: i32,
     from: [i64; 2], target: [i64; 2],
     x: *const f64, dates: *const [[i64; 2]; 2], choices: *const [i32; CHOICES],
@@ -150,11 +150,14 @@ fn watch<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: &'static
     if !propagate {
         for d in &detectors {
             let mut live = Live::new(&d.measure, case.forward == 1);
+            let mut forward = case.forward == 1;
             for (k, state) in states[..states.len() - 1].iter().enumerate() {
+                let turned = case.restart > 100 && k > 0 && k % some(case.restart - 100) == 0;
+                forward ^= turned;
                 let Some(state) = state else { log.mark(-6.0); continue };
-                if k == some(case.restart) { live.restart(case.forward == 1); }
+                if turned || k == some(case.restart) { live.restart(forward); }
                 log.all([live.value(tree, state).unwrap_or(T::from(f64::NAN))]);
-                log.mark(d.interval.at(tree, state, case.forward == 1).unwrap_or(f64::NAN));
+                log.mark(d.interval.at(tree, state, forward).unwrap_or(f64::NAN));
             }
             log.all([d.threshold]);
             log.mark(f64::from(d.max_calls));

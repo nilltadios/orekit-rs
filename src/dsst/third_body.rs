@@ -23,7 +23,7 @@ impl ThirdBody {
         Self { powers, e_powers, v: v(MAX_POWER), hansen: (0..=e_powers).map(|s| hansen::ThirdBody::new(MAX_POWER as i32, s as i32)).collect(), jacobi: HashMap::new() }
     }
 
-    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> [T; 6] {
+    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, gm: T, mu: T, body: Triple<T>) -> [T; 6] {
         let c = Context::new(x, gm, mu, body);
         let u = self.potential(x, &c, &self.q(&c));
         let ag = c.alpha * u.gamma - c.gamma * u.alpha;
@@ -71,7 +71,7 @@ impl ThirdBody {
 
     /// Terms of the difference between osculating and mean elements: a constant one, and then the factors of the cosine and the sine of j times the eccentric longitude
     /// for j = 1, 2, ...
-    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> Vec<[T; 6]> {
+    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, gm: T, mu: T, body: Triple<T>) -> Vec<[T; 6]> {
         let c = Context::new(x, gm, mu, body);
         let q = self.q(&c);
         let u = self.potential(x, &c, &q);
@@ -176,9 +176,9 @@ struct Eccentric<T> { c: T, chi: T, by_k: Slopes<T>, by_h: Slopes<T>, less: Vec<
 struct Slopes<T> { b: T, c: T, chi: T }
 
 impl<T: Term> Context<T> {
-    fn new(x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> Self {
+    fn new(x: &Auxiliary<T>, gm: T, mu: T, body: Triple<T>) -> Self {
         let big_a = (x.a * mu).sqrt();
-        let (r, direction) = (T::constant(body.norm()), Triple::from(body.normalize()));
+        let (r, direction) = (body.norm(), body.normalize());
         let chi = x.b.inverse();
         let chi3 = chi * (chi * chi);
         let (b_a, o_ab) = (x.b / big_a, (big_a * x.b).inverse());

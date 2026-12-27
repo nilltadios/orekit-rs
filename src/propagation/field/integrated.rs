@@ -88,7 +88,7 @@ impl<T: Scalar> Formula<T> for Integrated<'_, T> {
     fn state(&self, tree: &FieldTree<'_, T>, _: &dyn FieldLaw<T>, at: &FieldEpoch<T>) -> Result<FieldState<T>, Error> {
         let point = self.point(at)?;
         let date = if at.since(&self.reference).value() == point.t.value() { *at } else { self.reference.shifted_by(point.t) };
-        let mut state = self.model.state(tree, &*self.law, self.spin, self.frame, date, &point.y, Some(&point.slope))?;
+        let mut state = self.model.told(tree, &*self.law, self.spin, self.frame, date, &point.y, Some(&point.slope))?;
         for (name, thing) in &self.kept { state.extra.put(name.clone(), thing.clone()); }
         Ok(state)
     }

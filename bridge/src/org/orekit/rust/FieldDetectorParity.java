@@ -261,13 +261,18 @@ public final class FieldDetectorParity {
                 List<T> before = List.copyOf(log.all);
                 d.init(first, target);
                 log.all.clear(); log.all.addAll(before);
+                boolean forward = a.forward;
                 for (int k = 0; k < states.size() - 1; k++) {
                     FieldSpacecraftState<T> s = states.get(k);
+                    // now and then it is turned round again and again
+                    boolean turned = a.restart > 100 && k > 0 && k % (a.restart - 100) == 0;
+                    if (turned) forward = !forward;
                     if (s == null) { log.put(-6); continue; }
-                    if (k == a.restart) d.reset(s, s.getDate().shiftedBy(a.forward ? 1.0 : -1.0));
+                    if (k == a.restart || turned) d.reset(s, s.getDate().shiftedBy(forward ? 1.0 : -1.0));
                     var got = new Object() { T g = kind.field.getZero().newInstance(Double.NaN); double longest = Double.NaN; };
                     FieldSpacecraftCases.works(() -> got.g = d.g(s));
-                    FieldSpacecraftCases.works(() -> got.longest = d.getMaxCheckInterval().currentInterval(s, a.forward));
+                    boolean towards = forward;
+                    FieldSpacecraftCases.works(() -> got.longest = d.getMaxCheckInterval().currentInterval(s, towards));
                     log.put(got.g);
                     log.put(got.longest);
                 }
@@ -473,7 +478,7 @@ public final class FieldDetectorParity {
             // some states lie behind the target, from where filters look back
             amounts.add(number(kind, answer == 6 ? c.uniform(0, r.nextInt(2) == 0 ? 1.2 : 0.05) * end : c.uniform(1, 40)));
         }
-        return new Case(states, nodes, n, r.nextInt(12), forward, r.nextBoolean(), from, from.shiftedBy(end), plans, amounts, r.nextInt(3) == 0 ? cases.shift(kind) : new double[kind.size]);
+        return new Case(states, nodes, n, propagate || r.nextInt(3) > 0 ? r.nextInt(12) : 102 + r.nextInt(3), forward, r.nextBoolean(), from, from.shiftedBy(end), plans, amounts, r.nextInt(3) == 0 ? cases.shift(kind) : new double[kind.size]);
     }
 
     private void all(FieldKind<?> kind, boolean propagate, List<AbsoluteDate> dates, int n) {

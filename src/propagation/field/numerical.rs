@@ -16,6 +16,7 @@ use crate::propagation::events::Event as Rules;
 use crate::propagation::{Action, Variables};
 use crate::time::{Dated, FieldEpoch};
 use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Position, velocity and mass, or what stands for them.
@@ -54,6 +55,22 @@ pub trait Equations<T: Scalar> {
     fn rates(&self, state: &FieldState<T>) -> Result<(Vec<T>, Option<Vec<T>>), Error>;
 }
 
+/// Forces on mean elements, and the short-period terms that belong to them.
+pub(super) trait Averaging<'l, T: Scalar> {
+    /// The mean state of an osculating one.
+    fn mean_of(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<FieldState<T>, Error>;
+    /// Before each integration, with the mean state; `short` if there are to be short-period terms.
+    fn begin(&self, tree: &FieldTree<'_, T>, initial: &FieldState<T>, short: bool) -> Result<(), Error>;
+    /// New terms from the mean orbits of a step.
+    fn renew(&self, tree: &FieldTree<'_, T>, orbits: &[(FieldOrbit<T>, Frame)]) -> Result<(), Error>;
+    /// The rates of the mean elements without the central attraction.
+    fn rates(&self, tree: &FieldTree<'_, T>, orbit: &FieldOrbit<T>, frame: Frame) -> Result<[T; 6], Error>;
+    /// Adds the terms for a mean orbit to its elements.
+    fn add_to(&self, tree: &FieldTree<'_, T>, orbit: &FieldOrbit<T>, frame: Frame, y: &mut [T]) -> Result<(), Error>;
+    /// The same with the terms that it has now, whatever is propagated later.
+    fn kept(&self) -> Rc<dyn Averaging<'l, T> + 'l>;
+}
+
 /// How the motion is integrated: which numbers stand for it and what acts.
 #[derive(Clone)]
 pub(super) struct Model<'l, T: Scalar> {
@@ -65,9 +82,13 @@ pub(super) struct Model<'l, T: Scalar> {
     mu: T,
     /// Whether the central body attracts.
     centered: bool,
+    /// What acts if the elements are mean ones.
+    averaging: Option<Rc<dyn Averaging<'l, T> + 'l>>,
+    /// Whether the states that are told have osculating elements in this case.
+    short: bool,
 }
 
-impl<T: Scalar> Model<'_, T> {
+impl<'l, T: Scalar> Model<'l, T> {
     fn set_mu(&mut self, mu: T) { self.mu = if self.centered { T::from(mu.value()) } else { mu }; }
 
     /// The numbers that stand for a state, at the start or after an event.
@@ -102,12 +123,33 @@ impl<T: Scalar> Model<'_, T> {
     pub fn has_more(&self) -> bool { !self.equations.is_empty() }
     fn count(&self) -> usize { self.equations.iter().map(|e| e.count()).sum() }
 
+    /// The same for those that are told, whose elements can be osculating ones.
+    #[allow(clippy::too_many_arguments)]
+    pub fn told(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, spin: bool, frame: Frame, at: FieldEpoch<T>, y: &[T], rates: Option<&[T]>) -> Result<FieldState<T>, Error> {
+        let Some(averaging) = self.averaging.as_ref().filter(|_| self.short) else { return self.state(tree, law, spin, frame, at, y, rates) };
+        let FieldPath::Orbit(mean, _) = self.path(frame, at, y, rates)? else { return Err(Error::Path) };
+        let mut all = y.to_vec();
+        averaging.add_to(tree, &mean, frame, &mut all)?;
+        self.state(tree, law, spin, frame, at, &all, rates)
+    }
+
     /// The state that numbers and, if they are known, their rates stand for, without the data that belong to it.
     #[allow(clippy::too_many_arguments)]
     pub fn state(&self, tree: &FieldTree<'_, T>, law: &dyn FieldLaw<T>, spin: bool, frame: Frame, at: FieldEpoch<T>, y: &[T], rates: Option<&[T]>) -> Result<FieldState<T>, Error> {
         let mass = y[6];
         if mass.value() <= 0.0 { return Err(Error::Mass(mass.value())); }
-        let path = match self.variables {
+        let path = self.path(frame, at, y, rates)?;
+        let attitude = if spin { law.attitude(tree, &path, &at, frame)? } else {
+            let turn = FieldTurn { rotation: law.rotation(tree, &path, &at, frame)?, rate: Triple::ZERO, acceleration: Triple::ZERO };
+            FieldAttitude { frame, stamped: turn.at(at) }
+        };
+        // Orekit does not tell the rate of the mass along with mean elements
+        let flow = rates.filter(|_| self.averaging.is_none()).map_or(T::ZERO, |r| r[6]);
+        Ok(FieldState { mass_rate: flow, ..FieldState::new(tree.plain(), path, attitude, mass)? })
+    }
+
+    fn path(&self, frame: Frame, at: FieldEpoch<T>, y: &[T], rates: Option<&[T]>) -> Result<FieldPath<T>, Error> {
+        Ok(match self.variables {
             None => {
                 let triple = |x: &[T]| Triple([x[0], x[1], x[2]]);
                 let place = FieldPlace { position: triple(y), velocity: triple(&y[3..]), acceleration: rates.map_or(Triple::ZERO, |r| triple(&r[3..])) };
@@ -119,12 +161,7 @@ impl<T: Scalar> Model<'_, T> {
                 let orbit = match rates { None => FieldOrbit::new(elements, at, mu), Some(r) => FieldOrbit::with_rates(elements, std::array::from_fn(|i| r[i]), at, mu) };
                 FieldPath::Orbit(orbit.ok_or(Error::Orbit)?, frame)
             }
-        };
-        let attitude = if spin { law.attitude(tree, &path, &at, frame)? } else {
-            let turn = FieldTurn { rotation: law.rotation(tree, &path, &at, frame)?, rate: Triple::ZERO, acceleration: Triple::ZERO };
-            FieldAttitude { frame, stamped: turn.at(at) }
-        };
-        Ok(FieldState { mass_rate: rates.map_or(T::ZERO, |r| r[6]), ..FieldState::new(tree.plain(), path, attitude, mass)? })
+        })
     }
 
     /// Puts the other numbers into a state.
@@ -145,7 +182,7 @@ impl<T: Scalar> Model<'_, T> {
 
     /// The rates of the first seven numbers.
     fn rates(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<[T; MAIN], Error> {
-        let mut main = [T::ZERO; 6];
+        let mut main = match (&self.averaging, &state.path) { (Some(averaging), FieldPath::Orbit(orbit, frame)) => averaging.rates(tree, orbit, *frame)?, _ => [T::ZERO; 6] };
         let mut flow = T::ZERO;
         let mut jacobian: [[T; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| if i == j { T::ONE } else { T::ZERO }));
         if self.needs_jacobian() && let (Some(kind), Some(orbit)) = (self.variables.and_then(Variables::angle), state.orbit()) { jacobian = orbit.jacobian(kind).ok_or(Error::Orbit)?; }
@@ -193,6 +230,8 @@ pub struct Numerical<'t, 'l, T: Scalar> {
     origin: Option<(FieldEpoch<T>, Frame)>,
     /// Where the last propagation was to end.
     target: Option<FieldEpoch<T>>,
+    /// Whether the initial state has osculating elements while mean ones are integrated.
+    osculating: bool,
     /// Whether attitudes have no rate until the next slope is computed. Orekit leaves it so where it could not make a state that needs none (finding NEW-13).
     frozen: Cell<bool>,
 }
@@ -204,10 +243,12 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     /// From a state on, with equinoctial elements for an orbit. Only the central body acts until there are forces.
     pub fn new(tree: &'t FieldTree<'t, T>, method: Method, law: impl FieldLaw<T> + 'l, initial: FieldState<T>) -> Self {
         let variables = initial.orbit().map(|_| Variables::Equinoctial(Anomaly::Eccentric));
-        let model = Model { variables, forces: Vec::new(), equations: Vec::new(), mu: T::from(f64::NAN), centered: true };
-        Self { tree, common: Common::new(Arc::new(law), initial), model, method, most: None, goes_on: true, stores: false, stored: None, origin: None, target: None, frozen: Cell::new(false) }
+        let model = Model { variables, forces: Vec::new(), equations: Vec::new(), mu: T::from(f64::NAN), centered: true, averaging: None, short: false };
+        Self { tree, common: Common::new(Arc::new(law), initial), model, method, most: None, goes_on: true, stores: false, stored: None, origin: None, target: None, osculating: false, frozen: Cell::new(false) }
     }
 
+    /// From now on the elements are mean ones: whether those of the initial state are osculating, and those of the states that are told.
+    pub(super) fn average(&mut self, averaging: Rc<dyn Averaging<'l, T> + 'l>, given: bool, wanted: bool) { (self.model.averaging, self.osculating, self.model.short) = (Some(averaging), given, wanted); }
     /// Which elements are integrated; none for position and velocity without an orbit.
     pub fn set_variables(&mut self, variables: Option<Variables>) { self.model.variables = variables; }
     /// The attraction of the central body from now on, also in the orbits. Its derivatives count only if the central body does not attract by itself.
@@ -259,7 +300,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         let names = self.names();
         let kept = self.common.first()?.extra.iter().filter(|(name, _)| !self.common.is_computed(name) && !names.contains(name)).map(|(name, thing)| (name.clone(), thing.clone())).collect();
         let formula = Integrated {
-            model: self.model.clone(), steps: Steps { steps: steps.clone(), forward: *forward, index: Cell::new(steps.len() - 1) }, frame: *frame, reference: *reference, start,
+            model: Model { averaging: self.model.averaging.as_ref().map(|a| a.kept()), ..self.model.clone() }, steps: Steps { steps: steps.clone(), forward: *forward, index: Cell::new(steps.len() - 1) }, frame: *frame, reference: *reference, start,
             span: if to.value() < from.value() { [end, start] } else { [start, end] }, law: self.common.law.clone(), spin: !self.frozen.get(), kept,
         };
         // only what is computed is used of this state
@@ -301,7 +342,14 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         self.origin = Some((reference, initial.frame()));
         if self.model.mu.value().is_nan() && let Some(orbit) = initial.orbit() { let mu = orbit.mu; self.model.set_mu(mu); }
         if initial.mass.value() <= 0.0 { return Err(Error::Mass(initial.mass.value())); }
-        let y = self.model.numbers(&initial, false)?;
+        let y = match &self.model.averaging {
+            None => self.model.numbers(&initial, false)?,
+            Some(averaging) => {
+                let mean = if self.osculating { averaging.mean_of(self.tree, &initial)? } else { initial.clone() };
+                averaging.begin(self.tree, &mean, self.model.short)?;
+                self.model.numbers(&mean, false)?
+            }
+        };
         let end = target.since(&reference);
         let state = {
             let model = &self.model;
@@ -314,7 +362,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
             let at = if target.since(&reference).value() == last.t.value() { *target } else { reference.shifted_by(last.t) };
             flight.whole(at, &last)?
         };
-        if self.goes_on { self.reset(&state)?; }
+        if self.goes_on { self.reset(&state)?; self.osculating = self.model.short; }
         Ok(state)
     }
 }
@@ -345,15 +393,16 @@ impl<T: Scalar> Flight<'_, '_, '_, '_, T> {
     fn watched(&self) -> usize { self.watch.as_ref().map_or(0, Watch::count) }
 
     /// The state without data, for slopes and for detectors.
-    fn bare(&self, spin: bool, point: (T, &[T], Option<&[T]>)) -> Result<FieldState<T>, Error> {
+    fn bare(&self, spin: bool, told: bool, point: (T, &[T], Option<&[T]>)) -> Result<FieldState<T>, Error> {
         self.frozen.set(!spin);
-        let state = self.model.state(self.tree, &*self.common.law, spin, self.frame, self.reference.shifted_by(point.0), point.1, point.2)?;
+        let (law, at) = (&*self.common.law, self.reference.shifted_by(point.0));
+        let state = if told { self.model.told(self.tree, law, spin, self.frame, at, point.1, point.2)? } else { self.model.state(self.tree, law, spin, self.frame, at, point.1, point.2)? };
         self.frozen.set(false);
         Ok(state)
     }
     /// The state with all that belongs to it.
     fn whole(&self, at: FieldEpoch<T>, point: &Point<T>) -> Result<FieldState<T>, Error> {
-        let mut state = self.model.state(self.tree, &*self.common.law, !self.frozen.get(), self.frame, at, &point.y, Some(&point.slope))?;
+        let mut state = self.model.told(self.tree, &*self.common.law, !self.frozen.get(), self.frame, at, &point.y, Some(&point.slope))?;
         self.model.more(&mut state, &point.y, Some(&point.slope));
         self.common.complete(state)
     }
@@ -372,7 +421,7 @@ impl<T: Scalar> Flight<'_, '_, '_, '_, T> {
     fn seen_by(&self, event: usize, point: &Point<T>) -> Result<FieldState<T>, Error> {
         let measure = match &*self.watch { Some(watch) if event < watch.count() => watch.measure(event), _ => &self.switches[event - self.watched()].measure };
         if measure.needs_all() { return self.here(point); }
-        self.bare(false, (point.t, &point.y, Some(&point.slope)))
+        self.bare(false, true, (point.t, &point.y, Some(&point.slope)))
     }
 }
 
@@ -392,7 +441,8 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
         let mut state = self.common.complete(first.clone())?;
         // numbers that are integrated too are those of the initial state here
         for e in &self.model.equations { state.extra.put(e.name(), self.initial.numbers(e.name())?.to_vec()); }
-        self.spin = self.model.forces.iter().any(|f| f.needs_spin());
+        // for the rates of mean elements Orekit always takes the whole attitude
+        self.spin = self.model.averaging.is_some() || self.model.forces.iter().any(|f| f.needs_spin());
         for force in &self.model.forces { force.begin(&state, &target)?; }
         if !self.model.equations.is_empty() {
             let mut state = first;
@@ -405,7 +455,7 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
 
     fn slope(&mut self, t: T, y: &[T]) -> Result<Vec<T>, Error> {
         let at = self.reference.shifted_by(t);
-        let state = self.common.complete(self.bare(self.spin, (t, y, None))?)?;
+        let state = self.common.complete(self.bare(self.spin, false, (t, y, None))?)?;
         let mut rates = self.model.rates(self.tree, &state)?.to_vec();
         if self.model.equations.is_empty() { return Ok(rates); }
         let mut state = self.model.state(self.tree, &*self.common.law, true, self.frame, at, y, Some(&rates))?;
@@ -471,7 +521,8 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
             return Ok((Action::ResetDerivatives, None));
         };
         let (action, new) = watch.occurred(event, &state, increasing)?;
-        let Some(new) = new else { return Ok((action, None)) };
+        let Some(mut new) = new else { return Ok((action, None)) };
+        if let Some(averaging) = self.model.averaging.as_ref().filter(|_| self.model.short) { new = averaging.mean_of(self.tree, &new)?; }
         self.common.changed(&new);
         Ok((action, Some((new.at().since(&self.common.start), self.model.numbers(&new, true)?))))
     }
@@ -481,6 +532,16 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
         for live in &mut self.live { live.restart(forward); }
         self.seen.fill(None);
         Ok(())
+    }
+
+    fn stepped(&mut self, step: &Stretch<T>) -> Result<(), Error> {
+        let Some(averaging) = self.model.averaging.as_ref().filter(|_| self.model.short) else { return Ok(()) };
+        let mut orbits = Vec::with_capacity(3);
+        for point in step.three() {
+            let at = self.reference.shifted_by(point.t);
+            if let FieldPath::Orbit(orbit, frame) = self.model.state(self.tree, &*self.common.law, !self.frozen.get(), self.frame, at, &point.y, Some(&point.slope))?.path { orbits.push((orbit, frame)); }
+        }
+        averaging.renew(self.tree, &orbits)
     }
 
     fn step(&mut self, part: &Stretch<T>, forward: bool, last: bool) -> Result<(), Error> {

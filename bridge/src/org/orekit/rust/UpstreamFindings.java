@@ -4952,6 +4952,26 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Osculating elements in DSST with a detector that is zero at the start. */
+    static void meanFromAnEvent() {
+        var field = Binary64Field.getInstance();
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double[] mean = {7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0};
+        for (double days : new double[] {1, -1}) {
+            var p = withJ2(mean, start);
+            p.addEventDetector(new DateDetector(start).withHandler(new org.orekit.propagation.events.handlers.ContinueOnEvent()));
+            String plain, derived;
+            try { plain = p.propagate(start.shiftedBy(days * 86400)).getOrbit().getA() + " m"; } catch (RuntimeException e) { plain = e.toString(); }
+            var there = new FieldAbsoluteDate<>(field, start);
+            var q = new org.orekit.propagation.semianalytical.dsst.FieldDSSTPropagator<>(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaFieldIntegrator<>(field, new Binary64(3600)), PropagationType.OSCULATING);
+            q.addForceModel(p.getAllForceModels().getFirst());
+            q.setInitialState(new org.orekit.propagation.FieldSpacecraftState<>(field, withJ2(mean, start).getInitialState()), PropagationType.MEAN);
+            q.addEventDetector(new org.orekit.propagation.events.FieldDateDetector<>(there).withHandler(new org.orekit.propagation.events.handlers.FieldContinueOnEvent<>()));
+            try { derived = q.propagate(there.shiftedBy(days * 86400)).getOrbit().getA() + " m"; } catch (RuntimeException e) { derived = e.toString(); }
+            System.out.println("NEW-18 semi-major axis in DSST after " + days + " days with a detector of the date of the start: " + plain + "; with derivatives " + derived);
+        }
+    }
+
     /** Coordinates and values that change at dates, with derivatives. */
     static void fieldOrbits() {
         var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
@@ -5775,6 +5795,7 @@ public final class UpstreamFindings {
         damagedFiles();
         detectors();
         jacobi();
+        meanFromAnEvent();
         System.exit(0);
     }
 }

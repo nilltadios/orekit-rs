@@ -20,7 +20,7 @@ impl Harmonics {
 }
 
 /// A field with its coefficients at the date that was asked for last.
-pub(super) struct Field<'a> { now: Cow<'a, Harmonics>, date: Option<Epoch>,
+pub(crate) struct Field<'a> { now: Cow<'a, Harmonics>, date: Option<Epoch>,
     /// Whether the file has none for that date.
     pub outside: bool }
 

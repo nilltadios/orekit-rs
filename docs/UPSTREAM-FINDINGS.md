@@ -1653,6 +1653,8 @@ propagator without derivatives does the same. In the port the central body no lo
 
 **NEW-17. `FieldTLEPropagator` keeps SGP4 or SDP4 after a new state.** `selectExtrapolator` chooses the class by the period of the first elements. `resetInitialState`, and an event that resets the state, find new elements with the model that fits the new period, but the propagator then uses them with the model of the old one. A satellite with 15.5 revolutions per day that gets a state with a semi-major axis of 20,000 km is 4,204 m away from this state at the same date; with 7,200 km it is 0.03 mm. The port copies it.
 
+**NEW-18. `FieldDSSTPropagator` with osculating elements cannot go backward from a date at which an event detector is zero.** It stops with an `OrekitException` "sample for interpolation is empty". The integrator then asks the detector half its accuracy after the start, that is before the date of the first state. For a single state, `createSlot` with derivatives makes the short-period terms valid only from its date on (F219), and those of the first step do not exist yet. `DSSTPropagator` makes them valid for all time and goes on. With J2 and a `FieldDateDetector` of the date of the start, a day backward fails and a day forward works. The port copies it.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

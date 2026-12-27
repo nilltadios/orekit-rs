@@ -131,6 +131,12 @@ impl<T: Scalar> Stretch<T> {
         };
         Rc::new(Point { t, y: combine(if early { start.y.clone() } else { end.y.clone() }, &p), slope: combine(vec![T::ZERO; start.y.len()], &q) })
     }
+    /// The states at the start, in the middle and at the end of the whole step.
+    pub fn three(&self) -> [Rc<Point<T>>; 3] {
+        let (start, end) = (self.whole.start.t, self.whole.end.t);
+        let half = (end - start) / 2.0;
+        [0.0, 1.0, 2.0].map(|i| self.at(half * i + start))
+    }
     fn part(&self, from: Rc<Point<T>>, to: Rc<Point<T>>) -> Self { Self { whole: self.whole.clone(), from, to } }
 }
 
@@ -190,6 +196,8 @@ pub trait Problem<T: Scalar> {
     fn respond(&mut self, _event: usize, _at: &Point<T>, _increasing: bool) -> Result<(Action, Option<(T, Vec<T>)>), Error> { Ok((Action::Continue, None)) }
     /// After an event from which the motion goes on in another way. The end can lie in another direction from there.
     fn restart(&mut self, _at: &Point<T>, _forward: bool) -> Result<(), Error> { Ok(()) }
+    /// A step that is accepted, before events are looked for in it.
+    fn stepped(&mut self, _step: &Stretch<T>) -> Result<(), Error> { Ok(()) }
     /// A part of a step, before the event at its end is told, or the last one.
     fn step(&mut self, _part: &Stretch<T>, _forward: bool, _last: bool) -> Result<(), Error> { Ok(()) }
 }
@@ -284,6 +292,7 @@ pub fn integrate<T: Scalar, P: Problem<T>>(problem: &mut P, method: &Method, mos
         let mut search = Search { part, problem: &mut *problem, forward, new: None, failed: None };
         let started = if begun { Ok(()) } else { events.iter_mut().enumerate().try_for_each(|(i, e)| e.begin(i, &ends[0], &mut search)) };
         begun = true;
+        if started.is_ok() { search.problem.stepped(&search.part)?; }
         let [from, end_of_step] = ends;
         let gone = started.and_then(|()| walk(&mut events, from, end_of_step, &mut search, &mut Vec::new()));
         let Search { part, new, failed, .. } = search;

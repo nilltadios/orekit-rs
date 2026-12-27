@@ -553,7 +553,7 @@ try MeanElements $m "const SLICE: i32 = 10;" "const SLICE: i32 = 11;"
 m=src/dsst/coefficients.rs
 try MeanElements $m "&list(&[&[0.0, -d], &[-d]])" "&list(&[&[0.0, -d], &[d]])"
 try MeanElements src/math/polynomial.rs "slope * x + value" "x * (slope + value / x)"
-try MeanElements src/dsst.rs "(x.q * x.q + x.p * x.p).sqrt().atan()" "((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON)).atan()"
+try MeanElements src/dsst.rs "(x.q.square() + x.p.square()).sqrt().atan()" "((x.q * x.q + x.p * x.p).sqrt() * (1.0 + f64::EPSILON)).atan()"
 m=src/tle/generation.rs
 try Tle $m "tolerance: 1.0e-10" "tolerance: 1.0e-9"
 try Tle $m "-w.y / (1.0 + w.z)" "-w.y * (1.0 / (1.0 + w.z))"
@@ -738,7 +738,7 @@ f=src/dsst.rs
 try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[i] = (0..6).fold(own[i], |s, k| s + partials.elements[i][k] * y[k]);"
 try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
 try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
-try MeanPartials $f "*gm, parameters), central(mu), self.forces.position(e, *b, moment, date))); }" "*gm, parameters), T::constant(mu), self.forces.position(e, *b, moment, date))); }"
+try MeanPartials $f "*gm, parameters), central(mu), self.forces.position(e, *b, moment, date).into())); }" "*gm, parameters), T::constant(mu), self.forces.position(e, *b, moment, date).into())); }"
 try MeanPartials $f "&mean.derivatives(kind, wanted[*i], y)" "&mean.derivatives(kind, end, y)"
 try MeanPartials $f "averaged.changing_terms(date, &state, parameters).partials(date, &state)" "averaged.changing_terms(date, &state, &[]).partials(date, &state)"
 try MeanPartials $f "Some(forces.mu), start, state);" "None, start, state);"
@@ -796,8 +796,8 @@ try MeanForces $m "*cs = cs.map(|x| f * x);" ""
 try GravityFile $m "find(|w| w.0 == of)" "find(|w| w.0[1] == of[1])"
 try GravityFile $m "find(|x| x.0 == reference)" "find(|_| true)"
 try MeanForces src/dsst.rs "f.at(date, |m| m == 0)" "f.at(Epoch::J2000, |m| m == 0)"
-try MeanForces src/dsst/tesseral.rs "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
-        let place = Place::new(self.field.at(date, |m| m > 0)" "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
+try MeanForces src/dsst/tesseral.rs "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, axes: [Triple<T>; 3]) -> [T; 6] {
+        let place = Place::new(self.field.at(date, |m| m > 0)" "rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, axes: [Triple<T>; 3]) -> [T; 6] {
         let place = Place::new(self.field.at(date, |m| m > 1)"
 m=src/crd.rs
 try Crd $m "Value::Whole((f.whole(i)? == 1) as i32)" "Value::Whole(f.whole(i)?)"
@@ -4693,7 +4693,7 @@ CASES="400 position"
 m=src/events/live.rs
 try Event $m "if (delta - offset) * self.sign >= 0.0 { (-period, 0.0) } else { (0.0, period) }" "if (delta - offset) * self.sign >= 0.0 { (0.0, period) } else { (-period, 0.0) }"
 CASES="600 one,enabled"
-try Event $m "if self.changes.len() > 100 {" "if self.changes.len() > 2 {"
+try Event $m "if self.changes.len() > PLACES {" "if self.changes.len() > 2 {"
 CASES=100
 m=src/math/levenberg_marquardt.rs
 try Conversion $m "sum.abs() / (triangle.norms[pj] * current_cost)" "sum.abs() / triangle.norms[pj]"
@@ -4726,7 +4726,7 @@ try Event $m "Same if up && g <= 0.0 => Positive" "Same if up && g <= 0.0 => Neg
 try Event $m "Positive if up && g >= 0.0 => Opposite" "Positive if up && g >= 0.0 => Same"
 try Event $m "Unset if g < 0.0 => if !increasing { if forward { Same } else { Negative } }" "Unset if g < 0.0 => if !increasing { if forward { Negative } else { Negative } }"
 CASES=
-try NumericalEvent $m "(history.latest, *before) = (None, f64::NAN);" "history.latest = None;"
+try NumericalEvent $m "history.restart(); *before = f64::NAN;" "history.restart();"
 CASES=NRLMSISE
 m=src/atmosphere/msis.rs
 try Atmosphere $m "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-MIN_TEMP.min(gamma * s3.integral(x)));" "d *= (tn3[0] / (1.0 / s3.at(x))) * exp(-(gamma * s3.integral(x)));"
@@ -6742,7 +6742,7 @@ try OtherFrames src/dsst.rs "drag: Some(drag), seen: forces.seen," "drag: Some(d
 try OtherFrames src/dsst/surface.rs "|seen| seen.body(Body::Sun, at.date)))" "|_| ephemeris.position(Body::Sun, Moment::new(at.date))))"
 try OtherFrames src/dsst.rs "seen.body(Body::Sun, date) == Vector3::ZERO" "false"
 try OtherFrames src/dsst/osculating.rs "forces.position(e, *b, moment, date)" "e.position(*b, moment)"
-try OtherFrames src/dsst/osculating.rs "let pole = forces.turning().to_inertial(date).apply(Vector3::PLUS_K);" "let pole = Vector3::PLUS_K;"
+try OtherFrames src/dsst/osculating.rs "let pole = forces.turning().axes(date)[2];" "let pole = crate::math::gradient::Triple::fixed(crate::math::Vector3::PLUS_K);"
 CASES="240 0 matrices"
 try OtherFrames src/propagation/partials/air.rs "down.rotation.apply(e), Vector3::ZERO" "{ let _ = down; e }, Vector3::ZERO"
 try OtherFrames src/propagation/partials/forces.rs "Spin { rotation: ground.down().rotation, ..Spin::IDENTITY }" "Spin { rotation: spin.rotation, ..Spin::IDENTITY }"
@@ -6782,9 +6782,9 @@ try FieldSpacecraftState $m "const DEFAULT_MASS: f64 = 1000.0;" "const DEFAULT_M
 CASES="400 interpolation"
 try FieldSpacecraftState $m "if (**a).type_id() == (**b).type_id() => {}" "if (**a).type_id() != (**b).type_id() => {}"
 m=src/propagation/field/interpolation.rs
-try FieldSpacecraftState $m "1 => self.rules.points," "0 => self.rules.points,"
+try FieldSpacecraftState $m "if self.parts().count() == 1" "if self.parts().count() == 0"
 try FieldSpacecraftState $m ".max().unwrap_or(0)" ".min().unwrap_or(0)"
-try FieldSpacecraftState $m "Interpolation { points, ..self.rules }" "Interpolation { points, threshold: 1e-3 }"
+try FieldSpacecraftState $m "Interpolation { points: self.points(), ..self.rules }" "Interpolation { points: self.points(), threshold: 1e-3 }"
 try FieldSpacecraftState $m "None => T::from(DEFAULT_MASS)" "None => T::from(DEFAULT_MASS + 1.0)"
 try FieldSpacecraftState $m "s.at().is_after(at)" "!s.at().is_before(at)"
 try FieldSpacecraftState $m ".min_by(|a, b| a.at().compare(&b.at()))" ".next()"
@@ -6815,7 +6815,7 @@ try FieldPropagator $m "spans.change_after(at, thing.clone(), false);" ""
 m=src/propagation/field/state.rs
 try FieldPropagator $m "self.0.retain(|n| n.0 != name);" ""
 m=src/propagation/field/formula.rs
-try FieldPropagator $m "        self.initial()?;" ""
+try FieldPropagator $m "if F::ASKS_FORMER { self.initial()?; }" ""
 try FieldPropagator $m "let forward = !target.is_before(&start);" "let forward = target.is_after(&start);"
 try FieldPropagator $m "if let Some(watch) = &mut watch { watch.begin(&from, target)?; }" ""
 try FieldPropagator $m "let gone = if begun { Ok(()) }" "let gone = if false { Ok(()) }"
@@ -6848,7 +6848,7 @@ try FieldPropagator $m "|| how.most() > states.len()" ""
 try FieldPropagator $m "FieldPath::Free(_) => Err(Error::Path)" "path => Ok(path)"
 m=src/propagation/field/events.rs
 try FieldPropagator $m "Answer::Restart => (Action::ResetDerivatives, None)" "Answer::Restart => (Action::Continue, None)"
-try FieldPropagator $m "d.max_calls, action: Action::Continue }, d.threshold))" "d.max_calls, action: Action::Continue }, T::from(d.threshold.value())))"
+try FieldPropagator $m "(d.rules(), d.threshold))" "(d.rules(), T::from(d.threshold.value())))"
 # their detectors
 CASES="104 values"
 m=src/propagation/field/measures.rs
@@ -6927,18 +6927,18 @@ try FieldNumericalPropagator $m "let room = if event { self.equations.len() } el
 try FieldNumericalPropagator $m "let many = if event { e.count() } else { more.len() };" "let many = e.count();"
 try FieldNumericalPropagator $m "Some(r) => FieldOrbit::with_rates(elements, std::array::from_fn(|i| r[i]), at, mu)" "Some(_) => FieldOrbit::new(elements, at, mu)"
 try FieldNumericalPropagator $m "acceleration: rates.map_or(Triple::ZERO, |r| triple(&r[3..]))" "acceleration: Triple::ZERO"
-try FieldNumericalPropagator $m "mass_rate: rates.map_or(T::ZERO, |r| r[6])" "mass_rate: T::ZERO"
+try FieldNumericalPropagator $m "mass_rate: flow" "mass_rate: T::ZERO"
 try FieldNumericalPropagator $m "if q.value() > 0.0 { return Err(Error::Flow(q.value())); }" ""
 try FieldNumericalPropagator $m "if mass.value() <= 0.0 { return Err(Error::Mass(mass.value())); }" ""
 try FieldNumericalPropagator $m "if self.centered && self.mu.value() > 0.0 {" "if self.centered {"
 try FieldNumericalPropagator $m "self.model.mu = state.orbit().ok_or(Error::Path)?.mu;" "if let Some(o) = state.orbit() { self.model.mu = o.mu; }"
-try FieldNumericalPropagator $m "if self.goes_on { self.reset(&state)?; }" "self.reset(&state)?;"
+try FieldNumericalPropagator $m "if self.goes_on { self.reset(&state)?; self.osculating = self.model.short; }" "self.reset(&state)?;"
 try FieldNumericalPropagator $m "if measure.needs_all() { return self.here(point); }" "if true { return self.here(point); }"
 try FieldNumericalPropagator $m "if let Some((t, g)) = self.seen[event] && t == at.t.value() { return Ok(g); }" ""
 try FieldNumericalPropagator $m "        self.seen.fill(None);" ""
 try FieldNumericalPropagator $m "if passed >= waiting.len() { break; }" "break;"
 try FieldNumericalPropagator $m "for (rate, more) in rates.iter_mut().zip(main.into_iter().flatten()) { *rate = *rate + more; }" ""
-try FieldNumericalPropagator $m "self.spin = self.model.forces.iter().any(|f| f.needs_spin());" ""
+try FieldNumericalPropagator $m "|| self.model.forces.iter().any(|f| f.needs_spin());" ";"
 try FieldNumericalPropagator $m "if last { steps.last(&leg) } else { steps.step(&leg) }" "steps.step(&leg)"
 try FieldNumericalPropagator $m "let at = if target.since(&reference).value() == last.t.value() { *target }" "let at = if false { *target }"
 try FieldNumericalPropagator $m "let end = if target.since(reference).value() == to.value() { *target }" "let end = if false { *target }"
@@ -7111,5 +7111,46 @@ try FieldCovarianceFrames $m "shifted_by(known(dt.part()))" "shifted_by(FieldGra
 try FieldCovarianceFrames $m "shift: known(orbit.at.shift.part())" "shift: FieldGradient::from(0.0)"
 try FieldCovarianceFrames $m "if let Some(kind) = variables.angle() { values[5] = orbit.angle(kind)?; }" ""
 unset CASES
+
+# Mean elements with derivatives
+CASES=20
+m=src/propagation/field/dsst.rs
+try FieldDsstPropagator $m "if let Some(k) = self.dates.iter().position(|d| *d == at) { self.terms[k] = terms; return; }" ""
+try FieldDsstPropagator $m "self.dates.partition_point(|d| d.is_before_or_equal_to(&at))" "self.dates.len()"
+try FieldDsstPropagator $m "e, ..Auxiliary::new([a, k, h, q, p, longitude])" "..Auxiliary::new([a, k, h, q, p, longitude])"
+try FieldDsstPropagator $m "body.unwrap_or(frame), frame, at, false)?;" "frame, frame, at, false)?;"
+try FieldDsstPropagator $m "MeanForce::Body(..) if self.work.is_some() => None," ""
+try FieldDsstPropagator $m "axes(tree, body.unwrap_or(frame), frame, at, false)?[2])" "axes(tree, frame, frame, at, false)?[2])"
+try FieldDsstPropagator $m "j2_squared(x, own, field" "j2_squared(x, mu, field"
+try FieldDsstPropagator $m "t.rates(x, T::from(*gm), T::from(mu)," "t.rates(x, T::from(*gm), T::from(own),"
+try FieldDsstPropagator $m "slot.angle = Angle::True(2);" "slot.angle = Angle::Eccentric;"
+try FieldDsstPropagator $m "if first.at.is_before_or_equal_to(&last.at) {" "if true {"
+try FieldDsstPropagator $m "d.since(&at)).collect();" "T::from(d.since(&at).value())).collect();"
+try FieldDsstPropagator $m "let now = t.angles();" "let now = old.clone();"
+try FieldDsstPropagator $m "let theta = turn(&auxiliary(orbit)?, axes(tree, *body, frame, &at, false)?);" "let theta = T::from(turn(&auxiliary(orbit)?, axes(tree, *body, frame, &at, false)?).value());"
+try FieldDsstPropagator $m "if short { self.renew_all(tree, &[(orbit.clone(), frame)])?; }" ""
+try FieldDsstPropagator $m "SEARCH.tolerance, SEARCH.limit" "1.0e-9, SEARCH.limit"
+try FieldDsstPropagator $m "self.renew_all(tree, &[(mean.clone(), frame)])?;" "self.renew_all(tree, &[(orbit.clone(), frame)])?;"
+try FieldDsstPropagator $m "used: self.used.clone(), mu: self.mu" "used: RefCell::default(), mu: self.mu"
+try FieldDsstPropagator $m "[self.mu, orbit.mu.value()]" "[orbit.mu.value(), self.mu]"
+try FieldDsstPropagator $m "self.add(tree, &self.used.borrow(), orbit, frame, y)" "{ let now: Vec<_> = self.forces.iter().map(|f| f.borrow().terms.clone()).collect(); self.add(tree, &now, orbit, frame, y) }"
+try FieldDsstPropagator $m "new.set_attraction(T::from(mu));" ""
+m=src/propagation/field/numerical.rs
+try FieldDsstPropagator $m "{ self.reset(&state)?; self.osculating = self.model.short; }" "{ self.reset(&state)?; }"
+try FieldDsstPropagator $m "{ new = averaging.mean_of(self.tree, &new)?; }" "{ let _ = averaging; new.mass_rate = T::ZERO; }"
+try FieldDsstPropagator $m "averaging.renew(self.tree, &orbits)" "averaging.renew(self.tree, &orbits[2..])"
+try FieldDsstPropagator $m "self.model.told(self.tree, &*self.common.law, !self.frozen.get()" "self.model.state(self.tree, &*self.common.law, !self.frozen.get()"
+try FieldDsstPropagator $m "self.bare(false, true, (point.t" "self.bare(false, false, (point.t"
+try FieldDsstPropagator src/propagation/field/ode.rs "[0.0, 1.0, 2.0].map(|i| self.at(half * i + start))" "[start, start + half, end].map(|t| self.at(t))"
+try FieldDsstPropagator src/propagation/field/integrated.rs "self.model.told(tree, &*self.law" "self.model.state(tree, &*self.law"
+try FieldDsstPropagator src/propagation/field/dsst.rs "let xy = |v: Vector3| if for_rates {" "let xy = |v: Vector3| if !for_rates {"
+try FieldDsstPropagator src/propagation/field/dsst.rs "let mean = mean.convert(orbit.variables).ok_or(Error::Orbit)?;" ""
+try FieldDsstPropagator src/propagation/field/numerical.rs "rates.filter(|_| self.averaging.is_none()).map_or(" "rates.map_or("
+try FieldDsstPropagator src/propagation/field/ode.rs "let started = if begun { Ok(()) }" "if !begun { search.problem.stepped(&search.part)?; } let started = if begun { Ok(()) }"
+try FieldDsstPropagator src/dsst.rs "/ (a2.square() * eta);" "/ (a2 * a2 * eta);"
+CASES="20 seed=9"
+try FieldDsstPropagator src/propagation/field/dsst.rs "orbit.get(Longitude(Anomaly::Eccentric)).ok_or(Error::Orbit)?;" ""
+CASES="20 seed=7"
+try FieldDsstPropagator src/propagation/field/numerical.rs "self.model.averaging.is_some() || self.model.forces" "self.model.forces"
 unset CASES
 exit $missed

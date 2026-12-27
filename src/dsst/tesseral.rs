@@ -7,7 +7,6 @@ use super::{hansen, Auxiliary, Context, Harmonics};
 use crate::math::fast::scalb;
 use crate::math::gradient::Triple;
 use crate::math::polynomial::Polynomial;
-use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -33,7 +32,7 @@ struct Tables { v: Vec<Vec<f64>>, jacobi: HashMap<[i32; 3], Polynomial>, ratios:
 struct Place<'a, T> { x: &'a Auxiliary<T>, c: Context<T>, radii: Vec<T>, powers: [Powers<T>; 2] }
 
 impl<'a, T: Term> Place<'a, T> {
-    fn new(field: &Harmonics, x: &'a Auxiliary<T>, mu: T, pole: Vector3) -> Self {
+    fn new(field: &Harmonics, x: &'a Auxiliary<T>, mu: T, pole: Triple<T>) -> Self {
         let c = Context::new(x, mu, field.radius, pole);
         Self { x, c, radii: ratios(c.r_a, field.degree), powers: [Powers::new(x.k, x.h, 2 * field.degree + 13), Powers::new(c.alpha, c.beta, 2 * field.degree + 1)] }
     }
@@ -55,9 +54,8 @@ impl<'a, T: Term> Place<'a, T> {
     }
 }
 
-/// Angle between the Earth and the equinoctial frame.
-pub(super) fn turn<T: Term>(x: &Auxiliary<T>, to_inertial: Rotation) -> T {
-    let [xb, yb] = [Vector3::PLUS_I, Vector3::PLUS_J].map(|v| Triple::from(to_inertial.apply(v)));
+/// Angle between the Earth, whose axes are given in the frame of the orbit, and the equinoctial frame.
+pub(crate) fn turn<T: Term>(x: &Auxiliary<T>, [xb, yb, _]: [Triple<T>; 3]) -> T {
     (-x.f.dot(yb) + x.g.dot(xb)).atan2(x.f.dot(xb) + x.g.dot(yb))
 }
 
@@ -106,10 +104,10 @@ impl<'a> Tesseral<'a> {
         Some(sums)
     }
 
-    /// `to_inertial` leads from the Earth-fixed frame to that of the orbit.
-    pub(crate) fn rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, to_inertial: Rotation) -> [T; 6] {
-        let place = Place::new(self.field.at(date, |m| m > 0), x, mu, to_inertial.apply(Vector3::PLUS_K));
-        let theta = turn(x, to_inertial);
+    /// `axes` are those of the Earth in the frame of the orbit.
+    pub(crate) fn rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, axes: [Triple<T>; 3]) -> [T; 6] {
+        let place = Place::new(self.field.at(date, |m| m > 0), x, mu, axes[2]);
+        let theta = turn(x, axes);
         let ratio = period(x, mu) / (TAU / self.rate);
         let mut u = [T::ZERO; 7];
         for i in 0..self.resonances.len() {
@@ -131,7 +129,7 @@ impl<'a> Tesseral<'a> {
     }
 
     /// Factors of the cosine and the sine of these angles, one after the other.
-    pub(crate) fn short_period<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, pole: Vector3) -> Vec<[T; 6]> {
+    pub(crate) fn short_period<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, pole: Triple<T>) -> Vec<[T; 6]> {
         let place = Place::new(self.field.at(date, |m| m > 0), x, mu, pole);
         let n = x.mean_motion(mu);
         let slower = n * 1.5 / x.a;

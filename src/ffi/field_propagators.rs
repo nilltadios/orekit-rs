@@ -1,13 +1,18 @@
 //! Propagators with derivatives, for the Java side. A case is a satellite with what goes along and a list of things to do with it. All that anyone sees of it goes into a row of numbers.
+use super::dsst::Field;
 use super::field_frames::epoch;
 use super::field_spacecraft::{describe, read, CHOICES, GIVEN, STATE};
 use super::field_tree::field_tree;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
+use crate::bodies::{Body, Center, Ephemeris};
+use crate::dsst::term::Term;
+use crate::dsst::Kind;
 use crate::gnss::{Calendar, GnssDate, System};
 use crate::coordinates::{FieldPlace, Triple};
 use crate::frames::{FieldTree, Frame};
 use crate::lof::Lof;
+use crate::math::plain::Plain;
 use crate::math::scalar::Scalar;
 use crate::math::field_rotation::FieldRotation;
 use crate::math::{Rotation, Vector3};
@@ -18,8 +23,8 @@ use crate::tle::FieldTle;
 use crate::forces::{Segment, Spans, Thrust};
 use crate::propagation::{Cost, Variables};
 use crate::propagation::field::{
-    AlongFrame, AlongPath, Along, Analytical, Answer, Between, BrouwerLyddane, Control, Detector, EcksteinHechler, Elements, Engine, Equations, Error, Event, EventHandler, Events, Every, Extra, FieldBroadcast, FieldEleven, FieldAttitude, FieldLaw, FieldPath, FieldState,
-    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Navigation, Kepler, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
+    AlongFrame, AlongPath, Along, Analytical, Answer, Between, BrouwerLyddane, Celestial, Control, Detector, EcksteinHechler, Elements, Engine, Equations, Error, Event, EventHandler, Events, Every, Extra, FieldBroadcast, FieldEleven, FieldAttitude, FieldLaw, FieldPath, FieldState,
+    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Navigation, Kepler, MeanForce, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
 };
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use std::cell::{Cell, RefCell};
@@ -36,6 +41,7 @@ pub struct Case {
     /// The last two have radius, attraction and zonal terms of the field in `numeric.absolute`, M2 in the first of `numeric.steps`, and mean elements if `numeric.set` is 1.
     /// 7 for SGP4 and SDP4 with the first state as mean elements, B* in place of the attraction, and TEME as frame.
     /// 8 for Intelsat's elements at the date of the first state, made of other numbers here, with an inertial frame and an Earth-fixed one in place of `points`.
+    /// 10 for the integration of mean elements: whether the initial ones are osculating in place of the kind of elements, and whether those that are told are in place of their angle.
     /// 9 for a navigation satellite with the same frames: the system in place of the kind of elements, and 1 in place of their angle if it starts from the first state, not from the elements of that.
     model: i32,
     /// How many points are interpolated, and the frame in which.
@@ -55,7 +61,12 @@ pub struct Case {
     /// What to do: which handlers of steps go along, which detectors, a frame, and which law, provider or state.
     task: *const [i32; 5], task_dates: *const [[i64; 2]; 2],
     numeric: Numeric,
+    averaged: Averaged,
 }
+
+/// What an integration of mean elements needs beside that: the harmonics, the rate at which the body turns, and the frames in which the ephemeris gives the Sun and the Moon.
+#[repr(C)]
+struct Averaged { field: *const Field, rate: f64, bodies: [i32; 2] }
 
 /// What an integration needs.
 #[repr(C)]
@@ -310,7 +321,7 @@ fn function<'d, T: Row>(what: i32, c: T, from: Epoch, asked: &'d Cell<usize>) ->
 }
 
 #[allow(clippy::too_many_lines)]
-fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Vec<T> {
+fn follow<T: Row + Term>(tree: &FieldTree<'_, T>, growing: &Growing, ephemeris: &'static Ephemeris, case: &Case) -> Vec<T> {
     let some = |n: i32| n as usize;
     let log = Log { rows: RefCell::default(), growing, from: epoch(case.from), in_order: !matches!(case.model, 2 | 3) };
     // the numbers: states, the attraction and the mass, one for each provider, two for each detector, three for each task, one for each force and equation
@@ -342,6 +353,7 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
     let forces: Vec<Shove<T>> = kinds.iter().zip(spans).map(|(&what, d)| Shove { what, c: last.next(), from: log.from, span: d.map(epoch) }).collect();
     let equations: Vec<_> = unsafe { slice::from_raw_parts(n.equation, some(n.equations)) }.iter().map(|&[name, count, waits, pushes]| (NAMES[some(name)], some(count), waits, pushes == 1, last.next())).collect();
 
+    let harmonics = unsafe { case.averaged.field.as_ref().map(|f| f.harmonics()) };
     let made = (|| {
         let first = states[0].clone().ok_or(Error::Orbit)?;
         Ok::<_, Error>(match (case.model, first.path) {
@@ -383,17 +395,36 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
                 }
             }
             (0 | 1 | 5..=7, _) => return Err(Error::Path),
-            (4, _) => {
+            (4 | 10, _) => {
                 let [min, max, first, fixed, most] = n.steps;
                 let method = if n.method == 8 { Method::DormandPrince853(Control { min, max, absolute: n.absolute.to_vec(), relative: n.relative.to_vec(), first: (first > 0.0).then_some(first) }) } else { Method::RungeKutta4(fixed) };
-                let mut model = Numerical::new(tree, method, laws[0].clone(), states[0].clone().ok_or(Error::Orbit)?);
+                let initial = states[0].clone().ok_or(Error::Orbit)?;
+                let mut model = if case.model == 4 {
+                    let mut model = Numerical::new(tree, method, laws[0].clone(), initial);
+                    model.set_variables(Variables::from_ids(n.set, n.angle));
+                    model
+                } else {
+                    let field = harmonics.as_ref().expect("harmonics");
+                    let body = |center, body, k: usize| MeanForce::Body(Celestial { ephemeris, center, frame: growing.frames[some(case.averaged.bodies[k])] }, ephemeris.gm(body));
+                    let acting = kinds.iter().map(|&what| {
+                        let frame = growing.frames[some(what >> 8)];
+                        match what & 255 {
+                            0 => MeanForce::Zonal(field, Some(frame)),
+                            1 => MeanForce::Zonal(field, None),
+                            2 => MeanForce::Tesseral(field, frame, case.averaged.rate),
+                            3 => MeanForce::J2Squared(field),
+                            4 => body(Center::Sun, Body::Sun, 0),
+                            _ => body(Center::Moon, Body::Moon, 1),
+                        }
+                    }).collect();
+                    Numerical::averaged(tree, method, laws[0].clone(), initial, acting, [n.set, n.angle].map(|k| if k == 1 { Kind::Osculating } else { Kind::Mean }))?
+                };
                 model.most = Some(most as u32);
-                model.set_variables(Variables::from_ids(n.set, n.angle));
                 if n.attraction & 2 != 0 { model.without_center(); model.reset(states[0].as_ref().ok_or(Error::Orbit)?)?; }
                 if n.attraction & 1 != 0 { model.set_attraction(mu); }
                 model.goes_on = n.goes_on == 1;
                 model.stores = true;
-                for force in &forces[..some(n.first_forces)] { act(&mut model, force, &growing.frames, &laws[1]); }
+                if case.model == 4 { for force in &forces[..some(n.first_forces)] { act(&mut model, force, &growing.frames, &laws[1]); } }
                 Model::Numerical(model)
             }
             (model, _) => {
@@ -501,12 +532,14 @@ fn follow<T: Row>(tree: &FieldTree<'_, T>, growing: &Growing, case: &Case) -> Ve
 /// # Safety
 /// The arrays of the case must have as many items as it says, `out` room for `room` numbers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_field_propagator(tree: &Growing, kind: i32, case: &Case, room: usize, out: *mut f64) -> usize {
-    unsafe fn run<T: Row>(growing: &Growing, case: &Case, room: usize, out: *mut f64) -> usize {
-        let seen = follow(&field_tree::<T>(growing), growing, case);
+pub unsafe extern "C" fn orekit_rs_field_propagator(tree: &Growing, ephemeris: &'static Ephemeris, kind: i32, case: &Case, room: usize, out: *mut f64) -> usize {
+    unsafe fn run<T: Row + Term>(growing: &Growing, ephemeris: &'static Ephemeris, case: &Case, room: usize, out: *mut f64) -> usize {
+        let seen = follow(&field_tree::<T>(growing), growing, ephemeris, case);
         let out = unsafe { slice::from_raw_parts_mut(out, room * T::SIZE) };
         for (number, out) in seen.iter().zip(out.chunks_exact_mut(T::SIZE)) { number.write(out); }
         seen.len()
     }
-    unsafe { for_kind!(kind, run(tree, case, room, out)) }
+    // Orekit's averaged propagator for numbers without derivatives rounds some functions in another way than the one for doubles
+    if kind == 0 && case.model == 10 { return unsafe { run::<Plain>(tree, ephemeris, case, room, out) }; }
+    unsafe { for_kind!(kind, run(tree, ephemeris, case, room, out)) }
 }

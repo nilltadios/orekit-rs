@@ -9,7 +9,6 @@ use crate::bodies::Moment;
 use crate::math::fast::{hypot, normalize_angle};
 use crate::math::gradient::Gradient;
 use crate::math::hermite::Hermite;
-use crate::math::Vector3;
 use crate::orbits::smooth::{self, Origin};
 use crate::orbits::{Anomaly, Elements as _, Equinoctial};
 use crate::propagation::{Parameter, Variables};
@@ -46,7 +45,7 @@ impl Orbit {
 
 /// The angles that the terms of a force depend on.
 #[derive(Clone, Debug)]
-enum Angle {
+pub(crate) enum Angle {
     /// The true longitude. Before the harmonics there are terms with so many powers of its difference from the mean longitude, 0 included.
     True(usize),
     Eccentric,
@@ -56,7 +55,7 @@ enum Angle {
 
 impl Angle {
     /// Sum of the `count` terms with this angle, for the mean, eccentric and true longitude and the angle between the Earth and the equinoctial frame.
-    fn total<T: Term>(&self, [mean, eccentric, true_]: [T; 3], theta: impl FnOnce() -> T, count: usize, term: impl Fn(usize) -> [T; 6]) -> [T; 6] {
+    pub(crate) fn total<T: Term>(&self, [mean, eccentric, true_]: [T; 3], theta: impl FnOnce() -> T, count: usize, term: impl Fn(usize) -> [T; 6]) -> [T; 6] {
         let pairs = |from: usize| (from..count).step_by(2).map(|i| (term(i), term(i + 1)));
         let mut sum = [T::ZERO; 6];
         match self {
@@ -119,14 +118,14 @@ impl<'a> Averaged<'a> {
         let (forces @ Forces { mu, zonal, tesseral, bodies, .. }, &Place { x, date, parameters, .. }) = (self.forces, at);
         let known = self.central;
         let central = |own| parameter(Parameter::CentralAttraction, known.unwrap_or(own), parameters);
-        let pole = forces.turning().to_inertial(date).apply(Vector3::PLUS_K);
+        let pole = forces.turning().axes(date)[2];
         let mut terms = Vec::new();
         if let (Some(z), Some(f)) = (&mut self.zonal, zonal) { terms.push((Angle::True(2), z.short_period(date, x, central(f.mu), pole))); }
         if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { terms.push((Angle::Earth(t.angles()), t.short_period(date, x, central(f.mu), pole))); }
         if let Some((e, _)) = bodies {
             let moment = Moment::new(date);
             for (b, gm, t) in &mut self.bodies {
-                terms.push((Angle::Eccentric, t.short_period(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), forces.position(e, *b, moment, date))));
+                terms.push((Angle::Eccentric, t.short_period(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), forces.position(e, *b, moment, date).into())));
             }
         }
         terms.extend(self.surface.iter_mut().map(|s| (Angle::True(3), s.short_period(at, longitude))));
@@ -152,7 +151,7 @@ impl<'a> Averaged<'a> {
             let v = variables::<N>(state);
             let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
             let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return Partials::nothing(count, f64::NAN) };
-            let theta = turn(&Auxiliary::new(v), turning.to_inertial(date));
+            let theta = turn(&Auxiliary::new(v), turning.axes(date));
             let mut sum = Partials::nothing(count, 0.0);
             for (angle, terms) in &terms { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i])); }
             sum
@@ -166,7 +165,7 @@ impl<'a> Averaged<'a> {
         let mut all = [a, ex, ey, hx, hy, smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, Anomaly::Mean)?];
         if !self.restart(date, &[a.v, ex.v, ey.v, hx.v, hy.v, l.v, mass], true) { return None; }
         let x = Auxiliary { e, ..Auxiliary::new([a, ex, ey, hx, hy, l]) };
-        let theta = turn(&x, self.forces.turning().to_inertial(date));
+        let theta = turn(&x, self.forces.turning().axes(date));
         for (angle, terms) in self.terms(&Place { x: &x, longitude: all[5], date, mass, parameters: &[] }, true_) {
             let sum = angle.total(longitudes, || theta, terms.len(), |i| terms[i]);
             for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
@@ -250,7 +249,7 @@ impl<'a> ShortPeriods<'a> {
                 let [value] = h.at_zero();
                 value
             };
-            let sum = angle.total(longitudes, || turn(&x, self.turning.to_inertial(date)), terms[0].len(), term);
+            let sum = angle.total(longitudes, || turn(&x, self.turning.axes(date)), terms[0].len(), term);
             for (s, x) in all.iter_mut().zip(sum) { *s += x; }
         }
         all
@@ -265,7 +264,7 @@ pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Option<
 }
 
 /// When Orekit stops looking for mean elements, unless told otherwise.
-pub(super) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
+pub(crate) const SEARCH: Search = Search { tolerance: 1.0e-13, limit: 200 };
 
 /// Mean elements for osculating ones, by iteration. `None` below the Earth's surface, or if it does not converge.
 pub fn mean_elements(forces: Forces, date: Epoch, osculating: &State) -> Option<State> {
