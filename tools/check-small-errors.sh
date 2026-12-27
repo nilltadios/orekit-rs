@@ -67,7 +67,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
   [[ $test == MeanPartials && $1 =~ surface|push|roots ]] && cases="100 sunlight,drag"
   [[ $test == MeanPartials && $2 =~ of\(some\)|s\.rule ]] && cases="30 planets"
-  [[ $test == MeanPartials && $2 =~ forces.mu\),\ start ]] && cases="30 other attraction"
+  [[ $test == MeanPartials && $2 == *"joined(), start"* ]] && cases="30 other attraction"
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases="1000 tesseral 4x4"
   # these show only in one of some hundred filters
