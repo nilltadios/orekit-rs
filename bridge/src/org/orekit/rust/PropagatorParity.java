@@ -156,7 +156,8 @@ public final class PropagatorParity {
         long refused, events;
         void attempt(int number, Runnable run) {
             int before = log.all.size();
-            try { run.run(); } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
+            // an engine switched at an apside, where Orekit goes on for ever (F335): compared up to there
+            try { run.run(); } catch (EventParity.Stalled e) { stopped = true; } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 // without an initial state Orekit fails somewhere
                 if ((e instanceof NullPointerException && !stateless() || e instanceof ArrayIndexOutOfBoundsException) && !beyond(e)) throw e;
                 // what handlers saw stays
