@@ -36,8 +36,10 @@ impl<const N: usize> Varied<'_, N> {
         self.parameters.iter().position(|&p| p == parameter).map_or(Gradient::constant(value), |j| Gradient::variable(6 + j, value))
     }
     fn mass(&self) -> Gradient<N> { self.parameter(Parameter::Mass, self.at.mass) }
-    /// The same for parameter `k` of this force alone.
-    fn own(&self, k: usize, value: f64) -> Gradient<N> { self.parameter(Parameter::Own { force: self.force, k }, value) }
+    /// The same for parameter `k` of this force, or that of another force which `shared` has for it.
+    fn own(&self, shared: &[(usize, Parameter)], k: usize, value: f64) -> Gradient<N> {
+        self.parameter(shared.iter().find(|s| s.0 == k).map_or(Parameter::Own { force: self.force, k }, |s| s.1), value)
+    }
 }
 
 fn plus<const N: usize>(x: Gradient<N>, c: f64) -> Gradient<N> { x + Gradient::constant(c) }
@@ -60,6 +62,18 @@ pub(super) fn tabled(drivers: Vec<Driver>) -> Vec<Adjustable> {
 
 /// Small change of a coefficient of drag or light, or of a factor for them.
 pub(crate) const COEFFICIENT: f64 = 0.125;
+/// Small change of a thrust (N).
+pub(crate) const THRUST: f64 = 0.03125;
+/// Small change of a flow of propellant (kg/s).
+pub(crate) const FLOW: f64 = 1.0 / 4096.0;
+/// A flow of propellant changes the mass, and can only make it less.
+pub(crate) const FLOWS_OUT: [f64; 2] = [f64::NEG_INFINITY, 0.0];
+/// Small change of the gravitational coefficient of a body (m3/s2).
+pub(crate) const ATTRACTION: f64 = (1_u64 << 32) as f64;
+
+pub(crate) const CENTRAL_ATTRACTION: &str = "central attraction coefficient";
+pub(crate) const LIGHT_FACTOR: &str = "global radiation factor";
+pub(crate) const REFLECTION: &str = "reflection coefficient";
 
 const ALL: [f64; 2] = Driver::FREE;
 const POSITIVE: [f64; 2] = Driver::POSITIVE;
@@ -75,9 +89,8 @@ fn from(reference: f64, (mut a, value): (Adjustable, &mut f64)) -> (Adjustable, 
 fn craft<'a>(c: &'a mut Craft) -> Vec<(Adjustable, &'a mut f64)> {
     use Parameter::{Absorption, LightFactor, ReflectionCoefficient};
     const SHARE: [f64; 2] = [0.0, 1.0];
-    const REFLECTION: &str = "reflection coefficient";
     let (factor, surface) = match c { Craft::Sphere { factor, surface, .. } => (factor, Some(surface)), Craft::Panels { factor, .. } => (factor, None) };
-    let mut all = vec![from(1.0, dial(LightFactor, "global radiation factor", factor, COEFFICIENT, POSITIVE))];
+    let mut all = vec![from(1.0, dial(LightFactor, LIGHT_FACTOR, factor, COEFFICIENT, POSITIVE))];
     match surface {
         None => {}
         Some(Surface::Single { reflection }) => all.push(dial(ReflectionCoefficient, REFLECTION, reflection, COEFFICIENT, ALL)),
@@ -172,28 +185,51 @@ impl Force<'_> {
         for (a, place) in self.dials(number) { if a.parameter == parameter { *place = value; } }
     }
 
+    /// Gives parameter `k` of force `number` the value of a driver, and also its selection if it is kept.
+    pub(crate) fn put(&mut self, number: usize, k: usize, driver: &Driver) {
+        if let Some(table) = self.table() { table[k].driver = driver.clone(); return; }
+        if let Some((_, place)) = self.dials(number).into_iter().nth(k) { *place = driver.value(); }
+    }
+
+    /// Makes parameter `k` one that another force has too, for forces that can have the same names as others.
+    pub(crate) fn share(&mut self, k: usize, parameter: Parameter) {
+        if let Some(table) = self.table() { table[k].parameter = parameter; return; }
+        match self { Self::Engine(e) => e.shared.push((k, parameter)), Self::Solar(s) => s.shared.push((k, parameter)), _ => {} }
+    }
+
     /// The parameters that are numbers of the force, and where they are.
     fn dials(&mut self, number: usize) -> Vec<(Adjustable, &mut f64)> {
-        const THRUST: f64 = 0.03125;
-        const ATTRACTION: f64 = (1_u64 << 32) as f64;
-        // those of this force alone get their numbers at the end
+        // one of this force alone, unless another one has the same name
+        let numbered = |shared: &[(usize, Parameter)], k: usize| shared.iter().find(|s| s.0 == k).map_or(Parameter::Own { force: number, k }, |s| s.1);
         let own = Parameter::Own { force: number, k: 0 };
-        let mut all = match self {
-            Self::LenseThirring { gm } => return vec![dial(Parameter::CentralAttraction, "central attraction coefficient", gm, ATTRACTION, POSITIVE)],
-            Self::DeSitter { gm, .. } => return vec![dial(Parameter::Attraction(Body::Sun), "Sun attraction coefficient", gm, ATTRACTION, POSITIVE)],
-            Self::OnlyJ2 { .. } | Self::Falling(_) | Self::Air { .. } | Self::Empirical(_) => return Vec::new(),
-            Self::Light(l) => return craft(&mut l.craft),
-            Self::Rediffused(r) => return craft(&mut r.craft),
-            Self::Solar(s) => s.parameters_mut().into_iter().map(|v| from(0.0, dial(own, "", v, 1.0 / (1 << 22) as f64, ALL))).collect::<Vec<_>>(),
-            Self::Engine(e) => match &mut e.thrust {
-                Thrust::Basic { thrust, flow, .. } => vec![dial(own, "", thrust, THRUST, POSITIVE), dial(own, "", flow, 1.0 / 4096.0, [f64::NEG_INFINITY, 0.0])],
-                Thrust::Scaled { factors: f, .. } => [&mut f.x, &mut f.y, &mut f.z].map(|f| from(1.0, dial(own, "", f, THRUST, ALL))).into(),
-                Thrust::Spherical { thrust, alpha, delta, .. } => vec![dial(own, "", thrust, THRUST, POSITIVE), dial(own, "", alpha, 1.0, ALL), dial(own, "", delta, 1.0, [-FRAC_PI_2, FRAC_PI_2])],
-                Thrust::Profile { .. } => Vec::new(),
-            },
-        };
-        for (k, (a, _)) in all.iter_mut().enumerate() { a.parameter = Parameter::Own { force: number, k }; }
-        all
+        match self {
+            Self::LenseThirring { gm } => vec![dial(Parameter::CentralAttraction, CENTRAL_ATTRACTION, gm, ATTRACTION, POSITIVE)],
+            Self::DeSitter { gm, .. } => vec![dial(Parameter::Attraction(Body::Sun), "Sun attraction coefficient", gm, ATTRACTION, POSITIVE)],
+            Self::OnlyJ2 { .. } | Self::Falling(_) | Self::Air { .. } | Self::Empirical(_) => Vec::new(),
+            Self::Light(l) => craft(&mut l.craft),
+            Self::Rediffused(r) => craft(&mut r.craft),
+            // Orekit looks for all of them unless it is told not to
+            Self::Solar(s) => {
+                let (reference, names, shared) = (s.reference, s.names(), s.shared.clone());
+                names.zip(s.parameters_mut()).enumerate().map(|(k, (name, v))| {
+                    let (mut a, v) = from(reference, dial(numbered(&shared, k), &name, v, 1.0 / (1 << 22) as f64, ALL));
+                    a.driver.selected = true;
+                    (a, v)
+                }).collect()
+            }
+            Self::Engine(Engine { thrust, name, shared, .. }) => {
+                let called = |what: &str| name.as_ref().map_or(String::new(), |name| format!("{name}{what}"));
+                let mut all = match thrust {
+                    Thrust::Basic { thrust, flow, .. } => vec![dial(own, &called("thrust"), thrust, THRUST, POSITIVE), dial(own, &called("flow rate"), flow, FLOW, FLOWS_OUT)],
+                    Thrust::Scaled { factors: f, .. } => [("TX", &mut f.x), ("TY", &mut f.y), ("TZ", &mut f.z)].map(|(axis, f)| from(1.0, dial(own, &called(&format!("{axis} scale factor")), f, THRUST, ALL))).into(),
+                    Thrust::Spherical { thrust, alpha, delta, .. } => vec![dial(own, &called("thrust magnitude"), thrust, THRUST, POSITIVE), dial(own, &called("thrust alpha"), alpha, 1.0, ALL),
+                        dial(own, &called("thrust declination"), delta, 1.0, [-FRAC_PI_2, FRAC_PI_2])],
+                    Thrust::Profile { .. } => Vec::new(),
+                };
+                for (k, (a, _)) in all.iter_mut().enumerate() { a.parameter = numbered(shared, k); }
+                all
+            }
+        }
     }
 }
 
@@ -240,22 +276,26 @@ impl Empirical {
 }
 
 impl Engine {
+    /// Whether a parameter is one of its thrust, if it is force `number`.
+    pub(crate) fn has(&self, number: usize, p: Parameter) -> bool { matches!(p, Parameter::Own { force, .. } if force == number) || self.shared.iter().any(|s| s.1 == p) }
+
     /// How fast the mass changes while it burns.
     pub(crate) fn flow_varied<const N: usize>(&self, x: &Varied<N>) -> Gradient<N> {
         match self.thrust {
-            Thrust::Basic { flow, .. } => x.own(1, flow),
+            Thrust::Basic { flow, .. } => x.own(&self.shared, 1, flow),
             Thrust::Spherical { flow, .. } => self.vector(x).norm() * flow,
             _ => Gradient::constant(self.flow(x.at.date)),
         }
     }
 
     fn vector<const N: usize>(&self, x: &Varied<N>) -> Triple<Gradient<N>> {
+        let own = |k: usize, value: f64| x.own(&self.shared, k, value);
         match &self.thrust {
-            Thrust::Basic { unit, thrust, .. } => Triple::from(*unit).scale(x.own(0, *thrust)),
-            Thrust::Scaled { nominal: n, factors: f, .. } => Triple([x.own(0, f.x) * n.x, x.own(1, f.y) * n.y, x.own(2, f.z) * n.z]),
+            Thrust::Basic { unit, thrust, .. } => Triple::from(*unit).scale(own(0, *thrust)),
+            Thrust::Scaled { nominal: n, factors: f, .. } => Triple([own(0, f.x) * n.x, own(1, f.y) * n.y, own(2, f.z) * n.z]),
             Thrust::Spherical { thrust, alpha, delta, .. } => {
-                let ((sa, ca), (sd, cd)) = (x.own(1, *alpha).sin_cos(), x.own(2, *delta).sin_cos());
-                Triple([ca * cd, sa * cd, sd]).scale(x.own(0, *thrust))
+                let ((sa, ca), (sd, cd)) = (own(1, *alpha).sin_cos(), own(2, *delta).sin_cos());
+                Triple([ca * cd, sa * cd, sd]).scale(own(0, *thrust))
             }
             Thrust::Profile { .. } => self.thrust.at(x.at.date).into(),
         }

@@ -42,6 +42,8 @@ public final class RustPartials {
         /** Parameter {@code k} that only the less common force {@code i} of each satellite has: its place among {@code getParametersDrivers} of Orekit, where the shared ones above count too but keep their
          * numbers. If several forces of drag or empirical accelerations have a parameter of the same name, it is that of the first one; {@link RustForces#describe} gives the numbers. */
         public static Parameter of(int i, int k) { return new Parameter(1 << 30 | i << 16 | k); }
+        /** The flow of propellant of a burn. */
+        public static Parameter flow(int i) { return new Parameter((1 << 29) + i); }
         /** The start, stop, middle or duration of burn number {@code i} of each satellite: the drivers of its {@code DateBasedManeuverTriggers}. Only for {@link #runFrom}. */
         public static Parameter timing(int i, RustEvents.Limit limit) { return new Parameter((-1 << 30) + 4 * i + limit.ordinal()); }
         /** The same for the less common force {@code i} of each satellite, an engine that burns while a date is between two others. */
@@ -70,7 +72,7 @@ public final class RustPartials {
         }
     }
 
-    /** @param parameters at most 16, with columns in this order (Orekit sorts them by name) */
+    /** @param parameters at most 64, with columns in this order (Orekit sorts them by name) */
     public static Result run(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers,
         List<AbsoluteDate> dates, List<Parameter> parameters) {
         double[][] tangents = new double[jobs.size()][];

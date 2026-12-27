@@ -81,7 +81,7 @@ fn mean_pole_2003(date: Epoch) -> Option<[f64; 2]> {
 /// Changes of the gravity field up to degree and order 4.
 #[derive(Clone, Debug)]
 pub struct SolidTides {
-    pub(super) field: Gravity,
+    pub(crate) field: Gravity,
     love: Love,
     iers: Option<Iers>,
     /// The bodies that raise the tides, in the order in which Orekit adds them.

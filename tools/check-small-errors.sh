@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of the names and values of all parameters of forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text or that exact file name. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -67,7 +67,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == MeanPartials ]] && cases="100 bodies,zonal,J2,Moon,Sun,tesseral"
   [[ $test == MeanPartials && $1 =~ surface|push|roots ]] && cases="100 sunlight,drag"
   [[ $test == MeanPartials && $2 =~ of\(some\)|s\.rule ]] && cases="30 planets"
-  [[ $test == MeanPartials && $2 =~ forces.mu\),\ start ]] && cases="30 other attraction"
+  [[ $test == MeanPartials && $2 == *"joined(), start"* ]] && cases="30 other attraction"
   # a resonance that becomes another one is rare
   [[ $test == MeanPartials && $2 =~ NAN ]] && cases="1000 tesseral 4x4"
   # these show only in one of some hundred filters
@@ -439,19 +439,19 @@ m=src/estimation/filter.rs
 try Estimation $m "*x = *x * b.scale / a.scale;" "*x *= b.scale / a.scale;"
 try Estimation $m "(o - p) / s)" "(o - p) * (1.0 / s))"
 try Estimation $m "&rest, dot_in_blocks)" "&rest, dot)"
-try Estimation $m "model.steps(&self.states[k])" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0])"
+try Estimation $m "model.steps(&self.states[k], changed.forces().mu)" "model.steps(&[7e6, 0.0, 0.0, 0.0, 7e3, 0.0, 0.0], changed.forces().mu)"
 try Estimation src/propagation/ode.rs "1.0 - twice, theta * (2.0" "1.0 - theta, theta * (2.0"
 try Estimation $m "if self.is_outlier(predicted, count, None)" "if self.is_outlier(predicted, count - 1, None)"
 try Estimation src/estimation/unscented.rs "numbers.is_outlier(&last, self.count + 1, None)" "numbers.is_outlier(&predicted, self.count + 1, None)"
 try Estimation src/estimation/unscented.rs "(1.0 - alpha * alpha + beta)" "(1.0 - alpha * alpha)"
 try Estimation src/estimation/unscented.rs "s / l[j][j]" "s * (1.0 / l[j][j])"
 try Estimation src/estimation/unscented.rs "for point in &mut *others { point[i] -= *x; }" ""
-try Estimation src/estimation/unscented.rs "model.steps(&state)" "model.steps(&self.states[k])"
+try Estimation src/estimation/unscented.rs "model.steps(&state, self.places" "model.steps(&self.states[k], self.places"
 try Estimation src/estimation/smoother.rs "if let (true, Some(b)) = (left_out, &mut before) { b.point.clone_from(&self.point); }" ""
 try Estimation src/estimation/smoother.rs "(true, Some(b))" "(false, Some(b))"
 try Estimation src/estimation/filter.rs "self.in_blocks = !left_out;" "self.in_blocks = true;"
 try Estimation src/estimation/unscented.rs "                state[6] = ends[k][6];" ""
-try Estimation src/estimation.rs "const THRUST: f64 = 0.03125;" "const THRUST: f64 = 0.03;"
+try Estimation src/forces/partials/mod.rs "const THRUST: f64 = 0.03125;" "const THRUST: f64 = 0.03;"
 try Estimation src/propagation/maneuvers.rs "nominal: thrust, ..self }" "nominal: thrust, flow: self.flow * thrust / self.nominal, ..self }"
 m=src/measurements/correction/atmosphere.rs
 try Estimation $m "{ two_way: true } => Some(2.0)" "{ two_way: true } => Some(1.0)"
@@ -638,22 +638,22 @@ try MeanEstimation $m "*x = now[i] - dot(&by_elements, before);" "*x = now[i];"
 try MeanEstimation $m "std::mem::replace(columns, change.transition.parameters.clone())" "change.transition.parameters.clone()"
 try MeanEstimation $m "attraction.map_or(model.forces.mu, |k| values[k])" "model.forces.mu"
 try MeanEstimation $m "Anomaly::Mean), nominal.mu);" "Anomaly::Mean), self.model.forces.mu);"
-try MeanEstimation $m "(attraction(forces) - value) / scale" "0.0 * scale"
-try MeanEstimation $m "Forces { mu: attraction(&self.forces), ..self.forces }" "self.forces"
-try MeanEstimation src/dsst.rs "(self.forces.mu, self.central) = (value, Some(value));" "self.central = Some(value);"
+try MeanEstimation $m "map(|d| Guess::from(&d))" "map(|d| Guess { start: 0.0, ..Guess::from(&d) })"
+try MeanEstimation $m "MeanModel { forces: named.forces(), ..*self }" "MeanModel { forces: self.forces, ..*self }"
+try MeanEstimation src/dsst.rs "(self.forces.mu, self.central) = (value, [value; 2]);" "self.central = [value; 2];"
 few="40 extended: sunlight with parameters,extended: Harris-Priester drag with parameters"
 try MeanEstimation $m "change.terms.parameters.iter().map(|p| p[i])" "change.terms.parameters.iter().map(|_| 0.0)"
-try MeanEstimation $m "Parameter::LightFactor => (COEFFICIENT, 0.0)" "Parameter::LightFactor => (COEFFICIENT, f64::NEG_INFINITY)"
-try MeanEstimation $m "_ => (COEFFICIENT, f64::NEG_INFINITY)" "_ => (COEFFICIENT, 0.0)"
+try MeanEstimation src/dsst/named.rs "factor(LIGHT_FACTOR, light.factor)" "coefficient(LIGHT_FACTOR, 1.0, light.factor)"
+try MeanEstimation src/dsst/named.rs "Driver::of(name, reference, COEFFICIENT, Driver::FREE)" "Driver::of(name, reference, COEFFICIENT, Driver::POSITIVE)"
 try MeanEstimation src/dsst.rs "self.set(then);" ""
-try MeanEstimation src/dsst/surface.rs "drag.coefficient = factor * coefficient;" "drag.coefficient = coefficient;"
-try MeanEstimation src/dsst/surface.rs "(factor * area, coefficient)" "(area, factor * coefficient)"
+try MeanEstimation src/dsst/surface.rs "(drag.factor, drag.coefficient) = (factor, coefficient);" "(drag.factor, drag.coefficient) = (1.0, coefficient);"
+try MeanEstimation src/dsst/surface.rs "(light.factor, light.reflection) = (factor, coefficient);" "(light.factor, light.reflection) = (1.0, factor * coefficient);"
 few="100 extended: all 6x6 with parameters"
-try MeanEstimation $m "Parameter::Attraction(_) => (4294967296.0, 0.0)" "Parameter::Attraction(_) => (4294967296.0, f64::NEG_INFINITY)"
+try MeanEstimation src/dsst/named.rs "Driver::of(name, reference, ATTRACTION, Driver::POSITIVE)" "Driver::of(name, reference, ATTRACTION, Driver::FREE)"
 try MeanEstimation src/dsst.rs "if parameter == Parameter::Attraction(*body) { *gm = value; }" "let _ = (&body, &gm);"
 try MeanEstimation src/dsst/surface.rs "(Parameter::CentralAttraction, _) => self.force.mu = value," "(Parameter::CentralAttraction, _) => (),"
 few="30 extended: all 4x4 of other attraction with parameters"
-try MeanEstimation src/dsst.rs "starting(Averaged::with(forces, Some(forces.mu), date, state)" "starting(Averaged::with(forces, None, date, state)"
+try MeanEstimation src/dsst.rs "starting(Averaged::with(forces.joined(), date, state)" "starting(Averaged::with(forces, date, state)"
 few="10 sunlight with parameters"
 few="30 extended: all 6x6"
 try MeanEstimation $m "if elements[0] < 0.0 { elements[0] = 0.0; }" ""
@@ -705,9 +705,9 @@ try MeanBatch src/dsst/osculating.rs "if dates.last() == Some(date)" "if false"
 few="40 zonal 6 in equal steps"
 try MeanBatch src/dsst/follow.rs "start = if done.t == span { end } else { start.shifted(done.t) };" "start = end;"
 few="30 all 4x4 of other attraction with parameters"
-try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)" "Averaged::with(Forces { mu, ..forces }, None, start, &state)"
+try MeanBatch $m "named.join();" ""
 few="60 zonal 6 of other attraction,zonal 6 of other attraction with parameters,Moon with parameters"
-try MeanBatch $m "Averaged::with(Forces { mu, ..forces }, Some(mu), start, &state)" "Averaged::with(forces, Some(mu), start, &state)"
+try MeanBatch $m "Averaged::with(self.forces, start, &state)" "Averaged::with(Forces { mu: self.orbits.forces.mu, ..self.forces }, start, &state)"
 try MeanBatch $m "scales(state, forces.mu, *scale)" "scales(state, attraction(forces), *scale)"
 try MeanBatch $m "averaged.set(p, value);" ""
 few=
@@ -715,8 +715,8 @@ f=src/dsst.rs
 try MeanPartials $f "|| q2 + p2 + one)" "|| one + q2 + p2)"
 try MeanPartials $f "|| (x.a / radius).inverse())" "|| T::constant(radius) / x.a)"
 try MeanPartials $f "x.a.abs() * (r2 * r2) * 0.75" "x.a.abs() * (r2 * r2 * 0.75)"
-try MeanPartials $f "add(newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));" ""
-try MeanPartials $f "add(newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));" "add(newtonian(&x, Gradient::constant(self.forces.mu)));"
+try MeanPartials $f "add(Source::Earth, newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));" ""
+try MeanPartials $f "add(Source::Earth, newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));" "add(Source::Earth, newtonian(&x, Gradient::constant(self.forces.mu)));"
 f=src/dsst/zonal.rs
 try MeanPartials $f "|| last + by_a + by_e)" "|| by_a + by_e + last)"
 try MeanPartials $f "|| e * chi3 * slope * g)" "|| e * chi3 * g * slope)"
@@ -736,10 +736,10 @@ f=src/dsst.rs
 try MeanPartials $f "slope[i] = dot(&partials.elements[i], y) + own[i];" "slope[i] = (0..6).fold(own[i], |s, k| s + partials.elements[i][k] * y[k]);"
 try MeanPartials $f "for some in groups { all.parameters.extend(of(some).parameters); }" "for some in groups { all.parameters.extend(of(&parameters[..some.len()]).parameters); }"
 try MeanPartials $f "for (s, &rule) in self.surface.iter_mut().zip(&rules) { s.rule = rule; }" ""
-try MeanPartials $f "*gm, parameters), central(mu), self.forces.position(e, *b, moment, date))); }" "*gm, parameters), T::constant(mu), self.forces.position(e, *b, moment, date))); }"
+try MeanPartials $f "*gm, parameters), central(*mu), self.forces.position(e, *b, moment, date))); }" "*gm, parameters), T::constant(*mu), self.forces.position(e, *b, moment, date))); }"
 try MeanPartials $f "&mean.derivatives(kind, wanted[*i], y)" "&mean.derivatives(kind, end, y)"
 try MeanPartials $f "averaged.changing_terms(date, &state, parameters).partials(date, &state)" "averaged.changing_terms(date, &state, &[]).partials(date, &state)"
-try MeanPartials $f "Some(forces.mu), start, state);" "None, start, state);"
+try MeanPartials $f "Averaged::with(forces.joined(), start, state);" "Averaged::with(forces, start, state);"
 f=src/dsst/surface.rs
 try MeanPartials $f "|| one - (beta2 + m2 * (h2 + one)))" "|| one - beta2 - m2 * (h2 + one))"
 try MeanPartials $f "|| (x.a * x.b / light.radius).inverse())" "|| T::constant(light.radius) / (x.a * x.b))"
@@ -965,8 +965,8 @@ try ForcePartials $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen + x.wit
 try ForcePartials $m "Triple::<Gradient<3>>::variables(0, x.at.p).0" "Triple::<Gradient<3>>::variables(0, x.at.p + Vector3::PLUS_I.scale(1.0e-9)).0"
 try ForcePartials src/propagation/partials/air.rs "Gradient { v: rho.v, d: from_fn(|i| if i < 3 { rho.d[i] } else { 0.0 }) }" "Gradient { v: rho.v, d: from_fn(|i| if i < 2 { rho.d[i] } else { 0.0 }) }"
 try ForceEstimation src/propagation/partials/mod.rs "variation.partials.with_mass = true;" ""
-try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(1, flow)" "Thrust::Basic { flow, .. } => x.own(0, flow)"
-try ForceEstimation src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow" "{ let _ = p; self.flow"
+try ForceEstimation $m "Thrust::Basic { flow, .. } => x.own(&self.shared, 1, flow)" "Thrust::Basic { flow, .. } => x.own(&self.shared, 0, flow)"
+try ForceEstimation src/propagation/partials/forces.rs "if e.has(force, *p) { self.flow" "{ let _ = p; self.flow"
 try ForceEstimation $m "self.vector(x).norm() * flow" "Gradient::constant(self.flow(x.at.date) * flow.signum().abs())"
 m=src/forces/partials/craft.rs
 try ForceEstimation $m "/ x.mass())" "/ Gradient::constant(x.at.mass))"
@@ -1504,8 +1504,8 @@ try FreePartials src/bodies/frames.rs "Transform { translation: -p, velocity: -v
         between(BodyFrame { center: center.parent()" "Transform { translation: -p, ..Transform::IDENTITY } };
         between(BodyFrame { center: center.parent()"
 m=src/ffi/free.rs
-try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: None, more: more.first(), ..Forces::default() }"
-try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
+try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first().map(|o| &o.more), ..Forces::default() }" "Forces { maneuvers: None, more: more.first().map(|o| &o.more), ..Forces::default() }"
+try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first().map(|o| &o.more), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
 m=src/forces/partials/light.rs
 try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" "if seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }"
 try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""
@@ -4528,18 +4528,20 @@ try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitu
 try BurnPartials src/propagation/ode.rs "self.y1[..controlled].iter()" "self.y1.iter()"
 try BurnPartials src/ffi.rs "&& (given.is_none() || result.is_ok())" ""
 try BurnPartials src/propagation/partials/forces.rs "_ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons)," "_ => {}"
-try BurnPartials src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if !matches!(p, Parameter::Timing(..)) { self.flow[k]"
-try BurnPartials src/propagation/partials/forces.rs "if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k]" "if matches!(p, Parameter::Own { force: f, .. } if *f == force) && !flow.d[6 + k].is_nan() { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "if e.has(force, *p) { self.flow[k]" "if !matches!(p, Parameter::Timing(..)) { self.flow[k]"
+try BurnPartials src/propagation/partials/forces.rs "if e.has(force, *p) { self.flow[k]" "if e.has(force, *p) && !flow.d[6 + k].is_nan() { self.flow[k]"
 try BurnPartials src/propagation/partials/forces.rs "let formulas = self.with_mass && [" "let formulas = !self.with_mass && ["
 try BurnEstimation $m "if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }" ""
 try BurnEstimation $m "_ => out.extend([0.0; 6])," "_ => out.extend_from_slice(&self.by_date(column, time, forward, slope)[..6]),"
 try BurnEstimation src/estimation/timings.rs "Guess { limits: [0.0, f64::INFINITY], ..Guess::new(stop.since(start), 1.0) }" "Guess::new(stop.since(start), 1.0)"
 try BurnEstimation src/estimation/batch.rs "self.timings.set(k, s.model.parameters, &coefficients);" ""
-try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &places.coefficients(k, &values));" ""
+try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.parameters, &places.coefficients(k, &values)); }
+        self.parameters" "let _ = (k, s); }
+        self.parameters"
 try BurnEstimation $m "&& !(before && f.t == t)" ""
 try BurnEstimation $m "Plan { shows_end: true," "Plan { shows_end: false,"
 try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
-try BurnEstimation src/estimation.rs "e.burn_between(driven.dates());" "let _ = e; let _ = driven;"
+try BurnEstimation src/estimation.rs "named.burn_between(burner, driven.dates());" "let _ = burner; let _ = driven;"
 # burns of several satellites, also of the same name
 try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|_| false)"
 try SeveralEstimation src/estimation/timings.rs "find(|b| fit && same(b))" "find(|b| same(b))"
@@ -7588,7 +7590,7 @@ try Aim src/events/flying.rs "(aim.at(&site, forward)?, if forward { 1.0 } else 
 CASES="100 alone"
 m=src/dsst/osculating.rs
 try Aim $m "let longitudes = [to(Anomaly::Mean)?, to(Anomaly::Eccentric)?, true_];" "let longitudes = [to(Anomaly::Mean)?, to(Anomaly::Eccentric)?, to(Anomaly::Mean)?];"
-try Aim $m "zonal.field.mu)), Vector3::PLUS_K);" "zonal.field.mu)), Vector3::PLUS_I);"
+try Aim $m "self.central[0]), Vector3::PLUS_K);" "self.central[0]), Vector3::PLUS_I);"
 m=src/control/aim.rs
 try Aim $m "const RADIUS: f64 = 6378136.6;" "const RADIUS: f64 = 6.9e6;"
 try Aim $m "rows([1.0, 0.0, c2, c3, c4, c5, c6])" "rows([1.0, 0.0, c2, c3, c4, c5, 0.0])"
@@ -7653,4 +7655,148 @@ try FieldAim $m "rotation.apply_inverse(delta_v)" "rotation.apply(delta_v)"
 try FieldAim $m "let sign = if forward { one } else { -one };" "let sign = one;"
 try FieldAim $m "Some((new.near(orbit, orbit.variables)?, mass))" "Some((new, mass))"
 try FieldAim $m "larger(x.abs(), larger(y.abs(), z.abs()))" "larger(larger(x.abs(), y.abs()), z)"
+
+unset CASES
+# names and values of their own for the parameters of all forces, joined where the names are the same
+CASES="300 motions"
+try AllParameters src/ffi/forces.rs "self.more(ctx)?.by_name()" "self.more(ctx)?"
+try AllParameters src/forces/mod.rs "Self { named: true, ..self }" "self"
+try AllParameters src/propagation/mod.rs "(work.turning || more.named)" "work.turning"
+m=src/propagation/named.rs
+try AllParameters $m '{} attraction coefficient' '{} attraction coefficients'
+try AllParameters $m "Driver::of(name, gm, ATTRACTION, Driver::POSITIVE)" "Driver::of(name, gm, ATTRACTION, Driver::FREE)"
+try AllParameters $m "Driver::of(name, 1.0, COEFFICIENT, Driver::POSITIVE).with(value)" "Driver::of(name, value, COEFFICIENT, Driver::POSITIVE)"
+try AllParameters $m "Driver::of(name, reference, COEFFICIENT, Driver::FREE).with(value)" "Driver::of(name, reference, COEFFICIENT, Driver::POSITIVE).with(value)"
+try AllParameters $m "central(field.mu).with(own.gravity.unwrap_or(field.mu))" "central(own.gravity.unwrap_or(field.mu))"
+try AllParameters $m "Slot::Gravity => self.central.gravity = Some(value)" "Slot::Gravity => self.central.gravity = None"
+try AllParameters $m "Slot::SolidTides => self.central.solid_tides = Some(value)" "Slot::SolidTides => self.central.solid_tides = None"
+try AllParameters $m "Slot::OceanTides => self.central.ocean_tides = Some(value)" "Slot::OceanTides => self.central.ocean_tides = None"
+try AllParameters $m "Slot::Body(i) => self.bodies[i].1 = value," "Slot::Body(i) => self.bodies[i].1 = value + value * 1e-15,"
+try AllParameters $m "light.factor = value;" "light.factor = 1.0;"
+try AllParameters $m "drag.factor = value;" "drag.factor = 1.0;"
+try AllParameters $m "a.driver.referring(before.driver.reference)" "a.driver"
+try AllParameters $m '"_MEDIAN", "_DURATION"' '"_DURATION", "_MEDIAN"'
+try AllParameters $m "(now.first_duration(), Driver::POSITIVE)" "(0.0, Driver::POSITIVE)"
+try AllParameters $m "(0.0, Driver::FREE) };" "(0.0, Driver::POSITIVE) };"
+try AllParameters $m "before.flow(), FLOW, FLOWS_OUT" "before.flow(), FLOW, Driver::FREE"
+try AllParameters $m "before.thrust(), THRUST, Driver::POSITIVE" "burn.thrust(), THRUST, Driver::POSITIVE"
+try AllParameters $m "m.burns[i].with_flow(value)" "m.burns[i].with_flow(value.min(-1e-4))"
+try AllParameters $m "m.burns[i].shared[0] = Some(first.parameter)" "m.burns[i].shared[0] = None"
+try AllParameters $m "m.burns[i].shared[1] = Some(first.parameter)" "m.burns[i].shared[1] = None"
+try AllParameters $m "more.forces[i].share(k, first.parameter)" "more.forces[i].share(k + 1, first.parameter)"
+try AllParameters $m "matches!(slot, Slot::Burning(_, Limit::Duration))" "false"
+try AllParameters $m "now != dates" "now[0] != dates[0]"
+m=src/parameters/shared.rs
+try AllParameters $m "self.joined = Some((all, list));" "drop((all, list));"
+try AllParameters $m "columns.sort_by(|a, b| by_name(&a.driver.name, &b.driver.name));" ""
+try AllParameters $m "driver.selected = self.is_selected(&driver.name);" "driver.selected |= self.is_selected(&driver.name);"
+m=src/parameters/joined.rs
+try AllParameters $m "(*burn, driver.selected) else" "(*burn, false) else"
+m=src/events/driven.rs
+try AllParameters $m "Start => [(Median, 0.5 * delta), (Duration, -delta)]" "Start => [(Median, 0.5 * delta), (Duration, delta)]"
+try AllParameters $m "Stop => [(Median, 0.5 * delta), (Duration, delta)]" "Stop => [(Median, 0.5 * delta), (Duration, -delta)]"
+m=src/forces/light.rs
+try AllParameters $m "one('B', self.b.1.len()).chain(one('D', self.d.1.len()))" "one('D', self.b.1.len()).chain(one('B', self.d.1.len()))"
+try AllParameters $m '.chain(waves("cos")).chain(waves("sin"))' '.chain(waves("sin")).chain(waves("cos"))'
+m=src/forces/partials/mod.rs
+try AllParameters $m "a.driver.selected = true;" ""
+try AllParameters $m "from(reference, dial(numbered(&shared, k)" "from(0.0, dial(numbered(&shared, k)"
+try AllParameters $m "1.0 / (1 << 22) as f64" "1.0 / (1 << 21) as f64"
+try AllParameters $m 'called("thrust declination")' 'called("thrust delta")'
+try AllParameters $m "[-FRAC_PI_2, FRAC_PI_2]" "[-2.0 * FRAC_PI_2, 2.0 * FRAC_PI_2]"
+try AllParameters $m "FLOW: f64 = 1.0 / 4096.0" "FLOW: f64 = 1.0 / 2048.0"
+try AllParameters $m "FLOWS_OUT: [f64; 2] = [f64::NEG_INFINITY, 0.0]" "FLOWS_OUT: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY]"
+try AllParameters $m "|| self.shared.iter().any(|s| s.1 == p)" ""
+m=src/ffi/forces.rs
+try AllParameters $m "forces.central.relativity.get_or_insert(forces.mu);" ""
+try AllParameters $m ".map_or(ephemeris.gm(b), |g| g.1)" ".map_or(ephemeris.gm(b), |_| ephemeris.gm(b))"
+m=src/propagation/mod.rs
+try AllParameters $m "self.central.gravity.unwrap_or(gravity.mu)" "gravity.mu"
+try AllParameters $m "self.central.relativity.unwrap_or(self.mu)" "self.mu"
+try AllParameters $m "tides.solid.map(|_| self.central.solid_tides)" "tides.solid.map(|_| self.central.ocean_tides)"
+m=src/propagation/partials/forces.rs
+try AllParameters $m "Gradient::variable(6, drag.coefficient) * drag.factor" "Gradient::variable(6, drag.coefficient)"
+try AllParameters $m "Gradient::variable(0, drag.factor) * drag.coefficient" "Gradient::variable(0, drag.factor) * drag.factor"
+try AllParameters $m "(1.0 / mass * light.factor * light.area)" "(1.0 / mass * light.area * light.factor)"
+try AllParameters $m "Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * light.area * light.reflection" "Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * light.reflection * light.area"
+try AllParameters $m "self.flow[k] += 1.0;" "self.flow[k] -= 1.0;"
+m=src/propagation/partials/mod.rs
+try AllParameters $m "if timed(parameters) {" "if false {"
+m=src/propagation/partials/whole.rs
+try AllParameters $m "matrix: first.as_flattened().to_vec(), columns: vec![0.0; 6 * count]" "matrix: first.as_flattened().to_vec(), columns: vec![1e-9; 6 * count]"
+CASES="300 orbits"
+# only orbit determination asks for the mass here
+m=src/propagation/partials/mod.rs
+try AllParameters $m "(flows || forces.more" "(false || forces.more"
+m=src/propagation/named.rs
+try AllParameters $m "central(base.mu).with(self.mu)); }
+        if let Some((field, _)) = base.gravity" "central(own.gravity.unwrap_or(base.mu)).with(self.mu)); }
+        if let Some((field, _)) = base.gravity"
+try AllParameters $m "central(before).with(gm)" "central(before).with(self.mu)"
+m=src/parameters/shared.rs
+try AllParameters $m ".and_then(|(_, a)| all.find(list, &a.driver.name));" ".and_then(|(_, a)| all.find(list, &a.driver.name)).filter(|_| !matches!(parameter, Parameter::Attraction(_)));"
+m=src/estimation/timings.rs
+try AllParameters $m "b.driven.select(limit, true);" ""
+try AllParameters $m "named.join();" ""
+m=src/estimation.rs
+try AllParameters $m "known.or_else(|| timings::guess(self.forces, burner, limit))" "timings::guess(self.forces, burner, limit)"
+
+unset CASES
+# the same for the forces on mean elements
+CASES=60
+m=src/dsst/named.rs
+try MeanParameters $m '{} attraction coefficient' '{} attraction coefficients'
+try MeanParameters $m "Driver::of(name, reference, ATTRACTION, Driver::POSITIVE).with(gm)" "Driver::of(name, reference, ATTRACTION, Driver::FREE).with(gm)"
+try MeanParameters $m "Driver::of(name, 1.0, COEFFICIENT, Driver::POSITIVE).with(value)" "Driver::of(name, value, COEFFICIENT, Driver::POSITIVE)"
+try MeanParameters $m "Driver::of(name, reference, COEFFICIENT, Driver::FREE).with(value)" "Driver::of(name, reference, COEFFICIENT, Driver::POSITIVE).with(value)"
+try MeanParameters $m "central(field.mu, self.zonal)" "central(self.zonal, self.zonal)"
+try MeanParameters $m "central(field.mu, self.tesseral)" "central(base.mu, self.tesseral)"
+try MeanParameters $m "central(base.by_body(i), mu)" "central(base.mu, mu)"
+try MeanParameters $m "central(made_with(given.sunlight), *mu)" "central(base.mu, *mu)"
+try MeanParameters $m "central(made_with(given.drag), *mu)" "central(base.mu, *mu)"
+try MeanParameters $m "central(made_with(given.newtonian), self.newtonian.unwrap_or(self.mu))" "central(base.mu, self.newtonian.unwrap_or(self.mu))"
+try MeanParameters $m "Slot::Zonal => self.zonal = value" "Slot::Zonal => self.zonal = value * (1.0 + 1e-15)"
+try MeanParameters $m "Slot::Tesseral => self.tesseral = value" "Slot::Tesseral => self.tesseral = value * (1.0 + 1e-15)"
+try MeanParameters $m "Slot::Body(i) => self.bodies[i].1 = value" "Slot::Body(i) => self.bodies[i].1 = value * (1.0 + 1e-15)"
+try MeanParameters $m "Slot::ByBody(i) => self.by_bodies[i] = value" "Slot::ByBody(i) => self.by_bodies[i] = value * (1.0 + 1e-15)"
+try MeanParameters $m "light.factor = value;" "light.factor = 1.0;"
+try MeanParameters $m "light.reflection = value;" "light.reflection = value.max(0.5);"
+try MeanParameters $m "drag.factor = value;" "drag.factor = 1.0;"
+try MeanParameters $m "drag.coefficient = value;" "drag.coefficient = value.max(1.0);"
+try MeanParameters $m "Slot::Newtonian => self.newtonian = Some(value)" "Slot::Newtonian => self.newtonian = None"
+m=src/dsst.rs
+try MeanParameters $m "central: [own.zonal, own.tesseral]" "central: [own.tesseral, own.zonal]"
+try MeanParameters $m "self.central.bodies.map_or(self.mu, |all| all[i])" "self.mu"
+try MeanParameters $m "mu: own.sunlight.unwrap_or(forces.mu)" "mu: forces.mu"
+try MeanParameters $m "mu: own.drag.unwrap_or(forces.mu)" "mu: forces.mu"
+try MeanParameters $m "let (own, mu) = (forces.given(), forces.central.newtonian.unwrap_or(forces.mu));" "let (own, mu) = (forces.given(), forces.mu);"
+# each force only in the columns of its own parameters
+try MeanParameters $m "if of.has(p) { s[i] += d; }" "s[i] += d;"
+try MeanParameters $m "Parameter::Attraction(of)) => b == of" "Parameter::Attraction(_)) => b == b"
+try MeanParameters $m "| Parameter::LightFactor) |" ") |"
+m=src/dsst/osculating.rs
+try MeanParameters $m "self.surface.iter().map(Surface::source)" "self.surface.iter().map(|_| Source::Light)"
+try MeanParameters $m "parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu)" "parameter(Parameter::Attraction(*b), *gm, parameters), central(by_zonal)"
+CASES="30 all 4x4 with own values with parameters"
+m=src/dsst/named.rs
+try MeanBatch $m "central(base.mu, self.mu)" "central(self.zonal, self.mu)"
+try MeanBatch $m "Slot::Orbit => self.mu = value" "Slot::Orbit => {}"
+# where a force has no value, there are no derivatives at all
+CASES="60 all 4x4 with own values"
+m=src/dsst.rs
+try MeanPartials $m "if numbers.iter().any(|x| x.v.is_nan()) { *self = Self::nothing(parameters.len(), f64::NAN); }" ""
+# filters start with the values that the builder makes from normalized ones
+CASES="40 all 4x4 with own values"
+m=src/estimation/mean.rs
+try MeanEstimation $m "named.set(&d.name, g.at(g.start));" "let _ = (&d.name, g);"
+# what a filter tells is rounded once more than what it goes on with; one value of a hundred thousand shows it
+CASES="300 orbits seed=7"
+m=src/estimation/filter.rs
+try AllParameters $m "state[c] = again(state[c], i);" "let _ = (c, i);"
+
+unset CASES
+# forces of one name have the same limits; these have others
+m=src/parameters/joined.rs
+try Parameters $m "if id != common { self.place(common, self.all[id].driver.value); }" "if id != common { self.place(common, value); }"
+
 exit $missed

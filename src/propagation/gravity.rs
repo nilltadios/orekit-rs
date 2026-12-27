@@ -77,21 +77,24 @@ impl Gravity {
     pub fn acceleration(&self, p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_with(&self.cs, p, w) }
 
     /// The same with other coefficients (C, S), in the order of [`Gravity::terms`].
-    pub fn acceleration_with(&self, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 {
+    pub fn acceleration_with(&self, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_by(self.mu, cs, p, w) }
+
+    /// The same with another central attraction too.
+    pub fn acceleration_by(&self, mu: f64, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 {
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
-            return unsafe { self.acceleration_avx2(cs, p, w) };
+            return unsafe { self.acceleration_avx2(mu, cs, p, w) };
         }
-        self.acceleration_impl(cs, p, w)
+        self.acceleration_impl(mu, cs, p, w)
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn acceleration_avx2(&self, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_impl(cs, p, w) }
+    fn acceleration_avx2(&self, mu: f64, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 { self.acceleration_impl(mu, cs, p, w) }
 
     #[inline(always)]
-    fn acceleration_impl(&self, mut cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 {
+    fn acceleration_impl(&self, mu: f64, mut cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork) -> Vector3 {
         let Vector3 { x, y, z } = p;
         let r2 = x * x + y * y + z * z;
         let r = r2.sqrt();
@@ -137,7 +140,7 @@ impl Gravity {
             std::mem::swap(&mut w.p1, &mut w.p0);
         }
         let [value, dr, dl, dt] = [value, dr, dl, dt].map(|v| scalb(v, SCALING));
-        let mu_r = self.mu / r;
+        let mu_r = mu / r;
         let dr = mu_r * dr - value * mu_r / r;
         let (dl, dt) = (dl * mu_r, dt * mu_r);
         // spherical to Cartesian gradient

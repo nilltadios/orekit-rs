@@ -11,22 +11,22 @@ pub struct HessianWork {
 }
 
 impl Gravity {
-    /// [`Gravity::acceleration_with`] and its symmetric Jacobian, in the Earth-fixed frame.
-    pub fn acceleration_and_jacobian(&self, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork, h: &mut HessianWork) -> (Vector3, [[f64; 3]; 3]) {
+    /// [`Gravity::acceleration_by`] and its symmetric Jacobian, in the Earth-fixed frame.
+    pub fn acceleration_and_jacobian(&self, mu: f64, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork, h: &mut HessianWork) -> (Vector3, [[f64; 3]; 3]) {
         #[cfg(target_arch = "x86_64")]
         if crate::math::lanes::has_avx2() {
             // SAFETY: AVX2 support was just checked
-            return unsafe { self.jacobian_avx2(cs, p, w, h) };
+            return unsafe { self.jacobian_avx2(mu, cs, p, w, h) };
         }
-        self.jacobian_impl(cs, p, w, h)
+        self.jacobian_impl(mu, cs, p, w, h)
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn jacobian_avx2(&self, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork, h: &mut HessianWork) -> (Vector3, [[f64; 3]; 3]) { self.jacobian_impl(cs, p, w, h) }
+    fn jacobian_avx2(&self, mu: f64, cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork, h: &mut HessianWork) -> (Vector3, [[f64; 3]; 3]) { self.jacobian_impl(mu, cs, p, w, h) }
 
     #[inline(always)]
-    fn jacobian_impl(&self, mut cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork, work: &mut HessianWork) -> (Vector3, [[f64; 3]; 3]) {
+    fn jacobian_impl(&self, mu: f64, mut cs: &[[f64; 2]], p: Vector3, w: &mut GravityWork, work: &mut HessianWork) -> (Vector3, [[f64; 3]; 3]) {
         let Vector3 { x, y, z } = p;
         let rho2 = x * x + y * y;
         let rho = rho2.sqrt();
@@ -87,7 +87,7 @@ impl Gravity {
             std::mem::swap(&mut w.p1, &mut w.p0);
             std::mem::swap(&mut work.d1, &mut w.d);
         }
-        let mu_r = self.mu / r;
+        let mu_r = mu / r;
         let value = scalb(value, SCALING) * mu_r;
         let g = g.map(|v| scalb(v, SCALING));
         let h = h.map(|v| mu_r * scalb(v, SCALING));

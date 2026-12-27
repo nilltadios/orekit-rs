@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411 and F430
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1677,6 +1677,12 @@ gravitational coefficient of 1 in the given frame. Its constructor throws `NON_P
 the propagator can use the inertial forces. This happens for midpoint, classical Runge-Kutta and Luther.
 The two Dormand-Prince builders take tolerances from the absolute coordinates and accept the same input.
 Run `tools/java.sh UpstreamFindings shootingBuilders` for the five builders in the same non-inertial frame.
+
+**F430. Drag and light in DSST keep the number of points of their quadrature from the first orbit that they saw.** `AbstractGaussianContribution` looks for the smallest number of points that is good enough when it computes
+mean rates for the first time (`isDirty`), and uses it as long as the object lives, also when a propagator gets another initial state or when the same object is given to another propagator. The result of a propagation thus
+depends on what was propagated before. With an object that was used for a round orbit first, an orbit with a perigee radius of 6,900 km is after 10 days with sunlight 16 m (eccentricity 0.1), 12 m (0.4) and 497 m (0.7) from where a new
+object has it; with drag it is about 1 mm or less. The port looks for the number of points
+in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs.
 
 ## Wasted work (seen in the source, not timed separately)
 

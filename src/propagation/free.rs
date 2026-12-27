@@ -187,7 +187,7 @@ impl<'a> Free<'a> {
         if let Some((tides, frame)) = &self.tides {
             tides.update_in(*frame, date, &mut work.tides_there);
             let there = self.seen.from_body::<StaticTransform>(*frame, date, moment).inverse();
-            for (field, cs) in tides.fields(&work.tides_there) { a = a + along.field(field, cs, there.rotation, there.translation + p, &mut work.gravity); }
+            for (field, cs) in tides.fields(&work.tides_there) { a = a + along.field(field, field.mu, cs, there.rotation, there.translation + p, &mut work.gravity); }
         }
         let mut a = self.others.add_accelerations(date, y, work, along, a);
         if let Some(mu) = self.central {
@@ -244,7 +244,7 @@ pub fn propagate_free_watching<'a>(free: &'a Free<'a>, start: Epoch, state: &Sta
     outcome
 }
 
-/// The same with derivatives with respect to the state at the start and to at most 16 parameters.
+/// The same with derivatives with respect to the state at the start and to at most [`super::partials::MOST_PARAMETERS`] parameters.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_free_with_partials(free: &Free, start: Epoch, state: &State, parameters: &[Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
@@ -326,7 +326,7 @@ mod tests {
         let turning = BodyFrame::new(Center::Moon, BodyAxes::Fixed);
         let fits = |attitude: Attitude, laws: BodyFrame| {
             let burn = Burn::new(Epoch::J2000, 1.0, 1.0, 300.0, Vector3::new(1.0, 0.0, 0.0), Cost::Norm, attitude);
-            let maneuvers = Maneuvers { burns: vec![burn], impulses: vec![], earth: &earth };
+            let maneuvers = Maneuvers { burns: vec![burn], names: vec![], impulses: vec![], earth: &earth };
             let mut free = Free::new(&ephemeris, turning, vec![Pull::Inertial(BodyFrame::GCRF)], Forces { maneuvers: Some(&maneuvers), ..Forces::default() }, None).unwrap();
             free.set_laws(laws).is_ok()
         };

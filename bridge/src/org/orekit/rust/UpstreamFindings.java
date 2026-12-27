@@ -4973,6 +4973,28 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Mean orbits after 10 days with drag or light from an object that was used for a round orbit before, and with a new one. */
+    static void pointsOfFirstOrbit() throws Exception {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        for (int kind = 0; kind < 2; kind++) for (double eccentricity : new double[] {0.1, 0.4, 0.7}) {
+            Vector3D[] at = new Vector3D[2];
+            for (int k = 0; k < 2; k++) {
+                var force = kind == 0
+                    ? new org.orekit.propagation.semianalytical.dsst.forces.DSSTAtmosphericDrag(new org.orekit.models.earth.atmosphere.SimpleExponentialAtmosphere(earth, 4e-13, 5e5, 6e4), 2.2, 10, mu)
+                    : new org.orekit.propagation.semianalytical.dsst.forces.DSSTSolarRadiationPressure(1.5, 10, CelestialBodyFactory.getSun(), earth, mu);
+                for (double e : k == 0 ? new double[] {eccentricity} : new double[] {1e-4, eccentricity}) {
+                    var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(43200), PropagationType.MEAN);
+                    p.addForceModel(force);
+                    p.setInitialState(new SpacecraftState(new KeplerianOrbit(6.9e6 / (1 - e), e, 1, 0.5, 2, 0.3, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu)), PropagationType.MEAN);
+                    at[k] = p.propagate(start.shiftedBy(10 * 86400)).getPosition();
+                }
+            }
+            System.out.printf("F430 %s in DSST, eccentricity %.1f, after 10 days: with an object that was used for a round orbit before %.3g m from where it is with a new one%n", kind == 0 ? "drag" : "light", eccentricity, at[1].distance(at[0]));
+        }
+    }
+
     static void resonanceAfterEvent() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -5625,6 +5647,7 @@ public final class UpstreamFindings {
         osculatingDerivatives();
         termsAfterEvents();
         resonanceAfterEvent();
+        pointsOfFirstOrbit();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();

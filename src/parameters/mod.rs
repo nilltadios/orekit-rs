@@ -5,8 +5,10 @@
 mod joined;
 mod models;
 mod sequence;
+mod shared;
 pub use joined::{Drivers, List};
 pub use models::{Models, Shared};
+pub(crate) use shared::{Names, Owner};
 pub use sequence::{Sequence, SequenceBuilder};
 
 use crate::math::fast::{max, min};
@@ -69,6 +71,9 @@ impl Driver {
     pub(crate) fn of(name: &str, reference: f64, scale: f64, limits: [f64; 2]) -> Self {
         Self { name: name.into(), reference, scale, limits, value: reference, selected: false, validity: Self::ALWAYS, reference_date: None }
     }
+
+    /// The same with another reference.
+    pub(crate) fn referring(self, reference: f64) -> Self { Self { reference, ..self } }
 
     /// The same with another value than the reference.
     pub fn with(mut self, value: f64) -> Self { self.set(value); self }
