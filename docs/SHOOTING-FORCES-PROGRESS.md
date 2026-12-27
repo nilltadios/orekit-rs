@@ -40,8 +40,6 @@ In a shorter version of this fall towards Earth, changing the end time between 1
 
 In the quick build with a larger stack, FreeMotionParity 0 shooting and case 70 of FreePartialsParity 1600 0 earth-shooting both exited 0 when run separately. The earlier combined shell command returned 1 despite both logs reporting bit identity. All 39 focused searches agree, including 13 re-entries with seven refusals and two recovered steps. In case 70 Steady recovered one step. The third propagation then passed the existing 5000-step limit. The comparison retained the draw and checked the patches after two corrections. Counts of starts now give the iteration to compare directly in both new groups.
 
-The production build, full suites, unit tests, lint and deliberate errors are pending.
-
 ## Release checks
 
 The default tools/build.sh passed. tools/cargo.sh test passed all 234 unit tests, five integration tests and four doc tests. tools/cargo.sh clippy exited 0 with 37 warnings on unchanged lines.
@@ -55,4 +53,15 @@ The following full comparisons with tools/java.sh exited 0 with zero differences
 
 Eight searches were compared at the last completed correction because the next propagation exceeded the existing limits. Mixed case 70 and varying case 173 reached two corrections. Varying cases 77, 102, 141, 143, 189 and 197 reached one. These results do not cover the subsequent corrections.
 
-The first 14 deliberate errors produced value differences. The rest and ForceEstimationParity are in progress.
+ForceEstimationParity exited 0 after sharing Steady. All six refusal checks of 950 values passed. For 494 parameters in 201 cases the fit, two filters and two smoothers compared 42223, 329007, 151704, 300390 and 147150 values with zero differences. No steps were recovered in this suite.
+
+## Deliberate errors and final status
+
+All 21 changes in the shooting block of tools/check-small-errors.sh were caught by value differences. The quick profile used optimization level 0, 256 code generation units and a 16 MB Java stack for these tests. All four invocations exited 0.
+
+- FreeMotion with src/ffi/free.rs caught 16 changes to forces, arc settings, jobs, constraints and iteration limits.
+- FreeMotion with src/propagation/free/varied.rs caught both missing attitude rate checks.
+- FreeMotion with the infinite velocity check in src/propagation/partials/mod.rs caught the missing atmospheric refusal.
+- FreePartials with src/ffi/free.rs caught the two updated substitutions for manoeuvres and less common forces with case 0. The unchanged run passed first. The full release run above used all cases.
+
+The source was restored after each error. No change remains in the shared Rust integrator. The coverage script reports 128889 of 188608 lines (68.3%, or 78.2% excluding Field classes). All requested steps build and pass within the propagation limits recorded above. There are no new upstream findings. The Field versions, restricted three-body shooting and control code were outside this work.
