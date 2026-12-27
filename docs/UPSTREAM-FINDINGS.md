@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411, F430, NEW-1 to NEW-3
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411, F430, NEW-1 to NEW-4
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -102,6 +102,7 @@ Where it says above that the port refuses damaged files, it still does so when r
 unfinished files" in `docs/PORTING.md` has all of these.
 NEW-1 and NEW-2 are about fits of orbit models to states: the port copies them, but gives an error if states are never reached or the loop for the points does not end.
 NEW-3 is about orbit determination with impulses: the port copies it.
+NEW-4 is about memory only, and the port keeps nothing.
 F393 to F405 are about what all propagators have in common: the port copies F393, F394, F397, F399 to F403 and what an impulse does in F405. It watches the orbit of F398 like others;
 in the case of F395 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F405).
 
@@ -971,6 +972,10 @@ from 300 s on, the fit gives the orbit to 4 mm. With positions from 900 s or fro
 is before the date of the builder and an impulse between them. `KalmanEstimator` goes through the impulse in all these cases. The port copies this.
 
 ## Small or internal
+
+**NEW-4. A `DSSTPropagatorBuilder` keeps all propagators that it has built.** `DSSTPropagator.addForceModel` adds an observer to the driver of a `DSSTNewtonianAttraction` that refers to the propagator, and nothing takes it away. The builder gives the same
+attraction to all its propagators, so none can be collected as long as the builder is there, and with osculating elements each has its short-period terms for all steps. With sunlight and 10 days per propagation, 200 propagators take 30 MB more than one, 0.15 MB for each.
+Fits with `FiniteDifferencePropagatorConverter`, all common forces and a gravity field of degree 4 filled 1.5 GB, four of them at a time. `NumericalPropagator.addForceModel` has the same observer, but its propagators are small. No result changes.
 
 **F361. The sign of a zero decides about local orbital frames for `Binary64`.** `LOF.transformFromInertial` takes an acceleration of zero for unknown, but one of (-0.0, 0, 0) for known, because `Binary64.equals` compares bits: the axes of a satellite whose radial
 velocity is 500 m/s then have a rotation acceleration of -1.5e-7 rad/s² instead of 0. For a satellite that stays at (-0.0, 0, 7000 km), `ENU` and `NED` have axes (`rotationFromInertial`), but `transformFromInertial` ends in an exception, "cannot normalize a zero

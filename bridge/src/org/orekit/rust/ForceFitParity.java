@@ -22,7 +22,7 @@ import org.orekit.rust.RustConversion.*;
 import org.orekit.rust.RustForces.More;
 import org.orekit.rust.RustInterpolation.Row;
 import org.orekit.time.*;
-import org.orekit.utils.drivers.ParameterDriver;
+import org.orekit.utils.drivers.*;
 
 import static org.orekit.rust.ForceParity.*;
 
@@ -113,7 +113,7 @@ public final class ForceFitParity {
         return orekit(builder, way, q, c -> { if (free.size() % 2 == 0) c.convert(states, q.onlyPositions(), free); else c.convert(states, q.onlyPositions(), free.toArray(String[]::new)); });
     }
 
-    /** The same for any form of the call. */
+    /** The same for any form of the call. If impulses set each other off without end there is nothing to compare: {@link ManeuverParity.Endless}. */
     static Result orekit(PropagatorBuilder builder, Way way, Request q, java.util.function.Consumer<AbstractPropagatorConverter> convert) {
         try {
             AbstractPropagatorConverter c = way == Way.DERIVATIVES ? new JacobianPropagatorConverter(builder, q.threshold(), q.iterations()) : new FiniteDifferencePropagatorConverter(builder, q.threshold(), q.iterations());
@@ -186,9 +186,17 @@ public final class ForceFitParity {
         IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
             // an orbit that leaves the air of a model has no states
-            while (!one(w, way, i, r, kinds, sums)) { }
+            while (!ends(kinds, () -> one(w, way, i, r, kinds, sums))) { }
         });
         finish(way, cases, kinds, sums);
+    }
+
+    /** Whether a case was compared. It is drawn anew if impulses set each other off without end in Orekit. */
+    private static boolean ends(Kinds kinds, java.util.function.BooleanSupplier compared) {
+        try { return compared.getAsBoolean(); } catch (ManeuverParity.Endless e) {
+            synchronized (kinds) { kinds.count("impulses without end"); }
+            return false;
+        }
     }
 
     private static void finish(Way way, int cases, Kinds kinds, long[] sums) {
@@ -274,7 +282,7 @@ public final class ForceFitParity {
         own.count("other than Cartesian", way == Way.DERIVATIVES && type != OrbitParamsType.CARTESIAN);
         ended(own, want);
         synchronized (sums) {
-            kinds.add(own);
+            synchronized (kinds) { kinds.add(own); }
             sums[1] += want.size();
             if (unlike != null) sums[0]++;
         }
@@ -303,6 +311,23 @@ public final class ForceFitParity {
     private static final List<String> MEAN = List.of("two bodies with own values", "zonal 6 with own values", "tesseral 4x4 with own values", "J2 squared", "Moon with own values", "sunlight with own values", "Harris-Priester drag with own values",
         "all 4x4 with own values", "all 2x2 with planets with own values", "all 4x4 of other attraction with own values", "all 4x4");
 
+    /**
+     * A builder that lets go of the propagators it has built. In Orekit they observe the attraction for ever, so that a builder keeps them all with their short-period terms (NEW-4), and one long fit needs more than 1 GB.
+     */
+    static final class Forgetful extends DSSTPropagatorBuilder {
+        private final Map<ParameterDriver, List<ParameterObserver>> own = new IdentityHashMap<>();
+
+        Forgetful(EquinoctialOrbitFactory orbits, DormandPrince853IntegratorBuilder steps, PropagationType wanted, PropagationType given) { super(orbits, steps, wanted, given); }
+
+        @Override public org.orekit.propagation.semianalytical.dsst.DSSTPropagator buildPropagator(double[] x) {
+            for (var joined : getPropagationParametersDrivers().getDrivers()) for (ParameterDriver d : joined.getRawDrivers()) {
+                List<ParameterObserver> mine = own.computeIfAbsent(d, k -> List.copyOf(k.getObservers()));
+                List.copyOf(d.getObservers()).stream().filter(o -> !mine.contains(o)).forEach(d::removeObserver);
+            }
+            return super.buildPropagator(x);
+        }
+    }
+
     private static void mean(RustContext ctx, MeanElementsParity.World world, int cases) {
         var kinds = new Kinds("no names", "all names", "a name twice", "an unknown name", "the central attraction", "the attraction of a body", "a factor", "a coefficient", "backwards", "places on both sides", "elements that stay", "positions only",
             "fitted", "no orbit", "too many iterations", "MEAN to MEAN", "MEAN to OSCULATING", "OSCULATING to MEAN", "OSCULATING to OSCULATING", "ECCENTRIC", "TRUE", "a place at the start");
@@ -326,7 +351,7 @@ public final class ForceFitParity {
         PositionAngleType angle = InterpolationParity.ANGLES[r.nextInt(3)];
         Orbit truth = made(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, angle);
         java.util.function.Function<Orbit, DSSTPropagatorBuilder> make = o -> {
-            var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) o, scale, angle), new DormandPrince853IntegratorBuilder(set.minStep(), set.maxStep(), tolerance), wanted, given);
+            var b = new Forgetful(new EquinoctialOrbitFactory((EquinoctialOrbit) o, scale, angle), new DormandPrince853IntegratorBuilder(set.minStep(), set.maxStep(), tolerance), wanted, given);
             b.setMass(m.mass());
             return b;
         };
@@ -367,7 +392,7 @@ public final class ForceFitParity {
         own.count(angle.name());
         ended(own, want);
         synchronized (sums) {
-            kinds.add(own);
+            synchronized (kinds) { kinds.add(own); }
             sums[1] += want.size();
             if (unlike != null) sums[0]++;
         }
@@ -381,7 +406,7 @@ public final class ForceFitParity {
         long[] seeds = Seeds.random(140 + Way.FORMULAS.ordinal()).longs(cases).toArray(), sums = new long[2];
         IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
-            while (!formula(w, i, r, kinds, sums)) { }
+            while (!ends(kinds, () -> formula(w, i, r, kinds, sums))) { }
         });
         finish(Way.FORMULAS, cases, kinds, sums);
     }
@@ -436,7 +461,7 @@ public final class ForceFitParity {
         own.count(kind.name());
         ended(own, want);
         synchronized (sums) {
-            kinds.add(own);
+            synchronized (kinds) { kinds.add(own); }
             sums[1] += want.size();
             if (unlike != null) sums[0]++;
         }

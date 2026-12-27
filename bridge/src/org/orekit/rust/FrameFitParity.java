@@ -194,7 +194,7 @@ public final class FrameFitParity {
         var settings = new RustMeanElements.Settings(h.mu(), zonal ? field : null, tesseral ? field : null, null, start, MeanElementsParity.RATE, s.world.ephemeris, bodies, null, 4, h.radius(), h.flattening(), 100, 86400 * 5, given, wanted).in(place);
         var job = new RustMeanElements.Job(new RustMeanElements.Mean(start, new double[6], MASS), start, new double[2][7], area, 1.3, 0, 2.2);
         return new Fitted(guess -> {
-            var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) guess, scale, angle), new DormandPrince853IntegratorBuilder(100, 86400 * 5, tolerance), wanted, given);
+            var b = new ForceFitParity.Forgetful(new EquinoctialOrbitFactory((EquinoctialOrbit) guess, scale, angle), new DormandPrince853IntegratorBuilder(100, 86400 * 5, tolerance), wanted, given);
             b.setMass(MASS);
             if (zonal) b.addForceModel(new DSSTZonal(h.ground().orekit(), field));
             if (tesseral) b.addForceModel(new DSSTTesseral(h.ground().orekit(), MeanElementsParity.RATE, field));

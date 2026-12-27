@@ -5047,6 +5047,19 @@ public final class UpstreamFindings {
             }
             System.out.printf("NEW-3 impulse of %.0f m/s after 600 s, positions from %.0f s on: %s%n", speed, first, what);
         }
+        // a builder of mean elements with sunlight, of which nothing else is kept
+        var known = new org.orekit.propagation.conversion.DSSTPropagatorBuilder(new org.orekit.orbits.EquinoctialOrbitFactory(new EquinoctialOrbit(orbit), 1, PositionAngleType.MEAN), new DormandPrince853IntegratorBuilder(100, 86400, 1),
+            PropagationType.OSCULATING, PropagationType.OSCULATING);
+        known.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTSolarRadiationPressure(1.3, 10, CelestialBodyFactory.getSun(), new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS,
+            Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true)), mu));
+        java.util.function.LongSupplier used = () -> { for (int i = 0; i < 5; i++) System.gc(); return Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory(); };
+        long before = 0;
+        for (int built = 0; built <= 201; built++) {
+            if (built == 1) before = used.getAsLong();
+            if (built == 1 || built == 101 || built == 201) System.out.printf("NEW-4 %d propagators built and used for 10 days: observers of the drivers %s, %.1f MB more than after the first%n", built,
+                known.getPropagationParametersDrivers().getDrivers().stream().flatMap(d -> d.getRawDrivers().stream()).map(d -> d.getName() + " " + d.getObservers().size()).toList(), (used.getAsLong() - before) / 1e6);
+            known.buildPropagator().propagate(start.shiftedBy(864000));
+        }
     }
 
     static void resonanceAfterEvent() {
