@@ -5952,6 +5952,8 @@ try PropagatorEquations src/propagation/mod.rs "t == 0.0 && self.work.inside" "f
 try PropagatorEquations $i "self.common.still.set(*why != Failure::NoForce);" "self.common.still.set(true);"
 CASES="4000 51 NUMERICAL"
 try PropagatorEquations $i "} else { self.common.attitude_alone(from.date, path)?; }" "}"
+# a law that looks at the satellite at a date that is no number
+try PropagatorEquations src/attitude/guidance.rs "if self.date.0.is_nan() && self.orbit.is_ok() { return None; }" ""
 CASES="4000 91 NUMERICAL"
 try PropagatorEquations src/propagator/formula.rs "self.followed.is_empty() && !F::SEARCHES" "self.followed.is_empty()"
 try PropagatorEquations src/propagation/mod.rs "self.work.unturned && (self.variables.solved() || self.guide" "self.work.unturned && (self.variables.solved() || false && self.guide"
@@ -5969,7 +5971,6 @@ CASES="10000 241 NUMERICAL"
 try PropagatorEquations src/propagation/maneuvers.rs "_ => self.changes.insert(at, (date, on))," "_ => self.changes.push((date, on)),"
 CASES="4000 104 NUMERICAL"
 # elements that are no numbers after an attitude that is none
-try PropagatorEquations src/propagation/mod.rs " && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned))" ""
 try PropagatorEquations src/propagation/mod.rs "!s.attitude.q0.is_nan() || force.acceleration" "true || force.acceleration"
 CASES="3000 81 NUMERICAL"
 try PropagatorEquations $l "loaded.ready = Some(loaded.slope(0.0, &y));" ""
@@ -5984,6 +5985,7 @@ try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Eve
 CASES="2000 251 NUMERICAL"
 # a table of attitudes at a date that is no number
 try PropagatorEquations src/attitude/table.rs "date.since(self.start()).is_nan()" "false"
+try PropagatorEquations src/propagation/mod.rs " && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned))" ""
 CASES="5000 251 NUMERICAL"
 # detectors after one that failed
 try PropagatorEquations src/propagation/observed.rs " && w.look.broken().is_none()" ""

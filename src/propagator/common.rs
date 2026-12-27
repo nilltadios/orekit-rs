@@ -123,7 +123,11 @@ fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> 
 struct Here<'x, 'a> { world: World<'a>, frame: Frame, date: Epoch, path: &'x Path }
 
 impl Around for Here<'_, '_> {
-    fn satellite(&mut self) -> Option<attitude::State> { self.path.motion() }
+    /// Orekit moves an orbit to the date first, which fails where that is no number.
+    fn satellite(&mut self) -> Option<attitude::State> {
+        if matches!(self.path, Path::Orbit(_)) && self.date.0.is_nan() { return None; }
+        self.path.motion()
+    }
     fn earth(&mut self) -> Spin { self.world.tree.transform::<Transform>(self.frame, self.world.ground, self.date).spin }
     /// These laws do all their work in GCRF, and what comes out is turned into the frame of the satellite.
     fn elsewhere(&mut self, law: &Law, date: Epoch) -> Option<Option<Motion>> {
