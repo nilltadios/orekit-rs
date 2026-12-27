@@ -6379,6 +6379,12 @@ try AttitudeFrames src/attitude/framed/switching.rs 'match self.phase(date) { Ph
 try AttitudeFrames src/attitude/framed/switching.rs '(d1, sky.turned(a1, slew.frame, to, d1)?)' '(d1, sky.turned(a1, slew.frame, to, d0)?)'
 try AttitudeFrames src/attitude/framed/switching.rs 'if self.forward { self.line.after(date, phase, false); } else { self.line.before(date, phase, false); }' 'self.line.after(date, phase, false);'
 try AttitudeFrames src/gnss/attitude.rs 'Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))' 'Some(0.5 * PI - (self.sun)(self.date)?.angle(p.cross(v)))'
+try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'
+# turns of navigation satellites without a length, whose dates are not numbers
+CASES=1000
+try GnssAttitude src/gnss/attitude.rs 'else if motion.is_some() { self.turns.insert(turn); }' 'else if motion.is_some() && turn.last().is_finite() { self.turns.insert(turn); }'
+try GnssAttitude src/gnss/attitude.rs 'match turn.last().chronological().cmp(&self.nodes[i].turn.last().chronological())' 'match turn.last().cmp(&self.nodes[i].turn.last())'
+try GnssAttitude src/gnss/attitude.rs 'match date.chronological().cmp(&self.nodes[i].turn.last().chronological())' 'match date.cmp(&self.nodes[i].turn.last())'
 # laws that are refused are rare, and so are satellites at the centre of the Earth and samples of samples that have rounded dates
 CASES=1200
 try AttitudeFrames src/ellipsoid/field.rs 'if p.latitude.value() > FRAC_PI_2 {' 'if !(p.latitude.value() <= FRAC_PI_2) {'
@@ -6390,7 +6396,6 @@ try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law
 # two parallel axes of the satellite and a direction that is not a number
 CASES="1200 seed=12"
 try AttitudeFrames src/attitude/framed/looks.rs 'self.axes[0].cross(self.axes[1]) != Vector3::ZERO && ' ''
-try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'
 CASES="1200 seed=11"
 try AttitudeFrames src/frames/interpolated/field.rs '(t.shifted(dt.value()), change.shifted_by(dt))' '(date.date, change.shifted_by(dt))'
 # the sign of a zero, and a Sun in line with a satellite
@@ -6434,7 +6439,6 @@ try AttitudeFlights src/propagation/mod.rs 'acceleration: slope.map_or(Vector3::
 try AttitudeFlights src/attitude/guidance.rs 'Self::Straight(s) => Box::new(Mover { frame, path: move |date: Epoch| s.after(date.since(start)).parts() }),' 'Self::Straight(s) => Box::new(Mover { frame, path: move |_: Epoch| s.parts() }),'
 CASES="1000 0 7"
 try AttitudeFlights src/events/flying.rs 'dates.dedup();' ''
-try AttitudeFlights src/events/flying.rs 'fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }' 'fn moves_whole(&self) -> bool { true }'
 try AttitudeFlights src/events/flying.rs '(i + 1, l.clone())' '(*i, l.clone())'
 try AttitudeFlights src/events/flying.rs 'Detector { response: Response::Restart, ..corners(&dates).ok_or(start)? }' 'corners(&dates).ok_or(start)?'
 try AttitudeFlights src/events/flying.rs '&on_orbit(f.frame, old.orbit, old.date), old.date, f.frame' '&on_orbit(f.frame, old.orbit.shifted(1e-3)?, old.date), old.date, f.frame'
@@ -6452,5 +6456,9 @@ try AttitudeFlights src/events/flying.rs 'f.sky.tree.remembers() || std::iter::o
 try AttitudeFlights src/events/flying.rs '.any(Framed::remembers))' '.any(|_| false))'
 try AttitudeFlights src/events/flying.rs 'if law.is_some() && course.flight.has_effects() && !course.remembers && course.turned(course.flight.below).is_none() { return Err(from); }' ''
 try AttitudeFlights src/analytical/flight.rs 'below: self.start, effects' 'below: self.initial_date(), effects'
+# one flight of 20000 in which the position alone differs from that of the motion in a digit that a law without rates shows
+CASES="20000 1 7" JAVA_OPTS="-Xmx2g -Dcase=241"
+try AttitudeFlights src/events/flying.rs 'fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }' 'fn moves_whole(&self) -> bool { true }'
+unset JAVA_OPTS
 unset CASES
 exit $missed

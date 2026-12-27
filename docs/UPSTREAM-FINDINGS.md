@@ -1571,7 +1571,7 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 
 ## Attitudes in any frame
 
-The port copies NEW-1, but not NEW-2: there it gives a rotation without numbers, and the propagation ends with an error.
+The port copies NEW-1 and NEW-3, but not NEW-2: there it gives a rotation without numbers, and the propagation ends with an error.
 
 **NEW-1. `FixedRate.getAttitudeRotation` is wrong in any other frame than that of its reference attitude.** It composes the rotation with the change from the reference frame to the frame asked for, where the change back is needed. `getAttitude` is right.
 For an attitude turned by 40 degrees about x in GCRF, asked in a frame turned by 30 degrees about z, the two differ by 56.3 degrees. All that uses the rotation alone gets the wrong one, such as `Maneuver` and `ImpulseManeuver` with an attitude of their own.
@@ -1579,6 +1579,10 @@ The version with derivatives has the same mistake.
 
 **NEW-2. The rotation of the Earth at a date that is not a number never ends.** `EOPHistory` goes on adding corrections to its table up to such a date, which comes after all others: `getStaticTransformTo` from GCRF to ITRF was still running after 5 s, with tides and without.
 A numerical propagation gets there by itself: if the first derivatives are not numbers, neither is the first step, `AdaptiveStepsizeIntegrator.initializeStep` asks for the state after it, and an attitude or a force that needs the Earth does not come back.
+
+**NEW-3. The attitude of a Galileo satellite exactly at noon or midnight can be NaN.** `GNSSAttitudeContext` takes the arc cosine of a quotient that is 1 there, or a rounding error more, which gives no angle to noon. A new turn then has no dates and is not used, but if the turn
+is already known from another date, `Galileo` computes the yaw from this angle, and the attitude is NaN without an exception. For 1000 dates with the satellite exactly at noon and the Sun 0.5 degrees above the plane of the orbit, 253 attitudes are NaN if the
+provider was asked for the date a minute before, and none if not. A turn without dates also stays in the set of turns of all types with turns and changes which one is found later, together with F111.
 
 ## Wasted work (seen in the source, not timed separately)
 

@@ -521,7 +521,7 @@ public final class AttitudeFramesParity {
         List<Question> questions = new ArrayList<>();
         List<Frame> asked = new ArrayList<>();
         boolean ground = law.rust.code()[0] == 5;
-        if (!law.kind.startsWith("laws that follow")) moments.clear();
+        if (!law.kind.startsWith("laws that follow") && !exact) moments.clear();
         for (int i = 0; i < n; i++) {
             Pair to = r.nextInt(3) == 0 ? any(still) : r.nextInt(3) == 0 ? any(earth) : any(frames);
             Wanted wanted = Wanted.values()[r.nextInt(ground && r.nextBoolean() ? 4 : 2)];
@@ -573,6 +573,8 @@ public final class AttitudeFramesParity {
     }
 
     private boolean remembers;
+    /** Whether a law is asked for the dates of {@link #moments} although no laws follow each other. */
+    private boolean exact;
     boolean remembers() { return remembers; }
     /** Laws that were left when Orekit would have had to look too far away. */
     private int far;
@@ -631,6 +633,18 @@ public final class AttitudeFramesParity {
                     do { law = law(1); code = law.rust.code(); } while (k % 4 == 1 ? !law.kind.equals("two axes along directions") || code[1] != code[2] : !law.kind.equals("two axes along directions") && code[0] != 5);
                     Pair in = any(still);
                     compare(law, new Moving(new FrameAdapter(FramesFactory.getGCRF()), new Satellite(RustFrameTree.GCRF, null, null), in), 4);
+                    // exactly at noon or midnight a Galileo satellite that already turns has a yaw that is not a number, but Orekit gives an attitude
+                    for (int i = 0; i < 4; i++) {
+                        var model = new RustGnssAttitudes.Law(RustGnssAttitudes.Kind.GALILEO, GnssAttitudeParity.rate(r), 0);
+                        AbsoluteDate noon = close(1000);
+                        Orbit orbit = GnssAttitudeParity.orbit(r, noon, GnssAttitudeParity.angle(r, 0.01, 1), r.nextInt(2) * Math.PI);
+                        moments.clear();
+                        for (double t : new double[] {0, 0, 60, -60}) moments.add(noon.shiftedBy(t));
+                        exact = true;
+                        compare(new Both("a navigation satellite", () -> close(GnssAttitudeParity.provider(model, CelestialBodyFactory.getSun(), FramesFactory.getGCRF())), Law.navigation(RustFrameTree.GCRF, Mark.of(Center.SUN), model)),
+                            new Moving(orbit, new Satellite(RustFrameTree.GCRF, orbit, null), in), 12);
+                        exact = false;
+                    }
                     r = usual;
                 }
             }

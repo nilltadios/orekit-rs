@@ -5243,6 +5243,26 @@ public final class UpstreamFindings {
         }
     }
 
+    /** A Galileo satellite exactly at noon, asked for that date only, and after one a minute before it, which makes the turn known. */
+    static void galileoAtNoon() {
+        Frame gcrf = FramesFactory.getGCRF();
+        var sun = CelestialBodyFactory.getSun();
+        double mu = Constants.EIGEN5C_EARTH_MU, a = 29600e3, beta = FastMath.toRadians(0.5);
+        int n = 1000, alone = 0, after = 0;
+        for (int i = 0; i < n; i++) {
+            AbsoluteDate noon = AbsoluteDate.J2000_EPOCH.shiftedBy(3600.0 * i);
+            Vector3D s = sun.getPosition(noon, gcrf).normalize(), side = Vector3D.crossProduct(s, Vector3D.PLUS_K).normalize();
+            Vector3D w = new Vector3D(FastMath.sin(beta), s, FastMath.cos(beta), side), up = new Vector3D(1, s, -Vector3D.dotProduct(s, w), w).normalize();
+            var orbit = new CartesianOrbit(new TimeStampedPVCoordinates(noon, up.scalarMultiply(a), Vector3D.crossProduct(w, up).scalarMultiply(FastMath.sqrt(mu / a))), gcrf, mu);
+            for (boolean known : new boolean[] {false, true}) {
+                var law = new org.orekit.gnss.attitude.Galileo(org.orekit.gnss.attitude.Galileo.DEFAULT_YAW_RATE, AbsoluteDate.PAST_INFINITY, AbsoluteDate.FUTURE_INFINITY, sun, gcrf);
+                if (known) law.getAttitude(orbit, noon.shiftedBy(-60), gcrf);
+                if (Double.isNaN(law.getAttitude(orbit, noon, gcrf).getRotation().getQ0())) { if (known) after++; else alone++; }
+            }
+        }
+        System.out.println("NEW-3 Galileo exactly at noon for " + n + " dates: the attitude is NaN for " + alone + " of them if it is asked for alone, and for " + after + " after the date a minute before");
+    }
+
     /** Parameters, their lists and their sequences. */
     static void parameters() {
         AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH, t1 = t0.shiftedBy(10), t2 = t0.shiftedBy(20);
@@ -5432,6 +5452,7 @@ public final class UpstreamFindings {
         parameters();
         fixedRateElsewhere();
         separately("earthAtNoDate");
+        galileoAtNoon();
         // last, because they can leave threads running
         movingFrames();
         freeMotion();

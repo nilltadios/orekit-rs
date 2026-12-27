@@ -143,7 +143,7 @@ impl Turn {
 }
 
 /// Turns by their last dates in a red-black tree, the one of Java. The last dates change while they are in it (F111); which turn is
-/// found after that depends on the shape of the tree.
+/// found after that depends on the shape of the tree. One without a length, whose dates are not numbers, is never found, but has its place at the end.
 #[derive(Clone, Debug, Default)]
 struct Turns { nodes: Vec<Node>, root: Option<usize> }
 
@@ -155,7 +155,7 @@ impl Turns {
     fn from(&self, date: Epoch) -> Option<usize> {
         let (mut at, mut found) = (self.root, None);
         while let Some(i) = at {
-            match date.cmp(&self.nodes[i].turn.last()) {
+            match date.chronological().cmp(&self.nodes[i].turn.last().chronological()) {
                 Ordering::Less => { found = at; at = self.nodes[i].below[0]; }
                 Ordering::Greater => at = self.nodes[i].below[1],
                 Ordering::Equal => return at,
@@ -169,7 +169,7 @@ impl Turns {
         let (mut at, mut above, mut side) = (self.root, None, 0);
         while let Some(i) = at {
             above = at;
-            side = match turn.last().cmp(&self.nodes[i].turn.last()) { Ordering::Less => 0, Ordering::Greater => 1, Ordering::Equal => return };
+            side = match turn.last().chronological().cmp(&self.nodes[i].turn.last().chronological()) { Ordering::Less => 0, Ordering::Greater => 1, Ordering::Equal => return };
             at = self.nodes[i].below[side];
         }
         let mut new = self.nodes.len();
@@ -382,7 +382,7 @@ impl Steering {
         let mut turn = known.map(|i| self.turns.nodes[i].turn);
         let motion = self.block.yaw(&scene, &mut turn).and_then(|yaw| scene.attitude(yaw));
         if let Some(turn) = turn {
-            if let Some(i) = known { self.turns.nodes[i].turn = turn; } else if motion.is_some() && turn.last().is_finite() { self.turns.insert(turn); }
+            if let Some(i) = known { self.turns.nodes[i].turn = turn; } else if motion.is_some() { self.turns.insert(turn); }
         }
         motion
     }
