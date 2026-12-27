@@ -45,7 +45,7 @@ pub(crate) trait Along {
 impl Along for () {}
 
 /// Sums of the derivatives of the accelerations.
-pub(super) struct Partials<'a> {
+pub(in crate::propagation) struct Partials<'a> {
     parameters: &'a [Parameter],
     /// With respect to position and velocity, a row for each component.
     pub factor: [[f64; 6]; 3],

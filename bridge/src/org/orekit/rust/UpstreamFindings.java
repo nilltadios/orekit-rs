@@ -4943,6 +4943,37 @@ public final class UpstreamFindings {
         System.out.printf("NEW-17 column for the central attraction after 1000 s: norm %.6g from new matrices, %.6g from matrices that were cleared and asked for again%n", norms[0], norms[1]);
     }
 
+    /** Attitudes that providers see at the start of a propagation after one that failed. */
+    static void frozenAfterFailure() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), last = start.shiftedBy(50);
+        Orbit orbit = new CartesianOrbit(new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        AttitudeProvider turning = new org.orekit.attitudes.LofOffset(FramesFactory.getGCRF(), org.orekit.frames.LOFType.QSW);
+        // as a table of attitudes that ends
+        AttitudeProvider limited = new AttitudeProvider() {
+            @Override public Attitude getAttitude(org.orekit.utils.PVCoordinatesProvider pv, AbsoluteDate date, Frame frame) {
+                if (date.isAfter(last)) throw new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.OUT_OF_RANGE_DATE, date, start, last);
+                return turning.getAttitude(pv, date, frame);
+            }
+            @Override public <T extends org.hipparchus.CalculusFieldElement<T>> org.orekit.attitudes.FieldAttitude<T> getAttitude(org.orekit.utils.FieldPVCoordinatesProvider<T> pv, org.orekit.time.FieldAbsoluteDate<T> date, Frame frame) {
+                return turning.getAttitude(pv, date, frame);
+            }
+        };
+        List<Double> spins = new ArrayList<>();
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 10, 1e-6, 1e-6), limited);
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit, limited.getAttitude(orbit, start, orbit.getFrame())).addAdditionalData("seconds", new double[] {0}));
+        p.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.AdditionalDerivativesProvider() {
+            @Override public String getName() { return "seconds"; }
+            @Override public int getDimension() { return 1; }
+            @Override public void init(SpacecraftState s, AbsoluteDate target) { spins.add(s.getAttitude().getSpin().getNorm()); }
+            @Override public org.orekit.propagation.integration.CombinedDerivatives combinedDerivatives(SpacecraftState s) { return new org.orekit.propagation.integration.CombinedDerivatives(new double[] {1}, null); }
+        });
+        boolean failed = false;
+        try { p.propagate(start.shiftedBy(100)); } catch (org.orekit.errors.OrekitException e) { failed = true; }
+        p.propagate(start.shiftedBy(10));
+        System.out.printf("NEW-18 spin at the same start, as init of an AdditionalDerivativesProvider sees it: %.3g rad/s in a propagation that ends with an exception of the attitude law (%b), %.3g rad/s in the next one%n", spins.get(0), failed, spins.get(1));
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -5060,6 +5091,7 @@ public final class UpstreamFindings {
         segmentWithoutData();
         numbersInEphemerides();
         clearedMatrices();
+        frozenAfterFailure();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

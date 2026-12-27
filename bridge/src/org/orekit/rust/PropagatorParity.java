@@ -160,8 +160,8 @@ public final class PropagatorParity {
 
         /** Whether the averaged gravity was asked for coefficients that it had not made ready, or an ellipsoid for its limb where there is none. */
         static boolean beyond(RuntimeException e) {
-            // the virtual machine leaves these away where it has compiled a method and an index was too large several times: only numbers that are too short come so often
-            if (e.getStackTrace().length == 0) return e instanceof ArrayIndexOutOfBoundsException;
+            // the virtual machine leaves these away where it has compiled a method and the same exception came several times: only numbers that are missing or too short come so often
+            if (e.getStackTrace().length == 0) return true;
             String where = e.getStackTrace()[0].getClassName();
             return where.contains(".DSSTTesseral") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid") || PropagatorEquationsParity.short_(e);
         }

@@ -258,10 +258,11 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
         None => carry(motion, freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, Motion::lost)?,
         Some(parameters) => {
             if !Varied::knows(forces, free, parameters) { return Err(Failure::NoDerivatives.into()); }
-            let (outcome, varied, landed) = carry(Varied::new(motion, parameters), freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, |v| v.motion.lost())?;
+            let (outcome, mut varied, landed) = carry(Varied::new(motion, parameters), freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, |v| v.motion.lost())?;
+            varied.motion.work.inside |= varied.partials.inside;
             (outcome, varied.motion, landed)
         }
     };
-    if motion.lost() { return Err(Failure::Singular.into()); }
+    if motion.lost() { return Err(if motion.work.inside { Failure::Inside } else { Failure::Singular }.into()); }
     Ok((outcome?, motion.recording, landed))
 }

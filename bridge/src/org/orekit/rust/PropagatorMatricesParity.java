@@ -137,7 +137,7 @@ public final class PropagatorMatricesParity {
                 // Orekit has no numbers for these states, or none yet
                 RealMatrix m = null, c = null;
                 int[] found = {0, 0};
-                try { m = h.getStateTransitionMatrix(x); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { found[0] = -1; }
+                try { m = h.getStateTransitionMatrix(x); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) { found[0] = -1; }
                 try { c = h.getParametersJacobian(x); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { found[1] = -1; }
                 if (m == null) s.log.mark(found[0]); else { s.log.mark(1); s.harvested++; for (double[] row : m.getData()) s.log.numbers(row); }
                 if (c == null) s.log.mark(found[1]); else { s.log.mark(c.getColumnDimension()); for (int k = 0; k < c.getColumnDimension(); k++) s.log.numbers(c.getColumn(k)); }

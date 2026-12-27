@@ -289,8 +289,8 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
                     continue;
                 }
             };
-            let end = self.again(end)?;
             if let Some(handler) = steps { handler.finish(&end)?; }
+            let end = self.again(end)?;
             watch.finish(&end)?;
             return Ok(end);
         }
@@ -398,9 +398,8 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
                 handler.begin(&first, target)?;
                 let end = self.arrive(target)?;
                 handler.step(&Leg { by: self, ends: [&first, &end], forward: target >= start })?;
-                let end = self.again(end)?;
                 handler.finish(&end)?;
-                end
+                self.again(end)?
             }
         } };
         self.last[1] = end.date;

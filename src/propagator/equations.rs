@@ -1,6 +1,7 @@
 //! Numbers that are integrated beside the motion: the counterpart of `AdditionalDerivativesProvider` and `CombinedDerivatives`.
 use super::common::Common;
 use super::{Error, State};
+use crate::attitude::Motion;
 use crate::propagation::observed::{Flow, Jump, Load};
 use crate::propagation::Parameter;
 use crate::time::Epoch;
@@ -68,14 +69,17 @@ pub(super) fn numbers(all: &All, state: &State) -> Result<Vec<f64>, Error> {
 }
 
 /// The equations of a propagator during one integration.
-pub(super) struct Company<'x, 'a> { pub common: &'x Common<'a>, pub start: Epoch, pub see: &'x See<'x>, pub parameters: &'x [Parameter] }
+pub(super) struct Company<'x, 'a> { pub common: &'x Common<'a>, pub start: Epoch, pub see: &'x See<'x>, pub parameters: &'x [Parameter],
+    /// Whether forces see an attitude without its rate.
+    pub still: bool }
 
 /// Makes a state without further numbers from a time and what is integrated, and from its rates if they are known.
 pub(super) type See<'x> = dyn Fn(f64, &[f64; 7], Option<&[f64; 7]>) -> Result<State, Error> + 'x;
 
 impl Load for Company<'_, '_> {
     fn begin(&mut self, end: f64, y: &[f64; 7], x: &[f64]) -> Result<(), Error> {
-        let first = (self.see)(0.0, y, None)?;
+        let mut first = (self.see)(0.0, y, None)?;
+        if self.common.still.get() { first.attitude = Motion::still(self.common.rotation_alone(first.date, first.path)?); }
         // the motion comes first, and has a state without these numbers
         self.common.complete(first.clone())?;
         let first = self.common.whole(first, [x, &[]])?;
@@ -83,7 +87,9 @@ impl Load for Company<'_, '_> {
     }
 
     fn slope(&mut self, t: f64, y: &[f64; 7], motion: &mut [f64; 7], x: &[f64], out: &mut [f64], flow: Option<Flow>) -> Result<(), Error> {
-        let mut state = self.common.whole((self.see)(t, y, Some(motion))?, [x, &[]])?;
+        let seen = (self.see)(t, y, Some(motion));
+        self.common.still.set(self.still && seen.is_err());
+        let mut state = self.common.whole(seen?, [x, &[]])?;
         let mut left: VecDeque<_> = places(&self.common.integrated).collect();
         let mut waited = 0;
         while let Some((e, place)) = left.pop_front() {

@@ -43,6 +43,8 @@ public final class PropagatorEquationsParity {
 
     /** Whether Java found fewer numbers in an array than there should be, where the port says so. */
     static boolean short_(RuntimeException e) {
+        // an integration without any of them has not even an empty array
+        if (e instanceof NullPointerException) return e.getStackTrace()[0].getClassName().endsWith(".ODEState");
         return e instanceof ArrayIndexOutOfBoundsException && Arrays.stream(e.getStackTrace()).limit(4).anyMatch(t -> t.getClassName().startsWith("org.orekit.propagation.integration.") || t.getClassName().endsWith(".ODEState"));
     }
 

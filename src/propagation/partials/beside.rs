@@ -5,7 +5,7 @@ use crate::propagation::observed::{Flow, Host, Jump};
 use crate::propagation::{Action, Event, Forces, Free, Motion, Occurrence, Problem, State, Step};
 use crate::propagator;
 
-pub(crate) struct Varied<'a, 'w> { pub motion: Motion<'a, 'w>, partials: Partials<'a> }
+pub(crate) struct Varied<'a, 'w> { pub motion: Motion<'a, 'w>, pub(in crate::propagation) partials: Partials<'a> }
 
 impl<'a, 'w> Varied<'a, 'w> {
     pub fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self { Self { partials: Partials::new(parameters, motion.free.is_some()), motion } }

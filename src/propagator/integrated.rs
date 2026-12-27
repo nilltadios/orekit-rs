@@ -27,10 +27,13 @@ pub type Arrived<'a> = (State, Option<Kept<'a>>);
 
 /// How a satellite moves under forces, for [`Integrated`].
 pub trait Dynamics<'a>: Send {
+    /// Whether the forces see an attitude without its rate.
+    const STILL: bool = false;
     /// Whether a motion can start with this state.
     fn accepts(&self, state: &State) -> Result<(), Error>;
     /// What the forces decide about the first state from which a motion is tried, even if the law of the propagator then fails.
-    fn begins(&mut self, _from: &State) {}
+    /// `whole` if that state has all numbers that are integrated.
+    fn begins(&mut self, _from: &State, _whole: bool) {}
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
     /// What is told of the state after a propagation to a date from wherever the satellite is.
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
@@ -98,12 +101,14 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
             return Ok(from);
         }
         if from.mass <= 0.0 { return Err(Error::Mass(from.mass)); }
-        // the forces decide nothing if the state lacks numbers
-        beside(&self.common.integrated, &from)?;
-        self.dynamics.begins(&from);
+        let numbers = beside(&self.common.integrated, &from);
+        self.dynamics.begins(&from, numbers.is_ok());
+        numbers?;
         // the law must turn the satellite from the first moment on, even if nothing else asks how
         self.common.attitude_alone(from.date, from.path)?;
-        let (end, kept) = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead })?;
+        let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
+        if D::STILL && matches!(gone, Err(Error::Attitude(_) | Error::Integration(Failure::Singular | Failure::NoAttitude))) { self.common.still.set(true); }
+        let (end, kept) = gone?;
         self.kept = kept;
         let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));
         if ahead || !self.stays {
@@ -119,7 +124,7 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     fn world(&self) -> World<'a> { self.common.world }
     fn frame(&self) -> Frame { self.common.frame }
     fn law(&self) -> &Law { &self.common.law }
-    fn set_law(&mut self, law: Law) { self.common.law = law; }
+    fn set_law(&mut self, law: Law) { self.common.law = law; self.common.still.set(false); }
     fn initial(&self) -> Option<State> { self.common.initial().ok() }
     fn start(&self) -> Option<Epoch> { self.common.start }
     fn provided(&self) -> &[Provided<'a>] { &self.common.provided }
@@ -171,7 +176,9 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
 
 /// The state that goes with what is integrated, also beside the motion.
 pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: &[f64; 7], turned: Turned, beside: [&[f64]; 2]) -> Result<State, Error> {
-    let state = alone(common, about, date, y, Some(slope), turned)?;
+    let state = alone(common, about, date, y, Some(slope), turned);
+    common.still.set(state.is_err() && turned != Turned::Whole);
+    let state = state?;
     // detectors do not look at more numbers
     if turned == Turned::Whole { common.whole(state, beside) } else { Ok(state) }
 }
@@ -185,13 +192,13 @@ pub(super) fn alone(common: &Common, about: Option<(Variables, f64)>, date: Epoc
 }
 
 /// Integrates with the equations of a propagator beside the motion, if it has some, from a state. `about` is what is integrated.
-pub(super) fn with_equations<T>(common: &Common, about: Option<(Variables, f64)>, from: &State, integrate: impl FnOnce(Option<Freight>, Option<&[Parameter]>) -> Result<T, Error>) -> Result<T, Error> {
+pub(super) fn with_equations<T>(common: &Common, about: Option<(Variables, f64)>, from: &State, still: bool, integrate: impl FnOnce(Option<Freight>, Option<&[Parameter]>) -> Result<T, Error>) -> Result<T, Error> {
     if common.integrated.is_empty() { return integrate(None, None); }
     let start = from.date;
     let see = |t: f64, y: &[f64; 7], slope: Option<&[f64; 7]>| alone(common, about, start.shifted(t), y, slope, Turned::Whole);
     let parameters = parameters(&common.integrated);
     let matrices = common.integrated.iter().any(|e| matches!(e, Companion::Matrix(_)));
-    integrate(Some(Freight { x: beside(&common.integrated, from)?, load: &mut Company { common, start, see: &see, parameters: &parameters } }), matrices.then_some(&*parameters))
+    integrate(Some(Freight { x: beside(&common.integrated, from)?, load: &mut Company { common, start, see: &see, parameters: &parameters, still } }), matrices.then_some(&*parameters))
 }
 
 /// Goes along a leg by numerical integration.
@@ -199,7 +206,7 @@ fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, abo
     let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
     let (start, end) = (from.date, target.since(from.date));
     let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned, beside: [&[f64]; 2]| state(common, about, start.shifted(t), y, slope, turned, beside);
-    let (done, recording, landed) = with_equations(common, about, &from, |freight, parameters|
+    let (done, recording, landed) = with_equations(common, about, &from, true, |freight, parameters|
         travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, show: &show, handler, watch, keep, freight, parameters }))?;
     let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole, landed.x())?;
     Ok((last, recording.map(|r| Kept::new(start, done.t, target, about, r, None).with(landed))))
@@ -214,6 +221,8 @@ impl<'a> Integrated<'a, Numerical<'a>> {
 }
 
 impl<'a> Dynamics<'a> for Numerical<'a> {
+    const STILL: bool = true;
+
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(self.variables) })) }
@@ -256,6 +265,8 @@ impl<'a> Integrated<'a, Coasting<'a>> {
 }
 
 impl<'a> Dynamics<'a> for Coasting<'a> {
+    const STILL: bool = true;
+
     fn accepts(&self, state: &State) -> Result<(), Error> { match state.path { Path::Free(_) => Ok(()), Path::Orbit(_) => Err(Error::Path) } }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: None })) }

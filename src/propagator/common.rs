@@ -9,7 +9,7 @@ use crate::bodies::{Body, Moment};
 use crate::frames::{Frame, Spin, Transform, Tree};
 use crate::math::Rotation;
 use crate::time::Epoch;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -28,10 +28,12 @@ pub(super) struct Common<'a> {
     pub integrated: Vec<Companion<'a>>,
     /// The matrices that were asked for last.
     pub wanted: Option<Arc<Wanted>>,
+    /// Whether the next integration begins with an attitude without its rate. Orekit forgets to go back to the whole one where a state cannot be found (finding NEW-18).
+    pub still: Cell<bool>,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), integrated: Vec::new(), wanted: None } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), integrated: Vec::new(), wanted: None, still: Cell::new(false) } }
 
     /// The same frame, law and computed numbers from this state on, without the numbers that are kept and those that are integrated.
     pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), ..Self::new(self.world, self.frame, self.law.clone()) } }

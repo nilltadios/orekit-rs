@@ -137,6 +137,9 @@ impl<'a> Averaged<'a> {
         terms
     }
 
+    /// Whether there are such terms at all.
+    pub(crate) fn is_periodic(&self) -> bool { self.forces.zonal.is_some() || self.forces.tesseral.is_some() || !self.bodies.is_empty() || !self.surface.is_empty() }
+
     /// The terms near a mean orbit, with derivatives. The equations must be made for short-period terms.
     pub(crate) fn changing_terms(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> ChangingTerms<'a> {
         let mut groups = parameters.chunks(8);
