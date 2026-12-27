@@ -5954,7 +5954,7 @@ try FormulaPoles $m "acceleration: whole(turn.acceleration)" "acceleration: whol
 try FormulaPoles $m "        self.formulas.retain(|(c, _)| *c != center);" ""
 try FormulaPoles $m "map_or([Self::constant(f64::NAN); 4]" "map_or([Self::constant(0.5); 4]"
 try FormulaPoles $m "dd: q.dd" "dd: q.d"
-try FormulaPoles $m "map(Triple::plain), [Vector3::PLUS_K, Vector3::PLUS_I]" "map(Triple::plain), [Vector3::PLUS_K, Vector3::new(1.0 + f64::EPSILON, 0.0, 0.0)]"
+try FormulaPoles $m "turns.vectors::<f64>(&date.into())" "turns.vectors::<f64>(&date.shifted(1e-6).into())"
 try FormulaPoles src/bodies.rs "        self.formulas.retain(|(c, _)| *c != center);" ""
 try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return turns.meridian(&at.date.into()); }" ""
 try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return T::equator(turns, at.date); }" ""
