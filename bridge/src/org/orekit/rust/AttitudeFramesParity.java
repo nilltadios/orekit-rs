@@ -68,15 +68,16 @@ public final class AttitudeFramesParity {
 
     private AttitudeFramesParity() { r = Seeds.random(120); }
 
-    /** Laws for one propagation around a date, in the frames of a tree: only of some that remember what they were asked for, or of none of these. */
+    /** Laws for one propagation around a date, in the frames of a tree: only of some that remember what they were asked for, laws or frames or both, or of none of these. */
     AttitudeFramesParity(World world, List<Known> known, RustFrameTree tree, SplittableRandom r, AbsoluteDate near, boolean remembering) {
         this.r = r;
         this.world = world;
         this.known = known;
         this.tree = tree;
         this.near = near;
-        this.remembers = remembering;
-        if (remembering) { while (!grow(true)) { } } else grow(false);
+        int which = remembering ? r.nextInt(3) : 0;
+        remembers = remembering && which < 2;
+        if (remembering && which != 1) { while (!grow(true)) { } } else grow(false);
     }
 
     /** One more frame for the laws. */
@@ -101,7 +102,7 @@ public final class AttitudeFramesParity {
     private Rotation rotation() { return FrameTreeParity.rotation(r); }
 
     /** The frame in which a law works; one that must be inertial seldom is not. */
-    private Pair own(boolean inertial) { if (remembers && r.nextBoolean()) { var all = inertial ? remembering.stream().filter(p -> p.orekit().isPseudoInertial()).toList() : remembering; if (!all.isEmpty()) return any(all); } return inertial && r.nextInt(60) != 0 ? any(still) : r.nextInt(3) != 0 ? any(earth) : any(frames); }
+    private Pair own(boolean inertial) { if (!remembering.isEmpty() && r.nextBoolean()) { var all = inertial ? remembering.stream().filter(p -> p.orekit().isPseudoInertial()).toList() : remembering; if (!all.isEmpty()) return any(all); } return inertial && r.nextInt(60) != 0 ? any(still) : r.nextInt(3) != 0 ? any(earth) : any(frames); }
 
     /** Grows a tree. Some of the frames remember what they were asked for. */
     private boolean grow(boolean remembering) {
@@ -234,14 +235,15 @@ public final class AttitudeFramesParity {
         return new Following(t, Look.at(t));
     }
 
-    /** A law of the user that shows how often it was asked. */
+    /** A law of the user that shows how often it was asked, and sometimes fails at one of the questions. */
     private Both counting() {
         Pair own = any(still);
         Both base = r.nextInt(4) == 0 ? law(0) : new Both("the axes of a frame", () -> new FrameAlignedProvider(own.orekit()), Law.along(own.rust()));
+        int last = r.nextInt(4) == 0 ? (int) Math.pow(10, uniform(1, 3.5)) : 0;
         Rotation axes = rotation();
         var rows = java.util.stream.Stream.of(-1e6, 1e6).map(dt -> new TimeStampedAngularCoordinates(near.shiftedBy(dt), axes, Vector3D.ZERO, Vector3D.ZERO)).toList();
-        return new Both("a table with a builder that counts", () -> new TabulatedProvider(rows, 2, AngularDerivativesFilter.USE_R, rows.getFirst().getDate(), rows.getLast().getDate(), new Counting(new Added(base.orekit.call()), new int[1])),
-            Law.counting(base.rust, rows, 2, AngularDerivativesFilter.USE_R));
+        return new Both("a table with a builder that counts", () -> new TabulatedProvider(rows, 2, AngularDerivativesFilter.USE_R, rows.getFirst().getDate(), rows.getLast().getDate(), new Counting(new Added(base.orekit.call()), last, new int[1])),
+            Law.counting(base.rust, rows, 2, AngularDerivativesFilter.USE_R, last));
     }
 
     /** A navigation satellite with its turns, which it remembers. */
@@ -358,10 +360,11 @@ public final class AttitudeFramesParity {
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> build(Frame frame, FieldPVCoordinatesProvider<T> satellite, TimeStampedFieldAngularCoordinates<T> raw) { throw new UnsupportedOperationException(); }
     }
 
-    /** The same after a turn that grows with each question. */
-    record Counting(Added next, int[] asked) implements AttitudeBuilder {
+    /** The same after a turn that grows with each question; it fails at the one with the number {@code last}. */
+    record Counting(Added next, int last, int[] asked) implements AttitudeBuilder {
         @Override public Attitude build(Frame frame, PVCoordinatesProvider satellite, TimeStampedAngularCoordinates raw) {
-            var turn = new AngularCoordinates(new Rotation(Vector3D.PLUS_K, 1e-8 * ++asked[0], RotationConvention.VECTOR_OPERATOR));
+            if (++asked[0] == last) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "asked too often");
+            var turn = new AngularCoordinates(new Rotation(Vector3D.PLUS_K, 1e-8 * asked[0], RotationConvention.VECTOR_OPERATOR));
             return next.build(frame, satellite, raw.addOffset(turn));
         }
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> build(Frame frame, FieldPVCoordinatesProvider<T> satellite, TimeStampedFieldAngularCoordinates<T> raw) { throw new UnsupportedOperationException(); }

@@ -101,11 +101,11 @@ impl<'r> Laws<'r> {
                 Framed::Table(table, match c.int()? {
                     0 => Relative::To(self.frame(c)?),
                     1 => Relative::ToLocal(self.frame(c)?, lof(number(c)?, number(c)?)?),
-                    // something of the user that remembers how often it was asked: it turns a little each time
+                    // something of the user that remembers how often it was asked: it turns a little each time, and may fail at one of them
                     3 => {
-                        let (base, turned) = (self.inner(c)?, Mutex::new(0));
+                        let (last, base, turned) = (number(c)?, self.inner(c)?, Mutex::new(0));
                         Relative::Own(Arc::new(move |sky, satellite, date, to, offset| {
-                            let angle = { let mut turned = turned.lock().ok()?; *turned += 1; 1e-8 * f64::from(*turned) };
+                            let angle = { let mut turned = turned.lock().ok()?; *turned += 1; if *turned == last { return None; } 1e-8 * f64::from(*turned) };
                             let turn = Motion::still(Rotation::from_axis_angle(Vector3::PLUS_K, angle, Convention::VectorOperator));
                             Some(offset.after(turn).after(base.motion(sky, satellite, date, to)?))
                         }))
