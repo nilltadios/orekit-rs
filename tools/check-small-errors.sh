@@ -6402,6 +6402,9 @@ try AttitudeFrames src/gnss/attitude.rs 'if aside == Vector3::ZERO { lost.set(tr
 # central body and 7 for analytical propagation
 CASES="1000 0 0"
 try AttitudeFlights src/propagation/ode.rs 'problem.begins(t, &y, &slope, true);' ''
+# laws that compute their own date put a transition just after its event
+CASES="2000 0 0"
+try AttitudeFlights src/attitude/guidance.rs 'Phase::Turn(_) => Some(self.motion(date, course, world)?.rotation),' 'Phase::Turn(_) => if let Ok(law) = self.law(date) { law.rotation(date, &mut self.here(world, date, From::Course(course, date), None)) } else { Some(self.motion(date, course, world)?.rotation) },'
 CASES="500 0 3"
 try AttitudeFlights src/propagation/mod.rs 'Some(Some(Some(q))) => self.met = q,' 'Some(Some(Some(_))) => {}'
 try AttitudeFlights src/propagation/mod.rs 'force.acceleration(turned.as_ref().unwrap_or(&s), &ground' 'force.acceleration(&s, &ground'
@@ -6419,11 +6422,12 @@ try AttitudeFlights src/propagation/mod.rs '{ self.left_range |= self.tell(Some(
 try AttitudeFlights src/propagation/ode.rs 'problem.begins(0.0, y0, &first, false);' ''
 try AttitudeFlights src/propagation/ode.rs 'self.problem.tells() && if self.step.h' 'self.problem.tells() && false && if self.step.h'
 try AttitudeFlights src/attitude/guidance.rs ' || plan.all().any(Law::remembers)' ''
-try AttitudeFlights src/attitude/guidance.rs 'Phase::Turn(_) => Some(self.motion(date, course, world)?.rotation),' 'Phase::Turn(_) => if let Ok(law) = self.law(date) { law.rotation(date, &mut self.here(world, date, From::Course(course, date), None)) } else { Some(self.motion(date, course, world)?.rotation) },'
-try AttitudeFlights src/frames/interpolated.rs '        // there are no samples up to such a date
-        if !date.is_finite() { return FullTransform::UNDEFINED; }' ''
 CASES="2000 1 4"
 try AttitudeFlights src/attitude/guidance.rs 'sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || ' ''
+# without this the port looks for samples up to an infinite date and does not end
+CASES="1000 0 4"
+try AttitudeFlights src/frames/interpolated.rs '        // there are no samples up to such a date
+        if !date.is_finite() { return FullTransform::UNDEFINED; }' ''
 CASES="600 0 6"
 try AttitudeFlights src/propagation/free.rs 'if let Ok(o) = &outcome { motion.tell_end(end, o).ok_or(Failure::Singular)?; }' ''
 try AttitudeFlights src/propagation/mod.rs 'acceleration: slope.map_or(Vector3::ZERO,' 'acceleration: slope.map_or(Vector3::PLUS_I,'

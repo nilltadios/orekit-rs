@@ -51,6 +51,8 @@ public final class AttitudeFlightsParity {
         AbsoluteDate middle = ForceParity.DATE.shiftedBy(ForceParity.uniform(ahead, 0, 1e6)).shiftedBy(length / 2);
         try (RustFrameTree tree = f.tree()) {
             var laws = new AttitudeFramesParity(f.world, f.known, tree, Seeds.random(seed + 1), middle, counts[0] == counts[1]);
+            // these compute their own date anew, which can put a transition just after its event
+            if (!prompted && i == 0 && Math.floorMod(seed, 4) == 3) laws.only = law -> law.kind().equals("a constant rate");
             GuidanceParity.one(t, field, gravity, i, prompted, seed, counts, new Drawn(laws, new RustGuidance.In(tree, RustFrameTree.GCRF, FramesFactory.getGCRF())));
         }
     }
@@ -197,7 +199,7 @@ public final class AttitudeFlightsParity {
                     }, start -> {
                         var laws = new AttitudeFramesParity(frames.world, frames.known, tree, Seeds.random(seed + 1), start, i % 2 == 1);
                         // satellites one after the other tell their position alone in another way, which only shows in the rotation alone
-                        if (how == 2 && i % 4 < 2) laws.only = "without rates";
+                        if (how == 2 && i % 4 < 2) laws.only = law -> law.kind().equals("without rates") && (law.rust().code()[1] == 5 || law.rust().code()[1] == 6);
                         return new ImpulseParity.Elsewhere(laws, tree);
                     });
                 } catch (Exception | Error e) { synchronized (count) { if (count.first == null) e.printStackTrace(); } ImpulseParity.bad(count, "case " + i + ": " + e); }
