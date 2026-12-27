@@ -1632,7 +1632,7 @@ try Interpolation $m "(5, 5) => 2.0 * c[0][5] * m" "(5, 5) => c[0][5] * m"
 try Interpolation $m "2.0 * c[0][0] * m * m * 0.5" "2.0 * c[0][0] * m * m"
 try Interpolation $m "Nodes { threshold: self.nodes.threshold, ..self.orbit }" "self.orbit"
 m=src/covariance/mapper.rs
-try Interpolation $m 'Lof::from_name("QSW")' 'Lof::from_name("TNW")'
+try Interpolation $m "axes: Axes::Qsw, inertial: false" "axes: Axes::Tnw, inertial: false"
 try Interpolation $m "convert_at(&local, to," "convert_at(&local, &ahead,"
 try Interpolation $m "Inertial(with_kind(to.variables)?)" "Inertial(from.variables)"
 m=src/stored.rs
@@ -6205,7 +6205,7 @@ try FieldEncounter $m "FieldCovarianceFrame::Inertial(_) => c2," "FieldCovarianc
 try FieldEncounter $m "self.plain_view(&reference, &other).map(" "Some(self.plain_view(&reference, &other)?).map("
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(e) => plain_transform_covariance(&e.plain_transform(reference)?.inverse().then(&to_tnw).jacobian(), &c1)," "FieldCovarianceFrame::Encounter(_) => return None,"
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(e) => plain_transform_covariance(&e.plain_transform(other)?.inverse().jacobian(), &c2)," "FieldCovarianceFrame::Encounter(_) => return None,"
-try FieldEncounter $m "Rotation::aligning([unit(origin.velocity.cross(velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])" "Rotation::aligning([unit(velocity.cross(origin.velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])"
+try FieldEncounter $m "Rotation::aligning([unit(speed.cross(velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])" "Rotation::aligning([unit(velocity.cross(speed))?, along], [Vector3::PLUS_I, Vector3::PLUS_J])"
 # the frame in which a covariance is already
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(_) if same =>" "FieldCovarianceFrame::Encounter(_) if false =>"
 try FieldEncounter $m "FieldCovarianceFrame::Encounter(_) if same =>" "FieldCovarianceFrame::Encounter(e) if e == enc_out =>"
@@ -7459,5 +7459,66 @@ try FieldEnvironment $m "const HIGHEST: f64 = 100.0;" "const HIGHEST: f64 = 150.
 try FieldEnvironment $m "-d2 + radius * radius" "-d2 * (1.0 + 3e-16) + radius * radius"
 try FieldEnvironment $m "relative: 1.0e-14, absolute: 1.0e-6" "relative: 1.0e-13, absolute: 1.0e-4"
 try FieldEnvironment $m "if low.value() < 0.0 { T::ZERO }" "if low.value() < 1.0e12 { T::ZERO }"
+unset CASES
+# covariances in frames of trees, at other dates, along propagators and trajectories, and between dates
+CASES="600 trees"
+m=src/covariance/frames.rs
+try Covariance $m "(At(a, variables), _) if !inertial(a) && variables != Cartesian => return None," ""
+try Covariance $m "(At(a, _), At(b, _)) if a == b => (*covariance, from)," ""
+try Covariance $m "let variables = if inertial(b) { variables } else { Cartesian };" ""
+try Covariance $m "tree.state(home, frame, date, [orbit.position, orbit.velocity, orbit.acceleration()?])" "[orbit.position, orbit.velocity, orbit.acceleration()?]"
+try Covariance $m "if inertial(a) { (states(covariance, variables, Cartesian)?, a) } else" "if a == home { (states(covariance, variables, Cartesian)?, a) } else"
+try Covariance $m "let at = if inertial(b) { b } else { home };" "let at = home;"
+try Covariance $m "(Local(a), Local(b)) if a == b => (*covariance, to)," ""
+try Covariance $m "into(a, home)?.inverse().then(&into(b, home)?)" "into(b, home)?.inverse().then(&into(a, home)?)"
+try Covariance $m "std::ptr::addr_eq(*a, *b)" "true"
+try Covariance $m "std::ptr::addr_eq(*a, *b)" "false"
+try Covariance $m "if from == variables { return Some(*covariance); }" ""
+try Covariance $m "if turns && from != Variables::Cartesian { return None; }" ""
+try Covariance $m "if turns || matches!(about, Reference::Local(_)) { return None; }" "if turns { return None; }"
+try Covariance $m "if turns || matches!(about, Reference::Local(_)) { return None; }" "if let Reference::Local(_) = about { return None; }"
+try Covariance $m "encounter_transform(self.plane, self.other, [p, v])" "encounter_transform(self.plane, [p, v], self.other)"
+try Covariance $m "Self::Center => -p, Self::Backward => -v" "Self::Center => p, Self::Backward => v"
+try Covariance $m "tree.transform(self.inertial, self.ground, date)" "tree.transform(self.ground, self.inertial, date)"
+try Covariance $m "= about && tree.is_inertial(frame) {" "= about && frame == home {"
+try Covariance $m "date.shifted(dt), &later, home, there, about" "date.shifted(dt), orbit, home, there, about"
+try Covariance $m "date.shifted(dt), &later, home, there, about" "date, &later, home, there, about"
+try Covariance $m "Orbit::new(variables, values, orbit.mu)?.transition(dt)" "same.transition(dt)"
+try Covariance $m "same.angle_alone(kind)?" "same.angle(kind)?.0"
+m=src/covariance/propagated.rs
+try Covariance $m "first: change_type(tree, &there, orbit, now, variables)?" "first: there"
+try Covariance $m "let now = Reference::Frame(self.frame, self.variables);" "let now = Reference::Frame(self.frame, Variables::Cartesian);"
+try Covariance $m "Reference::Local(_) => Variables::Cartesian };" "Reference::Local(_) => self.variables };"
+try Covariance $m "let Reference::Local(_) = self.about else { return Some((there, now)) };" ""
+unset CASES
+# local orbital frames that turn, with the acceleration of each model
+m=src/covariance/along.rs
+try Covariance $m "acceleration: if turns { acceleration()? } else { Vector3::ZERO }" "acceleration: Vector3::ZERO"
+try Covariance $m "acceleration: if turns { model.motion(t.since(date)).acceleration } else { Vector3::ZERO }" "acceleration: Vector3::ZERO"
+try Covariance $m "if turns { satellite.whole_motion_at(date, &frame.from_earth_full(earth, date))[2] } else { Vector3::ZERO }" "Vector3::ZERO"
+try Covariance $m "[self.about, self.to].iter()" "[self.about].iter()"
+try Covariance src/gnss/partials.rs "|down| up.then(&StaticTransform { translation: Vector3::ZERO, rotation: down.rotation }.into())" "|_| up"
+CASES="1000 trees"
+m=src/covariance/interpolation.rs
+try Interpolation $m "change_type(tree, &c, &orbits[i], now, EQUINOCTIAL_ELEMENTS)" "Some(c)"
+try Interpolation $m "Reference::Frame(orbits_in, EQUINOCTIAL_ELEMENTS))?" "Reference::Frame(frame, EQUINOCTIAL_ELEMENTS))?"
+try Interpolation $m "if frame == orbits_in { Some(orbit) } else { tree.orbit(&orbit, frame, orbits_in, date).ok() }" "Some(orbit)"
+try Interpolation $m "if frame == orbits_in { Some(orbit) } else {" "if false { Some(orbit) } else {"
+try Interpolation $m "if !tree.is_inertial(at) { return Some((here, found, now)); }" ""
+try Interpolation $m "&here, orbits_in, Reference::Frame(orbits_in, variables), to)?" "&here, orbits_in, Reference::Frame(orbits_in, Variables::Cartesian), to)?"
+try Interpolation $m "equinoctial(first + i)" "equinoctial(i)"
+try Interpolation $m "if orbits.iter().any(|o| o.mu != orbits[0].mu) { return None; }" ""
+m=src/covariance/mapper.rs
+try Interpolation $m "if let Local(axes) = about { axes } else { BETWEEN.into() }" "BETWEEN.into()"
+try Interpolation $m "At(to.frame, with_kind(to.orbit.variables)?)" "At(to.frame, from.orbit.variables)"
+try Interpolation $m "(tree, &moved, &ahead, At(" "(tree, &moved, to.orbit, At("
+try Interpolation $m "&local, to.date, to.orbit, to.frame, Local(axes), there" "&local, to.date, &ahead, to.frame, Local(axes), there"
+try Interpolation $m "change_type(tree, &found, &ahead, there, variables)?" "change_type(tree, &found, to.orbit, there, variables)?"
+try Interpolation $m "let first = change_type(tree, &first, from.orbit, now, from.orbit.variables)?;" "let first = change_type(tree, &first, to.orbit, now, from.orbit.variables)?;"
+m=src/orbits/orbit.rs
+try Interpolation $m "if self.forced { return self.forced_transition(y, kind, dt); }" "if self.forced { return None; }"
+try Interpolation $m "self.rates.map(Real::constant)" "[Real::constant(0.0); 6]"
+try Interpolation $m "        rows[5] = later.angle(kind)?;
+" ""
 unset CASES
 exit $missed

@@ -98,6 +98,9 @@ final class OrbitCovariances implements AutoCloseable {
 
         <T> T some(List<T> list) { return list.get(r.nextInt(list.size())); }
 
+        /** The same place and velocity around a heavier body. */
+        Both heavier(Orbit o, AbsoluteDate date) { return Track.both(r, o.getType(), o.getPVCoordinates(), date, false, new Home(home.orekit(), 1.001 * around.mu())); }
+
         /** Any frame, more often that of the orbits or another inertial one. */
         Pair frame() { return switch (r.nextInt(4)) { case 0 -> home; case 1 -> some(inertial); default -> some(frames); }; }
 
@@ -325,6 +328,9 @@ final class OrbitCovariances implements AutoCloseable {
                 if (step == -1 && blend) step = RustInterpolation.QUADRATIC; else if (step > 5) step -= 5;
                 Track t = s.track(size);
                 if (!t.ordered()) continue;
+                // seldom an orbit around a body that attracts more than that of the others
+                int heavy = r.nextInt(20 * size);
+                if (heavy < size) t.orbits.set(heavy, s.heavier(t.orbits.get(heavy).orbit(), t.dates.get(heavy)));
                 List<Orbit> orbits = t.orbits.stream().map(Both::orbit).toList();
                 Use path = new Use(2 + r.nextInt(size - 1), r.nextInt(3), 0.005), nodes = blend ? new Use(2, 0, 0) : InterpolationParity.use(r, path.points());
                 // an encounter would be one with something else at each date

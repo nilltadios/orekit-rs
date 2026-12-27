@@ -4086,6 +4086,46 @@ public final class UpstreamFindings {
         } catch (RuntimeException e) { System.out.println("F182 10 covariances, " + points + " points for covariances and 2 for orbits: " + e.getMessage()); }
     }
 
+    /** NEW-1 to NEW-4: covariances along propagated orbits, and in frames that turn or that differ. */
+    static void covariancesInOtherFrames() {
+        Frame gcrf = FramesFactory.getGCRF(), itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Frame turned = new Frame(gcrf, new Transform(date, new Rotation(Vector3D.PLUS_K, Math.PI / 2, RotationConvention.FRAME_TRANSFORM)), "turned by 90 deg", true);
+        KeplerianOrbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1, 0.5, 1.5, 0.3, PositionAngleType.TRUE, gcrf, date, Constants.EIGEN5C_EARTH_MU);
+        // 100 m in x, 1 m in y and z, 0.1 mm/s in velocity
+        RealMatrix m = MatrixUtils.createRealDiagonalMatrix(new double[] {1e4, 1, 1, 1e-8, 1e-8, 1e-8});
+        java.util.function.Function<StateCovariance, String> shown = c -> String.format("%.4g, %.4g and %.4g m in %s, %s", Math.sqrt(c.getMatrix().getEntry(0, 0)), Math.sqrt(c.getMatrix().getEntry(1, 1)),
+            Math.sqrt(c.getMatrix().getEntry(2, 2)), c.getFrame(), c.getOrbitParamsType());
+        for (double late : new double[] {0, 60}) {
+            var propagator = new KeplerianPropagator(orbit);
+            var provider = new StateCovarianceMatrixProvider("covariance", "stm", propagator.setupMatricesComputation("stm", null, null),
+                new StateCovariance(m, date.shiftedBy(late), gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE));
+            propagator.addAdditionalDataProvider(provider);
+            String result;
+            try { result = shown.apply(provider.getStateCovariance(propagator.propagate(date.shiftedBy(120)))); } catch (RuntimeException e) { result = e.getClass().getSimpleName(); }
+            System.out.printf("NEW-1 reference covariance %.0f s after the start of the propagation, 120 s after it: %s%n", late, result);
+        }
+
+        var propagator = new KeplerianPropagator(orbit);
+        var reference = new StateCovariance(m, date, turned, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE);
+        var provider = new StateCovarianceMatrixProvider("covariance", "stm", propagator.setupMatricesComputation("stm", null, null), reference);
+        propagator.addAdditionalDataProvider(provider);
+        System.out.println("NEW-2 deviations of the reference: " + shown.apply(reference) + "; from getStateCovariance at the same date: " + shown.apply(provider.getStateCovariance(propagator.propagate(date))));
+
+        List<TimeStampedPair<Orbit, StateCovariance>> samples = new ArrayList<>();
+        for (int i = 0; i < 2; i++) samples.add(new TimeStampedPair<>(orbit.shiftedBy(60.0 * i), new StateCovariance(m, date.shiftedBy(60.0 * i), gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE)));
+        for (Frame out : List.of(gcrf, itrf)) {
+            var found = new StateCovarianceBlender(SmoothStepFactory.getQuadratic(), new OrbitHermiteInterpolator(2, gcrf), out, OrbitParamsType.KEPLERIAN, PositionAngleType.MEAN).interpolate(date.shiftedBy(30), samples).getSecond();
+            System.out.println("NEW-3 StateCovarianceBlender asked for Keplerian elements in " + out + " gives " + found.getOrbitParamsType() + " in " + found.getFrame());
+        }
+
+        CartesianOrbit here = new CartesianOrbit(orbit), later = here.shiftedBy(1e-3);
+        for (Orbit to : List.of(later, later.inFrame(turned))) {
+            var found = mapped(here, to, new StateCovariance(m, date, gcrf, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE));
+            System.out.println("NEW-4 LinearKeplerianCovarianceHandler, 100, 1 and 1 m in GCRF and the next orbit 1 ms later in " + to.getFrame() + ": " + shown.apply(found));
+        }
+    }
+
     /** F183 and F184: ephemerides. */
     static void storedOrbits() throws Exception {
         Frame gcrf = FramesFactory.getGCRF();
@@ -5588,6 +5628,7 @@ public final class UpstreamFindings {
         meanElementsOverNoTime();
         matricesOverNoTime();
         covariancesBetweenDates();
+        covariancesInOtherFrames();
         storedOrbits();
         glonassAlmanacs();
         longGlonassOrbits();

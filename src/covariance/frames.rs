@@ -156,3 +156,49 @@ fn transition(orbit: &Orbit, variables: Variables, dt: f64) -> Option<Matrix6> {
     if let Some(kind) = variables.angle() { values[5] = same.angle_alone(kind)?; }
     Orbit::new(variables, values, orbit.mu)?.transition(dt)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frames::FullTransform;
+    use crate::lof::Axes;
+    use crate::orbits::Anomaly;
+    use crate::time::Utc;
+    use std::array::from_fn;
+
+    const ELEMENTS: Variables = Variables::Keplerian(Anomaly::Mean);
+    const PLACE: Variables = Variables::Cartesian;
+    const DATE: Epoch = Epoch::J2000;
+
+    /// Along the axes of the frame of the orbit.
+    struct Still;
+    impl LocalFrame for Still {
+        fn change(&self, _: &Tree<'_>, _: Epoch, [p, v, _]: [Vector3; 3]) -> Option<Transform> { Some(FullTransform { translation: -p, velocity: -v, ..FullTransform::IDENTITY }.into()) }
+    }
+
+    #[test]
+    fn there_are_no_elements_in_a_frame_that_turns_or_goes_with_the_satellite() {
+        let mut tree = Tree::new(&Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap());
+        let turning = tree.fixed(Tree::GCRF, FullTransform::IDENTITY, "turning", false);
+        let (home, orbit) = (Tree::GCRF, Orbit::new(ELEMENTS, [7e6, 0.01, 1.0, 0.5, 2.0, 0.3], 3.986004418e14).unwrap());
+        let c: Matrix6 = from_fn(|i| from_fn(|j| if i != j { 0.0 } else if i < 3 { 100.0 } else { 1e-4 }));
+        let change = |home, from, to| change_frame(&tree, &c, DATE, &orbit, home, from, to);
+        let (at_home, there) = (Reference::Frame(home, PLACE), Reference::Frame(turning, PLACE));
+        assert_eq!(change(home, at_home, Reference::Frame(turning, ELEMENTS)), Some((c, there)));
+        assert_eq!(change(turning, there, at_home), None);
+        assert_eq!(change(home, Reference::Frame(turning, ELEMENTS), at_home), None);
+        let with = |about, variables| change_type::<Lof>(&tree, &c, &orbit, about, variables);
+        assert!(with(at_home, ELEMENTS).is_some() && with(there, PLACE) == Some(c));
+        assert_eq!([with(there, ELEMENTS), with(Reference::Frame(turning, ELEMENTS), ELEMENTS), with(Reference::Local(Lof { axes: Axes::Qsw, inertial: true }), ELEMENTS)], [None; 3]);
+    }
+
+    #[test]
+    fn a_frame_of_ones_own_goes_with_the_satellite() {
+        let tree = Tree::new(&Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap());
+        let orbit = Orbit::new(PLACE, [7e6, 0.0, 0.0, 0.0, 7.5e3, 0.0], 3.986004418e14).unwrap();
+        let c: Matrix6 = from_fn(|i| from_fn(|j| (i * j + 1) as f64));
+        let (own, home) = (Reference::Local(AnyLocal::Other(&Still)), Reference::Frame(Tree::GCRF, PLACE));
+        let (found, about) = change_frame(&tree, &c, DATE, &orbit, Tree::GCRF, home, own).unwrap();
+        assert!(found == c && about == own && own != Reference::Local(Lof { axes: Axes::Qsw, inertial: false }.into()));
+    }
+}
