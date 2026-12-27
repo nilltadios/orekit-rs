@@ -6437,11 +6437,10 @@ try AttitudeFlights src/propagation/free.rs 'if let Ok(o) = &outcome { motion.te
 try AttitudeFlights src/propagation/mod.rs 'acceleration: slope.map_or(Vector3::ZERO,' 'acceleration: slope.map_or(Vector3::PLUS_I,'
 try AttitudeFlights src/attitude/guidance.rs 'Self::Straight(s) => Box::new(Mover { frame, path: move |date: Epoch| s.after(date.since(start)).parts() }),' 'Self::Straight(s) => Box::new(Mover { frame, path: move |_: Epoch| s.parts() }),'
 CASES="1000 0 7"
-try AttitudeFlights src/events/flying.rs 'dates.dedup();' ''
-try AttitudeFlights src/events/flying.rs '(i + 1, l.clone())' '(*i, l.clone())'
 try AttitudeFlights src/events/flying.rs 'Detector { response: Response::Restart, ..corners(&dates).ok_or(start)? }' 'corners(&dates).ok_or(start)?'
 try AttitudeFlights src/events/flying.rs '&on_orbit(f.frame, old.orbit, old.date), old.date, f.frame' '&on_orbit(f.frame, old.orbit.shifted(1e-3)?, old.date), old.date, f.frame'
 CASES="2000 0 7"
+try AttitudeFlights src/events/flying.rs 'dates.dedup();' ''
 try AttitudeFlights src/events/flying.rs 'for date in [self.flight.below, date] { self.turned(date)?; }' ''
 try AttitudeFlights src/events/flying.rs 'for date in [self.flight.below, date] {' 'for date in [date] {'
 try AttitudeFlights src/events/flying.rs '            self.flight.below = date;
@@ -6455,6 +6454,9 @@ try AttitudeFlights src/events/flying.rs 'f.sky.tree.remembers() || std::iter::o
 try AttitudeFlights src/events/flying.rs '.any(Framed::remembers))' '.any(|_| false))'
 try AttitudeFlights src/events/flying.rs 'if law.is_some() && course.flight.has_effects() && !course.remembers && course.turned(course.flight.below).is_none() { return Err(from); }' ''
 try AttitudeFlights src/analytical/flight.rs 'below: self.start, effects' 'below: self.initial_date(), effects'
+# an impulse with an attitude of its own for a flight with laws one after the other
+CASES="2000 1 7"
+try AttitudeFlights src/events/flying.rs '(i + 1, l.clone())' '(*i, l.clone())'
 # one flight of 20000 in which the position alone differs from that of the motion in a digit that a law without rates shows
 CASES="20000 1 7" JAVA_OPTS="-Xmx2g -Dcase=241"
 try AttitudeFlights src/events/flying.rs 'fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }' 'fn moves_whole(&self) -> bool { true }'
