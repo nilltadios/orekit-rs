@@ -1515,6 +1515,14 @@ for force in gravity sunlight drag tides bodies; do
   try FreeMotion $m "more: more[i].first(), ..shared[i]" "$force: None, more: more[i].first(), ..shared[i]"
 done
 try FreeMotion $m "more: more[i].first(), ..shared[i]" "relativity: false, more: more[i].first(), ..shared[i]"
+try FreeMotion $m "shared[i].forces(&jobs[i]" "shared[0].forces(&jobs[i]"
+try FreeMotion $m "shared[i].forces(&jobs[i]" "shared[i].forces(&jobs[0]"
+try FreeMotion $m "max: set.max_step, absolute: job.absolute" "max: set.max_step, absolute: jobs[0].absolute"
+try FreeMotion $m "max: set.max_step, absolute: job.absolute" "max: set.max_step * 0.1, absolute: job.absolute"
+try FreeMotion $m "fixed_dates: &dates, wanted: &wanted" "fixed_dates: &[], wanted: &wanted"
+try FreeMotion $m "fixed: &fixed, fixed_dates: &dates" "fixed: &[], fixed_dates: &dates"
+try FreeMotion $m "wanted: &wanted, length: units[0]" "wanted: &[], length: units[0]"
+try FreeMotion $m "iterations: iterations.max(0) as u32" "iterations: iterations.max(1) as u32"
 m=src/propagation/free/varied.rs
 try FreeMotion $m "if Target::Centre(shape).state" "if false && Target::Centre(shape).state"
 try FreeMotion $m "FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some()" "FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some() || true"

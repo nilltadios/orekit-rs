@@ -111,6 +111,67 @@ final class EarthShooting {
         return compare(f.w.ctx, List.of(arc), p -> p.setAttitudeProvider(law), List.of(new Patch(start, pv, 200), new Patch(end, pv, 200)), List.of(), List.of(), 1e7, 1000, 1e-10, 1);
     }
 
+    /** Each arc has its own force, coefficients, tolerances and steps. Some searches must return their last correction, even when it is far from a solution. */
+    static Case changing(Fields f, SplittableRandom r, int i) {
+        int n = i % 23 == 9 ? 10 : r.nextInt(2, 6);
+        AbsoluteDate start = f.w.date.shiftedBy(1e6 * r.nextDouble());
+        CartesianOrbit orbit = PropagationParity.orbit(r, start, f.field.getMu());
+        List<Trip> trips = new ArrayList<>();
+        List<Patch> patches = new ArrayList<>();
+        List<Constraint> fixed = new ArrayList<>(), wanted = new ArrayList<>();
+        double dt = 0;
+        for (int k = 0; k <= n; k++) {
+            AbsoluteDate date = start.shiftedBy(dt);
+            PVCoordinates pv = orbit.shiftedBy(dt).getPVCoordinates();
+            Vector3D p = pv.getPosition().add(new Vector3D(r.nextDouble(300), ShapesParity.unit(r)));
+            patches.add(new Patch(date, new PVCoordinates(p, pv.getVelocity()), r.nextDouble(50, 3000)));
+            if (k == n) break;
+            dt += (i % 2 == 0 ? 1 : -1) * r.nextDouble(1, 120);
+            Model model = Model.values()[(i + k) % Model.values().length];
+            trips.add(f.trip(r, model, date, start.shiftedBy(dt), pv));
+        }
+        fixed.add(new Constraint(i % 3 == 0 ? 0 : n, -1, 0));
+        if (i % 3 == 1) for (int k = 0; k < n; k++) fixed.add(new Constraint(k, -1, 0));
+        if (i % 4 != 0) fixed.add(new Constraint(r.nextInt(n + 1), r.nextInt(6), 0));
+        if (i % 4 == 2) fixed.add(new Constraint(0, 3, 0));
+        int patch = r.nextInt(n + 1), component = r.nextInt(6);
+        double value = ThreeBodyParity.flat(patches.get(patch).pv())[component];
+        wanted.add(new Constraint(patch, component, value + r.nextDouble()));
+        if (i % 5 == 0) wanted.add(new Constraint(patch, component, value - 0.1));
+        // A zero tolerance makes every iteration count. A large one returns the original patches with their original masses.
+        double tolerance = switch (i % 8) { case 0, 1, 2 -> 0; case 3 -> 1e6; default -> 1e-10; };
+        int iterations = switch (i % 8) { case 0 -> 0; case 1 -> 1; case 2 -> 2; default -> 4; };
+        double length = r.nextDouble(1e6, 1e8), time = r.nextDouble(100, 1e4);
+        // F169 can turn a minute into thousands of years. Compare every patch at the last complete correction in that case.
+        for (int limit = iterations; ; limit--) {
+            try {
+                Case c = compare(f.w.ctx, trips, p -> p.getMultiplexer().add(new FreePartialsParity.Limit(5000)), patches, fixed, wanted, length, time, tolerance, limit);
+                if (limit < iterations) System.out.println("     case " + i + " compared after " + limit + " corrections, the next arc exceeds the propagation limits");
+                return c;
+            } catch (IllegalStateException e) {
+                if (limit <= 1 || !(e.getCause() instanceof FreeMotionParity.Slow)) throw e;
+            }
+        }
+    }
+
+    /** The second arc starts below the Harris-Priester table or inside the shadowing body. */
+    static Case refused(Fields f, SplittableRandom r, int i) {
+        double step = (i % 2 == 0 ? 1 : -1) * r.nextDouble(10, 60);
+        List<Trip> trips = new ArrayList<>();
+        List<Patch> patches = new ArrayList<>();
+        AbsoluteDate start = f.w.date.shiftedBy(1e6 * r.nextDouble());
+        for (int k = 0; k <= 2; k++) {
+            AbsoluteDate date = start.shiftedBy(k * step);
+            double radius = k != 1 ? 7e6 : i % 4 < 2 ? 6.42e6 : 6e6;
+            PVCoordinates pv = new PVCoordinates(new Vector3D(radius, ShapesParity.unit(r)), new Vector3D(7600, ShapesParity.unit(r)));
+            patches.add(new Patch(date, pv, 800));
+            if (k < 2) trips.add(f.trip(r, k == 0 ? Model.FIELD : i % 4 < 2 ? Model.HARRIS : Model.SUNLIGHT, date, date.shiftedBy(step), pv));
+        }
+        Case c = compare(f.w.ctx, trips, p -> { }, patches, List.of(), List.of(), 1e7, 1000, 1e-10, 1);
+        if (c.orekit().length != 1) throw new IllegalStateException("expected Orekit to refuse the second arc");
+        return c;
+    }
+
     static void run(PartialsParity.World w, RustEphemeris planets, RustGravity g, NormalizedSphericalHarmonicsProvider field, RustTides solid, int n) throws Exception {
         double ae = field.getAe(), mu = field.getMu();
         var land = new RustTides.Solid(true, true);
@@ -121,6 +182,17 @@ final class EarthShooting {
             for (int i = 0; i < 12; i++) radial.add(radial(fields, i));
             ThreeBodyParity.compare("multiple shooting, almost radial motion", radial);
             ThreeBodyParity.compare("multiple shooting, low sunlit arcs with thrust", List.of(low(fields, true), low(fields, false)));
+            List<Callable<Case>> failures = new ArrayList<>(), changed = new ArrayList<>();
+            for (int i = 0; i < 4 + n / 4; i++) {
+                int k = i;
+                failures.add(() -> refused(fields, Seeds.random(8009L * k + 8), k));
+            }
+            for (int i = 0; i < 8 + 4 * n; i++) {
+                int k = i;
+                changed.add(() -> changing(fields, Seeds.random(8009L * k + 9), k));
+            }
+            ThreeBodyParity.compare("multiple shooting, second arc below the atmosphere or inside Earth", FreeMotionParity.run(failures));
+            ThreeBodyParity.compare("multiple shooting, different forces on successive arcs", FreeMotionParity.run(changed));
             if (n == 0) return;
             for (Model model : Model.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();

@@ -23,3 +23,11 @@ The isolated case now reports one refusal on both sides, with no exclusion. Of 1
 The optimized quick build passed. `FreeMotionParity 50 shooting` compared 50 searches for each of gravity, sunlight, Harris-Priester drag, NRLMSISE-00 drag, solid tides, ocean tides and all together, plus the 12 rate checks and two low sunlit paths with a burn across a join and Lense-Thirring relativity. `FreePartialsParity 200 0 earth-shooting` compared 25 further searches with manoeuvres and other forces, 13 refused, none left out. Both exited 0 with zero differences.
 
 Still open at this point are different models on successive arcs, dedicated constraint, limit and failure cases, deliberate errors and the full build and regressions. No build failures remain.
+
+## Step 2
+
+Added varying arcs, each with its own forces, integration settings and job. The searches fix components and dates, ask for values including a repeated constraint, and use iteration limits of 0, 1, 2 and 4. The new directed refusals start the second arc below the Harris-Priester table or inside the body that hides the Sun.
+
+In the first expanded run some corrections turned arcs of seconds into many years (one reached 5.84e12 s). Stopped the run and the initial release build to trace them. A diagnostic guard at 30000 s flagged seven of 208 searches as differences on purpose. For the varying arcs the comparison now uses the existing Orekit step and span limits and runs the same input again at the last complete iteration if a correction exceeds them. It prints the case and limit, keeps the original draws and checks all returned patches. An overlong initial arc fails the test.
+
+The quick build with a larger Java stack passed FreeMotionParity 0 shooting with 12 almost radial cases, two low sunlit cases, four second-arc refusals and eight varying searches, zero differences. This run also contained a trial check for non-finite slopes in a rejected step. The larger run and deliberate errors are still open. Case 70 of the new mixed searches made Orekit stop at 209.589 s of the third propagation with a NaN during integration while Rust continued. Investigating F290.
