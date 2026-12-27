@@ -6938,7 +6938,7 @@ try ForcePartials $m "{ w.stand(k); }" "{ let _ = (w, k); }"
 try ForcePartials $m "const SAME: f64 = 1.0e-11;" "const SAME: f64 = 1.0e-16;"
 try ForcePartials $m "([x, y, z, u, v, w], if forward" "([x, y, z, 0.0 * u, 0.0 * v, 0.0 * w], if forward"
 try ForcePartials $m "if forward { time } else { -time })" "time)"
-try ForcePartials $m "(self.underivable, self.left_range) = (true, true);" ""
+try ForcePartials $m "is_finite()) { (self.underivable, self.left_range) = (true, true); }" "is_finite()) { }"
 m=src/forces/engine.rs
 try ForcePartials $m "!self.detectors[k].measure.of_dates()" "true"
 # those are refused in orbit determination and by their own number
@@ -6958,5 +6958,9 @@ m=src/propagation/free/seen.rs
 try FreePartials $m "of(|x| x.d[0], p.0)" "of(|x| 0.0 * x.d[0], p.0)"
 m=src/forces/partials/light.rs
 try FreePartials $m "Some(Gradient { v: self.round_edge(k, p, Triple::from(seen.body(Body::Sun, s.date)))?.v, ..edge })" "{ let _ = seen; Some(edge) }"
+# a central attraction without an orbit, where Orekit has no derivatives at such edges
+CASES="640 0 engine-by-events,engine-between-events"
+m=src/propagation/partials/mod.rs
+try FreePartials $m "if self.free.is_some_and(|f| f.central.is_some()) { (self.underivable, self.left_range) = (true, true); }" ""
 
 exit $missed

@@ -50,7 +50,7 @@ pub struct Free<'a> {
     pulls: Vec<Pull>,
     others: Forces<'a>,
     /// Gravitational coefficient of an attraction by the origin, if there is one.
-    central: Option<f64>,
+    pub(super) central: Option<f64>,
     pub stop: Option<Plane>,
     /// Tides of any body, in a frame that is fixed to it. They come after the pulls.
     pub tides: Option<(Tides<'a>, BodyFrame)>,

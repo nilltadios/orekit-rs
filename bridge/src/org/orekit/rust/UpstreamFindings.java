@@ -4996,6 +4996,18 @@ public final class UpstreamFindings {
             double difference = (switching(height.get(), i + 1).propagate(end).getPosition().getX() - switching(height.get(), i - 1).propagate(end).getPosition().getX()) / 2;
             System.out.printf("NEW-3 engine started and stopped at 1000 km, start moved by %d m: derivative of x after 6000 s by x %.4f, by differences %.4f%n", i, found, difference);
         }
+        // the same motion without an orbit
+        for (boolean matrices : new boolean[] {false, true}) {
+            var p = switching(new LatitudeCrossingDetector(60, 1e-6, earth, 0.5).withHandler(stop), 0);
+            SpacecraftState first = p.getInitialState();
+            p.setOrbitParamsType(null);
+            p.setIgnoreCentralAttraction(true);
+            p.setInitialState(new SpacecraftState(new org.orekit.utils.AbsolutePVCoordinates(first.getFrame(), first.getPVCoordinates())).withMass(first.getMass()));
+            if (matrices) p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(6), null);
+            String found;
+            try { found = "x " + p.propagate(end).getPosition().getX() + " m"; } catch (RuntimeException e) { found = e.toString(); }
+            System.out.println("NEW-4 absolute coordinates, NewtonianAttraction and an engine that a detector starts, " + (matrices ? "with" : "without") + " matrices: " + found);
+        }
     }
 
     static void resonanceAfterEvent() {

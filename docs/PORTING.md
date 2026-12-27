@@ -242,7 +242,7 @@ At such an event Orekit corrects the matrices as at the edge of a shadow (`Switc
 - `src/events/varied.rs` has these functions for `Gradient<7>`: position, velocity and time. `Measure::varies` says for which Orekit has one. All others are constants, as in Orekit, so that the rate is zero: then the propagation ends with `Failure::NoDerivatives`, where Orekit goes on with NaN (NEW-2 in `UPSTREAM-FINDINGS.md`).
 - The detector is the first of all edges and triggers whose value with derivatives is within 1e-11 of the plain one (`SAME`). If there is none, nothing is corrected (NEW-3), so the last digits of both ways matter: ITRF is one step below GCRF there (`OneStep`), while a `Tree` goes from frame to frame.
 - Filters around a detector have a second memory for these values (`Sieve`), which only sees the events.
-- Detectors of dates alone are left out, as those have no change by the state; dates of burns are parameters of their own.
+- Detectors of dates alone, among them the night at a place, are left out, as Orekit does not correct anything there; dates of burns are parameters of their own.
 
 ## Damaged and unfinished files
 

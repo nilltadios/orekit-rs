@@ -1622,6 +1622,9 @@ with these numbers until something fails. The port refuses such a propagation wi
 other, whatever their unit. For heights and distances in metres the last digits alone differ by more, 1e-9 m at a height of 1000 km, and then the correction is left out without a word. With `AltitudeDetector` at 1000 km and starts that are 1 m from each other, the derivative of x after
 6000 s by x is by turns -25.8608 and -27.4921; by differences it is always -27.4921. The port copies this.
 
+**NEW-4. Without an orbit, matrices end in an exception at edges of shadows and starts of engines if there is a `NewtonianAttraction`.** `AbsolutePVCoordinates` with this force can be propagated, also with matrices. At the first event that corrects them, `SwitchEventHandler`
+computes the accelerations on both sides with equations for Cartesian orbits, whatever the state is, and `addKeplerContribution` asks the state for its orbit: "orbit not defined, state rather contains an absolute position-velocity-acceleration". The port gives an error there too.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
