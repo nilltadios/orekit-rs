@@ -133,6 +133,14 @@ that only keep global state are left out.
 The fits (`src/conversion`) and orbit determination (`src/estimation`) keep their own lists of unknowns: they work on arrays of a fixed size that never allocate and compute derivatives with the states, while a builder makes a whole
 propagator with named parameters for each set of numbers. Use a builder where the numbers of any propagator are searched for, and the fits where they have what is needed.
 
+`PropagatorBuilderParity` cannot compare, and counts:
+
+- states that are not numbers at the start, which the port refuses at once, while Orekit's handlers hear of the start and may fail later (such a propagator is compared up to there);
+- GLONASS almanacs for which neither side ends (NEW-19);
+- a law of a constant rate 34 years after its reference, which Orekit refuses (NEW-20) and only methods that run away from their end (NEW-18) get to;
+- a table that another propagator left behind, once its law has ended: Orekit's still asks the law from before;
+- propagations that take too many steps or events.
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random

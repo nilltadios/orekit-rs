@@ -260,10 +260,13 @@ public final class PropagatorBuilderParity {
                 s.ends = !kind.integrates();
                 count(kind + (s.p == null ? " refused" : " built"));
                 // Orekit still tells handlers that a propagation begins, and the port refuses it before that
-                if (s.p != null && kind.integrates() && s.p.getInitialState().getVelocity().isNaN()) { count("velocity not a number"); s.p = null; }
+                if (s.p != null && kind.integrates() && motionless(s.p.getInitialState())) { count("velocity not a number"); s.p = null; }
             });
         }
     }
+
+    /** Whether the velocity of a state is not a number, or cannot be found from a mean argument. */
+    static boolean motionless(SpacecraftState x) { try { return x.getVelocity().isNaN(); } catch (OrekitException e) { return true; } }
 
     static AbsoluteDate make(Script s, Kind kind, GNSSOrbitalElements<?> message, Arena arena, List<AutoCloseable> open, int i) {
         return switch (kind) {
@@ -483,6 +486,23 @@ public final class PropagatorBuilderParity {
         return work;
     }
 
+    /** Whether the search for the semi-major axis in `GLONASSAnalyticalPropagator.computeSma` ends within 100000 rounds, for all revolutions of ten days around the almanac's date. */
+    static boolean ends(GLONASSAlmanac x) {
+        double e = x.getE(), open = 1 - e * e, along = 1 + e * Math.cos(x.getPa()), si = Math.sin(64.8 / 180 * Math.PI + x.getDeltaI());
+        double sum = (2 - 2.5 * si * si) * open * Math.sqrt(open) / (along * along) + along * along * along / open;
+        for (int w = -25; w <= 25; w++) {
+            double period = 40544 + x.getDeltaT() + (2 * w + 1) * x.getDeltaTDot(), t = period, last = 0;
+            for (int k = 0;; k++) {
+                if (k == 100000) return false;
+                double a = Math.cbrt(3.986004418e14 * t * t / (4 * Math.PI * Math.PI)), f = 6378136.0 / (a * open);
+                if (Math.abs(a - last) <= 0.01 || Double.isNaN(a)) break;
+                t = period / (1 - 1.5 * 1.08262575e-3 * f * f * sum);
+                last = a;
+            }
+        }
+        return true;
+    }
+
     /**
      * Satellites whose messages give all but the settings, some of which stay as they are at first. In Orekit the usual law stays aligned with EME2000 for another frame of the states; in the port, whose laws are those of
      * the frame of the states, the builder gets that frame at once, so that Orekit is told the law that fits it.
@@ -497,14 +517,16 @@ public final class PropagatorBuilderParity {
         double mass = r.nextDouble(1, 5000);
         AbsoluteDate day = new AbsoluteDate(r.nextInt(1998, 2040), r.nextInt(1, 13), r.nextInt(1, 29), 21, 0, 0.0, TimeScalesFactory.getUTC()).shiftedBy(900 * r.nextInt(96));
         GLONASSAlmanac almanac = kind == Kind.GLONASS ? AlmanacParity.almanac(r, i + 1) : null;
+        while (almanac != null && !ends(almanac)) { count("almanacs for which neither side ends (NEW-19), drawn again"); almanac = AlmanacParity.almanac(r, i + 1); }
         AbsoluteDate at = almanac != null ? almanac.getDate() : day;
         s.span = kind == Kind.INTEGRATED_GLONASS ? 9000 : 2e4;
         GuidanceParity.Both law = GuidanceParity.law(r, at, 1e4, frame);
         long[] start = RustEvents.code(15, kind, 1, framed ? RustEvents.code(1, f) : RustEvents.code(0), turned ? RustEvents.code(1, law.rust()) : RustEvents.code(0), heavy ? RustEvents.code(1, mass) : RustEvents.code(0));
         String what = kind + " in " + s.f + " " + framed + ", " + (turned ? law.name() : "usual law") + ", mass " + heavy;
         if (kind == Kind.GLONASS) {
-            s.add(what, RustEvents.code(start, RustAlmanacs.code(almanac)), () -> s.attempt(-1, () -> {
-                var b = new GLONASSAnalyticalPropagatorBuilder(almanac).ecef(itrf);
+            GLONASSAlmanac given = almanac;
+            s.add(what, RustEvents.code(start, RustAlmanacs.code(given)), () -> s.attempt(-1, () -> {
+                var b = new GLONASSAnalyticalPropagatorBuilder(given).ecef(itrf);
                 if (framed) b.eci(frame);
                 if (turned) b.attitudeProvider(law.java()); else if (framed) b.attitudeProvider(org.orekit.attitudes.FrameAlignedProvider.of(frame));
                 if (heavy) b.mass(mass);

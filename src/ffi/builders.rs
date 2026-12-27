@@ -235,7 +235,8 @@ impl<'a> Orders<'a> {
                     let numbers = if self.c.flag()? { Some(self.c.list(Reader::double)?) } else { None };
                     let date = self.c.date()?;
                     let gone = b.build(numbers.as_deref()).and_then(|mut p| Ok(p.propagate(date)?));
-                    log.result(gone.map_err(|_| crate::propagator::Error::NoState));
+                    // a way of no length gives back what was given; Java refuses a place that is no number too
+                    log.result(gone.ok().filter(|s| !s.position().x.is_nan()).ok_or(crate::propagator::Error::NoState));
                 }
                 7 => b.law = self.law()?,
                 8 => b.mass = self.c.double()?,

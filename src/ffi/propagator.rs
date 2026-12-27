@@ -75,9 +75,9 @@ impl Log {
             Path::Free(_) => self.mark(-1),
         }
     }
-    /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit.
+    /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit, or the place on it.
     pub fn result(&self, result: Result<State, Error>) -> Option<State> {
-        let state = result.ok().filter(|s| s.motion().is_some() || s.position().x.is_nan());
+        let state = result.ok().filter(|s| s.motion().is_some());
         match &state { Some(s) => { self.mark(1); self.state(s); } None => self.mark(-1) }
         state
     }

@@ -69,6 +69,11 @@ public final class PropagatorParity {
         void numbers(double... x) { for (double d : x) all.add(Double.doubleToRawLongBits(d)); }
         void vectors(Vector3D... v) { for (Vector3D x : v) numbers(x.toArray()); }
         void date(AbsoluteDate d) { all.add(d.getSeconds()); all.add(d.getAttoSeconds()); }
+        /** Where handlers first heard that a propagation begins though the forces give no acceleration that is a number, which the port refuses before that; or -1. */
+        int lost = -1;
+        void begins(SpacecraftState s) {
+            if (lost < 0 && s.getPVCoordinates().getAcceleration().isNaN() && StackWalker.getInstance().walk(x -> x.anyMatch(f -> f.getClassName().endsWith(".AbstractIntegratedPropagator")))) lost = all.size();
+        }
 
         private void named(TreeMap<String, double[]> values) {
             mark(values.size());
@@ -166,11 +171,14 @@ public final class PropagatorParity {
         long refused, events;
         void attempt(int number, Runnable run) {
             int before = log.all.size();
+            log.lost = -1;
             try { run.run(); } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 // without an initial state Orekit fails somewhere
                 if ((e instanceof NullPointerException && !stateless() || e instanceof ArrayIndexOutOfBoundsException) && !beyond(e)) throw e;
                 // what handlers saw stays
                 if (number != 8 && number != 11 && !data) log.all.cut(before);
+                // handlers that heard of a beginning which the port refuses stay at work in Orekit, so that others which join them hear of it too
+                else if (log.lost >= 0) { log.all.cut(log.lost); stopped = true; }
                 log.mark(-1);
                 refused++;
                 // Orekit goes on after a state that is not a number, and the port does not
@@ -181,6 +189,8 @@ public final class PropagatorParity {
                 // a navigation satellite gets its new elements with a law of derivatives, whose attitude nobody sees
                 boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
                     && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
+                // a law with a constant rate gives a date that is off by a rounding error, which Orekit refuses after 34 years (NEW-20); only methods that run away get so far here
+                stopped |= e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.ORBIT_AND_ATTITUDE_DATES_MISMATCH;
                 // the same for a law that ends inside of a step that is not taken
                 // a table that a propagator left behind still asks the law from before, which the port no longer knows
                 stopped |= kind == Kind.STORED && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).map(x -> Arrays.stream(x.getStackTrace()).map(StackTraceElement::getClassName).toList())
@@ -306,7 +316,7 @@ public final class PropagatorParity {
                 if (i < want.length && i < got.length && (want[i] == got[i] || Double.isNaN(Double.longBitsToDouble(want[i])) && Double.isNaN(Double.longBitsToDouble(got[i])))) continue;
                 int k = 0;
                 while (k + 1 < from.size() && from.get(k + 1) <= i) k++;
-                if (EventParity.ONE >= 0) for (int j = Math.max(from.get(k), i - 60); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
+                if (EventParity.ONE >= 0) for (int j = Math.max(Integer.getInteger("before", 0) > 0 ? 0 : from.get(k), i - Integer.getInteger("before", 60)); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
                 return (method == null ? "" : "by " + method + ": ") + story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
             }
             return null;

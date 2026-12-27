@@ -4907,6 +4907,36 @@ public final class UpstreamFindings {
     }
 
     /** Averaged forces that are used again. */
+    /** In a process of its own, since what does not end cannot be stopped. */
+    static void neverEndingAlmanacs() throws Exception {
+        for (double e : new double[] {0.95, 0.96, 0.97, 0.98, 0.99}) {
+            int perigees = 21, late = 0;
+            var refused = new java.util.concurrent.atomic.AtomicInteger();
+            Thread[] all = new Thread[perigees];
+            for (int k = 0; k < perigees; k++) {
+                var almanac = new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0.15 * k, e, 0, 0, 0, 0, 0);
+                all[k] = new Thread(() -> { try { new GLONASSAnalyticalPropagatorBuilder(almanac).build(); } catch (RuntimeException x) { refused.incrementAndGet(); } });
+                all[k].setDaemon(true);
+                all[k].start();
+            }
+            long end = System.nanoTime() + 5_000_000_000L;
+            for (Thread t : all) { t.join(Math.max(1, (end - System.nanoTime()) / 1_000_000)); if (t.isAlive()) late++; }
+            System.out.printf(Locale.ROOT, "NEW-19 GLONASS almanacs with eccentricity %.2f: %d of %d perigees give no propagator within 5 s, %d end with an exception%n", e, late, perigees, refused.get());
+        }
+    }
+    static void constantRateForLong() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(4.2e7, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var law = new org.orekit.attitudes.FixedRate(new org.orekit.attitudes.Attitude(start, FramesFactory.getGCRF(), org.hipparchus.geometry.euclidean.threed.Rotation.IDENTITY, new Vector3D(1e-3, 0, 0), Vector3D.ZERO));
+        for (int years : new int[] {30, 33, 35, 40, 80}) {
+            int refused = 0;
+            for (int i = 0; i < 1000; i++) {
+                Orbit later = orbit.shiftedBy(years * Constants.JULIAN_YEAR).shiftedBy(0.001234567 * i);
+                try { new SpacecraftState(later, law.getAttitude(later, later.getDate(), later.getFrame())); } catch (org.orekit.errors.OrekitIllegalArgumentException e) { refused++; }
+            }
+            System.out.printf("NEW-20 FixedRate %d years after its reference: %d of 1000 dates refused%n", years, refused);
+        }
+    }
     static void neverEndingAdams() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
         Orbit orbit = new KeplerianOrbit(8e6, 0.05, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
@@ -4984,6 +5014,8 @@ public final class UpstreamFindings {
         adamsWithManySteps();
         averagedForcesUsedAgain();
         neverEndingAdams();
+        constantRateForLong();
+        separately("neverEndingAlmanacs");
         separately("damagedArrays");
         infiniteStages();
         lessCommonForces();

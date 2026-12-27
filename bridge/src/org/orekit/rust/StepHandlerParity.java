@@ -22,8 +22,8 @@ public final class StepHandlerParity {
         Witness(PropagatorParity.Log log, int name, double[] parts, int fails) { this.log = log; this.name = name; this.parts = parts; this.fails = fails; }
 
         private void sees() { if (--fails == 0) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "enough"); }
-        @Override public void init(SpacecraftState s, AbsoluteDate t) { log.mark(2000 + name); log.state(s); log.date(t); }
-        @Override public void init(SpacecraftState s, AbsoluteDate t, double h) { log.numbers(h); init(s, t); }
+        @Override public void init(SpacecraftState s, AbsoluteDate t) { log.begins(s); log.mark(2000 + name); log.state(s); log.date(t); }
+        @Override public void init(SpacecraftState s, AbsoluteDate t, double h) { log.begins(s); log.numbers(h); init(s, t); }
         @Override public void handleStep(SpacecraftState s) {
             // the normalizer has nothing to give if there was no step
             if (s == null) return;

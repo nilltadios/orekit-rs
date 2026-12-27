@@ -1504,6 +1504,14 @@ propagators have nothing in common.
 least 10 s and `NumericalPropagator`, 231 of 1000 propagations over up to 9.9 s do not end with `AdamsBashforthIntegrator` and 190 with `AdamsMoultonIntegrator`; 62 and 103 end with an exception. `DSSTPropagator` ends when the longitude has
 grown so large that Kepler's equation cannot be solved. The port copies both.
 
+**NEW-19. Some eccentric GLONASS almanacs never give a propagator.** `GLONASSAnalyticalPropagator.computeSma` repeats its search for the semi-major axis until that moves by less than 1 cm, without a limit.
+For 11 of 84 almanacs with eccentricities of 0.96 to 0.99 and perigees all around it does not end within 5 s, and never does if the steps settle into going to and fro; 31 others end with an exception. Up to 0.95 all of them give a propagator. The
+port copies this.
+
+**NEW-20. A satellite with a constant rate of rotation is refused some 34 years after the date of its attitude.** `FixedRate.getAttitude` shifts its reference by the seconds between the two dates as a `double`, so the date of the result is off by
+half of its last digit, 119 ns from 2^30 s on. `SpacecraftState` allows 100 ns between orbit and attitude and throws "orbit date does not match attitude date" beyond: at 163 of 1000 dates after 35 years and at 582 after 80 years. The port takes the
+attitude at the date that was asked for, and goes on.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

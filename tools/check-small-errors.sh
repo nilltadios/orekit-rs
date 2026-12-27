@@ -6029,17 +6029,19 @@ CASES="600 0 KEPLER,STORED,TLE"
 try PropagatorBuilder $m "for d in new.six_mut() { d.selected = true; }" ""
 CASES="400 0 all"
 try PropagatorBuilder $m "None => self.set_numbers(&self.numbers())?" "None => {}"
-try PropagatorBuilder $m "names.iter().zip(numbers).try_for_each" "names.iter().zip(numbers).rev().try_for_each"
+try PropagatorBuilder $m "names.iter().zip(numbers).try_for_each" "names.iter().rev().zip(numbers).try_for_each"
 CASES="600 0 KEPLER,STORED,TLE"
 try PropagatorBuilder $m "return Err(Error::Count { given: numbers.len(), selected: names.len() });" ""
 try PropagatorBuilder $m "if let Some(id) = self.centre { self.set_mu(self.all[id].value()); }" ""
 try PropagatorBuilder $m "{ f.drivers = renewed(&f.drivers)?; }" "{ _ = f; }"
+CASES="6000 0 STORED"
 try PropagatorBuilder $m "if !matches!(self.recipe, Recipe::Stored { .. }) { f.drivers" "{ f.drivers"
+CASES="600 0 KEPLER,STORED,TLE"
 try PropagatorBuilder $m "if self.impulses.is_empty() { Box::new(flight) }" "if self.impulses.len() < 2 { Box::new(flight) }"
 try PropagatorBuilder $m "(new.law, new.mass, new.scene) = (law, self.mass, self.scene);" "(new.law, new.scene) = (law, self.scene);"
 try PropagatorBuilder $m "(new.law, new.mass, new.scene) = (law, self.mass, self.scene);" "(new.mass, new.scene) = (self.mass, self.scene);"
 try PropagatorBuilder $m "let first = Box::new(factory.clone());
-        let mut new" "let first = Box::new(OrbitFactory { date: factory.date.shifted(1.0), ..factory.clone() });
+        let mut new" "let first = Box::new({ let mut f = factory.clone(); f.date = f.date.shifted(1.0); f });
         let mut new"
 try PropagatorBuilder $m "                new.deselect();
                 new
@@ -6128,6 +6130,9 @@ try PropagatorBuilder $m "self.gravity = other(g.mu).map(|mu| { let mut g = g.cl
 try PropagatorBuilder $m "if f.relativity { f.relative_mu = other(f.mu).or(Some(f.mu)); }" ""
 CASES="300 0 NUMERICAL STEPS"
 try PropagatorBuilder src/propagation/ode/methods.rs "k[13 + s] = run.slope" "run.slope"
+CASES="400 1 MEAN STEPS"
+try PropagatorBuilder src/dsst/osculating.rs "if begun && !turned { self.older = Some((self.from, last)); }" "_ = (begun, turned, last);"
+try PropagatorBuilder src/dsst/osculating.rs "self.older = self.older.take().filter(|o| if self.forward { o.0 < from } else { o.0 > from });" ""
 CASES="200 11 NUMERICAL"
 try PropagatorBuilder $m "f.relative_mu = other(f.mu).or(Some(f.mu));" "other(f.mu);"
 CASES="200 0 NUMERICAL"
@@ -6145,6 +6150,8 @@ try PropagatorBuilder $m "_ => [(0, -(0.5 * delta)), (1, 0.5 * delta)]," "_ => [
 try PropagatorBuilder $m "{ return Err(Error::Both); }" "{}"
 try PropagatorBuilder $m "self.all.sort(&mut self.list);
             self.newton = Some(id);" "self.newton = Some(id);"
+CASES="200000 seed=3"
+try OrbitFactory src/orbits.rs "(a <= 0.0 || a.is_nan()) && 1.0" "a <= 0.0 && 1.0"
 # builders: intervals between checks
 CASES="200 0 KEPLER,TLE,NUMERICAL,FREE"
 m=src/events/intervals.rs

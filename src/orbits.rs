@@ -263,7 +263,8 @@ impl Elements for Keplerian {
 
     fn refused(&self) -> bool {
         let (a, e) = (self.a, self.e);
-        a * (1.0 - e) < 0.0 || e < 0.0 || a <= 0.0 && 1.0 + e * fast::cos(self.angle(Anomaly::True)) <= 0.0
+        // Orekit takes a semi-major axis that is not a number for one of a hyperbola here
+        a * (1.0 - e) < 0.0 || e < 0.0 || (a <= 0.0 || a.is_nan()) && 1.0 + e * fast::cos(self.angle(Anomaly::True)) <= 0.0
     }
 
     fn from_state(p: Vector3, v: Vector3, mu: f64, kind: Anomaly) -> Option<Self> {
