@@ -237,7 +237,7 @@ public final class PropagatorParity {
                 EphemerisGenerator[] g = {null};
                 boolean moves = moves(target);
                 SpacecraftState s;
-                try { s = forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); }); }
+                try { s = alone(() -> forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); })); }
                 // after a failure Orekit takes itself to be still on the way, and tells the next handler so as soon as it gets it
                 catch (RuntimeException e) { p.getMultiplexer().finish(null); throw e; }
                 numbers(s.getPosition());

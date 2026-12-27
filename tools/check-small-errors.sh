@@ -5952,6 +5952,8 @@ try PropagatorEquations src/propagation/mod.rs "t == 0.0 && self.work.inside" "f
 try PropagatorEquations $i "self.common.still.set(*why != Failure::NoForce);" "self.common.still.set(true);"
 CASES="4000 51 NUMERICAL"
 try PropagatorEquations $i "if self.common.still.get() { self.common.rotation_alone(from.date, path)?; }" "if false { }"
+CASES="4000 91 NUMERICAL"
+try PropagatorEquations src/propagator/formula.rs "self.followed.is_empty() && !F::SEARCHES" "self.followed.is_empty()"
 CASES="3000 81 NUMERICAL"
 try PropagatorEquations $l "loaded.ready = Some(loaded.slope(0.0, &y));" ""
 CASES="1500 0 FREE"
@@ -5986,6 +5988,7 @@ try PropagatorMatrices $n "is_some_and(|c| c.len() > 6)" "is_some_and(|c| c.len(
 CASES="2000 71 MEAN"
 # derivatives after an event
 try PropagatorMatrices src/dsst/course.rs "averaged.keep_reach(reach);" ""
+try PropagatorMatrices src/dsst.rs " || self.zonal.as_ref().is_some_and(|z| z.powers > z.reach)" ""
 CASES="1000 61 MEAN"
 # a propagation that ends where it begins
 try PropagatorMatrices $i "self.dynamics.looks(&first)?;" ""
@@ -5996,7 +5999,7 @@ try PropagatorMatrices src/propagation/observed.rs "if self.inner.is_lost() || s
 CASES="150 0 FREE"
 try PropagatorMatrices $i "column_by_place(from, None, first)" "Ok(*first)"
 CASES="150 0 TLE"
-try PropagatorMatrices $m "if self.followed.is_empty() { Ok(end) }" "if true { Ok(end) }"
+try PropagatorMatrices $m "if self.followed.is_empty() && !F::SEARCHES { Ok(end) }" "if true { Ok(end) }"
 CASES="300 0 KEPLER"
 try PropagatorMatrices $x "if date == self.date { Ok(()) } else { self.compute(date) }" "self.compute(date)"
 try PropagatorMatrices $m "{ open(one).flight = flight.clone(); }" "{ drop(open(one)); }"
