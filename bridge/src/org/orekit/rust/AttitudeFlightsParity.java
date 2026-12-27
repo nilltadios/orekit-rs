@@ -188,7 +188,7 @@ public final class AttitudeFlightsParity {
                     ImpulseParity.one(t, model, r, null, utc, count, "case " + i, how == 0 ? null : (s, story) -> {
                         List<AbsoluteDate> dates = new ArrayList<>(List.of(s.start()));
                         return how == 1 ? EffectsParity.adapted(r, s, dates, story, true, made) : EffectsParity.joined(r, s, maker, dates, story, made);
-                    }, start -> new ImpulseParity.Elsewhere(new AttitudeFramesParity(frames.world, frames.known, tree, Seeds.random(seed + 1), start, i % 10 == 9), tree));
+                    }, start -> new ImpulseParity.Elsewhere(new AttitudeFramesParity(frames.world, frames.known, tree, Seeds.random(seed + 1), start, i % 2 == 1), tree));
                 } catch (Exception | Error e) { synchronized (count) { if (count.first == null) e.printStackTrace(); } ImpulseParity.bad(count, "case " + i + ": " + e); }
             });
             ForceParity.failures += count.bad.sum() + made.bad;
