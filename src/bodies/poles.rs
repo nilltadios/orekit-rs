@@ -147,7 +147,7 @@ impl Pole {
 impl Ephemeris {
     /// Quaternion of the change from ICRF to axes along the equator of a body.
     pub(super) fn equator<T: Clock + Plain>(&self, center: Center, at: Moment) -> [T; 4] {
-        if let Some(turns) = self.formula_of(center) { return <T as Plain>::equator(turns, at.date); }
+        if let Some(turns) = self.formula_of(center) { return T::equator(turns, at.date); }
         equator(center, self.pole_of(center), at)
     }
 

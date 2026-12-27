@@ -206,7 +206,8 @@ impl Measure {
             }
             Self::Separation { beacon, observer, angle } => {
                 let (b, o) = (s.object(beacon, Frame::Own), s.object(observer, Frame::Own));
-                s.known((s.here() - o).angle(b - o) - angle)
+                // another satellite that is nowhere is never near
+                if b.x.is_nan() { b.x } else { s.known((s.here() - o).angle(b - o) - angle) }
             }
             Self::SeparationRate { beacon, observer } => separation_rate(s, beacon, observer),
             Self::SeparationSeen { objects: [a, b], angle } =>

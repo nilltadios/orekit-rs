@@ -340,6 +340,8 @@ public final class FormulaPolesParity {
             p.trees(context, rust, n / 6);
             for (FieldKind<?> kind : FieldKind.all()) p.derivatives(kind, rust, n / 3);
         }
+        // of kinds of cases that never occur
+        p.c.failures += ForceParity.failures;
         p.c.finish();
     }
 }

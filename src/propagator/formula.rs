@@ -281,6 +281,8 @@ struct Course<'x, 'a, 'c, 'h, F: Formula> { by: &'x Analytical<'a, F>, watch: &'
     failed: Option<Error> }
 
 impl<F: Formula> Course<'_, '_, '_, '_, F> {
+    fn show(&mut self, here: &State) -> Result<(), Error> { match &mut self.steps { Some(handler) => handler.step(&Leg { by: self.by, ends: [&self.from, here], forward: self.forward }), None => Ok(()) } }
+
     /// Does something with the state at a date; `None` if there is none or its position or velocity is not a number, which ends the search.
     fn with<T>(&mut self, &(date, place): &At<Epoch, Option<usize>>, act: impl FnOnce(&mut Watch, &State) -> T) -> Option<T> {
         if self.failed.is_some() { return None; }
@@ -307,13 +309,13 @@ impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
         Some(self.with(at, |w, s| w.look.interval_at(event, s)).unwrap_or(f64::INFINITY))
     }
     fn is_lost(&self) -> bool { self.failed.is_some() || self.watch.look.broken().is_some() }
+    fn give_up(&mut self, at: &At<Epoch, Option<usize>>) { if let Some(here) = self.with(at, |_, s| s.clone()) { self.failed = self.show(&here).err(); } }
     /// The handler of steps sees the way up to an event before that is told.
     fn respond(&mut self, event: usize, at: &At<Epoch, Option<usize>>, increasing: bool, _: Action) -> Action {
         // another detector may have failed right here
         if self.is_lost() { return Action::Stop; }
         let Some(here) = self.with(at, |_, s| s.clone()) else { return Action::Stop };
-        let shown = match &mut self.steps { Some(handler) => handler.step(&Leg { by: self.by, ends: [&self.from, &here], forward: self.forward }), None => Ok(()) };
-        let answer = shown.and_then(|()| self.watch.occurred(event, &here, increasing));
+        let answer = self.show(&here).and_then(|()| self.watch.occurred(event, &here, increasing));
         self.from = here;
         match answer { Ok((action, new)) => { self.new = new; action } Err(why) => { self.failed = Some(why); Action::Stop } }
     }
@@ -524,9 +526,9 @@ impl<M> Fixed<M> {
     fn seen(&self, site: Site, date: Epoch, s: attitude::State, mu: f64) -> Result<Point, Error> {
         let Site { world, frame, .. } = site;
         if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }
-        // the change that the propagator keeps is from the ground of the attitude laws
-        let there = if self.ground == world.ground { site.from_ground(date) } else { world.tree.transform::<FullTransform>(self.ground, frame, date) };
-        let [p, v, a] = there.apply([s.position, s.velocity, s.acceleration]);
+        // what the propagator keeps is for the frame of the Earth, which this one need not be
+        let change = if self.ground == world.ground { site.from_ground(date) } else { world.tree.transform::<FullTransform>(self.ground, frame, date) };
+        let [p, v, a] = change.apply([s.position, s.velocity, s.acceleration]);
         if p.x.is_nan() { return Err(Error::Model(date)); }
         Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok_or(Error::Model(date))?), self.mass))
     }

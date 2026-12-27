@@ -116,7 +116,8 @@ Decisions that follow from it:
   Each is a `Chain`, so `then` and `inverse` put them together; `kinematic` and `at_rest` drop the rates, `fixed` and `plain` come from and go to a change without derivatives. Zeros have other signs in `static_inverse` than in `inverse`,
   as in Orekit. A plain change takes coordinates with derivatives by `field_position`, `field_vector` and `field_apply`, whose last bits differ from those of the same change made `fixed`: look which one Orekit uses.
 - Where a step between two frames is not defined, or a satellite has no motion at a date, Orekit throws an exception and never looks at the frames after it. `Tree` and `FieldTree` stop there too: otherwise interpolated frames further on would get samples for
-  that date, and later results other last digits.
+  that date, and later results other last digits. The way goes on where only the formula of the user for a body gives what is not a number, because Orekit throws no exception then (`Ephemeris::is_by_formula`). It does stop at
+  interpolated frames whose samples turn so.
 - `FieldTree::new(&tree)` (`src/frames/tree/field.rs`) sees a `Tree` at dates with derivatives of one kind: `transform::<FieldStaticTransform<_> | FieldKinematicTransform<_> | FieldTransform<_>>(from, to, &date)`. If the date has no derivatives, or only zeros, the result is the
   plain one made `fixed`, as in Orekit, whose last bits differ; `step` never does this, and neither do the samples of interpolated frames. It has its own samples of these, because Orekit has some for each kind of numbers, so keep one `FieldTree` as long as its results are to be
   those of one `Frame`. A frame that hangs by a closure or a `Provider` of the user needs its counterpart by `give`, or there is an error. To let a new `Provider` of the library work with derivatives, add what it does to `Kind`.
@@ -516,6 +517,7 @@ have, and those functions stay as they are for whoever needs no more than states
   gives back where that ended. The loop has what they share: first to the start of the span, where impulses rest and detectors do not look, then to its end, and which state is the initial one then (`stays` is `setResetAtEnd(false)`).
   Handlers hang into the integrator as a `Problem` around the `Problem` that is there (`Observed`), which hands each accepted step on, cut at the events. Without handlers and events it is not there, so that costs nothing.
 - **Exact transforms** to the frame of the Earth take most of the time of a formula. A propagator keeps its latest one (`Site`), since each propagation looks at its start, where the one before ended, as Orekit does.
+  What is kept leads from `World::ground`; a `Fixed` that holds in another Earth-fixed frame computes its transform each time.
 - **What a propagation leaves behind** is `ephemeris`: a propagator with a span of dates (`Bounded`) that owns its steps and borrows only the world. Orekit's is tied to the propagator that made it. Integrated propagators keep their steps only if `keep` says so.
   Its law and numbers are those of the moment when it is asked for (F400).
   Where an event changed the state there are two states at one date, and Orekit gives the one that is nearer to what it was asked before. The formula keeps that place (`Memory`), and the search for events notes with each date which
@@ -581,7 +583,7 @@ What Orekit has at the commit of the port, what was there, and what this piece o
 | The same: frames, law, mass | GCRF and one ITRF | as for GLONASS | `AlmanacFramesParity`, `PropagatorParity` |
 | `FieldIntelsatElevenElements`, `FieldIntelsatElevenElementsPropagator` | no | `intelsat::field`: `FieldElements::at` and `orbit` | `IntelsatFieldParity` |
 | `IAUPole`, `PredefinedIAUPoles` | `Pole`: polynomials with waves, those of Orekit and others; plain dates | `bodies::Turning`: pole, node and prime meridian as functions of the date, for any numbers | `FormulaPolesParity` |
-| `JPLInertialTransformProvider`, `JPLRotatingTransformProvider` with such a pole | for `Pole` | All frames of the body, for plain dates; the turns at dates with derivatives | `FormulaPolesParity` |
+| `JPLInertialTransformProvider`, `JPLRotatingTransformProvider` with such a pole | for `Pole` | All frames of the body and of two bodies, at plain dates and at dates with derivatives | `FormulaPolesParity`, `FieldFrameParity` |
 
 How it is made, and what to know about it:
 

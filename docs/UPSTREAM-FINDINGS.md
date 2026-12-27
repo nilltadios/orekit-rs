@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F430
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F431
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1733,6 +1733,10 @@ mean rates for the first time (`isDirty`), and uses it as long as the object liv
 depends on what was propagated before. With an object that was used for a round orbit first, an orbit with a perigee radius of 6,900 km is after 10 days with sunlight 16 m (eccentricity 0.1), 12 m (0.4) and 497 m (0.7) from where a new
 object has it; with drag it is about 1 mm or less. The port looks for the number of points
 in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs.
+
+**F431. An impulse undoes what an event at the same date has changed, if the propagation goes back.** Additional data that nothing computes are kept in a `TimeSpanMap`. Every event that resets the state of an integrated propagator
+puts the data of its state there, also an impulse, which has not changed them. At a date where another event has just set a number from 1 to 2, the map gives the 1 that holds after that date, and that is then taken for
+the time before it. At the end the number is 2 after a propagation forwards, but 1 after one backwards. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

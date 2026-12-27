@@ -151,7 +151,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
         let mut begun = false;
         for _ in 0..MOST_CHANGES {
             let to = Rc::new(self.state(target)?);
-            let ends = [&from, &to].map(|end| (end.at(), Here { asked: end.at(), state: Some(end.clone()) }));
+            let ends = [&from, &to].map(|end| (end.at(), Here(Some(end.clone()))));
             let mut course = Course { by: self, watch: watch.as_mut(), steps: steps.as_deref_mut(), forward, from, to: to.at(), new: None, failed: None };
             let gone = if begun { Ok(()) } else { states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &ends[0], &mut course)) };
             begun = true;
@@ -166,7 +166,7 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
                     if to.at() != *target { return Err(Error::Endless(target.date)); }
                     to
                 }
-                Some((Action::Stop, (_, Here { state: Some(end), .. }))) => { show([&last, &end])?; end }
+                Some((Action::Stop, (_, Here(Some(end))))) => { show([&last, &end])?; end }
                 Some(_) => {
                     let new = new.unwrap_or(last);
                     self.reset_from(&new, forward)?;
@@ -209,10 +209,10 @@ impl<T: Scalar, F: Formula<T>> Analytical<'_, '_, T, Between<F>> {
 /// How often the state may change in one propagation. Orekit has no limit and never ends if an event comes back at once each time.
 const MOST_CHANGES: usize = 100_000;
 
-/// A state on the way with the date that it was asked for, which can have other derivatives than its own. There is none after a failure.
-struct Here<T: Scalar> { asked: FieldEpoch<T>, state: Option<Rc<FieldState<T>>> }
+/// A state on the way. There is none after a failure.
+struct Here<T: Scalar>(Option<Rc<FieldState<T>>>);
 
-impl<T: Scalar> Clone for Here<T> { fn clone(&self) -> Self { Self { asked: self.asked, state: self.state.clone() } } }
+impl<T: Scalar> Clone for Here<T> { fn clone(&self) -> Self { Self(self.0.clone()) } }
 
 /// The way between two changes of the state, on which detectors look for events.
 struct Course<'x, 't, 'l, 'c, 'h, T: Scalar, F> { by: &'x Analytical<'t, 'l, T, F>, watch: Option<&'x mut Watch<'c, T>>, steps: Option<&'x mut (dyn StepHandler<T> + 'h)>, forward: bool,
@@ -232,32 +232,39 @@ impl<T: Scalar, F> Course<'_, '_, '_, '_, '_, T, F> {
     }
 }
 
+impl<T: Scalar, F: Formula<T>> Course<'_, '_, '_, '_, '_, T, F> {
+    /// Shows the handler of steps the way up to a state.
+    fn show(&mut self, state: &FieldState<T>) -> Result<(), Error> {
+        match &mut self.steps { Some(steps) => steps.step(&Leg { by: self.by, ends: [&self.from, state], forward: self.forward }), None => Ok(()) }
+    }
+}
+
 impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
     type Time = FieldEpoch<T>;
     type State = Here<T>;
     /// The date is that of the state.
     fn at(&mut self, asked: FieldEpoch<T>) -> At<FieldEpoch<T>, Here<T>> {
         if self.failed.is_none() {
-            match self.by.state(&asked) { Ok(state) => return (state.at(), Here { asked, state: Some(Rc::new(state)) }), Err(why) => self.failed = Some(why) }
+            match self.by.state(&asked) { Ok(state) => return (state.at(), Here(Some(Rc::new(state)))), Err(why) => self.failed = Some(why) }
         }
-        (asked, Here { asked, state: None })
+        (asked, Here(None))
     }
-    fn switch(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> f64 { self.with(at.1.state.as_deref(), |watch, state, tree| watch.value(tree, event, state)).map_or(f64::NAN, T::value) }
+    fn switch(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> f64 { self.with(at.1.0.as_deref(), |watch, state, tree| watch.value(tree, event, state)).map_or(f64::NAN, T::value) }
     fn max_check(&mut self, event: usize, at: &At<FieldEpoch<T>, Here<T>>) -> Option<f64> {
         // without a state nothing is left to look for
         let forward = self.to.since(&at.0).value() >= 0.0;
-        Some(self.with(at.1.state.as_deref(), |watch, state, tree| watch.interval(tree, event, state, forward)).unwrap_or(f64::INFINITY))
+        Some(self.with(at.1.0.as_deref(), |watch, state, tree| watch.interval(tree, event, state, forward)).unwrap_or(f64::INFINITY))
     }
     fn is_lost(&self) -> bool { self.failed.is_some() }
+    /// The state has another date than the event that Orekit was looking for, which it finds out only after the handler of steps.
+    fn give_up(&mut self, (_, here): &At<FieldEpoch<T>, Here<T>>) { if let (None, Some(state)) = (&self.failed, &here.0) { self.failed = self.show(state).err(); } }
     /// The handler of steps sees the way up to an event before that is told.
-    fn respond(&mut self, event: usize, (date, here): &At<FieldEpoch<T>, Here<T>>, increasing: bool, _: Action) -> Action {
+    fn respond(&mut self, event: usize, (_, here): &At<FieldEpoch<T>, Here<T>>, increasing: bool, _: Action) -> Action {
         // another detector may have failed right here
-        let (None, Some(state)) = (&self.failed, here.state.clone()) else { return Action::Stop };
-        let shown = match &mut self.steps { Some(steps) => steps.step(&Leg { by: self.by, ends: [&self.from, &state], forward: self.forward }), None => Ok(()) };
-        // Orekit then finds that this is not the event that it was looking for
-        let shown = shown.and(if *date == here.asked { Ok(()) } else { Err(Error::Event(date.date)) });
+        let (None, Some(state)) = (&self.failed, here.0.clone()) else { return Action::Stop };
+        self.failed = self.show(&state).err();
+        if self.failed.is_some() { return Action::Stop; }
         self.from = state.clone();
-        if let Err(why) = shown { self.failed = Some(why); return Action::Stop; }
         match self.with(Some(&state), |watch, state, _| watch.occurred(event, state, increasing)) { Some((action, new)) => { self.new = new.map(Rc::new); action } None => Action::Stop }
     }
 }

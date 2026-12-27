@@ -4882,8 +4882,8 @@ try FrameTree $m "self.changes.len() > self.most" "self.changes.len() > self.mos
 try FrameTree $m "*asked = self.asked;
         self.order.insert(self.asked, date.clone());" "*asked = self.asked; self.order.insert(self.asked, self.order.first_key_value().map_or(date.clone(), |o| o.1.clone()));"
 try FrameTree $m "let at = self.at::<FullTransform>(from, to, date);
-            let change = self.compose(from, to, |frame| T::from(self.step_at(frame, &at)));" "let at = self.at::<T>(from, to, date);
-            let change = self.compose(from, to, |frame| self.step_at(frame, &at));"
+            let change = self.compose(from, to, date, |frame| T::from(self.step_at(frame, &at))).0;" "let at = self.at::<T>(from, to, date);
+            let change = self.compose(from, to, date, |frame| self.step_at(frame, &at)).0;"
 try FrameTree $m "T::latest(&mut kept()).put(date, change);" ""
 try FrameTree $m "date: Epoch) -> Option<T> {
         let peer = self.node(from).peer.as_ref().filter(|p| p.to == to)?;" "date: Epoch) -> Option<T> {
@@ -5888,7 +5888,7 @@ try FieldFrame $e "FieldTurn::uniform(rotation, whole(moving.rate))" "FieldTurn:
 try FieldFrame $e "Triple::sum_fixed([T::ONE, dt], [self.angles, self.rate])" "Triple::fixed(self.angles) + Triple::fixed(self.rate).by(dt)"
 try FieldFrame $e "if angle.value() < f64::MIN_POSITIVE { return FieldRotation::IDENTITY; }" "if angle.value() < 1e-11 { return FieldRotation::IDENTITY; }"
 t=src/frames/tree/field.rs
-try FieldFrame $t "if date.has_zero_field() { return" "if false { return"
+try FieldFrame $t "if date.has_zero_field() {" "if false {"
 try FieldFrame $t "L::cut(FieldTurn::still(i.teme()).into())" "L::cut(FieldTurn::still(i.teme().revert()).into())"
 CASES="60 trees,tables"
 try FieldFrame $t "if let Some(provider) = self.given.get(&frame) { return L::given(&**provider, self, &at.date); }" "if let Some(provider) = self.given.get(&frame) { return provider.full(self, &at.date).map(L::cut); }"
@@ -5922,7 +5922,7 @@ try FieldFrame $b "if given_in(center, frame, m) { return Some(place); }" ""
 try FieldFrame $b "if given_in(center, frame, m) { return Some(position); }" ""
 try FieldFrame $b "if given_in(center, frame, &m) { return Some(velocity); }" "if given_in(center, frame, &m) { return Some(velocity.times(1.0000000000000002)); }"
 try FieldFrame $b "frame == above(center) && !m.date.has_zero_field()" "frame == above(center)"
-try FieldFrame $b "if m.date.has_zero_field() { return L::known(" "if false { return L::known("
+try FieldFrame $b "if m.date.has_zero_field() {" "if false {"
 try FieldFrame $b "(!p.iter().chain(&q).any(|x| x.value().is_nan())).then_some(known)" "Some(known)"
 try FieldFrame $b "position_velocity(position, velocity).1" "position_velocity(position, velocity).1 + Triple::fixed(Vector3::PLUS_I).times(1e-9)"
 try FieldFrame $b "TimeOffset { seconds: 10, attos: 0 }" "TimeOffset { seconds: 20, attos: 0 }"
@@ -6019,6 +6019,13 @@ try FieldFrame $o "Some(kind) if orbit.variables.angle() != Some(kind) => orbit.
 CASES="300 states"
 try FieldFrame $q "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.position_velocity(p, v)" "self.transform::<FieldTransform<T>>(from, to, date)?.kinematic().position_velocity(p, v)"
 try FieldFrame $q "self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1" "self.state(from, to, &orbit.at, place)?.velocity"
+# bodies that turn by a formula of the user
+CASES="20 formulas"
+try FieldFrame $b "if let Some(turns) = self.formula_of(center) { return turns.equator(&m.date); }" ""
+try FieldFrame $b "if let Some(turns) = self.formula_of(center) { return turns.meridian(&m.date); }" ""
+try FieldFrame $b "&& !self.is_by_formula(frame, m.at)" ""
+try FieldFrame src/frames/tree.rs "undefined.set(!self.is_by_formula::<T>(f, date));" "undefined.set(true);"
+try FieldFrame src/bodies/formula.rs "BodyAxes::Equator => unturned()," "BodyAxes::Equator => true,"
 unset CASES
 try FieldOrbit $o "self.ahead_at(at).map(|p| if at.has_zero_field() { unturned(p) } else { p })" "self.ahead_at(at)"
 unset CASES
@@ -6926,8 +6933,9 @@ try FieldPropagator $m "let end = self.state(&end.at())?;" "let end = (*end).clo
 try FieldPropagator $m "            self.common.start = end.at();" "            self.common.start = *target;"
 try FieldPropagator $m "if b.is_before(&a) { [b, a] } else { [a, b] }" "[a, b]"
 try FieldPropagator $m "part.common.provided = self.common.provided.clone();" ""
-try FieldPropagator $m "if *date == here.asked { Ok(()) } else" "if true { Ok(()) } else"
-try FieldPropagator $m "ends: [&self.from, &state], forward" "ends: [&state, &state], forward"
+try FieldPropagator src/propagation/events.rs "if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost(at.0)); }" ""
+try FieldPropagator $m "(&self.failed, &here.0) { self.failed = self.show(state).err(); }" "(&self.failed, &here.0) { _ = state; }"
+try FieldPropagator $m "ends: [&self.from, state], forward" "ends: [state, state], forward"
 try FieldPropagator $m "        self.last[0] = start;" ""
 try FieldPropagator $m "self.original.as_deref().unwrap_or(&self.common).initial.frame()" "self.common.initial.frame()"
 m=src/propagation/field/steps.rs
@@ -7433,7 +7441,7 @@ try PropagatorEvent $m "from = self.state(new.date)?;" "from = new;"
 try PropagatorEvent $m "if let Some(handler) = steps { handler.finish(&end)?; }" ""
 try PropagatorEvent $m "            watch.finish(&end)?;" ""
 try PropagatorEvent $m "self.watch.look.interval(event) { return Some(constant); }" "self.watch.look.interval(event) { return Some(constant / 2.0); }"
-try PropagatorEvent $m "ends: [&self.from, &here]" "ends: [&here, &here]"
+try PropagatorEvent $m "ends: [&self.from, here]" "ends: [&here, &here]"
 try PropagatorEvent $m "        self.from = here;" ""
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Nothing } else { After::Numbers }"
 m=src/propagator/joined.rs
@@ -7461,7 +7469,7 @@ try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&firs
                 self.handler.begin(&first, target)" "self.handler.begin(&first, target)?;
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
                 Ok(())"
-try PropagatorEvent $m "if self.inner.has_failed() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" ""
+try PropagatorEvent $m " || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" " { return; }"
 try PropagatorEvent $m "&& !slope.iter().any(|x| x.is_nan())" ""
 try PropagatorEvent $m "        self.inner.noted(event.t);" ""
 try PropagatorEvent $m "        self.new = new;" "        drop(new);"
@@ -7524,6 +7532,15 @@ CASES="34 20 FREE"
 try Propagator src/propagation/mod.rs "for v in &mut slope[..3] { *v += 0.0; }" ""
 CASES="96 20 FREE"
 try PropagatorEvent src/propagator/formula.rs "let own = self.formula.dated(date, &memory);" "let own = date;"
+CASES="256 22 NUMERICAL"
+try PropagatorEvent src/propagation/observed.rs "self.inner.is_over() || self.failed.is_some()" "self.failed.is_some()"
+try PropagatorEvent src/propagation/observed.rs "if self.inner.is_over() || self.watch" "if self.watch"
+CASES="54 23 NUMERICAL"
+try PropagatorEvent src/propagation/events.rs "if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost(at.0)); }" ""
+CASES="51 24 NUMERICAL"
+try PropagatorEvent src/events/measures.rs "if b.x.is_nan() { b.x } else { s.known((s.here() - o).angle(b - o) - angle) }" "s.known((s.here() - o).angle(b - o) - angle)"
+CASES="419 25 NUMERICAL"
+try PropagatorEvent src/propagation/observed.rs "if self.inner.gives_state(own) &&" "if false && self.inner.gives_state(own) &&"
 CASES="1977 0 FREE"
 try PropagatorEvent src/propagation/events.rs "        if self.pending.is_some_and(|p| self.before(p.t, at.0)) { return Err(Lost(at.0)); }" ""
 CASES="446 0 NAVIGATION"
@@ -7538,8 +7555,7 @@ CASES="497 9 GLONASS"
 try PropagatorEvent src/orbits/orbit.rs "if p == Vector3::ZERO && !(a.scale(p.norm_sq()).norm() < mu * 1e-9) { return None; }" ""
 CASES="306 8 MEAN"
 try PropagatorEvent src/propagation/ode.rs "if let Some(last) = self.pieces.last_mut() { last.1 = end; }" ""
-CASES="470 0 FREE"
-try PropagatorEvent src/propagation/observed.rs "if !self.events().is_empty() && self.failed.is_none() {" "if false {"
+# (the attitude at the end of each step that has detectors is seen by a test in src/propagator/tests.rs)
 CASES="558 2 FREE"
 try PropagatorEvent src/propagation/observed.rs "is_none_or(|step| !step.is_point())" "is_none_or(|_| true)"
 CASES="503 2 NUMERICAL"
@@ -7554,17 +7570,17 @@ CASES="460 7 NAVIGATION"
 try PropagatorEvent src/propagator/formula.rs "        if self.is_lost() { return Action::Stop; }" ""
 CASES="64 3 MEAN"
 try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, self.before)" "{ (self.from, self.before)"
-CASES="40 1 MEAN"
+CASES="403 1 MEAN"
 try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
 unset CASES
 # an impulse of the forces at the date where another event has changed a number, going backward: two cases
 CASES="1500 7 NUMERICAL"
 try PropagatorEvent src/propagation/observed.rs "self.inner.gives_state(own)" "false"
 # an engine that starts by an eclipse, on an orbit into the Earth: one case
-try PropagatorEvent src/propagation/observed.rs " || self.inner.has_failed()" ""
 # a step that ends on no ellipse, and would be rejected: one case
 CASES="1500 7 MEAN"
 try PropagatorData src/dsst.rs "y[1] * y[1] + y[2] * y[2] >= 0.9" "false"
+unset CASES
 CASES="100 0 NAVIGATION,SBAS,STORED"
 try Propagator src/propagator/common.rs "filter(|(of, _)| *of == key)" "filter(|(of, _)| of.0 == key.0)"
 CASES="300 0 STORED"
@@ -7616,7 +7632,7 @@ try StepHandler $m "{ self.inner.doubts(y) }" "{ let _ = y; false }"
 try StepHandler $m "{ self.inner.may_refuse() }" "{ false }"
 # an engine that starts by an eclipse, on an orbit into the Earth: one case
 CASES="3000 32 NUMERICAL"
-try StepHandler $m "if self.inner.has_failed() || self.watch" "if self.watch"
+try StepHandler $m "if self.inner.is_over() || self.watch" "if self.watch"
 CASES="3000 31 NUMERICAL"
 try Propagator src/propagation/mod.rs "lowest < LOW * LOW" "false"
 unset CASES
@@ -8089,51 +8105,6 @@ try FieldAim $m "rotation.apply_inverse(delta_v)" "rotation.apply(delta_v)"
 try FieldAim $m "let sign = if forward { one } else { -one };" "let sign = one;"
 try FieldAim $m "Some((new.near(orbit, orbit.variables)?, mass))" "Some((new, mass))"
 try FieldAim $m "larger(x.abs(), larger(y.abs(), z.abs()))" "larger(larger(x.abs(), y.abs()), z)"
-# almanacs of GLONASS in all scales, and both models in any frames
-unset CASES
-CASES=20
-m=src/analytical/glonass.rs
-try AlmanacFrames $m "Some(Self::from_node(date, seconds, orbit, scale, utc))" "Some(Self::from_node(date, seconds, orbit, Scale::Glonass(utc), utc))"
-try AlmanacFrames $m "start: moscow_day(date, utc).0" "start: day"
-try AlmanacFrames $m "!(0..=86400).contains(&time.seconds)" "!(0..86400).contains(&time.seconds)"
-try AlmanacFrames $m "attos: time.attos };" "attos: 0 };"
-try AlmanacFrames $m "Self { satellite, ..self }" "{ _ = satellite; self }"
-try AlmanacFrames $m "(date.since(scale.to_epoch(&first)) / 86400.0) as i32 + 1" "(date.since(scale.to_epoch(&first)) / 86400.0).round() as i32 + 1"
-try AlmanacFrames $m "date.year - 1996) / 4 + 1" "date.year - 1997) / 4 + 1"
-m=src/propagator/formula.rs
-try AlmanacFrames $m "if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }" ""
-try AlmanacFrames $m "transform::<FullTransform>(self.ground, frame, date)" "transform::<FullTransform>(world.ground, frame, date)"
-try AlmanacFrames $m "ok_or(Error::Model(date))?), self.mass))" "ok_or(Error::Model(date))?), 1000.0))"
-# the way over GCRF differs only in last digits
-try AlmanacFrames src/propagator/common.rs "world.tree.center(ephemeris, body.into(), frame, self.date)" "world.tree.state(Tree::GCRF, frame, self.date, ephemeris.motion(body, Moment::new(self.date)))"
-try AlmanacFrames src/frames/tree/bodies.rs "Place::Body(axes(center.parent()))" "Place::Body(BodyFrame::GCRF)"
-# Intelsat's elements with derivatives
-CASES=60
-m=src/analytical/intelsat/field.rs
-try IntelsatField $m "t.times(rate).to_radians()" "t.to_radians().times(rate)"
-try IntelsatField $m "date.since(&self.epoch).part()" "date.since(&FieldEpoch::from(self.epoch.date)).part()"
-try IntelsatField $m "((rate - m1) * 3.0)" "(rate * 3.0)"
-try IntelsatField $m ".times(size) * 1000.0" ".times(size * 1000.0)"
-try IntelsatField $m "c2.times(lat_c * lat_s)" "c2.times(lat_c).times(lat_s)"
-try IntelsatField $m "[x.v, x.d, x.dd].map(T::whole)" "[x.v, x.d, x.d].map(T::whole)"
-try IntelsatField $m "*date, T::ZERO + MU)" "*date, T::ZERO + MU * (1.0 + f64::EPSILON))"
-try IntelsatField $m "acceleration: part(|x| x.dd)" "acceleration: part(|x| x.d)"
-# poles by any formula
-m=src/bodies/formula.rs
-try FormulaPoles $m "node.norm_sq().value() >= f64::MIN_POSITIVE" "node.norm_sq().value() > 0.0"
-try FormulaPoles $m "|| node.norm_sq().value().is_nan()" ""
-try FormulaPoles $m "- now) / 10.0;" "- now) * 0.1;"
-try FormulaPoles $m "Triple([rate * 0.0, rate * 0.0, rate * 1.0])" "Triple([T::ZERO, T::ZERO, rate])"
-try FormulaPoles $m "Some(FieldTurn::uniform(self.equator(date)?, whole(turn.rate)))" "Some(FieldTurn::uniform(self.equator(date)?, -whole(turn.rate)))"
-try FormulaPoles $m "acceleration: whole(turn.acceleration)" "acceleration: whole(turn.rate)"
-try FormulaPoles $m "        self.formulas.retain(|(c, _)| *c != center);" ""
-try FormulaPoles $m "map_or([Self::constant(f64::NAN); 4]" "map_or([Self::constant(0.5); 4]"
-try FormulaPoles $m "dd: q.dd" "dd: q.d"
-try FormulaPoles $m "turns.vectors::<f64>(&date.into())" "turns.vectors::<f64>(&date.shifted(1e-6).into())"
-try FormulaPoles src/bodies.rs "        self.formulas.retain(|(c, _)| *c != center);" ""
-try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return turns.meridian(&at.date.into()); }" ""
-try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return <T as Plain>::equator(turns, at.date); }" ""
-unset CASES
 
 unset CASES
 # names and values of their own for the parameters of all forces, joined where the names are the same
@@ -8278,4 +8249,51 @@ unset CASES
 m=src/parameters/joined.rs
 try Parameters $m "if id != common { self.place(common, self.all[id].driver.value); }" "if id != common { self.place(common, value); }"
 
+# almanacs of GLONASS in all scales, and both models in any frames
+unset CASES
+CASES=20
+m=src/analytical/glonass.rs
+try AlmanacFrames $m "Some(Self::from_node(date, seconds, orbit, scale, utc))" "Some(Self::from_node(date, seconds, orbit, Scale::Glonass(utc), utc))"
+try AlmanacFrames $m "start: moscow_day(date, utc).0" "start: day"
+try AlmanacFrames $m "!(0..=86400).contains(&time.seconds)" "!(0..86400).contains(&time.seconds)"
+try AlmanacFrames $m "attos: time.attos };" "attos: 0 };"
+try AlmanacFrames $m "Self { satellite, ..self }" "{ _ = satellite; self }"
+try AlmanacFrames $m "(date.since(scale.to_epoch(&first)) / 86400.0) as i32 + 1" "(date.since(scale.to_epoch(&first)) / 86400.0).round() as i32 + 1"
+try AlmanacFrames $m "date.year - 1996) / 4 + 1" "date.year - 1997) / 4 + 1"
+m=src/propagator/formula.rs
+try AlmanacFrames $m "if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }" ""
+try AlmanacFrames $m "transform::<FullTransform>(self.ground, frame, date)" "transform::<FullTransform>(world.ground, frame, date)"
+# what is kept for the frame of the Earth, taken for any other one too
+try AlmanacFrames $m "if self.ground == world.ground { site.from_ground(date) }" "if true { site.from_ground(date) }"
+try AlmanacFrames $m "ok_or(Error::Model(date))?), self.mass))" "ok_or(Error::Model(date))?), 1000.0))"
+# the way over GCRF differs only in last digits
+try AlmanacFrames src/propagator/common.rs "world.tree.center(ephemeris, body.into(), frame, self.date)" "world.tree.state(Tree::GCRF, frame, self.date, ephemeris.motion(body, Moment::new(self.date)))"
+try AlmanacFrames src/frames/tree/bodies.rs "Place::Body(axes(center.parent()))" "Place::Body(BodyFrame::GCRF)"
+# Intelsat's elements with derivatives
+CASES=60
+m=src/analytical/intelsat/field.rs
+try IntelsatField $m "t.times(rate).to_radians()" "t.to_radians().times(rate)"
+try IntelsatField $m "date.since(&self.epoch).part()" "date.since(&FieldEpoch::from(self.epoch.date)).part()"
+try IntelsatField $m "((rate - m1) * 3.0)" "(rate * 3.0)"
+try IntelsatField $m ".times(size) * 1000.0" ".times(size * 1000.0)"
+try IntelsatField $m "c2.times(lat_c * lat_s)" "c2.times(lat_c).times(lat_s)"
+try IntelsatField $m "[x.v, x.d, x.dd].map(T::whole)" "[x.v, x.d, x.d].map(T::whole)"
+try IntelsatField $m "*date, T::ZERO + MU)" "*date, T::ZERO + MU * (1.0 + f64::EPSILON))"
+try IntelsatField $m "acceleration: part(|x| x.dd)" "acceleration: part(|x| x.d)"
+# poles by any formula
+m=src/bodies/formula.rs
+try FormulaPoles $m "node.norm_sq().value() >= f64::MIN_POSITIVE" "node.norm_sq().value() > 0.0"
+try FormulaPoles $m "|| node.norm_sq().value().is_nan()" ""
+try FormulaPoles $m "- now) / 10.0;" "- now) * 0.1;"
+try FormulaPoles $m "Triple([rate * 0.0, rate * 0.0, rate * 1.0])" "Triple([T::ZERO, T::ZERO, rate])"
+try FormulaPoles $m "Some(FieldTurn::uniform(self.equator(date)?, whole(turn.rate)))" "Some(FieldTurn::uniform(self.equator(date)?, -whole(turn.rate)))"
+try FormulaPoles $m "acceleration: whole(turn.acceleration)" "acceleration: whole(turn.rate)"
+try FormulaPoles $m "        self.formulas.retain(|(c, _)| *c != center);" ""
+try FormulaPoles $m "map_or([Self::constant(f64::NAN); 4]" "map_or([Self::constant(0.5); 4]"
+try FormulaPoles $m "dd: q.dd" "dd: q.d"
+try FormulaPoles $m "turns.vectors::<f64>(&date.into())" "turns.vectors::<f64>(&date.shifted(1e-6).into())"
+try FormulaPoles src/bodies.rs "        self.formulas.retain(|(c, _)| *c != center);" ""
+try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return turns.meridian(&at.date.into()); }" ""
+try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return T::equator(turns, at.date); }" ""
+unset CASES
 exit $missed

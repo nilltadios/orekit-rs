@@ -97,6 +97,8 @@ impl<T: Scalar> Clock for Seconds<T> {
     fn since(self, other: Self) -> T { self.0 - other.0 }
     fn shifted(self, dt: T) -> Self { Self(self.0 + dt) }
     fn next(self, forward: bool) -> Self { let t = self.0.value().abs(); let ulp = t.next_up() - t; Self(self.0 + if forward { ulp } else { -ulp }) }
+    /// The state of a step without length has the time of its end.
+    fn serves(self, event: Self) -> bool { let t = self.0.value(); (t - event.0.value()).abs() <= t.abs().next_up() - t.abs() }
     /// The search itself has derivatives here.
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> T, accuracy: T, calls: u32) -> Option<[(Self, T); 2]> {
         let mut f = f;
@@ -222,6 +224,11 @@ impl<T: Scalar, P: Problem<T>> Track for Search<'_, T, P> {
         Some(self.with(|p| p.interval(event, &at.1, forward)).unwrap_or(f64::INFINITY))
     } }
     fn is_lost(&self) -> bool { self.failed.is_some() }
+    /// The handler of steps sees the way up to the event all the same.
+    fn give_up(&mut self, (_, at): &At<Seconds<T>, Rc<Point<T>>>) {
+        let (part, forward) = (self.part.part(self.part.from.clone(), at.clone()), self.forward);
+        self.with(|p| p.step(&part, forward, false));
+    }
     fn respond(&mut self, event: usize, (_, at): &At<Seconds<T>, Rc<Point<T>>>, increasing: bool, _: Action) -> Action {
         let part = self.part.part(self.part.from.clone(), at.clone());
         let forward = self.forward;

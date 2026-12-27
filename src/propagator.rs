@@ -41,6 +41,8 @@ mod mean;
 mod provided;
 mod state;
 mod steps;
+#[cfg(test)]
+mod tests;
 pub use events::{Answer, Event, EventHandler, Events};
 pub(crate) use events::Watch;
 pub use common::Site;

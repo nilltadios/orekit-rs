@@ -9,7 +9,7 @@ import org.orekit.data.DataContext;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.propagation.Propagator;
-import org.orekit.propagation.analytical.gnss.GLONASSAnalyticalPropagatorBuilder;
+import org.orekit.propagation.analytical.gnss.*;
 import org.orekit.propagation.analytical.gnss.data.*;
 import org.orekit.propagation.analytical.intelsat.*;
 import org.orekit.rust.FrameTreeParity.*;
@@ -18,7 +18,7 @@ import org.orekit.time.*;
 import org.orekit.utils.*;
 
 /**
- * Compares the propagators from GLONASS almanacs and from Intelsat's elements with Orekit's, bit for bit, in any frames of a tree: the inertial frame and the Earth-fixed one of the user, with any law and mass. Then
+ * Compares the propagators from GLONASS almanacs, from Intelsat's elements and from SBAS messages with Orekit's, bit for bit, in any frames of a tree: the inertial frame and the Earth-fixed one of the user, with any law and mass. Then
  * everything that an almanac says, in any time scale, and which almanacs and frames Orekit refuses.
  * Arguments: trees of each kind; -Dcase=7 runs only that case of each tree and tells what differs.
  */
@@ -133,6 +133,19 @@ public final class AlmanacFramesParity {
         return new Satellite("drift " + x[1], RustEvents.code(at, x), at, null, (i, g, law, mass) -> new IntelsatElevenElementsPropagator(e, i, g, law, mass));
     }
 
+    /** With a constant acceleration in the frame fixed to the Earth, now and then none. */
+    static Satellite sbas(SplittableRandom r, AbsoluteDate at) {
+        double[] x = new double[9];
+        double[] p = AttitudeParity.vector(r).normalize().scalarMultiply(4.2e7).toArray();
+        double most = r.nextInt(4) == 0 ? 0 : 1e-3;
+        for (int k = 0; k < 3; k++) { x[k] = p[k]; x[3 + k] = r.nextDouble(-100, 100); x[6 + k] = most * r.nextDouble(-1, 1); }
+        var m = new SBASNavigationMessage();
+        m.setX(x[0]); m.setY(x[1]); m.setZ(x[2]); m.setXDot(x[3]); m.setYDot(x[4]); m.setZDot(x[5]); m.setXDotDot(x[6]); m.setYDotDot(x[7]); m.setZDotDot(x[8]);
+        m.setDate(at);
+        double mu = PropagatorParity.MU;
+        return new Satellite("message at " + at, RustEvents.code(at, mu, x), at, null, (i, g, law, mass) -> new SBASPropagatorBuilder(m).mu(mu).mass(mass).eci(i).ecef(g).attitudeProvider(law).build());
+    }
+
     /** Without interpolation, but with the frames between, unlike that of {@link ExactEarth}: from GCRF both give the same, but the last bits of ways on into other frames differ. */
     static Frame itrf() throws Exception {
         IERSConventions c = IERSConventions.IERS_2010;
@@ -186,7 +199,7 @@ public final class AlmanacFramesParity {
     static void one(PropagatorParity.World w, List<Pair> all, SplittableRandom r, Kind kind, AbsoluteDate near, List<TimeScale> scales, DataContext exact, Count n, Tally tally, String where) {
         Script s = new Script(w, r, kind);
         AbsoluteDate date = near.shiftedBy(86400 * r.nextDouble(-8, 8));
-        Satellite one = kind == Kind.GLONASS ? glonass(r, date, scales, tally) : intelsat(r, date);
+        Satellite one = kind == Kind.GLONASS ? glonass(r, date, scales, tally) : kind == Kind.SBAS ? sbas(r, date) : intelsat(r, date);
         List<Pair> inertial = all.stream().filter(p -> p.orekit().isPseudoInertial()).toList();
         boolean usual = r.nextInt(12) == 0 && kind == Kind.GLONASS, wrong = !usual && r.nextInt(15) == 0;
         Pair ground = usual || r.nextInt(3) == 0 ? all.get(PropagatorParity.GROUND) : all.get(r.nextInt(all.size())),
@@ -196,7 +209,7 @@ public final class AlmanacFramesParity {
         GuidanceParity.Both law = usual ? new GuidanceParity.Both("aligned", RustGuidance.Provider.of(RustAttitudes.Law.fixed(org.hipparchus.geometry.euclidean.threed.Rotation.IDENTITY)), null)
             : GuidanceParity.law(r, one.at, 1e4, wrong ? w.frames().getFirst() : frame.orekit());
         tally.add(wrong ? "frames that are not inertial" : usual ? "with the usual frames" : "in " + kind(frame.orekit()));
-        if (!usual) { tally.add("fixed to " + kind(ground.orekit())); tally.add("laws: " + law.name().replaceAll(" .*", "")); }
+        if (!usual) { tally.add("fixed to " + kind(ground.orekit())); tally.add(ground.rust() == PropagatorParity.GROUND ? "fixed as the tree says" : "fixed to other frames"); tally.add("laws: " + law.name().replaceAll(" .*", "")); }
         s.frame = wrong ? w.frames().getFirst() : frame.orekit();
         s.f = frame.rust();
         s.span = r.nextInt(4) == 0 ? 1e6 : 2e4;
@@ -236,7 +249,7 @@ public final class AlmanacFramesParity {
                 List<Known> known = Stream.concat(world.earth().stream(), world.bodies().stream()).toList();
                 // that below the same frames as the others
                 Frame teme = known.stream().map(Known::orekit).filter(f -> f.getName().contains("TEME")).findFirst().orElseThrow();
-                for (Kind kind : List.of(Kind.GLONASS, Kind.INTELSAT)) {
+                for (Kind kind : List.of(Kind.GLONASS, Kind.INTELSAT, Kind.SBAS)) {
                     Count n = new Count();
                     Tally tally = new Tally();
                     for (int t = 0; t < trees; t++) try (RustFrameTree tree = new RustFrameTree(ctx)) {
@@ -253,7 +266,7 @@ public final class AlmanacFramesParity {
                     }
                     ForceParity.failures += n.bad;
                     System.out.printf("%-4s %s in any frames: %,d propagators, %,d values (%,d calls refused by both), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.refused, n.bad, n.bad == 0 ? "" : "  first: " + n.first + "\n");
-                    tally.want("frames that are not inertial", "in frames of the Earth", "in frames of bodies", "in frames of the user", "fixed to frames of the Earth", "fixed to frames of bodies", "fixed to frames of the user", "fixed to stations", "propagators refused by both");
+                    tally.want("frames that are not inertial", "in frames of the Earth", "in frames of bodies", "in frames of the user", "fixed to frames of the Earth", "fixed to frames of bodies", "fixed to frames of the user", "fixed to stations", "fixed as the tree says", "fixed to other frames", "propagators refused by both");
                     if (kind == Kind.GLONASS) tally.want("with the usual frames", "other elements of GLONASS", "almanacs in the time of GLONASS", "almanacs in other scales", "days that do not exist", "times that do not exist", "times in the second after a day", "negative eccentricities");
                     if (only < 0) tally.report();
                 }

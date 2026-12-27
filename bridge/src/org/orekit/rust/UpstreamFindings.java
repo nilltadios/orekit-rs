@@ -5788,6 +5788,26 @@ public final class UpstreamFindings {
         mean.propagate(start.shiftedBy(86400));
         System.out.printf("F405 a position from an ephemeris of DSST changes by %.3g m when its propagator has propagated a geostationary satellite%n",
             older.getPosition(start.shiftedBy(3600), FramesFactory.getGCRF()).distance(before));
+        numbersUndone();
+    }
+
+    /** A number that an event changes at the date of an impulse, on the way forward and back. */
+    static void numbersUndone() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        StringBuilder ends = new StringBuilder();
+        for (double sign : new double[] {1, -1}) for (boolean impulse : new boolean[] {false, true}) {
+            var propagator = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 300, 1e-3, 1e-9));
+            propagator.setInitialState(new SpacecraftState(orbit).addAdditionalData("a", new double[] {1}));
+            AbsoluteDate there = start.shiftedBy(100 * sign);
+            propagator.addEventDetector(new org.orekit.propagation.events.DateDetector(there).withHandler(new org.orekit.propagation.events.handlers.EventHandler() {
+                @Override public org.hipparchus.ode.events.Action eventOccurred(SpacecraftState s, org.orekit.propagation.events.EventDetector d, boolean increasing) { return org.hipparchus.ode.events.Action.RESET_STATE; }
+                @Override public SpacecraftState resetState(org.orekit.propagation.events.EventDetector d, SpacecraftState old) { return old.addAdditionalData("a", new double[] {2}); }
+            }));
+            if (impulse) propagator.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(there), new Vector3D(1, 0, 0), 300));
+            ends.append(sign > 0 ? ", forwards " : ", backwards ").append(impulse ? "with an impulse at that date " : "").append(((double[]) propagator.propagate(start.shiftedBy(200 * sign)).getAdditionalData("a"))[0]);
+        }
+        System.out.println("F431 a number that an event sets from 1 to 2, at the end" + ends.substring(1));
     }
 
     private static void clockParameters() {

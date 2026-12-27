@@ -89,6 +89,7 @@ impl Host<7> for Course<'_, '_, '_, 7> {
         self.latest = None;
         self.lost |= self.states(t, y).is_none();
     }
+    fn is_over(&self) -> bool { self.lost }
 }
 
 impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {

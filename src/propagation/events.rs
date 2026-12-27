@@ -49,6 +49,8 @@ pub(crate) trait Clock: Copy + PartialEq {
     fn next(self, forward: bool) -> Self;
     /// Two times around a root between `a` and `b`, whichever is the earlier, with the values there; the earlier one first.
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> Self::Value, accuracy: Self::Span, calls: u32) -> Option<[(Self, Self::Value); 2]>;
+    /// Whether a state of this time is one for an event at another time.
+    fn serves(self, event: Self) -> bool;
 }
 
 impl Clock for f64 {
@@ -62,6 +64,7 @@ impl Clock for f64 {
     fn shifted(self, dt: f64) -> Self { self + dt }
     fn next(self, forward: bool) -> Self { if forward { self.next_up() } else { self.next_down() } }
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: f64, calls: u32) -> Option<[(Self, f64); 2]> { bracket_root(f, a.min(b), a.max(b), accuracy, calls).map(|(a, b)| [a, b]) }
+    fn serves(self, event: Self) -> bool { (self - event).abs() <= self.abs().next_up() - self.abs() }
 }
 
 impl Clock for Epoch {
@@ -75,6 +78,7 @@ impl Clock for Epoch {
     fn shifted(self, dt: f64) -> Self { Epoch::shifted(self, dt) }
     fn next(self, forward: bool) -> Self { Epoch::shifted(self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: f64, calls: u32) -> Option<[(Self, f64); 2]> { bracket_dates(b.since(a), |x| Epoch::shifted(a, x), |x| Epoch::shifted(b, x), f, accuracy, calls) }
+    fn serves(self, event: Self) -> bool { self == event }
 }
 
 /// Looks for a root between two dates `d` seconds apart, counted from the nearer end, so that both ends are reproduced exactly.
@@ -96,6 +100,7 @@ impl<T: Scalar> Clock for FieldEpoch<T> {
     fn since(self, other: Self) -> T { FieldEpoch::since(&self, &other) }
     fn shifted(self, dt: T) -> Self { self.shifted_by(dt) }
     fn next(self, forward: bool) -> Self { FieldEpoch::shifted(&self, if forward { f64::EPSILON / 2.0 } else { -f64::EPSILON / 2.0 }) }
+    fn serves(self, event: Self) -> bool { self == event }
     fn bracket(a: Self, b: Self, f: impl FnMut(Self) -> f64, accuracy: T, calls: u32) -> Option<[(Self, f64); 2]> {
         bracket_dates(Clock::since(b, a).value(), |x| FieldEpoch::shifted(&a, x), |x| FieldEpoch::shifted(&b, x), f, accuracy.value(), calls)
     }
@@ -118,6 +123,8 @@ pub(crate) trait Track {
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// Whether the motion could not be computed somewhere, which ends the search.
     fn is_lost(&self) -> bool { false }
+    /// Called instead of `respond` when the search gives up at an event, after which nothing follows.
+    fn give_up(&mut self, _at: &At<Self::Time, Self::State>) {}
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: usize, _at: &At<Self::Time, Self::State>, _increasing: bool, action: Action) -> Action { action }
 }
@@ -354,6 +361,8 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
                 }
             }
             turns = 0;
+            // a step without length has only the state at its end, which Orekit refuses for an event at another time
+            if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost(at.0)); }
             let s = &mut states[current];
             let increasing = pending.increasing == s.forward;
             occurred.push(Occurrence { event: current, t: at.0, increasing });

@@ -3,9 +3,9 @@ use super::super::accelerated;
 use super::super::earth::Instant;
 use super::super::tables::PZ90_11;
 use super::change::{Kept, Latest};
-use super::field::Kind;
+use super::field::{Kind, Route};
 use super::{Data, Earth, EarthFrame, Frame, FullTransform, StaticTransform, Transform, Tree, Way};
-use crate::bodies::{Detail, Moment};
+use crate::bodies::{BodyAxes, BodyFrame, Detail, Ephemeris, Moment};
 use crate::ccsds::Motion;
 use crate::frames::{Chain, Helmert, ItrfVersion, Spin};
 use crate::math::{Convention, Rotation, Vector3};
@@ -149,6 +149,31 @@ impl<'a> Tree<'a> {
             }),
             Way::Body(ephemeris, frame) => T::step(ephemeris, *frame, *at.moment.get_or_init(|| Moment::new(at.date))),
             Way::Given(provider) => T::given(&**provider, self, at.date),
+        }
+    }
+
+    /// Whether a change from the frame above is not a number only because of the formula that the user gave for a body: Orekit throws no exception then.
+    pub(super) fn is_by_formula<T: Level>(&self, frame: Frame, date: Epoch) -> bool {
+        fn seen<T: Level>(tree: &Tree<'_>, from: Frame, to: Frame, date: Epoch) -> bool {
+            let (change, undefined) = tree.checked::<T>(from, to, date);
+            change.is_undefined() && !undefined
+        }
+        let body = |ephemeris: &Ephemeris, body| ephemeris.is_by_formula(body, Moment::new(date));
+        let center = |ephemeris, primary, other| body(ephemeris, BodyFrame::new(primary, BodyAxes::Rotating { other, ratio: 0.0 }));
+        match &self.node(frame).way {
+            Way::Body(ephemeris, frame) => body(ephemeris, *frame),
+            Way::Given(provider) => match provider.kind() {
+                Kind::Body(ephemeris, frame) => body(ephemeris, frame),
+                Kind::Barycenter(ephemeris, primary, other) => center(ephemeris, primary, other),
+                // turns between samples that are not numbers are not known here
+                Kind::Interpolated(raw, _) | Kind::Shifted(raw, _) => matches!(raw.kind(), Kind::Barycenter(ephemeris, primary, other) if center(ephemeris, primary, other)),
+                Kind::Like(frame) => self.is_by_formula::<T>(frame, date),
+                Kind::Turned { parent, axes } => seen::<T>(self, parent, axes, date),
+                Kind::Centered { parent, frame, way: Route::Origin } if !T::MOVING => seen::<StaticTransform>(self, frame, parent, date),
+                Kind::Centered { parent, frame, way: Route::Origin } | Kind::Local { parent, frame, way: Route::Origin, .. } => seen::<FullTransform>(self, frame, parent, date),
+                _ => false,
+            },
+            Way::Fixed(_) | Way::Earth(..) | Way::Teme => false,
         }
     }
 }
