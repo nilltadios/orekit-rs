@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F431
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F441
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1644,38 +1644,38 @@ later propagations do not change an ephemeris of the port.
 
 ## Sets of data
 
-The port copies NEW-2, NEW-4, NEW-5 and NEW-9 (NEW-4 and NEW-9 only where it reads like Orekit), has no filter that never ends (NEW-1) and never a part of a path (NEW-3), gives bytes as they are (NEW-6), gives the places that
-Orekit refuses in NEW-7, and none where it gives wrong ones in NEW-8. In NEW-10 it gives the first value, and the second only at the last piece of a file.
+The port copies F433, F435, F436 and F440 (F435 and F440 only where it reads like Orekit), has no filter that never ends (F432) and never a part of a path (F434), gives bytes as they are (F437), gives the places that
+Orekit refuses in F438, and none where it gives wrong ones in F439. In F441 it gives the first value, and the second only at the last piece of a file.
 
-**NEW-1. A `TruncatingFilter` that is used with other filters never ends.** `FiltersManager.applyRelevantFilters` applies the filters again until none of them is for the file any more, but `TruncatingFilter` is for every file, also for the
+**F432. A `TruncatingFilter` that is used with other filters never ends.** `FiltersManager.applyRelevantFilters` applies the filters again until none of them is for the file any more, but `TruncatingFilter` is for every file, also for the
 one that it has just made. The loading of any file then goes on until there is no memory left. The filter can only be applied by hand.
 
-**NEW-2. Which gravity field is used depends on what was asked for before.** `LazyLoadedGravityFields` keeps the last file of each reader and uses it as long as its degree and order are large enough. With two files, of degree 2 and 4, the same question for
+**F433. Which gravity field is used depends on what was asked for before.** `LazyLoadedGravityFields` keeps the last file of each reader and uses it as long as its degree and order are large enough. With two files, of degree 2 and 4, the same question for
 degree 2 is answered from the first one, but from the second one after a question for degree 4: with C20 = 0.001 in one and 0.002 in the other, the same call gives both.
 
-**NEW-3. A wrong name in `orekit.data.path` is only told once.** `DataProvidersManager.addDefaultProviders` adds the folders one by one and throws an exception at the first that does not exist. The ones before it stay, and since
+**F434. A wrong name in `orekit.data.path` is only told once.** `DataProvidersManager.addDefaultProviders` adds the folders one by one and throws an exception at the first that does not exist. The ones before it stay, and since
 there are providers now, the next question for data is answered from them without a message, and the folders after the wrong one are never searched.
 
-**NEW-4. After an error in the file with the amplitudes, a set of data never finds ocean tides again.** `getOceanTidesWaves` adds its first reader before it loads the amplitudes for the second one. If that ends in an exception, there is one reader, so
+**F435. After an error in the file with the amplitudes, a set of data never finds ocean tides again.** `getOceanTidesWaves` adds its first reader before it loads the amplitudes for the second one. If that ends in an exception, there is one reader, so
 the second one is never made: models with heights such as `fes2004.dat` are "no ocean tide data loaded" also when the file has been put right.
 
-**NEW-5. The permanent tide of an EGM file depends on the folder in which it is.** `EGMFormatReader` looks for "zerotide", "tidefree" and "2008" in the whole path. The file of EGM96, which is free of tides, has the system `ZERO_TIDE` in a folder with the name
+**F436. The permanent tide of an EGM file depends on the folder in which it is.** `EGMFormatReader` looks for "zerotide", "tidefree" and "2008" in the whole path. The file of EGM96, which is free of tides, has the system `ZERO_TIDE` in a folder with the name
 `zerotide-models`, and also in one like `data-2008`.
 
-**NEW-6. Bytes of a `DataSource` made of text are negative.** The `read()` of the stream that `ReaderBasedOpener.openStreamOnce` gives returns the byte with its sign, so -61 for the first byte of "é", where an `InputStream` has to return 0 to 255. The only negative number that a
+**F437. Bytes of a `DataSource` made of text are negative.** The `read()` of the stream that `ReaderBasedOpener.openStreamOnce` gives returns the byte with its sign, so -61 for the first byte of "é", where an `InputStream` has to return 0 to 255. The only negative number that a
 stream may return is -1, for the end. No reader for text of Orekit meets this with letters of ASCII.
 
-**NEW-7. A date near the end of an ephemeris file is refused after one in a later file.** If a date is after the last piece that is in memory, `JPLEphemeridesLoader` cannot find one after it and gives the last one that it has, but only that of the latest part of its memory. With the files
+**F438. A date near the end of an ephemeris file is refused after one in a later file.** If a date is after the last piece that is in memory, `JPLEphemeridesLoader` cannot find one after it and gives the last one that it has, but only that of the latest part of its memory. With the files
 of the tests, the Moon has a place on 30 September 1969, but it is a `TimeStampedCacheException` ("unable to generate new data") if it was asked for in the year 2003 before.
 
-**NEW-8. Between two ephemeris files that do not touch, the Moon is far outside the solar system.** In a gap of less than 100 days between files, dates near the first file are refused, but in the middle, where both are read, `PosVelChebyshev` goes on with the last piece before the gap
+**F439. Between two ephemeris files that do not touch, the Moon is far outside the solar system.** In a gap of less than 100 days between files, dates near the first file are refused, but in the middle, where both are read, `PosVelChebyshev` goes on with the last piece before the gap
 without a check of its span. 31.5 days after the end of `unxp0001.405`, the Moon is at a distance of 41,259,019,946 km, which is 1.7 light days.
 
-**NEW-9. A damaged line in a gravity file of the GRGS, or a date that does not exist in others, keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
+**F440. A damaged line in a gravity file of the GRGS, or a date that does not exist in others, keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
 With a broken `grim_a` beside a good `grim_b` there is no gravity field; with files in the SHM format there is one.
 In the ICGEM and SHM formats and in files with space weather of CSSI the same happens with a date that does not exist, such as 20051301: `DateComponents` throws an `OrekitIllegalArgumentException`, which is no `OrekitException`. With the date 2005xx01 in the first file, the good one is read.
 
-**NEW-10. The last digit of a place depends on the dates asked for before.** The cache of `JPLEphemeridesLoader` looks for two pieces of an ephemeris from a date on, so that at exactly the start of the last piece that is in memory it takes the one before that, at its end. Which one is the last depends on the first
+**F441. The last digit of a place depends on the dates asked for before.** The cache of `JPLEphemeridesLoader` looks for two pieces of an ephemeris from a date on, so that at exactly the start of the last piece that is in memory it takes the one before that, at its end. Which one is the last depends on the first
 date. Mars has x = 8.040851202056657E10 m on 23 April 2003 at 0 h TDB, where a record of DE440 begins, but 8.040851202056656E10 m if it was asked for on 1 April before.
 
 ## The Earth's surroundings with derivatives

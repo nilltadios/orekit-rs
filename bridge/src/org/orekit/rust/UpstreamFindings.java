@@ -4470,7 +4470,7 @@ public final class UpstreamFindings {
         filters.addFilter(original -> { if (++times[0] > 1000) throw new Lost(); return truncating.filter(original); });
         String told = "ends";
         try { filters.applyRelevantFilters(new DataSource("a.txt", () -> new StringReader("text"))); } catch (Lost e) { told = "goes on after 1000 filters around each other"; }
-        System.out.println("NEW-1 a TruncatingFilter in a FiltersManager: " + told);
+        System.out.println("F432 a TruncatingFilter in a FiltersManager: " + told);
 
         // two files, of degree 2 and 4
         Path fields = Files.createDirectories(root.resolve("fields"));
@@ -4480,7 +4480,7 @@ public final class UpstreamFindings {
         context.getDataProvidersManager().addProvider(new DirectoryCrawler(fields.toFile()));
         StringBuilder values = new StringBuilder();
         for (int degree : new int[] {2, 4, 2}) values.append(String.format(" degree %d: C20 = %.0e;", degree, context.getGravityFields().getNormalizedProvider(degree, 0).onDate(AbsoluteDate.J2000_EPOCH).getNormalizedCnm(2, 0)));
-        System.out.println("NEW-2 one after the other from the same files:" + values);
+        System.out.println("F433 one after the other from the same files:" + values);
 
         // a path with a good place and one that does not exist
         String before = System.getProperty(DataProvidersManager.OREKIT_DATA_PATH);
@@ -4489,7 +4489,7 @@ public final class UpstreamFindings {
         for (int k = 0; k < 2; k++) {
             String said;
             try { said = "found: " + manager.feed("a\\.gfc", new Taking()); } catch (OrekitException e) { said = e.getClass().getSimpleName() + ": " + e.getMessage().replace(root.toString(), ""); }
-            System.out.println("NEW-3 a path whose second folder is missing, question " + (k + 1) + ": " + said);
+            System.out.println("F434 a path whose second folder is missing, question " + (k + 1) + ": " + said);
         }
         if (before == null) System.clearProperty(DataProvidersManager.OREKIT_DATA_PATH); else System.setProperty(DataProvidersManager.OREKIT_DATA_PATH, before);
 
@@ -4502,7 +4502,7 @@ public final class UpstreamFindings {
         for (int k = 0; k < 2; k++) {
             String said;
             try { said = ocean.getGravityFields().getOceanTidesWaves(4, 4).size() + " waves"; } catch (OrekitException e) { said = e.getMessage().replace(root.toString(), ""); }
-            System.out.println("NEW-4 ocean tides with " + (k == 0 ? "a damaged file of amplitudes: " : "a good one in its place, same set: ") + said);
+            System.out.println("F435 ocean tides with " + (k == 0 ? "a damaged file of amplitudes: " : "a good one in its place, same set: ") + said);
             Files.copy(tests.resolve("tides/hf-fes2004.dat"), tides.resolve("hf-fes2004.dat"), StandardCopyOption.REPLACE_EXISTING);
         }
 
@@ -4511,10 +4511,10 @@ public final class UpstreamFindings {
             Files.copy(tests.resolve("potential/egm-format/EGM96-truncated-21x21"), at.resolve("EGM96_to21"));
             LazyLoadedDataContext egm = new LazyLoadedDataContext();
             egm.getDataProvidersManager().addProvider(new DirectoryCrawler(at.toFile()));
-            System.out.println("NEW-5 the same file of EGM96 in the folder " + folder + ": " + egm.getGravityFields().getNormalizedProvider(5, 5).getTideSystem());
+            System.out.println("F436 the same file of EGM96 in the folder " + folder + ": " + egm.getGravityFields().getNormalizedProvider(5, 5).getTideSystem());
         }
 
-        try (InputStream bytes = new DataSource("a", () -> new StringReader("\u00e9")).getOpener().openStreamOnce()) { System.out.println("NEW-6 the first byte of an e with accent from a DataSource made of text: " + bytes.read()); }
+        try (InputStream bytes = new DataSource("a", () -> new StringReader("\u00e9")).getOpener().openStreamOnce()) { System.out.println("F437 the first byte of an e with accent from a DataSource made of text: " + bytes.read()); }
 
         ephemerisFiles(tests);
 
@@ -4530,7 +4530,7 @@ public final class UpstreamFindings {
             two.getGravityFields().addPotentialCoefficientsReader(grgs ? new GRGSFormatReader("grim_.*", true, two.getTimeScales().getTT()) : new SHMFormatReader("eigen_.*", true, two.getTimeScales().getTT()));
             String said;
             try { said = "read up to degree " + two.getGravityFields().getNormalizedProvider(2, 2).getMaxDegree(); } catch (OrekitException e) { said = e.getMessage().lines().findFirst().orElse("").replace(root.toString(), ""); }
-            System.out.println("NEW-9 a broken file before a good one, format of the " + (grgs ? "GRGS: " : "GFZ: ") + said);
+            System.out.println("F440 a broken file before a good one, format of the " + (grgs ? "GRGS: " : "GFZ: ") + said);
         }
         // the same with one wrong date in the format of the ICGEM, which is no number or no month
         for (String date : List.of("2005xx01", "20051301")) {
@@ -4542,7 +4542,7 @@ public final class UpstreamFindings {
             two.getGravityFields().addPotentialCoefficientsReader(new ICGEMFormatReader(".*gfc", true, two.getTimeScales().getTT()));
             String said;
             try { said = "read up to degree " + two.getGravityFields().getNormalizedProvider(2, 2).getMaxDegree(); } catch (RuntimeException e) { said = e.getClass().getSimpleName() + ", " + e.getMessage().lines().findFirst().orElse("").replace(root.toString(), ""); }
-            System.out.println("NEW-9 a file with the date " + date + " before a good one, format of the ICGEM: " + said);
+            System.out.println("F440 a file with the date " + date + " before a good one, format of the ICGEM: " + said);
         }
         try (Stream<Path> all = Files.walk(root)) { for (Path p : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(p); }
     }
@@ -4575,13 +4575,13 @@ public final class UpstreamFindings {
             if (first) body.getPosition(later, gcrf);
             String said;
             try { said = String.format("%.3f km", body.getPosition(end, gcrf).getNorm() / 1000); } catch (OrekitException e) { said = e.getClass().getSimpleName() + ": " + e.getMessage(); }
-            System.out.println("NEW-7 distance of the Moon within the last piece of a file" + (first ? ", after a date in a later file: " : ": ") + said);
+            System.out.println("F438 distance of the Moon within the last piece of a file" + (first ? ", after a date in a later file: " : ": ") + said);
         }
         // from 2440688.5 to 2440752.5 there is no file
         for (double day : new double[] {2440688, 2440692, 2440700, 2440720}) {
             String said;
             try { said = String.format("%.0f km", moon.get().getPosition(AbsoluteDate.createJDDate((int) day, 0, tdb), gcrf).getNorm() / 1000); } catch (OrekitException e) { said = e.getClass().getSimpleName(); }
-            System.out.println("NEW-8 distance of the Moon at the Julian day " + (int) day + ", where files end at 2440688.5 and begin at 2440752.5: " + said);
+            System.out.println("F439 distance of the Moon at the Julian day " + (int) day + ", where files end at 2440688.5 and begin at 2440752.5: " + said);
         }
         // where a record begins
         AbsoluteDate start = new AbsoluteDate(new DateComponents(2003, 4, 23), tdb);
@@ -4590,7 +4590,7 @@ public final class UpstreamFindings {
             de440.addProvider(new DirectoryCrawler(Setup.orekitData().resolve("DE-440-ephemerides").toFile()));
             CelestialBody mars = new LazyLoadedCelestialBodies(de440, TimeScalesFactory.getTimeScales(), gcrf).getMars();
             if (first) mars.getPosition(new AbsoluteDate(new DateComponents(2003, 4, 1), tdb), gcrf);
-            System.out.println("NEW-10 x of Mars on 23 April 2003" + (first ? ", after a question for 1 April: " : ": ") + mars.getPosition(start, gcrf).getX());
+            System.out.println("F441 x of Mars on 23 April 2003" + (first ? ", after a question for 1 April: " : ": ") + mars.getPosition(start, gcrf).getX());
         }
     }
 
