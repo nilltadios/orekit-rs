@@ -5981,13 +5981,20 @@ try PropagatorMatrices $n "for (s, t) in all.as_flattened_mut().iter_mut().zip(o
 CASES="1000 32 MEAN"
 # a column of seven numbers
 try PropagatorMatrices $n "is_some_and(|c| c.len() > 6)" "is_some_and(|c| c.len() > 7)"
+CASES="1000 61 MEAN"
+# a propagation that ends where it begins
+try PropagatorMatrices $i "self.dynamics.looks(&first)?;" ""
+CASES="1000 61 NUMERICAL"
+# a way into the Earth
+try PropagatorMatrices src/propagation/mod.rs "(self.guide.is_some() || self.work.inside)" "self.guide.is_some()"
+try PropagatorMatrices src/propagation/observed.rs "if self.inner.is_lost() || self.watch" "if self.watch"
 CASES="150 0 FREE"
 try PropagatorMatrices $i "column_by_place(from, None, first)" "Ok(*first)"
 CASES="150 0 TLE"
 try PropagatorMatrices $m "if self.followed.is_empty() { Ok(end) }" "if true { Ok(end) }"
 CASES="300 0 KEPLER"
 try PropagatorMatrices $x "if date == self.date { Ok(()) } else { self.compute(date) }" "self.compute(date)"
-try PropagatorMatrices $m "{ open(one).flight = flight.clone(); }" "{ _ = open(one); }"
+try PropagatorMatrices $m "{ open(one).flight = flight.clone(); }" "{ drop(open(one)); }"
 CASES="300 0 NAVIGATION"
 try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self.columns.iter().map(|&k| all[k.max(1) - 1]).collect()"
 unset CASES

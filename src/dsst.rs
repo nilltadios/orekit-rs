@@ -19,7 +19,7 @@ pub use field::Harmonics;
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
-pub(crate) use observed::{made, travel, Way};
+pub(crate) use observed::{averaged, made, travel, Way};
 pub(crate) use osculating::{mean_orbit, ChangingTerms, Orbit, Slots};
 use tesseral::Tesseral;
 use third_body::ThirdBody;

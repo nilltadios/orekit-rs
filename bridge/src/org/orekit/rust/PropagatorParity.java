@@ -174,7 +174,7 @@ public final class PropagatorParity {
         /** Whether a satellite could not be turned by the law of derivatives, which Orekit asks for new elements of a navigation satellite and for matrices by formula. */
         boolean unseen(RuntimeException e) {
             List<StackTraceElement> all = Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).toList();
-            return !kind.integrates() && all.stream().anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes.")) && all.stream().anyMatch(x -> Set.of("buildOrbitalElements", "buildFieldStateFromFieldOrbit").contains(x.getMethodName()));
+            return !kind.integrates() && all.stream().anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes.")) && all.stream().anyMatch(x -> Set.of("buildOrbitalElements", "buildFieldStateFromFieldOrbit").contains(x.getMethodName()) || x.getClassName().endsWith(".FieldGnssPropagator"));
         }
 
         void attempt(int number, Runnable run) {
@@ -203,7 +203,11 @@ public final class PropagatorParity {
 
         /** States that are not numbers are errors of the port. */
         static Vector3D numbers(Vector3D p) { if (Double.isNaN(p.getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers"); return p; }
-        void went(SpacecraftState s) { numbers(s.getPosition()); log.mark(1); log.state(s); latest = s; }
+        void went(SpacecraftState s) {
+            // a way of less than a nanosecond, followed for up to a second beyond its end, leads so far that some laws overflow in Orekit, which the port calls a failure
+            if (numbers(s.getPosition()).getNorm() > 1e40 && Double.isNaN(s.getAttitude().getRotation().getQ0())) stopped = true;
+            log.mark(1); log.state(s); latest = s;
+        }
 
         /** A propagator that integrates forgets the way before. */
         SpacecraftState forget(Supplier<SpacecraftState> run) { way = null; if (p instanceof AbstractIntegratedPropagator a) a.clearEphemerisGenerators(); return run.get(); }

@@ -37,6 +37,8 @@ pub trait Dynamics<'a>: Send {
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
     /// What is told of the state after a propagation to a date from wherever the satellite is.
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
+    /// What happens before each propagation with matrices, even one that ends where it begins.
+    fn looks(&mut self, _from: &State) -> Result<(), Error> { Ok(()) }
     /// Makes what reads the matrices of this motion.
     fn harvester(&self, _wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Err(Error::Matrices) }
     /// The first matrix, or a column, as it is integrated.
@@ -71,6 +73,7 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         let matrix: Arc<str> = wanted.name.as_str().into();
         if !self.common.integrated.iter().any(|e| matches!(e, Companion::Matrix(name) if *name == matrix)) { self.common.integrate(Companion::Matrix(matrix.clone()))?; }
         let mut first = self.common.initial()?;
+        self.dynamics.looks(&first)?;
         if first.data.get(&matrix).is_none() {
             let new = self.dynamics.first_matrix(&first, wanted.first.as_ref().unwrap_or(&IDENTITY))?;
             first.data.put(matrix.clone(), new.as_flattened());

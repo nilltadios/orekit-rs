@@ -4,7 +4,7 @@ use super::matrices::{self, Harvester, Wanted};
 use super::kept::Kept;
 use super::{Error, State, World};
 use crate::attitude::Law;
-use crate::dsst::{self, made, travel, Averaged, ChangingTerms, Kind, Orbit, Partials, Way};
+use crate::dsst::{self, averaged, made, travel, Averaged, ChangingTerms, Kind, Orbit, Partials, Way};
 use crate::frames::Tree;
 use crate::math::matrix::Matrix6;
 use crate::orbits::Anomaly;
@@ -45,6 +45,17 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
         let mut equations = taken(&self.equations);
         made(&mut equations, self.forces, from.date, &first, from.mass);
         put(&self.equations, equations);
+    }
+
+    /// Orekit looks for the matrix in the mean elements, and what the forces decide for these stays.
+    fn looks(&mut self, from: &State) -> Result<(), Error> {
+        if self.given == Kind::Mean { return Ok(()); }
+        let orbit = from.orbit().ok_or(Error::Path)?;
+        let first = Orbit::of(orbit).ok_or(Error::Path)?;
+        let mut equations = taken(&self.equations);
+        let mean = averaged(made(&mut equations, self.forces, from.date, &first, from.mass), from.date, first, from.mass, orbit.variables);
+        put(&self.equations, equations);
+        mean.map(|_| ()).ok_or(Error::Model(from.date))
     }
 
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {

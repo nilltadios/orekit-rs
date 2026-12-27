@@ -27,6 +27,12 @@ pub(crate) fn made<'p, 'a>(place: &'p mut Option<Averaged<'a>>, forces: Forces<'
     place.get_or_insert_with(|| Averaged::with(forces, None, date, &first.state(mass)))
 }
 
+/// An osculating orbit as a mean one, in the same variables.
+pub(crate) fn averaged(equations: &mut Averaged, date: Epoch, given: Orbit, mass: f64, variables: crate::propagation::Variables) -> Option<crate::orbits::Orbit> {
+    let mu = equations.forces.mu;
+    converted(equations, date, given, mass, SEARCH)?.through(variables, mu)
+}
+
 pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f64, freight: Option<Freight>, see: &Seen, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>) -> Result<Gone<'a>, Error> {
     let Way { forces, averaged: place, from, target, steps, osculating: [given, short], keep, parameters } = way;
     let (end, nothing) = (target.since(from), || Error::Model(from));
@@ -34,7 +40,7 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let averaged = made(place, forces, from, &mean, mass);
     let mut own = *orbit;
     if given {
-        own = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, forces.mu)).ok_or_else(nothing)?;
+        own = self::averaged(averaged, from, mean, mass, orbit.variables).ok_or_else(nothing)?;
         mean = Orbit::of(&own).ok_or_else(nothing)?;
     }
     let y = mean.state(mass);

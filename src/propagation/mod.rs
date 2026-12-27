@@ -462,7 +462,7 @@ impl Problem<7> for Motion<'_, '_> {
     }
     // elements that describe no orbit end the propagation, and so do laws without an attitude
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian || self.guide.is_some() }
-    fn is_lost(&self) -> bool { self.guide.is_some() && self.left_range }
+    fn is_lost(&self) -> bool { self.left_range && (self.guide.is_some() || self.work.inside) }
     fn accepted(&mut self, step: &mut Step<7>) {
         let cut = std::mem::take(&mut self.cut);
         if let Some(ends) = self.ends.as_mut().filter(|_| !cut) { ends.push(step.t1); }
