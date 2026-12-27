@@ -137,8 +137,9 @@ impl Request {
         Ok(Best { point, rms: rms(&residuals), evaluations })
     }
 
-    /// The best sample, and how many evaluations and iterations that took.
+    /// The best sample, and how many evaluations and iterations that took. There has to be something to find.
     fn search(&self, start: &[f64], places: &[Place], mut model: impl FnMut(&[f64], &[Place]) -> Slopes) -> Result<(Sample<()>, usize, usize), Unfit> {
+        if start.is_empty() { return Err(Unfit::NoOrbit); }
         let target = self.coordinates(places.iter().map(|p| [p.position, p.velocity]));
         let weights: Vec<f64> = places.iter().flat_map(|p| {
             let w = (p.velocity.norm() * p.position.norm_sq() / p.mu).sqrt();
@@ -451,6 +452,8 @@ mod tests {
         for (x, y) in found.values.iter().zip(truth.values) { assert!((x - y).abs() < 1e-6 * y.abs(), "{x} {y}"); }
         assert!(found.rms < 1e-2);
         assert_eq!(unknowns(guess).fit(&Model::Keplerian, &[], REQUEST).err(), Some(Unfit::NoOrbit));
+        let nothing = Unknowns { elements: [false; 6], ..unknowns(guess) };
+        assert_eq!(nothing.fit(&Model::Keplerian, &places(&truth, 600.0), REQUEST).err(), Some(Unfit::NoOrbit), "nothing to find");
         let once = Request { iterations: 1, ..REQUEST };
         assert_eq!(unknowns(guess).fit(&Model::Keplerian, &places(&truth, 600.0), once).err(), Some(Unfit::Search(Stopped::TooManyIterations)));
     }

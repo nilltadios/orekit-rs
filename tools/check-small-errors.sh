@@ -7845,6 +7845,9 @@ try BurnEstimation $m "Course::<N>::new(&calm, parameters, start, state, steps)"
 CASES="40 0 25 edges"
 m=src/propagation/partials/whole.rs
 try BurnEstimation $m "if k + 1 < ends.len() { &calm } else { forces }" "forces"
+# a fit with nothing that is free
+CASES="240 FORMULAS 17"
+try ForceFit src/conversion.rs "if start.is_empty() { return Err(Unfit::NoOrbit); }" "if start.is_empty() { return Err(Unfit::NotCartesian); }"
 # an engine pushes along the nadir of the satellite where a shadow ends
 CASES="40 0 10 edges seed=2"
 try BurnEstimation src/propagation/partials/mod.rs "motion.work.turning = true;" ""

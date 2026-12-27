@@ -45,6 +45,27 @@ public final class ForceFitParity {
 
     private static List<RustEvents.Detector> prompting(List<Kick> kicks) { return kicks.stream().filter(Kick::prompted).map(k -> k.watch.detector()).toList(); }
 
+    /** Nodes. An orbit exactly in the equator has none and the function stays 0, which Orekit follows half a threshold at a time (as in F272). */
+    private static NodeDetector nodes(EventDetectionSettings settings, EventHandler handler) {
+        return new NodeDetector(settings, handler, GCRF) {
+            private int zeros;
+            @Override public org.orekit.propagation.events.functions.EventFunction getEventFunction() {
+                var usual = super.getEventFunction();
+                return new org.orekit.propagation.events.functions.EventFunction() {
+                    @Override public double value(SpacecraftState s) {
+                        double g = usual.value(s);
+                        zeros = g == 0 ? zeros + 1 : 0;
+                        if (zeros > 1000) throw new ManeuverParity.Endless();
+                        return g;
+                    }
+                    @Override public <T extends org.hipparchus.CalculusFieldElement<T>> T value(org.orekit.propagation.FieldSpacecraftState<T> s) { return usual.value(s); }
+                    @Override public boolean dependsOnTimeOnly() { return usual.dependsOnTimeOnly(); }
+                    @Override public boolean dependsOnMainVariablesOnly() { return usual.dependsOnMainVariablesOnly(); }
+                };
+            }
+        };
+    }
+
     /** Up to three impulses at dates, some of them those of places, at nodes or apsides, or, if there may be detectors, at an altitude. {@code common} is how the satellite is turned. */
     static List<Kick> kicks(SplittableRandom r, AttitudeProvider common, List<AbsoluteDate> dates, AbsoluteDate start, double length, double period, boolean detectors, Kinds kinds) {
         List<Kick> all = new ArrayList<>();
@@ -72,7 +93,7 @@ public final class ForceFitParity {
             all.add(new Kick(override == null ? rust.inOwnAttitude() : rust, new RustFlights.Watch(detector, RustFlights.Effect.impulse(aim, isp, cost, override == null ? null : law)), kind == 3, () -> {
                 EventHandler handler = switch (crossing) { case ALL -> new StopOnEvent(); case INCREASING -> new StopOnIncreasing(); case DECREASING -> new StopOnDecreasing(); };
                 var settings = new EventDetectionSettings(period / 5, threshold, 100);
-                EventDetector trigger = kind == 0 ? new DateDetector(at) : kind == 1 ? new NodeDetector(settings, handler, GCRF)
+                EventDetector trigger = kind == 0 ? new DateDetector(at) : kind == 1 ? nodes(settings, handler)
                     : kind == 3 ? new AltitudeDetector(altitude, earth).withDetectionSettings(settings).withHandler(handler) : new ApsideDetector(settings, handler);
                 return new ImpulseManeuver(trigger, override, ManeuverParity.limited(change, ManeuverParity.MOST), isp, cost);
             }));
@@ -163,6 +184,9 @@ public final class ForceFitParity {
         return type.mapArrayToOrbit(y, null, angle, o.getDate(), o.getMu(), o.getFrame());
     }
 
+    /** Whether a case has nothing that could be fitted: all elements stay and there are no names. */
+    private static boolean nothing(int i) { return i % 40 == 17; }
+
     /** Some of the names, or all or none, seldom the start or the stop of a burn with its middle or its duration, which Orekit refuses. */
     static List<String> names(SplittableRandom r, List<String> all, Kinds kinds) {
         boolean mixed = r.nextInt(12) == 0;
@@ -183,7 +207,7 @@ public final class ForceFitParity {
 
     static void run(AllParametersParity.World w, Way way, int cases) {
         var kinds = new Kinds("no names", "all names", "a name twice", "an unknown name", "the central attraction", "the attraction of a body", "a factor", "a coefficient", "a part of an engine or a burn", "a date or a duration", "an engine or a burn", "a Newtonian attraction that was given",
-            "other values once joined", "a value at its limit", "backwards", "places on both sides", "elements that stay", "positions only", "nearly circular", "eccentric", "fitted", "no orbit", "too many iterations", "dates that do not go together", "more than 8 parameters",
+            "other values once joined", "a value at its limit", "backwards", "places on both sides", "elements that stay", "nothing that is free", "positions only", "nearly circular", "eccentric", "fitted", "no orbit", "too many iterations", "dates that do not go together", "more than 8 parameters",
             "an impulse at a date", "an impulse at nodes", "an impulse at apsides", "an impulse at an altitude", "an impulse where a place is");
         if (way == Way.DERIVATIVES) kinds.add(new Kinds("other than Cartesian", "places that are never reached"));
         long[] seeds = Seeds.random(140 + way.ordinal()).longs(cases).toArray(), sums = new long[2];
@@ -232,7 +256,7 @@ public final class ForceFitParity {
         if (truth.getI() > 3.05 && type != OrbitParamsType.CARTESIAN && type != OrbitParamsType.KEPLERIAN) type = OrbitParamsType.KEPLERIAN;
         double scale = Math.pow(10, 2 * r.nextDouble() - 1), tolerance = Math.pow(10, 1 - 3 * r.nextDouble());
         List<String> all = builder(truth, angle, 1, 1, law, draw.get().java, List.of()).getPropagationParametersDrivers().getDrivers().stream().map(ParameterDriver::getName).toList();
-        List<String> free = names(r, all, own);
+        List<String> free = nothing(i) ? List.of() : names(r, all, own);
 
         // states with other values of the parameters, some of them moved
         for (ForceModel f : real.java) for (ParameterDriver d : f.getParametersDrivers()) if (free.contains(d.getName())) d.setValue(d.getValue() + d.getScale() * uniform(Seeds.random(seed + d.getName().hashCode()), -1, 1));
@@ -257,6 +281,7 @@ public final class ForceFitParity {
         Request request = new Request(Math.pow(10, 3 - 6 * r.nextDouble()), costly || free.size() > 8 ? 2 + r.nextInt(2) : r.nextInt(6) == 0 ? 1 + r.nextInt(4) : r.nextInt(10) == 0 ? 30 : 10, r.nextInt(3) == 0);
         Set<Integer> fixed = new TreeSet<>();
         if (r.nextInt(6) == 0) for (int k = 0; k < 6; k++) if (r.nextInt(3) == 0) fixed.add(k);
+        if (nothing(i)) fixed.addAll(List.of(0, 1, 2, 3, 4, 5));
 
         var builder = builder(guess, angle, scale, tolerance, law, draw.get().java, kicks);
         for (int k : fixed) builder.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers().get(k).setSelected(false);
@@ -304,6 +329,7 @@ public final class ForceFitParity {
         own.count("places on both sides", both);
         own.count("elements that stay", !fixed.isEmpty());
         own.count("positions only", request.onlyPositions());
+        own.count("nothing that is free", free.isEmpty() && fixed.size() == 6);
         own.count("more than 8 parameters", all.stream().filter(ParameterDriver::isSelected).count() > 8);
     }
 
@@ -333,7 +359,7 @@ public final class ForceFitParity {
     }
 
     private static void mean(RustContext ctx, MeanElementsParity.World world, int cases) {
-        var kinds = new Kinds("no names", "all names", "a name twice", "an unknown name", "the central attraction", "the attraction of a body", "a factor", "a coefficient", "backwards", "places on both sides", "elements that stay", "positions only",
+        var kinds = new Kinds("no names", "all names", "a name twice", "an unknown name", "the central attraction", "the attraction of a body", "a factor", "a coefficient", "backwards", "places on both sides", "elements that stay", "nothing that is free", "positions only",
             "fitted", "no orbit", "too many iterations", "MEAN to MEAN", "MEAN to OSCULATING", "OSCULATING to MEAN", "OSCULATING to OSCULATING", "ECCENTRIC", "TRUE", "a place at the start");
         long[] seeds = Seeds.random(142).longs(cases).toArray(), sums = new long[2];
         IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
@@ -361,7 +387,7 @@ public final class ForceFitParity {
         };
         var real = make.apply(truth);
         world.models(name, job).forEach(real::addForceModel);
-        List<String> free = names(r, real.getPropagationParametersDrivers().getDrivers().stream().map(ParameterDriver::getName).toList(), own);
+        List<String> free = nothing(i) ? List.of() : names(r, real.getPropagationParametersDrivers().getDrivers().stream().map(ParameterDriver::getName).toList(), own);
         for (ParameterDriver d : real.getPropagationParametersDrivers().getDrivers()) if (free.contains(d.getName()) && !d.getName().equals(CENTRAL)) d.setValue(d.getValue() + d.getScale() * uniform(r, -1, 1));
         boolean both = r.nextInt(6) == 0;
         double[] at = r.doubles(2 + r.nextInt(r.nextInt(6) == 0 ? 20 : 5), both ? -0.2 : 0, 1).sorted().toArray();
@@ -380,6 +406,7 @@ public final class ForceFitParity {
         Request request = new Request(Math.pow(10, 3 - 6 * r.nextDouble()), costly ? 2 + r.nextInt(2) : r.nextInt(6) == 0 ? 1 + r.nextInt(3) : 12, r.nextInt(3) == 0);
         Set<Integer> fixed = new TreeSet<>();
         if (r.nextInt(6) == 0) for (int k = 0; k < 6; k++) if (r.nextInt(3) == 0) fixed.add(k);
+        if (nothing(i)) fixed.addAll(List.of(0, 1, 2, 3, 4, 5));
 
         var builder = make.apply(guess);
         world.models(name, job).forEach(builder::addForceModel);
@@ -405,7 +432,7 @@ public final class ForceFitParity {
 
     /** The formulas, with impulses in a third of the cases; {@link ConversionParity} has more of them without. */
     private static void formulas(ConversionParity.World w, int cases) {
-        var kinds = new Kinds("no names", "all names", "a name twice", "an unknown name", "the central attraction", "M2", "backwards", "places on both sides", "elements that stay", "positions only", "fitted", "no orbit", "too many iterations",
+        var kinds = new Kinds("no names", "all names", "a name twice", "an unknown name", "the central attraction", "M2", "backwards", "places on both sides", "elements that stay", "nothing that is free", "positions only", "fitted", "no orbit", "too many iterations",
             "KEPLERIAN", "BROUWER_LYDDANE", "ECKSTEIN_HECHLER", "an impulse at a date", "an impulse at nodes", "an impulse at apsides", "an impulse at an altitude", "an impulse where a place is");
         long[] seeds = Seeds.random(140 + Way.FORMULAS.ordinal()).longs(cases).toArray(), sums = new long[2];
         IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
@@ -449,10 +476,11 @@ public final class ForceFitParity {
             guess = made(ConversionParity.moved(r, truth, Math.pow(10, 5 * r.nextDouble() - 1)).getOrbit(), type, angle);
             builder = make.apply(guess);
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return false; }
-        List<String> free = names(r, builder.getPropagationParametersDrivers().getDrivers().stream().map(ParameterDriver::getName).toList(), own);
+        List<String> free = nothing(i) ? List.of() : names(r, builder.getPropagationParametersDrivers().getDrivers().stream().map(ParameterDriver::getName).toList(), own);
         Request request = new Request(Math.pow(10, 1 - 5 * r.nextDouble()), !kicks.isEmpty() ? 2 + r.nextInt(r.nextInt(4) == 0 ? 20 : 3) : r.nextInt(8) == 0 ? 1 + r.nextInt(4) : 40, r.nextInt(3) == 0);
         Set<Integer> fixed = new TreeSet<>();
         if (r.nextInt(6) == 0) for (int k = 0; k < 6; k++) if (r.nextInt(3) == 0) fixed.add(k);
+        if (nothing(i)) fixed.addAll(List.of(0, 1, 2, 3, 4, 5));
         for (int k : fixed) builder.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers().get(k).setSelected(false);
         Result want = orekit(builder, Way.FORMULAS, states, request, free);
         var scene = new RustEvents.Scene(w.ctx(), earth, null).with(RustManeuvers.Law.of(law));
