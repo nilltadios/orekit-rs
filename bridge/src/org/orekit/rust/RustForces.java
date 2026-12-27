@@ -328,12 +328,25 @@ public final class RustForces {
         List<Known> list = new ArrayList<>();
         for (long n = all[at[0]++]; n > 0; n--) {
             var parameter = new RustPartials.Parameter((int) all[at[0]++]);
-            // the name, six numbers, the selection, two dates, and a third one after a 1
-            int from = at[0], end = from + 1 + ((int) all[from] + 7) / 8 + 11;
-            at[0] = end + 1 + (all[end] == 0 ? 0 : 2);
+            int from = at[0];
+            at[0] = driverEnd(all, from);
             list.add(new Known(parameter, Arrays.copyOfRange(all, from, at[0])));
         }
         return list;
+    }
+
+    /** Where a parameter ends that starts there: the name, six numbers, the selection, two dates, and a third one after a 1. */
+    static int driverEnd(long[] all, int from) {
+        int end = from + 1 + ((int) all[from] + 7) / 8 + 11;
+        return end + 1 + (all[end] == 0 ? 0 : 2);
+    }
+
+    /** A name that starts there: how many bytes of UTF-8 it has, and then eight of them in each number. */
+    static String name(long[] all, int from) {
+        int n = (int) all[from];
+        var bytes = java.nio.ByteBuffer.allocate((n + 7) / 8 * 8).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int k = 0; k < bytes.capacity() / 8; k++) bytes.putLong(all[from + 1 + k]);
+        return new String(bytes.array(), 0, n, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private static long[] law(RustManeuvers.Law law) {

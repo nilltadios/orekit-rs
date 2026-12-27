@@ -1,19 +1,24 @@
 //! Fits an orbit model to states that another one gives, as Orekit's package `propagation.conversion`.
 mod least_squares;
 mod navigation;
+mod parameters;
 pub use least_squares::{mean_elements, Mean, Theory};
+pub use parameters::M2;
 pub(crate) use least_squares::with_derivatives;
 
 use crate::analytical::{BrouwerLyddane, Circular, EcksteinHechler, Zonal};
 use crate::dsst::{self, Kind};
+use crate::forces::CENTRAL_ATTRACTION;
 use crate::math::fast::normalize_angle;
 use crate::math::levenberg_marquardt::{minimize, Optimum, Rule, Sample, Stopped};
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
+use crate::parameters::Driver;
 use crate::orbits::{Anomaly, Elements, Keplerian, Orbit};
-use crate::propagation::{follow, propagate, Forces, Steps, Variables};
+use crate::propagation::{pass_with_partials, propagate, Forces, Named, Parameter, Steps, Variables};
 use crate::time::Epoch;
 use crate::tle::{Sgp4, Tle};
+use parameters::Parameters;
 use std::f64::consts::PI;
 
 /// Where the satellite is to be, in the frame of the model that is fitted.
@@ -40,6 +45,8 @@ pub struct Fit {
     /// Root mean square of the residuals, with their weights.
     pub rms: f64,
     pub evaluations: usize,
+    /// All parameters of an orbit model besides its elements, one for each name and in the order of the names.
+    pub parameters: Vec<Driver>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +54,14 @@ pub enum Unfit {
     /// The model does not reach all places, or not from an orbit that was tried.
     NoOrbit,
     Search(Stopped),
+    /// The model has no parameter with this one of the names that were given; [`Model::names`] says which ones it has.
+    NoSuchName(usize),
+    /// This one of the names is the start or the stop of a burn whose middle or duration was named before, or the other way round.
+    Inconsistent(usize),
+    /// Integrated derivatives need Cartesian coordinates.
+    NotCartesian,
+    /// With integrated derivatives, Orekit goes from the start to 10 s after the last place. If that is before the start, or places in between are later than that, it compares them with zeros or with a step that is far away.
+    Unreached,
 }
 
 impl From<Stopped> for Unfit { fn from(s: Stopped) -> Self { Self::Search(s) } }
@@ -62,7 +77,12 @@ impl Unknown {
     }
 }
 
+fn at(unknowns: &[Unknown], x: &[f64]) -> Vec<f64> { unknowns.iter().zip(x).map(|(u, &x)| u.at(x)).collect() }
+
 fn free(first: f64, scale: f64) -> Unknown { Unknown { first, scale, least: f64::NEG_INFINITY, most: f64::INFINITY } }
+
+/// The numbers with the smallest residuals, how large these are, and how many were tried.
+struct Best { point: Vec<f64>, rms: f64, evaluations: usize }
 
 /// Positions and velocities at the dates of some places.
 type Places = Option<Vec<[Vector3; 2]>>;
@@ -82,14 +102,20 @@ impl Request {
         self.fit_from(&vec![0.0; unknowns.len()], unknowns, places, model)
     }
 
-    /// First with as few places as the unknowns need, then with all. `start` says how many small changes away from their first guesses the unknowns are.
-    fn fit_from(&self, start: &[f64], unknowns: &[Unknown], places: &[Place], mut model: impl FnMut(&[f64], &[Place]) -> Slopes) -> Result<Fit, Unfit> {
-        let needed = unknowns.len().div_ceil(self.width()).max(2);
+    /// `start` says how many small changes away from their first guesses the unknowns are.
+    fn fit_from(&self, start: &[f64], unknowns: &[Unknown], places: &[Place], model: impl FnMut(&[f64], &[Place]) -> Slopes) -> Result<Fit, Unfit> {
+        let Best { point, rms, evaluations } = self.best(start, places, model)?;
+        Ok(Fit { values: at(unknowns, &point), rms, evaluations, parameters: Vec::new() })
+    }
+
+    /// First with as few places as the unknowns need, then with all.
+    fn best(&self, start: &[f64], places: &[Place], mut model: impl FnMut(&[f64], &[Place]) -> Slopes) -> Result<Best, Unfit> {
+        let needed = start.len().div_ceil(self.width()).max(2);
         let apart = places.len().checked_sub(1).ok_or(Unfit::NoOrbit)? / (needed - 1);
         let few: Vec<Place> = (0..needed).map(|i| places[apart * i]).collect();
         let (first, ..) = self.search(start, &few, &mut model)?;
         let (Sample { point, residuals, .. }, evaluations, _) = self.search(&first.point, places, &mut model)?;
-        Ok(Fit { values: unknowns.iter().zip(point).map(|(u, x)| u.at(x)).collect(), rms: rms(&residuals), evaluations })
+        Ok(Best { point, rms: rms(&residuals), evaluations })
     }
 
     /// The best sample, and how many evaluations and iterations that took.
@@ -114,8 +140,13 @@ impl Request {
 
     /// Derivatives from the differences that small changes make.
     fn by_differences(&self, unknowns: &[Unknown], mut model: impl FnMut(&[f64], &[Place]) -> Places) -> impl FnMut(&[f64], &[Place]) -> Slopes {
+        self.by_changes(move |x, places| model(&at(unknowns, x), places))
+    }
+
+    /// The same for a model that knows itself what the numbers mean.
+    fn by_changes(&self, mut model: impl FnMut(&[f64], &[Place]) -> Places) -> impl FnMut(&[f64], &[Place]) -> Slopes {
         move |x, places| {
-            let mut at = |x: &[f64]| Some(self.coordinates(model(&unknowns.iter().zip(x).map(|(u, &x)| u.at(x)).collect::<Vec<f64>>(), places)?));
+            let mut at = |x: &[f64]| Some(self.coordinates(model(x, places)?));
             let now = at(x)?;
             let columns = (0..x.len()).map(|j| {
                 let mut near = x.to_vec();
@@ -138,24 +169,31 @@ pub enum Model<'a> {
     /// With the drag coefficient M2.
     BrouwerLyddane(Zonal, f64),
     EcksteinHechler(Zonal),
-    /// Only for equinoctial elements with the mean longitude argument. They are of the first kind, and what is compared of the second.
+    /// Only for equinoctial elements. They are of the first kind, and what is compared of the second. The forces have the attraction of the first guess of the orbit.
     Dsst(dsst::Forces<'a>, [Kind; 2], Integrator),
-    /// With whether to integrate the derivatives too, for Cartesian coordinates only, instead of taking differences.
+    /// With whether to integrate the derivatives too, for Cartesian coordinates only, instead of taking differences. The attraction as above.
     Numerical(&'a Forces<'a>, Integrator, bool),
 }
 
-/// Small changes of the attraction of the central body and of M2.
-const MU: f64 = (1u64 << 32) as f64;
-const M2: f64 = 1.0 / MU;
+impl Model<'_> {
+    /// The names of the parameters that can be found, for an orbit with this attraction.
+    pub fn names(&self, mu: f64) -> Vec<String> { Parameters::new(self, mu).all().into_iter().map(|d| d.name).collect() }
+}
+
+/// How long Orekit goes on after the last place when it integrates derivatives (s).
+const AFTER: f64 = 10.0;
 
 /// What to look for: elements in some variables, and the first guess of them.
 #[derive(Clone, Copy)]
-pub struct Unknowns {
+pub struct Unknowns<'a> {
     pub start: Epoch, pub orbit: Orbit, pub mass: f64,
     /// Size of a small change of the position (m), by which the elements are scaled.
     pub scale: f64,
-    /// Whether to look for M2 and for the attraction too, which only the analytical models allow.
-    pub m2: bool, pub mu: bool,
+    /// Whether to look for each of the elements; the others stay as they are.
+    pub elements: [bool; 6],
+    /// Names of other parameters to look for, in any order: those of the forces, the central attraction, and [`M2`] of Brouwer-Lyddane. All that have the same name get the same value. Of the dates and the duration of a burn
+    /// Orekit takes either the start and the stop or the middle and the duration.
+    pub free: &'a [&'a str],
 }
 
 /// Changes of the variables that belong to one of the position, and of the velocity for the same energy.
@@ -175,100 +213,133 @@ impl Integrator {
     }
 }
 
-impl Unknowns {
-    fn list(&self, model: &Model) -> Option<Vec<Unknown>> {
+impl Unknowns<'_> {
+    /// All six elements.
+    fn list(&self) -> Option<Vec<Unknown>> {
         let (y, s) = (self.orbit.values, scales(&self.orbit, self.scale)?);
         let within = |i: usize, least, most| Unknown { first: y[i], scale: s[i], least, most };
-        let mut all: Vec<Unknown> = (0..6).map(|i| match (self.orbit.variables, i) {
+        Some((0..6).map(|i| match (self.orbit.variables, i) {
             (Variables::Cartesian, _) => free(y[i], s[i]),
             (_, 0) => within(0, 0.0, f64::INFINITY),
             (Variables::Keplerian(_), 1) => within(1, 0.0, 1.0),
             (Variables::Keplerian(_), 2) | (Variables::Circular(_), 3) => within(i, 0.0, PI),
             (Variables::Circular(_) | Variables::Equinoctial(_), 1 | 2) => within(i, -1.0, 1.0),
             _ => free(y[i], s[i]),
-        }).collect();
-        if let (Model::BrouwerLyddane(_, m2), true) = (model, self.m2) { all.push(free(*m2, M2)); }
-        if self.mu { all.push(Unknown { first: self.orbit.mu, scale: MU, least: 0.0, most: f64::INFINITY }); }
-        Some(all)
+        }).collect())
+    }
+
+    /// Splits what is looked for into the elements, with those that stay, and the other parameters.
+    fn split<'x>(&self, elements: &[Unknown], x: &'x [f64]) -> ([f64; 6], &'x [f64]) {
+        let (mine, others) = x.split_at(self.elements.iter().filter(|e| **e).count());
+        let mut mine = mine.iter();
+        (std::array::from_fn(|i| if self.elements[i] { mine.next().map_or(f64::NAN, |&x| elements[i].at(x)) } else { elements[i].first }), others)
     }
 
     /// The model that fits the places best.
     pub fn fit(&self, model: &Model, places: &[Place], request: Request) -> Result<Fit, Unfit> {
-        let unknowns = self.list(model).ok_or(Unfit::NoOrbit)?;
-        if let Model::Numerical(forces, integrator, true) = model {
-            return request.fit(&unknowns, places, |x, places| self.integrated(forces, integrator, request, &unknowns, x, places));
-        }
-        request.fit(&unknowns, places, request.by_differences(&unknowns, |values, places| self.places(model, values, places)))
+        let elements = self.list().ok_or(Unfit::NoOrbit)?;
+        if matches!(model, Model::Numerical(_, _, true)) && self.orbit.variables != Variables::Cartesian { return Err(Unfit::NotCartesian); }
+        let mut parameters = Parameters::new(model, self.orbit.mu);
+        parameters.find(self.free)?;
+        let start: Vec<f64> = self.elements.iter().filter(|e| **e).map(|_| 0.0).chain(parameters.found().iter().map(Driver::normalized)).collect();
+        let Best { point, rms, evaluations } = if let Model::Numerical(_, integrator, true) = model {
+            let end = places.last().ok_or(Unfit::NoOrbit)?.date.shifted(AFTER);
+            if end <= self.start || places.iter().any(|p| p.date > end) { return Err(Unfit::Unreached); }
+            request.best(&start, places, |x, places| {
+                let (values, others) = self.split(&elements, x);
+                parameters.set_normalized(others);
+                let Parameters::Forces(named) = &parameters else { return None };
+                self.integrated(named, integrator, request, &elements, values, places)
+            })
+        } else {
+            request.best(&start, places, request.by_changes(|x, places| {
+                let (values, others) = self.split(&elements, x);
+                parameters.set_normalized(others);
+                self.places(model, &parameters, values, places)
+            }))
+        }?;
+        // Orekit builds the model once more
+        let (values, others) = self.split(&elements, &point);
+        parameters.set_normalized(others);
+        Ok(Fit { values: values.into_iter().chain(parameters.found().iter().map(Driver::value)).collect(), rms, evaluations, parameters: parameters.all() })
     }
 
-    fn places(&self, model: &Model, values: &[f64], places: &[Place]) -> Places {
+    fn places(&self, model: &Model, parameters: &Parameters, values: [f64; 6], places: &[Place]) -> Places {
         let variables = self.orbit.variables;
-        let mut others = values[6..].iter().copied();
-        let m2 = if self.m2 && matches!(model, Model::BrouwerLyddane(..)) { others.next() } else { None };
-        // Orekit gives the orbit the attraction of the field, unless it looks for that
-        let field = if let Model::BrouwerLyddane(f, _) | Model::EcksteinHechler(f) = model { f.mu } else { self.orbit.mu };
-        let orbit = Orbit::new(variables, std::array::from_fn(|i| values[i]), others.next().unwrap_or(field))?;
+        let parameter = |name: &str| if let Parameters::Formula(all) = parameters { all.iter().find(|d| d.name == name) } else { None };
+        let mu = match (model, parameters) {
+            (_, Parameters::Forces(named)) => named.forces().mu,
+            (_, Parameters::Mean(named)) => named.forces().mu,
+            // Orekit gives the orbit the attraction of the field, unless it looks for that
+            (Model::BrouwerLyddane(field, _) | Model::EcksteinHechler(field), _) => parameter(CENTRAL_ATTRACTION).filter(|d| d.selected).map_or(field.mu, Driver::value),
+            _ => parameter(CENTRAL_ATTRACTION)?.value(),
+        };
+        let orbit = Orbit::new(variables, values, mu)?;
         let dates = places.iter().map(|p| p.date);
-        match model {
-            Model::Keplerian => {
+        match (model, parameters) {
+            (Model::Keplerian, _) => {
                 let mut mean = orbit.values;
                 if variables != Variables::Cartesian { mean[5] = orbit.angle(Anomaly::Mean)?.0; }
                 let mean = Orbit::new(variables.with_angle(Anomaly::Mean), mean, orbit.mu)?;
                 dates.map(|d| mean.shifted(d.since(self.start)).map(|o| [o.position, o.velocity])).collect()
             }
-            Model::BrouwerLyddane(field, first) => {
+            (Model::BrouwerLyddane(field, _), _) => {
                 let k = orbit.convert(Variables::Keplerian(Anomaly::Mean))?;
                 let k = Keplerian::new(k.values, k.variables.angle()?);
-                analytical(&BrouwerLyddane::from_osculating(self.start, k, orbit.mu, field, m2.unwrap_or(*first), BrouwerLyddane::SEARCH).ok()?, dates)
+                analytical(&BrouwerLyddane::from_osculating(self.start, k, orbit.mu, field, parameter(M2)?.value(), BrouwerLyddane::SEARCH).ok()?, dates)
             }
-            Model::EcksteinHechler(field) => {
+            (Model::EcksteinHechler(field), _) => {
                 let c = orbit.convert(Variables::Circular(Anomaly::Mean))?;
                 let c = Circular::new(c.values, c.variables.angle()?);
                 analytical(&EcksteinHechler::from_osculating(self.start, c, field, EcksteinHechler::SEARCH).ok()?, dates)
             }
-            Model::Dsst(forces, [given, wanted], integrator) => {
-                let steps = integrator.steps(&orbit)?;
+            (Model::Dsst(_, [given, wanted], integrator), Parameters::Mean(named)) => {
+                let (steps, forces) = (integrator.steps(&orbit)?, named.forces());
                 let (mut kind, mut from, mut y) = (*given, self.start, self.state(&orbit));
                 // from each date to the next, as Orekit does
                 dates.map(|date| {
                     if date != from {
-                        y = dsst::propagate(*forces, [kind, *wanted], from, &y, date, &steps, &[], |_, _| ()).ok()?;
+                        y = dsst::propagate(forces, [kind, *wanted], from, &y, date, &steps, &[], |_, _| ()).ok()?;
                         (kind, from) = (*wanted, date);
                     }
                     split(variables.to_cartesian(&y, forces.mu)?)
                 }).collect()
             }
-            Model::Numerical(forces, integrator, _) => {
-                let steps = integrator.steps(&orbit)?;
+            (Model::Numerical(_, integrator, _), Parameters::Forces(named)) => {
+                let (steps, forces) = (integrator.steps(&orbit)?, named.forces());
                 let (mut from, mut y) = (self.start, self.state(&orbit));
                 dates.map(|date| {
                     if date != from {
-                        y = propagate(forces, variables, from, &y, date, &steps, &[], |_, _| ()).ok()?.y;
+                        y = propagate(&forces, variables, from, &y, date, &steps, &[], |_, _| ()).ok()?.y;
                         from = date;
                     }
                     split(variables.to_cartesian(&y, forces.mu)?)
                 }).collect()
             }
+            _ => None,
         }
     }
 
     fn state(&self, orbit: &Orbit) -> [f64; 7] { std::array::from_fn(|i| if i < 6 { orbit.values[i] } else { self.mass }) }
 
-    /// The derivatives come from the state transition matrix. Orekit goes on for 10 s after the last place.
-    fn integrated(&self, forces: &Forces, integrator: &Integrator, request: Request, unknowns: &[Unknown], x: &[f64], places: &[Place]) -> Slopes {
-        if self.orbit.variables != Variables::Cartesian { return None; }
-        let orbit = Orbit::new(Variables::Cartesian, std::array::from_fn(|i| unknowns[i].at(x[i])), self.orbit.mu)?;
+    /// The derivatives come from the state transition matrix. Orekit goes on for 10 s after the last place, and takes places before the start from the first step.
+    fn integrated(&self, named: &Named, integrator: &Integrator, request: Request, elements: &[Unknown], values: [f64; 6], places: &[Place]) -> Slopes {
+        let (forces, columns) = (named.forces(), named.columns());
+        let orbit = Orbit::new(Variables::Cartesian, values, forces.mu)?;
         let dates: Vec<Epoch> = places.iter().map(|p| p.date).collect();
-        let end = dates.last()?.shifted(10.0);
-        let (mut values, mut columns) = (Vec::new(), vec![Vec::new(); 6]);
-        follow(forces, &[], self.start, &self.state(&orbit), [self.start, end], &integrator.steps(&orbit)?, &dates, |_, _, at| {
-            let matrix = at.tangent.matrix();
-            for i in 0..request.width() {
-                values.push(at.state[i]);
-                for (j, (column, unknown)) in columns.iter_mut().zip(unknowns).enumerate() { column.push(matrix[i][j] * unknown.scale); }
-            }
+        let parameters: Vec<Parameter> = columns.iter().map(|a| a.parameter).collect();
+        let looked_for: Vec<usize> = (0..6).filter(|&j| self.elements[j]).collect();
+        // what is not reached stays zero
+        let (width, size) = (request.width(), request.width() * places.len());
+        let (mut values, mut slopes) = (vec![0.0; size], vec![vec![0.0; size]; looked_for.len() + columns.len()]);
+        pass_with_partials(&forces, self.start, &self.state(&orbit), &parameters, dates.last()?.shifted(AFTER), &integrator.steps(&orbit)?, &dates, |place, state, tangent| {
+            let (matrix, rows) = (tangent.matrix(), width * place..width * (place + 1));
+            values[rows.clone()].copy_from_slice(&state[..width]);
+            let (by_elements, by_parameters) = slopes.split_at_mut(looked_for.len());
+            for (slope, &j) in by_elements.iter_mut().zip(&looked_for) { for (i, to) in slope[rows.clone()].iter_mut().enumerate() { *to = matrix[i][j] * elements[j].scale; } }
+            for (k, (slope, a)) in by_parameters.iter_mut().zip(&columns).enumerate() { for (to, x) in slope[rows.clone()].iter_mut().zip(tangent.column(k)) { *to = x * a.driver.scale; } }
         }).ok()?;
-        Some((values, columns))
+        Some((values, slopes))
     }
 }
 
@@ -285,7 +356,8 @@ fn analytical(model: &impl crate::analytical::Model, dates: impl Iterator<Item =
 /// also with another drag term if `bstar` is true. Orekit counts the new set of elements as the next one.
 pub fn fit_tle(template: &Tle, bstar: bool, places: &[Place], request: Request) -> Result<(Tle, Fit), Unfit> {
     const SMALL: f64 = 1.0 / (1u64 << 22) as f64;
-    let mut unknowns = vec![Unknown { first: template.mean_motion, scale: M2, least: 0.0, most: f64::INFINITY },
+    const TURN: f64 = 1.0 / (1u64 << 32) as f64;
+    let mut unknowns = vec![Unknown { first: template.mean_motion, scale: TURN, least: 0.0, most: f64::INFINITY },
         Unknown { first: template.e, scale: SMALL, least: 0.0, most: 1.0 }, Unknown { first: template.i, scale: SMALL, least: 0.0, most: PI },
         free(template.pa, SMALL), free(template.raan, SMALL), free(template.mean_anomaly, SMALL)];
     if bstar { unknowns.push(free(template.bstar, 1.0 / (1u64 << 20) as f64)); }
@@ -319,7 +391,7 @@ mod tests {
         (0..10).map(|i| { let (t, o) = (step * i as f64, orbit.shifted(step * i as f64).unwrap()); Place { date: START.shifted(t), position: o.position, velocity: o.velocity, mu: MU } }).collect()
     }
 
-    fn unknowns(orbit: Orbit) -> Unknowns { Unknowns { start: START, orbit, mass: 1000.0, scale: 1.0, m2: false, mu: false } }
+    fn unknowns(orbit: Orbit) -> Unknowns<'static> { Unknowns { start: START, orbit, mass: 1000.0, scale: 1.0, elements: [true; 6], free: &[] } }
 
     #[test]
     fn finds_an_orbit_again() {

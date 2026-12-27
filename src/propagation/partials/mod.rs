@@ -5,6 +5,7 @@ pub(crate) mod air;
 mod forces;
 pub(crate) mod pointing;
 mod whole;
+pub(crate) use whole::consistent;
 pub use whole::{propagate_from_partials, Beginning, Burner};
 pub(super) use forces::Along;
 pub(crate) use forces::of_force;
@@ -71,11 +72,13 @@ impl Tangent<'_> {
 ///
 /// In orbit determination with engines, how the mass changes with the starting values and the parameters comes last. `mass` is then the number of
 /// [`Parameter::Mass`], the last one, which has no column.
-struct Variation<'a, 'w, const P: usize = 16> { motion: Motion<'a, 'w>, partials: Partials<'a, P>, epoch: bool, mass: Option<usize> }
+struct Variation<'a, 'w, const P: usize = 16> { motion: Motion<'a, 'w>, partials: Partials<'a, P>, epoch: bool, mass: Option<usize>,
+    /// See [`Problem::shows_end`] and [`Problem::overdue`].
+    fits: bool }
 
 impl<'a, 'w, const P: usize> Variation<'a, 'w, P> {
     fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
-        Self { partials: Partials::new(parameters, motion.free.is_some()), motion, epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass) }
+        Self { partials: Partials::new(parameters, motion.free.is_some()), motion, epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass), fits: false }
     }
 }
 
@@ -152,6 +155,8 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     fn every_point(&self) -> bool { self.motion.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
+    fn shows_end(&self) -> bool { self.fits }
+    fn overdue(&self) -> bool { self.fits }
 }
 
 impl Motion<'_, '_> {
@@ -358,7 +363,21 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
     let mut motion = Motion::new(forces, variables, start, forward, watching)?;
     motion.begin(state);
-    run_sized(motion, state, first, parameters, end.since(start), steps, &wanted, output, last)
+    run_sized(motion, state, first, parameters, end.since(start), steps, &wanted, false, output, last)
+}
+
+/// The same in Cartesian coordinates from the identity, for fits to states: what is `wanted` at the date of an event comes from before it, as Orekit shows it on the way, and what is wanted before the start from the first step.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pass_with_partials(forces: &Forces, start: Epoch, state: &State, parameters: &[Parameter], end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, Tangent)) -> Result<(), Failure> {
+    if timed(parameters) {
+        let first = Beginning::of_cartesian(IDENTITY, &IDENTITY, parameters.len());
+        return whole::pass(true, forces, Variables::Cartesian, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |_, _| {}).map(|_| ());
+    }
+    if !forces.differentiable() { return Err(Failure::NoDerivatives); }
+    let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    let mut motion = Motion::new(forces, Variables::Cartesian, start, end >= start, None)?;
+    motion.begin(state);
+    run_sized(motion, state, &IDENTITY, parameters, end.since(start), steps, &wanted, true, output, |_, _| {}).map(|_| ())
 }
 
 /// The same for a motion without a central body.
@@ -366,18 +385,18 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
 pub(super) fn run_free<'a>(motion: Motion<'a, '_>, state: &State, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(motion.start)).collect();
-    run_sized(motion, state, &IDENTITY, parameters, span, steps, &wanted, output, last)
+    run_sized(motion, state, &IDENTITY, parameters, span, steps, &wanted, false, output, last)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_sized<'a>(motion: Motion<'a, '_>, state: &State, first: &Matrix6, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[f64],
+fn run_sized<'a>(motion: Motion<'a, '_>, state: &State, first: &Matrix6, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[f64], fits: bool,
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     if parameters.len() > 16 {
-        let variation = Variation::<MOST_PARAMETERS>::new(motion, parameters);
+        let variation = Variation::<MOST_PARAMETERS> { fits, ..Variation::new(motion, parameters) };
         return if parameters.len() <= 32 { run::<{ size(32) }, _>(variation, state, first, span, steps, wanted, output, last) }
             else if parameters.len() <= MOST_PARAMETERS { run::<{ size(MOST_PARAMETERS) }, _>(variation, state, first, span, steps, wanted, output, last) } else { Err(Failure::TooManyParameters) };
     }
-    let variation = Variation::<16>::new(motion, parameters);
+    let variation = Variation::<16> { fits, ..Variation::new(motion, parameters) };
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
     match parameters.len() {
         0 => run::<{ size(0) }, _>(variation, state, first, span, steps, wanted, output, last),

@@ -59,6 +59,8 @@ pub trait Problem<const N: usize> {
     fn may_refuse(&self) -> bool { false }
     /// Whether output exactly at a restart belongs to the step that ends there, and not to the next one.
     fn shows_end(&self) -> bool { false }
+    /// Whether output counts as reached once a step ends after its date also on a way back, as where the reference fits orbits.
+    fn overdue(&self) -> bool { false }
     /// Whether slopes with a weight of zero count too, as in the reference, where they give no number once they are infinite.
     /// It needs the slope at every point of every step.
     fn whole(&self) -> bool { false }
@@ -379,6 +381,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let (mut started, mut changes) = (false, Vec::new());
     let (always, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
+    let onward = forward || problem.overdue();
     loop {
         // try steps until the error is acceptable
         let mut every_point;
@@ -414,7 +417,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         started = true;
         problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
-        while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || shows_end)) {
+        while let Some((i, w)) = wanted.next_if(|w| if onward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || shows_end)) {
             let (t, y) = step.at(w, &mut problem);
             output(i, &y, &|| step.rates(t));
         }
@@ -483,6 +486,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.problem.doubts(y) }
     fn may_refuse(&self) -> bool { self.problem.may_refuse() }
     fn shows_end(&self) -> bool { self.problem.shows_end() }
+    fn overdue(&self) -> bool { self.problem.overdue() }
     fn whole(&self) -> bool { self.problem.whole() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }

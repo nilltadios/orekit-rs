@@ -627,15 +627,10 @@ public final class AllParametersParity {
 
     static final List<String> KINDS = List.of("sunlight with other bodies", "sunlight with a cone", "sunlight with a cylinder", "light from the Earth", "drag on a sphere", "drag on panels", "drag that changes", "empirical acceleration");
 
-    private static String name(long[] d) {
-        int n = (int) d[0], at = 1 + (n + 7) / 8;
-        var bytes = java.nio.ByteBuffer.allocate(8 * (at - 1)).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        for (int k = 1; k < at; k++) bytes.putLong(d[k]);
-        return new String(bytes.array(), 0, n, java.nio.charset.StandardCharsets.UTF_8);
-    }
+    private static String name(long[] d) { return RustForces.name(d, 0); }
 
     /** A driver as text. */
-    private static String text(long[] d) {
+    static String text(long[] d) {
         int at = 1 + (int) (d[0] + 7) / 8;
         return name(d) + Arrays.stream(d, at, at + 6).mapToObj(Double::longBitsToDouble).toList() + Arrays.stream(d, at + 6, d.length).boxed().toList();
     }

@@ -37,12 +37,7 @@ public final class ConversionParity {
 
     record World(RustContext ctx, Frame earth, NormalizedSphericalHarmonicsProvider normalized, UnnormalizedSphericalHarmonicsProvider field, RustGravity gravity) {
         PropagatorBuilder builder(Setup s, Orbit guess, PositionAngleType angle) {
-            OrbitalStateFactory<? extends Orbit> factory = switch (guess) {
-                case KeplerianOrbit o -> new KeplerianOrbitFactory(o, s.scale, angle);
-                case CircularOrbit o -> new CircularOrbitFactory(o, s.scale, angle);
-                case EquinoctialOrbit o -> new EquinoctialOrbitFactory(o, s.scale, angle);
-                default -> new CartesianOrbitFactory((CartesianOrbit) guess, s.scale);
-            };
+            OrbitalStateFactory<? extends Orbit> factory = factory(guess, s.scale, angle);
             return switch (s.kind) {
                 case KEPLERIAN -> new KeplerianPropagatorBuilder(factory);
                 case BROUWER_LYDDANE -> new BrouwerLyddanePropagatorBuilder(factory, field, s.m2);
@@ -67,7 +62,7 @@ public final class ConversionParity {
         }
 
         Fit rust(Setup s, AbsoluteDate start, Row guess, List<Place> places, Request request) {
-            var g = new Guess(start, guess, Propagator.DEFAULT_MASS, s.scale, s.m2, s.free.contains(M2), s.free.contains(ATTRACTION), s.tolerance);
+            var g = new Guess(start, guess, Propagator.DEFAULT_MASS, s.scale, s.m2, Set.of(), s.free, s.tolerance);
             double[] f = zonal(start), none = new double[7];
             var body = new double[] {Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING};
             return switch (s.kind) {
@@ -76,9 +71,18 @@ public final class ConversionParity {
                         body[0], body[1], 100, 432000, s.given, s.wanted),
                     new RustMeanElements.Job(new RustMeanElements.Mean(start, new double[6], 1), start, new double[][] {none, none}, 0, 0, 0, 0), g, places, request);
                 default -> RustConversion.numerical(ctx, new RustPropagation.Settings(s.tesseral ? gravity : null, null, Set.of(), false, null, 4, field.getMu(), body[0], body[1], 0.001, 1000, false, 1),
-                    new RustPropagation.Job(start, PVCoordinates.ZERO, 1, new double[][] {none, none}, start), s.kind == Kind.NUMERICAL_WITH_DERIVATIVES, g, places, request);
+                    new RustPropagation.Job(start, PVCoordinates.ZERO, 1, new double[][] {none, none}, start), List.of(), s.kind == Kind.NUMERICAL_WITH_DERIVATIVES, g, places, request);
             };
         }
+    }
+
+    static OrbitalStateFactory<? extends Orbit> factory(Orbit guess, double scale, PositionAngleType angle) {
+        return switch (guess) {
+            case KeplerianOrbit o -> new KeplerianOrbitFactory(o, scale, angle);
+            case CircularOrbit o -> new CircularOrbitFactory(o, scale, angle);
+            case EquinoctialOrbit o -> new EquinoctialOrbitFactory(o, scale, angle);
+            default -> new CartesianOrbitFactory((CartesianOrbit) guess, scale);
+        };
     }
 
     /** Dates from the start on, or for some fits on both sides of it. */
@@ -101,7 +105,7 @@ public final class ConversionParity {
     static double[] array(Fit f, int size) {
         double[] out = new double[size + 2];
         Arrays.fill(out, Double.NaN);
-        if (f == null) return out;
+        if (f.values() == null) return out;
         System.arraycopy(f.values(), 0, out, 0, size);
         out[size] = f.rms();
         out[size + 1] = f.evaluations();

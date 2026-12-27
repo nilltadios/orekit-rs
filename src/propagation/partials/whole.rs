@@ -78,8 +78,14 @@ enum Column { Followed(usize), Edge(usize), Sum(usize, usize), HalfDifference(us
 
 /// How the values that are integrated are arranged: the orbit, the matrix, the parameters that are followed, and what [`Edge::lighter`] needs.
 struct Plan { d: usize, followed: Vec<Parameter>, edges: Vec<Edge>, columns: Vec<Column>, size: usize,
-    /// See [`Whole::shows_end`].
-    shows_end: bool }
+    /// See [`Whole::shows_end`] and [`Problem::overdue`].
+    shows_end: bool, overdue: bool }
+
+/// Whether not both the start or the stop of a burn and its middle or its duration are among some parameters.
+pub(crate) fn consistent(burner: Burner, parameters: &[Parameter]) -> bool {
+    let has = |timing| parameters.contains(&Parameter::Timing(burner, timing));
+    !((has(Limit::Start) || has(Limit::Stop)) && (has(Limit::Median) || has(Limit::Duration)))
+}
 
 impl Plan {
     fn new(forces: &Forces, parameters: &[Parameter], with_mass: bool, forward: bool) -> Result<Self, Failure> {
@@ -89,12 +95,11 @@ impl Plan {
             edges.push(Edge { burner, starts, lighter: None, found: None });
             edges.len() - 1
         });
-        let has = |burner, timing| parameters.contains(&Parameter::Timing(burner, timing));
         let mut columns = Vec::new();
         for &p in parameters {
             columns.push(if let Parameter::Timing(b, timing) = p {
                 if b.dates(forces).is_none() { return Err(Failure::NoDerivatives); }
-                if (has(b, Limit::Start) || has(b, Limit::Stop)) && (has(b, Limit::Median) || has(b, Limit::Duration)) { return Err(Failure::Inconsistent); }
+                if !consistent(b, parameters) { return Err(Failure::Inconsistent); }
                 match timing {
                     Limit::Start => Column::Edge(edge(b, true)),
                     Limit::Stop => Column::Edge(edge(b, false)),
@@ -109,7 +114,7 @@ impl Plan {
         let mut size = 7 + d * d + d * followed.len();
         if !with_mass { for e in edges.iter_mut().filter(|e| e.starts == forward) { e.lighter = Some(size); size += 6; } }
         if with_mass { followed.push(Parameter::Mass); }
-        Ok(Self { d, followed, edges, columns, size, shows_end: false })
+        Ok(Self { d, followed, edges, columns, size, shows_end: false, overdue: false })
     }
 
     /// Where the parameters are that are followed.
@@ -123,7 +128,7 @@ struct Whole<'a, 'w, 'p, const P: usize> { motion: Motion<'a, 'w>, partials: Par
     /// Slope of the state at an event, as interpolated.
     slope: State,
     /// Whether what is wanted at the date of an event comes from before it, as for measurements in orbit determination.
-    shows_end: bool }
+    shows_end: bool, overdue: bool }
 
 impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     const CONTROLLED: usize = 7;
@@ -169,6 +174,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn shows_end(&self) -> bool { self.shows_end }
+    fn overdue(&self) -> bool { self.overdue }
 }
 
 impl<const P: usize> Whole<'_, '_, '_, P> {
@@ -362,7 +368,7 @@ impl Plan {
         let mut partials = Partials::<P>::new(&self.followed, false);
         partials.with_mass = self.d == 7;
         let first = 7 + self.d * self.d;
-        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shows_end: self.shows_end };
+        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shows_end: self.shows_end, overdue: self.overdue };
         let mut seen = Vec::new();
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
@@ -458,12 +464,19 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
 /// not the date of the start.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Beginning, parameters: &[Parameter],
+    end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, &[f64]), last: impl FnOnce(&State, &[f64])) -> Result<Outcome<7>, Failure> {
+    pass(false, forces, variables, start, state, first, parameters, end, steps, wanted, output, last)
+}
+
+/// The same, if `fits` with [`Whole::shows_end`] and [`Problem::overdue`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pass(fits: bool, forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Beginning, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, &[f64]), last: impl FnOnce(&State, &[f64])) -> Result<Outcome<7>, Failure> {
     if !forces.differentiable() || forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
     // Orekit has these in another way, with equations of their own
     if parameters.contains(&Parameter::Epoch) { return Err(Failure::NoDerivatives); }
     let (forward, span) = (end >= start, end.since(start));
-    let mut plan = Plan::new(forces, parameters, first.with_mass, forward)?;
+    let mut plan = Plan { shows_end: fits, overdue: fits, ..Plan::new(forces, parameters, first.with_mass, forward)? };
     let y = plan.begin(state, &first.matrix, &first.columns);
     let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let leg = plan.travel(Motion::new(forces, variables, start, forward, None)?, &y, span, steps, &times)?;
