@@ -77,6 +77,12 @@ impl<T: Scalar> FieldRotation<T> {
 
     pub fn compose(self, r: Self, convention: Convention) -> Self { Self(if convention == Convention::VectorOperator { compose(self.0, r.0) } else { compose(r.0, self.0) }) }
 
+    /// This rotation of axes followed by one without derivatives. Unlike with [`Self::fixed`] no zeros are added, which would show in the signs of others.
+    pub fn turned_by(self, r: Rotation) -> Self {
+        let ([q0, q1, q2, q3], Rotation { q0: r0, q1: r1, q2: r2, q3: r3 }) = (self.0, r);
+        Self([q0 * r0 - (q1 * r1 + q2 * r2 + q3 * r3), q1 * r0 + q0 * r1 + (q2 * r3 - q3 * r2), q2 * r0 + q0 * r2 + (q3 * r1 - q1 * r3), q3 * r0 + q0 * r3 + (q1 * r2 - q2 * r1)])
+    }
+
     /// The composition of the inverse of this rotation with another one.
     pub fn compose_inverse(self, r: Self, convention: Convention) -> Self {
         if convention == Convention::FrameTransform { return Self(compose(r.0, revert(self.0))); }

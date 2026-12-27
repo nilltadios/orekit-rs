@@ -1,4 +1,5 @@
 //! Root finding with a guaranteed bracket.
+use crate::math::scalar::Scalar;
 
 /// A point (x, f(x)).
 pub type Point = (f64, f64);
@@ -130,4 +131,75 @@ fn guess(target: f64, mut x: [f64; SIZE], y: &[f64; SIZE], from: usize, to: usiz
         for j in (i + 1..to).rev() { x[j] = (x[j] - x[j - 1]) / (y[j] - y[j - delta]); }
     }
     (from..to).rev().fold(0.0, |v, j| x[j] + v * (target - y[j]))
+}
+
+/// The same with derivatives, as `FieldBracketingNthOrderBrentSolver`: the steps differ from those of [`bracket_root`] also for plain numbers, since an end that stays in place is moved in another way.
+/// Only values say which of two numbers is larger.
+pub fn bracket_root_of<T: Scalar>(mut f: impl FnMut(T) -> T, min: T, max: T, accuracy: T, max_calls: u32) -> Option<[(T, T); 2]> {
+    let mut calls = 0;
+    let mut f = |x: T| { calls += 1; (calls <= max_calls).then(|| f(x)) };
+    let (mut x, mut y) = ([T::ZERO; SIZE], [T::ZERO; SIZE]);
+    (x[0], x[1], x[2]) = (min, min + (max - min) * 0.5, max);
+    for i in [1, 0] {
+        y[i] = f(x[i])?;
+        if y[i].value() == 0.0 { return Some([(x[i], y[i]); 2]); }
+    }
+    let (mut points, mut change) = (2, 1);
+    if !((y[0] * y[1]).value() < 0.0) {
+        y[2] = f(x[2])?;
+        if y[2].value() == 0.0 { return Some([(x[2], y[2]); 2]); }
+        // also refuses a function that is not a number
+        if !((y[1] * y[2]).value() < 0.0) { return None; }
+        (points, change) = (3, 2);
+    }
+    let (mut a, mut b) = ((x[change - 1], y[change - 1]), (x[change], y[change]));
+    // how many times in a row each end has stayed in place
+    let (mut age_a, mut age_b) = (0, 0);
+    loop {
+        let middle = a.0 + (b.0 - a.0) * 0.5;
+        if (b.0 - a.0 - accuracy).value() <= 0.0 || a.0.same(middle) || b.0.same(middle) { return Some([a, b]); }
+        // aim beyond zero to move an end that has not moved for a while
+        let target = if age_a >= 2 { -(b.1 / 16.0) } else if age_b >= 2 { -(a.1 / 16.0) } else { T::ZERO };
+        let (mut from, mut to) = (0, points);
+        let next = loop {
+            let guess = guess_of(target, x, &y, from, to);
+            if (guess - a.0).value() > 0.0 && (guess - b.0).value() < 0.0 { break Some(guess); }
+            if change - from >= to - change { from += 1; } else { to -= 1; }
+            if to - from <= 1 { break None; }
+        };
+        let next = next.unwrap_or_else(|| {
+            (from, to) = (change - 1, change);
+            middle
+        });
+        let value = f(next)?;
+        if value.value() == 0.0 { return Some([(next, value); 2]); }
+        if points > 2 && to - from != points {
+            // drop the points that were not used
+            points = to - from;
+            x.copy_within(from..to, 0);
+            y.copy_within(from..to, 0);
+            change -= from;
+        } else if points == SIZE {
+            points -= 1;
+            if change >= SIZE.div_ceil(2) {
+                x.copy_within(1.., 0);
+                y.copy_within(1.., 0);
+                change -= 1;
+            }
+        }
+        x.copy_within(change..points, change + 1);
+        y.copy_within(change..points, change + 1);
+        (x[change], y[change]) = (next, value);
+        points += 1;
+        if (value * a.1).value() <= 0.0 { b = (next, value); age_a += 1; age_b = 0; }
+        else { a = (next, value); age_a = 0; age_b += 1; change += 1; }
+    }
+}
+
+fn guess_of<T: Scalar>(target: T, mut x: [T; SIZE], y: &[T; SIZE], from: usize, to: usize) -> T {
+    for i in from..to - 1 {
+        let delta = i + 1 - from;
+        for j in (i + 1..to).rev() { x[j] = (x[j] - x[j - 1]) / (y[j] - y[j - delta]); }
+    }
+    (from..to).rev().fold(T::ZERO, |v, j| x[j] + v * (target - y[j]))
 }

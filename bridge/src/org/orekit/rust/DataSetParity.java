@@ -239,7 +239,7 @@ public final class DataSetParity {
             case 3 -> b.putDouble(2652, b.getDouble(2652) + b.getDouble(2668) * r.nextInt(1, Math.max(2, records)));
             case 4 -> { b.putDouble(2680, unit * 0.9); b.putDouble(value, unit * 0.9); }
             case 5 -> { double ratio = b.getDouble(2688); b.putDouble(2688, ratio - 2); for (int i = size; i < 2 * size; i += 8) if (b.getDouble(i) == ratio) b.putDouble(i, ratio - 2); }
-            // the start only to before the first date of the file: in a gap between two records Orekit goes on with the one before, as in one between two files (NEW-8)
+            // the start only to before the first date of the file: in a gap between two records Orekit goes on with the one before, as in one between two files (F439)
             default -> { int at = size * (2 + r.nextInt(records)); if (r.nextBoolean()) b.putDouble(at, b.getDouble(2652) - r.nextInt(1, 41)); else b.putDouble(at + 8, b.getDouble(at + 8) + r.nextInt(-40, 41)); }
         }
         if (kind < 2 && records > 1) {
@@ -427,7 +427,7 @@ public final class DataSetParity {
         } catch (IOException e) { }
     }
 
-    /** Whether a date is between two ephemeris files that Orekit reads together: there it goes on with the last record before, which gives places far outside the solar system (NEW-8). */
+    /** Whether a date is between two ephemeris files that Orekit reads together: there it goes on with the last record before, which gives places far outside the solar system (F439). */
     static boolean between(Set1 set, AbsoluteDate date) {
         double day = day(date);
         boolean gap = between(set.spans, day) || set.records.stream().anyMatch(place -> between(place, day)) || between(set.records.stream().flatMap(List::stream).toList(), day) || lost(set, day);
@@ -922,7 +922,7 @@ public final class DataSetParity {
                     l.add("body", row(place(set, b, body, d, span[0])));
                 }
                 if (!set.worse && set.part == null && span[1] - span[0] > 40) {
-                    // exactly where a piece begins, in both scales that files have: which one is it to the last digit of a date? Asked for before all others, since the last piece in memory is not used at its start (NEW-10)
+                    // exactly where a piece begins, in both scales that files have: which one is it to the last digit of a date? Asked for before all others, since the last piece in memory is not used at its start (F441)
                     SplittableRandom e = Seeds.random(dates.isEmpty() ? body : dates.getFirst().getSeconds());
                     List<AbsoluteDate> starts = Stream.<TimeScale>of(TimeScalesFactory.getTDB(), TimeScalesFactory.getTCB()).map(scale -> {
                         AbsoluteDate record = AbsoluteDate.createJDDate((int) span[0] + 32 * e.nextInt((int) (span[1] - span[0]) / 32 - 1), span[0] % 1 * 86400, scale);

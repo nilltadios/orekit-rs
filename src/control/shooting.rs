@@ -1,6 +1,5 @@
 //! Newton's method for the adjoint variables at the start that lead to a wanted state at a fixed time.
-use super::jet::Value;
-use super::{Dynamics, State};
+use super::{integration, Dynamics, Equations, Method, Model, State};
 use crate::lof::Number;
 use crate::math::gradient::Gradient;
 use crate::math::matrix::dot;
@@ -34,17 +33,36 @@ pub struct Shot { pub converged: bool, pub iterations: u32, pub start: State, pu
 impl Shooting {
     /// Starts from the adjoint variables in `state`. The path that is found is optimal if that of the mass is 0 at the end, or if it has none.
     pub fn solve(&self, dynamics: &Dynamics, start: Epoch, state: &State, steps: &Steps<7>) -> Result<Shot, Failure> {
+        self.run(dynamics, start, state, steps, &|p, v| self.reached(p, v))
+    }
+
+    /// Initial and wanted coordinates are both in the propagation frame.
+    pub fn solve_in(&self, equations: &Equations, start: Epoch, state: &State, steps: &Steps<7>) -> Result<Shot, Failure> {
+        self.solve_checking(equations, start, state, steps, |p, v| self.reached(p, v))
+    }
+
+    /// Supply the Cartesian boundary check on the actual position and velocity. The terminal mass adjoint is tested separately.
+    pub fn solve_checking(&self, equations: &Equations, start: Epoch, state: &State, steps: &Steps<7>,
+        check: impl Fn(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
+        self.run(equations, start, state, steps, &check)
+    }
+
+    fn run(&self, dynamics: &impl Model, start: Epoch, state: &State, steps: &Steps<7>, check: &dyn Fn(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
         let mut state = *state;
-        if dynamics.with_mass() { return self.search::<7, 8>(dynamics, start, state, steps); }
+        if dynamics.engine().with_mass() { return self.search::<7, 8>(dynamics, start, state, steps, check); }
         state[13] = 0.0;
-        self.search::<6, 7>(dynamics, start, state, steps)
+        self.search::<6, 7>(dynamics, start, state, steps, check)
     }
 
     /// `N` is the number of adjoint variables, `M` one more.
-    fn search<const N: usize, const M: usize>(&self, dynamics: &Dynamics, start: Epoch, state: State, steps: &Steps<7>) -> Result<Shot, Failure> {
+    fn search<const N: usize, const M: usize>(&self, dynamics: &impl Model, start: Epoch, state: State, steps: &Steps<7>,
+        check: &dyn Fn(Vector3, Vector3) -> bool) -> Result<Shot, Failure> {
         let fly = |state: State, iterations| {
             let path = dynamics.path(start, &state, self.date, steps, &[], |_, _| {})?;
-            Ok((Shot { converged: self.reached::<N>(&path.last), iterations, start: state, end: path.last }, path))
+            let y = path.last;
+            let converged = check(Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]))
+                && (N == 6 || y[13].abs() < self.tolerances[2].abs());
+            Ok((Shot { converged, iterations, start: state, end: path.last }, path))
         };
         let (mut shot, mut path) = fly(state, 0)?;
         let mut next = state;
@@ -57,7 +75,7 @@ impl Shooting {
                 let v = Gradient::constant(current[i]);
                 if (7..7 + N).contains(&i) { Gradient::variable(i - 7, 0.0) * self.scales[i - 7] + v } else { v }
             });
-            let end = Course::<'_, N> { dynamics, start }.follow::<M>(varied, &path)?;
+            let end = Course::<'_, N, _> { dynamics, start }.follow::<M>(varied, &path)?;
             let correction = self.correction(&end)?;
             for (l, c) in next[7..].iter_mut().zip(correction) { *l += c; }
             if next[7].is_nan() { break; }
@@ -67,10 +85,8 @@ impl Shooting {
         Ok(shot)
     }
 
-    fn reached<const N: usize>(&self, end: &State) -> bool {
-        let [position, velocity, mass] = self.tolerances.map(f64::abs);
-        (self.position - Vector3::new(end[0], end[1], end[2])).norm() < position && (self.velocity - Vector3::new(end[3], end[4], end[5])).norm() < velocity
-            && (N == 6 || end[13].abs() < mass)
+    fn reached(&self, p: Vector3, v: Vector3) -> bool {
+        (self.position - p).norm() < self.tolerances[0].abs() && (self.velocity - v).norm() < self.tolerances[1].abs()
     }
 
     /// Change of the adjoint variables that corrects the end if it depends on them linearly.
@@ -89,10 +105,10 @@ impl Shooting {
 }
 
 /// A path along given steps, with derivatives.
-struct Course<'a, const N: usize> { dynamics: &'a Dynamics<'a>, start: Epoch }
+struct Course<'a, const N: usize, D> { dynamics: &'a D, start: Epoch }
 
-impl<const N: usize> Course<'_, N> {
-    fn slope<T: Value>(&self, t: f64, y: &State<T>) -> State<T> { self.dynamics.slope(self.start.shifted(t), y) }
+impl<const N: usize, D: Model> Course<'_, N, D> {
+    fn slope<const K: usize>(&self, t: f64, y: &State<Gradient<K>>) -> State<Gradient<K>> { self.dynamics.varied(self.start.shifted(t), y) }
 
     fn follow<const M: usize>(&self, mut y: State<Gradient<N>>, path: &super::Path) -> Result<State<Gradient<N>>, Failure> {
         let time = |t: f64| -self.start.since(self.start.shifted(t));
@@ -113,6 +129,10 @@ impl<const N: usize> Course<'_, N> {
         const ROUNDED: [(usize, usize, f64); 6] = [(7, 5, 27.592099699446706), (8, 0, 0.4776625364382644), (8, 5, 21.230051448181197),
             (11, 0, 0.05429373411656876), (11, 7, -5.801203960010584), (11, 11, 0.044710615727772594)];
         let h = end - t;
+        let method = self.dynamics.method();
+        if method != Method::DormandPrince853 {
+            return integration::step(method, t, h, y, self.slope(t, y), |t, y| self.slope(t, y)).0;
+        }
         let mut k = [[Gradient::ZERO; 14]; 12];
         k[0] = self.slope(t, y);
         for (s, row) in A.iter().enumerate() {
@@ -130,8 +150,8 @@ impl<const N: usize> Course<'_, N> {
 
     /// Which of the functions that change sign with the control did so at the end of a step, by its value.
     fn switch_at(&self, event: usize, y: &State<Gradient<N>>) -> Option<usize> {
-        let value = self.dynamics.switch(event, &y.map(|y| y.v));
-        (0..self.dynamics.switches()).find(|&i| (self.dynamics.switch(i, y).v - value).abs() < 1e-10)
+        let value = self.dynamics.engine().switch(event, &y.map(|y| y.v));
+        (0..self.dynamics.engine().switches()).find(|&i| (self.dynamics.engine().switch(i, y).v - value).abs() < 1e-10)
     }
 
     /// Changes the derivatives where the control changes, since a change of the start also changes when that is. As in Orekit, the slopes are those
@@ -140,7 +160,7 @@ impl<const N: usize> Course<'_, N> {
         let t = self.start.shifted(t).since(self.start);
         let values = y.map(|y| Gradient::<0>::constant(y.v));
         let slope = self.slope(t, &values).map(|s| s.v);
-        let twice = self.dynamics.detection.1 * 2.0;
+        let twice = self.dynamics.engine().detection.1 * 2.0;
         let dt = if t > 0.0 { twice } else { -twice };
         let [before, after] = [-dt, dt].map(|dt| self.slope(t, &from_fn(|i| values[i] + Gradient::constant(slope[i] * dt))));
         let second = Gradient::<M> { v: 1.0, d: from_fn(|k| if k == N { 1.0 } else { 0.0 }) };
@@ -148,7 +168,7 @@ impl<const N: usize> Course<'_, N> {
         let later: State<Gradient<M>> = from_fn(|i| Gradient { v: y[i].v, d: from_fn(|k| y[i].d.get(k).copied().unwrap_or(0.0)) } + second * slope[i]);
         let mut rows: [[f64; M]; M] = from_fn(|i| from_fn(|j| if i == j { 1.0 } else { 0.0 }));
         let units = rows;
-        rows[N] = self.dynamics.switch(switch, &later).d;
+        rows[N] = self.dynamics.engine().switch(switch, &later).d;
         let inverse = Lu::new(rows, 0.0).ok_or(Failure::Singular)?.solve(units);
         Ok(from_fn(|i| {
             let row: [f64; M] = from_fn(|k| y[i].d.get(k).copied().unwrap_or(before[i].v - after[i].v));
@@ -158,7 +178,7 @@ impl<const N: usize> Course<'_, N> {
 }
 
 /// Decomposition of a matrix with pivots, as Hipparchus' `LUDecomposition`.
-pub(super) struct Lu<const N: usize> { rows: [[f64; N]; N], pivot: [usize; N] }
+pub(crate) struct Lu<const N: usize> { rows: [[f64; N]; N], pivot: [usize; N] }
 
 impl<const N: usize> Lu<N> {
     /// `None` if it would have to divide by an element smaller than `threshold`.

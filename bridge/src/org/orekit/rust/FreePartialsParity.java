@@ -86,7 +86,7 @@ public final class FreePartialsParity {
         return names;
     }
 
-    /** Whether all parameters of one name have one value: Orekit gives them one as soon as it is asked for matrices (F227). */
+    /** Whether all parameters of one name have one value: Orekit gives them one as soon as it is asked for matrices (F73). */
     static boolean fits(Craft c) {
         Names names = names(c);
         return c.trip().others().stream().allMatch(names::fits);

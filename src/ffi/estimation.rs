@@ -23,16 +23,16 @@ use std::slice;
 pub struct Observed { value: [f64; 6], sigma: [f64; 6], weight: [f64; 6], bias: [i32; 6], direct: i32, after: i32, deviations: f64, found: [i32; PARAMETERS], of: [i32; 2] }
 
 /// Scale of positions, the error allowed in a step, which parameters of the forces to find, by their numbers as in `partials`, and how many biases and [`PARAMETERS`] of the
-/// observations to find, with a first guess, the scale, and the least and the largest value of each. Then the manoeuvres.
+/// observations to find, with a reference, the scale, the least and the largest value of each, and how many times the scale the first guess is away from the reference. Then the manoeuvres.
 #[repr(C)]
-pub struct Wanted { scale: f64, tolerance: f64, known: usize, parameters: *const i32, count: usize, others: *const [f64; 4], maneuvers: usize, plan: *const Maneuver }
+pub struct Wanted { scale: f64, tolerance: f64, known: usize, parameters: *const i32, count: usize, others: *const [f64; 5], maneuvers: usize, plan: *const Maneuver }
 
 impl Wanted {
     /// The numbers of the observations to find.
     /// # Safety
     /// There must be as many as are counted.
     unsafe fn guesses(&self) -> Vec<Guess> {
-        unsafe { slice::from_raw_parts(self.others, self.count) }.iter().map(|&[value, scale, least, most]| Guess { limits: [least, most], ..Guess::new(value, scale) }).collect()
+        unsafe { slice::from_raw_parts(self.others, self.count) }.iter().map(|&[value, scale, least, most, start]| Guess { value, scale, limits: [least, most], start }).collect()
     }
 }
 
@@ -68,6 +68,15 @@ impl Growing {
 }
 
 impl Observations {
+    /// Calls `run` with the observations of one satellite or two. `None` if something is unknown.
+    /// # Safety
+    /// The pointers must point to as many items as are counted.
+    pub(super) unsafe fn with<T>(&self, ellipsoid: Ellipsoid, mu: f64, satellites: usize, others: usize, run: impl FnOnce(&[Observation]) -> T) -> Option<T> {
+        let parts = unsafe { self.effects.parts() }?;
+        let around = unsafe { self.effects.all(&parts) }?;
+        Some(run(&unsafe { self.read(&around, satellites, others, ellipsoid, mu) }?))
+    }
+
     /// `None` for unknown measurements, or numbers beyond `satellites` and `others`.
     unsafe fn read<'a>(&self, all: &'a Around<'a>, satellites: usize, others: usize, ellipsoid: Ellipsoid, mu: f64) -> Option<Vec<Observation<'a>>> {
         let (items, observed) = unsafe { (slice::from_raw_parts(self.items, self.count), slice::from_raw_parts(self.observed, self.count)) };
@@ -76,7 +85,7 @@ impl Observations {
             let quantity = match o.direct {
                 0 => Quantity::FromStation(kind()?, m.observer(ellipsoid, &all.moves)),
                 1 => if let Kind::OneWay(kind) = kind()? { Quantity::FromSatellite(kind, m.sender(mu), ellipsoid) } else { return None },
-                2 => Quantity::Between(match kind()? { Kind::OneWay(OneWay::Range) => Link::Range { two_way: m.two_way() }, Kind::OneWay(kind) => Link::OneWay(kind), _ => return None }, m.clocks[1]),
+                2 => Quantity::Between(match kind()? { Kind::OneWay(OneWay::Range) => Link::Range { two_way: m.two_way() }, Kind::OneWay(kind) => Link::OneWay(kind), _ => return None }, m.clock(1)),
                 3 => Quantity::Position,
                 6 => Quantity::PositionVelocity,
                 _ => return None,
@@ -86,7 +95,7 @@ impl Observations {
             if bias.iter().chain(&found).flatten().any(|&i| i >= others) || !corrections.iter().all(|c| c.fits(others)) { return None; }
             let of = o.of.map(|k| k as usize);
             if of.iter().any(|&k| k >= satellites) || o.direct == 2 && of[0] == of[1] { return None; }
-            Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, of, clock: m.clocks[0], bias, found, corrections: Corrections { all: corrections, others: &[] }, outlier: outlier(o.deviations, o.after) })
+            Some(Observation { quantity, date: m.date, value: o.value, sigma: o.sigma, weight: o.weight, of, clock: m.clock(0), bias, found, corrections: Corrections { all: corrections, others: &[] }, outlier: outlier(o.deviations, o.after) })
         }).collect()
     }
 
@@ -126,7 +135,7 @@ unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observati
     let mut read = Vec::with_capacity(satellites.len());
     for s in satellites {
         let (Some(more), Some(parameters)) = (unsafe { forces::read(ctx, s.set, 1) }, unsafe { partials::read(s.wanted.known, s.wanted.parameters) }) else { return -5 };
-        if more.iter().any(|m| m.guidance.is_some() || derivatives && !m.differentiable()) { return -8; }
+        if more.iter().any(|o| o.more.guidance.is_some() || derivatives && !o.more.differentiable()) { return -8; }
         let names: Vec<usize> = if parameters.is_empty() { Vec::new() } else { unsafe { slice::from_raw_parts(s.names, parameters.len()) }.iter().map(|n| *n as usize).collect() };
         let job = unsafe { &*s.job };
         let Some(shared) = Shared::new(ctx, s.set, slice::from_ref(job), &more) else { return -1 };
@@ -138,7 +147,7 @@ unsafe fn with_models(ctx: &Context, satellites: &[Satellite], given: &Observati
         let Some(all) = collect(ctx, s.set, 1, plan) else { return -5 };
         plans.push(all);
     }
-    let forces: Vec<Forces> = read.iter().zip(&plans).map(|((more, .., job, shared), plan)| Forces { more: more.first(), ..shared.forces(job, plan.first()) }).collect();
+    let forces: Vec<Forces> = read.iter().zip(&plans).map(|((more, .., job, shared), plan)| shared.with(job, plan.first(), more.first())).collect();
     let models: Vec<Model> = satellites.iter().zip(&read).zip(&forces).map(|((s, (_, parameters, ..)), forces)| Model { forces, earth: &ctx.earth, min_step: s.set.min_step, max_step: s.set.max_step,
         tolerance: s.wanted.tolerance, scale: s.wanted.scale, parameters, others: &others }).collect();
     if models.iter().any(|m| m.parameters.iter().any(|&p| m.guess(p).is_none())) { return -5; }
@@ -211,10 +220,14 @@ pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Set
     let Some(observations) = (unsafe { given.read(&around, 1, others.len(), Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
     let [given, kind] = [set.from_osculating, set.to_osculating].map(|k| if k != 0 { Elements::Osculating } else { Elements::Mean });
-    let orbits = MeanOrbits { earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, given, kind,
-        scale: wanted.scale, parameters: &parameters, others: &others };
-    if parameters.iter().any(|&p| orbits.forces.value(p).is_none()) { return -5; }
-    match fit_mean(&orbits, job.start, &job.state, &observations, method, limits) {
+    let found = shared.given(job, |forces| {
+        let orbits = MeanOrbits { earth: &ctx.earth, forces, steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, given, kind,
+            scale: wanted.scale, parameters: &parameters, others: &others };
+        if parameters.iter().any(|&p| orbits.forces.value(p).is_none()) { return None; }
+        Some(fit_mean(&orbits, job.start, &job.state, &observations, method, limits))
+    });
+    let Some(found) = found else { return -5 };
+    match found {
         Ok(f) => { job.state = f.states[0]; unsafe { report(f, 6, estimates, summary) } }
         Err(e) => code(e),
     }
@@ -318,15 +331,17 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
     let Some(observations) = (unsafe { given.read(&around, 1, 0, Ellipsoid { radius: set.radius, flattening: set.flattening }, set.mu) }) else { return -5 };
     let growing = match growing.map(|g| unsafe { g.read(n) }) { None => None, Some(None) => return -5, Some(g) => g };
     let shared = unsafe { dsst::Shared::new(ctx, set) };
-    let model = MeanModel {
-        earth: &ctx.earth, forces: shared.forces(job), steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
+    let result = shared.given(job, |forces| {
+        let model = MeanModel { earth: &ctx.earth, forces, steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }, start: job.start,
         kind: if set.from_osculating != 0 { Elements::Osculating } else { Elements::Mean }, state: job.state, covariance: &matrices[..n], scale, parameters: &parameters,
         noise: growing.as_ref().map_or(Noise::Constant(&matrices[n..]), |(axes, deviations)| Noise::Growing(*axes, deviations)),
-    };
-    if parameters.iter().any(|&p| model.forces.value(p).is_none()) { return -5; }
-    let result = model.filter(&observations, spread.map(|s| self::spread(s, n)).as_ref(), |i, f| {
-        write(&mut out[i * each..][..each], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
+        };
+        if parameters.iter().any(|&p| model.forces.value(p).is_none()) { return None; }
+        Some(model.filter(&observations, spread.map(|s| self::spread(s, n)).as_ref(), |i, f| {
+            write(&mut out[i * each..][..each], f.elements.into_iter().chain(f.correction).chain(f.covariance.into_iter().flatten()).chain(f.values.predicted).chain(f.values.corrected));
+        }))
     });
+    let Some(result) = result else { return -5 };
     match result { Ok((date, elements, found)) => { *last = (date, elements); values.copy_from_slice(&found); 0 } Err(e) => code(e) }
 }
 

@@ -63,7 +63,7 @@ type G = Gradient<6>;
 /// Position and velocity.
 impl<'a> Theory<'a> {
     /// What DSST decides once for all evaluations is kept in `averaged`.
-    fn osculating(&self, mean: State<6>, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Option<State<6>> {
+    fn osculating(&self, mean: State<G>, mu: f64, date: Epoch, averaged: &mut Option<Averaged<'a>>) -> Option<State<G>> {
         let mean = Keplerian::from_state(mean, mu);
         if mean.a.v <= 0.0 { return None; }
         match self {
@@ -82,7 +82,7 @@ impl<'a> Theory<'a> {
                 let (s, c) = (perigee + node).sin_cos();
                 let longitudes = [Anomaly::Mean, Anomaly::Eccentric, Anomaly::True].map(|kind| perigee + node + mean.angle(kind));
                 let elements = [a, e * c, e * s, hx, hy];
-                let first = || Averaged::with(*forces, None, date, &std::array::from_fn(|i| if i < 5 { elements[i].v } else if i == 5 { longitudes[0].v } else { *mass }));
+                let first = || Averaged::with(*forces, date, &std::array::from_fn(|i| if i < 5 { elements[i].v } else if i == 5 { longitudes[0].v } else { *mass }));
                 let osculating = averaged.get_or_insert_with(first).osculating(date, elements, e, longitudes, *mass)?;
                 let shape = osculating[1].v * osculating[1].v + osculating[2].v * osculating[2].v;
                 (shape < 1.0).then(|| position_velocity(osculating, number(forces.mu)).into())
@@ -94,7 +94,7 @@ impl<'a> Theory<'a> {
 /// The components of the inclination vector; `None` for an inclination of half a turn.
 fn inclination(i: G, node: G) -> Option<[G; 2]> { ((i.v - PI).abs() >= 1.0e-10).then(|| inclination_vector(i, node)) }
 
-fn circular(k: &Keplerian<6>) -> Option<Circular<6>> {
+fn circular(k: &Keplerian<G>) -> Option<Circular<G>> {
     let [hx, hy] = inclination(k.i, k.node)?;
     let h = (hx.square() + hy.square()).sqrt();
     let node = hy.atan2(hx);
@@ -106,7 +106,7 @@ fn circular(k: &Keplerian<6>) -> Option<Circular<6>> {
 }
 
 /// Position and velocity for circular elements.
-fn place(orbit: &Circular<6>, mu: f64) -> Option<State<6>> {
+fn place(orbit: &Circular<G>, mu: f64) -> Option<State<G>> {
     let (sn, cn) = orbit.node.sin_cos();
     let (ex, ey) = (orbit.ex * cn - orbit.ey * sn, orbit.ey * cn + orbit.ex * sn);
     let [hx, hy] = inclination(orbit.i, orbit.node)?;
@@ -138,7 +138,7 @@ mod tests {
         let o = Orbit::new(Variables::Keplerian(Anomaly::Mean), [7.4e6, 0.02, 1.2, 0.5, 2.0, 3.0], field.mu).unwrap();
         let place = Place { date: Epoch::J2000, position: o.position, velocity: o.velocity, mu: field.mu };
         let harmonics = dsst::Harmonics { mu: field.mu, radius: field.radius, degree: 2, order: 0, c: vec![vec![1.0], vec![0.0; 2], vec![field.c[0], 0.0, 0.0]], s: vec![vec![0.0; 3]; 3], varying: None };
-        let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, seen: None };
+        let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         for theory in [Theory::BrouwerLyddane(field), Theory::EcksteinHechler(field), Theory::Sgp4(&utc), Theory::Dsst(forces, 1000.0)] {
             let mean = mean_elements(&theory, &place, 1e-6, 100).unwrap();

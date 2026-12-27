@@ -266,7 +266,7 @@ impl Files {
             others.extend(all.map(|track| (body, track)));
             first
         });
-        Some((Ephemeris { tracks, others, earth_moon_ratio: constants.earth_moon_ratio(), gm, poles: Vec::new() }, constants))
+        Some((Ephemeris { tracks, others, earth_moon_ratio: constants.earth_moon_ratio(), gm, poles: Vec::new(), formulas: Vec::new() }, constants))
     }
 
     /// The files that Orekit reads for a body between two dates; none if that fails, since it forgets what it has read then. It ends at the first place in which a file is read without an error, if

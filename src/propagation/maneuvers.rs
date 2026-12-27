@@ -1,7 +1,8 @@
 //! Manoeuvres: engines that burn between two dates, and instantaneous changes of velocity.
-use super::partials::Along;
+use super::partials::{Along, Parameter};
 use super::{Action, Event, Forces, Seen, State, Variables, Work};
 use crate::attitude::Attitude;
+use crate::control::{Aim, Site};
 use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
 use crate::math::fast::{exp, normalize_angle};
@@ -48,6 +49,8 @@ pub struct Burn {
     pub(super) attitude: Option<Attitude>,
     /// See [`Self::in_own_attitude`].
     pub(super) own: bool,
+    /// Its thrust and its flow, if they are parameters of another engine too, since they have the same name.
+    pub(super) shared: [Option<Parameter>; 2],
 }
 
 impl Burn {
@@ -63,7 +66,7 @@ impl Burn {
         let unit = direction.normalize();
         let vector = unit.scale(thrust);
         let direction = if thrust == 0.0 { Vector3::ZERO } else { vector.normalize() };
-        Self { start, stop, first: [start, stop], gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude: attitude.into(), own: false }
+        Self { start, stop, first: [start, stop], gap, thrust: vector.norm(), direction, nominal: thrust, unit, flow: -cost.of(vector) / (G0 * isp), attitude: attitude.into(), own: false, shared: [None; 2] }
     }
 
     /// Thrust (N).
@@ -82,7 +85,13 @@ impl Burn {
     pub(crate) fn between(self, [start, stop]: [Epoch; 2]) -> Self { Self { start, stop, ..self } }
 
     /// Rate of change of the mass (kg/s).
-    pub(super) fn flow(&self) -> f64 { self.flow }
+    pub fn flow(&self) -> f64 { self.flow }
+
+    /// The same with another rate of change of the mass (kg/s), not positive.
+    pub fn with_flow(self, flow: f64) -> Self { Self { flow, ..self } }
+
+    /// What its thrust and its flow are called if it is burn `i`.
+    pub(super) fn parameters(&self, i: usize) -> [Parameter; 2] { [self.shared[0].unwrap_or(Parameter::Thrust(i)), self.shared[1].unwrap_or(Parameter::Flow(i))] }
 
     /// Acceleration for a mass, given its attitude.
     pub(super) fn push(&self, q: Rotation, mass: f64) -> Vector3 { q.apply_inverse(self.direction).scale(self.thrust / mass) }
@@ -116,7 +125,11 @@ impl Firing {
     pub(super) fn starting(start: Epoch, forward: bool, on: bool) -> Self { Self { forward, changes: if on { vec![(start, true)] } else { Vec::new() } } }
 
     /// Notes whether the engine burns after a date, in the direction of the propagation.
-    pub(super) fn change(&mut self, date: Epoch, on: bool) { self.changes.push((date, on)); }
+    /// If an event has moved the date, what was noted beyond this one stays, as in Orekit's `TimeSpanMap`.
+    pub(super) fn change(&mut self, date: Epoch, on: bool) {
+        let i = self.changes.partition_point(|c| if self.forward { c.0 < date } else { c.0 > date });
+        match self.changes.get_mut(i) { Some(c) if c.0 == date => c.1 = on, _ => self.changes.insert(i, (date, on)) }
+    }
 
     pub(super) fn on(&self, date: Epoch) -> bool {
         self.changes.iter().rev().find(|c| if self.forward { c.0 <= date } else { date < c.0 }).is_some_and(|c| c.1)
@@ -151,8 +164,8 @@ pub struct Watch {
 #[derive(Clone, Copy, Debug)]
 pub struct Impulse {
     pub trigger: Trigger,
-    /// Change of velocity (m/s) in the satellite frame; it is undone when going backward.
-    pub delta_v: Vector3,
+    /// Change of velocity in the satellite frame. A fixed one is undone when going backward.
+    pub aim: Aim,
     /// Specific impulse (s).
     pub isp: f64,
     pub cost: Cost,
@@ -177,6 +190,8 @@ impl Impulse {
 pub struct Maneuvers<'a> {
     /// Their accelerations are added in this order, after all other forces but the central attraction.
     pub burns: Vec<Burn>,
+    /// The name of each burn, maybe an empty one, which comes before those of its parameters; those of a burn without a name are its own.
+    pub names: Vec<Option<String>>,
     pub impulses: Vec<Impulse>,
     /// Orientation of the Earth, for attitudes that look at it.
     pub earth: &'a Earth,
@@ -184,7 +199,7 @@ pub struct Maneuvers<'a> {
 
 impl Maneuvers<'_> {
     /// Whether any of them needs the attitude of the satellite, which is that of [`Guidance`](crate::attitude::Guidance).
-    pub(super) fn follow_the_satellite(&self) -> bool { self.burns.iter().any(|b| b.attitude.is_none()) || self.impulses.iter().any(|i| i.attitude.is_none()) }
+    pub(crate) fn follow_the_satellite(&self) -> bool { self.burns.iter().any(|b| b.attitude.is_none()) || self.impulses.iter().any(|i| i.attitude.is_none()) }
     pub(super) fn firing(&self, start: Epoch, forward: bool) -> Vec<Firing> { self.burns.iter().map(|b| Firing::new(b, start, forward)).collect() }
     pub(super) fn impulse_events(&self) -> impl Iterator<Item = Event> { self.impulses.iter().map(Impulse::event) }
     pub(super) fn burn_events(&self) -> impl Iterator<Item = Event> {
@@ -195,6 +210,9 @@ impl Maneuvers<'_> {
 
     /// The impulse that takes the place of a stop by detector `k`.
     pub(super) fn prompted(&self, k: usize) -> Option<usize> { self.impulses.iter().position(|i| i.trigger == Trigger::Detector(k)) }
+
+    /// The impulse that event number `event` of a propagation with these manoeuvres sets off: their own events come first, then those of the detectors that watch.
+    pub(crate) fn set_off(&self, event: usize) -> Option<&Impulse> { self.impulses.get(event).filter(|i| !matches!(i.trigger, Trigger::Detector(_))).or_else(|| Some(&self.impulses[self.prompted(event.checked_sub(self.impulses.len())?)?])) }
 
     /// Zero when impulse `i` is due; `y` is Cartesian.
     pub(super) fn impulse_switch(&self, i: usize, date: Epoch, y: &State) -> f64 {
@@ -275,13 +293,15 @@ impl Forces<'_> {
 
     /// State right after impulse `i`, given the attitude of the satellite; `None` if the variables cannot describe it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn after_impulse(&self, i: usize, forward: bool, date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
+    pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
         let m = self.maneuvers?;
         let impulse = &m.impulses[i];
+        if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
         let q = impulse.attitude.as_ref().map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));
-        let (delta_v, sign) = if forward { (impulse.delta_v, 1.0) } else { (-impulse.delta_v, -1.0) };
+        let sign = if forward { 1.0 } else { -1.0 };
+        let delta_v = impulse.aim.at(&Site { date, position: p, motion: [p, v], mu: orbit.then_some(self.mu), earth: m.earth, in_teme: false }, forward)?;
         let v = v + q.apply_inverse(delta_v);
         let mass = mass * exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp));
         let [a, b, c, d, e, f] = match variables {

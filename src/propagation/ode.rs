@@ -64,6 +64,8 @@ pub trait Problem<const N: usize> {
     fn whole(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
+    /// Called instead of `respond` when the search for events gives up at one, after which nothing follows.
+    fn give_up(&mut self, _t: f64, _y: &[f64; N]) {}
     /// Called with each step that is accepted, before events are looked for in it.
     fn stepped(&mut self, _step: &mut Step<N>) {}
     /// The same after that, before the output inside it.
@@ -80,11 +82,15 @@ pub struct Outcome<const N: usize> {
     /// Number of calls to `slope`.
     pub calls: u32,
     pub events: Vec<Occurrence>,
+    /// Those events that changed the motion or made the integration start anew, with the state before.
+    pub changes: Vec<(Occurrence, [f64; N])>,
 }
 
 /// An accepted step.
 #[derive(Clone)]
-pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool, whole: bool }
+pub struct Step<const N: usize> { pub t0: f64, pub t1: f64, pub y0: [f64; N], pub y1: [f64; N], h: f64, k: [[f64; N]; 16], dense: bool, whole: bool,
+    /// Whether it is a step of the classical Runge-Kutta method, with its four slopes first and that at the end where the other method has it.
+    classical: bool }
 
 type At<const N: usize> = (f64, [f64; N]);
 
@@ -101,12 +107,13 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     fn at(&mut self, t: f64) -> (f64, Self::State) { let (t, y) = self.step.at(t, self.problem); (t, (y, Place::Inside)) }
     fn switch(&mut self, event: usize, at: &(f64, Self::State)) -> f64 { self.show(at); self.problem.switch(event, at.0, &at.1.0) }
     fn sign(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.sign(event, at.0, &at.1.0) }
-    fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.problem.max_check(event, at.0, &at.1.0) }
+    fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.max_check(event, at.0, &at.1.0) }
     fn respond(&mut self, event: usize, at: &(f64, Self::State), increasing: bool, action: Action) -> Action {
         self.show(at);
         self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)
     }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
+    fn give_up(&mut self, at: &(f64, Self::State)) { self.problem.give_up(at.0, &at.1.0) }
 }
 
 impl<const N: usize, P: Problem<N>> Stretch<'_, N, P> {
@@ -139,6 +146,8 @@ impl<const N: usize> Step<N> {
         if self.whole { for s in (0..stages).filter(|s| row.iter().all(|r| r.0 != *s)) { add_nothing(&mut y, &self.k[s..=s]); } }
         y
     }
+    /// The slopes at the start and at the end.
+    pub(crate) fn slopes(&self) -> [[f64; N]; 2] { [self.k[0], self.k[12]] }
     fn end_slope(&mut self, problem: &mut impl Problem<N>) {
         self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
         self.dense = false;
@@ -150,12 +159,24 @@ impl<const N: usize> Step<N> {
         self.inside(t)
     }
     /// Whether the step is too short to interpolate.
-    fn is_point(&self) -> bool { (self.t1 - self.t0).abs() <= self.t1.abs().next_up() - self.t1.abs() }
+    pub(crate) fn is_point(&self) -> bool { (self.t1 - self.t0).abs() <= self.t1.abs().next_up() - self.t1.abs() }
     /// The same once the step is prepared, also a little beyond it.
     pub(crate) fn inside(&self, t: f64) -> At<N> {
         let length = self.t1 - self.t0;
         let (since, left) = (t - self.t0, self.t1 - t);
         let theta = since / length;
+        if self.classical {
+            let four = theta * 4.0;
+            let (mut y, c) = if theta <= 0.5 {
+                let (four, s) = (theta * theta * 4.0, since / 6.0);
+                (self.y0, [s * (four - theta * 9.0 + 6.0), s * (theta * 6.0 - four), s * (four - theta * 3.0)])
+            } else {
+                let s = left / 6.0;
+                (self.y1, [s * (theta * (-four + 5.0) - 1.0), s * (theta * (four - 2.0) - 2.0), s * (theta * (-four - 1.0) - 1.0)])
+            };
+            self.add_four(&mut y, c);
+            return (t, y);
+        }
         let eta = 1.0 - theta;
         // start from the nearer end
         let (mut y, f) = if theta <= 0.5 {
@@ -181,11 +202,19 @@ impl<const N: usize> Step<N> {
         if self.whole || since == 0.0 || left == 0.0 { add_nothing(&mut y, &self.k[1..5]); }
         (t, y)
     }
+    /// Adds the slopes of the classical method, of which the two in the middle have the same weight.
+    fn add_four(&self, y: &mut [f64; N], [a, b, c]: [f64; 3]) { for (k, w) in self.k.iter().zip([a, b, b, c]) { for (y, k) in y.iter_mut().zip(k) { *y += w * k; } } }
     /// Slope of the interpolated state, once `at` was called for this step.
     pub(crate) fn rates(&self, t: f64) -> [f64; N] {
         if !self.dense || self.is_point() { return self.k[12]; }
         let length = self.t1 - self.t0;
         let theta = (t - self.t0) / length;
+        if self.classical {
+            let (rest, turned) = (1.0 - theta, 1.0 - theta * 2.0);
+            let mut rates = [0.0; N];
+            self.add_four(&mut rates, [rest * turned, theta * rest * 2.0, -theta * turned]);
+            return rates;
+        }
         let (twice, square) = (2.0 * theta, theta * theta);
         let f = [
             1.0 - twice, theta * (2.0 - 3.0 * theta), twice * (theta * (twice - 3.0) + 1.0), square * (theta * (5.0 * theta - 8.0) + 3.0),
@@ -215,9 +244,9 @@ pub struct Recording<const N: usize> {
 }
 
 impl<const N: usize> Recording<N> {
-    pub(super) fn event(&mut self, t: f64) { self.marks.push(t); }
-    pub(super) fn cut(&mut self) { self.cut = true; }
-    pub(super) fn accept(&mut self, step: &mut Step<N>, problem: &mut impl Problem<N>) {
+    pub(crate) fn event(&mut self, t: f64) { self.marks.push(t); }
+    pub(crate) fn cut(&mut self) { self.cut = true; }
+    pub(crate) fn accept(&mut self, step: &mut Step<N>, problem: &mut impl Problem<N>) {
         if !step.is_point() && !step.dense { step.prepare(problem); }
         let mut from = step.t0;
         for to in self.marks.drain(..).chain((!std::mem::take(&mut self.cut)).then_some(step.t1)) {
@@ -230,19 +259,37 @@ impl<const N: usize> Recording<N> {
     fn span(&self) -> Option<(f64, f64)> { Some((self.pieces.first()?.0, self.pieces.last()?.1)) }
 
     /// State and slope at a time, extrapolated outside.
-    pub fn at(&self, t: f64) -> Option<([f64; N], [f64; N])> {
-        let step = &self.steps[self.pieces[self.find(t)?].2];
-        Some((if step.is_point() { step.y1 } else { step.inside(t).1 }, step.rates(t)))
+    pub fn at(&self, t: f64) -> Option<([f64; N], [f64; N])> { Some(self.of(self.find(t)?, t)) }
+    fn of(&self, piece: usize, t: f64) -> ([f64; N], [f64; N]) {
+        let step = &self.steps[self.pieces[piece].2];
+        (if step.is_point() { step.y1 } else { step.inside(t).1 }, step.rates(t))
+    }
+    /// Whether a time next to the ends can be extrapolated. A step without length has only the state at its end; Orekit's propagator fails there or never returns.
+    pub(crate) fn reaches(&self, t: f64) -> bool { self.find(t).is_some() && self.held(t).is_none() }
+    /// The time of the state that Orekit gives for this one, if that is another: the end of a step without length.
+    pub(crate) fn held(&self, t: f64) -> Option<f64> { self.find(t).map(|i| &self.steps[self.pieces[i].2]).filter(|step| step.is_point() && t != step.t1).map(|step| step.t1) }
+    /// The time of all states of a piece without length.
+    pub(crate) fn only(&self, piece: usize) -> Option<f64> { let step = &self.steps[self.pieces[piece].2]; step.is_point().then_some(step.t1) }
+    /// The same if the search was somewhere else before, as in Orekit after each question.
+    pub(crate) fn at_from(&self, t: f64, near: &mut Option<usize>) -> Option<([f64; N], [f64; N])> {
+        self.asked(t, near).map(|piece| self.of(piece, t))
+    }
+    /// Which piece that is. There are two where an event changed the state.
+    pub(crate) fn asked(&self, t: f64, near: &mut Option<usize>) -> Option<usize> {
+        *near = Some(self.find_from(near.unwrap_or(self.near), t)?);
+        *near
     }
 
-    /// Starts the search as Orekit does, which first asks for the earliest time.
-    pub fn ready(&mut self, earliest: f64) {
+    /// Starts the search as Orekit does, which first asks for the earliest time. `end` is where the integration ended, which may be before the end of its last step.
+    pub fn ready(&mut self, earliest: f64, end: f64) {
+        if let Some(last) = self.pieces.last_mut() { last.1 = end; }
         self.near = self.pieces.len().saturating_sub(1);
         self.near = self.find(earliest).unwrap_or(self.near);
     }
 
     /// The piece with a time. Where pieces meet, which one that is depends on the search, so it takes the way of Hipparchus.
-    fn find(&self, t: f64) -> Option<usize> {
+    fn find(&self, t: f64) -> Option<usize> { self.find_from(self.near, t) }
+    fn find_from(&self, near: usize, t: f64) -> Option<usize> {
         let (start, end) = self.span()?;
         let forward = end >= start;
         let before = |x: f64, y: f64| if forward { x < y } else { x > y };
@@ -252,7 +299,7 @@ impl<const N: usize> Recording<N> {
         if side(low) <= 0 { return Some(low); }
         if side(high) >= 0 { return Some(high); }
         let (mut t_low, mut t_high) = (middle(low), middle(high));
-        let mut i = self.near;
+        let mut i = near;
         while high - low > 5 {
             match side(i) {
                 -1 => (high, t_high) = (i, middle(i)),
@@ -277,6 +324,36 @@ impl<const N: usize> Recording<N> {
 
 const ORDER: f64 = 8.0;
 
+/// Where a step ends: at its own end, unless an event stops or restarts the integration before.
+struct Next<const N: usize> { t: f64, y: [f64; N], slope: [f64; N], until: f64, stop: bool, restarted: bool }
+
+/// Looks for events in a step. `started` tells whether that was done in a step before.
+#[inline(always)]
+fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, events: &mut [EventState<f64>], started: bool, occurred: &mut Vec<Occurrence>,
+    changes: &mut Vec<(Occurrence, [f64; N])>) -> Result<Next<N>, Failure> {
+    let mut next = Next { t: step.t1, y: step.y1, slope: step.k[12], until: step.t1, stop: false, restarted: false };
+    let lost = |Lost(t): Lost<f64>| Failure::Event(t);
+    if !started {
+        let from = (step.t0, (step.y0, Place::Start));
+        for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step, problem }).map_err(lost)?; }
+    }
+    problem.stepped(step);
+    if events.is_empty() { return Ok(next); }
+    let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
+    let action = walk(events, from, to, &mut Stretch { step, problem }, occurred).map_err(lost)?;
+    if let Some((action, (te, (ye, _)))) = action {
+        (next.t, next.y, next.until, next.stop, next.restarted) = (te, ye, te, action == Action::Stop, action != Action::Stop);
+        if next.stop { next.slope = step.rates(te); }
+        if let Some(event) = occurred.last().filter(|_| next.restarted) {
+            changes.push((*event, ye));
+            problem.meets(|| step.rates(te));
+            (next.t, next.y) = problem.restart(event, &ye);
+            next.slope = problem.slope(next.t, &next.y);
+        }
+    }
+    Ok(next)
+}
+
 /// Integrates from 0 to `end`. `output` is called with the index and state for each of the times `wanted`, which
 /// must be in the order of integration; those beyond the end are skipped. It also gets a function for the slope there, as
 /// interpolated.
@@ -285,7 +362,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
         while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
-        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new() });
+        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new(), changes: Vec::new() });
     }
     let forward = end > 0.0;
     let past_end = |t: f64| if forward { t >= end } else { t <= end };
@@ -299,11 +376,11 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
-    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole() };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole(), classical: false };
     step.k[0] = first;
-    let mut next = first_step(&mut problem, y0, &first, forward, steps, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
+    let mut next = first_step(&mut problem, y0, &first, forward, steps, ORDER, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
-    let mut started = false;
+    let (mut started, mut changes) = (false, Vec::new());
     let (always, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
     loop {
         // try steps until the error is acceptable
@@ -336,31 +413,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         step.t1 = step.t0 + step.h;
         if !every_point { step.end_slope(&mut problem); }
 
-        // where the next step starts: the end of this one, unless an event says otherwise
-        let (mut t, mut y, mut slope) = (step.t1, step.y1, step.k[12]);
-        let (mut stop, mut restarted, mut until) = (false, false, step.t1);
-        let lost = |Lost(t): Lost<f64>| Failure::Event(t);
-        if !started {
-            let from = (step.t0, (step.y0, Place::Start));
-            for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step: &mut step, problem: &mut problem }).map_err(lost)?; }
-        }
-        problem.stepped(&mut step);
-        if !events.is_empty() {
-            let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
-            let mut track = Stretch { step: &mut step, problem: &mut problem };
-            let action = walk(&mut events, from, to, &mut track, &mut occurred).map_err(lost)?;
-            if let Some((action, (te, (ye, _)))) = action {
-                (t, y, until) = (te, ye, te);
-                stop = action == Action::Stop;
-                restarted = !stop;
-                if stop { slope = track.step.rates(te); }
-                if let Some(event) = occurred.last().filter(|_| restarted) {
-                    problem.meets(|| step.rates(te));
-                    (t, y) = problem.restart(event, &ye);
-                    slope = problem.slope(t, &y);
-                }
-            }
-        }
+        let Next { t, y, slope, until, stop, restarted } = settle(&mut step, &mut problem, &mut events, started, &mut occurred, &mut changes)?;
         started = true;
         problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
@@ -369,11 +422,49 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
-        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred }); }
+        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred, changes }); }
         let scaled = step.h * growth(error);
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
         if past_end(t + next) { next = end - t; }
         (step.t0, step.y0, step.k[0]) = (t, y, slope);
+    }
+}
+
+/// One step of the classical Runge-Kutta method from the time `t`, with the slope there: the state at its end and all four slopes.
+#[inline(always)]
+pub(crate) fn classical<const N: usize>(t: f64, y: &[f64; N], h: f64, k0: [f64; N], mut slope: impl FnMut(f64, &[f64; N]) -> [f64; N]) -> ([f64; N], [[f64; N]; 4]) {
+    let mut stage = |after: f64, k: &[f64; N], scale: f64| slope(after, &std::array::from_fn(|j| y[j] + h * (k[j] * scale)));
+    let k1 = stage(t + h * 0.5, &k0, 0.5);
+    let k2 = stage(t + h * 0.5, &k1, 0.5);
+    let k3 = stage(t + h, &k2, 1.0);
+    (std::array::from_fn(|j| y[j] + h * (1.0 / 6.0 * k0[j] + 1.0 / 3.0 * k1[j] + 1.0 / 3.0 * k2[j] + 1.0 / 6.0 * k3[j])), [k0, k1, k2, k3])
+}
+
+/// Integrates from 0 to `end` with the classical Runge-Kutta method in steps of the same length, except for the last one.
+pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, length: f64) -> Result<Outcome<N>, Failure> {
+    let ulp = end.abs().next_up() - end.abs();
+    // the limit on the number of steps is not in Orekit, which goes on for ever
+    let steps = end.abs() / length;
+    if steps.is_nan() || steps > 1e8 || end.abs() < 1000.0 * ulp { return Err(Failure::StepTooSmall(end.abs())); }
+    let past = |t: f64| if end > 0.0 { t >= end } else { t <= end };
+    let mut problem = Counted { problem, calls: 0 };
+    let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, whole: false, classical: true };
+    if past(step.h) { step.h = end; }
+    let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
+    let (mut occurred, mut changes, mut started) = (Vec::new(), Vec::new(), false);
+    step.k[0] = problem.slope(0.0, y0);
+    loop {
+        let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
+        step.k[..4].copy_from_slice(&four);
+        (step.t1, step.y1) = (step.t0 + step.h, y1);
+        if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
+        step.k[12] = problem.slope(step.t1, &y1);
+        let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, &mut events, started, &mut occurred, &mut changes)?;
+        started = true;
+        problem.accepted(&mut step);
+        if stop || !restarted && (t - end).abs() < ulp { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred, changes }); }
+        (step.t0, step.y0, step.k[0]) = (t, y, slope);
+        if past(step.t0 + step.h) { step.h = end - step.t0; }
     }
 }
 
@@ -397,6 +488,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn shows_end(&self) -> bool { self.problem.shows_end() }
     fn whole(&self) -> bool { self.problem.whole() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
+    fn give_up(&mut self, t: f64, y: &[f64; N]) { self.problem.give_up(t, y) }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
 }
@@ -429,8 +521,8 @@ fn error<const N: usize>(controlled: usize, k: &[[f64; N]; 16], y0: &[f64; N], y
 }
 
 /// First step size, from the sizes of the first and second derivatives relative to the tolerances.
-fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: &[f64; N], forward: bool,
-    steps: &Steps<N>, scale: [f64; N]) -> f64 {
+pub(crate) fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: &[f64; N], forward: bool,
+    steps: &Steps<N>, order: f64, scale: [f64; N]) -> f64 {
     let size = |v: &[f64; N]| (0..P::CONTROLLED).fold(0.0, |a, i| { let r = v[i] / scale[i]; a + r * r });
     let sign = |h: f64| if forward { h } else { -h };
     let (y2, dy2) = (size(y), size(dy));
@@ -441,6 +533,6 @@ fn first_step<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64; N], dy: 
     // the first trial may end where a force has no value, for example inside a body, and Orekit then gives up
     if ddy.is_nan() { return ddy; }
     let largest = dy2.sqrt().max(ddy);
-    let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / ORDER) };
+    let h1 = if largest < 1.0e-15 { 1.0e-6f64.max(0.001 * h.abs()) } else { pow(0.01 / largest, 1.0 / order) };
     sign((100.0 * h.abs()).min(h1).max(steps.min).min(steps.max))
 }

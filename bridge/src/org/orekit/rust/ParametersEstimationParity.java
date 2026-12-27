@@ -42,7 +42,7 @@ public final class ParametersEstimationParity {
         static Forces draw(long seed, Around around, ParametersParity.Kinds kinds) {
             SplittableRandom r = Seeds.random(seed);
             var drawn = new ForceParametersParity.Drawn(r, around, kinds);
-            // orbit determination finds at most 8
+            // a few are enough; AllParametersParity looks for more
             drawn.left = 8;
             List<ForceParametersParity.Model<Force, ForceModel>> all = Stream.generate(drawn::force).limit(1 + r.nextInt(3)).toList();
             return new Forces(all.stream().map(ForceParametersParity.Model::java).toList(), all.stream().map(ForceParametersParity.Model::rust).toList());

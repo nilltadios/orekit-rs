@@ -26,7 +26,7 @@ public final class RustRelativeMotion {
     private static final MethodHandle AROUND = Native.bind("orekit_rs_circumnavigation", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final List<LOFType> AXES = List.of(LOFType.TNW, LOFType.QSW, LOFType.LVLH, LOFType.LVLH_CCSDS, LOFType.VVLH, LOFType.VNC, LOFType.EQW, LOFType.NTW, LOFType.ENU, LOFType.NED);
     /** Bytes of a target, a state and a chaser. */
-    public static final long TARGET = 80, STATE = 64, SIZE = 72;
+    public static final long TARGET = 80, STATE = 64, SIZE = 80;
 
     private RustRelativeMotion() { }
 
@@ -115,6 +115,83 @@ public final class RustRelativeMotion {
             try (Arena a = Arena.ofConfined()) { status((int) IMPULSE.invokeExact(theory.ordinal(), chaser, targets(a, List.of(target)), a.allocateFrom(JAVA_DOUBLE, change.toArray()))); }
             catch (Throwable t) { throw wrap(t); }
         }
+    }
+
+    private static final MethodHandle NUMERICAL = Native.bind("orekit_rs_escort_numerical", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS)),
+        FLIGHT = Native.bind("orekit_rs_escort_flight", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+    /**
+     * How chasers went along with their target.
+     * @param end position, velocity and mass of the target at the end
+     * @param states for each chaser and then each date, position and velocity in the axes of its theory
+     * @param starts how each chaser moves after its last impulse: what Orekit's provider keeps
+     */
+    public record Carried(double[] end, List<List<PVCoordinates>> states, List<TimeStampedPVCoordinates> starts) { }
+
+    /** Memory for the chasers, and what is written there. */
+    private record Rows(MemorySegment all, MemorySegment chasers, MemorySegment out, int count, int dates) {
+        static Rows of(Arena a, List<Chaser> chasers, List<AbsoluteDate> dates) {
+            int n = chasers.size(), m = dates.size();
+            MemorySegment all = a.allocate(48, 8), moving = a.allocate(SIZE * n, 8), out = a.allocate(48L * n * m, 8);
+            for (int i = 0; i < n; i++) MemorySegment.copy(chasers.get(i).chaser, 0, moving, SIZE * i, SIZE);
+            all.set(JAVA_LONG, 0, n);
+            all.set(ADDRESS, 8, a.allocateFrom(JAVA_INT, chasers.stream().mapToInt(c -> c.theory.ordinal()).toArray()));
+            all.set(ADDRESS, 16, moving);
+            all.set(JAVA_LONG, 24, m);
+            all.set(ADDRESS, 32, RustTles.epochs(a, dates));
+            all.set(ADDRESS, 40, out);
+            return new Rows(all, moving, out, n, m);
+        }
+        Carried read(double[] end) {
+            List<List<PVCoordinates>> states = new ArrayList<>();
+            List<TimeStampedPVCoordinates> starts = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                List<PVCoordinates> row = new ArrayList<>();
+                for (int j = 0; j < dates; j++) row.add(new PVCoordinates(vector(out, 48L * (i * dates + j)), vector(out, 48L * (i * dates + j) + 24)));
+                states.add(row);
+                starts.addAll(RustRelativeMotion.read(chasers.asSlice(SIZE * i, STATE)));
+            }
+            return new Carried(end, states, starts);
+        }
+    }
+
+    /**
+     * Propagates a target numerically with chasers: the counterpart of a RelativeProvider that is added to the propagator, and of its RelativeManeuver.
+     * @param plan manoeuvres of the target, and impulses of the chasers with {@link RustImpulses.Aim#chaser}, which start at any event
+     * @param dates in the order of the propagation. At the date of an impulse a chaser already has its new velocity
+     * @return null if the propagation fails
+     */
+    public static Carried escort(RustContext c, RustPropagation.Settings set, RustPropagation.Job job, List<RustManeuvers.Maneuver> plan, RustEvents.Scene scene, List<RustEvents.Detector> detectors,
+            List<Chaser> chasers, List<AbsoluteDate> dates) {
+        try (Arena a = Arena.ofConfined()) {
+            Rows rows = Rows.of(a, chasers, dates);
+            MemorySegment write = RustManeuvers.write(a, List.of(plan)), watcher = RustEvents.watcher(a, scene, detectors);
+            double[][] end = new double[1][];
+            int[] status = new int[1];
+            RustPropagation.run(set, List.of(job), List.of(), (s, count, all, m, epochs, out, calls) -> {
+                status[0] = (int) NUMERICAL.invokeExact(c.handle, s, all, write.byteSize() / RustManeuvers.SIZE, write, watcher, rows.all);
+                double[] y = end[0] = new double[7];
+                MemorySegment.copy(all, JAVA_DOUBLE, 32, y, 0, 7);
+                return 0;
+            });
+            if (status[0] < 0) throw new IllegalArgumentException(List.of("unknown variables", "unknown manoeuvre", "these detectors cannot be used here", "unknown force, or no ephemeris for it").get(-1 - status[0]));
+            return status[0] == 1 ? null : rows.read(end[0]);
+        }
+    }
+
+    /**
+     * The same for a target on an analytical model, the only satellite of {@code target}, whose state changes as with {@link RustFlights#run}. Of a navigation satellite only dates after its
+     * last change can be asked for, since that changes its orbit for all dates.
+     */
+    public static Carried escort(RustFlights target, RustEvents.Scene scene, List<RustFlights.Watch> watches, AbsoluteDate from, AbsoluteDate to, List<Chaser> chasers, List<AbsoluteDate> dates) {
+        if (target.size != 1) throw new IllegalArgumentException("one target only");
+        try (Arena a = Arena.ofConfined()) {
+            Rows rows = Rows.of(a, chasers, dates);
+            MemorySegment end = a.allocate(56, 8);
+            int status = (int) FLIGHT.invokeExact(scene.context().handle, target.handle, RustEvents.watcher(a, scene, RustEvents.code(watches)), RustTles.epochs(a, List.of(from, to)), rows.all, end);
+            if (status < 0) throw new IllegalArgumentException("these detectors cannot be used here");
+            return status == 1 ? null : rows.read(end.toArray(JAVA_DOUBLE));
+        } catch (Throwable t) { throw wrap(t); }
     }
 
     /** Velocities in the axes of the theory with which a chaser leaves each first place and arrives at the second. NaN if there is no way. */

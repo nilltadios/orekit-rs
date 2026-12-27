@@ -1,8 +1,7 @@
 //! Numbers with a time derivative on top of their other derivatives.
-use super::number;
+use super::Varying;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
-use crate::math::gradient::Gradient;
 use crate::orbits::smooth::{Settling, Smooth};
 use std::ops::{Add, Mul, Neg, Sub};
 
@@ -16,8 +15,8 @@ pub(crate) trait Base: Number {
     fn sin_cos(self) -> (Self, Self);
 }
 
-impl<const N: usize> Base for Gradient<N> {
-    #[inline(always)] fn constant(v: f64) -> Self { number(v) }
+impl<T: Varying> Base for T {
+    #[inline(always)] fn constant(v: f64) -> Self { T::from(v) }
     #[inline(always)] fn over(self, b: Self) -> Self { self / b }
     fn cbrt(self) -> Self { Smooth::cbrt(self) }
     fn atan(self) -> Self { Timed::atan(self) }

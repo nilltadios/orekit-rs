@@ -23,7 +23,7 @@ impl ThirdBody {
         Self { powers, e_powers, v: v(MAX_POWER), hansen: (0..=e_powers).map(|s| hansen::ThirdBody::new(MAX_POWER as i32, s as i32)).collect(), jacobi: HashMap::new() }
     }
 
-    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> [T; 6] {
+    pub(crate) fn rates<T: Term>(&self, x: &Auxiliary<T>, gm: T, mu: T, body: Triple<T>) -> [T; 6] {
         let c = Context::new(x, gm, mu, body);
         let u = self.potential(x, &c, &self.q(&c));
         let ag = c.alpha * u.gamma - c.gamma * u.alpha;
@@ -71,7 +71,7 @@ impl ThirdBody {
 
     /// Terms of the difference between osculating and mean elements: a constant one, and then the factors of the cosine and the sine of j times the eccentric longitude
     /// for j = 1, 2, ...
-    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> Vec<[T; 6]> {
+    pub(crate) fn short_period<T: Term>(&mut self, x: &Auxiliary<T>, gm: T, mu: T, body: Triple<T>) -> Vec<[T; 6]> {
         let c = Context::new(x, gm, mu, body);
         let q = self.q(&c);
         let u = self.potential(x, &c, &q);
@@ -176,11 +176,11 @@ struct Eccentric<T> { c: T, chi: T, by_k: Slopes<T>, by_h: Slopes<T>, less: Vec<
 struct Slopes<T> { b: T, c: T, chi: T }
 
 impl<T: Term> Context<T> {
-    fn new(x: &Auxiliary<T>, gm: T, mu: T, body: Vector3) -> Self {
+    fn new(x: &Auxiliary<T>, gm: T, mu: T, body: Triple<T>) -> Self {
         let big_a = (x.a * mu).sqrt();
-        let (r, direction) = (T::constant(body.norm()), Triple::from(body.normalize()));
+        let (r, direction) = (body.norm(), body.normalize());
         let chi = x.b.inverse();
-        let chi3 = chi * (chi * chi);
+        let chi3 = chi * chi.square();
         let (b_a, o_ab) = (x.b / big_a, (big_a * x.b).inverse());
         Self { big_a, r, alpha: direction.dot(x.f), beta: direction.dot(x.g), gamma: direction.dot(x.w), size: T::either(|| gm / r, || (r / gm).inverse()), h_chi3: x.h * chi3, k_chi3: x.k * chi3,
             m2a_a: x.a * -2.0 / big_a, b_a, o_ab, c_2ab: -x.c * o_ab / 2.0, b_ab1: b_a / (x.b + T::ONE), chi }
@@ -193,10 +193,11 @@ impl<T: Term> Eccentric<T> {
         let c = x.e * b;
         let by = |own: T, circular: T| {
             let by_b = own * (b * b * context.chi);
-            Slopes { b: by_b, c: x.e * by_b + if x.e.value() == 0.0 { circular } else { b * own / x.e }, chi: own * (context.chi * (context.chi * context.chi)) }
+            Slopes { b: by_b, c: x.e * by_b + if x.e.value() == 0.0 { circular } else { b * own / x.e }, chi: own * (context.chi * context.chi.square()) }
         };
+        let c2 = c.square();
         let powers = |base: T| (0..last).fold(vec![T::ONE], |mut all, i| { all.push(all[i] * base); all });
-        Self { c, chi: context.chi, by_k: by(x.k, T::ZERO), by_h: by(x.h, b), less: powers(T::ONE - c * c), more: powers(c * c + T::ONE), b: powers(b) }
+        Self { c, chi: context.chi, by_k: by(x.k, T::ZERO), by_h: by(x.h, b), less: powers(T::ONE - c2), more: powers(c2 + T::ONE), b: powers(b) }
     }
 
     /// Value and derivatives with respect to k and h.

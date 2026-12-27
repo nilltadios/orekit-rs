@@ -9,6 +9,7 @@
 //! | [`Derivative2`] | `UnivariateDerivative2` |
 //! | `Derivative1<Gradient<N>>` | `FieldUnivariateDerivative1<Gradient>` |
 //! | `Derivative2<Gradient<N>>` | `FieldUnivariateDerivative2<Gradient>` |
+//! | [`super::field_gradient::FieldGradient`] | `FieldGradient` |
 //!
 //! Each rounds as its own class does, so the same formula has other last bits in the derivatives of each.
 use super::fast;
@@ -99,7 +100,7 @@ pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Sel
     // sums of many products, for functions that are compiled for wider vectors
     #[inline(always)] fn product(self, b: Self) -> Self { self * b }
     /// This number and the product of two others.
-    #[inline(always)] fn plus(self, a: Self, b: Self) -> Self { self + a * b }
+    #[inline(always)] fn plus_product(self, a: Self, b: Self) -> Self { self + a * b }
     #[inline(always)] fn plus_scaled(self, a: Self, k: f64) -> Self { self + a * k }
 }
 
@@ -192,7 +193,7 @@ impl<const N: usize> Scalar for Gradient<N> {
         p
     }
     #[inline(always)]
-    fn plus(mut self, a: Self, b: Self) -> Self {
+    fn plus_product(mut self, a: Self, b: Self) -> Self {
         self.v += a.v * b.v;
         for i in 0..N { self.d[i] += a.d[i] * b.v + a.v * b.d[i]; }
         self
@@ -290,7 +291,7 @@ by_parts!(Derivative1: v d; d);
 by_parts!(Derivative2: v d dd; d dd);
 
 /// [`Scalar::sum`] of `n` pairs. Up to 12 of them, which is what four numbers with two derivatives need, take no memory from the heap.
-fn sum<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (T, T)) -> T {
+pub(super) fn sum<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (T, T)) -> T {
     const FEW: usize = 12;
     if n > FEW { return T::sum::<ARRAYS>(&(0..n).map(pair).collect::<Vec<_>>()); }
     let few: [(T, T); FEW] = std::array::from_fn(|i| if i < n { pair(i) } else { (T::ZERO, T::ZERO) });
@@ -298,7 +299,7 @@ fn sum<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (T, T)) 
 }
 
 /// The same for [`Scalar::weighted`].
-fn weighted<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (f64, T)) -> T {
+pub(super) fn weighted<T: Scalar, const ARRAYS: bool>(n: usize, pair: impl Fn(usize) -> (f64, T)) -> T {
     const FEW: usize = 4;
     if n > FEW { return T::weighted::<ARRAYS>(&(0..n).map(pair).collect::<Vec<_>>()); }
     let few: [(f64, T); FEW] = std::array::from_fn(|i| if i < n { pair(i) } else { (0.0, T::ZERO) });

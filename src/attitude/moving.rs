@@ -110,7 +110,7 @@ impl Target {
         let target = to_earth.apply_inverse(match self {
             Self::Point(target) => *target,
             Self::Centre(e) => central(e, to_earth.apply(p)),
-            Self::Nadir(e) => e.position(&Geodetic { altitude: 0.0, ..e.geodetic(to_earth.apply(p)) }),
+            Self::Nadir(e) => e.below(to_earth.apply(p)),
         });
         ((target - p).norm() != 0.0).then(|| super::pointing(target, p, v))
     }
@@ -251,7 +251,7 @@ impl Direction {
         let q = earth_quaternion(earth);
         let ground = |axis: fn(Second, Second, Second, Second) -> [Second; 3]| {
             let p = apply(q, s.numbers());
-            let ((sp, cp), (sl, cl)) = (geodetic::latitude(ellipsoid, p).sin_cos(), p[1].atan2(p[0]).sin_cos());
+            let ((sp, cp), (sl, cl)) = (geodetic::latitude(ellipsoid, p).sin_cos(), geodetic::longitude(p).sin_cos());
             apply(revert(q), axis(sp, cp, sl, cl))
         };
         match self {

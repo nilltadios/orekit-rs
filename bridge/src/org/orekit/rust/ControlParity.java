@@ -75,17 +75,19 @@ public final class ControlParity {
             return all.toArray(new CartesianAdjointEquationTerm[0]);
         }
 
-        CartesianAdjointDynamicsProvider provider() {
+        CartesianAdjointDynamicsProvider provider() { return provider(terms()); }
+
+        CartesianAdjointDynamicsProvider provider(CartesianAdjointEquationTerm[] terms) {
             double q = rust.massFlowRateFactor(), most = rust.cost().thrust(), epsilon = rust.cost().epsilon();
             EventDetectionSettings events = rust.detection();
             return switch (rust.cost().kind()) {
-                case FLIGHT_DURATION -> CartesianAdjointDynamicsProviderFactory.buildFlightDurationProvider(NAME, q, most, terms());
-                case UNBOUNDED_ENERGY_NEGLECTING_MASS -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProviderNeglectingMass(NAME, terms());
-                case UNBOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProvider(NAME, q, events, terms());
-                case BOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildBoundedEnergyProvider(NAME, q, most, events, terms());
-                case FUEL -> CartesianAdjointDynamicsProviderFactory.buildBoundedFuelCostProvider(NAME, q, most, events, terms());
-                case QUADRATIC_PENALTY_FUEL -> CartesianAdjointDynamicsProviderFactory.buildQuadraticPenaltyFuelCostProvider(NAME, q, most, epsilon, events, terms());
-                case LOGARITHMIC_BARRIER_FUEL -> CartesianAdjointDynamicsProviderFactory.buildLogarithmicBarrierFuelCostProvider(NAME, q, most, epsilon, terms());
+                case FLIGHT_DURATION -> CartesianAdjointDynamicsProviderFactory.buildFlightDurationProvider(NAME, q, most, terms);
+                case UNBOUNDED_ENERGY_NEGLECTING_MASS -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProviderNeglectingMass(NAME, terms);
+                case UNBOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildUnboundedEnergyProvider(NAME, q, events, terms);
+                case BOUNDED_ENERGY -> CartesianAdjointDynamicsProviderFactory.buildBoundedEnergyProvider(NAME, q, most, events, terms);
+                case FUEL -> CartesianAdjointDynamicsProviderFactory.buildBoundedFuelCostProvider(NAME, q, most, events, terms);
+                case QUADRATIC_PENALTY_FUEL -> CartesianAdjointDynamicsProviderFactory.buildQuadraticPenaltyFuelCostProvider(NAME, q, most, epsilon, events, terms);
+                case LOGARITHMIC_BARRIER_FUEL -> CartesianAdjointDynamicsProviderFactory.buildLogarithmicBarrierFuelCostProvider(NAME, q, most, epsilon, terms);
             };
         }
 
@@ -315,7 +317,7 @@ public final class ControlParity {
         long bad = 0, count = 0;
         int refused = 0, missed = 0, turns = 0;
         try (RustGravity gravity = new RustGravity(field, w.date)) {
-            for (PositionAngleType angle : type == OrbitParamsType.CARTESIAN ? new PositionAngleType[] {PositionAngleType.TRUE} : PositionAngleType.values()) {
+            for (PositionAngleType angle : type == OrbitParamsType.CARTESIAN ? Collections.nCopies(3, PositionAngleType.TRUE).toArray(PositionAngleType[]::new) : PositionAngleType.values()) {
                 List<CartesianOrbit> starts = new ArrayList<>();
                 List<Vector3D> targets = new ArrayList<>(), guesses = new ArrayList<>();
                 List<RustPropagation.Job> jobs = new ArrayList<>();
@@ -343,11 +345,11 @@ public final class ControlParity {
                         corrector.setMaxIter(most);
                         var v = corrector.solve(java, guesses.get(i));
                         return v == null ? new Corrected(false, null, null, most) : new Corrected(false, v.getInitialVelocity(), v.getTerminalVelocity(), corrector.getCurrentIter());
-                    } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { return new Corrected(true, null, null, most); }
+                    } catch (org.hipparchus.exception.MathRuntimeException | org.orekit.errors.OrekitException | org.orekit.errors.OrekitIllegalArgumentException e) { return Corrected.FAILED; }
                 }).toArray(Corrected[]::new);
                 var set = RustPropagation.Settings.of(gravity, mu, false, 4);
                 set = new RustPropagation.Settings(gravity, w.planets, Set.of(RustEphemeris.Body.MOON), false, null, 4, mu, set.radius(), set.flattening(), 0.001, 1000, false, 4).integrating(type, angle, false);
-                List<Corrected> got = RustControl.correct(w.ctx, set, jobs, targets, accuracy, org.hipparchus.util.Precision.EPSILON, most);
+                List<Corrected> got = RustControl.correct(w.ctx, set, jobs, targets, new RustControl.Correcting(accuracy, org.hipparchus.util.Precision.EPSILON, most));
                 for (int i = 0; i < n; i++) {
                     Corrected x = want[i], y = got.get(i);
                     if (x.failed()) refused++; else if (x.initial() == null) missed++; else turns += x.iterations();
@@ -388,6 +390,8 @@ public final class ControlParity {
         String only = args.length > 1 ? args[1] : "";
         try (World w = new World()) {
             for (Kind k : Kind.values()) if ("equations".contains(only)) equations(w, k, cases);
+            if ("transfers".contains(only)) failures += ControlShootingParity.compare(w, Math.max(4, cases / 100), false);
+            if ("frames".contains(only)) failures += ControlFrames.compare(w, Math.max(8, cases / 4), false);
             for (Kind k : Kind.values()) if ("paths".contains(only)) paths(w, k, Math.max(4, cases / 25), 20000);
             for (Kind k : Kind.values()) if ("shooting".contains(only)) shooting(w, k, Math.max(4, cases / 25), 15000);
             for (OrbitParamsType t : OrbitParamsType.values()) if ("lambert".contains(only)) lambert(w, t, Math.max(6, cases / 20));

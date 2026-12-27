@@ -1,5 +1,6 @@
 //! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files), and frames that turn with them.
 pub(crate) mod field;
+pub mod formula;
 pub(crate) mod files;
 mod frames;
 mod pairs;
@@ -7,6 +8,7 @@ pub mod moon;
 pub mod poles;
 pub mod sun;
 pub use field::{FieldMoment, FieldStep};
+pub use formula::{Formula, Turning, Turns};
 pub use files::Constants;
 pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
 pub(crate) use frames::hourly;
@@ -88,11 +90,12 @@ impl Track {
 }
 
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(Default))]
 pub struct Ephemeris {
     tracks: [Track; 11],
     /// From files whose records have another length or number of terms, for dates that the ones above do not have.
     others: Vec<(Body, Track)>,
-    earth_moon_ratio: f64, gm: [f64; 11], poles: Vec<(Center, Pole)>,
+    earth_moon_ratio: f64, gm: [f64; 11], poles: Vec<(Center, Pole)>, formulas: Vec<(Center, Turns)>,
 }
 
 /// Libration of the Moon from an ephemeris file: the angles phi, theta and psi (rad), as Orekit's `JPLLibration` gives them.
@@ -277,11 +280,12 @@ impl Ephemeris {
         gm[Body::Moon as usize] = gm[Body::EarthMoon as usize] / (1.0 + earth_moon_ratio);
         let mut tracks: [Track; 11] = Default::default();
         for &body in bodies { tracks[body as usize] = file.track(body as usize, &format!("{body:?}"), 1000.0, span)?; }
-        Ok(Self { tracks, others: Vec::new(), earth_moon_ratio, gm, poles: Vec::new() })
+        Ok(Self { tracks, others: Vec::new(), earth_moon_ratio, gm, poles: Vec::new(), formulas: Vec::new() })
     }
 
     /// Turns a body by a pole of the user instead of that of the IAU, as with an `IAUPole` given to Orekit.
     pub fn set_pole(&mut self, center: Center, pole: Pole) {
+        self.formulas.retain(|(c, _)| *c != center);
         self.poles.retain(|(c, _)| *c != center);
         self.poles.push((center, pole));
     }

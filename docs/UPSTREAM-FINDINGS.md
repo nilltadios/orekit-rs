@@ -1,7 +1,7 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F392
-without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F441
+without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
 F25 and F29 and those with unknown lines in F28.
@@ -14,8 +14,8 @@ F49 to F57 are about models of the Earth's environment: the port copies F49 and 
 F56 and F57; F55 was compared for the density with derivatives, which copies it.
 F58 to F71 are about observation, clock, antenna and station files: the port copies F58, F63, F67, F70 and F71, refuses the files
 of F59 to F62, F64 and F65, and avoids F66, F68 and F69, where it keeps all entries with their times.
-F72 to F74 are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the two
-values of F73 apart, as Orekit does without matrices.
+F72 to F74 are about state transition matrices: the port copies F72, and F74 for `SolarRadiationPressure`; it always keeps the
+values of F73 apart, as Orekit does without matrices, so matrices never change its orbits.
 F75 to F77 are about event detectors: the port gives an attitude where Orekit throws (F75), forgets what filters hold as Orekit does but
 leaves counting to the caller (F76), and reports the propagation as failed instead of not ending (F77).
 F78 to F86 are about the other CCSDS messages: the port copies F78 to F80 (but refuses an APM without an epoch), F84, F85 and the names of F86,
@@ -53,23 +53,24 @@ F168 to F175 are about the circular restricted three-body problem: the port copi
 F176 to F178 are about tiles on the ground: the port copies F177, gives for F176 always the same one of the results that Orekit gives, and for F178
 an error after 4 million nodes.
 F179 to F182 are about covariances between dates: the port copies F180 to F182 and gives no covariance for F179. F183 to F186 are about stored orbits
-and GLONASS almanacs: the port copies F184 to F186 and answers for the dates of F183.
+and GLONASS almanacs: the port copies F184 to F186. For the dates of F183 its stored orbits answer with the state at the end, its common interface for all propagators gives an error, and it copies the event that is not told.
 F187 is about ambiguities: the port copies it.
 F188 to F195 are about measurements and their corrections: the port copies F188, F189 and F191 to F193, and takes the derivatives of F195 as zero; F190 and F194
 concern ways of calling that it does not have.
 F196 to F206 are about units, times, compressed files, SINEX and SPICE files: the port copies F198, F203, F204 and F205 and points as in F196, refuses the numbers of
-F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197 and F201.
+F196 that are too large, the files of F200, F202 and F206 and codes as in F199, and has nothing like F197. It reads the files of F201, but fails as Orekit does when it reads like Orekit.
 F220 to F222 are about files that are read together: the port copies F220, refuses the damaged ones of F222, and, as Orekit, does not use those of F221, but says so if there are no others.
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
 F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it does not estimate parameters of measurements there.
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
-F226 and F227 are about matrices with forces that have parameters: the port copies F226, but leaves every force its own values (F227), so matrices never change its orbits.
+F226 is about matrices with forces that have parameters: the port copies it.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it. F336 is about antennas of receivers: the port reads the file in the same way.
+F409 and F410 are about impulse planning: the port copies F409, and has no least-squares converter for impulses (F410).
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
@@ -87,18 +88,20 @@ F321 to F325 are about coordinates with derivatives and values that change at su
 F326 to F334 are about messages, ephemeris files and their frames: the port copies F326 to F328 and F330, has the bits but not the new frames of F329, refuses the files of F331 and F333, converts the trajectories of F332, and has one sign for F334.
 F360 to F363 are about frames and searches with derivatives: the port copies them, with no result where Orekit throws an exception.
 F335 is about checks for events near an apside: the port reports the propagation as failed.
-F337 to F340 are about gravity files: the port copies F337, F338 and F340, and refuses the EGM files of F337 and the files of F339.
+F337 to F339 are about gravity files: the port copies F337 and F338, and refuses the EGM files of F337 and the files of F339.
 F344 to F350 are about derivatives by the dates and thrusts of burns, and what estimators make of them: the port copies F345 to F347, F349 and F350 and avoids F344 and F348.
 F351 is about two events at the same time, and the port copies it: such a search does not end in it either. F352 is about tiles along a track: the port gives no track there. F353 is about a propagation without length:
-the port gives the state at the start. F354 is about sunlight on a satellite whose state is not a number: the port gives no numbers. F355 is
+the port gives the state at the start and has no ephemeris. F354 is about sunlight on a satellite whose state is not a number: the port gives no numbers. F355 is
 about mean elements over no time: `dsst::propagate` converts them, and only the bridge gives the initial state as Orekit does.
 F356 is about state transition matrices over no time: the port gives the identity. F357 is about GLONASS almanacs with an eccentricity close to 1: the port gives no numbers. F358 is about
-the ephemeris of a DSST propagation: the port gives the states between the steps as the step handler of Orekit sees them.
+the ephemeris of a DSST propagation: the port gives the states between the steps as the step handler of Orekit sees them, and only the ephemeris of its common interface for all propagators copies Orekit.
 F359 is about gravity files with an impossible header: the port refuses them with a message.
-F379 to F389 are about files, most of them damaged. Reading strictly, the port refuses those of F379 to F384 and F387 to F389, and reads those of F385 and F386 correctly. Reading like Orekit, it copies F379 to F381, F383, F384, F387 and F388; in the
-cases without a usable result it takes ITRF 2014 and says so (F382), gives an error (F385, F389 and the unfinished files of F384), or fails as Orekit does (F386).
+F379 to F389 are about files, most of them damaged. Reading strictly, the port refuses those of F379 to F384 and F387 to F389, and reads those of F385 correctly. Reading like Orekit, it copies F379 to F381, F383, F384, F387 and F388; in the
+cases without a usable result it takes ITRF 2014 and says so (F382), or gives an error (F385, F389 and the unfinished files of F384).
 Where it says above that the port refuses damaged files, it still does so when reading strictly, which is the usual way. When it reads like Orekit it copies F56, F57, F59 to F62, F69, F138, F139, F141, F196, F202, F222 and F333 too, and gives a list of what is wrong; "Damaged and
 unfinished files" in `docs/PORTING.md` has all of these.
+F393 to F405 are about what all propagators have in common: the port copies F393, F394, F397, F399 to F403 and what an impulse does in F405. It watches the orbit of F398 like others;
+in the case of F395 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F405).
 
 ## Affects results
 
@@ -200,7 +203,7 @@ the span fits, and then lacks some there. No argument is refused.
 
 **F230. `LocalMagneticFieldFrame` does not turn if the acceleration of the satellite is known.** On a circular orbit at 700 km altitude `transformFromInertial` gives a rotation rate of 0 for
 the state of the orbit, and of 1.06e-3 rad/s for the same state without its acceleration, which is the rate of the orbit. Between rotations 2 s apart it is 3.35e-3 rad/s. The version of
-`rotationFromInertial` for differentiated numbers makes a constant of the rotation, and the other rate is that of frames tied to the direction to the center.
+`rotationFromInertial` for differentiated numbers makes a constant of the rotation, and the other rate is that of frames tied to the direction to the center, as in F41.
 
 **F168. The correction of a Lyapunov orbit can fail, and says nothing.** For the orbit of 20000 km around L1 of the Earth and the Moon,
 `applyDifferentialCorrection` returns normally, but after one period the motion is 129935 km away from its start.
@@ -266,7 +269,7 @@ is close to the center. If both half apertures are equal this holds for every di
 of the ellipsoid (Heiskanen and Moritz) give 9.780325 and 9.832185. The series for both values take the second eccentricity where they need its square. The geoid uses these values, too.
 
 **F239. The complement of a region fails once its boundary was needed.** For two squares on the sphere that overlap, `RegionFactory.getComplement` works, but after a call of `getSize()` it ends in a
-`NullPointerException`. The nodes whose cut is not on the boundary then have attributes without a list of splitters. `SphericalPolygonsSet.getEnclosingCap` runs into this itself for such regions if no hemisphere holds them.
+`NullPointerException`. The nodes whose cut is not on the boundary then have attributes without a list of splitters. `SphericalPolygonsSet.getEnclosingCap` runs into this itself for such regions if no hemisphere holds them (F228, F256).
 
 **F240. `HarrisPriester` leaves the rotation of the Earth out of the derivative by the date.** For a fixed position in GCRF 400 km above the Earth on 2015-04-10 the density changes by 4.9e-19 kg/m³ per second
 according to differences over 20 s, but the version with derivatives gives -1.6e-16. For a position in ITRF both are 1.2e-16. `getDensity(FieldAbsoluteDate, ...)` turns the position into the frame of the Earth with
@@ -338,7 +341,8 @@ left, `findHalfTrack` ends in a `NullPointerException`: for an eccentricity of 0
 there is no such track.
 
 **F353. There is no ephemeris of a propagation that ends where it starts.** `NumericalPropagator.propagate` then gives the initial state, but `getGeneratedEphemeris()` of a generator taken before
-ends in a `NullPointerException`, because no step was made. With an end 1e-9 s later there is an ephemeris.
+ends in a `NullPointerException`, because it asks for the last step, and no step was made. With an end 1e-9 s later there is an ephemeris. `DSSTPropagator` does the same, while propagators by formula give an ephemeris of one date.
+In the port there is no ephemeris (`None`).
 
 **F354. Sunlight on a satellite whose state is not a number ends in a `NullPointerException`.** `Ellipsoid.pointOnLimb` uses the section of a plane that does not exist then. A Kalman filter that loses its
 satellite, so that its estimate is not a number, stops with this error if `SolarRadiationPressure` is among the forces; with other forces it goes on, or gives an error of Orekit.
@@ -347,9 +351,11 @@ satellite, so that its estimate is not a number, stops with this error if `Solar
 ones are wanted, or the reverse. For an orbit with a semi-major axis of 7,200 km
 and J2 alone, the step from mean to osculating elements is 6,392 m after 1 ms, and nothing after 0 s.
 
-**F358. The ephemeris of a DSST propagation can have wrong short-period terms in its last long step.** Where the last step passes the end by a rounding error, the integrator adds a step that goes back by it. The coefficients of that tiny step then
-replace those of the step before, as `createSlot` adds them with `addValidBefore`. With J2 alone and a last step of -1.1e-13 s, the position in the middle of the step before is 0.35 m from the one that the step handler gave there; without a step back
-there is no difference. Two of the first 2,569 propagations with random lengths have such a step.
+**F358. The ephemeris of a DSST propagation can have wrong short-period terms in its last long step.** Where the last step passes the end by a rounding error, the integrator adds a step that goes back by it. `createSlot` takes the direction
+of a step for that of the propagation: for a step backwards at the end of a propagation forwards it calls `addValidBefore`, which puts the terms of this tiny step in the place of those of the step before it (and `addValidAfter` the other way round).
+All states that the generated ephemeris gives inside that long step then have the terms of its end. With J2 alone and a last step of -1.1e-13 s, the position in the middle of the step before is 0.35 m from the one that the step handler gave there; without a step back
+there is no difference. For a geostationary satellite with the Moon and a last step of 3 days followed by one of -5.8e-11 s, it is 1.1 km; other spans give 0.8 and 1.9 km. How often this happens depends on the propagation: with J2 alone, two of the first 2,569
+with random lengths have such a step, and in another test 30 of 1000 had one. While the propagator is on its way, step handlers get the right states. The port gives those at all dates; only the ephemeris of its common interface for all propagators (`src/propagator`) copies Orekit.
 
 **F359. `SHAFormatReader` stops with an `ArrayIndexOutOfBoundsException` for a header with an impossible order.** An order two or more above the degree makes `Flattener` drop more cells than there are, and the first coefficient has the index -1.
 Other lines that cannot be read give an `OrekitException` with the line and the name of the file. With degree 3 and order 4, the file is read.
@@ -428,7 +434,10 @@ carried through `ImpulseManeuver` unchanged, without a warning, and the document
 **F73. Asking for matrices can change the trajectory.** With an orbit whose mu is 1e-6 larger than that of the gravity field, the
 propagator uses both values. After `setupMatricesComputation`, the gravity field takes the mu of the orbit, even if no parameter
 is selected, and the satellite is 1.1 m away after a day. `setUpRegularParametersJacobiansColumns` puts all parameters in a
-`ParameterDriversList`, which gives those of the same name the same value.
+`ParameterDriversList`, which gives those of the same name the same value, that of the last one. Two forces of the same kind are
+joined too: if sunlight acts on a body with a reflection coefficient of 1.9 and on a sail with 1.1, both get 1.1. With areas of 10
+and 100 m2 the position after a day is then 8.6 m from that without matrices, though no parameter is selected. The port does not copy
+this: each force keeps its own values, and the comparisons leave out forces whose parameters have the same name and different values.
 
 **F33. A GNSS propagator made through a message's factory is thousands of kilometres off after two hours.**
 For a GPS message with a mean motion correction deltaN0 = 3.79e-9 rad/s and no rate deltaN0Dot, the propagator from
@@ -517,7 +526,7 @@ in orekit-data, is in the older 1.0 format and is not affected.
 `SHMFormatReader` and `ICGEMFormatReader` ignore it, because `Flattener.withinRange` is also false for an order above the degree. The last two
 ignore negative degrees and orders as well. C31 is then 0 if missing coefficients are allowed; otherwise the error is that C31 is missing, and
 says nothing of the line. `EGMFormatReader` ends in an `OutOfMemoryError` for such a line (with 2 GB): it doubles the size of its tables until the coefficient fits,
-which it never does.
+which it never does (also in F389).
 
 **F338. A coefficient of an ICGEM 2.0 gravity file is 0 at dates for which only other coefficients have values.** With C20 given from 2000 to 2005 and
 C30 from 2000 to 2010, C20 is -4.8e-4 in 2004 and 0 in 2006, without a message. If no coefficient has a value, the same request ends in an exception (F10).
@@ -527,17 +536,12 @@ C30 from 2000 to 2015, the file is read if the line of C30 comes first. If it co
 the file: `ICGEMFormatReader.getActive` takes the span from 2005 to 2010, which has no data yet, as it is, and only makes data for the spans that it splits. This
 happens whenever the dates of a line include all of a gap between those of the lines before.
 
-**F340. A line of an ICGEM 2.0 gravity file can change the values of other coefficients, or give them values at dates for which they have none.** C20 is 1e-6 from 1981 to 2003
-and 2e-6 from 2003 to 2013. After a line that gives C30 from 1990 to 2003, C20 in 2008 is 1e-6, without a message; if the line of C30 comes first, it is 2e-6. If C20 is only given from 1981 to
-2003, the line of C30 gives C20 and C30 values for all dates after 2003, where the file has none. The cause is that of F277: a period that begins within a span and ends with it puts a copy of that span
-in the place of the next one.
-
 **F11. Monthly space weather predictions are held constant instead of interpolated.**
 `CssiSpaceWeatherData` interpolates after the "last daily predicted date", since only monthly values exist there. The
 loader sets that date at the line `BEGIN MONTHLY_FIT`, which in `SpaceWeather-All-v1.2.txt` comes after the monthly
 predictions, so it is 2096-10-01, the last date of the file, and not 2027-01-15, the last daily value. The 81-day F10.7
 therefore stays at 70.1 through June 2030 and jumps to 69.5 on July 1. Only dates in the long-term predictions are
-affected.
+affected. F385 is about files without that line.
 
 **F12. A coefficient missing from an ocean tide file silently becomes NaN.**
 For a wave whose lines are only (2,0) and (3,1), C30 is NaN; with a line of zeros for (3,0) it is 0. `OceanTidesReader`
@@ -613,7 +617,7 @@ the entry that follows the leap second, which is right only if that entry is at 
 `LOF.transformFromInertial` treats a zero acceleration as unknown and then uses the angular velocity of the position for
 every type. On an orbit with e = 0.3 at 1.2 rad of true anomaly, TNW and VNC get 8.940e-4 rad/s, while two rotations 0.1 s
 apart, and the version with acceleration, give 7.581e-4. For ENU the component along the vertical is 0 instead of
-1.327e-3 rad/s. QSW is right. Rotations are not affected, velocities in the local frame are.
+1.327e-3 rad/s. QSW is right. Rotations are not affected, velocities in the local frame are. F230 has another frame with this rate.
 
 **F39. `getPZ9011` ignores its arguments after the first call.**
 `getPZ9011(IERS_1996, false)` called after `getPZ9011(IERS_2010, true)` returns the same object, whose parent is ITRF-2008
@@ -872,11 +876,8 @@ and three parameters of one force there are 9, with the mass as in orbit determi
 On a low orbit with `HarrisPriester`, the derivative of x after 6000 s by the first x is 14.14321999 with one or two drag coefficients of a `TimeSpanDragForce` selected and 14.14322668 with three; in a 7x7 matrix it changes from one to two.
 The port copies this.
 
-**F227. Asking for matrices can change the orbit.** When matrices are computed, `NumericalPropagator` joins all parameters with the same name, also those that are not selected, and gives them one value. Two forces of the same kind, such as sunlight on a body
-with a reflection coefficient of 1.9 and on a sail with 1.1, then both get the first coefficient. With areas of 10 and 100 m2 the position after a day is 8.6 m from that of the same propagator without matrices, though no parameter is selected. The port does not copy this: each force keeps its own values, and the comparisons leave out forces whose parameters have the same name and different values.
-
 **F228. `GeographicZoneDetector` cannot be made for some regions that reach over more than half of the Earth.** Its constructor asks Hipparchus for the smallest cap around the region
-(`SphericalPolygonsSet.getEnclosingCap`), which ends in a `NullPointerException` in `RegionFactory.recurseComplement`. The union of a pentagon of 40° around 10° N 0° E with one of 30° around 30° S
+(`SphericalPolygonsSet.getEnclosingCap`), which ends in a `NullPointerException` in `RegionFactory.recurseComplement` (as in F239 and F256). The union of a pentagon of 40° around 10° N 0° E with one of 30° around 30° S
 works if the second is at 60°, 90° or 150° E, and fails at 120° and 180° E. Of 477 such pairs of regular polygons that reach over more than 180°, 146 fail; of 1,323 others none.
 
 **F196. `Unit.parse` misreads numbers without a message.** A point is a multiplication sign, so `2.5m` is 10 m, and `10.5 km` is 50 km. Whole numbers of more than 31 bits
@@ -905,7 +906,8 @@ table has been cleared, and for all files made without block mode (`compress -C`
 codes of 10 to 15 bits, and without block mode it takes the first new code for 257, not 256. The default, 16 bits in block mode, is read correctly.
 
 **F201. The stream of `UnixCompressFilter` can seem to end too early.** `read()` without arguments gives bytes from 128 as negative numbers: 233 is -23, and 255 is
--1, which means the end of the stream. `java.util.zip` reads that way, so a `.gz.Z` file fails with "returned value out of range -1..255".
+-1, which means the end of the stream. Who takes any negative number for the end already stops at the first of these bytes. `java.util.zip` reads that way, so `GzipFilter` fails for a `.gz.Z` file with an `IOException`, "returned value out of range -1..255".
+Reading strictly, the port reads such files correctly; reading like Orekit, it fails too.
 
 **F202. Leap seconds can be lost.** `UTCTAIHistoryFilesLoader` skips lines that it does not recognize. With `37 s` instead of `37s` in the last line of
 `UTC-TAI.history`, TAI-UTC in 2024 is 36 s, without a message. `AGILeapSecondFilesLoader` does the same. Both also read some damaged lines:
@@ -947,6 +949,9 @@ A file that ends within a model is never finished: it was still being read after
 
 **F388. Clock offsets are lost in Hatanaka files of version 1 after an event record.** `HatanakaCompressFilter` fills the line of an epoch up to the column of the clock offset, but counts from the start of the event record before it. The offset then comes too early in the line, and
 `RinexObservationParser` gives 0 for it. The file need not be damaged.
+
+**F394. After a new state, a propagator reports the old additional data as its initial ones.** Data that no provider computes are copied from the initial state when a propagation starts (`AbstractPropagator.initializeAdditionalData`), and
+`getInitialState` writes that copy over what the state has. After a propagation from a state with n = 1 and `resetInitialState` with n = 2, `getInitialState()` gives n = 1 until the next propagation, which has n = 2. The port copies this.
 
 ## Small or internal
 
@@ -1072,7 +1077,7 @@ summary record that names itself as the next one without end. Both changes to `s
 
 
 **F95. After a rejected step, `BatchLSEstimator` keeps parts of the orbit that was rejected.** The Levenberg-Marquardt optimizer may end just after it tried a point and found it worse than the one before.
-Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there.
+Then the drivers of the measurements (biases) and `getLastEstimations` are those of the rejected point, and as `AbstractBatchLSModel` has a single matrix for all evaluations, `getPhysicalCovariances` uses the derivatives there. F288 has the same cause.
 The last steps are small, so the effect is too: in one fit the bias is 7.22400767e-4 in the optimum and 7.22400816e-4 by its driver. The port gives the biases and estimates of the optimum, but the covariance of Orekit.
 
 **F96. The unscented Kalman filter leaves out good measurements as outliers.** `UnscentedKalmanModel.getInnovation` takes the predicted state from the
@@ -1154,7 +1159,7 @@ One position or two at the same date change nothing; a position and two at a lat
 deviation of 1e-8, 50 perfect positions do not change ex at all. With 2e-8 they correct it by 9.95e-9, and the extended filter corrects it in both cases. The port copies this.
 
 **F216. Filters over mean elements cannot find parameters of measurements.** With a perfect orbit and 50 ranges that have a bias of 50 m, the unscented one ends with "inconsistent dimensions: 6 != 7". The extended one says that the bias
-is -629 m and changes the semi-major axis by 535 m: after each step `updateParameters` adds the whole correction to the bias again. The port has no such parameters there.
+is -629 m and changes the semi-major axis by 535 m: after each step `updateParameters` adds the whole correction to the bias again. F284 and F283 are the same for parameters of forces. The port has no such parameters there.
 
 **F217. Filters over mean elements can apply the last correction twice.** They add it to the orbit after each step of the propagator, and only a measurement sets the orbit back to that without corrections. The last step should end just after
 the last measurement, but by rounding another, tiny one may follow. After a perfect position, one that is 100 m off changes the semi-major axis by 47.204 m if it comes 63.134945819 s later, but by 23.605 m if it comes one second after that.
@@ -1168,12 +1173,12 @@ is -42,169,259 m in the filter, and -42,169,313 m by finite differences. The por
 but `createSlot` for fields only from the date of the state on. So within a step, `DSSTZonal` still uses those of the step before (`DSSTTesseral` and `DSSTThirdBody` have the same code). In the middle of a step of a day, the term of hx by J2 is 1.04e-5 for plain numbers,
 -7.58e-6 for those of a field, and 1.40e-6 with coefficients made for that date. The extended filter over mean elements thus takes derivatives of other terms than it uses. The port copies this.
 
-**F283. The extended filter over mean elements adds corrections of force parameters again after each step.** `SemiAnalyticalKalmanModel.updateParameters` adds the whole correction to the parameters after each step of the propagator.
+**F283. The extended filter over mean elements adds corrections of force parameters again after each step.** `SemiAnalyticalKalmanModel.updateParameters` adds the whole correction to the parameters after each step of the propagator (for a bias in F216).
 The orbit is set back by the next measurement, the parameters are not, though their correction counts from the first guess. If the attraction of the Earth is 1e-6 too large, 50 perfect positions in 12 hours leave an error of 4.29e-11 with one step,
 of -7.87e-7 with steps of three hours, and of 1.13e-6 with steps of one hour. The port copies this.
 
 **F284. The unscented filter over mean elements cannot find parameters of forces.** `SemiAnalyticalUnscentedKalmanModel.computeOsculatingElements` adds six elements and a correction that also has the parameters, and ends with
-"inconsistent dimensions: 6 != 7" at the first measurement. The port stops there too.
+"inconsistent dimensions: 6 != 7" at the first measurement (for a bias in F216). The port stops there too.
 
 **F285. The extended filter over mean elements goes astray if a parameter changes the short-period terms.** Its measurement matrix has the derivatives of these terms with respect to the parameters (B4), but `computeOsculatingElements` leaves out what
 the correction of the parameters does to them. So the filter corrects the same difference again and again. With a perfect orbit, a perfect reflection coefficient of 1.5 and 50 perfect positions with a standard deviation of 1 m, all within one step, it finds a
@@ -1328,7 +1333,7 @@ initializes the handler again. After an impulse, `RecallLastOccurrence` on a `Bo
 100 s before; on a plain detector it keeps the event.
 
 **F77. A propagation does not end if a filtered detector is not a number at the start.** `EventSlopeFilter` returns 0 for a function that
-is NaN, and `EventState.reinitializeBegin` moves the start by half the threshold until the function is not 0. A `FieldOfViewDetector`
+is NaN, and `EventState.reinitializeBegin` moves the start by half the threshold until the function is not 0 (as in F272). A `FieldOfViewDetector`
 whose target has a larger radius than its distance is NaN: alone, the propagation ends without an event; in an `EventSlopeFilter` it is
 still running after 5 s.
 
@@ -1353,7 +1358,11 @@ is taken from the orbit, and a `CartesianOrbit` has none.
 interpolator. With 10 covariances, 3 points for covariances and 2 for orbits, `StateCovarianceKeplerianHermiteInterpolator` throws "not enough data (sample size = 2)".
 
 **F183. A generated ephemeris may never answer.** After an impulse at the end date of a numerical propagation, `propagate` on the generated ephemeris does not return
-for a date half a second after the end (stopped waiting after 5 s). It returns for the end date itself and for a date before, and for all three dates if the impulse comes 300 s earlier.
+for a date half a second after the end (stopped waiting after 5 s), though `IntegratedEphemeris` allows dates up to 1 s outside. It returns for the end date itself and for a date before, and for all three dates if the impulse comes 300 s earlier.
+The last step of the integration is then not longer than the rounding of its time, here without any length. A date detector that resets something 1e-13 s before the end of 1,000 s does the same, one 1e-9 s before the end does not. Such a step
+gives the state at the end for all dates after it, and the loop in `AbstractAnalyticalPropagator.propagate` goes on waiting for the target. For the same reason, an event exactly at the end of such an ephemeris is never told: `EventState` looks for the sign of the
+event function just after it, but gets the state of the end again, where the function is still 0. For dates after the end, the stored orbits of the port answer with the state at the end, and its common interface for all propagators (`src/propagator`) gives an error.
+The port copies that the event is not told.
 
 **F184. `Ephemeris` accepts states in any order but reports wrong dates.** With states at 120, 0, 180 and 60 s, `getMinDate` gives 120 s and `getMaxDate` 60 s, although
 the state at 150 s is found.
@@ -1384,6 +1393,8 @@ the factor and the base `1` of a number are put next to each other. `1000m` is w
 **F277. In ICGEM 2.0 gravity files, a term that ends with its interval but begins later spoils the interval that follows.** C20 is -4.8e-4 from 2000 to 2005 and -4.9e-4 from 2005 to 2010. With a trend
 of 0 from 2003 to 2005 at the end of the file, C20 in 2006 is -4.8e-4. With the same line right after the first value, the second value is refused as a duplicate. When `ICGEMFormatReader.getActive` splits
 an interval, it calls `addValidAfter` with the end of the term, which is the start of the next interval here, and so puts a copy of the first one there. This is another error than F9.
+The line of another coefficient does the same: C20 is 1e-6 from 1981 to 2003 and 2e-6 from 2003 to 2013. After a line that gives C30 from 1990 to 2003, C20 in 2008 is 1e-6, without a message; if the line of C30 comes first, it is 2e-6.
+If C20 is only given from 1981 to 2003, the line of C30 gives C20 and C30 values for all dates after 2003, where the file has none.
 
 **F278. Four measurements with two `EarthBasedStation`s fail if both look for the prime meridian or the pole.** The six drivers of `EstimatedEarthFrameProvider` have the same names for all stations. For `BistaticRange`,
 `BistaticRangeRate`, `TDOA` and `FDOA`, each station counts the selected ones again, so the number of the variable is larger than the number of variables: `estimate` ends in an `ArrayIndexOutOfBoundsException`. `TurnAroundRange` works. In orbit
@@ -1468,10 +1479,10 @@ are brought together, as by `BatchLSEstimator.addMeasurement`, one delegating dr
 
 **F316. The derivatives of a `MultiplexedMeasurement` are taken at the date of its last part.** The signals of its parts were at a satellite at different dates, but `getStates` only has one state for each satellite, that of the last part that has to do with it, and the
 estimators take the derivatives by the first orbit and by parameters there for all parts. A position with a range after it in the same measurement gets the derivatives of the date when the signal of the range was sent: 3.953821 s instead of 3.953856 s for y by the speed
-along y 2700 s before. The port copies this.
+along y 2700 s before. F317 has the same cause. The port copies this.
 
 **F317. `BatchLSEstimator` compares a position in a `MultiplexedMeasurement` with the orbit at another date.** From the second evaluation on, `AbstractBatchLSModel` gives a measurement the states at the date when the signal was at its first satellite, by the
-state that the last evaluation returned. A position on its own returns the state that it got, so nothing changes. But together with a range after it, the state is that of the range, and the position is then compared with where the satellite was when the signal was
+state that the last evaluation returned. A position on its own returns the state that it got, so nothing changes. But together with a range after it, the state is that of the range, as in F316, and the position is then compared with where the satellite was when the signal was
 sent. Ten times the positions of two satellites and the range between them, all without errors, give an orbit that is 239 m off and residuals of 19 standard deviations if the range comes last; with the range first the orbit is right. The Kalman filters always take the states at the date of the measurement. The port copies this.
 
 **F318. A Kalman filter for several satellites cannot be made if one of them knows a parameter that another one looks for.** For the columns of each satellite, `AbstractKalmanEstimationCommon` looks up the names of all its propagation parameters, whether
@@ -1537,7 +1548,7 @@ elements for the rest of the propagation, however long it is. A geostationary sa
 
 **F343. An impulse that ends a resonance with the Earth's rotation stops DSST with osculating elements.** With `DSSTTesseral` and a propagation of type OSCULATING, a geostationary satellite whose velocity an `ImpulseManeuver` changes by
 50 m/s ends in an `OrekitException` "sample for interpolation is empty" (degree and order 4). With 0 m/s it goes on, and so does the propagation of type MEAN with 50 m/s. The short-period terms from before the event (F342) hold the same
-list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients.
+list of harmonics as the force model, and the conversion of the new state to mean elements fills that list again for the new orbit; the harmonics that were resonant before have no coefficients. F405 has the same cause.
 
 **F364. `Laas2015.compute` swaps the lower and upper limits when they are closer than `absoluteAccuracy`.** Both the plain and the `Field` version then pass the upper bound as `lowerLimit` and the lower bound as `upperLimit`.
 With `absoluteAccuracy = 1e-3` on `(50, 0, 100, 200, 10)`, both give `lowerLimit = 2.203491e-3` and `upperLimit = 2.200736e-3`; with the default accuracy the limits are in the right order. The port copies this.
@@ -1591,53 +1602,80 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 
 **F382. Days of EOP C04 without the title of the file have no version of the ITRF.** `EOPHistory.getITRFVersion` is then `null`, which ends in a `NullPointerException` where it is used.
 
-**F385. Space weather without the line `BEGIN MONTHLY_FIT` can be read but not used.** `CssiSpaceWeatherData` takes the end of the daily values from this line, and ends in a `NullPointerException` when it is asked for an average.
-
-**F386. `read()` of the stream from `UnixCompressFilter` gives negative numbers** for bytes above 127, as if the file ended there. Who reads single bytes from it fails, such as `GzipFilter`: a file `x.gz.Z` ends in an `IOException`.
+**F385. Space weather without the line `BEGIN MONTHLY_FIT` can be read but not used.** `CssiSpaceWeatherData` takes the end of the daily values from this line, and ends in a `NullPointerException` when it is asked for an average. The place of the same line causes F11.
 
 **F387. A second `DATA_STOP` in a TDM makes a segment without metadata.** The metadata and the observations of this segment are `null`.
 
-**F389. Small files can use up all memory.** `ViennaModelCoefficientsLoader` never ends the list of latitudes or longitudes if their step is 0, and `EGMFormatReader` makes room without end for a coefficient whose order is above its degree. Files of 92 and 34 bytes end in an
+**F389. Small files can use up all memory.** `ViennaModelCoefficientsLoader` never ends the list of latitudes or longitudes if their step is 0, and `EGMFormatReader` makes room without end for a coefficient whose order is above its degree (as in F337). Files of 92 and 34 bytes end in an
 `OutOfMemoryError`.
 
-**F390. The ephemeris of DSST can have wrong short-period terms for the whole last step.** If the last step ends a rounding error behind the wanted date, the integrator goes back by that much in one more step. `createSlot` takes the
-direction of a step for that of the propagation: for a step backwards at the end of a propagation forwards it calls `addValidBefore`, which puts the terms of this tiny step in the place of those of the step before it (and `addValidAfter` the other way round).
-All states that the generated ephemeris gives inside that long step then have the terms of its end. For a geostationary satellite with the Moon, osculating elements and a last step of 3 days followed by one of -5.8e-11 s, the ephemeris is 1.1 km from where the
-propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates.
+**F393. A handler of fixed steps gets the end as a step forward but not backward.** With steps of 100 s, `OrekitStepNormalizer` gives the states at 0, 100 and 200 s for a propagation over 200 s, and those at 0 and -100 s for one over -200 s;
+the last one is seen by `finish` alone. The comparison of dates is turned round with the direction, and so is the case that they are equal. The port copies this.
+
+**F395. After a propagation that failed, new step handlers are started at once.** `StepHandlerMultiplexer` forgets the state of a propagation in `finish`, which is not called after an exception. A handler that is added later, when nothing
+propagates, gets an `init` with the start and the target of the failed propagation, and another one when the next one starts. In the port handlers belong to one propagation, so that there is nothing to forget; `Handlers` that saw a
+failure behave as in Orekit until they are used again.
+
+**F397. The ephemeris of an ephemeris has no rate of the mass.** `getEphemerisGenerator` of an analytical propagator makes its states from an orbit and a mass. For the `IntegratedEphemeris` of a satellite whose engine burns 0.01 kg/s, the
+states have this rate, and those of the ephemeris made from it have 0. The port copies this.
+
+**F398. An `Ephemeris` with its own attitudes refuses detectors.** An `Ephemeris` made with `null` as its attitude provider gives the attitudes of its states, as its documentation says. With an event detector, `propagate` throws an `UnsupportedOperationException`,
+since the list of detectors is then `Collections.emptyList()`, to which nothing can be added. The port watches such an orbit like others.
+
+**F399. A circular GLONASS almanac has no velocity at its own date.** For an eccentricity of 0 the initial state of `GLONASSAnalyticalPropagator` has a position but NaN for velocity and acceleration, since the derivative of a square root is taken at 0;
+one second later all numbers are fine. The port copies this, but refuses to let detectors look at such a state.
+
+**F400. The ephemeris of a propagation takes numbers from a later initial state.** `getGeneratedEphemeris` of a propagator that integrates builds the ephemeris anew each time, with the additional data of the initial state of that moment.
+After a propagation from a state with a = 1, and then a new initial state with a = 2 and b = 3, the ephemeris of the first propagation gives a = 1 when it was asked for before the new state, and b = 3 as well when it is asked for after it.
+The same holds for the attitude law and the providers of additional data. The port copies this.
+
+**F401. A propagator takes only one `AbstractStateModifier`.** Its name is the empty string and `addAdditionalDataProvider` refuses a name that is there already, so the second one fails with "name "" is already used for an additional
+state", unless it overrides `getName`. The port copies this.
+
+**F402. A navigation satellite gets a change of its mass twice.** `GNSSPropagator.getMass` returns the mass of `getInitialState()`, which an `AbstractStateModifier` has changed already. With one that takes 0.9 of the mass, a satellite of
+1000 kg has 900 kg in its initial state and 810 kg after a propagation; all other propagators give 900 kg. The port copies this.
+
+**F403. The initial state of an `Ephemeris` lacks the additional data of its providers.** `Ephemeris.getInitialState` does not call `updateAdditionalData`, as all other propagators do. With a provider of "a", `propagate` to the first date gives a
+state with "a" and `getInitialState` one without it. The port copies this.
+
+**F405. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
+degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
+later propagations do not change an ephemeris of the port.
+
 ## Sets of data
 
-The port copies NEW-2, NEW-4, NEW-5 and NEW-9 (NEW-4 and NEW-9 only where it reads like Orekit), has no filter that never ends (NEW-1) and never a part of a path (NEW-3), gives bytes as they are (NEW-6), gives the places that
-Orekit refuses in NEW-7, and none where it gives wrong ones in NEW-8. In NEW-10 it gives the first value, and the second only at the last piece of a file.
+The port copies F433, F435, F436 and F440 (F435 and F440 only where it reads like Orekit), has no filter that never ends (F432) and never a part of a path (F434), gives bytes as they are (F437), gives the places that
+Orekit refuses in F438, and none where it gives wrong ones in F439. In F441 it gives the first value, and the second only at the last piece of a file.
 
-**NEW-1. A `TruncatingFilter` that is used with other filters never ends.** `FiltersManager.applyRelevantFilters` applies the filters again until none of them is for the file any more, but `TruncatingFilter` is for every file, also for the
+**F432. A `TruncatingFilter` that is used with other filters never ends.** `FiltersManager.applyRelevantFilters` applies the filters again until none of them is for the file any more, but `TruncatingFilter` is for every file, also for the
 one that it has just made. The loading of any file then goes on until there is no memory left. The filter can only be applied by hand.
 
-**NEW-2. Which gravity field is used depends on what was asked for before.** `LazyLoadedGravityFields` keeps the last file of each reader and uses it as long as its degree and order are large enough. With two files, of degree 2 and 4, the same question for
+**F433. Which gravity field is used depends on what was asked for before.** `LazyLoadedGravityFields` keeps the last file of each reader and uses it as long as its degree and order are large enough. With two files, of degree 2 and 4, the same question for
 degree 2 is answered from the first one, but from the second one after a question for degree 4: with C20 = 0.001 in one and 0.002 in the other, the same call gives both.
 
-**NEW-3. A wrong name in `orekit.data.path` is only told once.** `DataProvidersManager.addDefaultProviders` adds the folders one by one and throws an exception at the first that does not exist. The ones before it stay, and since
+**F434. A wrong name in `orekit.data.path` is only told once.** `DataProvidersManager.addDefaultProviders` adds the folders one by one and throws an exception at the first that does not exist. The ones before it stay, and since
 there are providers now, the next question for data is answered from them without a message, and the folders after the wrong one are never searched.
 
-**NEW-4. After an error in the file with the amplitudes, a set of data never finds ocean tides again.** `getOceanTidesWaves` adds its first reader before it loads the amplitudes for the second one. If that ends in an exception, there is one reader, so
+**F435. After an error in the file with the amplitudes, a set of data never finds ocean tides again.** `getOceanTidesWaves` adds its first reader before it loads the amplitudes for the second one. If that ends in an exception, there is one reader, so
 the second one is never made: models with heights such as `fes2004.dat` are "no ocean tide data loaded" also when the file has been put right.
 
-**NEW-5. The permanent tide of an EGM file depends on the folder in which it is.** `EGMFormatReader` looks for "zerotide", "tidefree" and "2008" in the whole path. The file of EGM96, which is free of tides, has the system `ZERO_TIDE` in a folder with the name
+**F436. The permanent tide of an EGM file depends on the folder in which it is.** `EGMFormatReader` looks for "zerotide", "tidefree" and "2008" in the whole path. The file of EGM96, which is free of tides, has the system `ZERO_TIDE` in a folder with the name
 `zerotide-models`, and also in one like `data-2008`.
 
-**NEW-6. Bytes of a `DataSource` made of text are negative.** The `read()` of the stream that `ReaderBasedOpener.openStreamOnce` gives returns the byte with its sign, so -61 for the first byte of "é", where an `InputStream` has to return 0 to 255. The only negative number that a
+**F437. Bytes of a `DataSource` made of text are negative.** The `read()` of the stream that `ReaderBasedOpener.openStreamOnce` gives returns the byte with its sign, so -61 for the first byte of "é", where an `InputStream` has to return 0 to 255. The only negative number that a
 stream may return is -1, for the end. No reader for text of Orekit meets this with letters of ASCII.
 
-**NEW-7. A date near the end of an ephemeris file is refused after one in a later file.** If a date is after the last piece that is in memory, `JPLEphemeridesLoader` cannot find one after it and gives the last one that it has, but only that of the latest part of its memory. With the files
+**F438. A date near the end of an ephemeris file is refused after one in a later file.** If a date is after the last piece that is in memory, `JPLEphemeridesLoader` cannot find one after it and gives the last one that it has, but only that of the latest part of its memory. With the files
 of the tests, the Moon has a place on 30 September 1969, but it is a `TimeStampedCacheException` ("unable to generate new data") if it was asked for in the year 2003 before.
 
-**NEW-8. Between two ephemeris files that do not touch, the Moon is far outside the solar system.** In a gap of less than 100 days between files, dates near the first file are refused, but in the middle, where both are read, `PosVelChebyshev` goes on with the last piece before the gap
+**F439. Between two ephemeris files that do not touch, the Moon is far outside the solar system.** In a gap of less than 100 days between files, dates near the first file are refused, but in the middle, where both are read, `PosVelChebyshev` goes on with the last piece before the gap
 without a check of its span. 31.5 days after the end of `unxp0001.405`, the Moon is at a distance of 41,259,019,946 km, which is 1.7 light days.
 
-**NEW-9. A damaged line in a gravity file of the GRGS, or a date that does not exist in others, keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
+**F440. A damaged line in a gravity file of the GRGS, or a date that does not exist in others, keeps the other files of a folder from being read.** `GRGSFormatReader` throws an `OrekitParseException`, which is a `ParseException`, where all other readers throw an `OrekitException`. `DirectoryCrawler` goes on with the next file only after the latter.
 With a broken `grim_a` beside a good `grim_b` there is no gravity field; with files in the SHM format there is one.
 In the ICGEM and SHM formats and in files with space weather of CSSI the same happens with a date that does not exist, such as 20051301: `DateComponents` throws an `OrekitIllegalArgumentException`, which is no `OrekitException`. With the date 2005xx01 in the first file, the good one is read.
 
-**NEW-10. The last digit of a place depends on the dates asked for before.** The cache of `JPLEphemeridesLoader` looks for two pieces of an ephemeris from a date on, so that at exactly the start of the last piece that is in memory it takes the one before that, at its end. Which one is the last depends on the first
+**F441. The last digit of a place depends on the dates asked for before.** The cache of `JPLEphemeridesLoader` looks for two pieces of an ephemeris from a date on, so that at exactly the start of the last piece that is in memory it takes the one before that, at its end. Which one is the last depends on the first
 date. Mars has x = 8.040851202056657E10 m on 23 April 2003 at 0 h TDB, where a record of DE440 begins, but 8.040851202056656E10 m if it was asked for on 1 April before.
 
 ## The Earth's surroundings with derivatives
@@ -1649,6 +1687,92 @@ elevation, the altitude and the date. The other mapping functions have them.
 
 **F392. `ViennaThree` may use the Legendre functions of another latitude.** The version for numbers with derivatives keeps those of the last latitude, and takes them again if the next one is `equals` to it. For `Gradient` and others, this allows derivatives that
 differ in the last digit, so the derivatives of the factors may depend on what was asked before, by about as much.
+
+F406 to F408 are about clocks whose terms are parameters: the port copies them all.
+
+**F406. The offset of a `ConstantClockModel` can be selected, but has no derivatives.** Its `toGradient` does not look at the indices that it gets, and returns a model with a constant. For an offset of 1 ms that is selected, the derivative of the bias by it is 0
+instead of 1. An orbit determination that looks for it gets a column of zeros, so a batch estimator ends with a singular problem, and an unscented filter, which has no derivatives, finds it. All such models name it `a0`, so those of all stations and satellites
+become one parameter in a `ParameterDriversList`.
+
+**F407. A `PolynomialClockModel` with one term and no reference date works only without derivatives.** A model made from a single `ParameterDriver` that has no reference date gives that term in `getOffset`, whose comment says that a missing date is accepted there. `toGradient` works too, but `getOffset`
+of the field model that it returns ends in a `NullPointerException`. The constructor that takes numbers avoids this with an arbitrary date.
+
+**F408. The ionospheric correction of a one-way range has derivatives only if the clock of the sender has a parameter named like a bias.** `OneWayGNSSRangeModifierUtil.modify` asks for `getClockModel().getBiasDriver()` without checking what the clock is. That
+looks for a parameter whose name contains `-clock-bias`, and throws if there is none, as for constant and sampled clocks, or more than one, as for sums, though its comment promises null. So a `OneWayGNSSRange` with an `OneWayGNSSRangeIonosphericDelayModifier`
+cannot be used in an orbit determination with such a clock, even if nothing of the clock is to be found. The derivative by the bias that it adds is always 0, as the delay does not depend on it.
+
+**F409. A Lambert transfer back in time ignores the number of turns.** `LambertSolver.solve(posigrade, nRevs, conditions)` hands a transfer whose end lies before its start to the version of `solve` without a number of turns. The caller gets the solutions for all
+numbers of turns, and too large a number, which is an error forward in time, is none backward.
+
+**F410. An impulse for a mean semi-major axis cannot use the least-squares converter.** `MeanSmaChangeImpulseProvider` takes any `OsculatingToMeanConverter` and always converts an orbit with derivatives, which `LeastSquaresConverter` answers with an
+`UnsupportedOperationException` without a message. The provider can be built with it, and fails at the first impulse. With `FixedPointConverter` the same impulse is found.
+
+**F411. The three fixed-step builders for shooting reject absolute coordinates in a turning frame.**
+`AbstractIntegratorBuilder.buildIntegrator(AbsolutePVCoordinates)` constructs a `CartesianOrbit` with an arbitrary
+gravitational coefficient of 1 in the given frame. Its constructor throws `NON_PSEUDO_INERTIAL_FRAME` before
+the propagator can use the inertial forces. This happens for midpoint, classical Runge-Kutta and Luther.
+The two Dormand-Prince builders take tolerances from the absolute coordinates and accept the same input.
+Run `tools/java.sh UpstreamFindings shootingBuilders` for the five builders in the same non-inertial frame.
+
+**F412. A state with derivatives takes an attitude of another date and frame.** The constructor of `FieldSpacecraftState` with an orbit, an attitude, a mass and additional data does not compare the dates and frames of orbit and attitude. Its other constructors and all those of
+`SpacecraftState` do and throw an exception. An attitude in EME2000 one hour after an orbit in GCRF goes through without a message, and fails later in `toSpacecraftState`. The port lets a state be put together from its fields without a check, and has `FieldState::new` and
+`checked` with it.
+
+**F413. The mass rate is lost where the derivatives are left out.** `FieldSpacecraftState.toSpacecraftState` hands on the mass but not the mass rate, which is 0 afterwards. The way back, from a `SpacecraftState`, keeps it. A satellite of 1000 kg that loses 0.5 kg/s has 950 kg
+after `shiftedBy(100)`, and still 1000 kg if its derivatives were left out before. The port copies it.
+
+**F414. Two-body motion counts the derivatives of its first date twice.** `FieldKeplerianPropagator.propagateOrbit` takes the date of the orbit without its derivatives and shifts the orbit by the time since then. The result has a date with the sum of the
+derivatives of both, and its position lacks the part that comes from the first date. For an orbit whose date is a variable, the state 60 s after that date without derivatives has a date with derivative 1 where 0 was asked for, and a position whose derivative by
+the first date is 0 instead of minus the velocity. The port copies it.
+
+**F415. It then never arrives.** `FieldAbstractAnalyticalPropagator.propagate` goes on until the date of the state `equals` the target, which also compares derivatives. After F414 the two never agree, so the loop makes steps without length for ever, without a message. The port gives
+`Error::Endless` after the first of them. For the same reason an event at such a date ends in an `OrekitInternalError`, since `FieldEventState`
+does not find the date it was looking for; the port gives `Error::Event`. Going back from a date with derivatives, two events at one date keep the
+search itself from ending: each of them finds the date with other derivatives than before and counts as a new one that comes first. The port gives `Error::Event` after 100,000 turns.
+
+**F416. A copy of a date detector can change direction.** The first date of a `DateDetector` counts as increasing, and those before and after it alternate. The copy that `withHandler`, `withMaxCheck` and the like give gets the
+same dates in order of time, so that the earliest one is its first. With dates 100 s and then 50 s ahead, g is 50 s and that of a copy -50 s: every event of the copy goes the other way. The same holds for `FieldDateDetector`.
+The port has no such copies.
+
+**F417. The numerical propagator loses the derivatives of the attraction.** `FieldNumericalPropagator.setMu` adds `new NewtonianAttraction(mu.getReal())`, also when it takes mu from the initial orbit. The motion then has no derivative by mu,
+and the orbits that come out have a mu without one. After 60 s the derivative of x by mu is 0 instead of -3.7e-11 1/(m²/s²)·m, which `FieldKeplerianPropagator` gives. The port copies it.
+
+**F418. An event cannot reset the state if a provider has several derivatives.** `FieldAbstractIntegratedPropagator` makes room for as many numbers as there are derivative providers when a handler answers `RESET_STATE`, instead of for as many as these have in all. With one provider of
+two derivatives it ends in an `ArrayIndexOutOfBoundsException`. The port gives `Error::Length`.
+
+**F419. Detectors in a numerical propagation see states without their additional data.** Unless its event function says that it depends on more than the main variables, a detector is asked with a state that has only orbit, mass and attitude, and the attitude has no rate. A detector whose g uses additional
+data gets an exception, and one that uses the spin gets 0, both without a hint. The propagator without derivatives does the same. The port copies it for all measures but those that say what they need.
+
+**F420. An ephemeris with derivatives keeps its attitude law.** `FieldIntegratedEphemeris.setAttitudeProvider` has no effect on the states, since these take the attitude from the state mapper; `IntegratedEphemeris` passes the new law on to the mapper. The port copies it.
+
+**F421. `setIgnoreCentralAttraction(true)` does not take the attraction away.** If the constructor or an initial state has already added the attraction of the central body to the forces, it stays there and goes on to act; without an initial state before it, the added attraction is NaN and so is all that follows. The
+propagator without derivatives does the same. In the port the central body no longer attracts.
+
+**F422. Without a central body a state must have an orbit.** `FieldNumericalPropagator.resetInitialState` calls `state.getOrbit()` if no attraction is among the forces, which throws an exception for position and velocity in any frame. `NumericalPropagator` accepts them. The port copies it.
+
+**F423. An ephemeris asked for after another equation was added holds null.** The generator of `FieldAbstractIntegratedPropagator` takes the names and dimensions of the equations that the propagator has when `getGeneratedEphemeris` is called, but the numbers of the propagation before. If that had fewer of them, `FieldIntegratedEphemeris.updateAdditionalData` copies with `Arrays.copyOfRange`, which fills up with null: the states of the ephemeris have the new name, and null as its values. The port refuses to make this ephemeris.
+
+**F424. After a failure attitudes have no spin until the next derivatives are computed.** `FieldAbstractIntegratedPropagator` gives its mapper the attitude law without rates while it makes the state for the derivatives, or for a detector that needs only the main variables, and the full law afterwards, but not in a `finally` block. If the state cannot be made, for example because the attitude law throws an exception, the law without rates stays. The next propagation tells the forces and equations a start without spin, and the ephemeris of the failed propagation has no spin at any date. `setAttitudeProvider` ends it. `AbstractIntegratedPropagator` is written the same way. The port copies it for numbers with derivatives.
+
+**F425. The ephemeris of a propagation gets the dates of the next one if that fails at once.** `getGeneratedEphemeris` takes the steps from the last propagation that got as far as its first state, but the date from which their times count, and the frame, from the mapper, which `integrateDynamics` replaces before anything can fail. If the next propagation fails at its start, for example because the attitude law throws an exception there, the ephemeris still has the motion of the one before, but from the end of that one on instead of from its start. The port copies it.
+
+**F426. `FieldTLEPropagator` loses part of the derivatives by B\*.** Part of the drag takes B\* from the parameters of the propagator, whose `ParameterDriver` holds only the value, the rest from the elements. For a satellite with 15.5 revolutions per day and B\* = 0.001 the derivative of x after a day by B\* is 7,174,423 m, while differences of two propagations give 7,175,743 m. The initial state, which is made with the B\* of the elements, has all of them. The port copies it.
+
+**F427. `FieldGnssPropagator` loses all derivatives of the elements that are not Keplerian.** The constructor puts the values of the rates, of the corrections of the mean motion and of the harmonic terms into parameter drivers, and the motion is computed from these. For a GPS orbit whose correction of the mean motion is the variable, the derivative of x after an hour is 0, while differences of two propagations give 4.92e9 m s; `getOrbitalElements` still has the derivative 1. The port copies it.
+
+**F428. `FieldTLEPropagator` keeps SGP4 or SDP4 after a new state.** `selectExtrapolator` chooses the class by the period of the first elements. `resetInitialState`, and an event that resets the state, find new elements with the model that fits the new period, but the propagator then uses them with the model of the old one. A satellite with 15.5 revolutions per day that gets a state with a semi-major axis of 20,000 km is 4,204 m away from this state at the same date; with 7,200 km it is 0.03 mm. The port copies it.
+
+**F429. `FieldDSSTPropagator` with osculating elements cannot go backward from a date at which an event detector is zero.** It stops with an `OrekitException` "sample for interpolation is empty". The integrator then asks the detector half its accuracy after the start, that is before the date of the first state. For a single state, `createSlot` with derivatives makes the short-period terms valid only from its date on (F219), and those of the first step do not exist yet. `DSSTPropagator` makes them valid for all time and goes on. With J2 and a `FieldDateDetector` of the date of the start, a day backward fails and a day forward works. The port copies it.
+
+**F430. Drag and light in DSST keep the number of points of their quadrature from the first orbit that they saw.** `AbstractGaussianContribution` looks for the smallest number of points that is good enough when it computes
+mean rates for the first time (`isDirty`), and uses it as long as the object lives, also when a propagator gets another initial state or when the same object is given to another propagator. The result of a propagation thus
+depends on what was propagated before. With an object that was used for a round orbit first, an orbit with a perigee radius of 6,900 km is after 10 days with sunlight 16 m (eccentricity 0.1), 12 m (0.4) and 497 m (0.7) from where a new
+object has it; with drag it is about 1 mm or less. The port looks for the number of points
+in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs.
+
+**F431. An impulse undoes what an event at the same date has changed, if the propagation goes back.** Additional data that nothing computes are kept in a `TimeSpanMap`. Every event that resets the state of an integrated propagator
+puts the data of its state there, also an impulse, which has not changed them. At a date where another event has just set a number from 1 to 2, the map gives the 1 that holds after that date, and that is then taken for
+the time before it. At the end the number is 2 after a propagation forwards, but 1 after one backwards. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

@@ -9,6 +9,8 @@ use crate::time::{Date, Epoch, Scale, TimeOffset, Utc};
 use std::f64::consts::{PI, TAU};
 
 impl Tle {
+    /// No semi-major axis may be smaller (m).
+    pub(crate) const RADIUS: f64 = 6378135.0;
     /// When Orekit's `FixedPointTleGenerationAlgorithm` stops.
     pub const SEARCH: Search = Search { tolerance: 1.0e-10, limit: 100 };
 
@@ -21,7 +23,7 @@ impl Tle {
     pub(crate) fn from_orbit(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
         let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
         let given = kepler(p, v)?;
-        if a.unwrap_or(given.a) < 6378135.0 { return Err(Rejected::BelowReferenceRadius); }
+        if a.unwrap_or(given.a) < Self::RADIUS { return Err(Rejected::BelowReferenceRadius); }
         let theory = |mean: Keplerian| {
             let (p, v) = Sgp4::new(template.with_elements(&mean, epoch, utc)).at(epoch).map_err(|_| Rejected::TooEccentric)?;
             let r = p.norm();

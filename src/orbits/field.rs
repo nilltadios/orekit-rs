@@ -238,7 +238,7 @@ impl<T: Scalar> FieldOrbit<T> {
 
     pub fn is_elliptical(&self) -> bool { self.semi_major_axis().value() > 0.0 }
 
-    fn semi_major_axis(&self) -> T {
+    pub fn semi_major_axis(&self) -> T {
         if self.variables != Variables::Cartesian { return self.values[0]; }
         let [p, v] = self.cartesian();
         let r = p.norm();

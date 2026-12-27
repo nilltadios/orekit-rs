@@ -32,6 +32,10 @@ public final class StateChangeParity {
     static Frame gcrf, teme, itrf;
     /** Orekit goes on with states that are not numbers where its search for the elements of a navigation satellite fails, and then looks for events for ever: stops that. */
     static boolean strict = false;
+    /** Not in this thread, since the propagator has no events and comes to an end. */
+    static final ThreadLocal<Boolean> CALM = ThreadLocal.withInitial(() -> false);
+    /** In this thread only while a propagation runs, since a new state at the start alone looks for no events. */
+    static final ThreadLocal<Boolean> PATIENT = ThreadLocal.withInitial(() -> false);
 
     enum Model { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, NAVIGATION_EME2000 }
 
@@ -107,9 +111,14 @@ public final class StateChangeParity {
     @SuppressWarnings("unchecked")
     static <O extends GNSSOrbitalElements<O>> AbstractAnalyticalPropagator navigation(GNSSOrbitalElements<?> m, Frame inertial, double mass) {
         return new org.orekit.propagation.analytical.gnss.GNSSPropagator<>((O) m, inertial, itrf, law(inertial), mass) {
+            private boolean flying;
+            @Override public SpacecraftState propagate(AbsoluteDate start, AbsoluteDate end) {
+                flying = true;
+                try { return super.propagate(start, end); } finally { flying = false; }
+            }
             @Override public Orbit propagateOrbit(AbsoluteDate date) {
                 Orbit o = super.propagateOrbit(date);
-                if (strict && Double.isNaN(o.getPVCoordinates().getPosition().getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "no elements for the new state");
+                if (strict && !CALM.get() && (flying || !PATIENT.get()) && Double.isNaN(o.getPVCoordinates().getPosition().getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "no elements for the new state");
                 return o;
             }
         };

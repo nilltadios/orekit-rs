@@ -28,6 +28,9 @@ pub struct Beginning { with_mass: bool, matrix: Vec<f64>, columns: Vec<f64>,
     jacobian: Matrix6 }
 
 impl Beginning {
+    /// The same from the derivatives of the Cartesian state, with nothing for the parameters.
+    pub(super) fn of_cartesian(jacobian: Matrix6, first: &Matrix6, count: usize) -> Self { Self { with_mass: false, matrix: first.as_flattened().to_vec(), columns: vec![0.0; 6 * count], jacobian } }
+
     /// For derivatives of the variables, given those of the variables with respect to Cartesian coordinates, as `setInitialStateTransitionMatrix` and `setInitialColumn`: a
     /// matrix by rows, with a row and a column for the mass if that is wanted, or else the identity; and a column for each of `count` parameters, or else zeros.
     /// `None` if the variables are singular there.
@@ -163,6 +166,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.motion.every_point() }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn shows_end(&self) -> bool { self.shows_end }
 }
@@ -323,7 +327,7 @@ impl Forces<'_> {
 }
 
 /// What was found on the way: times, values and their slopes.
-struct Leg { t: f64, y: Vec<f64>, slope: Vec<f64>, calls: u32, events: Vec<Occurrence>, seen: Vec<(usize, Vec<f64>, Vec<f64>)> }
+struct Leg { t: f64, y: Vec<f64>, slope: Vec<f64>, calls: u32, events: Vec<Occurrence>, changes: Vec<(Occurrence, State)>, seen: Vec<(usize, Vec<f64>, Vec<f64>)> }
 
 /// How many parameters can be followed, with the mass.
 pub(super) const MOST: usize = 65;
@@ -363,8 +367,9 @@ impl Plan {
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
         if whole.motion.lost() { return Err(Failure::Singular); }
-        let Outcome { t, y, slope, calls, events } = outcome?;
-        Ok(Leg { t, y: y[..self.size].to_vec(), slope: slope[..self.size].to_vec(), calls, events, seen })
+        let Outcome { t, y, slope, calls, events, changes } = outcome?;
+        let changes = changes.iter().map(|(e, y)| (*e, *orbit(y))).collect();
+        Ok(Leg { t, y: y[..self.size].to_vec(), slope: slope[..self.size].to_vec(), calls, events, changes, seen })
     }
 
     /// Derivatives of the integrated coordinates by the parameter with number `k`, which must be a date or duration, for the values at a time.
@@ -466,7 +471,7 @@ pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epo
     let derivatives = |t: f64, y: &[f64]| plan.derivatives(variables, forces.mu, given, (t, if t == span { end } else { start.shifted(t) }), forward, y).ok_or(Failure::Singular);
     for (i, y, _) in &leg.seen { output(*i, orbit(y), &derivatives(times[*i], y)?); }
     last(orbit(&leg.y), &derivatives(leg.t, &leg.y)?);
-    Ok(Outcome { t: leg.t, y: *orbit(&leg.y), slope: *orbit(&leg.slope), calls: leg.calls, events: leg.events })
+    Ok(Outcome { t: leg.t, y: *orbit(&leg.y), slope: *orbit(&leg.slope), calls: leg.calls, events: leg.events, changes: leg.changes })
 }
 
 #[cfg(test)]
@@ -484,7 +489,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, start) = (Earth { utc, eop: Eop::EMPTY }, Epoch::J2000);
         let burn = Burn::new(start.shifted(times[0]), times[1] - times[0], 400.0, 300.0, Vector3::new(0.0, 1.0, 0.0), Cost::Norm, Attitude::Fixed(Rotation::IDENTITY));
-        let maneuvers = Maneuvers { burns: vec![burn], impulses: vec![], earth: &earth };
+        let maneuvers = Maneuvers { burns: vec![burn], names: vec![], impulses: vec![], earth: &earth };
         let forces = Forces { mu: 3.986004415e14, maneuvers: Some(&maneuvers), ..Forces::default() };
         let end = start.shifted(6000.0);
         if parameters.is_empty() { return propagate(&forces, Variables::Cartesian, start, &STATE, end, &STEPS, &[], |_, _| {}).map(|o| (o.y, vec![])); }

@@ -1,11 +1,13 @@
 //! Motion without a central body for the C interface.
 use super::bodies::{center, frame, FrameOf};
+use super::control::{corrected, CorrectedRow, Correcting};
 use super::maneuvers::{collect, Maneuver};
 use super::three_body::{status, Constraint};
 use super::tides::TideModels;
 use super::events::{hand_over, EventRow, Grids, Watched, Watcher};
 use super::{forces, Context, Job, Settings, Shared};
 use crate::events::{Search, Watching};
+use crate::math::Vector3;
 use crate::propagation::{propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, Arc, Failure, Forces, Free, Parameter, Patch, Plane, Pull, Shooting, State, Steps, Tangent};
 use crate::time::Epoch;
 use std::slice;
@@ -26,11 +28,11 @@ pub struct FreeOf<'a> { frame: FrameOf, central: f64, stop: Option<&'a Plane>, c
 const _: () = assert!(size_of::<FreeOf>() == 248);
 
 impl FreeOf<'_> {
-    unsafe fn maneuvers(&self) -> &[Maneuver] { if self.maneuver_count == 0 { &[] } else { unsafe { slice::from_raw_parts(self.maneuvers, self.maneuver_count) } } }
+    pub(super) unsafe fn maneuvers(&self) -> &[Maneuver] { if self.maneuver_count == 0 { &[] } else { unsafe { slice::from_raw_parts(self.maneuvers, self.maneuver_count) } } }
 }
 
 /// `None` if the settings have no ephemeris, or for anything unknown or that does not fit together.
-unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, others: Forces<'a>) -> Option<Free<'a>> {
+pub(super) unsafe fn read<'a>(ctx: &'a Context, set: &'a Settings, free: &FreeOf<'a>, others: Forces<'a>) -> Option<Free<'a>> {
     let ephemeris = set.ephemeris?;
     let pulls = unsafe { slice::from_raw_parts(free.pulls, free.count) }.iter().map(|p| {
         let body = || center(p.body);
@@ -125,7 +127,7 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
     let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
     let Some(maneuvers) = collect(ctx, set, 1, unsafe { free.maneuvers() }) else { return -1 };
-    let Some(free) = (unsafe { read(ctx, set, free, Forces { more: more.first(), ..shared.forces(job, maneuvers.first()) }) }) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, shared.with(job, maneuvers.first(), more.first())) }) else { return -1 };
     let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
     // as for satellites with an orbit
     let quick = watcher.filter(|_| Search::quick(&ctx.earth, 100, job.end.since(job.start))).and_then(|_| super::events::grids(true, job.start.min(job.end), job.start.max(job.end)));
@@ -150,6 +152,33 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
     match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(_) => 1 }
 }
 
+/// Corrects the velocity at the start of the job so that it leads to `target`, in the frame of the motion: as `orekit_rs_lambert_correct`, with the settings and errors of `orekit_rs_free_propagate`.
+/// # Safety
+/// As for `orekit_rs_free_propagate`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_free_correct(ctx: &Context, set: &Settings, free: &FreeOf, job: &Job, target: &Vector3, how: &Correcting, watcher: Option<&Watcher>, out: &mut CorrectedRow) -> i32 {
+    let Some(more) = (unsafe { forces::read(ctx, set, 1) }).filter(|all| all.iter().all(|o| o.plain().is_some())) else { return -4 };
+    let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };
+    let Some(maneuvers) = collect(ctx, set, 1, unsafe { free.maneuvers() }) else { return -1 };
+    let Some(free) = (unsafe { read(ctx, set, free, Forces { more: more.first().map(|o| &o.more), ..shared.forces(job, maneuvers.first()) }) }) else { return -1 };
+    let (exact, orbits): (Grids, _) = (None, watcher.map(|w| unsafe { w.others.orbits() }));
+    let watched = match (watcher, &orbits) {
+        (Some(watcher), Some(orbits)) => match unsafe { watcher.read(&ctx.earth, &exact, orbits) } {
+            Some((detectors, scene)) if Watching::new(&scene, None, &detectors).is_ok_and(|mut w| free.allows(&mut w).is_ok()) => Some((detectors, scene)),
+            _ => return -6,
+        },
+        _ => None,
+    };
+    let mut watching = watched.as_ref().and_then(|(detectors, scene)| Watching::new(scene, None, detectors).ok());
+    let [x, y, z, vx, vy, vz, mass] = job.state;
+    let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
+    let result = how.between([job.start, job.end], [Vector3::new(x, y, z), *target], mass).solve_free(&free, Vector3::new(vx, vy, vz), &steps, watching.as_mut());
+    if let Err(Failure::NoDerivatives) = result { return -5; }
+    *out = corrected(result);
+    0
+}
+
 /// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, of which only the ephemeris, the steps and the less
 /// common forces count, motion with manoeuvres and tolerances. `fixed` constraints keep a component as it
 /// is, or the date if the component is -1; the others ask for a value. Returns 0, 1 if the motion could not be followed, 3 if the equations are singular, 4 if there are not enough variables, -1
@@ -166,7 +195,7 @@ pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings:
     if fixed.iter().any(|c| !c.fits(n, -1)) || wanted.iter().any(|c| !c.fits(n, 0)) { return -1; }
     let Some(more) = settings.iter().map(|set| unsafe { forces::read(ctx, set, 1) }).collect::<Option<Vec<_>>>() else { return -4 };
     let Some(maneuvers) = settings.iter().zip(motions).map(|(set, free)| collect(ctx, set, 1, unsafe { free.maneuvers() })).collect::<Option<Vec<_>>>() else { return -1 };
-    let others = maneuvers.iter().zip(&more).map(|(maneuvers, more)| Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() });
+    let others = maneuvers.iter().zip(&more).map(|(maneuvers, more)| Forces { maneuvers: maneuvers.first(), more: more.first().map(|o| &o.more), ..Forces::default() });
     let Some(motions) = settings.iter().zip(motions).zip(others).map(|((set, free), others)| unsafe { read(ctx, set, free, others) }).collect::<Option<Vec<_>>>() else { return -1 };
     let arcs: Vec<Arc> = motions.iter().zip(settings).zip(tolerances).map(|((motion, set), t)| Arc { motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: t[0], relative: t[1] } }).collect();
     let dates: Vec<usize> = fixed.iter().filter(|c| c.component < 0).map(|c| c.patch as usize).collect();

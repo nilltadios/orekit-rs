@@ -46,6 +46,7 @@ pub mod parameters;
 pub mod passes;
 mod pattern;
 pub mod propagation;
+pub mod propagator;
 pub mod random;
 pub mod reading;
 pub mod refraction;

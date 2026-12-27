@@ -63,7 +63,7 @@ impl<'a, T: Scalar> Coefficients<'a, T> {
         const F2: [usize; 9] = [12, 12, 9, 5, 2, 1, 1, 1, 1];
         const M3: [usize; 7] = [7, 8, 6, 3, 2, 1, 1];
         match &self.varying {
-            Some(all) => [spherical(&all.0, all.0[0], T::plus, &F2, sine, cosine, longitudes), spherical(&all.1, all.1[0], T::plus, &M3, sine, cosine, longitudes)],
+            Some(all) => [spherical(&all.0, all.0[0], T::plus_product, &F2, sine, cosine, longitudes), spherical(&all.1, all.1[0], T::plus_product, &M3, sine, cosine, longitudes)],
             None => {
                 let Terms { f2, m3 } = &*self.terms;
                 [spherical(f2, f2[0].into(), T::plus_scaled, &F2, sine, cosine, longitudes), spherical(m3, m3[0].into(), T::plus_scaled, &M3, sine, cosine, longitudes)]

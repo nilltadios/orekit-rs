@@ -1,12 +1,13 @@
 //! Analytical orbit models.
-use super::{dsst::Field, interpolation::Row, Context};
+use super::{dsst::Field, events::Reader, interpolation::Row, scale, Context};
 use crate::analytical::averaged::Theory;
 use crate::analytical::{glonass, intelsat, propagate, spread, BrouwerLyddane, Circular, EcksteinHechler, Rejected, Search, Zonal};
 use crate::attitude::{Motion, State};
 use crate::dsst;
+use crate::ellipsoid::Ellipsoid;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::{Anomaly, Elements, Keplerian};
-use crate::time::{Date, Epoch};
+use crate::time::{Date, Epoch, Scale};
 use std::slice;
 
 /// One orbit: elements with the anomaly or latitude argument last, the central attraction that goes with them, the
@@ -103,6 +104,43 @@ fn seen(s: State, transforms: Option<&[[f64; 7]]>, i: usize) -> [Vector3; 3] {
     [s.position, s.velocity, s.acceleration]
 }
 
+/// An almanac as a list of numbers: what the satellite is like (channel, health and three corrections of clocks), how the time is given, the time, the seconds in the
+/// day and six numbers of the orbit. The time is a day (0) with the number of a scale, where 10 is that of GLONASS, or the date of the node (1). The inner one is missing where
+/// Orekit refuses the time.
+pub(super) fn almanac(ctx: &Context, c: &mut Reader) -> Option<Option<glonass::Almanac>> {
+    let satellite = glonass::Satellite { channel: c.int()? as i32, health: c.int()? as i32, glonass_to_utc: c.double()?, gps_to_glonass: c.double()?, clock: c.double()? };
+    let utc = &ctx.earth.utc;
+    let dut1 = |date| ctx.earth.eop.at(date).ut1_utc;
+    let node = if c.flag()? { Ok(c.date()?) } else {
+        let day = Date::new(c.int()? as i32, c.int()? as i32, c.int()? as i32);
+        let id = c.int()? as i32;
+        Err((day, if id == 10 { Scale::Glonass(utc) } else { scale(ctx, id, &dut1)? }))
+    };
+    let seconds = c.double()?;
+    let mut orbit = [0.0; 6];
+    for x in &mut orbit { *x = c.double()?; }
+    let made = match node {
+        Ok(date) => Some(glonass::Almanac::from_node(date, seconds, orbit, Scale::Glonass(utc), utc)),
+        Err((day, scale)) => day.and_then(|day| glonass::Almanac::in_scale(day, seconds, orbit, scale, utc)),
+    };
+    Some(made.map(|a| a.about(satellite)))
+}
+
+/// What an almanac says, 16 numbers: its date (seconds and attoseconds), the number of the day and of its interval of four years, channel, health, then as the bits of doubles
+/// the seconds, the six numbers of the orbit and the corrections of the clocks. Returns 1, 0 where Orekit refuses the almanac, and -1 if `code` makes no sense.
+/// # Safety
+/// `code` must point to `len` numbers and `out` to 16.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_glonass_almanac(ctx: &Context, code: *const i64, len: usize, out: &mut [i64; 16]) -> i32 {
+    let mut c = Reader::new(unsafe { slice::from_raw_parts(code, len) }, Ellipsoid { radius: 1.0, flattening: 0.0 });
+    let Some(made) = almanac(ctx, &mut c) else { return -1 };
+    let Some(a) = made else { return 0 };
+    let whole = [a.date.0.seconds, a.date.0.attos, a.day.into(), a.interval.into(), a.satellite.channel.into(), a.satellite.health.into()];
+    let orbit = [a.seconds, a.node, a.inclination, a.perigee, a.eccentricity, a.period, a.period_rate, a.satellite.glonass_to_utc, a.satellite.gps_to_glonass, a.satellite.clock];
+    for (out, x) in out.iter_mut().zip(whole.into_iter().chain(orbit.map(|x| x.to_bits() as i64))) { *out = x; }
+    1
+}
+
 const NOTHING: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 
 /// Position, velocity and acceleration of `n` GLONASS satellites at `m` dates, all dates of the first satellite first. They are
@@ -151,7 +189,7 @@ pub unsafe extern "C" fn orekit_rs_averaged(ctx: &Context, theory: i32, field: O
     let harmonics = field.map(|f| unsafe { f.harmonics() });
     let theory = match (theory, &harmonics) {
         (2, _) => Theory::Sgp4(&ctx.earth.utc),
-        (3, Some(h)) => Theory::Dsst(dsst::Forces { mu: h.mu, zonal: Some(h), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, seen: None }),
+        (3, Some(h)) => Theory::Dsst(dsst::Forces { mu: h.mu, zonal: Some(h), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None }),
         (0 | 1, Some(h)) if h.degree >= 5 + theory as usize => {
             let field = Zonal { radius: h.radius, mu: h.mu, c: std::array::from_fn(|i| h.c.get(i + 2).map_or(0.0, |c| c[0])) };
             if theory == 0 { Theory::BrouwerLyddane(field) } else { Theory::EcksteinHechler(field) }

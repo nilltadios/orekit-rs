@@ -1,7 +1,11 @@
 //! Clock models: how far a clock is ahead (s), its rate and its acceleration, as numbers or with derivatives, by the date and by whatever the
 //! terms of the models depend on.
 //!
-//! All of them have the bits of Orekit's `ClockModel` and `FieldClockModel`. Where those end in an exception there is no offset.
+//! All of them have the bits of Orekit's `ClockModel` and `FieldClockModel`. Where those end in an exception there is no offset. Those whose terms are
+//! parameters with names are in [`Model`].
+mod named;
+pub use named::{term_suffix, Model, Reading, Term, Unusable};
+
 use crate::ephemeris::window;
 use crate::math::gradient::Gradient;
 use crate::time::{Dated, Epoch, Interpolation, TimeOffset};
@@ -68,6 +72,16 @@ impl<T: Value> Samples<T> {
     }
 }
 
+impl<T: Copy> Samples<T> {
+    /// Dates of the first and of the last one.
+    fn validity(&self) -> Option<[Epoch; 2]> { Some([self.offsets.first()?.at.date, self.offsets.last()?.at.date]) }
+
+    fn map<U>(&self, f: &impl Fn(T) -> U) -> Samples<U> {
+        let when = |w: &When<T>| When { date: w.date, shift: f(w.shift) };
+        Samples { points: self.points, offsets: self.offsets.iter().map(|o| Offset { at: when(&o.at), bias: f(o.bias), rate: f(o.rate), acceleration: f(o.acceleration) }).collect() }
+    }
+}
+
 /// A model of a clock.
 #[derive(Clone, Debug)]
 pub enum Clock<T> {
@@ -87,35 +101,53 @@ pub enum Clock<T> {
 const PAST: Epoch = Epoch(TimeOffset::NEG_INFINITY);
 const FUTURE: Epoch = Epoch(TimeOffset::POS_INFINITY);
 
-impl<T: Value> Clock<T> {
-    /// A clock that is always right.
-    pub const PERFECT: Self = Self::Constant(T::ZERO);
-
-    /// None where the model has no offset.
-    pub fn offset(&self, at: &When<T>) -> Option<Offset<T>> {
-        let both = |[a, b]: &[Self; 2], join: fn(T, T) -> T| {
-            let (a, b) = (a.offset(at)?, b.offset(at)?);
+impl<T> Clock<T> {
+    /// The offset with the numbers that `read` makes of those in the model. None where it has no offset.
+    pub fn offset_by<U: Value>(&self, at: &When<U>, read: &impl Fn(&T) -> U) -> Option<Offset<U>> {
+        let when = |w: &When<T>| When { date: w.date, shift: read(&w.shift) };
+        let both = |[a, b]: &[Self; 2], join: fn(U, U) -> U| {
+            let (a, b) = (a.offset_by(at, read)?, b.offset_by(at, read)?);
             Some(Offset { at: a.at, bias: join(a.bias, b.bias), rate: join(a.rate, b.rate), acceleration: join(a.acceleration, b.acceleration) })
         };
         match self {
-            Self::Constant(bias) => Some(Offset { at: *at, bias: *bias, rate: T::ZERO, acceleration: T::ZERO }),
+            Self::Constant(bias) => Some(Offset { at: *at, bias: read(bias), rate: U::ZERO, acceleration: U::ZERO }),
             Self::Polynomial { reference, terms } => {
-                let dt = match reference { Some(r) => at.since(r), None if terms.len() < 2 => T::ZERO, None => return None };
-                let [bias, rate, acceleration] = polynomial(terms, dt);
+                let dt = match reference { Some(r) => at.since(&when(r)), None if terms.len() < 2 => U::ZERO, None => return None };
+                let [bias, rate, acceleration] = polynomial(terms.len(), |i| read(&terms[i]), dt);
                 Some(Offset { at: *at, bias, rate, acceleration })
             }
-            Self::Sampled(s) => hermite(window(&s.offsets, s.points, at.date, |o| o.at.date)?, at),
-            Self::Aggregated(spans) => spans[..spans.partition_point(|s| s.0 <= at.date)].last()?.1.as_ref()?.offset(at),
+            Self::Sampled(s) => hermite(window(&s.offsets, s.points, at.date, |o| o.at.date)?.iter().map(|o| Offset { at: when(&o.at), bias: read(&o.bias), rate: read(&o.rate), acceleration: read(&o.acceleration) }), at),
+            Self::Aggregated(spans) => spans[..spans.partition_point(|s| s.0 <= at.date)].last()?.1.as_ref()?.offset_by(at, read),
             Self::Sum(pair) => both(pair, |a, b| a + b),
             Self::Difference(pair) => both(pair, |a, b| a - b),
         }
     }
 
+    /// Whether each polynomial has the reference date that it needs, also where another model counts. Orekit has no derivatives of any of them otherwise.
+    fn has_dates(&self) -> bool {
+        match self {
+            Self::Constant(_) | Self::Sampled(_) => true,
+            Self::Polynomial { reference, terms } => reference.is_some() || terms.len() < 2,
+            Self::Aggregated(spans) => spans.iter().all(|s| s.1.as_ref().is_none_or(Self::has_dates)),
+            Self::Sum(pair) | Self::Difference(pair) => pair.iter().all(Self::has_dates),
+        }
+    }
+}
+
+impl<T: Value> Clock<T> {
+    /// A clock that is always right.
+    pub const PERFECT: Self = Self::Constant(T::ZERO);
+
+    /// None where the model has no offset.
+    pub fn offset(&self, at: &When<T>) -> Option<Offset<T>> { self.offset_by(at, &|&t| t) }
+}
+
+impl<T: Copy> Clock<T> {
     /// First and last date of the model, infinite if it has none. None for an aggregate without a model.
     pub fn validity(&self) -> Option<[Epoch; 2]> {
         match self {
             Self::Constant(_) | Self::Polynomial { .. } => Some([PAST, FUTURE]),
-            Self::Sampled(s) => Some([s.offsets.first()?.at.date, s.offsets.last()?.at.date]),
+            Self::Sampled(s) => s.validity(),
             Self::Aggregated(spans) => {
                 let (first, last) = (spans.iter().position(|s| s.1.is_some())?, spans.iter().rposition(|s| s.1.is_some())?);
                 Some([spans[first].0, spans.get(last + 1).map_or(FUTURE, |s| s.0)])
@@ -128,14 +160,13 @@ impl<T: Value> Clock<T> {
     }
 
     /// The same model with other numbers: with derivatives, or without them.
-    pub fn map<U: Value>(&self, f: &impl Fn(T) -> U) -> Clock<U> {
+    pub fn map<U>(&self, f: &impl Fn(T) -> U) -> Clock<U> {
         let when = |w: &When<T>| When { date: w.date, shift: f(w.shift) };
         let pair = |[a, b]: &[Self; 2]| Box::new([a.map(f), b.map(f)]);
         match self {
             Self::Constant(v) => Clock::Constant(f(*v)),
             Self::Polynomial { reference, terms } => Clock::Polynomial { reference: reference.as_ref().map(when), terms: terms.iter().map(|&t| f(t)).collect() },
-            Self::Sampled(s) => Clock::Sampled(Samples { points: s.points,
-                offsets: s.offsets.iter().map(|o| Offset { at: when(&o.at), bias: f(o.bias), rate: f(o.rate), acceleration: f(o.acceleration) }).collect() }),
+            Self::Sampled(s) => Clock::Sampled(s.map(f)),
             Self::Aggregated(spans) => Clock::Aggregated(spans.iter().map(|(start, clock)| (*start, clock.as_ref().map(|c| c.map(f)))).collect()),
             Self::Sum(p) => Clock::Sum(pair(p)),
             Self::Difference(p) => Clock::Difference(pair(p)),
@@ -163,15 +194,14 @@ impl Clock<f64> {
 /// Interpolates `points` of the samples, which are sorted by date, at a date that is at most `threshold` seconds outside of them; if there
 /// are no more samples than that, at any date.
 pub fn interpolate<T: Value>(samples: &[Offset<T>], points: usize, threshold: f64, at: &When<T>) -> Option<Offset<T>> {
-    hermite(Interpolation { points, threshold }.neighbors(samples, at.date, |o| o.at.date)?, at)
+    hermite(Interpolation { points, threshold }.neighbors(samples, at.date, |o| o.at.date)?.iter().copied(), at)
 }
 
-/// A polynomial and its first two derivatives.
-fn polynomial<T: Value>(terms: &[T], t: T) -> [T; 3] {
-    let mut n = terms.len();
+/// A polynomial with `n` terms and its first two derivatives.
+fn polynomial<T: Value>(mut n: usize, terms: impl Fn(usize) -> T, t: T) -> [T; 3] {
     if n == 0 { return [T::ZERO; 3]; }
     from_fn(|order| {
-        let term = |i: usize| (0..order).fold(terms[i + order], |v, k| v * (i + order - k) as f64);
+        let term = |i: usize| (0..order).fold(terms(i + order), |v, k| v * (i + order - k) as f64);
         // each derivative has one term less, and those that are zero at the end do not count
         if order > 0 { n = n.saturating_sub(1); }
         if n == 0 { return T::ZERO; }
@@ -181,7 +211,7 @@ fn polynomial<T: Value>(terms: &[T], t: T) -> [T; 3] {
 }
 
 /// Hermite interpolation by divided differences through all the samples.
-fn hermite<T: Value>(samples: &[Offset<T>], at: &When<T>) -> Option<Offset<T>> {
+fn hermite<T: Value>(samples: impl ExactSizeIterator<Item = Offset<T>>, at: &When<T>) -> Option<Offset<T>> {
     let half = (T::ONE * 2.0).inverse();
     let mut nodes: Vec<(T, T)> = Vec::with_capacity(3 * samples.len());
     let mut sums = [T::ZERO; 3];

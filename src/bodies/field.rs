@@ -152,8 +152,20 @@ impl Ephemeris {
     pub fn field_transform<T: Scalar, L: FieldStep<T>>(&self, from: BodyFrame, to: BodyFrame, date: &FieldEpoch<T>) -> Option<L> { self.field_between(from, to, &FieldMoment::new(*date)) }
 
     fn field_between<T: Scalar, L: FieldStep<T>>(&self, from: BodyFrame, to: BodyFrame, m: &FieldMoment<T>) -> Option<L> {
-        if m.date.has_zero_field() { return L::known(&between(from, to, BodyFrame::parent, |frame| <L::Still as Detail>::step(self, frame, m.at))); }
         let missing = Cell::new(false);
+        if m.date.has_zero_field() {
+            let step = |frame| <L::Still as Detail>::step(self, frame, m.at);
+            let change = between(from, to, BodyFrame::parent, step);
+            return L::known(&change).or_else(|| {
+                // that can also come from the formula of the user
+                between(from, to, BodyFrame::parent, |frame| {
+                    let step = step(frame);
+                    if L::known(&step).is_none() && !self.is_by_formula(frame, m.at) { missing.set(true); }
+                    step
+                });
+                (!missing.get()).then(|| L::of(&change))
+            });
+        }
         let change = between(from, to, BodyFrame::parent, |frame| L::body(self, frame, m).unwrap_or_else(|| { missing.set(true); L::IDENTITY }));
         (!missing.get()).then_some(change)
     }
@@ -187,11 +199,13 @@ impl Ephemeris {
 
     /// The turn from ICRF to axes along the equator of a body.
     fn field_equator<T: Scalar>(&self, center: Center, m: &FieldMoment<T>) -> Option<FieldRotation<T>> {
+        if let Some(turns) = self.formula_of(center) { return turns.equator(&m.date); }
         let from = self.pole_of(center).map(|p| p.field_vectors(m)).or_else(|| pole_and_node(center, m))?;
         FieldRotation::aligning(from, [Vector3::PLUS_K, Vector3::PLUS_I].map(unit))
     }
 
     fn field_meridian<T: Scalar>(&self, center: Center, m: &FieldMoment<T>) -> T {
+        if let Some(turns) = self.formula_of(center) { return turns.meridian(&m.date); }
         let time = m.time();
         self.pole_of(center).map_or_else(|| meridian(center, &time).map_or(T::ZERO, |a| a.0), |p| p.meridian.at(&time).0)
     }
@@ -252,7 +266,7 @@ fn by_time<T: Scalar>(v: Triple<Derivative2<T>>) -> [Triple<T>; 3] { let FieldPl
 fn given_in<T: Scalar>(center: Center, frame: BodyFrame, m: &FieldMoment<T>) -> bool { frame == above(center) && !m.date.has_zero_field() }
 
 /// The frame along ICRF in which the ephemeris gives a center.
-fn above(center: Center) -> BodyFrame { BodyFrame { center: center.parent(), axes: BodyAxes::Icrf } }
+pub(crate) fn above(center: Center) -> BodyFrame { BodyFrame { center: center.parent(), axes: BodyAxes::Icrf } }
 
 /// A change of frame with derivatives for the bodies: [`FieldStaticTransform`], [`FieldKinematicTransform`] or [`FieldTransform`].
 pub trait FieldStep<T: Scalar>: FieldDetail<T> {
@@ -260,7 +274,7 @@ pub trait FieldStep<T: Scalar>: FieldDetail<T> {
     type Still: Detail;
     #[doc(hidden)]
     fn of(change: &Self::Still) -> Self;
-    /// The same, or none if there are no numbers: that is how frames at plain dates say that they are not defined.
+    /// The same, or none if there are no numbers: that is how frames at plain dates say that they are not defined, but it can also be what a formula gives.
     #[doc(hidden)]
     fn known(change: &Self::Still) -> Option<Self> {
         let known = Self::of(change);

@@ -52,6 +52,8 @@ pub struct Drag<'a> {
     pub atmosphere: Atmosphere<'a>, pub earth: &'a Earth, pub ellipsoid: Ellipsoid,
     /// Cross section (m^2) and drag coefficient.
     pub area: f64, pub coefficient: f64,
+    /// By which all drag is multiplied; usually 1.
+    pub factor: f64,
 }
 
 impl Atmosphere<'_> {
@@ -167,6 +169,6 @@ impl Drag<'_> {
 
     /// The same for air that flows past like this.
     pub(crate) fn pushed(&self, density: f64, relative: Vector3, mass: f64) -> Vector3 {
-        relative.scale(relative.norm() * density * self.coefficient * self.area / (2.0 * mass))
+        relative.scale(relative.norm() * density * (self.factor * self.coefficient) * self.area / (2.0 * mass))
     }
 }

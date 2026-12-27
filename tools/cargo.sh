@@ -4,4 +4,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 . tools/lock.sh; lock build all
 command=$1; shift
-capped cargo "$command" -j 4 "$@"
+# the library is compiled twice for the tests, with and without them: one after the other, since both together take more than 5 GB
+jobs=4; if [ "$command" = test ]; then jobs=1; fi
+capped cargo "$command" -j $jobs "$@"

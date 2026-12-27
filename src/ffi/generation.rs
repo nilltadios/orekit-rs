@@ -6,7 +6,7 @@ use crate::displacement::Displacement;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::Quantity;
 use crate::measurements::generation::{self, generate, Condition, Mover, Noise, Rhythm, Selector, Series, Sight, Unmade};
-use crate::measurements::{Clock, Correction, Kind, Link, OneWay};
+use crate::measurements::{Correction, Kind, Link, OneWay, Terms};
 use crate::propagation::Steps;
 use crate::random::{Correlated, Well};
 use crate::time::{Epoch, Scale};
@@ -59,7 +59,7 @@ unsafe fn sight<'a>(p: &Part, n: usize, mu: f64, earth: Ellipsoid, moves: &'a [D
 /// The pointers must point to as many items as are counted, `jobs` and `clocks` to `n`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_generate(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, clocks: *const Clock, watcher: &Watcher, plans: &Plans, count: &mut i64) -> *mut Row {
+pub unsafe extern "C" fn orekit_rs_generate(ctx: &Context, set: &Settings, n: usize, jobs: *const Job, clocks: *const Terms, watcher: &Watcher, plans: &Plans, count: &mut i64) -> *mut Row {
     let made = unsafe { rows(ctx, set, slice::from_raw_parts(jobs, n), slice::from_raw_parts(clocks, n), watcher, plans) };
     match made {
         Ok(rows) => { *count = rows.len() as i64; Box::into_raw(rows.into_boxed_slice()) as *mut Row }
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn orekit_rs_generate(ctx: &Context, set: &Settings, n: us
     }
 }
 
-unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], watcher: &Watcher, plans: &Plans) -> Result<Vec<Row>, i64> {
+unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Terms], watcher: &Watcher, plans: &Plans) -> Result<Vec<Row>, i64> {
     const UNKNOWN: i64 = -4;
     let Some(first) = jobs.first() else { return Ok(Vec::new()) };
     let earth = Ellipsoid { radius: set.radius, flattening: set.flattening };
@@ -102,7 +102,7 @@ unsafe fn rows(ctx: &Context, set: &Settings, jobs: &[Job], clocks: &[Clock], wa
     }).collect::<Option<Vec<_>>>().ok_or(UNKNOWN)?;
     let shared = Shared::new(ctx, set, jobs, &[]).ok_or(UNKNOWN)?;
     let movers: Vec<Mover> = jobs.iter().zip(clocks).map(|(j, &clock)| Mover { forces: shared.forces(j, None), start: j.start, state: j.state,
-        steps: Steps { min: set.min_step, max: set.max_step, absolute: j.absolute, relative: j.relative }, clock }).collect();
+        steps: Steps { min: set.min_step, max: set.max_step, absolute: j.absolute, relative: j.relative }, clock: clock.into() }).collect();
     let made = generate(&ctx.earth, &scene, &movers, series, first.start, first.end, &mut |k| sources[k].next_normal()).map_err(|e| match e { Unmade::Propagation(..) => -1, Unmade::Detector => -2, Unmade::Measurement(_) => -3, Unmade::Endless(_) => -5 })?;
     Ok(made.into_iter().flat_map(|g| (0..g.values.len()).step_by(WIDEST).map(move |k| {
         let rest = &g.values[k..];
