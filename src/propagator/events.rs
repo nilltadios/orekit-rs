@@ -90,6 +90,9 @@ impl<'c> Watch<'c> {
         Ok((Action::ResetDerivatives, new))
     }
 
+    /// An impulse of the forces. Orekit then takes the numbers at that date for new ones as well, which undoes what an event at the same date has changed if the propagation goes back.
+    pub fn changed_beside(&self, state: &State) { if let Some(changed) = self.changed { changed(state); } }
+
     pub fn finish(&mut self, end: &State) -> Result<(), Error> { (0..self.look.len()).try_for_each(|k| self.handler.finish(k, end)) }
 
     /// Why the search has ended.

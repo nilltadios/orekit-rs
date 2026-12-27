@@ -1487,6 +1487,10 @@ later propagations do not change an ephemeris of the port.
 makes up for that with a step against the direction, and Orekit, which puts the short-period terms of a step where its two dates say, gives those of this one to the whole step before. They come from points less than
 a nanosecond apart. This happened in 30 of 1000 propagations over random times; positions of a low satellite in the ephemeris moved by up to 800 m against those that handlers had seen. The port copies this.
 
+**NEW-15. An impulse undoes what an event at the same date has changed, if the propagation goes back.** Additional data that nothing computes are kept in a `TimeSpanMap`. Every event that resets the state of an integrated propagator
+puts the data of its state there, also an impulse, which has not changed them. At a date where another event has just set a number from 1 to 2, the map gives the 1 that holds after that date, and that is then taken for
+the time before it. At the end the number is 2 after a propagation forwards, but 1 after one backwards. The port copies this.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

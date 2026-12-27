@@ -24,6 +24,8 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn resumed(&mut self, t: f64, y: &[f64; N]);
     /// Whether the motion cannot go on, though nobody may have noticed. Handlers and detectors hear of nothing then, since Orekit fails right there.
     fn is_over(&self) -> bool { false }
+    /// Whether an event of its own gives a new state, and not only other forces.
+    fn gives_state(&self, _event: usize) -> bool { false }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -162,7 +164,12 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
         self.cut = true;
         if let Some(watch) = &mut self.watch { watch.look.restart(); }
-        if let Some(own) = event.event.checked_sub(self.others()) { return self.inner.restart(&Occurrence { event: own, ..*event }, y); }
+        if let Some(own) = event.event.checked_sub(self.others()) {
+            if self.inner.gives_state(own) && let Some(watch) = &mut self.watch {
+                match (self.show)(event.t, y, &self.slope, Turned::Whole) { Ok(state) => watch.changed_beside(&state), Err(why) => self.failed = Some(why) }
+            }
+            return self.inner.restart(&Occurrence { event: own, ..*event }, y);
+        }
         let (t, y) = match self.new.take() {
             None => (event.t, *y),
             Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| { self.failed = Some(Error::Model(new.date)); [f64::NAN; N] })),
