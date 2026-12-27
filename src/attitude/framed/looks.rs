@@ -36,7 +36,7 @@ impl Aligned {
         let s = sky.state(satellite, date, self.inertial)?;
         let [first, second] = self.looks;
         let directions = [self.moving(first, sky, s, date)?, self.moving(second, sky, s, date)?];
-        let motion = Some(along(self.axes, directions)).filter(|m| !m.rotation.q0.is_nan() || directions.iter().any(|d| d[0].v.is_nan()))?;
+        let motion = Some(along(self.axes, directions)).filter(|m| self.allows(m.rotation, directions.iter().any(|d| d[0].v.is_nan())))?;
         sky.turned(motion, self.inertial, to, date)
     }
 
@@ -44,9 +44,12 @@ impl Aligned {
         let s = sky.state(satellite, date, self.inertial)?;
         let [first, second] = self.looks;
         let directions = [self.now(first, sky, s, date)?, self.now(second, sky, s, date)?];
-        let rotation = Some(Rotation::aligning(directions, self.axes)).filter(|q| !q.q0.is_nan() || directions.iter().any(|d| d.x.is_nan()))?;
+        let rotation = Some(Rotation::aligning(directions, self.axes)).filter(|q| self.allows(*q, directions.iter().any(|d| d.x.is_nan())))?;
         seen_from(sky, rotation, self.inertial, to, date)
     }
+
+    /// Orekit fails for two parallel directions and always for two parallel axes of the satellite, but goes on without numbers if a direction has none.
+    fn allows(&self, rotation: Rotation, nowhere: bool) -> bool { self.axes[0].cross(self.axes[1]) != Vector3::ZERO && (nowhere || !rotation.q0.is_nan()) }
 
     /// A direction as it moves. Orekit fails for something at the very place of the satellite, but goes on without numbers where there is nothing below it.
     fn moving(&self, look: Look, sky: &Sky<'_>, s: State, date: Epoch) -> Option<[Second; 3]> {

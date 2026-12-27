@@ -6387,8 +6387,9 @@ try AttitudeFrames src/attitude/framed/looks.rs 'look.from_ground() && self.iner
 try AttitudeFrames src/frames/interpolated.rs '(t.shifted(dt), f.shifted(dt))' '(date, f.shifted(dt))'
 try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.check(tree),' 'Self::Spinning { base, .. } | Self::Frozen(base) => base.check(tree),'
 try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law.inertial),' ''
-# a direction that is not a number
+# two parallel axes of the satellite and a direction that is not a number
 CASES="1200 seed=12"
+try AttitudeFrames src/attitude/framed/looks.rs 'self.axes[0].cross(self.axes[1]) != Vector3::ZERO && ' ''
 try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'
 CASES="1200 seed=11"
 try AttitudeFrames src/frames/interpolated/field.rs '(t.shifted(dt.value()), change.shifted_by(dt))' '(date.date, change.shifted_by(dt))'
