@@ -92,26 +92,28 @@ public final class StepHandlerParity {
         long[][] later = plan.entrySet().stream().flatMap(e -> e.getValue().stream().map(c -> RustEvents.code(e.getKey(), c.code()))).toArray(long[][]::new);
         long[] orders = RustEvents.code(start != null, start == null ? new long[0] : RustEvents.code(start), target, first.size(), Arrays.stream(first.stream().map(Change::code).toArray(long[][]::new)).flatMapToLong(Arrays::stream).toArray(),
             later.length, Arrays.stream(later).flatMapToLong(Arrays::stream).toArray());
-        s.add((start == null ? "on" : "from " + start) + " to " + target + " with " + first + " and then " + plan, RustEvents.code(8, orders), () -> {
-            s.log.mark(1008);
-            // a normalizer that is still at work after a failure can fail once more when it is removed
-            for (Change c : first) try { company.change(c); } catch (OrekitException e) { s.log.mark(-1); }
-            company.plan = plan;
-            company.calls = 0;
-            boolean[] over = new boolean[1];
-            // a handler of one propagation: it must not hear when it is removed after a failure
-            s.p.getMultiplexer().add(new OrekitStepHandler() {
-                @Override public void init(SpacecraftState x, AbsoluteDate t) { PropagatorParity.Script.numbers(x.getPosition()); company.init(x, t); }
-                @Override public void handleStep(OrekitStepInterpolator i) { company.handleStep(i); }
-                @Override public void finish(SpacecraftState x) { if (!over[0]) company.finish(x); }
-            });
-            s.attempt(8, () -> s.went(s.forget(() -> start == null ? s.p.propagate(target) : s.p.propagate(start, target))));
-            over[0] = true;
-            s.p.getMultiplexer().clear();
-            // after a failure Orekit's propagator still has the state where that was, and would begin handlers there that are added next
-            s.p.getMultiplexer().finish(null);
-            for (PropagationStepRecorder t : company.tapes) { s.log.mark(t.copyStates().size()); t.copyStates().forEach(s.log::state); }
+        s.add((start == null ? "on" : "from " + start) + " to " + target + " with " + first + " and then " + plan, RustEvents.code(8, orders), () -> go(s, company, first, plan, start, target));
+    }
+
+    static void go(PropagatorParity.Script s, Company company, List<Change> first, SortedMap<Integer, List<Change>> plan, AbsoluteDate start, AbsoluteDate target) {
+        s.log.mark(1008);
+        // a normalizer that is still at work after a failure can fail once more when it is removed
+        for (Change c : first) try { company.change(c); } catch (OrekitException e) { s.log.mark(-1); }
+        company.plan = plan;
+        company.calls = 0;
+        boolean[] over = new boolean[1];
+        // a handler of one propagation: it must not hear when it is removed after a failure
+        s.p.getMultiplexer().add(new OrekitStepHandler() {
+            @Override public void init(SpacecraftState x, AbsoluteDate t) { PropagatorParity.Script.numbers(x.getPosition()); company.init(x, t); }
+            @Override public void handleStep(OrekitStepInterpolator i) { company.handleStep(i); }
+            @Override public void finish(SpacecraftState x) { if (!over[0]) company.finish(x); }
         });
+        s.attempt(8, () -> s.went(s.forget(() -> start == null ? s.p.propagate(target) : s.p.propagate(start, target))));
+        over[0] = true;
+        s.p.getMultiplexer().clear();
+        // after a failure Orekit's propagator still has the state where that was, and would begin handlers there that are added next
+        s.p.getMultiplexer().finish(null);
+        for (PropagationStepRecorder t : company.tapes) { s.log.mark(t.copyStates().size()); t.copyStates().forEach(s.log::state); }
     }
 
     private static Change change(SplittableRandom r, double span, double least, int[] added) {
