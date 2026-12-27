@@ -31,7 +31,7 @@ public final class FormulaPolesParity {
     /** A formula for the pole, the node and the prime meridian, each one of several, with their numbers: the same as in src/ffi/formulas.rs. */
     record Sample(int pole, int node, int meridian, double[] p) implements IAUPole {
         private static final String[] POLES = {"a direction", "a vector of any length", "another direction from a date on", "along the axis of ICRF"},
-            NODES = {"usual", "zero", "elsewhere", "along the pole", "nearly zero"}, MERIDIANS = {"even", "an arc tangent", "a root of an exponential", "another rate from a date on"};
+            NODES = {"usual", "zero", "elsewhere", "along the pole", "nearly zero", "not a number"}, MERIDIANS = {"even", "an arc tangent", "a root of an exponential", "another rate from a date on"};
 
         static Sample random(SplittableRandom r, AbsoluteDate near) {
             double[] p = new double[16];
@@ -45,7 +45,7 @@ public final class FormulaPolesParity {
             p[14] = r.nextDouble(-1, 1);
             p[15] = r.nextDouble(-1, 1);
             // those that Orekit refuses are rare, and so are their neighbours
-            int pole = r.nextInt(16) == 0 ? 3 : r.nextInt(3), node = new int[] {0, 0, 0, 0, 1, 1, 2, 2, 2, 2, 2, 4, 4, 3}[r.nextInt(14)];
+            int pole = r.nextInt(16) == 0 ? 3 : r.nextInt(3), node = new int[] {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 3, 5}[r.nextInt(28)];
             return new Sample(pole, node, r.nextInt(4), p);
         }
 
@@ -78,6 +78,7 @@ public final class FormulaPolesParity {
                 case 1 -> new FieldVector3D<>(zero, zero, zero);
                 case 2 -> { FieldSinCos<T> sc = angle(t, 0).sinCos(); yield new FieldVector3D<>(sc.sin().negate(), sc.cos(), t.multiply(p[9])); }
                 case 3 -> times(getPole(date), p[10]);
+                case 5 -> { T x = zero.newInstance(Double.NaN); yield new FieldVector3D<>(x, x, x); }
                 default -> times(IAUPole.super.getNode(date), 1e-160);
             };
         }

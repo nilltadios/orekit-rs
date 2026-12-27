@@ -3,10 +3,12 @@ package org.orekit.rust;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
+import java.util.function.Supplier;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.analysis.differentiation.FieldUnivariateDerivative2;
 import org.orekit.attitudes.FrameAlignedProvider;
 import org.orekit.frames.*;
+import org.orekit.orbits.FieldOrbit;
 import org.orekit.propagation.analytical.intelsat.*;
 import org.orekit.time.*;
 import org.orekit.utils.*;
@@ -89,7 +91,9 @@ public final class IntelsatFieldParity {
         r.place(propagator.propagateInEcef(date));
         for (FieldUnivariateDerivative2<T> u : List.of(propagator.getEastLongitudeDegrees(), propagator.getGeocentricLatitudeDegrees(), propagator.getOrbitRadius()))
             for (int k = 0; k < 3; k++) r.put(u.getDerivative(k));
-        orbits.describe(r, item.date, () -> propagator.propagateOrbit(date, propagator.getParameters(kind.field)));
+        Supplier<FieldOrbit<T>> orbit = () -> propagator.propagateOrbit(date, propagator.getParameters(kind.field));
+        orbits.describe(r, item.date, orbit);
+        r.orNothing(1, () -> r.put(orbit.get().getMu()));
         return r.row(RESULTS);
     }
 

@@ -53,6 +53,7 @@ impl Turning for Sample {
             1 => Triple([T::ZERO; 3]),
             2 => { let (s, c) = self.angle(t, 0).sin_cos(); Triple([-s, c, t * self.numbers[9]]) }
             3 => self.pole(date).times(self.numbers[10]),
+            5 => Triple([T::ZERO + f64::NAN; 3]),
             // so short that Orekit takes it for zero
             _ => usual().times(1e-160),
         }
