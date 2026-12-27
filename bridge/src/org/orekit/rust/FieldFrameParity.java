@@ -26,13 +26,15 @@ import static java.lang.foreign.ValueLayout.*;
 /**
  * Compares changes between the frames of a tree at dates with derivatives with Orekit bit for bit: the value and every derivative, for all types of numbers. These are the
  * steps to the frames of the Earth with all conventions and data, any two of them, random trees with frames of the user and interpolated ones, the bodies and their frames,
- * also with poles of the user, frames on moving things, and frames with a memory of the changes to their peer. Then the speed.
+ * also with poles of the user, polynomials or any formula, frames on moving things, and frames with a memory of the changes to their peer. Then the speed.
  */
 public final class FieldFrameParity {
     private static final int SIZE = RustFrameTree.SIZE;
 
-    private final EnvironmentCheck c = new EnvironmentCheck(77);
-    private final SplittableRandom r = c.random;
+    private final EnvironmentCheck c;
+    private final SplittableRandom r;
+
+    private FieldFrameParity(long seed) { c = new EnvironmentCheck(seed); r = c.random; }
 
     /** One question: static, kinematic or full, as in {@link RustFrameTree#changes}, with the numbers that a date is shifted by. */
     record Asked(int what, Pair from, Pair to, AbsoluteDate date, double[] shift) { }
@@ -62,6 +64,10 @@ public final class FieldFrameParity {
             });
         } catch (OrekitInternalError | OrekitIllegalStateException | OrekitIllegalArgumentException e) {
             // no start is good for all samples of an interpolation, or the first date that is asked for lies beyond the ephemeris
+            for (int i = 0; i < SIZE; i++) r.put(Double.NaN);
+        } catch (NullPointerException e) {
+            // the search for a point of two bodies has no name for the end of its range in the exception that it wants to throw for numbers that are none
+            if (!e.getStackTrace()[0].getClassName().endsWith(".UnivariateSolverUtils")) throw e;
             for (int i = 0; i < SIZE; i++) r.put(Double.NaN);
         }
         return r.row(SIZE);
@@ -165,18 +171,21 @@ public final class FieldFrameParity {
         List<Known> all = new ArrayList<>();
         for (Center[] p : PAIRS) for (boolean beyond : new boolean[] {false, true}) {
             CelestialBody one = BodyFramesParity.body(p[0]), two = BodyFramesParity.body(p[1]);
-            Frame made = beyond ? new L2Frame(one, two) : new L1Frame(one, two);
-            Object raw = made.getTransformProvider();
-            for (String name : List.of("interpolatingProvider", "rawProvider")) {
-                var field = raw.getClass().getDeclaredField(name);
-                field.setAccessible(true);
-                raw = field.get(raw);
-            }
-            TransformProvider provider = (TransformProvider) raw;
             BodyFrame f = new BodyFrame(p[0], beyond ? Axes.L2 : Axes.L1, p[1]);
-            all.add(new Known(new Frame(made.getParent(), provider, "point", made.isPseudoInertial()), tree -> tree.body(world.ephemeris, f)));
+            all.add(new Known(point(one, two, beyond), tree -> tree.body(world.ephemeris, f)));
         }
         return all;
+    }
+
+    private static Frame point(CelestialBody one, CelestialBody two, boolean beyond) throws ReflectiveOperationException {
+        Frame made = beyond ? new L2Frame(one, two) : new L1Frame(one, two);
+        Object raw = made.getTransformProvider();
+        for (String name : List.of("interpolatingProvider", "rawProvider")) {
+            var field = raw.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            raw = field.get(raw);
+        }
+        return new Frame(made.getParent(), (TransformProvider) raw, "point", made.isPseudoInertial());
     }
 
     /** Where the ephemeris is read: not everywhere, because Orekit reads it anew for each hundred days. */
@@ -271,6 +280,83 @@ public final class FieldFrameParity {
             }
         }
         report("poles of the user, " + kind.name, got.toArray(double[][]::new), want.toArray(double[][]::new));
+    }
+
+    /**
+     * Bodies that turn by any formula of the user, several at a time: their equators and prime meridians, the points and orbits of two bodies that are seen from them, stations and frames of the user on them, and
+     * where bodies are in their frames.
+     */
+    private void formulas(FieldKind<?> kind, World world, List<AbsoluteDate> centers, int n, AlmanacFramesParity.Tally tally) throws Exception {
+        List<double[]> got = new ArrayList<>(), want = new ArrayList<>(), gotPlaces = new ArrayList<>(), wantPlaces = new ArrayList<>();
+        TimeScale tdb = TimeScalesFactory.getTDB();
+        Map<Center, CelestialBody> turning = new EnumMap<>(Center.class);
+        int refused = 0;
+        try (RustEphemeris ephemeris = new RustEphemeris(Setup.ephemeris(world.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1995, 1, 1, tdb), new AbsoluteDate(2030, 1, 1, tdb))) {
+            for (int k = 0; k < n; k++) {
+                Center b = Center.values()[r.nextInt(12)];
+                if (b == Center.EARTH_MOON) b = r.nextBoolean() ? Center.SUN : Center.EARTH;
+                Center o = b == Center.SUN ? List.of(Center.JUPITER, Center.EARTH, Center.MARS).get(r.nextInt(3)) : b == Center.EARTH ? Center.MOON : Center.SUN;
+                AbsoluteDate date = close(any(centers));
+                FormulaPolesParity.Sample sample = FormulaPolesParity.Sample.random(r, date);
+                // some that Orekit refuses for each kind of numbers
+                if (k % 10 == 9) {
+                    double[] p = sample.p().clone();
+                    // the node is the pole itself, for others the rounding can leave an angle between them
+                    p[10] = 1;
+                    sample = new FormulaPolesParity.Sample(sample.pole(), 3, sample.meridian(), p);
+                }
+                sample.count(tally);
+                CelestialBody turned = MovingFramesParity.turned(BodyFramesParity.body(b), sample), other = turning.getOrDefault(o, BodyFramesParity.body(o));
+                sample.give(ephemeris, b);
+                // bodies keep their formulas
+                turning.put(b, turned);
+                try (RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
+                    Pair gcrf = new Pair(FramesFactory.getGCRF(), RustFrameTree.GCRF), fixed = new Pair(turned.getBodyOrientedFrame(), tree.body(ephemeris, new BodyFrame(b, Axes.FIXED)));
+                    double ratio = r.nextDouble(0.01, 0.5);
+                    List<Pair> frames = new ArrayList<>(List.of(gcrf, new Pair(other.getBodyOrientedFrame(), tree.body(ephemeris, new BodyFrame(o, Axes.FIXED))),
+                        new Pair(turned.getInertiallyOrientedFrame(), tree.body(ephemeris, new BodyFrame(b, Axes.EQUATOR))), fixed,
+                        new Pair(new CR3BPRotatingFrame(ratio, turned, other), tree.body(ephemeris, new BodyFrame(b, Axes.ROTATING, o, ratio, new double[5]))),
+                        new Pair(new TwoBodiesBaryFrame(turned, other), tree.barycenter(ephemeris, b, o))));
+                    // Orekit finds the points of two bodies only from the heavier one
+                    if (b == Center.SUN || b == Center.EARTH) {
+                        boolean beyond = r.nextBoolean();
+                        Axes axes = beyond ? Axes.L2 : Axes.L1;
+                        frames.add(new Pair(point(turned, other, beyond), tree.body(ephemeris, new BodyFrame(b, axes, o))));
+                        // the same with its motion, by interpolation between samples with derivatives
+                        if (r.nextInt(3) == 0) frames.add(new Pair(beyond ? new L2Frame(turned, other) : new L1Frame(turned, other), tree.lagrange(ephemeris, new BodyFrame(b, axes, o))));
+                        tally.add("points of two bodies");
+                    }
+                    var place = new GeodeticPoint(r.nextDouble(-1.5, 1.5), r.nextDouble(-3, 3), r.nextDouble(0, 1e4));
+                    frames.add(new Pair(new TopocentricFrame(new OneAxisEllipsoid(3e6, 0.01, fixed.orekit()), place, "station"), tree.station(fixed.rust(), 3e6, 0.01, place, "station")));
+                    for (int i = 0; i < 2; i++) frames.add(FrameTreeParity.hang(r, tree, any(frames, 2), date, "frame " + i));
+                    List<Asked> asked = new ArrayList<>();
+                    // each step alone, then between any of them
+                    for (Pair p : frames.subList(2, 6)) for (int what = 3; what < 6; what++) asked.add(new Asked(what, p, p, date.shiftedBy(1e5 * (r.nextDouble() - 0.5)), shift(kind, r.nextInt(5))));
+                    for (int i = 0; i < 9; i++) asked.add(new Asked(i % 3, any(frames, 0), any(frames, 2), date.shiftedBy(1e5 * (r.nextDouble() - 0.5)), shift(kind, r.nextInt(5))));
+                    Collections.addAll(got, rust(kind, tree, asked));
+                    for (Asked a : asked) want.add(orekit(kind, a));
+                }
+                List<Center> who = new ArrayList<>();
+                List<BodyFrame> where = new ArrayList<>();
+                List<AbsoluteDate> dates = new ArrayList<>();
+                List<double[]> shifts = new ArrayList<>();
+                for (int i = 0; i < 4; i++) {
+                    Center third = i < 2 ? o : Center.values()[r.nextInt(13)];
+                    BodyFrame there = new BodyFrame(b, i % 2 == 0 ? Axes.EQUATOR : Axes.FIXED);
+                    who.add(third); where.add(there); dates.add(date.shiftedBy(1e5 * (r.nextDouble() - 0.5))); shifts.add(shift(kind, r.nextInt(5)));
+                    double[] row;
+                    try { row = place(kind, turning.getOrDefault(third, BodyFramesParity.body(third)), i % 2 == 0 ? turned.getInertiallyOrientedFrame() : turned.getBodyOrientedFrame(), dates.get(i), shifts.get(i)); }
+                    // no frame at all
+                    catch (MathRuntimeException e) { row = new double[RustBodyFrames.PLACE * kind.size]; for (int j = 0; j < row.length; j += kind.size) row[j] = Double.NaN; }
+                    wantPlaces.add(row);
+                }
+                Collections.addAll(gotPlaces, RustBodyFrames.places(ephemeris, kind, who, where, dates, shifts));
+            }
+        }
+        for (double[] row : want) if (Double.isNaN(row[0])) refused++;
+        report("formulas of the user, " + kind.name, got.toArray(double[][]::new), want.toArray(double[][]::new));
+        report("bodies in the frames of those with formulas, " + kind.name, gotPlaces.toArray(double[][]::new), wantPlaces.toArray(double[][]::new));
+        c.expect("     of these " + want.size() + " changes Orekit refuses " + refused, refused > 0 && refused < want.size() / 4);
     }
 
     /** Something on an orbit, also for dates with derivatives, for which the orbit has none. */
@@ -516,11 +602,13 @@ public final class FieldFrameParity {
 
     public static void main(String[] args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 100;
-        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "moving", "peers", "states", "searches");
-        FieldFrameParity p = new FieldFrameParity();
+        List<String> parts = args.length > 1 ? List.of(args[1].split(",")) : List.of("steps", "earth", "old", "trees", "tables", "bodies", "poles", "formulas", "moving", "peers", "states", "searches");
+        // the formulas have random numbers of their own, so that the other parts keep theirs
+        FieldFrameParity p = new FieldFrameParity(77), own = new FieldFrameParity(157);
+        var tally = new AlmanacFramesParity.Tally();
         Path data = Setup.orekitData();
         AbsoluteDate start = new AbsoluteDate(2015, 1, 1, TimeScalesFactory.getTDB());
-        boolean far = parts.stream().anyMatch(List.of("bodies", "moving", "missing", "poles", "states")::contains);
+        boolean far = parts.stream().anyMatch(List.of("bodies", "moving", "missing", "poles", "formulas", "states")::contains);
         List<AbsoluteDate> wide = EarthFramesParity.dates(3000, 5, FramesFactory.getEOPHistory(IERSConventions.IERS_2010, true)), special = wide.subList(0, 300);
         try (World world = new World(data, far ? new AbsoluteDate(1995, 1, 1, TimeScalesFactory.getTDB()) : start, far ? new AbsoluteDate(2030, 1, 1, TimeScalesFactory.getTDB()) : start.shiftedBy(86400)); RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
             List<Known> known = world.earth();
@@ -546,6 +634,7 @@ public final class FieldFrameParity {
                 if (parts.contains("old")) p.old(kind, tree, world, wide, n);
                 if (parts.contains("bodies")) { p.bodies(kind, world, tree, bodies, earth, centers, n); p.places(kind, world, centers, n); }
                 if (parts.contains("poles")) p.poles(kind, world, centers, n);
+                if (parts.contains("formulas")) own.formulas(kind, world, centers, n, tally);
                 if (parts.contains("moving")) p.moving(kind, world, all, centers, n);
                 if (parts.contains("moving") || parts.contains("missing")) p.missing(kind, world, known, centers, n);
                 if (parts.contains("peers")) p.peers(kind, world, known, wide, n);
@@ -557,6 +646,12 @@ public final class FieldFrameParity {
                 p.speed(kind, tree, "GCRF to ITRF", gcrf, new Known(world.exact.get(FramesFactory.getITRF(IERSConventions.IERS_2010, true)), t -> t.earth(world.context(IERSConventions.IERS_2010, false), RustEarthFrames.Name.ITRF.ordinal())).in(tree), start);
                 p.speed(kind, tree, "GCRF to TEME", gcrf, earth.getLast(), start);
             }
+        }
+        if (parts.contains("formulas")) {
+            // few cases do not have all
+            if (n >= 50) { FormulaPolesParity.Sample.want(tally); tally.want("points of two bodies"); }
+            tally.report();
+            p.c.failures += own.c.failures + ForceParity.failures;
         }
         p.c.finish();
     }

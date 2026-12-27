@@ -45,6 +45,7 @@ mod field_aims;
 mod field_collision;
 mod field_coordinates;
 mod field_frames;
+mod field_intelsat;
 mod field_orbits;
 mod field_relative;
 mod field_relative_maneuver;
@@ -59,6 +60,7 @@ mod field_weather;
 mod field_dates;
 mod field_interpolation;
 mod fields;
+mod formulas;
 mod fields_of_view;
 mod flights;
 mod forces;
@@ -100,7 +102,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 153;
+pub const ABI_VERSION: i32 = 154;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

@@ -15,6 +15,7 @@
 //! A change of frame is put together step by step along the way over the nearest common frame, in the order of Orekit, because
 //! another order rounds differently. For the same reason the three kinds of changes, [`StaticTransform`], [`Transform`] and
 //! [`FullTransform`], can differ in the last bits of what they share.
+mod bodies;
 mod change;
 mod field;
 mod field_states;
@@ -185,8 +186,13 @@ impl<'a> Tree<'a> {
     /// The change from one frame to another, with as much detail as the wanted type has.
     pub fn transform<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> T {
         if let Some(change) = self.to_peer(from, to, date) { return change; }
+        self.checked(from, to, date).0
+    }
+
+    /// The change without the help of a peer, and whether it is not defined.
+    fn checked<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> (T, bool) {
         let at = self.at::<T>(from, to, date);
-        self.compose(from, to, |frame| self.step_at(frame, &at))
+        self.compose(from, to, date, |frame| self.step_at(frame, &at))
     }
 
     fn at<T: Level>(&self, from: Frame, to: Frame, date: Epoch) -> At<'_> { At::new::<T>(date, self.node(from).sidereal || self.node(to).sidereal) }
@@ -202,14 +208,16 @@ impl<'a> Tree<'a> {
 
     /// Puts any kind of changes together, given those from each frame above. Where one of them is not defined, Orekit throws an exception and does not look at the
     /// frames after it. Neither are they asked here, so that their tables of samples stay as they are, and none of the result is a number.
-    fn compose<T: Level>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T {
+    /// It goes on after a formula of the user that gives none. Also says whether something was not defined.
+    fn compose<T: Level>(&self, from: Frame, to: Frame, date: Epoch, step: impl Fn(Frame) -> T) -> (T, bool) {
         let undefined = Cell::new(false);
-        between(from, to, |f| self.parent(f), |f| {
+        let change = between(from, to, |f| self.parent(f), |f| {
             if undefined.get() { return T::UNDEFINED; }
             let change = step(f);
-            if change.is_undefined() { undefined.set(true); }
+            if change.is_undefined() { undefined.set(!self.is_by_formula::<T>(f, date)); }
             change
-        })
+        });
+        (change, undefined.get())
     }
 }
 

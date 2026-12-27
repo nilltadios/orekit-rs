@@ -16,7 +16,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Transformations between ITRF realizations, 1988 to 2020 | `src/frames/realizations.rs` | `EarthFramesParity` |
 | Local orbital frames (all of `LOFType`), as rotations or full transforms, also with derivatives (`FieldTransform`, `FieldKinematicTransform`, `FieldStaticTransform`) | `src/lof.rs`, `src/lof/field.rs` | `LofParity`, `FieldEncounterParity` |
 | Sun, Moon and planets from JPL files | `src/bodies.rs` | `BodyParity` |
-| Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians, or by those of the user; the Moon and the Sun from a short series; libration of the Moon | `src/bodies` | `BodyFramesParity`, `MovingFramesParity` |
+| Frames of the Sun, the Moon, the planets and the barycenters (aligned with ICRF, along the equator, turning with the body) by the IAU poles and prime meridians, or by those of the user: polynomials with waves, or any functions of the date (`IAUPole`); the Moon and the Sun from a short series; libration of the Moon | `src/bodies` | `BodyFramesParity`, `MovingFramesParity`, `FormulaPolesParity` |
 | Frames of two bodies: at the Lagrange points L1 and L2, with their motion as in `L1Frame` and `L2Frame`, and rotating about the center of mass; axes east, north and zenith at a station on any body, with its motion; frames along the magnetic field as in `LocalMagneticFieldFrame` | `src/bodies/pairs.rs`, `src/ground.rs`, `src/magnetic.rs` | `LocalFramesParity`, `MovingFramesParity` |
 | Interpolated changes of frame as in `InterpolatingTransformProvider` and `ShiftingTransformProvider`, the same for the same dates in the same order | `src/frames/interpolated.rs` | `MovingFramesParity` |
 | Tree of frames as with `Frame`: all frames above in their places below GCRF, and below any of them frames of the user: fixed, moving, interpolated, frozen, updated, attached later, at a station of any body, along the motion of a satellite; changes between any two of them, and positions, motions, orbits and attitudes given in one and wanted in another | `src/frames/tree.rs` | `FrameTreeParity` |
@@ -57,7 +57,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Changes of frame with such derivatives (`FieldStaticTransform`, `FieldKinematicTransform`, `FieldTransform`): one after the other, inverses, shifts, interpolation, what they do to positions, velocities, accelerations and lines, Jacobians; plain changes of frame for coordinates with derivatives | `src/frames/field.rs`, `src/math/field_line.rs` | `FieldTransformParity` |
 | Changes between any two frames of a tree at dates with such derivatives (`Frame.getTransformTo`, `getKinematicTransformTo` and `getStaticTransformTo` for `FieldAbsoluteDate`): all frames of the Earth with all conventions and data, frames of the user, frames that are interpolated, at the origin of another one or turned like it, on orbits, along local orbital axes, at stations, and frames that keep the changes to a peer | `src/frames/earth/field.rs`, `src/frames/interpolated/field.rs`, `src/frames/tree/field.rs`, `src/lof/field.rs` | `FieldFrameParity` |
 | Places and orbits with such derivatives in any frame of a tree, at their own or another date (`FieldOrbit.getPVCoordinates(frame)` and its relatives, `inFrame`, `FieldAbsolutePVCoordinates`) | `src/frames/tree/field_states.rs` | `FieldFrameParity` |
-| The Sun, the Moon, the planets and the barycenters at such dates: their positions, velocities and accelerations in each other's frames, all their frames, also with poles of the user, and those of two bodies (`L1Frame`, `L2Frame`, `TwoBodiesBaryFrame`, `CR3BPRotatingFrame`) | `src/bodies/field.rs` | `FieldFrameParity` |
+| The Sun, the Moon, the planets and the barycenters at such dates: their positions, velocities and accelerations in each other's frames, all their frames, also with poles of the user (polynomials with waves, or any functions of the date), and those of two bodies (`L1Frame`, `L2Frame`, `TwoBodiesBaryFrame`, `CR3BPRotatingFrame`) | `src/bodies/field.rs` | `FieldFrameParity` |
 | Local orbital frames of satellites whose motion has such derivatives (`LOFType`, `LOF`), points and lines above ellipsoids, plane sections and the limb (`OneAxisEllipsoid`, `Ellipsoid`, `FieldEllipse`, `FieldGeodeticPoint`), azimuth, elevation, distance and its rate as seen from stations (`TopocentricFrame`) | `src/lof/field.rs`, `src/ellipsoid/field.rs`, `src/ground/field.rs` | `FieldGroundParity` |
 | Displacement of stations by solid tides and ocean loading (IERS 2010), with their plate and after earthquakes; BLQ files | `src/displacement` | `DisplacementParity` |
 | Frames that turn, their shifts, sums and vectors (`AngularCoordinates`); ways through points of the Earth, straight, along rhumb lines or great circles; a polynomial with oscillations fitted to values; plain and normalized coefficients of gravity fields | `src/ccsds/turn.rs`, `src/waypoints.rs`, `src/trend.rs`, `src/propagation/normalization.rs` | `UtilitiesParity` |
@@ -69,7 +69,8 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | SP3 precise orbits and clocks, read, joined and written, also in any frame of a tree | `src/sp3.rs`, `src/ephemeris/frames.rs` | `Sp3Parity`, `EphemerisFramesParity` |
 | Ephemeris files: CCSDS OEM (text and XML), CPF laser-ranging predictions, STK `.e`, IIRV; states between their points, also in any frame of a tree; CPF and IIRV written | `src/ephemeris` | `EphemerisFileParity`, `EphemerisFramesParity` |
 | CCSDS messages: OPM, OMM (with their elements for SGP4), CDM, TDM, AEM, APM, OCM and ACM and NDM, which hold several of them or OEM; read and written as text and XML; attitudes between those of an AEM or ACM; states and orbits between the lines of an OCM; all time systems, also dates that count from that of a mission; frames and centers by name as frames of a tree, and states, orbits, attitudes and covariances of messages in any other one | `src/ccsds`, `src/covariance/frames.rs`, `src/ephemeris/frames.rs` | `CcsdsFramesParity`, `CcsdsParity`, `MessageTimesParity`, `OcmStatesParity` |
-| GLONASS almanacs (`GLONASSAnalyticalPropagator`), Intelsat's eleven elements, and mean elements by Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST (package `conversion.averaging`) | `src/analytical` | `AlmanacParity` |
+| GLONASS almanacs (`GLONASSAlmanac` with dates in any time scale, `GLONASSAnalyticalPropagator`) and Intelsat's eleven elements, both in any frames of a tree with any attitude law and mass; mean elements by Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST (package `conversion.averaging`) | `src/analytical` | `AlmanacParity`, `AlmanacFramesParity` |
+| Intelsat's elements with derivatives by any parameters: motion, longitude, latitude, radius and orbit (`FieldIntelsatElevenElements`, the formula of its propagator) | `src/analytical/intelsat/field.rs` | `IntelsatFieldParity` |
 | Orbit models fitted to states of another one: two-body motion, Brouwer-Lyddane (also its M2), Eckstein-Hechler, DSST, numerical propagation and two-line elements (also their drag term), by finite differences (`FiniteDifferencePropagatorConverter`) or with integrated derivatives (`JacobianPropagatorConverter`); mean elements by least squares with Brouwer-Lyddane, Eckstein-Hechler, SGP4 and SDP4, and DSST (`LeastSquaresConverter`) | `src/conversion.rs`, `src/conversion`, `src/tle/changing.rs` | `ConversionParity`, `LeastSquaresMeanParity` |
 | Messages and almanacs of navigation satellites as parameters with names, scales and limits (`GNSSOrbitalElementsFactory`): changed one by one, made again, with elements from an orbit or for a state with the corrections kept, and fitted to states of another trajectory by finite differences with any choice of free elements, corrections, clock terms and reference time (`GNSSPropagatorBuilder` with `FiniteDifferencePropagatorConverter`) | `src/gnss/factory.rs`, `src/conversion/navigation.rs` | `GnssFitParity` |
 | OEM, OCM and AEM written piece by piece while orbits and attitudes are computed, or whole from the data of other files, with the same bytes | `src/ccsds/stream.rs` | `MessageStreamParity` |
@@ -131,7 +132,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 | Files by name in data folders, ZIP archives and `.gz`, `.Z` and Hatanaka files; leap seconds and Earth orientation from all files of a data folder | `src/data.rs`, `src/inflate.rs` | `DataParity` |
 
 Everything else in Orekit is **not** ported: accelerations
-in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
+in the analytical models, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
 shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames of the user in files, orbit determination, multiple shooting and analytical models (`frames::Tree` converts what goes in and comes out), most file
 formats (Orekit itself cannot write STK and ORBEX files). Angular separation extrema use bodies and stations in GCRF or TEME.
 Ring-shaped fields use spherical polygons with holes, as in Orekit. Checks by apside and elevation require an orbit.
@@ -357,9 +358,13 @@ Ryzen 7 7735HS, portable build, medians after warm-up, 2026-12-22; for broadcast
 | AEM of 50,000 quaternions, 3.6 MB: reading | 109 ms | 14.5 ms | 8 |
 | OCM of 50,000 states, 5.2 MB: reading | 134 ms | 19.4 ms | 7 |
 | Gravity file EIGEN-6S to 240x240: reading | 45.8 ms | 16.6 ms | 2.8 |
+| Any propagator, calls with random laws, exact frames, 1 thread (4 cores in the cloud, 2026-12-27): two-body motion; Brouwer-Lyddane; Eckstein-Hechler | 72; 156; 206 us/call | 48; 76; 100 us | 1.5; 2.0; 2.1 |
+| Same: two-line elements; GPS and others; SBAS; GLONASS; Intelsat | 212; 145; 164; 284; 212 us/call | 104; 104; 99; 132; 114 us | 2.0; 1.4; 1.7; 2.2; 1.9 |
+| Same: stored orbits; with small effects or joined | 29; 100 us/call | 17; 53 us | 1.6; 1.9 |
+| Same: numerical propagation; mean elements; no central body; numerical GLONASS | 7.4; 8.5; 1.4; 9.0 ms/call | 1.6; 3.9; 0.34; 0.12 ms | 4.5; 2.2; 4.0; 77 |
 
 The rows from Keplerian orbits down are printed by the parity tests, those with matrices by `PartialsBench`, those about 128 and 32
-satellites by `EventBench`, those of CCSDS messages (the best of at least ten runs) by `CcsdsBench`, the ones above them by `PiecesBench`.
+satellites by `EventBench`, those of CCSDS messages (the best of at least ten runs) by `CcsdsBench`, those of any propagator by `PropagatorBench`, the ones above them by `PiecesBench`.
 
 **Rust `exact` is slower than Orekit's usual frame** (4.0 against 2.1 ms at 36x36, and 4.5 against 1.9 ms for passes),
 because it evaluates 1,312 nutation terms at every date it needs. Searches for events look for sign changes with interpolated frames and compute exact ones only around
@@ -373,6 +378,10 @@ second order 720 and 142 us; what a station sees of a satellite 847 and 57 us wi
 
 Weather and delays with derivatives (same machine, 1 thread, printed by `FieldWeatherParity`, `FieldTroposphereParity` and `FieldIonosphereParity`, the mean over all their cases): weather with six parameters takes 20 us in Orekit and 3.2 us in Rust, with twenty 57 and
 6.5 us; delays in the troposphere 114 and 6.3 us with six, 184 and 14.6 us with twenty; delays in the ionosphere, most of which is NeQuick, 9.9 and 0.38 ms with six, 18.2 and 1.2 ms with twenty.
+
+What the interface for all propagators adds to the functions behind it (same machine as above, 1 thread, printed by `examples/propagator_speed.rs`), for one date by the function, as a whole state with its attitude, and as a call of
+`&mut dyn Propagator`, which looks at its start as well: two-body motion 460, 610 and 1,250 ns, Eckstein-Hechler 770, 1,840 and 3,840 ns, Brouwer-Lyddane 1,250, 1,730 and 3,570 ns, two-line elements 150, 780 and 1,640 ns. A numerical day and 30 days of mean
+elements take as long as with the functions, within the noise of the machine, and about a quarter more if the steps are kept.
 
 Orekit allocates 350 to 940 bytes per SGP4/SDP4 point; the Rust loops allocate nothing per point.
 

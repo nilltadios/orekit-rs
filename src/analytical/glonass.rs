@@ -17,16 +17,20 @@ pub(crate) const MU: f64 = 3.986004418e14;
 /// As the interface document gives it.
 #[allow(clippy::approx_constant)]
 const ICD_PI: f64 = 3.14159265358979;
-const THREE_HOURS: i64 = 10800;
 
-/// What the almanac of a satellite says about its orbit, in SI units and radians.
+/// The almanac of a satellite, in SI units and radians.
 #[derive(Clone, Copy, Debug)]
 pub struct Almanac {
     /// When the satellite passed its first ascending node of the day.
     pub date: Epoch,
-    /// The same in seconds of the day in Moscow, and the number of the day in its interval of four years.
-    seconds: f64,
-    day: i32,
+    /// The same in seconds of the day in Moscow, as given.
+    pub seconds: f64,
+    /// The number of that day in its interval of four years, in the scale in which the almanac was given (N_A).
+    pub day: i32,
+    /// The number of that interval, the first of which began in 1996 (N_4).
+    pub interval: i32,
+    /// The number of the day in Moscow, from which the formulas count, whatever the scale of the almanac.
+    start: i32,
     /// Longitude of that node.
     pub node: f64,
     /// Correction to the mean inclination.
@@ -36,19 +40,48 @@ pub struct Almanac {
     /// Correction to the mean time between two nodes, and its rate per orbit.
     pub period: f64,
     pub period_rate: f64,
+    /// What else the almanac says; the orbit does not depend on it.
+    pub satellite: Satellite,
+}
+
+/// What an almanac says about a satellite besides its orbit.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Satellite {
+    /// The number of its frequency.
+    pub channel: i32,
+    /// 0 is dead and 1 alive.
+    pub health: i32,
+    /// Corrections (s) from the time of GLONASS to UTC, from that of GPS to that of GLONASS, and from that of the satellite to that of GLONASS.
+    pub glonass_to_utc: f64,
+    pub gps_to_glonass: f64,
+    pub clock: f64,
 }
 
 impl Almanac {
-    /// `seconds` in the day in Moscow. `None` if they are not in a day.
-    pub fn new(day: Date, seconds: f64, [node, inclination, perigee, eccentricity, period, period_rate]: [f64; 6], utc: &Utc) -> Option<Self> {
+    /// `seconds` in the day in Moscow, then longitude of the node, correction to the inclination, argument of perigee, eccentricity, correction to the period
+    /// and its rate. `None` if the seconds are not in a day; one of 86400 s may have one more. About the satellite it says nothing, see [`Almanac::about`].
+    pub fn new(day: Date, seconds: f64, orbit: [f64; 6], utc: &Utc) -> Option<Self> { Self::in_scale(day, seconds, orbit, Scale::Glonass(utc), utc) }
+
+    /// The same with day and seconds in another scale. The formulas count the days of Moscow all the same, but take the seconds as they are, as in Orekit.
+    pub fn in_scale(day: Date, seconds: f64, orbit: [f64; 6], scale: Scale, utc: &Utc) -> Option<Self> {
         let time = TimeOffset::from_f64(seconds);
         if !time.is_finite() || !(0..=86400).contains(&time.seconds) { return None; }
-        let s = time.seconds - THREE_HOURS;
-        let (date, s) = (Date::from_j2000_day(day.j2000_day() + s.div_euclid(86400) as i32), s.rem_euclid(86400));
-        let t = DateTime { date, hour: (s / 3600) as i32, minute: (s % 3600 / 60) as i32, second: TimeOffset { seconds: s % 60, attos: time.attos } };
-        let date = Scale::Utc(utc).to_epoch(&t);
-        Some(Self { date, seconds, day: moscow_day(date, utc).0, node, inclination, perigee, eccentricity, period, period_rate })
+        // more than a day is a leap second
+        let s = time.seconds.min(86399);
+        let second = TimeOffset { seconds: s % 60 + time.seconds - s, attos: time.attos };
+        let date = scale.to_epoch(&DateTime { date: day, hour: (s / 3600) as i32, minute: (s % 3600 / 60) as i32, second });
+        Some(Self::from_node(date, seconds, orbit, scale, utc))
     }
+
+    /// From the date of the node and what the seconds of its day in Moscow are said to be, which need not fit together (Orekit's `GLONASSOrbitalElements`).
+    /// The days are numbered in `scale`.
+    pub fn from_node(date: Epoch, seconds: f64, [node, inclination, perigee, eccentricity, period, period_rate]: [f64; 6], scale: Scale, utc: &Utc) -> Self {
+        let (interval, day) = numbered(date, scale);
+        Self { date, seconds, day, interval, start: moscow_day(date, utc).0, node, inclination, perigee, eccentricity, period, period_rate, satellite: Satellite::default() }
+    }
+
+    /// With what it says about the satellite.
+    pub fn about(self, satellite: Satellite) -> Self { Self { satellite, ..self } }
 
     /// Earth-fixed position, velocity and acceleration (m, s). NaN if the eccentricity is not that of an ellipse.
     pub fn state(&self, date: Epoch, utc: &Utc) -> State {
@@ -99,9 +132,9 @@ impl Almanac {
     /// Time since the node of the almanac, counted in days of Moscow that all have 86400 seconds.
     fn elapsed(&self, date: Epoch, utc: &Utc) -> Second {
         let (day, seconds) = moscow_day(date, utc);
-        let days = day - self.day;
+        let days = day - self.start;
         // an almanac of another interval of four years is at most two years away
-        let cycle = if self.day == 27 { 1460 } else { 1461 };
+        let cycle = if self.start == 27 { 1460 } else { 1461 };
         let days = days - (days as f32 / cycle as f32 + 0.5).floor() as i32 * cycle;
         Second { v: seconds - self.seconds + 86400.0 * days as f64, d: 1.0, dd: 0.0 }
     }
@@ -127,6 +160,13 @@ impl Almanac {
         }
         f64::NAN
     }
+}
+
+/// The interval of four years that a date is in, and the number of its day there, both beginning at 1.
+fn numbered(date: Epoch, scale: Scale) -> (i32, i32) {
+    let interval = (scale.to_date_time(date).date.year - 1996) / 4 + 1;
+    let first = DateTime { date: Date { year: 1996 + 4 * (interval - 1), month: 1, day: 1 }, hour: 0, minute: 0, second: TimeOffset::ZERO };
+    (interval, (date.since(scale.to_epoch(&first)) / 86400.0) as i32 + 1)
 }
 
 /// Number of the day in its interval of four years and seconds in that day, in Moscow.

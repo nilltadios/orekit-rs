@@ -1,4 +1,5 @@
 //! Geostationary satellites from Intelsat's eleven elements: Orekit's `IntelsatElevenElementsPropagator`.
+pub mod field;
 use crate::attitude::State;
 use crate::frames::dual::Timed;
 use crate::math::fast::to_radians;
