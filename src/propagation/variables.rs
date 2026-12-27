@@ -18,6 +18,9 @@ impl Variables {
         Some(match set { 1 => Self::Keplerian(kind), 2 => Self::Circular(kind), 3 => Self::Equinoctial(kind), _ => return None })
     }
 
+    /// Whether a position needs the solution of Kepler's equation, which Orekit does not find for what is no number.
+    pub(crate) fn solved(self) -> bool { matches!(self, Self::Keplerian(Anomaly::Mean) | Self::Circular(Anomaly::Mean) | Self::Equinoctial(Anomaly::Mean)) }
+
     /// Converts a Cartesian state, as Orekit does when a propagation starts from a `CartesianOrbit`; `None` if these
     /// variables cannot describe it.
     pub fn from_cartesian(self, s: &State, mu: f64) -> Option<State> {

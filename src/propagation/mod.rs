@@ -148,7 +148,9 @@ impl Forces<'_> {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
                 let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };
                 let pushed = force.acceleration(&s, &ground, &mut work.seasons);
-                work.inside |= pushed.x.is_nan() && force.ends_inside();
+                // an attitude that is no number gives none anywhere
+                work.inside |= pushed.x.is_nan() && force.ends_inside()
+                    && (!s.attitude.q0.is_nan() || force.acceleration(&Satellite { attitude: Rotation::IDENTITY, ..s }, &ground, &mut work.seasons).x.is_nan());
                 a = a + pushed;
                 along.more(i, force, &s, &more.scene.attitude, &ground, &mut work.seasons);
             }
@@ -328,7 +330,7 @@ impl Motion<'_, '_> {
 
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
         let date = self.start.shifted(t);
-        self.work.mute |= !self.work.unturned && !self.left_range && y.iter().any(|y| y.is_nan());
+        self.work.mute |= !self.work.unturned && !self.left_range && y.iter().any(|y| y.is_nan()) && !(self.guide.is_some() && self.variables.solved());
         if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.guide.is_some() {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
