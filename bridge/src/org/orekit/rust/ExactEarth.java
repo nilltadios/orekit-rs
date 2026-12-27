@@ -1,6 +1,7 @@
 package org.orekit.rust;
 
 import java.lang.reflect.Method;
+import java.util.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.orekit.frames.*;
 import org.orekit.time.*;
@@ -18,6 +19,10 @@ final class ExactEarth implements TransformProvider {
     final TimeScale ut1;
     /** One date is often asked for many times in a row. */
     private final ThreadLocal<Transform> last = new ThreadLocal<>();
+    /** The dates before it: whoever tries many orbits from one start asks for most of them again. */
+    private final ThreadLocal<Map<AbsoluteDate, Transform>> known = ThreadLocal.withInitial(() -> new LinkedHashMap<>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<AbsoluteDate, Transform> e) { return size() > 1000; }
+    });
 
     ExactEarth(boolean tides) throws Exception { this(tides, false); }
 
@@ -50,7 +55,7 @@ final class ExactEarth implements TransformProvider {
 
     @Override public Transform getTransform(AbsoluteDate d) {
         Transform t = last.get();
-        if (t == null || !t.getDate().equals(d)) last.set(t = compute(d));
+        if (t == null || !t.getDate().equals(d)) last.set(t = known.get().computeIfAbsent(d, this::compute));
         return t;
     }
 

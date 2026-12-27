@@ -7,7 +7,7 @@ pub use parameters::M2;
 pub(crate) use least_squares::with_derivatives;
 
 use crate::analytical::{BrouwerLyddane, Circular, EcksteinHechler, Zonal};
-use crate::dsst::{self, Kind};
+use crate::dsst::{self, Averaged, Kind};
 use crate::forces::CENTRAL_ATTRACTION;
 use crate::math::fast::normalize_angle;
 use crate::math::levenberg_marquardt::{minimize, Optimum, Rule, Sample, Stopped};
@@ -169,7 +169,7 @@ pub enum Model<'a> {
     /// With the drag coefficient M2.
     BrouwerLyddane(Zonal, f64),
     EcksteinHechler(Zonal),
-    /// Only for equinoctial elements. They are of the first kind, and what is compared of the second. The forces have the attraction of the first guess of the orbit.
+    /// Only for equinoctial elements, with any longitude. They are of the first kind, and what is compared of the second. The forces have the attraction of the first guess of the orbit.
     Dsst(dsst::Forces<'a>, [Kind; 2], Integrator),
     /// With whether to integrate the derivatives too, for Cartesian coordinates only, instead of taking differences. The attraction as above.
     Numerical(&'a Forces<'a>, Integrator, bool),
@@ -255,7 +255,7 @@ impl Unknowns<'_> {
             request.best(&start, places, request.by_changes(|x, places| {
                 let (values, others) = self.split(&elements, x);
                 parameters.set_normalized(others);
-                self.places(model, &parameters, values, places)
+                self.places(model, &mut parameters, values, places)
             }))
         }?;
         // Orekit builds the model once more
@@ -264,15 +264,15 @@ impl Unknowns<'_> {
         Ok(Fit { values: values.into_iter().chain(parameters.found().iter().map(Driver::value)).collect(), rms, evaluations, parameters: parameters.all() })
     }
 
-    fn places(&self, model: &Model, parameters: &Parameters, values: [f64; 6], places: &[Place]) -> Places {
+    fn places<'a>(&self, model: &Model<'a>, parameters: &mut Parameters<'a>, values: [f64; 6], places: &[Place]) -> Places {
         let variables = self.orbit.variables;
-        let parameter = |name: &str| if let Parameters::Formula(all) = parameters { all.iter().find(|d| d.name == name) } else { None };
-        let mu = match (model, parameters) {
+        let m2 = parameters.formula(M2).map(Driver::value);
+        let mu = match (model, &*parameters) {
             (_, Parameters::Forces(named)) => named.forces().mu,
-            (_, Parameters::Mean(named)) => named.forces().mu,
+            (_, Parameters::Mean(named, _)) => named.forces().mu,
             // Orekit gives the orbit the attraction of the field, unless it looks for that
-            (Model::BrouwerLyddane(field, _) | Model::EcksteinHechler(field), _) => parameter(CENTRAL_ATTRACTION).filter(|d| d.selected).map_or(field.mu, Driver::value),
-            _ => parameter(CENTRAL_ATTRACTION)?.value(),
+            (Model::BrouwerLyddane(field, _) | Model::EcksteinHechler(field), _) => parameters.formula(CENTRAL_ATTRACTION).filter(|d| d.selected).map_or(field.mu, Driver::value),
+            _ => parameters.formula(CENTRAL_ATTRACTION)?.value(),
         };
         let orbit = Orbit::new(variables, values, mu)?;
         let dates = places.iter().map(|p| p.date);
@@ -286,24 +286,31 @@ impl Unknowns<'_> {
             (Model::BrouwerLyddane(field, _), _) => {
                 let k = orbit.convert(Variables::Keplerian(Anomaly::Mean))?;
                 let k = Keplerian::new(k.values, k.variables.angle()?);
-                analytical(&BrouwerLyddane::from_osculating(self.start, k, orbit.mu, field, parameter(M2)?.value(), BrouwerLyddane::SEARCH).ok()?, dates)
+                analytical(&BrouwerLyddane::from_osculating(self.start, k, orbit.mu, field, m2?, BrouwerLyddane::SEARCH).ok()?, dates)
             }
             (Model::EcksteinHechler(field), _) => {
                 let c = orbit.convert(Variables::Circular(Anomaly::Mean))?;
                 let c = Circular::new(c.values, c.variables.angle()?);
                 analytical(&EcksteinHechler::from_osculating(self.start, c, field, EcksteinHechler::SEARCH).ok()?, dates)
             }
-            (Model::Dsst(_, [given, wanted], integrator), Parameters::Mean(named)) => {
-                let (steps, forces) = (integrator.steps(&orbit)?, named.forces());
-                let (mut kind, mut from, mut y) = (*given, self.start, self.state(&orbit));
-                // from each date to the next, as Orekit does
-                dates.map(|date| {
+            (&Model::Dsst(forces, [given, wanted], ref integrator), Parameters::Mean(named, kept)) => {
+                let steps = integrator.steps(&orbit)?;
+                let (first, mut from, mut there) = (dsst::Orbit::given(&orbit)?, self.start, None);
+                let mut averaged = kept.take().unwrap_or_else(|| Averaged::with(forces, self.start, &first.state(self.mass)));
+                for a in named.joined() { averaged.set(a.parameter, a.driver.value()); }
+                let mut averaged = Some(averaged);
+                // from each date to the next, as Orekit does, which shows the orbit at the start as it is given
+                let all = dates.map(|date| {
                     if date != from {
-                        y = dsst::propagate(forces, [kind, *wanted], from, &y, date, &steps, &[], |_, _| ()).ok()?;
-                        (kind, from) = (*wanted, date);
+                        let (kind, now) = there.map_or((given, first), |y| (wanted, dsst::Orbit::mean(&y)));
+                        let (y, again) = dsst::propagate_again(averaged.take()?, [kind, wanted], from, now, self.mass, date, &steps).ok()?;
+                        (there, averaged, from) = (Some(y), Some(again), date);
                     }
-                    split(variables.to_cartesian(&y, forces.mu)?)
-                }).collect()
+                    let Some(y) = there else { return Some([orbit.position, orbit.velocity]) };
+                    split(Variables::Equinoctial(Anomaly::Mean).to_cartesian(&y, orbit.mu)?)
+                }).collect();
+                *kept = averaged;
+                all
             }
             (Model::Numerical(_, integrator, _), Parameters::Forces(named)) => {
                 let (steps, forces) = (integrator.steps(&orbit)?, named.forces());

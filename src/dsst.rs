@@ -409,14 +409,14 @@ impl<'a, const N: usize, F: FnMut(&mut Seen<'_, 'a, N>) -> bool> Problem<N> for 
 
 impl<'a, const N: usize> Mean<'a, N> {
     pub fn new(forces: Forces<'a>, parameters: &'a [Parameter], given: Kind, date: Epoch, state: &State) -> Result<Self, Failure> {
-        Self::starting(Averaged::with(forces.joined(), date, state), parameters, [given, Kind::Mean], date, state)
+        Self::starting(Averaged::with(forces.joined(), date, state), parameters, [given, Kind::Mean], date, Orbit::mean(state), state[6])
     }
 
-    fn starting(averaged: Averaged<'a>, parameters: &'a [Parameter], [given, kind]: [Kind; 2], date: Epoch, state: &State) -> Result<Self, Failure> {
-        let (first, averaged) = begin(averaged, given, date, state, kind == Kind::Osculating)?;
+    fn starting(averaged: Averaged<'a>, parameters: &'a [Parameter], [given, kind]: [Kind; 2], date: Epoch, orbit: Orbit, mass: f64) -> Result<Self, Failure> {
+        let (first, averaged) = begin(averaged, given, date, orbit, mass, kind == Kind::Osculating)?;
         // changes start from none
         let mut all = std::array::from_fn(|i| if (7..FIXED).contains(&i) && (i - 7) % 7 == 0 { 1.0 } else { 0.0 });
-        all[..7].copy_from_slice(&first.state(state[6]));
+        all[..7].copy_from_slice(&first.state(mass));
         Ok(Self { motion: Motion { averaged, start: date, short: None, parameters }, state: all })
     }
 
@@ -471,13 +471,13 @@ fn wide<const N: usize>(steps: &Steps<7>) -> Steps<N> {
 }
 
 /// The mean orbit at the start and the averaged equations for it, with short-period terms if they are wanted.
-fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, state: &State, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
+fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, orbit: Orbit, mass: f64, short: bool) -> Result<(Orbit, Averaged<'a>), Failure> {
     let (first, averaged) = if given == Kind::Osculating {
         let mut averaged = averaged;
-        let orbit = osculating::converted(&mut averaged, start, Orbit::mean(state), state[6], osculating::SEARCH).ok_or(Failure::Singular)?;
-        let averaged = averaged.again(start, &orbit.state(state[6]), short);
+        let orbit = osculating::converted(&mut averaged, start, orbit, mass, osculating::SEARCH).ok_or(Failure::Singular)?;
+        let averaged = averaged.again(start, &orbit.state(mass), short);
         (orbit, averaged)
-    } else { (Orbit::mean(state), averaged.again(start, state, short)) };
+    } else { (orbit, averaged.again(start, &orbit.state(mass), short)) };
     Ok((first, averaged.ok_or(Failure::Singular)?))
 }
 
@@ -485,14 +485,21 @@ fn begin<'a>(averaged: Averaged<'a>, given: Kind, start: Epoch, state: &State, s
 /// start towards the end, are of the second.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate(forces: Forces, kinds: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State)) -> Result<State, Failure> {
-    let mut mean = Mean::<7>::starting(Averaged::with(forces, start, state), &[], kinds, start, state)?;
+    let mut mean = Mean::<7>::starting(Averaged::with(forces, start, state), &[], kinds, start, Orbit::mean(state), state[6])?;
     mean.follow(kinds[1], end, steps, wanted, None, None, |i, y, _| output(i, y)).map(|(_, state, _)| state)
+}
+
+/// The same from elements with any longitude and with equations that are kept for the next propagation: what they have decided about bodies, sunlight and drag stays, as in Orekit.
+pub(crate) fn propagate_again<'a>(averaged: Averaged<'a>, kinds: [Kind; 2], start: Epoch, orbit: Orbit, mass: f64, end: Epoch, steps: &Steps<7>) -> Result<(State, Averaged<'a>), Failure> {
+    let mut mean = Mean::<7>::starting(averaged, &[], kinds, start, orbit, mass)?;
+    let (_, state, _) = mean.follow(kinds[1], end, steps, &[], None, None, |_, _, _| ())?;
+    Ok((state, mean.motion.averaged))
 }
 
 /// The same while detectors look for events, which may change the state on the way or stop the propagation: what they find is left in `watched`. Gives the date of the end too.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching<'a>(forces: Forces<'a>, kinds: [Kind; 2], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State), watched: Watched<'_, 'a>) -> Result<(Epoch, State), Failure> {
-    let mut mean = Mean::<7>::starting(Averaged::with(forces, start, state), &[], kinds, start, state)?;
+    let mut mean = Mean::<7>::starting(Averaged::with(forces, start, state), &[], kinds, start, Orbit::mean(state), state[6])?;
     mean.follow(kinds[1], end, steps, wanted, Some(watched), None, |i, y, _| output(i, y)).map(|(date, state, _)| (date, state))
 }
 
@@ -502,7 +509,7 @@ pub fn propagate_watching<'a>(forces: Forces<'a>, kinds: [Kind; 2], start: Epoch
 pub fn propagate_with_equations<'a, const N: usize>(forces: Forces<'a>, equations: &mut Equations<N>, kinds: [Kind; 2], start: Epoch, state: &[f64; N], end: Epoch, steps: &Steps<7>, wanted: &[Epoch],
     mut output: impl FnMut(usize, &[f64; N]), watched: Option<Watched<'_, 'a>>) -> Result<(Epoch, [f64; N]), Failure> {
     let given = first(state);
-    let mut mean = Mean::<N>::starting(Averaged::with(forces, start, &given), &[], kinds, start, &given)?;
+    let mut mean = Mean::<N>::starting(Averaged::with(forces, start, &given), &[], kinds, start, Orbit::mean(&given), given[6])?;
     mean.state[7..].copy_from_slice(&state[7..]);
     let with = |state: &State, y: &[f64; N]| std::array::from_fn(|i| if i < 7 { state[i] } else { y[i] });
     mean.follow(kinds[1], end, steps, wanted, watched, Some(equations), |i, state, y| output(i, &with(state, y))).map(|(date, state, y)| (date, with(&state, &y)))
@@ -556,7 +563,7 @@ pub fn propagate_with_partials(forces: Forces, kinds: [Kind; 2], start: Epoch, s
     }
     // Orekit gives parameters with the same name the same value
     let averaged = Averaged::with(forces.joined(), start, state);
-    macro_rules! with { ($count:expr) => { run(Mean::<{ FIXED + 6 * $count }>::starting(averaged, parameters, kinds, start, state)?, kinds[1], end, steps, wanted, &mut output) } }
+    macro_rules! with { ($count:expr) => { run(Mean::<{ FIXED + 6 * $count }>::starting(averaged, parameters, kinds, start, Orbit::mean(state), state[6])?, kinds[1], end, steps, wanted, &mut output) } }
     match parameters.len() { 0 => with!(0), 1 => with!(1), 2 => with!(2), 3 => with!(3), 4 => with!(4), 5..=8 => with!(8), _ => with!(MOST_PARAMETERS) }
 }
 

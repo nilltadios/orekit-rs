@@ -1,6 +1,6 @@
 //! The parameters of a model that is fitted, besides the elements of its orbit.
 use super::{Model, Unfit};
-use crate::dsst;
+use crate::dsst::{self, Averaged};
 use crate::forces::{Adjustable, ATTRACTION, CENTRAL_ATTRACTION};
 use crate::parameters::Driver;
 use crate::propagation::{self, consistent, Parameter};
@@ -14,7 +14,8 @@ pub(super) enum Parameters<'a> {
     /// Of an analytical model, in the order of the names.
     Formula(Vec<Driver>),
     Forces(propagation::Named<'a>),
-    Mean(dsst::Named<'a>),
+    /// Also what the equations have decided about bodies, sunlight and drag for the first orbit, which Orekit keeps as long as its forces exist.
+    Mean(dsst::Named<'a>, Option<Averaged<'a>>),
 }
 
 impl<'a> Parameters<'a> {
@@ -24,7 +25,7 @@ impl<'a> Parameters<'a> {
         let mut all = match model {
             Model::BrouwerLyddane(_, m2) => Self::Formula(vec![Driver::of(M2, *m2, M2_SCALE, Driver::FREE), attraction]),
             Model::Keplerian | Model::EcksteinHechler(_) => Self::Formula(vec![attraction]),
-            Model::Dsst(forces, ..) => { let mut named = dsst::Named::of_orbits(*forces); named.join(); Self::Mean(named) }
+            Model::Dsst(forces, ..) => { let mut named = dsst::Named::of_orbits(*forces); named.join(); Self::Mean(named, None) }
             Model::Numerical(forces, ..) => { let mut named = propagation::Named::of_orbits(forces); named.join(); Self::Forces(named) }
         };
         for driver in all.all() { all.select(&driver.name, false); }
@@ -34,14 +35,17 @@ impl<'a> Parameters<'a> {
     /// One for each name, in the order of the names.
     pub fn all(&self) -> Vec<Driver> {
         let drivers = |all: Vec<Adjustable>| all.into_iter().map(|a| a.driver).collect();
-        match self { Self::Formula(all) => all.clone(), Self::Forces(named) => drivers(named.joined()), Self::Mean(named) => drivers(named.joined()) }
+        match self { Self::Formula(all) => all.clone(), Self::Forces(named) => drivers(named.joined()), Self::Mean(named, _) => drivers(named.joined()) }
     }
+
+    /// One of an analytical model.
+    pub fn formula(&self, name: &str) -> Option<&Driver> { if let Self::Formula(all) = self { all.iter().find(|d| d.name == name) } else { None } }
 
     fn select(&mut self, name: &str, on: bool) {
         match self {
             Self::Formula(all) => for d in all.iter_mut().filter(|d| d.name == name) { d.selected = on; },
             Self::Forces(named) => named.select(name, on),
-            Self::Mean(named) => named.select(name, on),
+            Self::Mean(named, _) => named.select(name, on),
         }
     }
 
@@ -69,7 +73,7 @@ impl<'a> Parameters<'a> {
             // nothing moves then
             _ if values.is_empty() => {}
             Self::Forces(named) => named.set_normalized(values),
-            Self::Mean(named) => named.set_normalized(values),
+            Self::Mean(named, _) => named.set_normalized(values),
         }
     }
 }

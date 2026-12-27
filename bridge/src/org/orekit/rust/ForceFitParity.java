@@ -32,8 +32,10 @@ public final class ForceFitParity {
     private static final double LEAST = 0.1, MOST = 1000, MASS = 500;
     private static final String CENTRAL = NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT;
 
-    /** The way to fit: by differences or with integrated derivatives. */
-    enum Way { DIFFERENCES, DERIVATIVES }
+    /** What to fit and how: osculating elements by differences or with integrated derivatives, or those of a semi-analytical propagation, for which Orekit only has differences. */
+    enum Way { DIFFERENCES, DERIVATIVES, MEAN_ELEMENTS;
+        final String title = name().toLowerCase(Locale.ROOT).replace('_', ' ');
+    }
 
     /** What a fit gave: why there is none, the elements, the residuals and the evaluations, and all parameters. */
     record Result(Failure failure, String message, double[] numbers, List<long[]> parameters) {
@@ -130,9 +132,13 @@ public final class ForceFitParity {
             // an orbit that leaves the air of a model has no states
             while (!one(w, way, i, r, kinds, sums)) { }
         });
-        report("fits " + (way == Way.DIFFERENCES ? "by differences" : "with derivatives") + String.format(", %d cases", cases), sums[0], sums[1], "");
+        finish(way, cases, kinds, sums);
+    }
+
+    private static void finish(Way way, int cases, Kinds kinds, long[] sums) {
+        report("fits, " + way.title + String.format(", %d cases", cases), sums[0], sums[1], "");
         boolean every = cases < 200 || one >= 0 || kinds.all();
-        System.out.println((every ? "PASS" : "FAIL") + " kinds of cases: " + kinds);
+        System.out.println((every ? "PASS" : "FAIL") + " kinds of cases, " + way.title + ": " + kinds);
         if (!every) failures++;
     }
 
@@ -187,7 +193,7 @@ public final class ForceFitParity {
         var job = new RustPropagation.Job(start, guess.getPVCoordinates(), MASS, new double[2][7], start, known.area, known.reflection, known.dragArea, known.dragCoefficient);
         var set = known.settings(w, LEAST, MOST).with(List.of(More.of(RustManeuvers.Law.of(drawnLaw), known.less).with(known.values())));
         Result got = Result.of(RustConversion.numerical(w.ctx, set, job, known.burns, way == Way.DERIVATIVES, new Guess(start, row(guess, angle), MASS, scale, 0, fixed, free, tolerance),
-            states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList(), request));
+            places(states), request));
 
         String what = "     case " + i + ", " + known.java.stream().map(f -> f.getClass().getSimpleName()).toList() + " " + free + ", " + type + " " + angle + ", " + states.size() + " states in " + length + " s, stay " + fixed + ", " + request;
         // Orekit compares places that it never reaches with zeros, or with a step that is far away
@@ -198,25 +204,16 @@ public final class ForceFitParity {
         if (unreached) want = new Result(Failure.UNREACHED, null, new double[0], List.of());
         String unlike = want.unlike(got);
         if (unlike != null) System.out.println(what + ": " + unlike);
+        parameters(own, free, builder.getPropagationParametersDrivers().getDrivers(), request, fixed, length, both);
         java.util.function.Predicate<java.util.function.Predicate<String>> any = p -> free.stream().anyMatch(p);
-        own.count("the central attraction", free.contains(CENTRAL));
-        own.count("the attraction of a body", any.test(x -> x.endsWith(" attraction coefficient") && !x.equals(CENTRAL)));
-        own.count("a factor", any.test(x -> x.startsWith("global")));
-        own.count("a coefficient", any.test(x -> x.equals("drag coefficient") || x.equals("reflection coefficient")));
         own.count("a part of an engine or a burn", any.test(x -> x.contains("thrust") || x.contains("flow rate") || x.contains("scale factor")));
         own.count("a date or a duration", any.test(AllParametersParity::dated));
-        own.count("more than 8 parameters", free.size() > 8);
         own.count("an engine or a burn", known.java.stream().anyMatch(org.orekit.forces.maneuvers.Maneuver.class::isInstance));
         own.count("a Newtonian attraction that was given", !Double.isNaN(known.central[RustForces.Values.NEWTONIAN]));
         own.count("other values once joined", known.java.stream().flatMap(f -> f.getParametersDrivers().stream()).collect(Collectors.groupingBy(ParameterDriver::getName, Collectors.mapping(ParameterDriver::getValue, Collectors.toSet()))).values().stream().anyMatch(v -> v.size() > 1));
-        own.count("a value at its limit", want.failure == Failure.NONE && builder.getPropagationParametersDrivers().getDrivers().stream().anyMatch(d -> d.isSelected() && (d.getValue() == d.getMinValue() || d.getValue() == d.getMaxValue())));
-        own.count("backwards", length < 0);
-        own.count("places on both sides", both);
-        own.count("elements that stay", !fixed.isEmpty());
-        own.count("positions only", request.onlyPositions());
         own.count(truth.getE() < 0.01 ? "nearly circular" : "eccentric");
         own.count("other than Cartesian", way == Way.DERIVATIVES && type != OrbitParamsType.CARTESIAN);
-        own.count(switch (want.failure) { case NONE -> "fitted"; case NO_ORBIT -> "no orbit"; case TOO_MANY_ITERATIONS -> "too many iterations"; case SEARCH -> "a search without a result"; case NO_SUCH_NAME -> "a name refused"; case INCONSISTENT -> "dates that do not go together"; default -> "refused for another reason"; });
+        ended(own, want);
         synchronized (sums) {
             kinds.add(own);
             sums[1] += want.size();
@@ -224,6 +221,97 @@ public final class ForceFitParity {
         }
         return true;
     }
+
+    private static void parameters(Kinds own, List<String> free, List<? extends ParameterDriver> all, Request request, Set<Integer> fixed, double length, boolean both) {
+        java.util.function.Predicate<java.util.function.Predicate<String>> any = p -> free.stream().anyMatch(p);
+        own.count("the central attraction", free.contains(CENTRAL));
+        own.count("the attraction of a body", any.test(x -> x.endsWith(" attraction coefficient") && !x.equals(CENTRAL)));
+        own.count("a factor", any.test(x -> x.startsWith("global")));
+        own.count("a coefficient", any.test(x -> x.equals("drag coefficient") || x.equals("reflection coefficient")));
+        own.count("a value at its limit", all.stream().anyMatch(d -> d.isSelected() && (d.getValue() == d.getMinValue() || d.getValue() == d.getMaxValue())));
+        own.count("backwards", length < 0);
+        own.count("places on both sides", both);
+        own.count("elements that stay", !fixed.isEmpty());
+        own.count("positions only", request.onlyPositions());
+    }
+
+    private static void ended(Kinds own, Result want) {
+        own.count(switch (want.failure) { case NONE -> "fitted"; case NO_ORBIT -> "no orbit"; case TOO_MANY_ITERATIONS -> "too many iterations"; case SEARCH -> "a search without a result"; case NO_SUCH_NAME -> "a name refused"; case INCONSISTENT -> "dates that do not go together"; default -> "refused for another reason"; });
+    }
+
+    /** Sets of forces for mean elements, some of which have parameters with other values. */
+    private static final List<String> MEAN = List.of("two bodies with own values", "zonal 6 with own values", "tesseral 4x4 with own values", "J2 squared", "Moon with own values", "sunlight with own values", "Harris-Priester drag with own values",
+        "all 4x4 with own values", "all 2x2 with planets with own values", "all 4x4 of other attraction with own values", "all 4x4");
+
+    private static void mean(RustContext ctx, MeanElementsParity.World world, int cases) {
+        var kinds = new Kinds("no names", "all names", "a name twice", "an unknown name", "the central attraction", "the attraction of a body", "a factor", "a coefficient", "backwards", "places on both sides", "elements that stay", "positions only",
+            "fitted", "no orbit", "too many iterations", "MEAN to MEAN", "MEAN to OSCULATING", "OSCULATING to MEAN", "OSCULATING to OSCULATING", "ECCENTRIC", "TRUE", "a place at the start");
+        long[] seeds = Seeds.random(142).longs(cases).toArray(), sums = new long[2];
+        IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
+            SplittableRandom r = Seeds.random(seeds[i]);
+            while (!mean(ctx, world, i, r, kinds, sums)) { }
+        });
+        finish(Way.MEAN_ELEMENTS, cases, kinds, sums);
+    }
+
+    private static boolean mean(RustContext ctx, MeanElementsParity.World world, int i, SplittableRandom r, Kinds kinds, long[] sums) {
+        var own = new Kinds();
+        String name = MEAN.get(r.nextInt(MEAN.size()));
+        var m = MeanElementsParity.random(r, DATE.shiftedBy(1e6 * r.nextDouble()));
+        AbsoluteDate start = m.date();
+        double days = (r.nextInt(3) == 0 ? -1 : 1) * 10 * r.nextDouble(), length = 86400 * days, tolerance = Math.pow(10, 2 * r.nextDouble() - 1), scale = Math.pow(10, 2 * r.nextDouble() - 1);
+        var job = MeanElementsParity.job(r, m, 0, new double[2][7], name);
+        PropagationType given = PropagationType.values()[r.nextInt(2)], wanted = PropagationType.values()[r.nextInt(2)];
+        var set = world.settings(name).elements(given, wanted);
+        PositionAngleType angle = InterpolationParity.ANGLES[r.nextInt(3)];
+        Orbit truth = made(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, angle);
+        java.util.function.Function<Orbit, DSSTPropagatorBuilder> make = o -> {
+            var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) o, scale, angle), new DormandPrince853IntegratorBuilder(set.minStep(), set.maxStep(), tolerance), wanted, given);
+            b.setMass(m.mass());
+            return b;
+        };
+        var real = make.apply(truth);
+        world.models(name, job).forEach(real::addForceModel);
+        List<String> free = names(r, real.getPropagationParametersDrivers().getDrivers().stream().map(ParameterDriver::getName).toList(), own);
+        for (ParameterDriver d : real.getPropagationParametersDrivers().getDrivers()) if (free.contains(d.getName()) && !d.getName().equals(CENTRAL)) d.setValue(d.getValue() + d.getScale() * uniform(r, -1, 1));
+        boolean both = r.nextInt(6) == 0;
+        double[] at = r.doubles(2 + r.nextInt(r.nextInt(6) == 0 ? 20 : 5), both ? -0.2 : 0, 1).sorted().toArray();
+        if (r.nextBoolean()) at[0] = 0;
+        own.count("a place at the start", at[0] == 0);
+        double error = r.nextInt(3) == 0 ? 0 : Math.pow(10, 3 * r.nextDouble() - 1);
+        List<SpacecraftState> states = new ArrayList<>();
+        Orbit guess;
+        try {
+            var p = real.buildPropagator();
+            for (double x : at) states.add(ConversionParity.moved(r, p.propagate(start.shiftedBy(x * length)).getOrbit(), error));
+            guess = made(ConversionParity.moved(r, truth, Math.pow(10, 4 * r.nextDouble())).getOrbit(), OrbitParamsType.EQUINOCTIAL, angle);
+        } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return false; }
+        // with air and sunlight, many places take Orekit a minute until a fit is good
+        boolean costly = (6 + free.size()) * at.length > 25;
+        Request request = new Request(Math.pow(10, 3 - 6 * r.nextDouble()), costly ? 2 + r.nextInt(2) : r.nextInt(6) == 0 ? 1 + r.nextInt(3) : 12, r.nextInt(3) == 0);
+        Set<Integer> fixed = new TreeSet<>();
+        if (r.nextInt(6) == 0) for (int k = 0; k < 6; k++) if (r.nextInt(3) == 0) fixed.add(k);
+
+        var builder = make.apply(guess);
+        world.models(name, job).forEach(builder::addForceModel);
+        for (int k : fixed) builder.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers().get(k).setSelected(false);
+        Result want = orekit(builder, Way.MEAN_ELEMENTS, states, request, free);
+        Result got = Result.of(RustConversion.mean(ctx, set, job, new Guess(start, row(guess, angle), m.mass(), scale, 0, fixed, free, tolerance), places(states), request));
+        String unlike = want.unlike(got);
+        if (unlike != null) System.out.println("     case " + i + ", " + name + " " + free + ", " + angle + ", " + given + " to " + wanted + ", " + states.size() + " states in " + days + " days, stay " + fixed + ", " + request + ": " + unlike);
+        parameters(own, free, builder.getPropagationParametersDrivers().getDrivers(), request, fixed, length, both);
+        own.count(given + " to " + wanted);
+        own.count(angle.name());
+        ended(own, want);
+        synchronized (sums) {
+            kinds.add(own);
+            sums[1] += want.size();
+            if (unlike != null) sums[0]++;
+        }
+        return true;
+    }
+
+    private static List<Place> places(List<SpacecraftState> states) { return states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList(); }
 
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 600;
@@ -233,7 +321,11 @@ public final class ForceFitParity {
             // attitudes with their rates take the Earth from dates with derivatives, as in FreeManeuverParity
             ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false, true), "exact ITRF"));
             var w = new AllParametersParity.World(ctx, planets, field, gravity);
-            for (Way way : Way.values()) if (part.isEmpty() || part.equals(way.name())) run(w, way, cases);
+            for (Way way : Way.values()) if (way != Way.MEAN_ELEMENTS && (part.isEmpty() || part.equals(way.name()))) run(w, way, cases);
+            if (!part.isEmpty() && !part.equals(Way.MEAN_ELEMENTS.name())) return;
+            // these tables of Hipparchus break if several threads fill them, see F93
+            for (int v = 0; v <= 100; v++) for (int u = 0; u <= 100; u++) org.hipparchus.analysis.polynomials.PolynomialsUtils.createJacobiPolynomial(1, v, u);
+            mean(ctx, MeanElementsParity.World.of(DATE, earth, planets, rustWeather), cases);
         });
     }
 }
