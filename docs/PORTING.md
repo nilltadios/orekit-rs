@@ -129,6 +129,7 @@ Equations that fail at the start do so before detectors hear of the propagation,
 
 A matrix by formula is computed for each state. What reads it and what puts it into the states share one memory of the latest date, since Orekit's do. For navigation satellites Orekit
 makes a Keplerian orbit of the numbers with derivatives, and for some extreme hyperbolas it finds none, although it finds one for plain numbers (`has_orbit` in `gnss/partials.rs`).
+A new state whose attitude fails leaves them with new elements but the old initial state, and the matrices follow the latter (`former` in `propagator/formula.rs`).
 
 With matrices the forces turn the satellite by themselves, because their derivatives need that. An impulse that has no attitude of its own (`Impulse::own`) still takes it from the law of the propagator, which computes it together
 with its rate and so rounds it differently (`Motion::aside`).

@@ -264,8 +264,8 @@ impl Orbit {
         y[5] = self.angle(Anomaly::Mean)?.1 - mean_motion(self.values[0], self.mu);
         let mut x = [0.0; 6];
         if least_squares(&mut columns, &mut y, &mut x, 0.0) { return Some(split(x).1); }
-        // the derivatives do not exist for some circular and equatorial orbits: only a true zero stops Orekit
-        x.iter().any(|x| x.is_nan()).then_some(Vector3::new(f64::NAN, f64::NAN, f64::NAN))
+        // the derivatives do not exist for some circular and equatorial orbits: only a true zero stops Orekit, `x` holds the diagonal here
+        x.iter().all(|x| *x != 0.0).then_some(Vector3::new(f64::NAN, f64::NAN, f64::NAN))
     }
 
     /// `None` where Orekit throws, which it does for elements that are not numbers if the angle must be converted.
