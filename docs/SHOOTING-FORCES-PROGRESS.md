@@ -41,3 +41,18 @@ In a shorter version of this fall towards Earth, changing the end time between 1
 In the quick build with a larger stack, FreeMotionParity 0 shooting and case 70 of FreePartialsParity 1600 0 earth-shooting both exited 0 when run separately. The earlier combined shell command returned 1 despite both logs reporting bit identity. All 39 focused searches agree, including 13 re-entries with seven refusals and two recovered steps. In case 70 Steady recovered one step. The third propagation then passed the existing 5000-step limit. The comparison retained the draw and checked the patches after two corrections. Counts of starts now give the iteration to compare directly in both new groups.
 
 The production build, full suites, unit tests, lint and deliberate errors are pending.
+
+## Release checks
+
+The default tools/build.sh passed. tools/cargo.sh test passed all 234 unit tests, five integration tests and four doc tests. tools/cargo.sh clippy exited 0 with 37 warnings on unchanged lines.
+
+The following full comparisons with tools/java.sh exited 0 with zero differences.
+
+- FreePartialsParity ran the five baseline groups with exactly the same refusal, exclusion and substitution counts as before, plus 200 mixed searches near Earth, 89 refused. Steady recovered one step. No additional exclusions.
+- FreeMotionParity ran 3099 cases including 601 new shooting cases and the original 100 searches (31 refused). The new groups were 12 almost radial (four refused), two with thrust, 16 second-arc refusals, 208 varying (13 refused), 13 re-entries (seven refused) and seven groups of 50 with individual or combined forces. Steady recovered two steps. The control comparisons also passed for 22400 states, 640 paths and 640 searches.
+- ThreeBodyParity ran 88519 cases, including 150 shooting cases (30 refused).
+- OtherTidesParity passed all 69 groups including 12 searches near the Moon (four refused).
+
+Eight searches were compared at the last completed correction because the next propagation exceeded the existing limits. Mixed case 70 and varying case 173 reached two corrections. Varying cases 77, 102, 141, 143, 189 and 197 reached one. These results do not cover the subsequent corrections.
+
+The first 14 deliberate errors produced value differences. The rest and ForceEstimationParity are in progress.
