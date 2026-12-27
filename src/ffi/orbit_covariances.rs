@@ -1,9 +1,9 @@
 //! Covariances of orbits in the frames of a tree.
 use super::covariance::{representation, Kind};
-use super::interpolation::Row;
+use super::interpolation::{between, orbits as read, Row, Use, NO_ROW};
 use super::tree::Growing;
 use crate::collision::Plane;
-use crate::covariance::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Propagated, Reference, Representation, Side};
+use crate::covariance::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Propagated, Reference, Representation, Side, Tabulated};
 use crate::frames::Frame;
 use crate::lof::Lof;
 use crate::magnetic::Field;
@@ -106,6 +106,26 @@ pub unsafe extern "C" fn orekit_rs_propagated_covariances(tree: &Growing, frame:
     for ((((row, transition), &date), out), kind) in orbits.iter().zip(transitions).zip(dates).zip(out).zip(kinds) {
         let found = row.orbit().and_then(|orbit| start.as_ref()?.at(&tree.tree, transition, date, &orbit));
         (*out, *kind) = found.map_or(([[f64::NAN; 6]; 6], [-2; 3]), |(c, r)| (c, ids(tree, &r)));
+    }
+    0
+}
+
+/// Interpolates between `n` orbits in the frame `frame` and covariances about `from`, at `m` dates. The orbits there are given in the frame `orbits_in` and the covariances about `to`; for `step`, `nodes` and
+/// `orbit` see `orekit_rs_interpolate_covariances`. Returns -1 for unknown numbers or names, and orbits that Orekit refuses.
+/// # Safety
+/// `dates`, `rows` and `covariances` must point to `n` items, `at`, `orbits_out`, `out` and `kinds` to `m`, `from` and `to` to what they say.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_between_covariances(tree: &Growing, n: usize, dates: *const Epoch, rows: *const Row, frame: i32, covariances: *const Matrix6, from: &About, orbits_in: i32, to: &About,
+    step: i32, nodes: &Use, orbit: &Use, m: usize, at: *const Epoch, orbits_out: *mut Row, out: *mut Matrix6, kinds: *mut [i32; 3]) -> i32 {
+    let (Some(interpolator), Some(from), Some(to), Some(orbits)) = (between(step, nodes, orbit), unsafe { from.hold(tree) }, unsafe { to.hold(tree) }, unsafe { read(rows, n) }) else { return -1 };
+    let [frame, orbits_in] = [frame, orbits_in].map(|i| tree.frames[i as usize]);
+    let (dates, covariances, at) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(covariances, n), slice::from_raw_parts(at, m)) };
+    let given = Tabulated { dates, orbits: &orbits, frame, covariances, about: from.reference() };
+    for (i, &date) in at.iter().enumerate() {
+        let found = interpolator.at_in(&tree.tree, &given, date, orbits_in, to.reference());
+        let (row, c, kind) = found.map_or((NO_ROW, [[f64::NAN; 6]; 6], [-2; 3]), |(o, c, r)| (Row::of(&o), c, ids(tree, &r)));
+        unsafe { orbits_out.add(i).write(row); out.add(i).write(c); kinds.add(i).write(kind); }
     }
     0
 }

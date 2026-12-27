@@ -20,6 +20,8 @@ public final class RustOrbitCovariances {
         ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PROPAGATED = Native.bind("orekit_rs_propagated_covariances", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS,
         JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle BETWEEN = Native.bind("orekit_rs_between_covariances", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT,
+        ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     private RustOrbitCovariances() { }
 
@@ -110,6 +112,29 @@ public final class RustOrbitCovariances {
             if (code != 0) throw new IllegalArgumentException("unknown frame");
             Changed[] all = new Changed[n];
             for (int i = 0; i < n; i++) all[i] = Changed.read(out, kinds, i);
+            return all;
+        });
+    }
+
+    /** Orbit and covariance at a date; the orbit has no type and the covariance is not a number where Orekit throws. */
+    public record Uncertain(Row orbit, Changed covariance) { }
+
+    /**
+     * Interpolates between orbits in the frame {@code frame} and covariances about {@code from}, as {@link RustInterpolation#covariances} does.
+     * @param orbitsIn output frame of the interpolator of the orbits
+     * @param to about what the results are
+     */
+    public static Uncertain[] between(RustFrameTree tree, List<AbsoluteDate> dates, List<Row> orbits, int frame, RealMatrix[] covariances, About from, int orbitsIn, About to, int step,
+            RustInterpolation.Use nodes, RustInterpolation.Use path, List<AbsoluteDate> at) {
+        int n = dates.size(), m = at.size();
+        return RustFrameTree.call(arena -> {
+            MemorySegment rows = arena.allocate(RustInterpolation.ROW * m, 8), out = arena.allocate(JAVA_DOUBLE, 36L * m), kinds = arena.allocate(JAVA_INT, 3L * m);
+            int code = (int) BETWEEN.invokeExact(tree.handle, (long) n, RustTles.epochs(arena, dates), RustInterpolation.write(arena, orbits), frame, RustCovariance.write(arena, covariances), from.write(arena), orbitsIn,
+                to.write(arena), step, RustInterpolation.write(arena, nodes), RustInterpolation.write(arena, path), (long) m, RustTles.epochs(arena, at), rows, out, kinds);
+            if (code != 0) throw new IllegalArgumentException("orbits that Orekit refuses, or an unknown frame or method");
+            Row[] found = RustInterpolation.read(rows, m);
+            Uncertain[] all = new Uncertain[m];
+            for (int i = 0; i < m; i++) all[i] = new Uncertain(found[i], Changed.read(out, kinds, i));
             return all;
         });
     }

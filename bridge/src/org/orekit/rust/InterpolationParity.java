@@ -414,6 +414,10 @@ public final class InterpolationParity {
             covariances(n, start, false);
             mapped(2 * n, start);
         }
+        try (OrbitCovariances covariances = new OrbitCovariances(data)) {
+            covariances.between(n / 2, 3);
+        }
+        failures += BodyFramesParity.failures;
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

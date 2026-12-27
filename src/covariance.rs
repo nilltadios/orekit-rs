@@ -6,7 +6,7 @@ mod interpolation;
 mod mapper;
 mod propagated;
 pub use frames::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Reference, Side};
-pub use interpolation::{Interpolator, Method, SmoothStep};
+pub use interpolation::{Interpolator, Method, SmoothStep, Tabulated};
 pub use mapper::{follow, map};
 pub use propagated::Propagated;
 

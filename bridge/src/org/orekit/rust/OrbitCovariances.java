@@ -311,4 +311,57 @@ final class OrbitCovariances implements AutoCloseable {
         }
         answers.report();
     }
+
+    /** Covariances between dates, by blending or by Hermite interpolation. */
+    void between(int n, long seed) {
+        SplittableRandom r = Seeds.random(seed);
+        Answers answers = new Answers("variables of covariances between dates");
+        for (boolean blend : new boolean[] {true, false}) {
+            Count count = new Count();
+            for (int i = 0; i < n; i++) try (Scene s = new Scene(r)) {
+                int size = 2 + r.nextInt(6), step = blend ? r.nextInt(8) - 1 : RustInterpolation.HERMITE;
+                // seldom the steps that Hipparchus computes wrongly
+                if (step == -1 && blend) step = RustInterpolation.QUADRATIC; else if (step > 5) step -= 5;
+                Track t = s.track(size);
+                if (!t.ordered()) continue;
+                List<Orbit> orbits = t.orbits.stream().map(Both::orbit).toList();
+                Use path = new Use(2 + r.nextInt(size - 1), r.nextInt(3), 0.005), nodes = blend ? new Use(2, 0, 0) : InterpolationParity.use(r, path.points());
+                // an encounter would be one with something else at each date
+                Subject from = s.subject(orbits.getFirst()), to = s.subject(orbits.getFirst());
+                Pair in = r.nextInt(3) > 0 ? s.home : s.some(s.inertial);
+                while (to.lof != null && !(to.lof instanceof LOFType)) to = s.local(orbits.getFirst());
+                Subject wanted = to;
+                RealMatrix[] m = IntStream.range(0, size).mapToObj(k -> s.matrix(from)).toArray(RealMatrix[]::new);
+                var interpolator = new OrbitHermiteInterpolator(path.points(), path.threshold(), in.orekit(), InterpolationParity.FILTERS[path.derivatives()]);
+                AbstractStateCovarianceInterpolator orekit = blend ? blender(step, interpolator, wanted) : hermite(nodes, interpolator, wanted);
+                List<AbsoluteDate> dates = t.wanted(r, 4);
+                RustOrbitCovariances.Uncertain[] got = RustOrbitCovariances.between(s.tree, t.dates, t.rows(), s.home.rust(), m, from.rust, in.rust(), to.rust, step, nodes, path, dates);
+                for (int k = 0; k < dates.size(); k++) {
+                    AbsoluteDate date = dates.get(k);
+                    Orbit[] there = new Orbit[1];
+                    String what = i + "." + k + ", " + from + " to " + to + ", step " + step + ", " + nodes + ", orbits " + path + " of " + size + " from " + s.home.orekit() + " in " + in.orekit();
+                    Told told = Told.of(() -> {
+                        var found = orekit.interpolate(date, IntStream.range(0, size).mapToObj(j -> new TimeStampedPair<>(orbits.get(j), from.covariance(m[j], t.dates.get(j)))).toList());
+                        there[0] = found.getFirst();
+                        return found.getSecond();
+                    });
+                    told.compare(s, count, answers, what, got[k].covariance());
+                    if (there[0] != null) count.compare(what + ", orbit", InterpolationParity.numbers(there[0]), InterpolationParity.numbers(got[k].orbit()));
+                }
+            }
+            count.report((blend ? "blended covariances" : "covariances between two-body motions") + " in any frame");
+        }
+        answers.report();
+    }
+
+    private static StateCovarianceBlender blender(int step, OrbitHermiteInterpolator orbits, Subject to) {
+        var weight = step == RustInterpolation.QUADRATIC ? SmoothStepFactory.getQuadratic() : SmoothStepFactory.getGeneralOrder(step);
+        return to.lof != null ? new StateCovarianceBlender(weight, orbits, (LOFType) to.lof) : new StateCovarianceBlender(weight, orbits, to.frame, to.type, to.angle);
+    }
+
+    private static StateCovarianceKeplerianHermiteInterpolator hermite(Use nodes, OrbitHermiteInterpolator orbits, Subject to) {
+        CartesianDerivativesFilter f = InterpolationParity.FILTERS[nodes.derivatives()];
+        return to.lof != null ? new StateCovarianceKeplerianHermiteInterpolator(nodes.points(), nodes.threshold(), orbits, f, (LOFType) to.lof)
+            : new StateCovarianceKeplerianHermiteInterpolator(nodes.points(), nodes.threshold(), orbits, f, to.frame, to.type, to.angle);
+    }
 }
