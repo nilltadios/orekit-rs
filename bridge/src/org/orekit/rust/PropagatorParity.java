@@ -27,6 +27,7 @@ import org.orekit.propagation.integration.*;
 import org.orekit.propagation.numerical.*;
 import org.orekit.propagation.sampling.*;
 import org.orekit.propagation.semianalytical.dsst.DSSTPropagator;
+import org.orekit.propagation.semianalytical.dsst.forces.DSSTTesseral;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
@@ -285,11 +286,24 @@ public final class PropagatorParity {
         boolean stored;
         /** What the propagations left that are to be joined. */
         final List<BoundedPropagator> ways = new ArrayList<>();
+        /** The harmonics that mean elements had when they left these. */
+        private final List<Object> pairs = new ArrayList<>();
+        /** The harmonics of the Earth's gravity in use, a list that DSST fills again for each new orbit and shares with the ways that it left before, which the port does not copy (NEW-13). */
+        private Object harmonics() {
+            if (!(p instanceof DSSTPropagator d)) return List.of();
+            List<Object> all = new ArrayList<>();
+            for (var force : d.getAllForceModels()) if (force instanceof DSSTTesseral) try {
+                var own = DSSTTesseral.class.getDeclaredField("nonResOrders");
+                own.setAccessible(true);
+                all.add(new TreeMap<>((SortedMap<?, ?>) own.get(force)));
+            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            return all;
+        }
         /** Several propagations from wherever the satellite is, whose ways take the place of the propagator, one after the other. */
         AbsoluteDate join(AbsoluteDate at) {
             for (int n = r.nextInt(1, 4); n > 0; n--) {
                 keep(at = date(r, at, span));
-                order("ephemeris to join", 17, new long[0], () -> { BoundedPropagator b = left(); if (b != null) ways.add(b); });
+                order("ephemeris to join", 17, new long[0], () -> { BoundedPropagator b = left(); if (b != null) { ways.add(b); pairs.add(harmonics()); } });
                 // what a propagator by formula leaves is a copy in the port, and changes with it in Orekit
                 if (stored) continue;
                 if (!derives && r.nextInt(3) == 0) law(law(at));
@@ -299,7 +313,10 @@ public final class PropagatorParity {
             int known = extras;
             order("joined", 18, new long[0], () -> {
                 List<BoundedPropagator> all = List.copyOf(ways);
+                stopped |= !pairs.stream().allMatch(harmonics()::equals);
                 ways.clear();
+                pairs.clear();
+                if (stopped) return;
                 if (all.isEmpty()) { log.mark(-1); return; }
                 p = new AggregateBoundedPropagator(all) {
                     @Override public SpacecraftState basicPropagate(AbsoluteDate date) { SpacecraftState s = super.basicPropagate(date); numbers(s.getPosition()); return s; }

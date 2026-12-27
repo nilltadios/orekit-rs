@@ -135,6 +135,8 @@ impl Harvester for Averagely<'_> {
 
     fn columns(&self, state: &State) -> Result<Option<Vec<[f64; 6]>>, Error> {
         if self.names.is_empty() { return Ok(None); }
+        // unlike those of numerical propagation Orekit takes no longer ones
+        if let Some(name) = self.names.iter().find(|name| state.data.get(name).is_some_and(|c| c.len() > 6)) { return Err(Error::Numbers(name.clone())); }
         let mut all: Vec<[f64; 6]> = self.names.iter().map(|name| matrices::column(state, name)).collect::<Result<_, _>>()?;
         if self.osculating {
             let Reference::At(own) = &self.reference else { return Err(Error::NoState) };

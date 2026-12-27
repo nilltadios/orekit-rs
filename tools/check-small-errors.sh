@@ -5920,7 +5920,7 @@ q=src/propagator/equations.rs l=src/propagation/observed/load.rs x=src/propagato
 CASES="150 0 NUMERICAL"
 try PropagatorEquations $q "if waited >= left.len() { break; }" "if waited > 0 { break; }"
 try PropagatorEquations $q "{ *rate += more; }" "{ *rate = more; }"
-try PropagatorEquations $q "if own.len() < count || more.len() > 7" "if more.len() > 7"
+try PropagatorEquations $q "if own.len() < count || more.len() > 7" "let own = { let mut all = own.to_vec(); all.resize(count.max(all.len()), 0.0); all }; if more.len() > 7"
 try PropagatorEquations $q "if own.len() < count || more.len() > 7" "if own.len() != count || more.len() > 7"
 try PropagatorEquations $q "state.rates.put(e.name(), own);" ""
 try PropagatorEquations $q "x.get(..e.dimension())" "(x.len() == e.dimension()).then_some(&x[..])"
@@ -5968,6 +5968,9 @@ try PropagatorMatrices $f "sum + row[k] * m[j + 6 * k]" "sum + row[k] * m[k + 6 
 try PropagatorMatrices $f "{ *out = dot(row, c) + own; }" "{ *out = dot(row, c); }"
 try PropagatorMatrices $n "for (s, t) in all.as_flattened_mut().iter_mut().zip(own.elements.as_flattened()) { *s += t; }" ""
 try PropagatorMatrices $n "for (s, t) in all.as_flattened_mut().iter_mut().zip(own.parameters.as_flattened()) { *s += t; }" ""
+CASES="1000 32 MEAN"
+# a column of seven numbers
+try PropagatorMatrices $n "is_some_and(|c| c.len() > 6)" "is_some_and(|c| c.len() > 7)"
 CASES="150 0 FREE"
 try PropagatorMatrices $i "column_by_place(from, None, first)" "Ok(*first)"
 CASES="150 0 TLE"
