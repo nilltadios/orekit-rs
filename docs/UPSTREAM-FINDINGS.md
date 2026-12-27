@@ -1612,9 +1612,9 @@ depends on what was propagated before. With an object that was used for a round 
 object has it; with drag it is about 1 mm or less. The port looks for the number of points
 in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs.
 
-**NEW-2. Matrices are lost where some detectors start or stop an engine.** `SwitchEventHandler` corrects matrices at such an event by the derivatives of the function of the detector. Detectors that have a function for plain
+**NEW-2. Matrices are lost where some detectors start or stop an engine.** `SwitchEventHandler.computeUpdateMatrix` corrects matrices at such an event by the derivatives of the function of the detector. Detectors that have a function for plain
 numbers only, such as `LatitudeRangeCrossingDetector`, `LongitudeCrossingDetector`, `BetaAngleDetector` and `RelativeDistanceDetector`, and filters inside of a `BooleanDetector`, get one without derivatives from the default of
-`EventFunction`. Their rate is then zero, and the division by it makes all of the matrix and all derivatives by parameters NaN from there on, without an exception, while the orbit goes on. With an engine that burns between latitudes of
+`EventFunction.value(FieldSpacecraftState)`. Their rate is then zero, and the division by it makes all of the matrix and all derivatives by parameters NaN from there on, without an exception, while the orbit goes on. With an engine that burns between latitudes of
 0.5 and 1.5 rad, the derivative of x by x after 6000 s is NaN; with `LatitudeCrossingDetector`, which gives the same burns, it is -25.337887. Where nothing starts or stops, the matrices are good. A batch or an extended filter goes on
 with these numbers until something fails. The port refuses such a propagation with an error once it meets the event.
 
@@ -1622,8 +1622,8 @@ with these numbers until something fails. The port refuses such a propagation wi
 other, whatever their unit. For heights and distances in metres the last digits alone differ by more, 1e-9 m at a height of 1000 km, and then the correction is left out without a word. With `AltitudeDetector` at 1000 km and starts that are 1 m from each other, the derivative of x after
 6000 s by x is by turns -25.8608 and -27.4921; by differences it is always -27.4921. The port copies this.
 
-**NEW-4. Without an orbit, matrices end in an exception at edges of shadows and starts of engines if there is a `NewtonianAttraction`.** `AbsolutePVCoordinates` with this force can be propagated, also with matrices. At the first event that corrects them, `SwitchEventHandler`
-computes the accelerations on both sides with equations for Cartesian orbits, whatever the state is, and `addKeplerContribution` asks the state for its orbit: "orbit not defined, state rather contains an absolute position-velocity-acceleration". The port gives an error there too.
+**NEW-4. Without an orbit, matrices end in an exception at edges of shadows and starts of engines if there is a `NewtonianAttraction`.** `AbsolutePVCoordinates` with this force can be propagated, also with matrices. At the first event that corrects them, `SwitchEventHandler.computeUpdateMatrix`
+computes the accelerations on both sides with equations for Cartesian orbits, whatever the state is, and `NumericalTimeDerivativesEquations.addKeplerContribution` asks the state for its orbit: "orbit not defined, state rather contains an absolute position-velocity-acceleration". The port gives an error there too.
 
 ## Wasted work (seen in the source, not timed separately)
 

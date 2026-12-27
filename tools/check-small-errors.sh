@@ -6929,9 +6929,9 @@ try ForcePartials $m "separation - hidden - size" "separation - hidden - size.v"
 try ForcePartials $m "Some((first(p, v) - observer).angle_to(beacon - observer)?.d)" "Some((first(p, v) - observer).angle_to(beacon)?.d)"
 # filters around detectors have their own memory for these
 try ForcePartials $m "if let Sieve::Enabled(_, asked) = sieve { *asked = false; }" ""
-try ForcePartials $m "Self::Opposite => -g," "Self::Opposite => g,"
-try ForcePartials $m "Self::Positive => most(" "Self::Positive => -most("
-try ForcePartials $m "Self::Negative => least(" "Self::Negative => -least("
+try ForcePartials $m "Self::Opposite => -g," "Self::Opposite => constant((-g).v),"
+try ForcePartials $m "Self::Positive => most(constant(f64::MIN_POSITIVE), most(-g, g))," "Self::Positive => constant((most(constant(f64::MIN_POSITIVE), most(-g, g))).v),"
+try ForcePartials $m "Self::Negative => least(constant(-f64::MIN_POSITIVE), least(-g, g))," "Self::Negative => constant((least(constant(-f64::MIN_POSITIVE), least(-g, g))).v),"
 try ForcePartials $m "let enabled = self.parts[1].value(s) > 0.0;" "let enabled = self.parts[1].value(s) < 0.0;"
 try ForcePartials $m "Measure::Not(_) => -self.parts[0].unfiltered(s, path)" "Measure::Not(_) => self.parts[0].unfiltered(s, path)"
 m=src/propagation/partials/mod.rs
