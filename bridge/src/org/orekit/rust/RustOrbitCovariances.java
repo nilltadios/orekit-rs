@@ -18,6 +18,8 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustOrbitCovariances {
     private static final MethodHandle CHANGE = Native.bind("orekit_rs_orbit_covariances", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, JAVA_DOUBLE,
         ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle PROPAGATED = Native.bind("orekit_rs_propagated_covariances", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS,
+        JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     private RustOrbitCovariances() { }
 
@@ -89,6 +91,26 @@ public final class RustOrbitCovariances {
             Changed[] out = new Changed[n];
             for (int i = 0; i < n; i++) out[i] = Changed.read(all, kinds, i);
             return out;
+        });
+    }
+
+    /**
+     * As {@code StateCovarianceMatrixProvider.getStateCovariance}, for a propagation in the frame {@code frame} that starts at {@code date} with {@code start} and a covariance there.
+     * @param type variables of the state transition matrices, and their kind of angle
+     * @param transitions these matrices, from the start to each of the dates
+     */
+    public static Changed[] propagated(RustFrameTree tree, int frame, AbsoluteDate date, Row start, OrbitParamsType type, PositionAngleType angle, About about, RealMatrix covariance, List<AbsoluteDate> dates,
+            List<Row> orbits, RealMatrix[] transitions) {
+        int n = dates.size();
+        return RustFrameTree.call(arena -> {
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 36L * n), kinds = arena.allocate(JAVA_INT, 3L * n);
+            int code = (int) PROPAGATED.invokeExact(tree.handle, frame, RustTles.epochs(arena, List.of(date)), RustInterpolation.write(arena, List.of(start)), List.of(RustCovariance.SETS).indexOf(type),
+                List.of(RustCovariance.ANGLES).indexOf(angle), about.write(arena), RustCovariance.write(arena, new RealMatrix[] {covariance}), (long) n, RustTles.epochs(arena, dates),
+                RustInterpolation.write(arena, orbits), RustCovariance.write(arena, transitions), out, kinds);
+            if (code != 0) throw new IllegalArgumentException("unknown frame");
+            Changed[] all = new Changed[n];
+            for (int i = 0; i < n; i++) all[i] = Changed.read(out, kinds, i);
+            return all;
         });
     }
 }

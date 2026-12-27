@@ -197,4 +197,118 @@ final class OrbitCovariances implements AutoCloseable {
         shifts.report("covariances of orbits at other dates");
         answers.report();
     }
+
+    /** An orbit as Rust makes the same, from its elements or from its place. */
+    static RustInterpolation.Row row(Orbit o) {
+        RustInterpolation.Row elements = RustInterpolation.Row.of(o);
+        double[] place = RustInterpolation.array(o.getPVCoordinates());
+        try {
+            if (Arrays.equals(place, RustInterpolation.array(elements.orbit(o.getFrame(), o.getDate()).getPVCoordinates()))) return elements;
+        } catch (OrekitIllegalArgumentException e) { /* a hyperbola, which these elements only describe if it is made from a place */ }
+        return RustInterpolation.Row.through(o.getType(), o.getPVCoordinates(), o.getMu());
+    }
+
+    enum Model { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, GNSS, NUMERICAL, DSST }
+
+    /** A propagator of Orekit in the frame of the scene, or for two-line elements in TEME. */
+    static Propagator propagator(Model model, Scene s, Pair teme) {
+        SplittableRandom r = s.r;
+        Frame frame = s.home.orekit();
+        var still = new org.orekit.attitudes.FrameAlignedProvider(frame);
+        PropagationType type = PropagationType.values()[r.nextInt(2)];
+        OrbitParamsType set = InterpolationParity.TYPES[r.nextInt(4)];
+        PositionAngleType angle = InterpolationParity.ANGLES[r.nextInt(3)];
+        Orbit start = s.track(1).orbits.getFirst().orbit();
+        Supplier<Orbit> near = () -> {
+            KeplerianOrbit k = (KeplerianOrbit) OrbitParamsType.KEPLERIAN.convertType(AnalyticalParity.orbit(r, model != Model.BROUWER_LYDDANE, s.date));
+            return set.convertType(new KeplerianOrbit(k.getA(), k.getE(), k.getI(), k.getPeriapsisArgument(), k.getRightAscensionOfAscendingNode(), k.getTrueAnomaly(), PositionAngleType.TRUE, frame, s.date, k.getMu()));
+        };
+        return switch (model) {
+            case KEPLER -> new KeplerianPropagator(start, still);
+            case BROUWER_LYDDANE, ECKSTEIN_HECHLER -> MatricesParity.propagator(RustMatrices.Theory.valueOf(model.name()), near.get(), type, 0, r);
+            case TLE -> TLEPropagator.selectExtrapolator(new TLE(1, 'U', 2000, 1, "A", 0, 1, s.date, Math.sqrt(Constants.EIGEN5C_EARTH_MU / Math.pow(7.2e6 + 2e7 * r.nextDouble(), 3)), 0, 0, 0.05 * r.nextDouble(),
+                0.01 + 3 * r.nextDouble(), 1, 2, 3, 1, 1e-5, TimeScalesFactory.getUTC()), teme.orekit());
+            case GNSS -> GnssMatricesParity.propagator(GnssParity.random(r.nextInt(5), r.nextBoolean()), frame, GnssParity.itrf);
+            case NUMERICAL -> {
+                var p = new NumericalPropagator(new ClassicalRungeKuttaIntegrator(30), still);
+                p.setOrbitParamsType(set);
+                p.setPositionAngleType(angle);
+                p.addForceModel(new org.orekit.forces.gravity.J2OnlyPerturbation(start.getMu(), 6.4e6 * FastMath.cbrt(start.getMu() / InterpolationParity.MU), 1e-3, frame));
+                p.setInitialState(new SpacecraftState(start));
+                yield p;
+            }
+            case DSST -> {
+                var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(3600), type, still);
+                p.addForceModel(new DSSTZonal(frame, GravityFieldFactory.getUnnormalizedProvider(4, 0)));
+                p.setInitialState(new SpacecraftState(near.get()), type);
+                yield p;
+            }
+        };
+    }
+
+    /** Covariances along every kind of propagator with state transition matrices, given in any frame. */
+    void propagated(int n, long seed) {
+        SplittableRandom r = Seeds.random(seed);
+        Answers answers = new Answers("variables of covariances along propagators");
+        for (Model model : Model.values()) {
+            Count here = new Count(), there = new Count();
+            int left = 0, lost = 0;
+            for (int i = 0; i < n; i++) try (Scene s = new Scene(r)) {
+                Pair teme = earth.getLast().in(s.tree), home = model == Model.TLE ? teme : s.home;
+                s.frames.add(teme);
+                Propagator p;
+                SpacecraftState start;
+                try {
+                    p = propagator(model, s, teme);
+                    start = p.getInitialState();
+                    start.getPVCoordinates();
+                } catch (RuntimeException e) { left++; continue; }
+                Orbit first = start.getOrbit();
+                Subject about = s.subject(first), to = s.subject(first);
+                RealMatrix m = s.matrix(about);
+                MatricesHarvester harvester = p.setupMatricesComputation("stm", null, null);
+                // not among those of the propagator, which would end the propagation where Orekit refuses the covariance
+                StateCovarianceMatrixProvider provider;
+                try {
+                    provider = new StateCovarianceMatrixProvider("covariance", "stm", harvester, about.covariance(m, first.getDate()));
+                    provider.init(start, first.getDate());
+                } catch (RuntimeException e) { provider = null; }
+                var ready = provider;
+                List<SpacecraftState> states = new ArrayList<>();
+                List<RealMatrix> transitions = new ArrayList<>();
+                double span = model == Model.DSST ? 3e5 : 5e3;
+                for (int k = 0; k < 3; k++) try {
+                    SpacecraftState at = p.propagate(first.getDate().shiftedBy(k == 0 ? 0 : span * (r.nextDouble() - 0.5)));
+                    transitions.add(harvester.getStateTransitionMatrix(at).getSubMatrix(0, 5, 0, 5));
+                    states.add(at);
+                } catch (RuntimeException e) { left++; }
+                int count = Math.min(states.size(), transitions.size());
+                if (count == 0) continue;
+                List<AbsoluteDate> dates = states.stream().map(SpacecraftState::getDate).toList();
+                List<RustInterpolation.Row> rows;
+                try { rows = states.stream().map(at -> row(at.getOrbit())).toList(); } catch (RuntimeException e) { left++; continue; }
+                Changed[] got = RustOrbitCovariances.propagated(s.tree, home.rust(), first.getDate(), row(first), harvester.getOrbitParamsType(), harvester.getPositionAngleType(), about.rust, m, dates, rows,
+                    transitions.toArray(RealMatrix[]::new));
+                for (int k = 0; k < count; k++) {
+                    SpacecraftState at = states.get(k);
+                    String what = model + " " + i + "." + k + ", " + about + ", " + at.getOrbit() + " in " + home.orekit() + " at " + at.getDate();
+                    Supplier<StateCovariance> found = () -> { if (ready == null) throw new IllegalStateException(); return ready.getStateCovariance(at); };
+                    if (at.getPosition().isNaN()) {
+                        // a covariance of position and velocity does not need the orbit, and Orekit gives one; the port may give none without a state, but no other one
+                        lost++;
+                        if (Double.isNaN(got[k].covariance().getEntry(0, 0))) continue;
+                    }
+                    Told.of(found).compare(s, here, answers, what, got[k]);
+                    if (Double.isNaN(got[k].covariance().getEntry(0, 0)) || to.lof != null) continue;
+                    // in the frame of the orbits, or in the same local one
+                    About now = got[k].type() == null ? about.rust : new About(new Representation(got[k].type(), got[k].angle() == null ? PositionAngleType.TRUE : got[k].angle()), home.rust(), null);
+                    Told.of(() -> { found.get(); return ready.getStateCovariance(at, to.frame); }).compare(s, there, answers, what + " to " + to,
+                        RustOrbitCovariances.inFrame(s.tree, List.of(at.getDate()), List.of(rows.get(k)), home.rust(), now, to.rust, new RealMatrix[] {got[k].covariance()})[0]);
+                }
+            }
+            here.report("covariances along " + model + " from any frame (" + left + " orbits or dates left out that the propagator refuses, " + lost + " states are not numbers)");
+            there.report("covariances along " + model + " in any frame");
+        }
+        answers.report();
+    }
 }

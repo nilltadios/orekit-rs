@@ -3,7 +3,7 @@ use super::covariance::{representation, Kind};
 use super::interpolation::Row;
 use super::tree::Growing;
 use crate::collision::Plane;
-use crate::covariance::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Reference, Representation, Side};
+use crate::covariance::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Propagated, Reference, Representation, Side};
 use crate::frames::Frame;
 use crate::lof::Lof;
 use crate::magnetic::Field;
@@ -87,6 +87,25 @@ pub unsafe extern "C" fn orekit_rs_orbit_covariances(tree: &Growing, n: usize, d
             _ => Some((shifted(&tree.tree, c, date, &orbit, home, before, dt)?, before)),
         });
         (*c, *about) = changed.map_or(([[f64::NAN; 6]; 6], [-2; 3]), |(c, r)| (c, ids(tree, &r)));
+    }
+    0
+}
+
+/// The covariance `first` about `about` at the start of a propagation, whose first orbit is `start`, at `n` later or earlier dates, with the orbits there and the state transition matrices from the start,
+/// which are about the variables `set` and `angle`. All orbits are given in the frame `frame`. Results as from [`orekit_rs_orbit_covariances`].
+/// # Safety
+/// `dates`, `orbits`, `transitions`, `out` and `kinds` must point to `n` items, `about` to what it says.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_propagated_covariances(tree: &Growing, frame: i32, date: &Epoch, start: &Row, set: i32, angle: i32, about: &About, first: &Matrix6, n: usize, dates: *const Epoch,
+    orbits: *const Row, transitions: *const Matrix6, out: *mut Matrix6, kinds: *mut [i32; 3]) -> i32 {
+    let (dates, orbits, transitions) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(orbits, n), slice::from_raw_parts(transitions, n)) };
+    let (out, kinds) = unsafe { (slice::from_raw_parts_mut(out, n), slice::from_raw_parts_mut(kinds, n)) };
+    let (Some(given), Some(variables), Some(&frame)) = (unsafe { about.hold(tree) }, Variables::from_ids(set, angle), tree.frames.get(frame as usize)) else { return -1 };
+    let start = start.orbit().and_then(|orbit| Propagated::new(&tree.tree, first, given.reference(), *date, &orbit, frame, variables));
+    for ((((row, transition), &date), out), kind) in orbits.iter().zip(transitions).zip(dates).zip(out).zip(kinds) {
+        let found = row.orbit().and_then(|orbit| start.as_ref()?.at(&tree.tree, transition, date, &orbit));
+        (*out, *kind) = found.map_or(([[f64::NAN; 6]; 6], [-2; 3]), |(c, r)| (c, ids(tree, &r)));
     }
     0
 }

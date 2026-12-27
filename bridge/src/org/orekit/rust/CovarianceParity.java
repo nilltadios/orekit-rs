@@ -188,6 +188,7 @@ public final class CovarianceParity {
             t[4] == 0 ? "" : String.format(", %,d not compared because Orekit finds no anomaly", t[4]), t[3]));
         try (OrbitCovariances orbits = new OrbitCovariances(data)) {
             orbits.changes(10 * rounds, 1);
+            orbits.propagated(4 * rounds, 2);
         }
         failures += InterpolationParity.failures + BodyFramesParity.failures;
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
