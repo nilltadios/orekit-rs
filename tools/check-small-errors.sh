@@ -6380,6 +6380,8 @@ try AttitudeFrames src/attitude/framed/switching.rs '(d1, sky.turned(a1, slew.fr
 try AttitudeFrames src/attitude/framed/switching.rs 'if self.forward { self.line.after(date, phase, false); } else { self.line.before(date, phase, false); }' 'self.line.after(date, phase, false);'
 try AttitudeFrames src/ellipsoid/field.rs 'if p.latitude.value() > FRAC_PI_2 {' 'if !(p.latitude.value() <= FRAC_PI_2) {'
 try AttitudeFrames src/gnss/attitude.rs 'Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))' 'Some(0.5 * PI - (self.sun)(self.date)?.angle(p.cross(v)))'
+try AttitudeFrames src/attitude/framed/looks.rs 'if self.inertial == self.ground { return Some(seen(place).0); }' ''
+try AttitudeFrames src/attitude/framed/looks.rs 'look.from_ground() && self.inertial != self.ground' 'look.from_ground()'
 # laws that are refused are rare
 CASES=1200
 try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.check(tree),' 'Self::Spinning { base, .. } | Self::Frozen(base) => base.check(tree),'
@@ -6404,7 +6406,8 @@ CASES="500 0 3"
 try AttitudeFlights src/propagation/mod.rs 'Some(Some(Some(q))) => self.met = q,' 'Some(Some(Some(_))) => {}'
 try AttitudeFlights src/propagation/mod.rs 'force.acceleration(turned.as_ref().unwrap_or(&s), &ground' 'force.acceleration(&s, &ground'
 CASES="1000 0 4"
-try AttitudeFlights src/propagation/mod.rs 'self.left_range |= self.attitude(date, y, Some(&slope)).is_none(); }' '}'
+try AttitudeFlights src/propagation/mod.rs 'match self.attitude(date, y, Some(&slope)) { Some(a) => self.met = a.rotation, None => self.left_range = true }' ''
+try AttitudeFlights src/propagation/mod.rs 'Some(a) => self.met = a.rotation, None' 'Some(_) => {} None'
 try AttitudeFlights src/propagation/mod.rs 'if !self.work.engines.get(force).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }' ''
 try AttitudeFlights src/propagation/mod.rs 'if self.forces.maneuvers.is_some_and(|m| m.is_found(event)) { return true; }' ''
 try AttitudeFlights src/propagation/mod.rs '(found..events + usize::from(listens))' '(0..events + usize::from(listens))'
