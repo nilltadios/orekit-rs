@@ -505,3 +505,19 @@ While working, use `tools/quick.sh <Name>Parity`: it rebuilds in seconds and com
 Its library is slower, so never take timings with it. Before a part is finished, run `tools/build.sh`, its own
 comparison and the unit tests once with the full build. The full `tools/parity.sh` is for merging, or for a change to
 code that other parts share.
+
+## Indirect control at the start of the frame work
+
+Names below are relative to `control.indirect`. The single shooting search differentiates its own steps. This does not give a general Field interface.
+
+| Package | Orekit classes | Rust at the start |
+| --- | --- | --- |
+| adjoint | CartesianAdjointEquationTerm, AbstractCartesianAdjointEquationTerm, AbstractCartesianAdjointGravitationalTerm, AbstractCartesianAdjointNewtonianTerm, CartesianAdjointKeplerianTerm, CartesianAdjointJ2Term | `control::Dynamics`, `newtonian`, `Oblateness` in GCRF |
+| adjoint | AbstractCartesianAdjointNonCentralBodyTerm, CartesianAdjointSingleBodyTerm, CartesianAdjointThirdBodyTerm, CartesianAdjointInertialTerm | Only third bodies in GCRF. `propagation::Free` already knows absolute attraction and inertial forces without adjoints. |
+| adjoint | CartesianAdjointDerivativesProvider, FieldCartesianAdjointDerivativesProvider | `Dynamics::slope`, Hamiltonian with the state in the force terms (see F155), internal gradients for shooting |
+| adjoint.cost | CartesianCost, AbstractCartesianCost, CartesianFlightDurationCost, CartesianEnergyConsideringMass, UnboundedCartesianEnergyNeglectingMass, UnboundedCartesianEnergy, BoundedCartesianEnergy, CartesianFuelCost, PenalizedCartesianFuelCost, QuadraticPenaltyCartesianFuel, LogarithmicBarrierCartesianFuel, ControlSwitchFunction | `Cost`, `push`, `gain`, `switch`, `running_cost` |
+| adjoint.cost | FieldCartesianCost, FieldAbstractCartesianCost, FieldCartesianFlightDurationCost, FieldCartesianEnergyConsideringMass, FieldUnboundedCartesianEnergyNeglectingMass, FieldUnboundedCartesianEnergy, FieldBoundedCartesianEnergy, FieldCartesianFuelCost, FieldPenalizedCartesianFuelCost, FieldQuadraticPenaltyCartesianFuel, FieldLogarithmicBarrierCartesianFuel | Internal gradients only |
+| shooting | AbstractIndirectShooting, AbstractFixedInitialCartesianSingleShooting, AbstractFixedBoundaryCartesianSingleShooting, NewtonFixedBoundaryCartesianSingleShooting, ShootingBoundaryOutput | `control::Shooting`, `Shot`, fixed times and Cartesian orbits |
+| shooting.boundary | CartesianBoundaryConditionChecker, NormBasedCartesianConditionChecker, FixedTimeBoundaryOrbits, FixedTimeCartesianBoundaryStates | Norms of position and velocity defects, mass adjoint tolerance, no absolute states |
+| shooting.propagation | AdjointDynamicsProvider, CartesianAdjointDynamicsProvider, CartesianAdjointDynamicsProviderFactory, ShootingIntegrationSettings, ShootingIntegrationSettingsFactory, ShootingPropagationSettings | `Dynamics`, `Steps`, Dormand-Prince 8(5,3) only |
+| org.orekit.utils and propagation.numerical.cr3bp | MultipleShooting, AbstractMultipleShooting, MultipleShooter, CR3BPMultipleShooter | `propagation/free/shooting.rs` and `three_body/shooting.rs` correct patches. Near-Earth forces in multiple shooting are missing. |

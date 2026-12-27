@@ -104,6 +104,7 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         slope
     }
     fn every_point(&self) -> bool { Problem::<N>::every_point(self.motion) }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(y) }
     fn whole(&self) -> bool { self.equations.is_some() }
     fn stepped(&mut self, step: &mut Step<N>) {
         self.latest = None;
