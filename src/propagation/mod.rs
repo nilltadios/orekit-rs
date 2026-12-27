@@ -17,7 +17,7 @@ mod variables;
 pub use events::{Action, Event, Occurrence};
 pub use free::{propagate_free, propagate_free_watching, propagate_free_watching_with_epoch, propagate_free_watching_with_partials, propagate_free_with_epoch, propagate_free_with_partials, Arc, Free, Patch, Places, Plane, Pull, Seen, Shooting};
 pub use gravity::{Gravity, GravityWork, HessianWork};
-pub use icgem::{GravityFile, GravityFormat};
+pub use icgem::{GravityFile, GravityFormat, TideSystem};
 pub(crate) use maneuvers::{attitude_in, G0};
 pub use maneuvers::{Burn, Cost, Impulse, Maneuvers, Trigger, Watch};
 pub use named::Named;

@@ -16,6 +16,8 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.*;
 import java.nio.file.*;
+import java.text.ParseException;
+import java.util.function.Supplier;
 import java.util.*;
 import java.util.function.DoubleUnaryOperator;
 import java.util.stream.*;
@@ -4457,6 +4459,141 @@ public final class UpstreamFindings {
         return p;
     }
 
+    /** Where data come from, and sets of data that are loaded when they are needed. */
+    static void dataSets() throws IOException, ParseException {
+        Path tests = Setup.orekitData().resolveSibling("orekit/src/test/resources"), root = Files.createTempDirectory("sets");
+        class Lost extends RuntimeException { }
+        // the same filter is applied to its own result again and again
+        int[] times = {0};
+        FiltersManager filters = new FiltersManager();
+        TruncatingFilter truncating = new TruncatingFilter(3);
+        filters.addFilter(original -> { if (++times[0] > 1000) throw new Lost(); return truncating.filter(original); });
+        String told = "ends";
+        try { filters.applyRelevantFilters(new DataSource("a.txt", () -> new StringReader("text"))); } catch (Lost e) { told = "goes on after 1000 filters around each other"; }
+        System.out.println("NEW-1 a TruncatingFilter in a FiltersManager: " + told);
+
+        // two files, of degree 2 and 4
+        Path fields = Files.createDirectories(root.resolve("fields"));
+        Files.writeString(fields.resolve("a.gfc"), field(2, 1e-3));
+        Files.writeString(fields.resolve("b.gfc"), field(4, 2e-3));
+        LazyLoadedDataContext context = new LazyLoadedDataContext();
+        context.getDataProvidersManager().addProvider(new DirectoryCrawler(fields.toFile()));
+        StringBuilder values = new StringBuilder();
+        for (int degree : new int[] {2, 4, 2}) values.append(String.format(" degree %d: C20 = %.0e;", degree, context.getGravityFields().getNormalizedProvider(degree, 0).onDate(AbsoluteDate.J2000_EPOCH).getNormalizedCnm(2, 0)));
+        System.out.println("NEW-2 one after the other from the same files:" + values);
+
+        // a path with a good place and one that does not exist
+        String before = System.getProperty(DataProvidersManager.OREKIT_DATA_PATH);
+        System.setProperty(DataProvidersManager.OREKIT_DATA_PATH, fields + File.pathSeparator + root.resolve("missing"));
+        DataProvidersManager manager = new DataProvidersManager();
+        for (int k = 0; k < 2; k++) {
+            String said;
+            try { said = "found: " + manager.feed("a\\.gfc", new Taking()); } catch (OrekitException e) { said = e.getClass().getSimpleName() + ": " + e.getMessage().replace(root.toString(), ""); }
+            System.out.println("NEW-3 a path whose second folder is missing, question " + (k + 1) + ": " + said);
+        }
+        if (before == null) System.clearProperty(DataProvidersManager.OREKIT_DATA_PATH); else System.setProperty(DataProvidersManager.OREKIT_DATA_PATH, before);
+
+        // heights of ocean tides with a damaged file of amplitudes, which is then put right
+        Path tides = Files.createDirectories(root.resolve("tides"));
+        Files.copy(tests.resolve("tides/fes2004-7x7.dat"), tides.resolve("fes2004.dat"));
+        Files.copy(tests.resolve("tides/empty-hf-fes2005.dat"), tides.resolve("hf-fes2004.dat"));
+        LazyLoadedDataContext ocean = new LazyLoadedDataContext();
+        ocean.getDataProvidersManager().addProvider(new DirectoryCrawler(tides.toFile()));
+        for (int k = 0; k < 2; k++) {
+            String said;
+            try { said = ocean.getGravityFields().getOceanTidesWaves(4, 4).size() + " waves"; } catch (OrekitException e) { said = e.getMessage().replace(root.toString(), ""); }
+            System.out.println("NEW-4 ocean tides with " + (k == 0 ? "a damaged file of amplitudes: " : "a good one in its place, same set: ") + said);
+            Files.copy(tests.resolve("tides/hf-fes2004.dat"), tides.resolve("hf-fes2004.dat"), StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        for (String folder : List.of("usual", "zerotide-models")) {
+            Path at = Files.createDirectories(root.resolve(folder));
+            Files.copy(tests.resolve("potential/egm-format/EGM96-truncated-21x21"), at.resolve("EGM96_to21"));
+            LazyLoadedDataContext egm = new LazyLoadedDataContext();
+            egm.getDataProvidersManager().addProvider(new DirectoryCrawler(at.toFile()));
+            System.out.println("NEW-5 the same file of EGM96 in the folder " + folder + ": " + egm.getGravityFields().getNormalizedProvider(5, 5).getTideSystem());
+        }
+
+        try (InputStream bytes = new DataSource("a", () -> new StringReader("\u00e9")).getOpener().openStreamOnce()) { System.out.println("NEW-6 the first byte of an e with accent from a DataSource made of text: " + bytes.read()); }
+
+        ephemerisFiles(tests);
+
+        // a file of the GRGS that cannot be read before a good one
+        for (String name : List.of("GRIM_broken", "eigen_broken_coef")) {
+            Path at = Files.createDirectories(root.resolve(name));
+            boolean grgs = name.startsWith("GRIM");
+            Files.writeString(at.resolve(grgs ? "grim_a" : "eigen_a_coef"), "not a gravity field\n");
+            Path good = tests.resolve(grgs ? "potential/grgs-format/grim5_C1.dat" : "potential/shm-format/eigen_cg03c_coef");
+            Files.copy(good, at.resolve(grgs ? "grim_b" : "eigen_b_coef"));
+            LazyLoadedDataContext two = new LazyLoadedDataContext();
+            two.getDataProvidersManager().addProvider(new DirectoryCrawler(at.toFile()));
+            two.getGravityFields().addPotentialCoefficientsReader(grgs ? new GRGSFormatReader("grim_.*", true, two.getTimeScales().getTT()) : new SHMFormatReader("eigen_.*", true, two.getTimeScales().getTT()));
+            String said;
+            try { said = "read up to degree " + two.getGravityFields().getNormalizedProvider(2, 2).getMaxDegree(); } catch (OrekitException e) { said = e.getMessage().lines().findFirst().orElse("").replace(root.toString(), ""); }
+            System.out.println("NEW-9 a broken file before a good one, format of the " + (grgs ? "GRGS: " : "GFZ: ") + said);
+        }
+        // the same with one wrong date in the format of the ICGEM, which is no number or no month
+        for (String date : List.of("2005xx01", "20051301")) {
+            Path at = Files.createDirectories(root.resolve("dates" + date));
+            Files.writeString(at.resolve("a.gfc"), field(2, 0.001).replaceFirst("gfc 2 0 (.*)", "gfct 2 0 $1 " + date));
+            Files.writeString(at.resolve("b.gfc"), field(2, 0.002));
+            LazyLoadedDataContext two = new LazyLoadedDataContext();
+            two.getDataProvidersManager().addProvider(new DirectoryCrawler(at.toFile()));
+            two.getGravityFields().addPotentialCoefficientsReader(new ICGEMFormatReader(".*gfc", true, two.getTimeScales().getTT()));
+            String said;
+            try { said = "read up to degree " + two.getGravityFields().getNormalizedProvider(2, 2).getMaxDegree(); } catch (RuntimeException e) { said = e.getClass().getSimpleName() + ", " + e.getMessage().lines().findFirst().orElse("").replace(root.toString(), ""); }
+            System.out.println("NEW-9 a file with the date " + date + " before a good one, format of the ICGEM: " + said);
+        }
+        try (Stream<Path> all = Files.walk(root)) { for (Path p : all.sorted(Comparator.reverseOrder()).toList()) Files.delete(p); }
+    }
+
+    /** A gravity field in the ICGEM format with only C20 that is not zero. */
+    static String field(int degree, double c20) {
+        StringBuilder text = new StringBuilder("product_type gravity_field\nmodelname test\nearth_gravity_constant 0.3986004415E+15\nradius 0.6378136460E+07\nmax_degree " + degree + "\nerrors no\nnorm fully_normalized\ntide_system tide_free\nend_of_head\n");
+        for (int n = 0; n <= degree; n++) for (int m = 0; m <= n; m++) text.append("gfc ").append(n).append(' ').append(m).append(' ').append(n == 0 ? 1.0 : n == 2 && m == 0 ? c20 : 0.0).append(" 0.0\n");
+        return text.toString();
+    }
+
+    static final class Taking implements DataLoader {
+        boolean done;
+        @Override public boolean stillAcceptsData() { return !done; }
+        @Override public void loadData(InputStream input, String name) { done = true; }
+    }
+
+    static void ephemerisFiles(Path tests) {
+        Frame gcrf = FramesFactory.getGCRF();
+        TimeScale tdb = TimeScalesFactory.getTDB();
+        Supplier<CelestialBody> moon = () -> {
+            LazyLoadedDataContext context = new LazyLoadedDataContext();
+            context.getDataProvidersManager().addProvider(new DirectoryCrawler(tests.resolve("regular-data/de405-ephemerides").toFile()));
+            return new LazyLoadedCelestialBodies(context.getDataProvidersManager(), TimeScalesFactory.getTimeScales(), gcrf).getMoon();
+        };
+        // the first file ends at 2440496.5, others begin later
+        AbsoluteDate end = AbsoluteDate.createJDDate(2440495, 43200, tdb), later = AbsoluteDate.createJDDate(2452700, 0, tdb);
+        for (boolean first : new boolean[] {false, true}) {
+            CelestialBody body = moon.get();
+            if (first) body.getPosition(later, gcrf);
+            String said;
+            try { said = String.format("%.3f km", body.getPosition(end, gcrf).getNorm() / 1000); } catch (OrekitException e) { said = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+            System.out.println("NEW-7 distance of the Moon within the last piece of a file" + (first ? ", after a date in a later file: " : ": ") + said);
+        }
+        // from 2440688.5 to 2440752.5 there is no file
+        for (double day : new double[] {2440688, 2440692, 2440700, 2440720}) {
+            String said;
+            try { said = String.format("%.0f km", moon.get().getPosition(AbsoluteDate.createJDDate((int) day, 0, tdb), gcrf).getNorm() / 1000); } catch (OrekitException e) { said = e.getClass().getSimpleName(); }
+            System.out.println("NEW-8 distance of the Moon at the Julian day " + (int) day + ", where files end at 2440688.5 and begin at 2440752.5: " + said);
+        }
+        // where a record begins
+        AbsoluteDate start = new AbsoluteDate(new DateComponents(2003, 4, 23), tdb);
+        for (boolean first : new boolean[] {false, true}) {
+            var de440 = new DataProvidersManager();
+            de440.addProvider(new DirectoryCrawler(Setup.orekitData().resolve("DE-440-ephemerides").toFile()));
+            CelestialBody mars = new LazyLoadedCelestialBodies(de440, TimeScalesFactory.getTimeScales(), gcrf).getMars();
+            if (first) mars.getPosition(new AbsoluteDate(new DateComponents(2003, 4, 1), tdb), gcrf);
+            System.out.println("NEW-10 x of Mars on 23 April 2003" + (first ? ", after a question for 1 April: " : ": ") + mars.getPosition(start, gcrf).getX());
+        }
+    }
+
     static void burnDates() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH, end = start.shiftedBy(6000);
         double h = 0.01;
@@ -6012,6 +6149,7 @@ public final class UpstreamFindings {
         clockOfASatellite();
         geodeticTrajectories();
         segmentWithoutData();
+        try { dataSets(); } catch (IOException | ParseException e) { throw new IllegalStateException(e); }
         fieldCollisionMethods();
         fieldEncounter();
         fieldRelativeManeuver();
@@ -6047,7 +6185,6 @@ public final class UpstreamFindings {
         geometry();
         attitudes();
         gnssFiles();
-        damagedFiles();
         detectors();
         jacobi();
         meanFromAnEvent();

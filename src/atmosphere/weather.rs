@@ -5,7 +5,12 @@ use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::collections::BTreeSet;
 
-pub struct SpaceWeather { days: Vec<Day>, last_observed: Epoch, last_predicted: Epoch }
+pub struct SpaceWeather { days: Vec<Day>, span: [Epoch; 2], last_observed: Epoch, last_predicted: Epoch }
+
+/// The days of one or more files, before all of them have been read. As in Orekit, the first of several lines for a date counts, and those before an error in a file are kept, though the dates
+/// go only from the first to the last day that there was after a good file.
+#[derive(Default)]
+pub(crate) struct Days { days: Vec<Day>, span: Option<[Epoch; 2]>, last_observed: Option<Epoch>, last_predicted: Option<Epoch> }
 
 /// One line: a day, or a month in the long-term predictions.
 struct Day { date: Epoch, kp: [f64; 8], mean_kp: f64, ap: f64, flux: f64, mean_flux: f64 }
@@ -27,64 +32,15 @@ impl SpaceWeather {
     /// Reads a file strictly or like Orekit, which does not look at the values of a second line for a date. It cannot use a file without the lines at which the daily and the monthly predictions begin;
     /// a strict reading takes the end of the file for them.
     pub fn read(text: &str, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
-        let mut days: Vec<Day> = Vec::new();
-        let mut seen = BTreeSet::new();
-        // of the days so far
-        let mut latest = None;
-        let (mut last_observed, mut last_predicted) = (None, None);
-        // whether lines like those of a day are expected
-        let mut within = false;
-        for (i, line) in Lines(text).enumerate() {
-            let n = i + 1;
-            let line = line.trim_matches(|c| c <= ' ');
-            // as in Orekit, the second one comes after the monthly predictions and so covers them too
-            for (start, last) in [("BEGIN DAILY_PREDICTED", &mut last_observed), ("BEGIN MONTHLY_FIT", &mut last_predicted)] {
-                if line == start { *last = Some(latest.ok_or_else(|| format!("no days before space weather line {n}"))?); }
-            }
-            let line = plain(line);
-            // other lines are passed over
-            if line.len() != 130 || as_java(&line[..4]).is_none() {
-                if line.starts_with("BEGIN ") || line.starts_with("END ") { within = line.starts_with('B'); } else if within && !line.is_empty() { how.remark(n, "a line that is not one of a day, and does not count"); }
-                continue;
-            }
-            let mut day = || -> Option<Option<Day>> {
-                let number = |a: usize, b: usize| as_java(&line[a..b]);
-                let int = |a: usize, b: usize| line[a..b].parse::<i32>().ok();
-                let date = Date::new(int(0, 4)?, int(5, 7)?, int(8, 10)?)?;
-                let date = Scale::Utc(utc).to_epoch(&DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO });
-                let values = || {
-                    let mut kp = [0.0; 8];
-                    for (i, kp) in kp.iter_mut().enumerate() { *kp = 0.1 * number(19 + 3 * i, 21 + 3 * i)?; }
-                    // Orekit reads these too
-                    let check = |a: usize, b: usize| (whole(&line.as_bytes()[a..b]) || number(a, b).is_some()).then_some(());
-                    for i in 0..8 { check(47 + 4 * i, 50 + 4 * i)?; }
-                    int(99, 100)?;
-                    for start in [93, 101, 107, 125] { check(start, start + 5)?; }
-                    Some(Day { date, kp, mean_kp: 0.1 * number(43, 46)? / 8.0, ap: number(79, 82)?, flux: number(113, 118)?, mean_flux: number(119, 124)? })
-                };
-                if !how.is_strict() && !seen.insert(date) { if values().is_none() { how.remark(n, "a second line for a date, which cannot be read"); } return Some(None); }
-                let day = values()?;
-                if ![day.mean_kp, day.ap, day.flux, day.mean_flux].iter().chain(&day.kp).all(|v| v.is_finite()) { how.remark(n, "a number that is not finite"); }
-                Some(Some(day))
-            };
-            if let Some(day) = day().ok_or_else(|| format!("cannot read space weather line {n}"))? {
-                latest = latest.max(Some(day.date));
-                days.push(day);
-            }
-        }
-        if !how.is_strict() && (last_observed.is_none() || last_predicted.is_none()) { return Err("no line at which the daily or the monthly predictions begin, without which Orekit has no indices".into()); }
-        // the first of several lines for a date counts
-        days.sort_by_key(|d| d.date);
-        days.dedup_by_key(|d| d.date);
-        if days.len() < 2 { return Err("no space weather data".into()); }
-        let last = days[days.len() - 1].date;
-        Ok(Self { days, last_observed: last_observed.unwrap_or(last), last_predicted: last_predicted.unwrap_or(last) })
+        let mut days = Days::default();
+        days.add(text, true, utc, how)?;
+        days.finish(how)
     }
 
     /// The entries around a date; none outside the file's dates.
     fn around(&self, date: Epoch) -> Option<(&Day, &Day)> {
         let last = self.days.len() - 1;
-        if date < self.days[0].date || date > self.days[last].date { return None; }
+        if date < self.span[0] || date > self.span[1] { return None; }
         let i = (self.days.partition_point(|d| d.date <= date) - 1).min(last - 1);
         Some((&self.days[i], &self.days[i + 1]))
     }
@@ -103,7 +59,7 @@ impl SpaceWeather {
     /// None also within the first 57 hours of the file if it does not go back as far as the magnetic indices that Orekit wants for NRLMSISE-00, although the model uses only the one of the day.
     pub fn at(&self, date: Epoch) -> Option<Activity> {
         let before = date.shifted(-36.0 * 3600.0);
-        if before <= self.last_predicted && before.shifted(-21.0 * 3600.0) < self.days[0].date { return None; }
+        if before <= self.last_predicted && before.shifted(-21.0 * 3600.0) < self.span[0] { return None; }
         Some(Activity { flux: self.value(date.shifted(-DAY), |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, ap: self.value(date, |d| d.ap)? })
     }
 
@@ -116,6 +72,83 @@ impl SpaceWeather {
             day.kp[((in_day.to_f64() / 3600.0 / 3.0) as usize).min(7)]
         };
         Some(dtm2000::Indices { flux: self.interpolated(date, |d| d.flux)?, mean_flux: self.value(date, |d| d.mean_flux)?, kp3, kp24 })
+    }
+}
+
+impl Days {
+    /// Adds a file. If it is not `whole`, its days count, but not the first and last date.
+    pub(crate) fn add(&mut self, text: &str, whole: bool, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+        let read = self.read(text, utc, how);
+        // the first of several lines for a date counts
+        self.days.sort_by_key(|d| d.date);
+        self.days.dedup_by_key(|d| d.date);
+        read?;
+        if !whole { return Ok(()); }
+        let (Some(first), Some(last)) = (self.days.first(), self.days.last()) else { return Err("no space weather data".into()) };
+        self.span = Some([first.date, last.date]);
+        Ok(())
+    }
+
+    fn read(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+        let Self { days, last_observed: observed, last_predicted: predicted, .. } = self;
+        let mut seen = BTreeSet::new();
+        // of the days so far
+        let mut latest = days.last().map(|d| d.date);
+        // whether lines like those of a day are expected
+        let mut within = false;
+        for (i, line) in Lines(text).enumerate() {
+            let n = i + 1;
+            let line = line.trim_matches(|c| c <= ' ');
+            // as in Orekit, the second one comes after the monthly predictions and so covers them too
+            for (start, last) in [("BEGIN DAILY_PREDICTED", &mut *observed), ("BEGIN MONTHLY_FIT", &mut *predicted)] {
+                if line == start { *last = Some(latest.ok_or_else(|| format!("no days before space weather line {n}"))?); }
+            }
+            let line = plain(line);
+            // other lines are passed over
+            if line.len() != 130 || as_java(&line[..4]).is_none() {
+                if line.starts_with("BEGIN ") || line.starts_with("END ") { within = line.starts_with('B'); } else if within && !line.is_empty() { how.remark(n, "a line that is not one of a day, and does not count"); }
+                continue;
+            }
+            // Orekit reads no other file after such a date
+            let mut impossible = false;
+            let mut day = || -> Option<Option<Day>> {
+                let number = |a: usize, b: usize| as_java(&line[a..b]);
+                let int = |a: usize, b: usize| line[a..b].parse::<i32>().ok();
+                let (year, month, day) = (int(0, 4)?, int(5, 7)?, int(8, 10)?);
+                let date = Date::new(year, month, day);
+                impossible = date.is_none();
+                let date = date?;
+                let date = Scale::Utc(utc).to_epoch(&DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO });
+                let values = || {
+                    let mut kp = [0.0; 8];
+                    for (i, kp) in kp.iter_mut().enumerate() { *kp = 0.1 * number(19 + 3 * i, 21 + 3 * i)?; }
+                    // Orekit reads these too
+                    let check = |a: usize, b: usize| (whole(&line.as_bytes()[a..b]) || number(a, b).is_some()).then_some(());
+                    for i in 0..8 { check(47 + 4 * i, 50 + 4 * i)?; }
+                    int(99, 100)?;
+                    for start in [93, 101, 107, 125] { check(start, start + 5)?; }
+                    Some(Day { date, kp, mean_kp: 0.1 * number(43, 46)? / 8.0, ap: number(79, 82)?, flux: number(113, 118)?, mean_flux: number(119, 124)? })
+                };
+                if !how.is_strict() && !seen.insert(date) { if values().is_none() { how.remark(n, "a second line for a date, which cannot be read"); } return Some(None); }
+                let day = values()?;
+                if ![day.mean_kp, day.ap, day.flux, day.mean_flux].iter().chain(&day.kp).all(|v| v.is_finite()) { how.remark(n, "a number that is not finite"); }
+                Some(Some(day))
+            };
+            let day = day();
+            if impossible { return Err(how.end(n, "an impossible date")); }
+            if let Some(day) = day.ok_or_else(|| format!("cannot read space weather line {n}"))? {
+                latest = latest.max(Some(day.date));
+                days.push(day);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(self, how: &Reading) -> Result<SpaceWeather, String> {
+        let Self { days, span, last_observed, last_predicted } = self;
+        if !how.is_strict() && (last_observed.is_none() || last_predicted.is_none()) { return Err("no line at which the daily or the monthly predictions begin, without which Orekit has no indices".into()); }
+        let span = span.filter(|_| days.len() > 1).ok_or("no space weather data")?;
+        Ok(SpaceWeather { days, span, last_observed: last_observed.unwrap_or(span[1]), last_predicted: last_predicted.unwrap_or(span[1]) })
     }
 }
 

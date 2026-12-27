@@ -14,6 +14,8 @@ pub enum Strength { Strong, Average, Weak }
 /// The predictions of one or more files.
 pub struct Forecast {
     strength: Strength, months: Vec<Month>,
+    /// The first and last month when the last good file had been read. What came before the error of a bad one is in between at most.
+    span: Option<[Epoch; 2]>,
     /// F10.7 averaged over the 81 days around each midnight, from that of a day after J2000.0 on.
     means: Vec<Option<f64>>, first_day: i32,
 }
@@ -42,11 +44,34 @@ fn read(line: &str) -> Option<(i32, i32, [f64; 6])> {
 }
 
 impl Forecast {
-    pub fn new(strength: Strength) -> Self { Self { strength, months: Vec::new(), means: Vec::new(), first_day: 0 } }
+    pub fn new(strength: Strength) -> Self { Self { strength, months: Vec::new(), span: None, means: Vec::new(), first_day: 0 } }
 
     /// Adds a file. Where files overlap, the later one counts. The error is the number of a line that does not belong among the
     /// others, or 0 if there are no predictions at all.
+    ///
+    /// As in Orekit, the lines before the wrong one are kept: they fill gaps between the months of the good files.
     pub fn add(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
+        let read = self.collect(text, true, utc);
+        self.finish(utc);
+        read
+    }
+
+    /// The same without the averages, which [`Self::finish`] then makes once for many files. The dates of a file that is not `whole` do not count, although its months do.
+    pub(crate) fn collect(&mut self, text: &str, whole: bool, utc: &Utc) -> Result<(), usize> {
+        let read = self.read(text, utc);
+        if read.is_ok() && whole { self.span = self.all(); }
+        read
+    }
+
+    pub(crate) fn has_one_month(&self) -> bool { self.months.len() == 1 }
+
+    pub(crate) fn finish(&mut self, utc: &Utc) {
+        let Some([first, last]) = self.all().map(|d| d.map(|d| Scale::Utc(utc).to_date_time(d).date.j2000_day())) else { return };
+        self.first_day = first;
+        self.means = (first..=last).map(|day| self.centred(midnight(utc, Date::from_j2000_day(day)))).collect();
+    }
+
+    fn read(&mut self, text: &str, utc: &Utc) -> Result<(), usize> {
         let k = self.strength as usize;
         let mut file = None;
         for (i, line) in Lines(text).enumerate() {
@@ -64,14 +89,14 @@ impl Forecast {
                 Err(i) => self.months.insert(i, new),
             }
         }
-        let Some([first, last]) = self.dates().map(|d| d.map(|d| Scale::Utc(utc).to_date_time(d).date.j2000_day())) else { return Err(0) };
-        self.first_day = first;
-        self.means = (first..=last).map(|day| self.centred(midnight(utc, Date::from_j2000_day(day)))).collect();
-        Ok(())
+        if self.months.is_empty() { Err(0) } else { Ok(()) }
     }
 
+    /// First and last month, also those before the error of a bad file, from which Orekit takes averages.
+    fn all(&self) -> Option<[Epoch; 2]> { self.months.first().zip(self.months.last()).map(|(a, b)| [a.start, b.start]) }
+
     /// First and last month.
-    pub fn dates(&self) -> Option<[Epoch; 2]> { Some([self.months.first()?.start, self.months.last()?.start]) }
+    pub fn dates(&self) -> Option<[Epoch; 2]> { self.span }
 
     /// The months around a date; none outside those of the files.
     fn around(&self, date: Epoch) -> Option<[&Month; 2]> {
@@ -109,7 +134,8 @@ impl Forecast {
     fn centred(&self, midnight: Epoch) -> Option<f64> {
         let day = |i: i32| midnight.shifted(i as f64 * JULIAN_DAY);
         let [start, end] = [day(-40), day(40)];
-        self.around(start).and(self.around(end))?;
+        let [first, last] = self.all()?;
+        if start < first || end > last || first == last { return None; }
         let mut next = self.months.partition_point(|m| m.start <= start);
         let mut sum = 0.0;
         for i in -40..41 {

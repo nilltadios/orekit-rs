@@ -11,7 +11,7 @@ struct Map { entries: Vec<Entry>, /// First entry of each bucket, and whether it
     buckets: Vec<(usize, bool)> }
 
 /// Numbers of the keys, all different, in the order of the listing.
-pub(super) fn order(keys: impl Iterator<Item = i64>) -> Vec<usize> {
+pub(crate) fn order(keys: impl Iterator<Item = i64>) -> Vec<usize> {
     let mut map = Map { entries: Vec::new(), buckets: vec![(NONE, false); 16] };
     for key in keys { map.insert(key); }
     map.buckets.iter().flat_map(|b| map.listed(b.0)).collect()
