@@ -6018,12 +6018,19 @@ try Integrator $m "            slope[6] = 0.0;
 " ""
 try Integrator $m ".steady())))" ")))"
 unset CASES
+# derivatives that are not finite come up once in 60,000 orbits
+m=src/math/matrix.rs
+CASES="60000 seed=7"
+try OrbitFactory $m "if diagonal.contains(&0.0) { return None; }" "if !diagonal.iter().all(|d| d.abs() > 0.0) { return None; }"
+unset CASES
 # builders: propagators from normalized numbers
 m=src/builders/propagating.rs
-CASES="60 0 KEPLER,STORED,TLE"
+CASES="600 0 KEPLER,STORED,TLE"
 try PropagatorBuilder $m "for d in new.six_mut() { d.selected = true; }" ""
+CASES="400 0 all"
 try PropagatorBuilder $m "None => self.set_numbers(&self.numbers())?" "None => {}"
 try PropagatorBuilder $m "names.iter().zip(numbers).try_for_each" "names.iter().zip(numbers).rev().try_for_each"
+CASES="600 0 KEPLER,STORED,TLE"
 try PropagatorBuilder $m "return Err(Error::Count { given: numbers.len(), selected: names.len() });" ""
 try PropagatorBuilder $m "if let Some(id) = self.centre { self.set_mu(self.all[id].value()); }" ""
 try PropagatorBuilder $m "{ f.drivers = renewed(&f.drivers)?; }" "{ _ = f; }"
@@ -6047,7 +6054,7 @@ try PropagatorBuilder $m "&& f.drag.name == name { f.drag.set(value); }" "&& f.d
 try PropagatorBuilder $m "&f.orbit()?, law, mass)?.sure()?)" "&f.orbit()?, law, mass)?)"
 try PropagatorBuilder $m "        if value(self) != before { self.told(name); }
 " ""
-CASES="60 0 BROUWER_LYDDANE,ECKSTEIN_HECHLER"
+CASES="600 0 BROUWER_LYDDANE,ECKSTEIN_HECHLER"
 try PropagatorBuilder $m "        new.set_mu(field.mu);
         Ok(new)" "        Ok(new)"
 try PropagatorBuilder $m "        new.set_mu(field.mu);
@@ -6055,13 +6062,13 @@ try PropagatorBuilder $m "        new.set_mu(field.mu);
 try PropagatorBuilder $m "for d in self.others() { new.select(&d.name, d.selected)?; }" ""
 try PropagatorBuilder $m "        new.add(vec![Driver::of(\"M2\", m2, 1.0 / (1_u64 << 32) as f64, Driver::FREE).with(m2)])?;" "        new.add(vec![Driver::of(\"M2\", m2, 1.0 / (1_u64 << 32) as f64, Driver::POSITIVE).with(m2)])?;"
 m=src/propagator/impelled.rs
-CASES="60 0 KEPLER,BROUWER_LYDDANE,ECKSTEIN_HECHLER,TLE EVENTS"
+CASES="600 0 KEPLER,BROUWER_LYDDANE,ECKSTEIN_HECHLER,TLE EVENTS"
 try PropagatorBuilder $m "(detector.checked_sub(self.own.len()), &mut self.others)" "(Some(detector), &mut self.others)"
 try PropagatorBuilder $m "detector: event.detector - self.own.len(), ..*event" "..*event"
 try PropagatorBuilder $m "Ok(w.effect.map_or(Answer::Stop, Answer::Change))" "Ok(Answer::Continue)"
 try PropagatorBuilder $m "w.detector.response.to(event.increasing) == Action::Continue" "w.detector.response.to(!event.increasing) == Action::Continue"
 m=src/builders/tle.rs
-CASES="60 0 TLE"
+CASES="600 0 TLE"
 try PropagatorBuilder $m "check_scale(self.drag.scale)?;" ""
 try PropagatorBuilder $m "            d.reference = x;
             d.set(x);" "            d.set(x);"
@@ -6075,7 +6082,7 @@ try PropagatorBuilder $m 'of("TleEccentricity", t.e, [0.0, 1.0])' 'of("TleEccent
 try PropagatorBuilder src/tle/generation.rs "            latest.set([p, v]);
 " ""
 m=src/builders/propagating.rs
-CASES="100 0 NAVIGATION"
+CASES="600 0 NAVIGATION"
 CASES="400 0 NAVIGATION" try PropagatorBuilder src/gnss/orbit.rs "if e * e == 1.0 { f64::NAN } else { 1.0 }" "1.0"
 try PropagatorBuilder $m "d.reference = f.references()[k]; d.set(f.values()[k]);" "d.set(f.values()[k]);"
 try PropagatorBuilder $m "f.set_date_within(date, |seconds| { self.all.set(id, seconds); self.all[id].value() });" "f.set_date(date);"
@@ -6083,13 +6090,13 @@ try PropagatorBuilder $m "d.set(f.values()[k]); f.set(k, d.value());" "d.set(f.v
 try PropagatorBuilder $m "position(|k| k.name == name) { f.set(k, value); }" "position(|k| k.name == name) && k != TIME { f.set(k, value); }"
 try PropagatorBuilder $m "                    if orbit.forced {" "                    if false {"
 try PropagatorBuilder $m "let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };" "let last = FullTransform { turn: Motion::still(last.rotation.inverse()), ..FullTransform::IDENTITY };"
-CASES="60 0 SBAS,GLONASS,INTEGRATED_GLONASS"
+CASES="600 0 SBAS,GLONASS,INTEGRATED_GLONASS"
 m=src/builders/message.rs
 try PropagatorBuilder $m "mu: 3.986005e14 }" "mu: 3.986004418e14 }"
 try PropagatorBuilder $m "if message.state[2] == [0.0; 3] { (settings.moon, settings.sun) = (0.0, 0.0); }" ""
 try PropagatorBuilder $m "else { message.state[2] = [0.0; 3]; }" "else { settings.moon = 0.0; }"
 try PropagatorBuilder $m "Self { world, message, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 1000.0" "Self { world, message, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 100.0"
-CASES="60 0 MEAN"
+CASES="200 0 MEAN"
 m=src/builders/propagating.rs
 try PropagatorBuilder $m ".attracted(mu, bodies), law)" ".attracted(orbit.mu, bodies), law)"
 try PropagatorBuilder $m "{ *given = new; }" "{ _ = (given, new); }"
@@ -6106,9 +6113,11 @@ try PropagatorBuilder src/propagator/mean.rs "dsst::Forces { mu: *others, ..self
 try PropagatorBuilder src/dsst.rs "        self.newton = centre;
 " ""
 try PropagatorBuilder src/dsst.rs "j2_squared(x, self.newton, f.at(" "j2_squared(x, mu, f.at("
-CASES="80 0 MEAN"
+CASES="200 13 MEAN"
+try PropagatorBuilder src/dsst.rs " || !argument::solvable(state[1], state[2], state[5])" ""
+CASES="200 0 MEAN"
 try PropagatorBuilder src/dsst/observed.rs "m.through(orbit.variables, orbit.mu)" "m.through(orbit.variables, forces.mu)"
-CASES="60 0 NUMERICAL"
+CASES="200 0 NUMERICAL"
 try PropagatorBuilder $m "drag.coefficient = factor * ask" "drag.coefficient = ask"
 try PropagatorBuilder $m "light.area *= ask.ask(factor(\"global radiation factor\"));" "ask.ask(factor(\"global radiation factor\"));"
 try PropagatorBuilder $m "let selected = matches!(force, Force::Solar(_));" "let selected = false;"
@@ -6119,7 +6128,7 @@ try PropagatorBuilder $m "self.gravity = other(g.mu).map(|mu| { let mut g = g.cl
 try PropagatorBuilder $m "if f.relativity { f.relative_mu = other(f.mu).or(Some(f.mu)); }" ""
 CASES="200 11 NUMERICAL"
 try PropagatorBuilder $m "f.relative_mu = other(f.mu).or(Some(f.mu));" "other(f.mu);"
-CASES="60 0 NUMERICAL"
+CASES="200 0 NUMERICAL"
 try PropagatorBuilder $m ".with_flow(flow).moved(dates.value(Limit::Start), dates.value(Limit::Stop))" ".with_flow(flow)"
 try PropagatorBuilder $m "now.selected = dates.is_selected(all[k]);" "now.selected = true;"
 try PropagatorBuilder $m "burn.with_thrust(thrust)" "burn"

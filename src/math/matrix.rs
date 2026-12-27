@@ -53,12 +53,28 @@ pub fn inverse(m: &Matrix6, threshold: f64) -> Option<Matrix6> {
     solve(&mut q, &mut y, threshold).then_some(y)
 }
 
+/// The same as Hipparchus has it, which goes on with what is not a number: `None` only if a diagonal element of R is 0.
+pub(crate) fn inverse_of_any(m: &Matrix6) -> Option<Matrix6> {
+    let (mut q, mut y, mut diagonal): (Matrix6, _, _) = (from_fn(|j| from_fn(|i| m[i][j])), IDENTITY, [0.0; 6]);
+    decompose(&mut q, &mut diagonal, 0.0);
+    if diagonal.contains(&0.0) { return None; }
+    substitute(&q, &diagonal, &mut y);
+    Some(y)
+}
+
 /// Turns `y` into the solution `x` of a x = y, for a square matrix given by its columns `q`, which are overwritten. False if a diagonal
 /// element of R is not larger than `threshold`.
 pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>], threshold: f64) -> bool {
-    let (n, width) = (q.len(), y[0].as_ref().len());
-    let mut diagonal = vec![0.0; n];
+    let mut diagonal = vec![0.0; q.len()];
     if !decompose(q, &mut diagonal, threshold) { return false; }
+    substitute(q, &diagonal, y);
+    true
+}
+
+/// The same for a matrix that is decomposed already.
+#[inline]
+fn substitute(q: &[impl AsRef<[f64]>], diagonal: &[f64], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>]) {
+    let (n, width) = (q.len(), y[0].as_ref().len());
     for (k, v) in q.iter().enumerate() {
         let v = v.as_ref();
         let factor = 1.0 / (diagonal[k] * v[k]);
@@ -74,7 +90,6 @@ pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl As
         for c in row.iter_mut() { *c *= factor; }
         for (above, r) in above.iter_mut().zip(q[k].as_ref()) { for (a, c) in above.as_mut().iter_mut().zip(&*row) { *a -= c * r; } }
     }
-    true
 }
 
 /// Turns `y` into the solution `x` of a x = y by an LU decomposition, for a square matrix given by its rows, which are overwritten. False if the

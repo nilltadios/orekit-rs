@@ -3,6 +3,7 @@ package org.orekit.rust;
 import java.util.*;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.AtomicLong;
+import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.ode.*;
 import org.hipparchus.ode.nonstiff.*;
 import org.orekit.attitudes.*;
@@ -130,7 +131,10 @@ public final class IntegratorParity {
             p.setInitialState(new SpacecraftState(o));
             p.setMu(o.getMu());
             var last = p.propagate(end);
-            Script.numbers(last.getPosition());
+            // elements that are numbers can have a position that is none, against the direction in the plane of the equator
+            double[] elements = new double[6];
+            type.mapOrbitToArray(last.getOrbit(), PropagatorParity.ANGLES.get(angle), elements, null);
+            if (Arrays.stream(elements).anyMatch(Double::isNaN)) Script.numbers(Vector3D.NaN);
             s.log.mark(1);
             s.log.state(last);
         });

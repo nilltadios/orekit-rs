@@ -1,7 +1,7 @@
 //! Orbits from six named numbers and back.
 use super::Error;
 use crate::frames::{Frame, Tree};
-use crate::math::matrix::{inverse, Matrix6};
+use crate::math::matrix::{inverse_of_any, Matrix6};
 use crate::orbits::{Anomaly, Orbit};
 use crate::parameters::{check_scale, Driver};
 use crate::propagation::Variables;
@@ -74,10 +74,8 @@ impl OrbitFactory {
 
     /// Derivatives of position and velocity with respect to the elements.
     pub fn by_elements(&self) -> Result<Matrix6, Error> {
-        let m = self.by_coordinates()?;
-        // Orekit goes on with what is not a number, which then is all of it
-        if m.as_flattened().iter().any(|x| x.is_nan()) { return Ok([[f64::NAN; 6]; 6]); }
-        inverse(&m, 0.0).ok_or(Error::Singular)
+        // Orekit goes on with what is not a number
+        inverse_of_any(&self.by_coordinates()?).ok_or(Error::Singular)
     }
     /// Derivatives of the elements with respect to position and velocity.
     pub fn by_coordinates(&self) -> Result<Matrix6, Error> { self.orbit()?.jacobian(self.variables).ok_or(Error::NoOrbit) }
