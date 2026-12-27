@@ -5575,7 +5575,7 @@ public final class UpstreamFindings {
             if (impulse) propagator.addEventDetector(new org.orekit.forces.maneuvers.ImpulseManeuver(new org.orekit.propagation.events.DateDetector(there), new Vector3D(1, 0, 0), 300));
             ends.append(sign > 0 ? ", forwards " : ", backwards ").append(impulse ? "with an impulse at that date " : "").append(((double[]) propagator.propagate(start.shiftedBy(200 * sign)).getAdditionalData("a"))[0]);
         }
-        System.out.println("NEW-15 a number that an event sets from 1 to 2, at the end" + ends.substring(1));
+        System.out.println("F431 a number that an event sets from 1 to 2, at the end" + ends.substring(1));
     }
 
     private static void clockParameters() {
