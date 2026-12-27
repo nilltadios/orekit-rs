@@ -28,6 +28,8 @@ import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.propagation.*;
+import org.hipparchus.ode.events.Action;
+import org.orekit.propagation.analytical.KeplerianPropagator;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.StopOnEvent;
 import org.orekit.rust.RustEvents.Detector;
@@ -289,10 +291,7 @@ public final class ForceParity {
                 yield new Both(own == null ? Force.parametric(u, inertial, first.rust, later) : Force.parametric(u, RustManeuvers.Law.of(own, w.laws), first.rust, later), java);
             }
             case "engine by events", "engine between events", "engine by dates", "engine with a profile" -> {
-                Triggered t = trigger(kind, r, w);
-                Pushing p = kind.endsWith("profile") ? profile(r, w) : thrust(r);
-                AttitudeProvider own = r.nextInt(3) == 0 ? null : w.law.apply(r);
-                yield new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own, w.laws)), new Maneuver(own, t.java, p.java));
+                yield engine(trigger(kind, r, w), kind.endsWith("profile"), r, w);
             }
             default -> throw new IllegalArgumentException(kind);
         };
@@ -335,6 +334,45 @@ public final class ForceParity {
     record Triggered(String name, Trigger rust, ManeuverTriggers java) { }
 
     record Pushing(Thrust rust, PropulsionModel java) { }
+
+    static Both engine(Triggered t, boolean profile, SplittableRandom r, Around w) {
+        Pushing p = profile ? profile(r, w) : thrust(r);
+        AttitudeProvider own = r.nextInt(3) == 0 ? null : w.law.apply(r);
+        return new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own, w.laws)), new Maneuver(own, t.java, p.java));
+    }
+
+    /** An engine that a detector starts or stops, and about when the satellite meets that detector. */
+    record Met(Both engine, AbsoluteDate at) {
+        /** The propagation is long enough to meet something. */
+        static Met draw(SplittableRandom r, Around w) {
+            while (true) {
+                var d = detector(r, w);
+                List<AbsoluteDate> dates = new ArrayList<>();
+                var p = new KeplerianPropagator(w.orbit);
+                p.addEventDetector(d.both().java().apply((s, detector, up) -> { dates.add(s.getDate()); return Action.CONTINUE; }));
+                try { p.propagate(w.start.shiftedBy(w.length)); } catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | MathRuntimeException e) { continue; }
+                if (dates.isEmpty()) continue;
+                AbsoluteDate at = dates.get(r.nextInt(dates.size()));
+                return new Met(ForceParity.engine(switched(d, at, r, w), r.nextInt(4) == 0, r, w), at);
+            }
+        }
+
+        /** Often with a start and a stop that are close to each other. */
+        private static Triggered switched(EventParity.Asked d, AbsoluteDate at, SplittableRandom r, Around w) {
+            double near = moment(r);
+            AbsoluteDate before = at.shiftedBy(-near), after = at.shiftedBy(near);
+            return switch (r.nextInt(6)) {
+                case 0 -> new Triggered("from " + d.kind() + " until soon after it", Trigger.between(d.rust(), on(after)), new StartStopEventsTrigger<>(java(d), new DateDetector(after)));
+                case 1 -> new Triggered("from soon before " + d.kind() + " to it", Trigger.between(on(before), d.rust()), new StartStopEventsTrigger<>(new DateDetector(before), java(d)));
+                case 2 -> new Triggered("from " + d.kind() + " to the same", Trigger.between(d.rust(), d.rust()), new StartStopEventsTrigger<>(java(d), java(d)));
+                case 3 -> { var b = detector(r, w); yield new Triggered("from " + d.kind() + " to " + b.kind(), Trigger.between(d.rust(), b.rust()), new StartStopEventsTrigger<>(java(d), java(b))); }
+                default -> new Triggered("while " + d.kind(), Trigger.during(d.rust()), new IntervalEventTrigger<>(java(d)));
+            };
+        }
+    }
+
+    /** From a millisecond to half a minute. */
+    static double moment(SplittableRandom r) { return FastMath.pow(10, uniform(r, -3, 1.5)); }
 
     /** Any detector that numerical propagation and engines allow. */
     static EventParity.Asked detector(SplittableRandom r, Around w) {

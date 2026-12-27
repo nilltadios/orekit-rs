@@ -106,20 +106,23 @@ public final class FreePartialsParity {
     static boolean unknown(Craft c, Partials mode) {
         boolean still = c.trip().frame().rust().axes() == Axes.ICRF, same = c.laws().rust().equals(c.trip().frame().rust());
         boolean ground = !same && (toGround(c.attitude()) || c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && toGround(m.getAttitudeOverride())));
-        return ground || down(c, mode) || c.kinds().stream().anyMatch(k -> !still && (k.startsWith("sunlight with a cone") || k.startsWith("sunlight with a cylinder")))
-            || c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && !ForcePartialsParity.byDates(m));
+        return ground || down(c, mode) || c.kinds().stream().anyMatch(k -> !still && (k.startsWith("sunlight with a cone") || k.startsWith("sunlight with a cylinder")));
     }
+
+    /** Whether Orekit lost the derivatives where an engine started or stopped, and went on without. The numbers of the end come first, from the time and the acceleration on. */
+    static boolean lost(double[] orekit) { return orekit.length > 11 && !Double.isNaN(orekit[4]) && Double.isNaN(orekit[11]); }
 
     /** Whether the rate of an attitude towards the point below is needed, which Orekit finds from five positions if the state has no acceleration. */
     static boolean down(Craft c, Partials mode) {
-        return c.attitude() instanceof NadirPointing && (mode == Partials.EPOCH || c.kinds().stream().anyMatch(k -> k.startsWith("sunlight") || k.startsWith("ECOM2")));
+        return c.attitude() instanceof NadirPointing && (mode == Partials.EPOCH || c.kinds().stream().anyMatch(k -> k.startsWith("sunlight") || k.startsWith("ECOM2"))
+            || c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && !ForcePartialsParity.byDates(m)));
     }
 
     static boolean toGround(Object law) { return law instanceof GroundPointing; }
 
-    /** Leaves out what Rust refuses for a known reason. */
+    /** Leaves out what Rust refuses for a known reason, or since Orekit loses the derivatives. */
     static Case settle(Craft c, Wanted wanted, Case done, AtomicInteger left) {
-        if (!wanted.refused.get() || done.orekit().length == 1 || !unknown(c, wanted.mode)) return new Case(done.about() + ", " + wanted.mode + " " + wanted.names, done.orekit(), done.rust());
+        if (!wanted.refused.get() || done.orekit().length == 1 || !unknown(c, wanted.mode) && !lost(done.orekit())) return new Case(done.about() + ", " + wanted.mode + " " + wanted.names, done.orekit(), done.rust());
         left.incrementAndGet();
         return new Case("unknown", new double[1], new double[1]);
     }
@@ -233,7 +236,7 @@ public final class FreePartialsParity {
                     List<Callable<Case>> cases = IntStream.range(0, n).filter(i -> i % 4 == at && (ForceParity.ONE < 0 || i == ForceParity.ONE)).mapToObj(i -> (Callable<Case>) () ->
                         one(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 3), i, endless, left)).toList();
                     ThreeBodyParity.compare("derivatives " + FreeManeuverParity.PLACES[place], FreeMotionParity.run(cases));
-                    System.out.println("     " + left + " left out, whose derivatives the port refuses");
+                    System.out.println("     " + left + " left out, whose derivatives the port refuses or Orekit loses");
                 }
                 // for some kinds of forces no arc could be drawn whose derivatives the port knows
                 if (List.of("", ONLY_SHOOTING).contains(only)) ThreeBodyParity.compare("multiple shooting with manoeuvres", FreeMotionParity.run(IntStream.range(0, n / 2).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).mapToObj(i -> (Callable<Case>) () ->

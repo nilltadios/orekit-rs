@@ -49,6 +49,7 @@ public final class ForcePartialsParity {
     static boolean byDates(Maneuver m) { return m.getManeuverTriggers().getEventDetectors().allMatch(d -> d.getEventFunction().dependsOnTimeOnly()); }
 
     static final List<String> KNOWN = KINDS;
+    private static final String MET = "engine by events that happen";
 
     /** Sunlight on a satellite that enters or leaves the shadow of a Moon of the right size, which turns and is not round, or null if the Moon is not near enough to the Sun. */
     static Both eclipsed(SplittableRandom r, CartesianOrbit o, double length) {
@@ -237,25 +238,29 @@ public final class ForcePartialsParity {
         };
     }
 
-    static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
+    static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases, boolean engines) {
         // one more for every 10 meets a shadow while an engine starts or stops that is aimed by an attitude towards the Earth, whose last bits count then
         // and another one for every 10 enters the shadow of the Moon
-        int more = (cases + 9) / 10, total = cases + 2 * more;
+        // and four more have an engine whose detectors the satellite meets; or all of them have one
+        int more = engines ? 0 : (cases + 9) / 10, total = cases + 6 * more, others = total - (engines ? total : 4 * more);
         long[] seeds = Seeds.random(20 + set.ordinal()).longs(total).toArray();
         long[] bad = new long[3], all = new long[3], how = new long[7];
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate given = DATE.shiftedBy(r.nextDouble() * 1e6);
-            boolean edged = i >= cases && i < cases + more;
+            boolean edged = i >= cases && i < cases + more, switched = i >= others;
             CartesianOrbit found = PropagationParity.orbit(r, given, field.getMu());
             ForceEstimationParity.Edge met = null;
             while (edged && (met = ForceEstimationParity.Edge.draw(r, found, i % 3 == 0 ? -1000 : 1000)) == null) found = PropagationParity.orbit(r, given, field.getMu());
             final ForceEstimationParity.Edge edge = met;
-            double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 4e4);
+            double span = (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 4e4);
             Both dark = null;
-            while (i >= cases + more && (dark = eclipsed(r, found, length)) == null) found = PropagationParity.orbit(r, DATE.shiftedBy(uniform(r, 0, 15) * 86400), field.getMu());
+            while (i >= cases + more && !switched && (dark = eclipsed(r, found, span)) == null) found = PropagationParity.orbit(r, DATE.shiftedBy(uniform(r, 0, 15) * 86400), field.getMu());
             final Both eclipse = dark;
             final CartesianOrbit o = found;
+            final Met engine = switched ? Met.draw(r, new Around(o, o.getDate(), span)) : null;
+            // sometimes the end is close to the event
+            final double length = switched && r.nextInt(4) == 0 ? engine.at().durationFrom(o.getDate()) + (r.nextBoolean() ? 1 : -1) * moment(r) : span;
             AbsoluteDate start = o.getDate(), end = start.shiftedBy(length);
             double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             Around around = new Around(o, start, length);
@@ -263,7 +268,8 @@ public final class ForcePartialsParity {
             for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), KNOWN.get(r.nextInt(KNOWN.size())));
             if (edged) kinds = r.nextBoolean() ? List.of("light with an edge", "engine at the edge") : List.of("engine at the edge", "light with an edge");
             if (eclipse != null) kinds = List.of("behind the Moon");
-            List<Both> drawn = kinds.stream().map(k -> eclipse != null ? eclipse : !edged ? draw(k, r, around) : k.startsWith("engine") ? edge.engine(r, true) : edge.light(r)).toList(), forces = new ArrayList<>();
+            if (switched) kinds = r.nextBoolean() ? List.of(MET) : List.of(MET, KNOWN.get(r.nextInt(KNOWN.size())));
+            List<Both> drawn = kinds.stream().map(k -> k.equals(MET) ? engine.engine() : eclipse != null ? eclipse : !edged ? draw(k, r, around) : k.startsWith("engine") ? edge.engine(r, true) : edge.light(r)).toList(), forces = new ArrayList<>();
             boolean usual = !edged && r.nextBoolean() && !kinds.get(0).startsWith("sunlight"), watched = !edged && r.nextInt(3) == 0, epoch = r.nextInt(8) == 0, matrices = !watched || r.nextInt(4) > 0;
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, usual ? 1 + 20 * r.nextDouble() : 0, 1.3, 0, 0);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
@@ -366,12 +372,14 @@ public final class ForcePartialsParity {
 
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
+        // with this name only propagations with engines whose detectors the satellite meets
+        boolean engines = args.length > 1 && args[1].equals("engines");
         compare((ctx, planets, field, gravity) -> {
-            if (ONE < 0) derivatives(ctx, settings(planets, null, field.getMu()), cases / 5, 100);
-            propagation(ctx, planets, field, gravity, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, cases);
-            propagation(ctx, planets, field, gravity, OrbitParamsType.EQUINOCTIAL, PositionAngleType.ECCENTRIC, cases);
-            propagation(ctx, planets, field, gravity, OrbitParamsType.CIRCULAR, PositionAngleType.MEAN, cases / 2);
-            propagation(ctx, planets, field, gravity, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE, cases / 2);
+            if (ONE < 0 && !engines) derivatives(ctx, settings(planets, null, field.getMu()), cases / 5, 100);
+            propagation(ctx, planets, field, gravity, OrbitParamsType.CARTESIAN, PositionAngleType.TRUE, cases, engines);
+            propagation(ctx, planets, field, gravity, OrbitParamsType.EQUINOCTIAL, PositionAngleType.ECCENTRIC, cases, engines);
+            propagation(ctx, planets, field, gravity, OrbitParamsType.CIRCULAR, PositionAngleType.MEAN, cases / 2, engines);
+            propagation(ctx, planets, field, gravity, OrbitParamsType.KEPLERIAN, PositionAngleType.TRUE, cases / 2, engines);
         });
     }
 }
