@@ -273,7 +273,7 @@ impl<'a, 'w> Motion<'a, 'w> {
     /// Whether the orbit cannot be followed, or a detector had no value somewhere.
     fn lost(&self) -> bool { self.left_range || self.guide.as_ref().is_some_and(|g| g.watching.broken()) || self.watchers.iter().flatten().any(Watching::broken) || self.watching.as_ref().is_some_and(|w| w.broken()) }
     /// Why: there is no state, or there is one and only a force or one of its detectors has no value there.
-    fn failure(&self) -> Failure { if self.work.unturned || self.left_range && !self.work.inside && !self.work.mute { Failure::Singular } else { Failure::NoForce } }
+    fn failure(&self) -> Failure { if self.work.unturned && self.variables.solved() || self.left_range && !self.work.inside && !self.work.mute { Failure::Singular } else { Failure::NoForce } }
 }
 
 impl Motion<'_, '_> {
@@ -330,7 +330,7 @@ impl Motion<'_, '_> {
 
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
         let date = self.start.shifted(t);
-        self.work.mute |= !self.work.unturned && !self.left_range && y.iter().any(|y| y.is_nan()) && !(self.guide.is_some() && self.variables.solved());
+        self.work.mute |= !self.left_range && y.iter().any(|y| y.is_nan()) && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned));
         if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.guide.is_some() {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
@@ -347,7 +347,7 @@ impl Motion<'_, '_> {
         if t == 0.0 && self.work.inside { self.work.unturned = false; }
         // from the start handlers still hear, and the first trial finds no state then
         if t != 0.0 && rates.iter().any(|r| r.is_nan()) {
-            self.work.mute |= !self.work.unturned && self.orbit(y, None).is_some();
+            self.work.mute |= !(self.work.unturned && self.variables.solved()) && self.orbit(y, None).is_some();
             self.left_range = true;
         }
         rates
@@ -464,7 +464,7 @@ impl Problem<7> for Motion<'_, '_> {
     }
     // elements that describe no orbit end the propagation, and so do laws without an attitude
     fn every_point(&self) -> bool { self.burns && self.variables != Variables::Cartesian || self.guide.is_some() }
-    fn is_lost(&self) -> bool { self.left_range && (self.guide.is_some() || self.work.inside) }
+    fn is_lost(&self) -> bool { self.left_range && (self.guide.is_some() || self.work.inside) || self.watchers.iter().flatten().any(Watching::broken) }
     fn accepted(&mut self, step: &mut Step<7>) {
         let cut = std::mem::take(&mut self.cut);
         if let Some(ends) = self.ends.as_mut().filter(|_| !cut) { ends.push(step.t1); }

@@ -5954,9 +5954,15 @@ CASES="4000 51 NUMERICAL"
 try PropagatorEquations $i "if self.common.still.get() { self.common.rotation_alone(from.date, path)?; }" "if false { }"
 CASES="4000 91 NUMERICAL"
 try PropagatorEquations src/propagator/formula.rs "self.followed.is_empty() && !F::SEARCHES" "self.followed.is_empty()"
+CASES="10000 211 NUMERICAL"
+# an attitude that is no number fails only where Kepler's equation is solved, and a detector of an engine that fails ends all at once
+try PropagatorEquations src/propagation/mod.rs "if self.work.unturned && self.variables.solved() ||" "if self.work.unturned ||"
+try PropagatorEquations src/propagation/mod.rs " || self.watchers.iter().flatten().any(Watching::broken) }
+    fn accepted" " }
+    fn accepted"
 CASES="4000 104 NUMERICAL"
 # elements that are no numbers after an attitude that is none
-try PropagatorEquations src/propagation/mod.rs " && !(self.guide.is_some() && self.variables.solved())" ""
+try PropagatorEquations src/propagation/mod.rs " && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned))" ""
 try PropagatorEquations src/propagation/mod.rs "!s.attitude.q0.is_nan() || force.acceleration" "true || force.acceleration"
 CASES="3000 81 NUMERICAL"
 try PropagatorEquations $l "loaded.ready = Some(loaded.slope(0.0, &y));" ""
