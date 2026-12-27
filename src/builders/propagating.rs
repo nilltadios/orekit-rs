@@ -297,14 +297,12 @@ impl<'a> PropagatorBuilder<'a> {
             Start::Orbit(f) => f.reset(orbit, frame, date, tree)?,
             Start::Tle(f) => f.reset(orbit, frame, date, tree, &earth.utc)?,
             Start::Message(f, six, own) => {
-                let (own, [p, v, a]) = (*own, [orbit.position, orbit.velocity, orbit.acceleration().ok_or(Error::NoOrbit)?]);
+                let own = *own;
+                orbit.acceleration().ok_or(Error::NoOrbit)?;
                 // straight into the stopped frame, not by the inertial one above it
                 f.reset_by(orbit, earth, |last| {
                     let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };
-                    if orbit.forced {
-                        let [p, v, _] = tree.transform_below::<FullTransform>(frame, own, last, date).apply([p, v, a]);
-                        (p, v)
-                    } else { tree.transform_below::<Transform>(frame, own, last, date).position_velocity(p, v) }
+                    tree.transform_below::<Transform>(frame, own, last, date).position_velocity(orbit.position, orbit.velocity)
                 }).ok_or(Error::NoOrbit)?;
                 for (k, d) in six.iter_mut().enumerate() { d.reference = f.references()[k]; d.set(f.values()[k]); f.set(k, d.value()); }
                 self.set_date(date);

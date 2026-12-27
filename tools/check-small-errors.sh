@@ -5996,10 +5996,10 @@ try Integrator $m "} else if (first || last) && good" "} else if first && good"
 try Integrator $m "if error > 10.0 { again" "if error > 1.0e10 { again"
 try Integrator $m "let length = min(next, longest);" "let length = next;"
 try Integrator $m "for l in 0..mu {" "for l in 0..mu - 1 {"
-try Integrator $m "for f in &mut slopes[l.div_ceil(2)..=k]" "for f in &mut slopes[..=k]"
+try Integrator $m "for f in &mut slopes[l.div_ceil(2)..=k]" "for f in &mut slopes[l.div_ceil(2)..k]"
 try Integrator $m "if mu > 2 { p[7][i] = 16.0 * (dots[3][i] - 6.0 * (b - a) + 3.0 * p[5][i]); }" "if mu > 2 { p[7][i] = 16.0 * (dots[3][i] - 6.0 * (b - a) + 4.0 * p[5][i]); }"
 try Integrator $m "+ f1 * p[j + 2][i] - f2 * p[j][i]);" "+ (f1 * p[j + 2][i] - f2 * p[j][i]));"
-try Integrator $m "+ (t4 * c_dot + t4_dot * c) / h;" "+ (t4 * c_dot + t4_dot * c / h);"
+CASES="steps 60" try Integrator $m "+ (t4 * c_dot + t4_dot * c) / h;" "+ (t4 * c_dot + t4_dot * c / h);"
 m=src/propagation/ode/adams.rs
 try Integrator $m ".wrapping_pow(j as u32).wrapping_mul(j + 1)" ".wrapping_pow(j as u32).wrapping_mul(j + 2)"
 try Integrator $m "        run.problem.start_again(run.step.t0, &{ run.step.y0 });
@@ -6083,11 +6083,11 @@ m=src/builders/propagating.rs
 CASES="600 0 NAVIGATION"
 CASES="400 0 NAVIGATION" try PropagatorBuilder src/gnss/orbit.rs "if e * e == 1.0 { f64::NAN } else { 1.0 }" "1.0"
 try PropagatorBuilder $m "d.reference = f.references()[k]; d.set(f.values()[k]);" "d.set(f.values()[k]);"
-try PropagatorBuilder $m "f.set_date_within(date, |seconds| { self.all.set(id, seconds); self.all[id].value() });" "f.set_date(date);"
-try PropagatorBuilder $m "d.set(f.values()[k]); f.set(k, d.value());" "d.set(f.values()[k]);"
+# limits of a parameter that are changed before a new orbit or date
+CASES="1000 0 NAVIGATION" try PropagatorBuilder $m "f.set_date_within(date, |seconds| { self.all.set(id, seconds); self.all[id].value() });" "f.set_date(date);"
+CASES="1000 0 NAVIGATION" try PropagatorBuilder $m "d.set(f.values()[k]); f.set(k, d.value());" "d.set(f.values()[k]);"
 try PropagatorBuilder $m "position(|k| k.name == name) { f.set(k, value); }" "position(|k| k.name == name) && k != TIME { f.set(k, value); }"
-try PropagatorBuilder $m "                    if orbit.forced {" "                    if false {"
-try PropagatorBuilder $m "let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };" "let last = FullTransform { turn: Motion::still(last.rotation.inverse()), ..FullTransform::IDENTITY };"
+try PropagatorBuilder $m "let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };" "let last = FullTransform { turn: Motion::still(crate::math::Rotation::IDENTITY), ..FullTransform::IDENTITY };"
 CASES="600 0 SBAS,GLONASS,INTEGRATED_GLONASS"
 m=src/builders/message.rs
 try PropagatorBuilder $m "mu: 3.986005e14 }" "mu: 3.986004418e14 }"
@@ -6098,13 +6098,14 @@ CASES="200 0 MEAN"
 m=src/builders/propagating.rs
 try PropagatorBuilder $m ".attracted(mu, bodies), law)" ".attracted(orbit.mu, bodies), law)"
 try PropagatorBuilder $m "{ *given = new; }" "{ _ = (given, new); }"
-try PropagatorBuilder $m "(new.own, new.newton, new.dated) = (self.own.clone(), self.newton, self.dated.clone());" "(new.own, new.dated) = (self.own.clone(), self.dated.clone());"
-try PropagatorBuilder $m "for &id in self.own.iter().chain(&self.newton) { new.all" "for &id in self.newton.iter().chain(&self.own) { new.all"
+# a copy after a propagator was made
+CASES="500 0 NUMERICAL" try PropagatorBuilder $m "(new.own, new.newton, new.dated) = (self.own.clone(), self.newton, self.dated.clone());" "(new.own, new.dated) = (self.own.clone(), self.dated.clone());"
+CASES="1400 0 NUMERICAL" try PropagatorBuilder $m "for &id in self.own.iter().chain(&self.newton) { new.all" "for &id in &self.own { new.all"
 try PropagatorBuilder $m "new.centre = Some(new.insert(central(new.mu()))?);
                 (new" "new.centre = Some(new.insert(central(self.newton.map_or(0.0, |id| self.all[id].value())))?);
                 (new"
 m=src/builders/named.rs
-try PropagatorBuilder $m "for field in [f.zonal, f.tesseral.map(|t| t.0)]" "for field in [f.tesseral.map(|t| t.0), f.zonal]"
+try PropagatorBuilder $m "for field in [f.zonal, f.tesseral.map(|t| t.0)]" "for field in [f.zonal]"
 try PropagatorBuilder $m "let gm = ask.ask(attraction(body, gm)); f.mu = ask.ask(central(forces.mu)); gm" "let gm = ask.ask(attraction(body, gm)); gm"
 CASES="200 11 MEAN"
 try PropagatorBuilder src/propagator/mean.rs "dsst::Forces { mu: *others, ..self.forces }, Some(*others)" "self.forces, Some(self.forces.mu)"
