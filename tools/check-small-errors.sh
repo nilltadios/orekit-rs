@@ -7429,7 +7429,10 @@ m=src/propagator/formula.rs
 try PropagatorEvent $m "        watch.begin(&first, target)?;" "        watch.begin(&first, first.date)?;"
 try PropagatorEvent $m "{ handler.begin(&first, target)?; }" "{ handler.begin(&first, first.date)?; }"
 try PropagatorEvent $m "watch.look.events().map(|e| EventState::new(e, forward, first.date))" "watch.look.events().map(|e| EventState::new(e, true, first.date))"
+# among more cases, one goes on for ever with this error before another shows other values
+CASES="12 0 NAVIGATION"
 try PropagatorEvent $m "let gone = if begun { Ok(()) } else {" "let gone = {"
+CASES=$WAY
 try PropagatorEvent $m "None => { show([&last, &to])?; (to, ends[1].1) }" "None => { show([&to, &to])?; (to, ends[1].1) }"
 try PropagatorEvent $m "None => { show([&last, &to])?; (to, ends[1].1) }" "None => (to, ends[1].1),"
 try PropagatorEvent $m "let (end, place) = (self.state(date)?, self.asked(date)); show([&last, &end])?; (end, place)" "(self.state(date)?, self.asked(date))"
