@@ -187,11 +187,13 @@ impl Ephemeris {
 
     /// The turn from ICRF to axes along the equator of a body.
     fn field_equator<T: Scalar>(&self, center: Center, m: &FieldMoment<T>) -> Option<FieldRotation<T>> {
+        if let Some(f) = self.formula_of(center) { return f.equator(&m.date); }
         let from = self.pole_of(center).map(|p| p.field_vectors(m)).or_else(|| pole_and_node(center, m))?;
         FieldRotation::aligning(from, [Vector3::PLUS_K, Vector3::PLUS_I].map(unit))
     }
 
     fn field_meridian<T: Scalar>(&self, center: Center, m: &FieldMoment<T>) -> T {
+        if let Some(f) = self.formula_of(center) { return f.meridian(&m.date); }
         let time = m.time();
         self.pole_of(center).map_or_else(|| meridian(center, &time).map_or(T::ZERO, |a| a.0), |p| p.meridian.at(&time).0)
     }

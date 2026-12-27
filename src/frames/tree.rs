@@ -15,6 +15,7 @@
 //! A change of frame is put together step by step along the way over the nearest common frame, in the order of Orekit, because
 //! another order rounds differently. For the same reason the three kinds of changes, [`StaticTransform`], [`Transform`] and
 //! [`FullTransform`], can differ in the last bits of what they share.
+mod bodies;
 mod change;
 mod field;
 mod field_states;

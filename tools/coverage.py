@@ -15,7 +15,7 @@ frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvi
   L1TransformProvider=.9 L2TransformProvider=.9 CR3BPRotatingTransformProvider=.9 CR3BPRotatingFrame LocalMagneticFieldFrame=.8 InterpolatingTransformProvider=.9 ShiftingTransformProvider=.9 TransformGenerator L1Frame L2Frame
 utils: AbstractMultipleShooting=.8 LagrangianPoints FrameAdapter=.9 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator TimeStampedAngularCoordinatesHermiteInterpolator AbsolutePVCoordinatesHermiteInterpolator=.8 SortedListTrimmer OccultationEngine TrackingCoordinates AngularCoordinates=.6 WaypointPVBuilder=.9 AggregatedPVCoordinatesProvider=.4 SecularAndHarmonic GenericTimeStampedCache=.5 MultipleShooter AbsolutePVCoordinates=.5 Fieldifier=.2
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments UnixCompressFilter GzipFilter FiltersManager=.6 DirectoryCrawler ZipJarCrawler=.7 AbstractListCrawler=.5 FilesListCrawler DataProvidersManager=.7
-bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.8 GeodeticPoint=.7 FieldGeodeticPoint=.9 PredefinedIAUPoles=.9 IAUPole=.9 JPLCelestialBody=.9 JPLInertialTransformProvider=.9 JPLRotatingTransformProvider=.9
+bodies: JPLEphemeridesLoader=.7 PosVelChebyshev OneAxisEllipsoid=.8 GeodeticPoint=.7 FieldGeodeticPoint=.9 PredefinedIAUPoles=.9 IAUPole JPLCelestialBody=.9 JPLInertialTransformProvider=.9 JPLRotatingTransformProvider=.9
   CR3BPSystem CR3BPFactory Ellipsoid=.9 Ellipse FieldEllipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5 AnalyticalSolarPositionProvider=.5 JPLLibration
 orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 EquinoctialOrbit=.8 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
   CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility WalkerConstellation WalkerConstellationSlot
@@ -165,12 +165,12 @@ files/spice/binary/daf/generic: DAF DAFArray DAFArraySummary DAFConstants DAFFil
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
 files/stk: STKEphemerisFile=.8 STKEphemerisFileParser
 files/general: EphemerisSegmentPropagator=.8
-propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.9
+propagation/analytical/intelsat: IntelsatElevenElements=.9 IntelsatElevenElementsPropagator=.9 FieldIntelsatElevenElements=.9 FieldIntelsatElevenElementsPropagator=.6
 propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
 propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
 propagation/analytical/gnss: GNSSPropagatorBuilder=.8 GLONASSAnalyticalPropagator=.9 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.9 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
-  BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.4 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
+  BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.9 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
   GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.5 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
   NavICL1NvNavigationMessage=.5 NavICLegacyNavigationMessage=.5 QZSSCivilianNavigationMessage=.5 QZSSLegacyNavigationMessage=.5 SBASNavigationMessage=.5 SBASOrbitalElements=.6 NonKeplerianDriversFactory FieldGnssOrbitalElements=.3 GNSSOrbitalElementsFactory=.9
   GPSAlmanacFactory=.4 GalileoAlmanacFactory=.4 BeidouAlmanacFactory=.4 QZSSAlmanacFactory=.4 NavICAlmanacFactory=.4 GPSLegacyNavigationMessageFactory=.4 QZSSLegacyNavigationMessageFactory=.4 BeidouLegacyNavigationMessageFactory=.4 NavICLegacyNavigationMessageFactory=.4 GPSCivilianNavigationMessageFactory=.4 QZSSCivilianNavigationMessageFactory=.4 BeidouCivilianNavigationMessageFactory=.4 GalileoNavigationMessageFactory=.4 NavICL1NvNavigationMessageFactory=.4
