@@ -128,10 +128,11 @@ public final class PropagatorBuilderParity {
                 // those of the propagation as often as those of the orbit
                 ParameterDriver any = all.get(all.size() > 6 && q.nextBoolean() ? q.nextInt(6, all.size()) : q.nextInt(6));
                 // forces, their centre and copies of a builder can have different limits for the same attraction
-                ParameterDriver d = (kind == Kind.NUMERICAL || kind == Kind.MEAN) && q.nextInt(3) == 0 ? all.stream().filter(o -> o.getName().equals(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT)).findFirst().orElse(any) : any;
+                ParameterDriver usual = (kind == Kind.NUMERICAL || kind == Kind.MEAN) && q.nextInt(3) == 0 ? all.stream().filter(o -> o.getName().equals(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT)).findFirst().orElse(any) : any;
+                ParameterDriver d = burning && q.nextInt(4) > 0 ? all.stream().filter(o -> DATED.stream().anyMatch(o.getName()::endsWith)).skip(q.nextInt(4)).findFirst().orElse(usual) : usual;
                 double near = d.getValue() + d.getScale() * q.nextDouble(-3, 3);
                 double x = switch (property) {
-                    case 0, 2 -> near; case 1 -> q.nextInt(12) == 0 ? 1e4 * q.nextDouble(-1, 1) : q.nextDouble(-3, 3); case 3 -> q.nextInt(8) == 0 ? 0 : d.getScale() * q.nextDouble(-2, 2);
+                    case 0, 2 -> near; case 1 -> q.nextInt(burning ? 2 : 12) == 0 ? 1e4 * q.nextDouble(-1, 1) : q.nextDouble(-3, 3); case 3 -> q.nextInt(8) == 0 ? 0 : d.getScale() * q.nextDouble(-2, 2);
                     case 4 -> q.nextInt(2); default -> near;
                 };
                 long[] end = new long[0];
@@ -392,7 +393,7 @@ public final class PropagatorBuilderParity {
                 var steps = steps(r, kind);
                 Made m = PropagatorParity.made(r, o, OrbitParamsType.EQUINOCTIAL, r.nextInt(3) == 0);
                 first(work, "mean elements from " + given + " to " + wanted + " with " + name + " by " + steps + " of " + m.orbit(), RustEvents.code(factory(m, angle, 0, at, position), steps.code()), () -> {
-                    var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) OrbitParamsType.EQUINOCTIAL.convertType(m.orbit()), position, angle), patient(steps.builder(), 10_000), wanted, given);
+                    var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) OrbitParamsType.EQUINOCTIAL.convertType(m.orbit()), position, angle), patient(steps.builder(), PATIENCE), wanted, given);
                     for (var model : w.averaged().models(name, job)) {
                         b.addForceModel(model);
                         work.once |= model instanceof org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody || model instanceof org.orekit.propagation.semianalytical.dsst.forces.AbstractGaussianContribution;
@@ -452,7 +453,7 @@ public final class PropagatorBuilderParity {
             more.add(f.java());
             count("force " + k);
         }
-        if (r.nextInt(4) == 0) {
+        if (r.nextInt(4) == 0 || burning) {
             // an engine whose dates are parameters too
             AbsoluteDate date = at.shiftedBy(length * r.nextDouble(-0.1, 0.9)), other;
             double seconds = Math.abs(length) * r.nextDouble(-0.5, 0.5);
@@ -491,6 +492,13 @@ public final class PropagatorBuilderParity {
         });
         return work;
     }
+
+    /** With the fourth argument BURNS all numerical propagation has an engine whose dates are changed most of all. */
+    private static boolean burning;
+    private static final List<String> DATED = List.of("_START", "_STOP", "_MEDIAN", "_DURATION");
+
+    /** How many slopes there may be in a propagation of mean elements; -Dpatience=100000 needs more memory. */
+    private static final int PATIENCE = Integer.getInteger("patience", 10_000);
 
     /** The same integrators, which give up after so many slopes: those that run away from their end (NEW-18) go on until Orekit has no memory left for the terms of all steps. */
     static ODEIntegratorBuilder patient(ODEIntegratorBuilder of, int slopes) {
@@ -591,7 +599,8 @@ public final class PropagatorBuilderParity {
 
     public static void main(String[] args) throws Exception {
         String cases = args.length > 0 ? args[0] : "400", series = args.length > 1 ? args[1] : "0", kinds = args.length > 2 && !args[2].equals("all") ? args[2] : ALL;
-        Focus focus = args.length > 3 ? Focus.valueOf(args[3]) : Focus.CALLS;
+        Focus focus = args.length > 3 && !args[3].equals("BURNS") ? Focus.valueOf(args[3]) : Focus.CALLS;
+        burning = args.length > 3 && args[3].equals("BURNS");
         PropagatorParity.making = PropagatorBuilderParity::make;
         if (args.length == 0) PropagatorParity.fewer = 10;
         Setup.orekitData();

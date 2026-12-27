@@ -55,7 +55,10 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
             let date = from.shifted(t);
             // there must be a mean orbit too, also where a search goes far beyond a short step
             if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }
-            see(date, &of_kind(date, y), slope, turned)
+            let there = of_kind(date, y);
+            // nor can the terms be added where Kepler's equation has no solution
+            if there[5].is_nan() { return Err(Error::Model(date)); }
+            see(date, &there, slope, turned)
         };
         accompany(course, &show, handler, watch, from, &y, end, Pace::By(steps), |c| c.lost).and_then(|(done, mut course)| {
             let recording = course.recording.take();

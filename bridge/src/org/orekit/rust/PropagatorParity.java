@@ -196,8 +196,8 @@ public final class PropagatorParity {
                 stopped |= e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.ORBIT_AND_ATTITUDE_DATES_MISMATCH;
                 // the same for a law that ends inside of a step that is not taken
                 // a table that a propagator left behind still asks the law from before, which the port no longer knows
-                stopped |= kind == Kind.STORED && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).map(x -> Arrays.stream(x.getStackTrace()).map(StackTraceElement::getClassName).toList())
-                    .anyMatch(x -> x.stream().anyMatch(c -> c.startsWith("org.orekit.attitudes.")) && x.stream().anyMatch(c -> c.endsWith(".Ephemeris")) && x.stream().anyMatch(c -> c.endsWith("BoundedPropagatorView")));
+                stopped |= Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).map(x -> Arrays.stream(x.getStackTrace()).map(StackTraceElement::getClassName).toList())
+                    .anyMatch(x -> x.stream().anyMatch(c -> c.startsWith("org.orekit.attitudes.")) && x.stream().anyMatch(c -> kind == Kind.STORED && c.endsWith(".Ephemeris") || c.endsWith(".IntegratedEphemeris")) && x.stream().anyMatch(c -> c.endsWith("BoundedPropagatorView")));
                 stopped |= unneeded && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
