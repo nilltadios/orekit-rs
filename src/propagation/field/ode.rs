@@ -131,11 +131,11 @@ impl<T: Scalar> Stretch<T> {
         };
         Rc::new(Point { t, y: combine(if early { start.y.clone() } else { end.y.clone() }, &p), slope: combine(vec![T::ZERO; start.y.len()], &q) })
     }
-    /// The states at the start, in the middle and at the end of the whole step.
-    pub fn three(&self) -> [Rc<Point<T>>; 3] {
+    /// The states at the start, in the middle and at the end of the whole step, each with the time it was asked for: a step of one last digit has only the state at its end.
+    pub fn three(&self) -> [(T, Rc<Point<T>>); 3] {
         let (start, end) = (self.whole.start.t, self.whole.end.t);
         let half = (end - start) / 2.0;
-        [0.0, 1.0, 2.0].map(|i| self.at(half * i + start))
+        [0.0, 1.0, 2.0].map(|i| { let t = half * i + start; (t, self.at(t)) })
     }
     fn part(&self, from: Rc<Point<T>>, to: Rc<Point<T>>) -> Self { Self { whole: self.whole.clone(), from, to } }
 }

@@ -547,8 +547,8 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
     fn stepped(&mut self, step: &Stretch<T>) -> Result<(), Error> {
         let Some(averaging) = self.model.averaging.as_ref().filter(|_| self.model.short) else { return Ok(()) };
         let mut orbits = Vec::with_capacity(3);
-        for point in step.three() {
-            let at = self.reference.shifted_by(point.t);
+        for (t, point) in step.three() {
+            let at = self.reference.shifted_by(t);
             if let FieldPath::Orbit(orbit, frame) = self.model.state(self.tree, &*self.common.law, !self.frozen.get(), self.frame, at, &point.y, Some(&point.slope))?.path { orbits.push((orbit, frame)); }
         }
         averaging.renew(self.tree, &orbits)
