@@ -145,16 +145,11 @@ public final class AttitudeFlightsParity {
                     var more = new RustForces.More(RustEvents.code(-1, guidance.code, known + forces.size(), rest, forces.stream().flatMapToLong(x -> Arrays.stream(x.rust().code())).toArray()));
                     var trip = new Trip(t.frame(), motion, others, t.system(), t.set().with(List.of(more)).with(f.world.ephemeris), new RustPropagation.Job(start, t.job().pv(), t.job().mass(), t.job().tolerances(), end, t.job().area(), t.job().reflection(), t.job().dragArea(), t.job().dragCoefficient()));
                     Propagator[] propagator = new Propagator[1];
-                    boolean forward = !back;
                     Case done = FreeMotionParity.follow(trip, p -> {
                         propagator[0] = p;
                         p.setAttitudeProvider(law);
                         for (int k = 0; k < watches.size(); k++) p.addEventDetector(watches.get(k).java(k, log, stopped));
-                        p.getMultiplexer().add(x -> {
-                            AbsoluteDate until = last[0] = law.end(x);
-                            for (AbsoluteDate d; attitudes.size() < SAMPLES && (forward ? !(d = dates.get(attitudes.size())).isAfter(until) : !(d = dates.get(attitudes.size())).isBefore(until)); ) attitudes.add(AttitudeParity.values(x.getInterpolatedState(d).getAttitude().getOrientation()));
-                        });
-                    }, () -> RustFreeMotion.propagateLimited(w.ctx, trip.set(), motion, trip.job(), dates, scene, watches.stream().map(x -> x.asked().rust()).toList(), FreeEventParity.ZERO_LIMIT, Partials.NONE), () -> {
+                    }, d -> last[0] = d, x -> attitudes.add(AttitudeParity.values(x.getAttitude().getOrientation())), () -> RustFreeMotion.propagateLimited(w.ctx, trip.set(), motion, trip.job(), dates, scene, watches.stream().map(x -> x.asked().rust()).toList(), FreeEventParity.ZERO_LIMIT, Partials.NONE), () -> {
                         if (stopped[0]) log.add(new Event(0, log.getLast().detector(), last[0], RustEvents.Change.STOPPED));
                         while (attitudes.size() < SAMPLES) attitudes.add(new double[10]);
                         attitudes.add(AttitudeParity.values(propagator[0].getInitialState().getAttitude().getOrientation()));
