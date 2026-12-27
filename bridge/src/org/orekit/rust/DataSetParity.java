@@ -1066,6 +1066,8 @@ public final class DataSetParity {
                     byte[] file = good.clone();
                     ByteBuffer.wrap(file).putDouble((2 + left) * size + 8 * r.nextInt(2), Double.NaN);
                     if (r.nextBoolean()) files.put("one/" + name, file); else files.put("one/" + name + ".gz", cutZipped(good, left));
+                    // the constants come from another file, and Orekit counts that as loaded in any case
+                    files.put("one/a/unxp0002.405", ephemeris("unxp0002.405"));
                     to = start + 32 * (left - 1) - 51;
                 }
             }
@@ -1293,6 +1295,8 @@ public final class DataSetParity {
         COMPLETE.forEach((content, degree) -> GOOD.get(Kind.GRAVITY).stream().filter(f -> f.content == content).forEach(f -> System.out.println("  " + f.name + " is complete up to degree " + degree)));
         boolean damaged = args.length > 1 && args[1].equals("damaged");
         if (args.length > 1 && !damaged) {
+            // nothing may be left of a run before
+            for (String i : List.of(args).subList(1, args.length)) if (Files.exists(DataParity.TREES.resolve("set" + i))) DataParity.clear(DataParity.TREES.resolve("set" + i));
             DataParity.kept = true;
             TimeFilesParity.report("chosen sets", Arrays.stream(args).skip(1).map(Integer::parseInt).map(i -> i >= HAND ? byHand(i) : wishes(i, i >= 1_000_000 && i < WORSE)));
             System.out.println(TimeFilesParity.failures == 0 ? "ALL IDENTICAL" : "VALUES DIFFER");
