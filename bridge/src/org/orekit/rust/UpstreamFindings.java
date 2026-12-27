@@ -5010,6 +5010,24 @@ public final class UpstreamFindings {
         }
     }
 
+    /** The three events that a propagation found at one perigee, the last one 0.9 ps before the one before it, with an interval between checks that goes by the anomaly. */
+    static void engineStaysOff() {
+        for (boolean ordered : new boolean[] {true, false}) {
+            AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+            var settings = new org.orekit.propagation.events.EventDetectionSettings(org.orekit.propagation.events.intervals.ApsideDetectionAdaptableIntervalFactory.getPeriapsisDetectionAdaptableInterval(), 1e-6, 100);
+            var trigger = new org.orekit.forces.maneuvers.trigger.IntervalEventTrigger<>(new ApsideDetector(settings, new org.orekit.propagation.events.handlers.StopOnEvent()));
+            var orbit = new KeplerianOrbit(8e6, 0.1, 1, 0, 0, -1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+            var state = new SpacecraftState(orbit);
+            trigger.init(state, start.shiftedBy(7000));
+            EventDetector detector = trigger.getEventDetectors().findFirst().orElseThrow();
+            AbsoluteDate found = start.shiftedBy(2534);
+            org.orekit.time.TimeOffset[] after = {new org.orekit.time.TimeOffset(0, 278963217000182304L), new org.orekit.time.TimeOffset(0, 278967641975668800L), new org.orekit.time.TimeOffset(0, ordered ? 278967641975668801L : 278967641974759296L)};
+            for (int k = 0; k < 3; k++) detector.getHandler().eventOccurred(state.shiftedBy(new AbsoluteDate(found, after[k]).durationFrom(start)).withAdditionalData(null), detector, k != 1);
+            System.out.printf("NEW-5 engine that starts, stops and starts at one perigee, the last event %s the second one: a second later it is %s%n", ordered ? "after" : "0.9 ps before",
+                trigger.isFiring(found.shiftedBy(1.3), new double[0]) ? "on" : "off");
+        }
+    }
+
     static void resonanceAfterEvent() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -5492,6 +5510,7 @@ public final class UpstreamFindings {
         termsOfLastStep();
         pointsOfFirstOrbit();
         matricesWithDetectors();
+        engineStaysOff();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();

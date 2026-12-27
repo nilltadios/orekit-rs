@@ -114,10 +114,11 @@ impl<'a> Free<'a> {
         self.others.more.map(|m| &m.scene.attitude).or_else(|| self.others.maneuvers.iter().flat_map(|m| &m.burns).find(|b| b.own).and_then(|b| b.attitude.as_ref()))
     }
 
-    /// Whether axes that follow the orbit have no direction at a state, for example in a motion straight away from the centre.
+    /// Whether there is no attitude at a state: axes that follow the orbit have no direction, for example in a motion straight away from the centre, and
+    /// there is no way to the frame of a law at a date for which the ephemeris has no data.
     fn unturned(&self, date: Epoch, p: Vector3, v: Vector3) -> bool {
-        let (Some(seen), Some(law @ Attitude::Local(..))) = (self.others.seen, self.law()) else { return false };
-        seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan()
+        let (Some(seen), Some(law)) = (self.others.seen, self.law()) else { return false };
+        match law { Attitude::Local(..) => seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan(), _ => seen.lost(law, date) }
     }
 
     /// Whether Orekit cannot differentiate the attitude of the satellite at a position, which it does for all forces but those that go by the position

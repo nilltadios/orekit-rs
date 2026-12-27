@@ -1625,6 +1625,12 @@ other, whatever their unit. For heights and distances in metres the last digits 
 **NEW-4. Without an orbit, matrices end in an exception at edges of shadows and starts of engines if there is a `NewtonianAttraction`.** `AbsolutePVCoordinates` with this force can be propagated, also with matrices. At the first event that corrects them, `SwitchEventHandler.computeUpdateMatrix`
 computes the accelerations on both sides with equations for Cartesian orbits, whatever the state is, and `NumericalTimeDerivativesEquations.addKeplerContribution` asks the state for its orbit: "orbit not defined, state rather contains an absolute position-velocity-acceleration". The port gives an error there too.
 
+**NEW-5. An engine can stay off after its start if two events of one crossing are found in the wrong order.** Run `tools/java.sh UpstreamFindings engineStaysOff`. With `ApsideDetectionAdaptableIntervalFactory`,
+the zero of the distance rate at a perigee can be found again after the restart of the integration, so that `IntervalEventTrigger` starts, stops and starts the engine there. In a random comparison (`ForceParity seed=11`, case 167,
+a satellite that reaches the perigee after 42 minutes, integrated with a tolerance of 10 m) the third event was dated 0.9 ps before the second one. The handler puts each change into the `TimeSpanMap` of firings by its date with `erasesLater` false, so the "off" of the
+second event holds after the third, and the engine does not burn for the 56 minutes up to the next apsis, although the last event started it. The reproduction gives the handler these three dates; a search over 216,000 simple orbits
+found no propagation of its own that ends so. The port does the same.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

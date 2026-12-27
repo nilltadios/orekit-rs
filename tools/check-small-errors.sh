@@ -6963,5 +6963,10 @@ CASES="1600 0 engine-by-events,engine-between-events"
 m=src/propagation/partials/mod.rs
 try FreePartials $m "{ w.stand(k); }" "{ let _ = (w, k); }"
 try FreePartials $m "if self.free.is_some_and(|f| f.central.is_some()) { (self.underivable, self.left_range) = (true, true); }" ""
+# events of one crossing that are found in the wrong order, and a fit that ends where the ephemeris has no data
+CASES="200 seed=11"
+try Force src/propagation/maneuvers.rs "self.changes.insert(earlier.map_or(0, |i| i + 1), (date, on));" "{ let _ = earlier; self.changes.push((date, on)); }"
+CASES="1600 0 shooting seed=12"
+try FreePartials src/propagation/free.rs "_ => seen.lost(law, date) }" "_ => false }"
 
 exit $missed

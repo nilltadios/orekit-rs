@@ -287,6 +287,9 @@ impl Seen<'_> {
         self.frame == self.laws && (!matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) || self.ground == Node::Earth && self.frame == self.gcrf())
     }
 
+    /// Whether there is no way to the frame of a law, since the ephemeris ends before a date.
+    pub(super) fn lost(&self, law: &Attitude, date: Epoch) -> bool { !self.same(law) && self.still(date).translation.x.is_nan() }
+
     /// To the frame of the laws. Orekit composes accelerations too, and rounds velocities in another way without them.
     fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>(self.frame, self.laws, date, Spin::IDENTITY, &[]).into() }
     fn still(&self, date: Epoch) -> StaticTransform { self.way(self.frame, self.laws, date, Spin::IDENTITY, &[]) }

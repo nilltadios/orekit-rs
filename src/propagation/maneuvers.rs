@@ -123,8 +123,12 @@ impl Firing {
     /// `on` tells whether the engine burns from the start.
     pub(super) fn starting(start: Epoch, forward: bool, on: bool) -> Self { Self { forward, changes: if on { vec![(start, true)] } else { Vec::new() } } }
 
-    /// Notes whether the engine burns after a date, in the direction of the propagation.
-    pub(super) fn change(&mut self, date: Epoch, on: bool) { self.changes.push((date, on)); }
+    /// Notes whether the engine burns after a date, in the direction of the propagation. Events of one crossing can be found a rounding error before the one found last;
+    /// what was noted from that on then still holds, as in Orekit's `TimeSpanMap`.
+    pub(super) fn change(&mut self, date: Epoch, on: bool) {
+        let earlier = self.changes.iter().rposition(|c| if self.forward { c.0 <= date } else { date <= c.0 });
+        self.changes.insert(earlier.map_or(0, |i| i + 1), (date, on));
+    }
 
     pub(super) fn on(&self, date: Epoch) -> bool {
         self.changes.iter().rev().find(|c| if self.forward { c.0 <= date } else { date < c.0 }).is_some_and(|c| c.1)

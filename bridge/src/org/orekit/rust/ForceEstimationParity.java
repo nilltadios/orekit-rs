@@ -27,6 +27,7 @@ import org.orekit.rust.RustForces.More;
 import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.time.*;
 import org.orekit.utils.*;
+import org.orekit.utils.drivers.*;
 
 import static org.orekit.rust.ForceParity.*;
 
@@ -316,6 +317,25 @@ public final class ForceEstimationParity {
         return Double.isNaN(harvester.getStateTransitionMatrix(p.propagate(o.getDate().shiftedBy(length))).getEntry(0, 0));
     }
 
+    /** Whether Orekit has no result of a fit, or of an extended filter that starts with a covariance. */
+    private static boolean fails(CartesianOrbit o, AttitudeProvider law, ForceModel force, List<String> chosen, List<Observation> seen, double[][] covariance) {
+        double[] given = force.getParametersDrivers().stream().mapToDouble(ParameterDriver::getValue).toArray();
+        var builder = new NumericalPropagatorBuilder(new CartesianOrbitFactory(o, 10), new Steady(1));
+        builder.setMass(500);
+        builder.setAttitudeProvider(law);
+        builder.addForceModel(force);
+        for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(chosen.contains(d.getName()));
+        List<ObservedMeasurement<?>> all = seen.stream().<ObservedMeasurement<?>>map(ForceEstimationParity::observed).toList();
+        try {
+            if (covariance == null) { double[] x = EstimationParity.orekit(builder, all, Method.GAUSS_NEWTON, 1e-3); return x == EstimationParity.LOST || Double.isNaN(x[0]); }
+            double[][] after = EstimationParity.orekitFilter(builder, all, all.size(), covariance, EstimationParity.provider(covariance, new double[covariance.length][covariance.length], null, 0), null).after();
+            double[] last = after[after.length - 1];
+            return last == null || Double.isNaN(last[0]);
+        } finally {
+            for (int k = 0; k < given.length; k++) force.getParametersDrivers().get(k).setValue(given[k]);
+        }
+    }
+
     /** Rust says so where Orekit loses the derivatives, and in no other case. */
     static void refusals(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, int cases) {
         String[] ways = {"matrices", "matrices with a detector", "derivatives of one force", "fit", "extended filter", "unscented filter"};
@@ -364,6 +384,8 @@ public final class ForceEstimationParity {
                     refused = e.getMessage().equals(RustPropagation.NO_DERIVATIVES);
                     if (!refused) reason = e.getMessage();
                 }
+                // corrections of the orbit and of the thrust move what starts and stops the engine, so that it can happen before the last observation after all
+                if (met != null && refused && !expected && way > 2 && way < 5) expected = fails(o, turning, b.java(), chosen, seen, way == 4 ? covariance : null);
                 synchronized (counts) {
                     counts[way][0]++;
                     if (expected) counts[way][1]++;
