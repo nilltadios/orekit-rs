@@ -260,3 +260,50 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     if motion.lost() { return Err(Failure::Singular.into()); }
     Ok((outcome?, motion.recording))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::attitude::{self, Motion as Turning};
+    use crate::frames::Tree;
+    use crate::math::{Rotation, Vector3};
+    use crate::propagator::Path;
+    use std::cell::Cell;
+
+    /// Constant slopes, up to a call where the force gives out.
+    struct Fading<'a> { left: u32, over: &'a Cell<bool> }
+    impl Problem<1> for Fading<'_> {
+        fn slope(&mut self, _: f64, _: &[f64; 1]) -> [f64; 1] {
+            if self.left == 0 { self.over.set(true); } else { self.left -= 1; }
+            [1.0]
+        }
+    }
+    impl Host<1> for Fading<'_> {
+        fn noted(&mut self, _: f64) {}
+        fn adopt(&mut self, _: &propagator::State) -> Option<[f64; 1]> { None }
+        fn resumed(&mut self, _: f64, _: &[f64; 1]) {}
+        fn is_over(&self) -> bool { self.over.get() }
+    }
+
+    struct Listener<'a> { over: &'a Cell<bool>, heard: usize }
+    impl StepHandler for Listener<'_> {
+        fn step(&mut self, _: &dyn propagator::Step) -> Result<(), Error> { assert!(!self.over.get()); self.heard += 1; Ok(()) }
+    }
+
+    /// Orekit fails right where a force does, also at the last slope of a step, before that step is shown.
+    #[test]
+    fn handlers_hear_no_step_after_a_force_gave_out() {
+        let there = Path::Free(attitude::State { position: Vector3::new(7e6, 0.0, 0.0), velocity: Vector3::ZERO, acceleration: Vector3::ZERO });
+        let show = |t: f64, _: &[f64; 1], _: &[f64; 1], _: Turned| Ok(propagator::State::new(Epoch::J2000.shifted(t), Tree::GCRF, there, Turning::still(Rotation::IDENTITY), 1.0));
+        let steps = Steps { min: 1e-3, max: 10.0, absolute: [1.0], relative: [0.0] };
+        let heard = |left: u32| {
+            let over = Cell::new(false);
+            let mut listener = Listener { over: &over, heard: 0 };
+            let done = accompany(Fading { left, over: &over }, &show, Some(&mut listener), None, Epoch::J2000, &[0.0], 100.0, Pace::Free(&steps));
+            assert!(done.is_ok());
+            listener.heard
+        };
+        let all: Vec<usize> = (0..200).map(heard).collect();
+        assert!(all[0] == 0 && all[199] >= 10 && all.is_sorted(), "{all:?}");
+    }
+}

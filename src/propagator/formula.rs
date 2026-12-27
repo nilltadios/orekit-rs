@@ -220,6 +220,9 @@ impl<'a, F: Formula> Analytical<'a, F> {
         state
     }
 
+    /// The state at the end, for which Orekit asks once more when handlers and detectors have asked for others.
+    fn again(&self, end: State, place: Option<usize>) -> Result<State, Error> { if self.asked(end.date) == place { Ok(end) } else { self.state(end.date) } }
+
     fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
 
     /// States at several dates, one after the other, without the calls through an interface and without a start.
@@ -244,8 +247,10 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
         let (mut from, mut begun) = (first, false);
         for _ in 0..MOST_CHANGES {
             let there = self.asked(from.date);
-            let to = self.arrive(target)?;
-            let ends = [(from.date, there), (target, self.asked(target))];
+            let to = self.state(target)?;
+            // what is stored may end before; detectors still look at the way up to there
+            if to.date == target && !self.formula.reaches(target) { return Err(Error::Outside(target)); }
+            let ends = [(from.date, there), (to.date, self.asked(target))];
             let mut course = Course { by: self, watch: &mut watch, steps: steps.as_deref_mut(), forward, recent: [(there, from.clone()), (ends[1].1, to.clone())], from, new: None, failed: None };
             let gone = if begun { Ok(()) } else { states.iter_mut().enumerate().try_for_each(|(i, s)| s.begin(i, &ends[0], &mut course)) };
             begun = true;
@@ -253,9 +258,10 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             let Course { from: last, new, failed, .. } = course;
             if let Some(why) = failed.or_else(|| watch.look.broken().map(Error::Event)) { return Err(why); }
             let mut show = |ends: [&State; 2]| match &mut steps { Some(handler) => handler.step(&Leg { by: self, ends, forward }), None => Ok(()) };
-            let end = match gone.map_err(|lost| watch.lost(lost))? {
-                None => { show([&last, &to])?; to }
-                Some((Action::Stop, (date, _))) => { let end = self.state(date)?; show([&last, &end])?; end }
+            let (end, place) = match gone.map_err(|lost| watch.lost(lost))? {
+                None if to.date != target => return Err(Error::Outside(target)),
+                None => { show([&last, &to])?; (to, ends[1].1) }
+                Some((Action::Stop, (date, _))) => { let (end, place) = (self.state(date)?, self.asked(date)); show([&last, &end])?; (end, place) }
                 Some(_) => {
                     let new = new.unwrap_or(last);
                     self.reset_from(&new, forward)?;
@@ -265,6 +271,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
                 }
             };
             if let Some(handler) = steps { handler.finish(&end)?; }
+            let end = self.again(end, place)?;
             watch.finish(&end)?;
             return Ok(end);
         }
@@ -301,7 +308,7 @@ impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
     type Time = Epoch;
     /// States are found when a function asks for them. This is which of several at the date Orekit gets.
     type State = Option<usize>;
-    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { let place = self.by.asked(t); (place.map_or(t, |place| self.by.formula.dated(t, &F::after(place))), place) }
+    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { (t, self.by.asked(t)) }
     fn switch(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> f64 { self.with(at, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
     fn max_check(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> Option<f64> {
         if let Some(constant) = self.watch.look.interval(event) { return Some(constant); }
@@ -362,10 +369,10 @@ impl<'a, F: Formula + Clone + 'a> Propagator<'a> for Analytical<'a, F> {
             None => self.arrive(target)?,
             Some(handler) => {
                 handler.begin(&first, target)?;
-                let end = self.arrive(target)?;
+                let (end, place) = (self.arrive(target)?, self.asked(target));
                 handler.step(&Leg { by: self, ends: [&first, &end], forward: target >= start })?;
                 handler.finish(&end)?;
-                end
+                self.again(end, place)?
             }
         } };
         self.last[1] = end.date;
