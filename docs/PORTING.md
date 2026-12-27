@@ -136,6 +136,21 @@ Decisions that follow from it:
 - `equals` and `isZero` of Orekit's numbers see the sign of a zero only for `Binary64`, and for what has a `Binary64` inside (F361). `is_zero` does not; `are_zero` in `src/lof/field.rs` does.
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
+- States of satellites are `FieldState<T>` (`src/propagation/field/state.rs`): a `FieldPath` (an orbit with its frame, or a free place), a `FieldAttitude`, mass, and `Named` data and rates. `FieldState::new`, `with_attitude` and `checked` refuse an attitude of another date or
+  frame; one that is put together from its fields is not checked, which some code of Orekit relies on (F412). `PlainState` is what `SpacecraftState` holds. The number `x + rate * dt` differs in the sign of zeros between a `dt` of `f64` and one of `T`, so `shifted` and `shifted_by` are two functions.
+- Propagators with derivatives are in `src/propagation/field`. `Analytical<F>` (`formula.rs`) is `FieldAbstractAnalyticalPropagator` for a `Formula`, which says where the satellite is at a date and what a reset changes: `Kepler`, `Stored` (`FieldEphemeris`), and `Between`
+  for the motion between two dates that another one has. Step handlers and detectors are not kept in it but lent for one propagation in `Along`, and `Common` has what all propagators share. The search for events is the one without derivatives
+  (`src/propagation/events.rs`), whose `Clock` says what a date is. The date of a state can have other derivatives than the one asked for (F414), and Orekit then uses that of the state, so a `Track` answers with both.
+- What detectors with derivatives watch is a `Measure` (`src/propagation/field/measures.rs`), a function of the state or something made of others; `Live` keeps what filters and dates remember during one propagation, with the rules of `src/events/live.rs`. Rates such as those of
+  latitude and elevation need the derivative by time besides the others: they are found with `Derivative1` of the same numbers in a second tree (`Rates`), at a date that has lost its derivatives by parameters, as in Orekit (F294).
+- `Numerical` (`src/propagation/field/numerical.rs`) integrates with `ode.rs`, which does what Hipparchus' `EmbeddedRungeKuttaFieldIntegrator` and `FixedStepRungeKuttaFieldIntegrator` do. The weights of a method are computed in the
+  numbers that are integrated, since `UnivariateDerivative1` divides by multiplying with the inverse; `dp853.rs` therefore has fractions, written by `tools/gen_dp853.py`. A force is a `Force`, further numbers are `Equations`,
+  a manoeuvre is an `Engine` or an `Impulse`. As in Orekit slopes see attitudes without a rate unless a force needs it, detectors see states without data (F419), and a failure leaves attitudes without a rate (F424).
+- An analytical model with derivatives is a `Formula` (`src/propagation/field/formula.rs`), whose `Analytical` makes the steps. Rates of a model come from `Derivative1` or `Derivative2` of `T::Part`, since Orekit's `FieldUnivariateDerivative2` of a number has the
+  derivatives of that number inside. `FieldGradient<T, N>` (`src/math/field_gradient.rs`) is Hipparchus' class of that name and not a `Gradient` of another number: its products are not compensated, and second derivatives inside count the order of factors.
+  Searches for mean elements end by values alone, so derivatives can be one step behind, as in Orekit (`settle` in `zonal.rs`).
+- Mean elements with derivatives are integrated by `Numerical` too: `Numerical::averaged` (`src/propagation/field/dsst.rs`) gives it an `Averaging`, with the equations of `src/dsst`. These take any `Term`. For `f64` they round as `DSSTPropagator`, for `Plain` as
+  `FieldDSSTPropagator` for `Binary64`. Directions are `Triple<T>` there. The terms of a force are remade whenever a mean orbit is looked for, but a propagation goes on with those it had (F342): `Acting::terms` are the former, `Averages::used` the latter.
 
 ## The Earth's surroundings with derivatives
 

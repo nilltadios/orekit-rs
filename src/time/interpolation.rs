@@ -24,12 +24,16 @@ impl Interpolation {
     /// The samples around a date, among samples in the order of their dates. If there are only as many as needed these are all of them, whatever the date. None if
     /// there are too few, or the date is too far outside.
     pub fn neighbors<'a, S>(&self, samples: &'a [S], at: Epoch, date: impl Fn(&S) -> Epoch) -> Option<&'a [S]> {
+        if self.points != 0 && samples.len() == self.points { Some(samples) } else { self.around(samples, at, date) }
+    }
+
+    /// The same, but the date must not be too far outside even if there are only as many samples as needed.
+    pub fn around<'a, S>(&self, samples: &'a [S], at: Epoch, date: impl Fn(&S) -> Epoch) -> Option<&'a [S]> {
         let n = samples.len();
         if self.points == 0 || n < self.points { return None; }
-        if n == self.points { return Some(samples); }
         if at.0.is_nan() {
             // Orekit's search ends in the last interval
-            let end = n.min((n - 2).saturating_sub((self.points - 1) / 2) + self.points);
+            let end = n.min(n.saturating_sub(2).saturating_sub((self.points - 1) / 2) + self.points);
             return Some(&samples[end - self.points..end]);
         }
         window(samples, self.points, self.center(at, date(&samples[0]), date(&samples[n - 1])), date)

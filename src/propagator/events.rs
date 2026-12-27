@@ -65,9 +65,6 @@ impl<'c> Watch<'c> {
     }
     pub(super) fn telling(self, changed: &'c dyn Fn(&State)) -> Self { Self { changed: Some(changed), ..self } }
 
-    /// After an event that gives the satellite another state with the same numbers.
-    pub fn tell(&self, state: &State) { if let Some(changed) = self.changed { changed(state); } }
-
     pub fn begin(&mut self, first: &State, target: Epoch) -> Result<(), Error> {
         (0..self.look.len()).try_for_each(|k| {
             self.handler.begin(k, first, target)?;
@@ -92,6 +89,9 @@ impl<'c> Watch<'c> {
         if let (Some(changed), Some(new)) = (self.changed, &new) { changed(new); }
         Ok((Action::ResetDerivatives, new))
     }
+
+    /// An impulse of the forces. Orekit then takes the numbers at that date for new ones as well, which undoes what an event at the same date has changed if the propagation goes back.
+    pub fn changed_beside(&self, state: &State) { if let Some(changed) = self.changed { changed(state); } }
 
     pub fn finish(&mut self, end: &State) -> Result<(), Error> { (0..self.look.len()).try_for_each(|k| self.handler.finish(k, end)) }
 

@@ -18,10 +18,12 @@ impl<T> Spans<T> {
     pub fn at(&self, date: Epoch) -> &T { self.later.iter().rev().find(|s| s.0 <= date).map_or(&self.first, |s| &s.1) }
     /// The number of that value.
     pub fn number(&self, date: Epoch) -> usize { self.later.iter().rposition(|s| s.0 <= date).map_or(0, |i| i + 1) }
+    /// The dates of the changes.
+    pub fn dates(&self) -> Vec<Epoch> { self.later.iter().map(|s| s.0).collect() }
     pub fn values(&self) -> impl Iterator<Item = &T> { std::iter::once(&self.first).chain(self.later.iter().map(|s| &s.1)) }
 
     /// Finds the dates of the changes, as Orekit does to restart the integration there (`EventDetectorsProvider`).
-    pub fn detector(&self) -> Option<Detector> { corners(&self.later.iter().map(|s| s.0).collect::<Vec<_>>()) }
+    pub fn detector(&self) -> Option<Detector> { corners(&self.dates()) }
 }
 
 /// Finds dates, which are in order.

@@ -1,6 +1,7 @@
 //! Numerical orbit propagation in Cartesian coordinates or orbital elements, in GCRF or, with [`Seen`], in any inertial frame of a tree and around any body.
 pub(crate) mod dp853;
 pub(crate) mod events;
+pub mod field;
 mod free;
 pub(crate) use free::{inertial, inertial_partials};
 mod gravity;
@@ -519,11 +520,7 @@ impl Problem<7> for Motion<'_, '_> {
     fn restart(&mut self, event: &Occurrence, y: &State) -> (f64, State) {
         let date = self.start.shifted(event.t);
         observed::Host::resumed(self, event.t, y);
-        let source = if self.turning(event.event).is_some() { None } else { match self.watched(event.event) {
-            Err(event) => Some(self.source(event)),
-            Ok(k) => self.forces.maneuvers.and_then(|m| Some(Source::Impulse(m, m.prompted(k)?))),
-        } };
-        match source {
+        match self.cause(event.event) {
             Some(Source::Impulse(_, i)) => {
                 let y = self.forces.after_impulse(i, (self.forward, self.free.is_none()), date, self.variables, y, self.met, &mut self.work);
                 self.left_range |= y.is_none();
@@ -571,19 +568,20 @@ impl observed::Host<7> for Motion<'_, '_> {
         for w in self.watchers.iter_mut().flatten() { w.restart(); }
         if let Some(g) = &mut self.guide { g.watching.restart(); }
     }
-    fn has_failed(&self) -> bool { self.lost() }
-    fn gives_state(&self, event: usize) -> bool {
-        self.turning(event).is_none() && match self.watched(event) {
-            Err(event) => matches!(self.source(event), Source::Impulse(..)),
-            Ok(k) => self.forces.maneuvers.is_some_and(|m| m.prompted(k).is_some()),
-        }
-    }
+    fn is_over(&self) -> bool { self.lost() }
+    fn gives_state(&self, event: usize) -> bool { matches!(self.cause(event), Some(Source::Impulse(..))) }
 }
 
 /// Where an event comes from.
 enum Source<'a> { Impulse(&'a Maneuvers<'a>, usize), Sunlight(usize), More(&'a More<'a>, usize, usize), Burn(&'a Maneuvers<'a>, usize) }
 
 impl<'a> Motion<'a, '_> {
+    /// What acts at an event.
+    fn cause(&self, event: usize) -> Option<Source<'a>> {
+        if self.turning(event).is_some() { return None; }
+        match self.watched(event) { Err(event) => Some(self.source(event)), Ok(k) => self.forces.maneuvers.and_then(|m| Some(Source::Impulse(m, m.prompted(k)?))) }
+    }
+
     /// The function of event `k` of the laws that guide the satellite.
     fn switch_law(&mut self, k: usize, date: Epoch, y: &State) -> Option<f64> {
         let (at, a) = self.cartesian(y)?;

@@ -266,7 +266,7 @@ fn by_time<T: Scalar>(v: Triple<Derivative2<T>>) -> [Triple<T>; 3] { let FieldPl
 fn given_in<T: Scalar>(center: Center, frame: BodyFrame, m: &FieldMoment<T>) -> bool { frame == above(center) && !m.date.has_zero_field() }
 
 /// The frame along ICRF in which the ephemeris gives a center.
-fn above(center: Center) -> BodyFrame { BodyFrame { center: center.parent(), axes: BodyAxes::Icrf } }
+pub(crate) fn above(center: Center) -> BodyFrame { BodyFrame { center: center.parent(), axes: BodyAxes::Icrf } }
 
 /// A change of frame with derivatives for the bodies: [`FieldStaticTransform`], [`FieldKinematicTransform`] or [`FieldTransform`].
 pub trait FieldStep<T: Scalar>: FieldDetail<T> {

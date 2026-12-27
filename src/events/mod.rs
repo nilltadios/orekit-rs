@@ -11,7 +11,7 @@ mod ellipse;
 mod field_of_view;
 mod flying;
 mod handlers;
-mod live;
+pub(crate) mod live;
 mod lookout;
 mod measures;
 pub(crate) mod moon;

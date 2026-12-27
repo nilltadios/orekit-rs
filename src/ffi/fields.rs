@@ -3,6 +3,7 @@
 use crate::coordinates::{FieldPlace, FieldRotation, FieldTurn, Triple};
 use crate::frames::dual::Timed;
 use crate::math::gradient::{Gradient, Real};
+use crate::math::plain::Plain;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use std::slice;
 
@@ -18,6 +19,12 @@ impl Row for f64 {
     const SIZE: usize = 1;
     fn read(x: &[f64]) -> Self { x[0] }
     fn write(self, out: &mut [f64]) { out[0] = self; }
+}
+
+impl Row for Plain {
+    const SIZE: usize = 1;
+    fn read(x: &[f64]) -> Self { Self(x[0]) }
+    fn write(self, out: &mut [f64]) { out[0] = self.0; }
 }
 
 impl<const N: usize> Row for Gradient<N> {

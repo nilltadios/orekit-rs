@@ -2,20 +2,20 @@
 //! orbit, can be integrated in steps of many hours. They are given in GCRF or another inertial frame of a tree.
 mod coefficients;
 mod course;
-mod field;
+pub(crate) mod field;
 mod follow;
 mod hansen;
 mod named;
 mod observed;
-mod osculating;
+pub(crate) mod osculating;
 mod push;
 mod quadrature;
 mod roots;
 mod surface;
-mod term;
-mod tesseral;
-mod third_body;
-mod zonal;
+pub(crate) mod term;
+pub(crate) mod tesseral;
+pub(crate) mod third_body;
+pub(crate) mod zonal;
 pub use field::Harmonics;
 pub use named::{Central, Named};
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
@@ -78,8 +78,14 @@ pub struct Forces<'a> {
 pub(super) struct Turning<'a> { earth: Option<&'a Earth>, seen: Option<propagation::Seen<'a>> }
 
 impl Turning<'_> {
+    /// The axes in the frame of the orbit.
+    pub(super) fn axes<T: Term>(self, date: Epoch) -> [Triple<T>; 3] {
+        let to_inertial = self.to_inertial(date);
+        [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K].map(|v| to_inertial.apply(v).into())
+    }
+
     /// To the frame of the orbit.
-    pub fn to_inertial(self, date: Epoch) -> Rotation {
+    fn to_inertial(self, date: Epoch) -> Rotation {
         let (Some(earth), Some(seen)) = (self.earth, self.seen) else { return self.earth.map_or(Rotation::IDENTITY, |e| e.gcrf_to_itrf(date, None).rotation.revert()) };
         let spin = if seen.needs_earth() { earth.gcrf_to_itrf(date, None) } else { Spin::IDENTITY };
         seen.from_ground::<StaticTransform>(date, spin).rotation
@@ -155,7 +161,7 @@ impl<'a> Averaged<'a> {
         if !x.is_elliptic() || self.forces.seen.is_some_and(|seen| !seen.has_orbits()) { return false; }
         // there is no direction to the Sun around itself, where Orekit throws
         if self.forces.sunlight.is_some() && self.forces.seen.is_some_and(|seen| seen.body(Body::Sun, date) == Vector3::ZERO) { return false; }
-        self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central[0], self.forces.turning().to_inertial(date).apply(Vector3::PLUS_K), short));
+        self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central[0], self.forces.turning().axes(date)[2], short));
         self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, central[1], short));
         true
     }
@@ -220,14 +226,14 @@ impl<'a> Averaged<'a> {
         let central = |own| parameter(Parameter::CentralAttraction, own, parameters);
         let [by_zonal, by_tesseral] = self.central;
         if self.zonal.is_some() || self.tesseral.is_some() {
-            let axes = self.forces.turning().to_inertial(date);
-            if let Some(z) = &mut self.zonal { add(Source::Earth, z.rates(date, x, central(by_zonal), axes.apply(Vector3::PLUS_K))); }
+            let axes = self.forces.turning().axes(date);
+            if let Some(z) = &mut self.zonal { add(Source::Earth, z.rates(date, x, central(by_zonal), axes[2])); }
             if let Some(t) = &mut self.tesseral { add(Source::Earth, t.rates(date, x, central(by_tesseral), axes)); }
         }
         if let Some(f) = &mut self.j2_squared { add(Source::Square, j2_squared(x, mu, f.at(date, |m| m == 0))); }
         if let Some((e, _)) = self.forces.bodies {
             let moment = Moment::new(date);
-            for (b, [gm, mu], t) in &self.bodies { add(Source::Body(*b), t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), self.forces.position(e, *b, moment, date))); }
+            for (b, [gm, mu], t) in &self.bodies { add(Source::Body(*b), t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(*mu), self.forces.position(e, *b, moment, date).into())); }
         }
         for s in &mut self.surface { add(s.source(), s.rates(at)); }
     }
@@ -590,6 +596,15 @@ impl<T: Term> Auxiliary<T> {
     }
 }
 
+impl<T: Term> Auxiliary<T> {
+    /// The same without derivatives.
+    pub(crate) fn values(&self) -> Auxiliary {
+        let triple = |t: Triple<T>| Triple(t.0.map(T::value));
+        Auxiliary { a: self.a.value(), k: self.k.value(), h: self.h.value(), q: self.q.value(), p: self.p.value(), longitude: self.longitude.value(), e: self.e.value(), b: self.b.value(), c: self.c.value(),
+            f: triple(self.f), g: triple(self.g), w: triple(self.w) }
+    }
+}
+
 impl Auxiliary {
     fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
 
@@ -612,10 +627,9 @@ struct Context<T> {
 }
 
 impl<T: Term> Context<T> {
-    fn new(x: &Auxiliary<T>, mu: T, radius: f64, pole: Vector3) -> Self {
+    fn new(x: &Auxiliary<T>, mu: T, radius: f64, pole: Triple<T>) -> Self {
         let (big_a, chi) = ((x.a.abs() * mu).sqrt(), x.b.inverse());
         let (b_a, o_ab) = (x.b / big_a, (big_a * x.b).inverse());
-        let pole = Triple::from(pole);
         Self { chi, chi2: chi * chi, ax2_a: x.a * 2.0 / big_a, b_a, o_ab, c_2ab: x.c * o_ab / 2.0,
             b_ab1: b_a / (x.b + T::ONE), mu_a: mu / x.a, r_a: T::either(|| T::constant(radius) / x.a, || (x.a / radius).inverse()),
             alpha: pole.dot(x.f), beta: pole.dot(x.g), gamma: pole.dot(x.w) }
@@ -627,11 +641,11 @@ pub(crate) fn newtonian<T: Term>(x: &Auxiliary<T>, mu: T) -> [T; 6] { [T::ZERO, 
 
 /// Rates by the square of J2, by Zeis' model.
 pub(crate) fn j2_squared<T: Term>(x: &Auxiliary<T>, mu: f64, field: &Harmonics) -> [T; 6] {
-    let (s, c) = ((x.q * x.q + x.p * x.p).sqrt().atan() * 2.0).sin_cos();
+    let (s, c) = ((x.q.square() + x.p.square()).sqrt().atan() * 2.0).sin_cos();
     let (s2, a2, one) = (s * s, x.a * x.a, T::ONE);
     let r2 = field.radius * field.radius;
     let eta = T::either(|| one - x.e * x.e, || -(x.e * x.e) + one).sqrt();
-    let size = T::either(|| x.mean_motion(T::constant(mu)) * (0.75 * (r2 * r2)), || (x.a.abs().inverse() * mu).sqrt() / x.a.abs() * (r2 * r2) * 0.75) / (a2 * a2 * eta);
+    let size = T::either(|| x.mean_motion(T::constant(mu)) * (0.75 * (r2 * r2)), || (x.a.abs().inverse() * mu).sqrt() / x.a.abs() * (r2 * r2) * 0.75) / (a2.square() * eta);
     let (m, i) = (s2 * 19.0 - T::constant(15.0), s2 + c - one);
     let last = T::either(|| s2 * 19.0 * s2, || s2 * s2 * 19.0) - s2 * 30.0 + T::constant(12.0);
     let j2 = -field.c[2][0];
@@ -655,7 +669,7 @@ mod tests {
         let (a, e, i, perigee, node): (f64, f64, f64, f64, f64) = (7.8e6, 0.1, 1.1, 0.7, 2.0);
         let t = (i / 2.0).tan();
         let x = Auxiliary::new([a, e * (perigee + node).cos(), e * (perigee + node).sin(), t * node.cos(), t * node.sin(), 0.3]);
-        let [da, dk, dh, dq, dp, _] = Zonal::new(&field, Epoch::J2000, &x, mu, Vector3::PLUS_K, false).rates(Epoch::J2000, &x, mu, Vector3::PLUS_K);
+        let [da, dk, dh, dq, dp, _] = Zonal::new(&field, Epoch::J2000, &x, mu, Vector3::PLUS_K.into(), false).rates(Epoch::J2000, &x, mu, Vector3::PLUS_K.into());
         let size = 1.5 * (mu / a).sqrt() / a * j2 * (radius / (a * (1.0 - e * e))).powi(2);
         let (node_rate, perigee_rate) = ((x.q * dp - x.p * dq) / (t * t), (x.k * dh - x.h * dk) / (e * e));
         assert_eq!(da, 0.0);

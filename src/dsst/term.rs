@@ -1,11 +1,15 @@
-//! Numbers for the averaged equations: plain ones, or with derivatives.
+//! Numbers for the averaged equations: plain ones, or with derivatives. `f64` rounds as `DSSTPropagator`, all others as `FieldDSSTPropagator`, [`Plain`] too.
 use crate::lof::Number;
 use crate::math::fast;
+use crate::frames::dual::Timed;
 use crate::math::gradient::{Gradient, Real};
-use crate::math::scalar::{Derivative1, Scalar};
+use crate::math::plain::Plain;
+use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 
-pub(crate) trait Term: Real {
-    /// The variable with number `i` if there are derivatives.
+/// A number that the averaged equations take.
+#[expect(private_bounds)]
+pub trait Term: Real {
+    /// The variable with number `i` if there are such.
     fn variable(i: usize, v: f64) -> Self;
     /// Whether the value and all derivatives are zero.
     fn is_zero(self) -> bool;
@@ -44,15 +48,19 @@ impl<const N: usize> Term for Gradient<N> {
     #[inline(always)] fn either<R>(_: impl FnOnce() -> R, derived: impl FnOnce() -> R) -> R { derived() }
 }
 
-/// A number with its derivative by one variable, as Orekit's Newton method for impulses takes it.
-impl Term for Derivative1 {
-    fn variable(i: usize, v: f64) -> Self { if i == 0 { Self::variable(v) } else { v.into() } }
-    fn is_zero(self) -> bool { self.v == 0.0 && self.d == 0.0 }
-    fn atan(self) -> Self { crate::frames::dual::Timed::atan(self) }
-    fn sin_cos(self) -> (Self, Self) { crate::frames::dual::Timed::sin_cos(self) }
-    fn atan2(self, x: Self) -> Self { crate::frames::dual::Timed::atan2(self, x) }
-    fn powi(self, n: i64) -> Self { if n == 0 { Self::ONE } else { Scalar::powi(self, n as i32) } }
-    fn cbrt(self) -> Self { crate::orbits::smooth::Smooth::cbrt(self) }
-    fn moved_to(self, v: f64) -> Self { Self { v, d: self.d } }
-    #[inline(always)] fn either<R>(_: impl FnOnce() -> R, derived: impl FnOnce() -> R) -> R { derived() }
-}
+macro_rules! as_scalar { ($of:ty, [$($p:tt)*], $moved:expr) => {
+    impl<$($p)*> Term for $of {
+        fn variable(_: usize, v: f64) -> Self { Self::from(v) }
+        fn is_zero(self) -> bool { Scalar::is_zero(self) }
+        fn atan(self) -> Self { Timed::atan(self) }
+        fn sin_cos(self) -> (Self, Self) { Timed::sin_cos(self) }
+        fn atan2(self, x: Self) -> Self { Timed::atan2(self, x) }
+        fn powi(self, n: i64) -> Self { Scalar::powi(self, n as i32) }
+        fn cbrt(self) -> Self { Scalar::cbrt(self) }
+        fn moved_to(self, v: f64) -> Self { $moved(self, v) }
+        #[inline(always)] fn either<R>(_: impl FnOnce() -> R, derived: impl FnOnce() -> R) -> R { derived() }
+    }
+}; }
+as_scalar!(Plain, [], |_, v| Plain(v));
+as_scalar!(Derivative1<P>, [P: Term + Scalar], |x: Self, v| Self { v: x.v.moved_to(v), ..x });
+as_scalar!(Derivative2<P>, [P: Term + Scalar], |x: Self, v| Self { v: x.v.moved_to(v), ..x });

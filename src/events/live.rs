@@ -5,12 +5,12 @@ use crate::magnetic::{Field, FieldWork};
 use crate::analytical::flight::State;
 use crate::math::{fast, roots, Vector3};
 use crate::orbits::{cartesian, Elements};
-use crate::time::{Epoch, Scale};
+use crate::time::{Epoch, FieldEpoch, Scale};
 use std::f64::consts::PI;
 
 /// What a filter makes of a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shape { Unset, Same, Opposite, Negative, Positive }
+pub(crate) enum Shape { Unset, Same, Opposite, Negative, Positive }
 
 impl Shape {
     fn of(self, g: f64) -> f64 {
@@ -25,7 +25,7 @@ impl Shape {
     }
 
     /// The next one so that only crossings of one direction are left. A search backward sees the opposite direction.
-    fn for_slope(self, g: f64, increasing: bool, forward: bool) -> Self {
+    pub(crate) fn for_slope(self, g: f64, increasing: bool, forward: bool) -> Self {
         use Shape::*;
         let up = increasing == forward;
         match self {
@@ -59,9 +59,11 @@ impl Shape {
     }
 }
 
+const PLACES: usize = 100;
+
 /// Which shape was used from which date on. Like Orekit, it forgets all but the latest hundred.
-struct History {
-    forward: bool,
+pub(crate) struct History {
+    pub(crate) forward: bool,
     latest: Option<Epoch>,
     changes: std::collections::VecDeque<(Option<Epoch>, Shape)>,
     /// The shape used last, if that was for a rough value. When the true value at the same date follows, it must have the same shape: Orekit
@@ -70,8 +72,8 @@ struct History {
 }
 
 impl History {
-    fn new(forward: bool) -> Self { Self { forward, latest: None, changes: [(None, Shape::Unset)].into(), guessed: None } }
-    fn current(&self) -> Shape { self.changes.back().map_or(Shape::Unset, |c| c.1) }
+    pub(crate) fn new(forward: bool) -> Self { Self { forward, latest: None, changes: [(None, Shape::Unset)].into(), guessed: None } }
+    pub(crate) fn current(&self) -> Shape { self.changes.back().map_or(Shape::Unset, |c| c.1) }
 
     fn apply(&mut self, date: Epoch, g: f64, rough: bool, next: impl FnOnce(Shape) -> Shape) -> f64 {
         let shape = self.guessed.take().filter(|&(t, _)| t == date && !rough).map_or_else(|| self.shape(date, next), |(_, shape)| shape);
@@ -79,13 +81,13 @@ impl History {
         shape.of(g)
     }
 
-    fn shape(&mut self, date: Epoch, next: impl FnOnce(Shape) -> Shape) -> Shape {
+    pub(crate) fn shape(&mut self, date: Epoch, next: impl FnOnce(Shape) -> Shape) -> Shape {
         let before = |a: Epoch, b: Epoch| if self.forward { a < b } else { b < a };
         if self.latest.is_none_or(|t| before(t, date)) {
             let shape = next(self.current());
             if shape != self.current() {
                 self.changes.push_back((self.latest, shape));
-                if self.changes.len() > 100 { self.changes.pop_front(); }
+                if self.changes.len() > PLACES { self.changes.pop_front(); }
             }
             self.latest = Some(date);
             return shape;
@@ -93,6 +95,35 @@ impl History {
         // before the oldest change that is remembered its shape still holds
         let known = self.changes.iter().rev().find(|c| c.0.is_none_or(|t| !before(date, t))).or(self.changes.front());
         known.map_or(Shape::Unset, |c| c.1)
+    }
+
+    /// The value just before `date`, which must not be asked for again: `before` is replaced by `g` if the date is new.
+    fn passed(&self, before: &mut f64, date: Epoch, g: f64) -> f64 {
+        if before.is_nan() { *before = g; }
+        let new = self.latest.is_none_or(|t| if self.forward { t < date } else { date < t });
+        let last = *before;
+        if new { *before = g; }
+        last
+    }
+
+    /// The shape while events count or do not.
+    pub(crate) fn enabled(&mut self, before: &mut f64, date: Epoch, g: f64, enabled: bool) -> Shape {
+        let last = self.passed(before, date, g);
+        self.shape(date, |shape| shape.for_state(last, enabled))
+    }
+
+    /// The next date counts as new, whatever it is.
+    pub(crate) fn restart(&mut self) { self.latest = None; }
+
+    /// The same, perhaps in the other direction. Orekit then goes on at the other end of its list, where the places without a change have the date before all others.
+    pub(crate) fn restart_towards(&mut self, forward: bool) {
+        self.restart();
+        if forward == self.forward { return; }
+        let first = if self.forward { FieldEpoch::<f64>::PAST_INFINITY } else { FieldEpoch::FUTURE_INFINITY }.date;
+        for change in &mut self.changes { change.0.get_or_insert(first); }
+        self.changes.make_contiguous().reverse();
+        self.changes.resize(PLACES, (Some(first), Shape::Unset));
+        self.forward = forward;
     }
 }
 
@@ -198,7 +229,7 @@ impl<'a> Live<'a> {
 
     /// After an event that changed the motion: filters forget the date and value from which they go on, but not what they did.
     pub fn restart(&mut self) {
-        if let Memory::Enabled(history, before) = &mut self.memory { (history.latest, *before) = (None, f64::NAN); }
+        if let Memory::Enabled(history, before) = &mut self.memory { history.restart(); *before = f64::NAN; }
         for p in &mut self.parts { p.restart(); }
     }
 
@@ -237,10 +268,7 @@ impl<'a> Live<'a> {
 }
 
 fn filtered(history: &mut History, before: &mut f64, date: Epoch, g: f64, rough: bool, enabled: bool) -> f64 {
-    if before.is_nan() { *before = g; }
-    let new = history.latest.is_none_or(|t| if history.forward { t < date } else { date < t });
-    let last = *before;
-    if new { *before = g; }
+    let last = history.passed(before, date, g);
     history.apply(date, g, rough, |shape| shape.for_state(last, enabled))
 }
 
