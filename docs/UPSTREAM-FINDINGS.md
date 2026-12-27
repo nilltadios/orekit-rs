@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F390
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F429
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -70,6 +70,7 @@ F228 is about regions on the ground: the port takes the cap around a region from
 F257 to F262 are about state transition matrices of orbit models: the port copies F258 to F262, and always starts from the identity (F257).
 F263 is about collisions: the port needs both orbits in one inertial frame.
 F264 is about corrections of measurements with parameters: the port copies it. F336 is about antennas of receivers: the port reads the file in the same way.
+F409 and F410 are about impulse planning: the port copies F409, and has no least-squares converter for impulses (F410).
 F265 to F271 are about changes of the state in analytical propagators, small effects and propagators one after the other: the port copies them, but gives
 matrices for the parameters of F268, takes only the first dates of the parts themselves (F269), and keeps the old state after a refusal (F271).
 F274 and F275 are about models of the Earth's environment: the port gives NaN there. F276 is about messages: the port copies it, with an error where Orekit fails.
@@ -99,6 +100,8 @@ F379 to F389 are about files, most of them damaged. Reading strictly, the port r
 cases without a usable result it takes ITRF 2014 and says so (F382), gives an error (F385, F389 and the unfinished files of F384), or fails as Orekit does (F386).
 Where it says above that the port refuses damaged files, it still does so when reading strictly, which is the usual way. When it reads like Orekit it copies F56, F57, F59 to F62, F69, F138, F139, F141, F196, F202, F222 and F333 too, and gives a list of what is wrong; "Damaged and
 unfinished files" in `docs/PORTING.md` has all of these.
+F393 to F405 are about what all propagators have in common: the port copies F393, F394, F397, F399 to F403 and what an impulse does in F405. It gives an error for F396, watches the orbit of F398 like others, and has no ephemeris in the case of F404;
+in the case of F395 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F405).
 
 ## Affects results
 
@@ -948,6 +951,13 @@ A file that ends within a model is never finished: it was still being read after
 **F388. Clock offsets are lost in Hatanaka files of version 1 after an event record.** `HatanakaCompressFilter` fills the line of an epoch up to the column of the clock offset, but counts from the start of the event record before it. The offset then comes too early in the line, and
 `RinexObservationParser` gives 0 for it. The file need not be damaged.
 
+**F394. After a new state, a propagator reports the old additional data as its initial ones.** Data that no provider computes are copied from the initial state when a propagation starts (`AbstractPropagator.initializeAdditionalData`), and
+`getInitialState` writes that copy over what the state has. After a propagation from a state with n = 1 and `resetInitialState` with n = 2, `getInitialState()` gives n = 1 until the next propagation, which has n = 2. The port copies this.
+
+**F396. An ephemeris may go on for ever where it is asked after its end.** `IntegratedEphemeris` allows dates up to 1 s outside. If the last step of the integration is not longer than the rounding of its time, as after a date detector that
+resets something 1e-13 s before the end of 1,000 s, `propagate` to 0.5 s after the end never returns: the state it gets has the date of the end each time, and the loop in `AbstractAnalyticalPropagator.propagate` waits for the target. The port
+gives an error there. For the same reason, an event exactly at the end of such an ephemeris is never told: `EventState` looks for the sign of the event function just after it, but gets the state of the end again, where the function is still 0. The port copies this.
+
 ## Small or internal
 
 **F361. The sign of a zero decides about local orbital frames for `Binary64`.** `LOF.transformFromInertial` takes an acceleration of zero for unknown, but one of (-0.0, 0, 0) for known, because `Binary64.equals` compares bits: the axes of a satellite whose radial
@@ -1603,57 +1613,130 @@ with `b` and `a` gets 2e-6 and 1e-6. This also happens with drag coefficients al
 **F390. The ephemeris of DSST can have wrong short-period terms for the whole last step.** If the last step ends a rounding error behind the wanted date, the integrator goes back by that much in one more step. `createSlot` takes the
 direction of a step for that of the propagation: for a step backwards at the end of a propagation forwards it calls `addValidBefore`, which puts the terms of this tiny step in the place of those of the step before it (and `addValidAfter` the other way round).
 All states that the generated ephemeris gives inside that long step then have the terms of its end. For a geostationary satellite with the Moon, osculating elements and a last step of 3 days followed by one of -5.8e-11 s, the ephemeris is 1.1 km from where the
-propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates.
+propagator itself was in the middle of the step; other spans give 0.8 and 1.9 km. While it propagates, step handlers get the right states. The port gives those at all dates; only the ephemeris of its common interface for all propagators (`src/propagator`) copies Orekit.
+With J2 alone, 30 of 1000 propagations over random times ended with such a step.
 
-**NEW-1. A state with derivatives takes an attitude of another date and frame.** The constructor of `FieldSpacecraftState` with an orbit, an attitude, a mass and additional data does not compare the dates and frames of orbit and attitude. Its other constructors and all those of
+**F393. A handler of fixed steps gets the end as a step forward but not backward.** With steps of 100 s, `OrekitStepNormalizer` gives the states at 0, 100 and 200 s for a propagation over 200 s, and those at 0 and -100 s for one over -200 s;
+the last one is seen by `finish` alone. The comparison of dates is turned round with the direction, and so is the case that they are equal. The port copies this.
+
+**F395. After a propagation that failed, new step handlers are started at once.** `StepHandlerMultiplexer` forgets the state of a propagation in `finish`, which is not called after an exception. A handler that is added later, when nothing
+propagates, gets an `init` with the start and the target of the failed propagation, and another one when the next one starts. In the port handlers belong to one propagation, so that there is nothing to forget; `Handlers` that saw a
+failure behave as in Orekit until they are used again.
+
+**F397. The ephemeris of an ephemeris has no rate of the mass.** `getEphemerisGenerator` of an analytical propagator makes its states from an orbit and a mass. For the `IntegratedEphemeris` of a satellite whose engine burns 0.01 kg/s, the
+states have this rate, and those of the ephemeris made from it have 0. The port copies this.
+
+**F398. An `Ephemeris` with its own attitudes refuses detectors.** An `Ephemeris` made with `null` as its attitude provider gives the attitudes of its states, as its documentation says. With an event detector, `propagate` throws an `UnsupportedOperationException`,
+since the list of detectors is then `Collections.emptyList()`, to which nothing can be added. The port watches such an orbit like others.
+
+**F399. A circular GLONASS almanac has no velocity at its own date.** For an eccentricity of 0 the initial state of `GLONASSAnalyticalPropagator` has a position but NaN for velocity and acceleration, since the derivative of a square root is taken at 0;
+one second later all numbers are fine. The port copies this, but refuses to let detectors look at such a state.
+
+**F400. The ephemeris of a propagation takes numbers from a later initial state.** `getGeneratedEphemeris` of a propagator that integrates builds the ephemeris anew each time, with the additional data of the initial state of that moment.
+After a propagation from a state with a = 1, and then a new initial state with a = 2 and b = 3, the ephemeris of the first propagation gives a = 1 when it was asked for before the new state, and b = 3 as well when it is asked for after it.
+The same holds for the attitude law and the providers of additional data. The port copies this.
+
+**F401. A propagator takes only one `AbstractStateModifier`.** Its name is the empty string and `addAdditionalDataProvider` refuses a name that is there already, so the second one fails with "name "" is already used for an additional
+state", unless it overrides `getName`. The port copies this.
+
+**F402. A navigation satellite gets a change of its mass twice.** `GNSSPropagator.getMass` returns the mass of `getInitialState()`, which an `AbstractStateModifier` has changed already. With one that takes 0.9 of the mass, a satellite of
+1000 kg has 900 kg in its initial state and 810 kg after a propagation; all other propagators give 900 kg. The port copies this.
+
+**F403. The initial state of an `Ephemeris` lacks the additional data of its providers.** `Ephemeris.getInitialState` does not call `updateAdditionalData`, as all other propagators do. With a provider of "a", `propagate` to the first date gives a
+state with "a" and `getInitialState` one without it. The port copies this.
+
+**F404. The ephemeris of a propagation without length ends in a `NullPointerException`.** After `propagate` to the date where an integrated propagator is already, `getGeneratedEphemeris` of its generator
+asks for the last step, and there is none. Propagators by formula give an ephemeris of one date. In the port there is no ephemeris (`None`).
+
+**F405. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
+degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
+later propagations do not change an ephemeris of the port.
+
+## The Earth's surroundings with derivatives
+
+The port copies F391. It does not copy F392: it keeps nothing between two calls.
+
+**F391. The mapping function of Niell loses the derivatives by the latitude.** `NiellMappingFunctionModel.mappingFactors(FieldTrackingCoordinates, ...)` takes `point.getLatitude().getReal()` to interpolate in its tables, so its factors only have derivatives by the
+elevation, the altitude and the date. The other mapping functions have them.
+
+**F392. `ViennaThree` may use the Legendre functions of another latitude.** The version for numbers with derivatives keeps those of the last latitude, and takes them again if the next one is `equals` to it. For `Gradient` and others, this allows derivatives that
+differ in the last digit, so the derivatives of the factors may depend on what was asked before, by about as much.
+
+F406 to F408 are about clocks whose terms are parameters: the port copies them all.
+
+**F406. The offset of a `ConstantClockModel` can be selected, but has no derivatives.** Its `toGradient` does not look at the indices that it gets, and returns a model with a constant. For an offset of 1 ms that is selected, the derivative of the bias by it is 0
+instead of 1. An orbit determination that looks for it gets a column of zeros, so a batch estimator ends with a singular problem, and an unscented filter, which has no derivatives, finds it. All such models name it `a0`, so those of all stations and satellites
+become one parameter in a `ParameterDriversList`.
+
+**F407. A `PolynomialClockModel` with one term and no reference date works only without derivatives.** A model made from a single `ParameterDriver` that has no reference date gives that term in `getOffset`, whose comment says that a missing date is accepted there. `toGradient` works too, but `getOffset`
+of the field model that it returns ends in a `NullPointerException`. The constructor that takes numbers avoids this with an arbitrary date.
+
+**F408. The ionospheric correction of a one-way range has derivatives only if the clock of the sender has a parameter named like a bias.** `OneWayGNSSRangeModifierUtil.modify` asks for `getClockModel().getBiasDriver()` without checking what the clock is. That
+looks for a parameter whose name contains `-clock-bias`, and throws if there is none, as for constant and sampled clocks, or more than one, as for sums, though its comment promises null. So a `OneWayGNSSRange` with an `OneWayGNSSRangeIonosphericDelayModifier`
+cannot be used in an orbit determination with such a clock, even if nothing of the clock is to be found. The derivative by the bias that it adds is always 0, as the delay does not depend on it.
+
+**F409. A Lambert transfer back in time ignores the number of turns.** `LambertSolver.solve(posigrade, nRevs, conditions)` hands a transfer whose end lies before its start to the version of `solve` without a number of turns. The caller gets the solutions for all
+numbers of turns, and too large a number, which is an error forward in time, is none backward.
+
+**F410. An impulse for a mean semi-major axis cannot use the least-squares converter.** `MeanSmaChangeImpulseProvider` takes any `OsculatingToMeanConverter` and always converts an orbit with derivatives, which `LeastSquaresConverter` answers with an
+`UnsupportedOperationException` without a message. The provider can be built with it, and fails at the first impulse. With `FixedPointConverter` the same impulse is found.
+
+**F411. The three fixed-step builders for shooting reject absolute coordinates in a turning frame.**
+`AbstractIntegratorBuilder.buildIntegrator(AbsolutePVCoordinates)` constructs a `CartesianOrbit` with an arbitrary
+gravitational coefficient of 1 in the given frame. Its constructor throws `NON_PSEUDO_INERTIAL_FRAME` before
+the propagator can use the inertial forces. This happens for midpoint, classical Runge-Kutta and Luther.
+The two Dormand-Prince builders take tolerances from the absolute coordinates and accept the same input.
+Run `tools/java.sh UpstreamFindings shootingBuilders` for the five builders in the same non-inertial frame.
+
+**F412. A state with derivatives takes an attitude of another date and frame.** The constructor of `FieldSpacecraftState` with an orbit, an attitude, a mass and additional data does not compare the dates and frames of orbit and attitude. Its other constructors and all those of
 `SpacecraftState` do and throw an exception. An attitude in EME2000 one hour after an orbit in GCRF goes through without a message, and fails later in `toSpacecraftState`. The port lets a state be put together from its fields without a check, and has `FieldState::new` and
 `checked` with it.
 
-**NEW-2. The mass rate is lost where the derivatives are left out.** `FieldSpacecraftState.toSpacecraftState` hands on the mass but not the mass rate, which is 0 afterwards. The way back, from a `SpacecraftState`, keeps it. A satellite of 1000 kg that loses 0.5 kg/s has 950 kg
+**F413. The mass rate is lost where the derivatives are left out.** `FieldSpacecraftState.toSpacecraftState` hands on the mass but not the mass rate, which is 0 afterwards. The way back, from a `SpacecraftState`, keeps it. A satellite of 1000 kg that loses 0.5 kg/s has 950 kg
 after `shiftedBy(100)`, and still 1000 kg if its derivatives were left out before. The port copies it.
 
-**NEW-3. Two-body motion counts the derivatives of its first date twice.** `FieldKeplerianPropagator.propagateOrbit` takes the date of the orbit without its derivatives and shifts the orbit by the time since then. The result has a date with the sum of the
+**F414. Two-body motion counts the derivatives of its first date twice.** `FieldKeplerianPropagator.propagateOrbit` takes the date of the orbit without its derivatives and shifts the orbit by the time since then. The result has a date with the sum of the
 derivatives of both, and its position lacks the part that comes from the first date. For an orbit whose date is a variable, the state 60 s after that date without derivatives has a date with derivative 1 where 0 was asked for, and a position whose derivative by
 the first date is 0 instead of minus the velocity. The port copies it.
 
-**NEW-4. It then never arrives.** `FieldAbstractAnalyticalPropagator.propagate` goes on until the date of the state `equals` the target, which also compares derivatives. After NEW-3 the two never agree, so the loop makes steps without length for ever, without a message. The port gives
+**F415. It then never arrives.** `FieldAbstractAnalyticalPropagator.propagate` goes on until the date of the state `equals` the target, which also compares derivatives. After F414 the two never agree, so the loop makes steps without length for ever, without a message. The port gives
 `Error::Endless` after the first of them. For the same reason an event at such a date ends in an `OrekitInternalError`, since `FieldEventState`
 does not find the date it was looking for; the port gives `Error::Event`. Going back from a date with derivatives, two events at one date keep the
 search itself from ending: each of them finds the date with other derivatives than before and counts as a new one that comes first. The port gives `Error::Event` after 100,000 turns.
 
-**NEW-5. A copy of a date detector can change direction.** The first date of a `DateDetector` counts as increasing, and those before and after it alternate. The copy that `withHandler`, `withMaxCheck` and the like give gets the
+**F416. A copy of a date detector can change direction.** The first date of a `DateDetector` counts as increasing, and those before and after it alternate. The copy that `withHandler`, `withMaxCheck` and the like give gets the
 same dates in order of time, so that the earliest one is its first. With dates 100 s and then 50 s ahead, g is 50 s and that of a copy -50 s: every event of the copy goes the other way. The same holds for `FieldDateDetector`.
 The port has no such copies.
 
-**NEW-6. The numerical propagator loses the derivatives of the attraction.** `FieldNumericalPropagator.setMu` adds `new NewtonianAttraction(mu.getReal())`, also when it takes mu from the initial orbit. The motion then has no derivative by mu,
+**F417. The numerical propagator loses the derivatives of the attraction.** `FieldNumericalPropagator.setMu` adds `new NewtonianAttraction(mu.getReal())`, also when it takes mu from the initial orbit. The motion then has no derivative by mu,
 and the orbits that come out have a mu without one. After 60 s the derivative of x by mu is 0 instead of -3.7e-11 1/(m²/s²)·m, which `FieldKeplerianPropagator` gives. The port copies it.
 
-**NEW-7. An event cannot reset the state if a provider has several derivatives.** `FieldAbstractIntegratedPropagator` makes room for as many numbers as there are derivative providers when a handler answers `RESET_STATE`, instead of for as many as these have in all. With one provider of
+**F418. An event cannot reset the state if a provider has several derivatives.** `FieldAbstractIntegratedPropagator` makes room for as many numbers as there are derivative providers when a handler answers `RESET_STATE`, instead of for as many as these have in all. With one provider of
 two derivatives it ends in an `ArrayIndexOutOfBoundsException`. The port gives `Error::Length`.
 
-**NEW-8. Detectors in a numerical propagation see states without their additional data.** Unless its event function says that it depends on more than the main variables, a detector is asked with a state that has only orbit, mass and attitude, and the attitude has no rate. A detector whose g uses additional
+**F419. Detectors in a numerical propagation see states without their additional data.** Unless its event function says that it depends on more than the main variables, a detector is asked with a state that has only orbit, mass and attitude, and the attitude has no rate. A detector whose g uses additional
 data gets an exception, and one that uses the spin gets 0, both without a hint. The propagator without derivatives does the same. The port copies it for all measures but those that say what they need.
 
-**NEW-9. An ephemeris with derivatives keeps its attitude law.** `FieldIntegratedEphemeris.setAttitudeProvider` has no effect on the states, since these take the attitude from the state mapper; `IntegratedEphemeris` passes the new law on to the mapper. The port copies it.
+**F420. An ephemeris with derivatives keeps its attitude law.** `FieldIntegratedEphemeris.setAttitudeProvider` has no effect on the states, since these take the attitude from the state mapper; `IntegratedEphemeris` passes the new law on to the mapper. The port copies it.
 
-**NEW-10. `setIgnoreCentralAttraction(true)` does not take the attraction away.** If the constructor or an initial state has already added the attraction of the central body to the forces, it stays there and goes on to act; without an initial state before it, the added attraction is NaN and so is all that follows. The
+**F421. `setIgnoreCentralAttraction(true)` does not take the attraction away.** If the constructor or an initial state has already added the attraction of the central body to the forces, it stays there and goes on to act; without an initial state before it, the added attraction is NaN and so is all that follows. The
 propagator without derivatives does the same. In the port the central body no longer attracts.
 
-**NEW-11. Without a central body a state must have an orbit.** `FieldNumericalPropagator.resetInitialState` calls `state.getOrbit()` if no attraction is among the forces, which throws an exception for position and velocity in any frame. `NumericalPropagator` accepts them. The port copies it.
+**F422. Without a central body a state must have an orbit.** `FieldNumericalPropagator.resetInitialState` calls `state.getOrbit()` if no attraction is among the forces, which throws an exception for position and velocity in any frame. `NumericalPropagator` accepts them. The port copies it.
 
-**NEW-12. An ephemeris asked for after another equation was added holds null.** The generator of `FieldAbstractIntegratedPropagator` takes the names and dimensions of the equations that the propagator has when `getGeneratedEphemeris` is called, but the numbers of the propagation before. If that had fewer of them, `FieldIntegratedEphemeris.updateAdditionalData` copies with `Arrays.copyOfRange`, which fills up with null: the states of the ephemeris have the new name, and null as its values. The port refuses to make this ephemeris.
+**F423. An ephemeris asked for after another equation was added holds null.** The generator of `FieldAbstractIntegratedPropagator` takes the names and dimensions of the equations that the propagator has when `getGeneratedEphemeris` is called, but the numbers of the propagation before. If that had fewer of them, `FieldIntegratedEphemeris.updateAdditionalData` copies with `Arrays.copyOfRange`, which fills up with null: the states of the ephemeris have the new name, and null as its values. The port refuses to make this ephemeris.
 
-**NEW-13. After a failure attitudes have no spin until the next derivatives are computed.** `FieldAbstractIntegratedPropagator` gives its mapper the attitude law without rates while it makes the state for the derivatives, or for a detector that needs only the main variables, and the full law afterwards, but not in a `finally` block. If the state cannot be made, for example because the attitude law throws an exception, the law without rates stays. The next propagation tells the forces and equations a start without spin, and the ephemeris of the failed propagation has no spin at any date. `setAttitudeProvider` ends it. `AbstractIntegratedPropagator` is written the same way. The port copies it for numbers with derivatives.
+**F424. After a failure attitudes have no spin until the next derivatives are computed.** `FieldAbstractIntegratedPropagator` gives its mapper the attitude law without rates while it makes the state for the derivatives, or for a detector that needs only the main variables, and the full law afterwards, but not in a `finally` block. If the state cannot be made, for example because the attitude law throws an exception, the law without rates stays. The next propagation tells the forces and equations a start without spin, and the ephemeris of the failed propagation has no spin at any date. `setAttitudeProvider` ends it. `AbstractIntegratedPropagator` is written the same way. The port copies it for numbers with derivatives.
 
-**NEW-14. The ephemeris of a propagation gets the dates of the next one if that fails at once.** `getGeneratedEphemeris` takes the steps from the last propagation that got as far as its first state, but the date from which their times count, and the frame, from the mapper, which `integrateDynamics` replaces before anything can fail. If the next propagation fails at its start, for example because the attitude law throws an exception there, the ephemeris still has the motion of the one before, but from the end of that one on instead of from its start. The port copies it.
+**F425. The ephemeris of a propagation gets the dates of the next one if that fails at once.** `getGeneratedEphemeris` takes the steps from the last propagation that got as far as its first state, but the date from which their times count, and the frame, from the mapper, which `integrateDynamics` replaces before anything can fail. If the next propagation fails at its start, for example because the attitude law throws an exception there, the ephemeris still has the motion of the one before, but from the end of that one on instead of from its start. The port copies it.
 
-**NEW-15. `FieldTLEPropagator` loses part of the derivatives by B\*.** Part of the drag takes B\* from the parameters of the propagator, whose `ParameterDriver` holds only the value, the rest from the elements. For a satellite with 15.5 revolutions per day and B\* = 0.001 the derivative of x after a day by B\* is 7,174,423 m, while differences of two propagations give 7,175,743 m. The initial state, which is made with the B\* of the elements, has all of them. The port copies it.
+**F426. `FieldTLEPropagator` loses part of the derivatives by B\*.** Part of the drag takes B\* from the parameters of the propagator, whose `ParameterDriver` holds only the value, the rest from the elements. For a satellite with 15.5 revolutions per day and B\* = 0.001 the derivative of x after a day by B\* is 7,174,423 m, while differences of two propagations give 7,175,743 m. The initial state, which is made with the B\* of the elements, has all of them. The port copies it.
 
-**NEW-16. `FieldGnssPropagator` loses all derivatives of the elements that are not Keplerian.** The constructor puts the values of the rates, of the corrections of the mean motion and of the harmonic terms into parameter drivers, and the motion is computed from these. For a GPS orbit whose correction of the mean motion is the variable, the derivative of x after an hour is 0, while differences of two propagations give 4.92e9 m s; `getOrbitalElements` still has the derivative 1. The port copies it.
+**F427. `FieldGnssPropagator` loses all derivatives of the elements that are not Keplerian.** The constructor puts the values of the rates, of the corrections of the mean motion and of the harmonic terms into parameter drivers, and the motion is computed from these. For a GPS orbit whose correction of the mean motion is the variable, the derivative of x after an hour is 0, while differences of two propagations give 4.92e9 m s; `getOrbitalElements` still has the derivative 1. The port copies it.
 
-**NEW-17. `FieldTLEPropagator` keeps SGP4 or SDP4 after a new state.** `selectExtrapolator` chooses the class by the period of the first elements. `resetInitialState`, and an event that resets the state, find new elements with the model that fits the new period, but the propagator then uses them with the model of the old one. A satellite with 15.5 revolutions per day that gets a state with a semi-major axis of 20,000 km is 4,204 m away from this state at the same date; with 7,200 km it is 0.03 mm. The port copies it.
+**F428. `FieldTLEPropagator` keeps SGP4 or SDP4 after a new state.** `selectExtrapolator` chooses the class by the period of the first elements. `resetInitialState`, and an event that resets the state, find new elements with the model that fits the new period, but the propagator then uses them with the model of the old one. A satellite with 15.5 revolutions per day that gets a state with a semi-major axis of 20,000 km is 4,204 m away from this state at the same date; with 7,200 km it is 0.03 mm. The port copies it.
 
-**NEW-18. `FieldDSSTPropagator` with osculating elements cannot go backward from a date at which an event detector is zero.** It stops with an `OrekitException` "sample for interpolation is empty". The integrator then asks the detector half its accuracy after the start, that is before the date of the first state. For a single state, `createSlot` with derivatives makes the short-period terms valid only from its date on (F219), and those of the first step do not exist yet. `DSSTPropagator` makes them valid for all time and goes on. With J2 and a `FieldDateDetector` of the date of the start, a day backward fails and a day forward works. The port copies it.
+**F429. `FieldDSSTPropagator` with osculating elements cannot go backward from a date at which an event detector is zero.** It stops with an `OrekitException` "sample for interpolation is empty". The integrator then asks the detector half its accuracy after the start, that is before the date of the first state. For a single state, `createSlot` with derivatives makes the short-period terms valid only from its date on (F219), and those of the first step do not exist yet. `DSSTPropagator` makes them valid for all time and goes on. With J2 and a `FieldDateDetector` of the date of the start, a day backward fails and a day forward works. The port copies it.
 
 ## Wasted work (seen in the source, not timed separately)
 

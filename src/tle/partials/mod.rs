@@ -5,13 +5,11 @@ pub(super) mod deep;
 
 use super::model::{A3OVK2, CK2, CK4, EARTH_RADIUS, MAX_E, XKE};
 use super::{Sgp4, Tle, MU};
-use crate::analytical::partials::{equinoctial_from_state, mean_elements, normalized, number, rows, state, Keplerian, Rows, Start, State};
-use crate::analytical::Rejected;
-use crate::frames::dual::Timed;
-use crate::lof::Number;
-use crate::math::fast::{pow, TWO_PI};
+use crate::analytical::partials::{equinoctial_from_state, mean_elements, normalized, number, rows, state, Keplerian, Rows, Start, State, Varying};
+use crate::analytical::{Rejected, Search};
+use crate::math::fast::TWO_PI;
 use crate::math::gradient::{Gradient, Real, Triple};
-use crate::orbits::smooth::{Settling, Smooth};
+use crate::orbits::smooth::Settling;
 use crate::orbits::Anomaly;
 use crate::time::{DateTime, Epoch};
 use deep::{Cursor, Deep};
@@ -46,51 +44,54 @@ pub fn by_elements(tle: &Tle) -> Result<Rows<6>, Rejected> {
 }
 
 /// The elements of a set that the models use.
-struct Elements<const N: usize> { n: Gradient<N>, e: Gradient<N>, i: Gradient<N>, pa: Gradient<N>, raan: Gradient<N>, anomaly: Gradient<N>, bstar: Gradient<N> }
+struct Elements<T> { n: T, e: T, i: T, pa: T, raan: T, anomaly: T, bstar: T }
 
-impl<const N: usize> Elements<N> {
-    fn new(n: Gradient<N>, e: Gradient<N>, i: Gradient<N>, pa: Gradient<N>, raan: Gradient<N>, anomaly: Gradient<N>, bstar: Gradient<N>) -> Self {
+impl<T: Varying> Elements<T> {
+    fn new(n: T, e: T, i: T, pa: T, raan: T, anomaly: T, bstar: T) -> Self {
         let [pa, raan, anomaly] = [pa, raan, anomaly].map(|x| normalized(x, PI));
         Self { n, e, i, pa, raan, anomaly, bstar }
     }
 
-    fn from_kepler(k: &Keplerian<N>, bstar: Gradient<N>) -> Self {
+    fn from_kepler(k: &Keplerian<T>, bstar: T) -> Self {
         let a = k.a.abs();
-        Self::new((a.inverse() * number(MU)).sqrt() / a, k.e, k.i, k.perigee, k.node, k.angle(Anomaly::Mean), bstar)
+        Self::new((a.inverse() * T::from(MU)).sqrt() / a, k.e, k.i, k.perigee, k.node, k.angle(Anomaly::Mean), bstar)
     }
 
     /// Those that give this state at the epoch; see [`Tle::from_state`].
-    fn from_state(given: State<N>, bstar: Gradient<N>, epoch: &DateTime) -> Result<Self, Rejected> {
-        let kepler = Keplerian::from_state(given, MU);
-        let theory = |k: &Keplerian<N>| equinoctial_from_state(Model::new(Self::from_kepler(k, number(0.0)), epoch).state(0.0, &mut Cursor::default())?, MU);
-        let mean = mean_elements(kepler, kepler.equinoctial(), 6378135.0, Tle::SEARCH, theory, |x| Keplerian::from_state(state(x, MU), MU))?;
-        Ok(Self::from_kepler(&mean, bstar))
+    fn from_state(given: State<T>, bstar: T, epoch: &DateTime) -> Result<Self, Rejected> {
+        Ok(Self::from_kepler(&mean(Keplerian::from_state(given, MU), 6378135.0, epoch, Tle::SEARCH, 1.0)?, bstar))
     }
 }
 
+/// The mean elements without drag for these osculating ones in TEME, whose date in UTC is `epoch`. For the last two see [`mean_elements`].
+pub(crate) fn mean<T: Varying>(osculating: Keplerian<T>, radius: f64, epoch: &DateTime, search: Search, damping: f64) -> Result<Keplerian<T>, Rejected> {
+    let theory = |k: &Keplerian<T>| equinoctial_from_state(Model::new(Elements::from_kepler(k, T::from(0.0)), epoch).state(0.0, &mut Cursor::default())?, MU);
+    mean_elements(osculating, osculating.equinoctial(), radius, search, damping, theory, |x| Keplerian::from_state(state(x, MU), MU))
+}
+
 /// Quantities shared by the near-Earth and deep-space models.
-struct Common<const N: usize> {
-    cosi0: Gradient<N>, sini0: Gradient<N>, theta2: Gradient<N>, e0sq: Gradient<N>, beta0: Gradient<N>, beta02: Gradient<N>, xn0dp: Gradient<N>, a0dp: Gradient<N>,
-    xmdot: Gradient<N>, omgdot: Gradient<N>, xnodot: Gradient<N>, c1: Gradient<N>, c4: Gradient<N>, xnodcf: Gradient<N>, t2cof: Gradient<N>,
+struct Common<T> {
+    cosi0: T, sini0: T, theta2: T, e0sq: T, beta0: T, beta02: T, xn0dp: T, a0dp: T,
+    xmdot: T, omgdot: T, xnodot: T, c1: T, c4: T, xnodcf: T, t2cof: T,
 }
 
 /// Drag terms that apply above 220 km perigee.
-struct HighDrag<const N: usize> {
-    eta: Gradient<N>, del_m0: Gradient<N>, d2: Gradient<N>, d3: Gradient<N>, d4: Gradient<N>, t3: Gradient<N>, t4: Gradient<N>, t5: Gradient<N>,
-    sin_m0: Gradient<N>, omg: Gradient<N>, xm: Gradient<N>, c5: Gradient<N>,
+struct HighDrag<T> {
+    eta: T, del_m0: T, d2: T, d3: T, d4: T, t3: T, t4: T, t5: T,
+    sin_m0: T, omg: T, xm: T, c5: T,
 }
 
-enum Regime<const N: usize> { Near(Option<HighDrag<N>>), Deep(Box<Deep<N>>) }
+enum Regime<T> { Near(Option<HighDrag<T>>), Deep(Box<Deep<T>>) }
 
-struct Model<const N: usize> { tle: Elements<N>, c: Common<N>, regime: Regime<N> }
+struct Model<T> { tle: Elements<T>, c: Common<T>, regime: Regime<T> }
 
 /// Elements at a date, before the short-period corrections.
-pub(super) struct Now<const N: usize> {
-    pub a: Gradient<N>, pub e: Gradient<N>, pub i: Gradient<N>, pub omega: Gradient<N>, pub xl: Gradient<N>, pub xnode: Gradient<N>, pub cosi0: Gradient<N>, pub sini0: Gradient<N>,
+pub(super) struct Now<T> {
+    pub a: T, pub e: T, pub i: T, pub omega: T, pub xl: T, pub xnode: T, pub cosi0: T, pub sini0: T,
 }
 
-impl<const N: usize> Model<N> {
-    fn new(tle: Elements<N>, epoch: &DateTime) -> Self {
+impl<T: Varying> Model<T> {
+    fn new(tle: Elements<T>, epoch: &DateTime) -> Self {
         let Elements { n, e, i, pa, anomaly, bstar, .. } = tle;
         let ratio = (n * 60.0).inverse() * XKE;
         let a1 = (ratio * ratio).cbrt();
@@ -109,9 +110,9 @@ impl<const N: usize> Model<N> {
 
         // atmospheric density profile, adjusted for low perigees
         let perigee = (a0dp * (-e).plus(1.0)).plus(-1.0) * EARTH_RADIUS;
-        let (mut s4, mut q0ms24) = (number(1.0 + 78.0 / EARTH_RADIUS), number(1.880279159015270643865e-9));
-        if perigee.v < 156.0 {
-            s4 = if perigee.v <= 98.0 { number(20.0) } else { perigee.plus(-78.0) };
+        let (mut s4, mut q0ms24) = (T::from(1.0 + 78.0 / EARTH_RADIUS), T::from(1.880279159015270643865e-9));
+        if perigee.value() < 156.0 {
+            s4 = if perigee.value() <= 98.0 { T::from(20.0) } else { perigee.plus(-78.0) };
             let x = (-s4).plus(120.0) * (1.0 / EARTH_RADIUS);
             q0ms24 = (x * x).square();
             s4 = (s4 / EARTH_RADIUS).plus(1.0);
@@ -121,10 +122,9 @@ impl<const N: usize> Model<N> {
         let eta = a0dp * e * tsi;
         let etasq = eta.square();
         let eeta = e * eta;
-        let psisq = (-etasq).plus(1.0).abs();
+        let psisq = Real::abs((-etasq).plus(1.0));
         let coef = q0ms24 * (tsi * tsi).square();
-        let slope = pow(psisq.v, 2.5);
-        let coef1 = coef / psisq.compose(slope * psisq.v, 3.5 * slope);
+        let coef1 = coef / psisq.pow(3.5);
         let c2 = coef1 * xn0dp * (a0dp * (etasq * 1.5 + eeta * etasq.plus(4.0)).plus(1.0)
             + tsi / psisq * x3thm1 * (0.75 * CK2) * (etasq * etasq.plus(8.0) * 3.0).plus(8.0));
         let c1 = bstar * c2;
@@ -145,7 +145,7 @@ impl<const N: usize> Model<N> {
 
         let regime = if tle.is_deep(cosi0, a1) {
             Regime::Deep(Box::new(Deep::new(&tle, &c, epoch)))
-        } else if perigee.v < 220.0 {
+        } else if perigee.value() < 220.0 {
             Regime::Near(None)
         } else {
             let (sin_m0, cos_m0) = anomaly.sin_cos();
@@ -155,7 +155,7 @@ impl<const N: usize> Model<N> {
             let temp = d2 * tsi * c1 / 3.0;
             let d3 = (a0dp * 17.0 + s4) * temp;
             let d4 = temp * 0.5 * a0dp * tsi * (a0dp * 221.0 + s4 * 31.0) * c1;
-            let (omg, xm) = if e.v <= 1e-4 { (Gradient::ZERO, Gradient::ZERO) } else {
+            let (omg, xm) = if e.value() <= 1e-4 { (T::ZERO, T::ZERO) } else {
                 let c3 = coef * tsi * xn0dp * A3OVK2 * (sini0 / e);
                 (bstar * c3 * pa.sin_cos().1, coef * bstar / eeta * (-2.0 / 3.0))
             };
@@ -168,14 +168,14 @@ impl<const N: usize> Model<N> {
     }
 
     /// Position and velocity `t` minutes after the epoch.
-    fn state(&self, t: f64, cursor: &mut Cursor<N>) -> Result<State<N>, Rejected> {
+    fn state(&self, t: f64, cursor: &mut Cursor<T>) -> Result<State<T>, Rejected> {
         match &self.regime {
             Regime::Near(h) => self.near(t, h.as_ref()),
             Regime::Deep(d) => self.deep(t, d, cursor),
         }.state()
     }
 
-    fn near(&self, t: f64, high: Option<&HighDrag<N>>) -> Now<N> {
+    fn near(&self, t: f64, high: Option<&HighDrag<T>>) -> Now<T> {
         let (c, tle) = (&self.c, &self.tle);
         let xmdf = tle.anomaly + c.xmdot * t;
         let omgadf = tle.pa + c.omgdot * t;
@@ -196,10 +196,10 @@ impl<const N: usize> Model<N> {
             templ = templ + h.t3 * t3 + (h.t4 + h.t5 * t) * t4;
         }
         let e = tle.e - tempe;
-        Now { a: c.a0dp * tempa * tempa, e: if e.v < 1e-6 { number(1e-6) } else { e }, i: tle.i, omega, xl: xmp + omega + xnode + c.xn0dp * templ, xnode, cosi0: c.cosi0, sini0: c.sini0 }
+        Now { a: c.a0dp * tempa * tempa, e: if e.value() < 1e-6 { T::from(1e-6) } else { e }, i: tle.i, omega, xl: xmp + omega + xnode + c.xn0dp * templ, xnode, cosi0: c.cosi0, sini0: c.sini0 }
     }
 
-    fn deep(&self, t: f64, d: &Deep<N>, cursor: &mut Cursor<N>) -> Now<N> {
+    fn deep(&self, t: f64, d: &Deep<T>, cursor: &mut Cursor<T>) -> Now<T> {
         let (c, tle) = (&self.c, &self.tle);
         let mut s = d.secular(t, tle, c, cursor);
         let tempa = (-(c.c1 * t)).plus(1.0);
@@ -212,20 +212,20 @@ impl<const N: usize> Model<N> {
     }
 }
 
-impl<const N: usize> Elements<N> {
-    fn is_deep(&self, cosi0: Gradient<N>, a1: Gradient<N>) -> bool {
+impl<T: Varying> Elements<T> {
+    fn is_deep(&self, cosi0: T, a1: T) -> bool {
         let n = self.n * 60.0;
         let om_e2 = (-(self.e * self.e)).plus(1.0);
         let temp = (cosi0 * (cosi0 * 3.0)).plus(-1.0) * (1.5 * CK2) / (om_e2 * om_e2.sqrt());
         let delta1 = temp / (a1 * a1);
         let a0 = a1 * (-(delta1 * (delta1 * (delta1 * (134.0 / 81.0)).plus(1.0)).plus(1.0 / 3.0))).plus(1.0);
-        TWO_PI / ((n / (temp / (a0 * a0)).plus(1.0)).v * 1440.0) >= 1.0 / 6.4
+        TWO_PI / ((n / (temp / (a0 * a0)).plus(1.0)).value() * 1440.0) >= 1.0 / 6.4
     }
 }
 
-impl<const N: usize> Now<N> {
+impl<T: Varying> Now<T> {
     /// Long- and short-period corrections, Kepler's equation, and conversion to position and velocity.
-    pub fn state(&self) -> Result<State<N>, Rejected> {
+    pub fn state(&self) -> Result<State<T>, Rejected> {
         let &Self { a, e, i, omega, xl, xnode, cosi0, sini0 } = self;
         let (sin_omega, cos_omega) = omega.sin_cos();
         let axn = e * cos_omega;
@@ -236,20 +236,20 @@ impl<const N: usize> Now<N> {
         let ayn = e * sin_omega + temp * aycof;
         let elsq = axn.square() + ayn.square();
         let capu = normalized(xlt - xnode, PI);
-        if e.v > MAX_E { return Err(Rejected::TooEccentric); }
+        if e.value() > MAX_E { return Err(Rejected::TooEccentric); }
 
         let mut epw = capu;
-        let mut now = [Gradient::ZERO; 4];
+        let mut now = [T::ZERO; 4];
         for j in 0..10 {
             let (s, c) = epw.sin_cos();
             let (ecos, esin) = (axn * c + ayn * s, axn * s - ayn * c);
             now = [ecos, esin, s, c];
             let f = capu - epw + esin;
-            if f.v.abs() < 1e-12 { break; }
+            if f.value().abs() < 1e-12 { break; }
             let fdot = (-ecos).plus(1.0);
             let first = f / fdot;
             let limit = e.abs() * 1.25;
-            epw = epw + if j == 0 && first.v > limit.v { limit } else if j == 0 && first.v < -limit.v { -limit } else { f / (fdot + esin * 0.5 * first) };
+            epw = epw + if j == 0 && first.value() > limit.value() { limit } else if j == 0 && first.value() < -limit.value() { -limit } else { f / (fdot + esin * 0.5 * first) };
         }
         let [ecos, esin, sinepw, cosepw] = now;
         let temp = (-elsq).plus(1.0);
@@ -284,7 +284,7 @@ impl<const N: usize> Now<N> {
         let rdotk = rdot - xn * temp1 * x1mth2 * sin2u;
         let rfdotk = rfdot + xn * temp1 * (x1mth2 * cos2u + x3thm1 * 1.5);
         const CV: f64 = 1000.0 * EARTH_RADIUS / 60.0;
-        let speed = |u: Gradient<N>, v: Gradient<N>| (rdotk * u + rfdotk * v) * CV;
+        let speed = |u: T, v: T| (rdotk * u + rfdotk * v) * CV;
         Ok([Triple([cr * ux, cr * uy, cr * uz]), Triple([speed(ux, vx), speed(uy, vy), speed(uz, vz)])])
     }
 }

@@ -133,20 +133,57 @@ Decisions that follow from it:
 - `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 - States of satellites are `FieldState<T>` (`src/propagation/field/state.rs`): a `FieldPath` (an orbit with its frame, or a free place), a `FieldAttitude`, mass, and `Named` data and rates. `FieldState::new`, `with_attitude` and `checked` refuse an attitude of another date or
-  frame; one that is put together from its fields is not checked, which some code of Orekit relies on (NEW-1). `PlainState` is what `SpacecraftState` holds. The number `x + rate * dt` differs in the sign of zeros between a `dt` of `f64` and one of `T`, so `shifted` and `shifted_by` are two functions.
+  frame; one that is put together from its fields is not checked, which some code of Orekit relies on (F412). `PlainState` is what `SpacecraftState` holds. The number `x + rate * dt` differs in the sign of zeros between a `dt` of `f64` and one of `T`, so `shifted` and `shifted_by` are two functions.
 - Propagators with derivatives are in `src/propagation/field`. `Analytical<F>` (`formula.rs`) is `FieldAbstractAnalyticalPropagator` for a `Formula`, which says where the satellite is at a date and what a reset changes: `Kepler`, `Stored` (`FieldEphemeris`), and `Between`
   for the motion between two dates that another one has. Step handlers and detectors are not kept in it but lent for one propagation in `Along`, and `Common` has what all propagators share. The search for events is the one without derivatives
-  (`src/propagation/events.rs`), whose `Clock` says what a date is. The date of a state can have other derivatives than the one asked for (NEW-3), and Orekit then uses that of the state, so a `Track` answers with both.
+  (`src/propagation/events.rs`), whose `Clock` says what a date is. The date of a state can have other derivatives than the one asked for (F414), and Orekit then uses that of the state, so a `Track` answers with both.
 - What detectors with derivatives watch is a `Measure` (`src/propagation/field/measures.rs`), a function of the state or something made of others; `Live` keeps what filters and dates remember during one propagation, with the rules of `src/events/live.rs`. Rates such as those of
   latitude and elevation need the derivative by time besides the others: they are found with `Derivative1` of the same numbers in a second tree (`Rates`), at a date that has lost its derivatives by parameters, as in Orekit (F294).
 - `Numerical` (`src/propagation/field/numerical.rs`) integrates with `ode.rs`, which does what Hipparchus' `EmbeddedRungeKuttaFieldIntegrator` and `FixedStepRungeKuttaFieldIntegrator` do. The weights of a method are computed in the
   numbers that are integrated, since `UnivariateDerivative1` divides by multiplying with the inverse; `dp853.rs` therefore has fractions, written by `tools/gen_dp853.py`. A force is a `Force`, further numbers are `Equations`,
-  a manoeuvre is an `Engine` or an `Impulse`. As in Orekit slopes see attitudes without a rate unless a force needs it, detectors see states without data (NEW-8), and a failure leaves attitudes without a rate (NEW-13).
+  a manoeuvre is an `Engine` or an `Impulse`. As in Orekit slopes see attitudes without a rate unless a force needs it, detectors see states without data (F419), and a failure leaves attitudes without a rate (F424).
 - An analytical model with derivatives is a `Formula` (`src/propagation/field/formula.rs`), whose `Analytical` makes the steps. Rates of a model come from `Derivative1` or `Derivative2` of `T::Part`, since Orekit's `FieldUnivariateDerivative2` of a number has the
   derivatives of that number inside. `FieldGradient<T, N>` (`src/math/field_gradient.rs`) is Hipparchus' class of that name and not a `Gradient` of another number: its products are not compensated, and second derivatives inside count the order of factors.
   Searches for mean elements end by values alone, so derivatives can be one step behind, as in Orekit (`settle` in `zonal.rs`).
 - Mean elements with derivatives are integrated by `Numerical` too: `Numerical::averaged` (`src/propagation/field/dsst.rs`) gives it an `Averaging`, with the equations of `src/dsst`. These take any `Term`. For `f64` they round as `DSSTPropagator`, for `Plain` as
   `FieldDSSTPropagator` for `Binary64`. Directions are `Triple<T>` there. The terms of a force are remade whenever a mean orbit is looked for, but a propagation goes on with those it had (F342): `Acting::terms` are the former, `Averages::used` the latter.
+
+## The Earth's surroundings with derivatives
+
+What Orekit has with `CalculusFieldElement` in `models.earth`, and where the port has it. "For measurements" and "for drag" are derivatives by some fixed variables, which `src/measurements/correction` and `src/atmosphere/gradient` need: there
+the place and date of a station, or the date alone, are constants. The last column has the functions for any `T: Scalar`.
+
+| Orekit | Before | Now for any numbers |
+| --- | --- | --- |
+| **Weather** | | |
+| `WaterVaporPressureProvider` (`CIPM2007`, `Wang1988`, `NbsNrcSteamTable`), `HeightDependentPressureTemperatureHumidityConverter` | values rounded as next to derivatives | `Humidity::field_vapor`, `Weather<T>::field_at_altitude` |
+| `GlobalPressureTemperature2`, `2w`, `3`: weather, coefficients of the Vienna functions, gradients (`FieldCellInterpolator`, `FieldEvaluatedGridEntry`) | the same | `Gpt::field_at` |
+| `ITURP834WeatherParametersProvider`, `Gravity`, `FieldGridCell` | the same | `Itu::field_weather`; any source: `Air::field_at` |
+| `GlobalPressureTemperature` (GPT) | plain | Orekit has none |
+| **Troposphere** | | |
+| Mapping functions: Niell, global, Chao (both), Vienna 1 and 3, ITU-R P.834, Mendes-Pavlis, `DummyMappingFunction` | for measurements, by the elevation | `Factors::field_at` (`FieldShape`) |
+| Delays: Saastamoinen (canonical, modified), Marini-Murray, Mendes-Pavlis, modified Hopfield, Askne-Nordius, ITU-R P.834, tables, constant | for measurements, by the direction | `Source::field_delay`, at zenith `Zenith::field_at` |
+| Horizontal gradients (`AbstractVienna`, `FieldAzimuthalGradientCoefficients`) | the same | the same |
+| `EstimatedModel`, `TimeSpanEstimatedModel` | for measurements, also by the delay at zenith | `ZenithDelay<T>::field_delay`, `ZenithSpan::at` |
+| Grids of VMF (`ViennaModelCoefficientsLoader`) | plain | Orekit has none: constants for one place and date |
+| **Ionosphere** | | |
+| `KlobucharIonoModel`, `GlobalIonosphereMapModel`, `SsrVtecIonosphericModel` | for measurements, by the place of the satellite | `Source::field_delay`, `field_path_delay`; also `Klobuchar::field_delay`, `Ionosphere::field_delay` |
+| `EstimatedIonosphericModel`, `SingleLayerModelMappingFunction` | the same, also by the content | `Source::Layer`, whose content has derivatives too; `field_slant` |
+| `NeQuickGalileo`, `NeQuickItu`: content along a ray, density of electrons | the same | `NeQuick::field_content`, `field_density_at_level` |
+| **Air density** | | |
+| `HarrisPriester`, `SimpleExponentialAtmosphere`, `JB2006`, `JB2008`, `DTM2000`, `NRLMSISE00` | for drag, by position and date | `Atmosphere::field_density`, `field_density_in_gcrf`; with coordinates and indices of one's own `gradient::jb2008`, `gradient::dtm2000` |
+| Velocity of the air (`Atmosphere.getVelocity`) | for drag | `gradient::field_wind` |
+| **Others** | | |
+| `Geoid`: intersection with a line, `transform` both ways | plain undulation | `Geoid::field_geodetic`, `field_position`, `field_intersection` |
+| `GeoMagneticField`, `displacement` | plain | Orekit has none |
+
+Orekit writes each of these models twice, for `double` and for `T`, and rounds differently in the two. So plain numbers keep their functions, and those named `field_...` are for any `T: Scalar`, also `f64`, where they have the bits of `Binary64`.
+What measurements need is no third version: it calls the same functions, with `Gradient<0>` for the place and the date, whose derivatives are not wanted, and `Gradient<6>` for the direction. Such functions take a `lift` from the one to the other.
+Where Orekit throws an exception, they give `None`. The order of two factors changes no bit (three million random products of every kind), but that of three numbers does, and so does what is done at once: `x * x` is not `x.square()` in second derivatives, and `x / T::from(c)`
+multiplies by an inverse where `x / c` of a `Gradient` divides.
+The base of a signal through the ionosphere has no derivatives, but Orekit builds the frame there with numbers that could have them if the date has some, and as a plain one if not: `to_earth` in `src/ionosphere/partials.rs` does both.
+Harris-Priester in GCRF turns the position as if the date had no derivatives, but the Sun with them. The height of the geoid counts as a constant wherever a point is.
+What drag needs (`density_with_derivatives`) calls the same code as `field_density`, but finds geodetic coordinates, the Sun and the frame in its own way, for dates that move with constant rates.
 
 ## Parameters
 
@@ -199,12 +236,12 @@ These are all places that make drivers. "∞" stands for no limit, `x` for a val
 | `TleGenerationAlgorithm` | `TleMeanMotion`; `TleEccentricity`, `TleInclination`, `TlePeriapsisArgument`, `TleRighAscensionAscendingNode`, `TleMeanAnomaly` | x | 2^-32; 2^-22 | 0, ∞; e 0, 1; i 0, π; ∞ | `tle::changing` |
 | `GNSSOrbitalElementsFactory`, `NonKeplerianDriversFactory` | the 21 names in `gnss::factory::parameters` | see there | see there | see there | `gnss::factory::Kind`, complete, with values and references in `Factory` |
 | **Measurements** | | | | | |
-| `AbstractParticipant` (stations and satellites) | `<participant>-clock-bias`, `-clock-drift`, `-clock-acceleration` | 0 | 2^-10 | ∞ | `measurements::Clock`; numbers of the observations (`Observation::found`) |
-| `ConstantClockModel` | `a0` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Constant`, a number |
-| `PolynomialClockModel` | `<prefix>-clock-bias`, `-clock-drift`, `-clock-acceleration`, `-clock-term-<i>` | 0, then a value | 2^-10 | ∞ | `clocks::Clock::Polynomial`, numbers |
-| `GroundStation` | `<station>-offset-East`, `-North`, `-Zenith` | 0 | 1 | ∞ | `measurements::Station`; numbers of the observations |
-| `EstimatedEarthFrameProvider` | `prime-meridian-offset`, `polar-offset-X`, `polar-offset-Y`; `prime-meridian-drift`, `polar-drift-X`, `polar-drift-Y` | 0 | 2^-22 | ±π; ∞ | numbers of the observations |
-| `AmbiguityDriver` | `ambiguity-<emitter>-<receiver>-<wavelength>` | 0 | 2^26 | ∞ | numbers of the observations; `gnss::ambiguity` fixes them |
+| `AbstractParticipant` (stations and satellites) | `<participant>-clock-bias`, `-clock-drift`, `-clock-acceleration` | 0 | 2^-10 | ∞ | `measurements::Participant` with a `clocks::Model`; or three numbers of the observations (`measurements::Clock::Terms`, `Observation::found`) |
+| `ConstantClockModel` | `a0` | 0, then a value | 2^-10 | ∞ | `clocks::Model::constant`; `clocks::Clock::Constant`, a number |
+| `PolynomialClockModel` | `<prefix>-clock-bias`, `-clock-drift`, `-clock-acceleration`, `-clock-term-<i>` | 0, then a value | 2^-10 | ∞ | `clocks::Model::polynomial`; `clocks::Clock::Polynomial`, numbers |
+| `GroundStation` | `<station>-offset-East`, `-North`, `-Zenith` | 0 | 1 | ∞ | `measurements::Participant::station`; `measurements::Station`, numbers of the observations |
+| `EstimatedEarthFrameProvider` | `prime-meridian-offset`, `polar-offset-X`, `polar-offset-Y`; `prime-meridian-drift`, `polar-drift-X`, `polar-drift-Y` | 0 | 2^-22 | ±π; ∞ | `measurements::Participant::moved_station`; numbers of the observations |
+| `AmbiguityDriver` | `ambiguity-<emitter>-<receiver>-<wavelength>` | 0 | 2^26 | ∞ | `gnss::ambiguity::Cache`, fixed by `gnss::ambiguity::Solver`; or a number of the observations |
 | `Bias` | x | x | x | x | numbers of the observations (`Observation::bias`) |
 | `EstimatedModel` (troposphere) | `total zenith delay` | x | 1 | 0, ∞ | `measurements::ZenithSpan::always`, complete; its value as one of the numbers of the observations |
 | `EstimatedIonosphericModel` | `vertical total electron content` | x | 2^3 | 0, 1000 | a correction with a number; numbers of the observations |
@@ -216,11 +253,11 @@ What changes over time, besides the sequence of `IsotropicDrag`:
 | `TimeSpanDragForce` | the usual ones and ` - Before <date>` or ` - After <date>`, others as they are | `parameters::Models<Exposed>`, then `forces::Hulls`; `Parameter::Own` for all but the usual names |
 | `TimeSpanParametricAcceleration` | as given | `parameters::Models<Size>`, then `forces::Empirical`; `Parameter::Own` |
 | `TimeSpanEstimatedModel` | as for `TimeSpanDragForce` | `parameters::Models<ZenithDelay>`, then `ZenithSpan::following` with the names, whose places among all numbers of the observations the caller tells |
-| `AggregatedClockModel` | as given | `clocks`, without parameters |
+| `AggregatedClockModel` | as given | `clocks::Model::Aggregated` |
 | `ProfileThrustPropulsionModel` | no parameters | `forces::Thrust::Profile` |
 
 What is left to move to `Driver`: the forces with single numbers (light, ECOM2, engines, attractions) make theirs when they are asked (`Force::dials`), without the names of ECOM2 and of engines, whose propulsion model would need Orekit's prefix, so that these are never
-joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the observations as numbers; `gnss::factory::Kind` has its own names, scales and
+joined; the usual forces of `propagation::Forces` have numbers only; `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), those of the observations come from `estimation::Numbers`, or the caller gives them as numbers; `gnss::factory::Kind` has its own names, scales and
 limits.
 
 ## Damaged and unfinished files
@@ -393,6 +430,121 @@ What the readers refuse when reading strictly, and what Orekit does. "Both ways"
 | OCM, ACM | *Both ways:* a key after the first line of a table that changes its columns | has rows of different width, of which it does not say which is which |
 | CPF, STK, IIRV, SP3, CRD | nothing: what Orekit reads, the port reads too, always like Orekit | |
 
+## One interface for all propagators
+
+`src/propagator.rs` is the counterpart of Orekit's `Propagator` and of the classes that carry it out. It holds no mathematics: every propagator behind it calls what `propagation`, `dsst`, `analytical`, `gnss` and `stored`
+have, and those functions stay as they are for whoever needs no more than states at some dates.
+
+- **One state** (`State`): a date, a frame, an orbit or a place with velocity and acceleration (`Path`), the attitude with its rates, the mass and its rate, and numbers with names and their rates. An orbit keeps its own kind of
+  elements, since a change to others and back alters bits. Attitudes are always relative to the frame of the state, as in every state that Orekit's propagators give, so they need no frame of their own.
+- **The world is borrowed** (`World<'a>`): the tree of frames, which of them is Earth-fixed, the Earth orientation and the ephemeris. It is a few references, copied into each propagator, so that thousands of satellites share one
+  world, and it names what Orekit takes from its global data context.
+- **A propagator owns the rest**: the initial state, the attitude law (`attitude::Law`, plain data), the settings of the integrator, its forces (which borrow their fields and tables as before). So it can be moved, cloned and sent
+  to a thread (`Send`), and nothing it holds can change behind its back. The law of the propagator turns the states that come out, and
+  also the satellite for the forces of a numerical propagation, instead of laws that come with these. Only the forces of motion without a central body keep attitudes of their own, which must agree with the law.
+- **A law is relative to the frame of the propagator**, except where it looks at the Earth (`Towards`, `Aligned`, also inside others): it then works in GCRF, and the attitude is turned. Orekit's laws ask for whatever frame they need.
+- **One small trait** (`Propagator<'a>`), which can be used as an object: a list of different propagators is a `Vec<Box<dyn Propagator<'a> + 'a>>`, and a function for all takes `&mut dyn Propagator`. What must be written for a new
+  propagator is `world`, `frame`, `law`, `set_law`, `initial`, `reset`, `start`, `provided`, `provide`, `withdraw`, `run` and `ephemeris`; the rest follows from these. `'a` is how long the world lives.
+- **What happens on the way is lent to each call** (`Along { steps, events, keep }`), not kept: handlers of steps are `&mut` for the time of one `run`, so the caller reads their results afterwards without shared ownership or locks. More
+  kinds of company become more fields of `Along`, which has a default, and change no signature. Orekit's `StepHandlerMultiplexer` is `Handlers`, a handler made of others that can come and go also while a propagation runs.
+- **Events** are lent in the same way (`Events { scene, detectors, handler }`): the detectors of `events`, what they look at, and one handler that hears which of them met what (`EventHandler`, or just a function of an
+  `Event`). It answers with an `Answer`: go on, stop, go on from another state, or a change that is worked out for it (`Effect`: an impulse, a push, or a new start from the same state). A handler for all detectors needs no shared
+  ownership, and can keep what it learns in its own fields. As in Orekit, a handler of steps sees the way up to an event before that is told, then detectors hear of the event in the order in which they were given, those of the forces last,
+  and at the end the handler of steps is finished before the detectors. Detectors begin before the handler of steps and start afresh in every propagation. They look at whole states (`Lookout`), but the attitude is only worked out for
+  those that need it. They work in GCRF, TEME and the frames of bodies, where the functions of `events` are at home; in other frames they are refused, as are impulses along a law that looks at the Earth in the frame of another body.
+  In a propagation by formula the search asks for states as it needs them; an integration has the detectors in `Observed`, beside those of the forces.
+- **Numbers that are computed for each state** belong to the propagator (`Provided`, given with `provide`), as they are in every state from then on: those that `initial` and `propagate` give and those that handlers and
+  detectors see, also of the `ephemeris`. A `Provider` has a name and says if it waits for others (`waits` is Orekit's `yields`); `Computed` makes one from a function and the names that it needs. It is shared (`Arc`), since the ephemeris has it
+  too, so it must be `Send + Sync`. `Provided::Change` is `AbstractStateModifier`. A propagator that integrates refuses that: in Orekit the forces would see the changed states, but the forces of the port work on
+  the bare numbers of the integration and do not make a state for each stage. For the same reason `Provided::Numbers` are not computed at stages.
+  Nor does an integration ask its law for an attitude where nothing needs one, at stages and where a detector that looks elsewhere is evaluated inside a step: a law that has none exactly there ends the propagation in Orekit alone.
+- **Errors come back** as `Result<_, Error>`, an enum with the date where there is one; Orekit throws there. Handlers return a `Result` too, so that `?` works in them and ends the propagation. After an error a propagator can be used
+  again: as in Orekit, its initial state is the one before the call unless the error came after a reset.
+  A formula that gives something that is not a number is an error at once, where Orekit goes on and fails only when somebody asks for a position; so is a start at an infinite date, which Orekit's integrators walk towards.
+- **Steps are asked, not computed ahead** (`Step`): the state at its start, at its end or at a date inside is worked out when a handler wants it, since each needs an attitude and perhaps short-period terms.
+- **By formula** there is one loop (`Analytical<F>`) for every `Formula`, which says where the satellite is at a date and what a new state does to it: `analytical::flight::Flight` (two-body motion, Brouwer-Lyddane, Eckstein-Hechler,
+  two-line elements, navigation satellites, with or without small effects), SBAS, GLONASS and Intelsat (`Fixed`, with an Earth-fixed frame of its own), and all that is stored, since Orekit's `Ephemeris` and `IntegratedEphemeris` are analytical propagators as well. `F` is a type
+  parameter, so nothing inside is a dynamic call. For many satellites and dates, `states` is one call for each satellite, and `Flight::states`, `tle::propagate_grid` and the like need no interface at all.
+- **Integrated** ones are one loop too (`Integrated<D>`) for every `Dynamics`: `Numerical`, `Coasting` (no central body), `Averaging` (mean elements) and `FromMessage` (numerical GLONASS). Such a one gets a `Leg`, from a state to a date, and
+  gives back where that ended. The loop has what they share: first to the start of the span, where impulses rest and detectors do not look, then to its end, and which state is the initial one then (`stays` is `setResetAtEnd(false)`).
+  Handlers hang into the integrator as a `Problem` around the `Problem` that is there (`Observed`), which hands each accepted step on, cut at the events. Without handlers and events it is not there, so that costs nothing.
+- **Exact transforms** to the frame of the Earth take most of the time of a formula. A propagator keeps its latest one (`Site`), since each propagation looks at its start, where the one before ended, as Orekit does.
+- **What a propagation leaves behind** is `ephemeris`: a propagator with a span of dates (`Bounded`) that owns its steps and borrows only the world. Orekit's is tied to the propagator that made it. Integrated propagators keep their steps only if `keep` says so.
+  Its law and numbers are those of the moment when it is asked for (F400).
+  Where an event changed the state there are two states at one date, and Orekit gives the one that is nearer to what it was asked before. The formula keeps that place (`Memory`), and the search for events notes with each date which
+  state it got, so that it can leave out questions that Orekit asks and still see the same.
+  Tables and flights of `stored` (`Listed`), several such propagators one after the other (`Joined`) and any propagator with small effects (`Adapted`) are formulas as well. Copies of a joined or adapted propagator share its parts, as in Orekit.
+
+How the four kinds fit, which is what the trait was checked against before it was built: two-line elements know their initial state from their own date, cannot take another orbit and are asked at any date in any order; numerical
+propagation goes from its initial state, moves it to the end, and may first have to go to the start of the span; mean elements do the same with an initial state that is osculating or mean and states that need the short-period
+terms of their step; a stored orbit has a first and a last date, refuses new states and fails outside. All four can say all of the trait, and none needs more.
+
+What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type of its own from numbers, since a propagator is made from plain data; and propagators with derivatives are a second trait of the same form with a state of
+`T: Scalar`, as nothing here says that numbers are `f64` but `State` itself.
+
+Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
+give them), and several satellites side by side (`PropagatorsParallelizer`). The last needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
+
+### Clocks and ambiguities as parameters
+
+What Orekit has in `time.clocks`, for the participants of `estimation.measurements` and in `estimation.measurements.gnss`, what the port had when this began, and where it goes. This is the plan of the work; the last column says how far it is.
+
+| Orekit | In the port before | Where it goes | State |
+| --- | --- | --- | --- |
+| `ConstantClockModel`, `PolynomialClockModel` (any number of terms), `AggregatedClockModel`, `ClocksSum`, `ClocksDifference`, `SampledClockModel` as providers of parameters | `clocks::Clock`: values and derivatives by the terms, which the caller numbers; no names | `clocks::Model`: the numbers of the parameters in `parameters::Drivers`; names, scales, the order of `getParametersDrivers`, `getParameterDriverTerm`; read as a `clocks::Clock<Term>` | done |
+| `AbstractParticipant`, `ObservableSatellite`, `GroundStation`, `EarthBasedStation`: the clock and the other parameters of a participant | `measurements::Clock` with three terms; `Observation::found` with their numbers | participants with names, which give the parameters in Orekit's order | done |
+| `MeasurementParticipant.getOffsetValue` and the like in `Range`, `RangeRate`, `AngularAzEl`, `AngularRaDec`, `TurnAroundRange`, `BistaticRange`, `BistaticRangeRate`, `TDOA`, `FDOA`, `Phase`, `OneWayGNSSRange`, `-RangeRate`, `-Phase`, `InterSatellitesRange`, `-Phase`, `-OneWayRangeRate` | all of them, for clocks with at most three terms that no two participants share | any clock model, with derivatives by number, one for each parameter however often it is used | done |
+| The modifiers that differentiate by the parameters of an observer | the same | the same | done |
+| `BatchLSEstimator`, `KalmanEstimator`, `UnscentedKalmanEstimator`: the parameters of the measurements, joined by name and sorted; reference dates that are missing | `estimation::Model::others`, numbered by the caller | the numbers from the names, with first guesses, reference dates and the values found | done |
+| `AmbiguityDriver`, `AmbiguityCache` | numbers of the observations | `gnss::ambiguity`: names, and the cache by emitter, receiver and wavelength | done |
+| `Phase`, `OneWayGNSSPhase`, `InterSatellitesPhase` with their driver | values and derivatives by a number | the same number from the name. Orekit combines phases of two frequencies only as numbers (`gnss::combination`), without parameters; one with the wavelength of the combination has an ambiguity like any other | done |
+| `AmbiguitySolver` | the solvers and acceptance tests that it uses (`gnss::ambiguity`) | fixes the parameters of an orbit determination by its covariance | done |
+
+## Impulse planning
+
+What Orekit has for the size of impulses, Lambert transfers and relative manoeuvres, and where it is here.
+
+| Orekit | Here |
+|---|---|
+| `forces.maneuvers.ImpulseProvider.of`, `ImpulseManeuver` | `control::Aim::Fixed` in `propagation::Impulse` and `events::Effect::Impulse` |
+| `control.heuristics`: `AbstractInPlaneImpulseProvider`, `OsculatingSmaChangeImpulseProvider`, `CircularizingImpulseProvider` | `control::Aim::SemiMajorAxis`, `Circular` |
+| `MeanSmaChangeImpulseProvider` with `FixedPointConverter` | `control::Aim::MeanSemiMajorAxis` for the theories of Brouwer-Lyddane, Eckstein-Hechler, SGP4 and DSST |
+| `MeanSmaChangeImpulseProvider` with `LeastSquaresConverter` | nothing: Orekit's converter refuses orbits with derivatives, so that every such impulse fails (F410) |
+| `MeanSmaChangeImpulseProvider` with `DSSTTheory` | the same for `DSSTZonal` up to degree 6 with the axis of the frame; missing for other forces, which would tie every impulse to the data of those |
+| `LambertSolver.solve`, `LambertBoundaryConditions`, `LambertBoundaryVelocities`, `LambertSolution` | `lambert` |
+| `LambertSolver.computeJacobian` | `lambert::jacobian` |
+| `LambertDifferentialCorrector` | `control::Correction`, along numerical propagation, motion without a central body and analytical models |
+| `control.relative` with its subpackages, `propagation.relative` | `relative`, `relative::paths` |
+| `propagation.relative.maneuver` (`AbstractRelativeManeuver` and its classes) | `control::Aim::Chaser` for what starts it, `relative::Escort` for the chasers of a propagation |
+| `FieldAbstractInPlaneImpulseProvider`, `FieldSmaChangingImpulseProvider`, `FieldCircularizingImpulseProvider`, `FieldImpulseProvider` | `control::FieldAim`; Orekit has none for the mean semi-major axis |
+| `FieldImpulseManeuver` | `control::FieldImpulse`, for one state; its events need a propagator with derivatives |
+| `Field...` in `control.relative` and `propagation.relative` | `relative::field`, `relative::field_maneuver` |
+
+## GLONASS almanacs, Intelsat's elements and poles by formula
+
+What Orekit has at the commit of the port, what was there, and what this piece of work adds. "Compared by" names the comparison in `bridge/`.
+
+| Orekit | Before | Added | Compared by |
+|---|---|---|---|
+| `GLONASSAlmanac`: constructor with the time of GLONASS, elements | `Almanac::new`, positions | Dates and seconds as given, day and interval of the date, channel, health, offsets of the clocks (`Satellite`) | `AlmanacFramesParity` |
+| `GLONASSAlmanac`: constructor with any time scale; wrong days and times fail in `getDate()` | no | `Almanac::in_scale`, `from_node`; `None` for days and times that do not exist | `AlmanacFramesParity` |
+| `GLONASSAnalyticalPropagator(Builder)`, `getPropagator`: frames, law, mass | GCRF and one ITRF | Any inertial and any Earth-fixed frame of a tree (`Fixed::ground`), any law and mass | `AlmanacFramesParity`, `PropagatorParity` |
+| `IntelsatElevenElements`: elements. This commit has no check of the drift | `Elements` | nothing | `AlmanacParity` |
+| `IntelsatElevenElementsPropagator`: `propagateInEcef`, longitude, latitude, radius with two derivatives | `Elements::at` | nothing | `AlmanacParity` |
+| The same: frames, law, mass | GCRF and one ITRF | as for GLONASS | `AlmanacFramesParity`, `PropagatorParity` |
+| `FieldIntelsatElevenElements`, `FieldIntelsatElevenElementsPropagator` | no | `intelsat::field`: `FieldElements::at` and `orbit` | `IntelsatFieldParity` |
+| `IAUPole`, `PredefinedIAUPoles` | `Pole`: polynomials with waves, those of Orekit and others; plain dates | `bodies::Turning`: pole, node and prime meridian as functions of the date, for any numbers | `FormulaPolesParity` |
+| `JPLInertialTransformProvider`, `JPLRotatingTransformProvider` with such a pole | for `Pole` | All frames of the body, for plain dates; the turns at dates with derivatives | `FormulaPolesParity` |
+
+How it is made, and what to know about it:
+
+- `Turning` is written once for all types of numbers, but Rust translates a generic function only for types that are named. So a body gets a `Formula`, which holds the function for `f64` and the two kinds of derivatives by time that frames without
+  parameters need; `Formula::with::<T>()` adds those for dates with numbers `T`. A type that was not named panics with its name. `Pole` stays as it is: its angles are plain data, and their frames keep their bits and their speed.
+- `Turns` gives the rotation, the rate and the acceleration of the equator from the formula at a date with derivatives by time, as Orekit's `toFUD1Field` and `toFUD2Field` do, and the turn of the body from its prime meridian now and ten seconds later.
+  Where the pole lies along the node, or along the axis z of ICRF with the usual node, there is no such frame: Orekit throws an exception, functions with derivatives give `None`, and the frames at plain dates are not numbers.
+- Orekit asks for the place of a body by one change of frame from the origin of the ephemeris (`Tree::center`), not by way of GCRF; the last digits differ. Attitude laws that look at a body in another frame than GCRF need that.
+- The frames of a tree must agree with themselves: where a provider of the user gives a static, a kinematic and a full change that contradict each other, Orekit takes now the one and now the other, and the port always the one that the call names.
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random
@@ -414,3 +566,19 @@ While working, use `tools/quick.sh <Name>Parity`: it rebuilds in seconds and com
 Its library is slower, so never take timings with it. Before a part is finished, run `tools/build.sh`, its own
 comparison and the unit tests once with the full build. The full `tools/parity.sh` is for merging, or for a change to
 code that other parts share.
+
+## Indirect control at the start of the frame work
+
+Names below are relative to `control.indirect`. The single shooting search differentiates its own steps. This does not give a general Field interface.
+
+| Package | Orekit classes | Rust at the start |
+| --- | --- | --- |
+| adjoint | CartesianAdjointEquationTerm, AbstractCartesianAdjointEquationTerm, AbstractCartesianAdjointGravitationalTerm, AbstractCartesianAdjointNewtonianTerm, CartesianAdjointKeplerianTerm, CartesianAdjointJ2Term | `control::Dynamics`, `newtonian`, `Oblateness` in GCRF |
+| adjoint | AbstractCartesianAdjointNonCentralBodyTerm, CartesianAdjointSingleBodyTerm, CartesianAdjointThirdBodyTerm, CartesianAdjointInertialTerm | Only third bodies in GCRF. `propagation::Free` already knows absolute attraction and inertial forces without adjoints. |
+| adjoint | CartesianAdjointDerivativesProvider, FieldCartesianAdjointDerivativesProvider | `Dynamics::slope`, Hamiltonian with the state in the force terms (see F155), internal gradients for shooting |
+| adjoint.cost | CartesianCost, AbstractCartesianCost, CartesianFlightDurationCost, CartesianEnergyConsideringMass, UnboundedCartesianEnergyNeglectingMass, UnboundedCartesianEnergy, BoundedCartesianEnergy, CartesianFuelCost, PenalizedCartesianFuelCost, QuadraticPenaltyCartesianFuel, LogarithmicBarrierCartesianFuel, ControlSwitchFunction | `Cost`, `push`, `gain`, `switch`, `running_cost` |
+| adjoint.cost | FieldCartesianCost, FieldAbstractCartesianCost, FieldCartesianFlightDurationCost, FieldCartesianEnergyConsideringMass, FieldUnboundedCartesianEnergyNeglectingMass, FieldUnboundedCartesianEnergy, FieldBoundedCartesianEnergy, FieldCartesianFuelCost, FieldPenalizedCartesianFuelCost, FieldQuadraticPenaltyCartesianFuel, FieldLogarithmicBarrierCartesianFuel | Internal gradients only |
+| shooting | AbstractIndirectShooting, AbstractFixedInitialCartesianSingleShooting, AbstractFixedBoundaryCartesianSingleShooting, NewtonFixedBoundaryCartesianSingleShooting, ShootingBoundaryOutput | `control::Shooting`, `Shot`, fixed times and Cartesian orbits |
+| shooting.boundary | CartesianBoundaryConditionChecker, NormBasedCartesianConditionChecker, FixedTimeBoundaryOrbits, FixedTimeCartesianBoundaryStates | Norms of position and velocity defects, mass adjoint tolerance, no absolute states |
+| shooting.propagation | AdjointDynamicsProvider, CartesianAdjointDynamicsProvider, CartesianAdjointDynamicsProviderFactory, ShootingIntegrationSettings, ShootingIntegrationSettingsFactory, ShootingPropagationSettings | `Dynamics`, `Steps`, Dormand-Prince 8(5,3) only |
+| org.orekit.utils and propagation.numerical.cr3bp | MultipleShooting, AbstractMultipleShooting, MultipleShooter, CR3BPMultipleShooter | `propagation/free/shooting.rs` and `three_body/shooting.rs` correct patches. Near-Earth forces in multiple shooting are missing. |

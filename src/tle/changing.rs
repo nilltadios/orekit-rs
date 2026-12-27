@@ -39,7 +39,7 @@ pub(crate) fn at_epoch<const N: usize>([a, e, i, perigee, node, anomaly]: [Gradi
 fn semi_major_axis<const N: usize>(n: Gradient<N>) -> Gradient<N> { let x = n.inverse() * XKE; (x * x).cbrt() }
 
 /// The Moon and the Sun, and resonances.
-fn deep<const N: usize>(mut s: Slow<N>, place: &Place<N>, sky: &Sky) -> Now<N> {
+fn deep<const N: usize>(mut s: Slow<Gradient<N>>, place: &Place<Gradient<N>>, sky: &Sky) -> Now<Gradient<N>> {
     let Slow { xll: anomaly, omgadf: perigee, xnode: node, xn: n, .. } = s;
     let to = -node + <Gradient<N> as Real>::constant(sky.greenwich);
     if (0.00826..=0.00924).contains(&n.v) && s.em.v >= 0.5 {

@@ -56,6 +56,9 @@ impl Scalar for Plain {
     type Part = Self;
     fn part(self) -> Self { self }
     fn whole(part: Self) -> Self { part }
+    const COUNT: usize = 1;
+    fn nth(&self, _: usize) -> f64 { self.0 }
+    fn set_nth(&mut self, _: usize, v: f64) { self.0 = v; }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.0.is_small(base.0, threshold) }
     fn size(self) -> f64 { self.0.size() }
     #[inline(always)] fn sinh_cosh(self) -> (Self, Self) { let (s, c) = Scalar::sinh_cosh(self.0); (Self(s), Self(c)) }

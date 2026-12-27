@@ -1,53 +1,52 @@
 //! See [`crate::analytical::BrouwerLyddane`].
-use super::{mean_elements, normalized, number, state, Keplerian, State, Timely};
+use super::{mean_elements, normalized, state, Equinoctial, Keplerian, State, Timely, Varying};
 use crate::analytical::{Rejected, Search, Zonal};
-use crate::frames::dual::Timed;
-use crate::lof::Number;
-use crate::math::fast::{exp, powi};
-use crate::math::gradient::{Gradient, Real};
+use crate::math::fast::powi;
 use crate::orbits::smooth::{anomaly, Settling};
 use crate::orbits::Anomaly;
 
 const MAX_ECCENTRICITY: f64 = 0.999999;
 
 /// The names are those of the model for plain numbers.
-pub struct Model<const N: usize> {
-    mean: Keplerian<N>,
-    mean_anomaly: Gradient<N>,
-    n0: Gradient<N>,
-    rates: [Gradient<N>; 3],
-    drag: [Gradient<N>; 2],
-    eta: [Gradient<N>; 4],
-    y2: Gradient<N>,
-    si: Gradient<N>,
-    ci: Gradient<N>,
-    sin2: Gradient<N>,
-    cos2: Gradient<N>,
-    e_long: [Gradient<N>; 3],
-    i_long: [Gradient<N>; 3],
-    l_cos: Gradient<N>,
-    h_long: [Gradient<N>; 3],
-    z_long: [Gradient<N>; 3],
+pub struct Model<T: Varying> {
+    mean: Keplerian<T>,
+    mean_anomaly: T,
+    n0: T,
+    rates: [T; 3],
+    drag: [T; 2],
+    eta: [T; 4],
+    y2: T,
+    si: T,
+    ci: T,
+    sin2: T,
+    cos2: T,
+    e_long: [T; 3],
+    i_long: [T; 3],
+    l_cos: T,
+    h_long: [T; 3],
+    z_long: [T; 3],
 }
 
-impl<const N: usize> Model<N> {
+impl<T: Varying> Model<T> {
     /// The model whose osculating state at the start is this one. Drag has no effect at the start.
-    pub fn from_osculating(start: State<N>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
+    pub fn from_osculating(start: State<T>, mu: f64, field: &Zonal, search: Search) -> Result<Self, Rejected> {
         let orbit = Keplerian::from_state(start, mu);
-        let theory = |mean: &Keplerian<N>| {
-            let k = Self::from_mean(*mean, field, false)?.osculating(0.0, Gradient::ZERO);
-            k.check()?;
-            Ok(k.equinoctial())
-        };
-        let mean = mean_elements(orbit, orbit.equinoctial(), field.radius, search, theory, |x| Keplerian::from_state(state(x, mu), mu))?;
+        let mean = mean_elements(orbit, orbit.equinoctial(), field.radius, search, 1.0, |mean| Self::elements_for(*mean, field), |x| Keplerian::from_state(state(x, mu), mu))?;
         Self::from_mean(mean, field, true)
     }
 
+    /// Osculating elements at the date of these mean ones.
+    pub fn elements_for(mean: Keplerian<T>, field: &Zonal) -> Result<Equinoctial<T>, Rejected> {
+        let k = Self::from_mean(mean, field, false)?.osculating(0.0, T::ZERO);
+        k.check()?;
+        Ok(k.equinoctial())
+    }
+
     /// Without what `moves` the orbit, it holds at the start only.
-    pub fn from_mean(mean: Keplerian<N>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
-        let one = Gradient::ONE;
+    pub fn from_mean(mean: Keplerian<T>, field: &Zonal, moves: bool) -> Result<Self, Rejected> {
+        let one = T::ONE;
         let (a, e) = (mean.a, mean.e);
-        if e.v >= 1.0 { return Err(Rejected::TooEccentric); }
+        if e.value() >= 1.0 { return Err(Rejected::TooEccentric); }
         let e2 = e.square();
         let n2 = one - e2;
         let n = n2.sqrt();
@@ -68,7 +67,7 @@ impl<const N: usize> Model<N> {
 
         // secular rates
         let secular = || {
-            let n0 = (number(field.mu) / a).sqrt() / a;
+            let n0 = (T::from(field.mu) / a).sqrt() / a;
             let l_rate = {
                 let a = (n * (n * 25.0).plus(16.0)).plus(-15.0);
                 let b = (-(n * (n * 90.0).plus(96.0))).plus(30.0);
@@ -90,7 +89,7 @@ impl<const N: usize> Model<N> {
             let coef = (n0 * (one + l_rate) * 3.0).inverse() * -4.0;
             (n0, [l_rate, g_rate, h_rate], [coef * a, coef * e * n2])
         };
-        let (n0, rates, drag) = if moves { secular() } else { (Gradient::ZERO, [Gradient::ZERO; 3], [Gradient::ZERO; 2]) };
+        let (n0, rates, drag) = if moves { secular() } else { (T::ZERO, [T::ZERO; 3], [T::ZERO; 2]) };
 
         // long-period terms
         let (fs12, fs13, fs14) = (y3 / y2, y4 * 10.0 / (y2 * 3.0), y5 / y2);
@@ -128,11 +127,11 @@ impl<const N: usize> Model<N> {
 
     /// Osculating elements `dt` seconds after the start. Orekit's numbers also have time derivatives here, which position and velocity
     /// do not use; those numbers divide by multiplying with the inverse.
-    pub fn osculating(&self, dt: f64, m2: Gradient<N>) -> Keplerian<N> {
+    pub fn osculating(&self, dt: f64, m2: T) -> Keplerian<T> {
         let Self { ref mean, eta: [n, n2, n3, t8], y2, si, ci, sin2, cos2, .. } = *self;
-        let one = Gradient::ONE;
-        let over = |x: Gradient<N>, y: Gradient<N>| x * y.inverse();
-        let dt = number(dt);
+        let one = T::ONE;
+        let over = |x: T, y: T| x * y.inverse();
+        let dt = T::from(dt);
         let (turn, dt_m2) = (dt * self.n0, dt * m2);
         let a = dt_m2 * self.drag[0] + mean.a;
         let e = (dt_m2 * self.drag[1] + mean.e).at_most(MAX_ECCENTRICITY).at_least(0.0);
@@ -145,7 +144,7 @@ impl<const N: usize> Model<N> {
         let e1 = c2g * self.e_long[0] + sg * self.e_long[1] + s3g * self.e_long[2];
         let mut i1 = sg * self.i_long[1] + s3g * self.i_long[2];
         // infinite or undefined for equatorial orbits, where the term is left out
-        if self.i_long[0].v.is_finite() { i1 = i1 + c2g * self.i_long[0]; }
+        if self.i_long[0].value().is_finite() { i1 = i1 + c2g * self.i_long[0]; }
         let l1 = (s2g * self.e_long[0] - cg * self.l_cos - c3g * self.e_long[2]) * n;
         let [h1, z1] = [self.h_long, self.z_long].map(|[a, b, c]| s2g * a + cg * b + c3g * c);
 
@@ -185,18 +184,17 @@ impl<const N: usize> Model<N> {
 }
 
 /// Phipps' bounded replacement for 1 / (1 - 5 cos^2 i).
-fn inverse_critical<const N: usize>(ci: Gradient<N>) -> Gradient<N> {
+fn inverse_critical<T: Varying>(ci: T) -> T {
     const BETA: f64 = 100.0 / 2048.0;
     let x = (ci.square() * -5.0).plus(1.0);
     let x2 = x.square();
-    let (mut sum, mut factorial, mut sign) = (Gradient::ZERO, 1.0, 1.0);
+    let (mut sum, mut factorial, mut sign) = (T::ZERO, 1.0, 1.0);
     for i in 0..=12 {
-        factorial *= (i + 1) as f64;
-        let power = if i == 0 { Gradient::ONE } else { let p = powi(x2.v, i - 1); Gradient::compose(x2, p * x2.v, i as f64 * p) };
-        sum = sum + power * powi(BETA, i) * sign / factorial;
+        factorial *= f64::from(i + 1);
+        sum = sum + x2.powi(i) * powi(BETA, i.into()) * sign / factorial;
         sign = -sign;
     }
     let xb = x2 * BETA;
-    let product = (0..=10).fold(Gradient::ONE, |p, i| { let y = xb * -((1 << i) as f64); let e = exp(y.v); p * Gradient::compose(y, e, e).plus(1.0) });
+    let product = (0..=10).fold(T::ONE, |p, i| { let y = xb * -f64::from(1 << i); p * y.exp().plus(1.0) });
     x * BETA * sum * product
 }

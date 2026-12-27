@@ -1,5 +1,6 @@
 //! Integer numbers of cycles in carrier phases, from their estimates as real numbers and the covariance of those: Orekit's `LambdaMethod`,
-//! `ModifiedLambdaMethod`, `IntegerBootstrapping`, and `AmbiguitySolver` with the ratio test.
+//! `ModifiedLambdaMethod`, `IntegerBootstrapping`, and `AmbiguitySolver` with the ratio test. An ambiguity can be a number, or a parameter with a name that
+//! says from which emitter to which receiver at which wavelength it is.
 //!
 //! As in Orekit, of several candidates at the same distance only one is given (F101), the LAMBDA method can miss the second best candidate
 //! (F102), and the probabilities of bootstrapping are those of the inverse covariance (F103). A covariance that is not positive definite is
@@ -7,6 +8,7 @@
 use crate::math::fast::{pow, powi, rint};
 use crate::math::matrix::{decompose, identity, least_squares, solve as solve_linear};
 use crate::math::special::erf;
+use crate::parameters::{Driver, Drivers, Error};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -105,6 +107,72 @@ impl Ambiguities {
         })
     }
 }
+
+/// The same for ambiguities that are parameters: each is one of some [`Drivers`].
+#[derive(Clone, Debug, Default)]
+pub struct Cache { all: Ambiguities, ids: Vec<usize> }
+
+impl Cache {
+    /// The parameter for a signal, by its number among `all`, where it is added with a value of 0 if it is new.
+    pub fn parameter(&mut self, all: &mut Drivers, emitter: &str, receiver: &str, wavelength: f64) -> usize {
+        let place = self.all.place(emitter, receiver, wavelength);
+        if place == self.ids.len() { self.ids.push(all.insert(Driver::of(&self.all.all[place].name(), 0.0, SCALE, Driver::FREE))); }
+        self.ids[place]
+    }
+}
+
+/// Those of the `ambiguities` that are to be found and not fixed at an integer already.
+pub fn free(all: &Drivers, ambiguities: &[usize]) -> Vec<usize> {
+    let is_free = |d: &Driver| {
+        let (near, [least, most]) = (rint(d.value()), d.limits());
+        (near - least).abs().max((most - near).abs()) > 1e-15
+    };
+    ambiguities.iter().copied().filter(|&id| all[id].selected && is_free(&all[id])).collect()
+}
+
+/// Why the [`Solver`] cannot fix ambiguities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unfixed {
+    /// The parameter with this name was not estimated.
+    Unknown(String),
+    /// Some of the ambiguities are not free, or something else than orbits and ambiguities was estimated, with which Orekit fails (F105 in docs/UPSTREAM-FINDINGS.md). See [`fix_by`] and [`corrections`] for these.
+    Others,
+    Failed(Failure),
+    /// An integer is beyond the limits of its parameter.
+    Limit(Error),
+}
+
+/// How to fix ambiguities that are parameters after an orbit determination, as Orekit's `AmbiguitySolver` does it: the best of two candidates counts if its squared distance is at most `ratio` times that of the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Solver { pub method: Method, pub ratio: f64 }
+
+impl Solver {
+    /// Fixes all of the `ambiguities` at integers, to which both limits and the value of each are set, and gives them, or nothing if the integers are not sure. `estimated` are the parameters of the measurements in their order in the
+    /// `covariance`, where they come after `first` others. Parameters that it refuses stay as they are, except for those before one with a [`Unfixed::Limit`].
+    pub fn fix(&self, all: &mut Drivers, ambiguities: &[usize], estimated: &[usize], first: usize, covariance: &[Vec<f64>]) -> Result<Vec<usize>, Unfixed> {
+        let place = |id: usize| estimated.iter().position(|&e| all[e].name == all[id].name).ok_or_else(|| Unfixed::Unknown(all[id].name.clone()));
+        let places = free(all, ambiguities).into_iter().map(place).collect::<Result<Vec<_>, _>>()?;
+        if places.len() < ambiguities.len() { return Err(Unfixed::Others); }
+        let values: Vec<f64> = ambiguities.iter().map(|&id| all[id].value()).collect();
+        let entry = |i: usize, j: usize| covariance.get(first + places[i]).and_then(|row| row.get(first + places[j])).copied().unwrap_or(f64::NAN);
+        let Some(integers) = fix(self.method, self.ratio, &values, entry).map_err(Unfixed::Failed)? else { return Ok(Vec::new()) };
+        if places.len() != estimated.len() || covariance.len() != first + estimated.len() { return Err(Unfixed::Others); }
+        for (&place, &integer) in places.iter().zip(&integers) {
+            all.set_least(estimated[place], integer as f64).map_err(Unfixed::Limit)?;
+            all.set_most(estimated[place], integer as f64).map_err(Unfixed::Limit)?;
+        }
+        Ok(places.into_iter().map(|p| estimated[p]).collect())
+    }
+}
+
+/// Lets an ambiguity have any value again.
+pub fn unfix(all: &mut Drivers, ambiguity: usize) {
+    // there is always room for these
+    let _ = all.set_least(ambiguity, f64::NEG_INFINITY).and_then(|()| all.set_most(ambiguity, f64::INFINITY));
+}
+
+/// Size of a small change of an ambiguity (cycles).
+const SCALE: f64 = 67_108_864.0;
 
 /// Base frequency of navigation satellites (Hz).
 const F0: f64 = 1.023e7;
@@ -457,6 +525,31 @@ mod tests {
         }
         assert_eq!(fix(Method::Lambda, 0.5, &ESTIMATES, |i, j| COVARIANCE[i][j]), Ok(None));
         assert_eq!(fix(Method::Lambda, 0.8, &ESTIMATES, |i, j| COVARIANCE[i][j]), Ok(Some(vec![5, 3, 4])));
+    }
+
+    #[test]
+    fn parameters_are_fixed() {
+        let (mut all, mut cache) = (Drivers::new(), Cache::default());
+        let ids: Vec<usize> = ["G01", "G02", "G03", "G02"].iter().map(|s| cache.parameter(&mut all, s, "station", 0.19)).collect();
+        assert_eq!(ids[1], ids[3]);
+        assert_eq!(all[ids[0]].name, "ambiguity-G01-station-154.24");
+        let ids = &ids[..3];
+        for (&id, value) in ids.iter().zip(ESTIMATES) { all.set(id, value); all.select(id, true); }
+        // after two others, and in another order
+        let order = [2, 0, 1];
+        let estimated = order.map(|k| ids[k]);
+        let covariance: Vec<Vec<f64>> = (0..5).map(|i| (0..5).map(|j| if i < 2 || j < 2 { f64::NAN } else { COVARIANCE[order[i - 2]][order[j - 2]] }).collect()).collect();
+        let values = |all: &Drivers| ids.iter().map(|&id| all[id].value()).collect::<Vec<f64>>();
+        let solver = |ratio| Solver { method: Method::Lambda, ratio };
+        assert_eq!(solver(0.5).fix(&mut all, ids, &estimated, 2, &covariance), Ok(vec![]));
+        assert_eq!(values(&all), ESTIMATES);
+        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated[..2], 2, &covariance), Err(Unfixed::Unknown("ambiguity-G02-station-154.24".into())));
+        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated, 2, &covariance).map(|f| f.len()), Ok(3));
+        assert_eq!(values(&all), [5.0, 3.0, 4.0]);
+        assert!(free(&all, ids).is_empty());
+        assert_eq!(solver(0.8).fix(&mut all, ids, &estimated, 2, &covariance), Err(Unfixed::Others));
+        unfix(&mut all, ids[1]);
+        assert_eq!(free(&all, ids), [ids[1]]);
     }
 
     #[test]

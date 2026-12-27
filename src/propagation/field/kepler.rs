@@ -26,7 +26,7 @@ impl<T: Scalar> Formula<T> for Kepler<T> {
     const ASKS_FORMER: bool = true;
     fn path(&self, _: &FieldTree<'_, T>, at: &FieldEpoch<T>) -> Result<FieldPath<T>, Error> {
         let (FieldPath::Orbit(orbit, frame), _) = self.spans.at(at) else { return Err(Error::Path) };
-        // as in Orekit the derivatives of the date of the orbit are left out here, and are there twice in the date of the result (finding NEW-3)
+        // as in Orekit the derivatives of the date of the orbit are left out here, and are there twice in the date of the result (finding F414)
         let epoch = orbit.at.date;
         let moved = orbit.shifted_exact(at.date.since_exact(epoch)).and_then(|orbit| orbit.shifted_by(at.since_epoch(epoch).addendum()));
         Ok(FieldPath::Orbit(moved.ok_or(Error::Orbit)?, *frame))

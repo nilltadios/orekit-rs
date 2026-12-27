@@ -41,7 +41,7 @@ pub enum Measure<'d, T: Scalar> {
 
 impl<T: Scalar> Measure<'_, T> {
     /// Whether a numerical propagator shows it whole states. Orekit thinks that all others, also functions from outside, need only date, path, mass and rotation, and gives them a state
-    /// without data and without a rate of the attitude (finding NEW-8).
+    /// without data and without a rate of the attitude (finding F419).
     pub(super) fn needs_all(&self) -> bool {
         match self {
             Self::Enabled { .. } => true,

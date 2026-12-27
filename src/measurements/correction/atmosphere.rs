@@ -1,7 +1,7 @@
 //! Delays of signals between stations and the satellite.
 use super::super::partials::{number, quaternion, Orbit, G, V, WITHOUT_SHIFT};
 use super::super::passage::Case;
-use super::super::{Kind, Observer, OneWay, Satellite, C};
+use super::super::{Clock, Kind, Observer, OneWay, Satellite, C};
 use super::add;
 #[allow(unused_imports)] // for the documentation
 use super::Corrections;
@@ -16,7 +16,6 @@ use crate::math::{Convention, Rotation, Vector3};
 use crate::parameters::{Driver, Models, Shared};
 use crate::time::Epoch;
 use crate::ground::{Station, Tracking};
-use std::f64::consts::PI;
 
 /// A delay at zenith that counts from a date until that of the next one; the first one also before. The counterpart of the models in a `TimeSpanEstimatedModel`.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +28,9 @@ pub struct ZenithSpan<'a> {
 const ZENITH_DELAY: &str = "total zenith delay";
 
 impl<'a> ZenithSpan<'a> {
+    /// The one that counts at a date.
+    pub fn at(spans: &[Self], date: Epoch) -> Option<&Self> { spans.iter().rfind(|s| s.since <= date).or(spans.first()) }
+
     /// A model for all dates with its parameter, whose value is that delay (`EstimatedModel`).
     pub fn always(model: ZenithDelay<'a>) -> (ZenithDelay<'a>, Vec<Driver>) { (model, vec![Driver::of(ZENITH_DELAY, model.delay, 1.0, Driver::POSITIVE)]) }
 
@@ -56,16 +58,16 @@ pub(super) fn current(known: f64, found: Option<usize>, others: &[f64]) -> f64 {
 
 /// The delay at zenith at a date, and its number.
 fn zenith<'a>(spans: &[ZenithSpan<'a>], others: &[f64], date: Epoch) -> Option<(ZenithDelay<'a>, Option<usize>)> {
-    let s = spans.iter().rfind(|s| s.since <= date).or(spans.first())?;
+    let s = ZenithSpan::at(spans, date)?;
     Some((ZenithDelay { delay: current(s.model.delay, s.found, others), ..s.model }, s.found))
 }
 
-/// Derivatives with respect to numbers that are to be found.
-pub type ByNumber = Vec<(usize, f64)>;
+/// Derivatives of both values of a measurement with respect to numbers that are to be found.
+pub type ByNumber = Vec<(usize, [f64; 2])>;
 
 pub(super) fn collect(all: &mut ByNumber, number: Option<usize>, change: f64) {
     let Some(number) = number else { return };
-    if let Some(one) = all.iter_mut().find(|one| one.0 == number) { one.1 += change; } else { all.push((number, 0.0 + change)); }
+    if let Some(one) = all.iter_mut().find(|one| one.0 == number) { one.1[0] += change; } else { all.push((number, [0.0 + change, 0.0])); }
 }
 
 /// How a measurement changes with the state, and with at most two numbers.
@@ -220,13 +222,17 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
         value += sign * slope.v;
         // both at once for this kind
         if let Kind::TurnAroundRange { .. } = kind { whole = if first == 6 { slope } else { whole + slope }; } else { add(&mut rows[0], sign, slope); }
-        // Orekit does not look for the place of the sender here
-        if let Kind::OneWay(_) = kind { continue; }
+        // Orekit does not look for the place of the sender here, and of its clock only at the bias, for which there must be just one parameter with such a name
+        if let Kind::OneWay(_) = kind {
+            if let Clock::Model(model, _) = station.clock { collect(numbers, model.bias?.found, 0.0 * slope.v); }
+            continue;
+        }
         let Vector3 { x, y, z } = station.offset;
         constant(&mut rows[0], 3 + first, chosen >> (first - 3), slope.v);
+        for number in station.clock.variables() { collect(numbers, Some(number), 0.0 * slope.v); }
         for k in 0..3 {
             if chosen >> (first + k) & 1 == 0 { continue; }
-            let moved = |at: f64| { let mut o = [x, y, z]; o[k] = at; station.with_offset(Vector3::new(o[0], o[1], o[2])) };
+            let moved = |at: f64| { let mut o = [x, y, z]; o[k] = within(at, station.limits.offset[k]); station.with_offset(Vector3::new(o[0], o[1], o[2])) };
             rows[0].d[6 + first + k] += sign * difference([x, y, z][k], 10.0, |at| Path { medium, earth, observer: &moved(at) }.change(kind, &satellite))?;
         }
         if station.moves.is_none() { continue; }
@@ -234,8 +240,7 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
         let (shift, first) = (station.shift.values(), WITHOUT_SHIFT + first - 6);
         for k in 0..EarthShift::COUNT {
             if chosen >> (first + k) & 1 == 0 { continue; }
-            // the angles have limits
-            let moved = |at: f64| { let mut s = shift; s[k] = if k % 2 == 0 { at.clamp(-PI, PI) } else { at }; station.on_shifted_earth(station.shift.with_values(s)) };
+            let moved = |at: f64| { let mut s = shift; s[k] = within(at, station.limits.shift[k]); station.on_shifted_earth(station.shift.with_values(s)) };
             rows[0].d[6 + first + k] += sign * difference(shift[k], 10.0 * EarthShift::SCALE, |at| Path { medium, earth, observer: &moved(at) }.change(kind, &satellite))?;
         }
     }
@@ -247,6 +252,9 @@ pub(super) fn derivatives<const N: usize>(case: &Case, medium: Medium, chosen: u
 pub(super) fn constant<const N: usize>(row: &mut Gradient<N>, first: usize, chosen: u32, delay: f64) {
     for k in 0..3 { if chosen >> k & 1 != 0 { row.d[first + k] += 0.0 * delay; } }
 }
+
+/// The nearest value that a parameter can have.
+fn within(x: f64, [least, most]: [f64; 2]) -> f64 { x.min(most).max(least) }
 
 /// Slope of a function at `x` from its values there and a `step` before and after, as by Hipparchus.
 fn difference(x: f64, step: f64, f: impl Fn(f64) -> Option<f64>) -> Option<f64> {

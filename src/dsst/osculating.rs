@@ -31,9 +31,9 @@ impl Orbit {
     fn longitude(&self, kind: Anomaly) -> f64 { Equinoctial::convert(self.0.kind, self.0.longitude, self.0.ex, self.0.ey, kind) }
 
     /// As a mean orbit comes back from Orekit's search for it: in the variables of the osculating one, which rounds it if these are position and velocity.
-    pub fn through(self, variables: Variables, mu: f64) -> Option<Self> {
+    pub fn through(self, variables: Variables, mu: f64) -> Option<crate::orbits::Orbit> {
         let Equinoctial { a, ex, ey, hx, hy, longitude, kind } = self.0;
-        Self::of(&crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu)?.convert(variables)?)
+        crate::orbits::Orbit::new(Variables::Equinoctial(kind), [a, ex, ey, hx, hy, longitude], mu)?.convert(variables)
     }
 
     /// With the mean longitude.
@@ -97,14 +97,17 @@ pub struct ShortPeriods<'a> { turning: Turning<'a>, dates: Vec<Epoch>,
 
 impl<'a> Averaged<'a> {
     /// The terms near some dates in order of time or against it, given with orbits and masses. Of two at the same date, as in a very short step, the later one counts.
-    pub(super) fn short_periods(&mut self, points: &[(Epoch, Orbit, f64)]) -> ShortPeriods<'a> {
+    pub(super) fn short_periods(&mut self, points: &[(Epoch, Orbit, f64)]) -> ShortPeriods<'a> { self.short_periods_of(points, Auxiliary::of) }
+
+    /// The same with other quantities for the elements.
+    pub(super) fn short_periods_of(&mut self, points: &[(Epoch, Orbit, f64)], quantities: impl Fn(&State) -> Auxiliary) -> ShortPeriods<'a> {
         let mut points = points.to_vec();
         points.sort_by_key(|p| p.0);
         let mut terms: Vec<(Angle, Vec<Vec<Elements>>)> = Vec::new();
         let mut dates: Vec<Epoch> = Vec::with_capacity(points.len());
         for (date, orbit, mass) in &points {
             let state = orbit.state(*mass);
-            let x = Auxiliary::of(&state);
+            let x = quantities(&state);
             let here = self.terms(&Place { x: &x, longitude: state[5], date: *date, mass: *mass, parameters: &[] }, orbit.longitude(Anomaly::True));
             if dates.last() == Some(date) { for (_, all) in &mut terms { all.pop(); } } else { dates.push(*date); }
             if terms.is_empty() { terms = here.into_iter().map(|(angle, t)| (angle, vec![t])).collect(); }
@@ -172,6 +175,21 @@ impl<'a> Averaged<'a> {
         }
         Some(all)
     }
+
+    /// Osculating equinoctial elements with the mean longitude argument for mean ones with the true longitude argument, by the zonal terms alone. `None` if one of the two is not an ellipse.
+    pub(crate) fn osculating_by_zonal<T: Term + smooth::Settling>(&mut self, date: Epoch, [a, ex, ey, hx, hy, true_]: [T; 6]) -> Option<[T; 6]> {
+        let to = |kind| smooth::argument(Origin::Longitude, Anomaly::True, true_, ex, ey, kind);
+        let longitudes = [to(Anomaly::Mean)?, to(Anomaly::Eccentric)?, true_];
+        let mut all = [a, ex, ey, hx, hy, longitudes[0]];
+        let [a, k, h, q, p, l] = all.map(T::value);
+        if !self.restart(date, &[a, k, h, q, p, l, 0.0], true) { return None; }
+        let x = Auxiliary { e: (ex.square() + ey.square()).sqrt(), ..Auxiliary::new(all) };
+        let zonal = self.zonal.as_mut()?;
+        let terms = zonal.short_period(date, &x, <T as crate::math::gradient::Real>::constant(self.central.unwrap_or(zonal.field.mu)), Vector3::PLUS_K);
+        let sum = Angle::True(2).total(longitudes, || T::ZERO, terms.len(), |i| terms[i]);
+        for (x, d) in all.iter_mut().zip(sum) { *x = *x + d; }
+        (all[1].value() * all[1].value() + all[2].value() * all[2].value() < 1.0).then_some(all)
+    }
 }
 
 type Changing<'a> = Box<dyn Fn(Epoch, &State) -> Partials + 'a>;
@@ -203,16 +221,63 @@ impl ShortPeriods<'_> {
     }
 }
 
+/// The terms of all steps of a propagation.
+pub(crate) struct Slots<'a> { forward: bool, first: ShortPeriods<'a>, steps: Vec<(Epoch, ShortPeriods<'a>)> }
+
+impl<'a> Slots<'a> {
+    pub(super) fn new(first: ShortPeriods<'a>, forward: bool) -> Self { Self { forward, first, steps: Vec::new() } }
+
+    /// Osculating elements for mean ones.
+    pub fn add_to(&self, date: Epoch, mean: &State) -> State {
+        let begun = self.steps.partition_point(|s| if self.forward { s.0 <= date } else { s.0 > date });
+        begun.checked_sub(1).map_or(&self.first, |i| &self.steps[i].1).add_to(date, &Orbit::mean(mean), mean[6])
+    }
+}
+
 /// The terms in use on the way. Orekit chooses them by the date, so that a state where a step backwards begins belongs to the step before.
 pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, from: Epoch, forward: bool,
+    /// Whether there was a step.
+    begun: bool,
+    /// Whether the latest step went against the direction, as the last one can that has only a rounding error to make up for.
+    turned: bool,
     /// All of them, if they stay as they are from now on.
-    kept: Option<Box<[ShortPeriods<'a>; 2]>> }
+    kept: Option<Box<[ShortPeriods<'a>; 2]>>,
+    /// The pairs of the terms by the Earth's gravity since the latest change of the orbit.
+    angles: Option<Vec<(i32, i32)>>,
+    /// Those of all steps, with the dates where these begin, if they are wanted later.
+    pub all: Option<Slots<'a>> }
 
 impl<'a> Terms<'a> {
-    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, kept: None } }
+    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, turned: false, kept: None, angles: None, all: None } }
 
-    /// Those of a step that begins at a date.
-    pub fn put(&mut self, from: Epoch, terms: ShortPeriods<'a>) { if self.kept.is_none() { (self.from, self.before) = (from, std::mem::replace(&mut self.now, terms)); } }
+    /// Those of a step from a date to another one.
+    pub fn put(&mut self, [from, to]: [Epoch; 2], terms: ShortPeriods<'a>) {
+        if self.kept.is_some() { return; }
+        if from == to { return self.put_for_good(terms); }
+        self.begun = true;
+        self.turned = (from < to) != self.forward;
+        if self.turned {
+            // Orekit gives those of such a step to all dates of the step before, and those of that step to the dates after both
+            if let Some(all) = &mut self.all {
+                let last = std::mem::replace(all.steps.last_mut().map_or(&mut all.first, |s| &mut s.1), terms.clone());
+                all.steps.push((from, last));
+            }
+            (self.from, self.before) = (from, terms);
+            return;
+        }
+        if let Some(all) = &mut self.all { all.steps.push((from, terms.clone())); }
+        let last = std::mem::replace(&mut self.now, terms);
+        // after an event right where a step begins, those of that step are gone
+        if from != self.from { (self.from, self.before) = (from, last); }
+    }
+
+    /// Those of a step without length in dates. Orekit takes them for terms that hold always, and puts them where its first ones were: before all dates where a step began.
+    fn put_for_good(&mut self, terms: ShortPeriods<'a>) {
+        if let Some(all) = &mut self.all {
+            *all.steps.last_mut().filter(|_| !self.forward).map_or(&mut all.first, |s| &mut s.1) = terms.clone();
+        }
+        if !self.forward { self.now = terms; } else if !self.begun { (self.now, self.before) = (terms.clone(), terms); }
+    }
 
     /// Keeps them for all steps to come. In Orekit the terms by the Earth's gravity still follow the resonances of the new orbit: pairs that are resonant now are left out, and
     /// false says that there are no coefficients for one that no longer is.
@@ -221,12 +286,21 @@ impl<'a> Terms<'a> {
         let Some(t) = tesseral else { return true };
         let angles = t.angles();
         let [Some(now), Some(before)] = [&all[0], &all[1]].map(|terms| terms.only(&angles)) else { return false };
-        (self.now, self.before) = (now, before);
+        (self.now, self.before, self.angles) = (now, before, Some(angles));
         true
     }
 
+    /// Those of all steps after the propagation. In Orekit a change of the orbit takes the pairs that are resonant from then on out of the steps before it too.
+    pub fn collected(&mut self) -> Option<Slots<'a>> {
+        let mut all = self.all.take()?;
+        if let Some(angles) = &self.angles {
+            for terms in all.steps.iter_mut().map(|s| &mut s.1).chain([&mut all.first]) { *terms = terms.only(angles)?; }
+        }
+        Some(all)
+    }
+
     /// Osculating elements for mean ones.
-    pub fn add_to(&self, date: Epoch, mean: &State) -> State { if self.forward || date < self.from { &self.now } else { &self.before }.add_to(date, &Orbit::mean(mean), mean[6]) }
+    pub fn add_to(&self, date: Epoch, mean: &State) -> State { if if self.forward { !self.turned || date >= self.from } else { date < self.from } { &self.now } else { &self.before }.add_to(date, &Orbit::mean(mean), mean[6]) }
 }
 
 impl<'a> ShortPeriods<'a> {

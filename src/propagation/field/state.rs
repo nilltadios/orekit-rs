@@ -159,7 +159,7 @@ impl<T: Scalar> Dated<T> for FieldState<T> { fn at(&self) -> FieldEpoch<T> { sel
 
 impl<T: Scalar> FieldState<T> {
     /// A state of constant mass without further data. Path and attitude must be at the same date and in the same frame; a state that is put together from its fields is
-    /// not checked, as with some constructors of Orekit (finding NEW-1).
+    /// not checked, as with some constructors of Orekit (finding F412).
     pub fn new(tree: &Tree, path: FieldPath<T>, attitude: FieldAttitude<T>, mass: T) -> Result<Self, Error> {
         Self { path, attitude, mass, mass_rate: T::ZERO, extra: Named::default(), rates: Named::default() }.checked(tree)
     }
@@ -181,7 +181,7 @@ impl<T: Scalar> FieldState<T> {
         })
     }
 
-    /// The values alone, if path and attitude match. As in Orekit the mass does not change any more (finding NEW-2).
+    /// The values alone, if path and attitude match. As in Orekit the mass does not change any more (finding F413).
     pub fn plain(&self, tree: &Tree) -> Result<PlainState, Error> {
         let (date, path) = match &self.path {
             FieldPath::Orbit(orbit, _) => { let (date, orbit) = orbit.plain().ok_or(Error::Orbit)?; (date, PlainPath::Orbit(orbit)) }

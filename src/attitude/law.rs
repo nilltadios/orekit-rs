@@ -49,6 +49,8 @@ pub(crate) trait Around {
     /// From GCRF to the Earth-fixed frame.
     fn earth(&mut self) -> Spin;
     fn body(&mut self, body: Body) -> Option<State>;
+    /// The attitude by a law that looks at the Earth, for a satellite in another frame than GCRF; `None` if it is in GCRF.
+    fn elsewhere(&mut self, _law: &Law, _date: Epoch) -> Option<Option<Motion>> { None }
 }
 
 impl Law {
@@ -63,12 +65,14 @@ impl Law {
 
     /// The attitude as Orekit computes it with its rate; `None` where Orekit has none.
     pub(crate) fn motion(&self, date: Epoch, around: &mut dyn Around) -> Option<Motion> {
+        if let Self::Towards(..) | Self::Aligned { .. } = self && let Some(seen) = around.elsewhere(self, date) { return seen; }
         Some(match self {
             Self::Fixed(q) => Motion::still(*q),
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
-                let s = along(*axes, around)?;
-                let axes = axes.motion(s.position, s.velocity, s.acceleration);
+                let mut axes = turning(*axes, along(*axes, around)?)?;
+                // Orekit puts the turn together with others, so nothing stays zero without a rotation
+                if axes.rotation.q0.is_nan() { axes.rate = Vector3::new(f64::NAN, f64::NAN, f64::NAN); axes.acceleration = axes.rate; }
                 Motion { rotation: offset.compose(axes.rotation, Convention::VectorOperator), rate: offset.apply(axes.rate), acceleration: offset.apply(axes.acceleration) }
             }
             Self::Spinning { base, start, axis, rate } => spinning(base.motion(date, around)?, *axis, *rate, date.since(*start)),
@@ -84,13 +88,14 @@ impl Law {
             Self::Celestial { body, sky, pointing, phasing } => celestial(around.satellite()?, around.body(*body)?, *sky, *pointing, *phasing),
             Self::Aligned { ellipsoid, axes, directions } => {
                 let sun = sun_for(directions, around)?;
-                aligned(around.satellite()?, sun, ellipsoid, around.earth(), *axes, *directions)
+                let satellite = around.satellite()?;
+                // two directions along one line give no attitude
+                Some(aligned(satellite, sun, ellipsoid, around.earth(), *axes, *directions)).filter(|m| !m.rotation.q0.is_nan() || satellite.velocity.x.is_nan())?
             }
             Self::Table(table, axes) => {
                 let offset = table.at(date)?;
                 let Some(axes) = axes else { return Some(offset) };
-                let s = along(*axes, around)?;
-                offset.after(axes.motion(s.position, s.velocity, s.acceleration))
+                offset.after(turning(*axes, along(*axes, around)?)?)
             }
             Self::Joined(laws) => return joined(laws, date)?.motion(date, around),
             Self::Free(body) => body.at(date),
@@ -100,6 +105,7 @@ impl Law {
     /// The rotation as Orekit computes it alone, which it does for forces and most events. Yaw compensation and steering are then left out (F320 in
     /// docs/UPSTREAM-FINDINGS.md), and most other laws round it in another way.
     pub(crate) fn rotation(&self, date: Epoch, around: &mut dyn Around) -> Option<Rotation> {
+        if let Self::Towards(..) | Self::Aligned { .. } = self && let Some(seen) = around.elsewhere(self, date) { return seen.map(|m| m.rotation); }
         Some(match self {
             Self::Local(axes, offset) => { let s = along(*axes, around)?; Attitude::Local(*axes, *offset).rotation(s.position, s.velocity, || Rotation::IDENTITY) }
             Self::Spinning { base, start, axis, rate } => {
@@ -122,6 +128,12 @@ impl Law {
 
 /// The satellite, if it has these axes: Orekit fails for one that has not, as straight up.
 fn along(axes: Lof, around: &mut dyn Around) -> Option<State> { around.satellite().filter(|s| axes.is_defined(s.position, s.velocity)) }
+
+/// The motion of the axes. Right above a pole Orekit fails for a satellite that moves on, with axes that point to the East.
+fn turning(axes: Lof, s: State) -> Option<Motion> {
+    let motion = axes.motion(s.position, s.velocity, s.acceleration);
+    (!motion.rotation.q0.is_nan() || s.position.x.is_nan() || s.velocity.x.is_nan()).then_some(motion)
+}
 
 fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }
 

@@ -82,7 +82,7 @@ impl Interpolator {
         };
         let attitude = match &self.attitude { Some(part) => attitude(tree, near, at, part)?, None => FieldAttitude::aligned(tree, self.frame, at, self.frame)? };
         let state = FieldState { path, attitude, mass, mass_rate: T::ZERO, extra, rates };
-        // Orekit does not check this with an orbit, see finding NEW-1
+        // Orekit does not check this with an orbit, see finding F412
         if state.orbit().is_some() { Ok(state) } else { state.checked(tree.plain()) }
     }
 

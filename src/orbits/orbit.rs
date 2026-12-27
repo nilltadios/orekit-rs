@@ -54,7 +54,7 @@ pub(super) fn is_forced(p: Vector3, a: Vector3, mu: f64) -> bool {
 }
 
 /// Whether the satellite moves straight up or down or stands still, for which Orekit has no elements.
-fn is_fall(p: Vector3, v: Vector3) -> bool { p.cross(v).norm_sq() == 0.0 }
+pub(crate) fn is_fall(p: Vector3, v: Vector3) -> bool { p.cross(v).norm_sq() == 0.0 }
 
 impl Variables {
     /// The kind of angle; elements only.
@@ -140,6 +140,8 @@ impl Orbit {
     /// The orbit through a position and velocity with an acceleration, which if zero stands for the attraction of the
     /// central body. The kind of angle is the one Orekit then uses, whatever `variables` says.
     pub fn from_motion(variables: Variables, p: Vector3, v: Vector3, a: Vector3, mu: f64) -> Option<Self> {
+        // Orekit cannot find a direction from the center itself
+        if p == Vector3::ZERO && !(a.scale(p.norm_sq()).norm() < mu * 1e-9) { return None; }
         let forced = is_forced(p, a, mu);
         Self::through(variables, p, v, if a.norm_sq() == 0.0 { central(p, mu) } else { a }, forced, mu)
     }
@@ -206,7 +208,7 @@ impl Orbit {
         Some((x, turn(self.variables, self.values[0] < 0.0, [dual(1), dual(1), dual(2)], dual(5), kind)?.d))
     }
 
-    fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
+    pub(crate) fn angle_alone(&self, kind: Anomaly) -> Option<f64> {
         let x = with_elements!(self.variables, self.values, k => k.angle(kind), return None);
         (!x.is_nan() || self.variables.angle() == Some(kind) || self.converges()).then_some(x)
     }

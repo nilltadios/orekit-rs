@@ -50,7 +50,7 @@ const NEAR: [f64; 2] = [1.0e-6, 1.0e-9];
 
 impl<T: Scalar> FieldBroadcast<T> {
     /// Earth-fixed position, velocity and acceleration so many seconds after the reference date. As in Orekit only the Keplerian elements count with their derivatives here, all others by their
-    /// values (finding NEW-16).
+    /// values (finding F427).
     fn place(&self, after: T) -> FieldPlace<T> {
         type Second<T> = Derivative2<<T as Scalar>::Part>;
         let plus = |x: Second<T>, c: T::Part| Derivative2 { v: x.v + c, ..x };

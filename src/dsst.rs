@@ -5,6 +5,7 @@ mod course;
 pub(crate) mod field;
 mod follow;
 mod hansen;
+mod observed;
 pub(crate) mod osculating;
 mod push;
 mod quadrature;
@@ -18,7 +19,8 @@ pub use field::Harmonics;
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
-pub(crate) use osculating::{mean_orbit, Orbit};
+pub(crate) use observed::{made, travel, Way};
+pub(crate) use osculating::{mean_orbit, Orbit, Slots};
 use tesseral::Tesseral;
 use third_body::ThirdBody;
 use zonal::Zonal;
@@ -41,7 +43,7 @@ pub use course::{Equations, Watched};
 use osculating::{ChangingTerms, Terms};
 use push::{parameter, Pushed};
 use surface::{Place, Surface};
-use term::Term;
+pub(crate) use term::Term;
 
 /// Mean equinoctial elements: semi-major axis (m), eccentricity vector (k along ex, h along ey), inclination vector (q along hx, p along
 /// hy) and mean longitude argument (rad), in this order.
@@ -132,8 +134,9 @@ impl<'a> Averaged<'a> {
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
     fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
 
-    fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool {
-        let x = Auxiliary::of(first);
+    fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool { self.restart_from(date, Auxiliary::of(first), short) }
+
+    fn restart_from(&mut self, date: Epoch, x: Auxiliary, short: bool) -> bool {
         let (Forces { zonal, tesseral, .. }, central) = (self.forces, self.central);
         if !x.is_elliptic() || self.forces.seen.is_some_and(|seen| !seen.has_orbits()) { return false; }
         // there is no direction to the Sun around itself, where Orekit throws
@@ -267,6 +270,8 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     }
     /// The quadrature depends on where a force acts for the first time.
     fn every_point(&self) -> bool { self.averaged.surface.iter().any(Surface::undecided) }
+    /// Close to a parabola, some point of the step may not be on an ellipse.
+    fn doubts(&mut self, y: &[f64; N]) -> bool { y[1] * y[1] + y[2] * y[2] >= 0.9 }
     fn stepped(&mut self, step: &mut Step<N>) {
         if self.short.is_none() { return; }
         let points = three_points(step, self);
@@ -289,7 +294,7 @@ impl Motion<'_, '_> {
         let Some(short) = &self.short else { return };
         let points = points.map(|(t, y)| (self.start.shifted(t), Orbit::mean(&y), y[6]));
         let terms = self.averaged.short_periods(&points);
-        short.borrow_mut().put(points[0].0, terms);
+        short.borrow_mut().put([points[0].0, points[2].0], terms);
     }
 }
 
@@ -358,6 +363,7 @@ impl<'a, const N: usize, F: FnMut(&mut Seen<'_, 'a, N>) -> bool> Problem<N> for 
         slope
     }
     fn every_point(&self) -> bool { Problem::<N>::every_point(&self.motion) }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(y) }
     fn accepted(&mut self, step: &mut Step<N>) {
         let Self { motion, see, stopped, .. } = self;
         if !*stopped { *stopped = !see(&mut Seen { end: motion.start.shifted(step.t1), motion, step }); }
@@ -558,6 +564,11 @@ impl<T: Term> Auxiliary<T> {
 
 impl Auxiliary {
     fn of(state: &State) -> Self { Self::new(std::array::from_fn(|i| state[i])) }
+
+    /// The same, but with the eccentricity and the mean longitude as an orbit in other variables gives them, which are rounded in another way.
+    fn seen_in(orbit: &crate::orbits::Orbit, state: &State) -> Option<Self> {
+        Some(Self { e: orbit.shape()?[1], longitude: normalize_angle(orbit.mean_longitude()?, PI), ..Self::of(state) })
+    }
 
     /// Orekit lets a be negative, as it may become for a while in the search for mean elements.
     fn is_elliptic(&self) -> bool { self.k * self.k + self.h * self.h < 1.0 }

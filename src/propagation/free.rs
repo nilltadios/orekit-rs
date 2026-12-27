@@ -6,7 +6,7 @@ pub use seen::{Places, Seen};
 pub use shooting::{Arc, Patch, Shooting};
 
 use super::partials::{Along, EpochVariation};
-use super::{integrate, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
+use super::{integrate, laws, third_body, Failure, Forces, Motion, Outcome, Parameter, State, Steps, Tangent, Variables, Work};
 use crate::attitude::Attitude;
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion as Turn;
@@ -130,6 +130,8 @@ impl<'a> Free<'a> {
             || self.pulls.iter().any(|p| matches!(p, Pull::Inertial(_) | Pull::InertialIn(_))) || self.others.more.is_some_and(|m| !m.forces.iter().all(Force::by_position)))
     }
 
+    pub(crate) fn others(&self) -> &Forces<'a> { &self.others }
+
     /// Whether detectors can watch this motion.
     pub fn allows(&self, watching: &mut Watching<'a>) -> Result<(), &'static str> { self.others.seen.map_or(Ok(()), |seen| watching.within(seen, false)) }
 
@@ -205,7 +207,7 @@ pub(crate) fn inertial(change: &FullTransform, p: Vector3, v: Vector3) -> Vector
     rotation.apply(change.acceleration) - Vector3::combine([2.0, 1.0, 1.0], [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)])
 }
 
-fn inertial_partials(change: &FullTransform, p: Vector3, v: Vector3) -> Triple<Gradient<7>> {
+pub(crate) fn inertial_partials(change: &FullTransform, p: Vector3, v: Vector3) -> Triple<Gradient<7>> {
     let (rate, acceleration) = (Triple::from(change.turn.rate), Triple::from(change.turn.acceleration));
     let (p, v) = (Triple::variables(0, p), Triple::variables(3, v));
     let parts = [rate.cross(v), rate.cross(rate.cross(p)), acceleration.cross(p)];
@@ -284,9 +286,9 @@ pub fn propagate_free_watching_with_epoch<'a>(free: &'a Free<'a>, start: Epoch, 
 }
 
 impl<'a, 'w> Motion<'a, 'w> {
-    fn free(free: &'a Free<'a>, start: Epoch, forward: bool, state: &State, mut watching: Watched<'w, 'a>) -> Result<Self, Failure> {
+    pub(super) fn free(free: &'a Free<'a>, start: Epoch, forward: bool, state: &State, mut watching: Watched<'w, 'a>) -> Result<Self, Failure> {
         if let Some(w) = &mut watching { w.begin(f64::NAN, start, forward); }
-        let mut motion = Self::in_frame(&free.others, Variables::Cartesian, start, forward, watching, false)?;
+        let mut motion = Self::in_frame(laws(&free.others), &free.others, Variables::Cartesian, start, forward, watching, false)?;
         motion.free = Some(free);
         motion.begin(state);
         Ok(motion)

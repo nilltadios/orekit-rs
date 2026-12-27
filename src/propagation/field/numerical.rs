@@ -78,7 +78,7 @@ pub(super) struct Model<'l, T: Scalar> {
     variables: Option<Variables>,
     forces: Vec<Arc<dyn Force<T> + 'l>>,
     equations: Vec<Arc<dyn Equations<T> + 'l>>,
-    /// Attraction of the central body (m³/s²); that of the first orbit if it is NaN. Orekit keeps no derivative of it while the central body attracts (finding NEW-6).
+    /// Attraction of the central body (m³/s²); that of the first orbit if it is NaN. Orekit keeps no derivative of it while the central body attracts (finding F417).
     mu: T,
     /// Whether the central body attracts.
     centered: bool,
@@ -106,7 +106,7 @@ impl<'l, T: Scalar> Model<'l, T> {
             _ => return Err(Error::Path),
         }
         y.push(state.mass);
-        // after an event Orekit has room for as many numbers as there are equations (finding NEW-7)
+        // after an event Orekit has room for as many numbers as there are equations (finding F418)
         let room = if event { self.equations.len() } else { self.count() };
         y.resize(MAIN + room, T::ZERO);
         let mut from = MAIN;
@@ -226,13 +226,13 @@ pub struct Numerical<'t, 'l, T: Scalar> {
     /// Whether to store the steps, for [`Numerical::ephemeris`].
     pub stores: bool,
     stored: Option<Stored<T>>,
-    /// The date that the times of the last integration count from, and its frame, also if it failed at once and stored nothing (finding NEW-14).
+    /// The date that the times of the last integration count from, and its frame, also if it failed at once and stored nothing (finding F425).
     origin: Option<(FieldEpoch<T>, Frame)>,
     /// Where the last propagation was to end.
     target: Option<FieldEpoch<T>>,
     /// Whether the initial state has osculating elements while mean ones are integrated.
     osculating: bool,
-    /// Whether attitudes have no rate until the next slope is computed. Orekit leaves it so where it could not make a state that needs none (finding NEW-13).
+    /// Whether attitudes have no rate until the next slope is computed. Orekit leaves it so where it could not make a state that needs none (finding F424).
     frozen: Cell<bool>,
 }
 
@@ -293,7 +293,7 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
         let (Some(Stored { steps, forward }), Some((reference, frame)), Some(target)) = (&self.stored, &self.origin, &self.target) else { return Err(Error::Steps) };
         let (Some(first), Some(last)) = (steps.first(), steps.last()) else { return Err(Error::Steps) };
         let (from, to) = (first.from.t, last.to.t);
-        // equations that were added since then have no numbers in the steps, for which Orekit takes null (finding NEW-12)
+        // equations that were added since then have no numbers in the steps, for which Orekit takes null (finding F423)
         if let Some(e) = self.model.equations.last() && steps.iter().any(|s| s.from.y.len() < MAIN + self.model.count()) { return Err(Error::Length(e.name().into())); }
         let start = reference.shifted_by(from);
         let end = if target.since(reference).value() == to.value() { *target } else { reference.shifted_by(to) };

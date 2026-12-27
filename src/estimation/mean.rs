@@ -7,7 +7,7 @@ use crate::forces::COEFFICIENT;
 use crate::frames::Earth;
 use crate::math::fast::powi;
 use crate::math::matrix::{by_transposed, dot, identity, inverse, multiply, product, Matrix6};
-use crate::measurements::Satellite;
+use crate::measurements::{Satellite, PARAMETERS};
 use crate::orbits::{Anomaly, Elements as _, Equinoctial};
 use crate::propagation::{Failure, Parameter, Steps};
 use crate::time::Epoch;
@@ -192,7 +192,7 @@ impl MeanFilter<'_> {
             let correction: Elements = std::array::from_fn(|i| point[i] * scales[i]);
             self.ellipse(std::array::from_fn(|i| nominal.elements[i] + correction[i] + nominal.terms[i] + dot(&change.terms.elements[i], &correction)))
         };
-        let measured = |orbit: Equinoctial| o.quantity.estimate(earth, &Satellite::on(orbit, o.date, mu, o.clock), o.date, o.corrections, 0).ok_or(Unfit::Measurement(self.count));
+        let measured = |orbit: Equinoctial| o.quantity.estimate(earth, &Satellite::on(orbit, o.date, mu, o.clock), o.date, o.corrections, &[None; PARAMETERS]).ok_or(Unfit::Measurement(self.count));
         let orbit = osculating(&point)?;
         let estimate = measured(orbit)?;
         // Orekit takes the derivatives where the satellite was when it sent or returned the signal (F218 in docs/UPSTREAM-FINDINGS.md)

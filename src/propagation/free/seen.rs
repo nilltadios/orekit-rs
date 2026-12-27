@@ -5,7 +5,6 @@
 use crate::attitude::{central, pointing, towards_moving, Attitude};
 use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::ccsds::Motion;
-use crate::ellipsoid::Geodetic;
 use crate::events;
 use crate::forces::{Force, Place};
 use crate::frames::{between, Chain, Frame, FullTransform, Level, Spin, StaticTransform, Transform, Tree};
@@ -270,6 +269,7 @@ impl Seen<'_> {
     /// The same for attitude laws alone, in any motion.
     pub(super) fn refuses_laws(&self, forces: &Forces) -> Option<&'static str> {
         if forces.more.is_some_and(|m| m.guidance.is_some()) { return Some("laws that follow each other are known in GCRF only"); }
+        if forces.maneuvers.is_some_and(|m| m.impulses.iter().any(|i| matches!(i.aim, crate::control::Aim::MeanSemiMajorAxis { .. }))) { return Some("sizes of impulses by mean elements are known in GCRF only"); }
         let burns = forces.maneuvers.iter().flat_map(|m| m.burns.iter().filter_map(|b| Some((b.attitude.as_ref()?, false))));
         let impulses = forces.maneuvers.iter().flat_map(|m| m.impulses.iter().filter_map(|i| Some((i.attitude.as_ref()?, i.own))));
         let more = forces.more.iter().flat_map(|m| m.forces.iter().filter_map(Force::law).chain([&m.scene.attitude])).map(|law| (law, false));
@@ -316,7 +316,7 @@ impl Seen<'_> {
                 // the position alone comes from another change of frame than that with the velocity
                 let down: StaticTransform = self.way(self.laws, self.ground, date, earth(), &[]);
                 let here = if self.frame == self.laws { p } else { change.position(p) };
-                let below = shape.position(&Geodetic { altitude: 0.0, ..shape.geodetic(down.position(here)) });
+                let below = shape.below(down.position(here));
                 self.back(pointing(down.inverse().position(below), place, v), change.rotation)
             }
             Attitude::Centre(shape) => {

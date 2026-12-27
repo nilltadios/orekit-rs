@@ -1,7 +1,11 @@
 //! Clock models. A clock is kept with and without derivatives; a number with derivatives is five doubles, the value first.
 use super::environment::fill;
-use crate::clocks::{interpolate, Clock, Offset, Samples, When};
+use super::events::Reader;
+use super::parameters::Out;
+use crate::clocks::{interpolate, Clock, Model, Offset, Samples, Term, Unusable, When};
+use crate::ellipsoid::Ellipsoid;
 use crate::math::gradient::Gradient;
+use crate::parameters::{Driver, Drivers, List};
 use crate::time::Epoch;
 use std::slice;
 
@@ -117,4 +121,103 @@ pub unsafe extern "C" fn orekit_rs_clock_values(n: usize, epochs: *const Epoch, 
         let [v, a, b, c, d] = row(offsets[i].value(&when(others[i], other_slopes[i])));
         [plain(&offsets[i]).value(&others[i].into()), v, a, b, c, d]
     });
+}
+
+/// Clock models that are read, so that others can have the same parameters.
+#[derive(Default)]
+pub(super) struct Made(Vec<Model>);
+
+impl Made {
+    /// A model: 0 a constant offset; 1 a polynomial by its reference date, if it has one, the name of the clock and the terms; 2 that of a station or satellite with a name; 3 a polynomial of parameters by their numbers;
+    /// 4 samples, by how many of them are used and what they are; 5 others one after the other, each by its start and whether there is one; 6 the sum and 7 the difference of two; 8 one of those that were read before; 9 a constant offset that is a parameter by its number.
+    pub fn read(&mut self, c: &mut Reader, all: &mut Drivers) -> Option<Result<Model, Unusable>> {
+        let made = match c.int()? {
+            0 => Ok(Model::constant(all, c.double()?)),
+            1 => { let reference = if c.flag()? { Some(c.date()?) } else { None }; Model::polynomial(all, reference, &c.text()?, &c.list(Reader::double)?) }
+            2 => Ok(Model::of_participant(all, &c.text()?)),
+            3 => Model::from_parameters(all, c.list(|c| usize::try_from(c.int()?).ok())?),
+            4 => {
+                let points = usize::try_from(c.int()?).ok()?;
+                let samples = c.list(|c| Some(Offset { at: c.date()?.into(), bias: c.double()?, rate: c.double()?, acceleration: c.double()? }))?;
+                Ok(Model::Sampled(Samples::new(samples, points)?))
+            }
+            5 => Ok(Model::Aggregated(c.list(|c| Some((c.date()?, if c.flag()? { Some(self.read(c, all)?.ok()?) } else { None })))?)),
+            kind @ 6..8 => {
+                let pair = Box::new([self.read(c, all)?.ok()?, self.read(c, all)?.ok()?]);
+                Ok(if kind == 6 { Model::Sum(pair) } else { Model::Difference(pair) })
+            }
+            8 => return Some(Ok(self.0.get(usize::try_from(c.int()?).ok()?)?.clone())),
+            9 => Ok(Model::Constant(usize::try_from(c.int()?).ok()?)),
+            _ => return None,
+        };
+        if let Ok(model) = &made { self.0.push(model.clone()); }
+        Some(made)
+    }
+}
+
+/// How many parameters of a model can be selected here.
+const SELECTED: usize = 8;
+
+/// Makes parameters and a clock model of them, then changes its parameters, and tells what they and the clock are after each change. Writes as many results to `out` as there is `room` and returns how many there are, or -1 if it makes no sense.
+/// # Safety
+/// `code` must point to `n` numbers, and `out` to `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_clock_parameters(code: *const i64, n: usize, out: *mut i64, room: usize) -> i64 {
+    let code = Reader::new(unsafe { slice::from_raw_parts(code, n) }, Ellipsoid { radius: f64::NAN, flattening: f64::NAN });
+    with_parameters(code).map_or(-1, |results| unsafe { results.give(out, room) })
+}
+
+fn with_parameters(mut c: Reader) -> Option<Out> {
+    let (mut all, mut out) = (Drivers::new(), Out::default());
+    // parameters by themselves, with their names, values and reference dates
+    for _ in 0..c.int()? {
+        let mut d = Driver::new(&c.text()?, 0.0, 1.0, Driver::FREE).ok()?.with(c.double()?);
+        d.reference_date = if c.flag()? { Some(c.date()?) } else { None };
+        all.insert(d);
+    }
+    let model = match Made::default().read(&mut c, &mut all)? {
+        Ok(model) => { out.int(0); model }
+        Err(Unusable::NoReference(name)) => { out.int(1); out.name(&name); return Some(out) }
+        Err(Unusable::Name(name, wanted)) => { out.int(2); out.name(&name); out.name(&wanted); return Some(out) }
+    };
+    let ids = model.parameters();
+    let mut list = List::default();
+    loop {
+        // then the numbers of terms and dates for which to tell something
+        for _ in 0..c.int()? {
+            let term = usize::try_from(c.int()?).ok()?;
+            out.int(model.term(&all, term).and_then(|id| ids.iter().position(|&k| k == id)).map_or(-1, |k| k as i64));
+        }
+        out.int(ids.len() as i64);
+        for &id in &ids { out.driver(&all[id]); }
+        let validity = model.validity(&all);
+        out.int(validity.is_some().into());
+        for date in validity.into_iter().flatten() { out.date(date); }
+        let mut names: Vec<&str> = Vec::new();
+        for &id in &ids { if all[id].selected && !names.contains(&all[id].name.as_str()) { names.push(&all[id].name); } }
+        if names.len() > SELECTED { return None; }
+        let clock = model.read(&all, &|d| names.iter().position(|name| *name == d.name)).clock;
+        let variable = |t: &Term| t.variable().map_or(Gradient::constant(t.value), |i| Gradient::<SELECTED>::variable(i, t.value));
+        for _ in 0..c.int()? {
+            let date = c.date()?;
+            let plain = clock.offset_by(&date.into(), &|t| t.value);
+            out.int(plain.is_some().into());
+            if let Some(o) = plain { for x in [o.bias, o.rate, o.acceleration] { out.double(x); } }
+            let changing = clock.offset_with_derivatives(&date.into(), &variable);
+            out.int(changing.is_some().into());
+            if let Some(o) = changing { for x in [o.bias, o.rate, o.acceleration] { out.double(x.v); for d in &x.d[..names.len()] { out.double(*d); } } }
+        }
+        if c.at_end() { return Some(out); }
+        let what = c.int()?;
+        let id = if what == 4 { 0 } else { *ids.get(usize::try_from(c.int()?).ok()?)? };
+        match what {
+            0 => all.set(id, c.double()?),
+            1 => all.select(id, c.flag()?),
+            2 => { let date = if c.flag()? { Some(c.date()?) } else { None }; all.set_reference_date(id, date); }
+            3 => { let validity = [c.date()?, c.date()?]; all.set_validity(id, validity); }
+            // from now on parameters with the same name have the same value
+            4 => for &id in &ids { all.add(&mut list, id).ok()?; },
+            _ => return None,
+        }
+    }
 }

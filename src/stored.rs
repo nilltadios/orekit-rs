@@ -34,6 +34,12 @@ pub trait Stored {
     fn at(&self, date: Epoch) -> Option<State>;
     /// The covariance at a date, if there are covariances.
     fn covariance(&self, _date: Epoch) -> Option<Matrix6> { None }
+    /// Whether a propagator can go to a date outside of the span, if there is a state at all.
+    fn reaches(&self, _date: Epoch) -> bool { true }
+    /// The date of the state that a question for a date gives, which is another one after a last step without length: there event functions stay as they are.
+    fn dated(&self, date: Epoch) -> Epoch { date }
+    /// Whether the initial state of a propagator with this lacks the numbers that it computes, as with Orekit's `Ephemeris` (F403).
+    fn starts_plain(&self) -> bool { true }
 }
 
 /// States at some dates and how to interpolate between them.
@@ -98,13 +104,17 @@ impl Flight {
         let (outcome, mut recording) = record(forces, variables, start, state, end, steps)?;
         let last = if end.since(start) == outcome.t { end } else { start.shifted(outcome.t) };
         let span = if outcome.t < 0.0 { (last, start) } else { (start, last) };
-        recording.ready(span.0.since(start));
+        recording.ready(span.0.since(start), outcome.t);
         Ok(Self { start, span, variables, mu: forces.mu, recording })
     }
 }
 
 impl Stored for Flight {
     fn span(&self) -> (Epoch, Epoch) { self.span }
+
+    fn reaches(&self, date: Epoch) -> bool { self.recording.reaches(date.since(self.start)) }
+    fn dated(&self, date: Epoch) -> Epoch { self.recording.held(date.since(self.start)).map_or(date, |t| self.start.shifted(t)) }
+    fn starts_plain(&self) -> bool { false }
 
     /// Dates up to a second outside are extrapolated. At the date of an impulse, the state is the one before or after it,
     /// as in Orekit.
@@ -141,6 +151,8 @@ impl Chain {
 impl Stored for Chain {
     fn span(&self) -> (Epoch, Epoch) { (self.parts[0].span().0, self.parts[self.parts.len() - 1].span().1) }
     fn at(&self, date: Epoch) -> Option<State> { self.part(date).at(date) }
+    fn reaches(&self, date: Epoch) -> bool { self.part(date).reaches(date) }
+    fn dated(&self, date: Epoch) -> Epoch { self.part(date).dated(date) }
 }
 
 /// What J2 adds over time to a small change of an orbit: the perigee and the node drift at other rates.
@@ -170,6 +182,9 @@ impl J2Effect {
         let with = effect(date.shifted(0.001), orbit.shifted(0.001)?)?.shifted(-0.001)?;
         Self::new(date, orbit, &with, before, field)
     }
+
+    pub(crate) fn date(&self) -> Epoch { self.date }
+    pub(crate) fn before(&self) -> bool { self.before }
 
     /// The orbit with the effect, on which only the central body then acts.
     pub fn apply(&self, date: Epoch, orbit: &Orbit) -> Option<Orbit> {

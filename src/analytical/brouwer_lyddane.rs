@@ -1,16 +1,40 @@
 //! Brouwer-Lyddane model: zonal terms to degree 5, any ellipse, and drag through Phipps' coefficient M2.
 //!
 //! The reference carries derivatives through this model, but position and velocity use only the values. Those still
-//! round differently from plain doubles: a quotient is a product with the inverse.
+//! round differently from plain doubles: a quotient is a product with the inverse. The rates of the elements are there for whole orbits only.
+use super::dual::Flow;
 use super::{inclination_vector, mean_elements, true_to_eccentric, Model, Rejected, Search, Zonal};
 use crate::math::fast::{acos, atan, cbrt, cos, exp, powi, sin, sin_cos, TWO_PI};
+use crate::frames::dual::Timed;
 use crate::math::lanes::Lanes;
+use crate::math::scalar::Derivative1;
 use crate::math::Vector3;
+use crate::orbits::smooth::anomaly;
 use crate::orbits::{Anomaly, Elements, Keplerian};
 use crate::time::Epoch;
 use std::f64::consts::PI;
 
 const MAX_ECCENTRICITY: f64 = 0.999999;
+
+/// Elements with or without their rates.
+trait Drifting<const W: usize>: Flow<W> {
+    fn atan2(self, x: Self) -> Self;
+    fn acos(self) -> Self;
+    /// For a mean anomaly within half a turn.
+    fn true_anomaly(e: Self, mean: Self) -> Self;
+}
+
+impl<const W: usize> Drifting<W> for Lanes<W> {
+    #[inline(always)] fn atan2(self, x: Self) -> Self { self.atan2(x) }
+    #[inline(always)] fn acos(self) -> Self { self.map(acos) }
+    #[inline(always)] fn true_anomaly(e: Self, mean: Self) -> Self { true_anomaly(e, mean) }
+}
+
+impl Drifting<1> for Derivative1<f64> {
+    fn atan2(self, x: Self) -> Self { Timed::atan2(self, x) }
+    fn acos(self) -> Self { crate::math::gradient::Real::acos(self) }
+    fn true_anomaly(e: Self, mean: Self) -> Self { anomaly(Anomaly::Mean, mean, e, Anomaly::True) }
+}
 
 /// Terms in cos 2g, sin g, cos 3g and the like, where g is the argument of perigee.
 type Harmonics = [f64; 3];
@@ -169,26 +193,33 @@ impl BrouwerLyddane {
 
     /// Osculating elements `dt` seconds after the start.
     pub fn osculating(&self, dt: f64) -> Keplerian {
-        Keplerian::new(self.elements(Lanes([dt])).map(|x| x.0[0]), Anomaly::Mean)
+        Keplerian::new(self.elements::<Lanes<1>, 1>(Lanes([dt])).map(|x| x.0[0]), Anomaly::Mean)
+    }
+
+    /// The same with the rates of the elements.
+    pub(crate) fn drifting(&self, dt: f64) -> [[f64; 6]; 2] {
+        let elements: [Derivative1<f64>; 6] = self.elements(Lanes([dt]));
+        [elements.map(|x| x.v), elements.map(|x| x.d)]
     }
 
     /// Osculating a, e, i, argument of perigee, node and mean anomaly.
     #[inline(always)]
-    fn elements<const W: usize>(&self, dt: Lanes<W>) -> [Lanes<W>; 6] {
+    fn elements<T: Drifting<W>, const W: usize>(&self, dt: Lanes<W>) -> [T; 6] {
         let Self { mean, eta: [n, n2, n3, t8], sin2, cos2, .. } = *self;
         let turn = dt * self.n0;
         let dt_m2 = dt * self.m2;
-        let ap = dt_m2 * self.drag[0] + mean.a;
-        let ep = (dt_m2 * self.drag[1] + mean.e).map(|e| e.clamp(0.0, MAX_ECCENTRICITY));
-        let gp = (mean.perigee + self.rates[1] * turn).normalize_angle(0.0);
-        let hp = (mean.node + self.rates[2] * turn).normalize_angle(0.0);
-        let lp = (self.mean_anomaly + self.rates[0] * turn + dt * dt_m2).normalize_angle(0.0);
+        let ap = T::new(dt_m2, self.m2) * self.drag[0] + mean.a;
+        let ep = T::new(dt_m2, self.m2) * self.drag[1] + mean.e;
+        let ep = ep.with(ep.value().map(|e| e.clamp(0.0, MAX_ECCENTRICITY)));
+        let gp = T::new((mean.perigee + self.rates[1] * turn).normalize_angle(0.0), self.rates[1] * self.n0);
+        let hp = T::new((mean.node + self.rates[2] * turn).normalize_angle(0.0), self.rates[2] * self.n0);
+        let lp = T::new((self.mean_anomaly + self.rates[0] * turn + dt * dt_m2).normalize_angle(0.0), self.rates[0] * self.n0 + 2.0 * dt_m2.0[0]);
 
         // long-period corrections
         let (sg, cg) = gp.sin_cos();
         let (s2g, c2g) = (gp * 2.0).sin_cos();
         let (s3g, c3g) = (gp * 3.0).sin_cos();
-        let sum = |[a, b, c]: Harmonics, x: Lanes<W>, y: Lanes<W>, z: Lanes<W>| x * a + y * b + z * c;
+        let sum = |[a, b, c]: Harmonics, x: T, y: T, z: T| x * a + y * b + z * c;
         let e1 = sum(self.e_long, c2g, sg, s3g);
         let mut i1 = sg * self.i_long[1] + s3g * self.i_long[2];
         // infinite or undefined for equatorial orbits, where the term is left out
@@ -198,7 +229,7 @@ impl BrouwerLyddane {
         let z1 = sum(self.z_long, s2g, cg, c3g);
 
         // short-period corrections
-        let f = true_anomaly(ep, lp);
+        let f = T::true_anomaly(ep, lp);
         let (sf, cf) = f.sin_cos();
         let (esf, ecf) = (ep * sf, ep * cf);
         let p1 = ecf + 1.0;
@@ -230,7 +261,7 @@ impl BrouwerLyddane {
         let z = lp + gp + hp + z1 + z2;
         let ((sl, cl), (sh, ch)) = (lp.sin_cos(), hp.sin_cos());
         let l = (de * sl + dl * cl).atan2(de * cl - dl * sl);
-        let i = (-((di * di + dh * dh) * 2.0) + 1.0).map(acos);
+        let i = (-((di * di + dh * dh) * 2.0) + 1.0).acos();
         let h = (di * sh + dh * ch).atan2(di * ch - dh * sh);
         [ap + a2, (de * de + dl * dl).sqrt(), i, z - l - h, h, l]
     }
@@ -241,7 +272,7 @@ impl Model for BrouwerLyddane {
 
     #[inline(always)]
     fn states<const W: usize>(&self, dt: Lanes<W>) -> [[f64; 6]; W] {
-        let elements = self.elements(dt);
+        let elements: [Lanes<W>; 6] = self.elements(dt);
         std::array::from_fn(|i| {
             let k = Keplerian::new(elements.map(|x| x.0[i]), Anomaly::Mean);
             if check(&k).is_err() { return [f64::NAN; 6]; }

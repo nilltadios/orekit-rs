@@ -2,6 +2,7 @@
 use super::partials::Along;
 use super::{Action, Event, Forces, Seen, State, Variables, Work};
 use crate::attitude::Attitude;
+use crate::control::{Aim, Site};
 use crate::forces::{Force, Satellite};
 use crate::frames::Earth;
 use crate::math::fast::{exp, normalize_angle};
@@ -155,8 +156,8 @@ pub struct Watch {
 #[derive(Clone, Copy, Debug)]
 pub struct Impulse {
     pub trigger: Trigger,
-    /// Change of velocity (m/s) in the satellite frame; it is undone when going backward.
-    pub delta_v: Vector3,
+    /// Change of velocity in the satellite frame. A fixed one is undone when going backward.
+    pub aim: Aim,
     /// Specific impulse (s).
     pub isp: f64,
     pub cost: Cost,
@@ -188,7 +189,7 @@ pub struct Maneuvers<'a> {
 
 impl Maneuvers<'_> {
     /// Whether any of them needs the attitude of the satellite, which is that of [`Guidance`](crate::attitude::Guidance).
-    pub(super) fn follow_the_satellite(&self) -> bool { self.burns.iter().any(|b| b.attitude.is_none()) || self.impulses.iter().any(|i| i.attitude.is_none()) }
+    pub(crate) fn follow_the_satellite(&self) -> bool { self.burns.iter().any(|b| b.attitude.is_none()) || self.impulses.iter().any(|i| i.attitude.is_none()) }
     pub(super) fn firing(&self, start: Epoch, forward: bool) -> Vec<Firing> { self.burns.iter().map(|b| Firing::new(b, start, forward)).collect() }
     pub(super) fn impulse_events(&self) -> impl Iterator<Item = Event> { self.impulses.iter().map(Impulse::event) }
     pub(super) fn burn_events(&self) -> impl Iterator<Item = Event> {
@@ -199,6 +200,9 @@ impl Maneuvers<'_> {
 
     /// The impulse that takes the place of a stop by detector `k`.
     pub(super) fn prompted(&self, k: usize) -> Option<usize> { self.impulses.iter().position(|i| i.trigger == Trigger::Detector(k)) }
+
+    /// The impulse that event number `event` of a propagation with these manoeuvres sets off: their own events come first, then those of the detectors that watch.
+    pub(crate) fn set_off(&self, event: usize) -> Option<&Impulse> { self.impulses.get(event).filter(|i| !matches!(i.trigger, Trigger::Detector(_))).or_else(|| Some(&self.impulses[self.prompted(event.checked_sub(self.impulses.len())?)?])) }
 
     /// Zero when impulse `i` is due; `y` is Cartesian.
     pub(super) fn impulse_switch(&self, i: usize, date: Epoch, y: &State) -> f64 {
@@ -279,13 +283,15 @@ impl Forces<'_> {
 
     /// State right after impulse `i`, given the attitude of the satellite; `None` if the variables cannot describe it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn after_impulse(&self, i: usize, forward: bool, date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
+    pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
         let m = self.maneuvers?;
         let impulse = &m.impulses[i];
+        if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
         let q = impulse.attitude.as_ref().map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));
-        let (delta_v, sign) = if forward { (impulse.delta_v, 1.0) } else { (-impulse.delta_v, -1.0) };
+        let sign = if forward { 1.0 } else { -1.0 };
+        let delta_v = impulse.aim.at(&Site { date, position: p, motion: [p, v], mu: orbit.then_some(self.mu), earth: m.earth, in_teme: false }, forward)?;
         let v = v + q.apply_inverse(delta_v);
         let mass = mass * exp(-sign * impulse.cost.of(delta_v) / (G0 * impulse.isp));
         let [a, b, c, d, e, f] = match variables {

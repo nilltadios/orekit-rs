@@ -91,6 +91,17 @@ pub trait Scalar: Real + Timed + Add<f64, Output = Self> + Sub<f64, Output = Sel
     type Part: Scalar;
     fn part(self) -> Self::Part;
     fn whole(part: Self::Part) -> Self;
+
+    /// How many plain numbers it has: the value, then all derivatives.
+    const COUNT: usize;
+    fn nth(&self, i: usize) -> f64;
+    fn set_nth(&mut self, i: usize, v: f64);
+
+    // sums of many products, for functions that are compiled for wider vectors
+    #[inline(always)] fn product(self, b: Self) -> Self { self * b }
+    /// This number and the product of two others.
+    #[inline(always)] fn plus_product(self, a: Self, b: Self) -> Self { self + a * b }
+    #[inline(always)] fn plus_scaled(self, a: Self, k: f64) -> Self { self + a * k }
 }
 
 /// `FastMath.IEEEremainder`, which is not that of the standard where the quotient is large.
@@ -155,6 +166,9 @@ impl Scalar for f64 {
     type Part = Plain;
     #[inline(always)] fn part(self) -> Plain { Plain(self) }
     #[inline(always)] fn whole(part: Plain) -> Self { part.0 }
+    const COUNT: usize = 1;
+    fn nth(&self, _: usize) -> f64 { *self }
+    fn set_nth(&mut self, _: usize, v: f64) { *self = v; }
 }
 
 impl<const N: usize> From<f64> for Gradient<N> { #[inline(always)] fn from(v: f64) -> Self { Self::constant(v) } }
@@ -168,6 +182,28 @@ macro_rules! own_part { () => {
 
 impl<const N: usize> Scalar for Gradient<N> {
     own_part!();
+    const COUNT: usize = 1 + N;
+    #[inline(always)] fn nth(&self, i: usize) -> f64 { if i == 0 { self.v } else { self.d[i - 1] } }
+    #[inline(always)] fn set_nth(&mut self, i: usize, v: f64) { if i == 0 { self.v = v; } else { self.d[i - 1] = v; } }
+    // plain loops, which the compiler turns into vectors also where it does not see through closures
+    #[inline(always)]
+    fn product(self, b: Self) -> Self {
+        let mut p = Self::constant(self.v * b.v);
+        for i in 0..N { p.d[i] = self.d[i] * b.v + self.v * b.d[i]; }
+        p
+    }
+    #[inline(always)]
+    fn plus_product(mut self, a: Self, b: Self) -> Self {
+        self.v += a.v * b.v;
+        for i in 0..N { self.d[i] += a.d[i] * b.v + a.v * b.d[i]; }
+        self
+    }
+    #[inline(always)]
+    fn plus_scaled(mut self, a: Self, k: f64) -> Self {
+        self.v += a.v * k;
+        for i in 0..N { self.d[i] += a.d[i] * k; }
+        self
+    }
     #[inline(always)] fn addendum(self) -> Self { Self { v: 0.0, ..self } }
     fn same(self, b: Self) -> bool { self.v == b.v && self.d.iter().zip(&b.d).all(|(&a, &b)| near(a, b)) }
     fn is_small(self, base: Self, threshold: f64) -> bool { self.is_small(base, threshold) }
@@ -278,6 +314,9 @@ macro_rules! scalar_by_parts { ($($part:ident)*) => {
     fn to_degrees(self) -> Self { Self { $($part: self.$part.to_degrees()),* } }
     fn to_radians(self) -> Self { Self { $($part: self.$part.to_radians()),* } }
     fn remainder_of(self, b: f64) -> Self { Self { v: self.v.remainder_of(b), ..self } }
+    const COUNT: usize = [$(stringify!($part)),*].len() * T::COUNT;
+    fn nth(&self, i: usize) -> f64 { [$(self.$part),*][i / T::COUNT].nth(i % T::COUNT) }
+    fn set_nth(&mut self, i: usize, v: f64) { let parts = [$(&mut self.$part),*]; if let Some(part) = parts.into_iter().nth(i / T::COUNT) { part.set_nth(i % T::COUNT, v); } }
     fn weighted<const ARRAYS: bool>(pairs: &[(f64, Self)]) -> Self {
         Self { $($part: weighted::<T, ARRAYS>(pairs.len(), |i| (pairs[i].0, pairs[i].1.$part))),* }
     }

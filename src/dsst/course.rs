@@ -1,9 +1,11 @@
 //! Mean elements on their way past events, which may change the state or stop the propagation, and with other equations beside them.
 use super::osculating::{converted, Orbit, SEARCH};
 use super::{first, three_points, Auxiliary, Motion, State};
+use crate::analytical::flight;
 use crate::events::{Effect, Watching};
 use crate::orbits::{self, Anomaly};
-use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, Step, Variables};
+use crate::propagation::observed::Host;
+use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, Recording, Step, Variables};
 use crate::time::Epoch;
 
 /// Detectors that look for events, and for each of them what happens where it would stop the propagation, which goes on then; `None` lets it stop.
@@ -21,12 +23,14 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
     /// The latest time that detectors asked for, with the elements and the position and velocity there.
     latest: Option<(f64, [State; 2])>,
     /// Whether there was no orbit somewhere, or no mass.
-    lost: bool }
+    pub(super) lost: bool,
+    /// Keeps the steps.
+    pub(super) recording: Option<Recording<N>> }
 
 impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
         if let Some(w) = &mut watched { w.watching.begin(motion.averaged.forces.mu, motion.start, forward); }
-        Self { motion, watched, equations, latest: None, lost: false }
+        Self { motion, watched, equations, latest: None, lost: false, recording: None }
     }
 
     pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
@@ -61,14 +65,29 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         let [a, ex, ey, hx, hy, longitude, mass] = elements;
         let orbit = orbits::Orbit::new(ELEMENTS, [a, ex, ey, hx, hy, longitude], self.motion.averaged.forces.mu)?;
         let new = self.watched.as_mut()?.watching.changed(effect, t, &there, orbit, mass)?;
+        y[..7].copy_from_slice(&self.mean(&new)?);
+        Some((new.date.since(start), y))
+    }
+
+    /// The mean elements for a new state of the kind that is wanted.
+    fn mean(&mut self, new: &flight::State) -> Option<State> {
         let mut orbit = Orbit::of(&new.orbit)?;
         if let Some(terms) = &self.motion.short {
             let averaged = &mut self.motion.averaged;
-            orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu)?;
+            orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu).as_ref().and_then(Orbit::of)?;
             if !terms.borrow_mut().keep(averaged.tesseral.as_ref()) { return None; }
         }
-        y[..7].copy_from_slice(&orbit.state(new.mass));
-        Some((new.date.since(start), y))
+        Some(orbit.state(new.mass))
+    }
+}
+
+impl Host<7> for Course<'_, '_, '_, 7> {
+    fn noted(&mut self, t: f64) { if let Some(r) = &mut self.recording { r.event(t); } }
+    fn adopt(&mut self, new: &crate::propagator::State) -> Option<State> { self.mean(&flight::State { date: new.date, orbit: *new.orbit()?, mass: new.mass }) }
+    fn resumed(&mut self, t: f64, y: &State) {
+        if let Some(r) = &mut self.recording { r.cut(); }
+        self.latest = None;
+        self.lost |= self.states(t, y).is_none();
     }
 }
 
@@ -85,6 +104,7 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         slope
     }
     fn every_point(&self) -> bool { Problem::<N>::every_point(self.motion) }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(y) }
     fn whole(&self) -> bool { self.equations.is_some() }
     fn stepped(&mut self, step: &mut Step<N>) {
         self.latest = None;
@@ -101,13 +121,20 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
         self.watched.as_mut().map(|w| w.watching.max_check(event, t, &there, Some(elements[0]), ELEMENTS, &elements))
     }
     fn respond(&mut self, event: &Occurrence, _: &[f64; N], action: Action) -> Action {
+        if let Some(r) = &mut self.recording { r.event(event.t); }
         let Some(w) = &mut self.watched else { return action };
         let action = w.watching.respond(event.event, event.t, event.increasing);
         if action != Action::Stop || w.effects[event.event].is_none() { return action; }
         w.watching.go_on();
         Action::ResetDerivatives
     }
+    fn accepted(&mut self, step: &mut Step<N>) {
+        let Some(mut recording) = self.recording.take() else { return };
+        recording.accept(step, self);
+        self.recording = Some(recording);
+    }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
+        if let Some(r) = &mut self.recording { r.cut(); }
         let effect = self.watched.as_ref().and_then(|w| w.effects[event.event]);
         let new = effect.and_then(|e| self.changed(event.t, &e, y));
         self.latest = None;

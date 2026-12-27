@@ -82,7 +82,7 @@ fn estimate(earth: &Earth, mu: f64, at: &Passing, o: &Observation, others: &[f64
     let six = |y: &State| std::array::from_fn(|i| y[i]);
     let orbit = Orbit::with_rates(Variables::Equinoctial(Anomaly::Mean), six(&at.state), six(&at.rates), mu)?;
     let o = o.with(others);
-    let mut e = o.quantity.estimate(earth, &Satellite::moving(&orbit, at.date, o.clock)?, o.date, o.corrections, o.chosen())?;
+    let mut e = o.quantity.estimate(earth, &Satellite::moving(&orbit, at.date, o.clock)?, o.date, o.corrections, &o.found)?;
     e.value = o.biased(e.value, others);
     // where the satellite was when it sent or returned the signal
     let there = e.steps.iter().filter(|&&dt| dt != 0.0).try_fold(orbit, |orbit, &dt| orbit.shifted(dt))?;

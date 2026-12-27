@@ -47,7 +47,7 @@ fn osculating<T: Scalar>(model: &FieldSgp4<T>, at: &FieldEpoch<T>, bstar: T) -> 
 impl<T: Scalar> Elements<T> {
     fn span(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<(FieldSgp4<T>, T), Error> {
         let former = &self.spans.values().next().expect("there is always one").0;
-        // the choice between SGP4 and SDP4 was made for the first elements (finding NEW-17)
+        // the choice between SGP4 and SDP4 was made for the first elements (finding F428)
         Ok((FieldSgp4::with(FieldTle::from_osculating(tree, self.teme, &state.path, former.tle().bstar)?, tree.plain().utc(), former.is_deep_space()), state.mass))
     }
     /// The elements in force at a date.
@@ -74,7 +74,7 @@ impl<'t, 'l, T: Scalar> Analytical<'t, 'l, T, Elements<T>> {
     /// From two-line elements on, with the axes of TEME as attitude and 1000 kg.
     pub fn tle(tree: &'t FieldTree<'t, T>, tle: FieldTle<T>, teme: Frame) -> Result<Self, Error> { Self::tle_with(tree, tle, teme, AlongFrame(teme), T::from(DEFAULT_MASS)) }
 
-    /// The same with an attitude law and a mass (kg). As in Orekit the derivatives of B* count in full for the initial state only: later one part of the drag has none (finding NEW-15).
+    /// The same with an attitude law and a mass (kg). As in Orekit the derivatives of B* count in full for the initial state only: later one part of the drag has none (finding F426).
     pub fn tle_with(tree: &'t FieldTree<'t, T>, tle: FieldTle<T>, teme: Frame, law: impl FieldLaw<T> + 'l, mass: T) -> Result<Self, Error> {
         let (at, bstar) = (tle.at, tle.bstar);
         let model = FieldSgp4::new(tle, tree.plain().utc());

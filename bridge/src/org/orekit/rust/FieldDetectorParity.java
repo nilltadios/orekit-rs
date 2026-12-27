@@ -289,7 +289,7 @@ public final class FieldDetectorParity {
             var made = new Object() { FieldKeplerianPropagator<T> p; FieldSpacecraftState<T> end; boolean endless; };
             if (!FieldSpacecraftCases.works(() -> made.p = new FieldKeplerianPropagator<>(first.getOrbit()))) return kind.row(List.of(kind.field.getZero().newInstance(-7)));
             detectors().forEach(made.p::addEventDetector);
-            // a second step to the end without an event between them means that Orekit would go on for ever (NEW-4)
+            // a second step to the end without an event between them means that Orekit would go on for ever (F415)
             var endless = new RuntimeException();
             made.p.getMultiplexer().add(step -> { if (arrived) throw endless; arrived = true; });
             boolean good = FieldSpacecraftCases.works(() -> {

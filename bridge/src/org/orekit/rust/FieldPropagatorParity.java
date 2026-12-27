@@ -367,7 +367,7 @@ public class FieldPropagatorParity {
             };
         }
 
-        /** Whether Orekit has put null where numbers are missing (finding NEW-12). */
+        /** Whether Orekit has put null where numbers are missing (finding F423). */
         private static <S extends CalculusFieldElement<S>> boolean holey(FieldSpacecraftState<S> s) {
             return s.getAdditionalDataValues().getData().stream().anyMatch(e -> e.getValue() instanceof Object[] numbers && Arrays.asList(numbers).contains(null));
         }

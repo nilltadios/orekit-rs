@@ -64,9 +64,9 @@ pub struct Integrated<'l, T: Scalar> {
     pub(super) model: Model<'l, T>, pub(super) steps: Steps<T>, pub(super) frame: Frame,
     /// The date that the times of the steps count from, that of the first step, and the earlier and the later end.
     pub(super) reference: FieldEpoch<T>, pub(super) start: FieldEpoch<T>, pub(super) span: [FieldEpoch<T>; 2],
-    /// Another law that is given to it changes nothing, as in Orekit (finding NEW-9).
+    /// Another law that is given to it changes nothing, as in Orekit (finding F420).
     pub(super) law: Arc<dyn FieldLaw<T> + 'l>,
-    /// Whether attitudes have their rate (finding NEW-13).
+    /// Whether attitudes have their rate (finding F424).
     pub(super) spin: bool,
     /// Data of the initial state that nothing computes.
     pub(super) kept: Vec<(Arc<str>, Extra<T>)>,

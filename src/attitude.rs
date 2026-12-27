@@ -16,7 +16,7 @@ pub use moving::{aligned, celestial, compensated, facing, seen, sight_shifts, sp
 pub use sequence::{Failed, Sequence, Switch, Timeline};
 pub use table::Table;
 
-use crate::ellipsoid::{Ellipsoid, Geodetic};
+use crate::ellipsoid::Ellipsoid;
 use crate::lof::{from_axes, Lof};
 use crate::geodetic;
 use crate::math::gradient::{Real, Triple};
@@ -50,8 +50,7 @@ impl Attitude {
             Self::Local(axes, offset) => offset.compose(axes.rotation(p, v), Convention::VectorOperator),
             Self::Nadir(earth) => {
                 let q = to_earth();
-                let below = Geodetic { altitude: 0.0, ..earth.geodetic(q.apply(p)) };
-                pointing(q.apply_inverse(earth.position(&below)), p, v)
+                pointing(q.apply_inverse(earth.below(q.apply(p))), p, v)
             }
             Self::Centre(earth) => {
                 let q = to_earth();
