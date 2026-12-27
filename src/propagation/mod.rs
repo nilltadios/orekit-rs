@@ -341,6 +341,8 @@ impl Motion<'_, '_> {
         let [a, b, c, d, e, f] = self.forces.add_accelerations(date, &[p.x, p.y, p.z, v.x, v.y, v.z, y[6]], &mut self.work, along, rates).sum;
         along.central(p, self.forces.mu);
         let rates = [a, b, c, d, e, f + at.rate, self.forces.mass_rate(date, &self.work)];
+        // a force that ends all at the start does so before any state is missing, though the attitude is no number
+        if t == 0.0 && self.work.inside { self.work.unturned = false; }
         // from the start handlers still hear, and the first trial finds no state then
         if t != 0.0 && rates.iter().any(|r| r.is_nan()) {
             self.work.mute |= !self.work.unturned && self.orbit(y, None).is_some();

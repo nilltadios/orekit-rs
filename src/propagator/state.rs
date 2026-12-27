@@ -111,6 +111,10 @@ impl Orbit {
 impl Path {
     /// What a law sees that is given an orbit alone and not the propagator: Orekit then shifts the orbit by nothing.
     pub(super) fn alone(&self) -> Option<Self> { Some(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0)?), free => *free }) }
+    /// What an integration sees that begins there and knows no rates yet.
+    pub(super) fn without_rates(&self) -> Option<Self> {
+        Some(match self { Self::Orbit(o) => Self::Orbit(Orbit::new(o.variables, o.values, o.mu)?), Self::Free(s) => Self::Free(attitude::State { acceleration: Vector3::ZERO, ..*s }) })
+    }
     pub(super) fn motion(&self) -> Option<attitude::State> {
         match self {
             Self::Orbit(o) => Some(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration()? }),

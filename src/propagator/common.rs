@@ -7,7 +7,7 @@ use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
 use crate::frames::{Frame, Spin, Transform, Tree};
-use crate::math::Rotation;
+use crate::math::{Convention, Rotation};
 use crate::time::Epoch;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -108,7 +108,9 @@ impl<'a> Common<'a> {
     /// The same without its rate, which Orekit rounds in another way.
     pub fn rotation_alone(&self, date: Epoch, path: Path) -> Result<Rotation, Error> {
         let path = path.alone().ok_or(Error::Model(date))?;
-        self.law.rotation(date, &mut Here { world: self.world, frame: self.frame, date, path: &path }).ok_or(Error::Attitude(date))
+        let rotation = self.law.rotation(date, &mut Here { world: self.world, frame: self.frame, date, path: &path }).ok_or(Error::Attitude(date))?;
+        // Orekit goes from the frame to itself there, which may change the sign of a zero
+        Ok(if let Law::Turning(..) = self.law { rotation.compose(Rotation::IDENTITY, Convention::FrameTransform) } else { rotation })
     }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }
 }

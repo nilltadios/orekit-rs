@@ -241,11 +241,9 @@ public final class PropagatorParity {
         }
         void propagate(AbsoluteDate target) { order("to " + target, 0, RustEvents.code(target), () -> went(alone(() -> forget(() -> p.propagate(target))))); }
         void propagate(AbsoluteDate start, AbsoluteDate target) {
-            order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> {
-                try { went(alone(() -> forget(() -> p.propagate(start, target)))); }
-                // the port does not set out for a date without end, and so does not know how Orekit fails on the way and that the attitude then stays (NEW-18)
-                finally { if (start.isInfinite() && p instanceof AbstractIntegratedPropagator) p.setAttitudeProvider(p.getAttitudeProvider()); }
-            });
+            order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> went(alone(() -> forget(() -> p.propagate(start, target)))));
+            // the port does not set out for a date without end, and so does not know how Orekit fails on the way and that the attitude then stays (NEW-18), which it does not if both get their law again
+            if (start.isInfinite() && kind.integrates()) law(facing);
         }
         void initial() {
             order("initial state", 2, new long[0], () -> {
@@ -266,8 +264,11 @@ public final class PropagatorParity {
             if (frame == world.frames.getFirst() && span > 0 && r.nextInt(8) == 0) return GuidanceParity.table(r, at.shiftedBy(-span * r.nextDouble(1e-3, 1.5)), at.shiftedBy(span * r.nextDouble(1e-3, 1.5)), false);
             return kind == Kind.FREE ? GuidanceParity.plain(r, at, span, frame) : GuidanceParity.law(r, at, span, frame);
         }
+        /** The law that a propagator that integrates has. */
+        GuidanceParity.Both facing;
         void law(GuidanceParity.Both law) {
             bare = false;
+            facing = law;
             order("law " + law.name(), 6, law.rust().code(), () -> p.setAttitudeProvider(kind == Kind.NUMERICAL || kind == Kind.FREE ? GuidanceParity.limited(law.java()) : law.java())); }
         void ephemeris() {
             if (bare) law(GuidanceParity.law(r, ForceParity.DATE, 1e6, frame));
@@ -650,6 +651,7 @@ public final class PropagatorParity {
         if (s.derives) for (var f : s.world.averaged.models(name, job)) for (var d : f.getParametersDrivers()) if (RustMeanElements.parameter(d.getName()) != null)
             s.parameters.put(d.getName(), new PropagatorMatricesParity.Known(0, RustMeanElements.parameter(d.getName())));
         GuidanceParity.Both law = GuidanceParity.law(r, at, s.span, s.frame);
+        s.facing = law;
         s.add(Kind.MEAN + " from " + given + " to " + wanted + " with " + name + " and " + law.name(), RustEvents.code(Kind.MEAN, 0, law.rust(), s.stays ? 1.0 : 0.0), () -> s.attempt(-1, () -> {
             var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), tol[0], tol[1]), wanted);
             for (var f : s.world.averaged.models(name, job)) p.addForceModel(f);
@@ -690,6 +692,7 @@ public final class PropagatorParity {
         t.motion().write(arena, motion);
         s.header = RustEvents.code(3, RustPropagation.write(arena, t.set()).address(), job.address(), 0, 0, motion.address());
         GuidanceParity.Both law = s.law(at);
+        s.facing = law;
         s.add(Kind.FREE + " in " + s.frame + " with " + t.motion().pulls() + ", central " + t.motion().central() + ", plane " + t.motion().stop() + " and " + law.name(), RustEvents.code(Kind.FREE, f, law.rust(), s.stays ? 1.0 : 0.0), () -> s.attempt(-1, () -> {
             var p = FreeMotionParity.propagator(t);
             p.setAttitudeProvider(GuidanceParity.limited(law.java()));
@@ -716,6 +719,7 @@ public final class PropagatorParity {
         m.setDate(at); m.setTime(time);
         m.setX(p.getX()); m.setY(p.getY()); m.setZ(p.getZ()); m.setXDot(v.getX()); m.setYDot(v.getY()); m.setZDot(v.getZ()); m.setXDotDot(a.getX()); m.setYDotDot(a.getY()); m.setZDotDot(a.getZ());
         GuidanceParity.Both law = GuidanceParity.law(r, at, s.span, s.frame);
+        s.facing = law;
         s.add(Kind.INTEGRATED_GLONASS + " in " + s.frame + " with steps of " + step + " s, " + (a.getNorm() > 0) + " and " + law.name(),
             RustEvents.code(Kind.INTEGRATED_GLONASS, f, law.rust(), mass, w.pz90, at, time, p, v, a, step, CelestialBodyFactory.getMoon().getGM(), CelestialBodyFactory.getSun().getGM()),
             () -> s.attempt(-1, () -> s.p = m.getPropagator(step, w.glonass, law.java(), s.frame, mass)));
@@ -835,6 +839,7 @@ public final class PropagatorParity {
             PropagatorMatricesParity.name(s, names, 0);
         }
         GuidanceParity.Both law = s.derives ? simple : GuidanceParity.law(r, at, length, s.frame);
+        s.facing = law;
         var settings = ForceParity.settings(w.planets, usual ? w.gravity : null, EventParity.MU).integrating(set, angle, false)
             .with(List.of(s.derives ? RustForces.More.of(RustManeuvers.Law.of(simple.java()), forces.stream().map(ForceParity.Both::rust).toList()) : RustForces.More.of(forces.stream().map(ForceParity.Both::rust).toList())));
         MemorySegment job = arena.allocate(RustPropagation.JOB, 8);

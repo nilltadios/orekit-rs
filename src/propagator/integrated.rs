@@ -80,7 +80,7 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
             let By::Force(parameter) = by else { return Err(Error::Matrices) };
             let name: Arc<str> = name.as_str().into();
             if !self.common.integrated.iter().any(|e| matches!(e, Companion::Column { name: other, .. } if *other == name)) {
-                self.common.integrate(Companion::Column { name: name.clone(), parameter: *parameter, matrix: matrix.clone() })?;
+                self.common.integrate(Companion::Column { name: name.clone(), parameter: *parameter })?;
             }
             let mut state = self.common.initial()?;
             if state.data.get(&name).is_some() { continue; }
@@ -108,13 +108,11 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         let numbers = beside(&self.common.integrated, &from);
         self.dynamics.begins(&from, numbers.is_ok());
         numbers?;
-        // the law must turn the satellite from the first moment on, even if nothing else asks how; equations beside the motion do, once they have heard of the start
-        if self.common.integrated.is_empty() && let Err(why) = self.common.attitude_alone(from.date, from.path) {
-            self.common.still.set(D::NUMERICAL && self.common.rotation_alone(from.date, from.path).is_err());
-            return Err(why);
-        }
+        // the law must turn the satellite from the first moment on, even if nothing else asks how
+        let path = from.path.without_rates().ok_or(Error::Model(from.date))?;
+        if self.common.still.get() { self.common.rotation_alone(from.date, path)?; } else { self.common.attitude_alone(from.date, path)?; }
         let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
-        if D::NUMERICAL && matches!(gone, Err(Error::Integration(Failure::Singular | Failure::NoAttitude))) { self.common.still.set(true); }
+        if let (true, Err(Error::Integration(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce)))) = (D::NUMERICAL, &gone) { self.common.still.set(*why != Failure::NoForce); }
         let (end, kept) = gone?;
         self.kept = kept;
         let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));

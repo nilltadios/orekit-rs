@@ -36,14 +36,15 @@ pub(super) enum Companion<'a> {
     Own(Arc<dyn Equations + 'a>),
     /// A state transition matrix, by rows.
     Matrix(Arc<str>),
-    /// How the motion changes with a parameter, which waits for the matrix of this name.
-    Column { name: Arc<str>, parameter: Parameter, matrix: Arc<str> },
+    /// How the motion changes with a parameter, whose matrix comes before it.
+    Column { name: Arc<str>, parameter: Parameter },
 }
 
 impl Companion<'_> {
     pub fn name(&self) -> &str { match self { Self::Own(e) => e.name(), Self::Matrix(name) | Self::Column { name, .. } => name } }
     pub fn dimension(&self) -> usize { match self { Self::Own(e) => e.dimension(), Self::Matrix(_) => 36, Self::Column { .. } => 6 } }
-    fn waits(&self, state: &State) -> bool { match self { Self::Own(e) => e.waits(state), Self::Matrix(name) => state.data.get(name).is_none(), Self::Column { matrix, .. } => state.rates.get(matrix).is_none() } }
+    /// The columns of a matrix always come after it, and so never wait for it as in Orekit.
+    fn waits(&self, state: &State) -> bool { match self { Self::Own(e) => e.waits(state), _ => false } }
 }
 
 /// Several of these, one after the other in one row of numbers.
