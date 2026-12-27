@@ -4852,8 +4852,8 @@ try FrameTree $m "self.changes.len() > self.most" "self.changes.len() > self.mos
 try FrameTree $m "*asked = self.asked;
         self.order.insert(self.asked, date.clone());" "*asked = self.asked; self.order.insert(self.asked, self.order.first_key_value().map_or(date.clone(), |o| o.1.clone()));"
 try FrameTree $m "let at = self.at::<FullTransform>(from, to, date);
-            let change = self.compose(from, to, |frame| T::from(self.step_at(frame, &at)));" "let at = self.at::<T>(from, to, date);
-            let change = self.compose(from, to, |frame| self.step_at(frame, &at));"
+            let change = self.compose(from, to, date, |frame| T::from(self.step_at(frame, &at))).0;" "let at = self.at::<T>(from, to, date);
+            let change = self.compose(from, to, date, |frame| self.step_at(frame, &at)).0;"
 try FrameTree $m "T::latest(&mut kept()).put(date, change);" ""
 try FrameTree $m "date: Epoch) -> Option<T> {
         let peer = self.node(from).peer.as_ref().filter(|p| p.to == to)?;" "date: Epoch) -> Option<T> {
@@ -5858,7 +5858,7 @@ try FieldFrame $e "FieldTurn::uniform(rotation, whole(moving.rate))" "FieldTurn:
 try FieldFrame $e "Triple::sum_fixed([T::ONE, dt], [self.angles, self.rate])" "Triple::fixed(self.angles) + Triple::fixed(self.rate).by(dt)"
 try FieldFrame $e "if angle.value() < f64::MIN_POSITIVE { return FieldRotation::IDENTITY; }" "if angle.value() < 1e-11 { return FieldRotation::IDENTITY; }"
 t=src/frames/tree/field.rs
-try FieldFrame $t "if date.has_zero_field() { return" "if false { return"
+try FieldFrame $t "if date.has_zero_field() {" "if false {"
 try FieldFrame $t "L::cut(FieldTurn::still(i.teme()).into())" "L::cut(FieldTurn::still(i.teme().revert()).into())"
 CASES="60 trees,tables"
 try FieldFrame $t "if let Some(provider) = self.given.get(&frame) { return L::given(&**provider, self, &at.date); }" "if let Some(provider) = self.given.get(&frame) { return provider.full(self, &at.date).map(L::cut); }"
@@ -5892,7 +5892,7 @@ try FieldFrame $b "if given_in(center, frame, m) { return Some(place); }" ""
 try FieldFrame $b "if given_in(center, frame, m) { return Some(position); }" ""
 try FieldFrame $b "if given_in(center, frame, &m) { return Some(velocity); }" "if given_in(center, frame, &m) { return Some(velocity.times(1.0000000000000002)); }"
 try FieldFrame $b "frame == above(center) && !m.date.has_zero_field()" "frame == above(center)"
-try FieldFrame $b "if m.date.has_zero_field() { return L::known(" "if false { return L::known("
+try FieldFrame $b "if m.date.has_zero_field() {" "if false {"
 try FieldFrame $b "(!p.iter().chain(&q).any(|x| x.value().is_nan())).then_some(known)" "Some(known)"
 try FieldFrame $b "position_velocity(position, velocity).1" "position_velocity(position, velocity).1 + Triple::fixed(Vector3::PLUS_I).times(1e-9)"
 try FieldFrame $b "TimeOffset { seconds: 10, attos: 0 }" "TimeOffset { seconds: 20, attos: 0 }"
@@ -5989,6 +5989,13 @@ try FieldFrame $o "Some(kind) if orbit.variables.angle() != Some(kind) => orbit.
 CASES="300 states"
 try FieldFrame $q "self.transform::<FieldKinematicTransform<T>>(from, to, date)?.position_velocity(p, v)" "self.transform::<FieldTransform<T>>(from, to, date)?.kinematic().position_velocity(p, v)"
 try FieldFrame $q "self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1" "self.state(from, to, &orbit.at, place)?.velocity"
+# bodies that turn by a formula of the user
+CASES="20 formulas"
+try FieldFrame $b "if let Some(turns) = self.formula_of(center) { return turns.equator(&m.date); }" ""
+try FieldFrame $b "if let Some(turns) = self.formula_of(center) { return turns.meridian(&m.date); }" ""
+try FieldFrame $b "&& !self.is_by_formula(frame, m.at)" ""
+try FieldFrame src/frames/tree.rs "undefined.set(!self.is_by_formula::<T>(f, date));" "undefined.set(true);"
+try FieldFrame src/bodies/formula.rs "BodyAxes::Equator => unturned()," "BodyAxes::Equator => true,"
 unset CASES
 try FieldOrbit $o "self.ahead_at(at).map(|p| if at.has_zero_field() { unturned(p) } else { p })" "self.ahead_at(at)"
 unset CASES

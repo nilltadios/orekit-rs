@@ -1,6 +1,6 @@
 //! Bodies that turn by any formula of the user, the counterpart of an own `IAUPole`. [`Pole`](super::Pole) is for those whose angles are polynomials with waves; here the
 //! pole, the node and the prime meridian are functions of the date, written once for all types of numbers, so that they also have derivatives.
-use super::{Center, Ephemeris};
+use super::{BodyAxes, BodyFrame, Center, Ephemeris, Moment};
 use crate::coordinates::{FieldRotation, FieldTurn, Triple};
 use crate::frames::dual::Dual;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
@@ -125,6 +125,19 @@ impl Ephemeris {
 
     /// The formula that the user gave for a body.
     pub fn formula_of(&self, center: Center) -> Option<&Turns> { self.formulas.iter().find(|(c, _)| *c == center).map(|(_, t)| t) }
+
+    /// Whether the change from the frame above can be none for no other reason than that the formula of the user gives no numbers: Orekit throws no exception then.
+    pub(crate) fn is_by_formula(&self, BodyFrame { center, axes }: BodyFrame, at: Moment) -> bool {
+        let Some(turns) = self.formula_of(center) else { return false };
+        let unturned = || turns.equator(&FieldEpoch::<f64>::from(at.date)).is_some_and(|q| q.0.iter().any(|q| q.is_nan()));
+        match axes {
+            BodyAxes::Fixed => true,
+            BodyAxes::Equator => unturned(),
+            BodyAxes::Rotating { other, .. } => !self.position_in(other, BodyFrame::new(center, BodyAxes::Icrf), at).x.is_nan() && unturned(),
+            // the points of two bodies are not found then
+            BodyAxes::Icrf | BodyAxes::L1(_) | BodyAxes::L2(_) | BodyAxes::Local(_) => false,
+        }
+    }
 }
 
 /// Numbers of which frames without derivatives by parameters are made.

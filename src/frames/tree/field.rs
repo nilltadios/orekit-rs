@@ -230,7 +230,10 @@ impl<'t, T: Scalar> FieldTree<'t, T> {
     /// derivatives, or if they are all zero.
     pub fn transform<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<L, FrameError> {
         if let Some(change) = self.to_peer(from, to, date) { return change; }
-        if date.has_zero_field() { return L::known(&self.tree.transform(from, to, date.date)).ok_or_else(|| self.undefined(to)); }
+        if date.has_zero_field() {
+            let (change, undefined) = self.tree.checked(from, to, date.date);
+            return if undefined { Err(self.undefined(to)) } else { Ok(L::of(&change)) };
+        }
         let at = self.at(self.tree.node(from).sidereal || self.tree.node(to).sidereal, date);
         self.compose(from, to, |frame| self.step_at(frame, &at))
     }

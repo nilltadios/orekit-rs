@@ -163,7 +163,7 @@ impl Tree<'_> {
         Some(known.unwrap_or_else(|| {
             // without the lock, because a provider may ask for the same frames
             let at = self.at::<FullTransform>(from, to, date);
-            let change = self.compose(from, to, |frame| T::from(self.step_at(frame, &at)));
+            let change = self.compose(from, to, date, |frame| T::from(self.step_at(frame, &at))).0;
             T::latest(&mut kept()).put(date, change);
             change
         }))
