@@ -56,20 +56,14 @@ public final class FreeEventParity {
      * the port refuses it after a while.
      */
     static EventDetector patient(EventDetector d) {
-        EventFunction inner = d.getEventFunction();
-        int[] zeros = {0};
-        EventFunction counting = new EventFunction() {
-            @Override public double value(SpacecraftState s) {
-                double g = inner.value(s);
-                zeros[0] = g == 0 ? zeros[0] + 1 : 0;
-                if (zeros[0] < ZERO_LIMIT) return g;
-                waiting.incrementAndGet();
-                throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "a search without end");
-            }
-            @Override public <T extends CalculusFieldElement<T>> T value(FieldSpacecraftState<T> s) { return inner.value(s); }
-            @Override public boolean dependsOnTimeOnly() { return inner.dependsOnTimeOnly(); }
-            @Override public boolean dependsOnMainVariablesOnly() { return inner.dependsOnMainVariablesOnly(); }
-        };
+        // engines look for filters by their class, and have derivatives of what these are around
+        if (d instanceof EventSlopeFilter<?> f) return patient(f);
+        if (d instanceof EventEnablingPredicateFilter f) {
+            var zeros = new Zeros();
+            // its function asks this one
+            return new EventEnablingPredicateFilter(f.getDetectionSettings(), f.getDetector(), f.getPredicate()) { @Override public double g(SpacecraftState s) { return zeros.count(super.g(s)); } };
+        }
+        EventFunction counting = counting(d.getEventFunction());
         return new DetectorModifier() {
             @Override public EventDetector getDetector() { return d; }
             @Override public EventFunction getEventFunction() { return counting; }
@@ -81,6 +75,35 @@ public final class FreeEventParity {
                     @Override public SpacecraftState resetState(EventDetector x, SpacecraftState s) { return h.resetState(d, s); }
                 };
             }
+        };
+    }
+
+    private static <T extends EventDetector> EventDetector patient(EventSlopeFilter<T> f) {
+        return new EventSlopeFilter<>(f.getDetectionSettings(), f.getDetector(), f.getFilterType()) {
+            private final EventFunction counting = counting(super.getEventFunction());
+            @Override public EventFunction getEventFunction() { return counting; }
+            @Override public double g(SpacecraftState s) { return counting.value(s); }
+        };
+    }
+
+    private static final class Zeros {
+        private int n;
+
+        double count(double g) {
+            n = g == 0 ? n + 1 : 0;
+            if (n < ZERO_LIMIT) return g;
+            waiting.incrementAndGet();
+            throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "a search without end");
+        }
+    }
+
+    private static EventFunction counting(EventFunction inner) {
+        var zeros = new Zeros();
+        return new EventFunction() {
+            @Override public double value(SpacecraftState s) { return zeros.count(inner.value(s)); }
+            @Override public <T extends CalculusFieldElement<T>> T value(FieldSpacecraftState<T> s) { return inner.value(s); }
+            @Override public boolean dependsOnTimeOnly() { return inner.dependsOnTimeOnly(); }
+            @Override public boolean dependsOnMainVariablesOnly() { return inner.dependsOnMainVariablesOnly(); }
         };
     }
 

@@ -153,7 +153,15 @@ impl Light<'_> {
             return Some(Sunlight::switch(k % 2, &Sunlight::hidden(&hiding.shape, SUN_RADIUS, satellite, sun)));
         }
         let (sun, moving) = s.body_varied(self.ephemeris, Body::Sun);
-        let (p, sun) = (Triple::moving(s.p, AXES, s.v), Triple::moving(sun, [Vector3::ZERO; 3], moving));
+        let p = Triple::moving(s.p, AXES, s.v);
+        let edge = self.round_edge(k, p, Triple::moving(sun, [Vector3::ZERO; 3], moving))?;
+        // Orekit knows the edge again by the place of the Sun without derivatives, which is another one in turning frames of two bodies (F166)
+        let Some(seen) = s.seen else { return Some(edge) };
+        Some(Gradient { v: self.round_edge(k, p, Triple::from(seen.body(Body::Sun, s.date)))?.v, ..edge })
+    }
+
+    /// The edge of the shadow of a ball or a cylinder around the origin.
+    fn round_edge(&self, k: usize, p: Triple<Gradient<4>>, sun: Triple<Gradient<4>>) -> Option<Gradient<4>> {
         let towards = sun.normalize();
         let along = p.dot(towards);
         Some(match self.shadow {

@@ -249,7 +249,9 @@ public final class ForceEstimationParity {
                 else {
                     Smoothed s = EstimationParity.orekitFilter(builder, measurements, way == 1 ? n : 8, covariance, EstimationParity.provider(covariance, added, null, 0), way == 1 ? null : spread);
                     want[way] = s.after();
-                    want[way + 2] = s.smoothed();
+                    // where the last state is not a number, nothing that was smoothed is one; Rust then says that the filter failed
+                    boolean nothing = s.smoothed() != null && Double.isNaN(s.after()[s.after().length - 1][0]) && Arrays.stream(s.smoothed()).allMatch(x -> Double.isNaN(x[0]));
+                    want[way + 2] = nothing ? null : s.smoothed();
                 }
             }
             var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING,

@@ -105,8 +105,6 @@ impl<'a> Free<'a> {
             && forces().all(|f| match f {
                 // Orekit asks for an orbit
                 Force::Empirical(_) => f.law().is_none(),
-                // the edge of the shadow needs the motion of the Sun, which is not known here along axes that turn
-                Force::Light(l) if l.shadow.is_round() => frame.is_still(),
                 _ => f.law().is_none_or(known),
             })
     }

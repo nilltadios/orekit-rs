@@ -104,9 +104,9 @@ public final class FreePartialsParity {
 
     /** What Rust refuses although Orekit has derivatives: see `Free::differentiable`. */
     static boolean unknown(Craft c, Partials mode) {
-        boolean still = c.trip().frame().rust().axes() == Axes.ICRF, same = c.laws().rust().equals(c.trip().frame().rust());
+        boolean same = c.laws().rust().equals(c.trip().frame().rust());
         boolean ground = !same && (toGround(c.attitude()) || c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && toGround(m.getAttitudeOverride())));
-        return ground || down(c, mode) || c.kinds().stream().anyMatch(k -> !still && (k.startsWith("sunlight with a cone") || k.startsWith("sunlight with a cylinder")));
+        return ground || down(c, mode);
     }
 
     /** Whether Orekit lost the derivatives where an engine started or stopped, and went on without. The numbers of the end come first, from the time and the acceleration on. */
