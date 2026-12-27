@@ -332,12 +332,12 @@ impl Motion<'_, '_> {
         // what was wrong first counts
         if self.left_range { return [f64::NAN; 7]; }
         let date = self.start.shifted(t);
-        self.work.mute |= y.iter().any(|y| y.is_nan()) && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned));
         if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.guide.is_some() {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
             if self.work.turned.is_none() { self.left_range = true; return [f64::NAN; 7]; }
         }
+        self.work.mute |= y.iter().any(|y| y.is_nan()) && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned));
         if self.variables == Variables::Cartesian { return self.cartesian_slope(date, y, along); }
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
@@ -349,7 +349,9 @@ impl Motion<'_, '_> {
         if t == 0.0 && self.work.inside { self.work.unturned = false; }
         // from the start handlers still hear, and the first trial finds no state then
         if t != 0.0 && rates.iter().any(|r| r.is_nan()) {
-            self.work.mute |= !(self.work.unturned && self.variables.solved()) && self.orbit(y, None).is_some();
+            // the next state is no number: Kepler's equation, which some laws solve too, has no answer for it
+            let lost = self.work.unturned && (self.variables.solved() || self.guide.is_some() && self.guided(&[f64::NAN; 7], None, |guide, orbit, world| guide.rotation(date, orbit, world)).is_none());
+            self.work.mute |= !lost && self.orbit(y, None).is_some();
             self.left_range = true;
         }
         rates
