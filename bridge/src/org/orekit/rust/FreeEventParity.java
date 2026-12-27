@@ -107,12 +107,14 @@ public final class FreeEventParity {
         };
     }
 
-    /** The state somewhere on the way without any detectors, or null. */
+    /** The state somewhere on the way without any detectors, or null, also where an engine goes on and off without end. */
     static SpacecraftState somewhere(FreeForceParity.Craft c, double share) {
         var job = c.trip().job();
         try {
             NumericalPropagator p = FreeMotionParity.propagator(c.trip(), c::prepare);
             p.setInitialState(new SpacecraftState(new AbsolutePVCoordinates(c.trip().frame().orekit(), job.start(), job.pv())).withMass(job.mass()));
+            int[] steps = {0};
+            p.getMultiplexer().add(x -> { if (++steps[0] > 20_000) throw new FreeMotionParity.Slow(); });
             return p.propagate(job.start().shiftedBy(share * job.end().durationFrom(job.start())));
         } catch (RuntimeException e) { return null; }
     }
