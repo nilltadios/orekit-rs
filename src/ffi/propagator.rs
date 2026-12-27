@@ -9,10 +9,10 @@ use super::free::{read, FreeOf};
 use super::{forces, stored, Context, Job, Settings, Shared};
 use crate::analytical::flight::Theory;
 use crate::analytical::{glonass, intelsat, Zonal};
-use crate::attitude::{Law, Motion};
+use crate::attitude::{Attitude, Law, Motion};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
-use crate::events::Effect;
+use crate::events::{intervals::shortest_gap, Effect, Fleet, Scene};
 use crate::frames::Frame;
 use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
 use crate::math::{Rotation, Vector3};
@@ -497,6 +497,13 @@ impl<'a> Orders<'a> {
                     log.numbers(&s.attitude_in(self.world.tree, frame).to_array());
                     // Orekit fails for an orbit whose acceleration cannot be found
                     match s.shifted(dt).filter(|s| s.motion().is_some() || s.position().x.is_nan()) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
+                }
+                // the shortest gap of dates, and an interval at the latest state
+                14 => {
+                    let (forward, gap, interval) = (self.c.flag()?, shortest_gap(&self.c.list(Reader::date)?), self.c.interval(9)?);
+                    let Some(s) = &latest else { log.numbers(&[gap]); continue };
+                    let scene = Scene { earth: self.world.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
+                    match interval.at_state(&scene, self.world.tree, s, forward) { Ok(x) => log.numbers(&[gap, x]), Err(_) => log.mark(-1) }
                 }
                 // with handlers, which stay for the next time
                 8 => {

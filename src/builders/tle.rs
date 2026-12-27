@@ -5,7 +5,7 @@ use crate::frames::{Frame, FullTransform, Tree};
 use crate::analytical::Search;
 use crate::math::fast::normalize_angle;
 use crate::orbits::{Anomaly, Elements, Keplerian, Orbit};
-use crate::parameters::Driver;
+use crate::parameters::{check_scale, Driver};
 use crate::time::{Epoch, Scale, Utc};
 use crate::tle::{Tle, MU};
 use std::f64::consts::{PI, TAU};
@@ -59,10 +59,9 @@ impl TleFactory {
     pub fn reset(&mut self, orbit: &Orbit, frame: Frame, date: Epoch, tree: &Tree, utc: &Utc) -> Result<(), Error> {
         let own = [orbit.position, orbit.velocity, orbit.acceleration().ok_or(Error::NoOrbit)?];
         let [p, v, _] = if frame == self.frame { own } else { tree.transform::<FullTransform>(frame, self.frame, date).apply(own) };
-        let mut k = Tle::mean_of(&self.template, date, p, v, utc, self.search).map_err(|_| Error::NoOrbit)?;
+        let (mut k, [p, v]) = Tle::mean_of(&self.template, date, p, v, utc, self.search).map_err(|_| Error::NoOrbit)?;
         // Orekit turns what is in TEME already once more, by nothing
         if frame != self.frame {
-            let (p, v) = k.position_velocity(MU);
             k = Keplerian::from_state(p, v, MU, Anomaly::Eccentric).ok_or(Error::NoOrbit)?;
         }
         let values = [(MU / k.a.abs()).sqrt() / k.a.abs(), k.e, k.i, k.perigee, k.node, k.angle(Anomaly::Mean)];
@@ -74,10 +73,11 @@ impl TleFactory {
         Ok(())
     }
 
-    /// What `clone` gives in Orekit: the references are the values as they are now, and the drag term is not selected.
-    pub fn renewed(&self) -> Self {
+    /// What `clone` gives in Orekit: the references are the values as they are now, and the drag term is not selected. A scale must not be too small then.
+    pub fn renewed(&self) -> Result<Self, Error> {
+        check_scale(self.drag.scale)?;
         let [least, most] = self.drag.limits();
         let drag = Driver::of(&self.drag.name, self.drag.value(), self.drag.scale, [least, most]).with(self.drag.value());
-        Self { drivers: renewed(&self.drivers), drag, ..self.clone() }
+        Ok(Self { drivers: renewed(&self.drivers)?, drag, ..self.clone() })
     }
 }

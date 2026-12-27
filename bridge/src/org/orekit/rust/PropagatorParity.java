@@ -46,6 +46,9 @@ public final class PropagatorParity {
     static boolean kept;
     /** Whether propagators that integrate do so by any method. */
     static boolean methods;
+    /** What makes the propagator instead, if there is something. */
+    static Making making;
+    interface Making { AbsoluteDate make(Script s, Kind kind, GNSSOrbitalElements<?> message, Arena arena, List<AutoCloseable> open, int i); }
 
     enum Kind { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, SBAS, GLONASS, INTELSAT, NUMERICAL, MEAN, STORED, ADAPTED, FREE, INTEGRATED_GLONASS;
         boolean integrates() { return this == NUMERICAL || this == MEAN || ordinal() >= FREE.ordinal(); }
@@ -129,8 +132,12 @@ public final class PropagatorParity {
         PropagationType given;
         /** Whether propagations that integrate begin at the same state again and again. */
         final boolean stays;
+        /** Whether detectors that belong to the propagator come before others. */
+        boolean ahead;
         /** Whether propagations with detectors also begin and end where events were met before. */
         boolean returns;
+        /** Whether nothing more is done after such a state. */
+        boolean ends;
         /** What a motion without a central body is, and the number of the frame. */
         FreeMotionParity.Trip trip;
         int f;
@@ -166,6 +173,8 @@ public final class PropagatorParity {
                 if (number != 8 && number != 11 && !data) log.all.cut(before);
                 log.mark(-1);
                 refused++;
+                // Orekit goes on after a state that is not a number, and the port does not
+                if (ends && NOT_NUMBERS.equals(e.getMessage())) p = null;
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // nor does the port look for the attitude where a detector is evaluated that does not need it
                 unneeded |= kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
@@ -181,6 +190,7 @@ public final class PropagatorParity {
         void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { log.mark(1000 + number); attempt(number, run); }); }
 
         /** States that are not numbers are errors of the port. */
+        static final String NOT_NUMBERS = new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers").getMessage();
         static Vector3D numbers(Vector3D p) { if (Double.isNaN(p.getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers"); return p; }
         void went(SpacecraftState s) { numbers(s.getPosition()); log.mark(1); log.state(s); latest = s; }
 
@@ -266,7 +276,7 @@ public final class PropagatorParity {
             });
         }
         void reset(Start s) { order("reset " + s.what, 3, s.code, () -> { SpacecraftState x = s.java.apply(latest); if (x != null) { restart(x); log.mark(1); } }); }
-        private void restart(SpacecraftState x) { if (given != null && p instanceof DSSTPropagator d) { d.setInitialState(x, given); given = null; } else p.resetInitialState(x); }
+        private void restart(SpacecraftState x) { if (given != null && p instanceof DSSTPropagator d) { d.setInitialState(x, given); given = null; } else p.resetInitialState(x); if (ends) numbers(p.getInitialState().getPosition()); }
 
         /** Runs both sides; the first difference, or null. */
         String compare(Count n) {
@@ -438,6 +448,7 @@ public final class PropagatorParity {
 
     /** The propagator of a case, given to both sides as their first order. */
     static AbsoluteDate make(Script s, Kind kind, GNSSOrbitalElements<?> message, Arena arena, List<AutoCloseable> open, int i) {
+        if (making != null) return making.make(s, kind, message, arena, open, i);
         if (kind == Kind.NUMERICAL) return integrated(s, kind, arena);
         if (kind == Kind.MEAN) return mean(s, arena);
         if (kind == Kind.FREE) return free(s, arena, i);
@@ -744,8 +755,8 @@ public final class PropagatorParity {
         };
     }
 
-    /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, or many propagations to measure the time. */
-    enum Focus { CALLS, STEPS, EVENTS, DATA, SPEED }
+    /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, many propagations to measure the time, or intervals between checks at the states that it reaches. */
+    enum Focus { CALLS, STEPS, EVENTS, DATA, SPEED, INTERVALS }
 
     static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, boolean returns, Focus focus, Count n) throws Exception {
         Script s = new Script(w, r, kind);
@@ -759,7 +770,8 @@ public final class PropagatorParity {
             s.data = focus == Focus.DATA;
             var hearing = focus == Focus.EVENTS || s.data ? new PropagatorEventParity.Hearing(s, arena, open) : null;
             var company = new StepHandlerParity.Company(s.log);
-            for (int k = 0; k < orders; k++) switch (kept && focus == Focus.EVENTS && !kind.integrates() && k < 5 ? new int[] {14, 0, 13, 19, 6}[k] : switch (focus) { case SPEED -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
+            if (focus == Focus.INTERVALS) for (int k = 0; k < orders; k++) { last = date(r, last, span); s.propagate(last); for (int m = 4; m > 0; m--) IntervalParity.ask(s, last, span); }
+            else for (int k = 0; k < orders; k++) switch (kept && focus == Focus.EVENTS && !kind.integrates() && k < 5 ? new int[] {14, 0, 13, 19, 6}[k] : switch (focus) { case SPEED, INTERVALS -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
                 case 20 -> PropagatorDataParity.provide(s, last, span);
                 case 21 -> PropagatorDataParity.withdraw(s);
                 case 19 -> {
@@ -793,6 +805,9 @@ public final class PropagatorParity {
     }
 
     public static void main(String[] args) throws Exception { compare(args, Focus.CALLS); }
+
+    /** What else to print at the end, before the verdict. */
+    static Supplier<String> told;
 
     static void compare(String[] args, Focus focus) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
@@ -842,6 +857,7 @@ public final class PropagatorParity {
                     System.out.printf("%-4s %s: %,d propagators, %,d values%s (%,d calls refused by both, %,d propagators only up to a failure of Orekit, %,d that take too long left out), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.events > 0 ? String.format(", %,d events", n.events) : "", n.refused, n.stopped, n.long_, n.bad,
                         n.bad == 0 ? "" : "  first: " + n.first + "\n");
                 }
+                if (told != null) System.out.println("     " + told.get());
             }
         });
     }

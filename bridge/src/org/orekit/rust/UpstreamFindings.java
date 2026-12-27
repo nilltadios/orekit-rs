@@ -4906,6 +4906,35 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Averaged forces that are used again. */
+    static void averagedForcesUsedAgain() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), end = start.shiftedBy(10 * 86400);
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        // the second one is nearly circular in one case, and very eccentric in the other
+        Orbit[] orbits = Stream.of(0.001, 0.7).map(e -> new EquinoctialOrbit(new KeplerianOrbit(7.2e6 / (1 - e), e, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu))).toArray(Orbit[]::new);
+        Map<String, java.util.function.Supplier<org.orekit.propagation.semianalytical.dsst.forces.DSSTForceModel>> forces = new LinkedHashMap<>();
+        forces.put("DSSTThirdBody of the Moon", () -> new org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody(CelestialBodyFactory.getMoon(), mu));
+        forces.put("DSSTSolarRadiationPressure", () -> new DSSTSolarRadiationPressure(1.5, 20, CelestialBodyFactory.getSun(), earth, mu));
+        for (int second = 0; second < 2; second++) for (var force : forces.entrySet()) {
+            Vector3D[] ends = new Vector3D[2];
+            for (int before = 0; before < 2; before++) {
+                var builder = new org.orekit.propagation.conversion.DSSTPropagatorBuilder(new org.orekit.orbits.EquinoctialOrbitFactory((EquinoctialOrbit) orbits[second], 10, PositionAngleType.MEAN),
+                    new org.orekit.propagation.conversion.ClassicalRungeKuttaIntegratorBuilder(43200), org.orekit.propagation.PropagationType.MEAN, org.orekit.propagation.PropagationType.MEAN);
+                var model = force.getValue().get();
+                builder.addForceModel(model);
+                if (before == 1) {
+                    var other = new DSSTPropagator(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator(43200), org.orekit.propagation.PropagationType.MEAN);
+                    other.addForceModel(model);
+                    other.setInitialState(new SpacecraftState(orbits[1 - second]), org.orekit.propagation.PropagationType.MEAN);
+                    other.propagate(end);
+                }
+                ends[before] = builder.buildPropagator().propagate(end).getPosition();
+            }
+            System.out.printf(Locale.ROOT, "NEW-17 %s, e = %.3f: after 10 days %.3g m away if the force was used for an orbit with e = %.3f before%n", force.getKey(), orbits[second].getE(), ends[0].distance(ends[1]), orbits[1 - second].getE());
+        }
+    }
+
     /** Coefficients of the methods of Adams, which Hipparchus finds from whole numbers of 32 bits. */
     static void adamsWithManySteps() {
         StringBuilder errors = new StringBuilder();
@@ -4932,6 +4961,7 @@ public final class UpstreamFindings {
         zeroApsideInterval();
         restartedEngines();
         adamsWithManySteps();
+        averagedForcesUsedAgain();
         separately("damagedArrays");
         infiniteStages();
         lessCommonForces();

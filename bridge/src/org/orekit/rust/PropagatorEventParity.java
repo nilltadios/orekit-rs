@@ -129,9 +129,10 @@ public final class PropagatorEventParity {
             if (p.getAttitudeProvider() == null) { s.stopped = true; return; }
             List<EventDetector> before = new ArrayList<>(p.getEventDetectors());
             p.clearEventsDetectors();
+            if (s.ahead) before.forEach(p::addEventDetector);
             int[] count = new int[2];
             for (int k = 0; k < ties.size(); k++) p.addEventDetector(java(ties.get(k), k, own.get(k), count));
-            before.forEach(p::addEventDetector);
+            if (!s.ahead) before.forEach(p::addEventDetector);
             var witness = new StepHandlerParity.Witness(s.log, 90, new double[0], 0);
             boolean[] over = {false};
             // the first of these sees whether the propagation begins at a state that is not numbers

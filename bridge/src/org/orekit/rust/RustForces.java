@@ -187,6 +187,8 @@ public final class RustForces {
         public static Trigger during(RustEvents.Detector d) { return new Trigger(RustEvents.code(0, d)); }
         /** StartStopEventsTrigger: from increasing events of the first detector to those of the second. */
         public static Trigger between(RustEvents.Detector start, RustEvents.Detector stop) { return new Trigger(RustEvents.code(1, start, stop)); }
+        /** DateBasedManeuverTriggers, whose dates can be adjusted. */
+        public static Trigger dates(AbsoluteDate start, AbsoluteDate stop) { return new Trigger(RustEvents.code(2, start, stop)); }
         /** TimeIntervalsManeuverTrigger. */
         public static Trigger during(List<TimeInterval> intervals) {
             var dates = intervals.stream().flatMap(i -> Stream.of(i.getStartDate(), i.getEndDate())).distinct().toArray(AbsoluteDate[]::new);

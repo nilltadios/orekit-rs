@@ -104,6 +104,11 @@ public final class RustEvents {
         public static Interval elevation(GeodeticPoint station, double lower, double upper, double fine) {
             return new Interval(RustEvents.code(5, station, lower, upper, fine));
         }
+        /** DateDetectionAdaptableIntervalFactory, which finds the gap itself: getDatesDetectionConstantInterval, and getDatesDetectionInterval. */
+        public static Interval halfGap(List<AbsoluteDate> dates) { return new Interval(RustEvents.code(6, dates)); }
+        public static Interval nextOf(List<AbsoluteDate> dates) { return new Interval(RustEvents.code(7, dates)); }
+        /** ElevationDetectionAdaptableIntervalFactory with its two usual limits. */
+        public static Interval nearHorizon(GeodeticPoint station, double fine) { return new Interval(RustEvents.code(8, station, fine)); }
         /** AdaptableInterval.of with a fixed upper bound. */
         public static Interval of(double limit, Interval... intervals) {
             return shortest(Stream.concat(Stream.of(constant(limit)), Arrays.stream(intervals)).toList());

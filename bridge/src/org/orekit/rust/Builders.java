@@ -69,7 +69,7 @@ final class Builders {
         d.getName().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         for (byte b : d.getName().getBytes(java.nio.charset.StandardCharsets.UTF_8)) log.mark(b & 0xFF);
         log.numbers(d.getReferenceValue(), d.getScale(), d.getMinValue(), d.getMaxValue(), d.getValue(), d.getNormalizedValue());
-        log.mark(d.isSelected() ? 1 : 0); log.mark(d.getValidity() == org.orekit.time.TimeInterval.UNLIMITED ? 1 : 0); log.mark(d.getReferenceDate() == null ? 1 : 0);
+        log.mark(d.isSelected() ? 1 : 0); log.mark(d.getValidity().getStartDate().equals(org.orekit.time.AbsoluteDate.PAST_INFINITY) && d.getValidity().getEndDate().equals(org.orekit.time.AbsoluteDate.FUTURE_INFINITY) ? 1 : 0); log.mark(d.getReferenceDate() == null ? 1 : 0);
     }
 
     /** Changes one parameter of Orekit as the numbers say. */

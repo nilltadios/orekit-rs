@@ -49,7 +49,7 @@ impl<'c> Lookout<'c> {
         self.oldest = (self.oldest + 1) % self.skies.len();
     }
 
-    fn look<T>(&self, s: &State, ask: impl FnOnce(&View) -> T) -> T {
+    pub(super) fn look<T>(&self, s: &State, ask: impl FnOnce(&View) -> T) -> T {
         let new;
         let sky = match self.skies.iter().find(|sky| sky.date == s.date) { Some(sky) => sky, None => { new = Sky::new(s.date); &new } };
         let orbit = s.orbit();

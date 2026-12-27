@@ -121,12 +121,14 @@ that only keep global state are left out.
 | `ODEIntegratorBuilder` and its twelve versions with numbers | nothing | `IntegratorBuilder` |
 | **3. Propagators from normalized numbers** (`propagation.conversion`, `propagation.analytical.gnss`, `propagation.numerical`) | | |
 | `PropagatorBuilder`, `AbstractPropagatorBuilder`, `AbstractAnalyticalPropagatorBuilder`, `AbstractIntegratedPropagatorBuilder` | nothing public; fits have lists of unknowns of their own | `PropagatorBuilder` |
-| Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, ephemeris, numerical, DSST | the propagators | one `Recipe` for each |
+| Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, ephemeris, numerical, DSST | the propagators | one function of `PropagatorBuilder` for each |
+| `TleGenerationAlgorithm` with its drivers | the search for mean elements | `TleFactory` |
+| Impulses of `AbstractAnalyticalPropagatorBuilder` | detectors for each propagation | `Impelled`, whose impulses stay |
 | `GNSSPropagatorBuilder` | `gnss::Factory`, the propagator | the same |
-| `SBASPropagatorBuilder`, `GLONASSAnalyticalPropagatorBuilder`, `GLONASSNumericalPropagatorBuilder` | the propagators, made from plain data | their usual settings |
+| `SBASPropagatorBuilder`, `GLONASSAnalyticalPropagatorBuilder`, `GLONASSNumericalPropagatorBuilder` | the propagators, made from plain data | `SbasBuilder`, `GlonassBuilder`, `IntegratedGlonassBuilder` with the usual settings |
 | **4. Intervals between checks** (`propagation.events.intervals`) | | |
-| `PeriodBasedAdaptableInterval`, `ApsideDetectionAdaptableIntervalFactory`, `AdaptableInterval.of`, `getDatesDetectionInterval`, `ElevationDetectionAdaptableIntervalFactory` | `events::Interval` | unchanged |
-| `getMinGap`, `getSingleDateDetectionAdaptableInterval`, `getDatesDetectionConstantInterval`, the usual limits of the elevation | callers did it | functions of `Interval` |
+| `PeriodBasedAdaptableInterval`, `ApsideDetectionAdaptableIntervalFactory`, `AdaptableInterval.of`, `getDatesDetectionInterval`, `ElevationDetectionAdaptableIntervalFactory` | `events::Interval` | unchanged; `Interval::at_state` gives it for a state |
+| `getMinGap`, `getSingleDateDetectionAdaptableInterval`, `getDatesDetectionConstantInterval`, the usual limits of the elevation, times since the last apside | callers did it | `Interval::next_of`, `Interval::half_gap`, `Interval::near_horizon` and functions in `src/events/intervals.rs` |
 
 ## Checking
 

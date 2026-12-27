@@ -156,7 +156,7 @@ public final class IntegratorParity {
         long series = args.length > 2 ? Long.parseLong(args[2]) : 0;
         if (what.equals("builders")) { Builders.world(w -> Builders.compare(w, "builders of integrators", cases > 0 ? cases : 12000, 7_000_000 + 1_000_000_000L * series, IntegratorParity::builder)); return; }
         PropagatorParity.methods = true;
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> System.out.println("     " + DRAWN)));
+        PropagatorParity.told = DRAWN::toString;
         PropagatorParity.compare(new String[] {"" + (cases > 0 ? cases : 1500), "" + series, "NUMERICAL,MEAN,FREE"}, Focus.valueOf(what.toUpperCase(Locale.ROOT)));
     }
 }

@@ -94,7 +94,7 @@ impl Orders<'_> {
                 3 => { let orbit = self.orbit()?; let done = f.reset(&orbit, self.frame()?, self.c.date()?, self.world.tree); log.outcome(done, |_, _| ()); }
                 4 => log.outcome(f.by_elements(), |log, m| log.numbers(m.as_flattened())),
                 5 => log.outcome(f.by_coordinates(), |log, m| log.numbers(m.as_flattened())),
-                6 => f = f.renewed(),
+                6 => { let new = f.renewed(); log.outcome(new, |_, new| f = new); }
                 7 => f.set_angle(Anomaly::from_id(self.c.int()? as i32)?),
                 8 => f.mu = self.c.double()?,
                 9 => f.date = self.c.date()?,
@@ -203,7 +203,7 @@ impl<'a> Orders<'a> {
             10 => {
                 let table = unsafe { self.at::<super::stored::Handle>() }?.0.clone();
                 let (orbit, date, frame) = (self.orbit()?, self.c.date()?, self.frame()?);
-                PropagatorBuilder::stored(world, frame, table, (date, &orbit), self.law()?)
+                PropagatorBuilder::stored(world, frame, table, (date, &orbit), if self.c.flag()? { Some(self.law()?) } else { None })
             }
             _ => return None,
         })
@@ -243,7 +243,8 @@ impl<'a> Orders<'a> {
                 11 => { let ellipsoid = self.ellipsoid; b.scene.ellipsoid = ellipsoid; b.impulses.push(Watch { detector: self.c.detector()?, effect: self.c.effect(ellipsoid)? }); }
                 12 => b.impulses.clear(),
                 // the copy of Rust keeps all as it is
-                13 => earlier.push(b.clone()),
+                #[allow(clippy::redundant_clone)]
+                13 => b = b.clone(),
                 _ => return None,
             }
         }

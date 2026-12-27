@@ -5952,7 +5952,7 @@ try Integrator $m "            angle = variables.with_angle(Anomaly::True);
 " ""
 try Integrator $m "if carried[..6].iter().any(|x| x.is_nan()) { return Err(Error::Singular); }" ""
 try Integrator $m "relative[..6].iter().fold(relative[6], |a, &b| min(a, b))" "relative[0]"
-try Integrator $m "least, least, least, least, least, least, relative[6]]" "least, least, least, least, least, least, least]"
+try Integrator $m "map_or(absolute[6], |row|" "map_or(absolute[0], |row|"
 try Integrator $m "variables.with_angle(Anomaly::Mean)))" "variables))"
 try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "!tree.is_inertial(frame)"
 try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "false"
@@ -5960,7 +5960,7 @@ try Integrator $m "min: min.abs(), max: max.abs()," "min: *min, max: *max,"
 # the integrators themselves
 CASES="calls 100"
 m=src/propagation/ode/methods.rs
-try Integrator $m "(2.0 - r) / 6.0, (2.0 + r) / 6.0" "(2.0 - r) / 6.0, 1.0 / 3.0 + r / 6.0"
+try Integrator $m "(2.0 - r) / 6.0, (2.0 + r) / 6.0" "(2.0 - r) / 6.0, (2.0 + r) / 6.0000001"
 try Integrator $m "(-637.0 - 357.0 * q) / 90.0" "(-637.0 - 357.0 * q) / 90.0000001"
 try Integrator $m "-1.0 / 20.0 + x * (-1.0 / 20.0 + x * (1.0 / 4.0" "-1.0 / 20.0 + x * (-1.0 / 20.0 + x * (1.0 / 5.0"
 try Integrator $m "(6, -1.0 / 40.0)" "(6, 1.0 / 40.0)"

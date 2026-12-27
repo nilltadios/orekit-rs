@@ -38,7 +38,8 @@ impl Broadcast {
         let mean_motion = (mu / a.abs()).sqrt() / a.abs();
         let beta = e * (1.0 / ((-(e * e) + 1.0).sqrt() + 1.0));
 
-        let t = T::new(dt.map(|t| wrapped(t, self.system.cycle())), 1.0);
+        // Orekit derives the true anomaly by the eccentricity too, which gives rates that are not numbers for a parabola
+        let t = T::new(dt.map(|t| wrapped(t, self.system.cycle())), if e * e == 1.0 { f64::NAN } else { 1.0 });
         let n = t * (dn_rate * 0.5) + dn + mean_motion;
         let x = eccentric(e, t * n + anomaly);
         let (s, c) = x.sin_cos();

@@ -59,7 +59,7 @@ public final class OrbitFactoryParity {
             case 0 -> switch (r.nextInt(8)) { case 0 -> -near; case 1 -> 1e3 * near; case 2 -> 0; case 3 -> r.nextInt(4) == 0 ? Double.NaN : near; default -> near; };
             case 1 -> r.nextInt(6) == 0 ? 1e6 * r.nextDouble(-1, 1) : r.nextDouble(-3, 3);
             case 2, 5, 6 -> r.nextInt(5) == 0 ? -near : near;
-            case 3 -> d.getScale() * r.nextDouble(-2, 2);
+            case 3 -> r.nextInt(8) == 0 ? 0 : d.getScale() * r.nextDouble(-2, 2);
             default -> r.nextInt(2);
         };
     }
@@ -112,7 +112,7 @@ public final class OrbitFactoryParity {
             }
             case 9 -> s.order("derivatives by elements", 4, new long[0], () -> { var m = made[0].getJacobianWrtParameters(); s.log.mark(1); for (double[] row : m.getData()) s.log.numbers(row); });
             case 10 -> s.order("derivatives by coordinates", 5, new long[0], () -> { var m = made[0].getJacobianWrtCartesian(); s.log.mark(1); for (double[] row : m.getData()) s.log.numbers(row); });
-            case 11 -> { s.order("copy", 6, new long[0], () -> made[0] = (AbstractOrbitFactory<?>) made[0].clone()); tell(s, made); }
+            case 11 -> { s.order("copy", 6, new long[0], () -> { made[0] = (AbstractOrbitFactory<?>) made[0].clone(); s.log.mark(1); }); tell(s, made); }
             case 12 -> { int angle = r.nextInt(3); s.order("angle " + angle, 7, RustEvents.code(angle), () -> made[0].setPositionAngleType(PropagatorParity.ANGLES.get(angle))); }
             case 13 -> { double mu = MU * r.nextDouble(0.5, 2); s.order("mu " + mu, 8, RustEvents.code(mu), () -> made[0].setMu(mu)); }
             case 14 -> { AbsoluteDate date = ForceParity.DATE.shiftedBy(1e5 * r.nextDouble()); s.order("date " + date, 9, RustEvents.code(date), () -> made[0].setDate(date)); }

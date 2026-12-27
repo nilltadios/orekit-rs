@@ -155,6 +155,7 @@ impl<'a> Forces<'a> {
         let trigger = match self.code.int()? {
             0 => Trigger::While(self.code.detector()?),
             1 => Trigger::Between(self.code.detector()?, self.code.detector()?),
+            2 => Trigger::Dates(crate::events::Driven::new(self.code.date()?, self.code.date()?)),
             _ => return None,
         };
         let kind = self.code.int()?;

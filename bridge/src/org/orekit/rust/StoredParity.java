@@ -32,7 +32,9 @@ public final class StoredParity {
     static final PositionAngleType[] ANGLES = RustCovariance.ANGLES;
 
     /** The same stored orbit in both. Orekit's is made anew for each date, because what it finds where two steps meet may depend on earlier questions. */
-    record Pair(Supplier<BoundedPropagator> orekit, RustStored rust, String what) { }
+    record Pair(Supplier<BoundedPropagator> orekit, RustStored rust, String what, List<SpacecraftState> states, SpacecraftStateInterpolator between, List<Row> rows) {
+        Pair(Supplier<BoundedPropagator> orekit, RustStored rust, String what) { this(orekit, rust, what, null, null, null); }
+    }
 
     static double[] numbers(SpacecraftState s) {
         return InterpolationParity.join(InterpolationParity.numbers(s.getOrbit()), new double[] {s.getMass(), s.getMassRate()}, RustInterpolation.array(s.getAttitude().getOrientation()));
@@ -105,7 +107,7 @@ public final class StoredParity {
         AttitudeProvider law = withAttitudes ? null : FrameAlignedProvider.of(GCRF);
         Samples samples = new Samples(dates, rows, null, masses, attitudes, null);
         Pair pair = new Pair(() -> new Ephemeris(states, interpolator, law), tried(() -> RustStored.table(samples, threshold, path, mass, turn, null)),
-            "table " + type + ", " + path + " of " + size + ", mass " + mass + ", attitude " + turn + ", threshold " + threshold);
+            "table " + type + ", " + path + " of " + size + ", mass " + mass + ", attitude " + turn + ", threshold " + threshold, states, interpolator, rows);
         if (covariances == null) return pair;
 
         boolean blend = r.nextBoolean();

@@ -1494,6 +1494,11 @@ not end with `AdamsBashforthIntegrator`, and as many with `AdamsMoultonIntegrato
 **NEW-16. The methods of Adams have wrong coefficients for ten steps and more.** `AdamsNordsieckTransformer.buildP` multiplies powers of whole numbers as `int`, and 9^9 * 10 does not fit into that. A step must find the derivatives of a
 polynomial again whose degree is the number of steps. It does so without any error for up to 9 steps; the largest relative error is 4500 for 10 steps and about 3 million for 11 to 13. The port copies this up to 30 steps.
 
+**NEW-17. Averaged forces remember the first orbit for which they were used.** `DSSTThirdBody` decides once how many terms count, `AbstractGaussianContribution` (drag, sunlight) once how many points its integrals need, and both keep that for all
+later propagations with the same force. The propagators of one `DSSTPropagatorBuilder` have the forces in common, so the same numbers give another orbit after another one was tried. An orbit with an eccentricity of 0.7 under the Moon is 515 m away
+after 10 days if the force was used for a nearly circular one before; with sunlight alone a nearly circular orbit moves by 4 m after an eccentric one. In the port a propagator keeps this from one propagation to the next, as in Orekit, but two
+propagators have nothing in common.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

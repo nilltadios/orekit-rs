@@ -32,7 +32,7 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let averaged = made(place, forces, from, &mean, mass);
     let mut own = *orbit;
     if given {
-        own = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, forces.mu)).ok_or_else(nothing)?;
+        own = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, orbit.mu)).ok_or_else(nothing)?;
         mean = Orbit::of(&own).ok_or_else(nothing)?;
     }
     let y = mean.state(mass);

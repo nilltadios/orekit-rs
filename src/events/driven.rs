@@ -48,6 +48,12 @@ impl Driven {
         for (other, share) in shares { self.put(other, self.value(other) + share); }
     }
 
+    /// The duration before any change (s).
+    pub(crate) fn length(&self) -> f64 { self.stop.since(self.start) }
+    pub(crate) fn is_selected(&self, limit: Limit) -> bool { self.selected[limit as usize] }
+    /// The same with other values, which need not fit together.
+    pub(crate) fn with_values(self, values: [f64; 4]) -> Self { Self { values, ..self } }
+
     pub fn dates(&self) -> [Epoch; 2] { [self.start.shifted(self.values[0]), self.stop.shifted(self.values[1])] }
 
     /// Positive between the present dates. As in Orekit, the checks are chosen for the first dates, so an interval that has moved

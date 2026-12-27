@@ -98,7 +98,7 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn interval(&mut self, depth: u32) -> Option<Interval> {
+    pub fn interval(&mut self, depth: u32) -> Option<Interval> {
         if depth == 0 { return None; }
         Some(match self.int()? {
             0 => Interval::Constant(self.double()?),
@@ -109,6 +109,9 @@ impl<'a> Reader<'a> {
             }),
             5 => Interval::Elevation { station: self.station()?, lower: self.double()?, upper: self.double()?, fine: self.double()? },
             3 => Interval::Shortest(self.list(|r| r.interval(depth - 1))?),
+            6 => Interval::half_gap(&self.list(Self::date)?),
+            7 => Interval::next_of(&self.list(Self::date)?),
+            8 => Interval::near_horizon(self.station()?, self.double()?),
             _ => return None,
         })
     }

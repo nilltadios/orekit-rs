@@ -3,7 +3,7 @@ use super::Error;
 use crate::frames::{Frame, Tree};
 use crate::math::matrix::{inverse, Matrix6};
 use crate::orbits::{Anomaly, Orbit};
-use crate::parameters::Driver;
+use crate::parameters::{check_scale, Driver};
 use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::array::from_fn;
@@ -82,17 +82,18 @@ impl OrbitFactory {
     /// Derivatives of the elements with respect to position and velocity.
     pub fn by_coordinates(&self) -> Result<Matrix6, Error> { self.orbit()?.jacobian(self.variables).ok_or(Error::NoOrbit) }
 
-    /// What `clone` gives in Orekit: the references are the values as they are now. All other copies, those of Rust, are the same as the original.
-    pub fn renewed(&self) -> Self { Self { drivers: renewed(&self.drivers), ..self.clone() } }
+    /// What `clone` gives in Orekit: the references are the values as they are now. All other copies, those of Rust, are the same as the original. A scale must not be too small then.
+    pub fn renewed(&self) -> Result<Self, Error> { Ok(Self { drivers: renewed(&self.drivers)?, ..self.clone() }) }
 }
 
 /// The same parameters, counted from the values that they have now.
-pub(super) fn renewed(drivers: &[Driver; 6]) -> [Driver; 6] {
-    drivers.clone().map(|mut d| {
+pub(super) fn renewed(drivers: &[Driver; 6]) -> Result<[Driver; 6], Error> {
+    for d in drivers { check_scale(d.scale)?; }
+    Ok(drivers.clone().map(|mut d| {
         (d.reference, d.reference_date) = (d.value(), None);
         d.set(d.reference);
         d
-    })
+    }))
 }
 
 fn numbers(orbit: &Orbit, variables: Variables) -> Result<[f64; 6], Error> {
@@ -137,7 +138,7 @@ mod tests {
         let mut f = factory([7.0e6, 0.01, 1.7, 0.1, 0.2, 0.5]).unwrap();
         assert_eq!(f.drivers.each_ref().map(|d| d.name.as_str()), ["a", "e", "i", "ω", "Ω", "v"]);
         f.drivers[1].set_normalized(2.0);
-        let copy = f.renewed();
+        let copy = f.renewed().unwrap();
         assert_eq!((copy.drivers[1].normalized(), copy.drivers[1].reference), (0.0, f.drivers[1].value()));
         assert_eq!(copy.orbit().unwrap().values, f.orbit().unwrap().values);
         f.drivers[1].set(4.0);

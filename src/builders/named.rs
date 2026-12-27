@@ -3,6 +3,7 @@ use super::Error;
 use crate::atmosphere::Drag;
 use crate::bodies::{Body, Center};
 use crate::dsst;
+use crate::events::{Driven, Limit};
 use crate::forces::{Force, More, Size, Thrust, COEFFICIENT};
 use crate::parameters::Driver;
 use crate::propagation::{Forces, Gravity, Maneuvers, Scheme, Sunlight, Variables};
@@ -28,6 +29,22 @@ pub struct Names {
 }
 
 fn prefix(names: &[String], i: usize) -> &str { names.get(i).map_or("", String::as_str) }
+
+/// The ends of the names of the four parameters of a burn between two dates.
+const DATES: [&str; 4] = ["_START", "_STOP", "_MEDIAN", "_DURATION"];
+/// Where the four parameters of a burn between two dates begin.
+pub(super) fn is_dated(four: &[Driver]) -> bool { four.iter().zip(DATES).all(|(d, end)| d.name.ends_with(end)) }
+
+/// Asks for the four parameters of a burn between two dates.
+fn dated(dates: Driven, prefix: &str, ask: &mut impl Ask) -> Driven {
+    let all = [Limit::Start, Limit::Stop, Limit::Median, Limit::Duration];
+    dates.with_values(std::array::from_fn(|k| {
+        let (first, limits) = if k == 3 { (dates.length(), Driver::POSITIVE) } else { (0.0, Driver::FREE) };
+        let mut now = Driver::of(&format!("{prefix}{}", DATES[k]), first, 1.0, limits).with(dates.value(all[k]));
+        now.selected = dates.is_selected(all[k]);
+        ask.ask(now)
+    }))
+}
 
 /// What asks for a value of a parameter, given the parameter as the force has it.
 pub(super) trait Ask { fn ask(&mut self, now: Driver) -> f64; }
@@ -63,13 +80,16 @@ impl<'a> Settled<'a> {
                 now.selected = selected;
                 force.adjust(i, a.parameter, ask.ask(now));
             }
+            if let Force::Engine(e) = force && let Some(dates) = e.dates() { e.move_to(dated(dates, prefix(&names.more, i), ask)); }
         }
         for (i, burn) in self.maneuvers.iter_mut().flat_map(|m| &mut m.burns).enumerate() {
             let name = |what| format!("{}{what}", prefix(&names.burns, i));
             let (thrust, flow) = (burn.thrust(), burn.flow());
             let thrust = ask.ask(Driver::of(&name("thrust"), thrust, 0.03125, Driver::POSITIVE).with(thrust));
             let flow = ask.ask(Driver::of(&name("flow rate"), flow, 1.0 / 4096.0, [f64::NEG_INFINITY, 0.0]).with(flow));
-            *burn = burn.with_thrust(thrust).with_flow(flow);
+            let [start, stop] = burn.dates();
+            let dates = dated(Driven::new(start, stop), prefix(&names.burns, i), ask);
+            *burn = burn.with_thrust(thrust).with_flow(flow).moved(dates.value(Limit::Start), dates.value(Limit::Stop));
         }
         Ok(())
     }

@@ -35,6 +35,8 @@ pub enum Error {
     Count { given: usize, selected: usize },
     /// A frame in which these propagators have no states.
     Elsewhere,
+    /// The start or the stop of a burn cannot be selected together with its middle or its duration.
+    Both,
     /// A force whose parameters change on the way.
     Changing,
     /// The propagator cannot start.
@@ -57,6 +59,7 @@ impl std::fmt::Display for Error {
             Self::Unknown(name) => write!(f, "there is no parameter {name}"),
             Self::Count { given, selected } => write!(f, "{given} numbers for {selected} selected parameters"),
             Self::Elsewhere => f.write_str("propagators of this kind have no states in that frame"),
+            Self::Both => f.write_str("the start or the stop of a burn cannot be selected together with its middle or its duration"),
             Self::Changing => f.write_str("a force whose parameters change on the way has no place in a builder"),
             Self::Propagator(why) => why.fmt(f),
         }

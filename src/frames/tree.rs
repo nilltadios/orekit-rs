@@ -181,6 +181,13 @@ impl<'a> Tree<'a> {
     /// The change from the frame above to this one; none for GCRF.
     pub fn step<T: Level>(&self, frame: Frame, date: Epoch) -> T { self.step_at(frame, &At::new::<T>(date, self.node(frame).sidereal)) }
 
+    /// The same to a frame that is not in the tree, but hangs below one of it by this change.
+    pub(crate) fn transform_below<T: Level>(&self, from: Frame, above: Frame, last: FullTransform, date: Epoch) -> T {
+        let at = self.at::<T>(from, above, date);
+        let parent = |f: Option<Frame>| f.map_or(Some(Some(above)), |f| self.parent(f).map(Some));
+        between(Some(from), None, parent, |f| f.map_or_else(|| T::from(last), |f| self.step_at(f, &at)))
+    }
+
     /// Puts any kind of changes together, given those from each frame above.
     pub(crate) fn compose<T: Chain>(&self, from: Frame, to: Frame, step: impl Fn(Frame) -> T) -> T { between(from, to, |f| self.parent(f), step) }
 }

@@ -67,10 +67,16 @@ propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTe
   DSSTJ2SquaredClosedForm=.5 DSSTJ2SquaredClosedFormContext=.6 ZeisModel=.4 DSSTNewtonianAttraction=.4 DSSTNewtonianAttractionContext=.6 ForceModelContext
 propagation/semianalytical/dsst/utilities: AuxiliaryElements=.6 CjSjCoefficient CoefficientsFactory=.6 GHmsjPolynomials GHIJjsPolynomials LnsCoefficients ShortPeriodicsInterpolatedCoefficient=.5 AbstractInterpolationGrid FixedNumberInterpolationGrid GammaMnsFunction JacobiPolynomials=.7 NewcombOperators UpperBounds=.6
 propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear=.8 HansenThirdBodyLinear=.8 HansenUtilities HansenZonalLinear=.8
-propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil TleGenerationAlgorithm=.4
+propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil TleGenerationAlgorithm=.8
 propagation/conversion/osc2mean: TLETheory=.6 DSSTTheory=.8 FixedPointConverter=.6 LeastSquaresConverter=.7 BrouwerLyddaneTheory=.8 EcksteinHechlerTheory=.8
-propagation/conversion: NumericalPropagatorBuilder=.5 AbstractPropagatorConverter=.9 FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.8 AbstractPropagatorBuilder=.4 AbstractAnalyticalPropagatorBuilder=.4
-  KeplerianPropagatorBuilder=.6 BrouwerLyddanePropagatorBuilder=.6 EcksteinHechlerPropagatorBuilder=.6 TLEPropagatorBuilder=.6 DSSTPropagatorBuilder=.5 AbstractIntegratedPropagatorBuilder=.4
+propagation/conversion: NumericalPropagatorBuilder=.8 AbstractPropagatorConverter=.9 FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.8 AbstractPropagatorBuilder=.9 AbstractAnalyticalPropagatorBuilder=.8
+  KeplerianPropagatorBuilder=.8 BrouwerLyddanePropagatorBuilder=.8 EcksteinHechlerPropagatorBuilder=.8 TLEPropagatorBuilder=.8 DSSTPropagatorBuilder=.8 AbstractIntegratedPropagatorBuilder=.8 EphemerisPropagatorBuilder=.8 AbstractIntegratorBuilder=.6
+  AbstractFixedSingleStepIntegratorBuilder=.6 AbstractVariableStepIntegratorBuilder=.7 ExplicitRungeKuttaIntegratorBuilder=.5 EulerIntegratorBuilder=.6 MidpointIntegratorBuilder=.6 ClassicalRungeKuttaIntegratorBuilder=.6 GillIntegratorBuilder=.6
+  ThreeEighthesIntegratorBuilder=.6 LutherIntegratorBuilder=.6 HighamHall54IntegratorBuilder=.6 DormandPrince54IntegratorBuilder=.6 DormandPrince853IntegratorBuilder=.6 GraggBulirschStoerIntegratorBuilder AdamsBashforthIntegratorBuilder AdamsMoultonIntegratorBuilder
+orbits: AbstractOrbitalStateFactory AbstractOrbitFactory CartesianOrbitFactory KeplerianOrbitFactory CircularOrbitFactory EquinoctialOrbitFactory
+propagation: CartesianToleranceProvider=.6 ToleranceProvider=.6
+propagation/numerical: GLONASSNumericalPropagatorBuilder
+propagation/analytical/gnss: SBASPropagatorBuilder GLONASSAnalyticalPropagatorBuilder
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.7 AbstractImpulseManeuver=.7 ImpulseProvider=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.8
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.6 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.4 SphericalConstantThrustPropulsionModel=.4
@@ -87,7 +93,7 @@ propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeode
   ApsideEventFunction=.5 BooleanEventFunction=.5 ElevationExtremumEventFunction=.5 ElevationValueCrossingFunction=.5 EventFunctionModifier=.3 GroundAtNightEventFunction=.5 LatitudeExtremumEventFunction=.5
   LatitudeValueCrossingFunction=.5 LongitudeExtremumEventFunction=.5 LongitudeValueCrossingFunction=.5 MaskedElevationEventFunction=.5 NegateEventFunction=.5 NodeEventFunction=.5
   PenumbraEventFunction=.5 PlaneCrossingFunction=.5 ShiftedEventFunction=.5 SingleDateEventFunction=.5 TimeIntervalEventFunction=.5 UmbraEventFunction=.5
-propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdaptableIntervalFactory=.3
+propagation/events/intervals: PeriodBasedAdaptableInterval AdaptableInterval ApsideDetectionAdaptableIntervalFactory DateDetectionAdaptableIntervalFactory=.7 ElevationDetectionAdaptableIntervalFactory=.6
 propagation/events/handlers: EventMultipleHandler=.8 RecordAndContinue=.8 ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 PolygonalFieldOfView SmoothFieldOfView=.9 EllipticalFieldOfView=.9 DoubleDihedraFieldOfView
 forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
@@ -161,7 +167,7 @@ files/general: EphemerisSegmentPropagator=.8
 propagation/analytical/intelsat: IntelsatElevenElements=.8 IntelsatElevenElementsPropagator=.9
 propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
 propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
-propagation/analytical/gnss: GNSSPropagatorBuilder=.8 GLONASSAnalyticalPropagator=.9 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.9 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
+propagation/analytical/gnss: GNSSPropagatorBuilder=.9 GLONASSAnalyticalPropagator=.9 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.9 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
   BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.4 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
   GNSSClockElements=.6 GNSSConstants GNSSOrbitalElements=.5 GPSAlmanac=.5 GPSCivilianNavigationMessage=.5 GPSLegacyNavigationMessage=.5 LegacyNavigationMessage=.5
@@ -214,7 +220,7 @@ gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Dat
 gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
 gnss/rflink/gps: SubFrame SubFrame1 SubFrame2 SubFrame3 SubFrame45 SubFrame4A SubFrame4A0 SubFrame4A1 SubFrame4B SubFrame4C SubFrame4D SubFrame4E SubFrame5B SubFrameAlmanac SubFrameDummyAlmanac
 orbits: FieldOrbit=.8 FieldCartesianOrbit=.8 FieldKeplerianOrbit=.8 FieldCircularOrbit=.8 FieldEquinoctialOrbit=.8 FieldKeplerianAnomalyUtility FieldCircularLatitudeArgumentUtility FieldEquinoctialLongitudeArgumentUtility
-  FieldKeplerianParameters FieldCircularParameters FieldEquinoctialParameters FieldKeplerianParametersConverter FieldEquinoctialParametersConverter FieldOrbitHermiteInterpolator=.9 AbstractFieldOrbitInterpolator=.7 OrbitParamsType=.5
+  FieldKeplerianParameters FieldCircularParameters FieldEquinoctialParameters FieldKeplerianParametersConverter FieldEquinoctialParametersConverter FieldOrbitHermiteInterpolator=.9 AbstractFieldOrbitInterpolator=.7 OrbitParamsType=.7
 utils: FieldPVCoordinates=.9 TimeStampedFieldPVCoordinates=.8 FieldAngularCoordinates=.8 TimeStampedFieldAngularCoordinates=.7 FieldTrackingCoordinates FieldAbsolutePVCoordinates=.7 TimeStampedFieldPVCoordinatesHermiteInterpolator
   TimeStampedFieldAngularCoordinatesHermiteInterpolator FieldAbsolutePVCoordinatesHermiteInterpolator=.8 FieldTimeSpanMap=.6 FieldSortedListTrimmer ImmutableFieldTimeStampedCache=.5
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale SatelliteClockScale=.9 ClockTimeScale FieldAbsoluteDate=.8 FieldGNSSDate FieldTimeStamped FieldTimeShiftable FieldTimeInterpolator AbstractFieldTimeInterpolator FieldTimeStampedPair TimeStampedField TimeStampedFieldHermiteInterpolator FieldChronologicalComparator

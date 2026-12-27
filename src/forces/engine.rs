@@ -1,7 +1,7 @@
 //! Engines that start and stop when something happens, with a thrust that may change (`Maneuver`).
 use super::Spans;
 use crate::attitude::Attitude;
-use crate::events::Detector;
+use crate::events::{Detector, Driven};
 use crate::math::{Rotation, Vector3};
 use crate::propagation::{Action, Cost, Event, G0};
 use crate::time::Epoch;
@@ -14,6 +14,8 @@ pub enum Trigger {
     While(Detector),
     /// From an increasing event of the first detector to one of the second (`StartStopEventsTrigger`).
     Between(Detector, Detector),
+    /// Between two dates that can be adjusted (`DateBasedManeuverTriggers`).
+    Dates(Driven),
 }
 
 /// Thrust (N) in the axes of the satellite, and the rate of change of the mass (kg/s), not positive.
@@ -85,15 +87,25 @@ pub struct Engine {
     pub(super) detectors: Vec<Detector>,
     /// Whether the trigger has two detectors.
     between: bool,
+    /// The dates of the trigger, if it goes by dates that can be adjusted.
+    dates: Option<Driven>,
 }
 
 impl Engine {
     /// `attitude` replaces that of the satellite during the burns. `None` if the dates of a profile make no sense.
     pub fn new(trigger: Trigger, thrust: Thrust, attitude: Option<Attitude>) -> Option<Self> {
-        let (mut detectors, between) = match trigger { Trigger::While(d) => (vec![d], false), Trigger::Between(start, stop) => (vec![start, stop], true) };
+        let (mut detectors, between, dates) = match trigger {
+            Trigger::While(d) => (vec![d], false, None),
+            Trigger::Between(start, stop) => (vec![start, stop], true, None),
+            Trigger::Dates(dates) => (vec![dates.detector()], false, Some(dates)),
+        };
         if let Thrust::Profile { segments, .. } = &thrust { detectors.push(segments.detector()?); }
-        Some(Self { thrust, attitude, detectors, between })
+        Some(Self { thrust, attitude, detectors, between, dates })
     }
+
+    pub(crate) fn dates(&self) -> Option<Driven> { self.dates }
+    /// The same between other dates, if it goes by dates.
+    pub(crate) fn move_to(&mut self, dates: Driven) { if self.dates.is_some() { (self.detectors[0], self.dates) = (dates.detector(), Some(dates)); } }
 
     pub(super) fn events(&self) -> Vec<Event> {
         self.detectors.iter().enumerate().map(|(k, d)| Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls,

@@ -1,4 +1,5 @@
 //! Propagators of satellites whose messages give a state or an almanac, with the settings that Orekit's builders have at first.
+//! The usual law keeps the satellite aligned with the frame of the states; Orekit's keeps it aligned with EME2000, also when the states are in another frame.
 use super::Error;
 use crate::attitude::Law;
 use crate::frames::Frame;
@@ -17,7 +18,7 @@ pub struct SbasBuilder<'a> { pub world: World<'a>, pub message: StateMessage,
     pub mu: f64 }
 
 impl<'a> SbasBuilder<'a> {
-    /// For 1000 kg that do not turn in the frame, with the attraction of the interface document.
+    /// For 1000 kg that do not turn in this frame, with the attraction of the interface document.
     pub fn new(world: World<'a>, frame: Frame, message: StateMessage) -> Self { Self { world, message, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 1000.0, mu: 3.986005e14 } }
     pub fn build(&self) -> Result<Analytical<'a, Fixed<Sbas>>, Error> {
         let motion = Sbas { message: self.message, mu: self.mu };
@@ -32,7 +33,7 @@ pub struct GlonassBuilder<'a> { pub world: World<'a>, pub almanac: Almanac,
     pub frame: Frame, pub law: Law, pub mass: f64 }
 
 impl<'a> GlonassBuilder<'a> {
-    /// For 1000 kg that do not turn in the frame.
+    /// For 1000 kg that do not turn in this frame.
     pub fn new(world: World<'a>, frame: Frame, almanac: Almanac) -> Self { Self { world, almanac, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 1000.0 } }
     pub fn build(&self) -> Result<Analytical<'a, Fixed<Glonass>>, Error> { Ok(Analytical::of(self.world, self.frame, Fixed { motion: Glonass(self.almanac), mass: self.mass }, self.law.clone())?) }
 }
@@ -49,7 +50,7 @@ pub struct IntegratedGlonassBuilder<'a> { pub world: World<'a>, pub message: Sta
     pub frame: Frame, pub law: Law, pub mass: f64 }
 
 impl<'a> IntegratedGlonassBuilder<'a> {
-    /// For 1000 kg that do not turn in the frame.
+    /// For 1000 kg that do not turn in this frame.
     pub fn new(world: World<'a>, frame: Frame, ground: Frame, message: StateMessage, settings: Settings, accelerations: bool) -> Self {
         Self { world, message, ground, settings, accelerations, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 1000.0 }
     }
