@@ -150,25 +150,30 @@ pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &S
     match outcome { Ok(()) => 0, Err(Failure::NoDerivatives) => -5, Err(_) => 1 }
 }
 
-/// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, of which only the ephemeris, the steps and the less
-/// common forces count, motion with manoeuvres and tolerances. `fixed` constraints keep a component as it
+/// Moves `n + 1` patches until the `n` arcs between them join; each arc has its own settings, motion and job, as in `orekit_rs_free_propagate`.
+/// Jobs give tolerances, areas and coefficients and the span for interpolation. States and dates come from the patches. `fixed` constraints keep a component as it
 /// is, or the date if the component is -1; the others ask for a value. Returns 0, 1 if the motion could not be followed, 3 if the equations are singular, 4 if there are not enough variables, -1
 /// for settings that do not fit, -4 for less common forces that are not understood or -5 if Orekit's derivatives are not known here.
 /// # Safety
 /// The pointers must point to as many items as the number before them says, `patches` to one more than `n`.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings: *const Settings, motions: *const FreeOf, tolerances: *const [[f64; 7]; 2], patches: *mut Patch, fixed_count: usize,
+pub unsafe extern "C" fn orekit_rs_free_shoot(ctx: &Context, n: usize, settings: *const Settings, motions: *const FreeOf, jobs: *const Job, patches: *mut Patch, fixed_count: usize,
         fixed: *const Constraint, wanted_count: usize, wanted: *const Constraint, units: &[f64; 2], tolerance: f64, iterations: i32) -> i32 {
     if n == 0 { return -1; }
-    let (settings, motions, tolerances) = unsafe { (slice::from_raw_parts(settings, n), slice::from_raw_parts(motions, n), slice::from_raw_parts(tolerances, n)) };
+    let (settings, motions, jobs) = unsafe { (slice::from_raw_parts(settings, n), slice::from_raw_parts(motions, n), slice::from_raw_parts(jobs, n)) };
     let (fixed, wanted) = unsafe { (slice::from_raw_parts(fixed, fixed_count), slice::from_raw_parts(wanted, wanted_count)) };
     if fixed.iter().any(|c| !c.fits(n, -1)) || wanted.iter().any(|c| !c.fits(n, 0)) { return -1; }
     let Some(more) = settings.iter().map(|set| unsafe { forces::read(ctx, set, 1) }).collect::<Option<Vec<_>>>() else { return -4 };
     let Some(maneuvers) = settings.iter().zip(motions).map(|(set, free)| collect(ctx, set, 1, unsafe { free.maneuvers() })).collect::<Option<Vec<_>>>() else { return -1 };
-    let others = maneuvers.iter().zip(&more).map(|(maneuvers, more)| Forces { maneuvers: maneuvers.first(), more: more.first(), ..Forces::default() });
-    let Some(motions) = settings.iter().zip(motions).zip(others).map(|((set, free), others)| unsafe { read(ctx, set, free, others) }).collect::<Option<Vec<_>>>() else { return -1 };
-    let arcs: Vec<Arc> = motions.iter().zip(settings).zip(tolerances).map(|((motion, set), t)| Arc { motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: t[0], relative: t[1] } }).collect();
+    let Some(shared) = settings.iter().zip(jobs).zip(&more).map(|((set, job), more)| Shared::new(ctx, set, slice::from_ref(job), more)).collect::<Option<Vec<_>>>() else { return -1 };
+    let Some(motions) = (0..n).map(|i| {
+        let others = Forces { more: more[i].first(), ..shared[i].forces(&jobs[i], maneuvers[i].first()) };
+        unsafe { read(ctx, &settings[i], &motions[i], others) }
+    }).collect::<Option<Vec<_>>>() else { return -1 };
+    let arcs: Vec<Arc> = motions.iter().zip(settings).zip(jobs).map(|((motion, set), job)| Arc {
+        motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative }
+    }).collect();
     let dates: Vec<usize> = fixed.iter().filter(|c| c.component < 0).map(|c| c.patch as usize).collect();
     let fixed: Vec<_> = fixed.iter().filter(|c| c.component >= 0).map(|c| (c.patch as usize, c.component as usize)).collect();
     let wanted: Vec<_> = wanted.iter().map(|c| (c.patch as usize, c.component as usize, c.value)).collect();
