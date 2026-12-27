@@ -115,18 +115,13 @@ public final class FreePartialsParity {
     /** Whether the rate of an attitude towards the point below is needed, which Orekit finds from five positions if the state has no acceleration. */
     static boolean down(Craft c, Partials mode) {
         return c.attitude() instanceof NadirPointing && (mode == Partials.EPOCH || c.kinds().stream().anyMatch(k -> k.startsWith("sunlight") || k.startsWith("ECOM2"))
-            || switched(c));
+            || c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && !ForcePartialsParity.byDates(m)));
     }
-
-    /** Whether a detector that needs the state starts or stops an engine. */
-    static boolean switched(Craft c) { return c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && !ForcePartialsParity.byDates(m)); }
 
     static boolean toGround(Object law) { return law instanceof GroundPointing; }
 
     /** Leaves out what Rust refuses for a known reason, or since Orekit loses the derivatives. */
     static Case settle(Craft c, Wanted wanted, Case done, AtomicInteger left) {
-        // numbers are lost at such an engine: the port has to say so
-        if (!wanted.refused.get() && switched(c) && lost(done.orekit()) && done.rust().length > 11) done.rust()[11] = 0;
         if (!wanted.refused.get() || done.orekit().length == 1 || !unknown(c, wanted.mode) && !lost(done.orekit())) return new Case(done.about() + ", " + wanted.mode + " " + wanted.names, done.orekit(), done.rust());
         left.incrementAndGet();
         return new Case("unknown", new double[1], new double[1]);
