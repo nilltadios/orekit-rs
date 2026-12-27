@@ -14,8 +14,8 @@ pub(super) struct Out(pub Vec<i64>);
 
 impl Out {
     pub fn int(&mut self, i: i64) { self.0.push(i); }
-    fn double(&mut self, x: f64) { self.int(if x.is_nan() { f64::NAN } else { x }.to_bits() as i64); }
-    fn date(&mut self, d: Epoch) { self.int(d.0.seconds); self.int(d.0.attos); }
+    pub fn double(&mut self, x: f64) { self.int(if x.is_nan() { f64::NAN } else { x }.to_bits() as i64); }
+    pub fn date(&mut self, d: Epoch) { self.int(d.0.seconds); self.int(d.0.attos); }
     pub fn name(&mut self, name: &str) {
         self.int(name.len() as i64);
         for part in name.as_bytes().chunks(8) { let mut eight = [0; 8]; eight[..part.len()].copy_from_slice(part); self.int(i64::from_le_bytes(eight)); }

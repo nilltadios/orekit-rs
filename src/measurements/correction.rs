@@ -7,12 +7,12 @@ mod wind_up;
 pub use atmosphere::{ByNumber, ZenithSpan};
 pub use ends::Antenna;
 pub use wind_up::{Dipoles, WindUp};
-pub(crate) use links::estimate_link_corrected;
+pub(crate) use links::{estimate_from_found, estimate_link_found};
 pub use links::{measure_from_corrected, measure_from_corrected_with_derivatives, measure_link_corrected, measure_link_corrected_with_parameters};
 
-use super::partials::{estimate, G, PARAMETERS, WITHOUT_SHIFT};
-use super::passage::{passage, Case};
-use super::{Kind, Observer, Satellite};
+use super::partials::{chosen, estimate, estimate_modelled, G, PARAMETERS, WITHOUT_SHIFT};
+use super::passage::{passage, Case, Passage};
+use super::{Clock, Found, Kind, Observer, Satellite};
 use crate::bodies::{BodyFrame, Center, Ephemeris, Moment};
 use crate::frames::Earth;
 use crate::ionosphere;
@@ -146,18 +146,31 @@ pub fn measure_corrected_with_parameters(kind: Kind, earth: &Earth, observer: &O
 }
 
 /// [`estimate_corrected`] with no more variables than these need.
-pub(crate) fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<([Gradient<{ 6 + PARAMETERS }>; 2], [f64; 2], ByNumber)> {
+fn estimate_chosen(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimated<{ 6 + PARAMETERS }>> {
     if chosen >> WITHOUT_SHIFT != 0 { return estimate_corrected(kind, earth, observer, satellite, date, corrections, chosen); }
-    let (rows, steps, numbers) = estimate_corrected::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, corrections, chosen)?;
-    Some((rows.map(Gradient::wider), steps, numbers))
+    fn wider<const N: usize>((rows, steps, numbers): Estimated<N>) -> Estimated<{ 6 + PARAMETERS }> { (rows.map(Gradient::wider), steps, numbers) }
+    if chosen == 0 { return estimate_corrected::<6>(kind, earth, observer, satellite, date, corrections, 0).map(wider); }
+    estimate_corrected::<{ 6 + WITHOUT_SHIFT }>(kind, earth, observer, satellite, date, corrections, chosen).map(wider)
 }
 
-/// The same, with the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps.
-pub(crate) fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32)
-    -> Option<([Gradient<N>; 2], [f64; 2], ByNumber)> {
-    let (mut rows, passage) = estimate(kind, earth, observer, satellite, date, chosen)?;
+/// The same for the [`PARAMETERS`] that are to be `found`, and also for the numbers of clock models.
+pub(crate) fn estimate_found(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, found: &Found) -> Option<Estimated<{ 6 + PARAMETERS }>> {
+    let is_known = |clock: &Clock| clock.variables().is_empty();
+    if is_known(&satellite.clock) && is_known(&observer.clock) && kind.second().is_none_or(|o| is_known(&o.clock)) { return estimate_chosen(kind, earth, observer, satellite, date, corrections, chosen(found)); }
+    let (rows, numbers, passage) = estimate_modelled(kind, earth, observer, satellite, date, found)?;
+    correct((kind, earth, observer, satellite, date), corrections, chosen(found), (rows, passage), numbers)
+}
+
+/// The values with the derivatives by the state and the [`PARAMETERS`], the seconds from the date of the satellite's state to when it sent or returned the signal, in two steps, and the derivatives by other numbers.
+type Estimated<const N: usize> = ([Gradient<N>; 2], [f64; 2], ByNumber);
+
+fn estimate_corrected<const N: usize>(kind: Kind, earth: &Earth, observer: &Observer, satellite: &Satellite, date: Epoch, corrections: Corrections, chosen: u32) -> Option<Estimated<N>> {
+    correct((kind, earth, observer, satellite, date), corrections, chosen, estimate(kind, earth, observer, satellite, date, chosen)?, ByNumber::new())
+}
+
+fn correct<const N: usize>((kind, earth, observer, satellite, date): (Kind, &Earth, &Observer, &Satellite, Epoch), corrections: Corrections, chosen: u32, (mut rows, passage): ([Gradient<N>; 2], Passage), mut numbers: ByNumber)
+    -> Option<Estimated<N>> {
     let case = Case { kind: &kind, earth, observer, satellite, date, passage: &passage, others: corrections.others };
-    let mut numbers = ByNumber::new();
     for c in corrections.all { c.apply_with_derivatives(&case, chosen, &mut rows, &mut numbers)?; }
     Some((rows, passage.steps, numbers))
 }
@@ -167,7 +180,6 @@ fn add<const N: usize>(row: &mut Gradient<N>, sign: f64, change: G) { for (d, c)
 
 #[cfg(test)]
 mod tests {
-    use super::super::Clock;
     use super::*;
     use crate::ellipsoid::Ellipsoid;
     use crate::frames::Eop;

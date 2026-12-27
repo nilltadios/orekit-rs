@@ -46,7 +46,7 @@ impl WindUp {
     pub(super) fn at_station(&self, case: &Case) -> Option<f64> {
         let (ends, passage) = (case.ends()?.0, case.passage);
         // Orekit corrects this date a second time for the clock
-        let station = case.observer.at_rest_in_sky(case.earth, case.observer.clock.correct(passage.dates[1]));
+        let station = case.observer.at_rest_in_sky(case.earth, case.observer.clock.correct(passage.dates[1])?);
         Some(self.cycles(&ends, [self.own.at(case.satellite, &passage.steps[..1])?, self.other.turned(station.rotation)]))
     }
 

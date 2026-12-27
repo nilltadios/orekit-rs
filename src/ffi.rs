@@ -69,6 +69,7 @@ mod gnss;
 mod maneuvers;
 mod matrices;
 mod mean_events;
+mod named;
 mod names;
 mod measurements;
 mod gnss_attitudes;

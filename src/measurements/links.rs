@@ -34,59 +34,56 @@ pub fn measure_link(kind: Link, satellites: [&Satellite; 2], date: Epoch) -> Opt
 
 pub(super) fn trace(kind: Link, satellites: [&Satellite; 2], date: Epoch) -> Option<(f64, Traced)> {
     let [local, remote] = satellites;
-    let ahead = local.clock.offset(date);
+    let two_way = match kind {
+        Link::Range { two_way } => two_way,
+        Link::OneWay(kind) => {
+            let way = oneway::way_between(local, date, &remote.clock, |d| remote.at(d))?;
+            let ends = way.ends();
+            return Some((kind.value(way, kind.ambiguity()), Traced::one_way(ends)));
+        }
+    };
+    let ahead = local.clock.offset(date)?;
     let arrival = date.shifted(-ahead);
     let signal = Signal { satellite: remote, date: arrival, receiver: local.at(arrival)?.0 };
-    Some(match kind {
-        Link::Range { two_way: false } => {
-            let time = signal.first()?;
-            let sent = arrival.shifted(-time);
-            ((time + ahead - remote.clock.offset(remote.stamp(sent))) * C, Traced::new(satellites, None, sent, arrival)?)
-        }
-        Link::Range { two_way: true } => {
-            let [up, down] = signal.return_trip(arrival, None, false, |d| local.at(d).map(|s| s.0))?;
-            let turn = arrival.shifted(-down);
-            ((up + down) / 2.0 * C, Traced::new(satellites, Some(turn.shifted(-up)), turn, arrival)?)
-        }
-        Link::OneWay(kind) => {
-            let way = oneway::way(local, date, &remote.clock, |d| remote.at(d))?;
-            let ends = way.ends();
-            (kind.value(way, kind.ambiguity()), Traced::one_way(ends))
-        }
-    })
+    if two_way {
+        let [up, down] = signal.return_trip(arrival, None, false, |d| local.at(d).map(|s| s.0))?;
+        let turn = arrival.shifted(-down);
+        return Some(((up + down) / 2.0 * C, Traced::new(satellites, Some(turn.shifted(-up)), turn, arrival)?));
+    }
+    let time = signal.first()?;
+    let sent = arrival.shifted(-time);
+    Some(((time + ahead - remote.clock.offset(remote.stamp(sent))?) * C, Traced::new(satellites, None, sent, arrival)?))
 }
 
 /// The same, followed by its derivatives with respect to the position and velocity of the first satellite and then of the other.
-pub fn measure_link_with_derivatives(kind: Link, satellites: [&Satellite; 2], date: Epoch) -> Option<[f64; 13]> { Some(estimate::<12>(kind, satellites, date, 0)?.0.row()) }
+pub fn measure_link_with_derivatives(kind: Link, satellites: [&Satellite; 2], date: Epoch) -> Option<[f64; 13]> { Some(estimate::<12>(kind, satellites, date, Unknowns::NONE)?.0.row()) }
 
 /// The same with derivatives also for those of the three clock terms of the first satellite, the three of the other and the ambiguity whose bits are set in `chosen`, the lowest first; the others stay zero.
-pub fn measure_link_with_parameters(kind: Link, satellites: [&Satellite; 2], date: Epoch, chosen: u32) -> Option<[f64; 20]> { Some(estimate::<19>(kind, satellites, date, chosen)?.0.row()) }
+pub fn measure_link_with_parameters(kind: Link, satellites: [&Satellite; 2], date: Epoch, chosen: u32) -> Option<[f64; 20]> { Some(estimate::<19>(kind, satellites, date, Unknowns::bits(12, chosen))?.0.row()) }
 
-pub(super) fn estimate<const N: usize>(kind: Link, satellites: [&Satellite; 2], date: Epoch, chosen: u32) -> Option<(Gradient<N>, Traced)> {
+pub(super) fn estimate<const N: usize>(kind: Link, satellites: [&Satellite; 2], date: Epoch, unknowns: Unknowns) -> Option<(Gradient<N>, Traced)> {
     let measured = Moment::still(date);
-    let unknowns = Unknowns { first: 12, chosen };
     let clocks = [0, 1].map(|i| unknowns.clock(3 * i, &satellites[i].clock));
-    let ahead = clocks[0].offset(measured);
-    let date = measured.later(-ahead);
     let (local, remote) = (Orbit::<N>::of(satellites[0], 0), Orbit::of(satellites[1], 6));
-    let signal = partials::Signal { orbit: remote, date, receiver: local.at(date)?.p };
-    Some(match kind {
-        Link::Range { two_way: false } => {
-            let time = signal.first()?;
-            let sent = date.date.shifted(-time.v);
-            ((time + ahead - clocks[1].offset(Moment::still(satellites[1].stamp(sent)))) * C, Traced::new(satellites, None, sent, date.date)?)
-        }
-        Link::Range { two_way: true } => {
-            let [up, down] = signal.return_trip(date, None, |d| local.position(d))?;
-            let turn = date.date.shifted(-down.v);
-            let mut traced = Traced::new(satellites, Some(turn.shifted(-up.v)), turn, date.date)?;
-            traced.ends[2] = rounded(satellites[0], date.date)?;
-            ((up + down) * (0.5 * C), traced)
-        }
+    let two_way = match kind {
+        Link::Range { two_way } => two_way,
         Link::OneWay(kind) => {
             let way = oneway::way_with_derivatives(Orbit::whole(satellites[0], 0), measured, clocks, |d| remote.position(d), |d| remote.at(d).map(|o| (o.p, o.v)))?;
             let ends = way.ends();
-            (kind.value(way, unknowns.number(6, kind.ambiguity())), Traced::one_way(ends))
+            return Some((kind.value(way, unknowns.number(6, kind.ambiguity())), Traced::one_way(ends)));
         }
-    })
+    };
+    let ahead = clocks[0].offset(measured)?;
+    let date = measured.later(-ahead);
+    let signal = partials::Signal { orbit: remote, date, receiver: local.at(date)?.p };
+    if two_way {
+        let [up, down] = signal.return_trip(date, None, |d| local.position(d))?;
+        let turn = date.date.shifted(-down.v);
+        let mut traced = Traced::new(satellites, Some(turn.shifted(-up.v)), turn, date.date)?;
+        traced.ends[2] = rounded(satellites[0], date.date)?;
+        return Some(((up + down) * (0.5 * C), traced));
+    }
+    let time = signal.first()?;
+    let sent = date.date.shifted(-time.v);
+    Some(((time + ahead - clocks[1].offset(Moment::still(satellites[1].stamp(sent)))?) * C, Traced::new(satellites, None, sent, date.date)?))
 }

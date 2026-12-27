@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F405 and F411
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F408 and F411
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1660,6 +1660,19 @@ elevation, the altitude and the date. The other mapping functions have them.
 
 **F392. `ViennaThree` may use the Legendre functions of another latitude.** The version for numbers with derivatives keeps those of the last latitude, and takes them again if the next one is `equals` to it. For `Gradient` and others, this allows derivatives that
 differ in the last digit, so the derivatives of the factors may depend on what was asked before, by about as much.
+
+F406 to F408 are about clocks whose terms are parameters: the port copies them all.
+
+**F406. The offset of a `ConstantClockModel` can be selected, but has no derivatives.** Its `toGradient` does not look at the indices that it gets, and returns a model with a constant. For an offset of 1 ms that is selected, the derivative of the bias by it is 0
+instead of 1. An orbit determination that looks for it gets a column of zeros, so a batch estimator ends with a singular problem, and an unscented filter, which has no derivatives, finds it. All such models name it `a0`, so those of all stations and satellites
+become one parameter in a `ParameterDriversList`.
+
+**F407. A `PolynomialClockModel` with one term and no reference date works only without derivatives.** A model made from a single `ParameterDriver` that has no reference date gives that term in `getOffset`, whose comment says that a missing date is accepted there. `toGradient` works too, but `getOffset`
+of the field model that it returns ends in a `NullPointerException`. The constructor that takes numbers avoids this with an arbitrary date.
+
+**F408. The ionospheric correction of a one-way range has derivatives only if the clock of the sender has a parameter named like a bias.** `OneWayGNSSRangeModifierUtil.modify` asks for `getClockModel().getBiasDriver()` without checking what the clock is. That
+looks for a parameter whose name contains `-clock-bias`, and throws if there is none, as for constant and sampled clocks, or more than one, as for sums, though its comment promises null. So a `OneWayGNSSRange` with an `OneWayGNSSRangeIonosphericDelayModifier`
+cannot be used in an orbit determination with such a clock, even if nothing of the clock is to be found. The derivative by the bias that it adds is always 0, as the delay does not depend on it.
 
 **F411. The three fixed-step builders for shooting reject absolute coordinates in a turning frame.**
 `AbstractIntegratorBuilder.buildIntegrator(AbsolutePVCoordinates)` constructs a `CartesianOrbit` with an arbitrary

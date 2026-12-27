@@ -112,7 +112,7 @@ impl<'a> Selector<'a> {
 }
 
 /// A satellite and what is needed to propagate it.
-pub struct Mover<'a> { pub forces: Forces<'a>, pub start: Epoch, pub state: State, pub steps: Steps<7>, pub clock: Clock }
+pub struct Mover<'a> { pub forces: Forces<'a>, pub start: Epoch, pub state: State, pub steps: Steps<7>, pub clock: Clock<'a> }
 
 /// What a measurement is made of.
 #[derive(Clone, Copy, Debug)]
@@ -292,7 +292,7 @@ fn is_short(start: Epoch, from: Epoch, to: Epoch) -> bool {
 }
 
 /// The states of a satellite at all dates at which a series needs it, in the order of the propagation, and that at its end.
-fn states(mover: &Mover, number: usize, dates: &[Chosen], end: Epoch) -> Result<(Vec<(Epoch, Satellite)>, Satellite), Unmade> {
+fn states<'a>(mover: &Mover<'a>, number: usize, dates: &[Chosen], end: Epoch) -> Result<(Vec<(Epoch, Satellite<'a>)>, Satellite<'a>), Unmade> {
     let Mover { forces, start, state, steps, clock } = mover;
     let mut wanted: Vec<Epoch> = dates.iter().filter(|c| c.involved.contains(&number)).flat_map(|c| c.dates.iter().filter(|d| d.1 < c.over[number]).map(|d| d.0)).collect();
     wanted.sort();
@@ -310,7 +310,7 @@ fn states(mover: &Mover, number: usize, dates: &[Chosen], end: Epoch) -> Result<
 }
 
 /// The satellites of a measurement as Orekit leaves them: where they were when the signal was there, or as they were.
-fn left(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite, date: Epoch) -> Option<Vec<Satellite>> {
+fn left<'a>(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite<'a>, date: Epoch) -> Option<Vec<Satellite<'a>>> {
     Some(match sight {
         Sight::One(i, Quantity::FromStation(kind, observer)) => vec![passage(*kind, earth, observer, &at(*i), date)?.satellite(&at(*i))?],
         Sight::Two(both, link @ Link::Range { .. }) => {
@@ -322,7 +322,7 @@ fn left(earth: &Earth, sight: &Sight, at: impl Fn(usize) -> Satellite, date: Epo
     })
 }
 
-fn value(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl Fn(usize) -> Option<Satellite>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<Vec<f64>> {
+fn value<'a>(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl Fn(usize) -> Option<Satellite<'a>>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<Vec<f64>> {
     let mut values = match sight {
         Sight::One(i, quantity) => quantity.value(earth, &at(*i)?, date, Corrections { all: corrections, others: &[] })?[..quantity.width()].to_vec(),
         // satellites that Orekit confuses can be at one place, and there is no direction to itself
@@ -333,7 +333,7 @@ fn value(earth: &Earth, Part { sight, corrections, noise }: &Part, at: impl Fn(u
 }
 
 /// The values by which Orekit orders measurements of the same date, and those that it gives.
-fn values(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usize) -> Satellite, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<(Vec<f64>, Vec<f64>)> {
+fn values<'a>(earth: &Earth, parts: &[Part], involved: &[usize], at: impl Fn(usize) -> Satellite<'a>, date: Epoch, random: &mut dyn FnMut(usize) -> f64) -> Option<(Vec<f64>, Vec<f64>)> {
     if let [part] = parts { return value(earth, part, |i| Some(at(i)), date, random).map(|v| (v.clone(), v)); }
     // Orekit measures each part, and then all of them again with the states that this leaves; but it assigns these wrongly: that of satellite j of a part goes
     // to the place in the part of satellite j of the whole

@@ -55,7 +55,7 @@ public final class RustEstimation {
         var sender = link.states().get(1);
         Details d = link.details();
         return new Measurement(Kind.values()[Kind.ONE_WAY_RANGE.ordinal() + link.kind().ordinal()], link.way() == Way.TWO, link.date(), sender.getDate(), sender, NOWHERE, 0, Rotation.IDENTITY, null,
-            new double[] {link.wavelength(), link.ambiguity()}, d == null ? null : new Details(d.clocks(), List.of(), d.effects()));
+            new double[] {link.wavelength(), link.ambiguity()}, d == null ? null : new Details(d.clocks(), List.of(), d.effects(), List.of(), List.of(), d.named()));
     }
 
     /** The counterpart of {@code OutlierFilter} or, if {@code dynamic}, of {@code DynamicOutlierFilter}. */
@@ -92,7 +92,7 @@ public final class RustEstimation {
      * What to look for besides the orbit, and how to integrate.
      * @param parameters of the forces to find too, at most 8, or 64 with dates or durations of burns ({@link Parameter#timing}), which an unscented filter refuses; starting from their values there or in the first guess. Orekit takes them in the order of their names
      * @param maneuvers with first guesses of their thrusts
-     * @param others first guess and scale of each number of the observations that is to be found, and maybe its least and largest value: biases, terms of clocks, offsets of stations, ambiguities, delays at zenith
+     * @param others first guess and scale of each number of the observations that is to be found, maybe its least and largest value, and maybe how many times the scale the first guess is away from the number that is given, which is a reference then: biases, terms of clocks, offsets of stations, ambiguities, delays at zenith
      *     (at least 0 in Orekit) and contents of layers of the ionosphere (0 to 1000). Orekit sorts them by their names
      * @param scale position scale of the orbit factory (m)
      * @param tolerance error of the position allowed in a step, as given to {@code DormandPrince853IntegratorBuilder} (m)
@@ -322,10 +322,10 @@ public final class RustEstimation {
     }
 
     private static MemorySegment write(Arena arena, Model model) {
-        MemorySegment wanted = arena.allocate(64, 8), others = arena.allocate(32L * model.others.length + 8, 8);
+        MemorySegment wanted = arena.allocate(64, 8), others = arena.allocate(40L * model.others.length + 8, 8);
         for (int i = 0; i < model.others.length; i++) {
-            double[] x = model.others[i], row = {x[0], x[1], x.length > 2 ? x[2] : Double.NEGATIVE_INFINITY, x.length > 2 ? x[3] : Double.POSITIVE_INFINITY};
-            MemorySegment.copy(row, 0, others, JAVA_DOUBLE, 32L * i, 4);
+            double[] x = model.others[i], row = {x[0], x[1], x.length > 2 ? x[2] : Double.NEGATIVE_INFINITY, x.length > 2 ? x[3] : Double.POSITIVE_INFINITY, x.length > 4 ? x[4] : 0};
+            MemorySegment.copy(row, 0, others, JAVA_DOUBLE, 40L * i, 5);
         }
         wanted.set(JAVA_DOUBLE, 0, model.scale);
         wanted.set(JAVA_DOUBLE, 8, model.tolerance);
@@ -340,7 +340,7 @@ public final class RustEstimation {
 
     private static int after(Outlier o) { return o == null ? 0 : o.dynamic ? -1 - o.warmup : o.warmup; }
 
-    private static MemorySegment observations(Arena arena, List<Observation> all, List<Together> together) {
+    static MemorySegment observations(Arena arena, List<Observation> all, List<Together> together) {
         int n = all.size();
         List<Measurement> measurements = all.stream().map(Observation::measurement).toList();
         MemorySegment observed = arena.allocate(SIZE * n, 8), given = arena.allocate(24 + RustMeasurements.EFFECTS_SIZE + 16, 8), groups = arena.allocate(32L * together.size() + 8, 8);
