@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411, F430, NEW-1 and NEW-2
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411, F430, NEW-1 to NEW-3
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -101,6 +101,7 @@ cases without a usable result it takes ITRF 2014 and says so (F382), or gives an
 Where it says above that the port refuses damaged files, it still does so when reading strictly, which is the usual way. When it reads like Orekit it copies F56, F57, F59 to F62, F69, F138, F139, F141, F196, F202, F222 and F333 too, and gives a list of what is wrong; "Damaged and
 unfinished files" in `docs/PORTING.md` has all of these.
 NEW-1 and NEW-2 are about fits of orbit models to states: the port copies them, but gives an error if states are never reached or the loop for the points does not end.
+NEW-3 is about orbit determination with impulses: the port copies it.
 F393 to F405 are about what all propagators have in common: the port copies F393, F394, F397, F399 to F403 and what an impulse does in F405. It watches the orbit of F398 like others;
 in the case of F395 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F405).
 
@@ -963,6 +964,11 @@ If they start 300 s or 3000 s before it, or go backward from 300 s before it, or
 **NEW-2. `convert` with a time span and a number of points mostly uses one point less, and never the end.** `AbstractPropagatorConverter.createSample` divides the span by the number of points minus one, but stops before the end. Of 1000 s with 5 points
 it uses four, the last after 750 s; with 2 points only the initial state is left. Whether the last one is there depends on rounding: with 100 points there are 100, the last 2.5e-12 s before the end. With 0 points the step is negative and the loop
 does not end: it still asked for states after 1000 of them.
+
+**NEW-3. `BatchLSEstimator` leaves out impulses between the date of the builder and the first measurement.** `AbstractBatchLSModel` propagates from one second before the first measurement to one second after the last. `AbstractIntegratedPropagator.propagate(tStart, tEnd)`
+goes from the initial state to that date without the detectors of the caller, and the impulses given to `addImpulseManeuver` of a `NumericalPropagatorBuilder` are among them; burns are not. With an impulse of 10 m/s 600 s after the date of the builder and 20 exact positions
+from 300 s on, the fit gives the orbit to 4 mm. With positions from 900 s or from 6000 s on it is 6.1 km from the orbit at the start, with an RMS of 0.7 mm and without a message: it is the orbit that would have come there without the impulse. The same happens if the first measurement
+is before the date of the builder and an impulse between them. `KalmanEstimator` goes through the impulse in all these cases. The port copies this.
 
 ## Small or internal
 

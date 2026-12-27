@@ -64,7 +64,7 @@ struct Found { t: f64, date: Epoch, change: [f64; 7], flow: f64 }
 impl Edge {
     /// Derivatives of the state at a time, for the matrix there. A stop later by less than the accuracy of a date is still to come for what Orekit shows on the way.
     /// With `before`, what happens exactly then is still to come too: Orekit shows a measurement at that date before it knows the change.
-    fn at(&self, (t, date): (f64, Epoch), before: bool, forward: bool, d: usize, y: &[f64]) -> [f64; 7] {
+    fn at(&self, (t, date, before): (f64, Epoch, bool), forward: bool, d: usize, y: &[f64]) -> [f64; 7] {
         let Some(f) = self.found.filter(|f| if forward { f.t <= t && !(before && f.t == t) } else { date < f.date }) else { return [0.0; 7] };
         let mut effect = from_fn(|i| if i < d { (0..d).fold(0.0, |sum, j| sum + y[7 + d * i + j] * f.change[j]) } else { 0.0 });
         if let Some(from) = self.lighter { for i in 0..6 { effect[i] += y[from + i] * f.flow; } }
@@ -78,8 +78,8 @@ enum Column { Followed(usize), Edge(usize), Sum(usize, usize), HalfDifference(us
 
 /// How the values that are integrated are arranged: the orbit, the matrix, the parameters that are followed, and what [`Edge::lighter`] needs.
 struct Plan { d: usize, followed: Vec<Parameter>, edges: Vec<Edge>, columns: Vec<Column>, size: usize,
-    /// See [`Whole::shows_end`] and [`Problem::overdue`].
-    shows_end: bool, overdue: bool }
+    /// See [`shown`](super::shown).
+    shown: Vec<bool> }
 
 /// Whether not both the start or the stop of a burn and its middle or its duration are among some parameters.
 pub(crate) fn consistent(burner: Burner, parameters: &[Parameter]) -> bool {
@@ -114,7 +114,7 @@ impl Plan {
         let mut size = 7 + d * d + d * followed.len();
         if !with_mass { for e in edges.iter_mut().filter(|e| e.starts == forward) { e.lighter = Some(size); size += 6; } }
         if with_mass { followed.push(Parameter::Mass); }
-        Ok(Self { d, followed, edges, columns, size, shows_end: false, overdue: false })
+        Ok(Self { d, followed, edges, columns, size, shown: Vec::new() })
     }
 
     /// Where the parameters are that are followed.
@@ -128,7 +128,7 @@ struct Whole<'a, 'w, 'p, const P: usize> { motion: Motion<'a, 'w>, partials: Par
     /// Slope of the state at an event, as interpolated.
     slope: State,
     /// Whether what is wanted at the date of an event comes from before it, as for measurements in orbit determination.
-    shows_end: bool, overdue: bool }
+    shown: Vec<bool> }
 
 impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     const CONTROLLED: usize = 7;
@@ -173,8 +173,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     fn every_point(&self) -> bool { self.motion.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
-    fn shows_end(&self) -> bool { self.shows_end }
-    fn overdue(&self) -> bool { self.overdue }
+    fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }
 }
 
 impl<const P: usize> Whole<'_, '_, '_, P> {
@@ -368,7 +367,7 @@ impl Plan {
         let mut partials = Partials::<P>::new(&self.followed, false);
         partials.with_mass = self.d == 7;
         let first = 7 + self.d * self.d;
-        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shows_end: self.shows_end, overdue: self.overdue };
+        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shown: self.shown.clone() };
         let mut seen = Vec::new();
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
@@ -379,8 +378,8 @@ impl Plan {
     }
 
     /// Derivatives of the integrated coordinates by the parameter with number `k`, which must be a date or duration, for the values at a time.
-    fn by_date(&self, column: Column, time: (f64, Epoch), forward: bool, y: &[f64]) -> [f64; 7] {
-        let at = |k: usize| self.edges[k].at(time, self.shows_end, forward, self.d, y);
+    fn by_date(&self, column: Column, time: (f64, Epoch, bool), forward: bool, y: &[f64]) -> [f64; 7] {
+        let at = |k: usize| self.edges[k].at(time, forward, self.d, y);
         match column {
             Column::Edge(k) => at(k),
             Column::Sum(a, b) => { let (a, b) = (at(a), at(b)); from_fn(|i| a[i] + b[i]) }
@@ -390,7 +389,7 @@ impl Plan {
     }
 
     /// Derivatives of the variables, in the order of the parameters; `given` is there for the date of the start itself.
-    fn derivatives(&self, variables: Variables, mu: f64, given: Option<&Beginning>, time: (f64, Epoch), forward: bool, y: &[f64]) -> Option<Vec<f64>> {
+    fn derivatives(&self, variables: Variables, mu: f64, given: Option<&Beginning>, time: (f64, Epoch, bool), forward: bool, y: &[f64]) -> Option<Vec<f64>> {
         let d = self.d;
         let jacobian = match given { _ if variables == Variables::Cartesian => None, Some(first) => Some(first.jacobian), None => Some(variables.jacobian(orbit(y), mu)?) };
         let whole: Vec<[f64; 7]> = (0..d).map(|i| from_fn(|k| match &jacobian { Some(j) if i < 6 && k < 6 => j[i][k], _ => (i == k) as u8 as f64 })).collect();
@@ -409,7 +408,7 @@ impl Plan {
     }
 
     /// The first six rows of all derivatives as in [`Tangent`], and their rates. Orekit does not know those of the derivatives by dates.
-    fn tangents(&self, time: (f64, Epoch), forward: bool, y: &[f64], slope: &[f64]) -> [Vec<f64>; 2] {
+    fn tangents(&self, time: (f64, Epoch, bool), forward: bool, y: &[f64], slope: &[f64]) -> [Vec<f64>; 2] {
         let d = self.d;
         let parts: Vec<usize> = self.parts().collect();
         [(y, true), (slope, false)].map(|(x, values)| {
@@ -438,11 +437,13 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
     mut output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
     if !forces.differentiable() || forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
     let matrix = crate::math::matrix::identity(7).concat();
+    let burns = super::burns_alone(forces);
+    let calm = Forces { maneuvers: burns.as_ref().or(forces.maneuvers), ..*forces };
     let (mut date, mut forward) = (start, true);
-    let mut plan = Plan { shows_end: true, ..Plan::new(forces, parameters, true, forward)? };
+    let mut plan = Plan::new(forces, parameters, true, forward)?;
     let mut y = plan.begin(state, &matrix, &[]);
     let mut slope = vec![0.0; y.len()];
-    let mut show = |plan: &Plan, i: usize, time: (f64, Epoch), forward: bool, y: &[f64], slope: &[f64]| {
+    let mut show = |plan: &Plan, i: usize, time: (f64, Epoch, bool), forward: bool, y: &[f64], slope: &[f64]| {
         let [tangent, tangent_slope] = plan.tangents(time, forward, y, slope);
         output(i, time.1, Snapshot { state: orbit(y), slope: orbit(slope), tangent: Tangent(&tangent), tangent_slope: Tangent(&tangent_slope) });
     };
@@ -451,16 +452,17 @@ pub(super) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
         // what was found counts until the direction changes
         if forward != (end >= date) { for e in &mut plan.edges { e.found = None; } }
         forward = end >= date;
-        let times: Vec<f64> = wanted.filter(|_| k + 1 == ends.len()).unwrap_or(&[]).iter().map(|d| d.since(date)).collect();
+        let wanted = wanted.filter(|_| k + 1 == ends.len()).unwrap_or(&[]);
+        let times: Vec<f64> = wanted.iter().map(|d| d.since(date)).collect();
+        plan.shown = super::shown(date, wanted, &times, forward);
         let span = end.since(date);
-        let leg = plan.travel(Motion::new(forces, Variables::Cartesian, date, forward, None)?, &y, span, steps, &times)?;
-        for (i, y, slope) in &leg.seen { show(&plan, *i, (times[*i], date.shifted(times[*i])), forward, y, slope); }
+        let leg = plan.travel(Motion::new(if k + 1 < ends.len() { &calm } else { forces }, Variables::Cartesian, date, forward, None)?, &y, span, steps, &times)?;
+        for (i, y, slope) in &leg.seen { show(&plan, *i, (times[*i], date.shifted(times[*i]), plan.shown[*i]), forward, y, slope); }
         date = if leg.t == span { end } else { date.shifted(leg.t) };
         (y, slope) = (leg.y, leg.slope);
         for f in plan.edges.iter_mut().filter_map(|e| e.found.as_mut()) { f.t -= leg.t; }
     }
-    plan.shows_end = false;
-    if wanted.is_none() { show(&plan, 0, (0.0, date), forward, &y, &slope); }
+    if wanted.is_none() { show(&plan, 0, (0.0, date, false), forward, &y, &slope); }
     Ok(())
 }
 
@@ -473,7 +475,7 @@ pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epo
     pass(false, forces, variables, start, state, first, parameters, end, steps, wanted, output, last)
 }
 
-/// The same, if `fits` with [`Whole::shows_end`] and [`Problem::overdue`].
+/// The same, if `fits` with [`shown`](super::shown).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pass(fits: bool, forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Beginning, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, &[f64]), last: impl FnOnce(&State, &[f64])) -> Result<Outcome<7>, Failure> {
@@ -481,14 +483,15 @@ pub(super) fn pass(fits: bool, forces: &Forces, variables: Variables, start: Epo
     // Orekit has these in another way, with equations of their own
     if parameters.contains(&Parameter::Epoch) { return Err(Failure::NoDerivatives); }
     let (forward, span) = (end >= start, end.since(start));
-    let mut plan = Plan { shows_end: fits, overdue: fits, ..Plan::new(forces, parameters, first.with_mass, forward)? };
+    let mut plan = Plan::new(forces, parameters, first.with_mass, forward)?;
     let y = plan.begin(state, &first.matrix, &first.columns);
     let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    if fits { plan.shown = super::shown(start, wanted, &times, forward); }
     let leg = plan.travel(Motion::new(forces, variables, start, forward, None)?, &y, span, steps, &times)?;
     let given = (start == end).then_some(first);
-    let derivatives = |t: f64, y: &[f64]| plan.derivatives(variables, forces.mu, given, (t, if t == span { end } else { start.shifted(t) }), forward, y).ok_or(Failure::Singular);
-    for (i, y, _) in &leg.seen { output(*i, orbit(y), &derivatives(times[*i], y)?); }
-    last(orbit(&leg.y), &derivatives(leg.t, &leg.y)?);
+    let derivatives = |t: f64, before: bool, y: &[f64]| plan.derivatives(variables, forces.mu, given, (t, if t == span { end } else { start.shifted(t) }, before), forward, y).ok_or(Failure::Singular);
+    for (i, y, _) in &leg.seen { output(*i, orbit(y), &derivatives(times[*i], plan.shown.get(*i) == Some(&true), y)?); }
+    last(orbit(&leg.y), &derivatives(leg.t, false, &leg.y)?);
     Ok(Outcome { t: leg.t, y: *orbit(&leg.y), slope: *orbit(&leg.slope), calls: leg.calls, events: leg.events, changes: leg.changes })
 }
 

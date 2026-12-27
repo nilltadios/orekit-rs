@@ -21,7 +21,7 @@ import org.orekit.rust.ParametersParity.Kinds;
 import org.orekit.rust.RustConversion.*;
 import org.orekit.rust.RustForces.More;
 import org.orekit.rust.RustInterpolation.Row;
-import org.orekit.time.AbsoluteDate;
+import org.orekit.time.*;
 import org.orekit.utils.drivers.ParameterDriver;
 
 import static org.orekit.rust.ForceParity.*;
@@ -57,7 +57,8 @@ public final class ForceFitParity {
             var crossing = RustManeuvers.Crossing.values()[r.nextInt(3)];
             int kind = detectors && r.nextInt(6) == 0 ? 3 : Math.max(0, r.nextInt(5) - 2);
             double altitude = uniform(r, 3e5, 1.5e6);
-            AbsoluteDate at = r.nextInt(3) == 0 ? dates.get(r.nextInt(dates.size())) : r.nextInt(12) == 0 ? start : start.shiftedBy(r.nextDouble() * length);
+            // where a place is, or so little beside it that the seconds are the same but not the dates
+            AbsoluteDate at = r.nextInt(3) == 0 ? dates.get(r.nextInt(dates.size())).shiftedBy(new TimeOffset(0L, 40L * ((dates.size() + n) % 3 - 1))) : r.nextInt(12) == 0 ? start : start.shiftedBy(r.nextDouble() * length);
             var aim = RustImpulses.Aim.of(change);
             RustManeuvers.Maneuver rust = switch (kind) {
                 case 0 -> RustManeuvers.Maneuver.impulse(at, aim, isp, law, cost);
@@ -77,6 +78,7 @@ public final class ForceFitParity {
             }));
             kinds.count("an impulse " + List.of("at a date", "at nodes", "at apsides", "at an altitude").get(kind));
             kinds.count("an impulse where a place is", kind == 0 && dates.contains(at));
+            kinds.count("an impulse just beside a place", kind == 0 && !dates.contains(at) && dates.stream().anyMatch(d -> Math.abs(d.durationFrom(at)) < 1e-15));
         }
         return all;
     }

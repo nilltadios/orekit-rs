@@ -57,10 +57,8 @@ pub trait Problem<const N: usize> {
     fn doubts(&mut self, _y: &[f64; N]) -> bool { false }
     /// Whether `slope` may have no value somewhere. The reference then gives up at all points of a step, also of one that it would reject.
     fn may_refuse(&self) -> bool { false }
-    /// Whether output exactly at a restart belongs to the step that ends there, and not to the next one.
-    fn shows_end(&self) -> bool { false }
-    /// Whether output counts as reached once a step ends after its date also on a way back, as where the reference fits orbits.
-    fn overdue(&self) -> bool { false }
+    /// Whether the output with this number, if it is wanted exactly at a restart, belongs to the step that ends there, and not to the next one.
+    fn shows_end(&self, _wanted: usize) -> bool { false }
     /// Whether slopes with a weight of zero count too, as in the reference, where they give no number once they are infinite.
     /// It needs the slope at every point of every step.
     fn whole(&self) -> bool { false }
@@ -380,8 +378,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut next = first_step(&mut problem, y0, &first, forward, steps, ORDER, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
     let (mut started, mut changes) = (false, Vec::new());
-    let (always, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
-    let onward = forward || problem.overdue();
+    let always = problem.every_point() || step.whole;
     loop {
         // try steps until the error is acceptable
         let mut every_point;
@@ -417,7 +414,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         started = true;
         problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
-        while let Some((i, w)) = wanted.next_if(|w| if onward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || shows_end)) {
+        while let Some((i, w)) = wanted.next_if(|w| if forward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || problem.shows_end(w.0))) {
             let (t, y) = step.at(w, &mut problem);
             output(i, &y, &|| step.rates(t));
         }
@@ -485,8 +482,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.problem.doubts(y) }
     fn may_refuse(&self) -> bool { self.problem.may_refuse() }
-    fn shows_end(&self) -> bool { self.problem.shows_end() }
-    fn overdue(&self) -> bool { self.problem.overdue() }
+    fn shows_end(&self, wanted: usize) -> bool { self.problem.shows_end(wanted) }
     fn whole(&self) -> bool { self.problem.whole() }
     fn is_lost(&self) -> bool { self.problem.is_lost() }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }

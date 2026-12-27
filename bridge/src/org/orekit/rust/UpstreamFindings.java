@@ -5020,6 +5020,33 @@ public final class UpstreamFindings {
             try { converter.convert(source, 1000, n, List.of()); } catch (org.hipparchus.exception.MathRuntimeException | OrekitException e) { }
             System.out.printf("NEW-2 %d points over 1000 s: %d states, the last one at %s s%n", n, asked.size(), asked.getLast());
         }
+        // a satellite that is pushed 600 s after the date of the builder, with exact positions every 300 s
+        for (double speed : new double[] {0, 10}) for (double first : new double[] {300, 900, 6000}) for (boolean filter : new boolean[] {false, true}) {
+            java.util.function.Supplier<ImpulseManeuver> push = () -> new ImpulseManeuver(new DateDetector(start.shiftedBy(600)), new Vector3D(speed, 0, 0), 300);
+            var truth = new KeplerianPropagator(orbit);
+            truth.addEventDetector(push.get());
+            var satellite = new org.orekit.estimation.measurements.ObservableSatellite(0);
+            List<ObservedMeasurement<?>> seen = new ArrayList<>();
+            for (int i = 0; i < 20; i++) seen.add(new org.orekit.estimation.measurements.PositionMeasurement(start.shiftedBy(first + 300 * i), truth.propagate(start.shiftedBy(first + 300 * i)).getPosition(), 1, 1, satellite));
+            var pushed = (org.orekit.propagation.conversion.NumericalPropagatorBuilder) builder.get();
+            pushed.addImpulseManeuver(push.get());
+            String what;
+            if (filter) {
+                var noise = MatrixUtils.createRealDiagonalMatrix(new double[] {1e4, 1e4, 1e4, 1, 1, 1});
+                var kalman = new org.orekit.estimation.sequential.KalmanEstimatorBuilder().addPropagationConfiguration(pushed, new org.orekit.estimation.sequential.ConstantProcessNoise(noise, MatrixUtils.createRealMatrix(6, 6))).build();
+                var end = kalman.processMeasurements(seen)[0].getInitialState();
+                what = String.format("KalmanEstimator is %.3g m from the satellite at the last position", end.getPosition().distance(truth.propagate(end.getDate()).getPosition()));
+            } else {
+                var estimator = new BatchLSEstimator(new GaussNewtonOptimizer(), pushed);
+                estimator.setParametersConvergenceThreshold(1e-3);
+                estimator.setMaxIterations(50);
+                estimator.setMaxEvaluations(50);
+                seen.forEach(estimator::addMeasurement);
+                var end = estimator.estimate()[0].getInitialState();
+                what = String.format("BatchLSEstimator is %.3g m from the orbit at the start, RMS %.3g", end.getPosition().distance(orbit.getPosition()), estimator.getOptimum().getRMS());
+            }
+            System.out.printf("NEW-3 impulse of %.0f m/s after 600 s, positions from %.0f s on: %s%n", speed, first, what);
+        }
     }
 
     static void resonanceAfterEvent() {

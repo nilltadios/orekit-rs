@@ -171,7 +171,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == BurnPartials && $1 =~ /ode ]] && cases="1300 0 128"
   [[ $test == BurnEstimation ]] && cases=30
   # a measurement exactly where a burn starts or stops, and one 1 s later, so that the propagation turns round exactly there
-  [[ $test == BurnEstimation && $2 =~ before\ \&\&|shows_end ]] && cases="80 0 76"
+  [[ $test == BurnEstimation && $2 =~ before\ \&\&|super::shown ]] && cases="80 0 76"
   [[ $test == BurnEstimation && $2 =~ e\.found ]] && cases="80 0 6"
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere|boundary|outline ]] && cases="150 region,footprint"
@@ -4540,7 +4540,7 @@ try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.paramet
         self.parameters" "let _ = (k, s); }
         self.parameters"
 try BurnEstimation $m "&& !(before && f.t == t)" ""
-try BurnEstimation $m "Plan { shows_end: true," "Plan { shows_end: false,"
+try BurnEstimation $m "plan.shown = super::shown(date, wanted, &times, forward);" "plan.shown = vec![false; wanted.len()];"
 try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
 try BurnEstimation src/estimation.rs "named.burn_between(burner, driven.dates());" "let _ = burner; let _ = driven;"
 # burns of several satellites, also of the same name
@@ -7818,14 +7818,25 @@ try ForceFit $m "*to = x * a.driver.scale;" "*to = x;"
 try ForceFit $m "let (values, others) = self.split(&elements, &point);
         parameters.set_normalized(others);" "let (values, _) = self.split(&elements, &point);"
 m=src/conversion/parameters.rs
-try ForceFit $m "!consistent(*b, &found)" "!consistent(*b, &found) && false"
+try ForceFit $m "return Err(Unfit::Inconsistent(i));" "return Err(Unfit::NoSuchName(i));"
 m=src/propagation/partials/mod.rs
-try ForceFit $m "w.begin(forces.mu, start, end >= start);" "w.begin(forces.mu, start, true);"
-try ForceFit $m "fn shows_end(&self) -> bool { self.fits }" "fn shows_end(&self) -> bool { false }"
-try ForceFit $m "fn overdue(&self) -> bool { self.fits }" "fn overdue(&self) -> bool { false }"
+try ForceFit $m "fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }" "fn shows_end(&self, _: usize) -> bool { false }"
+# places and measurements later than an impulse by less than what the seconds can show
+try ForceFit $m "if forward { date <= there }" "if forward { date <= there || true }"
 m=src/propagation/partials/whole.rs
-try ForceFit $m "Plan { shows_end: fits, overdue: fits," "Plan { shows_end: false, overdue: fits,"
-try ForceFit $m "Plan { shows_end: fits, overdue: fits," "Plan { shows_end: fits, overdue: false,"
+try ForceFit $m "if fits { plan.shown" "if false { plan.shown"
+# orbit determination with measurements exactly where there is an impulse, or later than one by less than what the seconds can show
+CASES="40 0 28 edges"
+m=src/propagation/partials/mod.rs
+try BurnEstimation $m "variation.shown = shown(start, wanted, &seconds, forward);" ""
+CASES="24 0 18 edges"
+try BurnEstimation $m "if forward { date <= there } else { date >= there }" "if forward { date <= there } else { true }"
+# impulses between the start and the first measurement, which Orekit leaves out
+CASES="40 0 38 edges"
+try BurnEstimation $m "Course::<N>::new(&calm, parameters, start, state, steps)" "Course::<N>::new(forces, parameters, start, state, steps)"
+CASES="40 0 25 edges"
+m=src/propagation/partials/whole.rs
+try BurnEstimation $m "if k + 1 < ends.len() { &calm } else { forces }" "forces"
 # a place that the first step puts into the centre of the Earth, where the satellite cannot be turned
 CASES="100 DERIVATIVES 2"
 m=src/conversion.rs

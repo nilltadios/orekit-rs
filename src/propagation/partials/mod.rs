@@ -73,12 +73,12 @@ impl Tangent<'_> {
 /// In orbit determination with engines, how the mass changes with the starting values and the parameters comes last. `mass` is then the number of
 /// [`Parameter::Mass`], the last one, which has no column.
 struct Variation<'a, 'w, const P: usize = 16> { motion: Motion<'a, 'w>, partials: Partials<'a, P>, epoch: bool, mass: Option<usize>,
-    /// See [`Problem::shows_end`] and [`Problem::overdue`].
-    fits: bool }
+    /// See [`shown`].
+    shown: Vec<bool> }
 
 impl<'a, 'w, const P: usize> Variation<'a, 'w, P> {
     fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
-        Self { partials: Partials::new(parameters, motion.free.is_some()), motion, epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass), fits: false }
+        Self { partials: Partials::new(parameters, motion.free.is_some()), motion, epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass), shown: Vec::new() }
     }
 }
 
@@ -155,8 +155,7 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     fn every_point(&self) -> bool { self.motion.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
-    fn shows_end(&self) -> bool { self.fits }
-    fn overdue(&self) -> bool { self.fits }
+    fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }
 }
 
 impl Motion<'_, '_> {
@@ -363,7 +362,7 @@ pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: V
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
     let mut motion = Motion::new(forces, variables, start, forward, watching)?;
     motion.begin(state);
-    run_sized(motion, state, first, parameters, end.since(start), steps, &wanted, false, output, last)
+    run_sized(motion, state, first, parameters, end.since(start), steps, &wanted, Vec::new(), output, last)
 }
 
 /// The same in Cartesian coordinates from the identity, for fits to states: what is `wanted` at the date of an event comes from before it, as Orekit shows it on the way, and what is wanted before the start from the first step.
@@ -375,11 +374,12 @@ pub(crate) fn pass_with_partials<'a>(forces: &'a Forces<'a>, start: Epoch, state
         return whole::pass(true, forces, Variables::Cartesian, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |_, _| {}).map(|_| ());
     }
     if !forces.differentiable() { return Err(Failure::NoDerivatives); }
-    let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    let seconds: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+    let shown = shown(start, wanted, &seconds, end >= start);
     if let Some(w) = &mut watching { w.begin(forces.mu, start, end >= start); }
     let mut motion = Motion::new(forces, Variables::Cartesian, start, end >= start, watching)?;
     motion.begin(state);
-    run_sized(motion, state, &IDENTITY, parameters, end.since(start), steps, &wanted, true, output, |_, _| {}).map(|_| ())
+    run_sized(motion, state, &IDENTITY, parameters, end.since(start), steps, &seconds, shown, output, |_, _| {}).map(|_| ())
 }
 
 /// The same for a motion without a central body.
@@ -387,18 +387,18 @@ pub(crate) fn pass_with_partials<'a>(forces: &'a Forces<'a>, start: Epoch, state
 pub(super) fn run_free<'a>(motion: Motion<'a, '_>, state: &State, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(motion.start)).collect();
-    run_sized(motion, state, &IDENTITY, parameters, span, steps, &wanted, false, output, last)
+    run_sized(motion, state, &IDENTITY, parameters, span, steps, &wanted, Vec::new(), output, last)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_sized<'a>(motion: Motion<'a, '_>, state: &State, first: &Matrix6, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[f64], fits: bool,
+fn run_sized<'a>(motion: Motion<'a, '_>, state: &State, first: &Matrix6, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[f64], shown: Vec<bool>,
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     if parameters.len() > 16 {
-        let variation = Variation::<MOST_PARAMETERS> { fits, ..Variation::new(motion, parameters) };
+        let variation = Variation::<MOST_PARAMETERS> { shown, ..Variation::new(motion, parameters) };
         return if parameters.len() <= 32 { run::<{ size(32) }, _>(variation, state, first, span, steps, wanted, output, last) }
             else if parameters.len() <= MOST_PARAMETERS { run::<{ size(MOST_PARAMETERS) }, _>(variation, state, first, span, steps, wanted, output, last) } else { Err(Failure::TooManyParameters) };
     }
-    let variation = Variation::<16> { fits, ..Variation::new(motion, parameters) };
+    let variation = Variation::<16> { shown, ..Variation::new(motion, parameters) };
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
     match parameters.len() {
         0 => run::<{ size(0) }, _>(variation, state, first, span, steps, wanted, output, last),
@@ -432,6 +432,11 @@ fn run<const N: usize, const P: usize>(mut variation: Variation<P>, state: &Stat
 /// Values and their rates of change: position, velocity and mass, and the derivatives.
 pub(crate) struct Snapshot<'a> { pub state: &'a State, pub slope: &'a State, pub tangent: Tangent<'a>, pub tangent_slope: Tangent<'a> }
 
+/// Which of the dates `wanted`, so many seconds after the start, Orekit shows from before an event at the same number of seconds: it compares dates, which are more accurate than the seconds.
+fn shown(start: Epoch, wanted: &[Epoch], seconds: &[f64], forward: bool) -> Vec<bool> {
+    wanted.iter().zip(seconds).map(|(&date, &t)| { let there = start.shifted(t); if forward { date <= there } else { date >= there } }).collect()
+}
+
 /// An orbit in Cartesian coordinates with its derivatives, which can be followed in several parts.
 struct Course<'a, const N: usize> { forces: &'a Forces<'a>, parameters: &'a [Parameter], limits: Steps<N>, date: Epoch, y: [f64; N], slope: [f64; N] }
 
@@ -445,16 +450,17 @@ impl<'a, const N: usize> Course<'a, N> {
         let start = self.date;
         if start == end { return Ok(()); }
         if !self.forces.differentiable() || self.forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
-        let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
+        let seconds: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
         let forward = end >= start;
         let mut motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
         motion.begin(orbit(&self.y));
         let mut variation = Variation::<16>::new(motion, self.parameters);
         variation.partials.with_mass = true;
+        variation.shown = shown(start, wanted, &seconds, forward);
         let span = end.since(start);
-        let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
+        let outcome = integrate(&mut variation, &self.y, span, &self.limits, &seconds, |i, y, slope| {
             let slope = slope();
-            output(i, start.shifted(wanted[i]), Snapshot { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
+            output(i, start.shifted(seconds[i]), Snapshot { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
         });
         if variation.motion.lost() { return Err(Failure::Singular); }
         let Outcome { t, y, slope, .. } = outcome?;
@@ -479,8 +485,14 @@ fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>
     (flows || forces.more.is_some_and(|m| m.burns())).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
 }
 
+/// The manoeuvres without their impulses, if there are any.
+fn burns_alone<'a>(forces: &Forces<'a>) -> Option<Maneuvers<'a>> {
+    forces.maneuvers.filter(|m| !m.impulses.is_empty()).map(|m| Maneuvers { impulses: Vec::new(), ..m.clone() })
+}
+
 /// Follows an orbit from `start` over all dates `wanted`, for which it goes to `from` first and then to `to`. `output` gets the date by
 /// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and the parameters.
+/// Impulses do nothing on the way to `from`, since Orekit goes there without the events a caller has asked for.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
@@ -504,8 +516,11 @@ pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
 #[allow(clippy::too_many_arguments)]
 fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
-    let mut course = Course::<N>::new(forces, parameters, start, state, steps);
+    let burns = burns_alone(forces);
+    let calm = Forces { maneuvers: burns.as_ref().or(forces.maneuvers), ..*forces };
+    let mut course = Course::<N>::new(&calm, parameters, start, state, steps);
     course.follow(from, &[], |_, _, _| {})?;
+    course.forces = forces;
     course.follow(to, wanted, output)
 }
 

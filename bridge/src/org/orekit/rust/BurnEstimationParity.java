@@ -20,6 +20,7 @@ import org.orekit.models.earth.atmosphere.NRLMSISE00;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.conversion.*;
+import org.orekit.propagation.events.DateDetector;
 import org.orekit.rust.ForceParity.*;
 import org.orekit.rust.RustEstimation.*;
 import org.orekit.rust.RustEvents.Limit;
@@ -34,6 +35,8 @@ import static org.orekit.rust.ForceParity.*;
 /** Compares orbits, dates and durations of burns, found from positions, velocities and ranges, with those of Orekit's batch least squares and extended Kalman filter, bit for bit. */
 public final class BurnEstimationParity {
     private static int one = ONE;
+    /** Whether measurements are made exactly where a burn starts or stops, or where there is an impulse, without which there are none here. */
+    private static boolean edges = false;
     private static final String[] WAYS = {"fits", "extended filters", "smoothed after them"};
     /** Which of start, stop, median and duration to find for one burn. */
     private static final int[] SETS = {1, 2, 3, 4, 8, 12, 0};
@@ -80,6 +83,16 @@ public final class BurnEstimationParity {
         return dates.get(0).isAfter(dates.get(dates.size() - 1)) ? all.stream().sorted(Comparator.reverseOrder()).toList() : all.stream().sorted().toList();
     }
 
+    /** The same number of dates, where one is that of each of the others between the first and the last. */
+    private static List<AbsoluteDate> met(List<AbsoluteDate> dates, List<AbsoluteDate> others) {
+        List<AbsoluteDate> all = new ArrayList<>(dates);
+        for (AbsoluteDate d : others) {
+            int k = (int) all.stream().filter(x -> x.isBefore(d) == all.getFirst().isBefore(d)).count();
+            if (k > 0 && k < all.size() && !all.contains(d) && all.getFirst().isBefore(d) != all.getLast().isBefore(d)) all.set(k - 1, d);
+        }
+        return all;
+    }
+
     private static List<ForceModel> usual(boolean light, boolean air) {
         List<ForceModel> all = new ArrayList<>();
         if (light) all.add(new SolarRadiationPressure(sun, earth, new IsotropicRadiationSingleCoefficient(12, 1.3)));
@@ -112,6 +125,7 @@ public final class BurnEstimationParity {
                 // the start of a burn that goes on at the start changes nothing, so no fit can find it: ask for it only now and then
                 if (offset <= 0 && offset > -duration && r.nextInt(4) > 0) set = r.nextBoolean() ? 2 : 8;
                 if (offset == -duration && r.nextInt(4) > 0) set = 0;
+                if (edges && i % 2 == 0) set = 0;
                 var burn = new Plan("burn " + k, start.shiftedBy(offset), duration, Math.pow(10, uniform(r, 0, 2.5)), uniform(r, 200, 400), ManeuverParity.vector(r), r.nextInt(3) == 0, r.nextBoolean() ? null : law(r), set);
                 burns.add(burn);
                 // now and then a start after the stop or a duration below 0 is tried on the way
@@ -131,6 +145,16 @@ public final class BurnEstimationParity {
             if (air && r.nextBoolean()) ids.put(DragSensitive.DRAG_COEFFICIENT, Parameter.DRAG_COEFFICIENT);
             List<String> chosen = List.copyOf(ids.keySet());
 
+            // these have random numbers of their own, so that the other cases stay as they are
+            SplittableRandom q = new SplittableRandom(~seeds[i]);
+            AbsoluteDate kick = start.shiftedBy(length * uniform(q, before + 0.05, 0.9));
+            Vector3D change = ManeuverParity.vector(q).scalarMultiply(Math.pow(10, uniform(q, -2, 1)));
+            AttitudeProvider turned = q.nextBoolean() ? null : law(q);
+            java.util.function.Supplier<ImpulseManeuver> impulse = () -> new ImpulseManeuver(new DateDetector(kick), turned, change, 300);
+            var pushed = RustManeuvers.Maneuver.impulse(kick, RustImpulses.Aim.of(change), 300, RustManeuvers.Law.of(turned == null ? law : turned), Control3DVectorCostType.TWO_NORM);
+            var maneuvers = new ArrayList<>(usual.stream().map(b -> b.rust(law)).toList());
+            if (edges) maneuvers.add(turned == null ? pushed.inOwnAttitude() : pushed);
+
             int n = 8 + r.nextInt(16);
             double noise = Math.pow(10, -3 * r.nextDouble());
             List<Observation> seen = new ArrayList<>();
@@ -144,11 +168,12 @@ public final class BurnEstimationParity {
                 var p = PropagationParity.java(truth, ToleranceProvider.getDefaultToleranceProvider(1e-3).getTolerances(truth, OrbitParamsType.CARTESIAN), (Frame) null, null, models.toArray(ForceModel[]::new));
                 p.setAttitudeProvider(law);
                 p.setInitialState(new SpacecraftState(truth, law.getAttitude(truth, start, GCRF)).withMass(500));
+                if (edges) p.addEventDetector(impulse.get());
                 if (before < 0) p.propagate(start.shiftedBy(before * length));
                 var generator = p.getEphemerisGenerator();
                 p.propagate(start.shiftedBy(length * 1.01));
                 var ephemeris = generator.getGeneratedEphemeris();
-                for (AbsoluteDate date : turned(r.doubles(n).map(x -> before + x * (1 - before)).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList(), start, before < 0 && i % 2 == 0 ? burns : List.of(), i % 4 / 2)) {
+                for (AbsoluteDate date : met(turned(r.doubles(n).map(x -> before + x * (1 - before)).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList(), start, before < 0 && i % 2 == 0 ? burns : List.of(), i % 4 / 2), edges ? Stream.concat(burns.stream().flatMap(b -> Stream.of(b.from, b.from.shiftedBy(b.duration))), Stream.of(kick)).toList() : List.of())) {
                     if (signals && r.nextBoolean()) {
                         Kind kind = r.nextBoolean() ? Kind.RANGE : Kind.RANGE_RATE;
                         double accuracy = kind == Kind.RANGE ? noise : noise / 1000;
@@ -194,6 +219,7 @@ public final class BurnEstimationParity {
                 // Rust adds engines first
                 for (Plan b : engines) builder.addForceModel(b.java());
                 for (Plan b : usual) builder.addForceModel(b.java());
+                if (edges) builder.addImpulseManeuver(impulse.get());
                 for (var d : builder.getPropagationParametersDrivers().getDrivers()) d.setSelected(chosen.contains(d.getName()));
                 List<ObservedMeasurement<?>> measurements = IntStream.range(0, n).<ObservedMeasurement<?>>mapToObj(k -> plans.get(k) != null ? plans.get(k).java() : ForceEstimationParity.observed(seen.get(k))).toList();
                 if (way == 0) want[0] = new double[][] {EstimationParity.orekit(builder, measurements, method, 1e-3)};
@@ -206,7 +232,7 @@ public final class BurnEstimationParity {
             var settings = new RustPropagation.Settings(null, planets, Set.of(), false, rustWeather, 0, field.getMu(), RADIUS, FLATTENING, 0.001, 300, false, 1)
                 .with(List.of(More.of(RustManeuvers.Law.of(law), engines.stream().map(Plan::force).toList())));
             var job = new RustPropagation.Job(start, guess.getPVCoordinates(), 500, new double[2][7], start, light ? 12 : 0, 1.3, air ? 10 : 0, 2.2);
-            var model = new Model(chosen.stream().map(ids::get).toList(), usual.stream().map(b -> b.rust(law)).toList(), new double[0][], scale, tolerance);
+            var model = new Model(chosen.stream().map(ids::get).toList(), maneuvers, new double[0][], scale, tolerance);
             Fit fit = RustEstimation.fit(ctx, settings, job, model, seen, method, 1e-3, 30, 50);
             got[0] = new double[][] {EstimationParity.numbers(fit)};
             Smoothed s = RustEstimation.smooth(ctx, settings, job, model, seen, null, covariance, added);
@@ -223,6 +249,8 @@ public final class BurnEstimationParity {
                 if (signals) how[5]++;
                 String first = "";
                 for (int way = 0; way < 3; way++) {
+                    // as in the other comparisons, nothing is smoothed where Orekit cannot say how fast the satellite turns
+                    if (way == 2 && Arrays.asList(want[1]).contains(EstimationParity.LOST)) continue;
                     if (want[way] == null || want[way][0] == null || want[way][0].length > 0 && Double.isNaN(want[way][0][0])) none[way]++;
                     for (int k = 0; k < got[way].length && (want[way] == null || want[way][k] != EstimationParity.LOST); k++) for (int j = 0; j < got[way][k].length; j++) {
                         // as in ForceEstimationParity: where Orekit throws, Rust gives no numbers, or zeros for what was smoothed
@@ -241,18 +269,22 @@ public final class BurnEstimationParity {
                     usual.stream().map(b -> String.format("%.3f for %.3f s", b.from.durationFrom(start), b.duration)).toList(), engines.stream().map(b -> String.format("%.3f for %.3f s", b.from.durationFrom(start), b.duration)).toList(), method, first);
             }
         });
-        for (int way = 0; way < 3; way++) report(String.format("%s, %d cases with %d dates and durations of burns", WAYS[way], cases - how[0], how[1]), bad[way], all[way],
+        for (int way = 0; way < 3; way++) report(String.format((edges ? "measured where something happens, " : "") + "%s, %d cases with %d dates and durations of burns", WAYS[way], cases - how[0], how[1]), bad[way], all[way],
             String.format(" (%d without a result%s, %d fits take more than two steps, %d with engines by detectors, %d start between the measurements, %d with ranges, %d without measurements)", none[way], way == 0 ? " " + why : "", how[2], how[3], how[4], how[5], how[0]));
     }
 
     public static void main(String[] args) throws Exception {
-        // arguments: number of cases, number of the random series
+        // arguments: number of cases, number of the random series, and only this case, of those with measurements where something happens if one more argument follows
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 40;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         if (args.length > 2) one = Integer.parseInt(args[2]);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             // as in BurnPartialsParity
             ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false, true), "exact ITRF"));
+            edges = args.length > 3;
+            compare(ctx, planets, field, cases, series);
+            if (args.length > 2) return;
+            edges = true;
             compare(ctx, planets, field, cases, series);
         });
     }

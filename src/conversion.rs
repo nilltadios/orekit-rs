@@ -465,4 +465,36 @@ mod tests {
         for i in 0..6 { assert!((a[i] - b[i]).abs() < 1e-6 * a[i].abs().max(1.0), "{} {}", a[i], b[i]); }
         assert!((a[0] - truth.position.x).abs() < 1.0);
     }
+    #[test]
+    fn dates_of_a_sample_leave_out_the_end() {
+        let seconds = |span, points| sample_dates(START, span, points).map(|all| all.iter().map(|d| d.since(START)).collect::<Vec<_>>());
+        assert_eq!(seconds(1000.0, 5), Some(vec![0.0, 250.0, 500.0, 750.0]));
+        // rounding decides
+        assert_eq!(seconds(1000.0, 100).unwrap().len(), 100);
+        assert_eq!(seconds(1000.0, 1), Some(vec![0.0]));
+        assert_eq!(seconds(-1000.0, 5), Some(vec![]));
+        assert_eq!(seconds(1000.0, 0), None);
+    }
+
+    #[test]
+    fn finds_the_attraction_by_its_name() {
+        let (truth, integrator) = (orbit(7.2e6), Integrator { min_step: 1e-3, max_step: 300.0, tolerance: 1e-3 });
+        let start = Orbit::new(Variables::Cartesian, [truth.position.x, truth.position.y, truth.position.z, truth.velocity.x, truth.velocity.y, truth.velocity.z], MU * (1.0 + 1e-6)).unwrap();
+        let forces = Forces { mu: start.mu, ..Forces::default() };
+        let wanted = Unknowns { elements: [false; 6], free: &[CENTRAL_ATTRACTION], ..unknowns(start) };
+        for integrated in [false, true] {
+            let model = Model::Numerical(&forces, integrator, integrated);
+            assert_eq!(model.names(start.mu), [CENTRAL_ATTRACTION]);
+            let found = wanted.fit(&model, &places(&truth, 300.0), REQUEST).unwrap();
+            assert_eq!((found.values.len(), found.values[6]), (7, found.parameters[0].value()));
+            assert!((found.values[6] / MU - 1.0).abs() < 1e-9, "{}", found.values[6]);
+            let unknown = Unknowns { free: &[CENTRAL_ATTRACTION, "thrust"], ..wanted };
+            assert_eq!(unknown.fit(&model, &places(&truth, 300.0), REQUEST).err(), Some(Unfit::NoSuchName(1)));
+        }
+        // Orekit does not reach these when it integrates derivatives
+        let late = Unknowns { start: START.shifted(1e4), ..wanted };
+        assert_eq!(late.fit(&Model::Numerical(&forces, integrator, true), &places(&truth, 300.0), REQUEST).err(), Some(Unfit::Unreached));
+        let elements = Unknowns { orbit: truth, ..wanted };
+        assert_eq!(elements.fit(&Model::Numerical(&forces, integrator, true), &places(&truth, 300.0), REQUEST).err(), Some(Unfit::NotCartesian));
+    }
 }
