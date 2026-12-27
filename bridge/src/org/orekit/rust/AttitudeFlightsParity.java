@@ -41,6 +41,7 @@ public final class AttitudeFlightsParity {
     /** Laws for one propagation. */
     record Drawn(AttitudeFramesParity laws, RustGuidance.In in) implements GuidanceParity.Elsewhere {
         @Override public GuidanceParity.Both law(ForceParity.Around around) { return laws.usable().guided(); }
+        @Override public AbsoluteDate failing() { return laws.remembers() ? laws.failing : null; }
     }
 
     private static void near(Frames f, EventParity.Tools t, org.orekit.forces.gravity.potential.NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, boolean prompted, long seed, GuidanceParity.Count[] counts) throws Exception {

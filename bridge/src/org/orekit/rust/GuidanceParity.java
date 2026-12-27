@@ -355,6 +355,10 @@ public final class GuidanceParity {
             }
         }
         List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
+        if (elsewhere != null && elsewhere.failing() != null) {
+            dates.set(i % SAMPLES, elsewhere.failing());
+            dates.sort(Comparator.comparingDouble(d -> d.durationFrom(start) / length));
+        }
 
         double[][] states = new double[SAMPLES + 1][], attitudes = new double[SAMPLES + 1][];
         boolean[] ended = {false};
@@ -441,6 +445,8 @@ public final class GuidanceParity {
     interface Elsewhere {
         Both law(ForceParity.Around around);
         RustGuidance.In in();
+        /** A date that is wanted, where some of these laws fail, or null. */
+        default AbsoluteDate failing() { return null; }
 
         /** An engine that burns while a detector is positive, in the attitude of a law of its own. */
         default void engine(SplittableRandom r, EventParity.Asked a, List<ForceParity.Both> forces, Map<Integer, Provider> own, ForceParity.Around around) {

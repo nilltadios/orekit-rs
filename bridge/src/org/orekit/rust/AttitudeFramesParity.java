@@ -65,6 +65,8 @@ public final class AttitudeFramesParity {
     /** Those that remember what they were asked for. */
     private List<Pair> remembering = new ArrayList<>();
     private AbsoluteDate near;
+    /** Where some of the laws of the user fail. */
+    AbsoluteDate failing;
 
     private AttitudeFramesParity() { r = Seeds.random(120); }
 
@@ -75,6 +77,7 @@ public final class AttitudeFramesParity {
         this.known = known;
         this.tree = tree;
         this.near = near;
+        failing = near.shiftedBy(100);
         int which = remembering ? r.nextInt(3) : 0;
         remembers = remembering && which < 2;
         if (remembering && which != 1) { while (!grow(true)) { } } else grow(false);
@@ -235,15 +238,15 @@ public final class AttitudeFramesParity {
         return new Following(t, Look.at(t));
     }
 
-    /** A law of the user that shows how often it was asked, and sometimes fails at one of the questions. */
+    /** A law of the user that shows how often it was asked, and sometimes fails at one of the questions or at a date. */
     private Both counting() {
         Pair own = any(still);
         Both base = r.nextInt(4) == 0 ? law(0) : new Both("the axes of a frame", () -> new FrameAlignedProvider(own.orekit()), Law.along(own.rust()));
-        int last = r.nextInt(4) == 0 ? (int) Math.pow(10, uniform(1, 3.5)) : 0;
+        int number = r.nextInt(4) == 0 ? (int) Math.pow(10, uniform(1, 3.5)) : 0, last = number % 2 == 0 ? number : -1;
         Rotation axes = rotation();
         var rows = java.util.stream.Stream.of(-1e6, 1e6).map(dt -> new TimeStampedAngularCoordinates(near.shiftedBy(dt), axes, Vector3D.ZERO, Vector3D.ZERO)).toList();
-        return new Both("a table with a builder that counts", () -> new TabulatedProvider(rows, 2, AngularDerivativesFilter.USE_R, rows.getFirst().getDate(), rows.getLast().getDate(), new Counting(new Added(base.orekit.call()), last, new int[1])),
-            Law.counting(base.rust, rows, 2, AngularDerivativesFilter.USE_R, last));
+        return new Both("a table with a builder that counts", () -> new TabulatedProvider(rows, 2, AngularDerivativesFilter.USE_R, rows.getFirst().getDate(), rows.getLast().getDate(), new Counting(new Added(base.orekit.call()), last, failing, new int[1])),
+            Law.counting(base.rust, rows, 2, AngularDerivativesFilter.USE_R, last, failing));
     }
 
     /** A navigation satellite with its turns, which it remembers. */
@@ -360,10 +363,10 @@ public final class AttitudeFramesParity {
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> build(Frame frame, FieldPVCoordinatesProvider<T> satellite, TimeStampedFieldAngularCoordinates<T> raw) { throw new UnsupportedOperationException(); }
     }
 
-    /** The same after a turn that grows with each question; it fails at the one with the number {@code last}. */
-    record Counting(Added next, int last, int[] asked) implements AttitudeBuilder {
+    /** The same after a turn that grows with each question; it fails at the one with the number {@code last}, or for -1 at a date. */
+    record Counting(Added next, int last, AbsoluteDate at, int[] asked) implements AttitudeBuilder {
         @Override public Attitude build(Frame frame, PVCoordinatesProvider satellite, TimeStampedAngularCoordinates raw) {
-            if (++asked[0] == last) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "asked too often");
+            if (++asked[0] == last || last < 0 && Math.abs(raw.getDate().durationFrom(at)) < 1e-9) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "asked too often");
             var turn = new AngularCoordinates(new Rotation(Vector3D.PLUS_K, 1e-8 * asked[0], RotationConvention.VECTOR_OPERATOR));
             return next.build(frame, satellite, raw.addOffset(turn));
         }
@@ -566,6 +569,7 @@ public final class AttitudeFramesParity {
     }
 
     private boolean remembers;
+    boolean remembers() { return remembers; }
     /** Laws that were left when Orekit would have had to look too far away. */
     private int far;
 
@@ -602,6 +606,7 @@ public final class AttitudeFramesParity {
             for (int k = 0; k < n; k++) try (RustFrameTree grown = new RustFrameTree(world.context(IERSConventions.IERS_2010, false))) {
                 tree = grown;
                 near = centers.get((int) ((long) k * centers.size() / n)).shiftedBy(r.nextInt(5) == 0 ? 0 : uniform(-1e6, 1e6));
+                failing = near;
                 remembers = grow(k % 4 == 0);
                 // a law of its own for each satellite; frames that remember are asked for one law only, as Orekit keeps a memory for all laws, but Rust one for each
                 for (int i = 0; i < (remembers ? 1 : 14); i++) {
