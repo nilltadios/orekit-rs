@@ -464,6 +464,7 @@ impl observed::Host<7> for Motion<'_, '_> {
         for w in self.watchers.iter_mut().flatten() { w.restart(); }
         if let Some(g) = &mut self.guide { g.watching.restart(); }
     }
+    fn is_over(&self) -> bool { self.lost() }
 }
 
 /// Where an event comes from.

@@ -22,6 +22,8 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn adopt(&mut self, new: &propagator::State) -> Option<[f64; N]>;
     /// After an event that interrupts the integration, which goes on from these numbers.
     fn resumed(&mut self, t: f64, y: &[f64; N]);
+    /// Whether the motion cannot go on, though nobody may have noticed. Handlers and detectors hear of nothing then, since Orekit fails right there.
+    fn is_over(&self) -> bool { false }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -64,7 +66,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     fn show(&mut self, to: End<N>) {
         // what follows an event begins inside of the step, even of one too short to interpolate
         let from = std::mem::replace(&mut self.from, End { inside: true, ..to });
-        if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
+        if self.inner.is_over() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }
         let Some(step) = self.step.as_mut().filter(|_| self.failed.is_none()) else { return };
         let look = Look { show: self.show, start: self.start, forward: self.end > 0.0, ends: [from, to], states: Default::default(), within: RefCell::new((&mut self.inner, step)) };
         self.failed = self.handler.step(&look).err();
@@ -163,7 +165,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         (t, y)
     }
     fn every_point(&self) -> bool { self.inner.every_point() }
-    fn is_lost(&self) -> bool { self.inner.is_lost() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
+    fn is_lost(&self) -> bool { self.inner.is_over() || self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) }
     /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
@@ -200,9 +202,9 @@ impl<P: Problem<N>, const N: usize> propagator::Step for Look<'_, '_, P, N> {
 struct Silent;
 impl StepHandler for Silent { fn step(&mut self, _: &dyn propagator::Step) -> Result<(), Error> { Ok(()) } }
 
-/// Integrates a problem with a handler and detectors or without. The caller looks whether the problem has got lost.
+/// Integrates a problem with a handler and detectors or without. The caller looks whether the problem is over.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn accompany<P: Host<N>, const N: usize>(mut problem: P, show: &Shown<N>, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>, start: Epoch, y: &[f64; N], end: f64, pace: Pace<N>, lost: impl Fn(&P) -> bool)
+pub(crate) fn accompany<P: Host<N>, const N: usize>(mut problem: P, show: &Shown<N>, handler: Option<&mut (dyn StepHandler + '_)>, watch: Option<&mut Watch>, start: Epoch, y: &[f64; N], end: f64, pace: Pace<N>)
     -> Result<(Result<Outcome<N>, Failure>, P), Error> {
     let handler = match handler {
         Some(handler) => handler,
@@ -212,7 +214,7 @@ pub(crate) fn accompany<P: Host<N>, const N: usize>(mut problem: P, show: &Shown
     let mut observed = Observed::new(problem, show, handler, watch, start, end);
     let done = pace.integrate(&mut observed, y, end);
     if let Some(why) = observed.failed() { return Err(why); }
-    if let (Ok(done), false) = (&done, lost(&observed.inner)) { observed.finish(done)?; }
+    if let (Ok(done), false) = (&done, observed.inner.is_over()) { observed.finish(done)?; }
     Ok((done, observed.inner))
 }
 
@@ -241,7 +243,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(Failure::Singular.into()); }
     motion.recording = keep.then(Recording::default);
-    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::Free(steps), Motion::lost)?;
+    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::Free(steps))?;
     if motion.lost() { return Err(Failure::Singular.into()); }
     Ok((outcome?, motion.recording))
 }
