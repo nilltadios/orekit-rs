@@ -6429,8 +6429,7 @@ try AttitudeFlights src/propagation/ode.rs 'self.problem.tells() && if self.step
 try AttitudeFlights src/attitude/guidance.rs ' || plan.all().any(Law::remembers)' ''
 CASES="2000 1 4"
 try AttitudeFlights src/attitude/guidance.rs 'sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || ' ''
-# without this the port looks for samples up to an infinite date and does not end
-CASES="1000 0 4"
+# without this the port makes samples for a date that is not a number until its memory is full
 try AttitudeFlights src/frames/interpolated.rs '        // there are no samples up to such a date
         if !date.is_finite() { return FullTransform::UNDEFINED; }' ''
 CASES="600 0 6"
