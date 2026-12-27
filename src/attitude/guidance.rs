@@ -145,8 +145,8 @@ pub(super) fn state(orbit: &Orbit) -> Option<State> { Some(State { position: orb
 
 impl Around for Here<'_, '_> {
     fn satellite(&mut self) -> Option<State> {
-        // Orekit moves the orbit to the date first, which fails where that is no number
-        if self.date.0.is_nan() && self.orbit.is_ok() { return None; }
+        // Orekit moves the orbit to the date first
+        if self.orbit.as_ref().is_ok_and(|(orbit, _)| !orbit.moves_to(self.date)) { return None; }
         match self.orbit { Ok((orbit, 0.0)) => state(orbit), Ok((orbit, dt)) => state(&orbit.shifted_by(dt)?), Err(state) => Some(state) }
     }
     fn earth(&mut self) -> Spin { *self.earth.get_or_insert_with(|| (self.world.earth)(self.date)) }

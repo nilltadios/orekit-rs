@@ -123,9 +123,9 @@ fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> 
 struct Here<'x, 'a> { world: World<'a>, frame: Frame, date: Epoch, path: &'x Path }
 
 impl Around for Here<'_, '_> {
-    /// Orekit moves an orbit to the date first, which fails where that is no number.
     fn satellite(&mut self) -> Option<attitude::State> {
-        if matches!(self.path, Path::Orbit(_)) && self.date.0.is_nan() { return None; }
+        // Orekit moves the orbit to the date first
+        if let Path::Orbit(orbit) = self.path && !orbit.moves_to(self.date) { return None; }
         self.path.motion()
     }
     fn earth(&mut self) -> Spin { self.world.tree.transform::<Transform>(self.frame, self.world.ground, self.date).spin }

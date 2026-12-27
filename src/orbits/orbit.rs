@@ -10,7 +10,7 @@ use crate::math::second::Second;
 use crate::math::Vector3;
 use crate::lof::{Axis, Number};
 use crate::propagation::Variables;
-use crate::time::TimeOffset;
+use crate::time::{Epoch, TimeOffset};
 use std::array::from_fn;
 use std::f64::consts::PI;
 
@@ -371,6 +371,9 @@ impl Orbit {
         // Orekit rounds the time to attoseconds, but not for Cartesian orbits
         self.shifted_by(if self.variables == Variables::Cartesian { dt } else { TimeOffset::from_f64(dt).to_f64() })
     }
+
+    /// Whether Orekit can move the orbit to a date at all. One that is no number has no solution of Kepler's equation, for which only Keplerian elements do not look.
+    pub(crate) fn moves_to(&self, date: Epoch) -> bool { !date.0.is_nan() || matches!(self.variables, Variables::Keplerian(_)) }
 
     /// The same without rounding the time, as Orekit does if it is exact.
     pub(crate) fn shifted_by(&self, dt: f64) -> Option<Self> {

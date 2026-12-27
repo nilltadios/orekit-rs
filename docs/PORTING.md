@@ -127,13 +127,15 @@ What a state is can depend on what was asked for before. An ephemeris remembers 
 search (`Formula::SEARCHES`) ask for the end once more after the handlers. Mean elements keep the truncation of the gravity models from the latest orbit that was converted, and the derivatives that of the first one (NEW-20).
 Equations that fail at the start do so before detectors hear of the propagation, and their first rates are kept for the integrator.
 
-A matrix by formula is computed for each state. What reads it and what puts it into the states share one memory of the latest date, since Orekit's do.
+A matrix by formula is computed for each state. What reads it and what puts it into the states share one memory of the latest date, since Orekit's do. For navigation satellites Orekit
+makes a Keplerian orbit of the numbers with derivatives, and for some extreme hyperbolas it finds none, although it finds one for plain numbers (`has_orbit` in `gnss/partials.rs`).
 
 With matrices the forces turn the satellite by themselves, because their derivatives need that. An impulse that has no attitude of its own (`Impulse::own`) still takes it from the law of the propagator, which computes it together
 with its rate and so rounds it differently (`Motion::aside`).
 
 What the numbers beside the motion show after a failure depends on where Orekit fails. What was wrong first counts: later evaluations of the derivatives give no numbers at once, and once a detector has failed no other one is
 asked. An attitude that is no number is no failure by itself; the next state fails only where Kepler's equation is solved, by the elements or by the law. A table of attitudes gives no numbers for a date that is none.
+A law that looks at the satellite then moves the orbit to that date first, which fails for all variables but Keplerian elements (`Orbit::moves_to`).
 The comparison ends a case where Orekit's own way on cannot be told from outside: an attitude that fails with derivatives of its own, or while a detector is evaluated that does not need it, states farther than 1e40 m
 without an attitude, and laws that fail on a way shorter than two nanoseconds that is asked far outside of itself. A propagation that never ends in Orekit is left out.
 
