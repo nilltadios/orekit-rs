@@ -6378,19 +6378,18 @@ try AttitudeFrames src/attitude/framed/switching.rs 'if date > s.range[1] => s.l
 try AttitudeFrames src/attitude/framed/switching.rs 'match self.phase(date) { Phase::Law(k) => self.laws[*k].rotation(sky, satellite, date, to), Phase::Slew(_) =>' 'match self.law(date) { Ok(law) => law.rotation(sky, satellite, date, to), Err(_) =>'
 try AttitudeFrames src/attitude/framed/switching.rs '(d1, sky.turned(a1, slew.frame, to, d1)?)' '(d1, sky.turned(a1, slew.frame, to, d0)?)'
 try AttitudeFrames src/attitude/framed/switching.rs 'if self.forward { self.line.after(date, phase, false); } else { self.line.before(date, phase, false); }' 'self.line.after(date, phase, false);'
-try AttitudeFrames src/ellipsoid/field.rs 'if p.latitude.value() > FRAC_PI_2 {' 'if !(p.latitude.value() <= FRAC_PI_2) {'
 try AttitudeFrames src/gnss/attitude.rs 'Some(0.5 * PI - (self.sun)(date)?.angle(p.cross(v)))' 'Some(0.5 * PI - (self.sun)(self.date)?.angle(p.cross(v)))'
+# laws that are refused are rare, and so are satellites at the centre of the Earth and samples of samples that have rounded dates
+CASES=1200
+try AttitudeFrames src/ellipsoid/field.rs 'if p.latitude.value() > FRAC_PI_2 {' 'if !(p.latitude.value() <= FRAC_PI_2) {'
 try AttitudeFrames src/attitude/framed/looks.rs 'if self.inertial == self.ground { return Some(seen(place).0); }' ''
 try AttitudeFrames src/attitude/framed/looks.rs 'look.from_ground() && self.inertial != self.ground' 'look.from_ground()'
-# laws that are refused are rare
-CASES=1200
+try AttitudeFrames src/frames/interpolated.rs '(t.shifted(dt), f.shifted(dt))' '(date, f.shifted(dt))'
 try AttitudeFrames src/attitude/framed.rs 'Self::Spinning { base, .. } | Self::Frozen(base) | Self::Modified(base) => base.check(tree),' 'Self::Spinning { base, .. } | Self::Frozen(base) => base.check(tree),'
 try AttitudeFrames src/attitude/framed.rs 'Self::Aligned(law) => still(tree, law.inertial),' ''
-# a direction that is not a number, and samples of samples that have rounded dates
-CASES="210 seed=11"
+# a direction that is not a number
+CASES="1200 seed=12"
 try AttitudeFrames src/attitude/moving.rs 'if sizes.iter().any(|s| s.is_nan()) {' 'if false {'
-CASES="300 seed=11"
-try AttitudeFrames src/frames/interpolated.rs '(t.shifted(dt), f.shifted(dt))' '(date, f.shifted(dt))'
 CASES="1200 seed=11"
 try AttitudeFrames src/frames/interpolated/field.rs '(t.shifted(dt.value()), change.shifted_by(dt))' '(date.date, change.shifted_by(dt))'
 # the sign of a zero, and a Sun in line with a satellite
@@ -6418,11 +6417,12 @@ try AttitudeFlights src/propagation/mod.rs '(more.burns() || self.remembers())' 
 try AttitudeFlights src/propagation/mod.rs '{ self.left_range |= self.tell(Some(index), self.start.shifted(t), y, &slope()).is_none(); }' '{ self.tell(Some(index), self.start.shifted(t), y, &slope()); }'
 try AttitudeFlights src/propagation/ode.rs 'problem.begins(0.0, y0, &first, false);' ''
 try AttitudeFlights src/propagation/ode.rs 'self.problem.tells() && if self.step.h' 'self.problem.tells() && false && if self.step.h'
-try AttitudeFlights src/attitude/guidance.rs 'sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || ' ''
 try AttitudeFlights src/attitude/guidance.rs ' || plan.all().any(Law::remembers)' ''
 try AttitudeFlights src/attitude/guidance.rs 'Phase::Turn(_) => Some(self.motion(date, course, world)?.rotation),' 'Phase::Turn(_) => if let Ok(law) = self.law(date) { law.rotation(date, &mut self.here(world, date, From::Course(course, date), None)) } else { Some(self.motion(date, course, world)?.rotation) },'
 try AttitudeFlights src/frames/interpolated.rs '        // there are no samples up to such a date
         if !date.is_finite() { return FullTransform::UNDEFINED; }' ''
+CASES="2000 1 4"
+try AttitudeFlights src/attitude/guidance.rs 'sky.as_ref().is_some_and(|s| s.0.tree.remembers()) || ' ''
 CASES="600 0 6"
 try AttitudeFlights src/propagation/free.rs 'if let Ok(o) = &outcome { motion.tell_end(end, o).ok_or(Failure::Singular)?; }' ''
 try AttitudeFlights src/propagation/mod.rs 'acceleration: slope.map_or(Vector3::ZERO,' 'acceleration: slope.map_or(Vector3::PLUS_I,'
