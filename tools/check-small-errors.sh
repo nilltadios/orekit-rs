@@ -7011,7 +7011,7 @@ try PropagatorEvent $m "from = self.state(new.date)?;" "from = new;"
 try PropagatorEvent $m "if let Some(handler) = steps { handler.finish(&end)?; }" ""
 try PropagatorEvent $m "            watch.finish(&end)?;" ""
 try PropagatorEvent $m "self.watch.look.interval(event) { return Some(constant); }" "self.watch.look.interval(event) { return Some(constant / 2.0); }"
-try PropagatorEvent $m "ends: [&self.from, here]" "ends: [&here, &here]"
+try PropagatorEvent $m "ends: [&self.from, here]" "ends: [here, here]"
 try PropagatorEvent $m "        self.from = here;" ""
 try PropagatorEvent $m "{ After::Start } else { After::Numbers }" "{ After::Nothing } else { After::Numbers }"
 m=src/propagator/joined.rs
