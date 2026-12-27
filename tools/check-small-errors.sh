@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of the one interface of all propagators, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of the one interface of all propagators, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of air density with derivatives, of clock models, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, also in any frames and with derivatives, of poles by any formula, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), and of files that are damaged, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text or that exact file name. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -1676,7 +1676,7 @@ try Almanac $m "const ICD_PI: f64 = 3.14159265358979;" "const ICD_PI: f64 = PI;"
 try Almanac $m "(t.v * (1.0 / mean_period)).floor()" "(t.v * (1.0 / mean_period)).trunc()"
 try Almanac $m "plus(-(orbit * orbit * self.period_rate))" "plus(0.0)"
 try Almanac $m "else if l.v == e.v { Second::constant(0.5 * ICD_PI) }" "else if l.v == e.v && h.v == 0.0 { Second::ZERO }"
-try Almanac $m "if self.day == 27 { 1460 } else { 1461 }" "1461"
+try Almanac $m "if self.start == 27 { 1460 } else { 1461 }" "1461"
 try Almanac $m "cycle as f32 + 0.5)" "cycle as f32 + 0.49)"
 try Almanac $m "if (a - last).abs() <= 0.01" "if (a - last).abs() <= 0.001"
 try Almanac $m "        f64::NAN
@@ -7459,5 +7459,50 @@ try FieldEnvironment $m "const HIGHEST: f64 = 100.0;" "const HIGHEST: f64 = 150.
 try FieldEnvironment $m "-d2 + radius * radius" "-d2 * (1.0 + 3e-16) + radius * radius"
 try FieldEnvironment $m "relative: 1.0e-14, absolute: 1.0e-6" "relative: 1.0e-13, absolute: 1.0e-4"
 try FieldEnvironment $m "if low.value() < 0.0 { T::ZERO }" "if low.value() < 1.0e12 { T::ZERO }"
+unset CASES
+# almanacs of GLONASS in all scales, and both models in any frames
+unset CASES
+CASES=20
+m=src/analytical/glonass.rs
+try AlmanacFrames $m "Some(Self::from_node(date, seconds, orbit, scale, utc))" "Some(Self::from_node(date, seconds, orbit, Scale::Glonass(utc), utc))"
+try AlmanacFrames $m "start: moscow_day(date, utc).0" "start: day"
+try AlmanacFrames $m "!(0..=86400).contains(&time.seconds)" "!(0..86400).contains(&time.seconds)"
+try AlmanacFrames $m "attos: time.attos };" "attos: 0 };"
+try AlmanacFrames $m "Self { satellite, ..self }" "{ _ = satellite; self }"
+try AlmanacFrames $m "(date.since(scale.to_epoch(&first)) / 86400.0) as i32 + 1" "(date.since(scale.to_epoch(&first)) / 86400.0).round() as i32 + 1"
+try AlmanacFrames $m "date.year - 1996) / 4 + 1" "date.year - 1997) / 4 + 1"
+m=src/propagator/formula.rs
+try AlmanacFrames $m "if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }" ""
+try AlmanacFrames $m "transform::<FullTransform>(self.ground, frame, date)" "transform::<FullTransform>(world.ground, frame, date)"
+try AlmanacFrames $m "ok_or(Error::Model(date))?), self.mass))" "ok_or(Error::Model(date))?), 1000.0))"
+# the way over GCRF differs only in last digits
+try AlmanacFrames src/propagator/common.rs "self.world.tree.center(ephemeris, body.into(), self.frame, self.date)" "self.world.tree.state(Tree::GCRF, self.frame, self.date, ephemeris.motion(body, Moment::new(self.date)))"
+try AlmanacFrames src/frames/tree/bodies.rs "Place::Body(axes(center.parent()))" "Place::Body(BodyFrame::GCRF)"
+# Intelsat's elements with derivatives
+CASES=60
+m=src/analytical/intelsat/field.rs
+try IntelsatField $m "t.times(rate).to_radians()" "t.to_radians().times(rate)"
+try IntelsatField $m "date.since(&self.epoch).part()" "date.since(&FieldEpoch::from(self.epoch.date)).part()"
+try IntelsatField $m "((rate - m1) * 3.0)" "(rate * 3.0)"
+try IntelsatField $m ".times(size) * 1000.0" ".times(size * 1000.0)"
+try IntelsatField $m "c2.times(lat_c * lat_s)" "c2.times(lat_c).times(lat_s)"
+try IntelsatField $m "[x.v, x.d, x.dd].map(T::whole)" "[x.v, x.d, x.d].map(T::whole)"
+try IntelsatField $m "*date, T::ZERO + MU)" "*date, T::ZERO + MU * (1.0 + f64::EPSILON))"
+try IntelsatField $m "acceleration: part(|x| x.dd)" "acceleration: part(|x| x.d)"
+# poles by any formula
+m=src/bodies/formula.rs
+try FormulaPoles $m "node.norm_sq().value() >= f64::MIN_POSITIVE" "node.norm_sq().value() > 0.0"
+try FormulaPoles $m "|| node.norm_sq().value().is_nan()" ""
+try FormulaPoles $m "- now) / 10.0;" "- now) * 0.1;"
+try FormulaPoles $m "Triple([rate * 0.0, rate * 0.0, rate * 1.0])" "Triple([T::ZERO, T::ZERO, rate])"
+try FormulaPoles $m "Some(FieldTurn::uniform(self.equator(date)?, whole(turn.rate)))" "Some(FieldTurn::uniform(self.equator(date)?, -whole(turn.rate)))"
+try FormulaPoles $m "acceleration: whole(turn.acceleration)" "acceleration: whole(turn.rate)"
+try FormulaPoles $m "        self.formulas.retain(|(c, _)| *c != center);" ""
+try FormulaPoles $m "map_or([Self::constant(f64::NAN); 4]" "map_or([Self::constant(0.5); 4]"
+try FormulaPoles $m "dd: q.dd" "dd: q.d"
+try FormulaPoles $m "turns.vectors::<f64>(&date.into())" "turns.vectors::<f64>(&date.shifted(1e-6).into())"
+try FormulaPoles src/bodies.rs "        self.formulas.retain(|(c, _)| *c != center);" ""
+try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return turns.meridian(&at.date.into()); }" ""
+try FormulaPoles src/bodies/poles.rs "if let Some(turns) = self.formula_of(center) { return T::equator(turns, at.date); }" ""
 unset CASES
 exit $missed

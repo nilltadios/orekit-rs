@@ -4,7 +4,7 @@ use super::{Along, Bounded, Error, Numbers, Path, Propagator, Provided, State, S
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
 use crate::analytical::{glonass, intelsat, Model};
 use crate::attitude::{self, Law, Motion};
-use crate::frames::{Frame, FullTransform, Tree};
+use crate::frames::{Frame, FrameError, FullTransform, Tree};
 use crate::gnss::partials::Inertial;
 use crate::gnss::refit::Orbiting;
 use crate::gnss::StateMessage;
@@ -514,16 +514,20 @@ impl<'a> Analytical<'a, Flight> {
     }
 }
 
-/// A motion that is given in the Earth-fixed frame, about a central body for which it is an orbit.
-fn from_ground(world: World, frame: Frame, date: Epoch, s: attitude::State, mu: f64, mass: f64) -> Result<Point, Error> {
-    let [p, v, a] = world.tree.transform::<FullTransform>(world.ground, frame, date).apply([s.position, s.velocity, s.acceleration]);
-    if p.x.is_nan() { return Err(Error::Model(date)); }
-    Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok_or(Error::Model(date))?), mass))
-}
-
-/// A motion that cannot be changed, with a mass.
+/// A motion that is given by a formula in an Earth-fixed frame and that cannot be changed, with a mass. The frame of its propagator must be inertial, as for any orbit;
+/// that in which the formula holds may be any, also another one than what attitude laws take for the Earth, [`World::ground`].
 #[derive(Clone, Copy, Debug)]
-pub struct Fixed<M> { pub motion: M, pub mass: f64 }
+pub struct Fixed<M> { pub motion: M, pub mass: f64, pub ground: Frame }
+
+impl<M> Fixed<M> {
+    /// What the formula gives in the frame of the propagator, about a central body for which it is an orbit.
+    fn seen(&self, world: World, frame: Frame, date: Epoch, s: attitude::State, mu: f64) -> Result<Point, Error> {
+        if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }
+        let [p, v, a] = world.tree.transform::<FullTransform>(self.ground, frame, date).apply([s.position, s.velocity, s.acceleration]);
+        if p.x.is_nan() { return Err(Error::Model(date)); }
+        Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok_or(Error::Model(date))?), self.mass))
+    }
+}
 
 /// An SBAS satellite as its message says, with a central attraction (`SBASPropagator`).
 #[derive(Clone, Copy, Debug)]
@@ -536,7 +540,7 @@ impl Formula for Fixed<Sbas> {
         let Sbas { message, mu } = &self.motion;
         let [[x, y, z, vx, vy, vz]] = message.states(Lanes([date.since(message.date)]));
         let [ax, ay, az] = message.state[2];
-        from_ground(world, frame, date, attitude::State { position: Vector3::new(x, y, z), velocity: Vector3::new(vx, vy, vz), acceleration: Vector3::new(ax, ay, az) }, *mu, self.mass)
+        self.seen(world, frame, date, attitude::State { position: Vector3::new(x, y, z), velocity: Vector3::new(vx, vy, vz), acceleration: Vector3::new(ax, ay, az) }, *mu)
     }
 }
 
@@ -547,12 +551,12 @@ pub struct Glonass(pub glonass::Almanac);
 impl Formula for Fixed<Glonass> {
     type Memory = ();
     fn start(&self) -> Epoch { self.motion.0.date }
-    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { from_ground(world, frame, date, self.motion.0.state(date, &world.earth.utc), glonass::MU, self.mass) }
+    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { self.seen(world, frame, date, self.motion.0.state(date, &world.earth.utc), glonass::MU) }
 }
 
 /// `IntelsatElevenElementsPropagator`.
 impl Formula for Fixed<intelsat::Elements> {
     type Memory = ();
     fn start(&self) -> Epoch { self.motion.epoch }
-    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { from_ground(world, frame, date, self.motion.at(date).state, intelsat::MU, self.mass) }
+    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { self.seen(world, frame, date, self.motion.at(date).state, intelsat::MU) }
 }

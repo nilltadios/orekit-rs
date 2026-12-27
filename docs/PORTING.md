@@ -448,7 +448,7 @@ have, and those functions stay as they are for whoever needs no more than states
   A formula that gives something that is not a number is an error at once, where Orekit goes on and fails only when somebody asks for a position; so is a start at an infinite date, which Orekit's integrators walk towards.
 - **Steps are asked, not computed ahead** (`Step`): the state at its start, at its end or at a date inside is worked out when a handler wants it, since each needs an attitude and perhaps short-period terms.
 - **By formula** there is one loop (`Analytical<F>`) for every `Formula`, which says where the satellite is at a date and what a new state does to it: `analytical::flight::Flight` (two-body motion, Brouwer-Lyddane, Eckstein-Hechler,
-  two-line elements, navigation satellites, with or without small effects), SBAS, GLONASS, Intelsat, and all that is stored, since Orekit's `Ephemeris` and `IntegratedEphemeris` are analytical propagators as well. `F` is a type
+  two-line elements, navigation satellites, with or without small effects), SBAS, GLONASS and Intelsat (`Fixed`, with an Earth-fixed frame of its own), and all that is stored, since Orekit's `Ephemeris` and `IntegratedEphemeris` are analytical propagators as well. `F` is a type
   parameter, so nothing inside is a dynamic call. For many satellites and dates, `states` is one call for each satellite, and `Flight::states`, `tle::propagate_grid` and the like need no interface at all.
 - **Integrated** ones are one loop too (`Integrated<D>`) for every `Dynamics`: `Numerical`, `Coasting` (no central body), `Averaging` (mean elements) and `FromMessage` (numerical GLONASS). Such a one gets a `Leg`, from a state to a date, and
   gives back where that ended. The loop has what they share: first to the start of the span, where impulses rest and detectors do not look, then to its end, and which state is the initial one then (`stays` is `setResetAtEnd(false)`).
@@ -468,6 +468,31 @@ What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type
 
 Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
 give them), and several satellites side by side (`PropagatorsParallelizer`). The last needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
+
+## GLONASS almanacs, Intelsat's elements and poles by formula
+
+What Orekit has at the commit of the port, what was there, and what this piece of work adds. "Compared by" names the comparison in `bridge/`.
+
+| Orekit | Before | Added | Compared by |
+|---|---|---|---|
+| `GLONASSAlmanac`: constructor with the time of GLONASS, elements | `Almanac::new`, positions | Dates and seconds as given, day and interval of the date, channel, health, offsets of the clocks (`Satellite`) | `AlmanacFramesParity` |
+| `GLONASSAlmanac`: constructor with any time scale; wrong days and times fail in `getDate()` | no | `Almanac::in_scale`, `from_node`; `None` for days and times that do not exist | `AlmanacFramesParity` |
+| `GLONASSAnalyticalPropagator(Builder)`, `getPropagator`: frames, law, mass | GCRF and one ITRF | Any inertial and any Earth-fixed frame of a tree (`Fixed::ground`), any law and mass | `AlmanacFramesParity`, `PropagatorParity` |
+| `IntelsatElevenElements`: elements. This commit has no check of the drift | `Elements` | nothing | `AlmanacParity` |
+| `IntelsatElevenElementsPropagator`: `propagateInEcef`, longitude, latitude, radius with two derivatives | `Elements::at` | nothing | `AlmanacParity` |
+| The same: frames, law, mass | GCRF and one ITRF | as for GLONASS | `AlmanacFramesParity`, `PropagatorParity` |
+| `FieldIntelsatElevenElements`, `FieldIntelsatElevenElementsPropagator` | no | `intelsat::field`: `FieldElements::at` and `orbit` | `IntelsatFieldParity` |
+| `IAUPole`, `PredefinedIAUPoles` | `Pole`: polynomials with waves, those of Orekit and others; plain dates | `bodies::Turning`: pole, node and prime meridian as functions of the date, for any numbers | `FormulaPolesParity` |
+| `JPLInertialTransformProvider`, `JPLRotatingTransformProvider` with such a pole | for `Pole` | All frames of the body, for plain dates; the turns at dates with derivatives | `FormulaPolesParity` |
+
+How it is made, and what to know about it:
+
+- `Turning` is written once for all types of numbers, but Rust translates a generic function only for types that are named. So a body gets a `Formula`, which holds the function for `f64` and the two kinds of derivatives by time that frames without
+  parameters need; `Formula::with::<T>()` adds those for dates with numbers `T`. A type that was not named panics with its name. `Pole` stays as it is: its angles are plain data, and their frames keep their bits and their speed.
+- `Turns` gives the rotation, the rate and the acceleration of the equator from the formula at a date with derivatives by time, as Orekit's `toFUD1Field` and `toFUD2Field` do, and the turn of the body from its prime meridian now and ten seconds later.
+  Where the pole lies along the node, or along the axis z of ICRF with the usual node, there is no such frame: Orekit throws an exception, functions with derivatives give `None`, and the frames at plain dates are not numbers.
+- Orekit asks for the place of a body by one change of frame from the origin of the ephemeris (`Tree::center`), not by way of GCRF; the last digits differ. Attitude laws that look at a body in another frame than GCRF need that.
+- The frames of a tree must agree with themselves: where a provider of the user gives a static, a kinematic and a full change that contradict each other, Orekit takes now the one and now the other, and the port always the one that the call names.
 
 ## Checking
 
