@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F410
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411
 without any Rust code. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1680,6 +1680,13 @@ numbers of turns, and too large a number, which is an error forward in time, is 
 
 **F410. An impulse for a mean semi-major axis cannot use the least-squares converter.** `MeanSmaChangeImpulseProvider` takes any `OsculatingToMeanConverter` and always converts an orbit with derivatives, which `LeastSquaresConverter` answers with an
 `UnsupportedOperationException` without a message. The provider can be built with it, and fails at the first impulse. With `FixedPointConverter` the same impulse is found.
+
+**F411. The three fixed-step builders for shooting reject absolute coordinates in a turning frame.**
+`AbstractIntegratorBuilder.buildIntegrator(AbsolutePVCoordinates)` constructs a `CartesianOrbit` with an arbitrary
+gravitational coefficient of 1 in the given frame. Its constructor throws `NON_PSEUDO_INERTIAL_FRAME` before
+the propagator can use the inertial forces. This happens for midpoint, classical Runge-Kutta and Luther.
+The two Dormand-Prince builders take tolerances from the absolute coordinates and accept the same input.
+Run `tools/java.sh UpstreamFindings shootingBuilders` for the five builders in the same non-inertial frame.
 
 ## Wasted work (seen in the source, not timed separately)
 

@@ -264,6 +264,8 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     }
     /// The quadrature depends on where a force acts for the first time.
     fn every_point(&self) -> bool { self.averaged.surface.iter().any(Surface::undecided) }
+    /// Close to a parabola, some point of the step may not be on an ellipse.
+    fn doubts(&mut self, y: &[f64; N]) -> bool { y[1] * y[1] + y[2] * y[2] >= 0.9 }
     fn stepped(&mut self, step: &mut Step<N>) {
         if self.short.is_none() { return; }
         let points = three_points(step, self);
@@ -355,6 +357,7 @@ impl<'a, const N: usize, F: FnMut(&mut Seen<'_, 'a, N>) -> bool> Problem<N> for 
         slope
     }
     fn every_point(&self) -> bool { Problem::<N>::every_point(&self.motion) }
+    fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(y) }
     fn accepted(&mut self, step: &mut Step<N>) {
         let Self { motion, see, stopped, .. } = self;
         if !*stopped { *stopped = !see(&mut Seen { end: motion.start.shifted(step.t1), motion, step }); }

@@ -299,7 +299,7 @@ impl<F: Formula> Track for Course<'_, '_, '_, '_, F> {
     type Time = Epoch;
     /// States are found when a function asks for them. This is which of several at the date Orekit gets.
     type State = Option<usize>;
-    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { let place = self.by.asked(t); (self.by.formula.dated(t, &place.map(F::after).unwrap_or_default()), place) }
+    fn at(&mut self, t: Epoch) -> At<Epoch, Option<usize>> { (t, self.by.asked(t)) }
     fn switch(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> f64 { self.with(at, |w, s| w.look.value(event, s)).unwrap_or(f64::NAN) }
     fn max_check(&mut self, event: usize, at: &At<Epoch, Option<usize>>) -> Option<f64> {
         if let Some(constant) = self.watch.look.interval(event) { return Some(constant); }

@@ -118,3 +118,38 @@ impl<'a> Analytical<'a, Listed> {
         Self::with_numbers(world, frame, Listed { table, turns }, law.unwrap_or(Law::Fixed(Rotation::IDENTITY)), &Numbers::default())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frames::{Conventions, Earth, EarthFrame, Eop, Tree};
+    use crate::math::Vector3;
+    use crate::orbits::Anomaly;
+    use crate::propagation::{Cost, Forces, Impulse, Maneuvers, Steps, Trigger};
+    use crate::stored::Flight;
+    use crate::time::Utc;
+
+    /// As in Orekit (F396), whose `IntegratedEphemeris` then gives the state at its end for all dates up to 1 s after it.
+    #[test]
+    fn after_a_last_step_without_length_comes_only_its_end() {
+        let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();
+        let earth = Earth { utc: utc.clone(), eop: Eop::uncorrected(Conventions::Iers2010) };
+        let mut tree = Tree::new(&utc);
+        let ground = tree.earth(&earth, EarthFrame::Itrf);
+        let world = World { tree: &tree, ground, earth: &earth, ephemeris: None };
+        let orbit = Orbit::new(Variables::Keplerian(Anomaly::Mean), [7.2e6, 0.01, 1.0, 0.5, 6.2, 6.2], 3.986004415e14).unwrap();
+        let (p, v) = (orbit.position, orbit.velocity);
+        let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-4, 1e-4, 1e-4, 1e-7, 1e-7, 1e-7, 1.0], relative: [1e-12; 7] };
+        let (start, end) = (Epoch::J2000, Epoch::J2000.shifted(1000.0));
+        for (before, held) in [(1e-13, true), (1.0, false)] {
+            let impulses = vec![Impulse { trigger: Trigger::Date(end.shifted(-before)), delta_v: Vector3::new(0.0, 1.0, 0.0), isp: 300.0, cost: Cost::Norm, attitude: Some(crate::attitude::Attitude::Fixed(Rotation::IDENTITY)), own: false }];
+            let maneuvers = Maneuvers { burns: Vec::new(), impulses, earth: &earth };
+            let forces = Forces { mu: orbit.mu, maneuvers: Some(&maneuvers), ..Forces::default() };
+            let flight = Flight::new(&forces, Variables::Cartesian, start, &[p.x, p.y, p.z, v.x, v.y, v.z, 500.0], end, &steps).unwrap();
+            let stored = Analytical::stored(world, Tree::GCRF, Arc::new(flight), Some(Law::Fixed(Rotation::IDENTITY))).unwrap();
+            let asked = [start, end.shifted(1e-6), end.shifted(0.5)];
+            let given = if held { [start, end, end] } else { asked };
+            stored.states(&asked, |i, state| assert_eq!(state.unwrap().date, given[i], "an impulse {before} s before the end, question {i}"));
+        }
+    }
+}
