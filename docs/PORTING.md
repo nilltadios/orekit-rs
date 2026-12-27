@@ -229,6 +229,23 @@ belongs to names in `parameters::Names` and only say where each force has its va
 Forces that have the same name for a parameter get the same `Parameter`, that of the first one (`share`). What is left to move to `Driver`: `estimation::Guess` is what orbit determination needs of a `Driver` (`Guess::from`), and the caller still gives those of the
 observations as numbers; `gnss::factory::Kind` has its own names, scales and limits.
 
+The speed before (`main` at `51c43811`) and after, with `main` at `223e8dbc` merged. Portable release builds on 4 cores in the cloud, 2026-12-27, two rounds that took turns, in ms per satellite-day:
+
+| Task | Before | After |
+| --- | --- | --- |
+| `PropagationBench`, 8x8, exact; `fast` | 10.68, 10.83; 0.39, 0.40 | 10.69, 11.16; 0.43, 0.49 |
+| 36x36, exact; `fast` | 11.37, 11.70; 1.25, 1.47 | 11.94, 11.82; 1.34, 1.38 |
+| 120x120, exact; `fast` | 19.61, 19.66; 9.20, 9.23 | 20.36, 20.46; 9.47, 9.62 |
+| `PartialsBench`, two-body, with matrices; without | 0.204, 0.273; 0.098, 0.110 | 0.186, 0.243; 0.084, 0.095 |
+| 36x36, exact, with matrices; without | 13.13, 13.15; 11.59, 12.36 | 12.94, 12.75; 11.75, 12.37 |
+| 36x36, `fast`, with matrices; without | 2.21, 2.45; 1.43, 1.54 | 2.08, 2.30; 1.39, 1.34 |
+| the same with Moon, Sun, relativity, light, drag and 3 parameters | 9.72, 9.54; 4.97, 4.93 | 9.20, 9.79; 4.87, 5.36 |
+| `ManeuverBench`, two-body; 36x36, exact | 0.057, 0.075; 12.38, 12.40 | 0.087, 0.065; 12.41, 12.61 |
+| `MeanBench`, 29 tasks | 1 | 1.00 in the middle, 0.91 to 1.07 (Orekit itself 1.005) |
+
+`PropagationBench` times some milliseconds only, and the later library always ran second. Its jobs were therefore repeated on one thread, 4 to 100 times in each of four runs for each library that took turns in both orders. The mean of
+the middle times after, against before: 8x8 exact +1.1%, `fast` +0.3%; 36x36 +0.3%, -2.0%; 120x120 -0.5%, -1.6%. The runs themselves are up to 10% apart, so there is no difference that can be measured.
+
 ### Shadows and attitudes that look down
 
 Where a shadow ends, Orekit adds the change of the acceleration to the matrices, with attitudes that `NadirPointing` takes from the transform of dates with derivatives
