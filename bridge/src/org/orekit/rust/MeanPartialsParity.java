@@ -123,11 +123,21 @@ public final class MeanPartialsParity {
             // among them the central attraction, which the propagator adds only now
             for (var m : p.getAllForceModels()) for (var d : m.getParametersDrivers()) d.setSelected(parameters.contains(d.getName()));
             var harvester = p.setupMatricesComputation("stm", null, null);
+            var seen = new SpacecraftState[6];
+            boolean[] back = {false};
+            p.setStepHandler(step -> {
+                AbsoluteDate from = step.getPreviousState().getDate(), to = step.getCurrentState().getDate();
+                if (to.isAfter(from) != j.end().isAfter(j.start().date())) { back[0] = true; return; }
+                for (int k = 0; k < 6; k++) if (dates.get(k).isBetweenOrEqualTo(from, to)) seen[k] = step.getInterpolatedState(dates.get(k));
+            });
             var generator = p.getEphemerisGenerator();
             var last = p.propagate(j.end());
             var ephemeris = generator.getGeneratedEphemeris();
+            // After a tiny step back at the end, the ephemeris has wrong short-period terms (F390). All states come before the derivatives of
+            // short-period terms, which fill the list of harmonics anew that the ephemeris uses, too (the cause of F343).
+            if (!back[0]) for (int k = 0; k < 6; k++) seen[k] = ephemeris.propagate(dates.get(k));
             for (int k = 0; k < 7; k++) {
-                var s = k == 6 ? last : ephemeris.propagate(dates.get(k));
+                var s = k == 6 ? last : seen[k];
                 double[] elements = MeanElementsParity.elements(s.getOrbit());
                 if (set.wanted() == PropagationType.OSCULATING) {
                     double[] y = mean.getInterpolatedState(k == 6 ? mean.getFinalTime() : s.getDate().durationFrom(j.start().date())).getPrimaryState();
