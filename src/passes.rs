@@ -6,9 +6,8 @@
 use crate::attitude::Attitude;
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{self, Change, Detector, Frame, Interval, Measure, Object, Response, Scene};
+use crate::events::{self, Change, Detector, Frame, Interval, Measure, Object, Response, Scene, Site};
 use crate::frames::{Earth, NutationGrid, TemeGrid};
-use crate::ground::Station;
 use crate::math::Rotation;
 use crate::propagation::sunlight::SUN_RADIUS;
 use crate::time::Epoch;
@@ -23,7 +22,7 @@ pub enum Plane { Own, Gcrf, Itrf }
 #[derive(Clone, Copy, Debug)]
 pub enum Target {
     /// Elevation above a station, less a minimum (rad).
-    Elevation(Station, f64),
+    Elevation(Site, f64),
     /// Negative in full shadow; the number is a margin (rad).
     Umbra(f64),
     /// Negative in partial or full shadow.
@@ -102,7 +101,7 @@ mod tests {
     #[test]
     fn watches_become_the_detectors_that_are_compared_with_orekit() {
         let earth = Ellipsoid::WGS84;
-        let station = Station::new(&earth, 0.84, 0.2, 600.0);
+        let station = Site::new(&earth, 0.84, 0.2, 600.0);
         let shadow = |umbra, margin| Measure::Eclipse { light: Object::Body(Body::Sun), radius: 6.957e8, by: Frame::Itrf, body: earth, umbra, margin };
         for (target, measure) in [(Target::Elevation(station, 0.09), Measure::Elevation { station, minimum: 0.09, air: None }), (Target::Umbra(0.01), shadow(true, 0.01)),
             (Target::Penumbra(0.02), shadow(false, 0.02)), (Target::Node(Plane::Own), Measure::Node(Frame::Own)), (Target::Node(Plane::Gcrf), Measure::Node(Frame::Gcrf)),

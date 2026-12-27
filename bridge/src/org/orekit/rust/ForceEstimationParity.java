@@ -45,7 +45,7 @@ public final class ForceEstimationParity {
             for (ForceModel f : all) names.add(-1, f);
             List<Both> forces = new ArrayList<>();
             for (String kind : kinds) {
-                Both b = kind.equals(IDLE) ? idle(r, around) : edge == null ? ForcePartialsParity.known(kind, r, around) : kind.startsWith("engine") ? edge.engine(r) : edge.light(r);
+                Both b = kind.equals(IDLE) ? idle(r, around) : edge == null ? ForceParity.draw(kind, r, around) : kind.startsWith("engine") ? edge.engine(r) : edge.light(r);
                 if (!names.fits(b.java())) continue;
                 // Rust counts these from their values, which were set after the model was made
                 for (var d : b.java().getParametersDrivers()) if (d.getName().startsWith("spherical")) d.setReferenceValue(d.getValue());

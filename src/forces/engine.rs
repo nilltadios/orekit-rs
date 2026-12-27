@@ -119,6 +119,11 @@ impl Engine {
             action: if self.between && k < 2 { Action::ResetWhen { increasing: true } } else { Action::ResetDerivatives } }).collect()
     }
 
+    /// Whether detector `k` finds something else than dates, so that a change of the start changes when that is.
+    pub(crate) fn follows_state(&self, k: usize) -> bool { !self.detectors[k].measure.of_dates() }
+    /// The same for any of them.
+    pub(crate) fn follows_states(&self) -> bool { (0..self.detectors.len()).any(|k| self.follows_state(k)) }
+
     /// Whether it burns when a propagation starts; `g` gives the value of a detector some seconds after the start.
     pub(crate) fn burning(&self, forward: bool, mut g: impl FnMut(usize, f64) -> f64) -> bool {
         let later = |k: usize| 2.0 * self.detectors[k].threshold;

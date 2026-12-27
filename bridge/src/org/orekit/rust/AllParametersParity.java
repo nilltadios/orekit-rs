@@ -193,7 +193,7 @@ public final class AllParametersParity {
                     }
                 }
                 default -> {
-                    Both f = ForcePartialsParity.known(KINDS.get(r.nextInt(KINDS.size())), r, around);
+                    Both f = ForceParity.draw(KINDS.get(r.nextInt(KINDS.size())), r, around);
                     less.add(f.rust());
                     java.add(f.java());
                 }

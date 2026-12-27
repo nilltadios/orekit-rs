@@ -1,5 +1,6 @@
 //! Detectors in numerical propagation.
 use super::live::Live;
+use super::varied::{Path, Sieve, Varying};
 use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector, Effect};
 use crate::analytical::flight;
@@ -27,6 +28,8 @@ pub struct Watching<'a> {
     /// Whether the latest event stops the propagation.
     stopping: bool,
     live: Vec<Live<'a>>,
+    /// What the filters of each remember of values with derivatives.
+    sieves: Vec<Vec<Sieve>>,
     /// Optional limit on consecutive zeros, for the same stopping rule as FreeEventParity.patient.
     zeros: Option<(usize, Vec<usize>)>,
     /// The latest dates.
@@ -46,7 +49,7 @@ impl<'a> Watching<'a> {
     /// events; the results are the same without it.
     pub fn new(scene: &'a Scene<'a>, rough: Option<&'a Scene<'a>>, detectors: &'a [Detector]) -> Result<Self, &'static str> {
         for d in detectors { d.measure.check(false)?; }
-        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), zeros: None,
+        Ok(Self { scene, rough, detectors, found: Vec::new(), increased: Vec::new(), mu: f64::NAN, start: Epoch::J2000, forward: true, own: Frame::Gcrf, seen: None, orbits: true, stopping: false, live: Vec::new(), sieves: Vec::new(), zeros: None,
             skies: [Epoch::J2000; 3].map(|d| [Sky::new(d), Sky::new(d)]), oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), turned: None, alone: None })
     }
 
@@ -69,6 +72,7 @@ impl<'a> Watching<'a> {
         // without an orbit no interval depends on its period
         (self.mu, self.start, self.forward, self.stopping) = (if self.orbits { mu } else { f64::NAN }, start, forward, false);
         self.live = self.detectors.iter().map(|d| Live::new(&d.measure, forward, None)).collect();
+        self.sieves = self.detectors.iter().map(|d| Sieve::around(&d.measure, forward)).collect();
         self.found.clear();
         self.increased.clear();
         self.broken.set(None);
@@ -118,6 +122,21 @@ impl<'a> Watching<'a> {
         let (view, live) = self.view(date, y, a, None);
         live[k].value(&View { frozen, ..view })
     }
+
+    /// Gets detector `k` ready to be looked at with derivatives, see [`Live::stand`].
+    pub(crate) fn stand(&mut self, k: usize) { self.live[k].stand(&mut self.sieves[k]); }
+
+    /// The value of detector `k` with derivatives on a path, whose place now is `y`.
+    pub(crate) fn varying(&mut self, k: usize, date: Epoch, y: &State, a: Option<f64>, path: &Path) -> Varying {
+        let (frozen, mut sieves) = (self.frozen(k), std::mem::take(&mut self.sieves[k]));
+        let (view, live) = self.view(date, y, a, None);
+        let g = live[k].varying(&mut sieves, &View { frozen, ..view }, path);
+        self.sieves[k] = sieves;
+        g
+    }
+
+    /// The accuracy of the dates of detector `k` (s).
+    pub(crate) fn threshold(&self, k: usize) -> f64 { self.detectors[k].threshold }
 
     /// At the state that a propagation starts from, whose attitude comes with its rate. If that is not known, the attitude alone, which differs by rounding.
     pub(crate) fn at_start(&mut self, k: usize, y: &State, a: Option<f64>) -> f64 {

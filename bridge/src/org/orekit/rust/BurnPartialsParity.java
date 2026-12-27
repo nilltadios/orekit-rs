@@ -107,7 +107,7 @@ public final class BurnPartialsParity {
             for (int n = i % 4 == 3 ? 1 + r.nextInt(2) : r.nextInt(many ? 4 : 2); n > 0; n--) {
                 String kind = ForcePartialsParity.KNOWN.get(r.nextInt(ForcePartialsParity.KNOWN.size()));
                 if (!files && kind.startsWith("drag")) continue;
-                Both both = ForcePartialsParity.known(kind, r, around);
+                Both both = ForceParity.draw(kind, r, around);
                 if (r.nextInt(4) == 0) {
                     String name = "engine " + n;
                     AbsoluteDate[] s = ManeuverParity.span(ManeuverParity.PLACES[r.nextInt(ManeuverParity.PLACES.length)], r, start, length, null);

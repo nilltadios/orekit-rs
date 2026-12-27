@@ -42,13 +42,8 @@ public final class ForcePartialsParity {
     /** Not the sign of zeros: where the derivatives of a force are zero, those of Orekit are often negative zeros. */
     static boolean differ(double x, double y) { return x != y && !(Double.isNaN(x) && Double.isNaN(y)); }
 
-    /** What Rust refuses is left out: engines started by something else than dates. */
-    static Both known(String kind, SplittableRandom r, Around w) {
-        while (true) {
-            Both b = draw(kind, r, w);
-            if (!(b.java() instanceof Maneuver m) || byDates(m)) return b;
-        }
-    }
+    /** Whether Orekit lost the derivatives where an engine started or stopped, which it then divides by zero, though it goes on with the orbit. Rust refuses such a propagation. */
+    static boolean lost(double[] row) { return !Double.isNaN(row[0]) && Double.isNaN(row[7]); }
 
     /** Whether only the date decides when an engine burns. */
     static boolean byDates(Maneuver m) { return m.getManeuverTriggers().getEventDetectors().allMatch(d -> d.getEventFunction().dependsOnTimeOnly()); }
@@ -247,7 +242,7 @@ public final class ForcePartialsParity {
         // and another one for every 10 enters the shadow of the Moon
         int more = (cases + 9) / 10, total = cases + 2 * more;
         long[] seeds = Seeds.random(20 + set.ordinal()).longs(total).toArray();
-        long[] bad = new long[3], all = new long[3], how = new long[6];
+        long[] bad = new long[3], all = new long[3], how = new long[7];
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
             AbsoluteDate given = DATE.shiftedBy(r.nextDouble() * 1e6);
@@ -268,7 +263,7 @@ public final class ForcePartialsParity {
             for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), KNOWN.get(r.nextInt(KNOWN.size())));
             if (edged) kinds = r.nextBoolean() ? List.of("light with an edge", "engine at the edge") : List.of("engine at the edge", "light with an edge");
             if (eclipse != null) kinds = List.of("behind the Moon");
-            List<Both> drawn = kinds.stream().map(k -> eclipse != null ? eclipse : !edged ? known(k, r, around) : k.startsWith("engine") ? edge.engine(r, true) : edge.light(r)).toList(), forces = new ArrayList<>();
+            List<Both> drawn = kinds.stream().map(k -> eclipse != null ? eclipse : !edged ? draw(k, r, around) : k.startsWith("engine") ? edge.engine(r, true) : edge.light(r)).toList(), forces = new ArrayList<>();
             boolean usual = !edged && r.nextBoolean() && !kinds.get(0).startsWith("sunlight"), watched = !edged && r.nextInt(3) == 0, epoch = r.nextInt(8) == 0, matrices = !watched || r.nextInt(4) > 0;
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, usual ? 1 + 20 * r.nextDouble() : 0, 1.3, 0, 0);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
@@ -321,10 +316,11 @@ public final class ForcePartialsParity {
             var settings = settings(planets, usual ? gravity : null, field.getMu()).integrating(set, angle, false)
                 .with(List.of(More.of(RustManeuvers.Law.of(law), forces.stream().map(Both::rust).toList())));
             List<Parameter> parameters = chosen.stream().map(names.ids::get).toList();
-            RustPropagation.Result states;
-            RustPartials.Result by;
+            RustPropagation.Result states = null;
+            RustPartials.Result by = null;
             List<Event> events = null;
-            if (watched) {
+            boolean lost = Arrays.stream(want).anyMatch(row -> matrices && lost(row)), refused = false;
+            try { if (watched) {
                 var got = RustEvents.propagate(new Scene(ctx, EventParity.earth, planets).with(RustManeuvers.Law.of(law)), settings, List.of(job), null, asked.stream().map(EventParity.Asked::rust).toList(), dates,
                     matrices ? parameters : null);
                 states = got.result();
@@ -333,7 +329,12 @@ public final class ForcePartialsParity {
             } else {
                 by = RustPartials.run(ctx, settings, List.of(job), dates, parameters);
                 states = by.states();
+            } } catch (IllegalArgumentException e) {
+                if (!e.getMessage().equals(RustPropagation.NO_DERIVATIVES)) throw e;
+                refused = true;
             }
+            if (refused && (lost || Double.isNaN(want[0][0]))) { synchronized (bad) { how[lost ? 6 : 0]++; } return; }
+            if (refused) { synchronized (bad) { bad[1]++; if (how[4]++ < 3) System.out.printf("     case %d, %s %s: refused%n", i, kinds, forces.stream().map(Both::name).toList()); } return; }
             long[] wrong = new long[3], count = new long[3];
             int first = -1;
             for (int k = 0; k <= SAMPLES; k++) for (int j = 0; j < 7 + size; j++) {
@@ -357,7 +358,7 @@ public final class ForcePartialsParity {
         });
         String[] what = {"states", "matrices", "parameters"};
         for (int k = 0; k < 3; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, total), bad[k], all[k],
-            k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices, %d with the change of the density by formulas)", how[0], how[1], how[2], how[3], how[5]));
+            k > 0 ? "" : String.format(" (%d fail in Orekit, %d with detectors, of which %d stop, %d with matrices, %d with the change of the density by formulas, %d refused since Orekit loses the derivatives)", how[0], how[1], how[2], how[3], how[5], how[6]));
     }
 
     /** After the end of a propagation that a detector stopped. */

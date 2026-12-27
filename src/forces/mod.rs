@@ -143,7 +143,7 @@ impl<'a> More<'a> {
     }
 
     /// Whether Orekit's derivatives of all forces are known here.
-    pub(crate) fn differentiable(&self) -> bool { self.guidance.is_none() && self.forces.iter().all(Force::differentiable) }
+    pub(crate) fn differentiable(&self) -> bool { self.guidance.is_none() }
 
     /// Whether any force depends on the orientation of the Earth.
     pub(crate) fn turns(&self) -> bool {
@@ -232,11 +232,12 @@ impl Force<'_> {
     /// Whether it works in any frame, and not only around the Earth.
     pub(crate) fn anywhere(&self) -> bool { matches!(self, Self::Light(_) | Self::Empirical(_) | Self::Engine(_)) }
 
-    /// Whether Orekit corrects derivatives in this frame where a shadow of this force ends: only where it finds the edge again, which needs positions in the right frame (F233).
+    /// Whether Orekit may correct derivatives in this frame where a shadow of this force ends, or where an engine starts or stops. For shadows only where it finds the edge again, which needs positions in the right frame (F233).
     pub(crate) fn has_edge(&self, frame: BodyFrame) -> bool {
         match self {
             Self::Light(Light { shadow: Shadow::Limbs(all), .. }) => all.iter().any(|h| matches!(h.place, Place::At(body) if frame == BodyFrame::new(body.into(), BodyAxes::Icrf))),
             Self::Light(_) | Self::Solar(_) => true,
+            Self::Engine(e) => e.follows_states(),
             _ => false,
         }
     }

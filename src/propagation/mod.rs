@@ -261,6 +261,8 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     recording: Option<Recording<7>>,
     /// Set when the elements stopped describing an orbit, or became singular, or when no mass was left.
     left_range: bool,
+    /// Set where Orekit loses the derivatives, which it then goes on without.
+    underivable: bool,
     /// The least and the largest margin of the elements in the current step.
     margins: [f64; 2],
     /// When each step ends that no event cuts off, if that is wanted, and whether one cuts off the current step.
@@ -268,7 +270,7 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     cut: bool,
     /// Finds the attitude if laws guide the satellite; its events come last, from this number on.
     guide: Option<Guide<'a>>, guided_from: usize,
-    /// The slope of the state that is shown next, for these laws, and the attitude at the latest event.
+    /// The slope of the state that is shown next, for these laws, or at the latest event for engines, and the attitude at the latest event.
     slope: State, met: Rotation }
 
 impl<'a, 'w> Motion<'a, 'w> {
@@ -282,7 +284,7 @@ impl<'a, 'w> Motion<'a, 'w> {
         if let Some(why) = forces.seen.filter(|_| orbits).and_then(|seen| seen.refuses(forces)) { return Err(Failure::Frame(why)); }
         if forces.from_earth.is_some() && forces.seen.is_none() { return Err(Failure::Frame("the Earth attracts itself")); }
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
-        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, margins: NO_MARGINS, ends: None, cut: false,
+        let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, underivable: false, margins: NO_MARGINS, ends: None, cut: false,
             guide: None, guided_from: usize::MAX, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();
@@ -331,6 +333,11 @@ impl<'a, 'w> Motion<'a, 'w> {
 }
 
 impl Motion<'_, '_> {
+    /// The same as a reason to give no result.
+    fn failure(&self) -> Option<Failure> { if self.underivable { Some(Failure::NoDerivatives) } else if self.lost() { Some(Failure::Singular) } else { None } }
+    /// Whether engines have detectors that start and stop them.
+    fn has_watchers(&self) -> bool { self.watchers.iter().any(Option::is_some) }
+
     /// The state as an orbit, whose elements change at these rates, or else as if only the central body acted.
     fn orbit(&self, y: &State, slope: Option<&State>) -> Option<Orbit> {
         let (first, mu) = (|y: &State| std::array::from_fn(|i| y[i]), self.forces.mu);

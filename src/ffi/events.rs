@@ -6,9 +6,8 @@ use super::partials::Derivatives;
 use super::{Context, Job, Settings};
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
-use crate::events::{Angle, Cap, Dates, Detector, Driven, Ellipse, Field, Fleet, Footprint, Frame, Interval, Limit, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Turn, Watching, Zone};
+use crate::events::{Angle, Cap, Dates, Detector, Driven, Ellipse, Field, Fleet, Footprint, Frame, Interval, Limit, Mask, Measure, Object, Polygon, Refraction, Response, Scene, Search, Site, Turn, Watching, Zone};
 use crate::frames::{Earth, EarthFrame, NutationGrid, TemeGrid};
-use crate::ground::Station;
 use crate::magnetic::MagneticModels;
 use crate::math::sphere::{Point, Region};
 use crate::math::Vector3;
@@ -46,9 +45,9 @@ impl<'a> Reader<'a> {
 
     pub fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> { (0..self.int()?).map(|_| item(self)).collect() }
 
-    fn station(&mut self) -> Option<Station> {
+    fn station(&mut self) -> Option<Site> {
         let Vector3 { x: latitude, y: longitude, z: altitude } = self.vector()?;
-        Some(Station::new(&self.ellipsoid, latitude, longitude, altitude))
+        Some(Site::new(&self.ellipsoid, latitude, longitude, altitude))
     }
     fn frame(&mut self) -> Option<Frame> {
         Some(match self.int()? {
@@ -119,7 +118,7 @@ impl<'a> Reader<'a> {
             4 => Interval::Apside(match self.int()? {
                 0 => crate::events::Apside::Either, 1 => crate::events::Apside::Periapsis, 2 => crate::events::Apside::Apoapsis, _ => return None,
             }),
-            5 => Interval::Elevation { station: self.station()?, lower: self.double()?, upper: self.double()?, fine: self.double()? },
+            5 => Interval::Elevation { station: self.station()?.station, lower: self.double()?, upper: self.double()?, fine: self.double()? },
             3 => Interval::Shortest(self.list(|r| r.interval(depth - 1))?),
             _ => return None,
         })
@@ -162,7 +161,7 @@ impl<'a> Reader<'a> {
             23 => Measure::Approach(self.object()?),
             24 => Measure::DirectView(self.object()?, self.double()?),
             25 => Measure::InView { object: self.object()?, radius: self.double()?, wholly: self.flag()?, field: self.field()? },
-            26 => Measure::Seen { from: if self.flag()? { Some(self.station()?) } else { None }, field: self.field()? },
+            26 => Measure::Seen { from: if self.flag()? { Some(self.station()?.station) } else { None }, field: self.field()? },
             27 => Measure::Angle(Turn {
                 angle: *[Angle::Anomaly, Angle::Latitude, Angle::Longitude].get(usize::try_from(self.int()?).ok()?)?,
                 kind: Anomaly::from_id(i32::try_from(self.int()?).ok()?)?,

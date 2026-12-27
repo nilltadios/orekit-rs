@@ -29,7 +29,7 @@ impl Center {
     pub(crate) fn name(self) -> &'static str {
         ["Mercury", "Venus", "Earth-Moon barycenter", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Moon", "Sun", "Earth", "solar system barycenter"][self as usize]
     }
-    pub(super) fn parent(self) -> Self {
+    pub(crate) fn parent(self) -> Self {
         match self { Self::Earth | Self::Moon | Self::EarthMoon => Self::Earth, Self::SolarSystem => Self::EarthMoon, _ => Self::SolarSystem }
     }
 }

@@ -533,6 +533,7 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
     let given = derivatives.as_ref().and_then(|d| d.given);
     let (parameters, tangents) = partials::Derivatives::split(derivatives, n);
     let next = std::sync::Mutex::new(jobs.iter_mut().zip(rows).zip(tangents).enumerate());
+    let refused = std::sync::atomic::AtomicBool::new(false);
     let work = || {
         let (mut failed, mut total) = (0, 0);
         loop {
@@ -572,7 +573,11 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
             match result {
                 _ if same => {}
                 Ok(o) => { job.state = back(&o.y); total += o.calls as i64; }
-                Err(_) => { job.state = [f64::NAN; 7]; row.fill([f64::NAN; 7]); failed += 1; }
+                Err(e) => {
+                    if let Failure::NoDerivatives = e { refused.store(true, std::sync::atomic::Ordering::Relaxed); }
+                    (job.state, failed) = ([f64::NAN; 7], failed + 1);
+                    row.fill([f64::NAN; 7]);
+                }
             }
         }
     };
@@ -581,7 +586,8 @@ unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Jo
         others.into_iter().fold(work(), |a, j| { let b = j.join().unwrap(); (a.0 + b.0, a.1 + b.1) })
     });
     if !calls.is_null() { unsafe { *calls = total }; }
-    failed
+    // an engine may meet a detector without derivatives on the way
+    if refused.into_inner() { -5 } else { failed }
 }
 
 /// Converts an anomaly from kind `from` to kind `to` (0 mean, 1 eccentric, 2 true) for `n` eccentricities.
