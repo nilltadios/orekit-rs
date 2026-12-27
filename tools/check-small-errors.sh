@@ -6450,12 +6450,12 @@ try AttitudeFlights src/events/flying.rs 'let end = self.at(to);
             for at in [&from, &end]' 'let end = self.at(to); self.at(to);
             for at in [&from, &end]'
 try AttitudeFlights src/events/flying.rs 'if self.remembers && let Some(r) = &mut self.recent[k] { r.turned = self.turns.get(turn).copied(); }' 'if self.remembers && let Some(r) = &mut self.recent[k] { r.turned = self.turns.last().copied().filter(|_| turn > 0); }'
-try AttitudeFlights src/events/flying.rs 'f.sky.tree.remembers() || std::iter::once' 'std::iter::once'
 try AttitudeFlights src/events/flying.rs '.any(Framed::remembers))' '.any(|_| false))'
 try AttitudeFlights src/events/flying.rs 'if law.is_some() && course.flight.has_effects() && !course.remembers && course.turned(course.flight.below).is_none() { return Err(from); }' ''
 try AttitudeFlights src/analytical/flight.rs 'below: self.start, effects' 'below: self.initial_date(), effects'
-# an impulse with an attitude of its own for a flight with laws one after the other
+# an impulse with an attitude of its own for a flight with laws one after the other, and frames that remember with laws that do not
 CASES="2000 1 7"
+try AttitudeFlights src/events/flying.rs 'f.sky.tree.remembers() || std::iter::once' 'std::iter::once'
 try AttitudeFlights src/events/flying.rs '(i + 1, l.clone())' '(*i, l.clone())'
 # one flight of 20000 in which the position alone differs from that of the motion in a digit that a law without rates shows
 CASES="20000 1 7" JAVA_OPTS="-Xmx2g -Dcase=241"
