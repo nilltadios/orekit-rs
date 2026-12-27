@@ -456,6 +456,7 @@ impl<'a, const N: usize> Course<'a, N> {
         let forward = end >= start;
         let mut motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
         motion.begin(orbit(&self.y));
+        motion.work.turning = true;
         let mut variation = Variation::<16>::new(motion, self.parameters);
         variation.partials.with_mass = true;
         variation.shown = shown(start, wanted, &seconds, forward);

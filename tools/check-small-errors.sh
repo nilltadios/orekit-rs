@@ -7845,6 +7845,9 @@ try BurnEstimation $m "Course::<N>::new(&calm, parameters, start, state, steps)"
 CASES="40 0 25 edges"
 m=src/propagation/partials/whole.rs
 try BurnEstimation $m "if k + 1 < ends.len() { &calm } else { forces }" "forces"
+# an engine pushes along the nadir of the satellite where a shadow ends
+CASES="40 0 10 edges seed=2"
+try BurnEstimation src/propagation/partials/mod.rs "motion.work.turning = true;" ""
 # a place before the start that is mostly rounding and lies right above a pole
 CASES="240 DERIVATIVES 179 seed=3"
 try ForceFit src/attitude.rs "axes.is_defined_with_rate(p, v)" "axes.is_defined(p, v)"
