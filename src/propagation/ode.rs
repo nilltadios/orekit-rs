@@ -24,8 +24,8 @@ pub enum Failure {
     NoAttitude,
     /// The variables cannot describe the orbit, or a point near it that integration needs, or no mass is left.
     Singular,
-    /// The satellite is inside a body that hides the Sun.
-    Inside,
+    /// A force, or the function of one of its detectors, has no value somewhere, as inside a body that hides the Sun.
+    NoForce,
 }
 
 /// What to integrate: y' = slope(t, y), with functions whose sign changes are events.

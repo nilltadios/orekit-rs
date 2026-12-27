@@ -76,6 +76,8 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, 
     with_rate: bool,
     /// Whether a satellite was found inside a body that hides the Sun, where Orekit ends a propagation.
     inside: bool,
+    /// Whether the attitude law of the forces gave no attitude.
+    unturned: bool,
     /// The attitude at the date, if laws guide the satellite.
     turned: Option<Rotation> }
 
@@ -137,6 +139,7 @@ impl Forces<'_> {
                 let mut to_earth = || self.to_earth_fixed(more.scene.earth, date, work).rotation;
                 s.attitude = if self.seen.is_some() { self.attitude(law, with_rate, date, [p, v], more.scene.earth, work) } else if with_rate { let q = to_earth(); law.rotation_with_rate(p, v, [&|| q; 2]) } else { law.rotation(p, v, to_earth) };
             }
+            work.unturned |= s.attitude.q0.is_nan();
             for (i, force) in more.forces.iter().enumerate() {
                 if matches!(force, Force::Engine(_)) && !work.engines.get(i).and_then(Option::as_ref).is_some_and(|f| f.on(date)) { continue; }
                 let ground = Ground { earth: more.scene.earth, spin: self.spin_for(more, more.turns_with(force), date, work) };
@@ -263,6 +266,8 @@ impl<'a, 'w> Motion<'a, 'w> {
 
     /// Whether the orbit cannot be followed, or a detector had no value somewhere.
     fn lost(&self) -> bool { self.left_range || self.guide.as_ref().is_some_and(|g| g.watching.broken()) || self.watchers.iter().flatten().any(Watching::broken) || self.watching.as_ref().is_some_and(|w| w.broken()) }
+    /// Why: there is no state, or there is one and only a force or one of its detectors has no value there.
+    fn failure(&self) -> Failure { if self.work.unturned || self.left_range && !self.work.inside { Failure::Singular } else { Failure::NoForce } }
 }
 
 impl Motion<'_, '_> {
@@ -371,7 +376,9 @@ impl Problem<7> for Motion<'_, '_> {
             // no event depends on the attitude
             let g = force.switch(k, &Satellite { date, p: Vector3::new(y[0], y[1], y[2]), v: Vector3::new(y[3], y[4], y[5]), mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() }, earth);
             // inside the Earth Orekit finds no shadow and ends the propagation; this force has a finite value there, unlike the others with shadows
-            self.left_range |= g.is_nan() && matches!(force, Force::Solar(_));
+            let inside = g.is_nan() && matches!(force, Force::Solar(_));
+            self.work.inside |= inside;
+            self.left_range |= inside;
             return g;
         }
         let (Source::Sunlight(event), Some((light, ephemeris, earth))) = (source, &self.forces.sunlight) else { return f64::NAN };

@@ -263,6 +263,6 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
             (outcome, varied.motion, landed)
         }
     };
-    if motion.lost() { return Err(if motion.work.inside { Failure::Inside } else { Failure::Singular }.into()); }
+    if motion.lost() { return Err(motion.failure().into()); }
     Ok((outcome?, motion.recording, landed))
 }

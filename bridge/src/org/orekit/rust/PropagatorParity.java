@@ -170,6 +170,12 @@ public final class PropagatorParity {
 
         /** Calls that failed, and events that handlers heard of. */
         long refused, events;
+        /** Whether a navigation satellite could not be turned by the law of derivatives that belongs to its elements. */
+        boolean unseen(RuntimeException e) {
+            return kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
+                && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
+        }
+
         void attempt(int number, Runnable run) {
             int before = log.all.size();
             try { run.run(); } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
@@ -183,9 +189,9 @@ public final class PropagatorParity {
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // nor does the port look for the attitude where a detector is evaluated that does not need it
                 unneeded |= kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
-                // a navigation satellite gets its new elements with a law of derivatives, whose attitude nobody sees
-                boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
-                    && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
+                // a navigation satellite gets its new elements, and its matrices, with a law of derivatives, whose attitude nobody sees
+                boolean law = unseen(e);
+                unneeded |= law;
                 // the same for a law that ends inside of a step that is not taken
                 stopped |= unneeded && !laden() && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
