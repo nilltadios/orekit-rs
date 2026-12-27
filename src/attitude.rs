@@ -36,8 +36,8 @@ pub enum Attitude {
 }
 
 impl Attitude {
-    /// Whether the satellite has an attitude here: some local axes do not exist for every motion.
-    pub fn is_defined(&self, p: Vector3, v: Vector3) -> bool { if let Self::Local(axes, _) = self { axes.is_defined(p, v) } else { true } }
+    /// Whether the satellite has an attitude with its rate here: some local axes do not exist for every motion.
+    pub fn is_defined(&self, p: Vector3, v: Vector3) -> bool { if let Self::Local(axes, _) = self { axes.is_defined_with_rate(p, v) } else { true } }
 
     /// Whether `q`, which this law gave, shows that the satellite has none of its local axes. Orekit then fails, even for an engine without thrust.
     pub(crate) fn has_no_axes(&self, q: Rotation) -> bool { matches!(self, Self::Local(..)) && q.q0.is_nan() }

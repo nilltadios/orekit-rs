@@ -129,6 +129,10 @@ public final class ForceFitParity {
                 : why == LocalizedCoreFormats.MAX_COUNT_EXCEEDED && first.equals(q.iterations()) ? Failure.TOO_MANY_ITERATIONS
                 : LEAST_SQUARES.contains(why) ? Failure.SEARCH : Failure.NO_ORBIT;
             return new Result(failure, failure == Failure.NO_SUCH_NAME || failure == Failure.INCONSISTENT ? e.getMessage() : null, new double[0], List.of());
+        } catch (NullPointerException e) {
+            // sunlight on a satellite that is lost, F354
+            EstimationParity.rethrowUnlessLimb(e);
+            return new Result(Failure.NO_ORBIT, null, new double[0], List.of());
         } catch (IndexOutOfBoundsException e) {
             // there are no states
             return new Result(Failure.NO_ORBIT, null, new double[0], List.of());
