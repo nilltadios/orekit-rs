@@ -340,7 +340,9 @@ impl<F: Formula> Course<'_, '_, '_, '_, F> {
             self.recent.swap(0, 1);
         }
         let [(_, here), _] = &self.recent;
-        if here.position().x.is_nan() || here.velocity().x.is_nan() { self.failed = Some(Error::Model(date)); return None; }
+        // in Orekit an orbit that far away can have no velocity either, because its derivatives overflow
+        let nowhere = |s: &State| s.position().x.is_nan() || s.velocity().x.is_nan() || s.position().norm_sq() > 1.0e60 && s.motion().is_none();
+        if nowhere(&here) { self.failed = Some(Error::Model(date)); return None; }
         Some(act(self.watch, here))
     }
 }

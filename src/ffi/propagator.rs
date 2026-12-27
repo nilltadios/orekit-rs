@@ -54,7 +54,8 @@ impl Log {
         match harvester.columns(state) { Ok(Some(c)) => { self.mark(c.len() as i64); self.numbers(c.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
     }
     fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().into_iter().map(|e| e.0)) { self.put(name.encode_utf16().map(i64::from)); } }
-    fn state(&self, s: &State) {
+    /// Fails where Orekit cannot find the acceleration of the orbit, so that who writes here fails as in Java.
+    fn state(&self, s: &State) -> Result<(), Error> {
         self.date(s.date);
         match &s.path {
             Path::Orbit(o) => {
@@ -64,16 +65,21 @@ impl Log {
             }
             Path::Free(_) => self.mark(-1),
         }
-        match s.motion() { Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), None => self.numbers(&[f64::NAN; 9]) }
+        match s.motion() {
+            Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]),
+            None if s.position().x.is_nan() => self.numbers(&[f64::NAN; 9]),
+            None => return Err(Error::Model(s.date)),
+        }
         self.numbers(&s.attitude.to_array());
         self.numbers(&[s.mass, s.mass_rate]);
         self.named(&s.data);
         self.named(&s.rates);
+        Ok(())
     }
     /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit.
     fn result(&self, result: Result<State, Error>) -> Option<State> {
         let state = result.ok().filter(|s| s.motion().is_some() || s.position().x.is_nan());
-        match &state { Some(s) => { self.mark(1); self.state(s); } None => self.mark(-1) }
+        match &state { Some(s) => { self.mark(1); _ = self.state(s); } None => self.mark(-1) }
         state
     }
 }
@@ -89,21 +95,21 @@ impl Witness {
 }
 
 impl StepHandler for Witness {
-    fn begin(&mut self, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(2000 + self.name); self.log.state(start); self.log.date(target); Ok(()) }
+    fn begin(&mut self, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(2000 + self.name); self.log.state(start)?; self.log.date(target); Ok(()) }
     fn step(&mut self, step: &dyn Step) -> Result<(), Error> {
         self.log.mark(3000 + self.name);
         self.log.put([step.forward(), step.interpolated()[0], step.interpolated()[1]].map(i64::from));
         let (from, to) = (step.previous()?, step.current()?);
-        for s in [from, to] { self.log.state(s); }
-        for part in &self.parts { self.log.state(&step.at(from.date.shifted(part * to.date.since(from.date)))?); }
+        for s in [from, to] { self.log.state(s)?; }
+        for part in &self.parts { self.log.state(&step.at(from.date.shifted(part * to.date.since(from.date)))?)?; }
         self.sees()
     }
-    fn finish(&mut self, end: &State) -> Result<(), Error> { self.log.mark(4000 + self.name); self.log.state(end); Ok(()) }
+    fn finish(&mut self, end: &State) -> Result<(), Error> { self.log.mark(4000 + self.name); self.log.state(end)?; Ok(()) }
 }
 
 impl FixedStepHandler for Witness {
     fn begin(&mut self, start: &State, target: Epoch, seconds: f64) -> Result<(), Error> { self.log.numbers(&[seconds]); StepHandler::begin(self, start, target) }
-    fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.state(state); self.sees() }
+    fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.state(state)?; self.sees() }
     fn finish(&mut self, end: &State) -> Result<(), Error> { StepHandler::finish(self, end) }
 }
 
@@ -112,12 +118,12 @@ impl FixedStepHandler for Witness {
 struct Listener { log: Log, plans: Vec<(crate::events::Response, Option<Effect>, bool)> }
 
 impl EventHandler for Listener {
-    fn begin(&mut self, k: usize, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(5000 + k as i64); self.log.state(start); self.log.date(target); Ok(()) }
+    fn begin(&mut self, k: usize, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(5000 + k as i64); self.log.state(start)?; self.log.date(target); Ok(()) }
     fn occurred(&mut self, event: &Event) -> Result<Answer, Error> {
         let (k, s) = (event.detector, event.state);
         self.log.mark(6000 + k as i64);
         self.log.put([event.increasing, event.forward].map(i64::from));
-        self.log.state(s);
+        self.log.state(s)?;
         let (response, effect, own) = self.plans[k];
         if response.to(event.increasing) != Action::Stop { return Ok(Answer::Continue); }
         Ok(match (effect, &s.path) {
@@ -131,7 +137,7 @@ impl EventHandler for Listener {
             (Some(effect), _) => Answer::Change(effect),
         })
     }
-    fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.state(end); Ok(()) }
+    fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.state(end)?; Ok(()) }
 }
 
 /// Something computed for each state: numbers of several kinds, some of which wait for others or fail from a date on.
@@ -139,7 +145,7 @@ struct Extra { log: Log, k: i64, what: i64, name: String, need: String, x: f64, 
 
 impl Provider for Extra {
     fn name(&self) -> &str { &self.name }
-    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { if self.k < self.log.1.load(Ordering::Relaxed) { return Ok(()); } self.log.mark(8000 + self.k); self.log.state(initial); self.log.date(target); Ok(()) }
+    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { if self.k < self.log.1.load(Ordering::Relaxed) { return Ok(()); } self.log.mark(8000 + self.k); self.log.state(initial)?; self.log.date(target); Ok(()) }
     fn waits(&self, s: &State) -> bool { match self.what { 1 => s.data.get(&self.need).is_none(), 4 => s.date <= self.from, _ => false } }
     fn numbers(&self, s: &State) -> Result<Vec<f64>, Error> {
         Ok(match self.what {
@@ -159,7 +165,7 @@ struct Rated { log: Log, k: i64, what: i64, name: String, need: String, count: u
 impl Equations for Rated {
     fn name(&self) -> &str { &self.name }
     fn dimension(&self) -> usize { self.count }
-    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { self.log.mark(9000 + self.k); self.log.state(initial); self.log.date(target); Ok(()) }
+    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { self.log.mark(9000 + self.k); self.log.state(initial)?; self.log.date(target); Ok(()) }
     fn waits(&self, s: &State) -> bool { match self.what { 2 => s.rates.get(&self.need).is_none(), 4 => s.data.get(&self.need).is_none(), 6 => s.date <= self.from, _ => false } }
     fn rates(&self, s: &State) -> Result<Rates, Error> {
         let Self { x, count, .. } = *self;
@@ -541,7 +547,7 @@ impl<'a> Orders<'a> {
                     log.vectors(&[m.position, m.velocity, m.acceleration]);
                     log.numbers(&s.attitude_in(self.world.tree, frame).to_array());
                     // Orekit fails for an orbit whose acceleration cannot be found
-                    match s.shifted(dt).filter(|s| s.motion().is_some() || s.position().x.is_nan()) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
+                    match s.shifted(dt).filter(|s| s.motion().is_some() || s.position().x.is_nan()) { Some(s) => { log.mark(1); _ = log.state(&s); } None => log.mark(-1) }
                 }
                 // with handlers, which stay for the next time
                 8 => {
@@ -557,7 +563,7 @@ impl<'a> Orders<'a> {
                     for tape in &company.tapes {
                         let states = &tape.0.borrow().states;
                         log.mark(states.len() as i64);
-                        for s in states { log.state(s); }
+                        for s in states { _ = log.state(s); }
                     }
                 }
                 _ => return None,
