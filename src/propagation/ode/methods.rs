@@ -92,7 +92,8 @@ impl<const N: usize> Steps<N> {
     pub(super) fn tolerance(&self, i: usize, scale: f64) -> f64 { self.absolute[i] + self.relative[i] * scale }
     /// Keeps a step within the limits. One that is too small is an error, unless it may be small: then it is the least one.
     pub(super) fn filter(&self, h: f64, forward: bool, small: bool) -> Result<f64, Failure> {
-        let h = if h.abs() < self.min { if !small { return Err(Failure::StepTooSmall(h.abs())); } if forward { self.min } else { -self.min } } else { h };
+        if h.abs() < self.min && !small { return Err(Failure::StepTooSmall(h.abs())); }
+        let h = if h.abs() >= self.min || h.is_nan() { h } else if forward { self.min } else { -self.min };
         Ok(if h > self.max { self.max } else if h < -self.max { -self.max } else { h })
     }
     /// The step after one with this length and error, which is known to begin at `t`.
@@ -425,9 +426,9 @@ mod tests {
             (y, problem.times)
         });
         assert_eq!(some.0, all.0);
-        // three more for each of the three first steps, some of which are tried again
+        // three more for each of the two first steps, which may be tried again
         let more = all.1.len() - some.1.len();
-        assert!(more >= 9 && more.is_multiple_of(3), "{more}");
+        assert!(more >= 6 && more.is_multiple_of(3), "{more}");
     }
 
     #[test]

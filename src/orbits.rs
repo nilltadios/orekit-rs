@@ -1,5 +1,5 @@
 //! Orbital elements and two-body motion.
-mod argument;
+pub(crate) mod argument;
 pub(crate) mod cartesian;
 mod circular;
 mod equinoctial;

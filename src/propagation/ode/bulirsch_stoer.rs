@@ -138,7 +138,7 @@ pub(super) fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y: &[f64
                 let error = mean_square::<P, N>(|i| run.step.more[mu + 4][i] / scale[i]) * error_factor(mu);
                 longest = (run.step.h / max(pow(error, 1.0 / (mu + 4) as f64), 0.01)).abs();
                 if error > 10.0 { again = Some(filter(longest, false)?); }
-                Some(k).filter(|_| again.is_none())
+                again.is_none().then_some(k)
             }
         };
         let next = if let Some(k) = accepted {

@@ -799,6 +799,7 @@ public final class PropagatorParity {
             }
             if (focus == Focus.EVENTS && kind.integrates()) hearing.recall();
             String differs;
+            if (EventParity.VERBOSE) System.out.println("case " + i + ": " + s.story);
             try { differs = s.compare(n); } catch (ManeuverParity.Endless e) { synchronized (n) { n.long_++; } if (EventParity.VERBOSE) System.out.println("case " + i + " is long: " + s.story); return; }
             if (differs != null) synchronized (n) { if (Boolean.getBoolean("all")) System.out.println("case " + i + ": " + differs); if (n.bad++ == 0) n.first = "case " + i + ": " + differs; }
         } finally { for (AutoCloseable x : open) x.close(); }

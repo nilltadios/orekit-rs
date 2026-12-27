@@ -32,6 +32,7 @@ use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::matrix::{dot, multiply, Matrix6};
 use crate::math::Vector3;
+use crate::orbits::argument;
 use crate::propagation::{self, integrate, Failure, Parameter, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
 use std::cell::RefCell;
@@ -138,7 +139,7 @@ impl<'a> Averaged<'a> {
     /// Whether a gravity field had no coefficients for the latest date.
     fn outside(&self) -> bool { [self.zonal.as_ref().map(|z| &z.field), self.tesseral.as_ref().map(|t| &t.field), self.j2_squared.as_ref()].into_iter().flatten().any(|f| f.outside) }
 
-    /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse.
+    /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse, or if the longitude is so large that Orekit cannot solve Kepler's equation, though nothing here needs that.
     pub fn rates(&mut self, date: Epoch, state: &State) -> Elements {
         let mut rates = self.perturbations(date, state);
         for (r, n) in rates.iter_mut().zip(newtonian(&Auxiliary::of(state), self.newton)) { *r += n; }
@@ -148,7 +149,7 @@ impl<'a> Averaged<'a> {
     /// The same by all but the central attraction.
     pub fn perturbations(&mut self, date: Epoch, state: &State) -> Elements {
         let x = Auxiliary::of(state);
-        if !x.is_elliptic() { return [f64::NAN; 6]; }
+        if !x.is_elliptic() || !argument::solvable(state[1], state[2], state[5]) { return [f64::NAN; 6]; }
         let mut sum = [0.0; 6];
         let mut add = |rates: Elements| for (s, r) in sum.iter_mut().zip(rates) { *s += r; };
         self.all(&Place { x: &x, longitude: state[5], date, mass: state[6], parameters: &[] }, &mut add);

@@ -1499,6 +1499,11 @@ later propagations with the same force. The propagators of one `DSSTPropagatorBu
 after 10 days if the force was used for a nearly circular one before; with sunlight alone a nearly circular orbit moves by 4 m after an eccentric one. In the port a propagator keeps this from one propagation to the next, as in Orekit, but two
 propagators have nothing in common.
 
+**NEW-18. The methods of Adams can run away from an end that is nearer than their shortest step.** `MultistepIntegrator.start` lengthens the first step to the shortest one that is allowed, without a look at the end, so that it goes beyond.
+`AdamsIntegrator.integrate` then steps back, and where rounding makes it miss the end by a little, it takes the next step in the direction of the last one, away from the end, and goes on so for ever. With two steps remembered, steps of at
+least 10 s and `NumericalPropagator`, 231 of 1000 propagations over up to 9.9 s do not end with `AdamsBashforthIntegrator` and 190 with `AdamsMoultonIntegrator`; 62 and 103 end with an exception. `DSSTPropagator` ends when the longitude has
+grown so large that Kepler's equation cannot be solved. The port copies both.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

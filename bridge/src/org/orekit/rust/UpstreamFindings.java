@@ -4907,6 +4907,27 @@ public final class UpstreamFindings {
     }
 
     /** Averaged forces that are used again. */
+    static void neverEndingAdams() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(8e6, 0.05, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        double[] errors = {1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-3};
+        class Enough extends RuntimeException { }
+        for (boolean corrected : new boolean[] {false, true}) for (double least : new double[] {1e-3, 10}) {
+            int away = 0, refused = 0, spans = 1000;
+            double farthest = 0;
+            for (int i = 1; i <= spans; i++) {
+                double span = 0.0099 * i;
+                var p = new NumericalPropagator(corrected ? new org.hipparchus.ode.nonstiff.AdamsMoultonIntegrator(2, least, 300, errors, new double[7])
+                    : new org.hipparchus.ode.nonstiff.AdamsBashforthIntegrator(2, least, 300, errors, new double[7]));
+                p.setInitialState(new SpacecraftState(orbit));
+                double[] now = new double[2];
+                p.setStepHandler(s -> { now[0] = s.getCurrentState().getDate().durationFrom(start); if (++now[1] > 1000) throw new Enough(); });
+                try { p.propagate(start.shiftedBy(span)); } catch (Enough e) { away++; farthest = Math.max(farthest, Math.abs(now[0])); } catch (org.orekit.errors.OrekitException e) { refused++; }
+            }
+            System.out.printf(Locale.ROOT, "NEW-18 %s with steps of %s to 300 s, over %d spans of up to 9.9 s: %d do not end within 1000 steps, which go up to %.0f s away, and %d end with an exception%n",
+                corrected ? "Adams-Moulton" : "Adams-Bashforth", least, spans, away, farthest, refused);
+        }
+    }
     static void averagedForcesUsedAgain() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), end = start.shiftedBy(10 * 86400);
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -4962,6 +4983,7 @@ public final class UpstreamFindings {
         restartedEngines();
         adamsWithManySteps();
         averagedForcesUsedAgain();
+        neverEndingAdams();
         separately("damagedArrays");
         infiniteStages();
         lessCommonForces();
