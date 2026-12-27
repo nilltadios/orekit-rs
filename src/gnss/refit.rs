@@ -40,8 +40,13 @@ impl Orbiting {
 
     /// The orbit at a date with its own acceleration, which the corrections of the message cause and Orekit's orbit has.
     pub(crate) fn whole_orbit_at(&self, date: Epoch, to_inertial: &FullTransform) -> Option<Orbit> {
+        self.moving_as(self.whole_motion_at(date, to_inertial))
+    }
+
+    /// Position, velocity and acceleration there.
+    pub(crate) fn whole_motion_at(&self, date: Epoch, to_inertial: &FullTransform) -> [Vector3; 3] {
         let s = self.message.motion_with(self.mu, date.since(self.message.toe.date));
-        self.moving_as(to_inertial.apply([s.position, s.velocity, s.acceleration]))
+        to_inertial.apply([s.position, s.velocity, s.acceleration])
     }
 
     fn moving_as(&self, [p, v, a]: [Vector3; 3]) -> Option<Orbit> {

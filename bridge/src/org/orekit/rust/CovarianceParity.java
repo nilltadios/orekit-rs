@@ -30,10 +30,10 @@ public final class CovarianceParity {
     static final List<Representation> SETS = Arrays.stream(OrbitParamsType.values()).flatMap(t -> Arrays.stream(t == OrbitParamsType.CARTESIAN ? new PositionAngleType[] {PositionAngleType.TRUE}
         : PositionAngleType.values()).map(a -> new Representation(t, a))).toList();
 
-    /** Any variables or local orbital frame; those that rotate only if asked for. */
-    static Representation any(SplittableRandom r, boolean rotating) {
+    /** Any variables or local orbital frame. */
+    static Representation any(SplittableRandom r) {
         if (r.nextInt(3) > 0) return SETS.get(r.nextInt(SETS.size()));
-        List<LOFType> frames = Arrays.stream(LOFType.values()).filter(f -> rotating || f.isQuasiInertial()).toList();
+        List<LOFType> frames = List.of(LOFType.values());
         return new Representation(frames.get(r.nextInt(frames.size())));
     }
 
@@ -136,7 +136,7 @@ public final class CovarianceParity {
                 dates.add(dates(date, r));
             } catch (OrekitException | OrekitIllegalArgumentException e) { }
         }
-        Representation about = any(r, theory == Theory.KEPLER), to = r.nextInt(3) == 0 ? about : any(r, theory == Theory.KEPLER);
+        Representation about = any(r), to = r.nextInt(3) == 0 ? about : any(r);
         compare(theory + (theory == Theory.KEPLER ? "" : " from " + type + " elements"), make, dates, about, to, r,
             (reference, epochs, out) -> RustCovariance.along(theory, MatricesParity.FIELD, type, starts, m2, reference, epochs, DATES, out, 4));
     }
@@ -147,7 +147,7 @@ public final class CovarianceParity {
         List<TLE> sets = IntStream.range(0, n).mapToObj(i -> i % 2 == 0 ? TleMatricesParity.edge(r, utc) : Satellites.random(1 + r.nextInt(Satellites.KINDS.length - 1), r, utc)).toList();
         Frame teme = FramesFactory.getTEME();
         List<Supplier<TLEPropagator>> make = sets.stream().<Supplier<TLEPropagator>>map(t -> () -> TLEPropagator.selectExtrapolator(t, teme)).toList();
-        Representation about = any(r, true), to = r.nextInt(3) == 0 ? about : any(r, true);
+        Representation about = any(r), to = r.nextInt(3) == 0 ? about : any(r);
         try (RustTles tles = new RustTles(ctx, sets)) {
             compare("two-line elements", make, sets.stream().map(t -> dates(t.getDate(), r)).toList(), about, to, r,
                 (reference, epochs, out) -> RustCovariance.along(tles, reference, epochs, DATES, out, 4));
@@ -159,7 +159,7 @@ public final class CovarianceParity {
         boolean eme2000 = r.nextBoolean();
         Frame inertial = eme2000 ? FramesFactory.getEME2000() : FramesFactory.getGCRF();
         List<GNSSOrbitalElements<?>> messages = IntStream.range(0, n).<GNSSOrbitalElements<?>>mapToObj(i -> i % 3 == 0 ? GnssMatricesParity.edge(r) : GnssParity.random(i % 5, i % 3 == 1)).toList();
-        Representation about = any(r, false), to = r.nextInt(3) == 0 ? about : any(r, false);
+        Representation about = any(r), to = r.nextInt(3) == 0 ? about : any(r);
         try (Arena arena = Arena.ofShared()) {
             MemorySegment words = RustGnss.messages(arena, messages);
             compare("navigation satellites", messages.stream().<Supplier<AbstractAnalyticalPropagator>>map(m -> () -> GnssMatricesParity.propagator(m, inertial, GnssParity.itrf)).toList(),

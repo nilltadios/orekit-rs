@@ -70,12 +70,7 @@ public final class RustCovariance {
     }
 
     /** Covariances at the start of orbits: what they are about, there and after propagation, and what to convert them to then, which can be the same. */
-    public record Reference(RealMatrix[] covariances, Representation about, Representation to) {
-        /** Rotating frames need the acceleration of the model, which is only that of the central body in two-body motion and for two-line elements. */
-        private void inertial() {
-            for (Representation r : List.of(about, to)) if (r.frame != null && !r.frame.isQuasiInertial()) throw new IllegalArgumentException("only inertial local orbital frames: " + r.frame);
-        }
-    }
+    public record Reference(RealMatrix[] covariances, Representation about, Representation to) { }
 
     /**
      * Fills out with the covariances of each orbit at its m dates (those of RustTles.epochs), by rows, NaN where Orekit throws: like {@code StateCovarianceMatrixProvider} on the propagator, with the
@@ -89,7 +84,6 @@ public final class RustCovariance {
             MemorySegment dates, long m, MemorySegment out, int threads) {
         long n = orbits.size();
         check(reference, n, dates, m, out);
-        if (theory != RustMatrices.Theory.KEPLER) reference.inertial();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment in = arena.allocate(136 * n, 8), status = arena.allocate(JAVA_INT, n), f = RustMatrices.write(arena, field);
             for (int i = 0; i < n; i++) {
@@ -136,7 +130,6 @@ public final class RustCovariance {
     public static RustAnalytical.Status[] along(RustContext context, MemorySegment messages, boolean eme2000, Reference reference, MemorySegment dates, long m, MemorySegment out, int threads) {
         long n = messages.byteSize() / RustGnss.BROADCAST;
         check(reference, n, dates, m, out);
-        reference.inertial();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment status = arena.allocate(JAVA_INT, n);
             int code = (int) GNSS.invokeExact(context.handle, n, messages, eme2000 ? 1 : 0, m, dates, reference.about.write(arena), reference.to.write(arena), write(arena, reference.covariances), out, status, threads);
