@@ -129,7 +129,7 @@ mod tests {
     use crate::stored::Flight;
     use crate::time::Utc;
 
-    /// As in Orekit (F396), whose `IntegratedEphemeris` then gives the state at its end for all dates up to 1 s after it.
+    /// As in Orekit (F183), whose `IntegratedEphemeris` then gives the state at its end for all dates up to 1 s after it.
     #[test]
     fn after_a_last_step_without_length_comes_only_its_end() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();

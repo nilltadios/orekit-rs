@@ -59,7 +59,7 @@ public final class ForcePartialsParity {
         /** Orekit gives forces with parameters of the same name one value and one column; Rust does so for a few names only. */
         final Set<String> unlike = new HashSet<>();
 
-        /** Asking for matrices binds all parameters of one name, selected or not, so that one of these forces would change (F227). */
+        /** Asking for matrices binds all parameters of one name, selected or not, so that one of these forces would change (F73). */
         boolean fits(ForceModel f) {
             return f.getParametersDrivers().stream().allMatch(d -> values.getOrDefault(d.getName(), d.getValue()) == d.getValue());
         }
