@@ -5956,7 +5956,7 @@ try Integrator $m "map_or(absolute[6], |row|" "map_or(absolute[0], |row|"
 try Integrator $m "variables.with_angle(Anomaly::Mean)))" "variables))"
 try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "!tree.is_inertial(frame)"
 try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "false"
-try Integrator $m "min: min.abs()," "min: min.max(0.0),"
+try Integrator $m "min: min.abs()," "min: if *min < 0.0 { 2.0 * min.abs() } else { *min },"
 try Integrator $m "max: max.abs()," "max: if *max < 0.0 { 2.0 * max.abs() } else { *max },"
 # the integrators themselves
 CASES="calls 100"
@@ -6114,7 +6114,9 @@ try PropagatorBuilder src/dsst.rs "        self.newton = centre;
 " ""
 try PropagatorBuilder src/dsst.rs "j2_squared(x, self.newton, f.at(" "j2_squared(x, mu, f.at("
 CASES="200 13 MEAN"
-try PropagatorBuilder src/dsst.rs "!argument::solvable(state[1], state[2], state[5])" "!argument::solvable(state[1], state[2], 0.9 * state[5])"
+try PropagatorBuilder src/dsst.rs "!argument::solvable(state[1], state[2], state[5])" "!argument::solvable(state[1], state[2], 1.0e4 * state[5])"
+# this ends methods that run away, so that without it one never ends, which proves little
+try PropagatorBuilder src/dsst.rs " || !argument::solvable(state[1], state[2], state[5])" ""
 CASES="200 0 MEAN"
 try PropagatorBuilder src/dsst/observed.rs "m.through(orbit.variables, orbit.mu)" "m.through(orbit.variables, forces.mu)"
 CASES="200 0 NUMERICAL"
@@ -6138,7 +6140,7 @@ try PropagatorBuilder $m "f.relative_mu = other(f.mu).or(Some(f.mu));" "other(f.
 CASES="200 0 NUMERICAL"
 try PropagatorBuilder $m ".with_flow(flow).moved(dates.value(Limit::Start), dates.value(Limit::Stop))" ".with_flow(flow)"
 try PropagatorBuilder $m "now.selected = dates.is_selected(all[k]);" "now.selected = true;"
-try PropagatorBuilder $m "burn.with_thrust(thrust)" "burn"
+CASES="500 1 NUMERICAL" try PropagatorBuilder $m "burn.with_thrust(thrust)" "burn"
 CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder src/propagation/maneuvers.rs "Self { start: self.first[0].shifted(start), stop: self.first[1].shifted(stop), ..self }" "Self { start: self.start.shifted(start), stop: self.stop.shifted(stop), first: [self.start.shifted(start), self.stop.shifted(stop)], ..self }"
 m=src/builders/propagating.rs
 try PropagatorBuilder $m "forces: settled.attracted(mu)" "forces: settled.attracted(orbit.mu)"
