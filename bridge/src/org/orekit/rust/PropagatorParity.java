@@ -5,6 +5,7 @@ import java.util.*;
 import java.util.function.*;
 import java.util.stream.*;
 import org.hipparchus.analysis.polynomials.PolynomialsUtils;
+import org.hipparchus.exception.LocalizedCoreFormats;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.attitudes.*;
@@ -175,6 +176,8 @@ public final class PropagatorParity {
             try { run.run(); } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 // without an initial state Orekit fails somewhere
                 if ((e instanceof NullPointerException && !stateless() || e instanceof ArrayIndexOutOfBoundsException) && !beyond(e)) throw e;
+                // methods that run away from their end (NEW-18)
+                if (e instanceof LocalizedException x && x.getSpecifier() == LocalizedCoreFormats.MAX_COUNT_EXCEEDED) throw new ManeuverParity.Endless();
                 // what handlers saw stays
                 if (number != 8 && number != 11 && !data) log.all.cut(before);
                 // handlers that heard of a beginning which the port refuses stay at work in Orekit, so that others which join them hear of it too
@@ -291,7 +294,7 @@ public final class PropagatorParity {
         void reset(Start s) { order("reset " + s.what, 3, s.code, () -> { SpacecraftState x = s.java.apply(latest); if (x != null) { restart(x); log.mark(1); } }); }
         private void restart(SpacecraftState x) { if (given != null && p instanceof DSSTPropagator d) { d.setInitialState(x, given); given = null; } else p.resetInitialState(x); if (ends) numbers(place(x)); }
         /** Where the propagator begins now. What is computed for that state may fail, which nobody asked for. */
-        private Vector3D place(SpacecraftState x) { try { return p.getInitialState().getPosition(); } catch (OrekitException e) { if (!PropagatorDataParity.ENOUGH.equals(e.getMessage())) throw e; return x.getPosition(); } }
+        private Vector3D place(SpacecraftState x) { try { return p.getInitialState().getPosition(); } catch (OrekitException e) { if (!PropagatorDataParity.ENOUGH.equals(e.getMessage())) throw e; return p instanceof GNSSPropagator<?> g ? g.propagateOrbit(g.getOrbitalElements().getDate()).getPosition() : x.getPosition(); } }
 
         /** Runs both sides; the first difference, or null. */
         String compare(Count n) {

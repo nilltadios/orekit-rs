@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
+import org.hipparchus.ode.*;
 import org.hipparchus.ode.events.Action;
 import org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator;
 import org.orekit.attitudes.AttitudeProvider;
@@ -386,7 +387,7 @@ public final class PropagatorBuilderParity {
                 var steps = steps(r, kind);
                 Made m = PropagatorParity.made(r, o, OrbitParamsType.EQUINOCTIAL, r.nextInt(3) == 0);
                 first(work, "mean elements from " + given + " to " + wanted + " with " + name + " by " + steps + " of " + m.orbit(), RustEvents.code(factory(m, angle, 0, at, position), steps.code()), () -> {
-                    var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) OrbitParamsType.EQUINOCTIAL.convertType(m.orbit()), position, angle), steps.builder(), wanted, given);
+                    var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) OrbitParamsType.EQUINOCTIAL.convertType(m.orbit()), position, angle), patient(steps.builder()), wanted, given);
                     for (var model : w.averaged().models(name, job)) {
                         b.addForceModel(model);
                         work.once |= model instanceof org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody || model instanceof org.orekit.propagation.semianalytical.dsst.forces.AbstractGaussianContribution;
@@ -477,13 +478,23 @@ public final class PropagatorBuilderParity {
         Work work = new Work(s, Kind.NUMERICAL, at);
         String what = Stream.of(usual, more, burns).flatMap(List::stream).map(f -> f.getClass().getSimpleName() + " " + prefix(f)).toList() + " and " + maneuvers.size() + " manoeuvres by " + steps + " of " + m.orbit() + " " + angle;
         first(work, "numerical with " + what, RustEvents.code(factory(m, angle, 0, at, position), steps.code(), names(more), names(burns)), () -> {
-            var b = new NumericalPropagatorBuilder(OrbitFactoryParity.factory(m.orbit(), position, angle), steps.builder());
+            var b = new NumericalPropagatorBuilder(OrbitFactoryParity.factory(m.orbit(), position, angle), patient(steps.builder()));
             for (var f : more) if (f instanceof ParametricAcceleration) f.init(new SpacecraftState(o), at);
             Stream.of(usual, more, burns).flatMap(List::stream).forEach(b::addForceModel);
             for (var one : maneuvers) if (one.impulse() instanceof ImpulseManeuver impulse) b.addImpulseManeuver(impulse);
             return b;
         });
         return work;
+    }
+
+    /** The same integrators, which give up after so many slopes: those that run away from their end (NEW-18) go on until Orekit has no memory left for the terms of all steps. */
+    static ODEIntegratorBuilder patient(ODEIntegratorBuilder of) {
+        return new ODEIntegratorBuilder() {
+            private ODEIntegrator patient(ODEIntegrator i) { if (i instanceof AbstractIntegrator a) a.setMaxEvaluations(100_000); return i; }
+            @Override public ODEIntegrator buildIntegrator(Orbit o, OrbitParamsType set, PositionAngleType angle) { return patient(of.buildIntegrator(o, set, angle)); }
+            @Override public ODEIntegrator buildIntegrator(Orbit o, OrbitParamsType set) { return patient(of.buildIntegrator(o, set)); }
+            @Override public ODEIntegrator buildIntegrator(AbsolutePVCoordinates pv) { return patient(of.buildIntegrator(pv)); }
+        };
     }
 
     /** Whether the search for the semi-major axis in `GLONASSAnalyticalPropagator.computeSma` ends within 100000 rounds, for all revolutions of ten days around the almanac's date. */

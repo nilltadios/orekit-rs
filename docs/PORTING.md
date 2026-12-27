@@ -139,7 +139,7 @@ propagator with named parameters for each set of numbers. Use a builder where th
 - GLONASS almanacs for which neither side ends (NEW-19);
 - a law of a constant rate 34 years after its reference, which Orekit refuses (NEW-20) and only methods that run away from their end (NEW-18) get to;
 - a table that another propagator left behind, once its law has ended: Orekit's still asks the law from before;
-- propagations that take too many steps or events.
+- propagations that take too many steps, slopes or events, most of them NEW-18: Orekit keeps the terms of all steps of mean elements until there is no memory left.
 
 ## Checking
 
