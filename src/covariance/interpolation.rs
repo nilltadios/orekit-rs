@@ -63,7 +63,7 @@ pub struct Tabulated<'a, L = Lof> { pub dates: &'a [Epoch], pub orbits: &'a [Orb
 impl Interpolator {
     /// Orbit and covariance at a date, `None` where Orekit throws. The covariances are about `from`, the result about `to`.
     pub fn at(&self, dates: &[Epoch], orbits: &[Orbit], covariances: &[Matrix6], date: Epoch, from: Representation, to: Representation) -> Option<(Orbit, Matrix6)> {
-        let (here, found, variables) = self.found(dates, orbits, date, Some, |i| convert_at(&covariances[i], &orbits[i], from, EQUINOCTIAL))?;
+        let (here, found, variables) = self.found(dates, orbits, date, &Some, &|i| convert_at(&covariances[i], &orbits[i], from, EQUINOCTIAL))?;
         Some((here, convert_at(&found, &here, Representation::Inertial(variables), to)?))
     }
 
@@ -78,7 +78,7 @@ impl Interpolator {
             change_type(tree, &c, &orbits[i], now, EQUINOCTIAL_ELEMENTS)
         };
         let seen = |orbit| if frame == orbits_in { Some(orbit) } else { tree.orbit(&orbit, frame, orbits_in, date).ok() };
-        let (here, found, variables) = self.found(dates, orbits, date, seen, equinoctial)?;
+        let (here, found, variables) = self.found(dates, orbits, date, &seen, &equinoctial)?;
         let (found, now) = change_frame(tree, &found, date, &here, orbits_in, Reference::Frame(orbits_in, variables), to)?;
         let Reference::Frame(at, variables) = to else { return Some((here, found, now)) };
         if !tree.is_inertial(at) { return Some((here, found, now)); }
@@ -86,7 +86,7 @@ impl Interpolator {
     }
 
     /// Orbit and covariance at a date and the variables of the latter, in the frame that `seen` changes the interpolated orbit to. `equinoctial` gives the covariances there about [`EQUINOCTIAL_ELEMENTS`] by their number.
-    fn found(&self, dates: &[Epoch], orbits: &[Orbit], date: Epoch, seen: impl Fn(Orbit) -> Option<Orbit>, equinoctial: impl Fn(usize) -> Option<Matrix6>) -> Option<(Orbit, Matrix6, Variables)> {
+    fn found(&self, dates: &[Epoch], orbits: &[Orbit], date: Epoch, seen: &dyn Fn(Orbit) -> Option<Orbit>, equinoctial: &dyn Fn(usize) -> Option<Matrix6>) -> Option<(Orbit, Matrix6, Variables)> {
         let all = Nodes { threshold: self.nodes.threshold, ..self.orbit }.around(dates, date)?;
         let (dates, orbits) = (&dates[all.clone()], &orbits[all.clone()]);
         if orbits.iter().any(|o| o.mu != orbits[0].mu) { return None; }
