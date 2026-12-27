@@ -522,6 +522,13 @@ public final class DataSetParity {
 
     static final Field[] WAVE = Stream.of("cPlus", "sPlus", "cMinus", "sMinus").map(n -> { try { Field f = OceanTidesWave.class.getDeclaredField(n); f.setAccessible(true); return f; } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); } }).toArray(Field[]::new);
 
+    /** Counts how often there is weather for a date. */
+    static void given(String what, Supplier<Double> value) {
+        boolean there;
+        try { there = !Double.isNaN(value.get()); } catch (OrekitException | OrekitIllegalStateException | OrekitIllegalArgumentException e) { there = false; }
+        DataPlacesParity.saw(what + (there ? " for a date" : ", none for a date"));
+    }
+
     static void orNone(CrdParity.Lines l, String name, Supplier<double[]> values) {
         Object[] row;
         try { row = row(values.get()); } catch (OrekitException e) { row = o("none"); }
@@ -665,16 +672,17 @@ public final class DataSetParity {
                         script.add(line(o("observed", number), words(dates)));
                         CssiSpaceWeatherData w = set.weather.observed();
                         for (AbsoluteDate d : dates) {
+                            given("observed weather", () -> w.getDailyFlux(d));
                             l.add("observed");
                             orNone(l, "", () -> new double[] {w.getDailyFlux(d), w.getAverageFlux(d), w.getAp(d)[0]});
                             orNone(l, "", () -> new double[] {w.getInstantFlux(d), w.getMeanFlux(d), w.getThreeHourlyKP(d), w.get24HoursKp(d)});
                         }
                     }
                     case 1 -> {
-                        List<AbsoluteDate> dates = dates(r, 12, 50400, 51800);
+                        List<AbsoluteDate> dates = dates(r, 12, 52990, 54110);
                         script.add(line(o("indices", number), words(dates)));
                         JB2008SpaceEnvironmentData w = set.weather.indices();
-                        for (AbsoluteDate d : dates) { l.add("indices"); orNone(l, "", () -> new double[] {w.getF10(d), w.getF10B(d), w.getS10(d), w.getS10B(d), w.getXM10(d), w.getXM10B(d), w.getY10(d), w.getY10B(d), w.getDSTDTC(d)}); }
+                        for (AbsoluteDate d : dates) { l.add("indices"); given("indices", () -> w.getY10(d)); orNone(l, "", () -> new double[] {w.getF10(d), w.getF10B(d), w.getS10(d), w.getS10B(d), w.getXM10(d), w.getXM10B(d), w.getY10(d), w.getY10B(d), w.getDSTDTC(d)}); }
                     }
                     default -> {
                         List<AbsoluteDate> dates = dates(r, 10, 54800, 62000);
@@ -682,6 +690,7 @@ public final class DataSetParity {
                         script.add(line(o("forecast", number, strength), words(dates)));
                         MarshallSolarActivityFutureEstimation w = set.weather.forecast(strength);
                         for (AbsoluteDate d : dates) {
+                            given("a forecast", () -> w.getInstantFlux(d));
                             l.add("forecast", row(orNaN(1, () -> new double[] {w.getInstantFlux(d)})[0], orNaN(1, () -> new double[] {w.getAp(d)[3]})[0], orNaN(1, () -> new double[] {w.getAverageFlux(d)})[0]));
                             try { DateComponents f = w.getFileDate(d); l.all.append('|').append(f.getYear()).append('|').append(f.getMonth()).append('|').append(f.getDay()); } catch (OrekitException e) { l.all.append("|none"); }
                         }
