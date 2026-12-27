@@ -426,6 +426,11 @@ impl Plan {
     }
 }
 
+/// Whether the derivatives by the dates of burns are known in other frames than GCRF: not with sunlight, and not if the attitude of the satellite itself, with its rate, is that of the burn.
+fn in_any_frame(forces: &Forces, parameters: &[Parameter]) -> bool {
+    forces.sunlight.is_none() && parameters.iter().all(|p| if let Parameter::Timing(burner, _) = p { burner.own(forces).is_none() } else { true })
+}
+
 /// Follows an orbit through `ends` one after the other, as [`follow`](super::follow) and [`reach`](super::reach) do, with dates or durations of burns among the parameters. Orekit's estimators
 /// ask for the derivatives with the mass. `output` gets the dates `wanted` on the way to the last end, or without any the last end itself.
 #[allow(clippy::too_many_arguments)]
@@ -472,7 +477,7 @@ pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epo
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pass(fits: bool, forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Beginning, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, &[f64]), last: impl FnOnce(&State, &[f64])) -> Result<Outcome<7>, Failure> {
-    if !forces.differentiable() || forces.seen.is_some_and(|seen| seen.in_tree()) { return Err(Failure::NoDerivatives); }
+    if !forces.differentiable() || forces.seen.is_some_and(|seen| seen.in_tree()) && !(fits && in_any_frame(forces, parameters)) { return Err(Failure::NoDerivatives); }
     // Orekit has these in another way, with equations of their own
     if parameters.contains(&Parameter::Epoch) { return Err(Failure::NoDerivatives); }
     let (forward, span) = (end >= start, end.since(start));

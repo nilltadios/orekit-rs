@@ -11,6 +11,7 @@ use crate::analytical::{BrouwerLyddane, Circular, EcksteinHechler, Zonal};
 use crate::dsst::{self, Averaged, Kind};
 use crate::events::{fly, Detector, Scene, Watch, Watching};
 use crate::forces::CENTRAL_ATTRACTION;
+use crate::frames::{Frame, Tree};
 use crate::math::fast::normalize_angle;
 use crate::math::levenberg_marquardt::{minimize, Optimum, Rule, Sample, Stopped};
 use crate::math::lanes::Lanes;
@@ -29,6 +30,22 @@ use std::f64::consts::PI;
 pub struct Place { pub date: Epoch, pub position: Vector3, pub velocity: Vector3,
     /// Attraction of the central body that goes with it, on which the weight of the velocity depends.
     pub mu: f64 }
+
+impl Place {
+    /// The same place seen from another frame of a tree, for a model whose orbit is there.
+    pub fn seen_from(self, tree: &Tree, own: Frame, other: Frame) -> Self {
+        let [position, velocity, _] = tree.state(own, other, self.date, [self.position, self.velocity, Vector3::ZERO]);
+        Self { position, velocity, ..self }
+    }
+}
+
+/// The dates at which Orekit asks another propagator for the places if it gets one with a time span (s) and a number of points; the propagator goes on from each to the next. They begin at the state it has,
+/// and the last point is mostly left out: only rounding decides whether there is one just before the end. There are none if the span is not positive, and the search is without end, here `None`, if no point is wanted in a positive span.
+pub fn sample_dates(start: Epoch, span: f64, points: i32) -> Option<Vec<Epoch>> {
+    if points < 1 && span > 0.0 { return None; }
+    let step = span / (f64::from(points) - 1.0);
+    Some(std::iter::successors(Some(0.0), |t| Some(t + step)).take_while(|&t| t < span).map(|t| start.shifted(t)).collect())
+}
 
 /// How to fit.
 #[derive(Clone, Copy, Debug)]

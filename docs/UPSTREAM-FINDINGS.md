@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411 and F430
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F411, F430, NEW-1 and NEW-2
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -100,6 +100,7 @@ F379 to F389 are about files, most of them damaged. Reading strictly, the port r
 cases without a usable result it takes ITRF 2014 and says so (F382), or gives an error (F385, F389 and the unfinished files of F384).
 Where it says above that the port refuses damaged files, it still does so when reading strictly, which is the usual way. When it reads like Orekit it copies F56, F57, F59 to F62, F69, F138, F139, F141, F196, F202, F222 and F333 too, and gives a list of what is wrong; "Damaged and
 unfinished files" in `docs/PORTING.md` has all of these.
+NEW-1 and NEW-2 are about fits of orbit models to states: the port copies them, but gives an error if states are never reached or the loop for the points does not end.
 F393 to F405 are about what all propagators have in common: the port copies F393, F394, F397, F399 to F403 and what an impulse does in F405. It watches the orbit of F398 like others;
 in the case of F395 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F405).
 
@@ -953,6 +954,16 @@ A file that ends within a model is never finished: it was still being read after
 **F394. After a new state, a propagator reports the old additional data as its initial ones.** Data that no provider computes are copied from the initial state when a propagation starts (`AbstractPropagator.initializeAdditionalData`), and
 `getInitialState` writes that copy over what the state has. After a propagation from a state with n = 1 and `resetInitialState` with n = 2, `getInitialState()` gives n = 1 until the next propagation, which has n = 2. The port copies this.
 
+**NEW-1. `JacobianPropagatorConverter` takes states before the date of the builder from the first step.** Its `ValuesHandler` and `JacobianHandler` go through the states in the order of the list while the propagation runs once, forward or backward to
+10 s after the date of the last state in the list. Every state whose date is not after the end of the step counts as reached, and the interpolator gives it, however far before the step it lies. In a propagation backward this is so for all states from the first step on.
+What is not reached by the end keeps the value 0 without a message. With a numerical propagation and eleven exact states of a Keplerian orbit, 300 s apart, from a first guess 137 m away, the fit gives the orbit to 0.4 mm if the states start at the date of the builder.
+If they start 300 s or 3000 s before it, or go backward from 300 s before it, or if the latest is the first in the list, the result is still 137 m away, with an RMS between 3e6 and 2e21, and `convert` returns it as a solution.
+`FiniteDifferencePropagatorConverter` finds the orbit in all these cases, to 3 mm or better.
+
+**NEW-2. `convert` with a time span and a number of points mostly uses one point less, and never the end.** `AbstractPropagatorConverter.createSample` divides the span by the number of points minus one, but stops before the end. Of 1000 s with 5 points
+it uses four, the last after 750 s; with 2 points only the initial state is left. Whether the last one is there depends on rounding: with 100 points there are 100, the last 2.5e-12 s before the end. With 0 points the step is negative and the loop
+does not end: it still asked for states after 1000 of them.
+
 ## Small or internal
 
 **F361. The sign of a zero decides about local orbital frames for `Binary64`.** `LOF.transformFromInertial` takes an acceleration of zero for unknown, but one of (-0.0, 0, 0) for known, because `Binary64.equals` compares bits: the axes of a satellite whose radial
@@ -1682,7 +1693,7 @@ Run `tools/java.sh UpstreamFindings shootingBuilders` for the five builders in t
 mean rates for the first time (`isDirty`), and uses it as long as the object lives, also when a propagator gets another initial state or when the same object is given to another propagator. The result of a propagation thus
 depends on what was propagated before. With an object that was used for a round orbit first, an orbit with a perigee radius of 6,900 km is after 10 days with sunlight 16 m (eccentricity 0.1), 12 m (0.4) and 497 m (0.7) from where a new
 object has it; with drag it is about 1 mm or less. The port looks for the number of points
-in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs.
+in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs and through all trials of one fit to states, where the builder gives the same objects to every propagator.
 
 ## Wasted work (seen in the source, not timed separately)
 

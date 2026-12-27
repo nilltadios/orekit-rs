@@ -4,6 +4,7 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.stream.IntStream;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.propagation.analytical.tle.TLE;
 import org.orekit.rust.RustInterpolation.Row;
@@ -18,6 +19,8 @@ public final class RustConversion {
     private static final MethodHandle MEAN = Native.bind("orekit_rs_fit_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle NUMERICAL = Native.bind("orekit_rs_fit_numerical",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle PLACES_FROM = Native.bind("orekit_rs_fit_places_from", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS));
+    private static final MethodHandle SAMPLE_DATES = Native.bind("orekit_rs_fit_sample_dates", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_DOUBLE, JAVA_INT, JAVA_LONG, ADDRESS));
     private static final MethodHandle TLES = Native.bind("orekit_rs_fit_tle",
         FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle OSCULATING = Native.bind("orekit_rs_osculating_with_derivatives", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
@@ -97,6 +100,28 @@ public final class RustConversion {
         });
     }
 
+    /** Places in one frame of a tree as places in another, that of the orbit to be found. */
+    public static List<Place> from(RustFrameTree tree, int own, int other, List<Place> places) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment all = write(arena, places);
+            PLACES_FROM.invokeExact(tree.handle, own, other, (long) places.size(), all);
+            return IntStream.range(0, places.size()).mapToObj(i -> {
+                double[] x = all.asSlice(72L * i + 16, 48).toArray(JAVA_DOUBLE);
+                return new Place(places.get(i).date(), new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])), places.get(i).mu());
+            }).toList();
+        } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /** The dates for {@code convert} with another propagator, a time span and a number of points, or null if Orekit would go on for ever. */
+    public static List<AbsoluteDate> sampleDates(AbsoluteDate start, double span, int points) {
+        try (Arena arena = Arena.ofConfined()) {
+            int room = Math.max(points, 0) + 2;
+            MemorySegment out = arena.allocate(16L * room, 8);
+            long n = (long) SAMPLE_DATES.invokeExact(RustTles.epochs(arena, List.of(start)), span, points, (long) room, out);
+            if (n > room) throw new IllegalStateException(n + " dates");
+            return n < 0 ? null : IntStream.range(0, (int) n).mapToObj(i -> new AbsoluteDate(new TimeOffset(out.getAtIndex(JAVA_LONG, 2L * i), out.getAtIndex(JAVA_LONG, 2L * i + 1)))).toList();
+        } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
 
     /** Mean motion, e, i, argument of perigee, node and mean anomaly for the date of the first guess, then the drag term if it is free. The places are in TEME. */
     public static Fit tle(RustContext c, TLE guess, boolean freeBStar, List<Place> places, Request r) {

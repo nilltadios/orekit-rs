@@ -5,9 +5,10 @@ use super::events::{Reader, Watcher};
 use super::flights::read_watches;
 use super::maneuvers::{collect, Maneuver};
 use super::parameters::Out;
+use super::tree::Growing;
 use super::{forces, Context, Job, Settings, Shared};
 use crate::analytical::Zonal;
-use crate::conversion::{fit_tle, mean_elements, with_derivatives, Fit, Integrator, Model, Place, Request, Theory, Unfit, Unknowns};
+use crate::conversion::{fit_tle, mean_elements, sample_dates, with_derivatives, Fit, Integrator, Model, Place, Request, Theory, Unfit, Unknowns};
 use crate::dsst::Kind;
 use crate::ellipsoid::Ellipsoid;
 use crate::math::levenberg_marquardt::Stopped;
@@ -125,6 +126,25 @@ pub unsafe extern "C" fn orekit_rs_fit_numerical(ctx: &Context, set: &Settings, 
     let (orbits, exact) = (unsafe { watcher.others.orbits() }, None);
     let Some((detectors, scene)) = (unsafe { watcher.read_in(set.place, &ctx.earth, &exact, &orbits) }) else { return -5 };
     unsafe { wanted.fit(&Model::Watched(&forces, integrator, integrated != 0, &scene, &detectors), n, places, out) }
+}
+
+/// Turns places in one frame of a tree into those in another.
+/// # Safety
+/// `places` must point to `n` places.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_fit_places_from(tree: &Growing, own: i32, other: i32, n: usize, places: *mut Place) {
+    let [own, other] = [own, other].map(|i| tree.frames[i as usize]);
+    for p in unsafe { std::slice::from_raw_parts_mut(places, n) } { *p = p.seen_from(&tree.tree, own, other); }
+}
+
+/// How many dates `sample_dates` gives, of which `dates` gets as many as there is room for, or -1 if there is no end of them.
+/// # Safety
+/// `dates` must point to room for that many.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_fit_sample_dates(start: &Epoch, span: f64, points: i32, room: usize, dates: *mut Epoch) -> i64 {
+    let Some(all) = sample_dates(*start, span, points) else { return -1 };
+    for (i, &d) in all.iter().take(room).enumerate() { unsafe { dates.add(i).write(d); } }
+    all.len() as i64
 }
 
 /// Fits two-line elements, given as 138 ASCII bytes, to places in TEME; also their drag term if `bstar` is not zero, which

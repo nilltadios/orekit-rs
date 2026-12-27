@@ -4995,6 +4995,33 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Fits of a numerical propagation with only the central attraction to exact states of a Keplerian orbit, with derivatives and with differences, and how many states the converters take from a propagator. */
+    static void fitsToStates() {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0.5, 2, 0.3, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu);
+        var near = new org.orekit.orbits.CartesianOrbit(new PVCoordinates(orbit.getPosition().add(new Vector3D(100, -50, 80)), orbit.getVelocity()), orbit.getFrame(), start, mu);
+        java.util.function.Supplier<PropagatorBuilder> builder = () -> new org.orekit.propagation.conversion.NumericalPropagatorBuilder(new org.orekit.orbits.CartesianOrbitFactory(near, 1), new DormandPrince853IntegratorBuilder(1e-3, 300, 1e-3));
+        for (boolean derivatives : new boolean[] {true, false}) for (double[] c : new double[][] {{0, 300}, {-300, 300}, {-3000, 300}, {-300, -300}, {3000, -300}}) {
+            List<SpacecraftState> states = new ArrayList<>();
+            for (int i = 0; i <= 10; i++) states.add(new SpacecraftState(orbit.shiftedBy(c[0] + c[1] * i)));
+            var converter = derivatives ? new org.orekit.propagation.conversion.JacobianPropagatorConverter(builder.get(), 1e-3, 50) : new org.orekit.propagation.conversion.FiniteDifferencePropagatorConverter(builder.get(), 1e-3, 50);
+            String what;
+            try {
+                var fitted = converter.convert(states, false, List.of());
+                what = String.format("%.3g m from the orbit, RMS %.3g", fitted.getInitialState().getPosition().distance(orbit.getPosition()), converter.getRMS());
+            } catch (org.hipparchus.exception.MathRuntimeException | OrekitException e) { what = e.getMessage(); }
+            System.out.printf("NEW-1 states from %.0f s to %.0f s after the date of the builder in this order, %s: %s%n", c[0], c[0] + 10 * c[1], derivatives ? "JacobianPropagatorConverter" : "FiniteDifferencePropagatorConverter", what);
+        }
+        for (int n : new int[] {0, 2, 5, 8, 50, 100}) {
+            List<Double> asked = new ArrayList<>();
+            var source = new KeplerianPropagator(orbit) { @Override public SpacecraftState propagate(AbsoluteDate date) { asked.add(date.durationFrom(start)); if (asked.size() == 1000) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "stopped here"); return super.propagate(date); } };
+            var converter = new org.orekit.propagation.conversion.FiniteDifferencePropagatorConverter(builder.get(), 1e-3, 50);
+            try { converter.convert(source, 1000, n, List.of()); } catch (org.hipparchus.exception.MathRuntimeException | OrekitException e) { }
+            System.out.printf("NEW-2 %d points over 1000 s: %d states, the last one at %s s%n", n, asked.size(), asked.getLast());
+        }
+    }
+
     static void resonanceAfterEvent() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -5646,6 +5673,7 @@ public final class UpstreamFindings {
         lessCommonForces();
         osculatingDerivatives();
         termsAfterEvents();
+        fitsToStates();
         resonanceAfterEvent();
         pointsOfFirstOrbit();
         sharedSolarIndices();
