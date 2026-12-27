@@ -4,11 +4,31 @@ use super::{Error, Path, State, World};
 use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
-use crate::frames::{Frame, Spin, Transform, Tree};
+use crate::frames::{Frame, FullTransform, Spin, Transform, Tree};
 use crate::math::Rotation;
 use crate::time::Epoch;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
+
+/// The latest transforms between a frame and that of the Earth. A propagation begins where the one before ended, so that these are asked for again.
+#[derive(Clone, Default)]
+pub(super) struct Latest { from_ground: Cell<Option<((Frame, Epoch), FullTransform)>>, spin: Cell<Option<((Frame, Epoch), Spin)>> }
+
+fn latest<T: Copy>(kept: &Cell<Option<((Frame, Epoch), T)>>, key: (Frame, Epoch), make: impl FnOnce() -> T) -> T {
+    if let Some((_, it)) = kept.get().filter(|(of, _)| *of == key) { return it; }
+    let it = make();
+    kept.set(Some((key, it)));
+    it
+}
+
+/// Where a formula works.
+#[derive(Clone, Copy)]
+pub struct Site<'x, 'a> { pub world: World<'a>, pub frame: Frame, latest: &'x Latest }
+
+impl Site<'_, '_> {
+    /// From the frame of the Earth to that of the propagator.
+    pub fn from_ground(&self, date: Epoch) -> FullTransform { latest(&self.latest.from_ground, (self.frame, date), || self.world.tree.transform(self.world.ground, self.frame, date)) }
+}
 
 #[derive(Clone)]
 pub(super) struct Common<'a> {
@@ -22,10 +42,13 @@ pub(super) struct Common<'a> {
     kept: RefCell<Vec<(Arc<str>, Spans<Vec<f64>>)>>,
     /// What is computed for each state.
     pub provided: Vec<Provided<'a>>,
+    latest: Latest,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new() } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), latest: Latest::default() } }
+
+    pub fn site(&self) -> Site<'_, 'a> { Site { world: self.world, frame: self.frame, latest: &self.latest } }
 
     /// The same frame, law and computed numbers from this state on, without the numbers that are kept.
     pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), ..Self::new(self.world, self.frame, self.law.clone()) } }
@@ -77,37 +100,41 @@ impl<'a> Common<'a> {
     /// The same without its rate, which Orekit rounds in another way.
     pub fn rotation_alone(&self, date: Epoch, path: Path) -> Result<Rotation, Error> {
         let path = path.alone().ok_or(Error::Model(date))?;
-        self.law.rotation(date, &mut Here { world: self.world, frame: self.frame, date, path: &path }).ok_or(Error::Attitude(date))
+        self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).ok_or(Error::Attitude(date))
     }
-    pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }
+    pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.site(), date, path) }
 }
 
 /// The attitude that a law gives in a frame to a satellite that is on this path at this date.
-fn attitude(law: &Law, world: World, frame: Frame, date: Epoch, path: &Path) -> Result<Motion, Error> {
-    law.motion(date, &mut Here { world, frame, date, path }).ok_or(Error::Attitude(date))
+fn attitude(law: &Law, site: Site, date: Epoch, path: &Path) -> Result<Motion, Error> {
+    law.motion(date, &mut Here { site, date, path }).ok_or(Error::Attitude(date))
 }
 
-struct Here<'x, 'a> { world: World<'a>, frame: Frame, date: Epoch, path: &'x Path }
+struct Here<'x, 'a> { site: Site<'x, 'a>, date: Epoch, path: &'x Path }
 
 impl Around for Here<'_, '_> {
     fn satellite(&mut self) -> Option<attitude::State> { self.path.motion() }
-    fn earth(&mut self) -> Spin { self.world.tree.transform::<Transform>(self.frame, self.world.ground, self.date).spin }
+    fn earth(&mut self) -> Spin {
+        let Site { world, frame, latest: kept } = self.site;
+        latest(&kept.spin, (frame, self.date), || world.tree.transform::<Transform>(frame, world.ground, self.date).spin)
+    }
     /// These laws do all their work in GCRF, and what comes out is turned into the frame of the satellite.
     fn elsewhere(&mut self, law: &Law, date: Epoch) -> Option<Option<Motion>> {
-        if self.frame == Tree::GCRF { return None; }
-        let Self { world, frame, date: now, path } = *self;
+        if self.site.frame == Tree::GCRF { return None; }
+        let Self { site, date: now, path } = *self;
+        let Site { world, frame, .. } = site;
         let seen = || {
             let s = path.motion()?;
             let [position, velocity, acceleration] = world.tree.state(frame, Tree::GCRF, now, [s.position, s.velocity, s.acceleration]);
             let there = Path::Free(attitude::State { position, velocity, acceleration });
-            Some(world.tree.attitude(law.motion(date, &mut Here { world, frame: Tree::GCRF, date: now, path: &there })?, Tree::GCRF, frame, now))
+            Some(world.tree.attitude(law.motion(date, &mut Here { site: Site { frame: Tree::GCRF, ..site }, date: now, path: &there })?, Tree::GCRF, frame, now))
         };
         Some(seen())
     }
     fn body(&mut self, body: Body) -> Option<attitude::State> {
-        let ephemeris = self.world.ephemeris?;
-        let [position, velocity, acceleration] = if self.frame == Tree::GCRF { ephemeris.motion(body, Moment::new(self.date)) }
-            else { self.world.tree.center(ephemeris, body.into(), self.frame, self.date) };
+        let Site { world, frame, .. } = self.site;
+        let ephemeris = world.ephemeris?;
+        let [position, velocity, acceleration] = if frame == Tree::GCRF { ephemeris.motion(body, Moment::new(self.date)) } else { world.tree.center(ephemeris, body.into(), frame, self.date) };
         Some(attitude::State { position, velocity, acceleration })
     }
 }

@@ -1,5 +1,5 @@
 //! Propagators that know the state at any date from a formula or from what is stored: the counterpart of `AbstractAnalyticalPropagator`.
-use super::common::Common;
+use super::common::{Common, Site};
 use super::{Along, Bounded, Error, Numbers, Path, Propagator, Provided, State, Step, StepHandler, Watch, World};
 use crate::analytical::flight::{self, Flight, Theory, ToInertial};
 use crate::analytical::{glonass, intelsat, Model};
@@ -73,7 +73,7 @@ pub trait Formula: Send {
     /// The date of its own initial state.
     fn start(&self) -> Epoch;
     /// The satellite at a date, in the frame of the propagator.
-    fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut Self::Memory) -> Result<Point, Error>;
+    fn at(&self, date: Epoch, site: Site, memory: &mut Self::Memory) -> Result<Point, Error>;
     /// Which of several states at a date a question now gives, if that depends on the questions before. It counts as one of them.
     fn asked(&self, _date: Epoch, _memory: &mut Self::Memory) -> Option<usize> { None }
     /// The memory right after that question.
@@ -145,8 +145,8 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
     /// Orekit makes the initial state from the orbit, whose place at its own date can differ in the last digits from the one it was made with.
     fn own(&self) -> Result<State, Error> {
-        let (date, Common { world, frame, .. }) = (self.formula.start(), &self.common);
-        let point = self.formula.at(date, *world, *frame, &mut F::Memory::default())?;
+        let (date, Common { frame, .. }) = (self.formula.start(), &self.common);
+        let point = self.formula.at(date, self.common.site(), &mut F::Memory::default())?;
         let attitude = match point.attitude { Some(known) => known, None => self.common.attitude_alone(date, point.facing.unwrap_or(point.path))? };
         Ok(State { mass_rate: point.mass_rate, ..State::new(date, *frame, point.path, attitude, point.mass) })
     }
@@ -155,7 +155,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
         let new = match adopted {
             Adopted::Former => return Ok(()),
             Adopted::Given => given.clone(),
-            Adopted::Fitted => State { path: self.formula.at(given.date, self.common.world, self.common.frame, &mut F::Memory::default())?.path, mass_rate: 0.0, ..given.clone() },
+            Adopted::Fitted => State { path: self.formula.at(given.date, self.common.site(), &mut F::Memory::default())?.path, mass_rate: 0.0, ..given.clone() },
             Adopted::Own => match self.own() {
                 Ok(own) => own,
                 // the new elements stay without a new initial state, which has the mass
@@ -186,9 +186,9 @@ impl<'a, F: Formula> Analytical<'a, F> {
 
     /// The state at a date with the numbers of the formula alone.
     fn plain(&self, date: Epoch) -> Result<State, Error> {
-        let Common { world, frame, .. } = self.common;
+        let Common { frame, .. } = self.common;
         let mut memory = self.memory.take();
-        let point = self.formula.at(date, world, frame, &mut memory);
+        let point = self.formula.at(date, self.common.site(), &mut memory);
         let own = self.formula.dated(date, &memory);
         self.memory.set(memory);
         let point = match (point?, self.bare) {
@@ -460,8 +460,8 @@ impl<'a, F: Formula + Clone + 'a> Bounded<'a> for View<'a, F> {
 impl Formula for Flight {
     type Memory = ResonanceCursor;
     fn start(&self) -> Epoch { self.start }
-    fn at(&self, date: Epoch, world: World, frame: Frame, memory: &mut ResonanceCursor) -> Result<Point, Error> {
-        let to_inertial = || world.tree.transform::<FullTransform>(world.ground, frame, date);
+    fn at(&self, date: Epoch, site: Site, memory: &mut ResonanceCursor) -> Result<Point, Error> {
+        let to_inertial = || site.from_ground(date);
         let placed = self.place(date, memory, ToInertial::Whole(&to_inertial)).ok_or(Error::Model(date))?;
         Ok(Point { facing: placed.facing.map(Path::Orbit), ..Point::new(Path::Orbit(placed.state.orbit), placed.state.mass) })
     }
@@ -521,9 +521,12 @@ pub struct Fixed<M> { pub motion: M, pub mass: f64, pub ground: Frame }
 
 impl<M> Fixed<M> {
     /// What the formula gives in the frame of the propagator, about a central body for which it is an orbit.
-    fn seen(&self, world: World, frame: Frame, date: Epoch, s: attitude::State, mu: f64) -> Result<Point, Error> {
+    fn seen(&self, site: Site, date: Epoch, s: attitude::State, mu: f64) -> Result<Point, Error> {
+        let Site { world, frame, .. } = site;
         if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }
-        let [p, v, a] = world.tree.transform::<FullTransform>(self.ground, frame, date).apply([s.position, s.velocity, s.acceleration]);
+        // what the propagator keeps is for the frame of the Earth, which this one need not be
+        let change = if self.ground == world.ground { site.from_ground(date) } else { world.tree.transform::<FullTransform>(self.ground, frame, date) };
+        let [p, v, a] = change.apply([s.position, s.velocity, s.acceleration]);
         if p.x.is_nan() { return Err(Error::Model(date)); }
         Ok(Point::new(Path::Orbit(Orbit::from_motion(Variables::Cartesian, p, v, a, mu).ok_or(Error::Model(date))?), self.mass))
     }
@@ -536,11 +539,11 @@ pub struct Sbas { pub message: StateMessage, pub mu: f64 }
 impl Formula for Fixed<Sbas> {
     type Memory = ();
     fn start(&self) -> Epoch { self.motion.message.date }
-    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> {
+    fn at(&self, date: Epoch, site: Site, _: &mut ()) -> Result<Point, Error> {
         let Sbas { message, mu } = &self.motion;
         let [[x, y, z, vx, vy, vz]] = message.states(Lanes([date.since(message.date)]));
         let [ax, ay, az] = message.state[2];
-        self.seen(world, frame, date, attitude::State { position: Vector3::new(x, y, z), velocity: Vector3::new(vx, vy, vz), acceleration: Vector3::new(ax, ay, az) }, *mu)
+        self.seen(site, date, attitude::State { position: Vector3::new(x, y, z), velocity: Vector3::new(vx, vy, vz), acceleration: Vector3::new(ax, ay, az) }, *mu)
     }
 }
 
@@ -551,12 +554,12 @@ pub struct Glonass(pub glonass::Almanac);
 impl Formula for Fixed<Glonass> {
     type Memory = ();
     fn start(&self) -> Epoch { self.motion.0.date }
-    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { self.seen(world, frame, date, self.motion.0.state(date, &world.earth.utc), glonass::MU) }
+    fn at(&self, date: Epoch, site: Site, _: &mut ()) -> Result<Point, Error> { self.seen(site, date, self.motion.0.state(date, &site.world.earth.utc), glonass::MU) }
 }
 
 /// `IntelsatElevenElementsPropagator`.
 impl Formula for Fixed<intelsat::Elements> {
     type Memory = ();
     fn start(&self) -> Epoch { self.motion.epoch }
-    fn at(&self, date: Epoch, world: World, frame: Frame, _: &mut ()) -> Result<Point, Error> { self.seen(world, frame, date, self.motion.at(date).state, intelsat::MU) }
+    fn at(&self, date: Epoch, site: Site, _: &mut ()) -> Result<Point, Error> { self.seen(site, date, self.motion.at(date).state, intelsat::MU) }
 }

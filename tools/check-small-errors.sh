@@ -7134,6 +7134,12 @@ try PropagatorEvent src/propagation/observed.rs " || self.inner.has_failed()" ""
 # a step that ends on no ellipse, and would be rejected: one case
 CASES="1500 7 MEAN"
 try PropagatorData src/dsst.rs "y[1] * y[1] + y[2] * y[2] >= 0.9" "false"
+unset CASES
+CASES="100 0 NAVIGATION,SBAS,STORED"
+try Propagator src/propagator/common.rs "filter(|(of, _)| *of == key)" "filter(|(of, _)| of.0 == key.0)"
+CASES="300 0 STORED"
+try Propagator src/propagator/common.rs "latest(&kept.spin, (frame, self.date), ||" "latest(&kept.spin, (frame, Epoch::J2000), ||"
+unset CASES
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 m=src/propagator/provided.rs
@@ -7474,9 +7480,11 @@ try AlmanacFrames $m "date.year - 1996) / 4 + 1" "date.year - 1997) / 4 + 1"
 m=src/propagator/formula.rs
 try AlmanacFrames $m "if !world.tree.is_inertial(frame) { return Err(FrameError::NotInertial(world.tree.name(frame).into()).into()); }" ""
 try AlmanacFrames $m "transform::<FullTransform>(self.ground, frame, date)" "transform::<FullTransform>(world.ground, frame, date)"
+# what is kept for the frame of the Earth, taken for any other one too
+try AlmanacFrames $m "if self.ground == world.ground { site.from_ground(date) }" "if true { site.from_ground(date) }"
 try AlmanacFrames $m "ok_or(Error::Model(date))?), self.mass))" "ok_or(Error::Model(date))?), 1000.0))"
 # the way over GCRF differs only in last digits
-try AlmanacFrames src/propagator/common.rs "self.world.tree.center(ephemeris, body.into(), self.frame, self.date)" "self.world.tree.state(Tree::GCRF, self.frame, self.date, ephemeris.motion(body, Moment::new(self.date)))"
+try AlmanacFrames src/propagator/common.rs "world.tree.center(ephemeris, body.into(), frame, self.date)" "world.tree.state(Tree::GCRF, frame, self.date, ephemeris.motion(body, Moment::new(self.date)))"
 try AlmanacFrames src/frames/tree/bodies.rs "Place::Body(axes(center.parent()))" "Place::Body(BodyFrame::GCRF)"
 # Intelsat's elements with derivatives
 CASES=60
