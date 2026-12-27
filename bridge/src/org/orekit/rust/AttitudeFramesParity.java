@@ -88,10 +88,14 @@ public final class AttitudeFramesParity {
 
     record Usable(String kind, RustFramedAttitudes.Law rust, AttitudeProvider orekit) { GuidanceParity.Both guided() { return new GuidanceParity.Both(kind, RustGuidance.Provider.of(rust), orekit); } }
 
+    /** The only kind of law to use, or null. */
+    String only;
+
     /** A law that Orekit accepts. */
     Usable usable() {
         while (true) {
             Both law = remembers && r.nextInt(4) > 0 ? r.nextInt(3) > 0 ? counting() : navigation() : law(r.nextInt(3));
+            if (only != null && !law.kind.equals(only)) continue;
             try { return new Usable(law.kind, law.rust, law.orekit.call()); }
             catch (Exception e) { if (!(e instanceof RuntimeException x && expected(x))) throw new IllegalStateException(e); }
         }
