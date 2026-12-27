@@ -212,9 +212,9 @@ public final class ForceParity {
                 var java = settings == null ? new SolarRadiationPressure(dRef, pRef, sun, body, craft.java) : new SolarRadiationPressure(dRef, pRef, sun, body, craft.java, settings);
                 List<Hiding> all = new ArrayList<>(List.of(Hiding.earth(radius, FLATTENING)));
                 if (kind.endsWith("ellipsoid")) {
-                    double size = uniform(r, 1.7e6, 1e7);
-                    java.addOccultingBody(new OneAxisEllipsoid(size, 0.0012, moon.getBodyOrientedFrame()));
-                    all.add(Hiding.moon(size, 0.0012));
+                    double size = smallMoon ? uniform(r, 3e5, 1.7374e6) : uniform(r, 1.7e6, 1e7), flattening = smallMoon ? uniform(r, 0, 0.3) : 0.0012;
+                    java.addOccultingBody(new OneAxisEllipsoid(size, flattening, moon.getBodyOrientedFrame()));
+                    all.add(Hiding.moon(size, flattening));
                 } else for (int n = r.nextInt(3); n > 0; n--) {
                     boolean near = r.nextInt(4) > 0;
                     // a satellite of the Moon would mostly fall into a larger one

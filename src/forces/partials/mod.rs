@@ -4,7 +4,7 @@ mod craft;
 mod light;
 
 use super::drag::{DRAG_COEFFICIENT, DRAG_FACTOR};
-use super::{Craft, Direction, Empirical, Engine, Force, Ground, Light, Place, Satellite, Shadow, Size, Surface, Thrust};
+use super::{Craft, Direction, Empirical, Engine, Force, Ground, Satellite, Size, Surface, Thrust};
 use crate::atmosphere::msis::Seasons;
 use crate::bodies::Body;
 use crate::events::Measure;
@@ -155,11 +155,9 @@ impl Force<'_> {
         match self { Self::Light(l) => l.edge(k, s, &ground.spin), Self::Solar(e) => Some(e.edge(k, s)), _ => None }
     }
 
-    /// Whether Orekit's derivatives of this force are known here. Not where its shadows turn with the Moon, nor for engines started by something
-    /// else than dates.
+    /// Whether Orekit's derivatives of this force are known here. Not for engines started by something else than dates.
     pub(crate) fn differentiable(&self) -> bool {
         match self {
-            Self::Light(Light { shadow: Shadow::Limbs(all), .. }) => all.iter().all(|h| h.place != Place::Moon),
             Self::Engine(e) => e.detectors.iter().all(|d| of_dates(&d.measure)),
             _ => true,
         }

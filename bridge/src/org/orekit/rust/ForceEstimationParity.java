@@ -302,8 +302,7 @@ public final class ForceEstimationParity {
             names.add(0, b.java());
             List<String> chosen = names.choose(r, 6).stream().filter(n -> !n.endsWith("attraction coefficient")).sorted().toList();
             List<Parameter> parameters = chosen.stream().map(names.ids::get).toList();
-            boolean never = b.java() instanceof SolarRadiationPressure && b.name().isEmpty() && ForceParity.KINDS.get(i % ForceParity.KINDS.size()).endsWith("ellipsoid")
-                || b.java() instanceof Maneuver m && !ForcePartialsParity.byDates(m);
+            boolean never = b.java() instanceof Maneuver m && !ForcePartialsParity.byDates(m);
             var law = RustManeuvers.Law.of(law(r));
             var more = More.of(law, List.of(b.rust()));
             var settings = new RustPropagation.Settings(null, planets, Set.of(), false, ForceParity.rustWeather, 0, field.getMu(), Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, 0.001, 300, false, 1);

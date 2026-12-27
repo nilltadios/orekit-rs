@@ -2,18 +2,21 @@
 use super::super::light::{around_sun, cone, in_cylinder, Light, Place, Rediffused, Shadow, Solar, LIGHT_SPEED, TWO_PI};
 use super::super::Satellite;
 use super::{plus, Varied};
-use crate::bodies::{Body, BodyAxes, BodyFrame, Moment};
+use crate::bodies::{Body, BodyAxes, BodyFrame, Center, Moment};
+use crate::coordinates::Triple as FieldTriple;
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::dual::Timed;
-use crate::frames::Spin;
+use crate::frames::{FieldStaticTransform, Spin};
 use crate::lof::Number;
 use crate::math::fast::sin_cos;
 use crate::math::gradient::{Gradient, Real, Triple};
 use crate::math::{Rotation, Vector3};
 use crate::propagation::sunlight::{Sunlight, SUN_RADIUS};
-use crate::time::JULIAN_YEAR;
+use crate::time::{FieldEpoch, JULIAN_YEAR};
 use std::f64::consts::PI;
 
+/// The frame of an ellipsoid at the Moon.
+const TURNING_MOON: BodyFrame = BodyFrame::new(Center::Moon, BodyAxes::Fixed);
 const AXES: [Vector3; 3] = [Vector3::PLUS_I, Vector3::PLUS_J, Vector3::PLUS_K];
 
 impl Light<'_> {
@@ -126,14 +129,19 @@ impl Light<'_> {
             let hiding = &all[k / 2];
             if let Some(seen) = s.seen {
                 // elsewhere Orekit takes the position in the wrong frame, finds another value and leaves the derivatives as they are (F233)
-                let Place::At(body) = hiding.place else { return None };
-                if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }
-                let (sun, moving) = seen.body_varied(Body::Sun, moment);
+                let own = match hiding.place { Place::At(body) => BodyFrame::new(body.into(), BodyAxes::Icrf), Place::Moon => TURNING_MOON, Place::Earth => return None };
+                if !seen.within(own) { return None; }
+                let (sun, moving) = seen.body_varied(Body::Sun, s.date);
                 return Some(Sunlight::switch(k % 2, &Sunlight::hidden(&hiding.shape, SUN_RADIUS, Triple::moving(s.p, AXES, s.v), Triple::moving(sun, [Vector3::ZERO; 3], moving))));
             }
             let [[origin, turning], [sun, moving]] = self.ephemeris.about_origin_varied(Body::Sun, moment);
             let (satellite, sun) = match hiding.place {
-                Place::Moon => return None,
+                Place::Moon => {
+                    let date = FieldEpoch { date: s.date, shift: Gradient::variable(3, 0.0) };
+                    let turned = self.ephemeris.field_transform::<_, FieldStaticTransform<_>>(BodyFrame::GCRF, TURNING_MOON, &date)?;
+                    let satellite = turned.position(FieldTriple(Triple::moving(s.p, AXES, s.v).0));
+                    (Triple(satellite.0), Triple(self.ephemeris.field_position_in(Center::Sun, TURNING_MOON, &date)?.0))
+                }
                 Place::Earth => {
                     (Triple::moving(s.p, AXES, s.v).seen_in(spin), Triple::moving(sun + origin, [Vector3::ZERO; 3], moving + turning).seen_in(spin))
                 }

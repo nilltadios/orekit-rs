@@ -7,8 +7,9 @@ import org.hipparchus.analysis.differentiation.Gradient;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.RealMatrix;
-import org.hipparchus.util.Precision;
+import org.hipparchus.util.*;
 import org.orekit.attitudes.*;
+import org.orekit.bodies.OneAxisEllipsoid;
 import org.orekit.errors.*;
 import org.orekit.forces.*;
 import org.orekit.forces.drag.*;
@@ -19,12 +20,14 @@ import org.orekit.forces.maneuvers.Maneuver;
 import org.orekit.forces.radiation.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
+import org.orekit.propagation.events.EventDetectionSettings;
 import org.orekit.propagation.numerical.*;
 import org.orekit.rust.ForceParity.*;
 import org.orekit.rust.RustEvents.*;
 import org.orekit.rust.RustForces.More;
 import org.orekit.rust.RustPartials.Parameter;
 import org.orekit.time.AbsoluteDate;
+import org.orekit.utils.Constants;
 import org.orekit.utils.drivers.ParameterDriver;
 
 import static org.orekit.rust.ForceParity.*;
@@ -39,7 +42,7 @@ public final class ForcePartialsParity {
     /** Not the sign of zeros: where the derivatives of a force are zero, those of Orekit are often negative zeros. */
     static boolean differ(double x, double y) { return x != y && !(Double.isNaN(x) && Double.isNaN(y)); }
 
-    /** What Rust refuses is left out: shadows that turn with the Moon, and engines started by something else than dates. */
+    /** What Rust refuses is left out: engines started by something else than dates. */
     static Both known(String kind, SplittableRandom r, Around w) {
         while (true) {
             Both b = draw(kind, r, w);
@@ -50,7 +53,22 @@ public final class ForcePartialsParity {
     /** Whether only the date decides when an engine burns. */
     static boolean byDates(Maneuver m) { return m.getManeuverTriggers().getEventDetectors().allMatch(d -> d.getEventFunction().dependsOnTimeOnly()); }
 
-    static final List<String> KNOWN = KINDS.stream().filter(k -> !k.endsWith("ellipsoid")).toList();
+    static final List<String> KNOWN = KINDS;
+
+    /** Sunlight on a satellite that enters or leaves the shadow of a Moon of the right size, which turns and is not round, or null if the Moon is not near enough to the Sun. */
+    static Both eclipsed(SplittableRandom r, CartesianOrbit o, double length) {
+        SpacecraftState at = new SpacecraftState(o.shiftedBy(uniform(r, 0.1, 0.9) * length));
+        Vector3D s = sun.getPosition(at.getDate(), GCRF).subtract(at.getPosition()), m = moon.getPosition(at.getDate(), GCRF).subtract(at.getPosition());
+        double angle = Vector3D.angle(s, m) + uniform(r, -1, 1) * Constants.SUN_RADIUS / s.getNorm(), flattening = r.nextInt(4) == 0 ? 0 : uniform(r, 0, 0.3);
+        if (angle > 1.2) return null;
+        Crafts craft = craft(r);
+        double size = m.getNorm() * FastMath.sin(angle);
+        var settings = r.nextBoolean() ? null : new EventDetectionSettings(uniform(r, 20, 90), FastMath.pow(10, uniform(r, -9, 0)), 100);
+        var java = settings == null ? new SolarRadiationPressure(sun, earth, craft.java()) : new SolarRadiationPressure(149597870000.0, 4.56e-6, sun, earth, craft.java(), settings);
+        java.addOccultingBody(new OneAxisEllipsoid(size, flattening, moon.getBodyOrientedFrame()));
+        return new Both("behind the Moon", RustForces.Force.light(REFERENCE, RustForces.Shadow.limbs(List.of(RustForces.Hiding.earth(RADIUS, FLATTENING), RustForces.Hiding.moon(size, flattening))),
+            search(settings, RustForces.Search.LIMBS), craft.rust()), java);
+    }
 
     /** Parameters by their names in Orekit. */
     static final class Names {
@@ -226,26 +244,31 @@ public final class ForcePartialsParity {
 
     static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases) {
         // one more for every 10 meets a shadow while an engine starts or stops that is aimed by an attitude towards the Earth, whose last bits count then
-        int total = cases + (cases + 9) / 10;
+        // and another one for every 10 enters the shadow of the Moon
+        int more = (cases + 9) / 10, total = cases + 2 * more;
         long[] seeds = Seeds.random(20 + set.ordinal()).longs(total).toArray();
         long[] bad = new long[3], all = new long[3], how = new long[6];
         IntStream.range(0, total).parallel().filter(i -> ONE < 0 || i == ONE).forEach(i -> {
             SplittableRandom r = Seeds.random(seeds[i]);
-            AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
-            boolean edged = i >= cases;
-            CartesianOrbit found = PropagationParity.orbit(r, start, field.getMu());
+            AbsoluteDate given = DATE.shiftedBy(r.nextDouble() * 1e6);
+            boolean edged = i >= cases && i < cases + more;
+            CartesianOrbit found = PropagationParity.orbit(r, given, field.getMu());
             ForceEstimationParity.Edge met = null;
-            while (edged && (met = ForceEstimationParity.Edge.draw(r, found, i % 3 == 0 ? -1000 : 1000)) == null) found = PropagationParity.orbit(r, start, field.getMu());
+            while (edged && (met = ForceEstimationParity.Edge.draw(r, found, i % 3 == 0 ? -1000 : 1000)) == null) found = PropagationParity.orbit(r, given, field.getMu());
             final ForceEstimationParity.Edge edge = met;
-            final CartesianOrbit o = found;
-            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             double length = (i % 3 == 0 ? -1 : 1) * uniform(r, 1000, 4e4);
-            AbsoluteDate end = start.shiftedBy(length);
+            Both dark = null;
+            while (i >= cases + more && (dark = eclipsed(r, found, length)) == null) found = PropagationParity.orbit(r, DATE.shiftedBy(uniform(r, 0, 15) * 86400), field.getMu());
+            final Both eclipse = dark;
+            final CartesianOrbit o = found;
+            AbsoluteDate start = o.getDate(), end = start.shiftedBy(length);
+            double[][] tol = ToleranceProvider.getDefaultToleranceProvider(i % 4 < 2 ? 0.01 : 10).getTolerances(o, set, angle);
             Around around = new Around(o, start, length);
             List<String> kinds = new ArrayList<>(List.of(KNOWN.get(i % KNOWN.size())));
             for (int n = r.nextInt(3); n > 0; n--) kinds.add(r.nextInt(kinds.size() + 1), KNOWN.get(r.nextInt(KNOWN.size())));
             if (edged) kinds = r.nextBoolean() ? List.of("light with an edge", "engine at the edge") : List.of("engine at the edge", "light with an edge");
-            List<Both> drawn = kinds.stream().map(k -> !edged ? known(k, r, around) : k.startsWith("engine") ? edge.engine(r, true) : edge.light(r)).toList(), forces = new ArrayList<>();
+            if (eclipse != null) kinds = List.of("behind the Moon");
+            List<Both> drawn = kinds.stream().map(k -> eclipse != null ? eclipse : !edged ? known(k, r, around) : k.startsWith("engine") ? edge.engine(r, true) : edge.light(r)).toList(), forces = new ArrayList<>();
             boolean usual = !edged && r.nextBoolean() && !kinds.get(0).startsWith("sunlight"), watched = !edged && r.nextInt(3) == 0, epoch = r.nextInt(8) == 0, matrices = !watched || r.nextInt(4) > 0;
             var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, usual ? 1 + 20 * r.nextDouble() : 0, 1.3, 0, 0);
             List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES - 1).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());

@@ -44,10 +44,9 @@ impl Satellite<'_> {
         match self.seen { None => ephemeris.position(body, Moment::new(self.date)), Some(seen) => seen.body(body, self.date) }
     }
 
-    /// The same with its rate, as Orekit gets it from a date with derivatives. Without a central body only for axes along those of ICRF.
+    /// The same with its rate, as Orekit gets it from a date with derivatives.
     fn body_varied(&self, ephemeris: &Ephemeris, body: Body) -> (Vector3, Vector3) {
-        let moment = Moment::new(self.date);
-        match self.seen { None => ephemeris.varied(body, moment), Some(seen) => seen.body_varied(body, moment) }
+        match self.seen { None => ephemeris.varied(body, Moment::new(self.date)), Some(seen) => seen.body_varied(body, self.date) }
     }
 
     /// The rotation by another law than its own, given the one from GCRF to Earth-fixed.

@@ -106,7 +106,7 @@ public final class FreePartialsParity {
     static boolean unknown(Craft c, Partials mode) {
         boolean still = c.trip().frame().rust().axes() == Axes.ICRF, same = c.laws().rust().equals(c.trip().frame().rust());
         boolean ground = !same && (toGround(c.attitude()) || c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && toGround(m.getAttitudeOverride())));
-        return ground || down(c, mode) || c.kinds().stream().anyMatch(k -> k.contains("ellipsoid") || !still && (k.startsWith("sunlight with a cone") || k.startsWith("sunlight with a cylinder")))
+        return ground || down(c, mode) || c.kinds().stream().anyMatch(k -> !still && (k.startsWith("sunlight with a cone") || k.startsWith("sunlight with a cylinder")))
             || c.trip().others().stream().anyMatch(f -> f instanceof Maneuver m && !ForcePartialsParity.byDates(m));
     }
 
@@ -221,7 +221,7 @@ public final class FreePartialsParity {
         if (args.length > 2) only = args[2];
         // or the kinds of forces to look at
         ForceParity.smallMoon = ONLY_BEHIND.equals(only);
-        if (ForceParity.smallMoon) FreeForceParity.only = List.of("sunlight with other bodies");
+        if (ForceParity.smallMoon) FreeForceParity.only = List.of("sunlight with other bodies", "sunlight with the Moon's ellipsoid");
         else if (!List.of("", ONLY_SHOOTING, ONLY_ENGINES, ONLY_POLES).contains(only)) FreeForceParity.only = FreeForceParity.kinds(only, ForceParity.KINDS);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             try (World w = new World()) {
