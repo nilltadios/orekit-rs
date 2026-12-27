@@ -66,6 +66,7 @@ public final class PropagatorEventParity {
             var inertial = s.frame.isPseudoInertial() ? s.frame : EventParity.gcrf;
             // a change that leaves most satellites on orbits
             double powers = r.nextInt(4) > 0 ? 4.5 : 6;
+            if (s.steep) powers = 6.5;
             for (int n = 1 + r.nextInt(4); n > 0; n--) {
                 String kind = r.nextBoolean() ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new EventParity.World(r, seen, others, null, null, null, null, null), all);
                 if (!EventParity.common().contains(kind) || kind.equals("later or earlier") && !EventParity.shifts(seen.motion()) || !EventParity.allowed(seen, kind)) continue;

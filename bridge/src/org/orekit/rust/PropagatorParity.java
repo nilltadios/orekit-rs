@@ -139,6 +139,8 @@ public final class PropagatorParity {
         /** Whether matrices are wanted, for which forces must be those with known derivatives; then the parameters of these, those of a navigation message, those that were chosen, all names under which states may
          * have such numbers, and what reads them. */
         boolean derives;
+        /** Whether events may change the shape of the orbit much. */
+        boolean steep;
         final Map<String, PropagatorMatricesParity.Known> parameters = new TreeMap<>();
         List<String> orbital = List.of();
         Map<String, PropagatorMatricesParity.Known> columns;
@@ -164,7 +166,7 @@ public final class PropagatorParity {
             // the virtual machine leaves these away where it has compiled a method and the same exception came several times: only numbers that are missing or too short come so often
             if (e.getStackTrace().length == 0) return true;
             String where = e.getStackTrace()[0].getClassName();
-            return where.contains(".DSSTTesseral") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid") || PropagatorEquationsParity.short_(e);
+            return where.contains(".DSSTTesseral") || where.contains(".DSSTZonal") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid") || PropagatorEquationsParity.short_(e);
         }
         /** Whether something is integrated beside the motion, for which both sides need whole states at every point. */
         boolean laden() { return p instanceof AbstractIntegratedPropagator a && !a.getAdditionalDerivativesProviders().isEmpty(); }
@@ -643,7 +645,10 @@ public final class PropagatorParity {
         s.frame = s.world.frames.getFirst();
         // most of a short way is one step
         s.span = kept ? 86400 : 3 * 86400;
-        String name = AVERAGED.get(r.nextInt(AVERAGED.size()));
+        String drawn = AVERAGED.get(r.nextInt(AVERAGED.size()));
+        // more powers of the eccentricity than short-period terms have, so that some events ask for others than the first orbit
+        s.steep = s.derives && drawn.equals("zonal 6");
+        String name = s.steep ? "zonal 20" : drawn;
         var m = MeanElementsParity.random(r, at);
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : kept ? 1e4 : 10).getTolerances(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         PropagationType given = PropagationType.values()[r.nextInt(2)], wanted = PropagationType.values()[r.nextInt(2)];

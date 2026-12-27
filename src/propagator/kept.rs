@@ -65,6 +65,7 @@ pub(super) fn path(about: Option<(Variables, f64)>, y: &[f64; 7], slope: Option<
 impl Formula for Kept<'_> {
     /// The part of the way where the latest date was.
     type Memory = Option<usize>;
+    const SEARCHES: bool = true;
     const ANEW: bool = true;
     fn start(&self) -> Epoch { self.span[0] }
     fn asked(&self, date: Epoch, near: &mut Option<usize>) -> Option<usize> { self.recording.asked(date.since(self.start), near) }

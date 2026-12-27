@@ -1507,6 +1507,11 @@ With mean elements only simple event functions do this, also where there is no o
 `DSSTPropagator` makes its states without it, and so does the one of `GLONASSNumericalPropagator`: the mass changes and `getMassRate()` says 0. A state that is shifted from there keeps its mass. In the example 1 kg/s is lost for 100 s: both
 propagators end with 900 kg, one with a rate of -1 kg/s and the one for mean elements with 0. The port copies this.
 
+**NEW-20. Matrices of mean elements can stop with an `ArrayIndexOutOfBoundsException` after an event.** With osculating output, a state that an event gives is converted to mean elements, and the gravity models then decide anew how many
+powers of the eccentricity count. They make their Hansen coefficients for the elements again, but not those for the partial derivatives, which stay as they were at the start. In the example an event changes the eccentricity from 0.001 to
+0.5, with zonal harmonics up to degree 20: without matrices the propagation goes on, and with them it ends with "Index 5 out of bounds for length 5". Where nothing is out of bounds, the tesseral derivatives keep the truncation of the
+first orbit. The port copies the truncation, and refuses the orbits for which coefficients are missing.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

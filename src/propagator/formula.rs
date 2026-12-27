@@ -66,6 +66,8 @@ pub trait Formula: Send {
     type Memory: Default + Send;
     /// Whether the initial state is worked out each time it is asked for, with the law of that moment.
     const ANEW: bool = false;
+    /// Whether a state can depend on the date that was asked for before.
+    const SEARCHES: bool = false;
     /// Whether that one lacks what is computed for each state.
     fn starts_plain(&self) -> bool { false }
     /// Whether its mass is that of the initial state as [`Propagator::initial`] gives it, which a change of states has changed already then. What is computed may fail there.
@@ -239,8 +241,8 @@ impl<'a, F: Formula> Analytical<'a, F> {
         state
     }
 
-    /// The end of a way once more, since matrices belong to the date that was asked for last.
-    fn again(&self, end: State) -> Result<State, Error> { if self.followed.is_empty() { Ok(end) } else { self.state(end.date) } }
+    /// The end of a way once more, since matrices belong to the date that was asked for last, and so does the place where a search begins.
+    fn again(&self, end: State) -> Result<State, Error> { if self.followed.is_empty() && !F::SEARCHES { Ok(end) } else { self.state(end.date) } }
 
     fn arrive(&self, target: Epoch) -> Result<State, Error> { let end = self.state(target)?; if self.formula.reaches(target) { Ok(end) } else { Err(Error::Outside(target)) } }
 

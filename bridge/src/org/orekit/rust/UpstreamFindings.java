@@ -4962,6 +4962,31 @@ public final class UpstreamFindings {
         System.out.printf("NEW-19 a provider takes 1 kg/s: after 100 s NumericalPropagator gives %.3f kg and %.1f kg/s, DSSTPropagator %.3f kg and %.1f kg/s%n", a.getMass(), a.getMassRate(), b.getMass(), b.getMassRate());
     }
 
+    /** Matrices of mean elements after an event that makes the orbit more eccentric. */
+    static void derivativesAfterEvent() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), middle = start.shiftedBy(20000), end = start.shiftedBy(40000);
+        var field = GravityFieldFactory.getUnnormalizedProvider(20, 0);
+        java.util.function.BiFunction<Double, AbsoluteDate, SpacecraftState> about = (e, date) -> new SpacecraftState(new EquinoctialOrbit(
+            new KeplerianOrbit(1.4e7, e, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, field.getMu())));
+        for (double e : new double[] {0.001, 0.5}) for (boolean matrices : new boolean[] {false, true}) {
+            var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(4000), PropagationType.OSCULATING);
+            p.addForceModel(new DSSTZonal(field));
+            p.setInitialState(about.apply(0.001, start), PropagationType.MEAN);
+            if (matrices) p.setupMatricesComputation("stm", null, null);
+            p.addEventDetector(new org.orekit.propagation.events.DateDetector(middle).withHandler(new org.orekit.propagation.events.handlers.EventHandler() {
+                @Override public org.hipparchus.ode.events.Action eventOccurred(SpacecraftState s, org.orekit.propagation.events.EventDetector d, boolean increasing) { return org.hipparchus.ode.events.Action.RESET_STATE; }
+                @Override public SpacecraftState resetState(org.orekit.propagation.events.EventDetector d, SpacecraftState old) {
+                    SpacecraftState other = about.apply(e, old.getDate());
+                    for (var x : old.getAdditionalDataValues().getData()) other = other.addAdditionalData(x.getKey(), x.getValue());
+                    return other;
+                }
+            }));
+            String what;
+            try { what = "a = " + p.propagate(end).getOrbit().getA() + " m"; } catch (RuntimeException x) { what = x.toString(); }
+            System.out.println("NEW-20 mean elements, eccentricity 0.001, from an event on " + e + (matrices ? ", with matrices: " : ", without matrices: ") + what);
+        }
+    }
+
     /** Attitudes that providers see at the start of a propagation after one that failed. */
     static void frozenAfterFailure() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), last = start.shiftedBy(50);
@@ -5112,6 +5137,7 @@ public final class UpstreamFindings {
         clearedMatrices();
         frozenAfterFailure();
         forgottenMassRate();
+        derivativesAfterEvent();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));
