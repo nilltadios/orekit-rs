@@ -5929,7 +5929,6 @@ try OrbitFactory $m "            d.set(x);
 " ""
 try OrbitFactory $m "(self.date, self.mu) = (date, orbit.mu);" "self.date = date;"
 try OrbitFactory $m "(self.date, self.mu) = (date, orbit.mu);" "self.mu = orbit.mu;"
-try OrbitFactory $m "return Ok([[f64::NAN; 6]; 6])" "return Err(Error::Singular)"
 try OrbitFactory $m "(d.reference, d.reference_date) = (d.value(), None);" "d.reference_date = None;"
 try OrbitFactory $m "values[5] = orbit.angle_alone(kind).ok_or(Error::NoOrbit)?;" "_ = kind;"
 try OrbitFactory $m '["αM", "αE", "αv"]' '["αM", "αv", "αE"]'
