@@ -200,9 +200,16 @@ public final class PropagatorParity {
                 boolean law = unseen(e);
                 unneeded |= law;
                 // the same for a law that ends inside of a step that is not taken
-                stopped |= search || unneeded && !laden() && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
+                stopped |= search || blown(e) || unneeded && !laden() && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
+        }
+
+        /** Whether a law found no attitude on a way shorter than two nanoseconds, whose polynomials grow beyond all measure outside of it: which of the laws notices that depends on how far the numbers have gone. */
+        boolean blown(RuntimeException e) {
+            if (!kind.integrates() || !(p instanceof BoundedPropagator b) || !(Math.abs(b.getMaxDate().durationFrom(b.getMinDate())) < 2e-9)) return false;
+            return Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).anyMatch(x -> (String.valueOf(x.getMessage()).contains("0 is larger than the maximum") || String.valueOf(x.getMessage()).contains("cannot normalize a zero norm vector"))
+                && Arrays.stream(x.getStackTrace()).anyMatch(t -> t.getClassName().startsWith("org.orekit.attitudes")));
         }
 
         void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { if (EventParity.ONE >= 0) System.out.println("CALL " + log.all.size() + " " + what); log.mark(1000 + number); attempt(number, run); }); }
@@ -823,6 +830,9 @@ public final class PropagatorParity {
         }
     }
 
+    /** Whether a manoeuvre has no attitude of its own, but takes that of the satellite, which comes with its rate. */
+    static boolean own(ManeuverParity.Both m) { return (m.burn() != null ? ((org.orekit.forces.maneuvers.Maneuver) m.burn()).getAttitudeOverride() : ((org.orekit.forces.maneuvers.ImpulseManeuver) m.impulse()).getAttitudeOverride()) == null; }
+
     /** Numerical propagation with any forces and manoeuvres, before it has a state. */
     static AbsoluteDate integrated(Script s, Kind kind, Arena arena) {
         SplittableRandom r = s.r;
@@ -866,7 +876,7 @@ public final class PropagatorParity {
             .with(List.of(s.derives ? RustForces.More.of(RustManeuvers.Law.of(simple.java()), forces.stream().map(ForceParity.Both::rust).toList()) : RustForces.More.of(forces.stream().map(ForceParity.Both::rust).toList())));
         MemorySegment job = arena.allocate(RustPropagation.JOB, 8);
         RustPropagation.write(arena, new RustPropagation.Job(at, o.getPVCoordinates(), 500, tol, at, 0, 1.3, 0, 0), job);
-        s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), job.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList())).address());
+        s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), job.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(m -> s.derives && m.impulse() != null && own(m) ? m.rust().inOwnAttitude() : m.rust()).toList())).address());
         s.add(kind + " in " + set + " " + angle + (usual ? " with a field, " : " with ") + kinds + ", " + maneuvers.size() + " manoeuvres and " + law.name(),
             RustEvents.code(kind, 0, law.rust(), s.stays ? 1.0 : 0.0), () -> s.attempt(-1, () -> {
                 var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 1000, tol[0], tol[1]));

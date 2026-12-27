@@ -104,7 +104,7 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 
     /// Something that one of these says about a state.
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
-        let watch = self.watch.as_mut().filter(|_| self.failed.is_none())?;
+        let watch = self.watch.as_mut().filter(|w| self.failed.is_none() && w.look.broken().is_none())?;
         let state = (self.show)(t, y, &self.slope, turned(watch, event)).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
         match state { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
     }
@@ -270,7 +270,12 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     let Beside { laws, show, handler, watch, keep, freight, parameters } = beside;
     let mut motion = match free {
         Some(free) => Motion::free(free, start, end >= 0.0, y, None),
-        None => Motion::guided_by(laws, forces, variables, start, end >= 0.0, None).map(|mut m| { m.begin(y); m }),
+        // with matrices forces say themselves how the satellite turns
+        None => Motion::guided_by(laws.filter(|_| parameters.is_none()), forces, variables, start, end >= 0.0, None).and_then(|mut m| {
+            if let (Some(laws), Some(_)) = (laws, parameters) { m.turned_by(laws)?; }
+            m.begin(y);
+            Ok(m)
+        }),
     }?;
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(Error::Event(start)); }

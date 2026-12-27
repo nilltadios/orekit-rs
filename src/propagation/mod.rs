@@ -214,6 +214,8 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     cut: bool,
     /// Finds the attitude if laws guide the satellite; its events come last, from this number on.
     guide: Option<Guide<'a>>, scene: Option<&'a Scene<'a>>, guided_from: usize,
+    /// The same where forces turn the satellite, as they do with matrices: impulses then still take the attitude from the law.
+    aside: Option<Guide<'a>>,
     /// The slope of the state that is shown next, for these laws, and the attitude at the latest event.
     slope: State, met: Rotation }
 
@@ -226,7 +228,7 @@ impl<'a, 'w> Motion<'a, 'w> {
     fn guided_by(laws: Option<(&'a Guidance, &'a Scene<'a>)>, forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
         let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, ends: None, cut: false,
-            guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, slope: [0.0; 7], met: Rotation::IDENTITY };
+            guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();
             motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
@@ -241,6 +243,12 @@ impl<'a, 'w> Motion<'a, 'w> {
         Ok(motion)
     }
 
+    /// Lets a law turn the satellite for impulses alone.
+    fn turned_by(&mut self, (plan, scene): (&'a Guidance, &'a Scene<'a>)) -> Result<(), Failure> {
+        self.scene = Some(scene);
+        self.aside = Some(Guide::new(plan, scene, self.forces.mu, self.start, self.forward).ok_or(Failure::Singular)?);
+        Ok(())
+    }
     /// Gets the less common forces ready to start from a state.
     fn begin(&mut self, state: &State) {
         let Some(more) = self.forces.more else { return };
@@ -425,7 +433,7 @@ impl Problem<7> for Motion<'_, '_> {
         if let Source::Burn(m, i) = source { return Some(m.burn_check(i, self.start.shifted(t), self.forward)); }
         self.watcher(&source, y).map(|(w, k, y, a)| y.map_or(f64::NAN, |y| w.max_check(k, t, &y, a, variables, state)))
     }
-    fn show(&mut self, slope: impl FnOnce() -> State) { if self.guide.is_some() { self.slope = slope(); } }
+    fn show(&mut self, slope: impl FnOnce() -> State) { if self.guide.is_some() || self.aside.is_some() { self.slope = slope(); } }
     fn respond(&mut self, event: &Occurrence, y: &State, action: Action) -> Action {
         if let Some(r) = &mut self.recording { r.event(event.t); }
         if self.guide.is_some() {
@@ -438,6 +446,14 @@ impl Problem<7> for Motion<'_, '_> {
             let Some((met, response)) = response else { self.left_range = true; return Action::Stop };
             self.met = met;
             if let Some(action) = response { return action; }
+        }
+        if self.aside.is_some() && matches!(self.watched(event.event).map_err(|e| self.source(e)), Err(Source::Impulse(..))) {
+            let slope = self.slope;
+            std::mem::swap(&mut self.guide, &mut self.aside);
+            let met = self.attitude(self.start.shifted(event.t), y, Some(&slope));
+            std::mem::swap(&mut self.guide, &mut self.aside);
+            let Some(met) = met else { self.left_range = true; return Action::Stop };
+            self.met = met.rotation;
         }
         let (Ok(k), Some(w)) = (self.watched(event.event), &mut self.watching) else { return action };
         let action = w.respond(k, event.t, event.increasing);
@@ -454,7 +470,7 @@ impl Problem<7> for Motion<'_, '_> {
         } };
         match source {
             Some(Source::Impulse(_, i)) => {
-                let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, self.met, &mut self.work);
+                let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, (self.met, self.aside.is_some()), &mut self.work);
                 self.left_range |= y.is_none();
                 // Orekit goes on from the date
                 return (date.since(self.start), y.unwrap_or([f64::NAN; 7]));

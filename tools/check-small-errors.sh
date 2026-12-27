@@ -5981,6 +5981,12 @@ CASES="150 0 INTEGRATED"
 try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Even(length) => Pace::Even(1.1 * length)"
 
 # matrices behind the one interface of all propagators
+CASES="2000 251 NUMERICAL"
+# a table of attitudes at a date that is no number
+try PropagatorEquations src/attitude/table.rs "date.since(self.start()).is_nan()" "false"
+CASES="5000 251 NUMERICAL"
+# detectors after one that failed
+try PropagatorEquations src/propagation/observed.rs " && w.look.broken().is_none()" ""
 unset CASES
 CASES="150 0 NUMERICAL"
 try PropagatorMatrices $x "if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE)" "if false"
@@ -6009,6 +6015,9 @@ try PropagatorMatrices src/dsst.rs " || self.zonal.as_ref().is_some_and(|z| z.po
 CASES="1000 61 MEAN"
 # a propagation that ends where it begins
 try PropagatorMatrices $i "self.dynamics.looks(&first)?;" ""
+CASES="600 264 NUMERICAL"
+# the attitude at an impulse, which comes with its rate
+try PropagatorMatrices src/propagation/maneuvers.rs ".filter(|_| !(impulse.own && known))" ""
 CASES="1000 61 NUMERICAL"
 # a way into the Earth
 try PropagatorMatrices src/propagation/mod.rs "(self.guide.is_some() || self.work.inside)" "self.guide.is_some()"

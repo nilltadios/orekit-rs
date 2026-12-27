@@ -242,11 +242,11 @@ impl<'a> Dynamics<'a> for Numerical<'a> {
         let (common, from) = (leg.common, leg.from.clone());
         let y = numbers(&from, Some(*variables)).ok_or(Error::Model(from.date))?;
         // the law also has a say where forces look at it, and where it changes to another one by itself
-        let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite());
+        let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite() || m.impulses.iter().any(|i| i.own));
         // Orekit then differentiates the law, which is known for those that come with the forces alone
         let matrices = common.integrated.iter().any(|e| matches!(e, Companion::Matrix(_)));
         if matters && matrices && !follows(&common.law, forces) { return Err(Failure::NoDerivatives.into()); }
-        let plan = if matters && !matrices { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or(Error::Attitude(from.date))?) } else { None };
+        let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or(Error::Attitude(from.date))?) } else { None };
         let still = forces.maneuvers.filter(|m| leg.ahead && !m.impulses.is_empty()).map(|m| Maneuvers { impulses: Vec::new(), ..m.clone() });
         let forces = &Forces { maneuvers: still.as_ref().or(forces.maneuvers), ..*forces };
         let own = Scene { earth: common.world.earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: common.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
@@ -260,7 +260,7 @@ fn follows(law: &Law, forces: &Forces) -> bool {
     let named = |axes: Axes| match axes { Axes::Lvlh => Axes::Qsw, Axes::Vvlh => Axes::LvlhCcsds, one => one };
     let same = |of: &Attitude| match (law, of) { (Law::Fixed(a), Attitude::Fixed(b)) => a == b, (Law::Local(a, by), Attitude::Local(b, other)) => named(a.axes) == named(b.axes) && by == other,
         (Law::Towards(Target::Nadir(a), Yaw::Free), Attitude::Nadir(b)) | (Law::Towards(Target::Centre(a), Yaw::Free), Attitude::Centre(b)) => a == b, _ => false };
-    forces.more.is_none_or(|m| m.guidance.is_none() && same(&m.scene.attitude)) && forces.maneuvers.is_none_or(|m| m.burns.iter().all(|b| b.attitude.as_ref().is_some_and(|law| !b.own || same(law))))
+    forces.more.is_none_or(|m| m.guidance.is_none() && same(&m.scene.attitude)) && forces.maneuvers.is_none_or(|m| m.burns.iter().map(|b| (&b.attitude, b.own)).chain(m.impulses.iter().map(|i| (&i.attitude, i.own))).all(|(a, own)| a.as_ref().is_some_and(|law| !own || same(law))))
 }
 
 /// Motion without a central body, or in the frame of any body (`NumericalPropagator` without an orbit type). Forces turn the satellite as they say themselves, so what they say must be
