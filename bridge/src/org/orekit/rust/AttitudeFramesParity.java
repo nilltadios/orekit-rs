@@ -622,7 +622,9 @@ public final class AttitudeFramesParity {
                     SplittableRandom usual = r;
                     r = Seeds.random(k);
                     Both law;
-                    do law = law(1); while (!law.kind.equals("two axes along directions") && law.rust.code()[0] != 5);
+                    // one time in three two axes along directions in the frame of the ground itself, or any of the laws that look at the ground
+                    long[] code;
+                    do { law = law(1); code = law.rust.code(); } while (k % 4 == 1 ? !law.kind.equals("two axes along directions") || code[1] != code[2] : !law.kind.equals("two axes along directions") && code[0] != 5);
                     Pair in = any(still);
                     compare(law, new Moving(new FrameAdapter(FramesFactory.getGCRF()), new Satellite(RustFrameTree.GCRF, null, null), in), 4);
                     r = usual;
