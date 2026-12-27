@@ -6907,7 +6907,7 @@ unset CASES
 CASES="200 engines"
 m=src/events/varied.rs
 try ForcePartials $m "let time = if forward { time } else { -time };" ""
-try ForcePartials $m "acceleration: Triple::fixed(a) }" "acceleration: Triple::fixed(a * 0.999) }"
+try ForcePartials $m "acceleration: Triple::fixed(a) }" "acceleration: Triple::fixed(a.scale(0.999)) }"
 try ForcePartials $m "Ok(cirf?.then(&tirf?.then(&itrf?)))" "Ok(cirf?.then(&tirf?).then(&itrf?))"
 try ForcePartials $m "a.v < b.v || a.v.is_nan() && !(b.v < a.v)" "a.v > b.v"
 try ForcePartials $m "if b.v < a.v || a.v.is_nan() { a }" "if b.v > a.v { a }"
