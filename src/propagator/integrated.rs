@@ -27,8 +27,8 @@ pub type Arrived<'a> = (State, Option<Kept<'a>>);
 
 /// How a satellite moves under forces, for [`Integrated`].
 pub trait Dynamics<'a>: Send {
-    /// Whether the forces see an attitude without its rate.
-    const STILL: bool = false;
+    /// Whether this is Orekit's `NumericalPropagator`: its forces see an attitude without its rate, and its states have the rate of the mass.
+    const NUMERICAL: bool = false;
     /// Whether a motion can start with this state.
     fn accepts(&self, state: &State) -> Result<(), Error>;
     /// What the forces decide about the first state from which a motion is tried, even if the law of the propagator then fails.
@@ -57,7 +57,11 @@ pub struct Integrated<'a, D> {
 
 impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
     /// In the frame of its motion.
-    pub(super) fn of(world: World<'a>, frame: Frame, dynamics: D, law: Law) -> Self { Self { common: Common::new(world, frame, law), dynamics, stays: false, kept: None } }
+    pub(super) fn of(world: World<'a>, frame: Frame, dynamics: D, law: Law) -> Self {
+        let mut common = Common::new(world, frame, law);
+        common.mass_rates = D::NUMERICAL;
+        Self { common, dynamics, stays: false, kept: None }
+    }
     pub fn dynamics(&self) -> &D { &self.dynamics }
     pub fn dynamics_mut(&mut self) -> &mut D { &mut self.dynamics }
 
@@ -104,10 +108,13 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
         let numbers = beside(&self.common.integrated, &from);
         self.dynamics.begins(&from, numbers.is_ok());
         numbers?;
-        // the law must turn the satellite from the first moment on, even if nothing else asks how
-        self.common.attitude_alone(from.date, from.path)?;
+        // the law must turn the satellite from the first moment on, even if nothing else asks how; equations beside the motion do, once they have heard of the start
+        if self.common.integrated.is_empty() && let Err(why) = self.common.attitude_alone(from.date, from.path) {
+            self.common.still.set(D::NUMERICAL && self.common.rotation_alone(from.date, from.path).is_err());
+            return Err(why);
+        }
         let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
-        if D::STILL && matches!(gone, Err(Error::Attitude(_) | Error::Integration(Failure::Singular | Failure::NoAttitude))) { self.common.still.set(true); }
+        if D::NUMERICAL && matches!(gone, Err(Error::Integration(Failure::Singular | Failure::NoAttitude))) { self.common.still.set(true); }
         let (end, kept) = gone?;
         self.kept = kept;
         let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));
@@ -188,14 +195,14 @@ pub(super) fn alone(common: &Common, about: Option<(Variables, f64)>, date: Epoc
     if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
     let path = path(about, y, slope).ok_or(Error::Model(date))?;
     let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => Motion::still(Rotation::IDENTITY) };
-    Ok(State { mass_rate: slope.map_or(0.0, |s| s[6]), ..State::new(date, common.frame, path, attitude, y[6]) })
+    Ok(State { mass_rate: slope.filter(|_| common.mass_rates).map_or(0.0, |s| s[6]), ..State::new(date, common.frame, path, attitude, y[6]) })
 }
 
 /// Integrates with the equations of a propagator beside the motion, if it has some, from a state. `about` is what is integrated.
 pub(super) fn with_equations<T>(common: &Common, about: Option<(Variables, f64)>, from: &State, still: bool, integrate: impl FnOnce(Option<Freight>, Option<&[Parameter]>) -> Result<T, Error>) -> Result<T, Error> {
     if common.integrated.is_empty() { return integrate(None, None); }
     let start = from.date;
-    let see = |t: f64, y: &[f64; 7], slope: Option<&[f64; 7]>| alone(common, about, start.shifted(t), y, slope, Turned::Whole);
+    let see = |t: f64, y: &[f64; 7], slope: Option<&[f64; 7]>, turned: Turned| alone(common, about, start.shifted(t), y, slope, turned);
     let parameters = parameters(&common.integrated);
     let matrices = common.integrated.iter().any(|e| matches!(e, Companion::Matrix(_)));
     integrate(Some(Freight { x: beside(&common.integrated, from)?, load: &mut Company { common, start, see: &see, parameters: &parameters, still } }), matrices.then_some(&*parameters))
@@ -221,7 +228,7 @@ impl<'a> Integrated<'a, Numerical<'a>> {
 }
 
 impl<'a> Dynamics<'a> for Numerical<'a> {
-    const STILL: bool = true;
+    const NUMERICAL: bool = true;
 
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
@@ -265,7 +272,7 @@ impl<'a> Integrated<'a, Coasting<'a>> {
 }
 
 impl<'a> Dynamics<'a> for Coasting<'a> {
-    const STILL: bool = true;
+    const NUMERICAL: bool = true;
 
     fn accepts(&self, state: &State) -> Result<(), Error> { match state.path { Path::Free(_) => Ok(()), Path::Orbit(_) => Err(Error::Path) } }
 

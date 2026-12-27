@@ -55,7 +55,14 @@ impl<'a> Dynamics<'a> for Averaging<'a> {
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
         let about = Some((ELEMENTS, self.forces.mu));
-        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned, beside: [&[f64]; 2]| state(common, about, date, y, slope, turned, beside);
+        let see = |date: Epoch, y: &dsst::State, slope: &dsst::State, turned: Turned, beside: [&[f64]; 2]| {
+            // without an orbit or its short-period terms there is no state, and what detectors see has a law that does not turn: it stays (NEW-18)
+            if y[0].is_nan() {
+                common.still.set(turned != Turned::Whole);
+                return Err(Error::Model(date));
+            }
+            state(common, about, date, y, slope, turned, beside)
+        };
         let osculating = [self.given, self.wanted].map(|k| k == Kind::Osculating);
         let mut equations = taken(&self.equations);
         let gone = with_equations(common, about, &from, false, |freight, parameters| {

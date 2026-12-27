@@ -198,7 +198,7 @@ public final class PropagatorParity {
             }
         }
 
-        void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { log.mark(1000 + number); attempt(number, run); }); }
+        void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { if (EventParity.ONE >= 0) System.out.println("CALL " + log.all.size() + " " + what); log.mark(1000 + number); attempt(number, run); }); }
 
         /** States that are not numbers are errors of the port. */
         static Vector3D numbers(Vector3D p) { if (Double.isNaN(p.getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers"); return p; }
@@ -229,14 +229,23 @@ public final class PropagatorParity {
             order("keeping the way to " + target, 9, RustEvents.code(target), () -> {
                 EphemerisGenerator[] g = {null};
                 boolean moves = moves(target);
-                SpacecraftState s = forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); });
+                SpacecraftState s;
+                try { s = forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); }); }
+                // after a failure Orekit takes itself to be still on the way, and tells the next handler so as soon as it gets it
+                catch (RuntimeException e) { p.getMultiplexer().finish(null); throw e; }
                 numbers(s.getPosition());
                 if (moves) way = g[0];
                 went(s);
             });
         }
         void propagate(AbsoluteDate target) { order("to " + target, 0, RustEvents.code(target), () -> went(alone(() -> forget(() -> p.propagate(target))))); }
-        void propagate(AbsoluteDate start, AbsoluteDate target) { order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> went(alone(() -> forget(() -> p.propagate(start, target))))); }
+        void propagate(AbsoluteDate start, AbsoluteDate target) {
+            order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> {
+                try { went(alone(() -> forget(() -> p.propagate(start, target)))); }
+                // the port does not set out for a date without end, and so does not know how Orekit fails on the way and that the attitude then stays (NEW-18)
+                finally { if (start.isInfinite() && p instanceof AbstractIntegratedPropagator) p.setAttitudeProvider(p.getAttitudeProvider()); }
+            });
+        }
         void initial() {
             order("initial state", 2, new long[0], () -> {
                 SpacecraftState s;
@@ -347,7 +356,7 @@ public final class PropagatorParity {
                 if (i < want.length && i < got.length && (want[i] == got[i] || Double.isNaN(Double.longBitsToDouble(want[i])) && Double.isNaN(Double.longBitsToDouble(got[i])))) continue;
                 int k = 0;
                 while (k + 1 < from.size() && from.get(k + 1) <= i) k++;
-                if (EventParity.ONE >= 0) for (int j = Math.max(from.get(k), i - 60); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
+                if (EventParity.ONE >= 0) for (int j = Math.max(from.get(k), i - Integer.getInteger("before", 60)); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
                 return story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
             }
             return null;

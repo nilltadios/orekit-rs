@@ -1501,6 +1501,11 @@ column is 1.6e-9 instead of 1.1e-8. The port cannot clear matrices.
 **NEW-18. After a propagation that failed, providers are told a satellite that does not turn.** While `AbstractIntegratedPropagator` evaluates derivatives and simple event functions, its mapper has a "frozen" attitude provider that gives the
 rotation without its rate. The usual one comes back only if the state can be made: if the attitude law throws there, as a table does after its end, or no mass is left, the frozen one stays. The next propagation then starts with states whose
 spin is zero for `init` of each `AdditionalDerivativesProvider`, until the first evaluation that succeeds. In the example the spin at the same start is 0.00105 rad/s in the propagation that fails, and 0 in the one after it. The port copies this.
+With mean elements only simple event functions do this, also where there is no osculating orbit.
+
+**NEW-19. States from mean elements have no rate of the mass.** The derivatives that an `AdditionalDerivativesProvider` gives for the main state may change the mass. `NumericalPropagator` then shows its rate as `getMassRate()`. The mapper of
+`DSSTPropagator` makes its states without it, and so does the one of `GLONASSNumericalPropagator`: the mass changes and `getMassRate()` says 0. A state that is shifted from there keeps its mass. In the example 1 kg/s is lost for 100 s: both
+propagators end with 900 kg, one with a rate of -1 kg/s and the one for mean elements with 0. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

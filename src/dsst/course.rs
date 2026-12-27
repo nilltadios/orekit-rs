@@ -24,6 +24,8 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
     latest: Option<(f64, [State; 2])>,
     /// Whether there was no orbit somewhere, or no mass.
     pub(super) lost: bool,
+    /// Whether short-period terms are missing for a new state.
+    lacks_terms: bool,
     /// Keeps the steps.
     pub(super) recording: Option<Recording<N>>,
     /// How the latest rates change with the elements and with these parameters, for matrices beside the motion.
@@ -32,7 +34,7 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
 impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
         if let Some(w) = &mut watched { w.watching.begin(motion.averaged.forces.mu, motion.start, forward); }
-        Self { motion, watched, equations, latest: None, lost: false, recording: None, flow: None }
+        Self { motion, watched, equations, latest: None, lost: false, lacks_terms: false, recording: None, flow: None }
     }
 
     pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
@@ -77,7 +79,8 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         if let Some(terms) = &self.motion.short {
             let averaged = &mut self.motion.averaged;
             orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu).as_ref().and_then(Orbit::of)?;
-            if !terms.borrow_mut().keep(averaged.tesseral.as_ref()) { return None; }
+            self.lacks_terms = !terms.borrow_mut().keep(averaged.tesseral.as_ref());
+            if self.lacks_terms { return None; }
         }
         Some(orbit.state(new.mass))
     }
@@ -91,6 +94,7 @@ impl Host<7> for Course<'_, '_, '_, 7> {
         self.latest = None;
         self.lost |= self.states(t, y).is_none();
     }
+    fn lacks_terms(&self) -> bool { self.lacks_terms }
     fn flow(&self) -> Option<Flow<'_>> { self.flow.as_ref().map(|(_, now)| Flow::Elements { factor: &now.elements, columns: &now.parameters }) }
 }
 

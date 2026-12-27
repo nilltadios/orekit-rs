@@ -32,6 +32,12 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn flow(&self) -> Option<Flow<'_>> { None }
     /// What an event of its own does to matrices, if anything, and the time from where these go on.
     fn jump(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<(f64, Option<Jump>)> { None }
+    /// Whether Orekit makes a new state at an event of its own, and does not only begin to integrate anew.
+    fn renews(&self, _event: usize) -> bool { false }
+    /// Whether a new state could not be taken because there are no short-period terms for it. Orekit says so only when the first detector looks at that state.
+    fn lacks_terms(&self) -> bool { false }
+    /// Whether the propagation goes on from its start, though the rates there are no numbers, since attitudes are none.
+    fn goes_on(&self) -> bool { false }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -99,9 +105,14 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
     /// Something that one of these says about a state.
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
         let watch = self.watch.as_mut().filter(|_| self.failed.is_none())?;
-        let turned = match watch.look.turns(event) { None => Turned::Not, Some(true) => Turned::Whole, Some(false) => Turned::Still };
-        let state = (self.show)(t, y, &self.slope, turned).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
+        let state = (self.show)(t, y, &self.slope, turned(watch, event)).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
         match state { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
+    }
+
+    /// Numbers that nothing computes are those of the date itself again before a new state of the forces, also if a detector has just changed them there. Only backwards these are not the same.
+    fn keep_as_it_was(&mut self, t: f64, y: &[f64; N]) {
+        let state = (self.show)(t, y, &self.slope, Turned::Whole);
+        match (state, &self.watch) { (Ok(state), Some(watch)) => watch.tell(&state), (Err(why), _) => self.failed = Some(why), _ => {} }
     }
 
     /// The handler of the detector sees the whole state, and may ask for another one.
@@ -121,7 +132,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         if self.failed.is_some() { return [f64::NAN; N]; }
         let slope = self.inner.slope(t, y);
         // nothing begins where the forces fail at once
-        if !std::mem::replace(&mut self.begun, true) && !slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) {
+        if !std::mem::replace(&mut self.begun, true) && (!slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) || self.inner.goes_on()) {
             let target = self.start.shifted(self.end);
             let begun = (self.show)(t, y, &slope, Turned::Whole).and_then(|first| {
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
@@ -164,10 +175,17 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
         self.cut = true;
         if let Some(watch) = &mut self.watch { watch.look.restart(); }
-        if let Some(own) = event.event.checked_sub(self.others()) { return self.inner.restart(&Occurrence { event: own, ..*event }, y); }
+        if let Some(own) = event.event.checked_sub(self.others()) {
+            if self.end < 0.0 && self.watch.is_some() && self.inner.renews(own) { self.keep_as_it_was(event.t, y); }
+            return self.inner.restart(&Occurrence { event: own, ..*event }, y);
+        }
         let (t, y) = match self.new.take() {
             None => (event.t, *y),
-            Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| { self.failed = Some(Error::Model(new.date)); [f64::NAN; N] })),
+            Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| {
+                self.failed = Some(Error::Model(new.date));
+                if let (true, Some(watch)) = (self.inner.lacks_terms(), &self.watch) { let _ = (self.show)(event.t, &[f64::NAN; N], &self.slope, turned(watch, 0)); }
+                [f64::NAN; N]
+            })),
         };
         self.inner.resumed(t, &y);
         (t, y)
@@ -186,6 +204,9 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         self.inner.accepted(step);
     }
 }
+
+/// How a detector sees the attitude.
+fn turned(watch: &Watch, event: usize) -> Turned { match watch.look.turns(event) { None => Turned::Not, Some(true) => Turned::Whole, Some(false) => Turned::Still } }
 
 /// A step, or a part of one, as handlers see it.
 struct Look<'l, 'x, P, const N: usize> { show: &'l Shown<'x, N>, start: Epoch, forward: bool, ends: [End<N>; 2], states: [Once; 2], within: RefCell<(&'l mut P, &'l mut Step<N>)> }

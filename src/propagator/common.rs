@@ -30,13 +30,15 @@ pub(super) struct Common<'a> {
     pub wanted: Option<Arc<Wanted>>,
     /// Whether the next integration begins with an attitude without its rate. Orekit forgets to go back to the whole one where a state cannot be found (finding NEW-18).
     pub still: Cell<bool>,
+    /// Whether states have the rate of the mass. Orekit forgets it for mean elements and for the messages of GLONASS.
+    pub mass_rates: bool,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), integrated: Vec::new(), wanted: None, still: Cell::new(false) } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), integrated: Vec::new(), wanted: None, still: Cell::new(false), mass_rates: true } }
 
     /// The same frame, law and computed numbers from this state on, without the numbers that are kept and those that are integrated.
-    pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), ..Self::new(self.world, self.frame, self.law.clone()) } }
+    pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), mass_rates: self.mass_rates, ..Self::new(self.world, self.frame, self.law.clone()) } }
 
     /// States must be in the frame of the propagator.
     pub fn accepts(&self, state: &State) -> Result<(), Error> { if state.frame == self.frame { Ok(()) } else { Err(Error::OtherFrame(self.world.tree.name(self.frame).into())) } }

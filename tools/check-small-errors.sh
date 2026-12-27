@@ -5933,7 +5933,15 @@ try PropagatorEquations $k "state.rates.put(name.clone(), rates);" ""
 CASES="150 0 MEAN"
 try PropagatorEquations $q "{ *rate += more; }" "{ *rate -= more; }"
 CASES="1500 0 NUMERICAL"
-try PropagatorEquations src/propagation/ode.rs "if sum.to_bits() == (-0.0f64).to_bits()" "if false"
+try PropagatorEquations src/propagation/ode.rs "{ *sum += weight * k; }" "{ _ = (sum, k, weight); }"
+# an attitude that stays as it is after a failure, numbers at an event of a force where a detector has just changed them, and laws that give no number at the start
+try PropagatorEquations $q "if self.common.still.get() {" "if false {"
+try PropagatorEquations src/propagation/observed.rs "if self.end < 0.0 && self.watch.is_some() && self.inner.renews(own) {" "if false {"
+try PropagatorEquations src/propagation/observed.rs "any(|x| x.is_nan()) || self.inner.goes_on()) {" "any(|x| x.is_nan())) {"
+CASES="1500 0 FREE"
+try PropagatorEquations $q " && (self.see)(t, y, None, Turned::Still).is_err());" ");"
+CASES="1500 0 MEAN"
+try PropagatorEquations src/propagation/observed.rs "(true, Some(watch)) = (self.inner.lacks_terms(), &self.watch)" "(true, Some(watch)) = (false, &self.watch)"
 CASES="150 0 INTEGRATED"
 try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Even(length) => Pace::Even(1.1 * length)"
 
@@ -5964,6 +5972,5 @@ try PropagatorMatrices $x "if date == self.date { Ok(()) } else { self.compute(d
 try PropagatorMatrices $m "{ open(one).flight = flight.clone(); }" "{ _ = open(one); }"
 CASES="300 0 NAVIGATION"
 try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self.columns.iter().map(|&k| all[k.max(1) - 1]).collect()"
-unset CASES
 unset CASES
 exit $missed

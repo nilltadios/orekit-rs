@@ -4943,6 +4943,25 @@ public final class UpstreamFindings {
         System.out.printf("NEW-17 column for the central attraction after 1000 s: norm %.6g from new matrices, %.6g from matrices that were cleared and asked for again%n", norms[0], norms[1]);
     }
 
+    /** What a provider of additional derivatives makes of the mass, and the rate that states show. */
+    static void forgottenMassRate() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var leak = new org.orekit.propagation.integration.AdditionalDerivativesProvider() {
+            @Override public String getName() { return "leak"; }
+            @Override public int getDimension() { return 1; }
+            @Override public org.orekit.propagation.integration.CombinedDerivatives combinedDerivatives(SpacecraftState s) { return new org.orekit.propagation.integration.CombinedDerivatives(new double[] {0}, new double[] {0, 0, 0, 0, 0, 0, -1}); }
+        };
+        var full = new NumericalPropagator(new ClassicalRungeKuttaIntegrator(10));
+        var mean = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(10), PropagationType.MEAN);
+        full.setInitialState(new SpacecraftState(orbit).addAdditionalData("leak", new double[] {0}));
+        mean.setInitialState(new SpacecraftState(orbit).addAdditionalData("leak", new double[] {0}), PropagationType.MEAN);
+        full.addAdditionalDerivativesProvider(leak);
+        mean.addAdditionalDerivativesProvider(leak);
+        SpacecraftState a = full.propagate(start.shiftedBy(100)), b = mean.propagate(start.shiftedBy(100));
+        System.out.printf("NEW-19 a provider takes 1 kg/s: after 100 s NumericalPropagator gives %.3f kg and %.1f kg/s, DSSTPropagator %.3f kg and %.1f kg/s%n", a.getMass(), a.getMassRate(), b.getMass(), b.getMassRate());
+    }
+
     /** Attitudes that providers see at the start of a propagation after one that failed. */
     static void frozenAfterFailure() {
         AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), last = start.shiftedBy(50);
@@ -5092,6 +5111,7 @@ public final class UpstreamFindings {
         numbersInEphemerides();
         clearedMatrices();
         frozenAfterFailure();
+        forgottenMassRate();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

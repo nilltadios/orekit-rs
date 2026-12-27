@@ -73,6 +73,8 @@ impl<'c> Watch<'c> {
         })
     }
 
+    pub fn tell(&self, new: &State) { if let Some(changed) = self.changed { changed(new); } }
+
     /// Tells the handler. Gives what follows and, if that is another one, the state to go on from.
     pub fn occurred(&mut self, k: usize, state: &State, increasing: bool) -> Result<(Action, Option<State>), Error> {
         let fails = || Error::Model(state.date);
@@ -86,7 +88,7 @@ impl<'c> Watch<'c> {
             // an impulse is given where the detector sees the event, while other changes begin with what the filter tells
             Answer::Change(effect) => Some(self.look.changed(&effect, if let Effect::Add { .. } = effect { &told } else { state }).ok_or_else(fails)?),
         };
-        if let (Some(changed), Some(new)) = (self.changed, &new) { changed(new); }
+        if let Some(new) = &new { self.tell(new); }
         Ok((Action::ResetDerivatives, new))
     }
 

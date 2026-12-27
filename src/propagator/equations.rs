@@ -2,7 +2,7 @@
 use super::common::Common;
 use super::{Error, State};
 use crate::attitude::Motion;
-use crate::propagation::observed::{Flow, Jump, Load};
+use crate::propagation::observed::{Flow, Jump, Load, Turned};
 use crate::propagation::Parameter;
 use crate::time::Epoch;
 use std::collections::VecDeque;
@@ -74,11 +74,11 @@ pub(super) struct Company<'x, 'a> { pub common: &'x Common<'a>, pub start: Epoch
     pub still: bool }
 
 /// Makes a state without further numbers from a time and what is integrated, and from its rates if they are known.
-pub(super) type See<'x> = dyn Fn(f64, &[f64; 7], Option<&[f64; 7]>) -> Result<State, Error> + 'x;
+pub(super) type See<'x> = dyn Fn(f64, &[f64; 7], Option<&[f64; 7]>, Turned) -> Result<State, Error> + 'x;
 
 impl Load for Company<'_, '_> {
     fn begin(&mut self, end: f64, y: &[f64; 7], x: &[f64]) -> Result<(), Error> {
-        let mut first = (self.see)(0.0, y, None)?;
+        let mut first = (self.see)(0.0, y, None, Turned::Whole)?;
         if self.common.still.get() { first.attitude = Motion::still(self.common.rotation_alone(first.date, first.path)?); }
         // the motion comes first, and has a state without these numbers
         self.common.complete(first.clone())?;
@@ -87,8 +87,9 @@ impl Load for Company<'_, '_> {
     }
 
     fn slope(&mut self, t: f64, y: &[f64; 7], motion: &mut [f64; 7], x: &[f64], out: &mut [f64], flow: Option<Flow>) -> Result<(), Error> {
-        let seen = (self.see)(t, y, Some(motion));
-        self.common.still.set(self.still && seen.is_err());
+        let seen = (self.see)(t, y, Some(motion), Turned::Whole);
+        // the motion came first, and has no use for the rate of the attitude, nor for the acceleration, which it does not know yet
+        self.common.still.set(self.still && seen.is_err() && (self.see)(t, y, None, Turned::Still).is_err());
         let mut state = self.common.whole(seen?, [x, &[]])?;
         let mut left: VecDeque<_> = places(&self.common.integrated).collect();
         let mut waited = 0;

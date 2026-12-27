@@ -42,7 +42,7 @@ impl<P: Host<7>, const N: usize> Problem<N> for Loaded<'_, P, N> {
         if self.failed.is_some() { return [f64::NAN; N]; }
         let mut motion = self.inner.slope(t, first(y));
         let mut slope = [0.0; N];
-        if !motion.iter().any(|x| x.is_nan()) {
+        if !motion.iter().any(|x| x.is_nan()) || self.inner.goes_on() {
             let to = 7 + self.count;
             self.failed = self.load.slope(t, first(y), &mut motion, &y[7..to], &mut slope[7..to], self.inner.flow()).err();
             if self.failed.is_some() { return [f64::NAN; N]; }
@@ -80,6 +80,9 @@ impl<P: Host<7>, const N: usize> Host<N> for Loaded<'_, P, N> {
         self.load.adopt(new).map(|x| joined(&motion, &x)).map_err(|why| self.failed = Some(why)).ok()
     }
     fn resumed(&mut self, t: f64, y: &[f64; N]) { self.inner.resumed(t, first(y)); }
+    fn renews(&self, event: usize) -> bool { self.inner.renews(event) }
+    fn lacks_terms(&self) -> bool { self.inner.lacks_terms() }
+    fn goes_on(&self) -> bool { self.inner.goes_on() }
 }
 
 /// The motion and then the numbers, as many as there are.

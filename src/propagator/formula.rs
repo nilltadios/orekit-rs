@@ -155,7 +155,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
         let (date, Common { world, frame, .. }) = (self.formula.start(), &self.common);
         let point = self.formula.at(date, *world, *frame, &mut F::Memory::default())?;
         let attitude = match point.attitude { Some(known) => known, None => self.common.attitude_alone(date, point.facing.unwrap_or(point.path))? };
-        Ok(State { mass_rate: point.mass_rate, ..State::new(date, *frame, point.path, attitude, point.mass) })
+        Ok(State { mass_rate: if self.common.mass_rates { point.mass_rate } else { 0.0 }, ..State::new(date, *frame, point.path, attitude, point.mass) })
     }
 
     fn adopt(&mut self, adopted: Adopted, given: &State) -> Result<(), Error> {
@@ -220,7 +220,7 @@ impl<'a, F: Formula> Analytical<'a, F> {
             (point, true) => Point { facing: point.facing, ..Point::new(point.path, point.mass) },
         };
         let attitude = match point.attitude { Some(known) => known, None => self.common.attitude(date, &point.facing.unwrap_or(point.path))? };
-        Ok(State { mass_rate: point.mass_rate, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) })
+        Ok(State { mass_rate: if self.common.mass_rates { point.mass_rate } else { 0.0 }, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) })
     }
 
     fn asked(&self, date: Epoch) -> Option<usize> {

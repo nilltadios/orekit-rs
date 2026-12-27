@@ -198,6 +198,7 @@ impl<const N: usize> Step<N> {
             let q = (1..7).fold(d[0], |q, j| q + f[j - 1] * d[j]);
             for (r, k) in rates.iter_mut().zip(&self.k[*s]) { *r += q * k; }
         }
+        if N > MAIN { add_nothing(&mut rates, &self.k[1..5], 0.0); }
         rates
     }
 }
@@ -454,10 +455,10 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
 /// How many numbers a motion has. Those beyond are integrated beside it, and many of them are zeros.
 const MAIN: usize = 7;
 
-/// Orekit also adds the slopes whose weight is zero. That matters for the sign of a zero alone, which is only looked at for what is beside the motion.
+/// Orekit also adds the slopes whose weight is zero. That matters for the sign of a zero and for slopes that are infinite, which is only looked at for what is beside the motion.
 #[inline]
-fn add_nothing<'k, const N: usize>(sum: &mut [f64; N], left: impl IntoIterator<Item = &'k [f64; N]> + Clone, weight: f64) {
-    for (i, sum) in sum.iter_mut().enumerate().skip(MAIN) { if sum.to_bits() == (-0.0f64).to_bits() { for k in left.clone() { *sum += weight * k[i]; } } }
+fn add_nothing<'k, const N: usize>(sum: &mut [f64; N], left: impl IntoIterator<Item = &'k [f64; N]>, weight: f64) {
+    for k in left { for (sum, k) in sum[MAIN..].iter_mut().zip(&k[MAIN..]) { *sum += weight * k; } }
 }
 
 /// y + h * (weighted sum of slopes), where the method has so many slopes before this one.
