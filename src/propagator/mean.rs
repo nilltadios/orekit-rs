@@ -114,11 +114,11 @@ impl Harvester for Averagely<'_> {
 
     fn renew(&mut self, mean: &State) -> Result<(), Error> {
         if !self.osculating { return Ok(()); }
-        let here = Self::mean(mean)?;
+        let first = mean.orbit().and_then(Orbit::of).ok_or(Error::Path)?;
         let mut equations = self.equations.lock().unwrap_or_else(|e| e.into_inner());
-        // before the first propagation nothing is decided yet, and this does not do it
-        let mut own = None;
-        let equations = match equations.as_mut() { Some(known) => known, None => made(&mut own, self.forces, mean.date, &mean.orbit().and_then(Orbit::of).ok_or(Error::Path)?, mean.mass) };
+        // even before the first propagation this decides how many terms count for other bodies
+        let equations = made(&mut equations, self.forces, mean.date, &first, mean.mass);
+        let here = Self::mean(mean)?;
         self.terms = None;
         if !equations.restart(mean.date, &here, true) { return Err(Error::Model(mean.date)); }
         self.terms = Some((equations.is_periodic().then_some(mean.date), equations.changing_terms(mean.date, &here, &self.parameters)));

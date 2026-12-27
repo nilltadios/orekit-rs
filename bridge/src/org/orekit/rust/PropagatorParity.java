@@ -75,8 +75,9 @@ public final class PropagatorParity {
         /** Whether a state was seen that is too far away for its law. */
         boolean lost;
         void state(SpacecraftState s) {
-            // a way of less than a nanosecond, followed for up to a second beyond its end, leads so far that some laws overflow in Orekit, which the port calls a failure
-            lost |= s.getPosition().getNorm() > 1e40 && Double.isNaN(s.getAttitude().getRotation().getQ0());
+            // a way of less than a nanosecond, followed for up to a second beyond its end, leads so far that some laws overflow in Orekit, which the port calls a failure; or the orbit shrinks to nothing
+            double far = s.getPosition().getNorm();
+            lost |= (far > 1e40 || far == 0) && Double.isNaN(s.getAttitude().getRotation().getQ0());
             date(s.getDate());
             if (s.isOrbitDefined()) {
                 Orbit o = s.getOrbit();

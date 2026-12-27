@@ -138,7 +138,9 @@ What the numbers beside the motion show after a failure depends on where Orekit 
 asked. An attitude that is no number is no failure by itself; the next state fails only where Kepler's equation is solved, by the elements or by the law. A table of attitudes gives no numbers for a date that is none.
 A law that looks at the satellite then moves the orbit to that date first, which fails for all variables but Keplerian elements (`Orbit::moves_to`).
 The comparison ends a case where Orekit's own way on cannot be told from outside: an attitude that fails with derivatives of its own, or while a detector is evaluated that does not need it, states farther than 1e40 m
-without an attitude, and laws that fail on a way shorter than two nanoseconds that is asked far outside of itself. A propagation that never ends in Orekit is left out.
+or right in the centre without an attitude, and laws that fail on a way shorter than two nanoseconds that is asked far outside of itself. A propagation that never ends in Orekit is left out.
+Beyond a last step without length, a kept way has only the state at its end, and Orekit goes on for ever unless a detector stops it before; the port does the same and refuses the end. Reading matrices of mean elements before the first
+propagation (`Harvester::renew`) decides how many terms count for other bodies, as a propagation does.
 
 Not there yet either: several satellites side by side (`PropagatorsParallelizer`). That needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
 

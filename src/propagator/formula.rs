@@ -86,6 +86,8 @@ pub trait Formula: Send {
     fn after(_place: usize) -> Self::Memory { Self::Memory::default() }
     /// Whether a propagation can end at a date, if there is a state.
     fn reaches(&self, _date: Epoch) -> bool { true }
+    /// The date of the state that there is for a date.
+    fn landing(&self, date: Epoch) -> Epoch { date }
     /// Starts anew from a state.
     fn reset(&mut self, _state: &State, _world: World) -> (Adopted, Result<(), Error>) { (Adopted::Former, Err(Error::Fixed)) }
     /// The initial state, if that is somebody else's.
@@ -290,8 +292,10 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
         let (mut from, mut begun) = (first, false);
         for _ in 0..MOST_CHANGES {
             let there = self.asked(from.date);
-            let to = self.arrive(target)?;
-            let ends = [(from.date, there), (target, self.asked(target))];
+            // Orekit goes on for ever if this is not the target, unless a detector stops it
+            let goal = self.formula.landing(target);
+            let to = self.state(goal)?;
+            let ends = [(from.date, there), (goal, self.asked(goal))];
             // matrices are asked for again at the start, where the first ones may be given ones
             let start = if self.followed.is_empty() { (there, from.clone()) } else { (ends[1].1, to.clone()) };
             let recent = [start, (ends[1].1, to.clone())];
@@ -303,6 +307,7 @@ impl<'a, F: Formula + Clone + 'a> Analytical<'a, F> {
             if let Some(why) = failed.or_else(|| watch.look.broken().map(Error::Event)) { return Err(why); }
             let mut show = |ends: [&State; 2]| match &mut steps { Some(handler) => handler.step(&Leg { by: self, ends, forward }), None => Ok(()) };
             let end = match gone.map_err(|lost| watch.lost(lost))? {
+                None if !self.formula.reaches(target) => return Err(Error::Outside(target)),
                 None => { show([&last, &to])?; to }
                 Some((Action::Stop, (date, _))) => { let end = self.state(date)?; show([&last, &end])?; end }
                 Some(_) => {

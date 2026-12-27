@@ -242,6 +242,8 @@ impl<const N: usize> Recording<N> {
     pub(crate) fn step_of(&self, piece: usize) -> usize { self.pieces[piece].2 }
     /// Whether a time next to the ends can be extrapolated. A step without length has only the state at its end; Orekit's propagator fails there or never returns.
     pub(crate) fn reaches(&self, t: f64) -> bool { self.find(t).is_some_and(|i| { let step = &self.steps[self.pieces[i].2]; !step.is_point() || t == step.t1 }) }
+    /// The time of the state that there is for a time.
+    pub(crate) fn landing(&self, t: f64) -> f64 { if self.reaches(t) { t } else { self.find(t).map_or(t, |i| self.steps[self.pieces[i].2].t1) } }
     /// The same if the search was somewhere else before, as in Orekit after each question.
     pub(crate) fn at_from(&self, t: f64, near: &mut Option<usize>) -> Option<([f64; N], [f64; N])> {
         self.asked(t, near).map(|piece| self.of(piece, t))

@@ -85,6 +85,7 @@ impl Formula for Kept<'_> {
         Ok(())
     }
     fn reaches(&self, date: Epoch) -> bool { self.span[0] <= date && date <= self.span[1] || self.recording.reaches(date.since(self.start)) }
+    fn landing(&self, date: Epoch) -> Epoch { if self.reaches(date) { date } else { self.start.shifted(self.recording.landing(date.since(self.start))) } }
     fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
         if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;

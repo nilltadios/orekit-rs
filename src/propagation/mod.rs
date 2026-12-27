@@ -281,7 +281,11 @@ impl<'a, 'w> Motion<'a, 'w> {
     /// Whether the orbit cannot be followed, or a detector had no value somewhere.
     fn lost(&self) -> bool { self.left_range || self.guide.as_ref().is_some_and(|g| g.watching.broken()) || self.watchers.iter().flatten().any(Watching::broken) || self.watching.as_ref().is_some_and(|w| w.broken()) }
     /// Why: there is no state, or there is one and only a force or one of its detectors has no value there.
-    fn failure(&self) -> Failure { if self.work.unturned && self.variables.solved() || self.left_range && !self.work.inside && !self.work.mute { Failure::Singular } else { Failure::NoForce } }
+    fn failure(&self) -> Failure {
+        // Keplerian elements that are no numbers still make a state, at which a force can end all
+        let state = self.work.inside && matches!(self.variables, Variables::Keplerian(_));
+        if self.work.unturned && self.variables.solved() && !state || self.left_range && !self.work.inside && !self.work.mute { Failure::Singular } else { Failure::NoForce }
+    }
 }
 
 impl Motion<'_, '_> {
