@@ -170,10 +170,10 @@ public final class PropagatorParity {
 
         /** Calls that failed, and events that handlers heard of. */
         long refused, events;
-        /** Whether a navigation satellite could not be turned by the law of derivatives that belongs to its elements. */
+        /** Whether a satellite could not be turned by the law of derivatives, which Orekit asks for new elements of a navigation satellite and for matrices by formula. */
         boolean unseen(RuntimeException e) {
-            return kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
-                && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
+            List<StackTraceElement> all = Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).toList();
+            return !kind.integrates() && all.stream().anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes.")) && all.stream().anyMatch(x -> Set.of("buildOrbitalElements", "buildFieldStateFromFieldOrbit").contains(x.getMethodName()));
         }
 
         void attempt(int number, Runnable run) {
@@ -189,7 +189,7 @@ public final class PropagatorParity {
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // nor does the port look for the attitude where a detector is evaluated that does not need it
                 unneeded |= kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
-                // a navigation satellite gets its new elements, and its matrices, with a law of derivatives, whose attitude nobody sees
+                // nor for the attitude by a law of derivatives, which nobody sees
                 boolean law = unseen(e);
                 unneeded |= law;
                 // the same for a law that ends inside of a step that is not taken
@@ -250,7 +250,7 @@ public final class PropagatorParity {
             order("initial state", 2, new long[0], () -> {
                 SpacecraftState s;
                 // the port has none where Orekit fails to make one
-                try { s = p.getInitialState(); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { s = null; }
+                try { s = p.getInitialState(); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { s = null; stopped |= unseen(e); }
                 catch (NullPointerException e) { if (!stateless()) throw e; s = null; }
                 if (s == null) log.mark(0); else went(s);
             });
