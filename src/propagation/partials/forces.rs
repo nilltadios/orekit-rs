@@ -18,9 +18,9 @@ use std::array::from_fn;
 /// What to do along with adding up the accelerations: nothing, or adding up their derivatives. The accelerations that
 /// come cheaper together with their derivatives are computed here.
 pub(crate) trait Along {
-    /// Acceleration by a field with coefficients `cs`, at the inertial position `p`; `q` leads to the Earth-fixed frame.
-    fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
-        q.apply_inverse(field.acceleration_with(cs, q.apply(p), work))
+    /// Acceleration by a field with the central attraction `mu` and coefficients `cs`, at the inertial position `p`; `q` leads to the Earth-fixed frame.
+    fn field(&mut self, field: &Gravity, mu: f64, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
+        q.apply_inverse(field.acceleration_by(mu, cs, q.apply(p), work))
     }
     fn drag(&mut self, drag: &Drag, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> Vector3 {
         match s.seen {
@@ -107,15 +107,15 @@ impl<'a, const P: usize> Partials<'a, P> {
         if let Force::Engine(e) = model {
             // Orekit does not ask for the others, for which an engine without thrust gives NaN
             let flow = e.flow_varied(&x);
-            for (k, p) in self.parameters.iter().enumerate() { if matches!(p, Parameter::Own { force: f, .. } if *f == force) { self.flow[k] += flow.d[6 + k]; } }
+            for (k, p) in self.parameters.iter().enumerate() { if e.has(force, *p) { self.flow[k] += flow.d[6 + k]; } }
         }
     }
 }
 
 /// Derivatives of the acceleration by one less common force with respect to position and velocity, a row for each component, and then with respect
 /// to each parameter.
-pub(crate) fn of_force(parameters: &[Parameter], number: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) -> ([[f64; 6]; 3], [[f64; 3]; 16]) {
-    let mut partials: Partials = Partials::new(parameters, false);
+pub(crate) fn of_force(parameters: &[Parameter], number: usize, force: &Force, s: &Satellite, attitude: &Attitude, ground: &Ground, seasons: &mut Seasons) -> ([[f64; 6]; 3], [[f64; 3]; super::MOST_PARAMETERS]) {
+    let mut partials = Partials::<{ super::MOST_PARAMETERS }>::new(parameters, false);
     partials.more(number, force, s, attitude, ground, seasons);
     (partials.factor, partials.columns)
 }
@@ -124,15 +124,15 @@ impl<const P: usize> Along for Partials<'_, P> {
     fn add_partials(&mut self, parameter: Parameter, a: impl FnOnce() -> Triple<Gradient<7>>) { self.add::<6, 7>(a(), parameter); }
     fn add_epoch(&mut self, d: impl FnOnce() -> [f64; 3]) { for (sum, d) in self.epoch.iter_mut().zip(d()) { *sum += d; } }
 
-    fn field(&mut self, field: &Gravity, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
-        let (a, jacobian) = field.acceleration_and_jacobian(cs, q.apply(p), work, &mut self.work);
+    fn field(&mut self, field: &Gravity, mu: f64, cs: &[[f64; 2]], q: Rotation, p: Vector3, work: &mut GravityWork) -> Vector3 {
+        let (a, jacobian) = field.acceleration_and_jacobian(mu, cs, q.apply(p), work, &mut self.work);
         let a = q.apply_inverse(a);
         let r = q.matrix();
         let half: [[f64; 3]; 3] = from_fn(|i| from_fn(|j| r[0][i] * jacobian[0][j] + r[1][i] * jacobian[1][j] + r[2][i] * jacobian[2][j]));
         for (row, half) in self.factor.iter_mut().zip(&half) {
             for j in 0..3 { row[j] += half[0] * r[0][j] + half[1] * r[1][j] + half[2] * r[2][j]; }
         }
-        self.add_column(Parameter::CentralAttraction, || [a.x / field.mu, a.y / field.mu, a.z / field.mu]);
+        self.add_column(Parameter::CentralAttraction, || [a.x / mu, a.y / mu, a.z / mu]);
         a
     }
 
@@ -155,12 +155,12 @@ impl<const P: usize> Along for Partials<'_, P> {
                 (rho, rho.v, air::wind_through(&back, p, v))
             }
         };
-        let coefficient = Gradient::variable(6, drag.coefficient);
+        let coefficient = Gradient::variable(6, drag.coefficient) * drag.factor;
         let k = relative.norm() * (rho * coefficient * (drag.area / 2.0)) / Gradient::constant(mass);
         self.add::<6, 7>(relative.scale(k), Parameter::DragCoefficient);
         self.add_column(Parameter::DragFactor, || {
             let relative = Triple(relative.0.map(|c| Gradient::<1>::constant(c.v)));
-            let k = relative.norm() * (Gradient::constant(rho.v) * (Gradient::variable(0, 1.0) * drag.coefficient) * (drag.area / 2.0)) / Gradient::constant(mass);
+            let k = relative.norm() * (Gradient::constant(rho.v) * (Gradient::variable(0, drag.factor) * drag.coefficient) * (drag.area / 2.0)) / Gradient::constant(mass);
             relative.scale(k).0.map(|a| a.d[0])
         });
         self.add_column(Parameter::Mass, || {
@@ -212,27 +212,29 @@ impl<const P: usize> Along for Partials<'_, P> {
         let part = |v: f64, of: fn(Vector3) -> f64| Gradient { v, d: from_fn(|i| if i < 3 { of(axes[i]) } else { 0.0 }) };
         let fixed = Triple([part(fixed.x, |v| v.x), part(fixed.y, |v| v.y), part(fixed.z, |v| v.z)]);
         let flux = Sunlight::flux(from_sun, &light.angles_of(fixed, q.apply(sun).into()));
-        self.add::<3, 4>(flux.scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.area)), Parameter::ReflectionCoefficient);
+        self.add::<3, 4>(flux.scale(Gradient::variable(3, light.reflection) * (1.0 / mass * light.factor * light.area)), Parameter::ReflectionCoefficient);
         self.add_column(Parameter::LightFactor, || {
-            let factor = Gradient::<1>::variable(0, 1.0) * (1.0 / mass) * light.area * light.reflection;
+            let factor = Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * light.area * light.reflection;
             flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
         });
         self.add_column(Parameter::Mass, || {
-            let factor = Gradient::<1>::variable(0, mass).inverse() * light.area * light.reflection;
+            let factor = Gradient::<1>::variable(0, mass).inverse() * light.factor * light.area * light.reflection;
             flux.0.map(|f| (Gradient::constant(f.v) * factor).d[0])
         });
     }
 
     fn thrust(&mut self, i: usize, burn: &Burn, s: &Satellite, to_earth: Rotation) {
         let Some(law) = &burn.attitude else { return };
+        let [thrust, flow] = burn.parameters(i);
+        if let Some(k) = self.parameters.iter().position(|&p| p == flow) { self.flow[k] += 1.0; }
         self.inside |= s.seen.is_some_and(|seen| seen.over_pole(law, s.p));
         let mass = s.mass;
         let vector = Triple::from(burn.unit).scale(Gradient::<7>::variable(6, burn.nominal));
         let norm = vector.norm();
         let rotation = pointing::turning(law, s, to_earth, self.whole && burn.own);
-        if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), Parameter::Thrust(i)); }
+        if norm.v == 0.0 { return self.add::<6, 7>(vector.scale(Gradient::constant(1.0 / mass)).rotate_back(rotation), thrust); }
         let direction = vector.normalize().rotate_back(rotation);
-        self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), Parameter::Thrust(i));
+        self.add::<6, 7>(direction.scale(norm / Gradient::constant(mass)), thrust);
         self.add_column(Parameter::Mass, || {
             let k = Gradient::constant(norm.v) / Gradient::<1>::variable(0, mass);
             direction.0.map(|c| (Gradient::constant(c.v) * k).d[0])
@@ -244,7 +246,6 @@ impl<const P: usize> Along for Partials<'_, P> {
             0 | 1 => self.add_varied::<7>(i, force, s, attitude, ground, seasons),
             2..=4 => self.add_varied::<10>(i, force, s, attitude, ground, seasons),
             5..=16 => self.add_varied::<22>(i, force, s, attitude, ground, seasons),
-            // so many only with matrices that have a way of their own
             _ => self.add_varied::<{ 6 + super::whole::MOST }>(i, force, s, attitude, ground, seasons),
         }
     }

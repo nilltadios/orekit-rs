@@ -2,6 +2,7 @@
 //! below, 2 towards the Earth's centre, 3 and up for the local axes of `AXES`. A rotation is the constant
 //! attitude, or what follows the local axes. Axes that do not turn have 64 more. A manoeuvre with -1 follows the laws of `ffi::guidance`.
 use super::events::Watched;
+use super::frames::text;
 use super::partials::Derivatives;
 use super::{propagate_batch, Context, Job, Settings};
 use super::tree::Place;
@@ -36,7 +37,7 @@ pub struct Maneuver {
     satellite: usize,
     /// Start of a burn and its duration (s), or when an impulse occurs. Instead of the duration, an impulse of kind 4 has the number of its detector.
     date: Epoch, duration: f64,
-    /// Direction of thrust, or change of velocity (m/s), in the satellite frame.
+    /// Direction of thrust in the satellite frame, for burns.
     vector: Vector3,
     /// In N, for burns.
     thrust: f64,
@@ -54,6 +55,10 @@ pub struct Maneuver {
     cost: i32,
     /// Not 0 if a burn or an impulse takes the attitude of the satellite itself, which has to be the same law.
     own: i32,
+    /// What an impulse is to do.
+    aim: super::aims::Row,
+    /// The name of a burn, or null.
+    name: *const u8, length: usize,
 }
 
 /// The same as `orekit_rs_propagate`, with `count` manoeuvres. Returns -2 if one of them is not understood.
@@ -77,7 +82,7 @@ pub(super) unsafe fn propagate_maneuvers(ctx: &Context, set: &Settings, n: usize
 /// The manoeuvres of each of `n` satellites, or nothing if there are none at all; `None` if one is not understood.
 pub(super) fn collect<'a>(ctx: &'a Context, set: &Settings, n: usize, maneuvers: &[Maneuver]) -> Option<Vec<Maneuvers<'a>>> {
     if maneuvers.is_empty() { return Some(Vec::new()); }
-    let mut all = vec![Maneuvers { burns: Vec::new(), impulses: Vec::new(), earth: &ctx.earth }; n];
+    let mut all = vec![Maneuvers { burns: Vec::new(), names: Vec::new(), impulses: Vec::new(), earth: &ctx.earth }; n];
     let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
     for m in maneuvers { add(&mut all, m, ellipsoid)?; }
     Some(all)
@@ -91,6 +96,7 @@ fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> 
         increasing: match m.crossing { 0 => None, 1 => Some(true), 2 => Some(false), _ => return None } };
     let trigger = match m.kind {
         0 => {
+            satellite.names.push((!m.name.is_null()).then(|| unsafe { text(m.name, m.length) }.into_owned()));
             satellite.burns.push(Burn::new(m.date, m.duration, m.thrust, m.isp, m.vector, cost, attitude).in_own_attitude(m.own != 0));
             return Some(());
         }
@@ -100,7 +106,7 @@ fn add(all: &mut [Maneuvers], m: &Maneuver, ellipsoid: Ellipsoid) -> Option<()> 
         4 => Trigger::Detector(m.duration as usize),
         _ => return None,
     };
-    satellite.impulses.push(Impulse { trigger, delta_v: m.vector, isp: m.isp, cost, attitude, own: m.own != 0 });
+    satellite.impulses.push(Impulse { trigger, aim: super::aims::aim(&m.aim)?, isp: m.isp, cost, attitude, own: m.own != 0 });
     Some(())
 }
 

@@ -80,6 +80,8 @@ pub struct Outcome<const N: usize> {
     /// Number of calls to `slope`.
     pub calls: u32,
     pub events: Vec<Occurrence>,
+    /// Those events that changed the motion or made the integration start anew, with the state before.
+    pub changes: Vec<(Occurrence, [f64; N])>,
 }
 
 /// An accepted step.
@@ -324,7 +326,8 @@ struct Next<const N: usize> { t: f64, y: [f64; N], slope: [f64; N], until: f64, 
 
 /// Looks for events in a step. `started` tells whether that was done in a step before.
 #[inline(always)]
-fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, events: &mut [EventState<f64>], started: bool, occurred: &mut Vec<Occurrence>) -> Result<Next<N>, Failure> {
+fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, events: &mut [EventState<f64>], started: bool, occurred: &mut Vec<Occurrence>,
+    changes: &mut Vec<(Occurrence, [f64; N])>) -> Result<Next<N>, Failure> {
     let mut next = Next { t: step.t1, y: step.y1, slope: step.k[12], until: step.t1, stop: false, restarted: false };
     let lost = |Lost(t): Lost<f64>| Failure::Event(t);
     if !started {
@@ -339,6 +342,7 @@ fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, ev
         (next.t, next.y, next.until, next.stop, next.restarted) = (te, ye, te, action == Action::Stop, action != Action::Stop);
         if next.stop { next.slope = step.rates(te); }
         if let Some(event) = occurred.last().filter(|_| next.restarted) {
+            changes.push((*event, ye));
             problem.meets(|| step.rates(te));
             (next.t, next.y) = problem.restart(event, &ye);
             next.slope = problem.slope(next.t, &next.y);
@@ -355,7 +359,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
         while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
-        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new() });
+        return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new(), changes: Vec::new() });
     }
     let forward = end > 0.0;
     let past_end = |t: f64| if forward { t >= end } else { t <= end };
@@ -373,7 +377,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, ORDER, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
     if next.is_nan() { return Err(Failure::NotANumber(0.0)); }
-    let mut started = false;
+    let (mut started, mut changes) = (false, Vec::new());
     let (always, shows_end) = (problem.every_point() || step.whole, problem.shows_end());
     loop {
         // try steps until the error is acceptable
@@ -406,7 +410,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         step.t1 = step.t0 + step.h;
         if !every_point { step.end_slope(&mut problem); }
 
-        let Next { t, y, slope, until, stop, restarted } = settle(&mut step, &mut problem, &mut events, started, &mut occurred)?;
+        let Next { t, y, slope, until, stop, restarted } = settle(&mut step, &mut problem, &mut events, started, &mut occurred, &mut changes)?;
         started = true;
         problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
@@ -415,7 +419,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
-        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred }); }
+        if stop || reached { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred, changes }); }
         let scaled = step.h * growth(error);
         next = if past_end(t + scaled) && scaled.abs() < steps.min { scaled } else { limit(scaled)? };
         if past_end(t + next) { next = end - t; }
@@ -444,7 +448,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: length.copysign(end), k: [[0.0; N]; 16], dense: true, whole: false, classical: true };
     if past(step.h) { step.h = end; }
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
-    let (mut occurred, mut started) = (Vec::new(), false);
+    let (mut occurred, mut changes, mut started) = (Vec::new(), Vec::new(), false);
     step.k[0] = problem.slope(0.0, y0);
     loop {
         let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
@@ -452,10 +456,10 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
         (step.t1, step.y1) = (step.t0 + step.h, y1);
         if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
         step.k[12] = problem.slope(step.t1, &y1);
-        let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, &mut events, started, &mut occurred)?;
+        let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, &mut events, started, &mut occurred, &mut changes)?;
         started = true;
         problem.accepted(&mut step);
-        if stop || !restarted && (t - end).abs() < ulp { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred }); }
+        if stop || !restarted && (t - end).abs() < ulp { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred, changes }); }
         (step.t0, step.y0, step.k[0]) = (t, y, slope);
         if past(step.t0 + step.h) { step.h = end - step.t0; }
     }

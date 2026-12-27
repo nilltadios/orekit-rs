@@ -23,7 +23,7 @@ public final class RustControl {
     private static final MethodHandle PATHS = Native.bind("orekit_rs_control_paths", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle SHOOT = Native.bind("orekit_rs_control_shoot", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle CORRECT = Native.bind("orekit_rs_lambert_correct", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS,
-        JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, ADDRESS));
+        ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final int SETTINGS = 112, JOB = 256, HOW = 120, SHOT = 232, ROW = 18;
 
     private RustControl() { }
@@ -86,8 +86,33 @@ public final class RustControl {
     /** @param failed the integration failed or the equations have no solution */
     public record Shot(boolean failed, boolean converged, int iterations, double[] start, double[] end) { }
 
-    /** Null velocities if the corrections do not lead to the wanted place. */
-    public record Corrected(boolean failed, Vector3D initial, Vector3D terminal, int iterations) { }
+    /**
+     * Null velocities if the corrections do not lead to the wanted place, or an event stops the motion before.
+     * @param failed where Orekit throws an exception; there are no iterations then
+     */
+    public record Corrected(boolean failed, Vector3D initial, Vector3D terminal, int iterations) {
+        static final long SIZE = 64;
+        static final Corrected FAILED = new Corrected(true, null, null, 0);
+        static List<Corrected> read(MemorySegment rows) {
+            return rows.elements(MemoryLayout.sequenceLayout(8, JAVA_DOUBLE)).map(s -> {
+                double[] r = s.toArray(JAVA_DOUBLE);
+                return r[7] == 2 ? FAILED : r[7] == 1 ? new Corrected(false, null, null, (int) r[6]) : new Corrected(false, new Vector3D(r[0], r[1], r[2]), new Vector3D(r[3], r[4], r[5]), (int) r[6]);
+            }).toList();
+        }
+    }
+
+    /** How to correct. @param tolerance largest miss in each coordinate (m) @param singular smallest element to divide by, Orekit's threshold of the matrix solver */
+    public record Correcting(double tolerance, double singular, int maxIterations) {
+        /** What Orekit does unless it is told otherwise. */
+        public static final Correcting DEFAULT = new Correcting(1e-4, org.hipparchus.util.Precision.EPSILON, 10);
+        MemorySegment write(SegmentAllocator arena) {
+            MemorySegment s = arena.allocate(24, 8);
+            s.set(JAVA_DOUBLE, 0, tolerance);
+            s.set(JAVA_DOUBLE, 8, singular);
+            s.set(JAVA_INT, 16, maxIterations);
+            return s;
+        }
+    }
 
     public enum Force { KEPLER, SINGLE, THIRD, J2, INERTIAL }
 
@@ -252,23 +277,34 @@ public final class RustControl {
     }
 
     /**
-     * Corrects the velocities at the start of the jobs so that they lead to the wanted positions at their ends.
+     * Corrects the velocities at the start of the jobs so that they lead to the wanted positions at their ends, with {@code LambertDifferentialCorrector}.
      * @param set its variables are integrated; the states of the jobs are Cartesian anyway
-     * @param positionTolerance for each coordinate (m)
      */
-    public static List<Corrected> correct(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<Vector3D> targets, double positionTolerance, double singular, int maxIterations) {
+    public static List<Corrected> correct(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<Vector3D> targets, Correcting how) {
+        return correct(c, set, jobs, List.of(), null, List.of(), targets, how);
+    }
+
+    /**
+     * The same with manoeuvres on the way, while all detectors watch each satellite. One that they stop has no solution.
+     * @param maneuvers those of each job, or an empty list
+     * @param scene where the detectors look; null for none
+     */
+    public static List<Corrected> correct(RustContext c, RustPropagation.Settings set, List<RustPropagation.Job> jobs, List<List<RustManeuvers.Maneuver>> maneuvers, RustEvents.Scene scene,
+            List<RustEvents.Detector> detectors, List<Vector3D> targets, Correcting how) {
         int n = jobs.size();
+        if (targets.size() != n || !maneuvers.isEmpty() && maneuvers.size() != n) throw new IllegalArgumentException("lists of different length");
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment wanted = arena.allocate(24L * n, 8), rows = arena.allocate(56L * n, 8);
+            MemorySegment wanted = arena.allocate(24L * n, 8), rows = arena.allocate(Corrected.SIZE * n, 8), plan = RustManeuvers.write(arena, maneuvers), manner = how.write(arena),
+                watcher = scene == null ? MemorySegment.NULL : RustEvents.watcher(arena, scene, detectors);
             for (int i = 0; i < n; i++) MemorySegment.copy(targets.get(i).toArray(), 0, wanted, JAVA_DOUBLE, 24L * i, 3);
-            RustPropagation.run(set, jobs, List.of(), (s, count, all, m, epochs, out, calls) ->
-                -(int) CORRECT.invokeExact(c.handle, s, count, all, wanted, positionTolerance, singular, maxIterations, rows));
-            List<Corrected> all = new ArrayList<>();
-            for (int i = 0; i < n; i++) {
-                double[] r = rows.asSlice(56L * i, 56).toArray(JAVA_DOUBLE);
-                all.add(Double.isNaN(r[0]) ? new Corrected(r[6] == 2, null, null, maxIterations) : new Corrected(false, new Vector3D(r[0], r[1], r[2]), new Vector3D(r[3], r[4], r[5]), (int) r[6]));
-            }
-            return all;
+            int[] status = new int[1];
+            RustPropagation.run(set, jobs, List.of(), (s, count, all, m, epochs, out, calls) -> {
+                status[0] = (int) CORRECT.invokeExact(c.handle, s, count, all, wanted, manner, plan.byteSize() / RustManeuvers.SIZE, plan, watcher, rows);
+                return 0;
+            });
+            if (status[0] != 0) throw new IllegalArgumentException(switch (status[0]) { case 2 -> "unknown manoeuvre"; case 3 -> "these detectors cannot be used here"; case 4 -> "unknown force, or no ephemeris for it";
+                case 5 -> RustPropagation.NO_DERIVATIVES; default -> "unknown variables"; });
+            return Corrected.read(rows);
         }
     }
 

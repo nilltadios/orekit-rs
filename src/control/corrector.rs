@@ -1,9 +1,14 @@
-//! Correction of a Lambert transfer for forces that differ from those of two-body motion.
+//! Correction of a Lambert transfer for motion that differs from that of two bodies: with any forces, burns and impulses on the way, without a central body, or on an analytical model.
 use super::shooting::Lu;
+use crate::analytical::flight::{Flight, State as Place, Theory};
+use crate::analytical::Rejected;
+use crate::events::{fly, Scene, Watch, Watching};
 use crate::math::matrix::{inverse, multiply, Matrix6, IDENTITY};
 use crate::math::Vector3;
-use crate::propagation::{propagate_with_partials, Failure, Forces, Steps, Variables};
+use crate::orbits::Orbit;
+use crate::propagation::{propagate_free_watching_with_partials, propagate_watching_with_partials, Failure, Forces, Free, State, Steps, Variables};
 use crate::time::Epoch;
+use crate::tle::ResonanceCursor;
 
 /// Two positions to join in a fixed time, and how to look for the velocity at the first one.
 pub struct Correction {
@@ -17,34 +22,161 @@ pub struct Correction {
     pub singular: f64,
 }
 
-/// Velocities at both ends, after a number of corrections.
+/// Velocities at both ends, after a number of corrections; none if these do not lead to the second position, or an event stops the motion before.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Corrected { pub velocities: [Vector3; 2], pub iterations: u32 }
+pub struct Corrected { pub velocities: Option<[Vector3; 2]>, pub iterations: u32 }
+
+/// Why a satellite on an analytical model cannot be corrected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Lost {
+    /// The model has no elements for a state, or no derivatives.
+    Refused(Rejected),
+    /// The propagation fails at this date.
+    At(Epoch),
+    Singular,
+}
+
+/// A motion from the first position.
+trait Way {
+    type Lost;
+    const SINGULAR: Self::Lost;
+    /// Position and velocity at the second date; `None` if the motion ends before.
+    fn arrive(&mut self, velocity: Vector3) -> Result<Option<[Vector3; 2]>, Self::Lost>;
+    /// Derivatives of the state where the motion has ended by the one at the start, in Cartesian coordinates.
+    fn matrix(&self) -> Result<Matrix6, Self::Lost>;
+    /// Takes a new velocity at the start.
+    fn turn(&mut self, _velocity: Vector3) -> Result<(), Self::Lost> { Ok(()) }
+}
+
+struct Forced<'c, 'w, 'a> { correction: &'c Correction, forces: &'a Forces<'a>, variables: Variables, steps: &'c Steps<7>, watching: Option<&'w mut Watching<'a>>, end: State, matrix: Matrix6, jacobian: Matrix6 }
+
+/// Orekit inverts what leads from the elements to Cartesian coordinates.
+fn inverted(jacobian: Option<Matrix6>) -> Result<Matrix6, Failure> { jacobian.and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular) }
+
+impl Way for Forced<'_, '_, '_> {
+    type Lost = Failure;
+    const SINGULAR: Failure = Failure::Singular;
+
+    fn arrive(&mut self, velocity: Vector3) -> Result<Option<[Vector3; 2]>, Failure> {
+        let (forces, variables, [start, end]) = (self.forces, self.variables, self.correction.dates);
+        let y = variables.from_cartesian(&self.correction.state(velocity), forces.mu).ok_or(Failure::Singular)?;
+        let first = if variables == Variables::Cartesian { IDENTITY } else {
+            self.jacobian = variables.jacobian_from_cartesian(self.correction.positions[0], velocity, forces.mu).ok_or(Failure::Singular)?;
+            inverted(Some(self.jacobian))?
+        };
+        if start == end {
+            // where nothing has to be propagated Orekit gives back the state as it is, not in the variables of the propagation
+            self.matrix = first;
+            return Ok(Some([self.correction.positions[0], velocity]));
+        }
+        let last = |y: &State, t: crate::propagation::Tangent| (self.end, self.matrix) = (*y, t.matrix());
+        let outcome = propagate_watching_with_partials(forces, variables, start, &y, &first, &[], end, self.steps, &[], |_, _, _| {}, last, self.watching.as_deref_mut())?;
+        if outcome.t != end.since(start) { return Ok(None); }
+        variables.to_cartesian(&self.end, forces.mu).map(|y| Some(motion(&y))).ok_or(Failure::Singular)
+    }
+
+    fn matrix(&self) -> Result<Matrix6, Failure> {
+        if self.variables == Variables::Cartesian { return Ok(self.matrix); }
+        let [start, end] = self.correction.dates;
+        let last = if start == end { IDENTITY } else { inverted(self.variables.jacobian(&self.end, self.forces.mu))? };
+        Ok(multiply(&multiply(&last, &self.matrix), &self.jacobian))
+    }
+}
+
+struct Unbound<'c, 'w, 'a> { correction: &'c Correction, free: &'a Free<'a>, steps: &'c Steps<7>, watching: Option<&'w mut Watching<'a>>, matrix: Matrix6 }
+
+impl Way for Unbound<'_, '_, '_> {
+    type Lost = Failure;
+    const SINGULAR: Failure = Failure::Singular;
+
+    fn arrive(&mut self, velocity: Vector3) -> Result<Option<[Vector3; 2]>, Failure> {
+        let [start, end] = self.correction.dates;
+        let mut there = [Vector3::ZERO; 2];
+        let outcome = propagate_free_watching_with_partials(self.free, start, &self.correction.state(velocity), &[], end, self.steps, &[], |_, _, _| {},
+            |y, t| (there, self.matrix) = (motion(y), t.matrix()), self.watching.as_deref_mut())?;
+        Ok((outcome.t == end.since(start)).then_some(there))
+    }
+
+    fn matrix(&self) -> Result<Matrix6, Failure> { Ok(self.matrix) }
+}
+
+struct Modelled<'c, 'a> { correction: &'c Correction, flight: &'c mut Flight, mu: f64, scene: &'c Scene<'a>, rough: Option<&'c Scene<'a>>, watches: &'c [Watch], matrix: Matrix6 }
+
+impl Modelled<'_, '_> {
+    /// Orekit goes on correcting where it finds no elements for a navigation satellite, with states that are not numbers. With events it would look for these for ever, which fails here.
+    fn nowhere(&self) -> bool { self.watches.is_empty() && self.without_elements() }
+    fn without_elements(&self) -> bool { matches!(self.flight.theory(), Theory::Navigation(satellite, _) if satellite.message.elements[0].is_nan()) }
+}
+
+impl Way for Modelled<'_, '_> {
+    type Lost = Lost;
+    const SINGULAR: Lost = Lost::Singular;
+
+    fn arrive(&mut self, _: Vector3) -> Result<Option<[Vector3; 2]>, Lost> {
+        if self.nowhere() {
+            self.matrix = [[f64::NAN; 6]; 6];
+            return Ok(Some([Vector3::new(f64::NAN, f64::NAN, f64::NAN); 2]));
+        }
+        let (start, target) = (self.flight.start, self.correction.dates[1]);
+        let end = fly(self.flight, self.scene, self.rough, self.watches, None, target, 0).map_err(Lost::At)?.end;
+        // Orekit needs the derivatives at the end wherever that is
+        let mut rows = [Default::default(); 2];
+        self.flight.matrices(self.scene.earth, &[start, end.date], &mut rows).map_err(Lost::Refused)?;
+        self.matrix = rows[1];
+        // which Orekit computes from the elements of a navigation satellite
+        Ok((end.date == target).then(|| [end.orbit.position_alone(), end.orbit.velocity]))
+    }
+
+    fn matrix(&self) -> Result<Matrix6, Lost> { Ok(self.matrix) }
+
+    fn turn(&mut self, velocity: Vector3) -> Result<(), Lost> {
+        if self.nowhere() { return Ok(()); }
+        let ([date, _], [position, _]) = (self.correction.dates, self.correction.positions);
+        let orbit = Orbit::from_motion(Variables::Cartesian, position, velocity, Vector3::ZERO, self.mu).ok_or(Lost::Singular)?;
+        self.flight.reset_initial(&Place { date, orbit, mass: self.correction.mass }, Some(self.scene.earth)).map_err(Lost::Refused)
+    }
+}
+
+fn motion(&[x, y, z, vx, vy, vz, _]: &State) -> [Vector3; 2] { [Vector3::new(x, y, z), Vector3::new(vx, vy, vz)] }
 
 impl Correction {
-    /// Starts with a guess of the velocity. `None` if the iterations do not lead to the second position.
-    pub fn solve(&self, forces: &Forces, variables: Variables, mut velocity: Vector3, steps: &Steps<7>) -> Result<Option<Corrected>, Failure> {
-        let ([start, end], [p, target]) = (self.dates, self.positions);
+    /// Starts with a guess of the velocity. Detectors that are `watching` may stop the motion, and then there is no solution; they also tell when impulses are due that depend on them.
+    pub fn solve<'a>(&self, forces: &'a Forces<'a>, variables: Variables, velocity: Vector3, steps: &Steps<7>, watching: Option<&mut Watching<'a>>) -> Result<Corrected, Failure> {
+        self.search(Forced { correction: self, forces, variables, steps, watching, end: [f64::NAN; 7], matrix: IDENTITY, jacobian: IDENTITY }, velocity)
+    }
+
+    /// The same without a central body, in the frame of the motion.
+    pub fn solve_free<'a>(&self, free: &'a Free<'a>, velocity: Vector3, steps: &Steps<7>, watching: Option<&mut Watching<'a>>) -> Result<Corrected, Failure> {
+        self.search(Unbound { correction: self, free, steps, watching, matrix: IDENTITY }, velocity)
+    }
+
+    /// The same for a satellite on an analytical model, in the frame of its states and about a body with the attraction `mu`. It stays on the last orbit that was tried.
+    ///
+    /// As in Orekit, the derivatives ignore impulses on the way (finding F267), which can need more corrections; the state of two-line elements never changes (F265); and a navigation
+    /// satellite starts at the reference date of its message instead of the first date (F266).
+    pub fn solve_flight(&self, flight: &mut Flight, mu: f64, scene: &Scene, rough: Option<&Scene>, watches: &[Watch], velocity: Vector3) -> Result<Corrected, Lost> {
+        let mut way = Modelled { correction: self, flight, mu, scene, rough, watches, matrix: IDENTITY };
+        way.turn(velocity)?;
+        let velocity = if way.without_elements() { velocity } else if let Theory::Navigation(..) = way.flight.theory() {
+            let start = way.flight.start;
+            way.flight.at(start, &mut ResonanceCursor::default(), &|frame| frame.from_earth(scene.earth, start)).ok_or(Lost::At(start))?.orbit.velocity
+        } else { velocity };
+        self.search(way, velocity)
+    }
+
+    fn state(&self, v: Vector3) -> State { let p = self.positions[0]; [p.x, p.y, p.z, v.x, v.y, v.z, self.mass] }
+
+    fn search<W: Way>(&self, mut way: W, mut velocity: Vector3) -> Result<Corrected, W::Lost> {
         for iterations in 0..self.max_iterations {
-            let state = [p.x, p.y, p.z, velocity.x, velocity.y, velocity.z, self.mass];
-            let y = variables.from_cartesian(&state, forces.mu).ok_or(Failure::Singular)?;
-            let elements = |jacobian: Option<Matrix6>| jacobian.and_then(|j| inverse(&j, f64::MIN_POSITIVE)).ok_or(Failure::Singular);
-            let cartesian = variables == Variables::Cartesian;
-            let jacobian = if cartesian { IDENTITY } else { variables.jacobian_from_cartesian(p, velocity, forces.mu).ok_or(Failure::Singular)? };
-            let first = if cartesian { IDENTITY } else { elements(Some(jacobian))? };
-            let mut last = None;
-            propagate_with_partials(forces, variables, start, &y, &first, &[], end, steps, &[], |_, _, _| {}, |y, t| last = Some((*y, t.matrix())))?;
-            let (y, matrix) = last.ok_or(Failure::Singular)?;
-            let [x, y1, z, vx, vy, vz, _] = variables.to_cartesian(&y, forces.mu).ok_or(Failure::Singular)?;
-            let miss = Vector3::new(x, y1, z) - target;
-            if [miss.x, miss.y, miss.z].iter().all(|c| c.abs() <= self.tolerance) {
-                return Ok(Some(Corrected { velocities: [velocity, Vector3::new(vx, vy, vz)], iterations }));
-            }
-            let matrix = if cartesian { matrix } else { multiply(&multiply(&elements(variables.jacobian(&y, forces.mu))?, &matrix), &jacobian) };
+            let Some([position, end]) = way.arrive(velocity)? else { return Ok(Corrected { velocities: None, iterations }) };
+            let miss = position - self.positions[1];
+            if [miss.x, miss.y, miss.z].iter().all(|c| c.abs() <= self.tolerance) { return Ok(Corrected { velocities: Some([velocity, end]), iterations }); }
+            let matrix = way.matrix()?;
             let block = [0, 1, 2].map(|i| [matrix[i][3], matrix[i][4], matrix[i][5]]);
-            let [[x], [y], [z]] = Lu::new(block, self.singular).ok_or(Failure::Singular)?.solve([[-miss.x], [-miss.y], [-miss.z]]);
+            let [[x], [y], [z]] = Lu::new(block, self.singular).ok_or(W::SINGULAR)?.solve([[-miss.x], [-miss.y], [-miss.z]]);
             velocity = Vector3::new(x, y, z) + velocity;
+            way.turn(velocity)?;
         }
-        Ok(None)
+        Ok(Corrected { velocities: None, iterations: self.max_iterations })
     }
 }

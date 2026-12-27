@@ -98,7 +98,7 @@ impl<'c> Lookout<'c> {
                 let mass = match effect {
                     Effect::Restart => return Some((s.path, s.mass)),
                     Effect::Add { position, velocity, mass } => { (new.position, new.velocity) = (new.position + *position, new.velocity + *velocity); s.mass + mass }
-                    Effect::Impulse { attitude, .. } => { let (kick, mass) = effect.kick(view.turned_by(*attitude, || Some(view.at))?, s.mass, self.forward)?; new.velocity = new.velocity + kick; mass }
+                    Effect::Impulse { attitude, .. } => { let (kick, mass) = effect.kick(view.turned_by(*attitude, || Some(view.at))?, view, None, s.mass, self.forward)?; new.velocity = new.velocity + kick; mass }
                 };
                 Some((Path::Free(new), mass))
             }

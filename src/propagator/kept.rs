@@ -129,7 +129,7 @@ mod tests {
     use crate::stored::Flight;
     use crate::time::Utc;
 
-    /// As in Orekit (F396), whose `IntegratedEphemeris` then gives the state at its end for all dates up to 1 s after it.
+    /// As in Orekit (F183), whose `IntegratedEphemeris` then gives the state at its end for all dates up to 1 s after it.
     #[test]
     fn after_a_last_step_without_length_comes_only_its_end() {
         let utc = Utc::parse_tai_utc_dat(" 1972 JAN  1 =JD 2441317.5  TAI-UTC=  10.0       S + (MJD - 41317.) X 0.0      S\n").unwrap();
@@ -142,8 +142,8 @@ mod tests {
         let steps = Steps { min: 1e-3, max: 300.0, absolute: [1e-4, 1e-4, 1e-4, 1e-7, 1e-7, 1e-7, 1.0], relative: [1e-12; 7] };
         let (start, end) = (Epoch::J2000, Epoch::J2000.shifted(1000.0));
         for (before, held) in [(1e-13, true), (1.0, false)] {
-            let impulses = vec![Impulse { trigger: Trigger::Date(end.shifted(-before)), delta_v: Vector3::new(0.0, 1.0, 0.0), isp: 300.0, cost: Cost::Norm, attitude: Some(crate::attitude::Attitude::Fixed(Rotation::IDENTITY)), own: false }];
-            let maneuvers = Maneuvers { burns: Vec::new(), impulses, earth: &earth };
+            let impulses = vec![Impulse { trigger: Trigger::Date(end.shifted(-before)), aim: Vector3::new(0.0, 1.0, 0.0).into(), isp: 300.0, cost: Cost::Norm, attitude: Some(crate::attitude::Attitude::Fixed(Rotation::IDENTITY)), own: false }];
+            let maneuvers = Maneuvers { names: Vec::new(), burns: Vec::new(), impulses, earth: &earth };
             let forces = Forces { mu: orbit.mu, maneuvers: Some(&maneuvers), ..Forces::default() };
             let flight = Flight::new(&forces, Variables::Cartesian, start, &[p.x, p.y, p.z, v.x, v.y, v.z, 500.0], end, &steps).unwrap();
             let stored = Analytical::stored(world, Tree::GCRF, Arc::new(flight), Some(Law::Fixed(Rotation::IDENTITY))).unwrap();

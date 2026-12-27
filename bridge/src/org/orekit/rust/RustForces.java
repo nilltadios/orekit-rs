@@ -26,6 +26,7 @@ public final class RustForces {
     private static final MethodHandle DERIVATIVES = Native.bind("orekit_rs_force_derivatives", FunctionDescriptor.of(JAVA_LONG,
         ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle PARAMETERS = Native.bind("orekit_rs_force_parameters", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle NAMED = Native.bind("orekit_rs_named_parameters", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle INERTIAL = Native.bind("orekit_rs_inertial_forces", FunctionDescriptor.ofVoid(ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
 
     private static final MethodHandle SMALL = Native.bind("orekit_rs_small_impulse", FunctionDescriptor.of(JAVA_INT,
@@ -167,8 +168,10 @@ public final class RustForces {
             return new Force(RustEvents.code(5, radius, resolution, reference, craft));
         }
         /** ECOM2, with its coefficients in the order of its parameters. For orbit determination, their reference values are 0. */
-        public static Force ecom2(int nD, int nB, double[] c, double radius) {
-            return new Force(RustEvents.code(6, radius, waves(c, 2 * nB + 1, nD), c[2 * (nD + nB) + 2], waves(c, 0, nB)));
+        public static Force ecom2(int nD, int nB, double[] c, double radius) { return ecom2(nD, nB, 0, c, radius); }
+        /** The same if Orekit makes all coefficients with another first value. */
+        public static Force ecom2(int nD, int nB, double value, double[] c, double radius) {
+            return new Force(RustEvents.code(6, radius, value, waves(c, 2 * nB + 1, nD), c[2 * (nD + nB) + 2], waves(c, 0, nB)));
         }
         /** DragForce. */
         public static Force drag(Air air, Hull hull) { return new Force(RustEvents.code(7, air, false, hull)); }
@@ -178,7 +181,14 @@ public final class RustForces {
         public static Force dragAlong(Air air, Hull first, List<Change<Hull>> changes) { return new Force(RustEvents.code(7, air, true, first, changes)); }
         /** Maneuver, with the attitude of the satellite or, unless it is null, another one. */
         public static Force engine(Trigger trigger, Thrust thrust, RustManeuvers.Law attitude) {
-            return new Force(attitude == null ? RustEvents.code(8, trigger, thrust, false) : RustEvents.code(8, trigger, thrust, true, law(attitude)));
+            return engine(trigger, thrust, attitude, null, null);
+        }
+        /** The same with the name of its propulsion model and that of its {@code DateBasedManeuverTriggers}, or null for parameters that only this engine has. */
+        public static Force engine(Trigger trigger, Thrust thrust, RustManeuvers.Law attitude, String name, String dates) {
+            List<Object> all = new ArrayList<>(List.of(8, trigger, thrust, attitude != null));
+            if (attitude != null) all.add(law(attitude));
+            for (String s : Arrays.asList(name, dates)) { all.add(s != null); if (s != null) all.add(s); }
+            return new Force(RustEvents.code(all.toArray()));
         }
         /** ParametricAcceleration, or TimeSpanParametricAcceleration, along a direction in GCRF or in the axes of the satellite. */
         public static Force parametric(Vector3D direction, boolean inertial, Size first, List<Later<Size>> later) { return parametricAlong(direction, inertial, first, Change.after(later)); }
@@ -254,8 +264,76 @@ public final class RustForces {
         public static More of(RustGuidance guidance, List<Force> forces) { return new More(RustEvents.code(-1, guidance.code, forces)); }
         /** The same where all parameters of one name have the same value and selection, as Orekit makes them when it is asked for matrices. */
         public More joined() { return new More(RustEvents.code(-2, this)); }
+        /** With other values of the parameters of all forces than usual. */
+        public More with(Values values) { return new More(RustEvents.code(-3, values, this)); }
         /** Without panels. */
         public static More of(List<Force> forces) { return of(new RustManeuvers.Law(0, Rotation.IDENTITY), forces); }
+    }
+
+    /**
+     * What the parameters of all forces on a satellite are, those of {@link RustPropagation} included.
+     * @param central the central attraction in the gravity field, relativity, solid tides, ocean tides and, a Newtonian attraction that is not that of the first orbit; NaN where it is the usual one
+     * @param bodies the attraction of bodies that is not that of the ephemeris
+     * @param drag the factor for all drag by the sphere of the job, or NaN for 1
+     * @param light the same for the pressure of light
+     * @param joined whether all parameters of one name have the same value, as Orekit makes them when it is asked for matrices, and also with {@code changes}
+     * @param changes selections and values of the joined parameters
+     */
+    public record Values(double[] central, Map<RustEphemeris.Body, Double> bodies, double drag, double light, boolean joined, List<Named> changes) implements RustEvents.Part {
+        public static final int GRAVITY = 0, RELATIVITY = 1, SOLID_TIDES = 2, OCEAN_TIDES = 3, NEWTONIAN = 4;
+        /** The usual ones. */
+        public static Values usual() { return new Values(new double[] {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN}, Map.of(), Double.NaN, Double.NaN, false, List.of()); }
+        public Values join(List<Named> changes) { return new Values(central, bodies, drag, light, true, changes); }
+        @Override public long[] code() { return RustEvents.code(central[0], central[1], central[2], central[3], central[4], bodies.entrySet().stream().map(b -> RustEvents.code(b.getKey(), b.getValue())).toList(), drag, light, joined, changes); }
+    }
+
+    /** Whether matrices have a column for the parameters of a name, and their value, or NaN if that stays. */
+    public record Named(String name, boolean selected, double value) implements RustEvents.Part {
+        @Override public long[] code() { return RustEvents.code(name, selected, value); }
+    }
+
+    /** A parameter and its number. */
+    public record Known(RustPartials.Parameter parameter, long[] driver) { }
+
+    /**
+     * @param all the parameters of all forces in their order
+     * @param columns those that matrices have a column for, in the order of the columns
+     */
+    public record Everything(List<Known> all, List<Known> columns) { }
+
+    /** The parameters of all forces on one satellite, each as in {@link Described}. */
+    public static Everything describe(RustContext c, RustPropagation.Settings set, RustPropagation.Job job, List<RustManeuvers.Maneuver> maneuvers) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment one = arena.allocate(RustPropagation.JOB, 8), burns = RustManeuvers.write(arena, List.of(maneuvers));
+            RustPropagation.write(arena, job, one);
+            long[] all;
+            for (long room = 1 << 12; ; ) {
+                MemorySegment out = arena.allocate(JAVA_LONG, room);
+                long n = (long) NAMED.invokeExact(c.handle, RustPropagation.write(arena, set), one, (long) maneuvers.size(), burns, out, room);
+                if (n < 0) throw new IllegalArgumentException("unknown force or manoeuvre, or no ephemeris or space weather for it");
+                if (n <= room) { all = out.asSlice(0, 8 * n).toArray(JAVA_LONG); break; }
+                room = n;
+            }
+            return everything(all);
+        } catch (RuntimeException e) { throw e; } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
+
+    /** Two lists as Rust gives them. */
+    static Everything everything(long[] all) {
+        int[] at = {0};
+        return new Everything(known(all, at), known(all, at));
+    }
+
+    private static List<Known> known(long[] all, int[] at) {
+        List<Known> list = new ArrayList<>();
+        for (long n = all[at[0]++]; n > 0; n--) {
+            var parameter = new RustPartials.Parameter((int) all[at[0]++]);
+            // the name, six numbers, the selection, two dates, and a third one after a 1
+            int from = at[0], end = from + 1 + ((int) all[from] + 7) / 8 + 11;
+            at[0] = end + 1 + (all[end] == 0 ? 0 : 2);
+            list.add(new Known(parameter, Arrays.copyOfRange(all, from, at[0])));
+        }
+        return list;
     }
 
     private static long[] law(RustManeuvers.Law law) {

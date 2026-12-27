@@ -67,23 +67,30 @@ public final class PropagatorEventParity {
             var inertial = s.frame.isPseudoInertial() ? s.frame : EventParity.gcrf;
             // a change that leaves most satellites on orbits
             double powers = r.nextInt(4) > 0 ? 4.5 : 6;
+            // sizes of impulses that are found from the state, for AimParity.on only
+            Orbit near = null;
+            if (AimParity.on) {
+                // the propagator may not be made yet, or have no state
+                SpacecraftState at = s.p == null ? null : s.p.getInitialState();
+                near = at != null && at.isOrbitDefined() ? at.getOrbit() : EventParity.satellite(new SplittableRandom(1), Motion.KEPLER, null, from).orbit();
+            }
             for (int n = 1 + r.nextInt(4); n > 0; n--) {
                 String kind = r.nextBoolean() ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new EventParity.World(r, seen, others, null, null, null, null, null), all);
                 if (!EventParity.common().contains(kind) || kind.equals("later or earlier") && !EventParity.shifts(seen.motion()) || !EventParity.allowed(seen, kind)) continue;
-                ties.add(ImpulseParity.tied(r, inertial, powers, seen, others, from, to, kind));
+                ties.add(ImpulseParity.tied(r, inertial, powers, seen, others, from, to, kind, near));
                 // two at one date: the same detector with another effect
-                if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date"); ties.add(new Tied(a.kind(), a.asked(), b.effect(), b.how(), b.add(), b.mass(), b.isp(), b.cost(), b.law())); }
+                if (r.nextInt(5) == 0) { Tied a = ties.getLast(), b = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date", near); ties.add(new Tied(a.kind(), a.asked(), b.effect(), b.how(), b.add(), b.mass(), b.isp(), b.cost(), b.law(), b.size())); }
                 // exactly at the start or at the end
                 if (r.nextInt(8) == 0) {
-                    Tied a = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date");
+                    Tied a = ImpulseParity.tied(r, inertial, powers, seen, others, from, to, "date", near);
                     AbsoluteDate at = r.nextBoolean() ? from : to;
                     var w = a.asked().world();
                     Both b = new Both(h -> new SingleDateDetector(new org.orekit.propagation.events.functions.SingleDateEventFunction(at), w.s(), h), Measure.date(at));
-                    ties.add(new Tied("end", new Asked("end", w, b, a.asked().response()), a.effect(), a.how(), a.add(), a.mass(), a.isp(), a.cost(), a.law()));
+                    ties.add(new Tied("end", new Asked("end", w, b, a.asked().response()), a.effect(), a.how(), a.add(), a.mass(), a.isp(), a.cost(), a.law(), a.size()));
                 }
             }
             // laws that look at the Earth need a frame of its own, and Orekit's need one that is inertial
-            if (s.kind == Kind.FREE && s.f != 0 && s.f != 2) ties.replaceAll(t -> t.how() != 3 || t.law() == null || inertial == s.frame && t.law().rust().id() != 1 && t.law().rust().id() != 2 ? t : new Tied(t.kind(), t.asked(), RustFlights.Effect.impulse(t.add()[1], t.isp(), t.cost(), null), 3, t.add(), t.mass(), t.isp(), t.cost(), null));
+            if (s.kind == Kind.FREE && s.f != 0 && s.f != 2) ties.replaceAll(t -> t.how() != 3 || t.law() == null || inertial == s.frame && t.law().rust().id() != 1 && t.law().rust().id() != 2 ? t : new Tied(t.kind(), t.asked(), RustFlights.Effect.impulse(t.add()[1], t.isp(), t.cost(), null), 3, t.add(), t.mass(), t.isp(), t.cost(), null, ImpulseProvider.of(t.add()[1])));
             List<Boolean> own = ties.stream().map(t -> t.how() == 2 && r.nextBoolean()).toList();
             boolean keep = s.kind.integrates() && r.nextInt(3) == 0, steps = r.nextBoolean();
             kept = keep ? to : null;
@@ -120,7 +127,7 @@ public final class PropagatorEventParity {
             }
         }
 
-        /** Orekit's answer from an ephemeris, or an exception where it goes on for ever after the end (F396): a detector counts the steps by the questions for its threshold, as Orekit asks a step without length for nothing else, and leaves again. */
+        /** Orekit's answer from an ephemeris, or an exception where it goes on for ever after the end (F183): a detector counts the steps by the questions for its threshold, as Orekit asks a step without length for nothing else, and leaves again. */
         private static <T> T ending(Propagator p, Supplier<T> ask) {
             if (!(p instanceof IntegratedEphemeris) || p.getAttitudeProvider() == null) return ask.get();
             List<EventDetector> before = new ArrayList<>(p.getEventDetectors());
@@ -164,7 +171,7 @@ public final class PropagatorEventParity {
             });
             try {
                 EphemerisGenerator[] way = {null};
-                // there is no ephemeris of a propagation without length (F404)
+                // there is no ephemeris of a propagation without length (F353)
                 boolean moves = keep && (start == null ? s.moves(to) : !start.equals(to));
                 s.went(s.forget(() -> { if (keep) way[0] = p.getEphemerisGenerator(); return start == null ? p.propagate(to) : p.propagate(start, to); }));
                 if (moves) s.way = way[0];
@@ -218,7 +225,7 @@ public final class PropagatorEventParity {
                 }
             };
             EventDetector d = moving(FreeEventParity.patient(t.asked().both().java().apply(handler)), () -> { if (++values > VALUES) throw new ManeuverParity.Endless(); });
-            return t.how() == 3 ? new ImpulseManeuver(d, t.law() == null ? null : t.law().java(), ImpulseProvider.of(t.add()[1]), t.isp(), t.cost()) : d;
+            return t.how() == 3 ? new ImpulseManeuver(d, t.law() == null ? null : t.law().java(), t.size(), t.isp(), t.cost()) : d;
         }
     }
 

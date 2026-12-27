@@ -21,6 +21,9 @@ use crate::math::matrix::{Matrix6, IDENTITY};
 use crate::math::{Rotation, Vector3};
 use crate::time::Epoch;
 
+/// How many parameters matrices can have a column for.
+pub const MOST_PARAMETERS: usize = whole::MOST - 1;
+
 /// A parameter to differentiate with respect to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Parameter {
@@ -38,6 +41,8 @@ pub enum Parameter {
     Pull(usize),
     /// Thrust (N) of the burn with this number, for a constant rate of change of the mass.
     Thrust(usize),
+    /// Rate of change of the mass (kg/s) of the burn with this number. It changes the motion only by the mass, so that matrices without the mass have zeros for it.
+    Flow(usize),
     /// Parameter `k`, in Orekit's order, of the less common force with this number alone.
     Own { force: usize, k: usize },
     /// When an engine burns. As in Orekit, the start and the stop cannot be combined with the middle and the duration for one engine. Not
@@ -66,9 +71,9 @@ impl Tangent<'_> {
 ///
 /// In orbit determination with engines, how the mass changes with the starting values and the parameters comes last. `mass` is then the number of
 /// [`Parameter::Mass`], the last one, which has no column.
-struct Variation<'a, 'w> { motion: Motion<'a, 'w>, partials: Partials<'a>, epoch: bool, mass: Option<usize> }
+struct Variation<'a, 'w, const P: usize = 16> { motion: Motion<'a, 'w>, partials: Partials<'a, P>, epoch: bool, mass: Option<usize> }
 
-impl<'a, 'w> Variation<'a, 'w> {
+impl<'a, 'w, const P: usize> Variation<'a, 'w, P> {
     fn new(motion: Motion<'a, 'w>, parameters: &'a [Parameter]) -> Self {
         Self { partials: Partials::new(parameters, motion.free.is_some()), motion, epoch: parameters.contains(&Parameter::Epoch), mass: parameters.iter().position(|&p| p == Parameter::Mass) }
     }
@@ -85,7 +90,7 @@ fn columns(end: usize) -> impl Iterator<Item = (usize, usize)> { std::iter::once
 
 fn orbit(y: &[f64]) -> &State { y.first_chunk().expect("the orbit comes first") }
 
-impl<const N: usize> Problem<N> for Variation<'_, '_> {
+impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         self.partials.reset();
@@ -328,20 +333,26 @@ fn multiply<const W: usize>(factor: &[[f64; 6]; 3], x: &[f64], out: &mut [f64]) 
 
 /// [`super::propagate`] with derivatives. `first` holds those of the Cartesian state at the start with respect to the
 /// starting values wanted: the inverse of [`Variables::jacobian`] for those of the variables themselves. `output` also gets the derivatives, as
-/// does `last` at the end. At most 16 parameters.
+/// does `last` at the end. At most [`MOST_PARAMETERS`].
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_with_partials(forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     propagate_watching_with_partials(forces, variables, start, state, first, parameters, end, steps, wanted, output, last, None)
 }
 
-/// The same while detectors look for events, as in [`super::propagate_watching`].
+/// The same while detectors look for events, as in [`super::propagate_watching`]. The parameters must not be dates of burns then.
 #[allow(clippy::too_many_arguments)]
 pub fn propagate_watching_with_partials<'a>(forces: &'a Forces<'a>, variables: Variables, start: Epoch, state: &State, first: &Matrix6, parameters: &'a [Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent), mut watching: Option<&mut Watching<'a>>) -> Result<Outcome<7>, Failure> {
     // the motion of the bodies is that in GCRF
     let still = !forces.seen.is_some_and(|seen| seen.in_tree()) || !parameters.contains(&Parameter::Epoch);
     if !forces.differentiable() || !still { return Err(Failure::NoDerivatives); }
+    if timed(parameters) {
+        if watching.is_some() { return Err(Failure::NoDerivatives); }
+        let first = Beginning::of_cartesian(variables.jacobian(state, forces.mu).ok_or(Failure::Singular)?, first, parameters.len());
+        let mut output = output;
+        return propagate_from_partials(forces, variables, start, state, &first, parameters, end, steps, wanted, |i, y, t| output(i, y, Tangent(t)), |y, t| last(y, Tangent(t)));
+    }
     let wanted: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
     let forward = end >= start;
     if let Some(w) = &mut watching { w.begin(forces.mu, start, forward); }
@@ -361,21 +372,25 @@ pub(super) fn run_free<'a>(motion: Motion<'a, '_>, state: &State, parameters: &'
 #[allow(clippy::too_many_arguments)]
 fn run_sized<'a>(motion: Motion<'a, '_>, state: &State, first: &Matrix6, parameters: &'a [Parameter], span: f64, steps: &Steps<7>, wanted: &[f64],
     output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
-    let variation = Variation::new(motion, parameters);
+    if parameters.len() > 16 {
+        let variation = Variation::<MOST_PARAMETERS>::new(motion, parameters);
+        return if parameters.len() <= 32 { run::<{ size(32) }, _>(variation, state, first, span, steps, wanted, output, last) }
+            else if parameters.len() <= MOST_PARAMETERS { run::<{ size(MOST_PARAMETERS) }, _>(variation, state, first, span, steps, wanted, output, last) } else { Err(Failure::TooManyParameters) };
+    }
+    let variation = Variation::<16>::new(motion, parameters);
     // the number of parameters is rounded up to one of a few sizes; the columns left over stay zero
     match parameters.len() {
-        0 => run::<{ size(0) }>(variation, state, first, span, steps, wanted, output, last),
-        1 => run::<{ size(1) }>(variation, state, first, span, steps, wanted, output, last),
-        2 => run::<{ size(2) }>(variation, state, first, span, steps, wanted, output, last),
-        3 | 4 => run::<{ size(4) }>(variation, state, first, span, steps, wanted, output, last),
-        5..=8 => run::<{ size(8) }>(variation, state, first, span, steps, wanted, output, last),
-        9..=16 => run::<{ size(16) }>(variation, state, first, span, steps, wanted, output, last),
-        _ => Err(Failure::TooManyParameters),
+        0 => run::<{ size(0) }, _>(variation, state, first, span, steps, wanted, output, last),
+        1 => run::<{ size(1) }, _>(variation, state, first, span, steps, wanted, output, last),
+        2 => run::<{ size(2) }, _>(variation, state, first, span, steps, wanted, output, last),
+        3 | 4 => run::<{ size(4) }, _>(variation, state, first, span, steps, wanted, output, last),
+        5..=8 => run::<{ size(8) }, _>(variation, state, first, span, steps, wanted, output, last),
+        _ => run::<{ size(16) }, _>(variation, state, first, span, steps, wanted, output, last),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6, end: f64, steps: &Steps<7>, wanted: &[f64],
+fn run<const N: usize, const P: usize>(mut variation: Variation<P>, state: &State, first: &Matrix6, end: f64, steps: &Steps<7>, wanted: &[f64],
     mut output: impl FnMut(usize, &State, Tangent), last: impl FnOnce(&State, Tangent)) -> Result<Outcome<7>, Failure> {
     // Cartesian derivatives are integrated whatever the variables
     let (variables, mu, epoch) = (variation.motion.variables, variation.motion.forces.mu, variation.epoch);
@@ -386,11 +401,11 @@ fn run<const N: usize>(mut variation: Variation, state: &State, first: &Matrix6,
     });
     if outside { return Err(Failure::Singular); }
     if variation.motion.lost() { return Err(Failure::Singular); }
-    let Outcome { t, y, slope, calls, events } = outcome?;
+    let Outcome { t, y, slope, calls, events, changes } = outcome?;
     if let Some(w) = &mut variation.motion.watching { w.end(t); }
     let y = in_variables(variables, mu, epoch, &y).ok_or(Failure::Singular)?;
     last(orbit(&y), Tangent(&y[7..]));
-    Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events })
+    Ok(Outcome { t, y: *orbit(&y), slope: *orbit(&slope), calls, events, changes: changes.iter().map(|(e, y)| (*e, *orbit(y))).collect() })
 }
 
 /// Values and their rates of change: position, velocity and mass, and the derivatives.
@@ -413,7 +428,7 @@ impl<'a, const N: usize> Course<'a, N> {
         let forward = end >= start;
         let mut motion = Motion::new(self.forces, Variables::Cartesian, start, forward, None)?;
         motion.begin(orbit(&self.y));
-        let mut variation = Variation::new(motion, self.parameters);
+        let mut variation = Variation::<16>::new(motion, self.parameters);
         variation.partials.with_mass = true;
         let span = end.since(start);
         let outcome = integrate(&mut variation, &self.y, span, &self.limits, &wanted, |i, y, slope| {
@@ -439,20 +454,20 @@ fn timed(parameters: &[Parameter]) -> bool { parameters.iter().any(|p| matches!(
 
 /// The parameters and the mass, if there are engines whose flow may change with a parameter or at the edge of a shadow.
 fn with_mass(forces: &Forces, parameters: &[Parameter]) -> Option<Vec<Parameter>> {
-    forces.more.is_some_and(|m| m.burns()).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
+    let flows = parameters.iter().any(|p| matches!(p, Parameter::Flow(_)));
+    (flows || forces.more.is_some_and(|m| m.burns())).then(|| parameters.iter().copied().chain([Parameter::Mass]).collect())
 }
 
 /// Follows an orbit from `start` over all dates `wanted`, for which it goes to `from` first and then to `to`. `output` gets the date by
-/// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and at most eight parameters.
+/// which Orekit calls the state at each of them, and derivatives for the Cartesian state at the start and the parameters.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, [from, to]: [Epoch; 2], steps: &Steps<7>, wanted: &[Epoch],
     output: impl FnMut(usize, Epoch, Snapshot)) -> Result<(), Failure> {
-    if timed(parameters) { return whole::follow(forces, parameters, start, state, &[from, to], steps, Some(wanted), output); }
+    if timed(parameters) || parameters.len() > 8 { return whole::follow(forces, parameters, start, state, &[from, to], steps, Some(wanted), output); }
     if let Some(all) = with_mass(forces, parameters) {
         return match parameters.len() {
             0..=2 => follow_with::<{ full_size(2) }>(forces, &all, start, state, [from, to], steps, wanted, output),
-            3..=8 => follow_with::<{ full_size(8) }>(forces, &all, start, state, [from, to], steps, wanted, output),
-            _ => Err(Failure::TooManyParameters),
+            _ => follow_with::<{ full_size(8) }>(forces, &all, start, state, [from, to], steps, wanted, output),
         };
     }
     match parameters.len() {
@@ -461,8 +476,7 @@ pub(crate) fn follow(forces: &Forces, parameters: &[Parameter], start: Epoch, st
         2 => follow_with::<{ size(2) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         3 => follow_with::<{ size(3) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
         4 => follow_with::<{ size(4) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
-        5..=8 => follow_with::<{ size(8) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
-        _ => Err(Failure::TooManyParameters),
+        _ => follow_with::<{ size(8) }>(forces, parameters, start, state, [from, to], steps, wanted, output),
     }
 }
 
@@ -477,15 +491,14 @@ fn follow_with<const N: usize>(forces: &Forces, parameters: &[Parameter], start:
 /// Follows an orbit from `start` to `end` and gives `output` the same as [`follow`], for as many parameters. If the dates are equal, the rates are zero.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, state: &State, end: Epoch, steps: &Steps<7>, output: impl FnOnce(Epoch, Snapshot)) -> Result<(), Failure> {
-    if timed(parameters) {
+    if timed(parameters) || parameters.len() > 8 {
         let mut output = Some(output);
         return whole::follow(forces, parameters, start, state, &[end], steps, None, |_, date, at| if let Some(output) = output.take() { output(date, at) });
     }
     if let Some(all) = with_mass(forces, parameters) {
         return match parameters.len() {
             0..=2 => Course::<{ full_size(2) }>::new(forces, &all, start, state, steps).reach(end, output),
-            3..=8 => Course::<{ full_size(8) }>::new(forces, &all, start, state, steps).reach(end, output),
-            _ => Err(Failure::TooManyParameters),
+            _ => Course::<{ full_size(8) }>::new(forces, &all, start, state, steps).reach(end, output),
         };
     }
     match parameters.len() {
@@ -494,8 +507,7 @@ pub(crate) fn reach(forces: &Forces, parameters: &[Parameter], start: Epoch, sta
         2 => Course::<{ size(2) }>::new(forces, parameters, start, state, steps).reach(end, output),
         3 => Course::<{ size(3) }>::new(forces, parameters, start, state, steps).reach(end, output),
         4 => Course::<{ size(4) }>::new(forces, parameters, start, state, steps).reach(end, output),
-        5..=8 => Course::<{ size(8) }>::new(forces, parameters, start, state, steps).reach(end, output),
-        _ => Err(Failure::TooManyParameters),
+        _ => Course::<{ size(8) }>::new(forces, parameters, start, state, steps).reach(end, output),
     }
 }
 

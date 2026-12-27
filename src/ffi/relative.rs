@@ -23,10 +23,10 @@ const NONE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
 /// Where a chaser is and what its theory needs of the target: the mean motion or true anomaly.
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct ChaserIn { start: State, target: f64 }
+pub struct ChaserIn { start: State, target: f64, open: f64 }
 impl ChaserIn {
-    fn get(&self, id: i32) -> Chaser { Chaser { theory: theory(id), start: self.start, target: self.target } }
-    fn of(c: Chaser) -> Self { Self { start: c.start, target: c.target } }
+    pub(super) fn get(&self, id: i32) -> Chaser { Chaser { theory: theory(id), start: self.start, target: self.target, open: self.open } }
+    pub(super) fn of(c: Chaser) -> Self { Self { start: c.start, target: c.target, open: c.open } }
 }
 
 /// Describes a chaser that starts in the axes of the theory, or in the inertial frame of the target if `inertial` is 1. Returns 1 if the orbit of the target does not exist.
@@ -52,11 +52,12 @@ pub unsafe extern "C" fn orekit_rs_chaser_states(id: i32, chaser: &ChaserIn, n: 
     });
 }
 
-/// Changes the velocity of the chaser at the date of the target, in the axes of the theory. Returns 1 if the orbit of the target does not exist.
+/// Changes the velocity of the chaser at the date of the target, in the axes of the theory. Returns 1 if the orbit of the target does not exist or the impulse fails.
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_chaser_impulse(id: i32, chaser: &mut ChaserIn, target: &TargetIn, impulse: &Vector3) -> i32 {
     let Some(t) = target.get() else { return 1 };
-    *chaser = ChaserIn::of(chaser.get(id).after_impulse(&t, *impulse));
+    let Some(next) = chaser.get(id).after_impulse(&t, *impulse) else { return 1 };
+    *chaser = ChaserIn::of(next);
     0
 }
 

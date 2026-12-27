@@ -1,14 +1,18 @@
 //! Motion of a chaser close to a target in two-body motion, by Clohessy and Wiltshire for circular orbits of the target, and by Yamanaka and
-//! Ankersen for elliptic ones: where it goes, the velocities that take it from place to place, and manoeuvres.
+//! Ankersen for elliptic ones: where it goes, the velocities that take it from place to place, and manoeuvres,
+//! also those that events along the propagation of the target start ([`Escort`]).
 pub mod field;
 pub mod field_maneuver;
+mod escort;
 mod paths;
+pub use escort::Escort;
 pub use paths::{coelliptic, football, in_frame, linear, Circle, TearDrop};
 
 use crate::lof::{Axes, Lof};
 use crate::math::fast::{cos, sin, sin_cos};
 use crate::math::{matrix, Vector3};
 use crate::orbits::{cartesian, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian};
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::array::from_fn;
 
@@ -31,6 +35,17 @@ impl Target {
             _ => return None,
         };
         Some(Self { date, mu, orbit })
+    }
+
+    /// Where a satellite is on its way.
+    pub fn of(orbit: &crate::orbits::Orbit, date: Epoch) -> Option<Self> {
+        let (set, kind) = match orbit.variables {
+            Variables::Cartesian => (0, Anomaly::True),
+            Variables::Keplerian(kind) => (1, kind),
+            Variables::Circular(kind) => (2, kind),
+            Variables::Equinoctial(kind) => (3, kind),
+        };
+        Self::new(date, orbit.mu, set, kind, orbit.values)
     }
 
     /// The same orbit at another date. `None` if Kepler's equation cannot be solved.
@@ -207,12 +222,15 @@ pub struct Chaser {
     pub theory: Theory, pub start: State,
     /// Mean motion of the target, or its true anomaly at the start.
     pub target: f64,
+    /// Eccentricity of the first orbit of the target if that is a hyperbola, or else 0.
+    pub open: f64,
 }
 
 impl Chaser {
     /// `target` should be at the date of `start` for [`Theory::YamanakaAnkersen`].
     pub fn new(theory: Theory, target: &Target, start: State) -> Self {
-        Self { theory, start, target: match theory { Theory::ClohessyWiltshire => target.mean_motion(), Theory::YamanakaAnkersen => target.true_anomaly() } }
+        let hyperbola = target.keplerian().filter(|k| k.a <= 0.0);
+        Self { theory, start, target: match theory { Theory::ClohessyWiltshire => target.mean_motion(), Theory::YamanakaAnkersen => target.true_anomaly() }, open: hyperbola.map_or(0.0, |k| k.e) }
     }
 
     /// From a state in the inertial frame of the target.
@@ -238,11 +256,13 @@ impl Chaser {
         self.theory.frame().transform(q, w, a).inverse().position_velocity(p, v)
     }
 
-    /// The same chaser after an impulse at the date of `target`, in the axes of the theory.
-    pub fn after_impulse(&self, target: &Target, impulse: Vector3) -> Self {
+    /// The same chaser after an impulse at the date of `target`, in the axes of the theory. `None` for Yamanaka and Ankersen's theory if the target has gone
+    /// to another orbit, and its first one, which Orekit keeps, has no place at the new anomaly.
+    pub fn after_impulse(&self, target: &Target, impulse: Vector3) -> Option<Self> {
         let (position, velocity) = self.at(target);
         let anomaly = match self.theory { Theory::ClohessyWiltshire => self.target, Theory::YamanakaAnkersen => target.true_anomaly() };
-        Self { start: State { date: target.date, position, velocity: velocity + impulse }, target: anomaly, ..*self }
+        if self.theory == Theory::YamanakaAnkersen && 1.0 + self.open * cos(anomaly) <= 0.0 { return None; }
+        Some(Self { start: State { date: target.date, position, velocity: velocity + impulse }, target: anomaly, ..*self })
     }
 }
 

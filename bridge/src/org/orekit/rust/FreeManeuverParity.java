@@ -235,9 +235,11 @@ public final class FreeManeuverParity {
             int kind = i % 5 == 4 ? r.nextInt(3) : 0;
             if (kind > 0) change = change.scalarMultiply(0.1);
             EventDetector trigger = kind == 0 ? new DateDetector(impulse) : kind == 1 ? new NodeDetector(settings, handler, t.frame().orekit()) : new ApsideDetector(settings, handler);
-            Maneuver m = kind == 0 ? Maneuver.impulse(impulse, change, isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, interval, threshold, change, isp, law, cost)
-                : Maneuver.atApsides(crossing, interval, threshold, change, isp, law, cost);
-            all.add(new Both(override == null ? m.inOwnAttitude() : m, null, new ImpulseManeuver(trigger, override, ManeuverParity.limited(change, most), isp, cost)));
+            // only for AimParity; most of these need an orbit
+            AimParity.Size size = AimParity.on && r.nextInt(3) == 0 ? AimParity.size(r, 7e6, AnalyticalParity.MU, change) : new AimParity.Size(ImpulseProvider.of(change), RustImpulses.Aim.of(change));
+            Maneuver m = kind == 0 ? Maneuver.impulse(impulse, size.rust(), isp, law, cost) : kind == 1 ? Maneuver.atNodes(crossing, interval, threshold, size.rust(), isp, law, cost)
+                : Maneuver.atApsides(crossing, interval, threshold, size.rust(), isp, law, cost);
+            all.add(new Both(override == null ? m.inOwnAttitude() : m, null, new ImpulseManeuver(trigger, override, ManeuverParity.limited(size.java(), most), isp, cost)));
         }
         return all;
     }
@@ -290,6 +292,13 @@ public final class FreeManeuverParity {
     static final String[] PLACES = {"near the Earth", "near the Moon", "around Lagrange points", "anywhere"};
 
     public static void main(String[] args) throws Throwable {
+        long bad = run(args);
+        System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " VALUES DIFFER");
+        System.exit(bad == 0 ? 0 : 1);
+    }
+
+    /** How many values differ. */
+    static long run(String... args) throws Throwable {
         int n = args.length > 0 ? Integer.parseInt(args[0]) : 1200;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         try (World w = new World()) {
@@ -318,7 +327,6 @@ public final class FreeManeuverParity {
             ThreeBodyParity.compare("strong engines and impulses", FreeMotionParity.run(cases.get(4)));
             System.out.println(endless[0] + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; " + w.unturned + " left out, where Orekit cannot find the rate of an attitude");
         }
-        System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
-        System.exit(BodyFramesParity.failures == 0 ? 0 : 1);
+        return BodyFramesParity.failures;
     }
 }

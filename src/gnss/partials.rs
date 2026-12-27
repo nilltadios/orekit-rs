@@ -132,7 +132,7 @@ pub(super) fn turn<T: moving::Base>(spin: &Spin, [p, v]: [[T; 3]; 2]) -> [[T; 3]
 }
 
 /// The Keplerian elements that give an inertial state at the reference date with the corrections of the message, with their derivatives.
-fn elements<const N: usize>(message: &Broadcast, mu: f64, state: State<N>, frozen: Frozen) -> Result<[Gradient<N>; 6], Rejected> {
+fn elements<const N: usize>(message: &Broadcast, mu: f64, state: State<Gradient<N>>, frozen: Frozen) -> Result<[Gradient<N>; 6], Rejected> {
     let target = turn(&frozen.from_inertial, state.map(|t| t.0));
     let mut elements = first_guess(message, mu, target);
     // on an orbit that is almost a straight line, rounding can take the eccentricity above 1

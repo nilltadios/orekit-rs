@@ -5,6 +5,7 @@ use super::scene::{Frame, Place, Scene, Sky, View};
 use super::{Change, Detector, Found};
 use crate::analytical::flight::{ToInertial, Flight, State};
 use crate::attitude::Attitude;
+use crate::control::{Aim, Site};
 use crate::gnss::partials::Inertial;
 use crate::math::fast::exp;
 use crate::math::{Rotation, Vector3};
@@ -24,18 +25,18 @@ pub enum Effect {
     /// Adds to the position (m), velocity (m/s) and mass (kg), in the inertial frame. Where a shifted detector does not keep the date, this
     /// starts from the state at the date that it tells, and the propagation goes on from there, as in Orekit.
     Add { position: Vector3, velocity: Vector3, mass: f64 },
-    /// Changes the velocity by `delta_v` (m/s) in the satellite frame (`ImpulseManeuver`), which a propagation backwards undoes. The
+    /// Changes the velocity by what `aim` says in the satellite frame (`ImpulseManeuver`); a propagation backwards undoes a fixed change. The
     /// satellite is turned as [`Scene::attitude`] says, unless the impulse has its own `attitude`.
-    Impulse { delta_v: Vector3, isp: f64, cost: Cost, attitude: Option<Attitude> },
+    Impulse { aim: Aim, isp: f64, cost: Cost, attitude: Option<Attitude> },
 }
 
 /// A detector and what happens where it would stop the propagation, which goes on then; `None` lets it stop.
 #[derive(Clone, Debug)]
 pub struct Watch { pub detector: Detector, pub effect: Option<Effect> }
 
-/// The events in the order they were met, and the state at the end.
+/// The events in the order they were met, and the state at the end; and for those that had an effect the number of the detector and the state before.
 #[derive(Clone, Debug)]
-pub struct Flown { pub found: Vec<Found>, pub end: State }
+pub struct Flown { pub found: Vec<Found>, pub end: State, pub changes: Vec<(usize, State)> }
 
 /// A date with what was computed for it.
 struct Instant { date: Epoch, state: Option<State>, facing: Option<(Vector3, Vector3)>, sky: Sky }
@@ -56,6 +57,7 @@ struct Course<'a> {
     /// Where the motion model or a detector stopped working, and the same while looking for signs, which is of no consequence.
     broken: Cell<Option<Epoch>>, ignored: Cell<Option<Epoch>>,
     found: Vec<Found>,
+    changes: Vec<(usize, State)>,
     number: usize,
 }
 
@@ -99,6 +101,7 @@ impl<'a> Course<'a> {
         let k = self.instant(date);
         let mut old = self.recent[k].as_ref()?.state?;
         if let Effect::Add { .. } = effect { old = self.live[event].told_state(old, increasing)?; }
+        self.changes.push((event, old));
         let new = effect.applied(&old, &self.look(k, false), self.forward)?;
         self.flight.reset_from(&new, self.forward, Some(self.scene.earth)).ok()?;
         self.recent = [const { None }; 4];
@@ -129,7 +132,7 @@ impl Effect {
     pub(super) fn applied(&self, old: &State, view: &View, forward: bool) -> Option<State> {
         let orbit = &old.orbit;
         match *self {
-            Self::Restart => Some(*old),
+            Self::Restart | Self::Impulse { aim: Aim::Chaser { .. }, .. } => Some(*old),
             Self::Add { position, velocity, mass } => {
                 let orbit = Orbit::from_motion(Variables::Cartesian, orbit.position + position, orbit.velocity + velocity, Vector3::ZERO, orbit.mu)?;
                 Some(State { orbit, mass: old.mass + mass, ..*old })
@@ -137,16 +140,21 @@ impl Effect {
             Self::Impulse { attitude, .. } => {
                 // Orekit shifts the orbit to its own date, which can fail for a hyperbola, and then asks for all of its motion
                 let now = || { let o = orbit.shifted(0.0)?; o.acceleration()?; Some(Place::from(&o)) };
-                let (delta_v, mass) = self.kick(view.turned_by(attitude, now)?, old.mass, forward)?;
+                let (delta_v, mass) = self.kick(view.turned_by(attitude, now)?, view, Some(orbit.mu), old.mass, forward)?;
                 Some(State { orbit: orbit.after_impulse(delta_v)?, mass, ..*old })
             }
         }
     }
 
     /// The change of the velocity by an impulse of a satellite that is turned like this, and the mass after it.
-    pub(super) fn kick(&self, rotation: Rotation, mass: f64, forward: bool) -> Option<(Vector3, f64)> {
-        let Self::Impulse { delta_v, isp, cost, .. } = *self else { return None };
-        let (delta_v, sign) = if forward { (delta_v, 1.0) } else { (-delta_v, -1.0) };
+    /// `mu` is that of its orbit, if it has one.
+    pub(super) fn kick(&self, rotation: Rotation, view: &View, mu: Option<f64>, mass: f64, forward: bool) -> Option<(Vector3, f64)> {
+        let Self::Impulse { aim, isp, cost, .. } = *self else { return None };
+        // the theories of mean elements know these frames only
+        if matches!(aim, Aim::MeanSemiMajorAxis { .. }) && !matches!(view.own, Frame::Gcrf | Frame::Teme) { return None; }
+        let (p, v) = view.at.motion();
+        let site = Site { date: view.date, position: view.at.p, motion: [p, v], mu, earth: view.scene.earth, in_teme: view.own == Frame::Teme };
+        let (delta_v, sign) = (aim.at(&site, forward)?, if forward { 1.0 } else { -1.0 });
         Some((rotation.apply_inverse(delta_v), mass * exp(-sign * cost.of(delta_v) / (G0 * isp))))
     }
 }
@@ -213,16 +221,16 @@ pub fn fly(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, watches: &
     check(flight, watches).map_err(|_| from)?;
     let forward = to >= from;
     let mut course = Course { flight, scene, rough, watches, live: Vec::new(), forward, to, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
-        rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), number };
+        rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), changes: Vec::new(), number };
     let k = course.instant(from);
     course.live = watches.iter().map(|w| Live::new(&w.detector.measure, forward, Some(&course.look(k, false)))).collect();
     let end = course.run(from, to).map_err(|Lost(date)| course.broken.get().unwrap_or(date))?;
     let k = course.instant(end);
     let state = course.recent[k].as_ref().and_then(|r| r.state);
     let (Some(end), None) = (state, course.broken.get()) else { return Err(course.broken.get().unwrap_or(end)) };
-    let found = course.found;
+    let (found, changes) = (course.found, course.changes);
     flight.start = end.date;
-    Ok(Flown { found, end })
+    Ok(Flown { found, end, changes })
 }
 
 impl Course<'_> {
