@@ -79,17 +79,17 @@ forces/maneuvers/jacobians: TriggerDate MassDepletionDelay MedianDate Duration
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.8 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.6 SphericalConstantThrustPropulsionModel=.6
   ThrustPropulsionModel=.4
 forces/empirical: AbstractParametricAcceleration=.6 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.6 TimeSpanParametricAcceleration=.6
-forces/maneuvers/trigger: DateBasedManeuverTriggers=.9 AbstractManeuverTriggers=.4 ManeuverTriggersResetter=.6 IntervalEventTrigger=.5 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.5 TimeIntervalsManeuverTrigger=.5
-propagation/events: EventState EventsLogger=.8 ExtremumAngularSeparationDetector=.8 AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
+forces/maneuvers/trigger: DateBasedManeuverTriggers=.9 AbstractManeuverTriggers=.6 ManeuverTriggersResetter=.6 IntervalEventTrigger=.7 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.7 TimeIntervalsManeuverTrigger=.5
+propagation/events: EventState EventsLogger=.8 FieldEventSlopeFilter=.3 FieldEventEnablingPredicateFilter=.3 ExtremumAngularSeparationDetector=.8 AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
   AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
   ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8
   FilterType=.8 GroundAtNightDetector=.8 GroundFieldOfViewDetector=.8 InterSatDirectViewDetector=.8 LatitudeCrossingDetector=.8 LatitudeExtremumDetector=.8 LatitudeRangeCrossingDetector=.8
   LongitudeCrossingDetector=.8 LongitudeExtremumDetector=.8 LongitudeRangeCrossingDetector=.8 NegateDetector=.8 NodeDetector PlaneCrossingDetector=.8 PositionAngleDetector=.6
   RelativeDistanceDetector=.8 SingleDateDetector=.8 TimeIntervalDetector=.8 Transformer=.8 VisibilityTrigger=.8 FieldOfViewDetector=.8 MagneticFieldDetector=.8 GeographicZoneDetector=.8 FootprintOverlapDetector=.8 ParameterDrivenDateIntervalDetector=.8
-propagation/events/functions: AbstractElevationCrossingFunction=.5 AbstractGeodeticEventFunction=.5 AbstractGeodeticExtremumEventFunction=.5 AbstractTopocentricEventFunction=.5 AltitudeEventFunction=.5
-  ApsideEventFunction=.5 BooleanEventFunction=.5 ElevationExtremumEventFunction=.5 ElevationValueCrossingFunction=.5 EventFunctionModifier=.3 GroundAtNightEventFunction=.5 LatitudeExtremumEventFunction=.5
-  LatitudeValueCrossingFunction=.5 LongitudeExtremumEventFunction=.5 LongitudeValueCrossingFunction=.5 MaskedElevationEventFunction=.5 NegateEventFunction=.5 NodeEventFunction=.5
-  PenumbraEventFunction=.5 PlaneCrossingFunction=.5 ShiftedEventFunction=.5 SingleDateEventFunction=.5 TimeIntervalEventFunction=.5 UmbraEventFunction=.5
+propagation/events/functions: AbstractElevationCrossingFunction=.9 AbstractGeodeticEventFunction=.9 AbstractGeodeticExtremumEventFunction=.9 AbstractTopocentricEventFunction=.9 AltitudeEventFunction=.9
+  ApsideEventFunction=.9 BooleanEventFunction=.9 ElevationExtremumEventFunction=.9 ElevationValueCrossingFunction=.9 EventFunctionModifier=.3 GroundAtNightEventFunction=.9 LatitudeExtremumEventFunction=.9
+  LatitudeValueCrossingFunction=.9 LongitudeExtremumEventFunction=.9 LongitudeValueCrossingFunction=.9 MaskedElevationEventFunction=.9 NegateEventFunction=.9 NodeEventFunction=.9
+  PenumbraEventFunction=.9 PlaneCrossingFunction=.9 ShiftedEventFunction=.5 SingleDateEventFunction=.9 TimeIntervalEventFunction=.9 UmbraEventFunction=.9
 propagation/events/intervals: PeriodBasedAdaptableInterval=.5 DateDetectionAdaptableIntervalFactory=.3
 propagation/events/handlers: EventMultipleHandler=.8 RecordAndContinue=.8 ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 PolygonalFieldOfView SmoothFieldOfView=.9 EllipticalFieldOfView=.9 DoubleDihedraFieldOfView

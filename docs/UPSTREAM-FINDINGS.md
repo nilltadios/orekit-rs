@@ -189,6 +189,7 @@ the Sun and Jupiter it is 0.173 m/s of 10277 m/s. `CR3BPRotatingTransformProvide
 
 **F166. The static rotating frame of two bodies is upside down for dates with derivatives.** `CR3BPRotatingTransformProvider.getStaticTransform` for
 a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `AbsoluteDate`, for the Earth and the Moon as for the Sun and Jupiter.
+Matrices of a motion in this frame with sunlight are thus corrected at the edges of the shadow with the Sun on the wrong side; the port copies this.
 
 **F167. `LocalMagneticFieldFrame` is not aligned with the magnetic field.** Its x axis should be along the field. At 700 km altitude over (0, 0) it is
 89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
@@ -1610,6 +1611,16 @@ mean rates for the first time (`isDirty`), and uses it as long as the object liv
 depends on what was propagated before. With an object that was used for a round orbit first, an orbit with a perigee radius of 6,900 km is after 10 days with sunlight 16 m (eccentricity 0.1), 12 m (0.4) and 497 m (0.7) from where a new
 object has it; with drag it is about 1 mm or less. The port looks for the number of points
 in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs.
+
+**NEW-2. Matrices are lost where some detectors start or stop an engine.** `SwitchEventHandler` corrects matrices at such an event by the derivatives of the function of the detector. Detectors that have a function for plain
+numbers only, such as `LatitudeRangeCrossingDetector`, `LongitudeCrossingDetector`, `BetaAngleDetector` and `RelativeDistanceDetector`, and filters inside of a `BooleanDetector`, get one without derivatives from the default of
+`EventFunction`. Their rate is then zero, and the division by it makes all of the matrix and all derivatives by parameters NaN from there on, without an exception, while the orbit goes on. With an engine that burns between latitudes of
+0.5 and 1.5 rad, the derivative of x by x after 6000 s is NaN; with `LatitudeCrossingDetector`, which gives the same burns, it is -25.337887. Where nothing starts or stops, the matrices are good. A batch or an extended filter goes on
+with these numbers until something fails. The port refuses such a propagation with an error once it meets the event.
+
+**NEW-3. It depends on rounding errors whether matrices are corrected where a height starts or stops an engine.** `SwitchEventHandler.findSwitchDetector` knows a detector again if its functions with and without derivatives give values within 1e-11 of each
+other, whatever their unit. For heights and distances in metres the last digits alone differ by more, 1e-9 m at a height of 1000 km, and then the correction is left out without a word. With `AltitudeDetector` at 1000 km and starts that are 1 m from each other, the derivative of x after
+6000 s by x is by turns -25.8608 and -27.4921; by differences it is always -27.4921. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

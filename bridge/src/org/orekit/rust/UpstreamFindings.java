@@ -4958,6 +4958,46 @@ public final class UpstreamFindings {
         }
     }
 
+    /** An engine that burns while the function of a detector is positive, along fixed axes, for a satellite that starts some metres from a place. */
+    private static NumericalPropagator switching(EventDetector detector, double away) {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6 + away, 1e5, 2e5), new Vector3D(100, 5000, 6500)), gcrf, start, mu);
+        double[][] tolerance = ToleranceProvider.getDefaultToleranceProvider(1e-4).getTolerances(orbit, OrbitParamsType.CARTESIAN);
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 60, tolerance[0], tolerance[1]), new FrameAlignedProvider(gcrf));
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit).withMass(1000));
+        p.addForceModel(new NewtonianAttraction(mu));
+        p.addForceModel(new org.orekit.forces.maneuvers.Maneuver(null, new org.orekit.forces.maneuvers.trigger.IntervalEventTrigger<>(detector),
+            new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(100, 300, Vector3D.PLUS_J, "burn")));
+        return p;
+    }
+
+    /** Matrices with engines that detectors start and stop, with the mass so that they are complete. */
+    static void matricesWithDetectors() {
+        AbsoluteDate end = AbsoluteDate.J2000_EPOCH.shiftedBy(6000);
+        var identity = MatrixUtils.createRealIdentityMatrix(7);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var stop = new org.orekit.propagation.events.handlers.StopOnEvent();
+        // the same burns
+        for (var detector : List.of(new LatitudeCrossingDetector(60, 1e-6, earth, 0.5).withHandler(stop), new LatitudeRangeCrossingDetector(60, 1e-6, earth, 0.5, 1.5).withHandler(stop))) {
+            var p = switching(detector, 0);
+            var harvester = p.setupMatricesComputation("stm", identity, null);
+            SpacecraftState last = p.propagate(end);
+            System.out.printf("NEW-2 engine started and stopped by %s, after 6000 s: mass %.3f kg, x %.3f m, derivative of x by x %.6f%n", detector.getClass().getSimpleName(), last.getMass(), last.getPosition().getX(),
+                harvester.getStateTransitionMatrix(last).getEntry(0, 0));
+        }
+        java.util.function.Supplier<EventDetector> height = () -> new AltitudeDetector(60, 1e-6, 1e6, earth).withHandler(stop);
+        for (int i = 0; i < 6; i++) {
+            var p = switching(height.get(), i);
+            var harvester = p.setupMatricesComputation("stm", identity, null);
+            double found = harvester.getStateTransitionMatrix(p.propagate(end)).getEntry(0, 0);
+            double difference = (switching(height.get(), i + 1).propagate(end).getPosition().getX() - switching(height.get(), i - 1).propagate(end).getPosition().getX()) / 2;
+            System.out.printf("NEW-3 engine started and stopped at 1000 km, start moved by %d m: derivative of x after 6000 s by x %.4f, by differences %.4f%n", i, found, difference);
+        }
+    }
+
     static void resonanceAfterEvent() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -5439,6 +5479,7 @@ public final class UpstreamFindings {
         resonanceAfterEvent();
         termsOfLastStep();
         pointsOfFirstOrbit();
+        matricesWithDetectors();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();

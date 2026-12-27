@@ -511,7 +511,7 @@ impl<'a> Shared<'a> {
 }
 
 /// The above, with the manoeuvres of each satellite unless `maneuvers` is empty, and with derivatives and detectors looking for events if wanted. Returns -4 if the less common
-/// forces are not understood, and -5 if Orekit's derivatives of one of them are not known here.
+/// forces are not understood, and -5 if Orekit has no derivatives of one of them, or loses those of a satellite where an engine starts or stops.
 #[allow(clippy::too_many_arguments)]
 unsafe fn propagate_batch(ctx: &Context, set: &Settings, n: usize, jobs: *mut Job, dates: usize, epochs: *const Epoch, out: *mut [f64; 7],
     calls: *mut i64, maneuvers: &[Maneuvers], derivatives: Option<partials::Derivatives>, watch: Option<&events::Watched>) -> i64 {
