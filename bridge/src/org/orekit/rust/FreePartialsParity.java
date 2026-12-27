@@ -175,10 +175,11 @@ public final class FreePartialsParity {
     static final class Limit implements org.orekit.propagation.sampling.OrekitStepHandler {
         private final int most;
         private int steps;
+        int starts;
 
         Limit(int most) { this.most = most; }
 
-        @Override public void init(org.orekit.propagation.SpacecraftState start, AbsoluteDate end) { if (Math.abs(end.durationFrom(start.getDate())) > 3e6) throw new FreeMotionParity.Slow(); }
+        @Override public void init(org.orekit.propagation.SpacecraftState start, AbsoluteDate end) { starts++; if (Math.abs(end.durationFrom(start.getDate())) > 3e6) throw new FreeMotionParity.Slow(); }
 
         @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator x) { if (++steps > most) throw new FreeMotionParity.Slow(); }
     }
@@ -227,7 +228,7 @@ public final class FreePartialsParity {
                 one.prepare(p);
                 // For these arcs the port computes the rate too. Compare F75 as a refusal on both sides.
                 if (earth) p.setAttitudeProvider(one.attitude());
-                p.getMultiplexer().add(new Limit(5000));
+                else p.getMultiplexer().add(new Limit(5000));
             }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i, earth);
         });
     }
@@ -257,6 +258,7 @@ public final class FreePartialsParity {
                     shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 4), i, endless, false)).toList()));
                 if (List.of("", ONLY_SHOOTING, ONLY_EARTH).contains(only)) ThreeBodyParity.compare("multiple shooting with manoeuvres and Earth forces", FreeMotionParity.run(IntStream.range(0, n / 8).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).mapToObj(i -> (Callable<Case>) () ->
                     shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 5), i, endless, true)).toList()));
+                if (List.of("", ONLY_SHOOTING, ONLY_EARTH).contains(only)) EarthShooting.report();
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
                     + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often or a correction makes an arc very long");
             }

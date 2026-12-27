@@ -295,6 +295,12 @@ impl<'a, 'w> EpochVariation<'a, 'w> {
 impl Problem<49> for EpochVariation<'_, '_> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; 49]) -> [f64; 49] {
+        // If a previous stage gave infinite drag, NumericalTimeDerivativesEquations multiplied it by zero
+        // in the position rows too. The next stage then has no position and NRLMSISE00.densu throws
+        // before the error estimate (distinct from an infinity at the last stage, F290).
+        if matches!(self.motion.forces.drag.as_ref().map(|d| &d.atmosphere), Some(crate::atmosphere::Atmosphere::Nrlmsise00(_))) && y[3..6].iter().any(|v| v.is_infinite()) {
+            return [f64::NAN; 49];
+        }
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
         self.motion.left_range |= self.partials.inside || self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole));

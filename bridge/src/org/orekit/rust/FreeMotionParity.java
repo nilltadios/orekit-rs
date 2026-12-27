@@ -86,8 +86,15 @@ public final class FreeMotionParity {
 
     /** @param prepare what to do before the detector of the plane is added */
     static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare) {
+        return propagator(t, prepare, false);
+    }
+
+    static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare, boolean shooting) {
         double[][] tol = t.job.tolerances();
-        var p = new NumericalPropagator(new DormandPrince853Integrator(t.set.minStep(), t.set.maxStep(), tol[0], tol[1]), new FrameAlignedProvider(t.frame.orekit()));
+        double min = t.set.minStep(), max = t.set.maxStep();
+        var integrator = shooting && t.job.dragArea() != 0 && t.set.weather() != null ? ForceEstimationParity.Steady.integrator(min, max, tol)
+            : new DormandPrince853Integrator(min, max, tol[0], tol[1]);
+        var p = new NumericalPropagator(integrator, new FrameAlignedProvider(t.frame.orekit()));
         p.setOrbitParamsType(null);
         p.setIgnoreCentralAttraction(true);
         for (Pull pull : t.motion.pulls()) p.addForceModel(model(t, pull));
@@ -259,7 +266,7 @@ public final class FreeMotionParity {
             int patch = r.nextInt(arcs + 1), component = r.nextInt(6);
             wanted.add(new Constraint(patch, component, ThreeBodyParity.flat(patches.get(patch).pv())[component] * (1 + 1e-6 * r.nextDouble())));
         }
-        if (earth) return EarthShooting.compare(ctx, Collections.nCopies(arcs, t), prepare, patches, fixed, wanted, length, time, 1e-9, 4);
+        if (earth) return EarthShooting.limited(i, ctx, Collections.nCopies(arcs, t), prepare, patches, fixed, wanted, length, time, 1e-9, 4);
         return shooting(Collections.nCopies(arcs, t), prepare, patches, fixed, wanted, length, time, 1e-9, 4,
             () -> RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted, length, time, 1e-9, 4));
     }
@@ -272,7 +279,7 @@ public final class FreeMotionParity {
         Callable<double[]> orekit = () -> {
             List<SpacecraftState> states = new ArrayList<>();
             for (Patch p : patches) states.add(new SpacecraftState(new AbsolutePVCoordinates(t.frame.orekit(), p.date(), p.pv())).withMass(p.mass()));
-            List<NumericalPropagator> propagators = trips.stream().map(arc -> propagator(arc, prepare)).toList();
+            List<NumericalPropagator> propagators = trips.stream().map(arc -> propagator(arc, prepare, true)).toList();
             var shooter = new MultipleShooter(states, propagators, propagators.stream().map(p -> new EpochDerivativesEquations("derivatives", p)).toList(), tolerance, iterations);
             shooter.setScaleLength(length);
             shooter.setScaleTime(time);

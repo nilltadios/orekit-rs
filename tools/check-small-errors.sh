@@ -1509,6 +1509,7 @@ m=src/ffi/free.rs
 try FreePartials $m "shared[i].forces(&jobs[i], maneuvers[i].first())" "shared[i].forces(&jobs[i], None)"
 try FreePartials $m "more: more[i].first(), ..shared[i]" "more: None, ..shared[i]"
 CASES="0 shooting"
+try FreeMotion src/propagation/partials/mod.rs "y[3..6].iter().any(|v| v.is_infinite())" "false"
 try FreeMotion $m "shared[i].forces(&jobs[i], maneuvers[i].first())" "shared[i].forces(&jobs[i], None)"
 try FreeMotion $m "more: more[i].first(), ..shared[i]" "more: None, ..shared[i]"
 for force in gravity sunlight drag tides bodies; do

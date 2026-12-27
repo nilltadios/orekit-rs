@@ -111,6 +111,20 @@ final class EarthShooting {
         return compare(f.w.ctx, List.of(arc), p -> p.setAttitudeProvider(law), List.of(new Patch(start, pv, 200), new Patch(end, pv, 200)), List.of(), List.of(), 1e7, 1000, 1e-10, 1);
     }
 
+    /** An arc from a correction in FreePartialsParity. The interpolation of a rejected step goes deep underground (F290). */
+    static Case entry(Fields f, int span) {
+        AbsoluteDate start = f.w.date.shiftedBy(324822.13716518815), end = start.shiftedBy(span);
+        var pv = new PVCoordinates(new Vector3D(-271142.05329483724, -1134696.719121638, -6911136.767253507),
+                                   new Vector3D(-4997.671080571237, 6454.7441660156455, 2564.14756939316));
+        var job = new RustPropagation.Job(start, pv, 1000, FreeMotionParity.tolerances(0.1, 1e-4, 0), end, 0, 0, 1.0898444102525318, 2.2);
+        var set = new RustPropagation.Settings(f.gravity, f.planets, Set.of(), false, f.w.weather, 4, f.field.getMu(), PartialsParity.RADIUS, PartialsParity.FLATTENING, 0.001, 1000, false, 1);
+        var pulls = List.of(FreeManeuverParity.pull(Kind.RELATIVE, Center.EARTH), FreeManeuverParity.pull(Kind.THIRD, Center.SUN));
+        var motion = new Motion(FreeMotionParity.GCRF, Double.NaN, null, pulls);
+        Trip t = new Trip(new Pair(FramesFactory.getGCRF(), FreeMotionParity.GCRF), motion, List.of(new HolmesFeatherstoneAttractionModel(f.w.exact.itrf, f.field),
+            new DragForce(f.w.msis, new IsotropicDragBuilder(job.dragArea()).addDragCoeff(job.dragCoefficient()).build())), null, set, job);
+        return compare(f.w.ctx, List.of(t), p -> { }, List.of(new Patch(start, pv, 1000), new Patch(end, pv, 1000)), List.of(), List.of(), 1e7, 1000, 0, 1);
+    }
+
     /** Each arc has its own force, coefficients, tolerances and steps. Some searches must return their last correction, even when it is far from a solution. */
     static Case changing(Fields f, SplittableRandom r, int i) {
         int n = i % 23 == 9 ? 10 : r.nextInt(2, 6);
@@ -141,16 +155,27 @@ final class EarthShooting {
         // A zero tolerance makes every iteration count. A large one returns the original patches with their original masses.
         double tolerance = switch (i % 8) { case 0, 1, 2 -> 0; case 3 -> 1e6; default -> 1e-10; };
         int iterations = switch (i % 8) { case 0 -> 0; case 1 -> 1; case 2 -> 2; default -> 4; };
-        double length = r.nextDouble(1e6, 1e8), time = r.nextDouble(100, 1e4);
-        // F169 can turn a minute into thousands of years. Compare every patch at the last complete correction in that case.
-        for (int limit = iterations; ; limit--) {
-            try {
-                Case c = compare(f.w.ctx, trips, p -> p.getMultiplexer().add(new FreePartialsParity.Limit(5000)), patches, fixed, wanted, length, time, tolerance, limit);
-                if (limit < iterations) System.out.println("     case " + i + " compared after " + limit + " corrections, the next arc exceeds the propagation limits");
-                return c;
-            } catch (IllegalStateException e) {
-                if (limit <= 1 || !(e.getCause() instanceof FreeMotionParity.Slow)) throw e;
-            }
+        return limited(i, f.w.ctx, trips, p -> { }, patches, fixed, wanted, r.nextDouble(1e6, 1e8), r.nextDouble(100, 1e4), tolerance, iterations);
+    }
+
+    /** A correction can turn a minute into thousands of years. Compare every patch at the last complete correction in that case. */
+    static Case limited(int i, RustContext ctx, List<Trip> trips, Consumer<NumericalPropagator> prepare, List<Patch> patches, List<Constraint> fixed, List<Constraint> wanted,
+                        double length, double time, double tolerance, int iterations) {
+        List<FreePartialsParity.Limit> limits = new ArrayList<>();
+        try {
+            return compare(ctx, trips, p -> {
+                prepare.accept(p);
+                var limit = new FreePartialsParity.Limit(5000);
+                limits.add(limit);
+                p.getMultiplexer().add(limit);
+            }, patches, fixed, wanted, length, time, tolerance, iterations);
+        } catch (IllegalStateException e) {
+            if (!(e.getCause() instanceof FreeMotionParity.Slow)) throw e;
+            int completed = limits.getFirst().starts - 1;
+            if (completed <= 0 || completed >= iterations) throw new IllegalStateException("unexpected propagation limit in case " + i, e);
+            Case c = compare(ctx, trips, prepare, patches, fixed, wanted, length, time, tolerance, completed);
+            System.out.println("     case " + i + " compared after " + completed + " corrections, the next arc exceeds the propagation limits");
+            return c;
         }
     }
 
@@ -193,7 +218,10 @@ final class EarthShooting {
             }
             ThreeBodyParity.compare("multiple shooting, second arc below the atmosphere or inside Earth", FreeMotionParity.run(failures));
             ThreeBodyParity.compare("multiple shooting, different forces on successive arcs", FreeMotionParity.run(changed));
-            if (n == 0) return;
+            List<Case> entries = new ArrayList<>();
+            for (int span = 198; span <= 210; span++) entries.add(entry(fields, span));
+            ThreeBodyParity.compare("multiple shooting, re-entry with NRLMSISE-00", entries);
+            if (n == 0) { report(); return; }
             for (Model model : Model.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();
                 for (int i = 0; i < n; i++) {
@@ -203,5 +231,10 @@ final class EarthShooting {
                 ThreeBodyParity.compare("multiple shooting near the Earth, " + model, FreeMotionParity.run(cases));
             }
         }
+        report();
+    }
+
+    static void report() {
+        System.out.println("     steps with an infinite force that Orekit alone would not get over (F290): " + ForceEstimationParity.Steady.saved.sum());
     }
 }
