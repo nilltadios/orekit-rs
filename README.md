@@ -123,7 +123,7 @@ with Hipparchus 5.0. Orekit itself is not modified.
 
 Everything else in Orekit is **not** ported: accelerations
 in the analytical models, poles that are not a polynomial with waves, for motion without a central body the usual near-Earth forces in multiple shooting, position angles and events
-shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, engines switched by other events than dates, or a round shadow along axes that turn, frames of the user in files, orbit determination, optimal control, multiple shooting and analytical models (`frames::Tree` converts what goes in and comes out), most file
+shifted in time, and derivatives with an attitude towards the ground in another frame than that of the motion, frames of the user in files, orbit determination, optimal control, multiple shooting and analytical models (`frames::Tree` converts what goes in and comes out), most file
 formats (Orekit itself cannot write STK and ORBEX files). Angular separation extrema use bodies and stations in GCRF or TEME.
 Ring-shaped fields use spherical polygons with holes, as in Orekit. Checks by apside and elevation require an orbit.
 Handlers work on returned lists of satellite, detector, date and direction. They do not store full or reset states, secondary trajectories or Java callbacks. An impulse along the propagator's own attitude, if that points to the ground, can
