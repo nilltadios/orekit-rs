@@ -369,7 +369,6 @@ impl<'a> PropagatorBuilder<'a> {
         if self.newton.is_none() {
             let id = self.insert(central(orbit.mu))?;
             self.follow();
-            self.all.sort(&mut self.list);
             self.newton = Some(id);
         }
         let mu = self.newton.map_or(orbit.mu, |id| self.all[id].value());

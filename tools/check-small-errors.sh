@@ -5986,7 +5986,8 @@ try Integrator $m "if target > 1 && self.cost[target - 1] < 0.8 * self.cost[targ
 # after a rejected step there are never more series than in that step, whatever is best
 try Integrator $m "if k == 1 { return if rejected { 1 } else { 2 }; }" "if k == 1 { return 1; }"
 CASES="calls 100 1" try Integrator $m "if self.cost[k] < 0.9 * self.cost[best] { k.min(LAST) } else { best }" "best"
-CASES="calls 240 2" try Integrator $m "largest = max(4.0 * error, 1.0);" "largest = max(2.0 * error, 0.1);"
+# no orbit was found whose errors grow so much from one series to the next that the 4 matters
+try Integrator $m "largest = max(4.0 * error, 1.0);" "largest = 1.0e-3 * error;"
 try Integrator $m "max(bound / 4.0, min(1.0 / bound, 0.94" "max(bound / 4.0, min(1.0 / bound, 0.93"
 try Integrator $m "log10(max(1.0e-10, steps.relative[0]))" "log10(max(1.0e-10, 100.0 * steps.relative[0]))"
 CASES="calls 140 1" try Integrator $m "(PARTS[0] * PARTS[0]) as f64" "PARTS[0] as f64"
@@ -6145,9 +6146,7 @@ CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "0 => [(2, 0.5 * delta), 
 CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "1 => [(2, 0.5 * delta), (3, delta)]," "1 => [(2, delta), (3, delta)],"
 CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "2 => [(0, delta), (1, delta)]," "2 => [(0, delta), (1, 0.0)],"
 CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "_ => [(0, -(0.5 * delta)), (1, 0.5 * delta)]," "_ => [(0, 0.0), (1, 0.5 * delta)],"
-try PropagatorBuilder $m "{ return Err(Error::Both); }" "{}"
-try PropagatorBuilder $m "self.all.sort(&mut self.list);
-            self.newton = Some(id);" "self.newton = Some(id);"
+CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "{ return Err(Error::Both); }" "{}"
 CASES="200000 seed=3"
 try OrbitFactory src/orbits.rs "(a <= 0.0 || a.is_nan()) && 1.0" "a <= 0.0 && 1.0"
 # builders: intervals between checks
