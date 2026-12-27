@@ -78,8 +78,8 @@ enum Column { Followed(usize), Edge(usize), Sum(usize, usize), HalfDifference(us
 
 /// How the values that are integrated are arranged: the orbit, the matrix, the parameters that are followed, and what [`Edge::lighter`] needs.
 struct Plan { d: usize, followed: Vec<Parameter>, edges: Vec<Edge>, columns: Vec<Column>, size: usize,
-    /// See [`shown`](super::shown).
-    shown: Vec<bool> }
+    /// See [`shown`](super::shown) and [`Problem::overdue`].
+    shown: Vec<bool>, overdue: bool }
 
 /// Whether not both the start or the stop of a burn and its middle or its duration are among some parameters.
 pub(crate) fn consistent(burner: Burner, parameters: &[Parameter]) -> bool {
@@ -114,7 +114,7 @@ impl Plan {
         let mut size = 7 + d * d + d * followed.len();
         if !with_mass { for e in edges.iter_mut().filter(|e| e.starts == forward) { e.lighter = Some(size); size += 6; } }
         if with_mass { followed.push(Parameter::Mass); }
-        Ok(Self { d, followed, edges, columns, size, shown: Vec::new() })
+        Ok(Self { d, followed, edges, columns, size, shown: Vec::new(), overdue: false })
     }
 
     /// Where the parameters are that are followed.
@@ -128,7 +128,7 @@ struct Whole<'a, 'w, 'p, const P: usize> { motion: Motion<'a, 'w>, partials: Par
     /// Slope of the state at an event, as interpolated.
     slope: State,
     /// Whether what is wanted at the date of an event comes from before it, as for measurements in orbit determination.
-    shown: Vec<bool> }
+    shown: Vec<bool>, overdue: bool }
 
 impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     const CONTROLLED: usize = 7;
@@ -174,6 +174,7 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.motion.doubts(orbit(y)) }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }
+    fn overdue(&self) -> bool { self.overdue }
 }
 
 impl<const P: usize> Whole<'_, '_, '_, P> {
@@ -367,7 +368,7 @@ impl Plan {
         let mut partials = Partials::<P>::new(&self.followed, false);
         partials.with_mass = self.d == 7;
         let first = 7 + self.d * self.d;
-        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shown: self.shown.clone() };
+        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shown: self.shown.clone(), overdue: self.overdue };
         let mut seen = Vec::new();
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
@@ -475,7 +476,7 @@ pub fn propagate_from_partials(forces: &Forces, variables: Variables, start: Epo
     pass(false, forces, variables, start, state, first, parameters, end, steps, wanted, output, last)
 }
 
-/// The same, if `fits` with [`shown`](super::shown).
+/// The same, if `fits` with [`shown`](super::shown) and [`Problem::overdue`].
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pass(fits: bool, forces: &Forces, variables: Variables, start: Epoch, state: &State, first: &Beginning, parameters: &[Parameter],
     end: Epoch, steps: &Steps<7>, wanted: &[Epoch], mut output: impl FnMut(usize, &State, &[f64]), last: impl FnOnce(&State, &[f64])) -> Result<Outcome<7>, Failure> {
@@ -483,10 +484,10 @@ pub(super) fn pass(fits: bool, forces: &Forces, variables: Variables, start: Epo
     // Orekit has these in another way, with equations of their own
     if parameters.contains(&Parameter::Epoch) { return Err(Failure::NoDerivatives); }
     let (forward, span) = (end >= start, end.since(start));
-    let mut plan = Plan::new(forces, parameters, first.with_mass, forward)?;
+    let mut plan = Plan { overdue: fits, ..Plan::new(forces, parameters, first.with_mass, forward)? };
     let y = plan.begin(state, &first.matrix, &first.columns);
     let times: Vec<f64> = wanted.iter().map(|d| d.since(start)).collect();
-    if fits { plan.shown = super::shown(start, wanted, &times, forward); }
+    if fits { plan.shown = super::shown(start, wanted, &times, true); }
     let leg = plan.travel(Motion::new(forces, variables, start, forward, None)?, &y, span, steps, &times)?;
     let given = (start == end).then_some(first);
     let derivatives = |t: f64, before: bool, y: &[f64]| plan.derivatives(variables, forces.mu, given, (t, if t == span { end } else { start.shifted(t) }, before), forward, y).ok_or(Failure::Singular);

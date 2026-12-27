@@ -4636,12 +4636,12 @@ m=src/frames/dual.rs
 try Attitude $m "linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse)" "linear_combination([self.d, -self.v], [b.v, b.d]) * inverse * inverse"
 m=src/math/levenberg_marquardt.rs
 try Conversion $m "norm == 0.0 { FIRST_STEP } else { FIRST_STEP * norm }" "norm == 0.0 { FIRST_STEP } else { 0.5 * FIRST_STEP * norm }"
-try Conversion $m "radius = factor * f64::min(radius, 10.0 * length);" "radius = factor * radius;"
+try Conversion $m "radius = factor * min(radius, 10.0 * length);" "radius = factor * radius;"
 try Conversion $m "parameter == 0.0 || ratio >= 0.75" "ratio >= 0.75"
 try Conversion $m "if s > longest { (next, longest) = (i, s); }" "if s >= longest { (next, longest) = (i, s); }"
 try Conversion $m "let alpha = if x > 0.0 { -longest.sqrt() } else { longest.sqrt() };" "let alpha = if x >= 0.0 { -longest.sqrt() } else { longest.sqrt() };"
 try Conversion $m "if excess <= 0.1 * radius { return 0.0; }" "if excess <= 0.05 * radius { return 0.0; }"
-try Conversion $m "f64::max(low, parameter + correction)" "parameter + correction"
+try Conversion $m " max(low, parameter + correction)" "parameter + correction"
 try Conversion $m "if x.abs() < diagonal[k].abs() {" "if x.abs() <= 0.5 * diagonal[k].abs() {"
 m=src/math/lanes.rs
 try Math $m "-g + 13.07" "-g + 13.17"
@@ -4723,7 +4723,7 @@ CASES=60
 m=src/math/levenberg_marquardt.rs
 try Conversion $m "0.5 * slope / (slope + 0.5 * actual)" "0.5 * slope / (slope - 0.5 * actual)"
 CASES=
-try Conversion $m "if first { radius = f64::min(radius, length); }" ""
+try Conversion $m "if first { radius = min(radius, length); }" ""
 try Conversion $m "if 0.1 * next_cost < current_cost {" "if next_cost < current_cost {"
 try Conversion $m "if longest <= RANK { rank = k; break; }" ""
 CASES="200 field"
@@ -7821,16 +7821,18 @@ m=src/conversion/parameters.rs
 try ForceFit $m "return Err(Unfit::Inconsistent(i));" "return Err(Unfit::NoSuchName(i));"
 m=src/propagation/partials/mod.rs
 try ForceFit $m "fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }" "fn shows_end(&self, _: usize) -> bool { false }"
+try ForceFit $m "fn overdue(&self) -> bool { self.overdue }" "fn overdue(&self) -> bool { false }"
 # places and measurements later than an impulse by less than what the seconds can show
-try ForceFit $m "if forward { date <= there }" "if forward { date <= there || true }"
+try ForceFit $m "if onward { date <= there }" "if onward { date <= there || true }"
 m=src/propagation/partials/whole.rs
 try ForceFit $m "if fits { plan.shown" "if false { plan.shown"
+try ForceFit $m "Plan { overdue: fits," "Plan { overdue: false,"
 # orbit determination with measurements exactly where there is an impulse, or later than one by less than what the seconds can show
 CASES="40 0 28 edges"
 m=src/propagation/partials/mod.rs
 try BurnEstimation $m "variation.shown = shown(start, wanted, &seconds, forward);" ""
 CASES="24 0 18 edges"
-try BurnEstimation $m "if forward { date <= there } else { date >= there }" "if forward { date <= there } else { true }"
+try BurnEstimation $m "if onward { date <= there } else { date >= there }" "if onward { date <= there } else { true }"
 # impulses between the start and the first measurement, which Orekit leaves out
 CASES="40 0 38 edges"
 try BurnEstimation $m "Course::<N>::new(&calm, parameters, start, state, steps)" "Course::<N>::new(forces, parameters, start, state, steps)"
@@ -7840,7 +7842,7 @@ try BurnEstimation $m "if k + 1 < ends.len() { &calm } else { forces }" "forces"
 # a place that the first step puts into the centre of the Earth, where the satellite cannot be turned
 CASES="100 DERIVATIVES 2"
 m=src/conversion.rs
-try ForceFit $m "turned &= " "turned |= "
+try ForceFit $m "|more| !more.scene.attitude.is_defined(p, v)" "|_| false"
 CASES="60 DIFFERENCES"
 try ForceFit $m "(_, Parameters::Forces(named)) => named.forces().mu" "(_, Parameters::Forces(_)) => self.orbit.mu"
 CASES="40 MEAN_ELEMENTS"
@@ -7864,6 +7866,10 @@ m=src/conversion.rs
 try FrameFit $m "Self { position, velocity, ..self }" "Self { position, velocity: if velocity.x.is_nan() { velocity } else { self.velocity }, ..self }"
 try FrameFit $m "t < span" "t <= span"
 try FrameFit $m "std::iter::successors(Some(0.0), |t| Some(t + step))" "(0u32..).map(|i| f64::from(i) * step)"
+# one search makes its steps shorter until their squares vanish
+CASES="240 MEAN_ELEMENTS" JAVA_OPTS="-Xmx2g -Dcase=97"
+try FrameFit src/math/levenberg_marquardt.rs "parameter = max(low, parameter + correction);" "parameter = f64::max(low, parameter + correction);"
+unset JAVA_OPTS
 CASES="60 DERIVATIVES"
 m=src/propagation/partials/whole.rs
 try FrameFit $m " && !(fits && in_any_frame(forces, parameters))" ""

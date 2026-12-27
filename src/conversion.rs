@@ -378,19 +378,19 @@ impl Unknowns<'_> {
         // what is not reached stays zero
         let (width, size) = (request.width(), request.width() * places.len());
         let (mut values, mut slopes) = (vec![0.0; size], vec![vec![0.0; size]; looked_for.len() + columns.len()]);
-        // Orekit asks at every place how the satellite is turned; a place before the start may be anywhere if the first step is short
-        let mut turned = true;
+        // Orekit asks at every place for a mass and how the satellite is turned; a place before the start may be anywhere if the first step is short
+        let mut possible = true;
         let mut watching = watching(watched).ok()?;
         pass_with_partials(&forces, self.start, &self.state(&orbit), &parameters, dates.last()?.shifted(AFTER), &integrator.steps(&orbit)?, &dates, |place, state, tangent| {
             let [p, v] = [Vector3::new(state[0], state[1], state[2]), Vector3::new(state[3], state[4], state[5])];
-            turned &= forces.more.is_none_or(|more| more.scene.attitude.is_defined(p, v));
+            if state[6] <= 0.0 || forces.more.is_some_and(|more| !more.scene.attitude.is_defined(p, v)) { possible = false; }
             let (matrix, rows) = (tangent.matrix(), width * place..width * (place + 1));
             values[rows.clone()].copy_from_slice(&state[..width]);
             let (by_elements, by_parameters) = slopes.split_at_mut(looked_for.len());
             for (slope, &j) in by_elements.iter_mut().zip(&looked_for) { for (i, to) in slope[rows.clone()].iter_mut().enumerate() { *to = matrix[i][j] * elements[j].scale; } }
             for (k, (slope, a)) in by_parameters.iter_mut().zip(&columns).enumerate() { for (to, x) in slope[rows.clone()].iter_mut().zip(tangent.column(k)) { *to = x * a.driver.scale; } }
         }, watching.as_mut()).ok()?;
-        turned.then_some((values, slopes))
+        possible.then_some((values, slopes))
     }
 }
 

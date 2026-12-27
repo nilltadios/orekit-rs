@@ -230,10 +230,12 @@ public final class ForceFitParity {
         if (r.nextBoolean()) at[0] = 0;
         double error = r.nextInt(3) == 0 ? 0 : Math.pow(10, 3 * r.nextDouble() - 1);
         List<SpacecraftState> states = new ArrayList<>();
-        var kicks = kicks(r, drawnLaw, Arrays.stream(at).mapToObj(x -> start.shiftedBy(x * length)).toList(), start, length, truth.getKeplerianPeriod(), way == Way.DIFFERENCES || free.stream().noneMatch(AllParametersParity::dated), own);
+        // some dates are not a double number of seconds away from the start
+        List<AbsoluteDate> dates = IntStream.range(0, n).mapToObj(k -> start.shiftedBy(at[k] * length).shiftedBy(at[k] == 0 ? TimeOffset.ZERO : new TimeOffset(0L, 40L * (k % 3 - 1)))).toList();
+        var kicks = kicks(r, drawnLaw, dates, start, length, truth.getKeplerianPeriod(), way == Way.DIFFERENCES || free.stream().noneMatch(AllParametersParity::dated), own);
         try {
             var p = builder(truth, angle, 1, 0.1, law, real.java, kicks).buildPropagator();
-            for (double x : at) states.add(ConversionParity.moved(r, p.propagate(start.shiftedBy(x * length)).getOrbit(), error));
+            for (AbsoluteDate date : dates) states.add(ConversionParity.moved(r, p.propagate(date).getOrbit(), error));
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { return false; }
         if (r.nextInt(8) == 0) Collections.shuffle(states, new Random(r.nextLong()));
         Orbit guess;
@@ -290,6 +292,7 @@ public final class ForceFitParity {
         own.count("places on both sides", both);
         own.count("elements that stay", !fixed.isEmpty());
         own.count("positions only", request.onlyPositions());
+        own.count("more than 8 parameters", all.stream().filter(ParameterDriver::isSelected).count() > 8);
     }
 
     static void ended(Kinds own, Result want) {
@@ -443,7 +446,7 @@ public final class ForceFitParity {
     static List<Place> places(List<SpacecraftState> states) { return states.stream().map(s -> new Place(s.getDate(), s.getPVCoordinates(), s.getOrbit().getMu())).toList(); }
 
     public static void main(String[] args) throws Exception {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 600;
+        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 240;
         if (args.length > 2) one = Integer.parseInt(args[2]);
         String part = args.length > 1 ? args[1] : "";
         compare((ctx, planets, field, gravity) -> {

@@ -1,4 +1,5 @@
 //! Least squares by the method of Levenberg and Marquardt, with the rounding of Hipparchus' `LevenbergMarquardtOptimizer` and its usual settings.
+use super::fast::{max, min};
 use super::polynomial::Polynomial;
 
 /// Residuals at a point, and the derivatives of what was subtracted with respect to each unknown; also anything that belongs to them.
@@ -83,11 +84,11 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
             for (j, &pj) in triangle.order.iter().enumerate().take(solved) {
                 if triangle.norms[pj] == 0.0 { continue; }
                 let sum = (0..=j).fold(0.0, |sum, i| sum + triangle.columns[pj][i] * projected[i]);
-                cosine = f64::max(cosine, sum.abs() / (triangle.norms[pj] * current_cost));
+                cosine = max(cosine, sum.abs() / (triangle.norms[pj] * current_cost));
             }
         }
         if cosine <= TOLERANCE { return Ok(Optimum { sample: current, iterations }); }
-        for (s, n) in scale.iter_mut().zip(&triangle.norms) { *s = f64::max(*s, *n); }
+        for (s, n) in scale.iter_mut().zip(&triangle.norms) { *s = max(*s, *n); }
 
         // steps within a radius that follows how well the last one did
         loop {
@@ -101,7 +102,7 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
                 sum += s * s;
             }
             let length = sum.sqrt();
-            if first { radius = f64::min(radius, length); }
+            if first { radius = min(radius, length); }
             let mut next = sample(iterations, &point)?;
             let next_cost = cost(&next);
             let actual = if 0.1 * next_cost < current_cost { let r = next_cost / current_cost; 1.0 - r * r } else { -1.0 };
@@ -117,7 +118,7 @@ pub fn minimize<T, E: From<Stopped>>(start: &[f64], rule: Rule, mut evaluate: im
             if ratio <= 0.25 {
                 let factor = if actual < 0.0 { 0.5 * slope / (slope + 0.5 * actual) } else { 0.5 };
                 let factor = if 0.1 * next_cost >= current_cost || factor < 0.1 { 0.1 } else { factor };
-                radius = factor * f64::min(radius, 10.0 * length);
+                radius = factor * min(radius, 10.0 * length);
                 parameter /= factor;
             } else if parameter == 0.0 || ratio >= 0.75 {
                 radius = 2.0 * length;
@@ -225,12 +226,12 @@ impl Triangle {
         });
         let gradient = f64::sqrt(sum2);
         let mut high = gradient / radius;
-        if high == 0.0 { high = RANK / f64::min(radius, 0.1); }
-        parameter = f64::min(high, f64::max(parameter, low));
+        if high == 0.0 { high = RANK / min(radius, 0.1); }
+        parameter = min(high, max(parameter, low));
         if parameter == 0.0 { parameter = gradient / length; }
 
         for _ in 0..11 {
-            if parameter == 0.0 { parameter = f64::max(RANK, 0.001 * high); }
+            if parameter == 0.0 { parameter = max(RANK, 0.001 * high); }
             let root = parameter.sqrt();
             for &pj in &order[..solved] { work[pj] = root * scale[pj]; }
             let damped = self.direction(y, &work, solved, step);
@@ -248,8 +249,9 @@ impl Triangle {
             }
             let sum2 = order[..solved].iter().fold(0.0, |sum, &pj| sum + work[pj] * work[pj]);
             let correction = excess / (radius * sum2);
-            if excess > 0.0 { low = f64::max(low, parameter); } else if excess < 0.0 { high = f64::min(high, parameter); }
-            parameter = f64::max(low, parameter + correction);
+            if excess > 0.0 { low = max(low, parameter); } else if excess < 0.0 { high = min(high, parameter); }
+            // not a number once a step is so short that its square vanishes, and then the next point is none either
+            parameter = max(low, parameter + correction);
         }
         parameter
     }
@@ -323,5 +325,19 @@ mod tests {
         let p = curve(100).unwrap().sample.point;
         assert!((p[0] - 2.0).abs() < 1e-9 && (p[1] + 0.5).abs() < 1e-9);
         assert_eq!(curve(2).err(), Some(Stopped::TooManyIterations));
+    }
+
+    /// A misfit that jumps lets every step fail until its square is too small for a number.
+    #[test]
+    fn steps_that_vanish_end_at_no_number() {
+        let mut last = 0.0;
+        let sample = |_, p: &[f64]| {
+            last = p[0];
+            if last.is_nan() { return Err(Stopped::NotFinite); }
+            Ok(Sample { point: p.to_vec(), residuals: vec![if p[0] == 0.0 { 1.0 } else { 2.0 }, 2.0], columns: vec![vec![1.0, 0.0]], more: () })
+        };
+        let rule = Rule { iterations: 1, evaluations: 10_000, one_matrix: false };
+        assert_eq!(minimize(&[0.0], rule, sample, |_, _| false).err(), Some(Stopped::NotFinite));
+        assert!(last.is_nan());
     }
 }

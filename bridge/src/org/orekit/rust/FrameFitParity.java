@@ -64,7 +64,7 @@ public final class FrameFitParity {
         Home h = s.home;
         Frame frame = at.frame().orekit();
         boolean mean = way == Way.MEAN_ELEMENTS, formulas = way == Way.FORMULAS;
-        double length = (r.nextInt(3) == 0 && way != Way.DERIVATIVES ? -1 : 1) * (mean ? 86400 * uniform(r, 0.5, 5) : formulas ? uniform(r, 600, 86400) : uniform(r, 300, 4000));
+        double length = (r.nextInt(way == Way.DERIVATIVES ? 8 : 3) == 0 ? -1 : 1) * (mean ? 86400 * uniform(r, 0.5, 5) : formulas ? uniform(r, 600, 86400) : uniform(r, 300, 4000));
         CartesianOrbit truth = mean || formulas ? OtherFramesParity.above(h.radius() * uniform(r, 1.1, 3), 0.08 * r.nextDouble(), r, frame, start, h.mu()) : OtherFramesParity.orbit(r, frame, start, h.mu(), h.radius());
         Fitted f = mean ? mean(s, r, at, place, truth) : formulas ? formulas(s, r, truth) : numerical(s, r, at, place, truth, length, way);
         boolean list = i % 2 == 0;
@@ -119,7 +119,8 @@ public final class FrameFitParity {
         if (!states.isEmpty() && states.getFirst().getFrame() != frame) places = RustConversion.from(tree, other.rust(), at.frame().rust(), places);
         Result got = Result.of(f.rust.fit(guess, free, places, request));
         AbsoluteDate end = states.isEmpty() ? start : states.getLast().getDate().shiftedBy(10);
-        if (way == Way.DERIVATIVES && !states.isEmpty() && want.failure() == Failure.NONE && end.compareTo(start) <= 0) want = new Result(Failure.UNREACHED, null, new double[0], List.of());
+        if (way == Way.DERIVATIVES && !states.isEmpty() && want.failure() != Failure.NO_SUCH_NAME && want.failure() != Failure.INCONSISTENT
+            && (end.compareTo(start) <= 0 || states.stream().anyMatch(x -> x.getDate().compareTo(end) > 0))) want = new Result(Failure.UNREACHED, null, new double[0], List.of());
         String unlike = want.unlike(got);
         if (unlike != null) System.out.println("     case " + i + " in " + at + ", states in " + other.orekit() + ", " + f.what + " " + free + ", " + f.type + " " + f.angle + ", " + states.size() + (list ? " states in " : " from a source in ") + length + " s, " + request + ": " + unlike);
         own.count(list ? "a list of states" : "a time span and a number of points");
