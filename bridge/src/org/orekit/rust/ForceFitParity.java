@@ -350,6 +350,9 @@ public final class ForceFitParity {
         var builder = make.apply(guess);
         world.models(name, job).forEach(builder::addForceModel);
         for (int k : fixed) builder.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers().get(k).setSelected(false);
+        // such a builder has equinoctial elements, which Orekit refuses with integrated derivatives, so that there is no such fit
+        try { new JacobianPropagatorConverter(builder, request.threshold(), request.iterations()); throw new IllegalStateException("derivatives of mean elements"); }
+        catch (OrekitException e) { if (e.getSpecifier() != OrekitMessages.ORBIT_TYPE_NOT_ALLOWED) throw e; }
         Result want = orekit(builder, Way.MEAN_ELEMENTS, states, request, free);
         Result got = Result.of(RustConversion.mean(ctx, set, job, new Guess(start, row(guess, angle), m.mass(), scale, 0, fixed, free, tolerance), places(states), request));
         String unlike = want.unlike(got);
