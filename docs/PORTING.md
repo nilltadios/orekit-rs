@@ -291,7 +291,7 @@ the middle times after, against before: 8x8 exact +1.1%, `fast` +0.3%; 36x36 +0.
 
 Where a shadow ends, Orekit adds the change of the acceleration to the matrices, with attitudes that `NadirPointing` takes from the transform of dates with derivatives
 (`new ExactEarth(false, true)`). The ordinary matrices of the port use the plain transform instead, as `ExactEarth(false)` does in the older comparisons; the last bits of the matrices
-differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's. The older way keeps its results.
+differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's, and so does orbit determination. The older way of the matrices keeps its results.
 
 ## Damaged and unfinished files
 

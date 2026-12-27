@@ -74,7 +74,7 @@ impl<'a> Tesseral<'a> {
             (j > 0 && j <= frequencies(field) && (resonance - j as f64).abs() <= tolerance).then_some((m, j))
         }).collect();
         let tables = Tables { v: v(field.degree + 1), jacobi: HashMap::new(), ratios: HashMap::new() };
-        let mut t = Self { field: Field::new(field), rate, e_powers, resonances, hansen: HashMap::new(), newcomb: Newcomb::default(), short, tables };
+        let mut t = Self { field: Field::new(field), rate, e_powers, resonances, hansen: HashMap::new(), newcomb: Newcomb, short, tables };
         if !short {
             for (m, j) in t.resonances.clone() { for s in t.range(j) { t.add_hansen(s, j, m); } }
         }

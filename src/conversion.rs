@@ -370,6 +370,7 @@ impl Unknowns<'_> {
     fn state(&self, orbit: &Orbit) -> [f64; 7] { std::array::from_fn(|i| if i < 6 { orbit.values[i] } else { self.mass }) }
 
     /// The derivatives come from the state transition matrix. Orekit goes on for 10 s after the last place, and takes places before the start from the first step.
+    #[allow(clippy::too_many_arguments)]
     fn integrated(&self, named: &Named, integrator: &Integrator, watched: Option<(&Scene, &[Detector])>, request: Request, elements: &[Unknown], values: [f64; 6], places: &[Place]) -> Slopes {
         let (forces, columns) = (named.forces(), named.columns());
         let orbit = Orbit::new(Variables::Cartesian, values, forces.mu)?;
