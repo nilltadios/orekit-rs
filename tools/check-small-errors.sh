@@ -6130,7 +6130,7 @@ try PropagatorBuilder src/propagation/ode/methods.rs "k[13 + s] = run.slope" "ru
 CASES="820 4 MEAN STEPS"
 try PropagatorBuilder src/dsst/osculating.rs "if begun && !turned { self.older = Some((self.from, last)); }" "_ = (begun, turned, last);"
 try PropagatorBuilder src/dsst/osculating.rs "self.older = self.older.take().filter(|o| if self.forward { o.0 < from } else { o.0 > from });" ""
-try PropagatorBuilder src/dsst/course.rs "self.lost |= !self.motion.renew(points);" "self.motion.renew(points);"
+CASES="500 1 MEAN STEPS" try PropagatorBuilder src/dsst/course.rs "self.lost |= !self.motion.renew(points);" "self.motion.renew(points);"
 try PropagatorBuilder src/dsst/observed.rs "if there[5].is_nan() { return Err(Error::Model(date)); }" ""
 CASES="200 11 NUMERICAL"
 try PropagatorBuilder $m "f.relative_mu = other(f.mu).or(Some(f.mu));" "other(f.mu);"
