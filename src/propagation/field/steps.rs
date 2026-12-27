@@ -6,8 +6,9 @@ use crate::time::{Dated, FieldEpoch};
 
 /// A step of a propagation, or a part of one between two events.
 pub trait Step<T: Scalar> {
-    fn previous(&self) -> &FieldState<T>;
-    fn current(&self) -> &FieldState<T>;
+    /// The states at its ends are made when they are asked for, which can fail.
+    fn previous(&self) -> Result<&FieldState<T>, Error>;
+    fn current(&self) -> Result<&FieldState<T>, Error>;
     fn forward(&self) -> bool;
     /// The state at a date in the step.
     fn at(&self, date: &FieldEpoch<T>) -> Result<FieldState<T>, Error>;
@@ -20,7 +21,7 @@ pub trait StepHandler<T: Scalar> {
     fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error>;
     fn finish(&mut self, _end: &FieldState<T>) -> Result<(), Error> { Ok(()) }
     /// The last step of an integration, followed by the end. Several handlers hear of both one after the other.
-    fn last(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.step(step)?; self.finish(step.current()) }
+    fn last(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.step(step)?; self.finish(step.current()?) }
 }
 
 /// Sees states at equal distances (`FieldOrekitFixedStepHandler`).
@@ -60,8 +61,8 @@ impl<T: Scalar, H: FixedStepHandler<T>> StepHandler<T> for Every<T, H> {
     }
 
     fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> {
-        let last = self.last.get_or_insert_with(|| step.previous().clone());
-        let (forward, end) = (step.forward(), step.current().at());
+        let last = match &mut self.last { Some(last) => last, none => none.insert(step.previous()?.clone()) };
+        let (forward, end) = (step.forward(), step.current()?.at());
         let seconds = if forward { self.seconds } else { self.seconds * -1.0 };
         let mut next = last.at().shifted_by(seconds);
         while forward != next.is_after(&end) {
@@ -100,5 +101,5 @@ impl<T: Scalar> StepHandler<T> for Recorder<T> {
         if !self.goes_on { self.states.clear(); }
         Ok(())
     }
-    fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.states.push(step.current().clone()); Ok(()) }
+    fn step(&mut self, step: &dyn Step<T>) -> Result<(), Error> { self.states.push(step.current()?.clone()); Ok(()) }
 }

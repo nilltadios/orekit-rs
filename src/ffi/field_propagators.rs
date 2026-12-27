@@ -156,10 +156,10 @@ impl<T: Row> StepHandler<T> for Seer<'_, T> {
         self.last -= 1;
         if self.last == 0 { return Err(Error::Told("no more".into())); }
         self.log.mark(if step.forward() { 1.0 } else { 2.0 });
-        self.log.note(self.code + 1.0, step.previous())?;
-        self.log.note(self.code + 2.0, step.current())?;
+        self.log.note(self.code + 1.0, step.previous()?)?;
+        self.log.note(self.code + 2.0, step.current()?)?;
         if self.middle {
-            let (a, b) = (step.previous().at(), step.current().at());
+            let (a, b) = (step.previous()?.at(), step.current()?.at());
             self.log.note(self.code + 3.0, &step.at(&a.shifted_by(b.since(&a) * 0.3))?)?;
         }
         Ok(())

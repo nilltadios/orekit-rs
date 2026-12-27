@@ -7152,5 +7152,10 @@ CASES="20 seed=9"
 try FieldDsstPropagator src/propagation/field/dsst.rs "orbit.get(Longitude(Anomaly::Eccentric)).ok_or(Error::Orbit)?;" ""
 CASES="20 seed=7"
 try FieldDsstPropagator src/propagation/field/numerical.rs "self.model.averaging.is_some() || self.model.forces" "self.model.forces"
+CASES="20 seed=10"
+try FieldDsstPropagator src/dsst/third_body.rs "let c2 = c.square();" "let c2 = c * c;"
+try FieldDsstPropagator src/propagation/field/numerical.rs "let told = if last { steps.last(&leg)" "let told = if let Err(why) = leg.current() { Err(why) } else if last { steps.last(&leg)"
+CASES="20 seed=7"
+try FieldDsstPropagator src/propagation/field/numerical.rs "if !self.seen.is_empty() { self.here(at)?; }" ""
 unset CASES
 exit $missed

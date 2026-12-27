@@ -15,7 +15,7 @@ use crate::orbits::Anomaly;
 use crate::propagation::events::Event as Rules;
 use crate::propagation::{Action, Variables};
 use crate::time::{Dated, FieldEpoch};
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -425,11 +425,19 @@ impl<T: Scalar> Flight<'_, '_, '_, '_, T> {
     }
 }
 
-struct Leg<'x, F, T: Scalar> { flight: &'x F, part: &'x Stretch<T>, ends: [FieldState<T>; 2], forward: bool }
+struct Leg<'x, F, T: Scalar> { flight: &'x F, part: &'x Stretch<T>, ends: [OnceCell<FieldState<T>>; 2], forward: bool }
+
+impl<T: Scalar> Leg<'_, Flight<'_, '_, '_, '_, T>, T> {
+    fn end(&self, i: usize, point: &Point<T>) -> Result<&FieldState<T>, Error> {
+        if let Some(state) = self.ends[i].get() { return Ok(state); }
+        let state = self.flight.here(point)?;
+        Ok(self.ends[i].get_or_init(|| state))
+    }
+}
 
 impl<T: Scalar> Step<T> for Leg<'_, Flight<'_, '_, '_, '_, T>, T> {
-    fn previous(&self) -> &FieldState<T> { &self.ends[0] }
-    fn current(&self) -> &FieldState<T> { &self.ends[1] }
+    fn previous(&self) -> Result<&FieldState<T>, Error> { self.end(0, &self.part.from) }
+    fn current(&self) -> Result<&FieldState<T>, Error> { self.end(1, &self.part.to) }
     fn forward(&self) -> bool { self.forward }
     fn at(&self, date: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.flight.here(&self.part.at(date.since(&self.flight.common.start))) }
 }
@@ -527,7 +535,9 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
         Ok((action, Some((new.at().since(&self.common.start), self.model.numbers(&new, true)?))))
     }
 
-    fn restart(&mut self, _at: &Point<T>, forward: bool) -> Result<(), Error> {
+    fn restart(&mut self, at: &Point<T>, forward: bool) -> Result<(), Error> {
+        // Orekit makes the whole state for each detector, also if none looks at it, and this can fail
+        if !self.seen.is_empty() { self.here(at)?; }
         if let Some(watch) = self.watch { watch.restart(forward); }
         for live in &mut self.live { live.restart(forward); }
         self.seen.fill(None);
@@ -547,8 +557,8 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
     fn step(&mut self, part: &Stretch<T>, forward: bool, last: bool) -> Result<(), Error> {
         let store = |stored: &mut Option<&mut Option<Stored<T>>>| if let Some(Some(stored)) = stored { stored.steps.push(part.clone()); stored.forward = forward; };
         let Some(steps) = self.steps.take() else { store(&mut self.stored); return Ok(()) };
-        let ends = (|| Ok([self.here(&part.from)?, self.here(&part.to)?]))();
-        let told = ends.and_then(|ends| { let leg = Leg { flight: &*self, part, ends, forward }; if last { steps.last(&leg) } else { steps.step(&leg) } });
+        let leg = Leg { flight: &*self, part, ends: [OnceCell::new(), OnceCell::new()], forward };
+        let told = if last { steps.last(&leg) } else { steps.step(&leg) };
         *self.steps = Some(steps);
         if told.is_ok() { store(&mut self.stored); }
         told

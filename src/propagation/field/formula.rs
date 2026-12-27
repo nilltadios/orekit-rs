@@ -266,8 +266,8 @@ impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
 struct Leg<'x, 't, 'l, T: Scalar, F> { by: &'x Analytical<'t, 'l, T, F>, ends: [&'x FieldState<T>; 2], forward: bool }
 
 impl<T: Scalar, F: Formula<T>> Step<T> for Leg<'_, '_, '_, T, F> {
-    fn previous(&self) -> &FieldState<T> { self.ends[0] }
-    fn current(&self) -> &FieldState<T> { self.ends[1] }
+    fn previous(&self) -> Result<&FieldState<T>, Error> { Ok(self.ends[0]) }
+    fn current(&self) -> Result<&FieldState<T>, Error> { Ok(self.ends[1]) }
     fn forward(&self) -> bool { self.forward }
     fn at(&self, date: &FieldEpoch<T>) -> Result<FieldState<T>, Error> { self.by.state(date) }
 }
