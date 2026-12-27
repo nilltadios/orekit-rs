@@ -1,5 +1,5 @@
 //! Motion that is stored: what an integrated propagation leaves behind, tables, and several of them joined or corrected.
-use super::common::Common;
+use super::common::{Common, Site};
 use super::formula::{Analytical, Formula, Point};
 use super::{Bounded, Error, Numbers, Path, World};
 use crate::attitude::{self, Law};
@@ -65,7 +65,7 @@ impl Formula for Kept<'_> {
     fn after(place: usize) -> Option<usize> { Some(place) }
     fn dated(&self, date: Epoch, place: &Option<usize>) -> Epoch { place.and_then(|place| self.recording.only(place)).filter(|&t| t != date.since(self.start)).map_or(date, |t| self.start.shifted(t)) }
     fn reaches(&self, date: Epoch) -> bool { self.span[0] <= date && date <= self.span[1] || self.recording.reaches(date.since(self.start)) }
-    fn at(&self, date: Epoch, _: World, _: Frame, near: &mut Option<usize>) -> Result<Point, Error> {
+    fn at(&self, date: Epoch, _: Site, near: &mut Option<usize>) -> Result<Point, Error> {
         if date < self.span[0].shifted(-BEYOND) || date > self.span[1].shifted(BEYOND) { return Err(Error::Outside(date)); }
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
         let y = match &self.short {
@@ -96,7 +96,7 @@ impl Formula for Listed {
     type Memory = ();
     const ANEW: bool = true;
     fn start(&self) -> Epoch { self.table.span().0 }
-    fn at(&self, date: Epoch, _: World, _: Frame, _: &mut ()) -> Result<Point, Error> {
+    fn at(&self, date: Epoch, _: Site, _: &mut ()) -> Result<Point, Error> {
         let there = self.table.at(date).ok_or(Error::Outside(date))?;
         Ok(Point { mass_rate: there.mass_rate, attitude: self.turns.then_some(there.attitude), ..Point::new(Path::Orbit(there.orbit), there.mass) })
     }

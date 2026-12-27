@@ -5877,6 +5877,11 @@ try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, s
 CASES="40 1 MEAN"
 try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
 unset CASES
+CASES="100 0 NAVIGATION,SBAS,STORED"
+try Propagator src/propagator/common.rs "filter(|(of, _)| *of == key)" "filter(|(of, _)| of.0 == key.0)"
+CASES="300 0 STORED"
+try Propagator src/propagator/common.rs "latest(&kept.spin, (frame, self.date), ||" "latest(&kept.spin, (frame, Epoch::J2000), ||"
+unset CASES
 # numbers that are computed for each state
 CASES="200 0 KEPLER,TLE,ADAPTED,NUMERICAL,FREE,INTEGRATED"
 m=src/propagator/provided.rs
