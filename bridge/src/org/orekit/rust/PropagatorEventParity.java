@@ -139,6 +139,8 @@ public final class PropagatorEventParity {
             SpacecraftState[] first = {null};
             // the first of these sees whether the propagation begins at a state that is not numbers
             if (!s.kind.integrates()) p.getMultiplexer().add(Script.watch(true));
+            // and this one whether an ephemeris never ends
+            else if (!(p instanceof AbstractIntegratedPropagator)) p.getMultiplexer().add(Script.watch(false));
             if (!(p instanceof AbstractIntegratedPropagator)) p.getMultiplexer().add(new OrekitStepHandler() {
                 @Override public void init(SpacecraftState x, AbsoluteDate t) { first[0] = x; }
                 @Override public void handleStep(OrekitStepInterpolator i) {}
