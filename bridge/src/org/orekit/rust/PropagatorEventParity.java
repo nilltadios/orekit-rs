@@ -138,7 +138,7 @@ public final class PropagatorEventParity {
             boolean[] over = {false};
             SpacecraftState[] first = {null};
             // the first of these sees whether the propagation begins at a state that is not numbers
-            if (!s.kind.integrates()) p.getMultiplexer().add(Script.watch());
+            if (!s.kind.integrates()) p.getMultiplexer().add(Script.watch(true));
             if (!(p instanceof AbstractIntegratedPropagator)) p.getMultiplexer().add(new OrekitStepHandler() {
                 @Override public void init(SpacecraftState x, AbsoluteDate t) { first[0] = x; }
                 @Override public void handleStep(OrekitStepInterpolator i) {}

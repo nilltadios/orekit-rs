@@ -216,14 +216,21 @@ public final class PropagatorParity {
         /** Without handlers, but one that sees whether a propagation by formula begins at a state that is not numbers, which the port refuses, or never ends. */
         <T> T alone(Supplier<T> run) {
             if (p instanceof AbstractIntegratedPropagator) return run.get();
-            p.getMultiplexer().add(watch());
+            p.getMultiplexer().add(watch(true));
             try { return run.get(); } finally { p.getMultiplexer().clear(); p.getMultiplexer().finish(null); }
         }
-        static OrekitStepHandler watch() {
+        static OrekitStepHandler watch(boolean first) {
             int[] steps = {0};
+            AbsoluteDate[] last = {null};
             return new OrekitStepHandler() {
-                @Override public void init(SpacecraftState x, AbsoluteDate t) { steps[0] = 0; numbers(x.getPosition()); }
-                @Override public void handleStep(OrekitStepInterpolator i) { if (++steps[0] > 100_000) throw new ManeuverParity.Endless(); }
+                @Override public void init(SpacecraftState x, AbsoluteDate t) { steps[0] = 0; last[0] = null; if (first) numbers(x.getPosition()); }
+                @Override public void handleStep(OrekitStepInterpolator i) {
+                    // such a way ends at the same date again and again
+                    AbsoluteDate now = i.getCurrentState().getDate();
+                    steps[0] = now.equals(last[0]) ? steps[0] + 1 : 0;
+                    last[0] = now;
+                    if (steps[0] > 1000) throw new ManeuverParity.Endless();
+                }
             };
         }
         /** Whether there is a way from the initial state to a date. */
@@ -325,6 +332,8 @@ public final class PropagatorParity {
                 pairs.clear();
                 if (stopped) return;
                 if (all.isEmpty()) { log.mark(-1); return; }
+                // each of them can be on such a way too
+                for (var one : all) one.getMultiplexer().add(watch(false));
                 p = new AggregateBoundedPropagator(all) {
                     @Override public SpacecraftState basicPropagate(AbsoluteDate date) { SpacecraftState s = super.basicPropagate(date); numbers(s.getPosition()); return s; }
                 };
@@ -536,7 +545,7 @@ public final class PropagatorParity {
     /** A propagator that needs nothing more, for both sides, and a date for it. */
     record Piece<P extends Propagator>(String what, long[] code, Supplier<P> java, AbsoluteDate at, double span) {
         /** For another propagator, which cannot see whether this one ends. */
-        P within() { P p = java.get(); p.getMultiplexer().add(Script.watch()); return p; }
+        P within() { P p = java.get(); p.getMultiplexer().add(Script.watch(true)); return p; }
     }
 
     /** The propagator of a case, given to both sides as their first order. */
