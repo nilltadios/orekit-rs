@@ -27,6 +27,7 @@ mod ccsds;
 mod clocks;
 mod collision;
 mod control;
+mod context;
 mod conversion;
 mod crd;
 mod covariance;
@@ -83,6 +84,7 @@ mod gnss_files;
 mod gnss_fits;
 mod gnss_messages;
 mod gnss_processing;
+mod iers;
 mod ground;
 mod guidance;
 mod interpolation;
@@ -106,7 +108,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 155;
+pub const ABI_VERSION: i32 = 156;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

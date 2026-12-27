@@ -10,7 +10,13 @@ pub struct SolarIndices {
     fluxes: Vec<(Epoch, [f64; 8])>,
     /// Changes of temperature by magnetic storms, by the hour.
     storms: Vec<(Epoch, f64)>,
+    /// The first and last date of the fluxes when the last good file had been read.
+    span: [Epoch; 2],
 }
+
+/// The lines of several files, before all of them have been read. As in Orekit, the first of several lines for a date counts, and those before an error in a file are kept.
+#[derive(Default)]
+pub(crate) struct Indexed { fluxes: Vec<(Epoch, [f64; 8])>, storms: Vec<(Epoch, f64)>, span: Option<[Epoch; 2]> }
 
 /// The words of a line as Java splits it: with an empty one before blanks at its start.
 fn words(line: &str) -> Vec<&str> {
@@ -20,16 +26,42 @@ fn words(line: &str) -> Vec<&str> {
 
 const TOO_FAR: &str = "a day further away than in any file";
 
-impl SolarIndices {
-    pub fn parse(solfsmy: &str, dtcfile: &str, utc: &Utc) -> Result<Self, String> { Self::read(solfsmy, dtcfile, utc, &mut Reading::strict()) }
+fn at(utc: &Utc, date: Date, hour: i32) -> Epoch { Scale::Utc(utc).to_epoch(&DateTime { date, hour, minute: 0, second: TimeOffset::ZERO }) }
 
-    /// Reads the two files strictly or like Orekit, which takes any day and numbers that are not finite, and does not look at the values of a second line for a date.
-    pub fn read(solfsmy: &str, dtcfile: &str, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
-        let at = |date: Date, hour: i32| Scale::Utc(utc).to_epoch(&DateTime { date, hour, minute: 0, second: TimeOffset::ZERO });
+impl Indexed {
+    /// Adds a file SOLFSMY.TXT. If it is not `whole`, its days count, but not the first and last date.
+    pub(crate) fn add_fluxes(&mut self, text: &str, whole: bool, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+        let read = self.read_fluxes(text, utc, how);
+        self.fluxes.sort_by_key(|f| f.0.chronological());
+        self.fluxes.dedup_by_key(|f| f.0);
+        read?;
+        if !whole { return Ok(()); }
+        let (Some(first), Some(last)) = (self.fluxes.first(), self.fluxes.last()) else { return Err("no solar indices".into()) };
+        self.span = Some([first.0, last.0]);
+        Ok(())
+    }
+
+    /// Adds a file DTCFILE.TXT.
+    pub(crate) fn add_storms(&mut self, text: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
+        let read = self.read_storms(text, utc, how);
+        self.storms.sort_by_key(|s| s.0);
+        self.storms.dedup_by_key(|s| s.0);
+        read?;
+        if self.storms.is_empty() { Err("no solar indices".into()) } else { Ok(()) }
+    }
+
+    pub(crate) fn has_fluxes(&self) -> bool { self.span.is_some() && self.fluxes.len() > 1 }
+
+    pub(crate) fn finish(self) -> Result<SolarIndices, String> {
+        let Self { fluxes, storms, span } = self;
+        let span = span.filter(|_| fluxes.len() > 1 && storms.len() > 1).ok_or("no solar indices")?;
+        Ok(SolarIndices { fluxes, storms, span })
+    }
+
+    fn read_fluxes(&mut self, solfsmy: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
         // only if they matter
         let mut seen = BTreeSet::new();
         let mut again = |date: Epoch, how: &Reading| !how.is_strict() && !seen.insert(date.chronological());
-        let mut fluxes = Vec::new();
         for (i, line) in Lines(solfsmy).enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
             let mut read = || -> Option<_> {
                 // year, day of the year, Julian day, 8 values, sources
@@ -39,7 +71,7 @@ impl SolarIndices {
                 // Julian days start at noon
                 let since = whole.wrapping_sub(2_451_545);
                 if !(-51_544..148_456).contains(&since) { how.at_line(i + 1, TOO_FAR).ok()?; }
-                let date = at(Date::from_j2000_day(since), 12).shifted((day - whole as f64) * DAY);
+                let date = at(utc, Date::from_j2000_day(since), 12).shifted((day - whole as f64) * DAY);
                 let mut v = [0.0; 8];
                 let mut values = || -> Option<()> { for (v, s) in v.iter_mut().zip(f.get(4..12)?) { *v = as_java(s)?; } Some(()) };
                 if again(date, how) { if values().is_none() || v.iter().any(|v| !v.is_finite()) { how.remark(i + 1, "a second line for a date, which cannot be read"); } return Some(None); }
@@ -47,39 +79,53 @@ impl SolarIndices {
                 if v.iter().any(|v| !v.is_finite()) { how.finite(i + 1, Some(f64::NAN))?; }
                 Some(Some((date, v)))
             };
-            fluxes.extend(read().ok_or_else(|| format!("cannot read SOLFSMY line {}", i + 1))?);
+            self.fluxes.extend(read().ok_or_else(|| format!("cannot read SOLFSMY line {}", i + 1))?);
         }
+        Ok(())
+    }
+
+    fn read_storms(&mut self, dtcfile: &str, utc: &Utc, how: &mut Reading) -> Result<(), String> {
         let mut seen = BTreeSet::new();
-        let mut storms = Vec::new();
         for (i, line) in Lines(dtcfile).enumerate().filter(|(_, l)| !l.is_empty()) {
+            // Orekit reads no other file after such a date
+            let mut impossible = false;
             let mut read = || -> Option<()> {
                 let f = words(line);
                 let (year, day) = (f.get(1)?.parse::<i32>().ok()?, f.get(2)?.parse::<i32>().ok()?);
                 if !(1900..2200).contains(&year) || !(1..=366).contains(&day) { how.at_line(i + 1, TOO_FAR).ok()?; }
-                if year.unsigned_abs() > 1_000_000 { return None; }
-                let start = at(Date { year, month: 1, day: 1 }, 0).shifted(day.wrapping_sub(1) as f64 * DAY);
+                let first = Date::new(year, 1, 1);
+                impossible = first.is_none();
+                let start = at(utc, first?, 0).shifted(day.wrapping_sub(1) as f64 * DAY);
                 for hour in 0..24 {
                     let date = start.shifted(3600.0 * hour as f64);
                     let value = f.get(3 + hour).and_then(|s| s.parse::<i32>().ok());
                     if !how.is_strict() && !seen.insert(date) { if value.is_none() { how.remark(i + 1, "a second line for a date, which cannot be read"); } continue; }
-                    storms.push((date, value? as f64));
+                    self.storms.push((date, value? as f64));
                 }
                 Some(())
             };
-            read().ok_or_else(|| format!("cannot read DTCFILE line {}", i + 1))?;
+            let read = read();
+            if impossible { return Err(how.end(i + 1, "an impossible date")); }
+            read.ok_or_else(|| format!("cannot read DTCFILE line {}", i + 1))?;
         }
-        // the first of several lines for a date counts
-        fluxes.sort_by_key(|f| f.0.chronological());
-        fluxes.dedup_by_key(|f| f.0);
-        storms.sort_by_key(|s| s.0);
-        storms.dedup_by_key(|s| s.0);
-        if fluxes.len() < 2 || storms.len() < 2 { return Err("no solar indices".into()); }
-        Ok(Self { fluxes, storms })
+        Ok(())
+    }
+}
+
+impl SolarIndices {
+    pub fn parse(solfsmy: &str, dtcfile: &str, utc: &Utc) -> Result<Self, String> { Self::read(solfsmy, dtcfile, utc, &mut Reading::strict()) }
+
+    /// Reads the two files strictly or like Orekit, which takes any day and numbers that are not finite, and does not look at the values of a second line for a date.
+    pub fn read(solfsmy: &str, dtcfile: &str, utc: &Utc, how: &mut Reading) -> Result<Self, String> {
+        let mut all = Indexed::default();
+        all.add_fluxes(solfsmy, true, utc, how)?;
+        all.add_storms(dtcfile, utc, how)?;
+        all.finish()
     }
 
     /// The indices for a date, each with its lag. None outside the files, including lags.
     pub fn at(&self, date: Epoch) -> Option<Indices> {
-        let (first, last) = (self.fluxes[0].0, self.fluxes[self.fluxes.len() - 1].0);
+        let [first, last] = self.span;
         // a date that is not one is not before or after others
         if date < first && !first.0.is_nan() || date > last && !last.0.is_nan() { return None; }
         let lagged = |days: f64| {

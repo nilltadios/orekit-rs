@@ -57,7 +57,7 @@ impl Track {
     fn field_at<T: Scalar, const N: usize>(&self, m: &FieldMoment<T>) -> Option<[Triple<T>; N]> {
         let i = self.starts.partition_point(|s| s.0 <= m.at.date);
         let (_, coefficients) = self.offset(m.at)?;
-        let since = m.date.shift - T::ZERO + (m.at.tdb - self.starts[i - 1].1).to_f64();
+        let since = m.date.shift - T::ZERO + (self.reading(m.at) - self.starts[i - 1].1).to_f64();
         let t = (since * 2.0 - self.duration) / self.duration;
         let twice = t + t;
         let mut sums = [[T::ZERO; 3]; N];
@@ -138,7 +138,7 @@ impl Ephemeris {
     /// The first `N` of position, velocity and acceleration of a point from the one it hangs below, along ICRF.
     fn field_leg<T: Scalar, const N: usize>(&self, center: Center, m: &FieldMoment<T>) -> Option<[Triple<T>; N]> {
         let k = self.sign_and_scale(center);
-        let raw = match center.track() { None => [Triple::ZERO; N], Some(body) => self.tracks[body as usize].field_at(m)? };
+        let raw = match center.track() { None => [Triple::ZERO; N], Some(body) => self.track(body, m.at).field_at(m)? };
         Some(raw.map(|u| u.times(k)))
     }
 

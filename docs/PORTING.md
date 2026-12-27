@@ -308,6 +308,41 @@ Where a shadow ends, Orekit adds the change of the acceleration to the matrices,
 (`new ExactEarth(false, true)`). The ordinary matrices of the port use the plain transform instead, as `ExactEarth(false)` does in the older comparisons; the last bits of the matrices
 differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's. The older way keeps its results.
 
+## Sets of data
+
+What Orekit has in its package `data` and in the lazily loaded contexts, and what the port has. "Before" is the state at the start of this work; the numbers are the pieces of the plan.
+
+| Orekit | Before | Plan |
+| --- | --- | --- |
+| `DataProvidersManager`, `DirectoryCrawler`, `ZipJarCrawler`: places one after the other, names by regular expressions, which file counts and when a search ends | `Data` (`src/data.rs`) for folders, archives and single files; names by functions | 1: names of all loaders ready-made |
+| `FilesListCrawler`, `AbstractListCrawler`, `DataSource`: files one by one, or from any source | a single file is a place of its own, not a list | 1: lists of files, and contents in memory |
+| `FiltersManager`, `DataFilter`: filters of the user, their order, none at all | gzip, `.Z` and Hatanaka only | 1 |
+| `TruncatingFilter`: the first lines of a file (it knows no dates) | nothing | 1 |
+| `getLoadedDataNames` | nothing | 1 |
+| `AbstractSelfFeedingLoader`: a loader with its names | not needed: a function that gets the names | |
+| `LazyLoadedTimeScales`, `TimeScales` | `Data::utc`, `Scale` | 2: loaded once; other names and formats |
+| `LazyLoadedEop`, `LazyLoadedFrames`, `AbstractFrames`, `Frames` | `Data::earth`, `Tree` with all frames | 2: one Earth for each edition of the conventions, loaded once; other names, the longest gap |
+| `LazyLoadedCelestialBodies`, `CelestialBodies`, `JPLEphemeridesLoader` | `Ephemeris::parse` for one JPL file | 2: the choice of files, several files as one, INPOP |
+| `LazyLoadedGravityFields`, `GravityFields`, `GravityFieldFactory`, `PotentialCoefficientsReader` | `GravityFile` reads each of the five formats | 2: the choice of format and file, degree and order, what is remembered, the permanent tide |
+| ocean tides: `OceanTidesReader`, `FESCnmSnmReader`, `FESCHatEpsilonReader`, `AstronomicalAmplitudeReader` | `tides::waves` reads each file | 2: the choice of file |
+| `LazyLoadedGeoMagneticFields`, `GeoMagneticFields` | `MagneticModels` reads a file and gives the field of a year | 2: the choice of file |
+| `CssiSpaceWeatherData`, `JB2008SpaceEnvironmentData`, `MarshallSolarActivityFutureEstimation`, by names (not a part of a `DataContext`) | the readers | 2 |
+| `DataContext`, `LazyLoadedDataContext` | nothing | 2 |
+| `DataContext.getDefault`, property `orekit.data.path` | nothing | 3, without a global value |
+| `CompositeDataContext` | nothing | 3 |
+| `ExceptionalDataContext` | not needed: there is no default that could be used by mistake | |
+| `PoissonSeriesParser`, `PoissonSeries`, `PolynomialParser`, `PolynomialNutation` for files of the user | the tables of the IERS as generated code (`tools/gen_series.sh`) | 4 |
+| `BodiesElements`, `DelaunayArguments`, `FundamentalNutationArguments` of the conventions | `Arguments` (`src/frames/poisson.rs`) | 4: arguments from files of the user |
+| `IERSConventions`: its tables come from the class path | generated code | |
+| `NetworkCrawler`, `ClasspathCrawler`, `Field` versions | left out | |
+
+What came of it: `src/data/places.rs` (1: places, lists, filters, paths, truncation), `src/context` (2 and 3) with a file for each part of a set, `src/bodies/files.rs` (several ephemeris files as one), `src/propagation/icgem/limited.rs`
+(a part of a gravity field that has been read), `src/iers` (4). A part of a set reads its files when it is first asked for and keeps the value in a `OnceLock`; an error is not kept. Only `GravityFields` has a lock that everyone needs who asks, since what it remembers of the files
+decides which is used next, as in Orekit; the fields that it gives belong to the caller. Search and choice are in `Data::each`: a reader says with `Stop` whether a file, the rest of a place, or everything after an error is left out.
+
+`DataPlacesParity` and `DataSetParity` make random folders, archives and lists with good, damaged and strange files, put the same questions to Orekit and the port, and compare each answer, whether there is an error, and which files were read. `DataPlacesParity 1 17` or `DataSetParity 1 17` runs only case 17, shows both answers
+and keeps the files in `target/data-parity`. The last part of `DataSetParity` has sets with one kind of data and many damaged files and archives; `DataSetParity 1000 damaged` runs only that. Not compared are: archives with other layers inside that are damaged by other bytes (what Java hands on depends on the sizes of its buffers), files for which Orekit never ends or takes all memory, ephemeris files that overlap but differ, dates in a gap between two of them or between the records left of one that is cut off and those of another (NEW-8), ephemeris files whose damaged header asks for records of more than 10 MB, for which Orekit makes room, and what comes after a file with
+which a reader of Orekit breaks off (`NumberFormatException` and others that are not an `OrekitException`): there the port has an error or goes on. Whether there is a place of a body depends in Orekit on the dates that were asked for before (NEW-7); if it has none, it is asked again without them, near the date, and step by step from the start of the file.
 ## Damaged and unfinished files
 
 Orekit reads many damaged files without a message, but loses or makes up data. The port has one reader for each kind of file, which works in two ways (`src/reading.rs`):
@@ -608,7 +643,7 @@ Hot loops allocate nothing. Portable code first: any AVX2 copy of a loop is chos
 ## Tools
 
 `tools/build.sh`, `tools/cargo.sh check|test|clippy`, `tools/java.sh <Class>`, `tools/parity.sh`. Across worktrees,
-two quick builds and two Java runs go at a time (a full build runs alone, and so does `tools/parity.sh` among the Java runs), so a command may pause before it starts. A time limit around a command counts
+one build and two Java runs go at a time (one build can take 5 GB; Java runs of `tools/parity.sh` are alone), so a command may pause before it starts. A time limit around a command counts
 that pause too; each script says on its error output when it starts waiting and how long it waited.
 
 While working, use `tools/quick.sh <Name>Parity`: it rebuilds in seconds and compares only the named parts with Java.

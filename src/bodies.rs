@@ -1,6 +1,7 @@
 //! Positions of the Sun, the Moon and the planets from JPL binary ephemerides (DE4xx files), and frames that turn with them.
 pub(crate) mod field;
 pub mod formula;
+pub(crate) mod files;
 mod frames;
 mod pairs;
 pub mod moon;
@@ -8,6 +9,7 @@ pub mod poles;
 pub mod sun;
 pub use field::{FieldMoment, FieldStep};
 pub use formula::{Formula, Turning, Turns};
+pub use files::Constants;
 pub use frames::{BodyAxes, BodyFrame, Center, Detail, LagrangeFrame};
 pub(crate) use frames::hourly;
 pub use poles::Pole;
@@ -38,6 +40,8 @@ struct Track {
     starts: Vec<(Epoch, TimeOffset)>,
     /// For each piece, `terms` coefficients of x, then y, then z (m).
     coefficients: Vec<f64>,
+    /// Whether the readings are in TCB, as in some INPOP files.
+    tcb: bool,
 }
 
 const NOWHERE: Vector3 = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
@@ -49,10 +53,13 @@ impl Track {
         self.offset(at).map(|(x, c)| (x / self.duration, c))
     }
 
+    #[inline(always)]
+    fn reading(&self, at: Moment) -> TimeOffset { if self.tcb { files::tcb(at.date) } else { at.tdb } }
+
     fn offset(&self, at: Moment) -> Option<(f64, [&[f64]; 3])> {
         let i = self.starts.partition_point(|s| s.0 <= at.date);
         if i == 0 { return None; }
-        let since = (at.tdb - self.starts[i - 1].1).to_f64();
+        let since = (self.reading(at) - self.starts[i - 1].1).to_f64();
         if since > self.duration + 0.001 { return None; }
         let n = self.terms;
         let (x, rest) = self.coefficients[3 * n * (i - 1)..3 * n * i].split_at(n);
@@ -84,7 +91,12 @@ impl Track {
 
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(Default))]
-pub struct Ephemeris { tracks: [Track; 11], earth_moon_ratio: f64, gm: [f64; 11], poles: Vec<(Center, Pole)>, formulas: Vec<(Center, Turns)> }
+pub struct Ephemeris {
+    tracks: [Track; 11],
+    /// From files whose records have another length or number of terms, for dates that the ones above do not have.
+    others: Vec<(Body, Track)>,
+    earth_moon_ratio: f64, gm: [f64; 11], poles: Vec<(Center, Pole)>, formulas: Vec<(Center, Turns)>,
+}
 
 /// Libration of the Moon from an ephemeris file: the angles phi, theta and psi (rad), as Orekit's `JPLLibration` gives them.
 #[derive(Clone, Debug)]
@@ -137,6 +149,16 @@ fn reading(day: i32, offset: TimeOffset) -> DateTime {
     DateTime { date, hour: minutes / 60, minute: minutes % 60, second: TimeOffset { seconds: in_day.seconds % 60, attos: in_day.attos } }
 }
 
+/// When a piece of a record begins. Orekit counts from the reading of the record's date once this date is rounded, which may differ by an attosecond from the reading in the file.
+fn piece_start(scale: Scale, from: Epoch, duration: TimeOffset, i: usize) -> Epoch {
+    if i == 0 { return from; }
+    let noon = TimeOffset { seconds: 43200, attos: 0 };
+    scale.to_epoch(&reading(0, from.0 + scale.offset_from_tai(from) + noon + duration.mul(i as i64)))
+}
+
+/// The first date after another one.
+fn just_after(date: Epoch) -> Epoch { Epoch(date.0 + TimeOffset { seconds: 0, attos: 1 }) }
+
 /// An ephemeris file: its bytes, the size of its records and the place of its contents in them.
 struct File<'a> { head: Record<'a>, size: usize, index: [[i64; 3]; 13] }
 
@@ -164,13 +186,14 @@ impl<'a> File<'a> {
     /// The coefficients of three coordinates in `unit` between two dates.
     fn track(&self, id: usize, name: &str, unit: f64, span: Option<(Epoch, Epoch)>) -> Result<Track, String> {
         let [first, terms, pieces] = self.index[id].map(|v| v as usize);
-        let mut track = Track::default();
+        let (mut track, mut at_end) = (Track::default(), false);
         let days = self.head.double(2668);
         for (r, record) in self.head.bytes[2 * self.size..].chunks_exact(self.size).enumerate() {
             let record = Record { bytes: record, big: self.head.big };
             let start = record.date(0);
             let (from, to) = (Scale::Tdb.to_epoch(&start), Scale::Tdb.to_epoch(&record.date(8)));
-            if span.is_some_and(|(a, b)| to < a || from > b) { continue; }
+            at_end = !span.is_some_and(|(a, b)| to < a || from > b);
+            if !at_end { continue; }
             if pieces == 0 { return Err(bad(&format!("no data for {name}"))); }
             if first < 3 || (first - 1) as u128 + 3 * terms as u128 * pieces as u128 > self.size as u128 / 8 {
                 return Err(bad(&format!("the data for {name} lie outside its records")));
@@ -178,10 +201,7 @@ impl<'a> File<'a> {
             let duration = TimeOffset::from_f64(days).div(pieces as i64).mul(86400);
             (track.duration, track.terms) = (duration.to_f64(), terms);
             for i in 0..pieces {
-                let start = if i == 0 { from } else {
-                    let since_midnight = TimeOffset { seconds: (start.hour * 60 + start.minute) as i64 * 60, attos: 0 } + start.second;
-                    Scale::Tdb.to_epoch(&reading(start.date.j2000_day(), since_midnight + duration.mul(i as i64)))
-                };
+                let start = piece_start(Scale::Tdb, from, duration, i);
                 // files split in two repeat a record
                 if track.starts.last().is_some_and(|s| s.0 >= start) {
                     if r > 0 { continue; }
@@ -193,6 +213,8 @@ impl<'a> File<'a> {
             }
         }
         if track.starts.is_empty() { return Err("the ephemeris file does not cover these dates".into()); }
+        // at exactly its start Orekit still takes the piece before the last one of a file, since it looks for two pieces from there on
+        if at_end && let [.., _, last] = &mut track.starts[..] { last.0 = just_after(last.0); }
         Ok(track)
     }
 }
@@ -227,7 +249,7 @@ impl Track {
 
 impl Ephemeris {
     pub(crate) fn differentiated(&self, body: Body, at: Moment) -> [Dual; 3] {
-        let raw = |b: Body| self.tracks[b as usize].differentiated(at);
+        let raw = |b: Body| self.track(b, at).differentiated(at);
         let moon = raw(Body::Moon);
         if body == Body::Moon { return moon; }
         let center = moon.map(|x| x * (1.0 / (1.0 + self.earth_moon_ratio)));
@@ -238,7 +260,7 @@ impl Ephemeris {
 
     /// Position in GCRF with derivatives, for a date with the derivatives `shift` (s). Needs the same bodies as [`Self::motion`].
     pub(crate) fn position_moving<const N: usize>(&self, body: Body, at: Moment, shift: [f64; N]) -> Triple<Gradient<N>> {
-        let raw = |body: Body| self.tracks[body as usize].at_moving(at, shift);
+        let raw = |body: Body| self.track(body, at).at_moving(at, shift);
         if body == Body::Moon { return raw(body); }
         let ratio = 1.0 / (1.0 + self.earth_moon_ratio);
         let barycenter = Triple(raw(Body::Moon).0.map(|c| c * ratio));
@@ -258,7 +280,7 @@ impl Ephemeris {
         gm[Body::Moon as usize] = gm[Body::EarthMoon as usize] / (1.0 + earth_moon_ratio);
         let mut tracks: [Track; 11] = Default::default();
         for &body in bodies { tracks[body as usize] = file.track(body as usize, &format!("{body:?}"), 1000.0, span)?; }
-        Ok(Self { tracks, earth_moon_ratio, gm, poles: Vec::new(), formulas: Vec::new() })
+        Ok(Self { tracks, others: Vec::new(), earth_moon_ratio, gm, poles: Vec::new(), formulas: Vec::new() })
     }
 
     /// Turns a body by a pole of the user instead of that of the IAU, as with an `IAUPole` given to Orekit.
@@ -274,13 +296,26 @@ impl Ephemeris {
     /// Gravitational coefficient (m^3/s^2).
     pub fn gm(&self, body: Body) -> f64 { self.gm[body as usize] }
 
+    /// The track of a body for a date.
+    #[inline(always)]
+    fn track(&self, body: Body, at: Moment) -> &Track {
+        let track = &self.tracks[body as usize];
+        if self.others.is_empty() { track } else { self.other(track, body, at) }
+    }
+
+    #[cold]
+    fn other<'a>(&'a self, track: &'a Track, body: Body, at: Moment) -> &'a Track {
+        let mut all = std::iter::once(track).chain(self.others.iter().filter(|o| o.0 == body).map(|o| &o.1));
+        all.find(|t| t.offset(at).is_some()).unwrap_or(track)
+    }
+
     /// Coordinates as stored in the file: the Moon from the Earth, the others from the solar system barycenter. The first `N` of
     /// position, velocity and acceleration, NaN outside the span that was read.
-    fn raw<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] { self.tracks[body as usize].at(at) }
+    fn raw<const N: usize>(&self, body: Body, at: Moment) -> [Vector3; N] { self.track(body, at).at(at) }
 
     /// Position and velocity, the latter as the derivative that Orekit gets from a date with derivatives.
     fn raw_varied(&self, body: Body, at: Moment) -> [Vector3; 2] {
-        let track = &self.tracks[body as usize];
+        let track = self.track(body, at);
         let Some((t, [x, y, z])) = track.piece(at) else { return [NOWHERE; 2] };
         let t = Gradient { v: t, d: [2.0 / track.duration] };
         let mut sums = [x[0], y[0], z[0]].map(Gradient::<1>::constant);
