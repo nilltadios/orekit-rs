@@ -295,6 +295,8 @@ fn run(flight: &mut Flight, scene: &Scene, rough: Option<&Scene>, law: Option<&F
     let mut course = Course { flight, scene, rough, law, watches, live: Vec::new(), forward, to, cursor: ResonanceCursor::default(), recent: [const { None }; 4],
         rough_skies: [const { None }; 4], oldest: 0, broken: Cell::new(None), ignored: Cell::new(None), found: Vec::new(), number,
         remembers: law.is_some_and(|f| f.sky.tree.remembers() || std::iter::once(&f.law).chain(f.impulses.iter().map(|l| &l.1)).any(Framed::remembers)), turns: Vec::new() };
+    // Orekit also needs the attitude where the flight without the effects was left; later that is always a date that was asked before
+    if law.is_some() && course.flight.has_effects() && !course.remembers && course.turned(course.flight.below).is_none() { return Err(from); }
     let start = course.at(from);
     let k = course.seen(&start);
     course.live = watches.iter().map(|w| Live::new(&w.detector.measure, forward, Some(&course.look(k, false)))).collect();

@@ -6446,6 +6446,7 @@ try AttitudeFlights src/events/flying.rs 'let end = self.at(to);
 try AttitudeFlights src/events/flying.rs 'if self.remembers && let Some(r) = &mut self.recent[k] { r.turned = self.turns.get(turn).copied(); }' 'if self.remembers && let Some(r) = &mut self.recent[k] { r.turned = self.turns.last().copied().filter(|_| turn > 0); }'
 try AttitudeFlights src/events/flying.rs 'f.sky.tree.remembers() || std::iter::once' 'std::iter::once'
 try AttitudeFlights src/events/flying.rs '.any(Framed::remembers))' '.any(|_| false))'
+try AttitudeFlights src/events/flying.rs 'if law.is_some() && course.flight.has_effects() && !course.remembers && course.turned(course.flight.below).is_none() { return Err(from); }' ''
 try AttitudeFlights src/analytical/flight.rs 'below: self.start, effects' 'below: self.initial_date(), effects'
 unset CASES
 exit $missed

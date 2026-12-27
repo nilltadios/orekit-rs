@@ -187,6 +187,12 @@ public final class AttitudeFlightsParity {
                     EffectsParity.Maker maker = (m, near) -> StateChangeParity.pair(ctx, model, r, null, utc, near, true);
                     ImpulseParity.one(t, model, r, null, utc, count, "case " + i, how == 0 ? null : (s, story) -> {
                         List<AbsoluteDate> dates = new ArrayList<>(List.of(s.start()));
+                        if (how == 1 && i % 3 == 0) {
+                            // the adapter begins at the start, and the satellite below it where it was left
+                            AbsoluteDate there = s.start().shiftedBy(100 * (1 + i % 50));
+                            s.java().propagate(there);
+                            s.rust().run(new Scene(ctx, EventParity.earth, frames.world.ephemeris).with(new RustManeuvers.Law(0, Rotation.IDENTITY)), List.of(List.of()), null, List.of(there), false, 1);
+                        }
                         return how == 1 ? EffectsParity.adapted(r, s, dates, story, true, made) : EffectsParity.joined(r, s, maker, dates, story, made);
                     }, start -> {
                         var laws = new AttitudeFramesParity(frames.world, frames.known, tree, Seeds.random(seed + 1), start, i % 2 == 1);
