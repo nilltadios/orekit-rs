@@ -5781,7 +5781,7 @@ try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&firs
                 self.handler.begin(&first, target)" "self.handler.begin(&first, target)?;
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
                 Ok(())"
-try PropagatorEvent $m "if self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" ""
+try PropagatorEvent $m " || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" " { return; }"
 try PropagatorEvent $m "&& !slope.iter().any(|x| x.is_nan())" ""
 try PropagatorEvent $m "        self.inner.noted(event.t);" ""
 try PropagatorEvent $m "        self.new = new;" "        drop(new);"

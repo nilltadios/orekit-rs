@@ -72,6 +72,12 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
         self.failed = self.handler.step(&look).err();
     }
 
+    /// The same up to an event.
+    fn show_up_to(&mut self, t: f64, y: &[f64; N]) {
+        let slope = self.step.as_mut().map(|step| { step.at(t, &mut self.inner); step.rates(t) });
+        self.show(End { t, y: *y, slope: slope.unwrap_or([f64::NAN; N]), inside: self.within() });
+    }
+
     /// Shows what happens at the end of a successful integration.
     pub fn finish(&mut self, done: &Outcome<N>) -> Result<(), Error> {
         if self.cut { self.show(End { t: done.t, y: done.y, slope: done.slope, inside: self.within() }); }
@@ -139,12 +145,12 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         self.slope = slope();
         self.inner.show(|| self.slope);
     }
+    fn give_up(&mut self, t: f64, y: &[f64; N]) { self.show_up_to(t, y); }
     /// The handler sees the step up to an event before anything happens there.
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action {
         // another detector may have failed right here
         if self.is_lost() { return Action::Stop; }
-        let slope = self.step.as_mut().map(|step| { step.at(event.t, &mut self.inner); step.rates(event.t) });
-        self.show(End { t: event.t, y: *y, slope: slope.unwrap_or([f64::NAN; N]), inside: self.within() });
+        self.show_up_to(event.t, y);
         if self.failed.is_some() { return Action::Stop; }
         let action = match event.event.checked_sub(self.others()) {
             Some(own) => self.inner.respond(&Occurrence { event: own, ..*event }, y, action),
