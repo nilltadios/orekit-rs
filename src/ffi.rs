@@ -469,7 +469,7 @@ impl<'a> Shared<'a> {
         let Self { ctx, set, .. } = *self;
         let ellipsoid = Ellipsoid { radius: set.radius, flattening: set.flattening };
         Forces { mu: set.mu, gravity: set.gravity.map(|g| (g, &ctx.earth)), grid: self.grid.as_ref(),
-            bodies: set.ephemeris.map(|e| (e, self.bodies.as_slice())), relativity: set.relativity != 0,
+            bodies: set.ephemeris.map(|e| (e, self.bodies.as_slice())), relativity: set.relativity != 0, relative_mu: None,
             sunlight: self.light.filter(|_| job.area != 0.0).map(|e|
                 (Sunlight { area: job.area, reflection: job.reflection, radius: set.radius, flattening: set.flattening }, e, &ctx.earth)),
             drag: self.atmosphere.filter(|_| job.drag_area != 0.0).map(|atmosphere|

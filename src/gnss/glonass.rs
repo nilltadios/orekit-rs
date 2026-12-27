@@ -192,7 +192,8 @@ fn slope(pull: &mut Pull, days: &mut Days, date: Epoch, y: &State) -> State {
     let flattening = -1.5 * J2 * g * ro * ro;
     let a = pull.at(days, date, p);
     let zz = 5.0 * u[2] * u[2];
-    std::array::from_fn(|k| if k < 3 { y[k + 3] } else { u[k - 3] * (-g + flattening * (if k == 5 { 3.0 } else { 1.0 } - zz)) + a[k - 3] })
+    // Orekit adds to zeros, so that no zero is negative
+    std::array::from_fn(|k| if k < 3 { 0.0 + y[k + 3] } else { 0.0 + u[k - 3] * (-g + flattening * (if k == 5 { 3.0 } else { 1.0 } - zz)) + a[k - 3] })
 }
 
 /// State a time `end` after `start`, NaN if the interval is too short or too long to integrate over.

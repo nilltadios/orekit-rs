@@ -229,7 +229,8 @@ impl<'a> Orders<'a> {
                 2 => { let orbit = self.orbit()?; let done = b.reset(&orbit, self.frame()?, self.c.date()?); log.outcome(done, |_, _| ()); }
                 3 => { let orbit = self.orbit()?; let done = b.reset_mean(&orbit, self.frame()?, self.c.date()?, if self.c.flag()? { Kind::Mean } else { Kind::Osculating }); log.outcome(done, |_, _| ()); }
                 4 => { let new = b.renewed(); log.outcome(new, |_, new| earlier.push(std::mem::replace(&mut b, new))); }
-                5 => b = earlier.pop()?,
+                // there is none if the copy was refused
+                5 => if let Some(former) = earlier.pop() { b = former },
                 6 => {
                     let numbers = if self.c.flag()? { Some(self.c.list(Reader::double)?) } else { None };
                     let date = self.c.date()?;

@@ -76,6 +76,6 @@ public final class IntervalParity {
 
     public static void main(String[] args) throws Exception {
         PropagatorParity.told = () -> DONE.entrySet().stream().map(e -> e.getKey() + ": " + e.getValue()).collect(Collectors.joining("; "));
-        PropagatorParity.compare(args, Focus.INTERVALS);
+        PropagatorParity.compare(args.length > 0 ? args : new String[] {"300"}, Focus.INTERVALS);
     }
 }

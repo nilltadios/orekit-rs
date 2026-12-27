@@ -65,7 +65,7 @@ impl<'a> Settled<'a> {
         // a field is large, so that it is only copied for another attraction
         let mut other = |own: f64| Some(ask.ask(central(own))).filter(|mu| mu.to_bits() != own.to_bits());
         if let Some((g, _)) = f.gravity { self.gravity = other(g.mu).map(|mu| { let mut g = g.clone(); g.mu = mu; g }); }
-        if f.relativity { other(f.mu); }
+        if f.relativity { f.relative_mu = other(f.mu).or(Some(f.mu)); }
         if let Some(Tides { solid, ocean, .. }) = &f.tides {
             if let Some((s, _)) = solid { self.solid = other(s.mu()).map(|mu| s.attracting(mu)); }
             if let Some(o) = ocean { self.ocean = other(o.mu()).map(|mu| o.attracting(mu)); }
@@ -94,7 +94,7 @@ impl<'a> Settled<'a> {
         Ok(())
     }
 
-    /// The attraction of the centre for all forces.
+    /// The attraction of the centre, while the other forces keep theirs, which can have other limits.
     pub fn attracted(mut self, mu: f64) -> Self { self.forces.mu = mu; self }
 
     fn forces(&self) -> Forces<'_> {
@@ -159,10 +159,11 @@ fn named(force: &Force, prefix: &str) -> Result<Vec<String>, Error> {
 /// The same for averaged forces: gives the forces with their other values, all but the attraction of the centre and those of the bodies, which come after them.
 pub(super) fn averaged<'a>(forces: &dsst::Forces<'a>, ask: &mut impl Ask) -> (dsst::Forces<'a>, Vec<f64>) {
     let mut f = *forces;
-    for field in [f.zonal, f.tesseral.map(|t| t.0), f.j2_squared].into_iter().flatten() { ask.ask(central(field.mu)); }
-    let bodies = f.bodies.map_or(Vec::new(), |(_, all)| all.iter().map(|&(body, gm)| { let gm = ask.ask(attraction(body, gm)); ask.ask(central(forces.mu)); gm }).collect());
-    if let Some((light, _)) = &mut f.sunlight { lit(light, ask); ask.ask(central(forces.mu)); }
-    if let Some(drag) = &mut f.drag { dragged(drag, ask); ask.ask(central(forces.mu)); }
+    // it is the same for all, but the square of J2 has the attraction of the centre and no parameter
+    for field in [f.zonal, f.tesseral.map(|t| t.0)].into_iter().flatten() { f.mu = ask.ask(central(field.mu)); }
+    let bodies = f.bodies.map_or(Vec::new(), |(_, all)| all.iter().map(|&(body, gm)| { let gm = ask.ask(attraction(body, gm)); f.mu = ask.ask(central(forces.mu)); gm }).collect());
+    if let Some((light, _)) = &mut f.sunlight { lit(light, ask); f.mu = ask.ask(central(forces.mu)); }
+    if let Some(drag) = &mut f.drag { dragged(drag, ask); f.mu = ask.ask(central(forces.mu)); }
     (f, bodies)
 }
 

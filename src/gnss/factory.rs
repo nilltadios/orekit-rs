@@ -106,7 +106,13 @@ impl Factory {
         self.set(TIME, toe.seconds);
     }
 
-    pub fn set_date(&mut self, date: Epoch) { self.set_toe(GnssDate::from_epoch(date, self.calendar)); }
+    pub fn set_date(&mut self, date: Epoch) { self.set_date_within(date, |seconds| seconds); }
+
+    /// The same if the seconds in the week have other limits, which are applied to them.
+    pub(crate) fn set_date_within(&mut self, date: Epoch, limit: impl FnOnce(f64) -> f64) {
+        self.message.toe = GnssDate::from_epoch(date, self.calendar);
+        self.set(TIME, limit(self.message.toe.seconds));
+    }
 
     /// Orekit reads the number of the week again, and so moves dates of long ago (finding F35).
     fn move_to(&mut self, week: i64) {
@@ -117,13 +123,16 @@ impl Factory {
 
     /// Takes the elements of an orbit in the inertial frame at a date. As in Orekit, they are those of two-body motion in the Earth-fixed frame that is stopped at the reference date that was set
     /// before, so the satellite is not on this orbit (finding F300): [`Orbiting::through`] finds elements that take it there. `None` without that date, or for an orbit without elements; then nothing changes.
-    pub fn reset(&mut self, date: Epoch, orbit: &Orbit, earth: &Earth) -> Option<()> { self.reset_by(date, orbit, earth, |stopped| stopped.position_velocity(orbit.position, orbit.velocity)) }
+    pub fn reset(&mut self, date: Epoch, orbit: &Orbit, earth: &Earth) -> Option<()> { 
+        self.reset_by(orbit, earth, |stopped| stopped.position_velocity(orbit.position, orbit.velocity))?;
+        self.set_date(date);
+        Some(())
+    }
 
-    /// The same for an orbit in any frame. What takes its position and velocity into the stopped frame gets the way there from the inertial frame.
-    pub(crate) fn reset_by(&mut self, date: Epoch, orbit: &Orbit, earth: &Earth, place: impl FnOnce(&Spin) -> (Vector3, Vector3)) -> Option<()> {
+    /// The same for an orbit in any frame, without its date. What takes its position and velocity into the stopped frame gets the way there from the inertial frame.
+    pub(crate) fn reset_by(&mut self, orbit: &Orbit, earth: &Earth, place: impl FnOnce(&Spin) -> (Vector3, Vector3)) -> Option<()> {
         let elements = elements_in(place(&self.stopped(earth)?.from_inertial), orbit)?;
         for (k, x) in elements.into_iter().enumerate() { self.start(k, x); }
-        self.set_date(date);
         self.mu = orbit.mu;
         Some(())
     }

@@ -409,6 +409,27 @@ mod tests {
     struct Spring;
     impl Problem<2> for Spring { fn slope(&mut self, _t: f64, y: &[f64; 2]) -> [f64; 2] { [y[1], -y[0]] } }
 
+    /// A spring that notes when it is asked, wherever the points are if `everywhere`.
+    struct Noting { everywhere: bool, times: Vec<f64> }
+    impl Problem<2> for Noting {
+        fn slope(&mut self, t: f64, y: &[f64; 2]) -> [f64; 2] { self.times.push(t); [y[1], -y[0]] }
+        fn every_point(&self) -> bool { self.everywhere }
+    }
+
+    #[test]
+    fn first_steps_ask_at_every_point_if_that_is_wanted() {
+        let steps = Steps { min: 1e-6, max: 1.0, absolute: [1e-9; 2], relative: [1e-9; 2] };
+        let [some, all] = [false, true].map(|everywhere| {
+            let mut problem = Noting { everywhere, times: Vec::new() };
+            let y = Scheme::Adaptive(Adaptive::AdamsBashforth(4), steps).integrate(&mut problem, &[1.0, 0.0], 5.0).unwrap().y;
+            (y, problem.times)
+        });
+        assert_eq!(some.0, all.0);
+        // three more for each of the three first steps, some of which are tried again
+        let more = all.1.len() - some.1.len();
+        assert!(more >= 9 && more.is_multiple_of(3), "{more}");
+    }
+
     #[test]
     fn all_methods_follow_a_spring() {
         let steps = Steps { min: 1e-6, max: 1.0, absolute: [1e-9; 2], relative: [1e-9; 2] };

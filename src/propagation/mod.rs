@@ -52,6 +52,8 @@ pub struct Forces<'a> {
     pub bodies: Option<(&'a Ephemeris, &'a [(Body, f64)])>,
     /// Schwarzschild term of general relativity.
     pub relativity: bool,
+    /// The Earth's attraction in relativity (m^3/s^2) if it is not `mu`.
+    pub relative_mu: Option<f64>,
     /// Pressure of sunlight; needs an ephemeris with the Sun and the Earth's orientation.
     pub sunlight: Option<(Sunlight, &'a Ephemeris, &'a Earth)>,
     pub drag: Option<Drag<'a>>,
@@ -110,8 +112,9 @@ impl Forces<'_> {
             }
         }
         if self.relativity {
-            a = a + relativity(p, v, self.mu);
-            along.relativity(p, v, self.mu);
+            let mu = self.relative_mu.unwrap_or(self.mu);
+            a = a + relativity(p, v, mu);
+            along.relativity(p, v, mu);
         }
         if let Some((light, ephemeris, earth)) = &self.sunlight {
             let sun = ephemeris.position(Body::Sun, Moment::new(date));

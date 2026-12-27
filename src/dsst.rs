@@ -70,7 +70,9 @@ pub struct Forces<'a> {
 /// The averaged equations for orbits near one of them, which decides how many terms count.
 pub struct Averaged<'a> { forces: Forces<'a>, zonal: Option<Zonal<'a>>, tesseral: Option<Tesseral<'a>>, j2_squared: Option<Field<'a>>, bodies: Vec<(Body, f64, ThirdBody)>, surface: Vec<Surface<'a>>,
     /// Attraction of the Earth in the gravity fields too, if it is not that of each.
-    central: Option<f64> }
+    central: Option<f64>,
+    /// That of the centre itself.
+    newton: f64 }
 
 impl Forces<'_> {
     /// Whether rates have derivatives with respect to these parameters.
@@ -99,14 +101,15 @@ impl<'a> Averaged<'a> {
     /// Without the gravity fields, for which [`Self::again`] is needed.
     pub(crate) fn with(forces: Forces<'a>, central: Option<f64>, date: Epoch, first: &State) -> Self {
         let x = Auxiliary::of(first);
-        Self { forces, zonal: None, tesseral: None, central, j2_squared: forces.j2_squared.map(Field::new),
+        Self { forces, zonal: None, tesseral: None, central, newton: forces.mu, j2_squared: forces.j2_squared.map(Field::new),
             bodies: forces.bodies.map_or(Vec::new(), |(e, bodies)| bodies.iter().map(|&(b, gm)| (b, gm, ThirdBody::new(gm, &x, e.position(b, Moment::new(date))))).collect()),
             surface: [forces.sunlight.zip(forces.earth).map(|((light, e), earth)| propagation::Forces { mu: forces.mu, sunlight: Some((light, e, earth)), ..Default::default() }),
                 forces.drag.map(|drag| propagation::Forces { mu: forces.mu, drag: Some(drag), ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
     }
 
-    /// Gives the bodies other attractions, in their order, which then also decide how many terms count.
-    pub(crate) fn attracted(mut self, attractions: &[f64], date: Epoch, first: &State) -> Self {
+    /// Gives the centre and the bodies other attractions, the latter in their order, which then also decide how many terms count.
+    pub(crate) fn attracted(mut self, centre: f64, attractions: &[f64], date: Epoch, first: &State) -> Self {
+        self.newton = centre;
         let (x, Some((e, _))) = (Auxiliary::of(first), self.forces.bodies) else { return self };
         for ((body, gm, terms), &new) in self.bodies.iter_mut().zip(attractions) { (*gm, *terms) = (new, ThirdBody::new(new, &x, e.position(*body, Moment::new(date)))); }
         self
@@ -127,7 +130,7 @@ impl<'a> Averaged<'a> {
 
     /// Changes the value of a parameter. That of the Earth's attraction then counts for the gravity fields too.
     pub(crate) fn set(&mut self, parameter: Parameter, value: f64) {
-        if parameter == Parameter::CentralAttraction { (self.forces.mu, self.central) = (value, Some(value)); }
+        if parameter == Parameter::CentralAttraction { (self.forces.mu, self.central, self.newton) = (value, Some(value), value); }
         for (body, gm, _) in &mut self.bodies { if parameter == Parameter::Attraction(*body) { *gm = value; } }
         for s in &mut self.surface { s.set(parameter, value); }
     }
@@ -138,7 +141,7 @@ impl<'a> Averaged<'a> {
     /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse.
     pub fn rates(&mut self, date: Epoch, state: &State) -> Elements {
         let mut rates = self.perturbations(date, state);
-        for (r, n) in rates.iter_mut().zip(newtonian(&Auxiliary::of(state), self.forces.mu)) { *r += n; }
+        for (r, n) in rates.iter_mut().zip(newtonian(&Auxiliary::of(state), self.newton)) { *r += n; }
         rates
     }
 
@@ -174,7 +177,7 @@ impl<'a> Averaged<'a> {
         let mut add = |rates: [Gradient<N>; 6]| sum.add(&rates);
         self.all(&Place { x: &x, longitude: v[5], date, mass: state[6], parameters }, &mut add);
         if self.outside() { return Partials::nothing(parameters.len(), f64::NAN); }
-        add(newtonian(&x, parameter(Parameter::CentralAttraction, self.forces.mu, parameters)));
+        add(newtonian(&x, parameter(Parameter::CentralAttraction, self.newton, parameters)));
         sum
     }
 
@@ -187,7 +190,7 @@ impl<'a> Averaged<'a> {
             if let (Some(z), Some(f)) = (&mut self.zonal, zonal) { add(z.rates(date, x, central(f.mu), axes.apply(Vector3::PLUS_K))); }
             if let (Some(t), Some((f, _))) = (&mut self.tesseral, tesseral) { add(t.rates(date, x, central(f.mu), axes)); }
         }
-        if let Some(f) = &mut self.j2_squared { add(j2_squared(x, mu, f.at(date, |m| m == 0))); }
+        if let Some(f) = &mut self.j2_squared { add(j2_squared(x, self.newton, f.at(date, |m| m == 0))); }
         if let Some((e, _)) = self.forces.bodies {
             let moment = Moment::new(date);
             for (b, gm, t) in &self.bodies { add(t.rates(x, parameter(Parameter::Attraction(*b), *gm, parameters), central(mu), e.position(*b, moment))); }

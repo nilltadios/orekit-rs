@@ -49,7 +49,7 @@ enum Recipe<'a> {
 /// one parameter. [`Self::build`] takes a normalized value for each selected one, first those of the orbit, and the builder keeps these values.
 ///
 /// A propagator has copies of all it needs, so that later changes of the builder do not reach it, and no copy of a builder shares anything with it. In Orekit forces and their parameters are shared, and forces
-/// on mean elements also what they decided for the first propagator (finding NEW-17). Orekit goes on with a propagator whose first position is not a number, which is refused here.
+/// on mean elements also what they decided for the first propagator (finding NEW-17). Orekit goes on with a propagator whose first position is not a number or that has an orbit of no size, which is refused here.
 ///
 /// ```
 /// use orekit_rs::builders::{OrbitFactory, PropagatorBuilder};
@@ -178,7 +178,7 @@ impl<'a> PropagatorBuilder<'a> {
         Ok(new)
     }
 
-    /// `DSSTPropagatorBuilder`, for equinoctial elements of the given kind in GCRF. All fields of `forces` have the attraction with which they come, and all other forces `forces.mu`, until the last of these is that of all.
+    /// `DSSTPropagatorBuilder`, for equinoctial elements of the given kind in GCRF. All fields of `forces` have the attraction with which they come, and all other forces `forces.mu`, until the last of these is that of all. The square of J2 has no parameter and takes that of the centre.
     pub fn mean(world: World<'a>, factory: OrbitFactory, steps: IntegratorBuilder, forces: dsst::Forces<'a>, given: Kind, wanted: Kind) -> Result<Self, Error> {
         if factory.frame != Tree::GCRF { return Err(Error::Elsewhere); }
         if !matches!(factory.variables(), Variables::Equinoctial(_)) { return Err(Error::NoOrbit); }
@@ -281,16 +281,13 @@ impl<'a> PropagatorBuilder<'a> {
     pub fn date(&self) -> Option<Epoch> { match &self.start { Start::Orbit(f) => Some(f.date), Start::Tle(f) => Some(f.date), Start::Message(f, ..) => f.message().map(|m| m.message.toe.date) } }
     /// The same numbers at another date. A message counts the seconds of its week anew.
     pub fn set_date(&mut self, date: Epoch) {
-        match &mut self.start { Start::Orbit(f) => f.date = date, Start::Tle(f) => f.date = date, Start::Message(f, ..) => f.set_date(date) }
-        self.read_message(false);
-    }
-
-    /// Takes the values of the factory of messages, and also the references of the six if a new orbit has changed these.
-    fn read_message(&mut self, whole: bool) {
-        let Start::Message(f, six, _) = &mut self.start else { return };
-        if whole { for (k, d) in six.iter_mut().enumerate() { d.reference = f.references()[k]; d.set(f.values()[k]); } }
-        let (name, value) = (f.kinds()[TIME].name, f.values()[TIME]);
-        if let Some(id) = self.all.find(&self.list, name) { self.all.set(id, value); }
+        match &mut self.start { Start::Orbit(f) => f.date = date, Start::Tle(f) => f.date = date, Start::Message(f, ..) => {
+            // the parameter may have other limits than at first, and then the date is not quite this one
+            let Some(id) = self.all.find(&self.list, f.kinds()[TIME].name) else { return f.set_date(date) };
+            f.set_date_within(date, |seconds| { self.all.set(id, seconds); self.all[id].value() });
+            let seconds = f.values()[TIME];
+            self.all.set(id, seconds);
+        } }
     }
 
     /// Another orbit in some frame: its numbers are the references and the values from now on. The scales, the selection and all other parameters stay.
@@ -299,19 +296,20 @@ impl<'a> PropagatorBuilder<'a> {
         match &mut self.start {
             Start::Orbit(f) => f.reset(orbit, frame, date, tree)?,
             Start::Tle(f) => f.reset(orbit, frame, date, tree, &earth.utc)?,
-            Start::Message(f, _, own) => {
+            Start::Message(f, six, own) => {
                 let (own, [p, v, a]) = (*own, [orbit.position, orbit.velocity, orbit.acceleration().ok_or(Error::NoOrbit)?]);
                 // straight into the stopped frame, not by the inertial one above it
-                f.reset_by(date, orbit, earth, |last| {
+                f.reset_by(orbit, earth, |last| {
                     let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };
                     if orbit.forced {
                         let [p, v, _] = tree.transform_below::<FullTransform>(frame, own, last, date).apply([p, v, a]);
                         (p, v)
                     } else { tree.transform_below::<Transform>(frame, own, last, date).position_velocity(p, v) }
                 }).ok_or(Error::NoOrbit)?;
+                for (k, d) in six.iter_mut().enumerate() { d.reference = f.references()[k]; d.set(f.values()[k]); f.set(k, d.value()); }
+                self.set_date(date);
             }
         }
-        self.read_message(true);
         Ok(())
     }
 
@@ -400,7 +398,8 @@ impl<'a> PropagatorBuilder<'a> {
         if let Start::Message(..) = self.start { return Ok(self.clone()); }
         let mut start = self.start.clone();
         match &mut start {
-            Start::Orbit(f) => f.drivers = renewed(&f.drivers)?,
+            // a table begins with its first state again
+            Start::Orbit(f) => if !matches!(self.recipe, Recipe::Stored { .. }) { f.drivers = renewed(&f.drivers)?; }
             // its scale and its limits may have changed
             Start::Tle(f) => { if let Some(drag) = self.parameter(&f.drag.name) { f.drag = drag.clone(); } *f = f.renewed()?; }
             Start::Message(..) => {}

@@ -26,9 +26,10 @@ impl Interval {
     /// The interval that a detector would have at this state of a propagator, for tests and for detectors of one's own.
     pub fn at_state(&self, scene: &Scene, tree: &Tree, state: &State, forward: bool) -> Result<f64, Error> {
         let own = tree.for_events(state.frame).ok_or(Error::Detector("intervals look at states in GCRF, TEME or the frame of a body only"))?;
-        let limit = Lookout::new(scene, &[], own, true, forward).map_err(Error::Detector)?.look(state, |view| self.at(view, forward));
+        let lookout = Lookout::new(scene, &[], own, true, forward).map_err(Error::Detector)?;
+        let limit = lookout.look(state, |view| self.at(view, forward));
         // near the horizon of a station nobody asks for the orbit
-        if limit.is_nan() && state.orbit().is_none() { Err(Error::Path) } else { Ok(limit) }
+        if lookout.broken().is_some() || limit.is_nan() && state.orbit().is_none() { Err(Error::Path) } else { Ok(limit) }
     }
 
     /// Always half of the shortest time between two of these dates (`getDatesDetectionConstantInterval`).

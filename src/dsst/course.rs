@@ -29,7 +29,7 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
 
 impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
-        if let Some(w) = &mut watched { w.watching.begin(motion.averaged.forces.mu, motion.start, forward); }
+        if let Some(w) = &mut watched { w.watching.begin(motion.averaged.mu(), motion.start, forward); }
         Self { motion, watched, equations, latest: None, lost: false, recording: None }
     }
 
@@ -45,7 +45,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         if let Some((_, states)) = self.latest.filter(|l| l.0 == t) { return Some(states); }
         let mean = first(y);
         let elements = self.motion.short.as_ref().map_or(mean, |s| s.borrow().add_to(self.motion.start.shifted(t), &mean));
-        let there = if mean[6] > 0.0 && [&mean, &elements].iter().all(|e| Auxiliary::of(e).is_elliptic()) { ELEMENTS.to_cartesian(&elements, self.motion.averaged.forces.mu) } else { None };
+        let there = if mean[6] > 0.0 && [&mean, &elements].iter().all(|e| Auxiliary::of(e).is_elliptic()) { ELEMENTS.to_cartesian(&elements, self.motion.averaged.mu()) } else { None };
         self.lost |= there.is_none();
         self.latest = Some((t, [elements, there?]));
         self.latest.map(|l| l.1)
@@ -63,7 +63,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         if let Effect::Restart = effect { return Some((t, y)); }
         let (start, [elements, there]) = (self.motion.start, self.states(t, &y)?);
         let [a, ex, ey, hx, hy, longitude, mass] = elements;
-        let orbit = orbits::Orbit::new(ELEMENTS, [a, ex, ey, hx, hy, longitude], self.motion.averaged.forces.mu)?;
+        let orbit = orbits::Orbit::new(ELEMENTS, [a, ex, ey, hx, hy, longitude], self.motion.averaged.mu())?;
         let new = self.watched.as_mut()?.watching.changed(effect, t, &there, orbit, mass)?;
         y[..7].copy_from_slice(&self.mean(&new)?);
         Some((new.date.since(start), y))
@@ -74,7 +74,7 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         let mut orbit = Orbit::of(&new.orbit)?;
         if let Some(terms) = &self.motion.short {
             let averaged = &mut self.motion.averaged;
-            orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.forces.mu).as_ref().and_then(Orbit::of)?;
+            orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.mu()).as_ref().and_then(Orbit::of)?;
             if !terms.borrow_mut().keep(averaged.tesseral.as_ref()) { return None; }
         }
         Some(orbit.state(new.mass))

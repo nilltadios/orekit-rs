@@ -23,7 +23,7 @@ impl Passing<'_> {
 }
 
 impl<'a> Averaged<'a> {
-    pub(crate) fn mu(&self) -> f64 { self.forces.mu }
+    pub(crate) fn mu(&self) -> f64 { self.newton }
 
     /// Goes from `start` to the first of the `ends` and then past all dates `wanted` to the other. `state` is of the `given` kind, `output` gets the other one.
     /// The equations come back as they are then: Orekit keeps what was decided about sunlight, drag and other bodies for the next time.

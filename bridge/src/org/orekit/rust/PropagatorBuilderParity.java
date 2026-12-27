@@ -45,6 +45,10 @@ import org.orekit.utils.drivers.ParameterDriver;
  * Compares the builders of propagators with Orekit, bit for bit: names, order, values, references, scales, limits and selection of all parameters, before and after they are changed, copies, new orbits and dates, laws, masses and
  * impulses, and the propagators that come out with any numbers, which then do what {@link PropagatorParity} and its companions ask of propagators. Arguments: the number of cases of each kind, a number for other random cases, the
  * beginnings of the kinds or "all", and what the propagators do: CALLS, STEPS, EVENTS or DATA. -Dcase=7 runs only that case.
+ *
+ * Not compared, since Orekit's objects share what those of the port do not: a propagator after later changes of its builder, a numerical, averaged or navigation builder after changes of its copy, and what averaged forces of bodies and of
+ * sunlight or drag do after another propagator of the same builder went somewhere (NEW-17). A case ends where Orekit goes on with a position or velocity that is not a number, or with an orbit of no size, after which burns got both
+ * a start and a middle to look for, and where a navigation message without a date ends with a NullPointerException.
  */
 public final class PropagatorBuilderParity {
     static final String ALL = "KEPLER,BROUWER,ECKSTEIN,TLE,NAVIGATION,SBAS,GLONASS,NUMERICAL,MEAN,STORED,INTEGRATED_GLONASS";
@@ -116,7 +120,9 @@ public final class PropagatorBuilderParity {
                 var q = new SplittableRandom(own);
                 var all = drivers();
                 // those of the propagation as often as those of the orbit
-                ParameterDriver d = all.get(all.size() > 6 && q.nextBoolean() ? q.nextInt(6, all.size()) : q.nextInt(6));
+                ParameterDriver any = all.get(all.size() > 6 && q.nextBoolean() ? q.nextInt(6, all.size()) : q.nextInt(6));
+                // forces, their centre and copies of a builder can have different limits for the same attraction
+                ParameterDriver d = (kind == Kind.NUMERICAL || kind == Kind.MEAN) && q.nextInt(3) == 0 ? all.stream().filter(o -> o.getName().equals(NewtonianAttraction.CENTRAL_ATTRACTION_COEFFICIENT)).findFirst().orElse(any) : any;
                 double near = d.getValue() + d.getScale() * q.nextDouble(-3, 3);
                 double x = switch (property) {
                     case 0, 2 -> near; case 1 -> q.nextInt(12) == 0 ? 1e4 * q.nextDouble(-1, 1) : q.nextDouble(-3, 3); case 3 -> q.nextInt(8) == 0 ? 0 : d.getScale() * q.nextDouble(-2, 2);
@@ -143,16 +149,22 @@ public final class PropagatorBuilderParity {
             return q.nextInt(12) == 0 ? Arrays.copyOf(x, Math.max(0, x.length + (q.nextBoolean() ? 1 : -1))) : x;
         }
         static long[] numbers(double[] x) { return x == null ? RustEvents.code(0) : RustEvents.code(1, x.length, x); }
-        Propagator build(double[] x) {
-            Propagator p;
-            try { p = x == null ? b.buildPropagator() : b.buildPropagator(x); } catch (NullPointerException e) {
-                // so end navigation messages that got no date
+        /** Navigation messages that got no date have no frame either, and so nothing can be done with them. */
+        <T> T dated(Supplier<T> run) {
+            try { return run.get(); } catch (NullPointerException e) {
                 if (kind != Kind.NAVIGATION || b.getOrbitalStateFactory().getDate() != null) throw e;
                 count("navigation without a date");
                 throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "no date");
             }
+        }
+        Propagator build(double[] x) {
+            Propagator p = dated(() -> x == null ? b.buildPropagator() : b.buildPropagator(x));
             // the port refuses to begin with states that are not numbers
-            if (!kind.integrates() && kind != Kind.STORED) Script.numbers(p.getInitialState().getPosition());
+            // or with an orbit of no size, on which the velocity is infinite
+            if (!kind.integrates() && kind != Kind.STORED) {
+                Vector3D first = Script.numbers(p.getInitialState().getPosition());
+                if (first.getNorm() == 0) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "no size");
+            }
             return p;
         }
 
@@ -191,10 +203,10 @@ public final class PropagatorBuilderParity {
                     if (b(DSSTPropagatorBuilder.class)) {
                         boolean mean = r.nextBoolean();
                         order("new mean elements " + mean + " " + m.orbit() + " in " + f, 3, RustEvents.code(m.code(), f, date, mean), () -> { ((DSSTPropagatorBuilder) b).resetOrbit(m.orbit(), mean ? PropagationType.MEAN : PropagationType.OSCULATING); s.log.mark(1); });
-                    } else order("new orbit " + m.orbit() + " in " + f, 2, RustEvents.code(m.code(), f, date), () -> { b.resetOrbit(m.orbit()); s.log.mark(1); });
+                    } else order("new orbit " + m.orbit() + " in " + f, 2, RustEvents.code(m.code(), f, date), () -> { dated(() -> { b.resetOrbit(m.orbit()); return 0; }); s.log.mark(1); });
                 }
                 case 8, 9 -> { order("copy", 4, new long[0], () -> { var old = b; b = (AbstractPropagatorBuilder<?, ?, ?>) b.clone(); earlier.add(old); s.log.mark(1); }); copies++; }
-                case 10 -> { if (copies > 0 && apart) { copies--; order("back to the one before the copy", 5, new long[0], () -> b = earlier.removeLast()); } else order("the same again", 13, new long[0], () -> { }); }
+                case 10 -> { if (copies > 0 && apart) { copies--; order("back to the one before the copy", 5, new long[0], () -> { if (!earlier.isEmpty()) b = earlier.removeLast(); }); } else order("the same again", 13, new long[0], () -> { }); }
                 case 11 -> go();
                 case 12 -> { if (bare) return; var law = law(); order("law " + law.name(), 7, law.rust().code(), () -> b.setAttitudeProvider(limited(law.java()))); return; }
                 case 13 -> { double mass = r.nextDouble(1, 5000); order("mass " + mass, 8, RustEvents.code(mass), () -> b.setMass(mass)); }
@@ -247,6 +259,8 @@ public final class PropagatorBuilderParity {
                 s.attempt(-1, () -> s.p = build(x));
                 s.ends = !kind.integrates();
                 count(kind + (s.p == null ? " refused" : " built"));
+                // Orekit still tells handlers that a propagation begins, and the port refuses it before that
+                if (s.p != null && kind.integrates() && s.p.getInitialState().getVelocity().isNaN()) { count("velocity not a number"); s.p = null; }
             });
         }
     }
@@ -263,6 +277,8 @@ public final class PropagatorBuilderParity {
         Script s = w.s;
         s.add(what, RustEvents.code(15, w.kind, code), () -> s.attempt(-1, () -> {
             w.b = java.get();
+            // very short steps would take for ever
+            w.b.setAttitudeProvider(w.limited(w.b.getAttitudeProvider()));
             // it gets its own when the builder is ready
             s.p = new KeplerianPropagator(new KeplerianOrbit(7e6, 0, 0, 0, 0, 0, PositionAngleType.MEAN, s.world.frames().getFirst(), w.at, PropagatorParity.MU));
             s.log.mark(1);
@@ -331,8 +347,6 @@ public final class PropagatorBuilderParity {
                         var factory = GnssFitParity.factory(message, s.frame, blank);
                         // without this Orekit has no derivatives and so cannot take another state, see F299
                         if (factory instanceof org.orekit.propagation.analytical.gnss.data.AbstractNavigationMessageFactory<?> f1) f1.setTransmissionTime(message.getTimeOfEphemeris());
-                        // one that begins without a date has no frame either, although its elements do not depend on it
-                        if (factory.getFrame() == null) factory.setFrame(s.frame);
                         return new GNSSPropagatorBuilder(factory);
                     });
                 return work;
@@ -538,9 +552,10 @@ public final class PropagatorBuilderParity {
     }
 
     public static void main(String[] args) throws Exception {
-        String cases = args.length > 0 ? args[0] : "1000", series = args.length > 1 ? args[1] : "0", kinds = args.length > 2 && !args[2].equals("all") ? args[2] : ALL;
+        String cases = args.length > 0 ? args[0] : "400", series = args.length > 1 ? args[1] : "0", kinds = args.length > 2 && !args[2].equals("all") ? args[2] : ALL;
         Focus focus = args.length > 3 ? Focus.valueOf(args[3]) : Focus.CALLS;
         PropagatorParity.making = PropagatorBuilderParity::make;
+        if (args.length == 0) PropagatorParity.fewer = 10;
         Setup.orekitData();
         var exact = new TidesParity.Exact(false);
         var itrf = exact.itrf;

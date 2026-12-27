@@ -98,7 +98,7 @@ How the four kinds fit, which is what the trait was checked against before it wa
 propagation goes from its initial state, moves it to the end, and may first have to go to the start of the span; mean elements do the same with an initial state that is osculating or mean and states that need the short-period
 terms of their step; a stored orbit has a first and a last date, refuses new states and fails outside. All four can say all of the trait, and none needs more.
 
-What follows on this: a builder makes a `Box<dyn Propagator<'a> + 'a>` or a type of its own from numbers, since a propagator is made from plain data; and propagators with derivatives are a second trait of the same form with a state of
+What follows on this: a builder (`src/builders`, see below) makes a `Box<dyn Propagator<'a> + 'a>` or a type of its own from numbers, since a propagator is made from plain data; and propagators with derivatives are a second trait of the same form with a state of
 `T: Scalar`, as nothing here says that numbers are `f64` but `State` itself.
 
 Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
@@ -127,8 +127,11 @@ that only keep global state are left out.
 | `GNSSPropagatorBuilder` | `gnss::Factory`, the propagator | the same |
 | `SBASPropagatorBuilder`, `GLONASSAnalyticalPropagatorBuilder`, `GLONASSNumericalPropagatorBuilder` | the propagators, made from plain data | `SbasBuilder`, `GlonassBuilder`, `IntegratedGlonassBuilder` with the usual settings |
 | **4. Intervals between checks** (`propagation.events.intervals`) | | |
-| `PeriodBasedAdaptableInterval`, `ApsideDetectionAdaptableIntervalFactory`, `AdaptableInterval.of`, `getDatesDetectionInterval`, `ElevationDetectionAdaptableIntervalFactory` | `events::Interval` | unchanged; `Interval::at_state` gives it for a state |
+| `PeriodBasedAdaptableInterval`, `ApsideDetectionAdaptableIntervalFactory`, `AdaptableInterval.of`, `getDatesDetectionInterval`, `ElevationDetectionAdaptableIntervalFactory` | `events::Interval` | the same, but near apsides with the mean motion of the Keplerian elements; `Interval::at_state` gives it for a state |
 | `getMinGap`, `getSingleDateDetectionAdaptableInterval`, `getDatesDetectionConstantInterval`, the usual limits of the elevation, times since the last apside | callers did it | `Interval::next_of`, `Interval::half_gap`, `Interval::near_horizon` and functions in `src/events/intervals.rs` |
+
+The fits (`src/conversion`) and orbit determination (`src/estimation`) keep their own lists of unknowns: they work on arrays of a fixed size that never allocate and compute derivatives with the states, while a builder makes a whole
+propagator with named parameters for each set of numbers. Use a builder where the numbers of any propagator are searched for, and the fits where they have what is needed.
 
 ## Checking
 

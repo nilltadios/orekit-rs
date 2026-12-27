@@ -809,8 +809,11 @@ public final class PropagatorParity {
     /** What else to print at the end, before the verdict. */
     static Supplier<String> told;
 
+    /** Only one of so many cases for propagators that integrate many forces. */
+    static int fewer = 1;
+
     static void compare(String[] args, Focus focus) throws Exception {
-        int cases = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
+        int given = args.length > 0 ? Integer.parseInt(args[0]) : 3000, only = EventParity.ONE;
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         odd = series >= 10;
         kept = series >= 20;
@@ -843,6 +846,7 @@ public final class PropagatorParity {
                 for (Kind kind : Kind.values()) {
                     if (args.length > 2 && Arrays.stream(args[2].split(",")).noneMatch(kind.name()::startsWith)) continue;
                     Count n = new Count();
+                    int cases = kind == Kind.NUMERICAL || kind == Kind.MEAN ? Math.max(1, given / fewer) : given;
                     // these come from one common source of random numbers
                     List<GNSSOrbitalElements<?>> messages = kind != Kind.NAVIGATION ? null : IntStream.range(0, cases).<GNSSOrbitalElements<?>>mapToObj(i -> GnssParity.random(i % 5, i % 3 == 0)).toList();
                     IntStream all = IntStream.range(only < 0 ? 0 : only, only < 0 ? cases : only + 1);

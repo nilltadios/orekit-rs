@@ -124,8 +124,11 @@ impl<'a, F: Formula> Analytical<'a, F> {
         Ok(new)
     }
 
-    /// Refuses one whose first position is not a number.
-    pub(crate) fn sure(self) -> Result<Self, Error> where F: Clone + 'a { self.initial().ok_or(Error::NoState).and_then(usable).map(|_| self) }
+    /// Refuses one whose first position is not a number, or whose orbit has no size.
+    pub(crate) fn sure(self) -> Result<Self, Error> where F: Clone + 'a {
+        let first = usable(self.initial().ok_or(Error::NoState)?)?;
+        if first.position().norm() == 0.0 { Err(Error::Model(first.date)) } else { Ok(self) }
+    }
 
     /// The same for a formula that holds only between two dates, with numbers that stay as they are.
     pub(super) fn with_numbers(world: World<'a>, frame: Frame, formula: F, law: Law, data: &Numbers) -> Result<Self, Error> { Self::with(Common::new(world, frame, law), formula, data) }
