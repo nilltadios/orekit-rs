@@ -3,7 +3,7 @@ use super::covariance::{representation, Kind};
 use super::interpolation::{between, orbits as read, Row, Use, NO_ROW};
 use super::tree::Growing;
 use crate::collision::Plane;
-use crate::covariance::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Propagated, Reference, Representation, Side, Tabulated};
+use crate::covariance::{change_frame, change_type, follow_in, shifted, AlongField, AnyLocal, Dated, Encounter, LocalFrame, Propagated, Reference, Representation, Side, Tabulated};
 use crate::frames::Frame;
 use crate::lof::Lof;
 use crate::magnetic::Field;
@@ -128,4 +128,28 @@ pub unsafe extern "C" fn orekit_rs_between_covariances(tree: &Growing, n: usize,
         unsafe { orbits_out.add(i).write(row); out.add(i).write(c); kinds.add(i).write(kind); }
     }
     0
+}
+
+/// Moves the covariance at the first of `n` orbits, each in its frame, to the others, one after the other, with two-body motion, as `orekit_rs_map_covariances`. Returns how many are known, the others not being
+/// numbers, or -1 for bad arguments.
+/// # Safety
+/// All pointers must hold `n` values, `about` what it says; the first covariance is given.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_follow_covariances(tree: &Growing, n: usize, dates: *const Epoch, rows: *const Row, frames: *const i32, about: &About, covariances: *mut Matrix6, kinds: *mut [i32; 3]) -> i64 {
+    let (Some(about), Some(orbits)) = (unsafe { about.hold(tree) }, unsafe { read(rows, n) }) else { return -1 };
+    if n == 0 { return 0; }
+    let (dates, frames) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(frames, n)) };
+    let (all, kinds) = unsafe { (slice::from_raw_parts_mut(covariances, n), slice::from_raw_parts_mut(kinds, n)) };
+    let orbits: Vec<_> = orbits.iter().zip(dates).zip(frames).map(|((orbit, &date), &i)| Dated { date, frame: tree.frames[i as usize], orbit }).collect();
+    let about = about.reference();
+    all[1..].fill([[f64::NAN; 6]; 6]);
+    kinds.fill([-2; 3]);
+    kinds[0] = ids(tree, &about);
+    let (first, mut known) = (all[0], 1);
+    follow_in(&tree.tree, &first, about, &orbits, |c, about| {
+        (all[known], kinds[known]) = (c, ids(tree, &about));
+        known += 1;
+    });
+    known as i64
 }

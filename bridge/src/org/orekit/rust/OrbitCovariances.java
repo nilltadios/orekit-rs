@@ -253,7 +253,8 @@ final class OrbitCovariances implements AutoCloseable {
         for (Model model : Model.values()) {
             Count here = new Count(), there = new Count();
             int left = 0, lost = 0;
-            for (int i = 0; i < n; i++) try (Scene s = new Scene(r)) {
+            // Orekit takes long to fit the elements of navigation satellites in any inertial frame
+            for (int i = 0; i < (model == Model.GNSS ? (n + 3) / 4 : n); i++) try (Scene s = new Scene(r)) {
                 Pair teme = earth.getLast().in(s.tree), home = model == Model.TLE ? teme : s.home;
                 s.frames.add(teme);
                 Propagator p;
@@ -363,5 +364,49 @@ final class OrbitCovariances implements AutoCloseable {
         CartesianDerivativesFilter f = InterpolationParity.FILTERS[nodes.derivatives()];
         return to.lof != null ? new StateCovarianceKeplerianHermiteInterpolator(nodes.points(), nodes.threshold(), orbits, f, (LOFType) to.lof)
             : new StateCovarianceKeplerianHermiteInterpolator(nodes.points(), nodes.threshold(), orbits, f, to.frame, to.type, to.angle);
+    }
+
+    /** Covariances that follow the orbits of a trajectory. */
+    void followed(int n, long seed) {
+        SplittableRandom r = Seeds.random(seed);
+        Answers answers = new Answers("variables of covariances along a trajectory");
+        Count count = new Count();
+        for (int i = 0; i < n; i++) try (Scene s = new Scene(r)) {
+            Track t = s.track(4);
+            Subject about = s.subject(t.orbits.getFirst().orbit());
+            RealMatrix m = s.matrix(about);
+            // seldom an orbit in another frame than the one before, which no propagator gives
+            Pair[] in = new Pair[4];
+            Orbit[] orbits = new Orbit[4];
+            List<RustInterpolation.Row> rows = new ArrayList<>();
+            boolean moves = r.nextInt(8) == 0;
+            for (int k = 0; k < 4; k++) {
+                Both b = t.orbits.get(k);
+                in[k] = moves && r.nextBoolean() ? s.some(s.inertial) : s.home;
+                if (in[k] != s.home) b = Track.both(r, b.orbit().getType(), b.orbit().getPVCoordinates(in[k].orekit()), t.dates.get(k), false, new Home(in[k].orekit(), s.around.mu()));
+                orbits[k] = b.orbit();
+                rows.add(b.row());
+            }
+            Changed[] got = RustOrbitCovariances.follow(s.tree, t.dates, rows, Arrays.stream(in).mapToInt(Pair::rust).toArray(), m, about.rust);
+            LinearKeplerianCovarianceHandler handler;
+            boolean[] lost = new boolean[1];
+            try {
+                handler = new LinearKeplerianCovarianceHandler(about.covariance(m, t.dates.getFirst()));
+                handler.init(new SpacecraftState(orbits[0]), t.dates.getLast(), 1);
+            } catch (RuntimeException e) { handler = null; lost[0] = true; }
+            var along = handler;
+            for (int k = 1; k < 4; k++) {
+                SpacecraftState state = new SpacecraftState(orbits[k]);
+                Told told = Told.of(() -> {
+                    if (lost[0]) throw new IllegalStateException();
+                    along.handleStep(state);
+                    return along.getStatesCovariances().getLast();
+                });
+                lost[0] |= Double.isNaN(told.numbers[0]);
+                told.compare(s, count, answers, i + "." + k + ", " + about + ", " + orbits[k - 1] + " in " + in[k - 1].orekit() + " to " + orbits[k] + " in " + in[k].orekit(), got[k]);
+            }
+        }
+        count.report("covariances along a trajectory in any frame");
+        answers.report();
     }
 }

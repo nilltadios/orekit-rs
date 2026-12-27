@@ -22,6 +22,7 @@ public final class RustOrbitCovariances {
         JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle BETWEEN = Native.bind("orekit_rs_between_covariances", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_INT,
         ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FOLLOW = Native.bind("orekit_rs_follow_covariances", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     private RustOrbitCovariances() { }
 
@@ -136,6 +137,20 @@ public final class RustOrbitCovariances {
             Uncertain[] all = new Uncertain[m];
             for (int i = 0; i < m; i++) all[i] = new Uncertain(found[i], Changed.read(out, kinds, i));
             return all;
+        });
+    }
+
+    /** As {@link RustInterpolation#map} for orbits that are each given in a frame, {@code frames}. Covariances that are not in a local orbital frame are in that of their orbit, but for the first. */
+    public static Changed[] follow(RustFrameTree tree, List<AbsoluteDate> dates, List<Row> orbits, int[] frames, RealMatrix covariance, About about) {
+        int n = dates.size();
+        return RustFrameTree.call(arena -> {
+            MemorySegment all = arena.allocate(JAVA_DOUBLE, 36L * n), kinds = arena.allocate(JAVA_INT, 3L * n);
+            MemorySegment.copy(RustCovariance.write(arena, new RealMatrix[] {covariance}), 0, all, 0, 288);
+            long known = (long) FOLLOW.invokeExact(tree.handle, (long) n, RustTles.epochs(arena, dates), RustInterpolation.write(arena, orbits), arena.allocateFrom(JAVA_INT, frames), about.write(arena), all, kinds);
+            if (known < 0) throw new IllegalArgumentException("orbits that Orekit refuses, or an unknown frame");
+            Changed[] out = new Changed[n];
+            for (int i = 0; i < n; i++) out[i] = Changed.read(all, kinds, i);
+            return out;
         });
     }
 }

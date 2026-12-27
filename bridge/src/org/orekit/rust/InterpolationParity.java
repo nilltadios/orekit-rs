@@ -374,8 +374,6 @@ public final class InterpolationParity {
         for (int i = 0; i < n; i++) {
             OrbitParamsType type = TYPES[r.nextInt(4)];
             Track t = new Track(r, start, 4, type, r.nextInt(8) > 0);
-            // other forces on orbits given by elements are left out of the port
-            if (t.orbits.stream().anyMatch(o -> o.orbit.getType() != OrbitParamsType.CARTESIAN && o.orbit.hasNonKeplerianAcceleration())) continue;
             Representation about = about(r);
             RealMatrix m = matrix(r, about, type);
             Mapped[] got = RustInterpolation.map(t.dates, t.rows(), m, about);
@@ -416,6 +414,7 @@ public final class InterpolationParity {
         }
         try (OrbitCovariances covariances = new OrbitCovariances(data)) {
             covariances.between(n / 2, 3);
+            covariances.followed(n, 4);
         }
         failures += BodyFramesParity.failures;
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
