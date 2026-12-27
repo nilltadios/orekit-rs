@@ -5942,6 +5942,8 @@ CASES="1500 0 FREE"
 try PropagatorEquations $q " && (self.see)(t, y, None, Turned::Still).is_err());" ");"
 CASES="1500 0 MEAN"
 try PropagatorEquations src/propagation/observed.rs "(true, Some(watch)) = (self.inner.lacks_terms(), &self.watch)" "(true, Some(watch)) = (false, &self.watch)"
+# the rate of the mass, which mean elements do not have
+try PropagatorEquations $i "common.mass_rates = D::NUMERICAL;" ""
 CASES="150 0 INTEGRATED"
 try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Even(length) => Pace::Even(1.1 * length)"
 
@@ -5958,6 +5960,8 @@ try PropagatorMatrices $q "any(|c| **name == *c.name) => jump.change(&mut x[plac
 try PropagatorMatrices $q "Companion::Matrix(name) if **name == *wanted.name =>" "Companion::Matrix(_) =>"
 try PropagatorMatrices $i "if first.data.get(&matrix).is_none()" "if true"
 try PropagatorMatrices $i "if state.data.get(&name).is_some() { continue; }" ""
+CASES="700 20 NUMERICAL"
+try PropagatorMatrices src/propagation/mod.rs "self.work.mute |= !self.work.unturned && self.orbit(y, None).is_some();" ""
 CASES="150 0 MEAN"
 try PropagatorMatrices $f "sum + row[k] * m[j + 6 * k]" "sum + row[k] * m[k + 6 * j]"
 try PropagatorMatrices $f "{ *out = dot(row, c) + own; }" "{ *out = dot(row, c); }"

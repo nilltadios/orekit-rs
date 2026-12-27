@@ -30,7 +30,7 @@ pub(super) struct Common<'a> {
     pub wanted: Option<Arc<Wanted>>,
     /// Whether the next integration begins with an attitude without its rate. Orekit forgets to go back to the whole one where a state cannot be found (finding NEW-18).
     pub still: Cell<bool>,
-    /// Whether states have the rate of the mass. Orekit forgets it for mean elements and for the messages of GLONASS.
+    /// Whether states have the rate of the mass. Orekit forgets it for mean elements and for the messages of GLONASS (finding NEW-19).
     pub mass_rates: bool,
 }
 
