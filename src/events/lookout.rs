@@ -68,7 +68,8 @@ impl<'c> Lookout<'c> {
     pub fn value(&mut self, k: usize, s: &State) -> f64 {
         self.see(s.date);
         let mut live = std::mem::take(&mut self.live);
-        let g = self.look(s, |view| live[k].value(view));
+        // Orekit shifts the numbers with the orbit
+        let g = self.look(s, |view| if self.detectors[k].measure.shifts() && !s.numbers_shift() { view.fail() } else { live[k].value(view) });
         self.live = live;
         g
     }

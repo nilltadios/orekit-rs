@@ -45,7 +45,7 @@ public final class PropagatorEquationsParity {
     static boolean short_(RuntimeException e) {
         // an integration without any of them has not even an empty array
         if (e instanceof NullPointerException) return e.getStackTrace()[0].getClassName().endsWith(".ODEState");
-        return e instanceof ArrayIndexOutOfBoundsException && Arrays.stream(e.getStackTrace()).limit(4).anyMatch(t -> t.getClassName().startsWith("org.orekit.propagation.integration.") || t.getClassName().endsWith(".ODEState"));
+        return e instanceof ArrayIndexOutOfBoundsException && Arrays.stream(e.getStackTrace()).limit(4).anyMatch(t -> t.getClassName().startsWith("org.orekit.propagation.integration.") || t.getClassName().endsWith(".ODEState") || t.getMethodName().equals("shiftAdditional"));
     }
 
     private static AdditionalDerivativesProvider equations(Script s, int k, int what, String name, String need, int count, double x, AbsoluteDate from) {
