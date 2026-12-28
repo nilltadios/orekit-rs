@@ -369,6 +369,8 @@ impl Motion<'_, '_> {
         } };
         // Orekit adds the velocity to zeros, so that no component is -0
         for v in &mut slope[..3] { *v += 0.0; }
+        // it multiplies accelerations by a matrix with zeros, so that none of these is a number if one component is infinite or none
+        if slope[3..6].iter().any(|a| !a.is_finite()) { slope[..6].fill(f64::NAN); }
         slope
     }
 

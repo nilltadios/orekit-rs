@@ -104,6 +104,8 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 
     /// Something that one of these says about a state.
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
+        // nor once a force has none at the start of a step
+        if self.inner.is_lost() { return None; }
         let watch = self.watch.as_mut().filter(|w| self.failed.is_none() && w.look.broken().is_none())?;
         let state = (self.show)(t, y, &self.slope, turned(watch, event)).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
         match state { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
@@ -196,7 +198,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
-        if !self.events().is_empty() && self.failed.is_none() { self.failed = (self.show)(step.t1, &step.y1, &step.slopes()[1], Turned::Whole).err(); }
+        if !self.events().is_empty() && self.failed.is_none() && !self.inner.is_lost() { self.failed = (self.show)(step.t1, &step.y1, &step.slopes()[1], Turned::Whole).err(); }
         self.step = Some(step.clone());
         (self.from, self.cut) = (End { t: step.t0, y: step.y0, slope: step.slopes()[0], inside: false }, false);
     }
