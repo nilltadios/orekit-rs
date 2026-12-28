@@ -342,7 +342,7 @@ public final class ForceFitParity {
         "all 4x4 with own values", "all 2x2 with planets with own values", "all 4x4 of other attraction with own values", "all 4x4");
 
     /**
-     * A builder that lets go of the propagators it has built. In Orekit they observe the attraction for ever, so that a builder keeps them all with their short-period terms (NEW-4), and one long fit needs more than 1 GB.
+     * A builder that lets go of the propagators it has built. In Orekit they observe the attraction for ever, so that a builder keeps them all with their short-period terms (F449), and one long fit needs more than 1 GB.
      */
     static final class Forgetful extends DSSTPropagatorBuilder {
         private final Map<ParameterDriver, List<ParameterObserver>> own = new IdentityHashMap<>();

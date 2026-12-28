@@ -5188,14 +5188,14 @@ public final class UpstreamFindings {
                 var fitted = converter.convert(states, false, List.of());
                 what = String.format("%.3g m from the orbit, RMS %.3g", fitted.getInitialState().getPosition().distance(orbit.getPosition()), converter.getRMS());
             } catch (org.hipparchus.exception.MathRuntimeException | OrekitException e) { what = e.getMessage(); }
-            System.out.printf("NEW-1 states from %.0f s to %.0f s after the date of the builder in this order, %s: %s%n", c[0], c[0] + 10 * c[1], derivatives ? "JacobianPropagatorConverter" : "FiniteDifferencePropagatorConverter", what);
+            System.out.printf("F446 states from %.0f s to %.0f s after the date of the builder in this order, %s: %s%n", c[0], c[0] + 10 * c[1], derivatives ? "JacobianPropagatorConverter" : "FiniteDifferencePropagatorConverter", what);
         }
         for (int n : new int[] {0, 2, 5, 8, 50, 100}) {
             List<Double> asked = new ArrayList<>();
             var source = new KeplerianPropagator(orbit) { @Override public SpacecraftState propagate(AbsoluteDate date) { asked.add(date.durationFrom(start)); if (asked.size() == 1000) throw new OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "stopped here"); return super.propagate(date); } };
             var converter = new org.orekit.propagation.conversion.FiniteDifferencePropagatorConverter(builder.get(), 1e-3, 50);
             try { converter.convert(source, 1000, n, List.of()); } catch (org.hipparchus.exception.MathRuntimeException | OrekitException e) { }
-            System.out.printf("NEW-2 %d points over 1000 s: %d states, the last one at %s s%n", n, asked.size(), asked.getLast());
+            System.out.printf("F447 %d points over 1000 s: %d states, the last one at %s s%n", n, asked.size(), asked.getLast());
         }
         // a satellite that is pushed 600 s after the date of the builder, with exact positions every 300 s
         for (double speed : new double[] {0, 10}) for (double first : new double[] {300, 900, 6000}) for (boolean filter : new boolean[] {false, true}) {
@@ -5222,7 +5222,7 @@ public final class UpstreamFindings {
                 var end = estimator.estimate()[0].getInitialState();
                 what = String.format("BatchLSEstimator is %.3g m from the orbit at the start, RMS %.3g", end.getPosition().distance(orbit.getPosition()), estimator.getOptimum().getRMS());
             }
-            System.out.printf("NEW-3 impulse of %.0f m/s after 600 s, positions from %.0f s on: %s%n", speed, first, what);
+            System.out.printf("F448 impulse of %.0f m/s after 600 s, positions from %.0f s on: %s%n", speed, first, what);
         }
         // a builder of mean elements with sunlight, of which nothing else is kept
         var known = new org.orekit.propagation.conversion.DSSTPropagatorBuilder(new org.orekit.orbits.EquinoctialOrbitFactory(new EquinoctialOrbit(orbit), 1, PositionAngleType.MEAN), new DormandPrince853IntegratorBuilder(100, 86400, 1),
@@ -5233,7 +5233,7 @@ public final class UpstreamFindings {
         long before = 0;
         for (int built = 0; built <= 201; built++) {
             if (built == 1) before = used.getAsLong();
-            if (built == 1 || built == 101 || built == 201) System.out.printf("NEW-4 %d propagators built and used for 10 days: observers of the drivers %s, %.1f MB more than after the first%n", built,
+            if (built == 1 || built == 101 || built == 201) System.out.printf("F449 %d propagators built and used for 10 days: observers of the drivers %s, %.1f MB more than after the first%n", built,
                 known.getPropagationParametersDrivers().getDrivers().stream().flatMap(d -> d.getRawDrivers().stream()).map(d -> d.getName() + " " + d.getObservers().size()).toList(), (used.getAsLong() - before) / 1e6);
             known.buildPropagator().propagate(start.shiftedBy(864000));
         }
