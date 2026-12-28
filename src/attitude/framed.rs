@@ -176,7 +176,7 @@ impl Framed {
     }
 
     /// The rotation as Orekit computes it alone, which it does for forces and most events. Many laws then round in another way, and some leave something out:
-    /// yaw compensation and steering their turn (F320 in docs/UPSTREAM-FINDINGS.md), and a constant rate has another rotation (NEW-1).
+    /// yaw compensation and steering their turn (F320 in docs/UPSTREAM-FINDINGS.md), and a constant rate has another rotation (F454).
     pub fn rotation(&self, sky: &Sky<'_>, satellite: &Moving<'_>, date: Epoch, to: Frame) -> Option<Rotation> {
         let next = |a: Rotation, b: Rotation| a.compose(b, Convention::FrameTransform);
         Some(match self {

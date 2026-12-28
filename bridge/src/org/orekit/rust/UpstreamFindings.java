@@ -5882,7 +5882,7 @@ public final class UpstreamFindings {
         Frame own = FramesFactory.getGCRF(), turned = new Frame(own, new Transform(t, new Rotation(Vector3D.PLUS_K, FastMath.toRadians(30), RotationConvention.FRAME_TRANSFORM)), "turned by 30 degrees", true);
         var law = new FixedRate(new Attitude(t, own, new Rotation(Vector3D.PLUS_I, FastMath.toRadians(40), RotationConvention.FRAME_TRANSFORM), Vector3D.ZERO, Vector3D.ZERO));
         Rotation whole = law.getAttitude(null, t, turned).getRotation(), alone = law.getAttitudeRotation(null, t, turned);
-        System.out.println("NEW-1 FixedRate asked in a frame turned by 30 degrees: getAttitudeRotation and getAttitude differ by " + FastMath.toDegrees(Rotation.distance(alone, whole))
+        System.out.println("F454 FixedRate asked in a frame turned by 30 degrees: getAttitudeRotation and getAttitude differ by " + FastMath.toDegrees(Rotation.distance(alone, whole))
             + " degrees; in its own frame by " + FastMath.toDegrees(Rotation.distance(law.getAttitudeRotation(null, t, own), law.getAttitude(null, t, own).getRotation())));
     }
 
@@ -5896,7 +5896,7 @@ public final class UpstreamFindings {
             run.setDaemon(true);
             run.start();
             run.join(5000);
-            System.out.println("NEW-2 from GCRF to ITRF " + (before ? "without tides" : "with tides") + " at a date that is not a number: " + found[0]);
+            System.out.println("F455 from GCRF to ITRF " + (before ? "without tides" : "with tides") + " at a date that is not a number: " + found[0]);
         }
     }
 
@@ -5917,7 +5917,7 @@ public final class UpstreamFindings {
                 if (Double.isNaN(law.getAttitude(orbit, noon, gcrf).getRotation().getQ0())) { if (known) after++; else alone++; }
             }
         }
-        System.out.println("NEW-3 Galileo exactly at noon for " + n + " dates: the attitude is NaN for " + alone + " of them if it is asked for alone, and for " + after + " after the date a minute before");
+        System.out.println("F456 Galileo exactly at noon for " + n + " dates: the attitude is NaN for " + alone + " of them if it is asked for alone, and for " + after + " after the date a minute before");
     }
 
     /** Parameters, their lists and their sequences. */

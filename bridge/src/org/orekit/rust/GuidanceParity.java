@@ -268,7 +268,7 @@ public final class GuidanceParity {
     /** The date that a step reaches. */
     static AbsoluteDate end(org.orekit.propagation.Propagator p, OrekitStepInterpolator step) { return p.getAttitudeProvider() instanceof Limited law ? law.end(step) : step.getCurrentState().getDate(); }
 
-    /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). It fails at a date that is not a number, where Orekit may not come back (NEW-2): a first step of that length follows a first
+    /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). It fails at a date that is not a number, where Orekit may not come back (F455): a first step of that length follows a first
      * slope without numbers, and the propagation fails in any case. */
     static Limited limited(AttitudeProvider law) {
         int[] calls = {0};

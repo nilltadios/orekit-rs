@@ -472,7 +472,7 @@ public final class AttitudeFramesParity {
     /** Orekit is asked for a satellite at a date so far away that it would fill tables on the way there for hours. */
     static final class TooFar extends ManeuverParity.Endless { }
 
-    /** The same satellite, unless a law looks for it at no date at all, where Orekit may not come back (NEW-2), or too far away: one turn back can be millions of years for a satellite that hardly moves in a frame. */
+    /** The same satellite, unless a law looks for it at no date at all, where Orekit may not come back (F455), or too far away: one turn back can be millions of years for a satellite that hardly moves in a frame. */
     private PVCoordinatesProvider near(PVCoordinatesProvider satellite) {
         AbsoluteDate center = near;
         return new PVCoordinatesProvider() {
