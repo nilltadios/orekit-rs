@@ -226,7 +226,8 @@ impl Forces<'_> {
                 (Some(law), Some(seen)) => seen.rotation(law, date, p, v, turn),
             };
             // without thrust not even an attitude that is not a number matters, but there has to be one
-            let none = burn.attitude.as_ref().is_some_and(|law| law.has_no_axes(q));
+            // (at a place that is no number Orekit finds axes that are none)
+            let none = burn.attitude.as_ref().is_some_and(|law| law.has_no_axes(q)) && !y.iter().any(|y| y.is_nan());
             work.failed |= none;
             a = a + if burn.thrust == 0.0 && !none { Vector3::ZERO } else { q.apply_inverse(burn.direction).scale(burn.thrust / y[6]) };
             along.thrust(i, burn, &Satellite { date, p, v, mass: y[6], attitude: q, seen: self.seen.as_ref() }, to_earth);

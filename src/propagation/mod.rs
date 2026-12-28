@@ -392,6 +392,8 @@ impl Motion<'_, '_> {
                 return [f64::NAN; 7];
             }
         } else if y.iter().any(|y| !(y.abs() < IMMENSE)) && (self.refused(y) || self.fails_nowhere(date, y)) { self.ends(Fault::State); return [f64::NAN; 7]; }
+        // where the law has turned the satellite, Orekit solves Kepler's equation before it asks a force
+        if self.variables.solved() && y[..6].iter().any(|y| y.is_nan()) { self.ends(Fault::Force); return [f64::NAN; 7]; }
         let trial = t != 0.0 && !std::mem::replace(&mut self.tried, t != 0.0);
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
         if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(date, trial, none, y)); }
