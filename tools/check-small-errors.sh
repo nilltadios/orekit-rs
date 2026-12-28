@@ -6089,6 +6089,12 @@ one 3687 PropagatorEquations src/propagation/sunlight.rs " && !satellite.norm().
 CASES="12000 5023 NUMERICAL"
 one 5566 PropagatorEquations $e "if slope[3..6].iter().any(|a| !a.is_finite()) { slope[..6].fill(f64::NAN); }" ""
 one 2613 PropagatorEquations src/propagation/observed.rs "if self.inner.is_lost() { return None; }" ""
+CASES="12000 5025 NUMERICAL"
+one 10772 PropagatorEquations $e "self.foreseen || self.fault == Some(Fault::Neither)" "self.fault == Some(Fault::Neither)"
+CASES="12000 5027 NUMERICAL"
+one 1259 PropagatorEquations src/attitude/moving.rs "(v.norm() != 0.0).then(|| v.normalize())" "Some(v.normalize())"
+CASES="12000 5028 NUMERICAL"
+one 2360 PropagatorEquations src/lof.rs "a.0 != [0.0; 3] && square != 0.0" "square != 0.0"
 # nothing is evaluated after a detector has failed
 CASES="15000 601 NUMERICAL"
 one 6046 PropagatorEquations src/propagation/observed.rs "if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) {" "if self.failed.is_some() {"
