@@ -403,7 +403,11 @@ public final class RustEvents {
                 MemorySegment dates = arena.allocate(32, 8), values = arena.allocate(32, 8), settings = arena.allocate(24, 8);
                 if ((int) INTERVAL.invokeExact((long) code.length, arena.allocateFrom(JAVA_LONG, code), dates, values, settings) != 0) return null;
                 AbsoluteDate[] d = new AbsoluteDate[2];
-                for (int i = 0; i < 2; i++) d[i] = new AbsoluteDate(new TimeOffset(dates.getAtIndex(JAVA_LONG, 2 * i), dates.getAtIndex(JAVA_LONG, 2 * i + 1)));
+                for (int i = 0; i < 2; i++) {
+                    long seconds = dates.getAtIndex(JAVA_LONG, 2 * i), attos = dates.getAtIndex(JAVA_LONG, 2 * i + 1);
+                    // that constructor would make a usual date of one that is none
+                    d[i] = new AbsoluteDate(attos < 0 ? TimeOffset.NaN : new TimeOffset(seconds, attos));
+                }
                 double[] s = settings.toArray(JAVA_DOUBLE);
                 // the checks stay those of the first dates
                 Driven before = new Driven(first, List.of());

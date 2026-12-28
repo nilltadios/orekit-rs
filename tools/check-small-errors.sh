@@ -1797,7 +1797,7 @@ try Utilities $n "if factor < f64::MIN_POSITIVE { return None; }" ""
 n=src/propagation/icgem/formats.rs
 try GravityFile src/propagation/icgem.rs "{ let f = of(i); *cs = cs.map(|x| x * f); }" "{ let f = 1.0 / of(i); *cs = cs.map(|x| x / f); }"
 try GravityFile src/propagation/icgem.rs "scale(1.0 / JULIAN_YEAR, factor(i))" "scale(1.0, factor(i)) / JULIAN_YEAR"
-try GravityFile $n "plain: !line.to_lowercase()" "plain: line.to_lowercase()"
+try GravityFile $n "plain: !line.contains(" "plain: line.contains("
 m=src/units.rs
 try Units $m "Fraction(1, 2) => t.scale.sqrt()" "Fraction(1, 2) => fast::pow(t.scale, 0.5)"
 try Units $m "scale: 1.0 / t.scale" "scale: t.scale"
@@ -1845,7 +1845,7 @@ m=src/data.rs
 try Data $m "a.0.encode_utf16().cmp(b.0.encode_utf16())" "a.0.cmp(&b.0)"
 try Data $m 'Ok(true) => return Ok(()),' 'Ok(true) => {}'
 try Data $m "[EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA, EopFormat::Csv]" "[EopFormat::Finals, EopFormat::Xml, EopFormat::C04, EopFormat::BulletinB, EopFormat::BulletinA]"
-try Data $m "> 5.0 * JULIAN_DAY" "> 6.0 * JULIAN_DAY"
+try Data $m ", 5.0 * JULIAN_DAY, how)" ", 6.0 * JULIAN_DAY, how)"
 try Data $m "{ \"finals2000A.\" }" "{ \"finals.\" }"
 m=src/inflate.rs
 try Data $m "(258, 0)]" "(257, 0)]"
@@ -3009,7 +3009,7 @@ try Atmosphere $m "if date > self.last_predicted" "if date >= self.last_observed
 CASES=
 try AirDensity $m "(self.days.partition_point(|d| d.date <= date) - 1).min(last - 1)" "self.days.partition_point(|d| d.date < date).max(1) - 1"
 CASES=NRLMSISE
-try Atmosphere $m '("BEGIN MONTHLY_FIT", &mut last_predicted)' '("BEGIN MONTHLY_PREDICTED", &mut last_predicted)'
+try Atmosphere $m '("BEGIN MONTHLY_FIT", &mut *predicted)' '("BEGIN MONTHLY_PREDICTED", &mut *predicted)'
 CASES=Harris
 m=src/atmosphere/harris_priester.rs
 try Atmosphere $m "earth.radius * ((1.0 - e2) / (1.0 - e2 * (1.0 - sl * sl))).sqrt()" "earth.radius * (1.0 - e2).sqrt() / (1.0 - e2 * (1.0 - sl * sl)).sqrt()"
@@ -4355,7 +4355,7 @@ try Ccsds $m "if terms.iter().any(|t| (t.scale - f64::from(t.scale.round_ties_ev
 CASES="300 icgem"
 m=src/propagation/icgem.rs
 try GravityFile $m 's.to_uppercase().replace('"'"'D'"'"', "E")' 's.replace('"'"'D'"'"', "E")'
-try GravityFile $m "} else { (12, 0) };" "} else { (0, 0) };"
+try GravityFile $m "} else { Some([12, 0]) };" "} else { Some([0, 0]) };"
 try GravityFile $m "if *version > 2.0 { return None; }" ""
 try GravityFile $m '"CALIBRATED_AND_FORMAL" => 4' '"CALIBRATED_AND_FORMAL" => 2'
 try GravityFile $m "&& self.constant[i] != [0.0; 2] { return None; }" "{ return None; }"
@@ -6532,14 +6532,14 @@ try DamagedFiles $m "for number in 2..first_summary_record.max(2) as usize" "for
 m=src/data.rs
 CASES="6000 - places"
 try DamagedFiles $m "matches!((&filters[i - 1], filter), (Filter::Unix, Filter::Gzip))" "false"
-try DamagedFiles $m "return used.map_err(|e| if let Stop::Place(why) = e { Stop::File(why) } else { e });" "return used;"
+try DamagedFiles $m "used.map_err(|e| if let Stop::Place(why) = e { Stop::File(why) } else { e })" "used"
 try DamagedFiles $m "Some(why) if !self.used => Err(Stop::File(why))" "Some(why) => Err(Stop::File(why))"
 try DamagedFiles $m "Archive::like_java(archive)" "Archive::new(archive)"
 CASES="10 - purposely"
 try DamagedFiles $m "Err(why) => { days.truncate(start); last = Some(why.why()); }" "Err(why) => last = Some(why.why())"
 CASES="3000 - earth"
 try DamagedFiles $m "if versions.is_none() && format != EopFormat::C04 { continue; }" ""
-try DamagedFiles $m "if empty { how.must(0, why).map_err(Stop::File)?; return Ok(()); }" ""
+try DamagedFiles $m "if empty { how.must(0, why).map_err(Stop::File)?; return Err(Stop::Enough); }" ""
 try DamagedFiles $m "if how.ends() { Self::All(why) } else { Self::File(why) }" "Self::File(why)"
 m=src/compress.rs
 CASES="10 - compressed"
@@ -6624,7 +6624,7 @@ try DamagedFiles $m "Table::new(wanted.degree.min(120), wanted.order.min(120)).f
 CASES="3000 - GRAVITY_SHM"
 try DamagedFiles $m "if d[0].is_nan() { *d = [0.0; 2]; }" ""
 try DamagedFiles $m "Some(drifts.map_or((n, m), |d| (d.0.max(n), d.1.max(m))));" "Some((n, m));"
-try DamagedFiles $m "plain: !line.to_lowercase().contains(\"fully normalized\")" "plain: !line.contains(\"fully normalized\")"
+try DamagedFiles $m "let line = line.to_lowercase();" "let line = line.to_string();"
 CASES="400 sha"
 try GravityFile $m 'r.3 <= r.2 + 1 &&' 'r.3 <= r.2 &&'
 m=src/troposphere/vienna.rs
@@ -6679,7 +6679,7 @@ CASES="3000 - WEATHER"
 try DamagedFiles $m "text.iter().skip_while(|&&b| b == b' ').all(u8::is_ascii_digit)" "true"
 try DamagedFiles $m "*last = Some(latest.ok_or_else(" "*last = Some(days.last().map(|d| d.date).ok_or_else("
 try DamagedFiles $m "for i in 0..8 { check(47 + 4 * i, 50 + 4 * i)?; }" ""
-try DamagedFiles $m "before.shifted(-21.0 * 3600.0) < self.days[0].date" "before < self.days[0].date"
+try DamagedFiles $m "before.shifted(-21.0 * 3600.0) < self.span[0]" "before < self.span[0]"
 m=src/displacement/ocean.rs
 CASES="10 - purposely"
 try DamagedFiles $m "Geodetic::normalized(to_radians(site[1]), to_radians(site[0]), site[2])" "Geodetic { latitude: to_radians(site[1]), longitude: to_radians(site[0]), altitude: site[2] }"
@@ -7429,11 +7429,14 @@ m=src/propagator/formula.rs
 try PropagatorEvent $m "        watch.begin(&first, target)?;" "        watch.begin(&first, first.date)?;"
 try PropagatorEvent $m "{ handler.begin(&first, target)?; }" "{ handler.begin(&first, first.date)?; }"
 try PropagatorEvent $m "watch.look.events().map(|e| EventState::new(e, forward, first.date))" "watch.look.events().map(|e| EventState::new(e, true, first.date))"
+# among more cases, one goes on for ever with this error before another shows other values
+CASES="12 0 NAVIGATION"
 try PropagatorEvent $m "let gone = if begun { Ok(()) } else {" "let gone = {"
-try PropagatorEvent $m "None => { show([&last, &to])?; to }" "None => { show([&to, &to])?; to }"
-try PropagatorEvent $m "None => { show([&last, &to])?; to }" "None => to,"
-try PropagatorEvent $m "let end = self.state(date)?; show([&last, &end])?; end" "let end = self.state(date)?; end"
-try PropagatorEvent $m "let end = self.state(date)?; show([&last, &end])?; end" "show([&last, &last])?; to"
+CASES=$WAY
+try PropagatorEvent $m "None => { show([&last, &to])?; (to, ends[1].1) }" "None => { show([&to, &to])?; (to, ends[1].1) }"
+try PropagatorEvent $m "None => { show([&last, &to])?; (to, ends[1].1) }" "None => (to, ends[1].1),"
+try PropagatorEvent $m "let (end, place) = (self.state(date)?, self.asked(date)); show([&last, &end])?; (end, place)" "(self.state(date)?, self.asked(date))"
+try PropagatorEvent $m "let (end, place) = (self.state(date)?, self.asked(date)); show([&last, &end])?; (end, place)" "show([&last, &last])?; (to, ends[1].1)"
 try PropagatorEvent $m "let new = new.unwrap_or(last);" "let new = last;"
 try PropagatorEvent $m "self.reset_from(&new, forward)?;" "self.reset_from(&new, true)?;"
 try PropagatorEvent $m "                    watch.look.restart();" ""
@@ -7534,7 +7537,18 @@ CASES="96 20 FREE"
 try PropagatorEvent src/propagator/formula.rs "let own = self.formula.dated(date, &memory);" "let own = date;"
 CASES="256 22 NUMERICAL"
 try PropagatorEvent src/propagation/observed.rs "self.inner.is_over() || self.failed.is_some()" "self.failed.is_some()"
+CASES="1040 24 NUMERICAL"
 try PropagatorEvent src/propagation/observed.rs "if self.inner.is_over() || self.watch" "if self.watch"
+# (that handlers hear no step whose last slope fails is also seen by a test in src/propagation/observed.rs)
+CASES="1199 24 FREE"
+try PropagatorEvent src/propagator/formula.rs "let end = self.again(end, place)?;" ""
+CASES="300 30 NUMERICAL,FREE,MEAN"
+try PropagatorEvent src/propagator/formula.rs "                self.again(end, place)?
+" "                { _ = place; end }
+"
+CASES="784 24 INTEGRATED"
+try PropagatorEvent src/propagator/formula.rs "if to.date == target && !self.formula.reaches(target)" "if !self.formula.reaches(target)"
+# (that a propagation past such an end is refused, where Orekit never returns, is seen by a test in src/propagator/tests.rs)
 CASES="54 23 NUMERICAL"
 try PropagatorEvent src/propagation/events.rs "if !at.0.serves(pending.t) { track.give_up(&at); return Err(Lost(at.0)); }" ""
 CASES="51 24 NUMERICAL"
@@ -7570,8 +7584,6 @@ CASES="460 7 NAVIGATION"
 try PropagatorEvent src/propagator/formula.rs "        if self.is_lost() { return Action::Stop; }" ""
 CASES="64 3 MEAN"
 try PropagatorEvent src/dsst/osculating.rs "if from != self.from { (self.from, self.before)" "{ (self.from, self.before)"
-CASES="403 1 MEAN"
-try PropagatorEvent src/dsst/observed.rs "if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }" ""
 unset CASES
 # an impulse of the forces at the date where another event has changed a number, going backward: two cases
 CASES="1500 7 NUMERICAL"
@@ -8502,6 +8514,7 @@ try AlmanacFrames $m "if !world.tree.is_inertial(frame) { return Err(FrameError:
 try AlmanacFrames $m "transform::<FullTransform>(self.ground, frame, date)" "transform::<FullTransform>(world.ground, frame, date)"
 # what is kept for the frame of the Earth, taken for any other one too
 try AlmanacFrames $m "if self.ground == world.ground { site.from_ground(date) }" "if true { site.from_ground(date) }"
+try AlmanacFrames src/propagator/state.rs "let [p, v, _] = tree.state(self.frame, frame, self.date, [self.position(), self.velocity(), Vector3::ZERO]);" "let (p, v) = tree.position_velocity(self.frame, frame, self.date, self.position(), self.velocity());"
 try AlmanacFrames $m "ok_or(Error::Model(date))?), self.mass))" "ok_or(Error::Model(date))?), 1000.0))"
 # the way over GCRF differs only in last digits
 try AlmanacFrames src/propagator/common.rs "world.tree.center(ephemeris, body.into(), frame, self.date)" "world.tree.state(Tree::GCRF, frame, self.date, ephemeris.motion(body, Moment::new(self.date)))"

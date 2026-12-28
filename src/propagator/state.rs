@@ -56,8 +56,11 @@ impl State {
     pub fn orbit(&self) -> Option<&Orbit> { match &self.path { Path::Orbit(orbit) => Some(orbit), Path::Free(_) => None } }
     pub fn position(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.position, Path::Free(s) => s.position } }
     pub fn velocity(&self) -> Vector3 { match &self.path { Path::Orbit(o) => o.velocity, Path::Free(s) => s.velocity } }
-    /// Position and velocity in a frame.
-    pub fn position_velocity_in(&self, tree: &Tree, frame: Frame) -> (Vector3, Vector3) { tree.position_velocity(self.frame, frame, self.date, self.position(), self.velocity()) }
+    /// Position and velocity in a frame. As in Orekit it is the change of frame with accelerations that gives them: the rates of the frames of a body that [`Tree::position_velocity`] takes can have other last digits.
+    pub fn position_velocity_in(&self, tree: &Tree, frame: Frame) -> (Vector3, Vector3) {
+        let [p, v, _] = tree.state(self.frame, frame, self.date, [self.position(), self.velocity(), Vector3::ZERO]);
+        (p, v)
+    }
     /// Position, velocity and acceleration; `None` for an orbit whose elements give no acceleration.
     pub fn motion(&self) -> Option<attitude::State> { self.path.motion() }
 

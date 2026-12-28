@@ -178,13 +178,9 @@ public final class AlmanacFramesParity {
         return all;
     }
 
-    /**
-     * Hangs a frame whose changes with and without rates are the same motion. {@link FrameTreeParity} also has some where they contradict each other; the interface for propagators takes the change with one rate
-     * for velocities, Orekit's getPVCoordinates that with two, which are the same for all others.
-     */
+    /** Hangs a random frame, also one whose changes with and without rates contradict each other: which of them it is that a propagator takes must be the same too. */
     static Pair hang(SplittableRandom r, RustFrameTree tree, Pair parent, AbsoluteDate near, String name) {
         FrameTreeParity.Way way = FrameTreeParity.Way.random(r, near);
-        while (way.changes().length > 1) way = FrameTreeParity.Way.random(r, near);
         boolean inertial = r.nextBoolean();
         Frame frame = new Frame(parent.orekit(), way.provider(), name, inertial);
         return new Pair(frame, way.from() == null ? tree.fixed(parent.rust(), way.changes()[0], name, inertial) : tree.moving(parent.rust(), way.from(), name, inertial, way.changes()));
