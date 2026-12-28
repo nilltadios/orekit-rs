@@ -1,5 +1,6 @@
 //! Less common forces. They arrive as a list of integers, as detectors do; an object stands there as its address.
 use super::events::Reader;
+use super::field_tree::given;
 use super::maneuvers::{attitude, collect, Maneuver};
 use super::parameters::Out;
 use crate::attitude::Attitude;
@@ -285,11 +286,12 @@ impl<'a> Forces<'a> {
             more.join();
             return Some(more);
         }
-        let guidance = if self.code.peek() == Some(-1) { self.code.int(); Some(Arc::new(guidance::read(&mut self.code, self.ellipsoid)?)) } else { None };
+        let (guidance, tree) = if self.code.peek() == Some(-1) { self.code.int(); guidance::read(&mut self.code, self.ellipsoid, self.ephemeris).map(|(g, tree)| (Some(Arc::new(g)), tree))? } else { (None, None) };
         let attitude = if guidance.is_some() { Attitude::Fixed(Rotation::IDENTITY) } else { self.law()? };
         let n = self.code.int()?;
         let forces = (0..n).map(|_| self.force()).collect::<Option<_>>()?;
-        Some(More::new(forces, Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] }, guidance))
+        let more = More::new(forces, Scene { earth: &ctx.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.ephemeris, others: Fleet::NONE, attitude, magnetic: [None; 2] }, guidance);
+        Some(match tree { None => more, Some((growing, own)) => given(growing).fold(more.seen_in(&growing.tree, own), |more, (frame, provider)| more.giving(frame, provider)) })
     }
 
     /// After -3 what differs from the usual by names, then the forces.

@@ -1,7 +1,7 @@
 //! Frames at things that move, and changes of frame that are interpolated between exact ones.
 use super::field::{Kind, Route};
 use super::steps::{UNKNOWN, UNTURNED};
-use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree};
+use super::{Frame, FullTransform, Hanging, Provider, StaticTransform, Transform, Tree, Way};
 use crate::bodies::{hourly, BodyAxes, BodyFrame, Center, Detail, Ephemeris, LagrangeFrame, Moment};
 use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::frames::{Interpolating, Motion, Shifting};
@@ -18,6 +18,9 @@ pub trait Path {
     fn motion(&self, date: Epoch) -> [Vector3; 3];
     /// The position alone, for changes of frame without rates. It may be rounded otherwise, or be known where the motion is not.
     fn position(&self, date: Epoch) -> Vector3 { self.motion(date)[0] }
+    /// Whether the position in another frame comes from the change of the whole motion, as where Orekit has no other way to ask for it.
+    #[doc(hidden)]
+    fn moves_whole(&self) -> bool { false }
     #[doc(hidden)]
     fn route(&self) -> Route<'_> { Route::Plain }
 }
@@ -27,7 +30,7 @@ impl<F: Fn(Epoch) -> [Vector3; 3]> Path for F {
 }
 
 /// Something that moves along a path that is given in one frame of the tree.
-pub struct Mover<P> { pub frame: Frame, pub path: P }
+pub struct Mover<P: ?Sized> { pub frame: Frame, pub path: P }
 
 /// Always at the origin of the frame.
 pub struct Origin;
@@ -42,13 +45,14 @@ impl Mover<Origin> {
     pub fn origin(frame: Frame) -> Self { Self { frame, path: Origin } }
 }
 
-impl<P: Path> Mover<P> {
+impl<P: Path + ?Sized> Mover<P> {
     /// Without a motion there is no change of frame either, as in Orekit, so that tables of samples on the way stay as they are.
-    fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] {
+    pub(crate) fn state(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> [Vector3; 3] {
         let motion = self.path.motion(date);
         if motion.iter().all(|v| v.x.is_nan()) { motion } else { tree.state(self.frame, to, date, motion) }
     }
-    fn position(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> Vector3 {
+    pub(crate) fn position(&self, tree: &Tree<'_>, to: Frame, date: Epoch) -> Vector3 {
+        if self.path.moves_whole() { return self.state(tree, to, date)[0]; }
         let position = self.path.position(date);
         if position.x.is_nan() { position } else { tree.position(self.frame, to, date, position) }
     }
@@ -68,11 +72,19 @@ impl Path for OrbitPath {
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.
 pub fn on_orbit(frame: Frame, orbit: Orbit, date: Epoch) -> Mover<OrbitPath> { Mover { frame, path: OrbitPath { orbit, date } } }
 
+/// The way of a body or a barycenter of an ephemeris.
+pub(crate) struct Track<'e> { pub ephemeris: &'e Ephemeris, pub center: Center }
+
+impl Path for Track<'_> {
+    fn motion(&self, date: Epoch) -> [Vector3; 3] { self.ephemeris.leg(self.center, Moment::new(date)) }
+}
+
 /// The change from the frame above the given one, so that another frame can hang in the same way elsewhere or be interpolated.
 impl Provider for Frame {
     fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { tree.step(*self, date) }
     fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { tree.step(*self, date) }
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { tree.step(*self, date) }
+    fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { if let Way::Given(p) = &tree.node(*self).way { p.dated(tree, date) } else { (date, tree.step(*self, date)) } }
     fn kind(&self) -> Kind<'_> { Kind::Like(*self) }
 }
 
@@ -81,14 +93,15 @@ fn locked<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> { kept.lock().unwrap_or_else(
 struct Between<P> { raw: P, kept: Mutex<Interpolating> }
 
 impl<P: Provider> Provider for Between<P> {
-    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).between(date, &mut |t| self.raw.dated(tree, t)) }
     fn kind(&self) -> Kind<'_> { Kind::Interpolated(&self.raw, &self.kept) }
 }
 
 struct Continued<P> { raw: P, kept: Mutex<Shifting> }
 
 impl<P: Provider> Provider for Continued<P> {
-    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { locked(&self.kept).at(date, &mut |t| self.raw.full(tree, t)) }
+    fn full(&self, tree: &Tree<'_>, date: Epoch) -> FullTransform { self.dated(tree, date).1 }
+    fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { locked(&self.kept).dated(date, &mut |t| self.raw.dated(tree, t)) }
     fn kind(&self) -> Kind<'_> { Kind::Shifted(&self.raw, &self.kept) }
 }
 

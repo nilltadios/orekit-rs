@@ -46,7 +46,24 @@ impl State {
         }
     }
 
-    fn numbers(self) -> [Second; 3] { Second::vector(self.position, self.velocity, self.acceleration) }
+    pub(super) fn numbers(self) -> [Second; 3] { Second::vector(self.position, self.velocity, self.acceleration) }
+    /// The direction of the position as it moves.
+    pub(super) fn direction(self) -> [Second; 3] { Axis(self.numbers()).normalize().0 }
+    pub(super) fn parts(self) -> [Vector3; 3] { [self.position, self.velocity, self.acceleration] }
+    /// Later, with constant acceleration.
+    pub(super) fn after(self, dt: f64) -> Self {
+        let Self { position: p, velocity: v, acceleration: a } = self;
+        Self { position: Vector3::combine([1.0, dt, 0.5 * dt * dt], [p, v, a]), velocity: Vector3::combine([1.0, dt], [v, a]), acceleration: a }
+    }
+}
+
+impl From<[Vector3; 3]> for State { fn from([position, velocity, acceleration]: [Vector3; 3]) -> Self { Self { position, velocity, acceleration } } }
+
+impl From<[Second; 3]> for State {
+    fn from([x, y, z]: [Second; 3]) -> Self {
+        let part = |f: fn(Second) -> f64| Vector3::new(f(x), f(y), f(z));
+        Self { position: part(|c| c.v), velocity: part(|c| c.d), acceleration: part(|c| c.dd) }
+    }
 }
 
 impl Motion {
@@ -77,6 +94,8 @@ impl Motion {
 fn turning(v: [Vector3; 2], c: [Vector3; 2], tolerance: f64) -> Option<Vector3> {
     let squares = v.map(Vector3::norm_sq);
     let sizes = squares.map(f64::sqrt);
+    // Orekit goes on with directions that are not numbers
+    if sizes.iter().any(|s| s.is_nan()) { return Some(Vector3::new(f64::NAN, f64::NAN, f64::NAN)); }
     let threshold = tolerance * f64::max(sizes[0], sizes[1]);
     let [a, b] = v;
     let mut columns = [[0.0, -a.z, a.y, 0.0, -b.z, b.y], [a.z, 0.0, -a.x, b.z, 0.0, -b.x], [-a.y, a.x, 0.0, -b.y, b.x, 0.0]];
@@ -124,9 +143,7 @@ impl Target {
             Self::Nadir(_) if satellite.acceleration == Vector3::ZERO => return None,
             Self::Nadir(e) => {
                 let q = earth_quaternion(earth);
-                let [x, y, z] = apply(revert(q), geodetic::moving_below(e, apply(q, satellite.numbers())));
-                let part = |f: fn(Second) -> f64| Vector3::new(f(x), f(y), f(z));
-                State { position: part(|c| c.v), velocity: part(|c| c.d), acceleration: part(|c| c.dd) }
+                apply(revert(q), geodetic::moving_below(e, apply(q, satellite.numbers()))).into()
             }
         })
     }
@@ -143,22 +160,28 @@ pub fn seen(ellipsoid: &Ellipsoid, direction: Vector3, positions: [Vector3; 3], 
     for (i, dt) in sight_shifts().map(TimeOffset::to_f64).into_iter().enumerate() {
         let from = -rotations[i].apply(-positions[i]);
         let turn = rotations[i].revert().compose(earth[i].rotation, Convention::FrameTransform);
-        let (sight, from) = (turn.apply(direction), turn.apply(from));
-        let along = Vector3::combine([1.0, Ellipsoid::WGS84.radius], [from, sight]) - from;
-        let size = along.norm_sq();
-        let p = ellipsoid.crossing(Vector3::combine([1.0, -from.dot(along) / size], [from, along]), along.scale(1.0 / size.sqrt()), from)?;
-        let g = 1.0 - ellipsoid.flattening;
-        let place = Geodetic::normalized(atan2(p.z, g * g * (p.x * p.x + p.y * p.y).sqrt()), atan2(p.y, p.x), 0.0);
-        let p = ellipsoid.position(&place);
-        if (p - from).dot(sight) < 0.0 { return None; }
+        let p = meets(ellipsoid, turn.apply(direction), turn.apply(from))?;
         table.add(dt, &[[p.x, p.y, p.z]]);
     }
-    let [position, velocity, acceleration] = table.at_zero::<3>().map(|[x, y, z]| Vector3::new(x, y, z));
-    Some(Motion::uniform(earth[1].rotation, earth[1].rate).revert().apply(State { position, velocity, acceleration }))
+    Some(Motion::uniform(earth[1].rotation, earth[1].rate).revert().apply(middle(&table)))
 }
 
+/// The point of the ellipsoid that is seen in a direction, all in its frame. `None` if there is none.
+pub(super) fn meets(ellipsoid: &Ellipsoid, sight: Vector3, from: Vector3) -> Option<Vector3> {
+    let along = Vector3::combine([1.0, Ellipsoid::WGS84.radius], [from, sight]) - from;
+    let size = along.norm_sq();
+    let p = ellipsoid.crossing(Vector3::combine([1.0, -from.dot(along) / size], [from, along]), along.scale(1.0 / size.sqrt()), from)?;
+    let g = 1.0 - ellipsoid.flattening;
+    let place = Geodetic::normalized(atan2(p.z, g * g * (p.x * p.x + p.y * p.y).sqrt()), atan2(p.y, p.x), 0.0);
+    let p = ellipsoid.position(&place);
+    if (p - from).dot(sight) < 0.0 { None } else { Some(p) }
+}
+
+/// How something moves at the date zero of a table of its positions.
+pub(super) fn middle<const N: usize>(table: &Hermite<N, 3>) -> State { table.at_zero::<3>().map(|[x, y, z]| Vector3::new(x, y, z)).into() }
+
 /// See [`central`].
-fn towards_centre(e: &Ellipsoid, s: State) -> State {
+pub(super) fn towards_centre(e: &Ellipsoid, s: State) -> State {
     let size = Vector3::new(e.radius, e.radius, e.radius * (1.0 - e.flattening));
     let over = |a: Vector3| [a.x / size.x, a.y / size.y, a.z / size.z];
     let (u, v, w) = (over(s.position), over(s.velocity), over(s.acceleration));
@@ -194,7 +217,11 @@ pub fn facing(satellite: State, target: State) -> Option<Motion> {
 pub fn compensated(satellite: State, target: State, earth: Spin) -> Option<Motion> {
     let from_earth = Motion::uniform(earth.rotation, earth.rate).revert();
     let sliding = from_earth.revert().apply(target);
-    let sight = satellite.to(target);
+    over_ground(satellite.to(target), sliding, from_earth)
+}
+
+/// The same for the way from the satellite to the target, the motion of the latter on the ground, and the turn from there.
+pub(super) fn over_ground(sight: State, sliding: State, from_earth: Motion) -> Option<Motion> {
     let v = from_earth.rotation.apply(sliding.velocity);
     let a = Vector3::combine([1.0, -1.0], [from_earth.rotation.apply(sliding.acceleration), from_earth.rate.cross(v)]);
     let normal = sight.cross(State { position: v, velocity: a, acceleration: Vector3::ZERO }).normalize();
@@ -234,9 +261,13 @@ impl Direction {
 
     /// The direction at one date, computed alone.
     pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Vector3 {
-        let ground = |axis: fn(&Geodetic) -> Vector3| to_earth.apply_inverse(axis(&ellipsoid.geodetic(to_earth.apply(p))));
+        self.at_once(p, v, || sun, |axis| to_earth.apply_inverse(axis(&ellipsoid.geodetic(to_earth.apply(p)))))
+    }
+
+    /// The same, given how to find the Sun and an axis at the place on the ground below.
+    pub(super) fn at_once(self, p: Vector3, v: Vector3, sun: impl FnOnce() -> Vector3, ground: impl FnOnce(fn(&Geodetic) -> Vector3) -> Vector3) -> Vector3 {
         match self {
-            Self::Sun => (sun - p).normalize(),
+            Self::Sun => (sun() - p).normalize(),
             Self::Earth => (-p).normalize(),
             Self::Velocity => v.normalize(),
             Self::Momentum => p.cross(v).normalize(),
@@ -247,7 +278,6 @@ impl Direction {
     }
 
     fn numbers(self, s: State, sun: State, ellipsoid: &Ellipsoid, earth: Spin) -> [Second; 3] {
-        let velocity = || Second::vector(s.velocity, s.acceleration, keplerian_jerk(s.position, s.velocity, s.acceleration));
         let q = earth_quaternion(earth);
         let ground = |axis: fn(Second, Second, Second, Second) -> [Second; 3]| {
             let p = apply(q, s.numbers());
@@ -255,25 +285,37 @@ impl Direction {
             apply(revert(q), axis(sp, cp, sl, cl))
         };
         match self {
-            Self::Sun => Axis(s.to(sun).numbers()).normalize().0,
-            Self::Earth => Axis(s.numbers()).opposite().normalize().0,
-            Self::Velocity => Axis(velocity()).normalize().0,
-            Self::Momentum => Axis(s.numbers()).cross(Axis(velocity())).normalize().0,
+            Self::Sun => s.to(sun).direction(),
             Self::Nadir => ground(|sp, cp, sl, cl| [-(cl * cp), -(sl * cp), -sp]),
             Self::North => ground(|sp, cp, sl, cl| [-(cl * sp), -(sl * sp), cp]),
             Self::East => ground(|_, _, sl, cl| [-sl, cl, Second::ZERO]),
+            Self::Earth | Self::Velocity | Self::Momentum => self.own(s),
+        }
+    }
+
+    /// Those that only the motion of the satellite decides.
+    pub(super) fn own(self, s: State) -> [Second; 3] {
+        let velocity = Axis(Second::vector(s.velocity, s.acceleration, keplerian_jerk(s.position, s.velocity, s.acceleration)));
+        match self {
+            Self::Velocity => velocity.normalize().0,
+            Self::Momentum => Axis(s.numbers()).cross(velocity).normalize().0,
+            _ => Axis(s.numbers()).opposite().normalize().0,
         }
     }
 }
 
 /// The first axis of the satellite along the first direction, and the second as close as possible to the second.
 pub fn aligned(satellite: State, sun: State, ellipsoid: &Ellipsoid, earth: Spin, axes: [Vector3; 2], directions: [Direction; 2]) -> Motion {
+    along(axes, directions.map(|d| d.numbers(satellite, sun, ellipsoid, earth)))
+}
+
+/// The same for two directions as they move.
+pub(super) fn along(axes: [Vector3; 2], [first, second]: [[Second; 3]; 2]) -> Motion {
     let triad = |a: [Second; 3], b: [Second; 3]| {
         let (a, b) = (Axis(a), Axis(b));
         let c = a.cross(b).normalize();
         [a.normalize().0, c.cross(a).normalize().0, c.0]
     };
-    let [first, second] = directions.map(|d| d.numbers(satellite, sun, ellipsoid, earth));
     let u = triad(first, second);
     let v = triad(axes[0].fixed(), axes[1].fixed());
     Motion::of(from_axes(from_fn(|i| from_fn(|j| u[0][j] * v[0][i] + u[1][j] * v[1][i] + u[2][j] * v[2][i]))))

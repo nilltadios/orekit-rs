@@ -3,6 +3,7 @@
 //! on the order of the later ones, exactly as in Orekit.
 mod field;
 pub(super) use field::{FieldInterpolating, FieldShifting};
+use super::tree::Level;
 use super::FullTransform;
 use crate::ccsds::{Motion, Sample, MOST_CONDITIONS};
 use crate::math::hermite::Hermite;
@@ -38,8 +39,8 @@ impl<F> Series<F> {
         if date > self.last() { self.rows.len() as isize } else { self.rows.partition_point(|r| r.0 <= date) as isize - 1 }
     }
 
-    /// Place of the first of `n` neighbors of a date, after computing those that are missing.
-    fn around(&mut self, date: Epoch, n: usize, grid: &Grid, make: &mut dyn FnMut(Epoch) -> F) -> usize {
+    /// Place of the first of `n` neighbors of a date, after computing those that are missing. A new one may have another date than it was wanted for, from which the next ones go on.
+    fn around(&mut self, date: Epoch, n: usize, grid: &Grid, make: &mut dyn FnMut(Epoch) -> (Epoch, F)) -> usize {
         loop {
             let first = self.place(date) - (n as isize - 1) / 2;
             let missing = first + n as isize - self.rows.len() as isize;
@@ -50,7 +51,7 @@ impl<F> Series<F> {
                 let goal = t.shifted(mean * first as f64);
                 loop {
                     t = t.shifted(-grid.step);
-                    self.rows.push_front((t, make(t)));
+                    self.rows.push_front(make(t));
                     if t < goal { break; }
                 }
                 while self.rows.len() > n && self.last().since(self.first()) > grid.span { self.rows.pop_back(); }
@@ -59,7 +60,7 @@ impl<F> Series<F> {
                 let goal = t.shifted(mean * missing as f64);
                 loop {
                     t = t.shifted(grid.step);
-                    self.rows.push_back((t, make(t)));
+                    self.rows.push_back(make(t));
                     if t > goal { break; }
                 }
                 while self.rows.len() > n && self.last().since(self.first()) > grid.span { self.rows.pop_front(); }
@@ -89,7 +90,7 @@ impl<F> Kept<F> {
     }
 
     /// The changes of frame at the dates around another one.
-    fn neighbors(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> F) -> impl Iterator<Item = &(Epoch, F)> {
+    fn neighbors(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> (Epoch, F)) -> impl Iterator<Item = &(Epoch, F)> {
         let mut i = self.search(date);
         let near = self.series.get(i).map(|s| if s.first() > date.shifted_exact(self.gap) { Ordering::Greater }
             else if s.last().shifted_exact(self.gap) < date { Ordering::Less } else { Ordering::Equal });
@@ -100,7 +101,7 @@ impl<F> Kept<F> {
                 self.series.remove(oldest);
                 if oldest < i { i -= 1; }
             }
-            let rows = (0..self.neighbors).map(|k| { let t = date.shifted(k as f64 * self.grid.step); (t, make(t)) }).collect();
+            let rows = (0..self.neighbors).map(|k| make(date.shifted(k as f64 * self.grid.step))).collect();
             self.made += 1;
             self.series.insert(i, Series { born: self.made, rows });
         }
@@ -132,7 +133,12 @@ impl Interpolating {
 
     /// The change of frame at a date, with rates and accelerations; `make` computes the exact one. Not a number if the turn between the
     /// samples cannot be interpolated.
-    pub fn at(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> FullTransform) -> FullTransform {
+    pub fn at(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> FullTransform) -> FullTransform { self.between(date, &mut |t| (t, make(t))) }
+
+    /// The same where `make` also gives the date of the change, which can differ from the one asked for: see [`Shifting::dated`].
+    pub(super) fn between(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> (Epoch, FullTransform)) -> FullTransform {
+        // there are no samples up to such a date
+        if !date.is_finite() { return FullTransform::UNDEFINED; }
         let Conditions { translation, rotation } = self.conditions;
         let points = self.kept.neighbors;
         let near = self.kept.neighbors(date, make);
@@ -167,10 +173,15 @@ impl Shifting {
     pub fn new(interpolating: Interpolating) -> Self { let kept = Kept::new(2, interpolating.kept.grid); Self { interpolating, kept } }
 
     /// The change of frame at a date; `make` computes the exact one.
-    pub fn at(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> FullTransform) -> FullTransform {
+    pub fn at(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> FullTransform) -> FullTransform { self.dated(date, &mut |t| (t, make(t))).1 }
+
+    /// The same with the date that Orekit gives it: that of the nearest sample, moved on by a number of seconds, which rounds. It matters where this is interpolated again.
+    pub(super) fn dated(&mut self, date: Epoch, make: &mut dyn FnMut(Epoch) -> (Epoch, FullTransform)) -> (Epoch, FullTransform) {
+        if !date.is_finite() { return (date, FullTransform::UNDEFINED); }
         let Self { interpolating, kept } = self;
-        let nearest = kept.neighbors(date, &mut |t| interpolating.at(t, make)).reduce(|a, b| if date.since(a.0).abs() < date.since(b.0).abs() { a } else { b });
+        let nearest = kept.neighbors(date, &mut |t| (t, interpolating.between(t, make))).reduce(|a, b| if date.since(a.0).abs() < date.since(b.0).abs() { a } else { b });
         let &(t, f) = nearest.expect("there are two neighbors");
-        f.shifted(date.since(t))
+        let dt = date.since(t);
+        (t.shifted(dt), f.shifted(dt))
     }
 }

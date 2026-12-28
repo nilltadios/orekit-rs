@@ -12,15 +12,12 @@ use std::slice;
 #[repr(C)]
 pub struct Law { kind: i32, rate: f64, bias: f64 }
 
-impl Law {
-    fn block(&self) -> Option<Block> {
-        let Self { rate, bias, .. } = *self;
-        Some(match self.kind {
-            0 => Block::Generic, 1 => Block::GpsIIA { rate, bias }, 2 => Block::GpsIIF { rate, bias }, 3 => Block::GpsIIR { rate },
-            4 => Block::Glonass { rate }, 5 => Block::Galileo { rate }, 6 => Block::BeidouGeo, 7 => Block::BeidouMeo,
-            _ => return None,
-        })
-    }
+pub(super) fn block(kind: i32, rate: f64, bias: f64) -> Option<Block> {
+    Some(match kind {
+        0 => Block::Generic, 1 => Block::GpsIIA { rate, bias }, 2 => Block::GpsIIF { rate, bias }, 3 => Block::GpsIIR { rate },
+        4 => Block::Glonass { rate }, 5 => Block::Galileo { rate }, 6 => Block::BeidouGeo, 7 => Block::BeidouMeo,
+        _ => return None,
+    })
 }
 
 /// The usual model for a type of satellite as named in antenna files. Returns 1 if there is none.
@@ -55,7 +52,7 @@ pub struct Orbit { date: Epoch, state: [Vector3; 3] }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_gnss_attitudes(ephemeris: &Ephemeris, law: &Law, mu: f64, n: usize, dates: *const Epoch, orbits: *const Orbit, out: *mut [f64; 10]) -> i32 {
     let (dates, orbits, out) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(orbits, n), slice::from_raw_parts_mut(out, n)) };
-    let Some(block) = law.block() else { return 1 };
+    let Some(block) = block(law.kind, law.rate, law.bias) else { return 1 };
     let mut steering = Steering::new(block);
     let sun = |date| {
         let [position, velocity, acceleration] = ephemeris.motion(Body::Sun, Moment::new(date));

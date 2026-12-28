@@ -1,4 +1,5 @@
 //! Frames that change after they were made: other transforms, frames that are attached later, frozen ones, and memories between two frames.
+use super::field::Kind;
 use super::{Frame, FrameError, FullTransform, Level, Provider, StaticTransform, Transform, Tree, Way};
 use crate::ccsds::Motion;
 use crate::frames::Chain;
@@ -145,6 +146,11 @@ impl Tree<'_> {
     /// the same after [`Tree::update`], or if a provider would give others.
     pub fn set_peer(&mut self, frame: Frame, peer: Option<(Frame, usize)>) {
         self.nodes[frame.0 as usize].peer = peer.map(|(to, most)| Box::new(Peer { to, kept: Mutex::new(Kept { full: Latest::new(most), kinematic: Latest::new(most), fixed: Latest::new(most) }) }));
+    }
+
+    /// Whether a change of frame can depend on the dates that were asked for before.
+    pub(crate) fn remembers(&self) -> bool {
+        self.nodes.iter().any(|n| n.peer.is_some() || matches!(&n.way, Way::Given(p) if matches!(p.kind(), Kind::Interpolated(..) | Kind::Shifted(..))))
     }
 
     pub fn peer(&self, frame: Frame) -> Option<Frame> { self.node(frame).peer.as_ref().map(|p| p.to) }

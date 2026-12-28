@@ -23,17 +23,19 @@ public final class GnssAttitudeParity {
 
     record Both(Law rust, GNSSAttitudeProvider java) { }
 
-    static GNSSAttitudeProvider provider(Law l) {
+    static GNSSAttitudeProvider provider(Law l) { return provider(l, sun, GCRF); }
+
+    static GNSSAttitudeProvider provider(Law l, ExtendedPositionProvider sun, Frame inertial) {
         AbsoluteDate a = AbsoluteDate.PAST_INFINITY, b = AbsoluteDate.FUTURE_INFINITY;
         return switch (l.kind()) {
-            case GENERIC -> new GenericGNSS(a, b, sun, GCRF);
-            case GPS_IIA -> new GPSBlockIIA(l.rate(), l.bias(), a, b, sun, GCRF);
-            case GPS_IIF -> new GPSBlockIIF(l.rate(), l.bias(), a, b, sun, GCRF);
-            case GPS_IIR -> new GPSBlockIIR(l.rate(), a, b, sun, GCRF);
-            case GLONASS -> new Glonass(l.rate(), a, b, sun, GCRF);
-            case GALILEO -> new Galileo(l.rate(), a, b, sun, GCRF);
-            case BEIDOU_GEO -> new BeidouGeo(a, b, sun, GCRF);
-            case BEIDOU_MEO -> new BeidouMeo(a, b, sun, GCRF);
+            case GENERIC -> new GenericGNSS(a, b, sun, inertial);
+            case GPS_IIA -> new GPSBlockIIA(l.rate(), l.bias(), a, b, sun, inertial);
+            case GPS_IIF -> new GPSBlockIIF(l.rate(), l.bias(), a, b, sun, inertial);
+            case GPS_IIR -> new GPSBlockIIR(l.rate(), a, b, sun, inertial);
+            case GLONASS -> new Glonass(l.rate(), a, b, sun, inertial);
+            case GALILEO -> new Galileo(l.rate(), a, b, sun, inertial);
+            case BEIDOU_GEO -> new BeidouGeo(a, b, sun, inertial);
+            case BEIDOU_MEO -> new BeidouMeo(a, b, sun, inertial);
         };
     }
 
@@ -68,7 +70,10 @@ public final class GnssAttitudeParity {
         }
     }
 
-    static void compare(String name, RustEphemeris planets, int passes, int n, java.util.function.Function<SplittableRandom, Both> draw) {
+    static void compare(String name, RustEphemeris planets, int passes, int n, java.util.function.Function<SplittableRandom, Both> draw) { compare(name, planets, passes, n, 1, draw); }
+
+    /** The same with a satellite that goes from one to another of several orbits, as after impulses, so that it sees many turns, also some whose dates are not numbers. */
+    static void compare(String name, RustEphemeris planets, int passes, int n, int changes, java.util.function.Function<SplittableRandom, Both> draw) {
         SplittableRandom r = Seeds.random(name.hashCode());
         long bad = 0, undefined = 0, turning = 0;
         for (int k = 0; k < passes; k++) {
@@ -76,9 +81,12 @@ public final class GnssAttitudeParity {
             AbsoluteDate date = epoch.shiftedBy(3e7 * r.nextDouble());
             // within a turn, around it, or over more than an orbit
             double span = new double[] {600, 5400, 5400, 7200, 100000}[r.nextInt(5)];
-            CartesianOrbit first = orbit(r, date, angle(r, 0.01, 0.1, 1, 1, 5, 5, 16, 16, 90), (r.nextInt(2) + 0.1 * (r.nextDouble() - 0.5)) * FastMath.PI);
+            var firsts = new CartesianOrbit[changes];
+            for (int i = 0; i < changes; i++) firsts[i] = orbit(r, date, angle(r, 0.01, 0.1, 1, 1, 5, 5, 16, 16, 90), (r.nextInt(2) + (i % 2 == 1 ? 0 : 0.1 * (r.nextDouble() - 0.5))) * FastMath.PI);
             List<AbsoluteDate> dates = new ArrayList<>();
             for (int i = 0; i < n; i++) dates.add(date.shiftedBy(span * (i / (double) n - 0.5 + (k % 3 == 0 ? 0 : 0.3 * r.nextDouble() / n))));
+            // some exactly at noon or midnight, where a turn has no dates
+            for (int i = 0; changes > 1 && i < n; i += 9) dates.set(i, date);
             switch (r.nextInt(4)) {
                 case 0 -> Collections.reverse(dates);
                 case 1 -> Collections.shuffle(dates, Seeds.order(k));
@@ -86,7 +94,10 @@ public final class GnssAttitudeParity {
             }
             // one orbit for all dates, or that of each date as in a propagation
             boolean own = r.nextInt(2) == 0;
-            List<CartesianOrbit> orbits = dates.stream().map(d -> own ? first.shiftedBy(d.durationFrom(date)) : first).toList();
+            List<CartesianOrbit> orbits = dates.stream().map(d -> {
+                CartesianOrbit first = changes == 1 ? firsts[0] : firsts[r.nextInt(changes)];
+                return own ? first.shiftedBy(d.durationFrom(date)) : first;
+            }).toList();
             AngularCoordinates[] got = RustGnssAttitudes.attitudes(planets, law.rust, MU, dates, orbits.stream().map(CartesianOrbit::getPVCoordinates).toList());
             GNSSAttitudeProvider usual = new GenericGNSS(AbsoluteDate.PAST_INFINITY, AbsoluteDate.FUTURE_INFINITY, sun, GCRF);
             for (int i = 0; i < n; i++) {
@@ -148,6 +159,10 @@ public final class GnssAttitudeParity {
         sun = CelestialBodyFactory.getSun();
         try (RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data), Set.of(RustEphemeris.Body.SUN), epoch.shiftedBy(-10 * 86400), epoch.shiftedBy(370 * 86400))) {
             for (Kind kind : Kind.values()) compare(kind + ", any yaw rate and bias", planets, passes, 100, r -> {
+                Law law = new Law(kind, rate(r), FastMath.toRadians(r.nextDouble() * 2 - 1));
+                return new Both(law, provider(law));
+            });
+            for (Kind kind : List.of(Kind.GPS_IIA, Kind.GPS_IIF, Kind.GPS_IIR, Kind.GLONASS, Kind.GALILEO)) compare(kind + " with orbits that change", planets, passes, 100, 8, r -> {
                 Law law = new Law(kind, rate(r), FastMath.toRadians(r.nextDouble() * 2 - 1));
                 return new Both(law, provider(law));
             });

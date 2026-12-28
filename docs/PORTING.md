@@ -189,6 +189,32 @@ The base of a signal through the ionosphere has no derivatives, but Orekit build
 Harris-Priester in GCRF turns the position as if the date had no derivatives, but the Sun with them. The height of the geoid counts as a constant wherever a point is.
 What drag needs (`density_with_derivatives`) calls the same code as `field_density`, but finds geodetic coordinates, the Sun and the frame in its own way, for dates that move with constant rates.
 
+## Attitudes in any frame
+
+`attitude::Law` and `Guidance` see attitudes from GCRF, with a satellite in GCRF: that is what a propagation needs, and it is fast. `attitude::Framed` (`src/attitude/framed.rs`) is for all else: the law, the
+satellite and whoever asks each have a frame of a `Tree`. Orekit's laws differ in where they work, which shows in the last bits, so each one goes Orekit's way:
+
+| Orekit | works in | the port in GCRF | in any frame |
+|---|---|---|---|
+| `FrameAlignedProvider`, `FixedRate`, `TabulatedProvider` with `FixedFrameBuilder`, `TorqueFree` | their own frame, which may be any | `Law::Fixed`, `Turning`, `Table`, `Free` | `Along`, `Turning`, `Table`, `Free` |
+| `LofOffset`, `TabulatedLofOffset` | an inertial one, then always the change to the frame asked for, also to itself | `Law::Local`, `Table` | `Local`, `Table` |
+| `CelestialBodyPointed` | their own frame, which may be any | `Law::Celestial` | `Celestial` |
+| `TargetPointing`, `BodyCenterPointing`, `NadirPointing`, `LofOffsetPointing` | an inertial one and that of the body | `Law::Towards`, `seen` | `Ground` |
+| `SpinStabilized`, `AttitudeProviderModifier`, `AggregateBoundedAttitudeProvider` | the frame asked for | `Law::Spinning`, `Joined` | `Spinning`, `Frozen`, `Modified`, `Joined` |
+| `YawCompensation`, `YawSteering` | the frame asked for; the rotation alone an inertial one, without the turn (F320) | `Yaw`, `compensated`, `steered` | `Ground` |
+| `AlignedAndConstrained`, `GroundPointTarget` | an inertial one and that of the ground | `Law::Aligned` without points on the ground | `Aligned` |
+| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | `Switching`, told of events; `Guidance` finds them itself |
+| events, impulses, thrust, drag and light | the frame of the propagation | `Guidance` | `Law::Framed` in `Guidance` with `More::seen_in`; `events::fly_facing` |
+| `gnss.attitude` | an inertial one | `Steering` | `Navigation` |
+
+Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation. Left out are the `Field` versions of the laws.
+
+Navigation satellites remember their turns, and interpolated and shifting frames their samples, so an answer can depend on all questions before. Orekit's integrator asks for an attitude before the first slope, for each detector and step handler at the start,
+for the check interval of each detector, for the function and the response of an event, for the state that an impulse changes, for each detector after a restart, for each date that is wanted, and for the step handler and the result at the end. `Problem::begins`, `wanted`,
+`max_check` and `Motion::remembers` in `src/propagation` do the same, and nothing of it where no law or frame remembers. A sample that comes from a shifting frame has a rounded date, from which the next ones are counted (`Provider::dated`, `FieldTree::sample`).
+An analytical propagation asks once for each state that Orekit makes there: at the start, at the target of each round, at each point where the events look, after each change, and again at the end; with small effects three times each, since
+the flight without them first goes to the date (`Course::turn` in `src/events/flying.rs`).
+
 ## Parameters
 
 Orekit keeps everything that can be found or differentiated for in a `ParameterDriver`: a name, a reference value, a scale, limits, a value, whether it is selected, an interval of validity and a reference date. At the commit that is

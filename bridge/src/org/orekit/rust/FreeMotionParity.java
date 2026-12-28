@@ -58,7 +58,7 @@ public final class FreeMotionParity {
     static final class Slow extends RuntimeException { }
 
     static double[] orRefusal(Callable<double[]> call) {
-        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException | NullPointerException e) { EstimationParity.rethrowUnlessLimb(e); if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; } });
+        return ThreeBodyParity.orRefusal(() -> { try { return call.call(); } catch (Lost | org.orekit.errors.OrekitIllegalStateException | org.orekit.errors.OrekitIllegalArgumentException | NullPointerException e) { EstimationParity.rethrowUnlessLimb(e); if (ForceParity.ONE >= 0) e.printStackTrace(System.out); return new double[] {1}; } });
     }
 
     /** Nanoseconds that Orekit and the port have taken since the last output. */
@@ -124,6 +124,15 @@ public final class FreeMotionParity {
 
     /** @param more what Orekit has found besides after the propagation, as {@code same} reads it from the result of the port */
     static Case follow(Trip t, Consumer<NumericalPropagator> prepare, Callable<Result> port, Supplier<double[]> more, Function<Result, double[]> same, List<AbsoluteDate> dates, Partials mode, List<String> parameters) {
+        return follow(t, prepare, d -> { }, s -> { }, port, more, same, dates, mode, parameters);
+    }
+
+    /**
+     * @param reached told where each step ends
+     * @param seen told each state at a wanted date: a second step handler would ask for all attitudes twice, which shows in laws that remember
+     */
+    static Case follow(Trip t, Consumer<NumericalPropagator> prepare, Consumer<AbsoluteDate> reached, Consumer<SpacecraftState> seen, Callable<Result> port, Supplier<double[]> more, Function<Result, double[]> same,
+        List<AbsoluteDate> dates, Partials mode, List<String> parameters) {
         var job = t.job;
         Callable<double[]> orekit = () -> {
             var p = propagator(t, prepare);
@@ -157,9 +166,14 @@ public final class FreeMotionParity {
             p.getMultiplexer().add(new OrekitStepHandler() {
                 int next, steps;
                 @Override public void handleStep(OrekitStepInterpolator i) {
-                    AbsoluteDate until = i.getCurrentState().getDate();
+                    AbsoluteDate until = GuidanceParity.end(p, i);
+                    reached.accept(until);
                     if (++steps > (mode == Partials.NONE ? 20000 : 3000)) throw new Slow();
-                    while (next < dates.size() && (forward ? !dates.get(next).isAfter(until) : !dates.get(next).isBefore(until))) sampled.add(all.read(i.getInterpolatedState(dates.get(next++))));
+                    while (next < dates.size() && (forward ? !dates.get(next).isAfter(until) : !dates.get(next).isBefore(until))) {
+                        SpacecraftState s = i.getInterpolatedState(dates.get(next++));
+                        seen.accept(s);
+                        sampled.add(all.read(s));
+                    }
                 }
             });
             SpacecraftState end = p.propagate(job.end());

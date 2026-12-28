@@ -42,7 +42,7 @@ pub trait Problem<const N: usize> {
     fn sign(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
     /// Longest interval to the next check of event number `event`, if it depends on the time.
     fn max_check(&mut self, _event: usize, _t: f64, _y: &[f64; N]) -> Option<f64> { None }
-    /// Offers the slope of a state before `switch`, `sign` or `respond` is called for it.
+    /// Offers the slope of a state before `switch`, `sign`, `max_check` or `respond` is called for it.
     fn show(&mut self, _slope: impl FnOnce() -> [f64; N]) {}
     /// What to do about an event that occurs, given what it asks for.
     fn respond(&mut self, _event: &Occurrence, _y: &[f64; N], action: Action) -> Action { action }
@@ -57,6 +57,8 @@ pub trait Problem<const N: usize> {
     fn doubts(&mut self, _y: &[f64; N]) -> bool { false }
     /// Whether `slope` may have no value somewhere. The reference then gives up at all points of a step, also of one that it would reject.
     fn may_refuse(&self) -> bool { false }
+    /// Called where the integration starts, and where it goes on `again` after an event, with the slope there.
+    fn begins(&mut self, _t: f64, _y: &[f64; N], _slope: &[f64; N], _again: bool) {}
     /// Whether the output with this number, if it is wanted exactly at a restart, belongs to the step that ends there, and not to the next one.
     fn shows_end(&self, _wanted: usize) -> bool { false }
     /// Whether output counts as reached once a step ends after its date also on a way back, as where the reference fits orbits.
@@ -72,6 +74,10 @@ pub trait Problem<const N: usize> {
     fn stepped(&mut self, _step: &mut Step<N>) {}
     /// The same after that, before the output inside it.
     fn accepted(&mut self, _step: &mut Step<N>) {}
+    /// Whether [`Self::wanted`] is to be called.
+    fn tells(&self) -> bool { false }
+    /// Called before each output with its number, time, state and slope, and before the response to a later event of the same step.
+    fn wanted(&mut self, _index: usize, _t: f64, _y: &[f64; N], _slope: impl FnOnce() -> [f64; N]) {}
 }
 
 #[derive(Clone, Debug)]
@@ -101,7 +107,9 @@ type At<const N: usize> = (f64, [f64; N]);
 enum Place { Start, End, Inside }
 
 /// An accepted step, seen by the event search.
-struct Stretch<'a, const N: usize, P> { step: &'a mut Step<N>, problem: &'a mut P }
+struct Stretch<'a, const N: usize, P> { step: &'a mut Step<N>, problem: &'a mut P,
+    /// The times that are wanted, and how many of them the problem was told.
+    wanted: &'a [f64], told: &'a mut usize }
 
 impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     type Time = f64;
@@ -111,6 +119,11 @@ impl<const N: usize, P: Problem<N>> Track for Stretch<'_, N, P> {
     fn sign(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.sign(event, at.0, &at.1.0) }
     fn max_check(&mut self, event: usize, at: &(f64, Self::State)) -> Option<f64> { self.show(at); self.problem.max_check(event, at.0, &at.1.0) }
     fn respond(&mut self, event: usize, at: &(f64, Self::State), increasing: bool, action: Action) -> Action {
+        while let Some(&t) = self.wanted.get(*self.told).filter(|&&t| self.problem.tells() && if self.step.h > 0.0 { t < at.0 } else { t > at.0 }) {
+            let (inside, y) = self.step.at(t, self.problem);
+            self.problem.wanted(*self.told, t, &y, || self.step.rates(inside));
+            *self.told += 1;
+        }
         self.show(at);
         self.problem.respond(&Occurrence { event, t: at.0, increasing }, &at.1.0, action)
     }
@@ -329,20 +342,21 @@ const ORDER: f64 = 8.0;
 /// Where a step ends: at its own end, unless an event stops or restarts the integration before.
 struct Next<const N: usize> { t: f64, y: [f64; N], slope: [f64; N], until: f64, stop: bool, restarted: bool }
 
-/// Looks for events in a step. `started` tells whether that was done in a step before.
+/// Looks for events in a step. `started` tells whether that was done in a step before, and `wanted` which times are wanted and how many of them the problem was told.
+#[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, events: &mut [EventState<f64>], started: bool, occurred: &mut Vec<Occurrence>,
+fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, (wanted, told): (&[f64], &mut usize), events: &mut [EventState<f64>], started: bool, occurred: &mut Vec<Occurrence>,
     changes: &mut Vec<(Occurrence, [f64; N])>) -> Result<Next<N>, Failure> {
     let mut next = Next { t: step.t1, y: step.y1, slope: step.k[12], until: step.t1, stop: false, restarted: false };
     let lost = |Lost(t): Lost<f64>| Failure::Event(t);
     if !started {
         let from = (step.t0, (step.y0, Place::Start));
-        for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step, problem }).map_err(lost)?; }
+        for (i, e) in events.iter_mut().enumerate() { e.begin(i, &from, &mut Stretch { step, problem, wanted, told }).map_err(lost)?; }
     }
     problem.stepped(step);
     if events.is_empty() { return Ok(next); }
     let (from, to) = ((step.t0, (step.y0, Place::Start)), (step.t1, (step.y1, Place::End)));
-    let action = walk(events, from, to, &mut Stretch { step, problem }, occurred).map_err(lost)?;
+    let action = walk(events, from, to, &mut Stretch { step, problem, wanted, told }, occurred).map_err(lost)?;
     if let Some((action, (te, (ye, _)))) = action {
         (next.t, next.y, next.until, next.stop, next.restarted) = (te, ye, te, action == Action::Stop, action != Action::Stop);
         if next.stop { next.slope = step.rates(te); }
@@ -351,6 +365,7 @@ fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, ev
             problem.meets(|| step.rates(te));
             (next.t, next.y) = problem.restart(event, &ye);
             next.slope = problem.slope(next.t, &next.y);
+            problem.begins(next.t, &next.y, &next.slope, true);
         }
     }
     Ok(next)
@@ -361,9 +376,10 @@ fn settle<const N: usize, P: Problem<N>>(step: &mut Step<N>, problem: &mut P, ev
 /// interpolated.
 pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], end: f64, steps: &Steps<N>, wanted: &[f64],
     mut output: impl FnMut(usize, &[f64; N], &dyn Fn() -> [f64; N])) -> Result<Outcome<N>, Failure> {
+    let (times, mut told) = (wanted, 0);
     let mut wanted = wanted.iter().copied().enumerate().peekable();
     if end == 0.0 {
-        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { output(i, y0, &|| [f64::NAN; N]); }
+        while let Some((i, _)) = wanted.next_if(|w| w.1 == 0.0) { if problem.tells() { problem.wanted(i, 0.0, y0, || [f64::NAN; N]); } output(i, y0, &|| [f64::NAN; N]); }
         return Ok(Outcome { t: 0.0, y: *y0, slope: [f64::NAN; N], calls: 0, events: Vec::new(), changes: Vec::new() });
     }
     let forward = end > 0.0;
@@ -378,6 +394,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, forward, 0.0)).collect();
     let mut occurred = Vec::new();
     let first = problem.slope(0.0, y0);
+    problem.begins(0.0, y0, &first, false);
     let mut step = Step { t0: 0.0, t1: 0.0, y0: *y0, y1: *y0, h: 0.0, k: [[0.0; N]; 16], dense: false, whole: problem.whole(), classical: false };
     step.k[0] = first;
     let mut next = first_step(&mut problem, y0, &first, forward, steps, ORDER, std::array::from_fn(|i| tolerance(i, y0[i].abs())));
@@ -416,12 +433,13 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
         step.t1 = step.t0 + step.h;
         if !every_point { step.end_slope(&mut problem); }
 
-        let Next { t, y, slope, until, stop, restarted } = settle(&mut step, &mut problem, &mut events, started, &mut occurred, &mut changes)?;
+        let Next { t, y, slope, until, stop, restarted } = settle(&mut step, &mut problem, (times, &mut told), &mut events, started, &mut occurred, &mut changes)?;
         started = true;
         problem.accepted(&mut step);
         // the state at a restart belongs to the next step, which may start from another one
         while let Some((i, w)) = wanted.next_if(|w| if onward { w.1 < until } else { w.1 > until } || w.1 == until && (!restarted || problem.shows_end(w.0))) {
             let (t, y) = step.at(w, &mut problem);
+            if problem.tells() && i >= told { problem.wanted(i, w, &y, || step.rates(t)); told = i + 1; }
             output(i, &y, &|| step.rates(t));
         }
         let reached = !restarted && (t - end).abs() < end.abs().next_up() - end.abs();
@@ -456,13 +474,14 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
     let mut events: Vec<EventState<f64>> = problem.events().into_iter().map(|e| EventState::new(e, end > 0.0, 0.0)).collect();
     let (mut occurred, mut changes, mut started) = (Vec::new(), Vec::new(), false);
     step.k[0] = problem.slope(0.0, y0);
+    problem.begins(0.0, y0, &step.k[0], false);
     loop {
         let (y1, four) = classical(step.t0, &step.y0, step.h, step.k[0], |t, y| problem.slope(t, y));
         step.k[..4].copy_from_slice(&four);
         (step.t1, step.y1) = (step.t0 + step.h, y1);
         if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
         step.k[12] = problem.slope(step.t1, &y1);
-        let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, &mut events, started, &mut occurred, &mut changes)?;
+        let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, (&[], &mut 0), &mut events, started, &mut occurred, &mut changes)?;
         started = true;
         problem.accepted(&mut step);
         if stop || !restarted && (t - end).abs() < ulp { return Ok(Outcome { t, y, slope, calls: problem.calls, events: occurred, changes }); }
@@ -485,6 +504,7 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.problem.respond(event, y, action) }
     fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { self.problem.meets(slope) }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { self.problem.restart(event, y) }
+    fn begins(&mut self, t: f64, y: &[f64; N], slope: &[f64; N], again: bool) { self.problem.begins(t, y, slope, again); }
     fn every_point(&self) -> bool { self.problem.every_point() }
     fn doubts(&mut self, y: &[f64; N]) -> bool { self.problem.doubts(y) }
     fn may_refuse(&self) -> bool { self.problem.may_refuse() }
@@ -495,6 +515,8 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn give_up(&mut self, t: f64, y: &[f64; N]) { self.problem.give_up(t, y) }
     fn stepped(&mut self, step: &mut Step<N>) { self.problem.stepped(step) }
     fn accepted(&mut self, step: &mut Step<N>) { self.problem.accepted(step) }
+    fn tells(&self) -> bool { self.problem.tells() }
+    fn wanted(&mut self, index: usize, t: f64, y: &[f64; N], slope: impl FnOnce() -> [f64; N]) { self.problem.wanted(index, t, y, slope) }
 }
 
 /// y + h * (weighted sum of slopes).

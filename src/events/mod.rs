@@ -26,7 +26,7 @@ mod zone;
 pub use driven::{Driven, Limit};
 pub use ellipse::{Beyond, Ellipse};
 pub use field_of_view::FieldOfView;
-pub use flying::{fly, fly_all, Effect, Flown, Watch};
+pub use flying::{fly, fly_all, fly_facing, Effect, Facing, Flown, Watch};
 pub use handlers::EventsLogger;
 pub(crate) use lookout::Lookout;
 pub use measures::{Field, Mask, Refraction};

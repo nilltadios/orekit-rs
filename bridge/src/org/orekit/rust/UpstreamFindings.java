@@ -5876,6 +5876,50 @@ public final class UpstreamFindings {
         System.out.println("F392 derivatives of the factors of Vienna 3 after a call whose latitude has a derivative smaller by one last digit: " + different + " of 1000 are not those of a new model");
     }
 
+    /** The rotation alone of a {@code FixedRate}, asked in another frame than its own. */
+    static void fixedRateElsewhere() {
+        AbsoluteDate t = AbsoluteDate.J2000_EPOCH;
+        Frame own = FramesFactory.getGCRF(), turned = new Frame(own, new Transform(t, new Rotation(Vector3D.PLUS_K, FastMath.toRadians(30), RotationConvention.FRAME_TRANSFORM)), "turned by 30 degrees", true);
+        var law = new FixedRate(new Attitude(t, own, new Rotation(Vector3D.PLUS_I, FastMath.toRadians(40), RotationConvention.FRAME_TRANSFORM), Vector3D.ZERO, Vector3D.ZERO));
+        Rotation whole = law.getAttitude(null, t, turned).getRotation(), alone = law.getAttitudeRotation(null, t, turned);
+        System.out.println("NEW-1 FixedRate asked in a frame turned by 30 degrees: getAttitudeRotation and getAttitude differ by " + FastMath.toDegrees(Rotation.distance(alone, whole))
+            + " degrees; in its own frame by " + FastMath.toDegrees(Rotation.distance(law.getAttitudeRotation(null, t, own), law.getAttitude(null, t, own).getRotation())));
+    }
+
+    /** The rotation of the Earth at a date that is not a number, with tides at the first question, and without them after another date. */
+    static void earthAtNoDate() throws Exception {
+        for (boolean before : new boolean[] {false, true}) {
+            Frame itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, before), gcrf = FramesFactory.getGCRF();
+            if (before) gcrf.getStaticTransformTo(itrf, AbsoluteDate.J2000_EPOCH);
+            String[] found = {"still running after 5 s"};
+            Thread run = new Thread(() -> { try { found[0] = "q0 = " + gcrf.getStaticTransformTo(itrf, AbsoluteDate.J2000_EPOCH.shiftedBy(Double.NaN)).getRotation().getQ0(); } catch (RuntimeException e) { found[0] = e.toString(); } });
+            run.setDaemon(true);
+            run.start();
+            run.join(5000);
+            System.out.println("NEW-2 from GCRF to ITRF " + (before ? "without tides" : "with tides") + " at a date that is not a number: " + found[0]);
+        }
+    }
+
+    /** A Galileo satellite exactly at noon, asked for that date only, and after one a minute before it, which makes the turn known. */
+    static void galileoAtNoon() {
+        Frame gcrf = FramesFactory.getGCRF();
+        var sun = CelestialBodyFactory.getSun();
+        double mu = Constants.EIGEN5C_EARTH_MU, a = 29600e3, beta = FastMath.toRadians(0.5);
+        int n = 1000, alone = 0, after = 0;
+        for (int i = 0; i < n; i++) {
+            AbsoluteDate noon = AbsoluteDate.J2000_EPOCH.shiftedBy(3600.0 * i);
+            Vector3D s = sun.getPosition(noon, gcrf).normalize(), side = Vector3D.crossProduct(s, Vector3D.PLUS_K).normalize();
+            Vector3D w = new Vector3D(FastMath.sin(beta), s, FastMath.cos(beta), side), up = new Vector3D(1, s, -Vector3D.dotProduct(s, w), w).normalize();
+            var orbit = new CartesianOrbit(new TimeStampedPVCoordinates(noon, up.scalarMultiply(a), Vector3D.crossProduct(w, up).scalarMultiply(FastMath.sqrt(mu / a))), gcrf, mu);
+            for (boolean known : new boolean[] {false, true}) {
+                var law = new org.orekit.gnss.attitude.Galileo(org.orekit.gnss.attitude.Galileo.DEFAULT_YAW_RATE, AbsoluteDate.PAST_INFINITY, AbsoluteDate.FUTURE_INFINITY, sun, gcrf);
+                if (known) law.getAttitude(orbit, noon.shiftedBy(-60), gcrf);
+                if (Double.isNaN(law.getAttitude(orbit, noon, gcrf).getRotation().getQ0())) { if (known) after++; else alone++; }
+            }
+        }
+        System.out.println("NEW-3 Galileo exactly at noon for " + n + " dates: the attitude is NaN for " + alone + " of them if it is asked for alone, and for " + after + " after the date a minute before");
+    }
+
     /** Parameters, their lists and their sequences. */
     static void parameters() {
         AbsoluteDate t0 = AbsoluteDate.J2000_EPOCH, t1 = t0.shiftedBy(10), t2 = t0.shiftedBy(20);
@@ -6359,6 +6403,9 @@ public final class UpstreamFindings {
         parameters();
         fieldTroposphere();
         clockParameters();
+        fixedRateElsewhere();
+        separately("earthAtNoDate");
+        galileoAtNoon();
         // last, because they can leave threads running
         movingFrames();
         freeMotion();

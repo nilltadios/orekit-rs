@@ -212,13 +212,29 @@ public final class GuidanceParity {
         }
     }
 
-    static Way way(SplittableRandom r, double duration, boolean plain, CartesianOrbit orbit) {
+    /** The numbers of an orbit in GCRF as the way of something in another frame, where the port gets it. */
+    record There(Orbit orbit, Frame frame) implements PVCoordinatesProvider {
+        @Override public TimeStampedPVCoordinates getPVCoordinates(AbsoluteDate date, Frame to) {
+            TimeStampedPVCoordinates pv = orbit.getPVCoordinates(date, GCRF);
+            return to == frame ? pv : frame.getTransformTo(to, date).transformPVCoordinates(pv);
+        }
+        @Override public Vector3D getPosition(AbsoluteDate date, Frame to) {
+            Vector3D p = orbit.getPVCoordinates(date, GCRF).getPosition();
+            return to == frame ? p : frame.getStaticTransformTo(to, date).transformPosition(p);
+        }
+    }
+
+    static Way way(SplittableRandom r, double duration, boolean plain, CartesianOrbit orbit) { return way(r, duration, plain, orbit, GCRF); }
+
+    /** @param frame the one of the motion */
+    static Way way(SplittableRandom r, double duration, boolean plain, CartesianOrbit orbit, Frame frame) {
         var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
         if (plain) return new Way(Turning.of(duration, filter), new TanyginTransitionModel(duration, filter));
         boolean own = r.nextBoolean(), varying = r.nextInt(4) == 0, fails = r.nextInt(40) == 0;
-        PVCoordinatesProvider path = r.nextInt(3) == 0 ? null : r.nextBoolean() ? orbit : PropagationParity.orbit(r, orbit.getDate(), orbit.getMu());
+        Orbit seen = r.nextInt(3) == 0 ? null : r.nextBoolean() ? orbit : PropagationParity.orbit(r, orbit.getDate(), orbit.getMu());
+        PVCoordinatesProvider path = seen == null || frame == GCRF ? seen : new There(seen, frame);
         Lasting lasting = !varying ? null : (d, s, m, a) -> {
-            if (fails) throw new IllegalArgumentException("no duration");
+            if (fails) throw new org.orekit.errors.OrekitException(new org.hipparchus.exception.DummyLocalizable("no duration"));
             return duration * (1 + 1e-7 * s.getPosition().getX() + 1e-5 * s.getVelocity().getY() + 0.01 * s.getAcceleration().getZ()) * (m / 500) * (1 + 0.1 * a.getRotation().getQ1() + a.getRotationRate().getX());
         };
         Turning rust = new Turning(duration, lasting, filter, own ? Own::between : null, path);
@@ -237,13 +253,29 @@ public final class GuidanceParity {
         }
     }
 
-    /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). */
-    static AttitudeProvider limited(AttitudeProvider law) {
+    /** The number of the case, where that is not the one that decides about its kind. */
+    static final ThreadLocal<Integer> number = new ThreadLocal<>();
+
+    /** A law that can be left out, so that the date of a step does not cost an attitude, which some laws remember and others do not have. */
+    abstract static class Limited implements AttitudeProvider {
+        boolean quiet;
+        AbsoluteDate end(OrekitStepInterpolator step) {
+            quiet = true;
+            try { return step.getCurrentState().getDate(); } finally { quiet = false; }
+        }
+    }
+
+    /** The date that a step reaches. */
+    static AbsoluteDate end(org.orekit.propagation.Propagator p, OrekitStepInterpolator step) { return p.getAttitudeProvider() instanceof Limited law ? law.end(step) : step.getCurrentState().getDate(); }
+
+    /** The same law, up to a number of calls: Orekit looks for ever for the start of some filters (F77). It fails at a date that is not a number, where Orekit may not come back (NEW-2): a first step of that length follows a first
+     * slope without numbers, and the propagation fails in any case. */
+    static Limited limited(AttitudeProvider law) {
         int[] calls = {0};
-        return new AttitudeProvider() {
-            void count() { if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
-            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitude(p, d, f); }
-            @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(); return law.getAttitudeRotation(p, d, f); }
+        return new Limited() {
+            void count(AbsoluteDate d) { if (Double.isNaN(d.durationFrom(ForceParity.DATE))) throw new org.orekit.errors.OrekitException(org.hipparchus.exception.LocalizedCoreFormats.SIMPLE_MESSAGE, "a date that is not a number"); if (++calls[0] > 20 * MOST) throw new ManeuverParity.Endless(); }
+            @Override public Attitude getAttitude(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { if (quiet) return new Attitude(d, f, AngularCoordinates.IDENTITY); count(d); return law.getAttitude(p, d, f); }
+            @Override public Rotation getAttitudeRotation(PVCoordinatesProvider p, AbsoluteDate d, Frame f) { count(d); return law.getAttitudeRotation(p, d, f); }
             @Override public <T extends CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> d, Frame f) { return law.getAttitude(p, d, f); }
             @Override public Stream<EventDetector> getEventDetectors() { return law.getEventDetectors(); }
         };
@@ -265,7 +297,10 @@ public final class GuidanceParity {
         }
     }
 
-    static void one(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, boolean prompted, long seed, Count[] counts) throws Exception {
+    static void one(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, boolean prompted, long seed, Count[] counts) throws Exception { one(t, field, gravity, i, prompted, seed, counts, null); }
+
+    /** @param elsewhere what makes the laws, also those of some engines and impulses, in any frame, or null */
+    static void one(EventParity.Tools t, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, int i, boolean prompted, long seed, Count[] counts, Elsewhere elsewhere) throws Exception {
         SplittableRandom r = Seeds.random(seed);
         int mode = MODE < 0 ? i % MODES.length : MODE;
         double mu = EventParity.MU, length = (r.nextInt(5) < 2 ? -1 : 1) * uniform(r, 500, r.nextInt(4) == 0 ? 25000 : 8000);
@@ -284,19 +319,25 @@ public final class GuidanceParity {
         List<String> oriented = List.of("sunlight with a cone", "drag on panels", "empirical acceleration", "engine by events", "engine between events", "engine by dates", "light from the Earth");
         List<ForceParity.Both> forces = new ArrayList<>();
         for (int n = 1 + r.nextInt(2); n > 0; n--) forces.add(r.nextInt(6) == 0 ? engine(r, looking(r, satellite, start, end)) : ForceParity.draw(r.nextInt(4) > 0 ? oriented.get(r.nextInt(oriented.size())) : ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())), r, around));
-        List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), start, length, null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
+        List<ManeuverParity.Both> maneuvers = new ArrayList<>(r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), start, length, null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of());
         for (var m : maneuvers) if (m.rust().kind() <= 1) { special.add(m.rust().date()); if (m.burn() != null) special.add(m.rust().date().shiftedBy(m.rust().duration())); }
 
+        // engines and impulses in the attitude of another law
+        Map<Integer, Provider> engines = new TreeMap<>(), impulses = new TreeMap<>();
+        if (elsewhere != null) {
+            for (int n = r.nextInt(3); n > 0; n--) elsewhere.engine(r, r.nextBoolean() ? looking(r, satellite, start, end) : asked(r, satellite, start, end, null), forces, engines, around);
+            for (int n = r.nextInt(3); n > 0; n--) elsewhere.impulse(r, r.nextBoolean() ? special.get(r.nextInt(special.size())) : start.shiftedBy(r.nextDouble() * length), maneuvers, impulses, around);
+        }
         List<Both> laws = new ArrayList<>();
         List<String> about = new ArrayList<>();
         List<Change> changes = new ArrayList<>();
         AttitudeProvider java;
         int first = 0;
         boolean[] stopped = {false};
-        if (mode >= 3) { laws.add(given(r, start, length, mode == 4)); java = laws.getFirst().java; }
+        if (mode >= 3) { laws.add(elsewhere != null ? elsewhere.law(around) : given(r, start, length, mode == 4)); java = laws.getFirst().java; }
         else {
             // rarely with a table that does not reach everywhere, or a free body
-            for (int n = r.nextInt(2, 5); n > 0; n--) laws.add(r.nextInt(6) == 0 ? given(r, start, length, false) : law(r, start, length));
+            for (int n = r.nextInt(2, 5); n > 0; n--) laws.add(elsewhere != null ? elsewhere.law(around) : r.nextInt(6) == 0 ? given(r, start, length, false) : law(r, start, length));
             first = r.nextInt(laws.size());
             var slow = new AttitudeParity.Shown();
             var quick = new AttitudeParity.ShownSwitcher();
@@ -334,12 +375,22 @@ public final class GuidanceParity {
                 Vector3D change = ManeuverParity.vector(r).scalarMultiply(Math.pow(10, 2 * r.nextDouble() - 1));
                 double isp = 200 + 200 * r.nextDouble();
                 var cost = Control3DVectorCostType.values()[r.nextInt(3)];
-                var override = r.nextInt(4) == 0 ? new LofOffset(GCRF, LOFType.values()[r.nextInt(LOFType.values().length)]) : null;
+                AttitudeProvider override = r.nextInt(4) == 0 ? new LofOffset(GCRF, LOFType.values()[r.nextInt(LOFType.values().length)]) : null;
+                boolean own = override == null && elsewhere != null && r.nextBoolean();
+                if (own) {
+                    Both law = elsewhere.law(around);
+                    override = law.java;
+                    impulses.put(prompting.size() + (int) maneuvers.stream().filter(m -> m.burn() == null).count(), law.rust);
+                }
                 prompts.put(k, new ImpulseManeuver(EventParity.recording(asked.get(k), k, log, new boolean[1]), override, ManeuverParity.limited(change, 200), isp, cost));
-                prompting.add(RustManeuvers.Maneuver.atEvents(k, change, isp, override == null ? RustManeuvers.Law.SATELLITE : RustManeuvers.Law.of(override), cost));
+                prompting.add(RustManeuvers.Maneuver.atEvents(k, change, isp, override == null || own ? RustManeuvers.Law.SATELLITE : RustManeuvers.Law.of(override), cost));
             }
         }
         List<AbsoluteDate> dates = new ArrayList<>(r.doubles(SAMPLES).sorted().mapToObj(x -> start.shiftedBy(x * length)).toList());
+        if (elsewhere != null && elsewhere.failing() != null) {
+            dates.set(i % SAMPLES, elsewhere.failing());
+            dates.sort(Comparator.comparingDouble(d -> d.durationFrom(start) / length));
+        }
 
         double[][] states = new double[SAMPLES + 1][], attitudes = new double[SAMPLES + 1][];
         boolean[] ended = {false};
@@ -352,11 +403,13 @@ public final class GuidanceParity {
             for (var f : forces) p.addForceModel(f.java());
             for (var m : maneuvers) if (m.burn() != null) p.addForceModel(m.burn()); else p.addEventDetector(m.impulse());
             for (int k = 0; k < asked.size(); k++) p.addEventDetector(prompts.containsKey(k) ? prompts.get(k) : EventParity.recording(asked.get(k), k, log, ended));
-            p.setAttitudeProvider(limited(java));
+            Limited law = limited(java);
+            p.setAttitudeProvider(law);
             int[] next = {0}, steps = {0};
             p.getMultiplexer().add(interpolator -> {
                 if (++steps[0] > MOST) throw new ManeuverParity.Endless();
-                for (; next[0] < SAMPLES && (back ? !dates.get(next[0]).isBefore(interpolator.getCurrentState().getDate()) : !dates.get(next[0]).isAfter(interpolator.getCurrentState().getDate())); next[0]++) {
+                AbsoluteDate until = law.end(interpolator);
+                for (; next[0] < SAMPLES && (back ? !dates.get(next[0]).isBefore(until) : !dates.get(next[0]).isAfter(until)); next[0]++) {
                     SpacecraftState s = interpolator.getInterpolatedState(dates.get(next[0]));
                     states[next[0]] = ManeuverParity.result(s);
                     attitudes[next[0]] = AttitudeParity.values(s.getAttitude().getOrientation());
@@ -379,12 +432,12 @@ public final class GuidanceParity {
         if (java instanceof AttitudeParity.Shown s) for (var span = s.laws().getFirstSpan(); span != null; span = span.next()) seen[0]++;
         if (java instanceof AttitudeParity.ShownSwitcher s) for (var span = s.laws().getFirstSpan(); span != null; span = span.next()) seen[0]++;
         // Orekit cannot compute the motion of the nadir for some orbits, as in EventParity
-        if (error != null && error.contains("is larger than the maximum (0)")) { synchronized (n) { n.refused++; } return; }
+        if (elsewhere == null && error != null && error.contains("is larger than the maximum (0)")) { synchronized (n) { n.refused++; } return; }
 
         var settings = ForceParity.settings(t.planets(), usual ? gravity : null, mu).integrating(set, angle, false);
         var job = new RustPropagation.Job(start, o.getPVCoordinates(), 500, tol, end, 0, 1.3, 0, 0);
         String wrong = null;
-        try (var guidance = new RustGuidance(laws.stream().map(Both::rust).toList(), first, changes, SAMPLES)) {
+        try (var guidance = new RustGuidance(elsewhere == null ? null : elsewhere.in(), laws.stream().map(Both::rust).toList(), first, changes, engines, impulses, SAMPLES)) {
             Scene scene = new Scene(t.ctx(), ForceParity.earth, t.planets()).with(new RustManeuvers.Law(0, Rotation.IDENTITY));
             Watched got = RustEvents.propagate(scene, settings.with(List.of(RustForces.More.of(guidance, forces.stream().map(ForceParity.Both::rust).toList()))), List.of(job),
                 List.of(Stream.concat(maneuvers.stream().map(ManeuverParity.Both::rust), prompting.stream()).toList()), asked.stream().map(EventParity.Asked::rust).toList(), dates);
@@ -412,11 +465,36 @@ public final class GuidanceParity {
             n.events += log.size();
             n.maneuvers += maneuvers.size() + prompting.size();
             if (wrong != null || EventParity.ONE >= 0) {
-                String text = "case " + i + ", " + set + " " + angle + " for " + length + " s, laws " + laws.stream().map(Both::name).toList() + " from " + first + " " + about + ", forces " + forces.stream().map(f -> f.name() + " " + f.java().getClass().getSimpleName()).toList()
+                String text = "case " + (number.get() == null ? i : number.get()) + ", " + set + " " + angle + " for " + length + " s, laws " + laws.stream().map(Both::name).toList() + " from " + first + " " + about + ", forces " + forces.stream().map(f -> f.name() + " " + f.java().getClass().getSimpleName()).toList()
                     + ", " + maneuvers.size() + " manoeuvres, detectors " + asked.stream().map(EventParity.Asked::kind).toList() + (prompted ? " with impulses at " + prompts.keySet() : "") + wrong + (error == null ? "" : " (" + error + ")");
                 if (wrong != null && n.bad++ == 0) n.first = text;
                 if (EventParity.VERBOSE || EventParity.ONE >= 0) System.out.println(text);
             }
+        }
+    }
+
+    /** Makes laws in frames of a tree for one propagation. */
+    interface Elsewhere {
+        Both law(ForceParity.Around around);
+        RustGuidance.In in();
+        /** A date that is wanted, where some of these laws fail, or null. */
+        default AbsoluteDate failing() { return null; }
+
+        /** An engine that burns while a detector is positive, in the attitude of a law of its own. */
+        default void engine(SplittableRandom r, EventParity.Asked a, List<ForceParity.Both> forces, Map<Integer, Provider> own, ForceParity.Around around) {
+            var p = ForceParity.thrust(r);
+            Both law = law(around);
+            own.put(forces.size(), law.rust);
+            forces.add(new ForceParity.Both("in another attitude while " + a.kind(), RustForces.Force.engine(RustForces.Trigger.during(a.rust()), p.rust(), null), new Maneuver(law.java, new IntervalEventTrigger<>(ForceParity.java(a)), p.java())));
+        }
+
+        /** An impulse at a date in the attitude of a law of its own. */
+        default void impulse(SplittableRandom r, AbsoluteDate date, List<ManeuverParity.Both> all, Map<Integer, Provider> own, ForceParity.Around around) {
+            Vector3D change = ManeuverParity.vector(r).scalarMultiply(Math.pow(10, 2 * r.nextDouble() - 1));
+            var cost = Control3DVectorCostType.values()[r.nextInt(3)];
+            Both law = law(around);
+            own.put((int) all.stream().filter(m -> m.burn() == null).count(), law.rust);
+            all.add(new ManeuverParity.Both(RustManeuvers.Maneuver.impulse(date, change, 300, RustManeuvers.Law.SATELLITE, cost), null, new ImpulseManeuver(new DateDetector(date), law.java, ManeuverParity.limited(change, 200), 300, cost)));
         }
     }
 

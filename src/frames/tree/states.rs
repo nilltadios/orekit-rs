@@ -46,9 +46,15 @@ impl Tree<'_> {
     /// of `Attitude.withReferenceFrame`.
     pub fn attitude(&self, attitude: Motion, from: Frame, to: Frame, date: Epoch) -> Motion {
         if from == to { return attitude; }
-        let Motion { rotation, rate, acceleration } = attitude;
-        let back = self.transform::<FullTransform>(to, from, date).turn;
-        Motion {
+        attitude.relative_to(self.transform::<FullTransform>(to, from, date).turn)
+    }
+}
+
+impl Motion {
+    /// An attitude relative to another frame, from which `back` leads to its own one. As in Orekit the accelerations are only added, other than by [`Motion::after`].
+    pub(crate) fn relative_to(self, back: Self) -> Self {
+        let Self { rotation, rate, acceleration } = self;
+        Self {
             rotation: rotation.compose(back.rotation, Convention::VectorOperator),
             rate: rate + rotation.apply(back.rate),
             acceleration: acceleration + rotation.apply(back.acceleration),

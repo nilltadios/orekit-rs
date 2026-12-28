@@ -11,7 +11,7 @@ import org.orekit.propagation.SpacecraftState;
 import org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements;
 import org.orekit.rust.RustEvents.*;
 import org.orekit.time.*;
-import org.orekit.utils.PVCoordinates;
+import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
@@ -289,11 +289,31 @@ public final class RustFlights implements AutoCloseable {
      * @param from null to go on from where the satellites are
      * @param fast interpolate precession-nutation; false gives Orekit's results bit for bit (with exact frames)
      */
-    public Flown run(Scene scene, List<List<Watch>> watches, List<AbsoluteDate> from, List<AbsoluteDate> to, boolean fast, int threads) {
+    public Flown run(Scene scene, List<List<Watch>> watches, List<AbsoluteDate> from, List<AbsoluteDate> to, boolean fast, int threads) { return run(scene, watches, from, to, fast, threads, new long[0]); }
+
+    /** A law that works in the frames of a tree, for a flight whose states are in the frame with this number there, and laws of single impulses, by the numbers of their detectors. */
+    public record Facing(RustFrameTree tree, int frame, RustFramedAttitudes.Law law, Map<Integer, RustFramedAttitudes.Law> impulses) { }
+
+    /** With the attitude at the end as seen from the frame of the flight. */
+    public record Faced(Flown flown, AngularCoordinates attitude) { }
+
+    /** The same for the only satellite here, whose attitude is that of the law and not the one of the scene. */
+    public Faced run(Scene scene, List<Watch> watches, AbsoluteDate from, AbsoluteDate to, Facing facing) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment attitude = arena.allocate(80, 8);
+            long[] own = facing.impulses.entrySet().stream().flatMapToLong(e -> LongStream.of(RustEvents.code(e.getKey(), e.getValue()))).toArray();
+            Flown flown = run(scene, List.of(watches), from == null ? null : List.of(from), List.of(to), false, 1,
+                RustEvents.code(facing.tree.handle.address(), facing.frame, facing.law, facing.impulses.size(), own, attitude.address()));
+            double[] a = attitude.toArray(JAVA_DOUBLE);
+            return new Faced(flown, new AngularCoordinates(new Rotation(a[0], a[1], a[2], a[3], false), new Vector3D(a[4], a[5], a[6]), new Vector3D(a[7], a[8], a[9])));
+        }
+    }
+
+    private Flown run(Scene scene, List<List<Watch>> watches, List<AbsoluteDate> from, List<AbsoluteDate> to, boolean fast, int threads, long[] rest) {
         if (watches.size() != size || to.size() != size || from != null && from.size() != size) throw new IllegalArgumentException("lists of different length");
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment count = arena.allocate(JAVA_LONG), ends = arena.allocate(72L * size, 8);
-            long[] code = watches.stream().flatMapToLong(w -> LongStream.of(RustEvents.code(w))).toArray();
+            long[] code = LongStream.concat(watches.stream().flatMapToLong(w -> LongStream.of(RustEvents.code(w))), LongStream.of(rest)).toArray();
             MemorySegment starts = from == null ? MemorySegment.NULL : RustTles.epochs(arena, from);
             var found = (MemorySegment) RUN.invokeExact(scene.context().handle, handle, RustEvents.watcher(arena, scene, code), starts,
                 RustTles.epochs(arena, to), fast ? 1 : 0, ends, threads, count);

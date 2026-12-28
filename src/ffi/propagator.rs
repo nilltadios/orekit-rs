@@ -1,7 +1,7 @@
 //! Any propagator behind the interface of `propagator`, driven by a list of orders like those that Java gives to Orekit's. What comes out is one list of numbers, in the order in which
 //! it happened: states, calls of handlers, and errors as -1 where Orekit throws.
 use super::events::{Reader, Watcher};
-use super::guidance::law;
+use super::guidance::{law, Reading};
 use super::tree::Growing;
 use super::maneuvers::{collect, Maneuver};
 use super::dsst as mean;
@@ -241,7 +241,7 @@ struct Orders<'a> { ctx: &'a Context, c: Reader<'a>, world: World<'a>, frames: &
 impl<'a> Orders<'a> {
     fn size(&mut self) -> Option<usize> { usize::try_from(self.c.int()?).ok() }
     fn frame(&mut self) -> Option<Frame> { let k = self.size()?; self.frames.get(k).copied() }
-    fn law(&mut self) -> Option<Law> { law(&mut self.c, self.ellipsoid, 10) }
+    fn law(&mut self) -> Option<Law> { law(&mut self.c, &mut Reading { ellipsoid: self.ellipsoid, framed: None }, 10) }
     fn six(&mut self) -> Option<[f64; 6]> { let mut x = [0.0; 6]; for x in &mut x { *x = self.c.double()?; } Some(x) }
     /// The address of something that the caller keeps.
     unsafe fn at<T>(&mut self) -> Option<&'a T> { let address = self.size()?; unsafe { (address as *const T).as_ref() } }

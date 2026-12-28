@@ -38,6 +38,7 @@ pub use realizations::{Helmert, ItrfVersion, ItrfVersions};
 pub use shift::{Drift, EarthShift};
 pub use sidereal::earth_rotation_angle;
 pub use transform::{Chain, FullTransform, StaticTransform, Transform};
+pub(crate) use tree::Track;
 pub use tree::{FieldLevel, FieldProvider, FieldTree, Frame, FrameError, Hanging, Level, Mover, OrbitPath, Orphan, Path, Provider, Tree, on_orbit};
 pub(crate) use transform::between;
 

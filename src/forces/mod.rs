@@ -23,15 +23,16 @@ pub use spans::Spans;
 pub(crate) use spans::corners;
 
 use crate::atmosphere::{msis::Seasons, wind, wind_through, Atmosphere};
-use crate::attitude::{Attitude, Guidance};
+use crate::attitude::{Attitude, Guidance, Sky};
 use crate::bodies::{Body, BodyAxes, BodyFrame, Ephemeris, Moment};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Detector, Scene, Watching};
-use crate::frames::{Earth, Spin, StaticTransform, Transform};
+use crate::frames::{self, Earth, FieldProvider, FieldStaticTransform, FieldKinematicTransform, FieldTransform, FieldTree, FrameError, Spin, StaticTransform, Transform, Tree};
+use crate::math::scalar::Derivative2;
 use crate::math::{Rotation, Vector3};
 use crate::parameters::{by_name, Drivers, List};
 use crate::propagation::{inertial, Action, Event, Parameter, Seen};
-use crate::time::Epoch;
+use crate::time::{Epoch, FieldEpoch};
 use std::sync::Arc;
 
 /// A satellite at one date, in GCRF or, with `seen`, in the frame of its motion. `attitude` leads from there to its own axes, if a force needs it.
@@ -86,7 +87,23 @@ pub struct More<'a> { pub(crate) forces: Vec<Force<'a>>, pub scene: Scene<'a>,
     /// Gives the attitude instead of the scene, also to all that watch the propagation.
     pub guidance: Option<Arc<Guidance>>,
     /// See [`Self::by_name`].
-    pub(crate) named: bool }
+    pub(crate) named: bool,
+    /// The frames that its laws may need, and the one of the motion among them.
+    pub(crate) tree: Option<(&'a Tree<'a>, frames::Frame)>,
+    pub(crate) given: Vec<(frames::Frame, Given)> }
+
+/// How a frame of the user changes at dates with derivatives.
+pub(crate) type Given = Arc<dyn FieldProvider<Smooth> + Send + Sync>;
+type Smooth = Derivative2<f64>;
+
+/// One of these for several propagations.
+struct Shared(Given);
+
+impl FieldProvider<Smooth> for Shared {
+    fn full(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldTransform<Smooth>, FrameError> { self.0.full(tree, date) }
+    fn kinematic(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldKinematicTransform<Smooth>, FrameError> { self.0.kinematic(tree, date) }
+    fn fixed(&self, tree: &FieldTree<'_, Smooth>, date: &FieldEpoch<Smooth>) -> Result<FieldStaticTransform<Smooth>, FrameError> { self.0.fixed(tree, date) }
+}
 
 /// Whether an attitude depends on the orientation of the Earth.
 fn looks_down(law: &Attitude) -> bool { matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) }
@@ -102,7 +119,23 @@ impl<'a> More<'a> {
                 known.push((a.driver.name.clone(), a.parameter));
             }
         }
-        Self { forces, scene, guidance, named: false }
+        Self { forces, scene, guidance, named: false, tree: None, given: Vec::new() }
+    }
+
+    /// Lets the laws work in the frames of a tree ([`Law::Framed`](crate::attitude::Law)). The motion is in the frame `own` of the tree: GCRF, or without a central body that of
+    /// [`Free`](crate::propagation::Free).
+    pub fn seen_in(self, tree: &'a Tree<'a>, own: frames::Frame) -> Self { Self { tree: Some((tree, own)), ..self } }
+
+    /// Says how a frame that hangs by something of the user changes at dates with derivatives, see [`Sky::give`](crate::attitude::Sky::give).
+    pub fn giving(mut self, frame: frames::Frame, provider: impl FieldProvider<Smooth> + Send + Sync + 'static) -> Self { self.given.push((frame, Arc::new(provider))); self }
+
+    /// What framed laws look at in one propagation, and the frame of the motion.
+    pub(crate) fn sky(&self) -> Option<(Sky<'a>, frames::Frame)> {
+        let (tree, own) = self.tree?;
+        let mut sky = Sky::new(tree);
+        if let Some(ephemeris) = self.scene.ephemeris { sky = sky.with(ephemeris); }
+        for (frame, provider) in &self.given { sky.give(*frame, Shared(Arc::clone(provider))); }
+        Some((sky, own))
     }
 
     /// The same for forces whose parameters are used by their names. Where a shadow ends, the matrices then take attitudes that look down as Orekit's own frames give them, whose

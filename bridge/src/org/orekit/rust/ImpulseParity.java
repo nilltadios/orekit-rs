@@ -4,6 +4,7 @@ import java.lang.foreign.*;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Function;
 import java.util.stream.*;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.ode.events.Action;
@@ -14,6 +15,7 @@ import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.AbstractAnalyticalPropagator;
+import org.orekit.propagation.analytical.AdapterPropagator;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.EventHandler;
 import org.orekit.propagation.events.intervals.AdaptableInterval;
@@ -55,6 +57,7 @@ public final class ImpulseParity {
         @Override public <T extends org.hipparchus.CalculusFieldElement<T>> FieldAttitude<T> getAttitude(FieldPVCoordinatesProvider<T> p, FieldAbsoluteDate<T> date, org.orekit.frames.Frame frame) {
             return law.getAttitude(p, date, frame);
         }
+        @Override public Stream<EventDetector> getEventDetectors() { return law.getEventDetectors(); }
     }
 
     record Laws(AttitudeProvider java, Law rust) { }
@@ -123,12 +126,20 @@ public final class ImpulseParity {
         return new Tied(kind, a, effect, how, add, mass, isp, cost, law, chosen.java());
     }
 
+    /** The state at a date. An adapter would take the satellite below it there, where that starts for the next state. */
+    private static SpacecraftState peek(AbstractAnalyticalPropagator p, AbsoluteDate date) {
+        if (!(p instanceof AdapterPropagator a)) return p.basicPropagate(date);
+        SpacecraftState s = ((AbstractAnalyticalPropagator) a.getPropagator()).basicPropagate(date);
+        for (var effect : a.getEffects()) s = effect.apply(s);
+        return s;
+    }
+
     /** The same for the angle between the orbital plane and the Sun that the satellite has at a date: others are hardly ever met within a day. */
     static void beta(SplittableRandom r, Pair s, Tied like, AbsoluteDate date, List<Tied> ties) {
         World w = like.asked.world();
         EventParity.Looked f = r.nextBoolean() ? new EventParity.Looked(s.java().getFrame(), RustEvents.Frame.OWN) : EventParity.frame(w, true);
         double x;
-        try { x = BetaAngleDetector.calculateBetaAngle(s.java().basicPropagate(date), EventParity.sun, f.java()); }
+        try { x = BetaAngleDetector.calculateBetaAngle(peek(s.java(), date), EventParity.sun, f.java()); }
         catch (RuntimeException e) { if (!StateChangeParity.known(e)) throw e; return; }
         if (Double.isNaN(x)) return;
         Both b = new Both(h -> new BetaAngleDetector(x, EventParity.sun, f.java()).withDetectionSettings(w.s()).withHandler(h), Measure.beta(Target.SUN, f.rust(), x));
@@ -161,14 +172,20 @@ public final class ImpulseParity {
             if (stopped[0]) log.add(new Event(0, log.getLast().detector(), end.getDate(), Change.STOPPED));
             n.changes.add(changes[0]);
             return new Way(log, end, null, false);
-        } catch (Endless e) { return new Way(log, null, null, true); }
+        } catch (Endless | AttitudeFramesParity.TooFar e) { return new Way(log, null, null, true); }
         catch (RuntimeException e) {
+            // the laws of AttitudeFramesParity have no derivatives of their own, which a navigation satellite needs for another state
+            if (e instanceof UnsupportedOperationException && List.of(e.getStackTrace()).stream().anyMatch(s -> s.getClassName().contains("FieldGnssPropagator"))) return new Way(log, null, ATTITUDE, false);
             // inside the Earth the limb that Orekit looks for is missing
             if (!StateChangeParity.known(e) && !(e instanceof OrekitInternalError) && !(e instanceof NullPointerException)) throw e;
             if (EventParity.ONE >= 0) { e.printStackTrace(); }
             Throwable cause = cause(e);
-            return new Way(log, null, attitude(cause) ? ATTITUDE : String.valueOf(cause.getMessage()), cause instanceof Endless);
+            return new Way(log, null, attitude(cause) ? ATTITUDE : String.valueOf(cause.getMessage()), cause instanceof Endless || cause instanceof AttitudeFramesParity.TooFar);
         }
+    }
+
+    private static boolean lost(SpacecraftState s) {
+        try { return s.getPosition().isNaN(); } catch (OrekitException e) { return true; }
     }
 
     /** What happened first, which the search for a root hides. */
@@ -194,18 +211,30 @@ public final class ImpulseParity {
 
     static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name) throws Exception { one(t, model, r, message, utc, n, name, null); }
 
-    static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name, Dress dress) throws Exception {
+    static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name, Dress dress) throws Exception { one(t, model, r, message, utc, n, name, dress, null); }
+
+    /** Laws in the frames of a tree for one satellite. */
+    record Elsewhere(AttitudeFramesParity laws, RustFrameTree tree) { }
+
+    /** @param elsewhere where the laws come from if they work in any frame, or null */
+    static void one(EventParity.Tools t, Model model, SplittableRandom r, org.orekit.propagation.analytical.gnss.data.GNSSOrbitalElements<?> message, TimeScale utc, Count n, String name, Dress dress, Function<AbsoluteDate, Elsewhere> elsewhere) throws Exception {
         AbsoluteDate wanted = EventParity.epoch.shiftedBy(43200.25 * r.nextInt(3));
         Pair plain = StateChangeParity.pair(t.ctx(), model, r, message, utc, wanted, true);
-        Laws law = law(r, plain.java().getFrame());
+        Elsewhere framed = elsewhere == null ? null : elsewhere.apply(plain.start());
+        var any = framed == null ? null : framed.laws.usable();
+        // these restart the satellite below an adapter whenever that is asked for a state, which the port refuses
+        while (dress != null && any != null && any.orekit() instanceof AggregateBoundedAttitudeProvider) any = framed.laws.usable();
+        Laws law = any == null ? law(r, plain.java().getFrame()) : new Laws(any.orekit(), new Law(0, Rotation.IDENTITY));
         // an adapter computes each state several times
         Patient patient = new Patient(law.java, new int[1], dress == null ? 15_000 : 40_000);
-        StringBuilder story = new StringBuilder(name + ", " + law.rust);
-        try { plain.java().setAttitudeProvider(patient); plain.java().basicPropagate(plain.start()); }
+        StringBuilder story = new StringBuilder(name + ", " + (any == null ? law.rust : any.kind()));
+        // some laws and frames remember what they were asked for, so only the propagation itself may ask them
+        boolean fresh = any != null;
+        try { plain.java().setAttitudeProvider(fresh ? new FrameAlignedProvider(plain.java().getFrame()) : patient); plain.java().basicPropagate(plain.start()); }
         catch (OrekitException | org.hipparchus.exception.MathRuntimeException e) { n.refused.increment(); plain.rust().close(); return; }
         Pair s = dress == null ? plain : dress.of(plain, story);
         if (s == null) return;
-        s.java().setAttitudeProvider(patient);
+        if (!fresh) s.java().setAttitudeProvider(patient);
         Satellite seen = dress == null ? seen(s) : new Satellite(model == Model.TLE ? Motion.TLE : Motion.BROUWER_LYDDANE, null, null);
         Motion other = Motion.values()[r.nextInt(2)];
         List<Satellite> others = Stream.generate(() -> EventParity.satellite(r, other, null, EventParity.epoch)).limit(2).toList();
@@ -214,7 +243,7 @@ public final class ImpulseParity {
         try (RustFlights rust = s.rust(); Arena arena = Arena.ofConfined(); Models o = Models.of(t.ctx(), arena, others)) {
             Scene scene = new Scene(t.ctx(), EventParity.earth, t.planets()).with(o.fleet()).with(law.rust);
             AbsoluteDate last = s.start();
-            for (int k = 1 + r.nextInt(3); k > 0; k--) {
+            for (int k = any == null ? 1 + r.nextInt(3) : 1; k > 0; k--) {
                 // from where it is, from an event or a change, or from elsewhere
                 AbsoluteDate from = switch (r.nextInt(4)) { case 0 -> met.get(r.nextInt(met.size())); case 1 -> s.start().shiftedBy(30000 * (r.nextDouble() - 0.5)); default -> null; };
                 AbsoluteDate begin = from == null ? last : from;
@@ -236,6 +265,17 @@ public final class ImpulseParity {
                 }
                 story.append("\n  from ").append(from == null ? "there, " : "").append(begin.durationFrom(s.start())).append(" to ").append(to.durationFrom(s.start())).append(" s: ");
                 for (Tied x : ties) story.append(x.kind).append(' ').append(x.asked.response()).append(" -> ").append(List.of("nothing", "restart", "new state", "impulse").get(x.how)).append("; ");
+                Map<Integer, RustFramedAttitudes.Law> impulses = new TreeMap<>();
+                if (any != null) for (int i = 0; i < ties.size(); i++) if (ties.get(i).how == 3 && r.nextBoolean()) {
+                    var own = framed.laws.usable();
+                    Tied x = ties.get(i);
+                    impulses.put(i, own.rust());
+                    ties.set(i, new Tied(x.kind, x.asked, Effect.impulse(x.add[1], x.isp, x.cost, null), 3, x.add, x.mass, x.isp, x.cost, new Laws(own.orekit(), null), ImpulseProvider.of(x.add[1])));
+                    story.append("impulse ").append(i).append(" as ").append(own.kind()).append("; ");
+                }
+                if (fresh) s.java().setAttitudeProvider(patient);
+                // the attitudes are those of the satellite below
+                if (fresh && s.java() instanceof AdapterPropagator) plain.java().setAttitudeProvider(patient);
                 Way want = java(s.java(), ties, from, to, n);
                 // Orekit cannot give a navigation satellite that points to the ground another state (finding F75)
                 boolean ground = model == Model.NAVIGATION && law.java instanceof GroundPointing && want.error != null && want.error.contains("larger than the maximum");
@@ -243,9 +283,16 @@ public final class ImpulseParity {
                 if (want.endless) { n.endless.increment(); return; }
                 n.propagations.increment();
                 Flown got;
-                try { got = rust.run(scene, List.of(ties.stream().map(Tied::rust).toList()), from == null ? null : List.of(from), List.of(to), false, 1); }
+                AngularCoordinates turned = null;
+                if (any != null) {
+                    var faced = rust.run(scene, ties.stream().map(Tied::rust).toList(), from, to, new RustFlights.Facing(framed.tree, s.java().getFrame() == EventParity.teme ? framed.tree.teme() : RustFrameTree.GCRF, any.rust(), impulses));
+                    got = faced.flown();
+                    turned = faced.attitude();
+                } else try { got = rust.run(scene, List.of(ties.stream().map(Tied::rust).toList()), from == null ? null : List.of(from), List.of(to), false, 1); }
                 catch (IllegalArgumentException e) { bad(n, story + "refused by Rust"); return; }
                 boolean failed = !got.events().isEmpty() && got.events().getLast().change() == Change.FAILED;
+                // a satellite that is nowhere, or whose elements give no place: Orekit has attitudes there that are not numbers
+                if (any != null && want.end != null && lost(want.end)) { n.refused.increment(); return; }
                 if (want.end == null || failed) {
                     n.failed.increment();
                     if ((want.end == null) != failed) bad(n, story + "\n  java: " + (want.end == null ? want.error : "fine") + ", rust: " + (failed ? "failed at " + got.events().getLast().date().durationFrom(s.start()) : "fine"));
@@ -262,9 +309,15 @@ public final class ImpulseParity {
                 a[6] = want.end.getMass(); b[6] = end.mass();
                 boolean same = end.date().equals(want.end.getDate());
                 for (int i = 0; i < 7; i++) same &= MathParity.same(a[i], b[i]);
+                if (turned != null) {
+                    double[] x = AttitudeParity.values(want.end.getAttitude().getOrientation()), y = AttitudeParity.values(turned);
+                    for (int i = 0; i < x.length; i++) if (!MathParity.same(x[i], y[i])) { bad(n, story + "\n  attitude at the end\n  java=" + Arrays.toString(x) + "\n  rust=" + Arrays.toString(y)); return; }
+                }
                 n.states.increment();
                 if (!same) { bad(n, story + "\n  at the end\n  java=" + want.end.getDate().durationFrom(s.start()) + " " + Arrays.toString(a) + "\n  rust=" + end.date().durationFrom(s.start()) + " " + Arrays.toString(b)); return; }
                 last = want.end.getDate();
+                // an adapter asks the satellite below it, whose law need not hold at these dates
+                if (any != null) plain.java().setAttitudeProvider(new FrameAlignedProvider(plain.java().getFrame()));
                 List<AbsoluteDate> dates = new ArrayList<>();
                 for (int j = 0; j < DATES; j++) dates.add(j % 2 == 0 ? met.get(r.nextInt(met.size())) : s.start().shiftedBy(80000 * (r.nextDouble() - 0.5)));
                 MemorySegment out = arena.allocate(56L * DATES, 8);
@@ -281,6 +334,13 @@ public final class ImpulseParity {
         }
     }
 
+    static void begin(TimeScale utc) throws Exception {
+        EventParity.frames();
+        StateChangeParity.strict = true;
+        StateChangeParity.gcrf = EventParity.gcrf; StateChangeParity.teme = EventParity.teme; StateChangeParity.itrf = GnssParity.itrf = EventParity.itrf;
+        EventParity.epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, utc);
+    }
+
     public static void main(String[] args) throws Exception {
         long bad = run(args);
         System.out.println(bad == 0 ? "ALL BIT-IDENTICAL" : bad + " PROPAGATIONS DIFFER");
@@ -293,11 +353,8 @@ public final class ImpulseParity {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 2000;
         String only = args.length > 1 ? args[1] : "";
         long series = args.length > 2 ? Long.parseLong(args[2]) : 0, bad = 0;
-        EventParity.frames();
-        StateChangeParity.strict = true;
-        StateChangeParity.gcrf = EventParity.gcrf; StateChangeParity.teme = EventParity.teme; StateChangeParity.itrf = GnssParity.itrf = EventParity.itrf;
         TimeScale utc = TimeScalesFactory.getUTC();
-        EventParity.epoch = new AbsoluteDate(2023, 3, 17, 4, 11, 7.25, utc);
+        begin(utc);
         try (RustContext ctx = new RustContext(data); RustEphemeris planets = new RustEphemeris(Setup.ephemeris(data),
             EnumSet.allOf(RustEphemeris.Body.class), EventParity.epoch.shiftedBy(-10 * 86400), EventParity.epoch.shiftedBy(10 * 86400))) {
             EventParity.Tools t = new EventParity.Tools(ctx, planets, List.of());

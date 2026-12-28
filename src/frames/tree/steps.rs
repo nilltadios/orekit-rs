@@ -23,6 +23,9 @@ pub trait Provider {
     fn kinematic(&self, tree: &Tree<'_>, date: Epoch) -> Transform { self.full(tree, date).into() }
     /// The same for positions only.
     fn fixed(&self, tree: &Tree<'_>, date: Epoch) -> StaticTransform { self.full(tree, date).into() }
+    /// All of it with its date, which Orekit rounds for some.
+    #[doc(hidden)]
+    fn dated(&self, tree: &Tree<'_>, date: Epoch) -> (Epoch, FullTransform) { (date, self.full(tree, date)) }
     #[doc(hidden)]
     fn kind(&self) -> Kind<'_> { Kind::Plain }
 }
