@@ -6053,7 +6053,7 @@ CASES="3000 5001 NUMERICAL"
 e=src/propagation/mod.rs
 one 1961 PropagatorEquations $e "if self.work.inside || self.work.failed {" "if self.work.inside {"
 one 409 PropagatorEquations $e "if !none && self.orbit(y, None).is_none() { return Fault::State; }" ""
-one 1386 PropagatorEquations $e "if trial && self.fails_nowhere(self.start.shifted(f64::NAN), &[f64::NAN; 7]) { Fault::State } else { Fault::Neither }" "Fault::Neither"
+one 1386 PropagatorEquations $e "if self.foreseen { Fault::State } else { Fault::Neither }" "Fault::Neither"
 one 1386 PropagatorEquations $e "self.unasked.map_or(self.variables.solved(), |fails| fails(date, std::array::from_fn(|i| y[i])))" "self.variables.solved()"
 one 1341 PropagatorEquations $e "if self.fault != Some(Fault::Force) { self.fault = Some(fault); } }" "self.fault = Some(fault); }"
 one 1882 PropagatorEquations $e "work.failed |= pushed.x.is_nan() && drag.refuses(date, spin.position(p), &spin, &mut work.seasons);" ""
