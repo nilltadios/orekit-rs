@@ -56,7 +56,8 @@ impl Sunlight {
         let limb = Self::limb(by, satellite, sun);
         let (to_sun, to_limb) = (satellite - sun, satellite - limb);
         let radius = to_sun.norm().under(radius).asin();
-        if radius.value().is_nan() { return Angles { separation: T::constant(std::f64::consts::PI), earth: T::ZERO, sun: T::ZERO }; }
+        // inside the other body, but from a place that is no number Orekit finds no limb and fails, as inside this one
+        if radius.value().is_nan() && !satellite.norm().value().is_nan() { return Angles { separation: T::constant(std::f64::consts::PI), earth: T::ZERO, sun: T::ZERO }; }
         Angles { separation: to_sun.angle(satellite), earth: to_limb.angle(satellite), sun: radius }
     }
 

@@ -133,10 +133,10 @@ impl Law {
 /// The satellite, if it has these axes: Orekit fails for one that has not, as straight up.
 fn along(axes: Lof, around: &mut dyn Around) -> Option<State> { around.satellite().filter(|s| axes.is_defined(s.position, s.velocity)) }
 
-/// The motion of the axes. Right above a pole Orekit fails for a satellite that moves on, with axes that point to the East.
+/// The motion of the axes. Right above a pole Orekit fails for a satellite that moves on, with axes that point to the East, but not where something is infinite or no number.
 fn turning(axes: Lof, s: State) -> Option<Motion> {
     let motion = axes.motion(s.position, s.velocity, s.acceleration);
-    (!motion.rotation.q0.is_nan() || s.position.x.is_nan() || s.velocity.x.is_nan()).then_some(motion)
+    (!motion.rotation.q0.is_nan() || ![s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite()))).then_some(motion)
 }
 
 fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }
