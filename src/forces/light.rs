@@ -57,8 +57,8 @@ impl Shadow {
 impl Light<'_> {
     pub(super) fn turns(&self) -> bool { matches!(self.shadow, Shadow::Limbs(_)) }
 
-    /// Whether Orekit goes on where there is no acceleration: a cone has no shadow for a satellite below the surface, which other shapes refuse.
-    pub(super) fn blurs(&self, s: &Satellite) -> bool { matches!(self.shadow, Shadow::Cone { .. }) && !(s.seen.is_some() && s.body(self.ephemeris, Body::Sun) == Vector3::ZERO) }
+    /// Whether Orekit has no direction to the Sun. A cone has no shadow for a satellite below the surface, but Orekit goes on there, while other shapes refuse that.
+    pub(super) fn fails(&self, s: &Satellite) -> bool { self.shadow.is_round() && s.seen.is_some() && s.body(self.ephemeris, Body::Sun) == Vector3::ZERO }
 
     pub(super) fn acceleration(&self, s: &Satellite, earth: Rotation) -> Vector3 {
         let sun = s.body(self.ephemeris, Body::Sun);

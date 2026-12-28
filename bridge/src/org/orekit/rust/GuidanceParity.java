@@ -168,7 +168,9 @@ public final class GuidanceParity {
     }
 
     /** @param odd whether a rate may not be a number, so that some attitudes are not either */
-    static Both table(SplittableRandom r, AbsoluteDate from, AbsoluteDate to, boolean odd) {
+    static Both table(SplittableRandom r, AbsoluteDate from, AbsoluteDate to, boolean odd) { return table(r, from, to, odd ? 100 : 0); }
+    /** @param gaps one of how many rates is no number, or 0 if all are */
+    static Both table(SplittableRandom r, AbsoluteDate from, AbsoluteDate to, int gaps) {
         int samples = r.nextInt(1, 6), n = samples + r.nextInt(1, 40);
         var filter = AngularDerivativesFilter.values()[r.nextInt(3)];
         double span = to.durationFrom(from);
@@ -177,7 +179,7 @@ public final class GuidanceParity {
         Rotation q = AttitudeParity.rotation(r);
         for (int i = 0; i <= n; i++) {
             AbsoluteDate d = i == 0 ? from : i == n ? to : from.shiftedBy(at[i - 1] * span);
-            Vector3D rate = odd && r.nextInt(100) == 0 ? Vector3D.NaN : AttitudeParity.vector(r).scalarMultiply(1e-3);
+            Vector3D rate = gaps > 0 && r.nextInt(gaps) == 0 ? Vector3D.NaN : AttitudeParity.vector(r).scalarMultiply(1e-3);
             rows.add(new TimeStampedAngularCoordinates(d, q, rate, r.nextBoolean() ? Vector3D.ZERO : AttitudeParity.vector(r).scalarMultiply(1e-6)));
             q = r.nextInt(12) == 0 ? AttitudeParity.rotation(r) : new Rotation(AttitudeParity.vector(r), uniform(r, 0, 0.6), RotationConvention.FRAME_TRANSFORM).applyTo(q);
         }

@@ -7,7 +7,9 @@ use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
 use crate::frames::{Frame, Spin, Transform, Tree};
-use crate::math::{Convention, Rotation};
+use crate::math::{Convention, Rotation, Vector3};
+use crate::orbits::Orbit;
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -112,6 +114,12 @@ impl<'a> Common<'a> {
         // Orekit goes from the frame to itself there, which may change the sign of a zero
         Ok(if let Law::Turning(..) = self.law { rotation.compose(Rotation::IDENTITY, Convention::FrameTransform) } else { rotation })
     }
+    /// Whether the law fails at a state that is no number, in these variables with this attraction or without a central body.
+    pub fn fails_nowhere(&self, date: Epoch, about: Option<(Variables, f64)>) -> bool {
+        let none = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+        let path = about.map_or(Path::Free(attitude::State { position: none, velocity: none, acceleration: none }), |(variables, mu)| Path::Orbit(Orbit::accept(variables, [f64::NAN; 6], [0.0; 6], mu)));
+        self.law.rotation(date, &mut Here { world: self.world, frame: self.frame, date, path: &path }).is_none()
+    }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }
 }
 
@@ -142,7 +150,8 @@ impl Around for Here<'_, '_> {
         Some(seen())
     }
     fn body(&mut self, body: Body) -> Option<attitude::State> {
-        let ephemeris = self.world.ephemeris?;
+        // no body is anywhere at a date that is no number
+        let ephemeris = self.world.ephemeris.filter(|_| !self.date.0.is_nan())?;
         let [position, velocity, acceleration] = self.world.tree.state(Tree::GCRF, self.frame, self.date, ephemeris.motion(body, Moment::new(self.date)));
         Some(attitude::State { position, velocity, acceleration })
     }

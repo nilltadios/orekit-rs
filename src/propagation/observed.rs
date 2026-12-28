@@ -260,14 +260,14 @@ impl<const N: usize> Pace<'_, N> {
     }
 }
 
-/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, how to show its states, a handler, detectors, whether all steps are kept, numbers beside the motion, and the parameters of matrices among these.
-pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub parameters: Option<&'a [Parameter]> }
+/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, whether the law of the propagator fails at a date where the state is no number, how to show its states, a handler, detectors, whether all steps are kept, numbers beside the motion, and the parameters of matrices among these.
+pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub parameters: Option<&'a [Parameter]> }
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, steps: &Steps<7>, beside: Beside<'a, '_, '_, '_, '_>)
     -> Result<(Outcome<7>, Option<Recording<7>>, Landed), Error> {
-    let Beside { laws, show, handler, watch, keep, freight, parameters } = beside;
+    let Beside { laws, unasked, show, handler, watch, keep, freight, parameters } = beside;
     let mut motion = match free {
         Some(free) => Motion::free(free, start, end >= 0.0, y, None),
         // with matrices forces say themselves how the satellite turns
@@ -280,6 +280,7 @@ pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, var
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
     if motion.lost() { return Err(Error::Event(start)); }
     motion.recording = keep.then(Recording::default);
+    motion.unasked = Some(unasked);
     let (outcome, motion, landed) = match parameters {
         None => carry(motion, freight, show, handler, watch, start, y, end, Pace::Free(steps), keep, Motion::lost)?,
         Some(parameters) => {

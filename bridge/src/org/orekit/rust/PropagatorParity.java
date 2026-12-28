@@ -46,6 +46,9 @@ public final class PropagatorParity {
     static boolean odd;
     /** Whether the way is kept most of the time and then looked at. */
     static boolean kept;
+    /** Whether tables of attitudes have many rates that are no numbers, and satellites are often so low that light behind the Earth is no number either. */
+    static boolean gaps;
+    private static final List<String> LIGHT = List.of("sunlight with a cone", "sunlight with other bodies", "sunlight with the Moon's ellipsoid", "ECOM2");
 
     enum Kind { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, SBAS, GLONASS, INTELSAT, NUMERICAL, MEAN, STORED, ADAPTED, FREE, INTEGRATED_GLONASS;
         boolean integrates() { return this == NUMERICAL || this == MEAN || ordinal() >= FREE.ordinal(); }
@@ -285,7 +288,7 @@ public final class PropagatorParity {
         /** Without a central body others look at the Earth, or need the directions of an inertial frame, which Orekit does not have there. */
         GuidanceParity.Both law(AbsoluteDate at) {
             // tables are in GCRF, and end somewhere
-            if (frame == world.frames.getFirst() && span > 0 && r.nextInt(8) == 0) return GuidanceParity.table(r, at.shiftedBy(-span * r.nextDouble(1e-3, 1.5)), at.shiftedBy(span * r.nextDouble(1e-3, 1.5)), false);
+            if (frame == world.frames.getFirst() && span > 0 && r.nextInt(8) < (gaps && kind.integrates() ? 4 : 1)) return GuidanceParity.table(r, at.shiftedBy(-span * r.nextDouble(1e-3, 1.5)), at.shiftedBy(span * r.nextDouble(1e-3, 1.5)), gaps && kind.integrates() ? 3 : 0);
             return kind == Kind.FREE ? GuidanceParity.plain(r, at, span, frame) : GuidanceParity.law(r, at, span, frame);
         }
         /** The law that a propagator that integrates has. */
@@ -465,6 +468,7 @@ public final class PropagatorParity {
         if (kind == Kind.MEAN) return MeanElementsParity.orbit(MeanElementsParity.random(r, date));
         if (kind.integrates()) {
             CartesianOrbit o = PropagationParity.orbit(r, date, EventParity.MU);
+            if (gaps && r.nextBoolean()) o = new CartesianOrbit(new PVCoordinates(o.getPosition().scalarMultiply(6.3e6 * r.nextDouble(1, 1.03) / o.getPosition().getNorm()), o.getVelocity()), o.getFrame(), date, o.getMu());
             return frame == o.getFrame() ? o : new CartesianOrbit(o.getPVCoordinates(), frame, date, o.getMu());
         }
         Orbit o;
@@ -849,7 +853,7 @@ public final class PropagatorParity {
         boolean usual = r.nextInt(3) == 0;
         List<ForceParity.Both> forces = new ArrayList<>();
         List<String> kinds = new ArrayList<>();
-        for (int n = r.nextInt(3); n > 0; n--) kinds.add(ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())));
+        for (int n = r.nextInt(3); n > 0; n--) kinds.add(gaps && r.nextBoolean() ? LIGHT.get(r.nextInt(LIGHT.size())) : ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())));
         GuidanceParity.Both simple = s.derives ? PropagatorMatricesParity.law(r) : null;
         var names = new ForcePartialsParity.Names();
         if (s.derives) {
@@ -975,6 +979,7 @@ public final class PropagatorParity {
         long series = args.length > 1 ? Long.parseLong(args[1]) : 0;
         odd = series >= 10;
         kept = series >= 20;
+        gaps = series >= 5000;
         ForceParity.compare((ctx, few, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
             GnssParity.itrf = itrf;

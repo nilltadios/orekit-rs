@@ -151,6 +151,8 @@ impl Around for Here<'_, '_> {
     }
     fn earth(&mut self) -> Spin { *self.earth.get_or_insert_with(|| (self.world.earth)(self.date)) }
     fn body(&mut self, body: Body) -> Option<State> {
+        // no body is anywhere at a date that is no number
+        if self.date.0.is_nan() { return None; }
         let [position, velocity, acceleration] = self.world.ephemeris?.motion(body, Moment::new(self.date));
         Some(State { position, velocity, acceleration })
     }
