@@ -28,10 +28,13 @@ public final class BodyParity {
         long failures = compare(data, from, to, dates);
         // where pieces begin in the last record of a part of the file. Orekit has loaded the pieces after them, since it is asked for the first of these dates before the others:
         // at exactly the start of the last piece that it has, it would take the one before
-        DateComponents start = new DateComponents(DateComponents.JULIAN_EPOCH, 2452753 + 32 * r.nextInt(20));
-        System.out.println("each day of the last record of a part of the file, from " + start);
-        failures += compare(data, new AbsoluteDate(new DateComponents(start, -200), tdb), new AbsoluteDate(new DateComponents(start, 31), tdb),
-            IntStream.range(0, 32).mapToObj(i -> new AbsoluteDate(new DateComponents(start, i), tdb)).toList());
+        // about five years apart, and far from the dates above, which Orekit still has
+        for (int k = -1; k < 5; k++) {
+            DateComponents start = new DateComponents(DateComponents.JULIAN_EPOCH, 2452753 + 32 * (57 * k + r.nextInt(5)));
+            System.out.println("each day of the last record of a part of the file, from " + start);
+            failures += compare(data, new AbsoluteDate(new DateComponents(start, -200), tdb), new AbsoluteDate(new DateComponents(start, 31), tdb),
+                IntStream.range(0, 32).mapToObj(i -> new AbsoluteDate(new DateComponents(start, i), tdb)).toList());
+        }
         System.out.println(failures == 0 ? "ALL BIT-IDENTICAL" : failures + " VALUES DIFFER");
         System.exit(failures == 0 ? 0 : 1);
     }

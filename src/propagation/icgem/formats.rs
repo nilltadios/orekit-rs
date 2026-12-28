@@ -1,5 +1,5 @@
 //! Gravity field files in the SHM format of GFZ, the GRGS format, and those of the EGM and SHA models.
-use super::{blank, complete, fits, index, number, wanted, words, GravityFile, Part, Spans, TideSystem, Varying};
+use super::{blank, complete, fits, has_room, index, number, wanted, words, GravityFile, Part, Spans, TideSystem, Varying};
 use crate::gnss::Lines;
 use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, JULIAN_YEAR};
@@ -18,6 +18,9 @@ pub enum GravityFormat {
     Sha,
 }
 
+/// Whether a coefficient has no value yet. A zero may be given again.
+fn is_free(cs: [f64; 2]) -> bool { cs[0].is_nan() || cs == [0.0; 2] }
+
 /// Coefficients (C, S) by `index` with NaN where there is none, and drifts per year since a date. They are normalized unless `plain`.
 struct Table { degree: usize, order: usize, plain: bool, values: Vec<[f64; 2]>, drifts: Vec<[f64; 2]>, reference: Option<Epoch>, tides: TideSystem }
 
@@ -30,10 +33,7 @@ impl Table {
     fn add(&mut self, n: usize, m: usize, cs: [f64; 2], drift: bool) -> Option<()> {
         if drift && self.drifts.is_empty() { self.drifts = vec![[f64::NAN; 2]; self.values.len()]; }
         let place = &mut (if drift { &mut self.drifts } else { &mut self.values })[index(n, m)];
-        // a zero may be given again
-        if !place[0].is_nan() && *place != [0.0; 2] { return None; }
-        *place = cs;
-        Some(())
+        is_free(*place).then(|| *place = cs)
     }
 
     fn finish(self, mu: f64, radius: f64, missing: bool) -> Outcome<GravityFile> {
@@ -98,6 +98,12 @@ impl Wanted {
         let degree = self.degree.min(found);
         fits(degree, self.order, self.bytes, self.missing).then(|| Table::new(degree, self.order))
     }
+
+    /// The same, also for a small table that the file cannot fill.
+    fn table_or_room(self, found: usize) -> Option<Table> {
+        let degree = self.degree.min(found);
+        has_room(degree, self.order, self.bytes, self.missing).then(|| Table::new(degree, self.order))
+    }
 }
 
 /// Number of characters as Java counts them.
@@ -127,7 +133,7 @@ fn shm<'a>(mut lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted, ho
                     let reference = table.as_ref().and_then(|t: &Table| t.reference);
                     let line = line.to_lowercase();
                     let tides = if line.contains("exclusive permanent tide") { TideSystem::TideFree } else { TideSystem::Unknown };
-                    table = Some(Table { plain: !line.contains("fully normalized"), tides, reference, ..wanted.table(tab.get(1)?.parse::<i32>().ok()?.try_into().ok()?)? });
+                    table = Some(Table { plain: !line.contains("fully normalized"), tides, reference, ..wanted.table_or_room(tab.get(1)?.parse::<i32>().ok()?.try_into().ok()?)? });
                 }
                 "GRCOF2" | "GRCOEF" | "GRDOTA" => {
                     let (table, drift) = (table.as_mut()?, name == "GRDOTA");
@@ -178,7 +184,9 @@ fn count(text: &str) -> Option<i32> { text.parse().ok().filter(|_| text.bytes().
 
 fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Outcome<GravityFile> {
     let (mut constants, mut reference, mut table, mut found) = ((f64::NAN, f64::NAN), None, None, false);
-    let (mut twice, mut short) = (false, false);
+    let mut twice = false;
+    // the degree of a file that is too short for its coefficients, and those that it has: a table for all of them could take all memory
+    let (mut short, mut few) = (None, std::collections::HashMap::new());
     for (n, line) in lines {
         let words = || words(line);
         let mut read = || -> Option<()> {
@@ -204,9 +212,9 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Ou
                     let ["MAXIMAL", "DEGREE", ":", found, ..] = words[..] else { return None };
                     // something must follow, if only a blank
                     if words.len() == 4 && !line.ends_with(blank) { return None; }
-                    let found = wanted.table(count(found)? as usize);
-                    short = found.is_none();
-                    table = found.map(|t| Table { reference, ..t });
+                    let found = count(found)? as usize;
+                    table = wanted.table(found).map(|t| Table { reference, ..t });
+                    if table.is_none() { short = Some(found.min(wanted.degree)); }
                 }
                 6 => (words().join(" ").trim_end_matches(" LIB") == "L M DOT CBAR SBAR SIGMA C SIGMA S" && ["SIGMA C", "SIGMA S"].iter().all(|s| line.contains(s))).then_some(())?,
                 _ => {
@@ -218,9 +226,12 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Ou
                     let rest = real(real(rest)?.1)?.1;
                     if !rest.is_empty() && !rest.starts_with(blank) || !rest.trim_matches(blank).bytes().all(|c| c.is_ascii_digit()) { return None; }
                     found = true;
-                    // the lines of a file that is too short are looked at nevertheless
-                    let Some(table): Option<&mut Table> = table.as_mut() else { return short.then_some(()) };
-                    if let Some((n, m)) = table.wanted(at(0, 3)?, at(3, 6)?) { twice = table.add(n, m, [c, s], dot == "DOT").is_none(); }
+                    let (degree, order) = match &table { Some(table) => (table.degree, table.order), None => (short?, wanted.order) };
+                    let Some((n, m)) = super::wanted(at(0, 3)?, at(3, 6)?, degree, order) else { return Some(()) };
+                    twice = match &mut table {
+                        Some(table) => table.add(n, m, [c, s], dot == "DOT").is_none(),
+                        None => few.insert((n, m, dot == "DOT"), [c, s]).is_some_and(|before| !is_free(before)),
+                    };
                 }
             }
             Some(())
@@ -228,7 +239,7 @@ fn grgs<'a>(lines: impl Iterator<Item = (usize, &'a str)>, wanted: Wanted) -> Ou
         read().ok_or_else(|| cannot_read(n, line))?;
         if twice { return Err(format!("the coefficient in line {n} is there twice")); }
     }
-    if short { return Err("the file is too short for its coefficients".into()); }
+    if short.is_some() { return Err("the file is too short for its coefficients".into()); }
     table.filter(|_| found).ok_or("there are no coefficients")?.finish(constants.0, constants.1, wanted.missing)
 }
 

@@ -183,6 +183,9 @@ fn fits(degree: usize, order: usize, bytes: usize, missing: bool) -> bool {
     degree <= LARGEST && (missing || index(order + 1, 0) + (degree - order) * (order + 1) <= bytes / 8 + 3)
 }
 
+/// The same, but small tables have room in any case: behind the header of a file that is too short may be a date that ends a search for files.
+fn has_room(degree: usize, order: usize, bytes: usize, missing: bool) -> bool { fits(degree, order, bytes.max(800_000), missing) }
+
 /// yyyymmdd (meaning noon) or yyyymmdd.hhmm, in terrestrial time.
 fn date(s: &str) -> Option<Epoch> {
     let ([year, month, day], time) = date_numbers(s)?;
@@ -216,7 +219,7 @@ impl GravityFile {
         for (i, line) in Lines(text).enumerate() {
             let tab = words(line.trim_matches(|c| c <= ' '));
             let Some(&key) = tab.first() else { continue };
-            let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, wanted, &|degree, order| fits(degree, order, text.len(), missing)) } else {
+            let ok = if in_header { file.header(&tab, &mut version, &mut sigmas, &mut in_header, wanted, &|degree, order| has_room(degree, order, text.len(), missing)) } else {
                 match key {
                     "gfc" | "gfct" | "dot" | "trnd" | "asin" | "acos" => { empty = false; file.coefficient(&tab, version, sigmas.unwrap_or(0), &mut rates) }
                     _ => Some(()),

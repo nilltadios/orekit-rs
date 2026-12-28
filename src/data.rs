@@ -189,19 +189,18 @@ impl Data {
         end
     }
 
-    /// Hands over all files of each place, with the number of the place, and says for each whether it could be read apart from what is in the files, and which archives end too early. `parse` says whether a file was used.
-    pub(crate) fn by_place(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, mut parse: impl FnMut(usize, &DataFile, &mut Reading) -> bool) -> (Vec<bool>, Vec<String>) {
+    /// Hands over all files of each place, with the number of the place, and says which archives end too early. `parse` says whether a file was used.
+    pub(crate) fn by_place(&self, wanted: impl Fn(&str) -> bool, how: &mut Reading, mut parse: impl FnMut(usize, &DataFile, &mut Reading) -> bool) -> Vec<String> {
         let mut dead = Vec::new();
-        let fine = self.places.iter().enumerate().map(|(i, place)| {
+        for (i, place) in self.places.iter().enumerate() {
             let mut noted = how.another();
             let read = |file: &DataFile| if parse(i, file, &mut noted) { Ok(()) } else { Err(Stop::Unfit) };
             let mut search = Search { wanted: &wanted, parse: read, keep: |_, ()| true, how: &mut *how, done: false, dead: Vec::new(), data: self };
-            let fine = search.place(place).is_ok();
+            _ = search.place(place);
             dead.append(&mut search.dead);
             how.append(noted);
-            fine
-        }).collect();
-        (fine, dead)
+        }
+        dead
     }
 
     /// A search by someone who has enough already. Like Orekit, it opens the places that are archives nevertheless, so that a damaged one is an error.
