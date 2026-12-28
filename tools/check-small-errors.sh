@@ -6064,5 +6064,8 @@ CASES="8000 602 MEAN"
 # harmonics that came into resonance after the matrices were read, and others that did not have terms then
 one 6889 PropagatorMatrices $n "terms.partials_for(mean.date, &here, now.as_deref())" "terms.partials_for(mean.date, &here, None)"
 one 6756 PropagatorMatrices src/dsst/osculating.rs "else { return (sum, false) };" "else { return (sum, true) };"
+CASES="10000 604 MEAN"
+# a shifted detector at a state with fewer numbers than rates
+one 9119 PropagatorEquations src/events/lookout.rs "self.detectors[k].measure.shifts() && !s.numbers_shift()" "false"
 unset CASES
 exit $missed
