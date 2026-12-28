@@ -49,7 +49,7 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     if !averaged.restart_from(from, x, short) { return Err(nothing()); }
     let terms = short.then(|| {
         let first = averaged.short_periods_of(&[(from, mean, mass)], |_| x);
-        let all = keep.then(|| Slots::new(first.clone(), end >= 0.0));
+        let all = (keep || watch.is_some()).then(|| Slots::new(first.clone(), end >= 0.0));
         let mut terms = Terms::new(first, from, end >= 0.0);
         terms.all = all;
         Rc::new(RefCell::new(terms))
