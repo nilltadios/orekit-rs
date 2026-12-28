@@ -66,7 +66,7 @@ impl BodyFrame {
     pub const GCRF: Self = Self { center: Center::Earth, axes: BodyAxes::Icrf };
 
     /// The barycenters only have axes aligned with ICRF, which stand for the others.
-    pub fn new(center: Center, axes: BodyAxes) -> Self {
+    pub const fn new(center: Center, axes: BodyAxes) -> Self {
         let same = matches!(center, Center::EarthMoon | Center::SolarSystem) && matches!(axes, BodyAxes::Equator | BodyAxes::Fixed);
         Self { center, axes: if same { BodyAxes::Icrf } else { axes } }
     }

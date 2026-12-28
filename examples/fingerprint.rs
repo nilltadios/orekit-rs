@@ -20,7 +20,6 @@ use orekit_rs::gnss::combination::Combination;
 use orekit_rs::gnss::observation::Observations;
 use orekit_rs::gnss::sinex::Sinex;
 use orekit_rs::gnss::{self, glonass, Messages};
-use orekit_rs::ground::Station;
 use orekit_rs::ionosphere::{Interpolation, Ionex, Klobuchar, NeQuick, Path as Signal, ToEarth, Version};
 use orekit_rs::lambert::Lambert;
 use orekit_rs::lof::{Axes, Lof};
@@ -224,7 +223,7 @@ fn main() {
     for (name, fleet, from) in [("passes, two-line elements", Fleet::Tle(&models), models[0].tle().epoch), ("passes, Keplerian orbits", Fleet::Kepler { orbits: &orbits[..40], mu: MU }, start)] {
         let mut h = Hash::new(name);
         let watch = |target| Watch { target, max_check: 600.0, threshold: 1e-6, max_calls: 100 };
-        let watches = [Target::Elevation(Station::new(&ellipsoid, 0.84, 0.2, 600.0), 0.09), Target::Elevation(Station::new(&ellipsoid, -1.36, 2.9, 10.0), 0.0),
+        let watches = [Target::Elevation(events::Site::new(&ellipsoid, 0.84, 0.2, 600.0), 0.09), Target::Elevation(events::Site::new(&ellipsoid, -1.36, 2.9, 10.0), 0.0),
             Target::Umbra(0.0), Target::Penumbra(0.0), Target::Node(Plane::Itrf), Target::Node(Plane::Gcrf)].map(watch);
         // the planets are only read around `start`
         let watches = if matches!(fleet, Fleet::Tle(_)) { &watches[..2] } else { &watches[..] };
@@ -466,7 +465,7 @@ fn main() {
         }
     }
     {
-        let station = |latitude, longitude| Station::new(&ellipsoid, latitude, longitude, 200.0);
+        let station = |latitude, longitude| events::Site::new(&ellipsoid, latitude, longitude, 200.0);
         let sun = Object::Body(Body::Sun);
         let square = Polygon::regular(Vector3::PLUS_K, Vector3::PLUS_I, 0.4, 4, true).unwrap();
         let measures = [Measure::Apside, Measure::Node(Frame::Itrf), Measure::Plane(Frame::Teme, Vector3::new(0.3, -0.5, 0.8)), Measure::Altitude(9e5), Measure::Latitude(0.4),
@@ -477,7 +476,7 @@ fn main() {
             Measure::Beta { sun, frame: Frame::Gcrf, limit: 0.3 }, Measure::Alignment { with: sun, angle: 0.5 },
             Measure::SeparationSeen { objects: [sun, Object::Body(Body::Moon)], angle: 1.0 }, Measure::Distance(Object::Other(0), 8e6), Measure::Approach(Object::Other(1)),
             Measure::DirectView(Object::Other(2), 1e5), Measure::InView { object: Object::Station(station(0.1, -1.0)), radius: 0.0, wholly: true, field: Field::Polygon { shape: square, margin: 0.0 } },
-            Measure::Seen { from: Some(station(0.9, 0.0)), field: Field::Circle { centre: Vector3::PLUS_K, half: 1.0, margin: 0.0 } },
+            Measure::Seen { from: Some(station(0.9, 0.0).station), field: Field::Circle { centre: Vector3::PLUS_K, half: 1.0, margin: 0.0 } },
             Measure::Slope { of: Box::new(Measure::Node(Frame::Gcrf)), increasing: true }, Measure::All(vec![Measure::Latitude(0.0), Measure::Not(Box::new(Measure::Altitude(8e5)))])];
         let detectors: Vec<Detector> = measures.into_iter().map(Detector::new).collect();
         let formula: Vec<Detector> = detectors.iter().cloned().chain([Measure::Angle(Turn { angle: Angle::Latitude, kind: Anomaly::True, value: 0.7, threshold: 1e-8, max_calls: 100 }),

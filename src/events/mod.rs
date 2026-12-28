@@ -20,6 +20,7 @@ mod scene;
 mod search;
 #[cfg(test)]
 mod tests;
+mod varied;
 mod watching;
 mod zone;
 pub use driven::{Driven, Limit};
@@ -34,8 +35,9 @@ pub use scene::{Angle, Fleet, Frame, Object, Provider, Scene};
 pub use search::{Failed, Found, Search};
 pub use watching::Watching;
 pub use zone::{Cap, Footprint, Zone};
+pub(crate) use varied::Path;
 
-use crate::ellipsoid::Ellipsoid;
+use crate::ellipsoid::{Ellipsoid, Geodetic};
 use crate::ground::Station;
 use crate::math::Vector3;
 use crate::orbits::Anomaly;
@@ -83,6 +85,31 @@ pub enum Response { Continue, Stop, StopIncreasing, StopDecreasing, Restart, Sto
 #[repr(i32)]
 pub enum Change { Decreasing, Increasing, Stopped }
 
+/// A station with its geodetic coordinates, from which Orekit finds it anew at dates with derivatives, with other last digits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Site { pub station: Station, pub point: Geodetic }
+
+impl Site {
+    pub fn new(earth: &Ellipsoid, latitude: f64, longitude: f64, altitude: f64) -> Self {
+        let point = Geodetic::normalized(latitude, longitude, altitude);
+        Self { station: Station::at(earth, &point), point }
+    }
+}
+
+impl Measure {
+    /// Whether it depends on the date alone, for Orekit.
+    pub(crate) fn of_dates(&self) -> bool {
+        match self {
+            Self::Date(_) | Self::Dates(_) | Self::Between(..) | Self::Night { .. } => true,
+            Self::Not(of) | Self::Slope { of, .. } => of.of_dates(),
+            Self::All(all) | Self::Any(all) => all.iter().all(Self::of_dates),
+            _ => false,
+        }
+    }
+}
+
+impl std::ops::Deref for Site { type Target = Station; fn deref(&self) -> &Station { &self.station } }
+
 /// A function of the date and state whose sign changes are events.
 ///
 /// Angles are in rad and distances in m. Latitudes, longitudes, altitudes and direct views refer to [`Scene::ellipsoid`].
@@ -110,13 +137,13 @@ pub enum Measure {
     /// Positive between two dates (`TimeIntervalDetector`).
     Between(Epoch, Epoch),
     /// Elevation above a minimum (`ElevationDetector`).
-    Elevation { station: Station, minimum: f64, air: Option<Refraction> },
+    Elevation { station: Site, minimum: f64, air: Option<Refraction> },
     /// Elevation above obstacles.
-    Masked { station: Station, mask: Mask, air: Option<Refraction> },
+    Masked { station: Site, mask: Mask, air: Option<Refraction> },
     /// Rate of the elevation (`ElevationExtremumDetector`).
-    Culmination(Station),
+    Culmination(Site),
     /// Positive while the Sun is lower than `dusk` (`GroundAtNightDetector`).
-    Night { station: Station, sun: Object, dusk: f64, air: Option<Refraction> },
+    Night { station: Site, sun: Object, dusk: f64, air: Option<Refraction> },
     /// Negative while a body of some radius is hidden, wholly (`umbra`) or at least partly, behind an ellipsoid that is
     /// fixed in the frame `by` (`EclipseDetector`).
     Eclipse { light: Object, radius: f64, by: Frame, body: Ellipsoid, umbra: bool, margin: f64 },

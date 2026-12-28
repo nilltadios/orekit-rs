@@ -9,9 +9,10 @@ use crate::events;
 use crate::forces::{Force, Place};
 use crate::frames::{between, Chain, Frame, FullTransform, Level, Spin, StaticTransform, Transform, Tree};
 use crate::ground::Station;
+use crate::math::gradient::Gradient;
 use crate::math::{Convention, Rotation, Vector3};
 use crate::propagation::Forces;
-use crate::time::Epoch;
+use crate::time::{Epoch, FieldEpoch};
 
 /// The frame of a motion, the inertial one in which attitude laws are given and the one that is fixed to the central body.
 #[derive(Clone, Copy)]
@@ -149,9 +150,13 @@ impl Seen<'_> {
     /// Position of a body in the frame of the motion.
     pub(crate) fn body(&self, body: impl Into<Center>, date: Epoch) -> Vector3 { self.position(body.into(), self.frame, date, Spin::IDENTITY, &[]) }
 
-    /// The same with its rate, for frames of bodies along the axes of ICRF.
-    pub(crate) fn body_varied(&self, body: Body, at: Moment) -> (Vector3, Vector3) {
-        match (self.world, self.frame) { (World::Bodies(ephemeris), Node::Body(frame)) => ephemeris.varied_in(body.into(), frame, at), _ => (Vector3::new(f64::NAN, f64::NAN, f64::NAN), Vector3::ZERO) }
+    /// The same with its rate, for frames of bodies.
+    pub(crate) fn body_varied(&self, body: Body, date: Epoch) -> (Vector3, Vector3) {
+        let nowhere = (Vector3::new(f64::NAN, f64::NAN, f64::NAN), Vector3::ZERO);
+        let (World::Bodies(ephemeris), Node::Body(frame)) = (self.world, self.frame) else { return nowhere };
+        if frame.is_still() { return ephemeris.varied_in(body.into(), frame, Moment::new(date)); }
+        let of = |part: fn(Gradient<1>) -> f64, p: [Gradient<1>; 3]| { let [x, y, z] = p.map(part); Vector3::new(x, y, z) };
+        ephemeris.field_position_in(body.into(), frame, &FieldEpoch { date, shift: Gradient::variable(0, 0.0) }).map_or(nowhere, |p| (of(|x| x.v, p.0), of(|x| x.d[0], p.0)))
     }
 
     /// A frame that a detector looks at, in a tree; none if it is not named by that.
@@ -281,6 +286,9 @@ impl Seen<'_> {
     pub(super) fn same(&self, law: &Attitude) -> bool {
         self.frame == self.laws && (!matches!(law, Attitude::Nadir(_) | Attitude::Centre(_)) || self.ground == Node::Earth && self.frame == self.gcrf())
     }
+
+    /// Whether there is no way to the frame of a law, since the ephemeris ends before a date.
+    pub(super) fn lost(&self, law: &Attitude, date: Epoch) -> bool { !self.same(law) && self.still(date).translation.x.is_nan() }
 
     /// To the frame of the laws. Orekit composes accelerations too, and rounds velocities in another way without them.
     fn whole(&self, date: Epoch) -> Transform { self.way::<FullTransform>(self.frame, self.laws, date, Spin::IDENTITY, &[]).into() }

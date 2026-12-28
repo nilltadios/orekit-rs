@@ -344,6 +344,31 @@ decides which is used next, as in Orekit; the fields that it gives belong to the
 `DataPlacesParity` and `DataSetParity` make random folders, archives and lists with good, damaged and strange files, put the same questions to Orekit and the port, and compare each answer, whether there is an error, and which files were read. `DataPlacesParity 1 17` or `DataSetParity 1 17` runs only case 17, shows both answers
 and keeps the files in `target/data-parity`. The last part of `DataSetParity` has sets with one kind of data and many damaged files and archives; `DataSetParity 1000 damaged` runs only that, `DataSetParity 1000 damaged bodies` (or `earth`, `gravity`, `weather`) only those of its sets. A few kinds of sets are made by hand (`byHand`), for what random ones hardly ever show. Not compared are: archives with other layers inside that are damaged by other bytes (what Java hands on depends on the sizes of its buffers), files for which Orekit never ends or takes all memory, ephemeris files that overlap but differ, dates in a gap between two of them or between the records left of one that is cut off and those of another (F439), ephemeris files whose damaged header asks for records of more than 10 MB, for which Orekit makes room, places that are too far away for any number (what is infinite before a rotation is no number after it), and what comes after a file with
 which a reader of Orekit breaks off (`NumberFormatException` and others that are not an `OrekitException`; also an index that is too large, if a header says that the data of a body are outside the records: such a file has nothing for that body here, but the others): there the port has an error or goes on. Whether there is a place of a body depends in Orekit on the dates that were asked for before (F438); if it has none, it is asked again without them, near the date, step by step from the start of the file, and for each of the bodies that the place needs after a date of its own, also after the exact starts of the pieces before it: only there does Orekit take one more piece alone. The port has a record if Orekit gives it after some dates (`Files::without_errors`): it reads fifty days on both sides of a date, and then goes on from the last piece that it has by one or two pieces, or from the first by one, which may not come to what is damaged.
+### Engines that detectors start and stop, with derivatives
+
+At such an event Orekit corrects the matrices as at the edge of a shadow (`SwitchEventHandler`; `Motion::crossed` and `corrected` in `src/propagation/partials/mod.rs`): the change of the acceleration and of the flow, and the derivatives of the detector's function by the state and by time.
+
+- `src/events/varied.rs` has these functions for `Gradient<7>`: position, velocity and time. `Measure::varies` says for which Orekit has one. All others are constants, as in Orekit, so that the rate is zero: then the propagation ends with `Failure::NoDerivatives`, where Orekit goes on with NaN (NEW-2 in `UPSTREAM-FINDINGS.md`).
+- The detector is the first of all edges and triggers whose value with derivatives is within 1e-11 of the plain one (`SAME`). If there is none, nothing is corrected (NEW-3), so the last digits of both ways matter: ITRF is one step below GCRF there (`OneStep`), while a `Tree` goes from frame to frame.
+- Filters around a detector have a second memory for these values (`Sieve`), which only sees the events.
+- Detectors of dates alone, among them the night at a place, are left out, as Orekit does not correct anything there; dates of burns are parameters of their own.
+- When an engine is on is kept by the dates of the changes, not by the order in which they are found (`Firing::change` in `src/propagation/maneuvers.rs`): the two can differ by a rounding error at one crossing (NEW-5).
+
+The speed before (`0e2ff436`) and after. Portable release builds on 4 cores in the cloud, 2026-12-27, runs in the order before, after, after, before, in ms per satellite-day:
+
+| Task | Before | After |
+| --- | --- | --- |
+| `PropagationBench`, 8x8, exact; `fast` | 12.74, 12.66; 0.51, 0.50 | 12.39, 12.60; 0.50, 0.52 |
+| 36x36, exact; `fast` | 13.68, 13.79; 1.65, 1.59 | 13.71, 13.66; 1.70, 1.78 |
+| 120x120, exact; `fast` | 25.24, 25.15; 11.70, 11.60 | 24.82, 25.16; 11.56, 11.91 |
+| `PartialsBench`, two-body, with matrices; without | 0.255, 0.248; 0.118, 0.137 | 0.238, 0.246; 0.110, 0.111 |
+| 36x36, exact, with matrices; without | 14.85, 15.39; 13.98, 14.76 | 15.85, 15.29; 14.20, 14.06 |
+| 36x36, `fast`, with matrices; without | 2.94, 2.72; 1.65, 1.66 | 2.96, 2.73; 1.81, 1.68 |
+| the same with Moon, Sun, relativity, light, drag and 3 parameters | 12.32, 12.50; 5.95, 5.89 | 12.22, 12.07; 6.05, 5.85 |
+| `ManeuverBench`, two-body; 36x36, exact | 0.078, 0.095; 14.36, 14.39 | 0.094, 0.091; 14.23, 14.28 |
+
+Runs of the same library are up to 20% apart, so there is no difference that can be measured.
+
 ## Damaged and unfinished files
 
 Orekit reads many damaged files without a message, but loses or makes up data. The port has one reader for each kind of file, which works in two ways (`src/reading.rs`):

@@ -196,6 +196,7 @@ the Sun and Jupiter it is 0.173 m/s of 10277 m/s. `CR3BPRotatingTransformProvide
 
 **F166. The static rotating frame of two bodies is upside down for dates with derivatives.** `CR3BPRotatingTransformProvider.getStaticTransform` for
 a `FieldAbsoluteDate` is turned by 180 degrees from the one for the same `AbsoluteDate`, for the Earth and the Moon as for the Sun and Jupiter.
+Matrices of a motion in this frame with sunlight are thus corrected at the edges of the shadow with the Sun on the wrong side; the port copies this.
 
 **F167. `LocalMagneticFieldFrame` is not aligned with the magnetic field.** Its x axis should be along the field. At 700 km altitude over (0, 0) it is
 89 degrees away from it, over (45 N, 0 E) 135 degrees and over (89 N, 0 E) 178 degrees. The north, east and down parts of the field given by
@@ -1809,6 +1810,25 @@ in each propagation anew, as new objects do, and keeps it, as Orekit does, while
 **F431. An impulse undoes what an event at the same date has changed, if the propagation goes back.** Additional data that nothing computes are kept in a `TimeSpanMap`. Every event that resets the state of an integrated propagator
 puts the data of its state there, also an impulse, which has not changed them. At a date where another event has just set a number from 1 to 2, the map gives the 1 that holds after that date, and that is then taken for
 the time before it. At the end the number is 2 after a propagation forwards, but 1 after one backwards. The port copies this.
+
+**NEW-2. Matrices are lost where some detectors start or stop an engine.** `SwitchEventHandler.computeUpdateMatrix` corrects matrices at such an event by the derivatives of the function of the detector. Detectors that have a function for plain
+numbers only, such as `LatitudeRangeCrossingDetector`, `LongitudeCrossingDetector`, `BetaAngleDetector` and `RelativeDistanceDetector`, and filters inside of a `BooleanDetector`, get one without derivatives from the default of
+`EventFunction.value(FieldSpacecraftState)`. Their rate is then zero, and the division by it makes all of the matrix and all derivatives by parameters NaN from there on, without an exception, while the orbit goes on. With an engine that burns between latitudes of
+0.5 and 1.5 rad, the derivative of x by x after 6000 s is NaN; with `LatitudeCrossingDetector`, which gives the same burns, it is -25.337887. Where nothing starts or stops, the matrices are good. A batch or an extended filter goes on
+with these numbers until something fails. The port refuses such a propagation with an error once it meets the event.
+
+**NEW-3. It depends on rounding errors whether matrices are corrected where a height starts or stops an engine.** `SwitchEventHandler.findSwitchDetector` knows a detector again if its functions with and without derivatives give values within 1e-11 of each
+other, whatever their unit. For heights and distances in metres the last digits alone differ by more, 1e-9 m at a height of 1000 km, and then the correction is left out without a word. With `AltitudeDetector` at 1000 km and starts that are 1 m from each other, the derivative of x after
+6000 s by x is by turns -25.8608 and -27.4921; by differences it is always -27.4921. The port copies this.
+
+**NEW-4. Without an orbit, matrices end in an exception at edges of shadows and starts of engines if there is a `NewtonianAttraction`.** `AbsolutePVCoordinates` with this force can be propagated, also with matrices. At the first event that corrects them, `SwitchEventHandler.computeUpdateMatrix`
+computes the accelerations on both sides with equations for Cartesian orbits, whatever the state is, and `NumericalTimeDerivativesEquations.addKeplerContribution` asks the state for its orbit: "orbit not defined, state rather contains an absolute position-velocity-acceleration". The port gives an error there too.
+
+**NEW-5. An engine can stay off after its start if two events of one crossing are found in the wrong order.** Run `tools/java.sh UpstreamFindings engineStaysOff`. With `ApsideDetectionAdaptableIntervalFactory`,
+the zero of the distance rate at a perigee can be found again after the restart of the integration, so that `IntervalEventTrigger` starts, stops and starts the engine there. In a random comparison (`ForceParity seed=11`, case 167,
+a satellite that reaches the perigee after 42 minutes, integrated with a tolerance of 10 m) the third event was dated 0.9 ps before the second one. The handler puts each change into the `TimeSpanMap` of firings by its date with `erasesLater` false, so the "off" of the
+second event holds after the third, and the engine does not burn for the 56 minutes up to the next apsis, although the last event started it. The reproduction gives the handler these three dates; a search over 216,000 simple orbits
+found no propagation of its own that ends so. The port does the same.
 
 ## Wasted work (seen in the source, not timed separately)
 

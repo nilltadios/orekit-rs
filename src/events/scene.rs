@@ -125,14 +125,14 @@ impl Frame {
 pub enum Object {
     Body(Body),
     /// A place on the ground.
-    Station(Station),
+    Station(super::Site),
     /// A satellite, by its number in [`Scene::others`].
     Other(usize),
 }
 
 /// A position that can be differentiated by date (ExtendedPositionProvider).
 #[derive(Clone, Copy, Debug)]
-pub enum Provider { Body(Body), Station(Station) }
+pub enum Provider { Body(Body), Station(super::Site) }
 
 impl Provider {
     /// The field version of OneAxisEllipsoid.transform multiplies by a reciprocal.
@@ -145,7 +145,7 @@ impl Provider {
         let r = (n + altitude) * cp;
         let ratio = 1.0 - earth.flattening;
         let offset = -Vector3::new(r * cl, r * sl, sp * (altitude + n * (ratio * ratio)));
-        Self::Station(Station { offset, rotation: Station::at(earth, &g).rotation })
+        Self::Station(super::Site { station: Station { offset, rotation: Station::at(earth, &g).rotation }, point: g })
     }
 }
 

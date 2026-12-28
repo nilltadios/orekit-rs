@@ -44,7 +44,7 @@ impl Shape {
     }
 
     /// The next one so that crossings are only left while enabled; `before` is the value just before the present date.
-    fn for_state(self, before: f64, enabled: bool) -> Self {
+    pub fn for_state(self, before: f64, enabled: bool) -> Self {
         use Shape::*;
         let up = before >= 0.0;
         match (enabled, self) {
@@ -59,6 +59,7 @@ impl Shape {
     }
 }
 
+/// How many changes Orekit remembers.
 const PLACES: usize = 100;
 
 /// Which shape was used from which date on. Like Orekit, it forgets all but the latest hundred.
@@ -69,10 +70,12 @@ pub(crate) struct History {
     /// The shape used last, if that was for a rough value. When the true value at the same date follows, it must have the same shape: Orekit
     /// asks only once, and after a restart it may answer differently the second time.
     guessed: Option<(Epoch, Shape)>,
+    /// Whether it is asked at an event as if the propagation went forward, though it goes backward, see [`Live::stand_still`].
+    reversed: bool,
 }
 
 impl History {
-    pub(crate) fn new(forward: bool) -> Self { Self { forward, latest: None, changes: [(None, Shape::Unset)].into(), guessed: None } }
+    pub(crate) fn new(forward: bool) -> Self { Self { forward, latest: None, changes: [(None, Shape::Unset)].into(), guessed: None, reversed: false } }
     pub(crate) fn current(&self) -> Shape { self.changes.back().map_or(Shape::Unset, |c| c.1) }
 
     fn apply(&mut self, date: Epoch, g: f64, rough: bool, next: impl FnOnce(Shape) -> Shape) -> f64 {
@@ -82,6 +85,7 @@ impl History {
     }
 
     pub(crate) fn shape(&mut self, date: Epoch, next: impl FnOnce(Shape) -> Shape) -> Shape {
+        if self.reversed { return self.shape_from_behind(date, next); }
         let before = |a: Epoch, b: Epoch| if self.forward { a < b } else { b < a };
         if self.latest.is_none_or(|t| before(t, date)) {
             let shape = next(self.current());
@@ -113,7 +117,7 @@ impl History {
     }
 
     /// The next date counts as new, whatever it is.
-    pub(crate) fn restart(&mut self) { self.latest = None; }
+    pub(crate) fn restart(&mut self) { (self.latest, self.reversed) = (None, false); }
 
     /// The same, perhaps in the other direction. Orekit then goes on at the other end of its list, where the places without a change have the date before all others.
     pub(crate) fn restart_towards(&mut self, forward: bool) {
@@ -124,6 +128,23 @@ impl History {
         self.changes.make_contiguous().reverse();
         self.changes.resize(PLACES, (Some(first), Shape::Unset));
         self.forward = forward;
+    }
+
+    /// The same at an event of a propagation backward for a filter that takes it for one forward. It then goes on from the oldest change that it remembers, or from none,
+    /// and forgets the present one instead of that.
+    fn shape_from_behind(&mut self, date: Epoch, next: impl FnOnce(Shape) -> Shape) -> Shape {
+        if self.latest.is_none() {
+            while self.changes.len() < PLACES { self.changes.push_front((None, Shape::Unset)); }
+            let shape = next(self.changes[0].1);
+            if shape != self.changes[0].1 {
+                self.changes.pop_back();
+                self.changes.push_front((Some(Epoch::PAST_INFINITY), shape));
+            }
+            self.latest = Some(date);
+            return shape;
+        }
+        let known = self.changes.iter().find(|c| c.0.is_some_and(|t| t <= date)).or(self.changes.back());
+        known.map_or(Shape::Unset, |c| c.1)
     }
 }
 
@@ -145,7 +166,7 @@ enum Memory {
 }
 
 /// A measure in use.
-pub(super) struct Live<'a> { measure: &'a Measure, forward: bool, memory: Memory, parts: Vec<Live<'a>> }
+pub(super) struct Live<'a> { pub measure: &'a Measure, forward: bool, memory: Memory, pub parts: Vec<Live<'a>> }
 
 impl<'a> Live<'a> {
     /// `start` is the satellite at the start of the propagation, which position angles need.
@@ -231,6 +252,12 @@ impl<'a> Live<'a> {
     pub fn restart(&mut self) {
         if let Memory::Enabled(history, before) = &mut self.memory { history.restart(); *before = f64::NAN; }
         for p in &mut self.parts { p.restart(); }
+    }
+
+    /// Before Orekit looks at an event with derivatives. It then has the detectors start as for a propagation from the event to its own date, which these filters take for one forward.
+    pub fn stand_still(&mut self) {
+        if let Memory::Enabled(history, before) = &mut self.memory { (history.latest, *before, history.reversed) = (None, f64::NAN, !history.forward); }
+        for p in &mut self.parts { p.stand_still(); }
     }
 
     /// The date and direction that the handler of the innermost filtered detector is told.

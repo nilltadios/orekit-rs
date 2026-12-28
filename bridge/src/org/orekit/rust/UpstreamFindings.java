@@ -5239,6 +5239,76 @@ public final class UpstreamFindings {
         }
     }
 
+    /** An engine that burns while the function of a detector is positive, along fixed axes, for a satellite that starts some metres from a place. */
+    private static NumericalPropagator switching(EventDetector detector, double away) {
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        Frame gcrf = FramesFactory.getGCRF();
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var orbit = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6 + away, 1e5, 2e5), new Vector3D(100, 5000, 6500)), gcrf, start, mu);
+        double[][] tolerance = ToleranceProvider.getDefaultToleranceProvider(1e-4).getTolerances(orbit, OrbitParamsType.CARTESIAN);
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 60, tolerance[0], tolerance[1]), new FrameAlignedProvider(gcrf));
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit).withMass(1000));
+        p.addForceModel(new NewtonianAttraction(mu));
+        p.addForceModel(new org.orekit.forces.maneuvers.Maneuver(null, new org.orekit.forces.maneuvers.trigger.IntervalEventTrigger<>(detector),
+            new org.orekit.forces.maneuvers.propulsion.BasicConstantThrustPropulsionModel(100, 300, Vector3D.PLUS_J, "burn")));
+        return p;
+    }
+
+    /** Matrices with engines that detectors start and stop, with the mass so that they are complete. */
+    static void matricesWithDetectors() {
+        AbsoluteDate end = AbsoluteDate.J2000_EPOCH.shiftedBy(6000);
+        var identity = MatrixUtils.createRealIdentityMatrix(7);
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        var stop = new org.orekit.propagation.events.handlers.StopOnEvent();
+        // the same burns
+        for (var detector : List.of(new LatitudeCrossingDetector(60, 1e-6, earth, 0.5).withHandler(stop), new LatitudeRangeCrossingDetector(60, 1e-6, earth, 0.5, 1.5).withHandler(stop))) {
+            var p = switching(detector, 0);
+            var harvester = p.setupMatricesComputation("stm", identity, null);
+            SpacecraftState last = p.propagate(end);
+            System.out.printf("NEW-2 engine started and stopped by %s, after 6000 s: mass %.3f kg, x %.3f m, derivative of x by x %.6f%n", detector.getClass().getSimpleName(), last.getMass(), last.getPosition().getX(),
+                harvester.getStateTransitionMatrix(last).getEntry(0, 0));
+        }
+        java.util.function.Supplier<EventDetector> height = () -> new AltitudeDetector(60, 1e-6, 1e6, earth).withHandler(stop);
+        for (int i = 0; i < 6; i++) {
+            var p = switching(height.get(), i);
+            var harvester = p.setupMatricesComputation("stm", identity, null);
+            double found = harvester.getStateTransitionMatrix(p.propagate(end)).getEntry(0, 0);
+            double difference = (switching(height.get(), i + 1).propagate(end).getPosition().getX() - switching(height.get(), i - 1).propagate(end).getPosition().getX()) / 2;
+            System.out.printf("NEW-3 engine started and stopped at 1000 km, start moved by %d m: derivative of x after 6000 s by x %.4f, by differences %.4f%n", i, found, difference);
+        }
+        // the same motion without an orbit
+        for (boolean matrices : new boolean[] {false, true}) {
+            var p = switching(new LatitudeCrossingDetector(60, 1e-6, earth, 0.5).withHandler(stop), 0);
+            SpacecraftState first = p.getInitialState();
+            p.setOrbitParamsType(null);
+            p.setIgnoreCentralAttraction(true);
+            p.setInitialState(new SpacecraftState(new org.orekit.utils.AbsolutePVCoordinates(first.getFrame(), first.getPVCoordinates())).withMass(first.getMass()));
+            if (matrices) p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(6), null);
+            String found;
+            try { found = "x " + p.propagate(end).getPosition().getX() + " m"; } catch (RuntimeException e) { found = e.toString(); }
+            System.out.println("NEW-4 absolute coordinates, NewtonianAttraction and an engine that a detector starts, " + (matrices ? "with" : "without") + " matrices: " + found);
+        }
+    }
+
+    /** The three events that a propagation found at one perigee, the last one 0.9 ps before the one before it, with an interval between checks that goes by the anomaly. */
+    static void engineStaysOff() {
+        for (boolean ordered : new boolean[] {true, false}) {
+            AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+            var settings = new org.orekit.propagation.events.EventDetectionSettings(org.orekit.propagation.events.intervals.ApsideDetectionAdaptableIntervalFactory.getPeriapsisDetectionAdaptableInterval(), 1e-6, 100);
+            var trigger = new org.orekit.forces.maneuvers.trigger.IntervalEventTrigger<>(new ApsideDetector(settings, new org.orekit.propagation.events.handlers.StopOnEvent()));
+            var orbit = new KeplerianOrbit(8e6, 0.1, 1, 0, 0, -1, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+            var state = new SpacecraftState(orbit);
+            trigger.init(state, start.shiftedBy(7000));
+            EventDetector detector = trigger.getEventDetectors().findFirst().orElseThrow();
+            AbsoluteDate found = start.shiftedBy(2534);
+            org.orekit.time.TimeOffset[] after = {new org.orekit.time.TimeOffset(0, 278963217000182304L), new org.orekit.time.TimeOffset(0, 278967641975668800L), new org.orekit.time.TimeOffset(0, ordered ? 278967641975668801L : 278967641974759296L)};
+            for (int k = 0; k < 3; k++) detector.getHandler().eventOccurred(state.shiftedBy(new AbsoluteDate(found, after[k]).durationFrom(start)).withAdditionalData(null), detector, k != 1);
+            System.out.printf("NEW-5 engine that starts, stops and starts at one perigee, the last event %s the second one: a second later it is %s%n", ordered ? "after" : "0.9 ps before",
+                trigger.isFiring(found.shiftedBy(1.3), new double[0]) ? "on" : "off");
+        }
+    }
+
     static void resonanceAfterEvent() {
         AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
         double mu = Constants.EIGEN5C_EARTH_MU;
@@ -6145,6 +6215,8 @@ public final class UpstreamFindings {
         fitsToStates();
         resonanceAfterEvent();
         pointsOfFirstOrbit();
+        matricesWithDetectors();
+        engineStaysOff();
         sharedSolarIndices();
         empiricalAccelerations();
         torqueFree();

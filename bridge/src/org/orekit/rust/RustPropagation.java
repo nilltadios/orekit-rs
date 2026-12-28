@@ -121,8 +121,8 @@ public final class RustPropagation {
         }
     }
 
-    /** Rust gives no derivatives that differ from Orekit's. */
-    static final String NO_DERIVATIVES = "Orekit's derivatives of these forces are not known here: they have shadows that turn with the Moon, or engines that events start";
+    /** Rust gives no derivatives where Orekit has none, or loses them on the way. */
+    static final String NO_DERIVATIVES = "Orekit has no derivatives of these forces: an engine is guided, or was started or stopped by a detector for which it has none";
 
     /** What runs the propagations. Its result is negative if it refuses the settings (-1), the manoeuvres (-2), the parameters (-3), the forces (-4) or their derivatives (-5). */
     interface Call { long run(MemorySegment settings, long n, MemorySegment jobs, long m, MemorySegment epochs, MemorySegment out, MemorySegment calls) throws Throwable; }

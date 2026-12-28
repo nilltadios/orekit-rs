@@ -13,7 +13,7 @@ use forces::Partials;
 
 use super::{integrate, Action, Event, Failure, Forces, Maneuvers, Motion, Occurrence, Outcome, Problem, Seen, Source, State, Steps, Sunlight, Variables, Work};
 use crate::bodies::{Body, Moment};
-use crate::events::{Limit, Watching};
+use crate::events::{Limit, Path, Watching};
 use crate::forces::{Force, Ground, More, Satellite};
 use crate::frames::dual::Timed;
 use crate::lof::Number;
@@ -135,13 +135,16 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
     fn show(&mut self, slope: impl FnOnce() -> [f64; N]) { self.motion.show(|| *orbit(&slope())) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
-    /// The derivatives change at the edges of shadows only. They go on as they were through an impulse, as in
+    fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { if !self.epoch && self.motion.has_watchers() { self.motion.slope = *orbit(&slope()); } }
+    /// The derivatives change at the edges of shadows, and where engines start or stop by the state. They go on as they were through an impulse, as in
     /// Orekit, though its direction may depend on the state.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
+        let crossing = if self.epoch { None } else { self.motion.crossed(event.event, event.t, orbit(y)) };
         let (mut t, state) = self.motion.restart(event, orbit(y));
         let mut y = *y;
         y[..7].copy_from_slice(&state);
-        if let Some((date, jump)) = if self.epoch { None } else { self.motion.shadow_ends(event.event, t, &state) } {
+        if let Some(crossing) = crossing {
+            let (date, jump) = self.motion.corrected(&crossing, t, &state);
             t = date;
             let old = y;
             let tail = if self.mass.is_some() { tail(N) } else { N };
@@ -160,9 +163,9 @@ impl<const N: usize, const P: usize> Problem<N> for Variation<'_, '_, P> {
 }
 
 impl Motion<'_, '_> {
-    /// The shadow that ends at an event and the accuracy of its dates: the first one of all forces whose function has the same value there,
-    /// as in Orekit. The function comes with its derivatives with respect to the position and to time.
-    fn crossed(&mut self, event: usize, t: f64, y: &State) -> Option<(f64, Gradient<4>)> {
+    /// The edge of a shadow, or the start or stop of an engine, that is met at an event: the first one of all forces whose function has the same value there, as in Orekit.
+    /// Must be asked before [`Problem::restart`], after which filters around detectors answer otherwise.
+    fn crossed(&mut self, event: usize, t: f64, y: &State) -> Option<Crossing> {
         let watching = self.watching.as_ref().map_or(0, |w| w.len());
         // the plane where a motion without a central body ends is none of them
         let plane = self.free.is_some_and(|f| f.stop.is_some()) as usize;
@@ -170,44 +173,66 @@ impl Motion<'_, '_> {
         let events = Problem::events(self);
         let all: Vec<usize> = (first..events.len().min(self.guided_from)).filter(|&i| match self.source(i - watching) {
             Source::Sunlight(_) => true,
-            Source::More(more, i, _) => matches!(more.forces[i], Force::Light(_) | Force::Solar(_)),
+            Source::More(more, i, k) => match &more.forces[i] { Force::Light(_) | Force::Solar(_) => true, Force::Engine(e) => e.follows_state(k), _ => false },
             _ => false,
         }).collect();
         if !all.contains(&event) { return None; }
+        for &i in &all { if let Source::More(_, i, k) = self.source(i - watching) && let Some(w) = &mut self.watchers[i] { w.stand(k); } }
         let g = self.switch(event, t, y);
         let date = self.start.shifted(t);
         // without an orbit, a satellite moves on with its velocity as it is
-        let (y, free) = (if self.free.is_some() { *y } else { self.variables.to_cartesian(y, self.forces.mu)? }, self.free.is_some());
-        let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-        let s = Satellite { date, p, v: if free { v } else { v.scale(coasting(p, v, self.forces.mu)) }, mass: y[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() };
+        let (at, free) = (if self.free.is_some() { *y } else { self.variables.to_cartesian(y, self.forces.mu)? }, self.free.is_some());
+        let (p, v) = (Vector3::new(at[0], at[1], at[2]), Vector3::new(at[3], at[4], at[5]));
+        let s = Satellite { date, p, v: if free { v } else { v.scale(coasting(p, v, self.forces.mu)) }, mass: at[6], attitude: Rotation::IDENTITY, seen: self.forces.seen.as_ref() };
         all.into_iter().find_map(|i| {
             let edge = match self.source(i - watching) {
                 // Orekit takes the position in its own frame for one that turns with the Earth, so that its value is another one (F233)
                 Source::Sunlight(_) if free => None,
                 Source::Sunlight(k) => self.forces.edge(k, &s, &mut self.work),
-                Source::More(more, i, k) => {
-                    let force = &more.forces[i];
-                    force.edge(k, &s, &Ground::plain(more.scene.earth, self.forces.spin_for(more, force.turns(), date, &mut self.work)))
-                }
+                Source::More(more, i, k) => match &more.forces[i] {
+                    Force::Engine(_) => return self.switched(i, k, date, y, g),
+                    force => force.edge(k, &s, &Ground::plain(more.scene.earth, self.forces.spin_for(more, force.turns(), date, &mut self.work))),
+                },
                 _ => None,
             }?;
-            ((edge.v - g).abs() < 1.0e-11).then_some((events[i].threshold, edge))
+            let [x, y, z, rate] = edge.d;
+            ((edge.v - g).abs() < SAME).then_some(Crossing { threshold: events[i].threshold, gradient: [x, y, z, 0.0, 0.0, 0.0], rate })
         })
     }
 
-    /// When a propagation goes on after the edge of a shadow, since Orekit goes on from the date, and [`Self::jump`] there; `None` if there is no such edge or it has no meaning.
-    fn shadow_ends(&mut self, event: usize, t: f64, state: &State) -> Option<(f64, ([f64; 4], [f64; 6]))> {
-        let (threshold, edge) = self.crossed(event, t, state)?;
-        let date = self.start.shifted(t);
-        Some((date.since(self.start), self.jump(threshold, edge, date, state).unwrap_or(([0.0; 4], [0.0; 6]))))
+    /// The same for detector `k` of the engine with number `i`, if its value with derivatives is `g`. Orekit has some detectors only for plain numbers. Then it divides by a rate of zero, and all
+    /// derivatives are no numbers from there on: these are refused.
+    fn switched(&mut self, i: usize, k: usize, date: Epoch, y: &State, g: f64) -> Option<Crossing> {
+        let (forward, slope) = (self.forward, self.slope);
+        let ((at, a), orbit) = (self.cartesian(y)?, if self.free.is_some() { None } else { Some(self.orbit(y, Some(&slope))) });
+        let place = match &orbit {
+            Some(orbit) => orbit.as_ref().and_then(|o| Some([o.position, o.velocity, o.acceleration()?])),
+            None => Some([Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]), Vector3::new(slope[3], slope[4], slope[5])]),
+        };
+        let paths = place.and_then(|place| Some([Path::known(orbit.as_ref().and_then(Option::as_ref), date, place)?, Path::varying(orbit.is_some().then_some(self.forces.mu), date, place, forward)?]));
+        let (Some([known, varying]), Some(w)) = (paths, &mut self.watchers[i]) else { self.left_range = true; return None };
+        // not a number is never the same
+        if !((w.varying(k, date, &at, a, &known).v - g).abs() < SAME) { return None; }
+        let (threshold, [x, y, z, u, v, w, time]) = (w.threshold(k), w.varying(k, date, &at, a, &varying).d);
+        let (gradient, rate) = ([x, y, z, u, v, w], if forward { time } else { -time });
+        if gradient.iter().any(|d| !(d * (1.0 / rate)).is_finite()) { (self.underivable, self.left_range) = (true, true); }
+        Some(Crossing { threshold, gradient, rate })
     }
 
-    /// What happens to the derivatives where a shadow ends, since a change of the start also changes when
-    /// that is: the change of the acceleration and of the flow of propellant, and how much sooner the edge comes for a change of the state (s/m).
+    /// When a propagation goes on after such an edge, since Orekit goes on from the date, and [`Self::jump`] there.
+    fn corrected(&mut self, crossing: &Crossing, t: f64, state: &State) -> (f64, ([f64; 4], [f64; 6])) {
+        // with a central attraction Orekit asks for an orbit, which such a motion does not have
+        if self.free.is_some_and(|f| f.central.is_some()) { (self.underivable, self.left_range) = (true, true); }
+        let date = self.start.shifted(t);
+        (date.since(self.start), self.jump(crossing, date, state).unwrap_or(([0.0; 4], [0.0; 6])))
+    }
+
+    /// What happens to the derivatives where a shadow ends or an engine starts or stops, since a change of the start also changes when
+    /// that is: the change of the acceleration and of the flow of propellant, and how much sooner the edge comes for a change of the state (s/m and s^2/m).
     ///
     /// Orekit takes the first over twice the accuracy of the date on both sides, so it is not zero though the force has no
     /// jump there.
-    fn jump(&mut self, threshold: f64, edge: Gradient<4>, date: Epoch, y: &State) -> Option<([f64; 4], [f64; 6])> {
+    fn jump(&mut self, &Crossing { threshold, gradient, rate }: &Crossing, date: Epoch, y: &State) -> Option<([f64; 4], [f64; 6])> {
         let (forces, free) = (self.forces, self.free);
         let y = if free.is_some() { *y } else { self.variables.to_cartesian(y, forces.mu)? };
         let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
@@ -220,10 +245,15 @@ impl Motion<'_, '_> {
             match free { None => forces.derivative_along(date, &y, &mut self.work, &mut ()), Some(f) => f.derivative_along(date, &y, &mut self.work, &mut ()) }
         });
         self.work.with_rate = false;
-        let [x, y, z, t] = edge.d;
-        Some((std::array::from_fn(|i| after[3 + i] - before[3 + i]), [x, y, z, 0.0, 0.0, 0.0].map(|d| d * (1.0 / t))))
+        Some((std::array::from_fn(|i| after[3 + i] - before[3 + i]), gradient.map(|d| d * (1.0 / rate))))
     }
 }
+
+/// How a function changes with the state and with time where its sign changes, which ends a shadow or a burn, and how exactly the date of that is known (s).
+struct Crossing { threshold: f64, gradient: [f64; 6], rate: f64 }
+
+/// How close to each other the plain value of a function and the one with derivatives must be for Orekit to take them for the same function.
+const SAME: f64 = 1.0e-11;
 
 /// Adds what [`Motion::jump`] does to `width` columns of derivatives, for the first `rows` rows after the position.
 fn add_jump((jump, gradient): &([f64; 4], [f64; 6]), rows: usize, old: &[f64], width: usize, out: &mut [f64]) {
@@ -447,7 +477,7 @@ fn run<const N: usize, const P: usize>(mut variation: Variation<P>, state: &Stat
         None => outside = true,
     });
     if outside { return Err(Failure::Singular); }
-    if variation.motion.lost() { return Err(Failure::Singular); }
+    if let Some(failure) = variation.motion.failure() { return Err(failure); }
     let Outcome { t, y, slope, calls, events, changes } = outcome?;
     if let Some(w) = &mut variation.motion.watching { w.end(t); }
     let y = in_variables(variables, mu, epoch, &y).ok_or(Failure::Singular)?;
@@ -489,7 +519,7 @@ impl<'a, const N: usize> Course<'a, N> {
             let slope = slope();
             output(i, start.shifted(seconds[i]), Snapshot { state: orbit(y), slope: orbit(&slope), tangent: Tangent(&y[7..]), tangent_slope: Tangent(&slope[7..]) });
         });
-        if variation.motion.lost() { return Err(Failure::Singular); }
+        if let Some(failure) = variation.motion.failure() { return Err(failure); }
         let Outcome { t, y, slope, .. } = outcome?;
         self.date = if t == span { end } else { start.shifted(t) };
         (self.y, self.slope) = (y, slope);

@@ -76,7 +76,7 @@ public final class BurnPartialsParity {
     private static void propagation(RustContext ctx, RustEphemeris planets, NormalizedSphericalHarmonicsProvider field, RustGravity gravity, OrbitParamsType set, PositionAngleType angle, int cases, long series) {
         long[] seeds = Seeds.random(700 + set.ordinal() + 10 * series).longs(cases).toArray();
         // values and differences of: states, matrices with and without the mass, parameters, dates of burns, last states without matrices
-        long[] bad = new long[6], all = new long[6], how = new long[10];
+        long[] bad = new long[6], all = new long[6], how = new long[11];
         IntStream.range(0, cases).parallel().filter(i -> one < 0 || i == one).forEach(i -> {
             SplittableRandom r = new SplittableRandom(seeds[i]);
             AbsoluteDate start = DATE.shiftedBy(r.nextDouble() * 1e6);
@@ -107,7 +107,7 @@ public final class BurnPartialsParity {
             for (int n = i % 4 == 3 ? 1 + r.nextInt(2) : r.nextInt(many ? 4 : 2); n > 0; n--) {
                 String kind = ForcePartialsParity.KNOWN.get(r.nextInt(ForcePartialsParity.KNOWN.size()));
                 if (!files && kind.startsWith("drag")) continue;
-                Both both = ForcePartialsParity.known(kind, r, around);
+                Both both = kind.endsWith("events") && r.nextBoolean() ? Met.draw(r, around).engine() : ForceParity.draw(kind, r, around);
                 if (r.nextInt(4) == 0) {
                     String name = "engine " + n;
                     AbsoluteDate[] s = ManeuverParity.span(ManeuverParity.PLACES[r.nextInt(ManeuverParity.PLACES.length)], r, start, length, null);
@@ -218,9 +218,14 @@ public final class BurnPartialsParity {
             }
             var settings = new RustPropagation.Settings(usual ? gravity : null, planets, usual ? EnumSet.of(RustEphemeris.Body.MOON, RustEphemeris.Body.SUN) : Set.of(), usual, files ? rustWeather : null, 4, field.getMu(),
                 RADIUS, FLATTENING, 0.001, 1000, false, 1).integrating(set, angle, false).with(List.of(More.of(RustManeuvers.Law.of(law), forces.stream().map(Both::rust).toList())));
+            boolean lost = Arrays.stream(want).anyMatch(row -> row != null && ForcePartialsParity.lost(row));
             final RustPartials.Later got;
             try { got = RustPartials.runFrom(ctx, settings, List.of(job), List.of(burns.stream().map(Engine::rust).toList()), dates, chosen.stream().map(names.ids::get).toList(),
-                new RustPartials.Start(mass, matrix == null ? null : new double[][] {matrix}, columns == null ? null : new double[][] {columns})); } catch (IllegalArgumentException e) { throw new IllegalStateException("case " + i + " " + kinds + " " + chosen + " " + law.getClass() + forces.stream().map(Both::name).toList(), e); }
+                new RustPartials.Start(mass, matrix == null ? null : new double[][] {matrix}, columns == null ? null : new double[][] {columns})); } catch (IllegalArgumentException e) {
+                // some fail in Orekit before it can lose anything: the comparison has no files for engines that look at the magnetic field
+                if (e.getMessage().equals(RustPropagation.NO_DERIVATIVES) && (lost || Double.isNaN(want[0][0]))) { synchronized (bad) { how[lost ? 10 : 0]++; } return; }
+                throw new IllegalStateException("case " + i + " " + kinds + " " + chosen + " " + law.getClass() + forces.stream().map(Both::name).toList(), e); }
+            if (lost) throw new IllegalStateException("case " + i + " " + kinds + ": Orekit loses the derivatives, and the port does not say so");
             long[] wrong = new long[6], count = new long[6];
             int wrongest = -1;
             long moved = 0;
@@ -263,8 +268,8 @@ public final class BurnPartialsParity {
         });
         String[] what = {"states", "matrices with the mass", "matrices without", "parameters", "dates and durations of burns", "last states of propagations without matrices"};
         for (int k = 0; k < 6; k++) report(String.format("%s in %s with %s angle, %d satellites", what[k], set, angle, cases), bad[k], all[k],
-            k > 0 ? "" : String.format(" (%d fail in Orekit, %d more for the turning of a law, %d for dates that it refuses together, %d with more than 16 parameters, %d with the change of the density by formulas, %d start from other derivatives, %d end where they start; %d of %d have derivatives by dates that are not zero)",
-                how[0], how[9], how[1], how[2], how[3], how[5], how[8], how[4], how[7]));
+            k > 0 ? "" : String.format(" (%d fail in Orekit, %d more for the turning of a law, %d for dates that it refuses together, %d refused since Orekit loses the derivatives, %d with more than 16 parameters, %d with the change of the density by formulas, %d start from other derivatives, %d end where they start; %d of %d have derivatives by dates that are not zero)",
+                how[0], how[9], how[1], how[10], how[2], how[3], how[5], how[8], how[4], how[7]));
     }
 
     public static void main(String[] args) throws Exception {

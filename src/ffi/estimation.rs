@@ -11,7 +11,7 @@ use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
 use crate::measurements::{Corrections, Kind, Link, OneWay, PARAMETERS};
-use crate::propagation::{Forces, Steps};
+use crate::propagation::{Failure, Forces, Steps};
 use crate::time::Epoch;
 use std::slice;
 
@@ -161,6 +161,9 @@ fn code(e: Unfit) -> i32 {
     match e { Unfit::Propagation(_) => -1, Unfit::Measurement(_) => -2, Unfit::Singular => -3, Unfit::TooManyIterations => -4, Unfit::NoMeasurements => -5, Unfit::Stuck => -6, Unfit::Negative => -7 }
 }
 
+/// The same for what follows the derivatives of an orbit: -8 if Orekit loses them on the way.
+fn code_with_derivatives(e: Unfit) -> i32 { if let Unfit::Propagation(Failure::NoDerivatives) = e { -8 } else { code(e) } }
+
 /// Writes numbers one after the other; those missing are not a number.
 fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
     let mut numbers = numbers.into_iter();
@@ -171,7 +174,7 @@ fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
 /// which they first appear, and numbers of the observations, `summary` gets the root mean square of the residuals, these p numbers, and the covariance by rows, which is
 /// not a number if the measurements do not determine everything; `estimates` gets six estimated values and six residuals for each observation.
 /// The residuals of outliers are not numbers. `method` is 0 for Gauss-Newton and 1 for Levenberg-Marquardt.
-/// Returns the number of iterations or an error, see `code`.
+/// Returns the number of iterations or an error, see `code_with_derivatives`.
 /// # Safety
 /// The pointers must point to as many items as are counted, `estimates` to one for each observation, and `summary` to
 /// 1 + p + (k + p)^2 numbers.
@@ -184,7 +187,7 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, count: usize, satellites: 
     let satellites = unsafe { slice::from_raw_parts(satellites, count) };
     let mut states = Vec::new();
     let result = unsafe { with_models(ctx, satellites, given, true, |sought, measurements| {
-        let f = match fit(sought, measurements, method, limits) { Ok(f) => f, Err(e) => return code(e) };
+        let f = match fit(sought, measurements, method, limits) { Ok(f) => f, Err(e) => return code_with_derivatives(e) };
         states.clone_from(&f.states);
         report(f, sought.iter().flat_map(|s| s.found).filter(|f| *f).count(), estimates, summary)
     }) };
@@ -269,7 +272,7 @@ fn spread(&[alpha, beta, kappa]: &[f64; 3], n: usize) -> Spread { if alpha == 0.
 /// A Kalman filter over the measurements in the order given: an extended one if the `spread` of its errors is null, otherwise an unscented one by Merwe with these alpha, beta and kappa, or by Julier
 /// if alpha is 0. With k coordinates to be found and p parameters and numbers of the observations as for `orekit_rs_fit`, `out` gets for each measurement position, velocity and mass of each satellite, these p
 /// numbers and the covariance by rows, in which the parameters of the forces are in the order of their names, and `estimates` six values as predicted and as corrected for each observation. Returns 0, or an error, see
-/// `code`; then what was not reached is not a number. If `smoothed` is not null and there is no error, it gets the k coordinates, these numbers and their covariance at the
+/// `code_with_derivatives`; then what was not reached is not a number. If `smoothed` is not null and there is no error, it gets the k coordinates, these numbers and their covariance at the
 /// start and at each measurement, by all measurements.
 /// # Safety
 /// The pointers must point to as many items as are counted, `out` to 7 n + p + (k + p)^2 numbers for each measurement and n satellites, `estimates` to one item for each observation, and `smoothed` to
@@ -296,7 +299,7 @@ pub unsafe extern "C" fn orekit_rs_filter(ctx: &Context, count: usize, satellite
                 Err(e) => {
                     out.for_each(|o| o.fill(f64::NAN));
                     estimates.for_each(|o| o.fill(f64::NAN));
-                    return code(e);
+                    return if spread.is_some() { code(e) } else { code_with_derivatives(e) };
                 }
             };
             let Some(out) = out.next() else { return 0 };

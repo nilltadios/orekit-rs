@@ -406,7 +406,6 @@ pub unsafe extern "C" fn orekit_rs_force_derivatives(ctx: &Context, set: &Settin
     let Some(parameters) = (unsafe { super::partials::read(count, parameters) }) else { return -3 };
     let Some(More { forces, scene, guidance, .. }) = all.first().map(|o| &o.more).filter(|m| !m.forces.is_empty()) else { return 0 };
     if guidance.is_some() { return -5; }
-    if !forces.iter().all(Force::differentiable) { return -5; }
     let size = 18 + 3 * count;
     let (epochs, states, out) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(states, n), slice::from_raw_parts_mut(out, n * forces.len() * size)) };
     let mut seasons = Seasons::default();

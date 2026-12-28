@@ -51,7 +51,7 @@ pub struct Free<'a> {
     pulls: Vec<Pull>,
     others: Forces<'a>,
     /// Gravitational coefficient of an attraction by the origin, if there is one.
-    central: Option<f64>,
+    pub(super) central: Option<f64>,
     pub stop: Option<Plane>,
     /// Tides of any body, in a frame that is fixed to it. They come after the pulls.
     pub tides: Option<(Tides<'a>, BodyFrame)>,
@@ -106,8 +106,6 @@ impl<'a> Free<'a> {
             && forces().all(|f| match f {
                 // Orekit asks for an orbit
                 Force::Empirical(_) => f.law().is_none(),
-                // the edge of the shadow needs the motion of the Sun, which is not known here along axes that turn
-                Force::Light(l) if l.shadow.is_round() => frame.is_still(),
                 _ => f.law().is_none_or(known),
             })
     }
@@ -126,10 +124,11 @@ impl<'a> Free<'a> {
         Some((*shape, earth))
     }
 
-    /// Whether axes that follow the orbit have no direction at a state, for example in a motion straight away from the centre.
+    /// Whether there is no attitude at a state: axes that follow the orbit have no direction, for example in a motion straight away from the centre, and
+    /// there is no way to the frame of a law at a date for which the ephemeris has no data.
     fn unturned(&self, date: Epoch, p: Vector3, v: Vector3) -> bool {
-        let (Some(seen), Some(law @ Attitude::Local(..))) = (self.others.seen, self.law()) else { return false };
-        seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan()
+        let (Some(seen), Some(law)) = (self.others.seen, self.law()) else { return false };
+        match law { Attitude::Local(..) => seen.rotation(law, date, p, v, || Rotation::IDENTITY).q0.is_nan(), _ => seen.lost(law, date) }
     }
 
     /// Whether Orekit cannot differentiate the attitude of the satellite at a position, which it does for all forces but those that go by the position

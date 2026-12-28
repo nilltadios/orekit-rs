@@ -930,7 +930,7 @@ m=src/propagation/partials/mod.rs
 try Partials $m "(0..6).fold(extra[i], |sum, k| sum + factor[i][k] * c[k])" "extra[i] + (0..6).fold(0.0, |sum, k| sum + factor[i][k] * c[k])"
 try Partials $m "if self.epoch { None } else {" "if false { None } else {"
 try Partials $m "if epoch || variables ==" "if variables =="
-try ForcePartials $m "((edge.v - g).abs() < 1.0e-11).then_some" "true.then_some"
+try ForcePartials $m "((edge.v - g).abs() < SAME).then_some" "true.then_some"
 m=src/propagation/partials/forces.rs
 try Partials $m "d[0] * v.x + d[1] * v.y + d[2] * v.z" "d[2] * v.z + d[1] * v.y + d[0] * v.x"
 try Partials $m "linear_combination([gm, -gm], [sat.0[i].d[k], earth.0[i].d[k]])" "gm * (sat.0[i].d[k] - earth.0[i].d[k])"
@@ -958,7 +958,7 @@ try ForcePartials $m "p.dot(j) * 3.0 / r2" "p.dot(j) * (3.0 / r2.v)"
 try ForcePartials $m "vector.normalize().rotate_back(q).scale(norm / x.mass())" "vector.rotate_back(q).scale(Gradient::constant(1.0 / x.at.mass))"
 try ForcePartials $m "if norm.v == 0.0 {" "if false {"
 try ForcePartials $m "Triple::from(turning).cross(x.v)" "Triple::from(turning).cross(x.at.v.into())"
-try ForcePartials $m "| Measure::Night { .. }" ""
+try ForcePartials src/events/mod.rs "| Self::Night { .. } => true" "=> true"
 try ForceEstimation $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen > 8"
 try ForceEstimation $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen + x.with_mass as usize > 7"
 try ForcePartials $m "6 + chosen + x.with_mass as usize > 8" "6 + chosen + x.with_mass as usize > 9"
@@ -1123,7 +1123,7 @@ try EopFiles $m "(entry.dx, entry.dy, entry.dd_psi, entry.dd_epsilon) = (0.0, 0.
 m=src/propagation/icgem/formats.rs
 try GravityFile $m 'drift.map(|d| d * (1.0 / JULIAN_YEAR))' 'drift.map(|d| d / JULIAN_YEAR)'
 try GravityFile $m "hour: 12, minute: 0" "hour: 0, minute: 0"
-try GravityFile $m "*place != [0.0; 2]" "true"
+try GravityFile $m "cs[0].is_nan() || cs == [0.0; 2]" "cs[0].is_nan()"
 try GravityFile $m "before.len() < 2 &&" ""
 m=src/gnss/writer.rs
 try RinexWriter $m "if value.is_sign_negative() && before == 0.0" "if value < 0.0 && before == 0.0"
@@ -1518,8 +1518,8 @@ done
 try FreeMotion $m "more: more[i].first().map(|o| &o.more), ..shared[i]" "relativity: false, more: more[i].first().map(|o| &o.more), ..shared[i]"
 try FreeMotion $m "shared[i].forces(&jobs[i]" "shared[0].forces(&jobs[i]"
 try FreeMotion $m "shared[i].forces(&jobs[i]" "shared[i].forces(&jobs[0]"
-try FreeMotion $m "max: set.max_step, absolute: job.absolute" "max: set.max_step, absolute: jobs[0].absolute"
-try FreeMotion $m "max: set.max_step, absolute: job.absolute" "max: set.max_step * 0.1, absolute: job.absolute"
+try FreeMotion $m "motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute" "motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: jobs[0].absolute"
+try FreeMotion $m "motion, steps: Steps { min: set.min_step, max: set.max_step, absolute: job.absolute" "motion, steps: Steps { min: set.min_step, max: set.max_step * 0.1, absolute: job.absolute"
 try FreeMotion $m "fixed_dates: &dates, wanted: &wanted" "fixed_dates: &[], wanted: &wanted"
 try FreeMotion $m "fixed: &fixed, fixed_dates: &dates" "fixed: &[], fixed_dates: &dates"
 try FreeMotion $m "wanted: &wanted, length: units[0]" "wanted: &[], length: units[0]"
@@ -1529,7 +1529,7 @@ try FreeMotion $m "if Target::Centre(shape).state" "if false && Target::Centre(s
 try FreeMotion $m "FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some()" "FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some() || true"
 unset CASES
 m=src/forces/partials/light.rs
-try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" "if seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }"
+try FreePartials $m "if !seen.within(own) { return None; }" "if seen.within(own) { return None; }"
 try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""
 try FreePartials $m "if around_sun(x.at, sun) {" "if false {"
 try FreePartials src/forces/light.rs "if T::VARIES { return Transform::IDENTITY; }" ""
@@ -8777,5 +8777,74 @@ unset JAVA_OPTS
 CASES="60 DERIVATIVES"
 m=src/propagation/partials/whole.rs
 try FrameFit $m " && !(fits && in_any_frame(forces, parameters))" ""
+
+unset CASES
+# engines that detectors start and stop: what these measure with derivatives, and the matrices there
+CASES="200 engines"
+m=src/events/varied.rs
+try ForcePartials $m "let time = if forward { time } else { -time };" ""
+try ForcePartials $m "acceleration: Triple::fixed(a) }" "acceleration: Triple::fixed(a.scale(0.999)) }"
+try ForcePartials $m "Ok(cirf?.then(&tirf?.then(&itrf?)))" "Ok(cirf?.then(&tirf?).then(&itrf?))"
+try ForcePartials $m "a.v < b.v || a.v.is_nan() && !(b.v < a.v)" "a.v > b.v"
+try ForcePartials $m "if b.v < a.v || a.v.is_nan() { a }" "if b.v > a.v { a }"
+try ForcePartials $m "Some(path.position()?.dot(path.motion()?[1]))" "Some(path.position()?.dot(path.motion()?[1]) * 2.0)"
+try ForcePartials $m "Some(least(date.since_epoch(*start), -date.since_epoch(*end)))" "Some(constant(least(date.since_epoch(*start), -date.since_epoch(*end)).v))"
+try ForcePartials $m "path.seen_in(&world.fields(), [from, to])?.0[2])" "path.seen_in(&world.fields(), [from, from])?.0[2])"
+try ForcePartials $m ".dot_fixed(normal.normalize())" ".dot_fixed(*normal)"
+try ForcePartials $m "point.latitude - *limit" "constant(point.latitude.v) - *limit"
+try ForcePartials $m "point.altitude - *limit" "constant(point.altitude.v) - *limit"
+try ForcePartials $m "scene.ellipsoid.field_geodetic(p).latitude.d }" "p.delta().d }"
+try ForcePartials $m "{ p.alpha().d }" "{ constant(p.alpha().d.v) }"
+try ForcePartials $m "Some(through(elevation, air) - *minimum)" "Some(through(elevation, air) * 1.0001 - *minimum)"
+try ForcePartials $m "elevation + a.at(elevation.v)" "elevation * (1.0 + a.at(elevation.v) / elevation.v)"
+try ForcePartials $m "- mask.elevation(sight.azimuth.v)" "- mask.elevation(-sight.azimuth.v)"
+try ForcePartials $m "first(p, v)).ok()?.delta().d)" "first(p, v)).ok()?.alpha().d)"
+try ForcePartials $m "Some(-through(elevation, air) + *dusk)" "Some(through(elevation, air) - *dusk)"
+try ForcePartials $m "separation - hidden + size" "separation - hidden + size.v"
+try ForcePartials $m "separation - hidden - size" "separation - hidden - size.v"
+try ForcePartials $m "Some((first(p, v) - observer).angle_to(beacon - observer)?.d)" "Some((first(p, v) - observer).angle_to(beacon)?.d)"
+# filters around detectors have their own memory for these
+try ForcePartials $m "if let Sieve::Enabled(_, asked) = sieve { *asked = false; }" ""
+try ForcePartials $m "Self::Opposite => -g," "Self::Opposite => constant((-g).v),"
+try ForcePartials $m "Self::Positive => most(constant(f64::MIN_POSITIVE), most(-g, g))," "Self::Positive => constant((most(constant(f64::MIN_POSITIVE), most(-g, g))).v),"
+try ForcePartials $m "Self::Negative => least(constant(-f64::MIN_POSITIVE), least(-g, g))," "Self::Negative => constant((least(constant(-f64::MIN_POSITIVE), least(-g, g))).v),"
+try ForcePartials $m "let enabled = self.parts[1].value(s) > 0.0;" "let enabled = self.parts[1].value(s) < 0.0;"
+try ForcePartials $m "Measure::Not(_) => -self.parts[0].unfiltered(s, path)" "Measure::Not(_) => self.parts[0].unfiltered(s, path)"
+m=src/propagation/partials/mod.rs
+try ForcePartials $m "const SAME: f64 = 1.0e-11;" "const SAME: f64 = 1.0e-16;"
+try ForcePartials $m "([x, y, z, u, v, w], if forward" "([x, y, z, 0.0 * u, 0.0 * v, 0.0 * w], if forward"
+try ForcePartials $m "if forward { time } else { -time })" "time)"
+try ForcePartials $m "is_finite()) { (self.underivable, self.left_range) = (true, true); }" "is_finite()) { }"
+m=src/forces/engine.rs
+try ForcePartials $m "!self.detectors[k].measure.of_dates()" "true"
+# those are refused in orbit determination and by their own number
+CASES=200
+m=src/ffi/estimation.rs
+try ForceEstimation $m "if let Unfit::Propagation(Failure::NoDerivatives) = e { -8 } else { code(e) }" "code(e)"
+# the shadow of a Moon that is no ball
+CASES=
+m=src/forces/partials/light.rs
+try ForcePartials $m "let date = FieldEpoch { date: s.date, shift: Gradient::variable(3, 0.0) };" "let date = FieldEpoch { date: s.date, shift: Gradient::constant(0.0) };"
+try ForcePartials $m "turned.position(FieldTriple(Triple::moving(s.p, AXES, s.v).0))" "FieldTriple(Triple::moving(s.p, AXES, s.v).0)"
+# the same without a central body, and shadows of balls and cylinders along axes that turn
+CASES="1600 0 behind-the-Moon"
+try FreePartials $m "Place::Moon => TURNING_MOON, Place::Earth" "Place::Moon => return None, Place::Earth"
+CASES="1600 0 sunlight-with-a-cone,sunlight-with-a-cylinder"
+m=src/propagation/free/seen.rs
+try FreePartials $m "of(|x| x.d[0], p.0)" "of(|x| 0.0 * x.d[0], p.0)"
+m=src/forces/partials/light.rs
+try FreePartials $m "Some(Gradient { v: self.round_edge(k, p, Triple::from(seen.body(Body::Sun, s.date)))?.v, ..edge })" "{ let _ = seen; Some(edge) }"
+# a central attraction without an orbit, where Orekit has no derivatives at such edges
+CASES="1600 0 engine-by-events,engine-between-events"
+m=src/propagation/partials/mod.rs
+try FreePartials $m "if self.free.is_some_and(|f| f.central.is_some()) { (self.underivable, self.left_range) = (true, true); }" ""
+# this shows only in few cases
+CASES="333 engines"
+try ForcePartials $m "{ w.stand(k); }" "{ let _ = (w, k); }"
+# events of one crossing that are found in the wrong order, and a fit that ends where the ephemeris has no data
+CASES="200 seed=11"
+try Force src/propagation/maneuvers.rs "Some(c) if c.0 == date => c.1 = on, _ => self.changes.insert(i, (date, on))" "Some(c) if c.0 == date => c.1 = on, _ => { let _ = i; self.changes.push((date, on)) }"
+CASES="1600 0 shooting seed=12"
+try FreePartials src/propagation/free.rs "_ => seen.lost(law, date) }" "_ => false }"
 
 exit $missed

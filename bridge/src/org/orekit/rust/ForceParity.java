@@ -28,6 +28,8 @@ import org.orekit.models.earth.atmosphere.data.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.sampling.OrekitStepInterpolator;
 import org.orekit.propagation.*;
+import org.hipparchus.ode.events.Action;
+import org.orekit.propagation.analytical.KeplerianPropagator;
 import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.handlers.StopOnEvent;
 import org.orekit.rust.RustEvents.Detector;
@@ -212,9 +214,9 @@ public final class ForceParity {
                 var java = settings == null ? new SolarRadiationPressure(dRef, pRef, sun, body, craft.java) : new SolarRadiationPressure(dRef, pRef, sun, body, craft.java, settings);
                 List<Hiding> all = new ArrayList<>(List.of(Hiding.earth(radius, FLATTENING)));
                 if (kind.endsWith("ellipsoid")) {
-                    double size = uniform(r, 1.7e6, 1e7);
-                    java.addOccultingBody(new OneAxisEllipsoid(size, 0.0012, moon.getBodyOrientedFrame()));
-                    all.add(Hiding.moon(size, 0.0012));
+                    double size = smallMoon ? uniform(r, 3e5, 1.7374e6) : uniform(r, 1.7e6, 1e7), flattening = smallMoon ? uniform(r, 0, 0.3) : 0.0012;
+                    java.addOccultingBody(new OneAxisEllipsoid(size, flattening, moon.getBodyOrientedFrame()));
+                    all.add(Hiding.moon(size, flattening));
                 } else for (int n = r.nextInt(3); n > 0; n--) {
                     boolean near = r.nextInt(4) > 0;
                     // a satellite of the Moon would mostly fall into a larger one
@@ -289,10 +291,7 @@ public final class ForceParity {
                 yield new Both(own == null ? Force.parametric(u, inertial, first.rust, later) : Force.parametric(u, RustManeuvers.Law.of(own, w.laws), first.rust, later), java);
             }
             case "engine by events", "engine between events", "engine by dates", "engine with a profile" -> {
-                Triggered t = trigger(kind, r, w);
-                Pushing p = kind.endsWith("profile") ? profile(r, w) : thrust(r);
-                AttitudeProvider own = r.nextInt(3) == 0 ? null : w.law.apply(r);
-                yield new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own, w.laws)), new Maneuver(own, t.java, p.java));
+                yield engine(trigger(kind, r, w), kind.endsWith("profile"), r, w);
             }
             default -> throw new IllegalArgumentException(kind);
         };
@@ -336,9 +335,55 @@ public final class ForceParity {
 
     record Pushing(Thrust rust, PropulsionModel java) { }
 
+    static Both engine(Triggered t, boolean profile, SplittableRandom r, Around w) {
+        Pushing p = profile ? profile(r, w) : thrust(r);
+        AttitudeProvider own = r.nextInt(3) == 0 ? null : w.law.apply(r);
+        return new Both(t.name, Force.engine(t.rust, p.rust, own == null ? null : RustManeuvers.Law.of(own, w.laws)), new Maneuver(own, t.java, p.java));
+    }
+
+    /** Detectors that leave out some events of others. */
+    private static final List<String> FILTERS = List.of("one direction", "enabled", EventParity.ENABLED_TURN);
+
+    /** An engine that a detector starts or stops, and about when the satellite meets that detector. */
+    record Met(Both engine, AbsoluteDate at) {
+        /** The propagation is long enough to meet something. */
+        static Met draw(SplittableRandom r, Around w) {
+            // often filtered: Orekit asks filters with derivatives at the events alone
+            boolean filtered = r.nextInt(3) == 0;
+            while (true) {
+                var d = filtered ? detector(r, w, FILTERS::contains) : detector(r, w);
+                List<AbsoluteDate> dates = new ArrayList<>();
+                var p = new KeplerianPropagator(w.orbit);
+                p.addEventDetector(d.both().java().apply((s, detector, up) -> { dates.add(s.getDate()); return Action.CONTINUE; }));
+                try { p.propagate(w.start.shiftedBy(w.length)); } catch (OrekitException | org.orekit.errors.OrekitIllegalArgumentException | MathRuntimeException e) { continue; }
+                if (dates.isEmpty()) continue;
+                AbsoluteDate at = dates.get(r.nextInt(dates.size()));
+                return new Met(ForceParity.engine(switched(d, at, r, w), r.nextInt(4) == 0, r, w), at);
+            }
+        }
+
+        /** Often with a start and a stop that are close to each other. */
+        private static Triggered switched(EventParity.Asked d, AbsoluteDate at, SplittableRandom r, Around w) {
+            double near = moment(r);
+            AbsoluteDate before = at.shiftedBy(-near), after = at.shiftedBy(near);
+            return switch (r.nextInt(6)) {
+                case 0 -> new Triggered("from " + d.kind() + " until soon after it", Trigger.between(d.rust(), on(after)), new StartStopEventsTrigger<>(java(d), new DateDetector(after)));
+                case 1 -> new Triggered("from soon before " + d.kind() + " to it", Trigger.between(on(before), d.rust()), new StartStopEventsTrigger<>(new DateDetector(before), java(d)));
+                case 2 -> new Triggered("from " + d.kind() + " to the same", Trigger.between(d.rust(), d.rust()), new StartStopEventsTrigger<>(java(d), java(d)));
+                case 3 -> { var b = detector(r, w); yield new Triggered("from " + d.kind() + " to " + b.kind(), Trigger.between(d.rust(), b.rust()), new StartStopEventsTrigger<>(java(d), java(b))); }
+                default -> new Triggered("while " + d.kind(), Trigger.during(d.rust()), new IntervalEventTrigger<>(java(d)));
+            };
+        }
+    }
+
+    /** From a millisecond to half a minute. */
+    static double moment(SplittableRandom r) { return FastMath.pow(10, uniform(r, -3, 1.5)); }
+
     /** Any detector that numerical propagation and engines allow. */
-    static EventParity.Asked detector(SplittableRandom r, Around w) {
-        List<String> kinds = EventParity.KINDS.keySet().stream().filter(k -> !k.equals("position angle") && !k.equals("later or earlier")).toList();
+    static EventParity.Asked detector(SplittableRandom r, Around w) { return detector(r, w, k -> !k.equals("position angle") && !k.equals("later or earlier")); }
+
+    private static EventParity.Asked detector(SplittableRandom r, Around w, java.util.function.Predicate<String> wanted) {
+        List<String> kinds = EventParity.KINDS.keySet().stream().filter(wanted).toList();
         var s = new EventParity.Satellite(EventParity.Motion.NUMERICAL, null, new KeplerianOrbit(w.orbit), w.in, w.among);
         kinds = kinds.stream().filter(k -> EventParity.allowed(s, k)).toList();
         while (true) try { return EventParity.asked(r, s, List.of(), w.start, w.start.shiftedBy(w.length), kinds.get(r.nextInt(kinds.size()))); }

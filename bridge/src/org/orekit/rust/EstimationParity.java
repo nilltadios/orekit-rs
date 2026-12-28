@@ -543,7 +543,8 @@ public final class EstimationParity {
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
             }
             return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
-        } catch (OrekitException | MathRuntimeException e) {
+        } catch (OrekitException | MathRuntimeException | NullPointerException e) {
+            rethrowUnlessLimb(e);
             if (lost(e)) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
             return new Smoothed(out, null);
         }

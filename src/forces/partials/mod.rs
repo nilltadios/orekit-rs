@@ -4,10 +4,9 @@ mod craft;
 mod light;
 
 use super::drag::{DRAG_COEFFICIENT, DRAG_FACTOR};
-use super::{Craft, Direction, Empirical, Engine, Force, Ground, Light, Place, Satellite, Shadow, Size, Surface, Thrust};
+use super::{Craft, Direction, Empirical, Engine, Force, Ground, Satellite, Size, Surface, Thrust};
 use crate::atmosphere::msis::Seasons;
 use crate::bodies::Body;
-use crate::events::Measure;
 use crate::frames::dual::Timed;
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Real, Triple};
@@ -139,30 +138,10 @@ impl Force<'_> {
     }
 }
 
-/// Whether a measure depends on the date alone.
-fn of_dates(measure: &Measure) -> bool {
-    match measure {
-        Measure::Date(_) | Measure::Dates(_) | Measure::Between(..) | Measure::Night { .. } => true,
-        Measure::Not(of) | Measure::Slope { of, .. } => of_dates(of),
-        Measure::All(all) | Measure::Any(all) => all.iter().all(of_dates),
-        _ => false,
-    }
-}
-
 impl Force<'_> {
     /// How far a satellite is from the edge that gives event `k`, if that ends the pressure of light somewhere.
     pub(crate) fn edge(&self, k: usize, s: &Satellite, ground: &Ground) -> Option<Gradient<4>> {
         match self { Self::Light(l) => l.edge(k, s, &ground.spin), Self::Solar(e) => Some(e.edge(k, s)), _ => None }
-    }
-
-    /// Whether Orekit's derivatives of this force are known here. Not where its shadows turn with the Moon, nor for engines started by something
-    /// else than dates.
-    pub(crate) fn differentiable(&self) -> bool {
-        match self {
-            Self::Light(Light { shadow: Shadow::Limbs(all), .. }) => all.iter().all(|h| h.place != Place::Moon),
-            Self::Engine(e) => e.detectors.iter().all(|d| of_dates(&d.measure)),
-            _ => true,
-        }
     }
 
     /// The parameters that the force keeps in a table; all others are single numbers of it.

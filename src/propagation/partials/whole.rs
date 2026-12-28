@@ -125,8 +125,6 @@ impl Plan {
 }
 
 struct Whole<'a, 'w, 'p, const P: usize> { motion: Motion<'a, 'w>, partials: Partials<'p, P>, d: usize, first: usize, last: usize, edges: Vec<Edge>,
-    /// Slope of the state at an event, as interpolated.
-    slope: State,
     /// Whether what is wanted at the date of an event comes from before it, as for measurements in orbit determination.
     shown: Vec<bool>, overdue: bool }
 
@@ -156,13 +154,15 @@ impl<const N: usize, const P: usize> Problem<N> for Whole<'_, '_, '_, P> {
     fn max_check(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.max_check(event, t, orbit(y)) }
     fn sign(&mut self, event: usize, t: f64, y: &[f64; N]) -> Option<f64> { self.motion.sign(event, t, orbit(y)) }
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action { self.motion.respond(event, orbit(y), action) }
-    fn meets(&mut self, rates: impl FnOnce() -> [f64; N]) { if !self.edges.is_empty() { self.slope = *orbit(&rates()); } }
+    fn meets(&mut self, rates: impl FnOnce() -> [f64; N]) { if !self.edges.is_empty() || self.motion.has_watchers() { self.motion.slope = *orbit(&rates()); } }
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) {
+        let crossing = self.motion.crossed(event.event, event.t, orbit(y));
         let (mut t, state) = self.motion.restart(event, orbit(y));
         self.meet(event, y);
         let mut y = *y;
         y[..7].copy_from_slice(&state);
-        if let Some((date, jump)) = self.motion.shadow_ends(event.event, t, &state) {
+        if let Some(crossing) = crossing {
+            let (date, jump) = self.motion.corrected(&crossing, t, &state);
             t = date;
             let (old, d) = (y, self.d);
             // Orekit leaves the derivatives by the flow of propellant as they were
@@ -203,7 +203,8 @@ impl<const P: usize> Whole<'_, '_, '_, P> {
         let Some(k) = self.edges.iter().position(|e| e.burner == burner && e.starts == event.increasing) else { return };
         let starts = self.edges[k].starts;
         let motion = &mut self.motion;
-        let Some((a, flow)) = burner.nearby(motion.forces, motion.variables, date, orbit(y), &self.slope, starts, &mut motion.work) else { motion.left_range = true; return };
+        let slope = motion.slope;
+        let Some((a, flow)) = burner.nearby(motion.forces, motion.variables, date, orbit(y), &slope, starts, &mut motion.work) else { motion.left_range = true; return };
         let sign = if forward == starts { -1.0 } else { 1.0 };
         let flow = sign * flow;
         let mut effect = [0.0, 0.0, 0.0, sign * a.x, sign * a.y, sign * a.z, flow];
@@ -368,11 +369,11 @@ impl Plan {
         let mut partials = Partials::<P>::new(&self.followed, false);
         partials.with_mass = self.d == 7;
         let first = 7 + self.d * self.d;
-        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), slope: [f64::NAN; 7], shown: self.shown.clone(), overdue: self.overdue };
+        let mut whole = Whole { motion, partials, d: self.d, first, last: first + self.d * self.parts().count(), edges: std::mem::take(&mut self.edges), shown: self.shown.clone(), overdue: self.overdue };
         let mut seen = Vec::new();
         let outcome = integrate(&mut whole, &start, span, &widened::<N>(steps), wanted, |i, y, slope| seen.push((i, y[..self.size].to_vec(), slope()[..self.size].to_vec())));
         self.edges = whole.edges;
-        if whole.motion.lost() { return Err(Failure::Singular); }
+        if let Some(failure) = whole.motion.failure() { return Err(failure); }
         let Outcome { t, y, slope, calls, events, changes } = outcome?;
         let changes = changes.iter().map(|(e, y)| (*e, *orbit(y))).collect();
         Ok(Leg { t, y: y[..self.size].to_vec(), slope: slope[..self.size].to_vec(), calls, events, changes, seen })
