@@ -6082,6 +6082,10 @@ one 613 PropagatorEquations $e "let Some((met, response)) = response else { self
 CASES="12000 5012 NUMERICAL"
 one 1031 PropagatorEquations src/attitude/guidance.rs "if self.date.0.is_nan() { return None; }" ""
 one 3906 PropagatorEquations $e "Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false" "_ => false"
+CASES="12000 5021 NUMERICAL"
+one 3297 PropagatorEquations $e "None if self.left_range && !self.work.inside => Failure::Singular," ""
+one 2472 PropagatorEquations src/attitude/law.rs "![s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite()))" "s.position.x.is_nan() || s.velocity.x.is_nan()"
+one 3687 PropagatorEquations src/propagation/sunlight.rs " && !satellite.norm().value().is_nan()" ""
 # nothing is evaluated after a detector has failed
 CASES="15000 601 NUMERICAL"
 one 6046 PropagatorEquations src/propagation/observed.rs "if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) {" "if self.failed.is_some() {"
