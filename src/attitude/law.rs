@@ -90,10 +90,9 @@ impl Law {
                 Some(celestial(s, body, *sky, *pointing, *phasing)).filter(|m| !m.rotation.q0.is_nan() || span([body.position - s.position, *sky]))?
             }
             Self::Aligned { ellipsoid, axes, directions } => {
-                let sun = sun_for(directions, around)?;
-                let satellite = around.satellite()?;
+                let (sun, s, earth) = (sun_for(directions, around)?, around.satellite()?, around.earth());
                 // two directions along one line give no attitude
-                Some(aligned(satellite, sun, ellipsoid, around.earth(), *axes, *directions)).filter(|m| !m.rotation.q0.is_nan() || satellite.velocity.x.is_nan())?
+                Some(aligned(s, sun, ellipsoid, earth, *axes, *directions)).filter(|m| !m.rotation.q0.is_nan() || both(directions, s, sun, ellipsoid, earth.rotation).is_some_and(span))?
             }
             Self::Table(table, axes) => {
                 let offset = table.at(date)?;
@@ -120,9 +119,8 @@ impl Law {
                 target.pointing(s.position, s.velocity, q)?
             }
             Self::Aligned { ellipsoid, axes, directions } => {
-                let (sun, s, q) = (sun_for(directions, around)?.position, around.satellite()?, around.earth().rotation);
-                let [Some(a), Some(b)] = directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)) else { return None };
-                let seen = [a, b];
+                let (sun, s, earth) = (sun_for(directions, around)?, around.satellite()?, around.earth());
+                let seen = both(directions, s, sun, ellipsoid, earth.rotation)?;
                 Some(Rotation::aligning(seen, *axes)).filter(|q| !q.q0.is_nan() || span(seen))?
             }
             Self::Joined(laws) => return joined(laws, date)?.rotation(date, around),
@@ -141,6 +139,12 @@ fn turning(axes: Lof, s: State) -> Option<Motion> {
 }
 
 fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }
+
+/// Both directions, unless one has no length.
+fn both(directions: &[Direction; 2], s: State, sun: State, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Option<[Vector3; 2]> {
+    let [a, b] = directions.map(|d| d.now(s.position, s.velocity, sun.position, ellipsoid, to_earth));
+    Some([a?, b?])
+}
 
 fn sun_for(directions: &[Direction; 2], around: &mut dyn Around) -> Option<State> {
     if directions.contains(&Direction::Sun) { around.body(Body::Sun) } else { Some(State::fixed(Vector3::ZERO)) }
