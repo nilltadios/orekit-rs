@@ -13,6 +13,7 @@ pub(crate) use guidance::{Guide, World};
 pub use law::{Law, Yaw};
 pub(crate) use law::Around;
 pub use moving::{aligned, celestial, compensated, facing, seen, sight_shifts, spinning, steered, Direction, State, Target};
+use moving::span;
 pub use sequence::{Failed, Sequence, Switch, Timeline};
 pub use table::Table;
 

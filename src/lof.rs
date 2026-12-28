@@ -51,10 +51,12 @@ impl Lof {
         Rotation::new(q0, q1, q2, q3)
     }
 
-    /// Whether these axes exist: not if the motion is straight up or down, nor [`Axes::Eqw`] for a satellite that stays exactly above the equator. Orekit fails there.
+    /// Whether these axes exist: not if the motion is straight up or down, or so fast that the square of a product is infinite, nor [`Axes::Eqw`] for a satellite that stays exactly above the equator. Orekit fails there.
     pub fn is_defined(self, p: Vector3, v: Vector3) -> bool {
         let (a, b) = directions(self.axes, p.into(), v.into(), p.x == 0.0 && p.y == 0.0);
-        a.cross(b).0.iter().map(|x| x * x).sum::<f64>() != 0.0
+        let across = a.cross(b).0;
+        let square = across.iter().map(|x| x * x).sum::<f64>();
+        square != 0.0 && (square != f64::INFINITY || across.iter().any(|x| x.is_infinite()))
     }
 
     /// Quaternion of [`Lof::rotation`], for numbers of any kind.

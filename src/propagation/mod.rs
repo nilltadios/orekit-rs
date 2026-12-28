@@ -304,6 +304,9 @@ impl<'a, 'w> Motion<'a, 'w> {
     fn ends(&mut self, fault: Fault) { self.left_range = true; if self.fault != Some(Fault::Force) { self.fault = Some(fault); } }
 }
 
+/// Speeds from about here on have products that are infinite, and then a law that no force asks can fail at numbers too.
+const IMMENSE: f64 = 1e60;
+
 impl Motion<'_, '_> {
     /// The state as an orbit, whose elements change at these rates, or else as if only the central body acted.
     fn orbit(&self, y: &State, slope: Option<&State>) -> Option<Orbit> {
@@ -325,7 +328,7 @@ impl Motion<'_, '_> {
     }
     /// Whether there is no orbit with these elements, which some of them can tell even if others are no numbers.
     fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), [0.0; 6], self.forces.mu).is_none() }
-    /// Whether the law fails at a state that is no number. Without one, Kepler's equation has no answer for it.
+    /// Whether the law fails at a state that is no number, or an immense one. Without one, Kepler's equation has no answer for it.
     fn fails_nowhere(&mut self, date: Epoch, y: &State) -> bool {
         if self.guide.is_some() { !self.turns_nowhere(date, y) } else { self.unasked.map_or(self.variables.solved(), |fails| fails(date, std::array::from_fn(|i| y[i]))) }
     }
@@ -383,18 +386,22 @@ impl Motion<'_, '_> {
                 self.ends(if found { Fault::Force } else { Fault::State });
                 return [f64::NAN; 7];
             }
-        } else if none && (self.refused(y) || self.fails_nowhere(date, y)) { self.ends(Fault::State); return [f64::NAN; 7]; }
+        } else if y.iter().any(|y| !(y.abs() < IMMENSE)) && (self.refused(y) || self.fails_nowhere(date, y)) { self.ends(Fault::State); return [f64::NAN; 7]; }
         let trial = t != 0.0 && !std::mem::replace(&mut self.tried, t != 0.0);
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
-        if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(trial, none, y)); }
+        if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(date, trial, none, y)); }
         // from the start handlers still hear, and the first trial finds no state then
         self.left_range |= t != 0.0 && rates.iter().any(|r| r.is_nan()) && match self.fault { Some(Fault::State) => true, Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false };
         rates
     }
 
     /// What it means that there are no rates for a state.
-    fn fault_at(&mut self, trial: bool, none: bool, y: &State) -> Fault {
-        if self.work.inside || self.work.failed { return Fault::Force; }
+    fn fault_at(&mut self, date: Epoch, trial: bool, none: bool, y: &State) -> Fault {
+        if self.work.inside || self.work.failed {
+            // a law that no force asked comes before the forces
+            let turned = self.guide.is_some() || self.unasked.is_none_or(|fails| !fails(date, std::array::from_fn(|i| y[i])));
+            return if turned { Fault::Force } else { Fault::State };
+        }
         if !none && self.orbit(y, None).is_none() { return Fault::State; }
         // the next state is no number, and after the first trial, where the integrator ends, its date neither
         if trial && self.fails_nowhere(self.start.shifted(f64::NAN), &[f64::NAN; 7]) { Fault::State } else { Fault::Neither }

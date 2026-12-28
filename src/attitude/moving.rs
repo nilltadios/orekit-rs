@@ -112,7 +112,10 @@ impl Target {
             Self::Centre(e) => central(e, to_earth.apply(p)),
             Self::Nadir(e) => e.below(to_earth.apply(p)),
         });
-        ((target - p).norm() != 0.0).then(|| super::pointing(target, p, v))
+        if (target - p).norm() == 0.0 { return None; }
+        let sight = (target - p).normalize();
+        let side = sight.cross(v);
+        Some(super::pointing(target, p, v)).filter(|q| !q.q0.is_nan() || side.norm() != 0.0 && span([sight, side.normalize()]))
     }
 
     /// Where the target of a satellite is, in the inertial frame. `earth` leads to the Earth-fixed frame.
@@ -223,6 +226,12 @@ pub fn celestial(satellite: State, body: State, sky: Vector3, pointing: Vector3,
 pub fn spinning(base: Motion, axis: Vector3, rate: f64, elapsed: f64) -> Motion {
     let turn = Rotation::from_axis_angle(axis, rate * elapsed, Convention::FrameTransform);
     Motion::uniform(turn, axis.scale(rate / axis.norm())).after(base)
+}
+
+/// Whether axes can follow two directions that are numbers. Orekit fails for some along one line, and also for some so long that the square of their product is infinite.
+pub(super) fn span([a, b]: [Vector3; 2]) -> bool {
+    let across = a.cross(b);
+    across.norm() != 0.0 && across.normalize().cross(a).norm() != 0.0
 }
 
 /// What an axis of the satellite can point at.

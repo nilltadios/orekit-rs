@@ -1,6 +1,6 @@
 //! Attitude laws by what they look at: the satellite, the Earth and other bodies.
 use super::table::Table;
-use super::{aligned, celestial, compensated, facing, spinning, steered, Attitude, Direction, Motion, State, Target, TorqueFree};
+use super::{aligned, celestial, compensated, facing, span, spinning, steered, Attitude, Direction, Motion, State, Target, TorqueFree};
 use crate::bodies::Body;
 use crate::ellipsoid::Ellipsoid;
 use crate::frames::Spin;
@@ -85,7 +85,10 @@ impl Law {
                     Yaw::Steered(phasing) => steered(facing(s, target)?, s, around.body(Body::Sun)?, *phasing)?,
                 }
             }
-            Self::Celestial { body, sky, pointing, phasing } => celestial(around.satellite()?, around.body(*body)?, *sky, *pointing, *phasing),
+            Self::Celestial { body, sky, pointing, phasing } => {
+                let (s, body) = (around.satellite()?, around.body(*body)?);
+                Some(celestial(s, body, *sky, *pointing, *phasing)).filter(|m| !m.rotation.q0.is_nan() || span([body.position - s.position, *sky]))?
+            }
             Self::Aligned { ellipsoid, axes, directions } => {
                 let sun = sun_for(directions, around)?;
                 let satellite = around.satellite()?;
@@ -118,7 +121,8 @@ impl Law {
             }
             Self::Aligned { ellipsoid, axes, directions } => {
                 let (sun, s, q) = (sun_for(directions, around)?.position, around.satellite()?, around.earth().rotation);
-                Rotation::aligning(directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)), *axes)
+                let seen = directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q));
+                Some(Rotation::aligning(seen, *axes)).filter(|q| !q.q0.is_nan() || span(seen))?
             }
             Self::Joined(laws) => return joined(laws, date)?.rotation(date, around),
             _ => self.motion(date, around)?.rotation,

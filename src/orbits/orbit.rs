@@ -119,7 +119,7 @@ impl Orbit {
     pub fn new(variables: Variables, values: [f64; 6], mu: f64) -> Option<Self> {
         if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, Vector3::ZERO, mu); }
         // the anomaly of a hyperbola, which Orekit cannot always find
-        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] <= 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
+        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] <= 0.0 && values[1] > 1.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
         Self::with_rates(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu)
     }
     /// The same even where there is none, for a law that may not look at it.
@@ -196,7 +196,7 @@ impl Orbit {
         match self.variables {
             Variables::Circular(Anomaly::Mean) | Variables::Equinoctial(Anomaly::Mean) => with_elements!(self.variables, self.values, k => !k.angle(Anomaly::Eccentric).is_nan(), true),
             // nor does it for the anomaly of a hyperbola that is no number
-            Variables::Keplerian(Anomaly::Mean) if self.values[0] <= 0.0 && self.position.x.is_nan() => !Keplerian::new(self.values, Anomaly::Mean).angle(Anomaly::True).is_nan(),
+            Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() => !Keplerian::new(self.values, Anomaly::Mean).angle(Anomaly::True).is_nan(),
             _ => true,
         }
     }
