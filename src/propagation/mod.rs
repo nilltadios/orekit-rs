@@ -391,7 +391,7 @@ impl Motion<'_, '_> {
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
         if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(date, trial, none, y)); }
         // from the start handlers still hear, and the first trial finds no state then
-        self.left_range |= t != 0.0 && self.fault == Some(Fault::State) && rates.iter().any(|r| r.is_nan());
+        self.left_range |= t != 0.0 && rates.iter().any(|r| r.is_nan()) && match self.fault { Some(Fault::State) => true, Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false };
         rates
     }
 

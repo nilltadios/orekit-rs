@@ -6079,6 +6079,15 @@ one 4601 PropagatorEquations $e "&& (self.refused(y) || self.fails_nowhere(date,
 one 5929 PropagatorEquations src/orbits/orbit.rs "Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() =>" "Variables::Keplerian(Anomaly::Mean) if self.position.x.is_nan() =>"
 # no state for the answer to an event
 one 613 PropagatorEquations $e "let Some((met, response)) = response else { self.ends(Fault::Force); return" "let Some((met, response)) = response else { self.left_range = true; return"
+CASES="12000 5012 NUMERICAL"
+one 1031 PropagatorEquations src/attitude/guidance.rs "if self.date.0.is_nan() { return None; }" ""
+one 3906 PropagatorEquations $e "Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false" "_ => false"
+# nothing is evaluated after a detector has failed
+CASES="15000 601 NUMERICAL"
+one 6046 PropagatorEquations src/propagation/observed.rs "if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) {" "if self.failed.is_some() {"
+# a new state long before the latest steps
+CASES="6000 5007 MEAN"
+one 3417 PropagatorEquations src/dsst/osculating.rs "if let (true, Some(all)) = (self.kept," "if let (true, Some(all)) = (false,"
 CASES="8000 602 MEAN"
 # harmonics that came into resonance after the matrices were read, and others that did not have terms then
 one 6889 PropagatorMatrices $n "terms.partials_for(mean.date, &here, now.as_deref())" "terms.partials_for(mean.date, &here, None)"
