@@ -13,7 +13,7 @@ pub const MOST: usize = 30;
 struct Transformer { update: Vec<Vec<f64>>, c1: Vec<f64> }
 
 impl Transformer {
-    /// For methods that remember `n` steps. As in Hipparchus the equations have whole numbers of 32 bits, which overflow for ten steps and more (NEW-16 in docs/UPSTREAM-FINDINGS.md).
+    /// For methods that remember `n` steps. As in Hipparchus the equations have whole numbers of 32 bits, which overflow for ten steps and more (F458 in docs/UPSTREAM-FINDINGS.md).
     fn new(n: usize) -> Option<Self> {
         let rows = n as i32 - 1;
         let p = |i: i32| (1..=rows).map(move |j| Whole::from((-i).wrapping_pow(j as u32).wrapping_mul(j + 1)));

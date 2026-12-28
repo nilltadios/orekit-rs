@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F456
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F461
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -1801,11 +1801,13 @@ propagator without derivatives does the same. In the port the central body no lo
 
 **F429. `FieldDSSTPropagator` with osculating elements cannot go backward from a date at which an event detector is zero.** It stops with an `OrekitException` "sample for interpolation is empty". The integrator then asks the detector half its accuracy after the start, that is before the date of the first state. For a single state, `createSlot` with derivatives makes the short-period terms valid only from its date on (F219), and those of the first step do not exist yet. `DSSTPropagator` makes them valid for all time and goes on. With J2 and a `FieldDateDetector` of the date of the start, a day backward fails and a day forward works. The port copies it.
 
-**F430. Drag and light in DSST keep the number of points of their quadrature from the first orbit that they saw.** `AbstractGaussianContribution` looks for the smallest number of points that is good enough when it computes
+**F430. Averaged forces remember the first orbit for which they were used.** `DSSTThirdBody` decides once how many terms count. `AbstractGaussianContribution` looks for the smallest number of points that is good enough when it computes
 mean rates for the first time (`isDirty`), and uses it as long as the object lives, also when a propagator gets another initial state or when the same object is given to another propagator. The result of a propagation thus
 depends on what was propagated before. With an object that was used for a round orbit first, an orbit with a perigee radius of 6,900 km is after 10 days with sunlight 16 m (eccentricity 0.1), 12 m (0.4) and 497 m (0.7) from where a new
-object has it; with drag it is about 1 mm or less. The port looks for the number of points
-in each propagation anew, as new objects do, and keeps it, as Orekit does, while one filter runs and through all trials of one fit to states, where the builder gives the same objects to every propagator.
+object has it; with drag it is about 1 mm or less. An orbit with an eccentricity of 0.7 under the
+Moon is 515 m away if the force was used for a nearly circular one before. The propagators of one `DSSTPropagatorBuilder` have the forces in common, so the same numbers give another orbit after another one was tried. The port looks for the number of points
+in each propagation of `dsst` anew, as new objects do, and keeps it, as Orekit does, while one filter runs and through all trials of one fit to states, where the builder gives the same objects to every propagator. A propagator of the interface keeps what was decided from one propagation to the next, but two
+propagators have nothing in common, also those of one builder.
 
 **F431. An impulse undoes what an event at the same date has changed, if the propagation goes back.** Additional data that nothing computes are kept in a `TimeSpanMap`. Every event that resets the state of an integrated propagator
 puts the data of its state there, also an impulse, which has not changed them. At a date where another event has just set a number from 1 to 2, the map gives the 1 that holds after that date, and that is then taken for
@@ -1845,28 +1847,23 @@ A numerical propagation gets there by itself: if the first derivatives are not n
 is already known from another date, `Galileo` computes the yaw from this angle, and the attitude is NaN without an exception. For 1000 dates with the satellite exactly at noon and the Sun 0.5 degrees above the plane of the orbit, 253 attitudes are NaN if the
 provider was asked for the date a minute before, and none if not. A turn without dates also stays in the set of turns of all types with turns and changes which one is found later, together with F111.
 
-**NEW-15. Engines burn on for ever with the integrators of Adams.** These start anew after each event that changes the motion, with a small integration by another method that calls `init` of all forces. `AbstractManeuverTriggers.init` then forgets
+**F457. Engines burn on for ever with the integrators of Adams.** These start anew after each event that changes the motion, with a small integration by another method that calls `init` of all forces. `AbstractManeuverTriggers.init` then forgets
 all firings and decides from the detector at that date whether the engine burns, and the date that was found is often a little before the change of sign. Of 500 burns of 50 to 500 s with `ConstantThrustManeuver` and `NumericalPropagator`, 457 do
 not end with `AdamsBashforthIntegrator`, and as many with `AdamsMoultonIntegrator`; the engine then burns until the propagation ends. With `DormandPrince853Integrator` all of them end. The port copies this.
 
-**NEW-16. The methods of Adams have wrong coefficients for ten steps and more.** `AdamsNordsieckTransformer.buildP` multiplies powers of whole numbers as `int`, and 9^9 * 10 does not fit into that. A step must find the derivatives of a
+**F458. The methods of Adams have wrong coefficients for ten steps and more.** `AdamsNordsieckTransformer.buildP` multiplies powers of whole numbers as `int`, and 9^9 * 10 does not fit into that. A step must find the derivatives of a
 polynomial again whose degree is the number of steps. It does so without any error for up to 9 steps; the largest relative error is 4500 for 10 steps and about 3 million for 11 to 13. The port copies this up to 30 steps.
 
-**NEW-17. Averaged forces remember the first orbit for which they were used.** `DSSTThirdBody` decides once how many terms count, `AbstractGaussianContribution` (drag, sunlight) once how many points its integrals need, and both keep that for all
-later propagations with the same force. The propagators of one `DSSTPropagatorBuilder` have the forces in common, so the same numbers give another orbit after another one was tried. An orbit with an eccentricity of 0.7 under the Moon is 515 m away
-after 10 days if the force was used for a nearly circular one before; with sunlight alone a nearly circular orbit moves by 4 m after an eccentric one. In the port a propagator keeps this from one propagation to the next, as in Orekit, but two
-propagators have nothing in common.
-
-**NEW-18. The methods of Adams can run away from an end that is nearer than their shortest step.** `MultistepIntegrator.start` lengthens the first step to the shortest one that is allowed, without a look at the end, so that it goes beyond.
+**F459. The methods of Adams can run away from an end that is nearer than their shortest step.** `MultistepIntegrator.start` lengthens the first step to the shortest one that is allowed, without a look at the end, so that it goes beyond.
 `AdamsIntegrator.integrate` then steps back, and where rounding makes it miss the end by a little, it takes the next step in the direction of the last one, away from the end, and goes on so for ever. With two steps remembered, steps of at
 least 10 s and `NumericalPropagator`, 231 of 1000 propagations over up to 9.9 s do not end with `AdamsBashforthIntegrator` and 190 with `AdamsMoultonIntegrator`; 62 and 103 end with an exception. `DSSTPropagator` ends when the longitude has
 grown so large that Kepler's equation cannot be solved. The port copies both.
 
-**NEW-19. Some eccentric GLONASS almanacs never give a propagator.** `GLONASSAnalyticalPropagator.computeSma` repeats its search for the semi-major axis until that moves by less than 1 cm, without a limit.
+**F460. Some eccentric GLONASS almanacs never give a propagator.** `GLONASSAnalyticalPropagator.computeSma` repeats its search for the semi-major axis until that moves by less than 1 cm, without a limit.
 For 11 of 84 almanacs with eccentricities of 0.96 to 0.99 and perigees all around it does not end within 5 s, and never does if the steps settle into going to and fro; 31 others end with an exception. Up to 0.95 all of them give a propagator. The
 port copies this.
 
-**NEW-20. A satellite with a constant rate of rotation is refused some 34 years after the date of its attitude.** `FixedRate.getAttitude` shifts its reference by the seconds between the two dates as a `double`, so the date of the result is off by
+**F461. A satellite with a constant rate of rotation is refused some 34 years after the date of its attitude.** `FixedRate.getAttitude` shifts its reference by the seconds between the two dates as a `double`, so the date of the result is off by
 half of its last digit, 119 ns from 2^30 s on. `SpacecraftState` allows 100 ns between orbit and attitude and throws "orbit date does not match attitude date" beyond: at 163 of 1000 dates after 35 years and at 582 after 80 years. The port takes the
 attitude at the date that was asked for, and goes on.
 

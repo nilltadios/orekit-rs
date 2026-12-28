@@ -181,7 +181,7 @@ public final class PropagatorParity {
             try { run.run(); } catch (EventParity.Stalled e) { stopped = true; } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 // without an initial state Orekit fails somewhere
                 if ((e instanceof NullPointerException && !stateless() || e instanceof ArrayIndexOutOfBoundsException) && !beyond(e)) throw e;
-                // methods that run away from their end (NEW-18)
+                // methods that run away from their end (F459)
                 if (e instanceof LocalizedException x && x.getSpecifier() == LocalizedCoreFormats.MAX_COUNT_EXCEEDED) throw new ManeuverParity.Endless();
                 // what handlers saw stays
                 if (number != 8 && number != 11 && !data) log.all.cut(before);
@@ -197,7 +197,7 @@ public final class PropagatorParity {
                 // a navigation satellite gets its new elements with a law of derivatives, whose attitude nobody sees
                 boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
                     && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
-                // a law with a constant rate gives a date that is off by a rounding error, which Orekit refuses after 34 years (NEW-20); only methods that run away get so far here
+                // a law with a constant rate gives a date that is off by a rounding error, which Orekit refuses after 34 years (F461); only methods that run away get so far here
                 stopped |= e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.ORBIT_AND_ATTITUDE_DATES_MISMATCH;
                 // the same for a law that ends inside of a step that is not taken
                 // a table that a propagator left behind still asks the law from before, which the port no longer knows

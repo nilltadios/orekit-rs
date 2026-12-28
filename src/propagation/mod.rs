@@ -575,7 +575,7 @@ impl Problem<7> for Motion<'_, '_> {
         let asked = if again { (0..events).all(|event| self.turn_any(event, date, y)) } else { (found..events + usize::from(listens)).all(|_| self.attitude(date, y, Some(slope)).is_some()) };
         self.left_range |= !asked;
     }
-    /// Whether engines burn is decided anew, whatever an event has just said about that (NEW-15 in docs/UPSTREAM-FINDINGS.md).
+    /// Whether engines burn is decided anew, whatever an event has just said about that (F457 in docs/UPSTREAM-FINDINGS.md).
     fn start_again(&mut self, t: f64, y: &State) {
         if t == 0.0 { return; }
         if let Some(m) = self.forces.maneuvers { self.work.firing = m.firing(self.start.shifted(t), self.forward); }

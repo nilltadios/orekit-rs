@@ -6260,7 +6260,7 @@ public final class UpstreamFindings {
                 if (burnt == 0) without++;
                 else if (burnt > 1.001 * expected) endless++;
             }
-            System.out.printf("NEW-15 %s: of %d burns, %d never begin and %d never end%n", List.of("DormandPrince853", "AdamsBashforth", "AdamsMoulton").get(method), all, without, endless);
+            System.out.printf("F457 %s: of %d burns, %d never begin and %d never end%n", List.of("DormandPrince853", "AdamsBashforth", "AdamsMoulton").get(method), all, without, endless);
         }
     }
 
@@ -6279,7 +6279,7 @@ public final class UpstreamFindings {
             }
             long end = System.nanoTime() + 5_000_000_000L;
             for (Thread t : all) { t.join(Math.max(1, (end - System.nanoTime()) / 1_000_000)); if (t.isAlive()) late++; }
-            System.out.printf(Locale.ROOT, "NEW-19 GLONASS almanacs with eccentricity %.2f: %d of %d perigees give no propagator within 5 s, %d end with an exception%n", e, late, perigees, refused.get());
+            System.out.printf(Locale.ROOT, "F460 GLONASS almanacs with eccentricity %.2f: %d of %d perigees give no propagator within 5 s, %d end with an exception%n", e, late, perigees, refused.get());
         }
     }
     static void constantRateForLong() {
@@ -6292,7 +6292,7 @@ public final class UpstreamFindings {
                 Orbit later = orbit.shiftedBy(years * Constants.JULIAN_YEAR).shiftedBy(0.001234567 * i);
                 try { new SpacecraftState(later, law.getAttitude(later, later.getDate(), later.getFrame())); } catch (org.orekit.errors.OrekitIllegalArgumentException e) { refused++; }
             }
-            System.out.printf("NEW-20 FixedRate %d years after its reference: %d of 1000 dates refused%n", years, refused);
+            System.out.printf("F461 FixedRate %d years after its reference: %d of 1000 dates refused%n", years, refused);
         }
     }
     static void neverEndingAdams() {
@@ -6312,7 +6312,7 @@ public final class UpstreamFindings {
                 p.setStepHandler(s -> { now[0] = s.getCurrentState().getDate().durationFrom(start); if (++now[1] > 1000) throw new Enough(); });
                 try { p.propagate(start.shiftedBy(span)); } catch (Enough e) { away++; farthest = Math.max(farthest, Math.abs(now[0])); } catch (org.orekit.errors.OrekitException e) { refused++; }
             }
-            System.out.printf(Locale.ROOT, "NEW-18 %s with steps of %s to 300 s, over %d spans of up to 9.9 s: %d do not end within 1000 steps, which go up to %.0f s away, and %d end with an exception%n",
+            System.out.printf(Locale.ROOT, "F459 %s with steps of %s to 300 s, over %d spans of up to 9.9 s: %d do not end within 1000 steps, which go up to %.0f s away, and %d end with an exception%n",
                 corrected ? "Adams-Moulton" : "Adams-Bashforth", least, spans, away, farthest, refused);
         }
     }
@@ -6340,7 +6340,7 @@ public final class UpstreamFindings {
                 }
                 ends[before] = builder.buildPropagator().propagate(end).getPosition();
             }
-            System.out.printf(Locale.ROOT, "NEW-17 %s, e = %.3f: after 10 days %.3g m away if the force was used for an orbit with e = %.3f before%n", force.getKey(), orbits[second].getE(), ends[0].distance(ends[1]), orbits[1 - second].getE());
+            System.out.printf(Locale.ROOT, "F430 %s, e = %.3f: after 10 days %.3g m away if the force was used for an orbit with e = %.3f before%n", force.getKey(), orbits[second].getE(), ends[0].distance(ends[1]), orbits[1 - second].getE());
         }
     }
 
@@ -6358,7 +6358,7 @@ public final class UpstreamFindings {
             for (int k = 2; k <= steps; k++) worst = Math.max(worst, Math.abs(end.getEntry(k - 2, 0) / CombinatoricsUtils.binomialCoefficientDouble(steps, k) - 1));
             errors.append(String.format(Locale.ROOT, "%s %.1e for %d", errors.isEmpty() ? "" : ",", worst, steps));
         }
-        System.out.println("NEW-16 largest relative error of the derivatives of a polynomial after a step of an Adams method, by the number of steps:" + errors);
+        System.out.println("F458 largest relative error of the derivatives of a polynomial after a step of an Adams method, by the number of steps:" + errors);
     }
 
     public static void main(String[] args) throws Exception {

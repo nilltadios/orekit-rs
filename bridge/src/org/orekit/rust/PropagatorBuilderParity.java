@@ -48,7 +48,7 @@ import org.orekit.utils.drivers.ParameterDriver;
  * beginnings of the kinds or "all", and what the propagators do: CALLS, STEPS, EVENTS or DATA. -Dcase=7 runs only that case.
  *
  * Not compared, since Orekit's objects share what those of the port do not: a propagator after later changes of its builder, a numerical, averaged or navigation builder after changes of its copy, and what averaged forces of bodies and of
- * sunlight or drag do after another propagator of the same builder went somewhere (NEW-17). A case ends where Orekit goes on with a position or velocity that is not a number, or with an orbit of no size, after which burns got both
+ * sunlight or drag do after another propagator of the same builder went somewhere (F430). A case ends where Orekit goes on with a position or velocity that is not a number, or with an orbit of no size, after which burns got both
  * a start and a middle to look for, and where a navigation message without a date ends with a NullPointerException.
  */
 public final class PropagatorBuilderParity {
@@ -500,7 +500,7 @@ public final class PropagatorBuilderParity {
     /** How many slopes there may be in a propagation of mean elements; -Dpatience=100000 needs more memory. */
     private static final int PATIENCE = Integer.getInteger("patience", 10_000);
 
-    /** The same integrators, which give up after so many slopes: those that run away from their end (NEW-18) go on until Orekit has no memory left for the terms of all steps. */
+    /** The same integrators, which give up after so many slopes: those that run away from their end (F459) go on until Orekit has no memory left for the terms of all steps. */
     static ODEIntegratorBuilder patient(ODEIntegratorBuilder of, int slopes) {
         return new ODEIntegratorBuilder() {
             private ODEIntegrator patient(ODEIntegrator i) { if (i instanceof AbstractIntegrator a) a.setMaxEvaluations(slopes); return i; }
@@ -541,7 +541,7 @@ public final class PropagatorBuilderParity {
         double mass = r.nextDouble(1, 5000);
         AbsoluteDate day = new AbsoluteDate(r.nextInt(1998, 2040), r.nextInt(1, 13), r.nextInt(1, 29), 21, 0, 0.0, TimeScalesFactory.getUTC()).shiftedBy(900 * r.nextInt(96));
         GLONASSAlmanac almanac = kind == Kind.GLONASS ? AlmanacParity.almanac(r, i + 1) : null;
-        while (almanac != null && !ends(almanac)) { count("almanacs for which neither side ends (NEW-19), drawn again"); almanac = AlmanacParity.almanac(r, i + 1); }
+        while (almanac != null && !ends(almanac)) { count("almanacs for which neither side ends (F460), drawn again"); almanac = AlmanacParity.almanac(r, i + 1); }
         AbsoluteDate at = almanac != null ? almanac.getDate() : day;
         s.span = kind == Kind.INTEGRATED_GLONASS ? 9000 : 2e4;
         GuidanceParity.Both law = GuidanceParity.law(r, at, 1e4, frame);

@@ -49,7 +49,7 @@ enum Recipe<'a> {
 /// one parameter. [`Self::build`] takes a normalized value for each selected one, first those of the orbit, and the builder keeps these values.
 ///
 /// A propagator has copies of all it needs, so that later changes of the builder do not reach it, and no copy of a builder shares anything with it. In Orekit forces and their parameters are shared, and forces
-/// on mean elements also what they decided for the first propagator (finding NEW-17). Orekit goes on with a propagator whose first position is not a number or that has an orbit of no size, which is refused here.
+/// on mean elements also what they decided for the first propagator (finding F430). Orekit goes on with a propagator whose first position is not a number or that has an orbit of no size, which is refused here.
 ///
 /// ```
 /// use orekit_rs::builders::{OrbitFactory, PropagatorBuilder};
