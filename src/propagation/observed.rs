@@ -261,7 +261,7 @@ impl<const N: usize> Pace<'_, N> {
 }
 
 /// What goes along with a numerical propagation: laws that guide the satellite and what they look at, whether the law of the propagator fails at a date where the state is no number, how to show its states, a handler, detectors, whether all steps are kept, numbers beside the motion, and the parameters of matrices among these.
-pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub parameters: Option<&'a [Parameter]> }
+pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch, [f64; 6]) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub parameters: Option<&'a [Parameter]> }
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]

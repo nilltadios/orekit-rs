@@ -214,7 +214,7 @@ fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, abo
     let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
     let (start, end) = (from.date, target.since(from.date));
     let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned, beside: [&[f64]; 2]| state(common, about, start.shifted(t), y, slope, turned, beside);
-    let unasked = |date| common.fails_nowhere(date, about);
+    let unasked = |date, elements| common.fails_nowhere(date, about, elements);
     let (done, recording, landed) = with_equations(common, about, &from, true, |freight, parameters|
         travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, unasked: &unasked, show: &show, handler, watch, keep, freight, parameters }))?;
     let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole, landed.x())?;

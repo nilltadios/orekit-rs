@@ -114,10 +114,10 @@ impl<'a> Common<'a> {
         // Orekit goes from the frame to itself there, which may change the sign of a zero
         Ok(if let Law::Turning(..) = self.law { rotation.compose(Rotation::IDENTITY, Convention::FrameTransform) } else { rotation })
     }
-    /// Whether the law fails at a state that is no number, in these variables with this attraction or without a central body.
-    pub fn fails_nowhere(&self, date: Epoch, about: Option<(Variables, f64)>) -> bool {
+    /// Whether the law fails at elements that are no numbers, in these variables with this attraction, or without a central body.
+    pub fn fails_nowhere(&self, date: Epoch, about: Option<(Variables, f64)>, elements: [f64; 6]) -> bool {
         let none = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
-        let path = about.map_or(Path::Free(attitude::State { position: none, velocity: none, acceleration: none }), |(variables, mu)| Path::Orbit(Orbit::accept(variables, [f64::NAN; 6], [0.0; 6], mu)));
+        let path = about.map_or(Path::Free(attitude::State { position: none, velocity: none, acceleration: none }), |(variables, mu)| Path::Orbit(Orbit::unseen(variables, elements, mu)));
         self.law.rotation(date, &mut Here { world: self.world, frame: self.frame, date, path: &path }).is_none()
     }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.world, self.frame, date, path) }

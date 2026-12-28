@@ -122,6 +122,8 @@ impl Orbit {
         if variables == Variables::Keplerian(Anomaly::Mean) && values[0] <= 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
         Self::with_rates(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu)
     }
+    /// The same even where there is none, for a law that may not look at it.
+    pub(crate) fn unseen(variables: Variables, values: [f64; 6], mu: f64) -> Self { Self::accept(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu) }
 
     /// For Cartesian coordinates, the rates are the velocity and the acceleration.
     pub fn with_rates(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Option<Self> {
@@ -193,6 +195,8 @@ impl Orbit {
     fn converges(&self) -> bool {
         match self.variables {
             Variables::Circular(Anomaly::Mean) | Variables::Equinoctial(Anomaly::Mean) => with_elements!(self.variables, self.values, k => !k.angle(Anomaly::Eccentric).is_nan(), true),
+            // nor does it for the anomaly of a hyperbola that is no number
+            Variables::Keplerian(Anomaly::Mean) if self.values[0] <= 0.0 && self.position.x.is_nan() => !Keplerian::new(self.values, Anomaly::Mean).angle(Anomaly::True).is_nan(),
             _ => true,
         }
     }

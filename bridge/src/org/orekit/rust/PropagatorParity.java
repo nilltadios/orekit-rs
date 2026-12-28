@@ -13,9 +13,11 @@ import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.data.DataContext;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
+import org.orekit.forces.drag.*;
 import org.orekit.forces.empirical.*;
 import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
+import org.orekit.models.earth.atmosphere.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
@@ -880,18 +882,28 @@ public final class PropagatorParity {
         }
         GuidanceParity.Both law = s.derives ? simple : GuidanceParity.law(r, at, length, s.frame);
         s.facing = law;
-        var settings = ForceParity.settings(w.planets, usual ? w.gravity : null, EventParity.MU).integrating(set, angle, false)
+        // drag as the simple forces have it, from a generator of its own
+        SplittableRandom own = new SplittableRandom(at.getSeconds());
+        int any = gaps && !s.derives ? own.nextInt(6) : 2;
+        // that air without weather would leave the other forces without it
+        int air = any == 0 && kinds.stream().anyMatch(k -> k.startsWith("drag")) ? 2 : any;
+        double front = air > 1 ? 0 : own.nextDouble(1, 6);
+        var usualForces = ForceParity.settings(w.planets, usual ? w.gravity : null, EventParity.MU);
+        if (air == 0) usualForces = new RustPropagation.Settings(usualForces.gravity(), usualForces.ephemeris(), Set.of(), false, null, 4, EventParity.MU, usualForces.radius(), usualForces.flattening(), 0.001, 1000, false, 1);
+        var settings = usualForces.integrating(set, angle, false)
             .with(List.of(s.derives ? RustForces.More.of(RustManeuvers.Law.of(simple.java()), forces.stream().map(ForceParity.Both::rust).toList()) : RustForces.More.of(forces.stream().map(ForceParity.Both::rust).toList())));
         MemorySegment job = arena.allocate(RustPropagation.JOB, 8);
-        RustPropagation.write(arena, new RustPropagation.Job(at, o.getPVCoordinates(), 500, tol, at, 0, 1.3, 0, 0), job);
+        RustPropagation.write(arena, new RustPropagation.Job(at, o.getPVCoordinates(), 500, tol, at, 0, 1.3, front, 2.2), job);
         s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), job.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(m -> s.derives && own(m) ? m.rust().inOwnAttitude() : m.rust()).toList())).address());
-        s.add(kind + " in " + set + " " + angle + (usual ? " with a field, " : " with ") + kinds + ", " + maneuvers.size() + " manoeuvres and " + law.name(),
+        s.add(kind + " in " + set + " " + angle + (usual ? " with a field, " : " with ") + (air == 0 ? "Harris-Priester, " : air == 1 ? "NRLMSISE-00, " : "") + kinds + ", " + maneuvers.size() + " manoeuvres and " + law.name(),
             RustEvents.code(kind, 0, law.rust(), s.stays ? 1.0 : 0.0), () -> s.attempt(-1, () -> {
                 var p = new NumericalPropagator(new DormandPrince853Integrator(0.001, 1000, tol[0], tol[1]));
                 p.setMu(EventParity.MU);
                 p.setOrbitParamsType(set);
                 p.setPositionAngleType(angle);
                 if (usual) p.addForceModel(new HolmesFeatherstoneAttractionModel(ForceParity.earth.getBodyFrame(), w.field));
+                if (air < 2) p.addForceModel(new DragForce(air == 0 ? new HarrisPriester(CelestialBodyFactory.getSun(), ForceParity.earth, 4) : new NRLMSISE00(ForceParity.weather, CelestialBodyFactory.getSun(), ForceParity.earth),
+                    new IsotropicDragBuilder(front).addDragCoeff(2.2).build()));
                 for (var f : forces) {
                     // without a date these begin with whatever propagation comes first
                     if (f.java() instanceof ParametricAcceleration || f.java() instanceof TimeSpanParametricAcceleration) f.java().init(new SpacecraftState(o), at);

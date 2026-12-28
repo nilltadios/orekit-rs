@@ -226,7 +226,7 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     /// The same where forces turn the satellite, as they do with matrices: impulses then still take the attitude from the law.
     aside: Option<Guide<'a>>,
     /// Whether the law that nothing asks fails at a date where the state is no number, and whether there was a state after the start.
-    unasked: Option<&'a dyn Fn(Epoch) -> bool>, tried: bool,
+    unasked: Option<&'a dyn Fn(Epoch, [f64; 6]) -> bool>, tried: bool,
     /// What came first.
     fault: Option<Fault>,
     /// The slope of the state that is shown next, for these laws, and the attitude at the latest event.
@@ -319,17 +319,15 @@ impl Motion<'_, '_> {
         let (forces, work, scene) = (self.forces, &mut self.work, self.scene?);
         look(self.guide.as_mut()?, orbit, &mut World { earth: &mut |date| forces.to_earth_fixed(scene.earth, date, work), ephemeris: scene.ephemeris })
     }
-    /// Whether the law gives an attitude also to a state that is no number.
-    fn turns_nowhere(&mut self, date: Epoch) -> bool {
-        let nowhere = [f64::NAN; 6];
-        let Some(orbit) = self.orbit(&[f64::NAN; 7], None).or_else(|| Orbit::new(Variables::Cartesian, nowhere, self.forces.mu)) else { return false };
-        self.guided_on(&orbit, |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()
+    /// Whether the law gives an attitude also to elements that are no numbers.
+    fn turns_nowhere(&mut self, date: Epoch, y: &State) -> bool {
+        self.guided_on(&Orbit::unseen(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu), |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()
     }
     /// Whether there is no orbit with these elements, which some of them can tell even if others are no numbers.
     fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), [0.0; 6], self.forces.mu).is_none() }
-    /// Whether the law fails where the next state is no number. Without one, Kepler's equation has no answer for it.
-    fn fails_nowhere(&mut self, date: Epoch) -> bool {
-        if self.guide.is_some() { !self.turns_nowhere(date) } else { self.unasked.map_or(self.variables.solved(), |fails| fails(date)) }
+    /// Whether the law fails at a state that is no number. Without one, Kepler's equation has no answer for it.
+    fn fails_nowhere(&mut self, date: Epoch, y: &State) -> bool {
+        if self.guide.is_some() { !self.turns_nowhere(date, y) } else { self.unasked.map_or(self.variables.solved(), |fails| fails(date, std::array::from_fn(|i| y[i]))) }
     }
     fn attitude(&mut self, date: Epoch, y: &State, slope: Option<&State>) -> Option<attitude::Motion> { self.guided(y, slope, |guide, orbit, world| guide.motion(date, orbit, world)) }
     /// The number that an event of these laws has among them.
@@ -381,11 +379,11 @@ impl Motion<'_, '_> {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
             if self.work.turned.is_none() {
                 // elements that are no numbers make a state, and what fails there is not the law if that does not look at the satellite
-                let found = none && !self.refused(y) && self.turns_nowhere(date);
+                let found = none && !self.refused(y) && self.turns_nowhere(date, y);
                 self.ends(if found { Fault::Force } else { Fault::State });
                 return [f64::NAN; 7];
             }
-        } else if none && (self.refused(y) || self.fails_nowhere(date)) { self.ends(Fault::State); return [f64::NAN; 7]; }
+        } else if none && (self.refused(y) || self.fails_nowhere(date, y)) { self.ends(Fault::State); return [f64::NAN; 7]; }
         let trial = t != 0.0 && !std::mem::replace(&mut self.tried, t != 0.0);
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
         if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(trial, none, y)); }
@@ -396,11 +394,10 @@ impl Motion<'_, '_> {
 
     /// What it means that there are no rates for a state.
     fn fault_at(&mut self, trial: bool, none: bool, y: &State) -> Fault {
-        // without a state for the law, that fails which looks at it first
-        if self.work.inside || self.work.failed || none && self.left_range { return Fault::Force; }
+        if self.work.inside || self.work.failed { return Fault::Force; }
         if !none && self.orbit(y, None).is_none() { return Fault::State; }
         // the next state is no number, and after the first trial, where the integrator ends, its date neither
-        if trial && self.fails_nowhere(self.start.shifted(f64::NAN)) { Fault::State } else { Fault::Neither }
+        if trial && self.fails_nowhere(self.start.shifted(f64::NAN), &[f64::NAN; 7]) { Fault::State } else { Fault::Neither }
     }
 
     fn element_rates(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
