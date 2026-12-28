@@ -229,6 +229,8 @@ struct Motion<'a, 'w> { forces: &'a Forces<'a>, /// Takes the place of the force
     unasked: Option<&'a dyn Fn(Epoch, [f64; 6]) -> bool>, tried: bool,
     /// What came first.
     fault: Option<Fault>,
+    /// Whether that will only happen at the state after the last one, for which what is beside the motion is still asked.
+    foreseen: bool,
     /// The slope of the state that is shown next, for these laws, and the attitude at the latest event.
     slope: State, met: Rotation }
 
@@ -241,7 +243,7 @@ impl<'a, 'w> Motion<'a, 'w> {
     fn guided_by(laws: Option<(&'a Guidance, &'a Scene<'a>)>, forces: &'a Forces<'a>, variables: Variables, start: Epoch, forward: bool, watching: Option<&'w mut Watching<'a>>) -> Result<Self, Failure> {
         let work = Work { firing: forces.maneuvers.map_or(Vec::new(), |m| m.firing(start, forward)), ..Work::default() };
         let mut motion = Self { forces, free: None, variables, start, forward, work, watching, more: Vec::new(), watchers: Vec::new(), burns: forces.maneuvers.is_some(), recording: None, left_range: false, ends: None, cut: false,
-            guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, unasked: None, tried: false, fault: None, slope: [0.0; 7], met: Rotation::IDENTITY };
+            guide: None, scene: laws.map(|l| l.1), guided_from: usize::MAX, aside: None, unasked: None, tried: false, fault: None, foreseen: false, slope: [0.0; 7], met: Rotation::IDENTITY };
         if let Some(more) = forces.more {
             motion.more = more.events();
             motion.watchers = more.watching().map_err(|_| Failure::Singular)?;
@@ -375,6 +377,7 @@ impl Motion<'_, '_> {
     }
 
     fn slope_along(&mut self, t: f64, y: &State, along: &mut impl Along) -> State {
+        self.foreseen = false;
         // what was wrong first counts
         if self.left_range { return [f64::NAN; 7]; }
         let date = self.start.shifted(t);
@@ -406,7 +409,8 @@ impl Motion<'_, '_> {
         }
         if !none && self.orbit(y, None).is_none() { return Fault::State; }
         // the next state is no number, and after the first trial, where the integrator ends, its date neither
-        if trial && self.fails_nowhere(self.start.shifted(f64::NAN), &[f64::NAN; 7]) { Fault::State } else { Fault::Neither }
+        self.foreseen = trial && self.fails_nowhere(self.start.shifted(f64::NAN), &[f64::NAN; 7]);
+        if self.foreseen { Fault::State } else { Fault::Neither }
     }
 
     fn element_rates(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
@@ -554,7 +558,7 @@ impl observed::Host<7> for Motion<'_, '_> {
     fn renews(&self, event: usize) -> bool {
         event < self.guided_from && match self.source(event) { Source::Impulse(..) | Source::Burn(..) => true, Source::Sunlight(_) => false, Source::More(more, i, _) => matches!(more.forces[i], Force::Engine(_)) }
     }
-    fn goes_on(&self) -> bool { self.fault == Some(Fault::Neither) && !self.lost() }
+    fn goes_on(&self) -> bool { self.foreseen || self.fault == Some(Fault::Neither) && !self.lost() }
     fn resumed(&mut self, _: f64, _: &State) {
         self.cut = true;
         if let Some(r) = &mut self.recording { r.cut(); }

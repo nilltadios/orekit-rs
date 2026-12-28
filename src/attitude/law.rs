@@ -121,7 +121,8 @@ impl Law {
             }
             Self::Aligned { ellipsoid, axes, directions } => {
                 let (sun, s, q) = (sun_for(directions, around)?.position, around.satellite()?, around.earth().rotation);
-                let seen = directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q));
+                let [Some(a), Some(b)] = directions.map(|d| d.now(s.position, s.velocity, sun, ellipsoid, q)) else { return None };
+                let seen = [a, b];
                 Some(Rotation::aligning(seen, *axes)).filter(|q| !q.q0.is_nan() || span(seen))?
             }
             Self::Joined(laws) => return joined(laws, date)?.rotation(date, around),

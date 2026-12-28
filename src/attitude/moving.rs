@@ -241,17 +241,18 @@ pub enum Direction { Sun, Earth, Nadir, North, East, Velocity, Momentum }
 impl Direction {
     pub const ALL: [Self; 7] = [Self::Sun, Self::Earth, Self::Nadir, Self::North, Self::East, Self::Velocity, Self::Momentum];
 
-    /// The direction at one date, computed alone.
-    pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Vector3 {
+    /// The direction at one date, computed alone. Orekit fails for one without a length.
+    pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Option<Vector3> {
         let ground = |axis: fn(&Geodetic) -> Vector3| to_earth.apply_inverse(axis(&ellipsoid.geodetic(to_earth.apply(p))));
+        let along = |v: Vector3| (v.norm() != 0.0).then(|| v.normalize());
         match self {
-            Self::Sun => (sun - p).normalize(),
-            Self::Earth => (-p).normalize(),
-            Self::Velocity => v.normalize(),
-            Self::Momentum => p.cross(v).normalize(),
-            Self::Nadir => ground(|g| -g.zenith()),
-            Self::North => ground(Geodetic::north),
-            Self::East => ground(Geodetic::east),
+            Self::Sun => along(sun - p),
+            Self::Earth => along(-p),
+            Self::Velocity => along(v),
+            Self::Momentum => along(p.cross(v)),
+            Self::Nadir => Some(ground(|g| -g.zenith())),
+            Self::North => Some(ground(Geodetic::north)),
+            Self::East => Some(ground(Geodetic::east)),
         }
     }
 
