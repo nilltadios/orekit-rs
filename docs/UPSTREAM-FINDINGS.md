@@ -1481,7 +1481,8 @@ asks for the last step, and there is none. Propagators by formula give an epheme
 
 **NEW-13. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
 degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
-later propagations do not change an ephemeris of the port.
+later propagations do not change an ephemeris of the port. What a harvester of matrices reads follows the list in the port too: after another orbit it lacks terms that are
+in resonance now, or `setReferenceState` fails with "sample for interpolation is empty", until its terms are initialised again.
 
 **NEW-14. A last step backwards spoils the ephemeris of DSST with osculating elements.** The end of the last step can lie one rounding error behind the end of the propagation. Hipparchus then
 makes up for that with a step against the direction, and Orekit, which puts the short-period terms of a step where its two dates say, gives those of this one to the whole step before. They come from points less than

@@ -140,6 +140,9 @@ impl<'a> Averaged<'a> {
     /// Whether there are such terms at all.
     pub(crate) fn is_periodic(&self) -> bool { self.forces.zonal.is_some() || self.forces.tesseral.is_some() || !self.bodies.is_empty() || !self.surface.is_empty() }
 
+    /// The angles of the terms by the Earth's gravity in use, if there are some.
+    pub(crate) fn angles(&self) -> Option<Vec<(i32, i32)>> { self.tesseral.as_ref().map(Tesseral::angles) }
+
     /// The terms near a mean orbit, with derivatives. The equations must be made for short-period terms.
     pub(crate) fn changing_terms(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> ChangingTerms<'a> {
         let mut groups = parameters.chunks(8);
@@ -155,14 +158,20 @@ impl<'a> Averaged<'a> {
         let v = variables::<N>(state);
         let terms = self.terms(&Place { x: &Auxiliary::new(v), longitude: v[5], date, mass: state[6], parameters }, Pushed::true_longitude(v[5], v[1], v[2]));
         let (earth, count) = (self.forces.earth, parameters.len());
-        Box::new(move |date, state| {
+        Box::new(move |date, state, now| {
             let v = variables::<N>(state);
             let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
-            let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return Partials::nothing(count, f64::NAN) };
+            let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return (Partials::nothing(count, f64::NAN), true) };
             let theta = turn(&Auxiliary::new(v), to_inertial(earth, date));
             let mut sum = Partials::nothing(count, 0.0);
-            for (angle, terms) in &terms { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i])); }
-            sum
+            for (angle, terms) in &terms {
+                let longitudes = [v[5], eccentric, true_];
+                if let (Angle::Earth(old), Some(now)) = (angle, now) && old != now {
+                    let Some(places) = places(old, now) else { return (sum, false) };
+                    sum.add(&Angle::Earth(now.to_vec()).total(longitudes, || theta, 2 * places.len(), |i| terms[2 * places[i / 2] + i % 2]));
+                } else { sum.add(&angle.total(longitudes, || theta, terms.len(), |i| terms[i])); }
+            }
+            (sum, true)
         })
     }
 
@@ -182,20 +191,26 @@ impl<'a> Averaged<'a> {
     }
 }
 
-type Changing<'a> = Box<dyn Fn(Epoch, &State) -> Partials + Send + 'a>;
+type Changing<'a> = Box<dyn Fn(Epoch, &State, Option<&[(i32, i32)]>) -> (Partials, bool) + Send + 'a>;
 
 /// The terms of each force with derivatives, for some parameters after the others.
 pub(crate) struct ChangingTerms<'a>(Vec<Changing<'a>>);
 
 impl ChangingTerms<'_> {
     /// Derivatives of the differences between osculating and mean elements at a date with respect to the mean ones and to the parameters. Not numbers if the orbit is not an ellipse.
-    pub fn partials(&self, date: Epoch, state: &State) -> Partials {
-        let mut groups = self.0.iter().map(|of| of(date, state));
-        let mut all = groups.next().expect("there is always one");
-        for some in groups { all.parameters.extend(some.parameters); }
-        all
+    pub fn partials(&self, date: Epoch, state: &State) -> Partials { self.partials_for(date, state, None).0 }
+
+    /// The same where the Earth's gravity has terms for these pairs alone, and whether all of them are known. If not, only what the forces before it give.
+    pub fn partials_for(&self, date: Epoch, state: &State, angles: Option<&[(i32, i32)]>) -> (Partials, bool) {
+        let mut groups = self.0.iter().map(|of| of(date, state, angles));
+        let (mut all, whole) = groups.next().expect("there is always one");
+        for (some, _) in groups { all.parameters.extend(some.parameters); }
+        (all, whole)
     }
 }
+
+/// Where these pairs are among others; `None` if one is missing.
+fn places(old: &[(i32, i32)], now: &[(i32, i32)]) -> Option<Vec<usize>> { now.iter().map(|a| old.iter().position(|o| o == a)).collect() }
 
 impl ShortPeriods<'_> {
     /// Those by the Earth's gravity for these pairs alone, and all others; `None` if one is missing.
@@ -203,7 +218,7 @@ impl ShortPeriods<'_> {
         let mut some = self.clone();
         for (angle, dates) in &mut some.terms {
             let Angle::Earth(old) = angle else { continue };
-            let places: Vec<usize> = angles.iter().map(|a| old.iter().position(|o| o == a)).collect::<Option<_>>()?;
+            let places = places(old, angles)?;
             for terms in dates { *terms = places.iter().flat_map(|&k| [terms[2 * k], terms[2 * k + 1]]).collect(); }
             *old = angles.to_vec();
         }

@@ -97,7 +97,9 @@ struct Averagely<'a> { name: Arc<str>, names: Vec<String>, parameters: Vec<Param
 /// What the matrices take from the short-period terms.
 enum Reference { /// No state was given.
     None, /// The terms were not known for it. Orekit then adds nothing for the state, and cannot add up the columns.
-    Unknown, At(Partials) }
+    Unknown,
+    /// Those of some forces alone, and whether columns can be added up all the same.
+    Part(Partials, bool), At(Partials) }
 
 impl Averagely<'_> {
     /// The elements as the orbit itself gives them, whatever its variables.
@@ -128,11 +130,22 @@ impl Harvester for Averagely<'_> {
     fn refer_to(&mut self, mean: &State) -> Result<(), Error> {
         self.reference = Reference::Unknown;
         let here = Self::mean(mean)?;
-        let new = match &self.terms {
-            Some((start, terms)) => if start.is_some_and(|start| mean.date < start) { return Err(Error::Model(mean.date)) } else { terms.partials(mean.date, &here) },
-            None => Partials::nothing(self.parameters.len(), 0.0),
+        let (new, whole) = match &self.terms {
+            Some((start, _)) if start.is_some_and(|start| mean.date < start) => return Err(Error::Model(mean.date)),
+            Some((_, terms)) => {
+                // Orekit takes the terms by the Earth's gravity for the pairs in use now, which another orbit may have changed since (NEW-13)
+                let now = self.equations.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(Averaged::angles);
+                terms.partials_for(mean.date, &here, now.as_deref())
+            }
+            None => (Partials::nothing(self.parameters.len(), 0.0), true),
         };
         if new.elements[0][0].is_nan() { return Err(Error::Model(mean.date)); }
+        if !whole {
+            // the forces before that one know the attraction of the central body alone
+            let columns = self.forces.zonal.is_some() && self.parameters.iter().all(|p| *p == Parameter::CentralAttraction);
+            self.reference = Reference::Part(new, columns);
+            return Err(Error::Model(mean.date));
+        }
         self.reference = Reference::At(new);
         Ok(())
     }
@@ -140,7 +153,7 @@ impl Harvester for Averagely<'_> {
     /// As in Orekit the sum of both, though the terms change with the mean elements at their date and not with those at the start.
     fn matrix(&self, state: &State) -> Result<Option<Matrix6>, Error> {
         let Some(mut all) = matrices::stored(state, &self.name)? else { return if self.osculating { Err(Error::Numbers((*self.name).into())) } else { Ok(None) } };
-        if let (true, Reference::At(own)) = (self.osculating, &self.reference) { for (s, t) in all.as_flattened_mut().iter_mut().zip(own.elements.as_flattened()) { *s += t; } }
+        if let (true, Reference::At(own) | Reference::Part(own, _)) = (self.osculating, &self.reference) { for (s, t) in all.as_flattened_mut().iter_mut().zip(own.elements.as_flattened()) { *s += t; } }
         Ok(Some(all))
     }
 
@@ -150,7 +163,7 @@ impl Harvester for Averagely<'_> {
         if let Some(name) = self.names.iter().find(|name| state.data.get(name).is_some_and(|c| c.len() > 6)) { return Err(Error::Numbers(name.clone())); }
         let mut all: Vec<[f64; 6]> = self.names.iter().map(|name| matrices::column(state, name)).collect::<Result<_, _>>()?;
         if self.osculating {
-            let Reference::At(own) = &self.reference else { return Err(Error::NoState) };
+            let (Reference::At(own) | Reference::Part(own, true)) = &self.reference else { return Err(Error::NoState) };
             for (s, t) in all.as_flattened_mut().iter_mut().zip(own.parameters.as_flattened()) { *s += t; }
         }
         Ok(Some(all))

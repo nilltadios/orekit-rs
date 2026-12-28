@@ -297,8 +297,17 @@ impl Motion<'_, '_> {
     /// Lets the laws that guide the satellite, if there are any, look at a state.
     fn guided<T>(&mut self, y: &State, slope: Option<&State>, look: impl FnOnce(&mut Guide, &Orbit, &mut World) -> Option<T>) -> Option<T> {
         let orbit = self.orbit(y, slope)?;
+        self.guided_on(&orbit, look)
+    }
+    fn guided_on<T>(&mut self, orbit: &Orbit, look: impl FnOnce(&mut Guide, &Orbit, &mut World) -> Option<T>) -> Option<T> {
         let (forces, work, scene) = (self.forces, &mut self.work, self.scene?);
-        look(self.guide.as_mut()?, &orbit, &mut World { earth: &mut |date| forces.to_earth_fixed(scene.earth, date, work), ephemeris: scene.ephemeris })
+        look(self.guide.as_mut()?, orbit, &mut World { earth: &mut |date| forces.to_earth_fixed(scene.earth, date, work), ephemeris: scene.ephemeris })
+    }
+    /// Whether the law gives an attitude also to a state that is no number.
+    fn turns_nowhere(&mut self, date: Epoch) -> bool {
+        let nowhere = [f64::NAN; 6];
+        let Some(orbit) = self.orbit(&[f64::NAN; 7], None).or_else(|| Orbit::new(Variables::Cartesian, nowhere, self.forces.mu)) else { return false };
+        self.guided_on(&orbit, |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()
     }
     fn attitude(&mut self, date: Epoch, y: &State, slope: Option<&State>) -> Option<attitude::Motion> { self.guided(y, slope, |guide, orbit, world| guide.motion(date, orbit, world)) }
     /// The number that an event of these laws has among them.
@@ -347,9 +356,14 @@ impl Motion<'_, '_> {
         if self.burns && y[6] <= 0.0 { self.left_range = true; return [f64::NAN; 7]; }
         if self.guide.is_some() {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
-            if self.work.turned.is_none() { self.left_range = true; return [f64::NAN; 7]; }
+            if self.work.turned.is_none() {
+                // elements that are no numbers make a state, and what fails there is not the law if that does not look at the satellite
+                if y[..6].iter().any(|y| y.is_nan()) && self.turns_nowhere(date) { (self.work.unturned, self.work.mute) = (false, true); }
+                self.left_range = true;
+                return [f64::NAN; 7];
+            }
         }
-        self.work.mute |= y.iter().any(|y| y.is_nan()) && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned));
+        self.work.mute |= y.iter().any(|y| y.is_nan()) && !(self.variables.solved() && self.work.unturned);
         if self.variables == Variables::Cartesian { return self.cartesian_slope(date, y, along); }
         let Some(at) = self.variables.response(y, self.forces.mu) else { self.left_range = true; return [f64::NAN; 7] };
         let (p, v) = (at.position, at.velocity);
@@ -361,9 +375,10 @@ impl Motion<'_, '_> {
         if t == 0.0 && self.work.inside { self.work.unturned = false; }
         // from the start handlers still hear, and the first trial finds no state then
         if t != 0.0 && rates.iter().any(|r| r.is_nan()) {
-            // the next state is no number: Kepler's equation, which some laws solve too, has no answer for it
-            let lost = self.work.unturned && (self.variables.solved() || self.guide.is_some() && self.guided(&[f64::NAN; 7], None, |guide, orbit, world| guide.rotation(date, orbit, world)).is_none());
+            // the next state is no number: Kepler's equation, which laws that look at the satellite solve too, has no answer for it
+            let lost = self.work.unturned && if self.guide.is_some() { !self.turns_nowhere(date) } else { self.variables.solved() };
             self.work.mute |= !lost && self.orbit(y, None).is_some();
+            self.work.unturned &= lost;
             self.left_range = true;
         }
         rates

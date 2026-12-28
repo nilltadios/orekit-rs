@@ -5957,7 +5957,7 @@ try PropagatorEquations src/attitude/guidance.rs "if self.orbit.as_ref().is_ok_a
 try PropagatorEquations src/orbits/orbit.rs " || matches!(self.variables, Variables::Keplerian(_)) }" " }"
 CASES="4000 91 NUMERICAL"
 try PropagatorEquations src/propagator/formula.rs "self.followed.is_empty() && !F::SEARCHES" "self.followed.is_empty()"
-try PropagatorEquations src/propagation/mod.rs "self.work.unturned && (self.variables.solved() || self.guide" "self.work.unturned && (self.variables.solved() || false && self.guide"
+try PropagatorEquations src/propagation/mod.rs "if self.guide.is_some() { !self.turns_nowhere(date) } else { self.variables.solved() }" "self.variables.solved()"
 CASES="10000 211 NUMERICAL"
 # an attitude that is no number fails only where Kepler's equation is solved, and a detector of an engine that fails ends all at once
 try PropagatorEquations src/propagation/mod.rs "if self.work.unturned && self.variables.solved() &&" "if self.work.unturned &&"
@@ -5986,7 +5986,6 @@ try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Eve
 CASES="2000 251 NUMERICAL"
 # a table of attitudes at a date that is no number
 try PropagatorEquations src/attitude/table.rs "date.since(self.start()).is_nan()" "false"
-try PropagatorEquations src/propagation/mod.rs " && !(self.variables.solved() && (self.guide.is_some() || self.work.unturned))" ""
 CASES="5000 251 NUMERICAL"
 # detectors after one that failed
 try PropagatorEquations src/propagation/observed.rs " && w.look.broken().is_none()" ""
@@ -6035,7 +6034,7 @@ try PropagatorMatrices $m "{ open(one).flight = flight.clone(); }" "{ drop(open(
 CASES="300 0 NAVIGATION"
 try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self.columns.iter().map(|&k| all[k.max(1) - 1]).collect()"
 # what only one of some thousand cases shows
-one() { JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }
+one() { checked=${checked// $2:$CASES / }; JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }
 CASES="3000 0 NAVIGATION"
 # a hyperbola on which Kepler's equation has no solution
 one 1602 PropagatorMatrices src/gnss/partials.rs "has_orbit(&state, &found, frame, earth, date.shifted(dt)).then_some(state.map(Triple))" "Some(state.map(Triple))"
@@ -6058,5 +6057,12 @@ one 7234 PropagatorEquations $m " || s.position().norm_sq() > 1.0e60 && s.motion
 CASES="12000 506 NUMERICAL"
 # a force that fails at elements that are no numbers
 one 9555 PropagatorEquations src/propagation/mod.rs " && !state || self.left_range" " || self.left_range"
+CASES="15000 601 NUMERICAL"
+# a law that does not look at the satellite, where the elements are no numbers
+one 7046 PropagatorEquations src/propagation/mod.rs "self.guided_on(&orbit, |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()" "false"
+CASES="8000 602 MEAN"
+# harmonics that came into resonance after the matrices were read, and others that did not have terms then
+one 6889 PropagatorMatrices $n "terms.partials_for(mean.date, &here, now.as_deref())" "terms.partials_for(mean.date, &here, None)"
+one 6756 PropagatorMatrices src/dsst/osculating.rs "else { return (sum, false) };" "else { return (sum, true) };"
 unset CASES
 exit $missed
