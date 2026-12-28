@@ -2,6 +2,7 @@
 mod seen;
 mod shooting;
 mod varied;
+pub(super) use varied::has_rates;
 pub use seen::{Places, Seen};
 pub use shooting::{Arc, Patch, Shooting};
 
@@ -114,6 +115,15 @@ impl<'a> Free<'a> {
     /// The attitude law of the satellite itself, if a force or an engine goes by it.
     fn law(&self) -> Option<&Attitude> {
         self.others.more.map(|m| &m.scene.attitude).or_else(|| self.others.maneuvers.iter().flat_map(|m| &m.burns).find(|b| b.own).and_then(|b| b.attitude.as_ref()))
+    }
+
+    /// The absolute state that Orekit maps for the epoch equations includes the acceleration.
+    /// A ground-pointing attitude can have a rotation but no rate (F75).
+    pub(super) fn centre(&self) -> Option<(crate::ellipsoid::Ellipsoid, &crate::frames::Earth)> {
+        let law @ Attitude::Centre(shape) = self.law()? else { return None };
+        if !self.seen.same(law) { return None; }
+        let earth = self.others.more.map(|m| m.scene.earth).or_else(|| self.others.maneuvers.map(|m| m.earth))?;
+        Some((*shape, earth))
     }
 
     /// Whether axes that follow the orbit have no direction at a state, for example in a motion straight away from the centre.

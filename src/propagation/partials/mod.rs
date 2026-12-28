@@ -284,16 +284,39 @@ impl Forces<'_> {
 }
 
 /// Orbit, then the matrix by rows, then the derivatives with respect to the date of the start.
-pub(super) struct EpochVariation<'a, 'w> { pub motion: Motion<'a, 'w>, partials: Partials<'a> }
+pub(super) struct EpochVariation<'a, 'w> {
+    pub motion: Motion<'a, 'w>,
+    partials: Partials<'a>,
+    centre: Option<(crate::ellipsoid::Ellipsoid, &'a crate::frames::Earth)>,
+}
 
-impl<'a, 'w> EpochVariation<'a, 'w> { pub fn new(motion: Motion<'a, 'w>) -> Self { Self { motion, partials: Partials::new(&[], true).whole() } } }
+impl<'a, 'w> EpochVariation<'a, 'w> {
+    pub fn new(motion: Motion<'a, 'w>) -> Self {
+        let centre = motion.free.and_then(|f| f.centre());
+        Self { motion, partials: Partials::new(&[], true).whole(), centre }
+    }
+}
 
 impl Problem<49> for EpochVariation<'_, '_> {
     const CONTROLLED: usize = 7;
     fn slope(&mut self, t: f64, y: &[f64; 49]) -> [f64; 49] {
+        // If a previous stage gave infinite drag, NumericalTimeDerivativesEquations multiplied it by zero
+        // in the position rows too. The next stage then has no position and NRLMSISE00.densu throws
+        // before the error estimate (distinct from an infinity at the last stage, F290).
+        if matches!(self.motion.forces.drag.as_ref().map(|d| &d.atmosphere), Some(crate::atmosphere::Atmosphere::Nrlmsise00(_))) && y[3..6].iter().any(|v| v.is_infinite()) {
+            return [f64::NAN; 49];
+        }
         self.partials.reset();
         let motion = self.motion.slope_along(t, orbit(y), &mut self.partials);
         self.motion.left_range |= self.partials.inside || self.motion.free.is_some_and(|free| free.undifferentiable(Vector3::new(y[0], y[1], y[2]), self.partials.whole));
+        if let Some((shape, earth)) = self.centre {
+            let satellite = crate::attitude::State { position: Vector3::new(y[0], y[1], y[2]), velocity: Vector3::new(y[3], y[4], y[5]), acceleration: Vector3::new(motion[3], motion[4], motion[5]) };
+            let spin = self.motion.forces.to_earth_fixed(earth, self.motion.start.shifted(t), &mut self.motion.work);
+            if !super::free::has_rates(shape, satellite, spin) {
+                self.motion.left_range = true;
+                return [f64::NAN; 49];
+            }
+        }
         let mut slope = [0.0; 49];
         slope[..7].copy_from_slice(&motion);
         multiply::<6>(&self.partials.factor, &y[7..], &mut slope[7..]);
@@ -303,6 +326,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
         slope
     }
     fn doubts(&mut self, y: &[f64; 49]) -> bool { self.motion.doubts(orbit(y)) }
+    fn every_point(&self) -> bool { self.centre.is_some() }
     fn may_refuse(&self) -> bool { self.motion.may_refuse() }
     fn events(&self) -> Vec<Event> { self.motion.events() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; 49]) -> f64 { self.motion.switch(event, t, orbit(y)) }

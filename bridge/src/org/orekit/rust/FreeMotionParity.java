@@ -86,8 +86,15 @@ public final class FreeMotionParity {
 
     /** @param prepare what to do before the detector of the plane is added */
     static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare) {
+        return propagator(t, prepare, false);
+    }
+
+    static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare, boolean shooting) {
         double[][] tol = t.job.tolerances();
-        var p = new NumericalPropagator(new DormandPrince853Integrator(t.set.minStep(), t.set.maxStep(), tol[0], tol[1]), new FrameAlignedProvider(t.frame.orekit()));
+        double min = t.set.minStep(), max = t.set.maxStep();
+        var integrator = shooting && t.job.dragArea() != 0 && t.set.weather() != null ? ForceEstimationParity.Steady.integrator(min, max, tol)
+            : new DormandPrince853Integrator(min, max, tol[0], tol[1]);
+        var p = new NumericalPropagator(integrator, new FrameAlignedProvider(t.frame.orekit()));
         p.setOrbitParamsType(null);
         p.setIgnoreCentralAttraction(true);
         for (Pull pull : t.motion.pulls()) p.addForceModel(model(t, pull));
@@ -227,20 +234,26 @@ public final class FreeMotionParity {
         return done;
     }
 
-    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, int arcs, int i) { return shooting(ctx, r, t, p -> { }, arcs, i); }
+    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, int arcs, int i) { return shooting(ctx, r, t, p -> { }, arcs, i, false); }
 
     /** Points of a trajectory between which the arcs almost join. */
-    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, Consumer<NumericalPropagator> prepare, int arcs, int i) {
+    static Case shooting(RustContext ctx, SplittableRandom r, Trip t, Consumer<NumericalPropagator> prepare, int arcs, int i, boolean earth) {
         var job = t.job;
         double span = job.end().durationFrom(job.start()), noise = i % 5 == 0 ? 0 : 1e-5;
         List<AbsoluteDate> dates = IntStream.rangeClosed(1, arcs).mapToObj(k -> job.start().shiftedBy(span * k / arcs)).toList();
-        Result guess;
-        try { guess = RustFreeMotion.propagate(ctx, t.set, t.motion, job, dates, Partials.NONE); } catch (Lost e) { return new Case("no trajectory", new double[2], new double[2]); }
+        double[][] guess;
+        if (earth) {
+            // Keep every arc in the comparison even if a force would refuse the initial trajectory.
+            var orbit = new org.orekit.orbits.CartesianOrbit(job.pv(), t.frame.orekit(), job.start(), t.set.mu());
+            guess = dates.stream().map(d -> ThreeBodyParity.flat(orbit.shiftedBy(d.durationFrom(job.start())).getPVCoordinates())).toArray(double[][]::new);
+        } else {
+            try { guess = RustFreeMotion.propagate(ctx, t.set, t.motion, job, dates, Partials.NONE).sampled(); } catch (Lost e) { return new Case("no trajectory", new double[2], new double[2]); }
+        }
         List<Patch> patches = new ArrayList<>(List.of(new Patch(job.start(), job.pv(), job.mass())));
         double length = i % 3 == 0 ? 1 : 1e8, time = i % 3 == 0 ? 1 : i % 3 == 1 ? 1e5 : 7e4;
         for (int k = 0; k < arcs; k++) {
             // sometimes the last point is at rest in the centre, where there are no local axes: Orekit then finds no attitude for it
-            double[] s = k == arcs - 1 && i % 16 == 1 && !t.motion.maneuvers().isEmpty() ? new double[6] : guess.sampled()[k];
+            double[] s = k == arcs - 1 && i % 16 == 1 && !t.motion.maneuvers().isEmpty() ? new double[6] : guess[k];
             Vector3D p = new Vector3D(s[0], s[1], s[2]), v = new Vector3D(s[3], s[4], s[5]);
             p = p.add(new Vector3D(noise * p.getNorm() * r.nextDouble(), ShapesParity.unit(r)));
             patches.add(new Patch(dates.get(k).shiftedBy(noise * 100 * r.nextDouble()), new PVCoordinates(p, v.add(new Vector3D(noise * v.getNorm() * r.nextDouble(), ShapesParity.unit(r)))), 1 + 2000 * r.nextDouble()));
@@ -253,11 +266,21 @@ public final class FreeMotionParity {
             int patch = r.nextInt(arcs + 1), component = r.nextInt(6);
             wanted.add(new Constraint(patch, component, ThreeBodyParity.flat(patches.get(patch).pv())[component] * (1 + 1e-6 * r.nextDouble())));
         }
+        if (earth) return EarthShooting.limited(i, ctx, Collections.nCopies(arcs, t), prepare, patches, fixed, wanted, length, time, 1e-9, 4);
+        return shooting(Collections.nCopies(arcs, t), prepare, patches, fixed, wanted, length, time, 1e-9, 4,
+            () -> RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted, length, time, 1e-9, 4));
+    }
+
+    /** One propagator and one set of epoch derivatives per arc. */
+    static Case shooting(List<Trip> trips, Consumer<NumericalPropagator> prepare, List<Patch> patches, List<Constraint> fixed, List<Constraint> wanted,
+            double length, double time, double tolerance, int iterations, Callable<List<Patch>> port) {
+        Trip t = trips.getFirst();
+        var job = t.job;
         Callable<double[]> orekit = () -> {
             List<SpacecraftState> states = new ArrayList<>();
             for (Patch p : patches) states.add(new SpacecraftState(new AbsolutePVCoordinates(t.frame.orekit(), p.date(), p.pv())).withMass(p.mass()));
-            List<NumericalPropagator> propagators = Stream.generate(() -> propagator(t, prepare)).limit(arcs).toList();
-            var shooter = new MultipleShooter(states, propagators, propagators.stream().map(p -> new EpochDerivativesEquations("derivatives", p)).toList(), 1e-9, 4);
+            List<NumericalPropagator> propagators = trips.stream().map(arc -> propagator(arc, prepare, true)).toList();
+            var shooter = new MultipleShooter(states, propagators, propagators.stream().map(p -> new EpochDerivativesEquations("derivatives", p)).toList(), tolerance, iterations);
             shooter.setScaleLength(length);
             shooter.setScaleTime(time);
             for (Constraint c : fixed) if (c.component() < 0) shooter.setEpochFreedom(c.patch(), false); else shooter.setPatchPointComponentFreedom(c.patch(), c.component(), false);
@@ -266,18 +289,19 @@ public final class FreeMotionParity {
         };
         Callable<double[]> rust = () -> {
             try {
-                return result(RustFreeMotion.shoot(ctx, Collections.nCopies(arcs, t.set), Collections.nCopies(arcs, t.motion), Collections.nCopies(arcs, job.tolerances()), patches, fixed, wanted, length, time, 1e-9, 4), job.start());
+                return result(port.call(), job.start());
             } catch (IllegalArgumentException e) {
                 // Orekit then has to refuse as well
                 if (RustPropagation.NO_DERIVATIVES.equals(e.getMessage())) return new double[] {1};
                 throw e;
             }
         };
-        return new Case(arcs + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), timed(0, orekit), timed(1, rust));
+        return new Case(trips.size() + " arcs, " + fixed.size() + " fixed, " + wanted.size() + " wanted in " + t.frame.rust() + " with " + t.motion.pulls(), timed(0, orekit), timed(1, rust));
     }
 
     static double[] result(List<Patch> patches, AbsoluteDate from) {
-        double[] all = ThreeBodyParity.flat(patches.stream().map(p -> (Object) ThreeBodyParity.flat((double) p.date().getAttoSeconds(), p.date().durationFrom(from), p.pv(), p.mass())).toArray());
+        // A single double loses the low bits of the attoseconds.
+        double[] all = ThreeBodyParity.flat(patches.stream().map(p -> (Object) ThreeBodyParity.flat((double) p.date().getSeconds(), (double) (int) p.date().getAttoSeconds(), (double) p.date().getAttoSeconds(), p.date().durationFrom(from), p.pv(), p.mass())).toArray());
         // if the last equations are singular, Orekit returns states that are not numbers; before that it throws
         return Arrays.stream(all).anyMatch(Double::isNaN) ? new double[] {1} : all;
     }
@@ -292,6 +316,14 @@ public final class FreeMotionParity {
         // the planets for longer than the cases, since corrections of multiple shooting move dates by years
         try (var w = new PartialsParity.World();
              var planets = new RustEphemeris(Setup.ephemeris(w.data), EnumSet.allOf(RustEphemeris.Body.class), new AbsoluteDate(1990, 1, 1, tdb), new AbsoluteDate(2149, 1, 1, tdb))) {
+            if (args.length > 1 && args[1].equals("shooting")) {
+                var field = GravityFieldFactory.getConstantNormalizedProvider(8, 8, w.date);
+                try (var g = new RustGravity(field, w.date); var tides = new RustTides(field.getAe(), field.getMu(), new RustTides.Solid(true, true), null)) {
+                    EarthShooting.run(w, planets, g, field, tides, n);
+                }
+                report();
+                return;
+            }
             for (Partials mode : Partials.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();
                 for (int i = 0; i < (mode == Partials.NONE ? n : n / 2); i++) {
@@ -359,6 +391,7 @@ public final class FreeMotionParity {
                     }
                     ThreeBodyParity.compare("forces near the Earth, partials " + mode, run(cases));
                 }
+                EarthShooting.run(w, planets, g, field, tides, Math.max(4, n / 16));
             }
 
             List<Callable<Case>> shots = new ArrayList<>();
@@ -377,6 +410,10 @@ public final class FreeMotionParity {
             BodyFramesParity.failures += ControlFrames.compare(world, Math.max(8, n / 4), true);
             BodyFramesParity.failures += ControlShootingParity.compare(world, Math.max(4, n / 100), true);
         }
+        report();
+    }
+
+    static void report() {
         System.out.println(BodyFramesParity.failures == 0 ? "ALL BIT-IDENTICAL" : BodyFramesParity.failures + " VALUES DIFFER");
         System.exit(BodyFramesParity.failures == 0 ? 0 : 1);
     }

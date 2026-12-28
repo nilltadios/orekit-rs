@@ -48,3 +48,39 @@ fn position_velocity<const N: usize>(t: &Transform, p: Triple<Gradient<N>>, v: T
     let part = |of: fn(&Vector3) -> f64| Gradient { v: of(&value), d: from_fn(|i| of(&across[i])) };
     (p, v - Triple([part(|u| u.x), part(|u| u.y), part(|u| u.z)]))
 }
+
+/// The mapper needs the ordinary attitude. EpochDerivativesEquations then asks for it again in
+/// NumericalGradientConverter, with different rounding and tolerance. Only the values decide both tests.
+pub(in crate::propagation) fn has_rates(shape: crate::ellipsoid::Ellipsoid, state: crate::attitude::State, spin: crate::frames::Spin) -> bool {
+    use crate::attitude::{Motion, Target, facing};
+    use crate::coordinates::{FieldPlace, FieldTurn};
+    use crate::lof::Number;
+    if Target::Centre(shape).state(state, spin).and_then(|at| facing(state, at)).is_none() { return false; }
+
+    let satellite = FieldPlace::<Gradient<0>>::fixed([state.position, state.velocity, state.acceleration]);
+    let turn = FieldTurn::fixed(&Motion::uniform(spin.rotation, spin.rate));
+    let fixed = turn.apply(satellite);
+    // BodyCenterPointing uses ordinary sums here, unlike its calculation without derivatives.
+    let axes = |Triple([x, y, z]): Triple<Gradient<0>>| [x / shape.radius, y / shape.radius, z / (shape.radius * (1.0 - shape.flattening))];
+    let [u, v, w] = axes(fixed.position);
+    let [du, dv, dw] = axes(fixed.velocity);
+    let [au, av, aw] = axes(fixed.acceleration);
+    let d2 = u.square() + v.square() + w.square();
+    let d = d2.sqrt();
+    let first = (u * du + v * dv + w * dw) / d;
+    let second = (u * au + v * av + (w * aw + (du.square() + dv.square() + dw.square() - first.square()))) / d;
+    let k = d.inverse();
+    let slope = -first / d2;
+    let bend = (first.square() * 2.0 - d * second) / (d * d2);
+    let target = turn.revert().apply(FieldPlace {
+        position: fixed.position.by(k),
+        velocity: Triple::sum([k, slope], [fixed.velocity, fixed.position]),
+        acceleration: Triple::sum([k, slope * 2.0, bend], [fixed.acceleration, fixed.velocity, fixed.position]),
+    });
+    let sight = target - satellite;
+    let FieldPlace { position: p, velocity: v, acceleration: a } = satellite;
+    let jerk = Triple::sum([p.dot(v) * -3.0 / p.norm_sq(), -(a.norm() / p.norm())], [a, v]);
+    let normal = sight.cross(FieldPlace { position: v, velocity: a, acceleration: jerk }).normalized();
+    let axes = [Vector3::PLUS_K, Vector3::PLUS_J].map(|axis| FieldPlace::new(Triple::fixed(axis), Triple::ZERO));
+    FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some()
+}

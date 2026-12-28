@@ -1503,9 +1503,31 @@ try FreePartials src/propagation/free.rs "!(rates && matches!(law, Attitude::Nad
 try FreePartials src/bodies/frames.rs "Transform { translation: -p, velocity: -v, ..Transform::IDENTITY } };
         between(BodyFrame { center: center.parent()" "Transform { translation: -p, ..Transform::IDENTITY } };
         between(BodyFrame { center: center.parent()"
+# Each shooting arc gets the same forces as in propagation.
+unset CASES
 m=src/ffi/free.rs
-try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first().map(|o| &o.more), ..Forces::default() }" "Forces { maneuvers: None, more: more.first().map(|o| &o.more), ..Forces::default() }"
-try FreePartials $m "Forces { maneuvers: maneuvers.first(), more: more.first().map(|o| &o.more), ..Forces::default() }" "Forces { maneuvers: maneuvers.first(), more: None, ..Forces::default() }"
+try FreePartials $m "shared[i].forces(&jobs[i], maneuvers[i].first())" "shared[i].forces(&jobs[i], None)"
+try FreePartials $m "more: more[i].first().map(|o| &o.more), ..shared[i]" "more: None, ..shared[i]"
+CASES="0 shooting"
+try FreeMotion src/propagation/partials/mod.rs "y[3..6].iter().any(|v| v.is_infinite())" "false"
+try FreeMotion $m "shared[i].forces(&jobs[i], maneuvers[i].first())" "shared[i].forces(&jobs[i], None)"
+try FreeMotion $m "more: more[i].first().map(|o| &o.more), ..shared[i]" "more: None, ..shared[i]"
+for force in gravity sunlight drag tides bodies; do
+  try FreeMotion $m "more: more[i].first().map(|o| &o.more), ..shared[i]" "$force: None, more: more[i].first().map(|o| &o.more), ..shared[i]"
+done
+try FreeMotion $m "more: more[i].first().map(|o| &o.more), ..shared[i]" "relativity: false, more: more[i].first().map(|o| &o.more), ..shared[i]"
+try FreeMotion $m "shared[i].forces(&jobs[i]" "shared[0].forces(&jobs[i]"
+try FreeMotion $m "shared[i].forces(&jobs[i]" "shared[i].forces(&jobs[0]"
+try FreeMotion $m "max: set.max_step, absolute: job.absolute" "max: set.max_step, absolute: jobs[0].absolute"
+try FreeMotion $m "max: set.max_step, absolute: job.absolute" "max: set.max_step * 0.1, absolute: job.absolute"
+try FreeMotion $m "fixed_dates: &dates, wanted: &wanted" "fixed_dates: &[], wanted: &wanted"
+try FreeMotion $m "fixed: &fixed, fixed_dates: &dates" "fixed: &[], fixed_dates: &dates"
+try FreeMotion $m "wanted: &wanted, length: units[0]" "wanted: &[], length: units[0]"
+try FreeMotion $m "iterations: iterations.max(0) as u32" "iterations: iterations.max(1) as u32"
+m=src/propagation/free/varied.rs
+try FreeMotion $m "if Target::Centre(shape).state" "if false && Target::Centre(shape).state"
+try FreeMotion $m "FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some()" "FieldTurn::aligning([sight.normalized(), normal], axes, 1.0e-6).is_some() || true"
+unset CASES
 m=src/forces/partials/light.rs
 try FreePartials $m "if !seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }" "if seen.within(BodyFrame::new(body.into(), BodyAxes::Icrf)) { return None; }"
 try FreePartials $m "if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }" ""

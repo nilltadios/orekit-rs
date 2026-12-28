@@ -123,7 +123,10 @@ public final class ForceEstimationParity {
         static final java.util.concurrent.atomic.LongAdder saved = new java.util.concurrent.atomic.LongAdder();
         Steady(double tolerance) { super(0.001, 300, tolerance); }
         @Override protected DormandPrince853Integrator buildIntegrator(double[][] tolerances) {
-            return new DormandPrince853Integrator(getMinStep(), getMaxStep(), tolerances[0], tolerances[1]) {
+            return integrator(getMinStep(), getMaxStep(), tolerances);
+        }
+        static DormandPrince853Integrator integrator(double min, double max, double[][] tolerances) {
+            return new DormandPrince853Integrator(min, max, tolerances[0], tolerances[1]) {
                 @Override protected double estimateError(double[][] slopes, double[] from, double[] to, double h) {
                     double error = super.estimateError(slopes, from, to, h);
                     if (!Double.isNaN(error)) return error;

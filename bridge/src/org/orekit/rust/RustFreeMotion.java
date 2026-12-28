@@ -154,7 +154,7 @@ public final class RustFreeMotion {
 
     /**
      * Moves points on a trajectory until the arcs between them join.
-     * @param settings for each arc the ephemeris, the steps and the less common forces
+     * @param settings the forces and steps of each arc, with zero areas for drag and sunlight
      * @param motions of each arc, in the same frame, with their manoeuvres
      * @param tolerances of each arc
      * @param fixed components that keep their values, or the date if the component is -1
@@ -165,12 +165,32 @@ public final class RustFreeMotion {
             double length, double time, double tolerance, int iterations) {
         int n = motions.size();
         if (patches.size() != n + 1 || settings.size() != n || tolerances.size() != n) throw new IllegalArgumentException("one more patch than arcs is needed");
+        List<Arc> arcs = new ArrayList<>();
+        for (int i = 0; i < n; i++) arcs.add(new Arc(settings.get(i), motions.get(i), tolerances.get(i), 0, 0, 0, 0));
+        return shoot(c, arcs, patches, fixed, wanted, length, time, tolerance, iterations);
+    }
+
+    /** Forces and integration settings between two successive patches. */
+    public record Arc(RustPropagation.Settings settings, Motion motion, double[][] tolerances, double area, double reflection, double dragArea, double dragCoefficient) {
+        public Arc(RustPropagation.Settings settings, Motion motion, RustPropagation.Job job) {
+            this(settings, motion, job.tolerances(), job.area(), job.reflection(), job.dragArea(), job.dragCoefficient());
+        }
+    }
+
+    /** Multiple shooting with the same choice of forces as in propagation. The patches give the dates, positions, velocities and masses. */
+    public static List<Patch> shoot(RustContext c, List<Arc> arcs, List<Patch> patches, List<Constraint> fixed, List<Constraint> wanted,
+            double length, double time, double tolerance, int iterations) {
+        int n = arcs.size();
+        if (patches.size() != n + 1) throw new IllegalArgumentException("one more patch than arcs is needed");
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment sets = arena.allocate((long) RustPropagation.SETTINGS * n, 8), free = arena.allocate(Motion.SIZE * n, 8), limits = arena.allocate(112L * n, 8), s = arena.allocate(72L * (n + 1), 8);
+            MemorySegment sets = arena.allocate((long) RustPropagation.SETTINGS * n, 8), free = arena.allocate(Motion.SIZE * n, 8), jobs = arena.allocate((long) RustPropagation.JOB * n, 8), s = arena.allocate(72L * (n + 1), 8);
             for (int i = 0; i < n; i++) {
-                MemorySegment.copy(RustPropagation.write(arena, settings.get(i)), 0, sets, (long) RustPropagation.SETTINGS * i, RustPropagation.SETTINGS);
-                motions.get(i).write(arena, free.asSlice(Motion.SIZE * i, Motion.SIZE));
-                for (int k = 0; k < 2; k++) MemorySegment.copy(tolerances.get(i)[k], 0, limits, JAVA_DOUBLE, 112L * i + 56L * k, 7);
+                Arc a = arcs.get(i);
+                Patch p = patches.get(i);
+                MemorySegment.copy(RustPropagation.write(arena, a.settings), 0, sets, (long) RustPropagation.SETTINGS * i, RustPropagation.SETTINGS);
+                a.motion.write(arena, free.asSlice(Motion.SIZE * i, Motion.SIZE));
+                var job = new RustPropagation.Job(p.date, p.pv, p.mass, a.tolerances, patches.get(i + 1).date, a.area, a.reflection, a.dragArea, a.dragCoefficient);
+                RustPropagation.write(arena, job, jobs.asSlice((long) RustPropagation.JOB * i, RustPropagation.JOB));
             }
             MemorySegment epochs = RustTles.epochs(arena, patches.stream().map(Patch::date).toList());
             for (int i = 0; i <= n; i++) {
@@ -180,7 +200,7 @@ public final class RustFreeMotion {
                 MemorySegment.copy(p.pv.getVelocity().toArray(), 0, s, JAVA_DOUBLE, 72L * i + 40, 3);
                 s.set(JAVA_DOUBLE, 72L * i + 64, p.mass);
             }
-            int status = (int) SHOOT.invokeExact(c.handle, (long) n, sets, free, limits, s, (long) fixed.size(), RustThreeBody.write(arena, fixed), (long) wanted.size(), RustThreeBody.write(arena, wanted),
+            int status = (int) SHOOT.invokeExact(c.handle, (long) n, sets, free, jobs, s, (long) fixed.size(), RustThreeBody.write(arena, fixed), (long) wanted.size(), RustThreeBody.write(arena, wanted),
                 arena.allocateFrom(JAVA_DOUBLE, length, time), tolerance, iterations);
             if (status > 0) throw new Lost(status == 1 ? "the motion could not be followed" : status == 3 ? "singular equations" : "not enough variables");
             if (status == -5) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);

@@ -8,6 +8,7 @@ import java.util.stream.*;
 import org.orekit.attitudes.*;
 import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.forces.ForceModel;
+import org.orekit.forces.drag.*;
 import org.orekit.forces.maneuvers.Maneuver;
 import org.orekit.propagation.SpacecraftState;
 import org.orekit.rust.ForcePartialsParity.Names;
@@ -25,7 +26,7 @@ import org.orekit.rust.FreeMotionParity.Trip;
 /**
  * Compares derivatives with manoeuvres, less common forces and detectors in a motion without a central body with Orekit, bit for bit: state transition matrices with
  * columns for parameters, and those with a column for the date of the start. The spacecraft are those of {@link FreeForceParity} and {@link FreeEventParity}.
- * Arguments: number of propagations, and a number for other random cases, and what alone to compare: shooting, engines-in-the-attitude-of-the-satellite, behind-the-Moon, above-a-pole,
+ * Arguments: number of propagations, and a number for other random cases, and what alone to compare: shooting, earth-shooting, engines-in-the-attitude-of-the-satellite, behind-the-Moon, above-a-pole,
  * or kinds of forces as for {@link FreeForceParity}, which leaves out shooting. With -Dcase=7 only that one.
  */
 public final class FreePartialsParity {
@@ -43,7 +44,7 @@ public final class FreePartialsParity {
         }
     }
 
-    static final String ONLY_SHOOTING = "shooting", ONLY_ENGINES = "engines-in-the-attitude-of-the-satellite", ONLY_BEHIND = "behind-the-Moon", ONLY_POLES = "above-a-pole";
+    static final String ONLY_SHOOTING = "shooting", ONLY_EARTH = "earth-shooting", ONLY_ENGINES = "engines-in-the-attitude-of-the-satellite", ONLY_BEHIND = "behind-the-Moon", ONLY_POLES = "above-a-pole";
 
     /** All that is compared, if not empty. */
     static String only = "";
@@ -174,10 +175,11 @@ public final class FreePartialsParity {
     static final class Limit implements org.orekit.propagation.sampling.OrekitStepHandler {
         private final int most;
         private int steps;
+        int starts;
 
         Limit(int most) { this.most = most; }
 
-        @Override public void init(org.orekit.propagation.SpacecraftState start, AbsoluteDate end) { if (Math.abs(end.durationFrom(start.getDate())) > 3e6) throw new FreeMotionParity.Slow(); }
+        @Override public void init(org.orekit.propagation.SpacecraftState start, AbsoluteDate end) { starts++; if (Math.abs(end.durationFrom(start.getDate())) > 3e6) throw new FreeMotionParity.Slow(); }
 
         @Override public void handleStep(org.orekit.propagation.sampling.OrekitStepInterpolator x) { if (++steps > most) throw new FreeMotionParity.Slow(); }
     }
@@ -192,15 +194,29 @@ public final class FreePartialsParity {
         c.unturned().set(false);
     }
 
+    /** The less common forces use space weather. Give the usual drag the same weather, in its place before those forces. */
+    static Craft withDrag(World w, Craft c, RustPropagation.Job original) {
+        if (original.dragArea() == 0) return c;
+        Trip t = c.trip();
+        var j = t.job();
+        var job = new RustPropagation.Job(j.start(), j.pv(), j.mass(), j.tolerances(), j.end(), j.area(), j.reflection(), original.dragArea(), original.dragCoefficient());
+        List<ForceModel> forces = new ArrayList<>(t.others());
+        int burns = (int) c.maneuvers().stream().filter(m -> m.burn() != null).count();
+        forces.add(forces.size() - burns - c.kinds().size(), new DragForce(w.near.msis, new IsotropicDragBuilder(job.dragArea()).addDragCoeff(job.dragCoefficient()).build()));
+        return new Craft(new Trip(t.frame(), t.motion(), forces, t.system(), t.set(), job), c.laws(), c.attitude(), c.kinds(), c.maneuvers(), c.unturned());
+    }
+
     /** Points on a trajectory with manoeuvres and forces, which are the same on each arc between them. */
-    static Case shooting(World w, SplittableRandom r, int i, AtomicInteger endless) throws Exception {
+    static Case shooting(World w, SplittableRandom r, int i, AtomicInteger endless, boolean earth) throws Exception {
         Craft c;
-        int k = i;
+        int k = earth ? 4 * i : i;
         do {
             Trip t = FreeManeuverParity.trip(w, r, k);
-            // shooting has no usual forces near the Earth
-            t = new Trip(t.frame(), new Motion(t.motion().frame(), t.motion().central(), null, t.motion().pulls()), List.of(), t.system(), FreeMotionParity.settings(w.planets, t.set().minStep(), t.set().maxStep()), t.job());
+            // Keep the original draws without the usual forces as a separate comparison.
+            var motion = new Motion(t.motion().frame(), t.motion().central(), null, t.motion().pulls());
+            t = new Trip(t.frame(), motion, earth ? t.others() : List.of(), t.system(), earth ? t.set() : FreeMotionParity.settings(w.planets, t.set().minStep(), t.set().maxStep()), t.job());
             c = FreeForceParity.craft(w, r, k, false, t);
+            if (earth) c = withDrag(w, c, t.job());
             // another kind of force at the same place
             k += 4;
             // local axes where the last point is in the centre
@@ -210,8 +226,10 @@ public final class FreePartialsParity {
             first(one);
             return FreeMotionParity.shooting(w.ctx, r, one.trip(), p -> {
                 one.prepare(p);
-                p.getMultiplexer().add(new Limit(5000));
-            }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i);
+                // For these arcs the port computes the rate too. Compare F75 as a refusal on both sides.
+                if (earth) p.setAttitudeProvider(one.attitude());
+                else p.getMultiplexer().add(new Limit(5000));
+            }, i % 16 == 7 ? 9 : 1 + r.nextInt(4), i, earth);
         });
     }
 
@@ -222,11 +240,11 @@ public final class FreePartialsParity {
         // or the kinds of forces to look at
         ForceParity.smallMoon = ONLY_BEHIND.equals(only);
         if (ForceParity.smallMoon) FreeForceParity.only = List.of("sunlight with other bodies");
-        else if (!List.of("", ONLY_SHOOTING, ONLY_ENGINES, ONLY_POLES).contains(only)) FreeForceParity.only = FreeForceParity.kinds(only, ForceParity.KINDS);
+        else if (!List.of("", ONLY_SHOOTING, ONLY_EARTH, ONLY_ENGINES, ONLY_POLES).contains(only)) FreeForceParity.only = FreeForceParity.kinds(only, ForceParity.KINDS);
         ForceParity.compare((ctx, planets, field, gravity) -> {
             try (World w = new World()) {
                 AtomicInteger endless = new AtomicInteger();
-                for (int place = ONLY_SHOOTING.equals(only) ? 4 : 0; place < 4; place++) {
+                for (int place = List.of(ONLY_SHOOTING, ONLY_EARTH).contains(only) ? 4 : 0; place < 4; place++) {
                     if (ONLY_BEHIND.equals(only) && place != 1) continue;
                     AtomicInteger left = new AtomicInteger();
                     int at = place;
@@ -237,7 +255,10 @@ public final class FreePartialsParity {
                 }
                 // for some kinds of forces no arc could be drawn whose derivatives the port knows
                 if (List.of("", ONLY_SHOOTING).contains(only)) ThreeBodyParity.compare("multiple shooting with manoeuvres", FreeMotionParity.run(IntStream.range(0, n / 2).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).mapToObj(i -> (Callable<Case>) () ->
-                    shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 4), i, endless)).toList()));
+                    shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 4), i, endless, false)).toList()));
+                if (List.of("", ONLY_SHOOTING, ONLY_EARTH).contains(only)) ThreeBodyParity.compare("multiple shooting with manoeuvres and Earth forces", FreeMotionParity.run(IntStream.range(0, n / 8).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).mapToObj(i -> (Callable<Case>) () ->
+                    shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 5), i, endless, true)).toList()));
+                if (List.of("", ONLY_SHOOTING, ONLY_EARTH).contains(only)) EarthShooting.report();
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
                     + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often or a correction makes an arc very long");
             }
