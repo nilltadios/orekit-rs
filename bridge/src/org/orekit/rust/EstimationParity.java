@@ -457,9 +457,9 @@ public final class EstimationParity {
         estimator.setMaxIterations(30);
         estimator.setMaxEvaluations(50);
         for (var m : all) estimator.addMeasurement(m);
-        // Orekit keeps the estimates of the last orbit it tried only, which a method may have rejected
+        // Orekit keeps the estimates of the last orbit it tried only, which a method may have rejected; the same orbit may be tried twice, with a cost that differs since signals start from what was found before
         List<Map.Entry<double[], Map<ObservedMeasurement<?>, EstimatedMeasurement<?>>>> tried = new ArrayList<>();
-        estimator.setObserver((iterations, evaluations, orbits, orbital, propagation, measurement, provider, evaluation) -> tried.add(Map.entry(evaluation.getPoint().toArray(), new IdentityHashMap<>(estimator.getLastEstimations()))));
+        estimator.setObserver((iterations, evaluations, orbits, orbital, propagation, measurement, provider, evaluation) -> tried.add(Map.entry(join(evaluation.getPoint().toArray(), new double[] {evaluation.getCost()}), new IdentityHashMap<>(estimator.getLastEstimations()))));
         try {
             var out = new ArrayList<Double>();
             var state = estimator.estimate()[0].getInitialState();
@@ -475,7 +475,7 @@ public final class EstimationParity {
             double[][] covariance;
             try { covariance = estimator.getPhysicalCovariances(1e-11).getData(); } catch (OrekitException e) { covariance = new double[size][size]; for (double[] row : covariance) Arrays.fill(row, Double.NaN); }
             for (double[] row : covariance) for (double x : row) out.add(x);
-            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), point)).findFirst().orElseThrow().getValue();
+            var estimated = tried.stream().filter(x -> Arrays.equals(x.getKey(), join(point, new double[] {estimator.getOptimum().getCost()}))).findFirst().orElseThrow().getValue();
             for (var m : all) {
                 boolean outlier = estimated.get(m).getStatus() == EstimatedMeasurementBase.Status.REJECTED;
                 double[] value = estimated.get(m).getEstimatedValue(), real = m.getObservedValue(), sigma = m.getTheoreticalStandardDeviation(), weight = m.getBaseWeight();

@@ -23,6 +23,11 @@ pub(crate) struct Orbit(Equinoctial);
 impl Orbit {
     pub fn mean(&[a, ex, ey, hx, hy, longitude, _]: &State) -> Self { Self(Equinoctial { a, ex, ey, hx, hy, longitude, kind: Anomaly::Mean }) }
 
+    /// Equinoctial elements of an orbit with their own longitude; `None` for other variables.
+    pub fn given(orbit: &crate::orbits::Orbit) -> Option<Self> {
+        if let Variables::Equinoctial(kind) = orbit.variables { Some(Self(Equinoctial::new(orbit.values, kind))) } else { None }
+    }
+
     /// The elements of an orbit; `None` if it has none.
     pub fn of(orbit: &crate::orbits::Orbit) -> Option<Self> {
         let orbit = orbit.convert(Variables::Equinoctial(Anomaly::Mean))?;

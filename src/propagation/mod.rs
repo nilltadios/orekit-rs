@@ -25,7 +25,7 @@ pub(crate) use ode::{classical, first_step, integrate_evenly};
 pub use partials::MOST_PARAMETERS;
 pub use ode::{integrate, Failure, Outcome, Problem, Recording, Step, Steps};
 pub use partials::{propagate_from_partials, propagate_watching_with_partials, propagate_with_partials, Beginning, Burner, Parameter, Tangent};
-pub(crate) use partials::{air, follow, of_force, pointing, reach, Snapshot};
+pub(crate) use partials::{air, consistent, follow, of_force, pass_with_partials, pointing, reach, Snapshot};
 pub use sunlight::Sunlight;
 pub use variables::Variables;
 

@@ -3,7 +3,9 @@ use super::term::Term;
 use crate::math::fast::{exp, powi};
 use crate::math::polynomial::Polynomial;
 use crate::math::special::log_gamma;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 /// V_n^s by n and s, for n below `order`.
 pub fn v(order: usize) -> Vec<Vec<f64>> {
@@ -172,22 +174,24 @@ pub fn factorials_ratio(m: i32, n: i32, s: i32) -> Option<f64> {
     Some(ratio.value())
 }
 
-/// Newcomb operators, polynomials of n whose coefficients are polynomials of s, made on demand.
+/// Newcomb operators, polynomials of n whose coefficients are polynomials of s, made on demand. They are the same for all fields and orbits, so that each thread keeps them, as Orekit does.
 #[derive(Default)]
-pub struct Newcomb(HashMap<[i32; 2], Vec<Polynomial>>);
+pub struct Newcomb;
+
+thread_local! { static NEWCOMB: RefCell<HashMap<[i32; 2], Rc<Vec<Polynomial>>>> = RefCell::default(); }
 
 impl Newcomb {
     pub fn get(&mut self, rho: i32, sigma: i32, n: i32, s: i32) -> f64 {
         let (mut value, mut power) = (0.0, 1.0);
-        for p in self.polynomials(rho, sigma) {
+        for p in &*self.polynomials(rho, sigma) {
             value += p.value(s as f64) * power;
             power *= n as f64;
         }
         value
     }
 
-    fn polynomials(&mut self, rho: i32, sigma: i32) -> Vec<Polynomial> {
-        if let Some(p) = self.0.get(&[rho, sigma]) { return p.clone(); }
+    fn polynomials(&self, rho: i32, sigma: i32) -> Rc<Vec<Polynomial>> {
+        if let Some(p) = NEWCOMB.with_borrow(|made| made.get(&[rho, sigma]).cloned()) { return p; }
         let list = |rows: &[&[f64]]| rows.iter().map(|r| Polynomial::new(r.to_vec())).collect::<Vec<_>>();
         let result = match [rho, sigma] {
             [0, 0] => list(&[&[1.0]]),
@@ -206,7 +210,8 @@ impl Newcomb {
                 sum
             }
         };
-        self.0.insert([rho, sigma], result.clone());
+        let result = Rc::new(result);
+        NEWCOMB.with_borrow_mut(|made| made.insert([rho, sigma], result.clone()));
         result
     }
 }

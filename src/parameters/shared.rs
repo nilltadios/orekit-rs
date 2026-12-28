@@ -67,6 +67,16 @@ impl Names {
         found
     }
 
+    /// Joins the parameters and gives those that are selected other values, in the order of the names: how many of their scales they are away from their references.
+    pub fn set_normalized(&mut self, owner: &mut impl Owner, values: &[f64]) {
+        self.together(owner, |all, list, _| {
+            let mut selected = list.clone();
+            all.filter(&mut selected, true);
+            all.sort(&mut selected);
+            for (id, &x) in all.of(&selected).collect::<Vec<_>>().into_iter().zip(values) { all.set_normalized(id, x); }
+        });
+    }
+
     /// The parameters with some names, as they are when they are joined, in the order of the names.
     pub fn common(&self, owner: &impl Owner, wanted: impl Fn(&str) -> bool) -> Vec<Adjustable> {
         let mut columns = Vec::new();

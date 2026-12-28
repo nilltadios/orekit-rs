@@ -74,6 +74,12 @@ impl<'a> Named<'a> {
     /// Joins the parameters and then sets that of a name; `false` if there is none.
     pub fn set(&mut self, name: &str, value: f64) -> bool { self.names.set(&mut self.own, name, value) }
 
+    /// Joins the parameters and gives the selected ones other values, in the order of [`Self::columns`]: how many of their scales they are away from their references.
+    pub fn set_normalized(&mut self, values: &[f64]) { self.names.set_normalized(&mut self.own, values); }
+
+    /// All parameters, each name once, as they are when they are joined, in the order of the names.
+    pub fn joined(&self) -> Vec<Adjustable> { self.names.common(&self.own, |_| true) }
+
     /// The selected parameters, each name once, as they are when they are joined, in the order that Orekit gives the columns of its matrices.
     pub fn columns(&self) -> Vec<Adjustable> { self.names.common(&self.own, |name| self.is_selected(name)) }
 

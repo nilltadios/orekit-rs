@@ -107,7 +107,7 @@ impl<'a> More<'a> {
     }
 
     /// The same for forces whose parameters are used by their names. Where a shadow ends, the matrices then take attitudes that look down as Orekit's own frames give them, whose
-    /// orientation of the Earth for dates with derivatives differs from the plain one in the last bits. Otherwise they do so only with the mass or with dates of burns.
+    /// orientation of the Earth for dates with derivatives differs from the plain one in the last bits. Otherwise they do so only with the mass, with dates of burns, or in orbit determination.
     pub fn by_name(self) -> Self { Self { named: true, ..self } }
 
     /// The forces in their order.

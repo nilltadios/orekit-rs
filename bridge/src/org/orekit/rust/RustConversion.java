@@ -4,27 +4,31 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.stream.IntStream;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.orekit.propagation.analytical.tle.TLE;
 import org.orekit.rust.RustInterpolation.Row;
-import org.orekit.time.AbsoluteDate;
+import org.orekit.time.*;
 import org.orekit.utils.*;
 
 import static java.lang.foreign.ValueLayout.*;
 
 /** Fits an orbit model to states that another one gives: the counterpart of {@code FiniteDifferencePropagatorConverter}, {@code JacobianPropagatorConverter} and {@code LeastSquaresConverter}. */
 public final class RustConversion {
-    private static final FunctionDescriptor MODEL = FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS);
-    private static final MethodHandle ANALYTICAL = Native.bind("orekit_rs_fit_analytical", FunctionDescriptor.of(JAVA_INT, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
-    private static final MethodHandle MEAN = Native.bind("orekit_rs_fit_mean", MODEL);
+    private static final MethodHandle ANALYTICAL = Native.bind("orekit_rs_fit_analytical", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle MEAN = Native.bind("orekit_rs_fit_mean", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle NUMERICAL = Native.bind("orekit_rs_fit_numerical",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+    private static final MethodHandle PLACES_FROM = Native.bind("orekit_rs_fit_places_from", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS));
+    private static final MethodHandle SAMPLE_DATES = Native.bind("orekit_rs_fit_sample_dates", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_DOUBLE, JAVA_INT, JAVA_LONG, ADDRESS));
     private static final MethodHandle TLES = Native.bind("orekit_rs_fit_tle",
-        FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle OSCULATING = Native.bind("orekit_rs_osculating_with_derivatives", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle LEAST_SQUARES = Native.bind("orekit_rs_mean_by_least_squares",
         FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_INT, ADDRESS));
     private static final long PLACE = 72;
+    /** Numbers for a result: more than all parameters can have. */
+    private static final long ROOM = 1 << 15;
 
     private RustConversion() { }
 
@@ -42,48 +46,90 @@ public final class RustConversion {
      * @param orbit the first guess
      * @param scale small change of the position (m), as for Orekit's orbit factories
      * @param m2 first guess of the drag coefficient of Brouwer-Lyddane
-     * @param freeM2 whether to look for it too
-     * @param freeMu whether to look for the attraction too, only with analytical models
+     * @param fixed which elements are not looked for, by their numbers
+     * @param free names of the other parameters to look for
      * @param tolerance error of the position allowed in a step of an integrator (m)
      */
-    public record Guess(AbsoluteDate start, Row orbit, double mass, double scale, double m2, boolean freeM2, boolean freeMu, double tolerance) { }
+    public record Guess(AbsoluteDate start, Row orbit, double mass, double scale, double m2, Set<Integer> fixed, List<String> free, double tolerance) { }
 
-    /** Elements, then the other parameters that were looked for, or null if there is no fit; root mean square of the residuals with their weights. */
-    public record Fit(double[] values, double rms, int evaluations) { }
+    /** Why there is no fit. */
+    public enum Failure { NONE, NO_ORBIT, TOO_MANY_ITERATIONS, SEARCH, NO_SUCH_NAME, NOT_CARTESIAN, UNREACHED, INCONSISTENT }
+
+    /**
+     * @param names for {@link Failure#NO_SUCH_NAME}, this one and those that the model has; for {@link Failure#INCONSISTENT} the first one that does not go with those before
+     * @param values elements, then the other parameters that were looked for in the order of their names; null if there is no fit
+     * @param rms root mean square of the residuals with their weights
+     * @param parameters all parameters besides the elements, as {@link RustForces.Known#driver}
+     */
+    public record Fit(Failure failure, List<String> names, double[] values, double rms, int evaluations, List<long[]> parameters) { }
 
     /** @param field reference radius, attraction and coefficients without normalization of degree 2 to 6; null for two-body motion */
-    public static Fit analytical(Model model, double[] field, Guess guess, List<Place> places, Request request) {
+    public static Fit analytical(RustContext c, Model model, double[] field, Guess guess, List<Place> places, Request request) { return analytical(c, model, field, null, List.of(), guess, places, request); }
+
+    /** The same with impulses, each a detector and what it does to the state; the scene says how the satellite is turned. */
+    public static Fit analytical(RustContext c, Model model, double[] field, RustEvents.Scene scene, List<RustFlights.Watch> impulses, Guess guess, List<Place> places, Request request) {
         return fit(guess, places, request, (arena, wanted, all, out) -> {
             MemorySegment f = field == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, field);
-            return (int) ANALYTICAL.invokeExact(model.ordinal(), f, wanted, (long) places.size(), all, out);
+            MemorySegment watcher = scene == null ? MemorySegment.NULL : RustEvents.watcher(arena, scene, RustEvents.code(impulses));
+            return (long) ANALYTICAL.invokeExact(c.handle, model.ordinal(), f, watcher, wanted, (long) places.size(), all, out);
         });
     }
 
-    /** Mean elements with the mean longitude argument. Of the job only areas and coefficients count, of the settings the kinds say what the guess and the places are. */
+    /** Mean elements. Of the job only areas and coefficients count, of the settings the kinds say what the guess and the places are. */
     public static Fit mean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job job, Guess guess, List<Place> places, Request request) {
         return fit(guess, places, request, (arena, wanted, all, out) ->
-            (int) MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(job)), wanted, (long) places.size(), all, out));
+            (long) MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(job)), wanted, (long) places.size(), all, out));
     }
 
     /** @param integrated whether to integrate derivatives too, for Cartesian coordinates only, as {@code JacobianPropagatorConverter} */
-    public static Fit numerical(RustContext c, RustPropagation.Settings set, RustPropagation.Job job, boolean integrated, Guess guess, List<Place> places, Request request) {
+    public static Fit numerical(RustContext c, RustPropagation.Settings set, RustPropagation.Job job, List<RustManeuvers.Maneuver> maneuvers, boolean integrated, Guess guess, List<Place> places, Request request) {
+        return numerical(c, set, job, maneuvers, null, List.of(), integrated, guess, places, request);
+    }
+
+    /** The same with detectors that set off impulses, see {@link RustManeuvers.Maneuver#atEvents}; the scene may be null if there are none. */
+    public static Fit numerical(RustContext c, RustPropagation.Settings set, RustPropagation.Job job, List<RustManeuvers.Maneuver> maneuvers, RustEvents.Scene scene, List<RustEvents.Detector> detectors, boolean integrated,
+        Guess guess, List<Place> places, Request request) {
         return fit(guess, places, request, (arena, wanted, all, out) -> {
-            int[] status = new int[1];
+            long[] size = new long[1];
+            MemorySegment plan = RustManeuvers.write(arena, List.of(maneuvers)), watcher = detectors.isEmpty() ? MemorySegment.NULL : RustEvents.watcher(arena, scene, detectors);
             RustPropagation.run(set, List.of(job), List.of(), (s, n, jobs, m, epochs, none, calls) -> {
-                status[0] = (int) NUMERICAL.invokeExact(c.handle, s, jobs, integrated ? 1 : 0, wanted, (long) places.size(), all, out);
+                size[0] = (long) NUMERICAL.invokeExact(c.handle, s, jobs, (long) maneuvers.size(), plan, watcher, integrated ? 1 : 0, wanted, (long) places.size(), all, out);
                 return 0;
             });
-            return status[0];
+            return size[0];
         });
+    }
+
+    /** Places in one frame of a tree as places in another, that of the orbit to be found. */
+    public static List<Place> from(RustFrameTree tree, int own, int other, List<Place> places) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment all = write(arena, places);
+            PLACES_FROM.invokeExact(tree.handle, own, other, (long) places.size(), all);
+            return IntStream.range(0, places.size()).mapToObj(i -> {
+                double[] x = all.asSlice(72L * i + 16, 48).toArray(JAVA_DOUBLE);
+                return new Place(places.get(i).date(), new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5])), places.get(i).mu());
+            }).toList();
+        } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
+    }
+
+    /** The dates for {@code convert} with another propagator, a time span and a number of points, or null if Orekit would go on for ever. */
+    public static List<AbsoluteDate> sampleDates(AbsoluteDate start, double span, int points) {
+        try (Arena arena = Arena.ofConfined()) {
+            int room = Math.max(points, 0) + 2;
+            MemorySegment out = arena.allocate(16L * room, 8);
+            long n = (long) SAMPLE_DATES.invokeExact(RustTles.epochs(arena, List.of(start)), span, points, (long) room, out);
+            if (n > room) throw new IllegalStateException(n + " dates");
+            return n < 0 ? null : IntStream.range(0, (int) n).mapToObj(i -> new AbsoluteDate(new TimeOffset(out.getAtIndex(JAVA_LONG, 2L * i), out.getAtIndex(JAVA_LONG, 2L * i + 1)))).toList();
+        } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
     /** Mean motion, e, i, argument of perigee, node and mean anomaly for the date of the first guess, then the drag term if it is free. The places are in TEME. */
     public static Fit tle(RustContext c, TLE guess, boolean freeBStar, List<Place> places, Request r) {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment lines = arena.allocateFrom(JAVA_BYTE, (guess.getLine1() + guess.getLine2()).getBytes(StandardCharsets.US_ASCII)), out = arena.allocate(80, 8);
+            MemorySegment lines = arena.allocateFrom(JAVA_BYTE, (guess.getLine1() + guess.getLine2()).getBytes(StandardCharsets.US_ASCII)), out = room(arena);
             if (lines.byteSize() != 138) throw new IllegalArgumentException("these elements do not have two 69-character lines");
-            int status = (int) TLES.invokeExact(c.handle, lines, freeBStar ? 1 : 0, r.threshold, r.iterations, r.onlyPositions ? 1 : 0, (long) places.size(), write(arena, places), out);
-            return read(status, out, freeBStar ? 7 : 6);
+            long size = (long) TLES.invokeExact(c.handle, lines, freeBStar ? 1 : 0, r.threshold, r.iterations, r.onlyPositions ? 1 : 0, (long) places.size(), write(arena, places), out);
+            return read(size, out);
         } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
@@ -117,22 +163,50 @@ public final class RustConversion {
         } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    private interface Call { int run(Arena arena, MemorySegment wanted, MemorySegment places, MemorySegment out) throws Throwable; }
+    private interface Call { long run(Arena arena, MemorySegment wanted, MemorySegment places, MemorySegment out) throws Throwable; }
 
     private static Fit fit(Guess g, List<Place> places, Request r, Call call) {
         try (Arena arena = Arena.ofConfined()) {
-            MemorySegment w = arena.allocate(264, 8), out = arena.allocate(80, 8);
+            MemorySegment w = arena.allocate(280, 8), out = room(arena);
             MemorySegment.copy(RustTles.epochs(arena, List.of(g.start)), 0, w, 0, 16);
             MemorySegment.copy(RustInterpolation.write(arena, List.of(g.orbit)), 0, w, 16, RustInterpolation.ROW);
             MemorySegment.copy(new double[] {g.mass, g.scale, g.m2, g.tolerance, r.threshold}, 0, w, JAVA_DOUBLE, 208, 5);
-            MemorySegment.copy(new int[] {r.iterations, r.onlyPositions ? 1 : 0, g.freeM2 ? 1 : 0, g.freeMu ? 1 : 0}, 0, w, JAVA_INT, 248, 4);
-            return read(call.run(arena, w, write(arena, places), out), out, 6 + (g.freeM2 ? 1 : 0) + (g.freeMu ? 1 : 0));
+            MemorySegment.copy(new int[] {r.iterations, r.onlyPositions ? 1 : 0}, 0, w, JAVA_INT, 248, 2);
+            long[] free = RustEvents.code(g.free);
+            w.set(JAVA_LONG, 256, g.fixed.stream().mapToLong(i -> 1L << i).sum());
+            w.set(ADDRESS, 264, arena.allocateFrom(JAVA_LONG, free));
+            w.set(JAVA_LONG, 272, free.length);
+            return read(call.run(arena, w, write(arena, places), out), out);
         } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
-    private static Fit read(int status, MemorySegment out, int size) {
-        if (status < 0) throw new IllegalArgumentException("wrong field, forces or lines");
-        return status > 0 ? null : new Fit(out.asSlice(0, 8L * size).toArray(JAVA_DOUBLE), out.get(JAVA_DOUBLE, 64), (int) out.get(JAVA_DOUBLE, 72));
+    /** Where a result goes: an address, how much room there is, and the numbers after these. */
+    private static MemorySegment room(Arena arena) {
+        MemorySegment room = arena.allocate(16 + 8 * ROOM, 8);
+        room.set(ADDRESS, 0, room.asSlice(16));
+        room.set(JAVA_LONG, 8, ROOM);
+        return room;
+    }
+
+    private static Fit read(long size, MemorySegment room) {
+        if (size < 0) throw new IllegalArgumentException("wrong field, forces, manoeuvres, names or lines (" + size + ")");
+        if (size > ROOM) throw new IllegalStateException("a result of " + size + " numbers");
+        long[] all = room.asSlice(16, 8 * size).toArray(JAVA_LONG);
+        Failure failure = Failure.values()[(int) all[0]];
+        if (failure != Failure.NONE) {
+            List<String> names = new ArrayList<>();
+            for (int at = 1; at < all.length; at += 1 + ((int) all[at] + 7) / 8) names.add(RustForces.name(all, at));
+            return new Fit(failure, names, null, Double.NaN, 0, List.of());
+        }
+        int n = (int) all[1], at = 5 + n;
+        double[] values = Arrays.stream(all, 2, 4 + n).mapToDouble(Double::longBitsToDouble).toArray();
+        List<long[]> parameters = new ArrayList<>();
+        for (long k = all[4 + n]; k > 0; k--) {
+            int end = RustForces.driverEnd(all, at);
+            parameters.add(Arrays.copyOfRange(all, at, end));
+            at = end;
+        }
+        return new Fit(failure, List.of(), Arrays.copyOf(values, n), values[n], (int) values[n + 1], parameters);
     }
 
     static MemorySegment write(Arena arena, List<Place> places) {

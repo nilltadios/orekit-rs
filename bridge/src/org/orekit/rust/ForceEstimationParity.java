@@ -6,6 +6,7 @@ import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.ode.nonstiff.DormandPrince853Integrator;
 import org.orekit.attitudes.*;
+import org.orekit.bodies.OneAxisEllipsoid;
 import org.orekit.errors.OrekitException;
 import org.orekit.estimation.measurements.*;
 import org.orekit.forces.ForceModel;
@@ -361,6 +362,8 @@ public final class ForceEstimationParity {
     public static void main(String[] args) throws Exception {
         int cases = args.length > 0 ? Integer.parseInt(args[0]) : 200;
         ForceParity.compare((ctx, planets, field, gravity) -> {
+            // attitudes with their rates take the Earth from dates with derivatives as Orekit's own frames give it, as in BurnEstimationParity
+            ground = new OneAxisEllipsoid(RADIUS, FLATTENING, new Frame(GCRF, new ExactEarth(false, true), "exact ITRF"));
             refusals(ctx, planets, field, 50 * ForceParity.KINDS.size());
             if (cases > 0) compare(ctx, planets, field, cases);
         });

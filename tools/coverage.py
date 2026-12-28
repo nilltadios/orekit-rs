@@ -72,8 +72,8 @@ propagation/semianalytical/dsst/utilities: AuxiliaryElements=.6 CjSjCoefficient 
 propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear=.8 HansenThirdBodyLinear=.8 HansenUtilities HansenZonalLinear=.8
 propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil TleGenerationAlgorithm=.4
 propagation/conversion/osc2mean: TLETheory=.6 DSSTTheory=.8 FixedPointConverter=.6 LeastSquaresConverter=.7 BrouwerLyddaneTheory=.8 EcksteinHechlerTheory=.8
-propagation/conversion: NumericalPropagatorBuilder=.55 AbstractPropagatorConverter=.9 FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.8 AbstractPropagatorBuilder=.4 AbstractAnalyticalPropagatorBuilder=.4
-  KeplerianPropagatorBuilder=.6 BrouwerLyddanePropagatorBuilder=.6 EcksteinHechlerPropagatorBuilder=.6 TLEPropagatorBuilder=.6 DSSTPropagatorBuilder=.55 AbstractIntegratedPropagatorBuilder=.4
+propagation/conversion: NumericalPropagatorBuilder=.8 AbstractPropagatorConverter FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.95 AbstractPropagatorBuilder=.6 AbstractAnalyticalPropagatorBuilder=.6
+  KeplerianPropagatorBuilder=.7 BrouwerLyddanePropagatorBuilder=.7 EcksteinHechlerPropagatorBuilder=.7 TLEPropagatorBuilder=.6 DSSTPropagatorBuilder=.8 AbstractIntegratedPropagatorBuilder=.6
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.7 AbstractImpulseManeuver=.7 ImpulseProvider=.9 FieldImpulseProvider=.9 FieldImpulseManeuver=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.8
 forces/maneuvers/jacobians: TriggerDate MassDepletionDelay MedianDate Duration

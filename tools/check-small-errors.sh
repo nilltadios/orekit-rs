@@ -171,7 +171,7 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == BurnPartials && $1 =~ /ode ]] && cases="1300 0 128"
   [[ $test == BurnEstimation ]] && cases=30
   # a measurement exactly where a burn starts or stops, and one 1 s later, so that the propagation turns round exactly there
-  [[ $test == BurnEstimation && $2 =~ before\ \&\&|shows_end ]] && cases="80 0 76"
+  [[ $test == BurnEstimation && $2 =~ before\ \&\&|super::shown ]] && cases="80 0 76"
   [[ $test == BurnEstimation && $2 =~ e\.found ]] && cases="80 0 6"
   [[ $test == Event ]] && cases="200 drivers,magnetic,adjustable"
   [[ $test == Event && $1 =~ zone|sphere|boundary|outline ]] && cases="150 region,footprint"
@@ -1737,13 +1737,14 @@ try Conversion $m "(a - b).abs() > self.threshold" "(a - b).abs() > 2.0 * self.t
 try Conversion $m "if value > self.most { self.most } else if value < self.least" "if value < self.least"
 try Conversion $m "iterations: self.iterations, evaluations" "iterations: self.iterations + 1, evaluations"
 try Conversion $m "orbit.variables.with_angle(Anomaly::True) };" "orbit.variables };"
-try Conversion $m "const M2: f64 = 1.0 / MU;" "const M2: f64 = 2.0 / MU;"
 try Conversion $m "relative: [self.tolerance / orbit.position.norm(); 7]" "relative: [0.0; 7]"
-try Conversion $m "others.next().unwrap_or(field)" "others.next().unwrap_or(self.orbit.mu)"
-try Conversion $m "(kind, from) = (*wanted, date);" "from = date;"
-try Conversion $m "shifted(10.0)" "shifted(1.0)"
+try Conversion $m "map_or(field.mu, Driver::value)" "map_or(self.orbit.mu, Driver::value)"
+try Conversion $m "|y| (wanted, dsst" "|y| (given, dsst"
+try Conversion $m "AFTER: f64 = 10.0" "AFTER: f64 = 1.0"
 try Conversion $m "1.0 / (1u64 << 20) as f64" "1.0 / (1u64 << 21) as f64"
 try Conversion $m "normalize_angle(values[i], PI)" "normalize_angle(values[i], 0.0)"
+m=src/conversion/parameters.rs
+try Conversion $m "const M2_SCALE: f64 = 1.0 / ATTRACTION;" "const M2_SCALE: f64 = 2.0 / ATTRACTION;"
 m=src/conversion/least_squares.rs
 try Conversion src/analytical/partials/mod.rs "Self(self.0 * b.0.inverse())" "Self(self.0 / b.0)"
 try Conversion src/analytical/partials/brouwer_lyddane.rs "let over = |x: T, y: T| x * y.inverse();" "let over = |x: T, y: T| x / y;"
@@ -4554,7 +4555,7 @@ try BurnPartials $m "if forward { f.t <= t &&" "if forward { f.t < t &&"
 try BurnPartials $m "if forward { f.t <= t &&" "if forward { f.date <= date &&"
 try BurnPartials $m "else { date < f.date }" "else { date <= f.date }"
 try BurnPartials $m "effect[i] += y[from + i] * f.flow" "effect[i] -= y[from + i] * f.flow"
-try BurnPartials $m "&& (has(b, Limit::Median) || has(b, Limit::Duration))" "&& has(b, Limit::Median)"
+try BurnPartials $m "&& (has(Limit::Median) || has(Limit::Duration))" "&& has(Limit::Median)"
 try BurnPartials $m "from_fn(|i| a[i] + b[i])" "from_fn(|i| 0.5 * (a[i] + b[i]))"
 try BurnPartials $m "from_fn(|i| 0.5 * (b[i] - a[i]))" "from_fn(|i| b[i] - a[i])"
 try BurnPartials $m "filter(|e| e.starts == forward)" "filter(|e| e.starts != forward)"
@@ -4589,7 +4590,7 @@ try BurnEstimation src/estimation/filter.rs "self.timings.set(k, s.model.paramet
         self.parameters" "let _ = (k, s); }
         self.parameters"
 try BurnEstimation $m "&& !(before && f.t == t)" ""
-try BurnEstimation $m "Plan { shows_end: true," "Plan { shows_end: false,"
+try BurnEstimation $m "plan.shown = super::shown(date, wanted, &times, forward);" "plan.shown = vec![false; wanted.len()];"
 try BurnEstimation src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
 try BurnEstimation src/estimation.rs "named.burn_between(burner, driven.dates());" "let _ = burner; let _ = driven;"
 # burns of several satellites, also of the same name
@@ -4685,12 +4686,12 @@ m=src/frames/dual.rs
 try Attitude $m "linear_combination([self.d, -self.v], [b.v, b.d]) * (inverse * inverse)" "linear_combination([self.d, -self.v], [b.v, b.d]) * inverse * inverse"
 m=src/math/levenberg_marquardt.rs
 try Conversion $m "norm == 0.0 { FIRST_STEP } else { FIRST_STEP * norm }" "norm == 0.0 { FIRST_STEP } else { 0.5 * FIRST_STEP * norm }"
-try Conversion $m "radius = factor * f64::min(radius, 10.0 * length);" "radius = factor * radius;"
+try Conversion $m "radius = factor * min(radius, 10.0 * length);" "radius = factor * radius;"
 try Conversion $m "parameter == 0.0 || ratio >= 0.75" "ratio >= 0.75"
 try Conversion $m "if s > longest { (next, longest) = (i, s); }" "if s >= longest { (next, longest) = (i, s); }"
 try Conversion $m "let alpha = if x > 0.0 { -longest.sqrt() } else { longest.sqrt() };" "let alpha = if x >= 0.0 { -longest.sqrt() } else { longest.sqrt() };"
 try Conversion $m "if excess <= 0.1 * radius { return 0.0; }" "if excess <= 0.05 * radius { return 0.0; }"
-try Conversion $m "f64::max(low, parameter + correction)" "parameter + correction"
+try Conversion $m " max(low, parameter + correction)" "parameter + correction"
 try Conversion $m "if x.abs() < diagonal[k].abs() {" "if x.abs() <= 0.5 * diagonal[k].abs() {"
 m=src/math/lanes.rs
 try Math $m "-g + 13.07" "-g + 13.17"
@@ -4772,7 +4773,7 @@ CASES=60
 m=src/math/levenberg_marquardt.rs
 try Conversion $m "0.5 * slope / (slope + 0.5 * actual)" "0.5 * slope / (slope - 0.5 * actual)"
 CASES=
-try Conversion $m "if first { radius = f64::min(radius, length); }" ""
+try Conversion $m "if first { radius = min(radius, length); }" ""
 try Conversion $m "if 0.1 * next_cost < current_cost {" "if next_cost < current_cost {"
 try Conversion $m "if longest <= RANK { rank = k; break; }" ""
 CASES="200 field"
@@ -8493,7 +8494,11 @@ try AllParameters $m "(1.0 / mass * light.factor * light.area)" "(1.0 / mass * l
 try AllParameters $m "Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * light.area * light.reflection" "Gradient::<1>::variable(0, light.factor) * (1.0 / mass) * light.reflection * light.area"
 try AllParameters $m "self.flow[k] += 1.0;" "self.flow[k] -= 1.0;"
 m=src/propagation/partials/mod.rs
-try AllParameters $m "if timed(parameters) {" "if false {"
+try AllParameters $m "if timed(parameters) {
+        if watching.is_some() { return Err(Failure::NoDerivatives); }
+        let first = Beginning::of_cartesian(variables" "if false {
+        if watching.is_some() { return Err(Failure::NoDerivatives); }
+        let first = Beginning::of_cartesian(variables"
 m=src/propagation/partials/whole.rs
 try AllParameters $m "matrix: first.as_flattened().to_vec(), columns: vec![0.0; 6 * count]" "matrix: first.as_flattened().to_vec(), columns: vec![1e-9; 6 * count]"
 CASES="300 orbits"
@@ -8684,4 +8689,93 @@ try Interpolation $m "self.rates.map(Real::constant)" "[Real::constant(0.0); 6]"
 try Interpolation $m "        rows[5] = later.angle(kind)?;
 " ""
 unset CASES
+unset CASES
+# fits of orbit models to states, with parameters of forces, impulses and burns
+m=src/conversion.rs
+CASES="90 DERIVATIVES"
+try ForceFit $m "elements[i].first }), others)" "elements[i].at(1.0) }), others)"
+try ForceFit $m ".chain(parameters.found().iter().map(Driver::normalized))" ".chain(parameters.found().iter().map(|_| 0.0))"
+try ForceFit $m "end <= self.start || places.iter().any(|p| p.date > end)" "end <= self.start"
+try ForceFit $m "return Err(Unfit::NotCartesian)" "return Err(Unfit::NoOrbit)"
+try ForceFit $m "*to = matrix[i][j] * elements[j].scale;" "*to = matrix[i][j];"
+try ForceFit $m "*to = x * a.driver.scale;" "*to = x;"
+# Orekit builds the model of the best numbers once more, and a date of a burn moves with every trial
+try ForceFit $m "let (values, others) = self.split(&elements, &point);
+        parameters.set_normalized(others);" "let (values, _) = self.split(&elements, &point);"
+m=src/conversion/parameters.rs
+try ForceFit $m "return Err(Unfit::Inconsistent(i));" "return Err(Unfit::NoSuchName(i));"
+m=src/propagation/partials/mod.rs
+CASES="600 DERIVATIVES 93"
+try ForceFit $m "fn shows_end(&self, wanted: usize) -> bool { self.shown.get(wanted) == Some(&true) }" "fn shows_end(&self, _: usize) -> bool { false }"
+# the first search goes backward if the first place is before the start and there are few
+CASES="600 DERIVATIVES 315"
+try ForceFit $m "fn overdue(&self) -> bool { self.overdue }" "fn overdue(&self) -> bool { false }"
+# places and measurements later than an impulse by less than what the seconds can show
+CASES="600 DERIVATIVES 381"
+try ForceFit $m "if onward { date <= there }" "if onward { date <= there || true }"
+m=src/propagation/partials/whole.rs
+CASES="600 DERIVATIVES 154"
+try ForceFit $m "if fits { plan.shown" "if false { plan.shown"
+CASES="600 DERIVATIVES 508"
+try ForceFit $m "Plan { overdue: fits," "Plan { overdue: false,"
+# orbit determination with measurements exactly where there is an impulse, or later than one by less than what the seconds can show
+CASES="24 0 16 edges"
+m=src/propagation/partials/mod.rs
+try BurnEstimation $m "variation.shown = shown(start, wanted, &seconds, forward);" ""
+CASES="24 0 18 edges"
+try BurnEstimation $m "if onward { date <= there } else { date >= there }" "if onward { date <= there } else { true }"
+# impulses between the start and the first measurement, which Orekit leaves out
+CASES="40 0 38 edges"
+try BurnEstimation $m "Course::<N>::new(&calm, parameters, start, state, steps)" "Course::<N>::new(forces, parameters, start, state, steps)"
+CASES="40 0 25 edges"
+m=src/propagation/partials/whole.rs
+try BurnEstimation $m "if k + 1 < ends.len() { &calm } else { forces }" "forces"
+# a fit with nothing that is free
+CASES="240 FORMULAS 17"
+try ForceFit src/conversion.rs "if start.is_empty() { return Err(Unfit::NoOrbit); }" "if start.is_empty() { return Err(Unfit::NotCartesian); }"
+# an engine pushes along the nadir of the satellite where a shadow ends
+CASES="40 0 10 edges seed=2"
+try BurnEstimation src/propagation/partials/mod.rs "motion.work.turning = true;" ""
+# a place before the start that is mostly rounding and lies right above a pole
+CASES="240 DERIVATIVES 179 seed=3"
+try ForceFit src/attitude.rs "axes.is_defined_with_rate(p, v)" "axes.is_defined(p, v)"
+# a place before the start where there is no mass left
+CASES="600 DERIVATIVES 346"
+m=src/conversion.rs
+try ForceFit $m "if state[6] <= 0.0 || " "if "
+# a place that the first step puts into the centre of the Earth, where the satellite cannot be turned
+CASES="100 DERIVATIVES 2"
+m=src/conversion.rs
+try ForceFit $m "|more| !more.scene.attitude.is_defined(p, v)" "|_| false"
+CASES="60 DIFFERENCES"
+try ForceFit $m "(_, Parameters::Forces(named)) => named.forces().mu" "(_, Parameters::Forces(_)) => self.orbit.mu"
+CASES="40 MEAN_ELEMENTS"
+try ForceFit $m "(_, Parameters::Mean(named, _)) => named.forces().mu" "(_, Parameters::Mean(..)) => self.orbit.mu"
+try ForceFit $m "*kept = averaged;" "*kept = averaged.filter(|_| false);"
+try ForceFit $m "for a in named.joined() { averaged.set(a.parameter, a.driver.value()); }" "for a in named.joined().iter().skip(1) { averaged.set(a.parameter, a.driver.value()); }"
+m=src/dsst/osculating.rs
+try ForceFit $m "Some(Self(Equinoctial::new(orbit.values, kind)))" "Some(Self(Equinoctial::new(orbit.values, if kind == Anomaly::True { kind } else { Anomaly::Mean })))"
+CASES="150 FORMULAS"
+m=src/conversion.rs
+try ForceFit $m "filter(|d| d.selected).map_or" "filter(|_| true).map_or"
+try ForceFit $m "=> Path::Kepler(mu)" "=> Path::Kepler(self.orbit.mu)"
+try ForceFit $m "=> Path::BrouwerLyddane(field, m2?)" "=> Path::BrouwerLyddane(field, 0.0)"
+try ForceFit $m "fly(&mut flight, scene" "fly(&mut flight.clone(), scene"
+m=src/conversion/parameters.rs
+try ForceFit $m "return Err(Unfit::NoSuchName(i));" "return Err(Unfit::NoSuchName(0));"
+try ForceFit $m "Driver::of(CENTRAL_ATTRACTION, mu, ATTRACTION, Driver::POSITIVE)" "Driver::of(CENTRAL_ATTRACTION, mu, 2.0 * ATTRACTION, Driver::POSITIVE)"
+# states in other frames, and those that another propagator is asked for
+CASES="200 FORMULAS"
+m=src/conversion.rs
+try FrameFit $m "Self { position, velocity, ..self }" "Self { position, velocity: if velocity.x.is_nan() { velocity } else { self.velocity }, ..self }"
+try FrameFit $m "t < span" "t <= span"
+try FrameFit $m "std::iter::successors(Some(0.0), |t| Some(t + step))" "(0u32..).map(|i| f64::from(i) * step)"
+# one search makes its steps shorter until their squares vanish
+CASES="240 MEAN_ELEMENTS" JAVA_OPTS="-Xmx2g -Dcase=97"
+try FrameFit src/math/levenberg_marquardt.rs "parameter = max(low, parameter + correction);" "parameter = f64::max(low, parameter + correction);"
+unset JAVA_OPTS
+CASES="60 DERIVATIVES"
+m=src/propagation/partials/whole.rs
+try FrameFit $m " && !(fits && in_any_frame(forces, parameters))" ""
+
 exit $missed

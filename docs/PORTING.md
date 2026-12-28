@@ -264,7 +264,8 @@ What changes over time, besides the sequence of `IsotropicDrag`:
 
 In Orekit every force has a list of drivers. `NumericalPropagator` joins those of one name when it is asked for matrices, selected or not, so that the last force gives the value, and gives a column to each selected name, sorted by names. The builder of
 propagators for orbit determination joins them as soon as a force is added, after its own `central attraction coefficient`, which is that of the first orbit. `propagation::Named` does both before a propagation, and `dsst::Named` for mean elements; both keep what
-belongs to names in `parameters::Names` and only say where each force has its values (`Owner`). The calculation of forces sees numbers in their places, and no names.
+belongs to names in `parameters::Names` and only say where each force has its values (`Owner`). The calculation of forces sees numbers in their places, and no names. Fits of orbit models to states (`conversion::Model`) use the same two and keep
+them, with their values, from one orbit that is tried to the next, as Orekit's builders keep their force objects; for mean elements also what the equations decided for the first orbit (finding F430).
 
 | Parameters of | Value in propagation | Column in matrices | In orbit determination |
 | --- | --- | --- | --- |
@@ -306,7 +307,7 @@ the middle times after, against before: 8x8 exact +1.1%, `fast` +0.3%; 36x36 +0.
 
 Where a shadow ends, Orekit adds the change of the acceleration to the matrices, with attitudes that `NadirPointing` takes from the transform of dates with derivatives
 (`new ExactEarth(false, true)`). The ordinary matrices of the port use the plain transform instead, as `ExactEarth(false)` does in the older comparisons; the last bits of the matrices
-differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's. The older way keeps its results.
+differ. `More::by_name`, which forces with parameters by their names use, takes Orekit's, and so does orbit determination. The older way of the matrices keeps its results.
 
 ## Sets of data
 

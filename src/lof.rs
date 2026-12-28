@@ -59,6 +59,12 @@ impl Lof {
         a.cross(b).0.iter().map(|x| x * x).sum::<f64>() != 0.0
     }
 
+    /// The same where Orekit asks for the rate of the axes as well: those that point to the East do not exist then right above a pole for a satellite that moves on.
+    pub fn is_defined_with_rate(self, p: Vector3, v: Vector3) -> bool {
+        let leaves_pole = !self.inertial && matches!(self.axes, Axes::Enu | Axes::Ned) && p.x == 0.0 && p.y == 0.0 && (v.x != 0.0 || v.y != 0.0);
+        !leaves_pole && self.is_defined(p, v)
+    }
+
     /// Quaternion of [`Lof::rotation`], for numbers of any kind.
     pub(crate) fn quaternion<T: Number>(self, p: [T; 3], v: [T; 3]) -> [T; 4] {
         quaternion(self.axes, Axis(p), Axis(v), p[0].value() == 0.0 && p[1].value() == 0.0)
@@ -256,6 +262,16 @@ pub(crate) fn from_axes_with<T: Number>([x, y, z]: [[T; 3]; 3], root: impl Fn(T)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_places_have_no_axes() {
+        let axes = Lof { axes: Axes::Ned, inertial: false };
+        let (p, v) = (Vector3::new(5e6, 4e6, 3e6), Vector3::new(-4e3, 1e3, 6e3));
+        assert!(axes.is_defined(p, v) && !axes.is_defined(Vector3::ZERO, v));
+        let above = Vector3::new(0.0, 0.0, 7e6);
+        assert!(axes.is_defined(above, v) && !axes.is_defined_with_rate(above, v) && axes.is_defined_with_rate(p, v));
+        assert!(Lof { inertial: true, ..axes }.is_defined_with_rate(above, v) && axes.is_defined_with_rate(above, Vector3::new(0.0, 0.0, 1e3)));
+    }
 
     #[test]
     fn local_axes_point_where_they_say() {
