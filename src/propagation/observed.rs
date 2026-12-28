@@ -129,7 +129,8 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     const CONTROLLED: usize = P::CONTROLLED;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
-        if self.failed.is_some() { return [f64::NAN; N]; }
+        // Orekit ends where a detector fails, and nothing after that may count
+        if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return [f64::NAN; N]; }
         let slope = self.inner.slope(t, y);
         // nothing begins where the forces fail at once
         if !std::mem::replace(&mut self.begun, true) && (!slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) || self.inner.goes_on()) {
