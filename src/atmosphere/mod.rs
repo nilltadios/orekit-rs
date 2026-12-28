@@ -54,6 +54,12 @@ pub struct Drag<'a> {
 }
 
 impl Atmosphere<'_> {
+    /// Whether Orekit has no answer at all where there is no density. At a position that is no number only one model does not, unless the activity of the Sun is unknown.
+    pub(crate) fn refuses(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> bool {
+        let anywhere = Vector3::new(7.0e6, 0.0, 0.0);
+        p.x.is_nan() && matches!(self, Self::Nrlmsise00(_)) || self.density(earth, ellipsoid, date, if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_nan()
+    }
+
     /// Density (kg/m^3) at an Earth-fixed position; NaN below 100 km for Harris-Priester, 90 km for Jacchia-Bowman and 120 km for
     /// DTM2000, and outside the dates of a table of activity. `spin` is the change from GCRF to Earth-fixed.
     pub fn density(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
@@ -145,6 +151,10 @@ impl Drag<'_> {
     /// Density at an Earth-fixed position.
     pub fn density(&self, date: Epoch, fixed: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> f64 {
         self.atmosphere.density(self.earth, &self.ellipsoid, date, fixed, spin, seasons)
+    }
+
+    pub(crate) fn refuses(&self, date: Epoch, fixed: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> bool {
+        self.atmosphere.refuses(self.earth, &self.ellipsoid, date, fixed, spin, seasons)
     }
 
     /// Acceleration for a known density, at an Earth-fixed position but with the velocity `v` in GCRF.

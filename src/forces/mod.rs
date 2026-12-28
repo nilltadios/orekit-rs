@@ -158,7 +158,7 @@ impl Force<'_> {
         match self {
             Self::Light(light) => light.fails(s),
             Self::Engine(e) => e.attitude.as_ref().is_some_and(|law| law.has_no_axes(s.turned(law, ground.spin.rotation))),
-            Self::Air { atmosphere, ellipsoid, .. } => atmosphere.density(ground.earth, ellipsoid, s.date, ground.spin.position(s.p), &ground.spin, seasons).is_nan(),
+            Self::Air { atmosphere, ellipsoid, .. } => atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.spin.position(s.p), &ground.spin, seasons),
             _ => false,
         }
     }

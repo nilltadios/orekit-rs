@@ -34,7 +34,8 @@ import org.orekit.utils.*;
 /**
  * Compares the one interface of all propagators with Orekit's, bit for bit: the same calls one after the other on both sides, as propagations from anywhere to anywhere, new initial states, other laws, positions
  * in other frames, and what the last propagation leaves. Every number of every state is compared, and which calls fail.
- * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
+ * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, from 5000 on
+ * these also have low satellites, forces of light and tables of attitudes with missing numbers more often), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
  */
 public final class PropagatorParity {
     static final double MU = AnalyticalParity.MU, RADIUS = AnalyticalParity.RADIUS;

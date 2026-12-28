@@ -135,7 +135,9 @@ With matrices the forces turn the satellite by themselves, because their derivat
 with its rate and so rounds it differently (`Motion::aside`).
 
 What the numbers beside the motion show after a failure depends on where Orekit fails. What was wrong first counts: later evaluations of the derivatives give no numbers at once, and once a detector has failed no other one is
-asked. An attitude that is no number is no failure by itself; the next state fails only where Kepler's equation is solved, by the elements or by the law. A table of attitudes gives no numbers for a date that is none.
+asked. `Fault` in `propagation/mod.rs` tells whether a force had no answer at a state that there was, or there was no state or attitude; only after the latter does the attitude of NEW-18 stay behind. A force with no answer (air
+below the lowest altitude of a model, a satellite inside a body that hides the Sun) is not the same as one that gives no number (a cone below the surface, an attitude that is none): with the latter Orekit goes on to a state that
+is no number, after the first trial of a step size also at a date that is none, and then the law decides (`Common::fails_nowhere`). An attitude that is no number is no failure by itself; the next state fails only where Kepler's equation is solved, by the elements or by the law. A table of attitudes gives no numbers for a date that is none.
 A law that looks at the satellite then moves the orbit to that date first, which fails for all variables but Keplerian elements (`Orbit::moves_to`).
 The comparison ends a case where Orekit's own way on cannot be told from outside: an attitude that fails with derivatives of its own, or while a detector is evaluated that does not need it, states farther than 1e40 m
 or right in the centre without an attitude, and laws that fail on a way shorter than two nanoseconds that is asked far outside of itself. A propagation that never ends in Orekit is left out.

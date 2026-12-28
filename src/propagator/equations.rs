@@ -88,6 +88,8 @@ impl Load for Company<'_, '_> {
     }
 
     fn slope(&mut self, t: f64, y: &[f64; 7], motion: &mut [f64; 7], x: &[f64], out: &mut [f64], flow: Option<Flow>) -> Result<(), Error> {
+        // others look at the whole attitude before they know any acceleration, and that alone can fail by rounding
+        if !self.still { (self.see)(t, y, None, Turned::Whole)?; }
         let seen = (self.see)(t, y, Some(motion), Turned::Whole);
         // the motion came first, and has no use for the rate of the attitude, nor for the acceleration, which it does not know yet
         self.common.still.set(self.still && seen.is_err() && (self.see)(t, y, None, Turned::Still).is_err());

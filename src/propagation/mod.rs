@@ -126,7 +126,7 @@ impl Forces<'_> {
         if let Some(drag) = &self.drag {
             let spin = self.to_earth_fixed(drag.earth, date, work);
             let pushed = along.drag(drag, date, [p, v], y[6], &spin, &mut work.seasons);
-            work.failed |= pushed.x.is_nan() && drag.density(date, spin.position(p), &spin, &mut work.seasons).is_nan();
+            work.failed |= pushed.x.is_nan() && drag.refuses(date, spin.position(p), &spin, &mut work.seasons);
             a = a + pushed;
         }
         if let Some(tides) = &self.tides {
@@ -384,22 +384,21 @@ impl Motion<'_, '_> {
                 return [f64::NAN; 7];
             }
         } else if none && self.fails_nowhere(date) { self.ends(Fault::State); return [f64::NAN; 7]; }
-        // with an attitude there is a state, whatever forces say then
-        if none { self.fault = Some(Fault::Force); }
         let trial = t != 0.0 && !std::mem::replace(&mut self.tried, t != 0.0);
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
-        if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(t, date, trial, y)); }
+        if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(trial, none, y)); }
         // from the start handlers still hear, and the first trial finds no state then
-        self.left_range |= t != 0.0 && (self.fault == Some(Fault::State) || self.variables != Variables::Cartesian) && rates.iter().any(|r| r.is_nan());
+        self.left_range |= t != 0.0 && rates.iter().any(|r| r.is_nan()) && match self.fault { Some(Fault::State) => true, Some(Fault::Force) => self.variables != Variables::Cartesian, _ => false };
         rates
     }
 
     /// What it means that there are no rates for a state.
-    fn fault_at(&mut self, t: f64, date: Epoch, trial: bool, y: &State) -> Fault {
-        if self.work.inside || self.work.failed { return Fault::Force; }
-        if self.orbit(y, None).is_none() { return Fault::State; }
-        // the next state is no number, and after the first trial its date neither
-        if t != 0.0 && self.fails_nowhere(if trial { self.start.shifted(f64::NAN) } else { date }) { Fault::State } else { Fault::Neither }
+    fn fault_at(&mut self, trial: bool, none: bool, y: &State) -> Fault {
+        // without a state for the law, that fails which looks at it first
+        if self.work.inside || self.work.failed || none && self.left_range { return Fault::Force; }
+        if !none && self.orbit(y, None).is_none() { return Fault::State; }
+        // the next state is no number, and after the first trial, where the integrator ends, its date neither
+        if trial && self.fails_nowhere(self.start.shifted(f64::NAN)) { Fault::State } else { Fault::Neither }
     }
 
     fn element_rates(&mut self, date: Epoch, y: &State, along: &mut impl Along) -> State {
