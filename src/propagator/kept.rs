@@ -91,7 +91,7 @@ impl Formula for Kept<'_> {
         let (y, slope) = self.recording.at_from(date.since(self.start), near).ok_or(Error::Outside(date))?;
         let y = match &self.short {
             // there must be a mean orbit too
-            Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(date, &y)).ok_or(Error::Model(date))?,
+            Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.landing(date), &y)).ok_or(Error::Model(date))?,
             None => y,
         };
         if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }

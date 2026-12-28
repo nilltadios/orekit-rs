@@ -245,6 +245,8 @@ impl<'a, F: Formula> Analytical<'a, F> {
             _ if !self.formula.reaches(date) => return Err(Error::Outside(date)),
             (point, true) => Point { facing: point.facing, ..Point::new(point.path, point.mass) },
         };
+        // the state may be that of another date
+        let date = self.formula.landing(date);
         let attitude = match point.attitude { Some(known) => known, None => self.common.attitude(date, &point.facing.unwrap_or(point.path))? };
         Ok(State { mass_rate: if self.common.mass_rates { point.mass_rate } else { 0.0 }, data: point.data, rates: point.rates, ..State::new(date, frame, point.path, attitude, point.mass) })
     }
