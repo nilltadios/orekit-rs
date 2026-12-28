@@ -5948,19 +5948,15 @@ CASES="1000 31 MEAN"
 try PropagatorEquations $i "common.mass_rates = D::NUMERICAL;" ""
 # which attitudes a start and a failure leave behind
 CASES="2000 43 NUMERICAL"
-try PropagatorEquations src/propagation/mod.rs "t == 0.0 && self.work.inside" "false"
 try PropagatorEquations $i "self.common.still.set(*why != Failure::NoForce);" "self.common.still.set(true);"
 CASES="4000 51 NUMERICAL"
 try PropagatorEquations $i "} else { self.common.attitude_alone(from.date, path)?; }" "}"
 # a law that looks at the satellite at a date that is no number
 try PropagatorEquations src/attitude/guidance.rs "if self.orbit.as_ref().is_ok_and(|(orbit, _)| !orbit.moves_to(self.date)) { return None; }" ""
-try PropagatorEquations src/orbits/orbit.rs " || matches!(self.variables, Variables::Keplerian(_)) }" " }"
 CASES="4000 91 NUMERICAL"
 try PropagatorEquations src/propagator/formula.rs "self.followed.is_empty() && !F::SEARCHES" "self.followed.is_empty()"
-try PropagatorEquations src/propagation/mod.rs "if self.guide.is_some() { !self.turns_nowhere(date) } else { self.variables.solved() }" "self.variables.solved()"
 CASES="10000 211 NUMERICAL"
-# an attitude that is no number fails only where Kepler's equation is solved, and a detector of an engine that fails ends all at once
-try PropagatorEquations src/propagation/mod.rs "if self.work.unturned && self.variables.solved() &&" "if self.work.unturned &&"
+# a detector of an engine that fails ends all at once
 try PropagatorEquations src/propagation/mod.rs " || self.watchers.iter().flatten().any(Watching::broken) }
     fn accepted" " }
     fn accepted"
@@ -6000,8 +5996,6 @@ try PropagatorMatrices $q "any(|c| **name == *c.name) => jump.change(&mut x[plac
 try PropagatorMatrices $q "Companion::Matrix(name) if **name == *wanted.name =>" "Companion::Matrix(_) =>"
 try PropagatorMatrices $i "if first.data.get(&matrix).is_none()" "if true"
 try PropagatorMatrices $i "if state.data.get(&name).is_some() { continue; }" ""
-CASES="700 20 NUMERICAL"
-try PropagatorMatrices src/propagation/mod.rs "self.work.mute |= !lost && self.orbit(y, None).is_some();" ""
 CASES="150 0 MEAN"
 try PropagatorMatrices $f "sum + row[k] * m[j + 6 * k]" "sum + row[k] * m[k + 6 * j]"
 try PropagatorMatrices $f "{ *out = dot(row, c) + own; }" "{ *out = dot(row, c); }"
@@ -6054,12 +6048,37 @@ CASES="12000 302 NUMERICAL"
 # derivatives of an orbit that are singular
 one 4644 PropagatorEquations src/orbits/orbit.rs "x.iter().all(|x| *x != 0.0).then_some(" "true.then_some("
 one 7234 PropagatorEquations $m " || s.position().norm_sq() > 1.0e60 && s.motion().is_none();" ";"
-CASES="12000 506 NUMERICAL"
-# a force that fails at elements that are no numbers
-one 9555 PropagatorEquations src/propagation/mod.rs " && !state || self.left_range" " || self.left_range"
-CASES="15000 601 NUMERICAL"
-# a law that does not look at the satellite, where the elements are no numbers
-one 7046 PropagatorEquations src/propagation/mod.rs "self.guided_on(&orbit, |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()" "false"
+CASES="3000 5001 NUMERICAL"
+# what failed first, a force or the state, decides whether the attitude stays; the law is asked before the forces
+e=src/propagation/mod.rs
+one 1961 PropagatorEquations $e "if self.work.inside || self.work.failed {" "if self.work.inside {"
+one 409 PropagatorEquations $e "if !none && self.orbit(y, None).is_none() { return Fault::State; }" ""
+one 1386 PropagatorEquations $e "if trial && self.fails_nowhere(self.start.shifted(f64::NAN), &[f64::NAN; 7]) { Fault::State } else { Fault::Neither }" "Fault::Neither"
+one 1386 PropagatorEquations $e "self.unasked.map_or(self.variables.solved(), |fails| fails(date, std::array::from_fn(|i| y[i])))" "self.variables.solved()"
+one 1341 PropagatorEquations $e "if self.fault != Some(Fault::Force) { self.fault = Some(fault); } }" "self.fault = Some(fault); }"
+one 1882 PropagatorEquations $e "work.failed |= pushed.x.is_nan() && drag.refuses(date, spin.position(p), &spin, &mut work.seasons);" ""
+one 1406 PropagatorEquations src/forces/mod.rs "Self::Light(light) => light.fails(s)," "Self::Light(_) => true,"
+one 1961 PropagatorEquations src/forces/mod.rs "atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.spin.position(s.p), &ground.spin, seasons)," "false,"
+one 300 PropagatorEquations src/orbits/orbit.rs "Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() =>" "Variables::Keplerian(Anomaly::Mean) if false =>"
+CASES="3000 5001 INTEGRATED_GLONASS"
+one 305 PropagatorEquations $q "if !self.still { (self.see)(t, y, None, Turned::Whole)?; }" ""
+CASES="12000 5010 NUMERICAL"
+one 7083 PropagatorEquations $e "return if turned { Fault::Force } else { Fault::State };" "return Fault::Force;"
+# axes along vectors whose products are infinite
+one 9544 PropagatorEquations src/attitude/law.rs ".filter(|q| !q.q0.is_nan() || span(seen))?" "?"
+one 11418 PropagatorEquations $e "none && !self.refused(y) && self.turns_nowhere(date, y)" "none && self.turns_nowhere(date, y)"
+one 7924 PropagatorEquations src/propagator/common.rs "self.world.ephemeris.filter(|_| !self.date.0.is_nan())?" "self.world.ephemeris?"
+one 3822 PropagatorEquations src/orbits/orbit.rs " || matches!(self.variables, Variables::Keplerian(_)) }" " }"
+one 4893 PropagatorEquations src/attitude/moving.rs "across.norm() != 0.0 && across.normalize().cross(a).norm() != 0.0" "across.norm() != 0.0"
+one 4893 PropagatorEquations src/attitude/law.rs ".filter(|m| !m.rotation.q0.is_nan() || span([body.position - s.position, *sky]))?" "?"
+CASES="12000 5002 NUMERICAL"
+one 3161 PropagatorEquations src/lof.rs "square != 0.0 && (square != f64::INFINITY || across.iter().any(|x| x.is_infinite()))" "square != 0.0"
+CASES="12000 5008 NUMERICAL"
+# elements that are no orbit though some are no numbers, and an eccentricity that is none
+one 4601 PropagatorEquations $e "&& (self.refused(y) || self.fails_nowhere(date, y))" "&& self.fails_nowhere(date, y)"
+one 5929 PropagatorEquations src/orbits/orbit.rs "Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() =>" "Variables::Keplerian(Anomaly::Mean) if self.position.x.is_nan() =>"
+# no state for the answer to an event
+one 613 PropagatorEquations $e "let Some((met, response)) = response else { self.ends(Fault::Force); return" "let Some((met, response)) = response else { self.left_range = true; return"
 CASES="8000 602 MEAN"
 # harmonics that came into resonance after the matrices were read, and others that did not have terms then
 one 6889 PropagatorMatrices $n "terms.partials_for(mean.date, &here, now.as_deref())" "terms.partials_for(mean.date, &here, None)"
