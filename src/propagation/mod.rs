@@ -196,7 +196,7 @@ fn relativity(p: Vector3, v: Vector3, gm: f64) -> Vector3 {
 /// Why no more numbers come from a motion.
 #[derive(Clone, Copy, PartialEq)]
 enum Fault {
-    /// A force or a detector failed at a state that there was.
+    /// A force or a detector failed at a state that there was, or there was no state for the answer to an event.
     Force,
     /// There was no state, or no attitude.
     State,
@@ -325,6 +325,8 @@ impl Motion<'_, '_> {
         let Some(orbit) = self.orbit(&[f64::NAN; 7], None).or_else(|| Orbit::new(Variables::Cartesian, nowhere, self.forces.mu)) else { return false };
         self.guided_on(&orbit, |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()
     }
+    /// Whether there is no orbit with these elements, which some of them can tell even if others are no numbers.
+    fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), [0.0; 6], self.forces.mu).is_none() }
     /// Whether the law fails where the next state is no number. Without one, Kepler's equation has no answer for it.
     fn fails_nowhere(&mut self, date: Epoch) -> bool {
         if self.guide.is_some() { !self.turns_nowhere(date) } else { self.unasked.map_or(self.variables.solved(), |fails| fails(date)) }
@@ -379,11 +381,11 @@ impl Motion<'_, '_> {
             self.work.turned = self.guided(y, None, |guide, orbit, world| guide.rotation(date, orbit, world));
             if self.work.turned.is_none() {
                 // elements that are no numbers make a state, and what fails there is not the law if that does not look at the satellite
-                let found = none && self.turns_nowhere(date);
+                let found = none && !self.refused(y) && self.turns_nowhere(date);
                 self.ends(if found { Fault::Force } else { Fault::State });
                 return [f64::NAN; 7];
             }
-        } else if none && self.fails_nowhere(date) { self.ends(Fault::State); return [f64::NAN; 7]; }
+        } else if none && (self.refused(y) || self.fails_nowhere(date)) { self.ends(Fault::State); return [f64::NAN; 7]; }
         let trial = t != 0.0 && !std::mem::replace(&mut self.tried, t != 0.0);
         let rates = if self.variables == Variables::Cartesian { self.cartesian_slope(date, y, along) } else { self.element_rates(date, y, along) };
         if self.fault != Some(Fault::Force) && rates.iter().any(|r| r.is_nan()) { self.fault = Some(self.fault_at(trial, none, y)); }
@@ -488,7 +490,8 @@ impl Problem<7> for Motion<'_, '_> {
                 let action = match turning { Some(k) => Some(guide.respond(k, event.t, date, orbit, y[6], attitude, event.increasing, world)?), None => None };
                 Some((attitude.rotation, action))
             });
-            let Some((met, response)) = response else { self.left_range = true; return Action::Stop };
+            // Orekit has the whole attitude there
+            let Some((met, response)) = response else { self.ends(Fault::Force); return Action::Stop };
             self.met = met;
             if let Some(action) = response { return action; }
         }
@@ -497,7 +500,7 @@ impl Problem<7> for Motion<'_, '_> {
             std::mem::swap(&mut self.guide, &mut self.aside);
             let met = self.attitude(self.start.shifted(event.t), y, Some(&slope));
             std::mem::swap(&mut self.guide, &mut self.aside);
-            let Some(met) = met else { self.left_range = true; return Action::Stop };
+            let Some(met) = met else { self.ends(Fault::Force); return Action::Stop };
             self.met = met.rotation;
         }
         let (Ok(k), Some(w)) = (self.watched(event.event), &mut self.watching) else { return action };
@@ -516,7 +519,7 @@ impl Problem<7> for Motion<'_, '_> {
         match source {
             Some(Source::Impulse(_, i)) => {
                 let y = self.forces.after_impulse(i, self.forward, date, self.variables, y, (self.met, self.aside.is_some()), &mut self.work);
-                self.left_range |= y.is_none();
+                if y.is_none() { self.ends(Fault::Force); }
                 // Orekit goes on from the date
                 return (date.since(self.start), y.unwrap_or([f64::NAN; 7]));
             }

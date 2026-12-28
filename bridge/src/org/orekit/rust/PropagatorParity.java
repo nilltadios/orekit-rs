@@ -223,6 +223,8 @@ public final class PropagatorParity {
         static Vector3D numbers(Vector3D p) { if (Double.isNaN(p.getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers"); return p; }
         void went(SpacecraftState s) {
             numbers(s.getPosition());
+            // where there is no acceleration nothing of the state is written, since the port refuses all of it
+            s.getPVCoordinates();
             log.mark(1); log.state(s); latest = s;
         }
 
