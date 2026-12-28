@@ -157,7 +157,7 @@ impl Force<'_> {
     pub(crate) fn fails(&self, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> bool {
         match self {
             Self::Light(light) => light.fails(s),
-            Self::Engine(e) => e.attitude.as_ref().is_some_and(|law| law.has_no_axes(s.turned(law, ground.spin.rotation))),
+            Self::Engine(e) => !s.p.x.is_nan() && e.attitude.as_ref().is_some_and(|law| law.has_no_axes(s.turned(law, ground.spin.rotation))),
             Self::Air { atmosphere, ellipsoid, .. } => atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.spin.position(s.p), &ground.spin, seasons),
             _ => false,
         }
