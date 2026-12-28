@@ -221,7 +221,7 @@ final class EarthShooting {
             List<Case> entries = new ArrayList<>();
             for (int span = 198; span <= 210; span++) entries.add(entry(fields, span));
             ThreeBodyParity.compare("multiple shooting, re-entry with NRLMSISE-00", entries);
-            if (n == 0) { report(); return; }
+            if (n == 0) return;
             for (Model model : Model.values()) {
                 List<Callable<Case>> cases = new ArrayList<>();
                 for (int i = 0; i < n; i++) {
@@ -231,10 +231,5 @@ final class EarthShooting {
                 ThreeBodyParity.compare("multiple shooting near the Earth, " + model, FreeMotionParity.run(cases));
             }
         }
-        report();
-    }
-
-    static void report() {
-        System.out.println("     steps with an infinite force that Orekit alone would not get over (F290): " + ForceEstimationParity.Steady.saved.sum());
     }
 }

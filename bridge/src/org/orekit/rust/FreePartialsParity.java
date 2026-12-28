@@ -261,7 +261,6 @@ public final class FreePartialsParity {
                     shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 4), i, endless, false)).toList()));
                 if (List.of("", ONLY_SHOOTING, ONLY_EARTH).contains(only)) ThreeBodyParity.compare("multiple shooting with manoeuvres and Earth forces", FreeMotionParity.run(IntStream.range(0, n / 8).filter(i -> ForceParity.ONE < 0 || i == ForceParity.ONE).mapToObj(i -> (Callable<Case>) () ->
                     shooting(w, Seeds.random(7_000_003L * i + 1_000_000_007L * series + 5), i, endless, true)).toList()));
-                if (List.of("", ONLY_SHOOTING, ONLY_EARTH).contains(only)) EarthShooting.report();
                 System.out.println(endless + " left out, whose impulses set each other off without end; " + w.straight + " satellites got a fixed attitude, since the one drawn has no value at the start; "
                     + w.unturned + " left out, where Orekit does not find the rate of an attitude (F75); " + w.slow + " left out, for which Orekit takes too many steps, since an engine is switched very often or a correction makes an arc very long");
             }

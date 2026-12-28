@@ -251,6 +251,7 @@ public final class PropagatorEventParity {
         EventFunction inner = d.getEventFunction();
         return new DetectorModifier() {
             @Override public EventDetector getDetector() { return d; }
+            @Override public org.orekit.propagation.events.handlers.EventHandler getHandler() { return FreeEventParity.handler(d); }
             @Override public EventFunction getEventFunction() {
                 return new EventFunction() {
                     @Override public double value(SpacecraftState s) { asked.run(); Script.numbers(s.getVelocity()); return inner.value(s); }

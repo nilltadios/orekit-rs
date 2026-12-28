@@ -86,15 +86,8 @@ public final class FreeMotionParity {
 
     /** @param prepare what to do before the detector of the plane is added */
     static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare) {
-        return propagator(t, prepare, false);
-    }
-
-    static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare, boolean shooting) {
         double[][] tol = t.job.tolerances();
-        double min = t.set.minStep(), max = t.set.maxStep();
-        var integrator = shooting && t.job.dragArea() != 0 && t.set.weather() != null ? ForceEstimationParity.Steady.integrator(min, max, tol)
-            : new DormandPrince853Integrator(min, max, tol[0], tol[1]);
-        return propagator(t, prepare, integrator);
+        return propagator(t, prepare, new DormandPrince853Integrator(t.set.minStep(), t.set.maxStep(), tol[0], tol[1]));
     }
 
     static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare, org.hipparchus.ode.ODEIntegrator integrator) {
@@ -297,7 +290,7 @@ public final class FreeMotionParity {
         Callable<double[]> orekit = () -> {
             List<SpacecraftState> states = new ArrayList<>();
             for (Patch p : patches) states.add(new SpacecraftState(new AbsolutePVCoordinates(t.frame.orekit(), p.date(), p.pv())).withMass(p.mass()));
-            List<NumericalPropagator> propagators = trips.stream().map(arc -> propagator(arc, prepare, true)).toList();
+            List<NumericalPropagator> propagators = trips.stream().map(arc -> propagator(arc, prepare)).toList();
             var shooter = new MultipleShooter(states, propagators, propagators.stream().map(p -> new EpochDerivativesEquations("derivatives", p)).toList(), tolerance, iterations);
             shooter.setScaleLength(length);
             shooter.setScaleTime(time);

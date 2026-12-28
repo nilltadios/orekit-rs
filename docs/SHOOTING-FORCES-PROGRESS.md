@@ -55,6 +55,8 @@ Eight searches were compared at the last completed correction because the next p
 
 ForceEstimationParity exited 0 after sharing Steady. All six refusal checks of 950 values passed. For 494 parameters in 201 cases the fit, two filters and two smoothers compared 42223, 329007, 151704, 300390 and 147150 values with zero differences. No steps were recovered in this suite.
 
+After the merge with main, whose low steps end where those of Orekit do (F290), shooting is compared with Orekit's own integrator again, without Steady. The 13 re-entries then have nine refusals.
+
 ## Deliberate errors and final status
 
 All 21 changes in the shooting block of tools/check-small-errors.sh were caught by value differences. The quick profile used optimization level 0, 256 code generation units and a 16 MB Java stack for these tests. All four invocations exited 0.

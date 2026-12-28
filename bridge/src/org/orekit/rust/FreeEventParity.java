@@ -67,14 +67,16 @@ public final class FreeEventParity {
         return new DetectorModifier() {
             @Override public EventDetector getDetector() { return d; }
             @Override public EventFunction getEventFunction() { return counting; }
-            // a filter wants to be told of itself
-            @Override public EventHandler getHandler() {
-                EventHandler h = d.getHandler();
-                return new EventHandler() {
-                    @Override public Action eventOccurred(SpacecraftState s, EventDetector x, boolean increasing) { return h.eventOccurred(s, d, increasing); }
-                    @Override public SpacecraftState resetState(EventDetector x, SpacecraftState s) { return h.resetState(d, s); }
-                };
-            }
+            @Override public EventHandler getHandler() { return handler(d); }
+        };
+    }
+
+    /** The handler of a detector that another one is around: a filter wants to be told of itself. */
+    static EventHandler handler(EventDetector d) {
+        EventHandler h = d.getHandler();
+        return new EventHandler() {
+            @Override public Action eventOccurred(SpacecraftState s, EventDetector x, boolean increasing) { return h.eventOccurred(s, d, increasing); }
+            @Override public SpacecraftState resetState(EventDetector x, SpacecraftState s) { return h.resetState(d, s); }
         };
     }
 
