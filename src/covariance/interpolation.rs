@@ -1,5 +1,7 @@
 //! Interpolation of covariances between dates: `StateCovarianceBlender` and `StateCovarianceKeplerianHermiteInterpolator`.
-use super::{convert_at, Representation};
+use super::{change_frame, change_type, convert_at, LocalFrame, Reference, Representation};
+use crate::frames::{Frame, Tree};
+use crate::lof::Lof;
 use crate::interpolation::{hermite, orbit, Nodes};
 use crate::math::matrix::{transform_covariance, Matrix6, IDENTITY};
 use crate::orbits::{Anomaly, Orbit};
@@ -50,19 +52,50 @@ pub struct Interpolator {
     pub orbit: Nodes,
 }
 
-const EQUINOCTIAL: Representation = Representation::Inertial(Variables::Equinoctial(Anomaly::Mean));
+const EQUINOCTIAL_ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
+const EQUINOCTIAL: Representation = Representation::Inertial(EQUINOCTIAL_ELEMENTS);
 const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
+
+/// Covariances and orbits at some dates, in order, all of the orbits in one inertial frame of a tree.
+#[derive(Clone, Copy, Debug)]
+pub struct Tabulated<'a, L = Lof> { pub dates: &'a [Epoch], pub orbits: &'a [Orbit], pub frame: Frame, pub covariances: &'a [Matrix6], pub about: Reference<L> }
 
 impl Interpolator {
     /// Orbit and covariance at a date, `None` where Orekit throws. The covariances are about `from`, the result about `to`.
     pub fn at(&self, dates: &[Epoch], orbits: &[Orbit], covariances: &[Matrix6], date: Epoch, from: Representation, to: Representation) -> Option<(Orbit, Matrix6)> {
+        let (here, found, variables) = self.found(dates, orbits, date, &Some, &|i| convert_at(&covariances[i], &orbits[i], from, EQUINOCTIAL))?;
+        Some((here, convert_at(&found, &here, Representation::Inertial(variables), to)?))
+    }
+
+    /// The same for orbits and covariances in any frames of a tree. The interpolated orbit is given in the inertial frame `orbits_in`, that of the `OrbitHermiteInterpolator` in Orekit, and the covariance is
+    /// about `to`; but if `to` is in a frame that turns, it is about position and velocity there, whatever variables are wanted. What it is about comes last.
+    pub fn at_in<L: LocalFrame + Copy + PartialEq>(&self, tree: &Tree<'_>, given: &Tabulated<'_, L>, date: Epoch, orbits_in: Frame, to: Reference<L>) -> Option<(Orbit, Matrix6, Reference<L>)> {
+        let Tabulated { dates, orbits, frame, covariances, about } = *given;
+        if !tree.is_inertial(orbits_in) { return None; }
+        let equinoctial = |i: usize| {
+            // the variables of the wanted frame do not matter
+            let (c, now) = change_frame(tree, &covariances[i], dates[i], &orbits[i], frame, about, Reference::Frame(orbits_in, EQUINOCTIAL_ELEMENTS))?;
+            change_type(tree, &c, &orbits[i], now, EQUINOCTIAL_ELEMENTS)
+        };
+        let seen = |orbit| if frame == orbits_in { Some(orbit) } else { tree.orbit(&orbit, frame, orbits_in, date).ok() };
+        let (here, found, variables) = self.found(dates, orbits, date, &seen, &equinoctial)?;
+        let (found, now) = change_frame(tree, &found, date, &here, orbits_in, Reference::Frame(orbits_in, variables), to)?;
+        let Reference::Frame(at, variables) = to else { return Some((here, found, now)) };
+        if !tree.is_inertial(at) { return Some((here, found, now)); }
+        Some((here, change_type(tree, &found, &here, now, variables)?, to))
+    }
+
+    /// Orbit and covariance at a date and the variables of the latter, in the frame that `seen` changes the interpolated orbit to. `equinoctial` gives the covariances there about [`EQUINOCTIAL_ELEMENTS`] by their number.
+    fn found(&self, dates: &[Epoch], orbits: &[Orbit], date: Epoch, seen: &dyn Fn(Orbit) -> Option<Orbit>, equinoctial: &dyn Fn(usize) -> Option<Matrix6>) -> Option<(Orbit, Matrix6, Variables)> {
         let all = Nodes { threshold: self.nodes.threshold, ..self.orbit }.around(dates, date)?;
-        let (dates, orbits, covariances) = (&dates[all.clone()], &orbits[all.clone()], &covariances[all]);
-        let here = orbit(dates, orbits, date, self.orbit.derivatives)?;
+        let (dates, orbits) = (&dates[all.clone()], &orbits[all.clone()]);
+        if orbits.iter().any(|o| o.mu != orbits[0].mu) { return None; }
+        let here = seen(orbit(dates, orbits, date, self.orbit.derivatives)?)?;
         let near = self.nodes.around(dates, date)?;
-        let (dates, orbits, covariances) = (&dates[near.clone()], &orbits[near.clone()], &covariances[near]);
-        let equinoctial = |i: usize| convert_at(&covariances[i], &orbits[i], from, EQUINOCTIAL);
-        let (found, about) = match self.method {
+        let first = all.start + near.start;
+        let (dates, orbits) = (&dates[near.clone()], &orbits[near]);
+        let equinoctial = |i: usize| equinoctial(first + i);
+        Some(match self.method {
             Method::Blend(step) => {
                 if dates.len() < 2 { return None; }
                 let moved = |i: usize| {
@@ -72,7 +105,7 @@ impl Interpolator {
                 };
                 let (a, b) = (moved(0)?, moved(1)?);
                 let w = step.weight(date.since(dates[0]) / dates[1].since(dates[0])).filter(|&w| unit(w))?;
-                (from_fn(|i| from_fn(|j| a[i][j] * (1.0 - w) + b[i][j] * w)), CARTESIAN)
+                (here, from_fn(|i| from_fn(|j| a[i][j] * (1.0 - w) + b[i][j] * w)), Variables::Cartesian)
             }
             Method::Hermite => {
                 let [found] = hermite::<36, 1>(dates, date, self.nodes.derivatives, |k| {
@@ -83,9 +116,8 @@ impl Interpolator {
                     bend[35] = 2.0 * c[0][0] * m * m * 0.5;
                     Some([from_fn(|k| c[k / 6][k % 6]), from_fn(|k| slope(k / 6, k % 6)), bend])
                 })?;
-                (from_fn(|i| from_fn(|j| found[6 * i + j])), EQUINOCTIAL)
+                (here, from_fn(|i| from_fn(|j| found[6 * i + j])), EQUINOCTIAL_ELEMENTS)
             }
-        };
-        Some((here, convert_at(&found, &here, about, to)?))
+        })
     }
 }

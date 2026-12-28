@@ -111,7 +111,7 @@ impl<T: Scalar> FieldEncounterLof<T> {
 
     /// The change from the inertial frame to this one at `origin`, without derivatives.
     fn plain_transform(&self, origin: &Orbit) -> Option<Transform> {
-        plain_encounter_transform(self.plane, [self.other.position.plain(), self.other.velocity.plain()], origin)
+        encounter_transform(self.plane, [self.other.position.plain(), self.other.velocity.plain()], [origin.position, origin.velocity])
     }
 
     /// Projects a 3x3 matrix expressed in this encounter frame onto the 2D collision plane: `P * (M * P^T)`.
@@ -555,7 +555,7 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
             *c += o;
         }
 
-        let to_plane = plain_encounter_transform(Plane::Default, [other.position, other.velocity], reference)?;
+        let to_plane = encounter_transform(Plane::Default, [other.position, other.velocity], [reference.position, reference.velocity])?;
         let change = to_tnw.inverse().then(&to_plane);
         let combined = plain_transform_covariance(&change.jacobian(), &combined);
         let seen = change.position(place.transform(Lof { inertial: false, ..TNW }, reference.mu).position(other.position));
@@ -565,20 +565,20 @@ impl<T: Scalar> FieldShortTermEncounter2D<T> {
 
 /// Change from the inertial frame to the encounter frame at `origin` with an object at this position and velocity, without derivatives.
 /// `None` without a relative velocity, or if it is along the line between them (`Default`) or the velocities are parallel (`Valsecchi`).
-fn plain_encounter_transform(plane: Plane, [position, velocity]: [Vector3; 2], origin: &Orbit) -> Option<Transform> {
+pub(crate) fn encounter_transform(plane: Plane, [position, velocity]: [Vector3; 2], [origin, speed]: [Vector3; 2]) -> Option<Transform> {
     let unit = |v: Vector3| if v.norm_sq() == 0.0 { None } else { Some(v.normalize()) };
-    let along = unit(velocity - origin.velocity)?;
+    let along = unit(velocity - speed)?;
     let rotation = match plane {
         Plane::Default => {
-            let y_axis = along.cross(position - origin.position);
+            let y_axis = along.cross(position - origin);
             if y_axis.norm_sq() == 0.0 {
                 return None;
             }
             Rotation::aligning([y_axis, along], [Vector3::PLUS_J, Vector3::PLUS_K])
         }
-        Plane::Valsecchi => Rotation::aligning([unit(origin.velocity.cross(velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J]),
+        Plane::Valsecchi => Rotation::aligning([unit(speed.cross(velocity))?, along], [Vector3::PLUS_I, Vector3::PLUS_J]),
     };
-    Some(Transform { translation: -origin.position, velocity: Vector3::ZERO, spin: Spin { rotation, rate: Vector3::ZERO } })
+    Some(Transform { translation: -origin, velocity: Vector3::ZERO, spin: Spin { rotation, rate: Vector3::ZERO } })
 }
 
 #[cfg(test)]

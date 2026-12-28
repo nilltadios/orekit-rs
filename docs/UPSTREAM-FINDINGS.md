@@ -102,6 +102,7 @@ Where it says above that the port refuses damaged files, it still does so when r
 unfinished files" in `docs/PORTING.md` has all of these.
 F393 to F405 are about what all propagators have in common: the port copies F393, F394, F397, F399 to F403 and what an impulse does in F405. It watches the orbit of F398 like others;
 in the case of F395 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F405).
+NEW-1 to NEW-4 are about covariances: the port copies NEW-2 to NEW-4 and is not concerned by NEW-1.
 
 ## Affects results
 
@@ -953,6 +954,10 @@ A file that ends within a model is never finished: it was still being read after
 **F394. After a new state, a propagator reports the old additional data as its initial ones.** Data that no provider computes are copied from the initial state when a propagation starts (`AbstractPropagator.initializeAdditionalData`), and
 `getInitialState` writes that copy over what the state has. After a propagation from a state with n = 1 and `resetInitialState` with n = 2, `getInitialState()` gives n = 1 until the next propagation, which has n = 2. The port copies this.
 
+**NEW-4. `LinearKeplerianCovarianceHandler` gives a wrong covariance if the next orbit is in another frame.** The mapper moves the covariance in the frame of the first orbit, but labels it with that of the second one, without a change of its axes; F180 is the same
+for the types of orbits. With deviations of 100, 1 and 1 m along the axes of GCRF, and the next orbit 1 ms later in a frame turned by 90 degrees around z, the result is 100, 1 and 1 m along the axes of the turned frame, where the first two should have changed
+places. The port copies this.
+
 ## Small or internal
 
 **F361. The sign of a zero decides about local orbital frames for `Binary64`.** `LOF.transformFromInertial` takes an acceleration of zero for unknown, but one of (-0.0, 0, 0) for known, because `Binary64.equals` compares bits: the axes of a satellite whose radial
@@ -1579,6 +1584,15 @@ port copies this.
 **F373. `FieldShortTermEncounter2DDefinition.toEncounter()` discards the encounter frame type and TCA tolerance.** It delegates to the 5-argument `ShortTermEncounter2DDefinition` constructor, hardcoding `EncounterLOFType.DEFAULT` and `tcaTolerance = 1e-6`. Converting a `VALSECCHI` encounter silently changes its frame from `ValsecchiEncounterFrame` to `DefaultEncounterLOF`, and converting an encounter built with `dt = 5e-4 s` and `tcaTolerance = 1e-3 s` throws `OrekitException` (`DIFFERENT_TIME_OF_CLOSEST_APPROACH`). The port copies both.
 
 **F374. `FieldCWNaturalCircumnavigation` drops the inclination derivative at zero inclination.** `computeChaserOrbit` skips rotating the injection velocity around V-bar and dividing by `cos(inclination)` whenever `inclination.getReal() == 0.0`, losing `d(velocity)/d(inclination)` even when `inclination` carries a non-zero derivative. For a circular target at `a = 7000 km` and `distanceAlongVBar = 500 m`, `d(vz)/di` in QSW is `0.269503513 m/s/rad` at `i = ±1e-6 rad`, but jumps to `0` at `i = 0`. The port copies this.
+
+**NEW-1. A reference covariance at another date than the start ends in a `NullPointerException`.** `StateCovarianceMatrixProvider.init` keeps the covariance only if the propagation starts at its date, and says nothing otherwise. If the reference is 60 s later than
+the start, `getStateCovariance` fails for the state 120 s after it. The port takes the orbit at the date of the covariance together with it, so it is not concerned.
+
+**NEW-2. `getStateCovariance` may answer in another frame than that of the reference covariance.** Its documentation promises the frame of the reference, but the result is in the frame of the state. A reference with deviations of 100, 1 and 1 m in a frame turned by
+90 degrees around z comes back at the same date as 1, 100 and 1 m in GCRF. The numbers fit the frame that `StateCovariance.getFrame` names. The port copies this and names the frame too.
+
+**NEW-3. The interpolators of covariances forget the wanted elements in a frame that turns.** `StateCovarianceBlender` and `StateCovarianceKeplerianHermiteInterpolator` take a type of elements together with an output frame that is not inertial. For Keplerian elements in ITRF,
+which cannot exist, the blender gives a Cartesian covariance there instead of an error. The port copies this and tells the variables of the result.
 
 ## Parameters
 

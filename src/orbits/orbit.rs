@@ -1,6 +1,7 @@
 //! Orbits that also know how their elements change, as Orekit's `Orbit`: when forces other than the attraction of the
 //! central body act, the rates of the elements hold their acceleration.
 use super::smooth::{anomaly_on, argument, kepler_ahead, Origin, Smooth};
+use super::field::{FieldElements, FieldOrbit};
 use super::{cartesian, mean_motion, Anomaly, Circular, Elements, Equinoctial, Keplerian, Partials};
 use crate::frames::dual::{Dual, Timed};
 use crate::math::fast::{atan, pow, sin_cos, tan};
@@ -10,7 +11,7 @@ use crate::math::second::Second;
 use crate::math::Vector3;
 use crate::lof::{Axis, Number};
 use crate::propagation::Variables;
-use crate::time::TimeOffset;
+use crate::time::{Epoch, TimeOffset};
 use std::array::from_fn;
 use std::f64::consts::PI;
 
@@ -432,12 +433,12 @@ impl Orbit {
     }
 
     /// Derivatives of the orbit `dt` seconds later with respect to this one, both in its own variables, by automatic
-    /// differentiation as in Orekit's `StateCovariance`. `None` for elements that change by other forces.
+    /// differentiation as in Orekit's `StateCovariance`. The rates of the elements stay the same.
     pub fn transition(&self, dt: f64) -> Option<Matrix6> {
         if dt == 0.0 { return Some(IDENTITY); }
         let y: [Gradient<6>; 6] = from_fn(|i| Gradient::variable(i, self.values[i]));
         let Some(kind) = self.variables.angle() else { return self.cartesian_transition(y, dt) };
-        if self.forced { return None; }
+        if self.forced { return self.forced_transition(y, kind, dt); }
         let size = if y[0].v.is_sign_negative() { -y[0] } else { y[0] };
         let n = (size.inverse() * self.mu).sqrt() / size;
         let (shape, open) = ([y[1], y[1], y[2]], y[1].v > 1.0);
@@ -445,6 +446,16 @@ impl Orbit {
         let mut rows = IDENTITY;
         rows[5] = turn(self.variables.with_angle(Anomaly::Mean), open, shape, mean, kind)?.d;
         Some(rows)
+    }
+
+    /// The same for elements that change by other forces.
+    #[cold]
+    fn forced_transition(&self, values: [Gradient<6>; 6], kind: Anomaly, dt: f64) -> Option<Matrix6> {
+        let elements = FieldElements { variables: self.variables, values };
+        let later = FieldOrbit::with_rates(elements, self.rates.map(Real::constant), Epoch::J2000.into(), Real::constant(self.mu))?.shifted(dt)?;
+        let mut rows = later.values;
+        rows[5] = later.angle(kind)?;
+        Some(rows.map(|x| x.d))
     }
 
     fn cartesian_transition(&self, y: [Gradient<6>; 6], dt: f64) -> Option<Matrix6> {

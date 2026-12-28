@@ -5,6 +5,7 @@ use crate::analytical::partials::{self, Rows, Start};
 use crate::analytical::{self, BrouwerLyddane, EcksteinHechler, Model, Rejected, Zonal};
 use crate::frames::{Earth, Transform};
 use crate::gnss::partials::Inertial;
+use crate::gnss::refit::Orbiting;
 use crate::gnss::{self, Broadcast};
 use crate::lof::Lof;
 use crate::math::lanes::Lanes;
@@ -27,8 +28,8 @@ pub struct Orbit {
     pub velocity: Vector3,
     pub own: Own,
     pub mu: f64,
-    /// False if other forces than the central attraction shape the orbit. Rotating local orbital frames then cannot be used, because their rate depends on the acceleration.
-    pub two_body: bool,
+    /// Turns the local orbital frames; zero for that of the central body alone.
+    pub acceleration: Vector3,
 }
 
 /// A covariance at the start of an orbit. It is propagated in Cartesian coordinates, turned back to what it was `about`, as in Orekit's `StateCovarianceMatrixProvider`,
@@ -36,14 +37,19 @@ pub struct Orbit {
 #[derive(Clone, Copy, Debug)]
 pub struct Reference<'a> { pub covariance: &'a Matrix6, pub about: Representation, pub to: Representation }
 
+impl Reference<'_> {
+    /// Whether a local orbital frame turns, so that the acceleration of the model matters.
+    fn turns(&self) -> bool { [self.about, self.to].iter().any(|r| matches!(r, Representation::Local(axes) if !axes.inertial)) }
+}
+
 const CARTESIAN: Representation = Representation::Inertial(Variables::Cartesian);
 
 impl Orbit {
-    pub fn cartesian(position: Vector3, velocity: Vector3, mu: f64) -> Self { Self { position, velocity, own: Own::Cartesian(None), mu, two_body: true } }
+    pub fn cartesian(position: Vector3, velocity: Vector3, mu: f64) -> Self { Self { position, velocity, own: Own::Cartesian(None), mu, acceleration: Vector3::ZERO } }
 
     fn of<E: Elements>(e: E, own: Own, mu: f64) -> Self {
         let (position, velocity) = e.position_velocity(mu);
-        Self { position, velocity, own, mu, two_body: true }
+        Self { position, velocity, own, mu, acceleration: Vector3::ZERO }
     }
 
     fn keplerian(&self) -> Option<Keplerian> {
@@ -74,16 +80,12 @@ impl Orbit {
 
     fn start(&self, date: Epoch) -> Start { Start { date, position: self.position, velocity: self.velocity, mu: self.mu } }
 
-    fn convert(&self, covariance: &Matrix6, from: Representation, to: Representation) -> Option<Matrix6> {
-        let turns = |r| matches!(r, Representation::Local(axes) if !axes.inertial);
-        if from != to && !self.two_body && (turns(from) || turns(to)) { return None; }
-        convert_at(covariance, self, from, to)
-    }
+    fn convert(&self, covariance: &Matrix6, from: Representation, to: Representation) -> Option<Matrix6> { convert_at(covariance, self, from, to) }
 }
 
 impl Site for Orbit {
     fn transform(&self, axes: Lof) -> Option<Transform> {
-        Some(Place { position: self.position, velocity: self.velocity, acceleration: Vector3::ZERO }.transform(axes, self.mu))
+        Some(Place { position: self.position, velocity: self.velocity, acceleration: self.acceleration }.transform(axes, self.mu))
     }
 
     fn jacobian(&self, variables: Variables) -> Option<Matrix6> {
@@ -132,7 +134,13 @@ pub fn kepler(r: Reference, start: &Orbit, date: Epoch, dates: &[Epoch], out: &m
 pub fn brouwer_lyddane(r: Reference, field: &Zonal, m2: f64, osculating: bool, start: &Orbit, date: Epoch, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Rejected> {
     let k = start.keplerian().ok_or(Rejected::NotElliptic)?;
     let model = if osculating { BrouwerLyddane::from_osculating(date, k, start.mu, field, m2, BrouwerLyddane::SEARCH) } else { BrouwerLyddane::from_mean(date, k, field, m2) }?;
-    let orbit = |t: Epoch| { let k = model.osculating(t.since(date)); check(&k).ok()?; Some(Orbit { two_body: false, ..Orbit::of(k, Own::Keplerian(k), field.mu) }) };
+    let turns = r.turns();
+    let orbit = |t: Epoch| {
+        let k = model.osculating(t.since(date));
+        check(&k).ok()?;
+        let acceleration = || { let [elements, rates] = model.drifting(t.since(date)); crate::orbits::Orbit::with_rates(Variables::Keplerian(Anomaly::Mean), elements, rates, field.mu)?.acceleration() };
+        Some(Orbit { acceleration: if turns { acceleration()? } else { Vector3::ZERO }, ..Orbit::of(k, Own::Keplerian(k), field.mu) })
+    };
     carry(r, start, dates, orbit, |dates, m| partials::brouwer_lyddane(field, m2, &start.start(date), dates, m), out)
 }
 
@@ -140,7 +148,11 @@ pub fn eckstein_hechler(r: Reference, field: &Zonal, osculating: bool, start: &O
     let c = start.circular().ok_or(Rejected::NotElliptic)?;
     let c = analytical::Circular::new(c.elements(), c.kind);
     let model = if osculating { EcksteinHechler::from_osculating(date, c, field, EcksteinHechler::SEARCH) } else { EcksteinHechler::from_mean(date, c, field) }?;
-    let orbit = |t| { let (p, v) = state(&model, t); Some(Orbit { two_body: false, ..Orbit::cartesian(p, v, field.mu) }) };
+    let turns = r.turns();
+    let orbit = |t: Epoch| {
+        let (p, v) = state(&model, t);
+        Some(Orbit { acceleration: if turns { model.motion(t.since(date)).acceleration } else { Vector3::ZERO }, ..Orbit::cartesian(p, v, field.mu) })
+    };
     carry(r, start, dates, orbit, |dates, m| partials::eckstein_hechler(field, &start.start(date), dates, m), out)
 }
 
@@ -153,10 +165,12 @@ pub fn tle(r: Reference, model: &Sgp4, dates: &[Epoch], out: &mut [Matrix6]) -> 
 
 /// Navigation satellites, in `frame`. The covariance is at the reference date of the message.
 pub fn gnss(r: Reference, message: &Broadcast, frame: Inertial, earth: &Earth, dates: &[Epoch], out: &mut [Matrix6]) -> Result<(), Rejected> {
+    let (turns, satellite) = (r.turns(), Orbiting::from(*message));
     let orbit = |date: Epoch| {
         let ((p, v), mu) = (state(message, date), message.system.mu());
         let (p, v) = frame.from_earth(earth, date).position_velocity(p, v);
-        Some(Orbit { own: Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric)?), two_body: false, ..Orbit::cartesian(p, v, mu) })
+        let acceleration = if turns { satellite.whole_motion_at(date, &frame.from_earth_full(earth, date))[2] } else { Vector3::ZERO };
+        Some(Orbit { own: Own::Keplerian(Keplerian::from_state(p, v, mu, Anomaly::Eccentric)?), acceleration, ..Orbit::cartesian(p, v, mu) })
     };
     let start = orbit(message.toe.date).ok_or(Rejected::NotElliptic)?;
     carry(r, &start, dates, orbit, |dates, m| gnss::partials::matrices(message, frame, earth, dates, m), out)

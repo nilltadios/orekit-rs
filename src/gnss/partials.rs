@@ -6,7 +6,7 @@ use crate::analytical::partials::moving::{self, Moving};
 use crate::analytical::partials::{number, rows, Rows, Start, State};
 use crate::analytical::Rejected;
 use crate::frames::dual::{exponent, Timed};
-use crate::frames::{gcrf_to_eme2000, Earth, Spin};
+use crate::frames::{gcrf_to_eme2000, Chain, Earth, FullTransform, Spin, StaticTransform};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::lanes::Lanes;
@@ -68,6 +68,12 @@ impl Inertial {
     pub(crate) fn from_earth(self, earth: &Earth, date: Epoch) -> Spin {
         let up = earth.gcrf_to_itrf(date, None).inverse();
         self.below_gcrf().map_or(up, |down| up.then(&down))
+    }
+
+    /// The same with accelerations.
+    pub(crate) fn from_earth_full(self, earth: &Earth, date: Epoch) -> FullTransform {
+        let up = earth.gcrf_to_itrf_full(date).inverse();
+        self.below_gcrf().map_or(up, |down| up.then(&StaticTransform { translation: Vector3::ZERO, rotation: down.rotation }.into()))
     }
 }
 
