@@ -329,7 +329,7 @@ impl Motion<'_, '_> {
         self.guided_on(&Orbit::unseen(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu), |guide, orbit, world| guide.rotation(date, orbit, world)).is_some()
     }
     /// Whether there is no orbit with these elements, which some of them can tell even if others are no numbers.
-    fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::with_rates(self.variables, std::array::from_fn(|i| y[i]), [0.0; 6], self.forces.mu).is_none() }
+    fn refused(&self, y: &State) -> bool { self.free.is_none() && Orbit::new(self.variables, std::array::from_fn(|i| y[i]), self.forces.mu).is_none() }
     /// Whether the law fails at a state that is no number, or an immense one. Without one, Kepler's equation has no answer for it.
     fn fails_nowhere(&mut self, date: Epoch, y: &State) -> bool {
         if self.guide.is_some() { !self.turns_nowhere(date, y) } else { self.unasked.map_or(self.variables.solved(), |fails| fails(date, std::array::from_fn(|i| y[i]))) }
