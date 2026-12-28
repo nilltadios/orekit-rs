@@ -5266,7 +5266,7 @@ public final class UpstreamFindings {
             var p = switching(detector, 0);
             var harvester = p.setupMatricesComputation("stm", identity, null);
             SpacecraftState last = p.propagate(end);
-            System.out.printf("NEW-2 engine started and stopped by %s, after 6000 s: mass %.3f kg, x %.3f m, derivative of x by x %.6f%n", detector.getClass().getSimpleName(), last.getMass(), last.getPosition().getX(),
+            System.out.printf("F450 engine started and stopped by %s, after 6000 s: mass %.3f kg, x %.3f m, derivative of x by x %.6f%n", detector.getClass().getSimpleName(), last.getMass(), last.getPosition().getX(),
                 harvester.getStateTransitionMatrix(last).getEntry(0, 0));
         }
         java.util.function.Supplier<EventDetector> height = () -> new AltitudeDetector(60, 1e-6, 1e6, earth).withHandler(stop);
@@ -5275,7 +5275,7 @@ public final class UpstreamFindings {
             var harvester = p.setupMatricesComputation("stm", identity, null);
             double found = harvester.getStateTransitionMatrix(p.propagate(end)).getEntry(0, 0);
             double difference = (switching(height.get(), i + 1).propagate(end).getPosition().getX() - switching(height.get(), i - 1).propagate(end).getPosition().getX()) / 2;
-            System.out.printf("NEW-3 engine started and stopped at 1000 km, start moved by %d m: derivative of x after 6000 s by x %.4f, by differences %.4f%n", i, found, difference);
+            System.out.printf("F451 engine started and stopped at 1000 km, start moved by %d m: derivative of x after 6000 s by x %.4f, by differences %.4f%n", i, found, difference);
         }
         // the same motion without an orbit
         for (boolean matrices : new boolean[] {false, true}) {
@@ -5287,7 +5287,7 @@ public final class UpstreamFindings {
             if (matrices) p.setupMatricesComputation("stm", MatrixUtils.createRealIdentityMatrix(6), null);
             String found;
             try { found = "x " + p.propagate(end).getPosition().getX() + " m"; } catch (RuntimeException e) { found = e.toString(); }
-            System.out.println("NEW-4 absolute coordinates, NewtonianAttraction and an engine that a detector starts, " + (matrices ? "with" : "without") + " matrices: " + found);
+            System.out.println("F452 absolute coordinates, NewtonianAttraction and an engine that a detector starts, " + (matrices ? "with" : "without") + " matrices: " + found);
         }
     }
 
@@ -5304,7 +5304,7 @@ public final class UpstreamFindings {
             AbsoluteDate found = start.shiftedBy(2534);
             org.orekit.time.TimeOffset[] after = {new org.orekit.time.TimeOffset(0, 278963217000182304L), new org.orekit.time.TimeOffset(0, 278967641975668800L), new org.orekit.time.TimeOffset(0, ordered ? 278967641975668801L : 278967641974759296L)};
             for (int k = 0; k < 3; k++) detector.getHandler().eventOccurred(state.shiftedBy(new AbsoluteDate(found, after[k]).durationFrom(start)).withAdditionalData(null), detector, k != 1);
-            System.out.printf("NEW-5 engine that starts, stops and starts at one perigee, the last event %s the second one: a second later it is %s%n", ordered ? "after" : "0.9 ps before",
+            System.out.printf("F453 engine that starts, stops and starts at one perigee, the last event %s the second one: a second later it is %s%n", ordered ? "after" : "0.9 ps before",
                 trigger.isFiring(found.shiftedBy(1.3), new double[0]) ? "on" : "off");
         }
     }

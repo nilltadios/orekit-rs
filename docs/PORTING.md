@@ -348,11 +348,11 @@ which a reader of Orekit breaks off (`NumberFormatException` and others that are
 
 At such an event Orekit corrects the matrices as at the edge of a shadow (`SwitchEventHandler`; `Motion::crossed` and `corrected` in `src/propagation/partials/mod.rs`): the change of the acceleration and of the flow, and the derivatives of the detector's function by the state and by time.
 
-- `src/events/varied.rs` has these functions for `Gradient<7>`: position, velocity and time. `Measure::varies` says for which Orekit has one. All others are constants, as in Orekit, so that the rate is zero: then the propagation ends with `Failure::NoDerivatives`, where Orekit goes on with NaN (NEW-2 in `UPSTREAM-FINDINGS.md`).
-- The detector is the first of all edges and triggers whose value with derivatives is within 1e-11 of the plain one (`SAME`). If there is none, nothing is corrected (NEW-3), so the last digits of both ways matter: ITRF is one step below GCRF there (`OneStep`), while a `Tree` goes from frame to frame.
+- `src/events/varied.rs` has these functions for `Gradient<7>`: position, velocity and time. `Measure::varies` says for which Orekit has one. All others are constants, as in Orekit, so that the rate is zero: then the propagation ends with `Failure::NoDerivatives`, where Orekit goes on with NaN (F450 in `UPSTREAM-FINDINGS.md`).
+- The detector is the first of all edges and triggers whose value with derivatives is within 1e-11 of the plain one (`SAME`). If there is none, nothing is corrected (F451), so the last digits of both ways matter: ITRF is one step below GCRF there (`OneStep`), while a `Tree` goes from frame to frame.
 - Filters around a detector have a second memory for these values (`Sieve`), which only sees the events.
 - Detectors of dates alone, among them the night at a place, are left out, as Orekit does not correct anything there; dates of burns are parameters of their own.
-- When an engine is on is kept by the dates of the changes, not by the order in which they are found (`Firing::change` in `src/propagation/maneuvers.rs`): the two can differ by a rounding error at one crossing (NEW-5).
+- When an engine is on is kept by the dates of the changes, not by the order in which they are found (`Firing::change` in `src/propagation/maneuvers.rs`): the two can differ by a rounding error at one crossing (F453).
 
 The speed before (`0e2ff436`) and after. Portable release builds on 4 cores in the cloud, 2026-12-27, runs in the order before, after, after, before, in ms per satellite-day:
 
