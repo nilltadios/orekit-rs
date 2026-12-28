@@ -76,7 +76,7 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, 
     with_rate: bool,
     /// Whether a satellite was found inside a body that hides the Sun, where Orekit ends a propagation.
     inside: bool,
-    /// Whether there was no state for the forces, or no attitude, before one of them failed by itself.
+    /// Whether there was no state for the forces, or no attitude, before one of them failed by itself; also after one with which Orekit goes on.
     unturned: bool,
     /// Whether a force gave no number for a state that there was. Orekit goes on with what is no number then, and says so only at the end of the step.
     mute: bool,
@@ -151,6 +151,7 @@ impl Forces<'_> {
                 // an attitude that is no number gives none anywhere
                 work.inside |= pushed.x.is_nan() && force.ends_inside()
                     && (!s.attitude.q0.is_nan() || force.acceleration(&Satellite { attitude: Rotation::IDENTITY, ..s }, &ground, &mut work.seasons).x.is_nan());
+                work.unturned |= !work.inside && !work.mute && pushed.x.is_nan() && force.blurs(&s);
                 a = a + pushed;
                 along.more(i, force, &s, &more.scene.attitude, &ground, &mut work.seasons);
             }

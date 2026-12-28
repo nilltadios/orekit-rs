@@ -153,6 +153,8 @@ impl Force<'_> {
         }
     }
 
+    /// Whether Orekit goes on where this force is no number.
+    pub(crate) fn blurs(&self, s: &Satellite) -> bool { matches!(self, Self::Light(light) if light.blurs(s)) }
     /// Whether Orekit refuses positions inside the bodies whose shadows it has.
     pub(crate) fn ends_inside(&self) -> bool { matches!(self, Self::Light(light) if !light.shadow.is_round()) }
 
