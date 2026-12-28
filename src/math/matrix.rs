@@ -56,6 +56,15 @@ pub fn inverse(m: &Matrix6, threshold: f64) -> Option<Matrix6> {
     Some(y)
 }
 
+/// The same as Hipparchus has it, which goes on with what is not a number: `None` only if a diagonal element of R is 0.
+pub(crate) fn inverse_of_any(m: &Matrix6) -> Option<Matrix6> {
+    let (mut q, mut y, mut diagonal): (Matrix6, _, _) = (from_fn(|j| from_fn(|i| m[i][j])), IDENTITY, [0.0; 6]);
+    decompose(&mut q, &mut diagonal, 0.0);
+    if diagonal.contains(&0.0) { return None; }
+    substitute(&q, &diagonal, &mut y);
+    Some(y)
+}
+
 /// Turns `y` into the solution `x` of a x = y, for a square matrix given by its columns `q`, which are overwritten. False if a diagonal
 /// element of R is not larger than `threshold`.
 pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>], threshold: f64) -> bool {
@@ -66,6 +75,7 @@ pub(crate) fn solve(q: &mut [impl AsMut<[f64]> + AsRef<[f64]>], y: &mut [impl As
 }
 
 /// The solution from a decomposition.
+#[inline]
 fn substitute(q: &[impl AsRef<[f64]>], diagonal: &[f64], y: &mut [impl AsMut<[f64]> + AsRef<[f64]>]) {
     let (n, width) = (q.len(), y[0].as_ref().len());
     for (k, v) in q.iter().enumerate() {

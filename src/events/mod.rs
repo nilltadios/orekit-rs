@@ -11,6 +11,7 @@ mod ellipse;
 mod field_of_view;
 mod flying;
 mod handlers;
+pub mod intervals;
 pub(crate) mod live;
 mod lookout;
 mod measures;

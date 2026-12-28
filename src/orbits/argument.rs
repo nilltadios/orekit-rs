@@ -42,6 +42,11 @@ fn mean_to_eccentric(ex: f64, ey: f64, mean: f64) -> f64 {
     f64::NAN
 }
 
+/// Whether Kepler's equation can be solved for a mean argument. It cannot where the argument is so large that it is rounded by more than the search allows; what is far from that is not looked at.
+pub(crate) fn solvable(ex: f64, ey: f64, mean: f64) -> bool {
+    mean.abs() * f64::EPSILON < 1e-12 * (1.0 - (ex * ex + ey * ey).sqrt()) || !mean_to_eccentric(ex, ey, mean).is_nan()
+}
+
 /// The eccentric argument, its sine and cosine, and the rate of argument `x` in two-body motion with mean motion `n`.
 pub fn locate(kind: Anomaly, x: f64, ex: f64, ey: f64, n: f64) -> (f64, (f64, f64), f64) {
     match kind {

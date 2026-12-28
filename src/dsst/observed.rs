@@ -2,14 +2,14 @@
 use super::course::Course;
 use super::osculating::{converted, Slots, Terms, SEARCH};
 use super::{Auxiliary, Averaged, Forces, Motion, Orbit, State};
-use crate::propagation::{observed::{accompany, Pace, Turned}, Recording, Steps};
+use crate::propagation::{observed::{accompany, Pace, Turned}, Recording, Scheme};
 use crate::propagator::{self, Error, StepHandler, Watch};
 use crate::time::Epoch;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 /// One propagation. What the equations have decided about bodies, sunlight and drag stays in `averaged` for the next one, as in Orekit.
-pub(crate) struct Way<'x, 'a> { pub forces: Forces<'a>, pub averaged: &'x mut Option<Averaged<'a>>, pub from: Epoch, pub target: Epoch, pub steps: &'x Steps<7>,
+pub(crate) struct Way<'x, 'a> { pub forces: Forces<'a>, pub averaged: &'x mut Option<Averaged<'a>>, pub from: Epoch, pub target: Epoch, pub steps: &'x Scheme<7>,
     /// Whether the orbit at the start is osculating, and whether the states on the way are.
     pub osculating: [bool; 2],
     pub keep: bool }
@@ -32,7 +32,7 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
     let averaged = made(place, forces, from, &mean, mass);
     let mut own = *orbit;
     if given {
-        own = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, forces.mu)).ok_or_else(nothing)?;
+        own = converted(averaged, from, mean, mass, SEARCH).and_then(|m| m.through(orbit.variables, orbit.mu)).ok_or_else(nothing)?;
         mean = Orbit::of(&own).ok_or_else(nothing)?;
     }
     let y = mean.state(mass);
@@ -53,9 +53,14 @@ pub(crate) fn travel<'a>(way: Way<'_, 'a>, orbit: &crate::orbits::Orbit, mass: f
         course.recording = keep.then(Recording::default);
         let show = |t: f64, y: &State, slope: &State, turned: Turned| {
             let date = from.shifted(t);
-            see(date, &of_kind(date, y), slope, turned)
+            // there must be a mean orbit too, also where a search goes far beyond a short step
+            if short && y[1] * y[1] + y[2] * y[2] >= 1.0 { return Err(Error::Model(date)); }
+            let there = of_kind(date, y);
+            // nor can the terms be added where Kepler's equation has no solution
+            if there[5].is_nan() { return Err(Error::Model(date)); }
+            see(date, &there, slope, turned)
         };
-        accompany(course, &show, handler, watch, from, &y, end, Pace::Free(steps)).and_then(|(done, mut course)| {
+        accompany(course, &show, handler, watch, from, &y, end, Pace::By(steps)).and_then(|(done, mut course)| {
             let recording = course.recording.take();
             Ok((course.finish(done)?, recording))
         })

@@ -6,6 +6,7 @@ pub mod analytical;
 pub mod atmosphere;
 pub mod attitude;
 pub mod bodies;
+pub mod builders;
 pub mod ccsds;
 pub mod clocks;
 pub mod collision;

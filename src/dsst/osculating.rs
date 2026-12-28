@@ -251,6 +251,8 @@ pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, f
     begun: bool,
     /// Whether the latest step went against the direction, as the last one can that has only a rounding error to make up for.
     turned: bool,
+    /// Where the terms of that step end, since the step before it began there, and those that were in use before that one. Methods that run away from the end get there.
+    older: Option<(Epoch, ShortPeriods<'a>)>,
     /// All of them, if they stay as they are from now on.
     kept: Option<Box<[ShortPeriods<'a>; 2]>>,
     /// The pairs of the terms by the Earth's gravity since the latest change of the orbit.
@@ -259,23 +261,27 @@ pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, f
     pub all: Option<Slots<'a>> }
 
 impl<'a> Terms<'a> {
-    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, turned: false, kept: None, angles: None, all: None } }
+    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, turned: false, older: None, kept: None, angles: None, all: None } }
 
     /// Those of a step from a date to another one.
     pub fn put(&mut self, [from, to]: [Epoch; 2], terms: ShortPeriods<'a>) {
         if self.kept.is_some() { return; }
         if from == to { return self.put_for_good(terms); }
-        self.begun = true;
-        self.turned = (from < to) != self.forward;
+        let begun = std::mem::replace(&mut self.begun, true);
+        let turned = std::mem::replace(&mut self.turned, (from < to) != self.forward);
         if self.turned {
             // Orekit gives those of such a step to all dates of the step before, and those of that step to the dates after both
             if let Some(all) = &mut self.all {
                 let last = std::mem::replace(all.steps.last_mut().map_or(&mut all.first, |s| &mut s.1), terms.clone());
                 all.steps.push((from, last));
             }
-            (self.from, self.before) = (from, terms);
+            let last = std::mem::replace(&mut self.before, terms);
+            if begun && !turned { self.older = Some((self.from, last)); }
+            self.older = self.older.take().filter(|o| if self.forward { o.0 < from } else { o.0 > from });
+            self.from = from;
             return;
         }
+        self.older = None;
         if let Some(all) = &mut self.all { all.steps.push((from, terms.clone())); }
         let last = std::mem::replace(&mut self.now, terms);
         // after an event right where a step begins, those of that step are gone
@@ -297,7 +303,7 @@ impl<'a> Terms<'a> {
         let Some(t) = tesseral else { return true };
         let angles = t.angles();
         let [Some(now), Some(before)] = [&all[0], &all[1]].map(|terms| terms.only(&angles)) else { return false };
-        (self.now, self.before, self.angles) = (now, before, Some(angles));
+        (self.now, self.before, self.older, self.angles) = (now, before, None, Some(angles));
         true
     }
 
@@ -311,7 +317,14 @@ impl<'a> Terms<'a> {
     }
 
     /// Osculating elements for mean ones.
-    pub fn add_to(&self, date: Epoch, mean: &State) -> State { if if self.forward { !self.turned || date >= self.from } else { date < self.from } { &self.now } else { &self.before }.add_to(date, &Orbit::mean(mean), mean[6]) }
+    pub fn add_to(&self, date: Epoch, mean: &State) -> State {
+        let terms = match &self.older {
+            Some((end, older)) if if self.forward { date < *end } else { date >= *end } => older,
+            _ if if self.forward { !self.turned || date >= self.from } else { date < self.from } => &self.now,
+            _ => &self.before,
+        };
+        terms.add_to(date, &Orbit::mean(mean), mean[6])
+    }
 }
 
 impl<'a> ShortPeriods<'a> {

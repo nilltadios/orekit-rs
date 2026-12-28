@@ -1,7 +1,7 @@
 //! Engines that start and stop when something happens, with a thrust that may change (`Maneuver`).
 use super::Spans;
 use crate::attitude::Attitude;
-use crate::events::{Detector, Measure};
+use crate::events::{Detector, Driven, Measure};
 use crate::math::{Rotation, Vector3};
 use crate::propagation::{Action, Cost, Event, Parameter, G0};
 use crate::time::Epoch;
@@ -14,6 +14,8 @@ pub enum Trigger {
     While(Detector),
     /// From an increasing event of the first detector to one of the second (`StartStopEventsTrigger`).
     Between(Detector, Detector),
+    /// Between two dates that can be adjusted (`DateBasedManeuverTriggers`).
+    Dates(Driven),
 }
 
 /// Thrust (N) in the axes of the satellite, and the rate of change of the mass (kg/s), not positive.
@@ -86,17 +88,23 @@ pub struct Engine {
     /// Whether the trigger has two detectors.
     between: bool,
     /// What Orekit calls it in the names of the parameters of its thrust, and of the dates of its burns.
-    pub(super) name: Option<String>, pub(crate) burn_name: Option<String>,
+    pub(crate) name: Option<String>, pub(crate) burn_name: Option<String>,
     /// Parameters of its thrust that are those of another force, since they have the same name.
     pub(super) shared: Vec<(usize, Parameter)>,
+    /// The dates of the trigger, if it goes by dates that can be adjusted.
+    dates: Option<Driven>,
 }
 
 impl Engine {
     /// `attitude` replaces that of the satellite during the burns. `None` if the dates of a profile make no sense.
     pub fn new(trigger: Trigger, thrust: Thrust, attitude: Option<Attitude>) -> Option<Self> {
-        let (mut detectors, between) = match trigger { Trigger::While(d) => (vec![d], false), Trigger::Between(start, stop) => (vec![start, stop], true) };
+        let (mut detectors, between, dates) = match trigger {
+            Trigger::While(d) => (vec![d], false, None),
+            Trigger::Between(start, stop) => (vec![start, stop], true, None),
+            Trigger::Dates(dates) => (vec![dates.detector()], false, Some(dates)),
+        };
         if let Thrust::Profile { segments, .. } = &thrust { detectors.push(segments.detector()?); }
-        Some(Self { thrust, attitude, detectors, between, name: None, burn_name: None, shared: Vec::new() })
+        Some(Self { thrust, attitude, detectors, between, name: None, burn_name: None, shared: Vec::new(), dates })
     }
 
     /// With names, maybe empty ones, for its parameters: that of the propulsion model comes before those of the thrust, and that of `DateBasedManeuverTriggers` before those of the dates. A parameter
@@ -113,6 +121,11 @@ impl Engine {
 
     /// Accuracy of these dates (s).
     pub(crate) fn accuracy(&self) -> f64 { self.detectors[0].threshold }
+
+    /// Its dates, if they are the trigger.
+    pub(crate) fn driven(&self) -> Option<Driven> { self.dates }
+    /// The same between other dates, if it goes by dates.
+    pub(crate) fn move_to(&mut self, dates: Driven) { if self.dates.is_some() { (self.detectors[0], self.dates) = (dates.detector(), Some(dates)); } }
 
     pub(super) fn events(&self) -> Vec<Event> {
         self.detectors.iter().enumerate().map(|(k, d)| Event { max_check: 0.0, threshold: d.threshold, max_calls: d.max_calls,

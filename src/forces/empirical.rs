@@ -70,6 +70,9 @@ impl Empirical {
         Self { direction, parameters: tabled(drivers), sizes: Spans::of(models.into_iter().map(|(from, size, takes)| (from, (size, takes)))) }
     }
 
+    /// Whether one size follows another.
+    pub(crate) fn changes(&self) -> bool { self.sizes.values().nth(1).is_some() }
+
     /// The size at a date, and which parameters it takes.
     pub(super) fn size(&self, date: Epoch) -> &(Size, Vec<usize>) { self.sizes.at(date) }
 

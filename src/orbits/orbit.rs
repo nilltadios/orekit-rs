@@ -73,7 +73,7 @@ impl Variables {
 fn turn<T: Smooth>(variables: Variables, open: bool, [e, ex, ey]: [T; 3], x: T, to: Anomaly) -> Option<T> {
     match variables {
         Variables::Cartesian => None,
-        Variables::Keplerian(from) => Some(anomaly_on(open, from, x, e, to).unwrap_or(T::constant(f64::NAN))),
+        Variables::Keplerian(from) => anomaly_on(open, from, x, e, to),
         Variables::Circular(from) => argument(Origin::Latitude, from, x, ex, ey, to),
         Variables::Equinoctial(from) => argument(Origin::Longitude, from, x, ex, ey, to),
     }
@@ -224,6 +224,15 @@ impl Orbit {
     pub(crate) fn jacobian(&self, variables: Variables) -> Option<Matrix6> {
         let Some(kind) = variables.angle() else { return Some(IDENTITY) };
         Some(self.convert(variables)?.partials(kind)?.matrix())
+    }
+
+    /// Changes of the variables that belong to one of the position (m), and of the velocity for the same energy; `None` where the derivatives do not exist.
+    pub fn scales(&self, position: f64) -> Option<[f64; 6]> {
+        let speed = self.mu * position / (self.velocity.norm() * self.position.norm_sq());
+        let scales = self.jacobian(self.variables.with_angle(Anomaly::True))?.map(|[a, b, c, d, e, f]| {
+            a.abs() * position + b.abs() * position + c.abs() * position + d.abs() * speed + e.abs() * speed + f.abs() * speed
+        });
+        scales.iter().all(|s| !s.is_nan()).then_some(scales)
     }
 
     /// Two-body mean motion (rad/s).

@@ -158,6 +158,8 @@ public final class PropagatorEventParity {
             try { return ask.get(); } finally { p.clearEventsDetectors(); before.forEach(p::addEventDetector); }
         }
 
+        private static boolean known(SpacecraftState x) { return !Double.isNaN(x.getPosition().getX()); }
+
         private Satellite seen() {
             if (s.kind == Kind.FREE) return new Satellite(Motion.NUMERICAL, null, null, s.trip.frame());
             return new Satellite(s.f == 2 ? Motion.TLE : Motion.KEPLER, null, null);
@@ -169,18 +171,20 @@ public final class PropagatorEventParity {
             if (p.getAttitudeProvider() == null) { s.stopped = true; return; }
             List<EventDetector> before = new ArrayList<>(p.getEventDetectors());
             p.clearEventsDetectors();
+            if (s.ahead) before.forEach(p::addEventDetector);
             int[] count = new int[2];
             for (int k = 0; k < ties.size(); k++) p.addEventDetector(java(ties.get(k), k, own.get(k), count));
-            before.forEach(p::addEventDetector);
+            if (!s.ahead) before.forEach(p::addEventDetector);
             var witness = new StepHandlerParity.Witness(s.log, 90, new double[0], 0);
             boolean[] over = {false};
             // the first of these sees whether the propagation begins at a state that is not numbers
             if (!s.kind.integrates()) p.getMultiplexer().add(Script.watch());
             if (steps) p.getMultiplexer().add(new OrekitStepHandler() {
                 @Override public void init(SpacecraftState x, AbsoluteDate t) { witness.init(x, t); }
-                @Override public void handleStep(OrekitStepInterpolator i) { witness.handleStep(i); }
+                // the port refuses a step to a state that is not numbers before anyone hears of it
+                @Override public void handleStep(OrekitStepInterpolator i) { if (s.kind.integrates() || known(i.getCurrentState())) witness.handleStep(i); }
                 // it must not hear when it is removed after a failure
-                @Override public void finish(SpacecraftState x) { if (!over[0]) witness.finish(x); }
+                @Override public void finish(SpacecraftState x) { if (!over[0] && (s.kind.integrates() || known(x))) witness.finish(x); }
             });
             try {
                 EphemerisGenerator[] way = {null};
@@ -210,8 +214,8 @@ public final class PropagatorEventParity {
             EventHandler handler = new EventHandler() {
                 private boolean forward;
                 // filters and impulses pass these on more than once
-                @Override public void init(SpacecraftState x, AbsoluteDate target, EventDetector d) { if (told[0]) return; PropagatorParity.Script.numbers(x.getPosition()); told[0] = true; forward = target.isAfterOrEqualTo(x.getDate()); log.mark(5000 + k); log.state(x); log.date(target); }
-                @Override public void finish(SpacecraftState x, EventDetector d) { if (told[1]) return; told[1] = true; log.mark(7000 + k); log.state(x); }
+                @Override public void init(SpacecraftState x, AbsoluteDate target, EventDetector d) { if (told[0]) return; PropagatorParity.Script.numbers(x.getPosition()); told[0] = true; forward = target.isAfterOrEqualTo(x.getDate()); log.begins(x); log.mark(5000 + k); log.state(x); log.date(target); }
+                @Override public void finish(SpacecraftState x, EventDetector d) { if (told[1] || !s.kind.integrates() && !known(x)) return; told[1] = true; log.mark(7000 + k); log.state(x); }
                 @Override public Action eventOccurred(SpacecraftState x, EventDetector d, boolean increasing) {
                     log.mark(6000 + k); log.mark(increasing ? 1 : 0); log.mark(forward ? 1 : 0); log.state(x);
                     met.add(x.getDate());

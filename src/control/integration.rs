@@ -92,7 +92,7 @@ pub(super) fn follow<D: Model>(flight: &mut Flight<D>, initial: &State, end: f64
     let mut first = flight.slope(t, initial);
     let mut h = if adaptive {
         let scale = from_fn(|i| steps.absolute[i] + steps.relative[i] * initial[i].abs());
-        first_step(flight, initial, &first, forward, steps, 5., scale)
+        first_step(flight, 0.0, initial, &first, forward, steps, scale, 5.)
     } else { steps.max.copysign(end) };
     loop {
         if past(t + h) { h = end - t; }

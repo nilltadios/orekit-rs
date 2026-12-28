@@ -103,7 +103,7 @@ impl Driver {
     }
 }
 
-fn check_scale(scale: f64) -> Result<(), Error> { if scale.abs() <= f64::MIN_POSITIVE { Err(Error::SmallScale) } else { Ok(()) } }
+pub(crate) fn check_scale(scale: f64) -> Result<(), Error> { if scale.abs() <= f64::MIN_POSITIVE { Err(Error::SmallScale) } else { Ok(()) } }
 
 /// One of the two limits.
 #[derive(Clone, Copy)]

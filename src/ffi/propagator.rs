@@ -10,15 +10,15 @@ use super::free::{read, FreeOf};
 use super::{forces, stored, Context, Job, Settings, Shared};
 use crate::analytical::flight::Theory;
 use crate::analytical::{intelsat, Zonal};
-use crate::attitude::{Law, Motion};
+use crate::attitude::{Attitude, Law, Motion};
 use crate::bodies::Ephemeris;
 use crate::ellipsoid::Ellipsoid;
-use crate::events::Effect;
+use crate::events::{intervals::shortest_gap, Effect, Fleet, Scene};
 use crate::frames::Frame;
 use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
-use crate::propagation::{Action, Forces, Maneuvers, Steps, Variables};
+use crate::propagation::{Action, Adaptive, Even, Forces, Maneuvers, Scheme, Steps, Variables};
 use crate::propagator::*;
 use crate::time::Epoch;
 use crate::tle::Sgp4;
@@ -29,14 +29,14 @@ use std::sync::{Arc, Mutex};
 
 /// What happened. Handlers write to it too.
 #[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<i64>>>);
+pub(super) struct Log(Arc<Mutex<Vec<i64>>>);
 
 impl Log {
-    fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
-    fn mark(&self, what: i64) { self.put([what]); }
-    fn numbers(&self, all: &[f64]) { self.put(all.iter().map(|x| x.to_bits() as i64)); }
-    fn vectors(&self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
-    fn date(&self, date: Epoch) { self.put([date.0.seconds, date.0.attos]); }
+    pub fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
+    pub fn mark(&self, what: i64) { self.put([what]); }
+    pub fn numbers(&self, all: &[f64]) { self.put(all.iter().map(|x| x.to_bits() as i64)); }
+    pub fn vectors(&self, all: &[Vector3]) { for v in all { self.numbers(&[v.x, v.y, v.z]); } }
+    pub fn date(&self, date: Epoch) { self.put([date.0.seconds, date.0.attos]); }
     fn named(&self, all: &Numbers) {
         // Orekit keeps some of them in a table without an order of its own
         let mut all: Vec<_> = all.iter().collect();
@@ -47,7 +47,24 @@ impl Log {
             self.numbers(values);
         }
     }
-    fn state(&self, s: &State) {
+    pub(super) fn state(&self, s: &State) {
+        self.path(s);
+        match s.motion() { Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), None => self.numbers(&[f64::NAN; 9]) }
+        self.numbers(&s.attitude.to_array());
+        self.numbers(&[s.mass, s.mass_rate]);
+        self.named(&s.data);
+        self.named(&s.rates);
+    }
+    /// The same for a handler, which in Orekit fails where the position cannot be found, after the elements.
+    fn seen(&self, s: &State) -> Result<(), Error> {
+        if s.motion().is_none() {
+            self.path(s);
+            return Err(Error::Handler("no position".into()));
+        }
+        self.state(s);
+        Ok(())
+    }
+    fn path(&self, s: &State) {
         self.date(s.date);
         match &s.path {
             Path::Orbit(o) => {
@@ -57,15 +74,10 @@ impl Log {
             }
             Path::Free(_) => self.mark(-1),
         }
-        match s.motion() { Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), None => self.numbers(&[f64::NAN; 9]) }
-        self.numbers(&s.attitude.to_array());
-        self.numbers(&[s.mass, s.mass_rate]);
-        self.named(&s.data);
-        self.named(&s.rates);
     }
-    /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit.
-    fn result(&self, result: Result<State, Error>) -> Option<State> {
-        let state = result.ok().filter(|s| s.motion().is_some() || s.position().x.is_nan());
+    /// Writes a state, and gives it back if all of it can be found: Orekit says only here that it cannot find the acceleration of an orbit, or the place on it.
+    pub fn result(&self, result: Result<State, Error>) -> Option<State> {
+        let state = result.ok().filter(|s| s.motion().is_some());
         match &state { Some(s) => { self.mark(1); self.state(s); } None => self.mark(-1) }
         state
     }
@@ -87,16 +99,16 @@ impl StepHandler for Witness {
         self.log.mark(3000 + self.name);
         self.log.put([step.forward(), step.interpolated()[0], step.interpolated()[1]].map(i64::from));
         let (from, to) = (step.previous()?, step.current()?);
-        for s in [from, to] { self.log.state(s); }
-        for part in &self.parts { self.log.state(&step.at(from.date.shifted(part * to.date.since(from.date)))?); }
+        for s in [from, to] { self.log.seen(s)?; }
+        for part in &self.parts { self.log.seen(&step.at(from.date.shifted(part * to.date.since(from.date)))?)?; }
         self.sees()
     }
-    fn finish(&mut self, end: &State) -> Result<(), Error> { self.log.mark(4000 + self.name); self.log.state(end); Ok(()) }
+    fn finish(&mut self, end: &State) -> Result<(), Error> { self.log.mark(4000 + self.name); self.log.seen(end) }
 }
 
 impl FixedStepHandler for Witness {
     fn begin(&mut self, start: &State, target: Epoch, seconds: f64) -> Result<(), Error> { self.log.numbers(&[seconds]); StepHandler::begin(self, start, target) }
-    fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.state(state); self.sees() }
+    fn step(&mut self, state: &State) -> Result<(), Error> { self.log.mark(3000 + self.name); self.log.seen(state)?; self.sees() }
     fn finish(&mut self, end: &State) -> Result<(), Error> { StepHandler::finish(self, end) }
 }
 
@@ -110,7 +122,7 @@ impl EventHandler for Listener {
         let (k, s) = (event.detector, event.state);
         self.log.mark(6000 + k as i64);
         self.log.put([event.increasing, event.forward].map(i64::from));
-        self.log.state(s);
+        self.log.seen(s)?;
         let (response, effect, own) = self.plans[k];
         if response.to(event.increasing) != Action::Stop { return Ok(Answer::Continue); }
         Ok(match (effect, &s.path) {
@@ -124,7 +136,7 @@ impl EventHandler for Listener {
             (Some(effect), _) => Answer::Change(effect),
         })
     }
-    fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.state(end); Ok(()) }
+    fn finish(&mut self, k: usize, end: &State) -> Result<(), Error> { self.log.mark(7000 + k as i64); self.log.seen(end) }
 }
 
 /// Something computed for each state: numbers of several kinds, some of which wait for others or fail from a date on.
@@ -203,9 +215,9 @@ impl StepHandler for Company {
 }
 
 /// The forces on a satellite that is propagated numerically, and how: these are read before the orders.
-enum Numerics<'a> { None, Orbits(Numerical<'a>), Mean(mean::Shared<'a>, &'a mean::Settings<'a>, &'a mean::Job), Free(&'a Context, Numerical<'a>, &'a FreeOf<'a>) }
+pub(super) enum Numerics<'a> { None, Orbits(Numerical<'a>), Mean(mean::Shared<'a>, &'a mean::Settings<'a>, &'a mean::Job), Free(&'a Context, Numerical<'a>, &'a FreeOf<'a>) }
 
-struct Numerical<'a> { set: &'a Settings<'a>, job: &'a Job, shared: Shared<'a>, more: Vec<forces::Own<'a>>, maneuvers: Vec<Maneuvers<'a>> }
+pub(super) struct Numerical<'a> { set: &'a Settings<'a>, job: &'a Job, shared: Shared<'a>, more: Vec<forces::Own<'a>>, maneuvers: Vec<Maneuvers<'a>> }
 
 impl<'a> Numerics<'a> {
     unsafe fn read(ctx: &'a Context, c: &mut Reader) -> Option<Self> {
@@ -232,21 +244,31 @@ impl<'a> Numerical<'a> {
         let more = unsafe { forces::read(ctx, set, 1) }.filter(|all| all.iter().all(|o| o.plain().is_some()))?;
         Some(Self { set, job, shared: Shared::new(ctx, set, slice::from_ref(job), &more)?, more, maneuvers })
     }
-    fn forces(&self) -> Forces<'_> { Forces { more: self.more.first().map(|o| &o.more), ..self.shared.forces(self.job, self.maneuvers.first()) } }
+    pub fn forces(&self) -> Forces<'_> { Forces { more: self.more.first().map(|o| &o.more), ..self.shared.forces(self.job, self.maneuvers.first()) } }
     fn steps(&self) -> Steps<7> { Steps { min: self.set.min_step, max: self.set.max_step, absolute: self.job.absolute, relative: self.job.relative } }
 }
 
-struct Orders<'a> { ctx: &'a Context, c: Reader<'a>, world: World<'a>, frames: &'a [Frame], ellipsoid: Ellipsoid, numerics: &'a Numerics<'a> }
+/// A method of integration, for which the steps come from elsewhere.
+#[derive(Clone, Copy)]
+pub(super) enum Method { Even(Even, f64), Adaptive(Adaptive) }
+
+impl Method {
+    fn scheme(self, steps: Steps<7>) -> Scheme<7> { match self { Self::Even(method, length) => Scheme::Even(method, length), Self::Adaptive(method) => Scheme::Adaptive(method, steps) } }
+}
+
+pub(super) struct Orders<'a> { pub ctx: &'a Context, pub c: Reader<'a>, pub world: World<'a>, pub frames: &'a [Frame], pub ellipsoid: Ellipsoid, pub numerics: &'a Numerics<'a>,
+    /// By which method the next propagator integrates, if it is not the usual one.
+    method: Option<Method> }
 
 impl<'a> Orders<'a> {
-    fn size(&mut self) -> Option<usize> { usize::try_from(self.c.int()?).ok() }
-    fn frame(&mut self) -> Option<Frame> { let k = self.size()?; self.frames.get(k).copied() }
-    fn law(&mut self) -> Option<Law> { law(&mut self.c, &mut Reading { ellipsoid: self.ellipsoid, framed: None }, 10) }
+    pub fn size(&mut self) -> Option<usize> { usize::try_from(self.c.int()?).ok() }
+    pub fn frame(&mut self) -> Option<Frame> { let k = self.size()?; self.frames.get(k).copied() }
+    pub fn law(&mut self) -> Option<Law> { law(&mut self.c, &mut Reading { ellipsoid: self.ellipsoid, framed: None }, 10) }
     fn six(&mut self) -> Option<[f64; 6]> { let mut x = [0.0; 6]; for x in &mut x { *x = self.c.double()?; } Some(x) }
     /// The address of something that the caller keeps.
-    unsafe fn at<T>(&mut self) -> Option<&'a T> { let address = self.size()?; unsafe { (address as *const T).as_ref() } }
+    pub unsafe fn at<T>(&mut self) -> Option<&'a T> { let address = self.size()?; unsafe { (address as *const T).as_ref() } }
 
-    fn orbit(&mut self) -> Option<Orbit> {
+    pub fn orbit(&mut self) -> Option<Orbit> {
         let (set, angle) = (self.c.int()? as i32, self.c.int()? as i32);
         let variables = Variables::from_ids(set, angle)?;
         let mu = self.c.double()?;
@@ -293,10 +315,32 @@ impl<'a> Orders<'a> {
         Some(state.map(|s| if fails { Err(Error::Path) } else { Ok(s) }))
     }
 
+    fn scheme(&self, steps: Steps<7>) -> Scheme<7> { self.method.map_or(steps.into(), |m| m.scheme(steps)) }
+    pub fn method(&mut self) -> Option<Method> {
+        let (method, remembered, length) = (self.c.int()?, self.size()?, self.c.double()?);
+        Some(match method {
+            0 => Method::Even(Even::Euler, length),
+            1 => Method::Even(Even::Midpoint, length),
+            2 => Method::Even(Even::ClassicalRungeKutta, length),
+            3 => Method::Even(Even::Gill, length),
+            4 => Method::Even(Even::ThreeEighths, length),
+            5 => Method::Even(Even::Luther, length),
+            6 => Method::Adaptive(Adaptive::HighamHall54),
+            7 => Method::Adaptive(Adaptive::DormandPrince54),
+            8 => Method::Adaptive(Adaptive::DormandPrince853),
+            9 => Method::Adaptive(Adaptive::GraggBulirschStoer),
+            10 => Method::Adaptive(Adaptive::AdamsBashforth(remembered)),
+            11 => Method::Adaptive(Adaptive::AdamsMoulton(remembered)),
+            _ => return None,
+        })
+    }
+
     /// A propagator; the inner one is an error where Orekit refuses it.
     fn propagator(&mut self) -> Option<Result<Box<dyn Propagator<'a> + 'a>, Error>> {
         fn boxed<'a, F: Formula + Clone + 'a>(made: Result<Analytical<'a, F>, Error>) -> Result<Box<dyn Propagator<'a> + 'a>, Error> { made.map(|p| Box::new(p) as _) }
-        let (kind, frame, law, mass, world) = (self.c.int()?, self.frame()?, self.law()?, self.c.double()?, self.world);
+        let kind = self.c.int()?;
+        if kind == 14 { self.method = Some(self.method()?); return self.propagator(); }
+        let (frame, law, mass, world) = (self.frame()?, self.law()?, self.c.double()?, self.world);
         Some(match kind {
             0..=2 => {
                 let (date, orbit) = (self.c.date()?, self.orbit()?);
@@ -330,7 +374,7 @@ impl<'a> Orders<'a> {
             }
             8 => {
                 let Numerics::Orbits(n) = self.numerics else { return None };
-                let mut p = Integrated::numerical(world, n.forces(), Variables::from_ids(n.set.variables, n.set.angle)?, n.steps(), law);
+                let mut p = Integrated::numerical(world, n.forces(), Variables::from_ids(n.set.variables, n.set.angle)?, self.scheme(n.steps()), law);
                 p.stays = mass != 0.0;
                 Ok(Box::new(p))
             }
@@ -338,7 +382,7 @@ impl<'a> Orders<'a> {
                 let Numerics::Mean(shared, set, job) = self.numerics else { return None };
                 let [given, wanted] = set.kinds();
                 let steps = Steps { min: set.min_step, max: set.max_step, absolute: job.absolute, relative: job.relative };
-                let mut p = Integrated::mean(world, Averaging::new(shared.forces(job), steps, given, wanted), law);
+                let mut p = Integrated::mean(world, Averaging::new(shared.forces(job), self.scheme(steps), given, wanted), law);
                 p.stays = mass != 0.0;
                 Ok(Box::new(p))
             }
@@ -352,7 +396,7 @@ impl<'a> Orders<'a> {
             }
             12 => {
                 let Numerics::Free(ctx, n, of) = self.numerics else { return None };
-                let mut p = Integrated::free(world, frame, unsafe { read(ctx, n.set, of, n.forces()) }?, n.steps(), law);
+                let mut p = Integrated::free(world, frame, unsafe { read(ctx, n.set, of, n.forces()) }?, self.scheme(n.steps()), law);
                 p.stays = mass != 0.0;
                 Ok(Box::new(p))
             }
@@ -395,7 +439,7 @@ impl<'a> Orders<'a> {
         let (x, from) = (self.c.double()?, self.c.date()?);
         Some(if what == 5 { Provided::Change(Arc::new(move |s| changed(s, x))) } else { Provided::numbers(Extra { log: log.clone(), k, what, name, need, x, from }) })
     }
-    fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
+    pub fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
 
     fn change(&mut self) -> Option<Change> {
         Some(match self.c.int()? {
@@ -408,7 +452,9 @@ impl<'a> Orders<'a> {
     }
 
     fn run(&mut self, log: &Log) -> Option<()> {
-        let mut p = match self.propagator()? { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
+        if self.c.peek() == Some(-1) { self.c.int(); return self.build(log); }
+        let made = if self.c.peek() == Some(15) { self.c.int(); self.built(log)? } else { self.propagator()?.map_err(crate::builders::Error::from) };
+        let mut p = match made { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
         let (mut latest, mut extras) = (None, 0);
         let mut company = Company { log: log.clone(), ..Company::default() };
         while !self.c.at_end() {
@@ -463,6 +509,13 @@ impl<'a> Orders<'a> {
                     // Orekit fails for an orbit whose acceleration cannot be found
                     match s.shifted(dt).filter(|s| s.motion().is_some() || s.position().x.is_nan()) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
                 }
+                // the shortest gap of dates, and an interval at the latest state
+                14 => {
+                    let (forward, gap, interval) = (self.c.flag()?, shortest_gap(&self.c.list(Reader::date)?), self.c.interval(9)?);
+                    let Some(s) = &latest else { log.numbers(&[gap]); continue };
+                    let scene = Scene { earth: self.world.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
+                    match interval.at_state(&scene, self.world.tree, s, forward) { Ok(x) => log.numbers(&[gap, x]), Err(_) => log.mark(-1) }
+                }
                 // with handlers, which stay for the next time
                 8 => {
                     let start = if self.c.flag()? { Some(self.c.date()?) } else { None };
@@ -500,7 +553,7 @@ pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, eph
     let log = Log::default();
     let mut c = Reader::new(code, ellipsoid).with(ephemeris);
     let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
-    let mut orders = Orders { ctx, c, world, frames: &tree.frames, ellipsoid, numerics: &numerics };
+    let mut orders = Orders { ctx, c, world, frames: &tree.frames, ellipsoid, numerics: &numerics, method: None };
     if orders.run(&log).is_none() { return -1; }
     let log = log.0.lock().unwrap();
     let n = log.len().min(room);

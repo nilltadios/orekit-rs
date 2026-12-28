@@ -4,7 +4,8 @@ use super::{Interval, Measure, Turn};
 use crate::magnetic::{Field, FieldWork};
 use crate::analytical::flight::State;
 use crate::math::{fast, roots, Vector3};
-use crate::orbits::{cartesian, Elements};
+use crate::orbits::{cartesian, mean_motion, Anomaly, Elements};
+use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, Scale};
 use std::f64::consts::PI;
 
@@ -355,18 +356,16 @@ impl Interval {
                 next.map_or(f64::INFINITY, |d| d.since(s.date).abs()) + gap / 2.0
             }
             Self::Apside(which) => {
-                use super::Apside;
+                use super::{intervals::{since_apoapsis, since_periapsis}, Apside};
                 use std::f64::consts::{PI, TAU};
-                let mean = s.angle(super::Angle::Anomaly, crate::orbits::Anomaly::Mean);
-                let n = s.mean_motion();
-                let peri = || {
-                    let m = fast::normalize_angle(mean, PI);
-                    if forward { (TAU - m) / n } else { m / n }
+                // both come from the Keplerian elements, whose axis may be rounded differently from that of other elements
+                let kepler = s.whole.map(|o| o.convert(Variables::Keplerian(Anomaly::Mean)));
+                let (mean, n) = match kepler {
+                    Some(o) => o.and_then(|o| Some((o.angle(Anomaly::Mean)?.0, mean_motion(o.values[0], s.mu)))).unwrap_or_else(|| (s.fail(), f64::NAN)),
+                    None => (s.angle(super::Angle::Anomaly, Anomaly::Mean), s.mean_motion()),
                 };
-                let apo = || {
-                    let m = fast::normalize_angle(mean, TAU);
-                    if forward { (TAU + PI - m) / n } else { (m - PI) / n }
-                };
+                let peri = || if forward { (TAU - fast::normalize_angle(mean, PI)) / n } else { since_periapsis(mean, n) };
+                let apo = || if forward { (TAU + PI - fast::normalize_angle(mean, TAU)) / n } else { since_apoapsis(mean, n) };
                 match which { Apside::Either => fast::min(peri(), apo()), Apside::Periapsis => peri(), Apside::Apoapsis => apo() }
             }
             Self::Elevation { station, lower, upper, fine } => {

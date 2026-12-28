@@ -6241,6 +6241,126 @@ public final class UpstreamFindings {
         }
     }
 
+    /** Engines under integrators that start anew after each event. */
+    static void restartedEngines() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        for (int method = 0; method < 3; method++) {
+            SplittableRandom random = new SplittableRandom(1);
+            int without = 0, endless = 0, all = 500;
+            for (int i = 0; i < all; i++) {
+                double[] absolute = {1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-6}, relative = new double[7];
+                var integrator = method == 0 ? new DormandPrince853Integrator(1e-3, 100, absolute, relative) : method == 1 ? new AdamsBashforthIntegrator(4, 1e-3, 100, absolute, relative) : new AdamsMoultonIntegrator(4, 1e-3, 100, absolute, relative);
+                var propagator = new org.orekit.propagation.numerical.NumericalPropagator(integrator);
+                propagator.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+                propagator.setInitialState(new SpacecraftState(orbit));
+                double begin = random.nextDouble(100, 1000), duration = random.nextDouble(50, 500), isp = 300, thrust = 1;
+                propagator.addForceModel(new ConstantThrustManeuver(start.shiftedBy(begin), duration, thrust, isp, Vector3D.PLUS_I));
+                double burnt = 1000 - propagator.propagate(start.shiftedBy(3000)).getMass(), expected = duration * thrust / (isp * Constants.G0_STANDARD_GRAVITY);
+                if (burnt == 0) without++;
+                else if (burnt > 1.001 * expected) endless++;
+            }
+            System.out.printf("NEW-15 %s: of %d burns, %d never begin and %d never end%n", List.of("DormandPrince853", "AdamsBashforth", "AdamsMoulton").get(method), all, without, endless);
+        }
+    }
+
+    /** Averaged forces that are used again. */
+    /** In a process of its own, since what does not end cannot be stopped. */
+    static void neverEndingAlmanacs() throws Exception {
+        for (double e : new double[] {0.95, 0.96, 0.97, 0.98, 0.99}) {
+            int perigees = 21, late = 0;
+            var refused = new java.util.concurrent.atomic.AtomicInteger();
+            Thread[] all = new Thread[perigees];
+            for (int k = 0; k < perigees; k++) {
+                var almanac = new GLONASSAlmanac(1, 0, 1, 1, 2024, 20000, 1, 0, 0.15 * k, e, 0, 0, 0, 0, 0);
+                all[k] = new Thread(() -> { try { new GLONASSAnalyticalPropagatorBuilder(almanac).build(); } catch (RuntimeException x) { refused.incrementAndGet(); } });
+                all[k].setDaemon(true);
+                all[k].start();
+            }
+            long end = System.nanoTime() + 5_000_000_000L;
+            for (Thread t : all) { t.join(Math.max(1, (end - System.nanoTime()) / 1_000_000)); if (t.isAlive()) late++; }
+            System.out.printf(Locale.ROOT, "NEW-19 GLONASS almanacs with eccentricity %.2f: %d of %d perigees give no propagator within 5 s, %d end with an exception%n", e, late, perigees, refused.get());
+        }
+    }
+    static void constantRateForLong() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(4.2e7, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var law = new org.orekit.attitudes.FixedRate(new org.orekit.attitudes.Attitude(start, FramesFactory.getGCRF(), org.hipparchus.geometry.euclidean.threed.Rotation.IDENTITY, new Vector3D(1e-3, 0, 0), Vector3D.ZERO));
+        for (int years : new int[] {30, 33, 35, 40, 80}) {
+            int refused = 0;
+            for (int i = 0; i < 1000; i++) {
+                Orbit later = orbit.shiftedBy(years * Constants.JULIAN_YEAR).shiftedBy(0.001234567 * i);
+                try { new SpacecraftState(later, law.getAttitude(later, later.getDate(), later.getFrame())); } catch (org.orekit.errors.OrekitIllegalArgumentException e) { refused++; }
+            }
+            System.out.printf("NEW-20 FixedRate %d years after its reference: %d of 1000 dates refused%n", years, refused);
+        }
+    }
+    static void neverEndingAdams() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(8e6, 0.05, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        double[] errors = {1e-2, 1e-2, 1e-2, 1e-5, 1e-5, 1e-5, 1e-3};
+        class Enough extends RuntimeException { }
+        for (boolean corrected : new boolean[] {false, true}) for (double least : new double[] {1e-3, 10}) {
+            int away = 0, refused = 0, spans = 1000;
+            double farthest = 0;
+            for (int i = 1; i <= spans; i++) {
+                double span = 0.0099 * i;
+                var p = new NumericalPropagator(corrected ? new org.hipparchus.ode.nonstiff.AdamsMoultonIntegrator(2, least, 300, errors, new double[7])
+                    : new org.hipparchus.ode.nonstiff.AdamsBashforthIntegrator(2, least, 300, errors, new double[7]));
+                p.setInitialState(new SpacecraftState(orbit));
+                double[] now = new double[2];
+                p.setStepHandler(s -> { now[0] = s.getCurrentState().getDate().durationFrom(start); if (++now[1] > 1000) throw new Enough(); });
+                try { p.propagate(start.shiftedBy(span)); } catch (Enough e) { away++; farthest = Math.max(farthest, Math.abs(now[0])); } catch (org.orekit.errors.OrekitException e) { refused++; }
+            }
+            System.out.printf(Locale.ROOT, "NEW-18 %s with steps of %s to 300 s, over %d spans of up to 9.9 s: %d do not end within 1000 steps, which go up to %.0f s away, and %d end with an exception%n",
+                corrected ? "Adams-Moulton" : "Adams-Bashforth", least, spans, away, farthest, refused);
+        }
+    }
+    static void averagedForcesUsedAgain() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), end = start.shiftedBy(10 * 86400);
+        double mu = Constants.EIGEN5C_EARTH_MU;
+        var earth = new OneAxisEllipsoid(Constants.WGS84_EARTH_EQUATORIAL_RADIUS, Constants.WGS84_EARTH_FLATTENING, FramesFactory.getITRF(IERSConventions.IERS_2010, true));
+        // the second one is nearly circular in one case, and very eccentric in the other
+        Orbit[] orbits = Stream.of(0.001, 0.7).map(e -> new EquinoctialOrbit(new KeplerianOrbit(7.2e6 / (1 - e), e, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, mu))).toArray(Orbit[]::new);
+        Map<String, java.util.function.Supplier<org.orekit.propagation.semianalytical.dsst.forces.DSSTForceModel>> forces = new LinkedHashMap<>();
+        forces.put("DSSTThirdBody of the Moon", () -> new org.orekit.propagation.semianalytical.dsst.forces.DSSTThirdBody(CelestialBodyFactory.getMoon(), mu));
+        forces.put("DSSTSolarRadiationPressure", () -> new DSSTSolarRadiationPressure(1.5, 20, CelestialBodyFactory.getSun(), earth, mu));
+        for (int second = 0; second < 2; second++) for (var force : forces.entrySet()) {
+            Vector3D[] ends = new Vector3D[2];
+            for (int before = 0; before < 2; before++) {
+                var builder = new org.orekit.propagation.conversion.DSSTPropagatorBuilder(new org.orekit.orbits.EquinoctialOrbitFactory((EquinoctialOrbit) orbits[second], 10, PositionAngleType.MEAN),
+                    new org.orekit.propagation.conversion.ClassicalRungeKuttaIntegratorBuilder(43200), org.orekit.propagation.PropagationType.MEAN, org.orekit.propagation.PropagationType.MEAN);
+                var model = force.getValue().get();
+                builder.addForceModel(model);
+                if (before == 1) {
+                    var other = new DSSTPropagator(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator(43200), org.orekit.propagation.PropagationType.MEAN);
+                    other.addForceModel(model);
+                    other.setInitialState(new SpacecraftState(orbits[1 - second]), org.orekit.propagation.PropagationType.MEAN);
+                    other.propagate(end);
+                }
+                ends[before] = builder.buildPropagator().propagate(end).getPosition();
+            }
+            System.out.printf(Locale.ROOT, "NEW-17 %s, e = %.3f: after 10 days %.3g m away if the force was used for an orbit with e = %.3f before%n", force.getKey(), orbits[second].getE(), ends[0].distance(ends[1]), orbits[1 - second].getE());
+        }
+    }
+
+    /** Coefficients of the methods of Adams, which Hipparchus finds from whole numbers of 32 bits. */
+    static void adamsWithManySteps() {
+        StringBuilder errors = new StringBuilder();
+        for (int steps = 6; steps <= 13; steps++) {
+            // the scaled derivatives of t^steps, from the second to the last, for a step from 0 to 1: the method must find them without an error but for rounding
+            double[][] start = new double[steps - 1][1];
+            start[steps - 2][0] = 1;
+            var transformer = AdamsNordsieckTransformer.getInstance(steps);
+            var end = transformer.updateHighOrderDerivativesPhase1(new Array2DRowRealMatrix(start));
+            transformer.updateHighOrderDerivativesPhase2(new double[] {0}, new double[] {steps}, end);
+            double worst = 0;
+            for (int k = 2; k <= steps; k++) worst = Math.max(worst, Math.abs(end.getEntry(k - 2, 0) / CombinatoricsUtils.binomialCoefficientDouble(steps, k) - 1));
+            errors.append(String.format(Locale.ROOT, "%s %.1e for %d", errors.isEmpty() ? "" : ",", worst, steps));
+        }
+        System.out.println("NEW-16 largest relative error of the derivatives of a polynomial after a step of an Adams method, by the number of steps:" + errors);
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -6250,6 +6370,12 @@ public final class UpstreamFindings {
         impulsePlanning();
         shootingBuilders();
         zeroApsideInterval();
+        restartedEngines();
+        adamsWithManySteps();
+        averagedForcesUsedAgain();
+        neverEndingAdams();
+        constantRateForLong();
+        separately("neverEndingAlmanacs");
         separately("damagedArrays");
         separately("hugeFiles");
         infiniteStages();

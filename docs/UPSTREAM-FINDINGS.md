@@ -1845,6 +1845,31 @@ A numerical propagation gets there by itself: if the first derivatives are not n
 is already known from another date, `Galileo` computes the yaw from this angle, and the attitude is NaN without an exception. For 1000 dates with the satellite exactly at noon and the Sun 0.5 degrees above the plane of the orbit, 253 attitudes are NaN if the
 provider was asked for the date a minute before, and none if not. A turn without dates also stays in the set of turns of all types with turns and changes which one is found later, together with F111.
 
+**NEW-15. Engines burn on for ever with the integrators of Adams.** These start anew after each event that changes the motion, with a small integration by another method that calls `init` of all forces. `AbstractManeuverTriggers.init` then forgets
+all firings and decides from the detector at that date whether the engine burns, and the date that was found is often a little before the change of sign. Of 500 burns of 50 to 500 s with `ConstantThrustManeuver` and `NumericalPropagator`, 457 do
+not end with `AdamsBashforthIntegrator`, and as many with `AdamsMoultonIntegrator`; the engine then burns until the propagation ends. With `DormandPrince853Integrator` all of them end. The port copies this.
+
+**NEW-16. The methods of Adams have wrong coefficients for ten steps and more.** `AdamsNordsieckTransformer.buildP` multiplies powers of whole numbers as `int`, and 9^9 * 10 does not fit into that. A step must find the derivatives of a
+polynomial again whose degree is the number of steps. It does so without any error for up to 9 steps; the largest relative error is 4500 for 10 steps and about 3 million for 11 to 13. The port copies this up to 30 steps.
+
+**NEW-17. Averaged forces remember the first orbit for which they were used.** `DSSTThirdBody` decides once how many terms count, `AbstractGaussianContribution` (drag, sunlight) once how many points its integrals need, and both keep that for all
+later propagations with the same force. The propagators of one `DSSTPropagatorBuilder` have the forces in common, so the same numbers give another orbit after another one was tried. An orbit with an eccentricity of 0.7 under the Moon is 515 m away
+after 10 days if the force was used for a nearly circular one before; with sunlight alone a nearly circular orbit moves by 4 m after an eccentric one. In the port a propagator keeps this from one propagation to the next, as in Orekit, but two
+propagators have nothing in common.
+
+**NEW-18. The methods of Adams can run away from an end that is nearer than their shortest step.** `MultistepIntegrator.start` lengthens the first step to the shortest one that is allowed, without a look at the end, so that it goes beyond.
+`AdamsIntegrator.integrate` then steps back, and where rounding makes it miss the end by a little, it takes the next step in the direction of the last one, away from the end, and goes on so for ever. With two steps remembered, steps of at
+least 10 s and `NumericalPropagator`, 231 of 1000 propagations over up to 9.9 s do not end with `AdamsBashforthIntegrator` and 190 with `AdamsMoultonIntegrator`; 62 and 103 end with an exception. `DSSTPropagator` ends when the longitude has
+grown so large that Kepler's equation cannot be solved. The port copies both.
+
+**NEW-19. Some eccentric GLONASS almanacs never give a propagator.** `GLONASSAnalyticalPropagator.computeSma` repeats its search for the semi-major axis until that moves by less than 1 cm, without a limit.
+For 11 of 84 almanacs with eccentricities of 0.96 to 0.99 and perigees all around it does not end within 5 s, and never does if the steps settle into going to and fro; 31 others end with an exception. Up to 0.95 all of them give a propagator. The
+port copies this.
+
+**NEW-20. A satellite with a constant rate of rotation is refused some 34 years after the date of its attitude.** `FixedRate.getAttitude` shifts its reference by the seconds between the two dates as a `double`, so the date of the result is off by
+half of its last digit, 119 ns from 2^30 s on. `SpacecraftState` allows 100 ns between orbit and attitude and throws "orbit date does not match attitude date" beyond: at 163 of 1000 dates after 35 years and at 582 after 80 years. The port takes the
+attitude at the date that was asked for, and goes on.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

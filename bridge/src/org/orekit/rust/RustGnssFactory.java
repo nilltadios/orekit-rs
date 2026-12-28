@@ -36,7 +36,7 @@ public final class RustGnssFactory implements AutoCloseable {
     private static final MethodHandle ELEMENTS = Native.bind("orekit_rs_gnss_elements", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
 
     private final RustContext context;
-    private final MemorySegment handle;
+    final MemorySegment handle;
 
     /**
      * The counterpart of {@code GNSSOrbitalElements.factory}, with states in EME2000 instead of GCRF if {@code eme2000}. As there, the rate of the correction of the mean motion becomes that correction.

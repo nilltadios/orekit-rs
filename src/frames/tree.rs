@@ -210,6 +210,13 @@ impl<'a> Tree<'a> {
         move |frame| self.step_at(frame, &at)
     }
 
+    /// The same to a frame that is not in the tree, but hangs below one of it by this change.
+    pub(crate) fn transform_below<T: Level>(&self, from: Frame, above: Frame, last: FullTransform, date: Epoch) -> T {
+        let at = self.at::<T>(from, above, date);
+        let parent = |f: Option<Frame>| f.map_or(Some(Some(above)), |f| self.parent(f).map(Some));
+        between(Some(from), None, parent, |f| f.map_or_else(|| T::from(last), |f| self.step_at(f, &at)))
+    }
+
     /// Puts any kind of changes together, given those from each frame above. Where one of them is not defined, Orekit throws an exception and does not look at the
     /// frames after it. Neither are they asked here, so that their tables of samples stay as they are, and none of the result is a number.
     /// It goes on after a formula of the user that gives none. Also says whether something was not defined.

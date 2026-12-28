@@ -97,8 +97,10 @@ impl Law {
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
                 let mut axes = turning(*axes, along(*axes, around)?)?;
-                // Orekit puts the turn together with others, so nothing stays zero without a rotation
-                if axes.rotation.q0.is_nan() { axes.rate = Vector3::new(f64::NAN, f64::NAN, f64::NAN); axes.acceleration = axes.rate; }
+                // Orekit puts the turn together with that from a frame to itself, so nothing stays zero without a rotation, and a negative zero becomes a positive one
+                let none = axes.rotation.apply(Vector3::ZERO);
+                axes.acceleration = Vector3::combine([1.0, 1.0, -1.0], [axes.acceleration, none, axes.rate.cross(none)]);
+                axes.rate = axes.rate + none;
                 axes.turned(*offset)
             }
             Self::Spinning { base, start, axis, rate } => spinning(base.motion(date, around)?, *axis, *rate, date.since(*start)),

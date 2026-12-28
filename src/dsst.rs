@@ -34,6 +34,7 @@ use crate::math::fast::normalize_angle;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::matrix::{dot, multiply, Matrix6};
 use crate::math::{Rotation, Vector3};
+use crate::orbits::argument;
 use crate::propagation::{self, integrate, Failure, Parameter, Problem, Step, Steps, Sunlight};
 use crate::time::Epoch;
 use std::cell::RefCell;
@@ -151,6 +152,14 @@ impl<'a> Averaged<'a> {
                 forces.drag.map(|drag| propagation::Forces { mu: own.drag.unwrap_or(forces.mu), drag: Some(drag), seen: forces.seen, ..Default::default() })].into_iter().flatten().map(Surface::new).collect() }
     }
 
+    /// Gives the bodies other attractions, in their order, which then also decide how many terms count.
+    pub(crate) fn attracted(mut self, attractions: &[f64], date: Epoch, first: &State) -> Self {
+        let (x, forces) = (Auxiliary::of(first), self.forces);
+        let Some((e, _)) = forces.bodies else { return self };
+        for ((body, [gm, _], terms), &new) in self.bodies.iter_mut().zip(attractions) { (*gm, *terms) = (new, ThirdBody::new(new, &x, forces.position(e, *body, Moment::new(date), date))); }
+        self
+    }
+
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
     fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
 
@@ -177,7 +186,7 @@ impl<'a> Averaged<'a> {
     /// Whether a gravity field had no coefficients for the latest date.
     fn outside(&self) -> bool { [self.zonal.as_ref().map(|z| &z.field), self.tesseral.as_ref().map(|t| &t.field), self.j2_squared.as_ref()].into_iter().flatten().any(|f| f.outside) }
 
-    /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse.
+    /// How the mean elements change in a second. Not numbers if the orbit is not an ellipse, or if the longitude is so large that Orekit cannot solve Kepler's equation, though nothing here needs that.
     pub fn rates(&mut self, date: Epoch, state: &State) -> Elements {
         let mut rates = self.perturbations(date, state);
         for (r, n) in rates.iter_mut().zip(newtonian(&Auxiliary::of(state), self.forces.mu)) { *r += n; }
@@ -187,7 +196,7 @@ impl<'a> Averaged<'a> {
     /// The same by all but the central attraction.
     pub fn perturbations(&mut self, date: Epoch, state: &State) -> Elements {
         let x = Auxiliary::of(state);
-        if !x.is_elliptic() { return [f64::NAN; 6]; }
+        if !x.is_elliptic() || !argument::solvable(state[1], state[2], state[5]) { return [f64::NAN; 6]; }
         let mut sum = [0.0; 6];
         let mut add = |_: Source, rates: Elements| for (s, r) in sum.iter_mut().zip(rates) { *s += r; };
         self.all(&Place { x: &x, longitude: state[5], date, mass: state[6], parameters: &[] }, &mut add);
@@ -318,6 +327,7 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     fn stepped(&mut self, step: &mut Step<N>) {
         if self.short.is_none() { return; }
         let points = three_points(step, self);
+        // without them the next slope is no number either
         self.renew(points);
     }
 }
@@ -332,12 +342,16 @@ fn three_points<const N: usize>(step: &mut Step<N>, problem: &mut impl Problem<N
 }
 
 impl Motion<'_, '_> {
-    /// Makes the short-period terms of a step from its [`three_points`].
-    fn renew(&mut self, points: [(f64, State); 3]) {
-        let Some(short) = &self.short else { return };
+    /// Makes the short-period terms of a step from its [`three_points`]. False if Orekit finds none, since there is no ellipse somewhere or Kepler's equation has no solution there (see [`Averaged::rates`]).
+    fn renew(&mut self, points: [(f64, State); 3]) -> bool {
+        let Some(short) = &self.short else { return true };
+        let Averaged { zonal, tesseral, bodies, surface, .. } = &self.averaged;
+        let any = zonal.is_some() || tesseral.is_some() || !bodies.is_empty() || !surface.is_empty();
+        if points.iter().any(|(_, y)| y[1] * y[1] + y[2] * y[2] >= 1.0 || any && !argument::solvable(y[1], y[2], y[5])) { return false; }
         let points = points.map(|(t, y)| (self.start.shifted(t), Orbit::mean(&y), y[6]));
         let terms = self.averaged.short_periods(&points);
         short.borrow_mut().put([points[0].0, points[2].0], terms);
+        true
     }
 }
 

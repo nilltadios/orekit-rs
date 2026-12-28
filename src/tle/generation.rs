@@ -21,6 +21,11 @@ impl Tle {
 
     /// The same for an orbit whose semi-major axis is `a` with its own gravitational coefficient. That is what Orekit compares with the radius of the Earth.
     pub(crate) fn from_orbit(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Self, Rejected> {
+        Ok(template.with_elements(&Self::mean_of(template, epoch, a, p, v, utc, search)?, epoch, utc))
+    }
+
+    /// Only the elements, with angles as the search leaves them.
+    pub(crate) fn mean_of(template: &Tle, epoch: Epoch, a: Option<f64>, p: Vector3, v: Vector3, utc: &Utc, search: Search) -> Result<Keplerian, Rejected> {
         let kepler = |p, v| Keplerian::from_state(p, v, MU, Anomaly::Eccentric).filter(|k| k.a > 0.0 && k.e < 1.0).ok_or(Rejected::NotElliptic);
         let given = kepler(p, v)?;
         if a.unwrap_or(given.a) < Self::RADIUS { return Err(Rejected::BelowReferenceRadius); }
@@ -31,11 +36,10 @@ impl Tle {
             let e = Equinoctial::from_state(p, v, MU, Anomaly::True).ok_or(Rejected::NotElliptic)?;
             Ok([r / (2.0 - r * v.norm_sq() / MU), e.ex, e.ey, -w.y / (1.0 + w.z), w.x / (1.0 + w.z), e.longitude])
         };
-        let mean = mean_elements(given, equinoctial(&given), 0.0, search, theory, |x| {
+        mean_elements(given, equinoctial(&given), 0.0, search, theory, |x| {
             let (p, v) = state(x, MU);
             Keplerian::from_state(p, v, MU, Anomaly::Eccentric).expect("Keplerian elements describe any orbit")
-        })?;
-        Ok(template.with_elements(&mean, epoch, utc))
+        })
     }
 
     /// The same satellite with other mean elements.

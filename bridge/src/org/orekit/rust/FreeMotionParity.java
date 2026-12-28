@@ -94,6 +94,10 @@ public final class FreeMotionParity {
         double min = t.set.minStep(), max = t.set.maxStep();
         var integrator = shooting && t.job.dragArea() != 0 && t.set.weather() != null ? ForceEstimationParity.Steady.integrator(min, max, tol)
             : new DormandPrince853Integrator(min, max, tol[0], tol[1]);
+        return propagator(t, prepare, integrator);
+    }
+
+    static NumericalPropagator propagator(Trip t, Consumer<NumericalPropagator> prepare, org.hipparchus.ode.ODEIntegrator integrator) {
         var p = new NumericalPropagator(integrator, new FrameAlignedProvider(t.frame.orekit()));
         p.setOrbitParamsType(null);
         p.setIgnoreCentralAttraction(true);

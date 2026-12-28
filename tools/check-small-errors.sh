@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of the names and values of all parameters of forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, also in any frames and with derivatives, of poles by any formula, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, of attitudes in any frame, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), of files that are damaged, of tables, and of names and places of files with data and of sets of them, notice small errors: makes one at a time in the Rust code, runs
+# Shows that the comparisons of the one interface of all propagators, of sizes of impulses, of changes of frame and frames of the Earth with derivatives, of derivatives by the dates of burns, of Earth frames, of frames of the planets, of two bodies and of stations, of the three-body problem, of motion without a central body also with manoeuvres, of tides of other conventions and bodies, of tiles on the ground, of fields of view and caps, of Walker constellations, of geometry on ellipsoids, of attitudes with rates, of measurements and their corrections, of simulated measurements, of orbit determination, also of several satellites, of first orbits, of less common forces, of the names and values of all parameters of forces, of air density with derivatives, of clock models, of clocks and ambiguities as parameters, of collisions, of covariances along orbit models, of matrices of orbit models, of those with changed states and their matrices, with impulses and other changes at events, and with small effects, of mean elements, of interpolation, of stored orbits, of almanacs, also in any frames and with derivatives, of poles by any formula, of models fitted to orbits, of two-line elements for states, of what is made of GNSS observations, of how navigation satellites turn, of messages, also those written piece by piece, of files that are written or in ORBEX format, of models of the Earth's environment, of relative motion, of optimal control, of ways, trends and frames that turn, of gravity files, of delays with derivatives, of numbers and dates with derivatives, of coordinates and orbits with derivatives, of how plates and earthquakes move stations, of propagation in other frames, of trees of frames, of frames that messages and ephemeris files name, of their rarer time systems, of attitude laws in propagations with forces, of attitudes in any frame, of orbits, integrators and propagators from settings and numbers, of intervals between checks, and of the older parts of the library (mathematics, time, frames, two-line elements, atmosphere, ionosphere, troposphere, tides, magnetic field, orbits, propagation, events, GNSS files, ephemerides and CCSDS messages), of files that are damaged, of tables, and of names and places of files with data and of sets of them, notice small errors: makes one at a time in the Rust code, runs
 # the test, restores the file. Exit 0 only if every error is caught. tools/check-small-errors.sh Measurement tries only those for that
 # test, and with a second argument only those with that in the replaced text or that exact file name. Takes some minutes; needs a clean src/ and a built bridge (tools/build.sh).
 set -uo pipefail
@@ -760,7 +760,7 @@ try MeanPartials $f "one / (hx2 + one + hy2)" "one / (hx2 + hy2 + one)"
 try MeanPartials $f "factor * (c - beta * ex * e_cos)" "factor * (c - beta * (ex * e_cos))"
 try MeanPartials $f "position(|&p| p == which)" "position(|&p| p == which && p != Parameter::LightFactor)"
 m=src/dsst/course.rs
-try MeanEvents $m "?.through(new.orbit.variables, averaged.forces.mu).as_ref().and_then(Orbit::of)?" "?"
+try MeanEvents $m "?.through(new.orbit.variables, averaged.mu()).as_ref().and_then(Orbit::of)?" "?"
 try MeanEvents $m "fn whole(&self) -> bool { self.equations.is_some() }" "fn whole(&self) -> bool { false }"
 try MeanEvents src/propagation/ode.rs "if self.whole { for s in" "if false { for s in"
 try MeanEvents src/propagation/ode.rs "if self.whole || since == 0.0 || left == 0.0" "if since == 0.0 || left == 0.0"
@@ -775,8 +775,8 @@ try MeanEvents $m "Some(elements[0]), ELEMENTS" "Some(1.1 * elements[0]), ELEMEN
 try MeanEvents $m "self.lost |= y[6] <= 0.0;" ""
 try MeanEvents $m "w.effects[event.event].is_none()" "false"
 m=src/dsst/osculating.rs
-try MeanEvents $m "} else { date < self.from } { &self.now }" "} else { date <= self.from } { &self.now }"
-try MeanEvents $m "} else { date < self.from } { &self.now }" "} else { true } { &self.now }"
+try MeanEvents $m "} else { date < self.from } => &self.now" "} else { date <= self.from } => &self.now"
+try MeanEvents $m "} else { date < self.from } => &self.now" "} else { true } => &self.now"
 try MeanEvents $m "if self.kept.is_some() { return; }" ""
 try MeanEvents $m "if !averaged.restart(date, &mean.state(mass), true) { return None; }" ""
 try MeanEvents src/dsst.rs "let date = if done.t == duration { end } else { start.shifted(done.t) };" "let date = end;"
@@ -997,8 +997,8 @@ try Event src/ffi/events.rs "with_cap(&region, cap, margin)" "with_cap(&region, 
 CASES="500 planet 0 samples"
 try Event src/events/scene.rs "return e.position_in((*b).into(), frame, Moment::new(self.date));" "return e.position(*b, Moment::new(self.date));"
 CASES="500 adaptive 0 samples"
-try Event src/events/live.rs "(TAU - m) / n" "(TAU + m) / n"
-try Event src/events/live.rs "(m - PI) / n" "(m + PI) / n"
+try Event src/events/live.rs "(TAU - fast::normalize_angle(mean, PI)) / n" "(TAU + fast::normalize_angle(mean, PI)) / n"
+try Event src/events/intervals.rs "(fast::normalize_angle(mean_anomaly, TAU) - PI)" "(fast::normalize_angle(mean_anomaly, TAU) + PI)"
 try Event src/events/live.rs "delta / (spin + vp / rp)" "delta / (spin + vp / rp * 1.001)"
 # At an apside the checks may stop advancing. Compare the date of the failure as well.
 CASES="250 adaptive"
@@ -1220,7 +1220,7 @@ try ControlShooting $m "1./6., 1./3., 1./3., 1./6." "1./6., 1./3., 1./3., 0.166"
 try ControlShooting $m "(-21.+9.*Q)/392." "(-21.+9.*Q)/393."
 try ControlShooting $m "f(19372.,6561.)" "f(19371.,6561.)"
 try ControlShooting $m "p * (1.0 / q)" "p / q"
-try ControlShooting $m "forward, steps, 5., scale" "forward, steps, 6., scale"
+try ControlShooting $m "forward, steps, scale, 5." "forward, steps, scale, 6."
 try ControlShooting $m "let ratio = h * sum / tolerance;" "let ratio = h * sum / (1.01 * tolerance);"
 try ControlShooting $m "pow(e, -0.2)" "pow(e, -0.21)"
 try ControlShooting $m "steps.max.copysign(end)" "(steps.max * 0.9).copysign(end)"
@@ -1736,7 +1736,7 @@ try Conversion $m "near[j] += 1.0;" "near[j] += 2.0;"
 try Conversion $m "(a - b).abs() > self.threshold" "(a - b).abs() > 2.0 * self.threshold"
 try Conversion $m "if value > self.most { self.most } else if value < self.least" "if value < self.least"
 try Conversion $m "iterations: self.iterations, evaluations" "iterations: self.iterations + 1, evaluations"
-try Conversion $m "orbit.variables.with_angle(Anomaly::True) };" "orbit.variables };"
+try Conversion src/orbits/orbit.rs "self.jacobian(self.variables.with_angle(Anomaly::True))?" "self.jacobian(self.variables)?"
 try Conversion $m "relative: [self.tolerance / orbit.position.norm(); 7]" "relative: [0.0; 7]"
 try Conversion $m "map_or(field.mu, Driver::value)" "map_or(self.orbit.mu, Driver::value)"
 try Conversion $m "|y| (wanted, dsst" "|y| (given, dsst"
@@ -2213,8 +2213,8 @@ try Impulse $m "action == Action::Stop && self.watches[event].effect.is_some()" 
 try Impulse $m "self.change(last, &at, effect).ok_or(Lost(date))?;" "self.change(last, &at, effect).ok_or(Lost(date))?.shifted(0.001);"
 m=src/analytical/flight.rs
 try Impulse $m "values[i] = normalize_angle(values[i], self.values[i]);" ""
-try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" ""
-try Impulse $m "values[5] = normalize_angle(values[5], self.angle(kind)?.0);" "if values[1] < 1.0 { values[5] = normalize_angle(values[5], self.angle(kind)?.0); }"
+try Impulse $m "values[5] = normalize_angle(values[5], self.angle_alone(kind)?);" ""
+try Impulse $m "values[5] = normalize_angle(values[5], self.angle_alone(kind)?);" "if values[1] < 1.0 { values[5] = normalize_angle(values[5], self.angle_alone(kind)?); }"
 m=src/events/scene.rs
 try Impulse $m "        let (p, v) = self.at.motion();
         if to ==" "        let (p, v) = (self.at.p, self.at.v);
@@ -6880,7 +6880,7 @@ try OtherFrames src/propagation/partials/forces.rs "Spin { rotation: ground.down
 try OtherFrames src/propagation/partials/forces.rs "if elsewhere.is_some() { ground.down().position(p) }" "if elsewhere.is_some() { ground.down().rotation.apply(p) }"
 try OtherFrames src/propagation/free/varied.rs "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| q.apply(u));" "let p = Gradient::moved(p, |u| q.apply(u + t.translation), |u| u);"
 CASES="600 2 bodies-forces"
-try OtherFrames src/propagation/mod.rs "if dt == 0.0 { return w.at_start(k, &y, a); }" "if dt == 0.0 { return w.switch(k, 0.0, &y, a); }"
+try OtherFrames src/propagation/mod.rs "if dt == 0.0 { return w.at_start(k, t, &y, a); }" "if dt == 0.0 { return w.switch(k, t, &y, a); }"
 try OtherFrames src/forces/light.rs "if y.x.is_nan() { return y; }" ""
 # points of a rejected step where the air has no density
 CASES="1600 0 low"
@@ -7336,7 +7336,7 @@ try Propagator $m "if rates.len() > values.len() { return None; }" ""
 try Propagator $m "{ *x += dt * rate; }" "{ let _ = (x, rate); }"
 try Propagator src/propagator.rs "self.run(start, target, along)" "self.run(self.initial().map_or(start, |s| s.date), target, along)"
 m=src/attitude/law.rs
-try Propagator $m "axes.acceleration = axes.rate; }" "}"
+try Propagator $m "axes.rate = axes.rate + none;" ""
 KEPT=$CASES CASES="333 2 ADAPTED"
 try Propagator $m ".filter(|m| !m.rotation.q0.is_nan() || satellite.velocity.x.is_nan())?" "?"
 CASES=$KEPT
@@ -8966,5 +8966,261 @@ try AttitudeFlights src/events/flying.rs '(i + 1, l.clone())' '(*i, l.clone())'
 CASES="20000 1 7" JAVA_OPTS="-Xmx2g -Dcase=241"
 try AttitudeFlights src/events/flying.rs 'fn moves_whole(&self) -> bool { !matches!(self.flight.theory(), Theory::Joined(_)) }' 'fn moves_whole(&self) -> bool { true }'
 unset JAVA_OPTS
+unset CASES
+# builders: orbits from numbers and back
+CASES=3000
+m=src/builders/orbit.rs
+try OrbitFactory $m "            d.set(d.reference);
+        }
+        Ok" "        }
+        Ok"
+try OrbitFactory $m "let turned = if frame == self.frame { *orbit } else" "let turned = if frame == frame { *orbit } else"
+try OrbitFactory $m "            d.reference = x;
+" ""
+try OrbitFactory $m "            d.set(x);
+" ""
+try OrbitFactory $m "(self.date, self.mu) = (date, orbit.mu);" "self.date = date;"
+try OrbitFactory $m "(self.date, self.mu) = (date, orbit.mu);" "self.mu = orbit.mu;"
+try OrbitFactory $m "(d.reference, d.reference_date) = (d.value(), None);" "d.reference_date = None;"
+try OrbitFactory $m "values[5] = orbit.angle_alone(kind).ok_or(Error::NoOrbit)?;" "_ = kind;"
+try OrbitFactory $m '["αM", "αE", "αv"]' '["αM", "αv", "αE"]'
+try OrbitFactory $m '["λM", "λE", "λv"]' '["λM", "λE", "αv"]'
+try OrbitFactory $m '"hx", "hy", of' '"hy", "hx", of'
+try OrbitFactory $m "(_, 0) => Driver::POSITIVE," "(_, 0) => Driver::FREE,"
+try OrbitFactory $m "(Variables::Keplerian(_), 1) => [0.0, 1.0]," ""
+try OrbitFactory $m "(Variables::Keplerian(_), 2) | (Variables::Circular(_), 3) =>" "(Variables::Keplerian(_), 2) =>"
+try OrbitFactory $m "(Variables::Circular(_) | Variables::Equinoctial(_), 1 | 2) => [-1.0, 1.0]," ""
+try OrbitFactory $m "self.variables = self.variables.with_angle(angle);" "_ = angle;"
+try OrbitFactory src/builders/orbit.rs "for d in drivers { check_scale(d.scale)?; }" "_ = check_scale;"
+# builders: integrators from settings
+CASES="builders 2000"
+m=src/builders/integrator.rs
+try Integrator $m "const MASS: f64 = 1.0e-6;" "const MASS: f64 = 1.0e-7;"
+try Integrator $m "(position, position / p.norm())" "(position, position / v.norm())"
+try Integrator $m "(velocity, mass, fast, min(near, fast))" "(velocity, mass, fast, near)"
+try Integrator $m "self.of_motion(orbit.position_alone(), orbit.velocity)" "self.of_motion(orbit.position, orbit.velocity)"
+try Integrator $m "orbit.mu * dp / (orbit.velocity.norm() * orbit.position.norm_sq())" "orbit.mu * dp / orbit.position.norm_sq() / orbit.velocity.norm()"
+try Integrator $m "            angle = variables.with_angle(Anomaly::True);
+" ""
+try Integrator $m "if carried[..6].iter().any(|x| x.is_nan()) { return Err(Error::Singular); }" ""
+try Integrator $m "relative[..6].iter().fold(relative[6], |a, &b| min(a, b))" "relative[0]"
+try Integrator $m "map_or(absolute[6], |row|" "map_or(absolute[0], |row|"
+try Integrator $m "variables.with_angle(Anomaly::Mean)))" "variables))"
+try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "!tree.is_inertial(frame)"
+try Integrator $m "matches!(self, Self::Even(..)) && !tree.is_inertial(frame)" "false"
+try Integrator $m "min: min.abs()," "min: if *min < 0.0 { 2.0 * min.abs() } else { *min },"
+try Integrator $m "max: max.abs()," "max: if *max < 0.0 { 2.0 * max.abs() } else { *max },"
+# the integrators themselves
+CASES="calls 100"
+m=src/propagation/ode/methods.rs
+try Integrator $m "(2.0 - r) / 6.0, (2.0 + r) / 6.0" "(2.0 - r) / 6.0, (2.0 + r) / 6.0000001"
+try Integrator $m "(-637.0 - 357.0 * q) / 90.0" "(-637.0 - 357.0 * q) / 90.0000001"
+try Integrator $m "-1.0 / 20.0 + x * (-1.0 / 20.0 + x * (1.0 / 4.0" "-1.0 / 20.0 + x * (-1.0 / 20.0 + x * (1.0 / 5.0"
+try Integrator $m "(6, -1.0 / 40.0)" "(6, -1.0 / 41.0)"
+try Integrator $m "h = steps.filter(run.step.h * growth(error, 5.0), end > 0.0, false)?;" "h = steps.filter(run.step.h * growth(error, 4.0), end > 0.0, false)?;"
+try Integrator $m "h = steps.after(run.step.h * growth(error, 5.0), run.step.t0, end)?;" "h = run.step.h * growth(error, 5.0);"
+try Integrator $m "Ok(if past(t + h) { end - t } else { h })" "Ok(if past(t + 1.5 * h) { end - t } else { h })"
+try Integrator $m "if h > self.max { self.max } else if" "if"
+try Integrator $m "if shape == Shape::DormandPrince54 { run.step.k[6] } else" "if shape == Shape::DormandPrince54 { run.step.k[5] } else"
+# whether the first steps ask at every point is seen by a test only: a force would have to refuse just these points
+try Integrator $m "found.push((t, y, k[0]));" "found.push((t, y, k[1]));"
+try Integrator $m "let first = theta <= 0.5;" "let first = theta < 0.4;"
+try Integrator $m "(Shape::Midpoint, false) => weights([left * theta, -left * (1.0 + theta)])," "(Shape::Midpoint, false) => weights([left * theta, -left * (1.0 + 1.0000001 * theta)]),"
+try Integrator $m "third * (5.0 - 6.0 * theta), third," "third * (5.0 - 6.0 * theta), third * theta,"
+try Integrator $m "let f2 = if first { f1 * (1.0 - theta) } else { left * theta };" "let f2 = f1 * (1.0 - theta);"
+try Integrator $m "h * (-1.0 / 12.0 + theta * (1.0 +" "h * (-1.0 / 12.0 + theta * (1.0000000001 +"
+try Integrator $m "theta * 5.0 / 8.0 * (2.0 * theta - 1.0)" "theta * 5.0 / 8.0 * (3.0 * theta - 1.0)"
+# a change of the state right at the end
+CASES="steps 300" try Integrator $m "done: stop || !restarted && reached" "done: stop || reached"
+m=src/propagation/ode/bulirsch_stoer.rs
+try Integrator $m "> 4.0 * max(1.0e-15" "> 0.01 * max(1.0e-15"
+try Integrator $m "if j <= 1 && k < 2" "if false"
+try Integrator $m "if target > 1 && self.cost[target - 1] < 0.8 * self.cost[target]" "if target > 1 && self.cost[target - 1] < 0.9 * self.cost[target]"
+# after a rejected step there are never more series than in that step, whatever is best
+try Integrator $m "if k == 1 { return if rejected { 1 } else { 2 }; }" "if k == 1 { return 1; }"
+CASES="calls 100 1" try Integrator $m "if self.cost[k] < 0.9 * self.cost[best] { k.min(LAST) } else { best }" "best"
+# no orbit was found whose errors grow so much from one series to the next that the 4 matters
+try Integrator $m "largest = max(4.0 * error, 1.0);" "largest = 1.0e-3 * error;"
+try Integrator $m "max(bound / 4.0, min(1.0 / bound, 0.94" "max(bound / 4.0, min(1.0 / bound, 0.93"
+try Integrator $m "log10(max(1.0e-10, steps.relative[0]))" "log10(max(1.0e-10, 100.0 * steps.relative[0]))"
+CASES="calls 140 1" try Integrator $m "(PARTS[0] * PARTS[0]) as f64" "PARTS[0] as f64"
+try Integrator $m "} else if (first || last) && good" "} else if last && good"
+try Integrator $m "} else if (first || last) && good" "} else if first && good"
+try Integrator $m "if error > 10.0 { again" "if error > 1.0e10 { again"
+try Integrator $m "let length = min(next, longest);" "let length = next;"
+try Integrator $m "for j in 1..=k - half {" "for j in 1..=(k - half).min(3) {"
+try Integrator $m "for f in &mut slopes[l.div_ceil(2)..=k]" "for f in &mut slopes[l.div_ceil(2)..k]"
+try Integrator $m "if mu > 2 { p[7][i] = 16.0 * (dots[3][i] - 6.0 * (b - a) + 3.0 * p[5][i]); }" "if mu > 2 { p[7][i] = 16.0 * (dots[3][i] - 6.0 * (b - a) + 4.0 * p[5][i]); }"
+try Integrator $m "+ f1 * p[j + 2][i] - f2 * p[j][i]);" "+ (f1 * p[j + 2][i] - f2 * p[j][i]));"
+CASES="steps 60" try Integrator $m "+ (t4 * c_dot + t4_dot * c) / h;" "+ (t4 * c_dot + t4_dot * c / h);"
+m=src/propagation/ode/adams.rs
+try Integrator $m ".wrapping_pow(j as u32).wrapping_mul(j + 1)" ".wrapping_pow(j as u32).wrapping_mul(j + 2)"
+try Integrator $m "        run.problem.start_again(run.step.t0, &{ run.step.y0 });
+" ""
+try Integrator $m "starting(run, n.div_ceil(2) + 1, steps)?" "starting(run, n / 2 + 1, steps)?"
+try Integrator $m "if corrected { n + 1 } else { n } as f64;" "n as f64;"
+try Integrator $m "if k % 2 == 0 { sum[i] - row[i] } else { sum[i] + row[i] }" "if k % 2 == 1 { sum[i] - row[i] } else { sum[i] + row[i] }"
+try Integrator $m "(signed - scaled[i])) / steps.tolerance(i, predicted[i].abs())" "(signed - scaled[i])) / steps.tolerance(i, max(before[i].abs(), predicted[i].abs()))"
+try Integrator $m "            transformer.correct(&memory.scaled, &scaled, &mut memory.high);
+" ""
+try Integrator $m "slope[j] += d * order as f64;" "slope[j] += d;"
+# a sum that overflows appears from ten steps on
+CASES="builders 3000"
+try Integrator $m ".wrapping_pow(j as u32)" ".saturating_pow(j as u32)"
+CASES="calls 100"
+m=src/propagator/mean.rs
+try Integrator $m "            slope[6] = 0.0;
+" ""
+try Integrator $m ".steady())))" ")))"
+unset CASES
+# derivatives that are not finite come up once in 60,000 orbits
+m=src/math/matrix.rs
+CASES="60000 seed=7"
+try OrbitFactory $m "if diagonal.contains(&0.0) { return None; }" "if !diagonal.iter().all(|d| d.abs() > 0.0) { return None; }"
+unset CASES
+# builders: propagators from normalized numbers
+m=src/builders/propagating.rs
+CASES="600 0 KEPLER,STORED,TLE"
+try PropagatorBuilder $m "for d in new.six_mut() { d.selected = true; }" ""
+CASES="400 0 all"
+try PropagatorBuilder $m "None => self.set_numbers(&self.numbers())?" "None => {}"
+try PropagatorBuilder $m "names.iter().zip(numbers).try_for_each" "names.iter().rev().zip(numbers).try_for_each"
+CASES="600 0 KEPLER,STORED,TLE"
+try PropagatorBuilder $m "return Err(Error::Count { given: numbers.len(), selected: names.len() });" ""
+try PropagatorBuilder $m "if let Some(id) = self.centre { self.set_mu(self.all[id].value()); }" ""
+try PropagatorBuilder $m "{ f.drivers = renewed(&f.drivers)?; }" "{ _ = f; }"
+CASES="6000 0 STORED"
+try PropagatorBuilder $m "if !matches!(self.recipe, Recipe::Stored { .. }) { f.drivers" "{ f.drivers"
+CASES="600 0 KEPLER,STORED,TLE"
+try PropagatorBuilder $m "if self.impulses.is_empty() { Box::new(flight) }" "if self.impulses.len() < 2 { Box::new(flight) }"
+try PropagatorBuilder $m "(new.law, new.mass, new.scene) = (law, self.mass, self.scene);" "(new.law, new.scene) = (law, self.scene);"
+try PropagatorBuilder $m "(new.law, new.mass, new.scene) = (law, self.mass, self.scene);" "(new.mass, new.scene) = (self.mass, self.scene);"
+try PropagatorBuilder $m "let first = Box::new(factory.clone());
+        let mut new" "let first = Box::new({ let mut f = factory.clone(); f.date = f.date.shifted(1.0); f });
+        let mut new"
+try PropagatorBuilder $m "                new.deselect();
+                new
+            }" "                new
+            }"
+try PropagatorBuilder $m "        new.deselect();
+        if let Some(law)" "        if let Some(law)"
+try PropagatorBuilder $m "law: given.as_ref().map(|_| law.clone())" "law: given.clone()"
+try PropagatorBuilder $m "if let Recipe::Stored { table, law, .. } = &self.recipe { return" "if let (Recipe::Stored { table, law, .. }, None) = (&self.recipe, numbers) { return"
+try PropagatorBuilder $m "if let Some(drag) = self.parameter(&f.drag.name) { f.drag = drag.clone(); }" ""
+try PropagatorBuilder $m "&& f.drag.name == name { f.drag.set(value); }" "&& f.drag.name == name && value > 0.0 { f.drag.set(value); }"
+try PropagatorBuilder $m "&f.orbit()?, law, mass)?.sure()?)" "&f.orbit()?, law, mass)?)"
+try PropagatorBuilder $m "        if value(self) != before { self.told(name); }
+" ""
+CASES="600 0 BROUWER_LYDDANE,ECKSTEIN_HECHLER"
+try PropagatorBuilder $m "        new.set_mu(field.mu);
+        Ok(new)" "        Ok(new)"
+try PropagatorBuilder $m "        new.set_mu(field.mu);
+        new.add(vec![Driver::of(\"M2\"" "        new.add(vec![Driver::of(\"M2\""
+try PropagatorBuilder $m "for d in self.others() { new.select(&d.name, d.selected)?; }" ""
+try PropagatorBuilder $m "        new.add(vec![Driver::of(\"M2\", m2, 1.0 / (1_u64 << 32) as f64, Driver::FREE).with(m2)])?;" "        new.add(vec![Driver::of(\"M2\", m2, 1.0 / (1_u64 << 32) as f64, Driver::POSITIVE).with(m2)])?;"
+m=src/propagator/impelled.rs
+CASES="600 0 KEPLER,BROUWER_LYDDANE,ECKSTEIN_HECHLER,TLE EVENTS"
+try PropagatorBuilder $m "(detector.checked_sub(self.own.len()), &mut self.others)" "(Some(detector), &mut self.others)"
+try PropagatorBuilder $m "detector: event.detector - self.own.len(), ..*event" "detector: (event.detector - self.own.len()).saturating_sub(1), ..*event"
+try PropagatorBuilder $m "Ok(w.effect.map_or(Answer::Stop, Answer::Change))" "Ok(Answer::Continue)"
+try PropagatorBuilder $m "w.detector.response.to(event.increasing) == Action::Continue" "w.detector.response.to(!event.increasing) == Action::Continue"
+m=src/builders/tle.rs
+CASES="600 0 TLE"
+try PropagatorBuilder $m "            d.reference = x;
+            d.set(x);" "            d.set(x);"
+try PropagatorBuilder $m "element_number: t.element_number + 1, revolution: t.revolution.wrapping_add(turns)" "element_number: t.element_number, revolution: t.revolution"
+try PropagatorBuilder $m "(self.date, self.mu) = (date, orbit.mu);" "self.date = date;"
+try PropagatorBuilder $m "Driver::of(&self.drag.name, self.drag.value(), self.drag.scale" "Driver::of(&self.drag.name, self.drag.reference, self.drag.scale"
+try PropagatorBuilder $m 'of("TleEccentricity", t.e, [0.0, 1.0])' 'of("TleEccentricity", t.e, [0.0, 0.9])'
+m=src/builders/propagating.rs
+CASES="600 0 NAVIGATION"
+CASES="400 0 NAVIGATION" try PropagatorBuilder src/gnss/orbit.rs "if e * e == 1.0 { f64::NAN } else { 1.0 }" "1.0"
+try PropagatorBuilder $m "d.reference = f.references()[k]; d.set(f.values()[k]);" "d.set(f.values()[k]);"
+# limits of a parameter that are changed before a new orbit or date
+CASES="1000 0 NAVIGATION" try PropagatorBuilder $m "f.set_date_within(date, |seconds| { self.all.set(id, seconds); self.all[id].value() });" "f.set_date(date);"
+CASES="1000 0 NAVIGATION" try PropagatorBuilder $m "d.set(f.values()[k]); f.set(k, d.value());" "d.set(f.values()[k]);"
+try PropagatorBuilder $m "position(|k| k.name == name) { f.set(k, value); }" "position(|k| k.name == name) && k != TIME { f.set(k, value); }"
+try PropagatorBuilder $m "let last = FullTransform { turn: Motion::still(last.rotation), ..FullTransform::IDENTITY };" "let last = FullTransform { turn: Motion::still(crate::math::Rotation::IDENTITY), ..FullTransform::IDENTITY };"
+CASES="600 0 SBAS,GLONASS,INTEGRATED_GLONASS"
+m=src/builders/message.rs
+try PropagatorBuilder $m "mu: 3.986005e14 }" "mu: 3.986004418e14 }"
+try PropagatorBuilder $m "if message.state[2] == [0.0; 3] { (settings.moon, settings.sun) = (0.0, 0.0); }" ""
+try PropagatorBuilder $m "else { message.state[2] = [0.0; 3]; }" "else { settings.moon = 0.0; }"
+try PropagatorBuilder $m "Self { world, message, ground: world.ground, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 1000.0" "Self { world, message, ground: world.ground, frame, law: Law::Fixed(Rotation::IDENTITY), mass: 100.0"
+CASES="200 0 MEAN"
+m=src/builders/propagating.rs
+try PropagatorBuilder $m ".attracted(mu, bodies), law)" ".attracted(orbit.mu, bodies), law)"
+try PropagatorBuilder $m "{ *given = new; }" "{ _ = (given, new); }"
+# a copy after a propagator was made
+CASES="500 0 NUMERICAL" try PropagatorBuilder $m "(new.own, new.newton, new.dated) = (self.own.clone(), self.newton, self.dated.clone());" "(new.own, new.dated) = (self.own.clone(), self.dated.clone());"
+CASES="500 1 NUMERICAL" try PropagatorBuilder $m "for &id in self.own.iter().chain(&self.newton) { new.all" "for &id in &self.own { new.all"
+try PropagatorBuilder $m "new.centre = Some(new.insert(central(new.mu()))?);
+                (new" "new.centre = Some(new.insert(central(self.newton.map_or(0.0, |id| self.all[id].value())))?);
+                (new"
+m=src/builders/named.rs
+try PropagatorBuilder $m "for field in [f.zonal, f.tesseral.map(|t| t.0)]" "for field in [f.zonal]"
+try PropagatorBuilder $m "let gm = ask.ask(attraction(body, gm)); f.mu = ask.ask(central(forces.mu)); gm" "let gm = ask.ask(attraction(body, gm)); gm"
+CASES="200 11 MEAN"
+try PropagatorBuilder src/propagator/mean.rs "dsst::Forces { mu: *others, central, ..self.forces }" "dsst::Forces { central, ..self.forces }"
+try PropagatorBuilder src/propagator/mean.rs "newtonian: Some(self.forces.mu), " ""
+try PropagatorBuilder src/propagator/mean.rs "zonal: Some(*others), " ""
+CASES="200 13 MEAN"
+try PropagatorBuilder src/dsst.rs "!argument::solvable(state[1], state[2], state[5])" "!argument::solvable(state[1], state[2], 1.0e4 * state[5])"
+# this ends methods that run away, so that without it one never ends, which proves little
+try PropagatorBuilder src/dsst.rs " || !argument::solvable(state[1], state[2], state[5])" ""
+CASES="200 0 MEAN"
+try PropagatorBuilder src/dsst/observed.rs "m.through(orbit.variables, orbit.mu)" "m.through(orbit.variables, forces.mu)"
+CASES="200 0 NUMERICAL"
+try PropagatorBuilder $m "drag.coefficient = factor * ask" "drag.coefficient = ask"
+try PropagatorBuilder $m "light.area *= ask.ask(factor(\"global radiation factor\"));" "ask.ask(factor(\"global radiation factor\"));"
+try PropagatorBuilder src/forces/partials/mod.rs "a.driver.selected = true;" ""
+try PropagatorBuilder $m "e.move_to(dated(dates, name.as_deref().unwrap_or(prefix), ask));" "dated(dates, name.as_deref().unwrap_or(prefix), ask);"
+try PropagatorBuilder $m "self.solid = other(s.mu()).map(|mu| s.attracting(mu));" "other(s.mu());"
+try PropagatorBuilder $m "self.ocean = other(o.mu()).map(|mu| o.attracting(mu));" "other(o.mu());"
+try PropagatorBuilder $m "self.gravity = other(g.mu).map(|mu| { let mut g = g.clone(); g.mu = mu; g });" "other(g.mu);"
+try PropagatorBuilder $m "if f.relativity { f.central.relativity = other(f.mu).or(Some(f.mu)); }" ""
+CASES="300 0 NUMERICAL STEPS"
+try PropagatorBuilder src/propagation/ode/methods.rs "k[13 + s] = run.slope" "run.slope"
+CASES="820 4 MEAN STEPS"
+try PropagatorBuilder src/dsst/osculating.rs "if begun && !turned { self.older = Some((self.from, last)); }" "_ = (begun, turned, last);"
+try PropagatorBuilder src/dsst/osculating.rs "self.older = self.older.take().filter(|o| if self.forward { o.0 < from } else { o.0 > from });" ""
+CASES="500 1 MEAN STEPS" try PropagatorBuilder src/dsst/course.rs "self.lost |= !self.motion.renew(points);" "self.motion.renew(points);"
+try PropagatorBuilder src/dsst/observed.rs "if there[5].is_nan() { return Err(Error::Model(date)); }" ""
+CASES="200 11 NUMERICAL"
+try PropagatorBuilder $m "f.central.relativity = other(f.mu).or(Some(f.mu));" "other(f.mu);"
+CASES="200 0 NUMERICAL"
+try PropagatorBuilder $m ".with_flow(flow).between(dates.dates())" ".with_flow(flow)"
+try PropagatorBuilder $m "now.selected = dates.is_selected(all[k]);" "now.selected = true;"
+CASES="500 1 NUMERICAL" try PropagatorBuilder $m "burn.with_thrust(thrust)" "burn"
+CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder src/propagation/maneuvers.rs "Self { start, stop, ..self }" "Self { start, stop, first: [start, stop], ..self }"
+m=src/builders/propagating.rs
+try PropagatorBuilder $m "forces: settled.attracted(mu)" "forces: settled.attracted(orbit.mu)"
+try PropagatorBuilder $m "if delta == 0.0 || !changed.selected { continue; }" "if delta == 0.0 { continue; }"
+CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "0 => [(2, 0.5 * delta), (3, -delta)]," "0 => [(2, 0.5 * delta), (3, delta)],"
+CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "1 => [(2, 0.5 * delta), (3, delta)]," "1 => [(2, delta), (3, delta)],"
+CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "2 => [(0, delta), (1, delta)]," "2 => [(0, delta), (1, 0.0)],"
+CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "_ => [(0, -(0.5 * delta)), (1, 0.5 * delta)]," "_ => [(0, 0.0), (1, 0.5 * delta)],"
+CASES="400 0 NUMERICAL BURNS" try PropagatorBuilder $m "{ return Err(Error::Both); }" "{}"
+CASES="200000 seed=3"
+try OrbitFactory src/orbits.rs "(a <= 0.0 || a.is_nan()) && 1.0" "a <= 0.0 && 1.0"
+# builders: intervals between checks
+CASES="200 0 KEPLER,TLE,NUMERICAL,FREE"
+m=src/events/intervals.rs
+try Interval $m "pub const LONGEST: f64 = 1.0e10;" "pub const LONGEST: f64 = 1.0e9;"
+try Interval $m "filter(move |&&b| b != a)" "filter(move |_| true)"
+try Interval $m "shortest_gap(dates) * 0.5" "shortest_gap(dates)"
+try Interval $m "        sorted.sort();
+" ""
+try Interval $m "[fast::to_radians(-5.0), fast::to_radians(15.0)]" "[fast::to_radians(-5.0), fast::to_radians(20.0)]"
+try Interval $m "fast::normalize_angle(mean_anomaly, PI) / mean_motion" "fast::normalize_angle(mean_anomaly, 0.0) / mean_motion"
+try Interval $m "(fast::normalize_angle(mean_anomaly, TAU) - PI) / mean_motion" "fast::normalize_angle(mean_anomaly - PI, PI) / mean_motion"
+try Interval $m "if dates.len() < 2 { return Self::Constant(LONGEST); }" ""
+m=src/events/live.rs
+try Interval $m "(TAU + PI - fast::normalize_angle(mean, TAU)) / n" "(TAU - fast::normalize_angle(mean - PI, PI)) / n"
+try Interval $m "(TAU - fast::normalize_angle(mean, PI)) / n" "-fast::normalize_angle(mean, -PI) / n"
+try Interval $m "+ gap / 2.0" "+ gap"
+try Interval $m "fast::max(*fine, delta / (spin + vp / rp))" "fast::max(*fine, delta / (vp / rp))"
+try Interval $m "mean_motion(o.values[0], s.mu)" "s.mean_motion()"
+CASES="200 0 STORED,ADAPTED" try Interval src/events/intervals.rs "lookout.broken().is_some() || " ""
 unset CASES
 exit $missed

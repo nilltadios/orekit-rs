@@ -61,6 +61,9 @@ impl<'a> Hulls<'a> {
         Self::new(shared, changes)
     }
 
+    /// Whether one shape or coefficient follows another.
+    pub(crate) fn changes(&self) -> bool { self.shapes.values().nth(1).is_some() }
+
     fn new(Shared { drivers, models }: Shared<Exposed<'a>>, changes: Option<Detector>) -> Self {
         let mut shapes = Vec::new();
         for (i, (from, exposed, takes)) in models.iter().enumerate() {

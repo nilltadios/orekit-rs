@@ -338,7 +338,7 @@ impl Orbit {
         let mut values = new.values;
         let turning = match new.variables { Variables::Keplerian(_) => 3..5, Variables::Circular(_) => 4..5, _ => 5..5 };
         for i in turning { values[i] = normalize_angle(values[i], self.values[i]); }
-        values[5] = normalize_angle(values[5], self.angle(kind)?.0);
+        values[5] = normalize_angle(values[5], self.angle_alone(kind)?);
         Self::with_rates(new.variables, values, new.rates, new.mu)
     }
 }

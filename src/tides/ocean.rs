@@ -56,6 +56,14 @@ impl Wave {
 }
 
 impl OceanTides {
+    /// The same tides with another central attraction.
+    pub(crate) fn attracting(&self, mu: f64) -> Self {
+        let mut new = self.clone();
+        new.field.mu = mu;
+        new
+    }
+    pub(crate) fn mu(&self) -> f64 { self.field.mu }
+
     /// `ae` and `mu` are those of the main gravity field. `pole` adds the ocean pole tide.
     pub fn new(ae: f64, mu: f64, waves: &Waves, pole: bool) -> Self { Self::iers(ae, mu, waves, pole, Conventions::Iers2010) }
 
