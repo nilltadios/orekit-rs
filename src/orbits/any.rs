@@ -2,8 +2,10 @@
 use super::field::Element;
 use super::orbit::{cartesian_rates, Common};
 use super::{mean_motion, Anomaly, Orbit};
+use crate::builders::Errors;
 use crate::coordinates::{second, Triple};
 use crate::lof::Number;
+use crate::math::differences::Differences;
 use crate::math::fast::{atan, min, normalize_angle};
 use crate::math::Vector3;
 use crate::propagation::Variables;
@@ -45,6 +47,27 @@ impl Orbit {
         let (up, down) = (mean(-perigee)?, mean(PI - perigee)?);
         let first = normalize_angle(up, down + PI) - down;
         Some(min(first, 2.0 * PI - first) / mean_motion(a, self.mu))
+    }
+
+    /// How the numbers of a function change with each element or coordinate, by finite differences between so many `points` (`Differentiation.differentiate`). They are as far from each other as an error of the position
+    /// by `apart` (m) allows, see [`Errors::Position`]. None if the function fails or where there is no orbit.
+    pub fn differences<const N: usize>(&self, variables: Variables, points: usize, apart: f64, mut f: impl FnMut(&Self) -> Option<[f64; N]>) -> Option<[[f64; 6]; N]> {
+        // Orekit asks for the whole motion, though none of the errors needs the acceleration
+        self.acceleration()?;
+        let steps = Errors::Position(apart).of_orbit(self, variables).ok()?.absolute;
+        let given = self.convert(variables)?;
+        let (mut at, mut rates) = (given.values, given.rates);
+        if let Some(kind) = variables.angle() { (at[5], rates[5]) = (given.angle_alone(kind)?, given.angle(kind)?.1); }
+        let mut all = [[0.0; 6]; N];
+        for j in 0..6 {
+            let slopes = Differences { points, step: steps[j] }.slopes(0.0, |change| {
+                let mut values = at;
+                values[j] += change;
+                f(&if self.forced { Self::with_rates(variables, values, rates, self.mu)? } else { Self::new(variables, values, self.mu)? })
+            })?;
+            for (row, slope) in all.iter_mut().zip(slopes) { row[j] = slope; }
+        }
+        Some(all)
     }
 
     /// The value of an element.

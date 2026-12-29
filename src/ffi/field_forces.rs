@@ -95,7 +95,7 @@ fn with_derivatives<'a, T: Row>(ctx: &'a Context, set: &Settings<'a>, growing: &
         _ => match force? {
             Plain::LenseThirring { gm } => Box::new(Dragging { gm: *gm, frame: at.ground }),
             Plain::DeSitter { gm, .. } => Box::new(Carried { gm: *gm, earth: Celestial { ephemeris, center: Center::Earth, frame: hidden.first()?.1 }, sun: at.sun }),
-            Plain::OnlyJ2 { gm, radius, j2 } => Box::new(Flattening { gm: *gm, radius: *radius, j2: *j2, frame: at.ground }),
+            Plain::OnlyJ2 { gm, radius, j2 } => Box::new(Flattening { gm: *gm, radius: *radius, j2: j2.clone(), frame: at.ground }),
             Plain::Falling(_) => Box::new(Inertia(at.icrf)),
             Plain::Light(light) => Box::new(sunshine(at, light, looks, sun, hidden)),
             Plain::Rediffused(model) => Box::new(Glow { model: model.clone(), looks, sun }),

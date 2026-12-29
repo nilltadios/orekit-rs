@@ -349,6 +349,45 @@ final class FieldOrbitCases {
             return r.stream().mapToDouble(Double::doubleValue).toArray();
         });
     }
+
+    private static final MethodHandle DIFFERENCES = Native.bind("orekit_rs_orbit_differences", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+
+    /** Derivatives by finite differences (Differentiation.differentiate for functions of a state and of a parameter). */
+    void differences(int n) {
+        int[][] choices = new int[n][];
+        double[][] x = new double[n][];
+        MemorySegment k = c.arena.allocate(24L * n, 8), out = c.allocate(43L * n);
+        for (int i = 0; i < n; i++) {
+            int set = c.random.nextInt(4);
+            PositionAngleType angle = ANGLES[c.random.nextInt(3)];
+            choices[i] = new int[] {set, Arrays.asList(ANGLES).indexOf(angle), c.random.nextInt(3), c.random.nextInt(4), c.random.nextInt(3), i % 20 == 0 ? c.random.nextInt(3) : 2 + c.random.nextInt(8)};
+            MemorySegment.copy(choices[i], 0, k, JAVA_INT, 24L * i, 6);
+            double[] y = elements(set, angle, EARTH);
+            x[i] = Arrays.copyOf(y, 14);
+            if (c.random.nextBoolean()) System.arraycopy(rates(set, angle, y, EARTH), 0, x[i], 6, 6);
+            x[i][12] = EARTH;
+            x[i][13] = Math.pow(10, c.uniform(-3, 4)) * (i % 50 == 1 ? -1 : 1);
+        }
+        try { DIFFERENCES.invokeExact((long) n, k, c.rows(n, i -> x[i]), out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        c.compare("finite differences", n, out, i -> {
+            double[] r = new double[43];
+            Arrays.fill(r, Double.NaN);
+            Orbit o = orNull(() -> make(choices[i], x[i]));
+            if (o == null) return r;
+            StateFunction f = s -> {
+                PVCoordinates pv = s.getPVCoordinates();
+                return new double[] {pv.getPosition().getX(), pv.getPosition().getY(), pv.getPosition().getZ(), pv.getVelocity().getX(), pv.getVelocity().getY(), pv.getVelocity().getZ(), s.getOrbit().getA()};
+            };
+            double[][] rows = orNull(() -> Differentiation.differentiate(f, 7, new org.orekit.attitudes.FrameAlignedProvider(FRAME), SETS[choices[i][3]], ANGLES[choices[i][4]], x[i][13], choices[i][5]).value(new org.orekit.propagation.SpacecraftState(o)));
+            if (rows != null) for (int j = 0; j < 7; j++) System.arraycopy(rows[j], 0, r, 6 * j, 6);
+            var driver = new org.orekit.utils.drivers.ParameterDriver("x", o.getA(), 1.0, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, TimeInterval.UNLIMITED);
+            org.orekit.utils.drivers.ParameterFunction g = (d, date) -> d.getValue() * d.getValue() * d.getValue() - 2.0 / d.getValue();
+            Double slope = orNull(() -> Differentiation.differentiate(g, choices[i][5], x[i][13]).value(driver, o.getDate()));
+            if (slope != null) r[42] = slope;
+            return r;
+        });
+    }
+
     private static final MethodHandle BLENDED = Native.bind("orekit_rs_blended_orbits", FunctionDescriptor.ofVoid(JAVA_INT, JAVA_LONG, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Orbits between two others that go on by themselves (OrbitBlender, FieldOrbitBlender with propagators of two-body motion). */

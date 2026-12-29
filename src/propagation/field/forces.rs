@@ -14,7 +14,7 @@ use super::numerical::{Force, Push};
 use super::{Error, FieldLaw, FieldPath, FieldState};
 use crate::coordinates::{FieldAbsolute, FieldPlace, Triple};
 use crate::events::Driven;
-use crate::forces::{Segment, Thrust};
+use crate::forces::{Segment, Thrust, J2};
 use crate::frames::{FieldStaticTransform, FieldTree, Frame};
 use crate::math::scalar::Scalar;
 use crate::orbits::field::FieldOrbit;
@@ -25,8 +25,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 /// The flattening of a body alone (`J2OnlyPerturbation`): its attraction (m³/s²), its radius at the equator (m), its J2 and the frame that turns with it.
-#[derive(Clone, Copy, Debug)]
-pub struct Flattening { pub gm: f64, pub radius: f64, pub j2: f64, pub frame: Frame }
+#[derive(Clone, Debug)]
+pub struct Flattening { pub gm: f64, pub radius: f64, pub j2: J2, pub frame: Frame }
 
 impl<T: Scalar> Force<T> for Flattening {
     fn push(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<Option<Push<T>>, Error> {
@@ -37,7 +37,7 @@ impl<T: Scalar> Force<T> for Flattening {
         let five = z.square() * 5.0 / r2;
         let across = five - 1.0;
         let pull = Triple([x * across, y * across, z * (five - 3.0)]);
-        let factor = T::from(self.j2) * self.gm * 3.0 * (r2.inverse() * (self.radius * self.radius)) / (r2 * r2.sqrt() * 2.0);
+        let factor = T::from(self.j2.at(state.at().date)) * self.gm * 3.0 * (r2.inverse() * (self.radius * self.radius)) / (r2 * r2.sqrt() * 2.0);
         Ok(Some(to_body.static_inverse().vector(pull.scale(factor)).into()))
     }
 }

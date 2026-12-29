@@ -230,7 +230,7 @@ fn act<'l, T: Row>(model: &mut Numerical<'_, 'l, T>, force: &Shove<T>, frames: &
     let (isp, direction, cost) = (200.0 + 10.0 * v, Vector3::new(1.0, -0.3, 0.2 * v), Cost::ALL[(what >> 4 & 3) as usize]);
     let thrust = match what & 15 {
         0..=6 => return model.add_force(force.clone()),
-        7 => return model.add_force(Flattening { gm: 3.986004415e14, radius: 6378136.3, j2: 1.0826e-3, frame: frames[(what >> 8 & 255) as usize] }),
+        7 => return model.add_force(Flattening { gm: 3.986004415e14, radius: 6378136.3, j2: 1.0826e-3.into(), frame: frames[(what >> 8 & 255) as usize] }),
         8 | 12 => Thrust::basic(v, isp, direction, cost),
         9 => Thrust::scaled(v, isp, direction, Vector3::new(1.0, 0.5, -0.25)),
         10 => Thrust::spherical(isp, v, 0.7, -0.4),

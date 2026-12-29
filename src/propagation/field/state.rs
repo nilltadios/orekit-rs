@@ -1,15 +1,16 @@
 //! The state of a satellite with derivatives, as `FieldSpacecraftState`.
-use super::Error;
+use super::{Error, FieldLaw};
 use crate::attitude::Motion;
 use crate::coordinates::{FieldAbsolute, FieldTurn, StampedPlace, StampedTurn, Triple};
 use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError, Tree};
 use crate::math::scalar::Scalar;
 use crate::math::Convention::VectorOperator;
 use crate::math::Vector3;
-use crate::orbits::field::FieldOrbit;
+use crate::orbits::field::{FieldElements, FieldOrbit};
 use crate::orbits::Orbit;
 use crate::time::{Dated, Epoch, FieldEpoch};
 use std::any::Any;
+use std::array::from_fn;
 use std::fmt;
 use std::sync::Arc;
 
@@ -179,6 +180,25 @@ impl<T: Scalar> FieldState<T> {
             path, attitude: FieldAttitude::fixed(state.attitude.0, state.frame, &state.attitude.1), mass: T::from(state.mass), mass_rate: T::from(state.mass_rate),
             extra: state.extra.map(|e| e.map(|&x| T::ZERO + x)), rates: state.rates.map(|rates| rates.iter().map(|&x| T::from(x)).collect()),
         })
+    }
+
+    /// A state whose elements or coordinates and mass have derivatives: `number` makes each from which one it is (0 to 6) and its value. The attitude is that of the law, or without derivatives if there is none. With variables this is
+    /// `DerivativeStateUtils.buildSpacecraftStateGradient`, with the rows of a transition matrix `buildSpacecraftStateTransitionGradient`; that leaves out rows of coordinates if the matrix has fewer columns (NEW-10).
+    pub fn varied(tree: &FieldTree<'_, T>, state: &PlainState, law: Option<&dyn FieldLaw<T>>, number: impl Fn(usize, f64) -> T) -> Result<Self, Error> {
+        let fixed = Self::fixed(&PlainState { mass_rate: 0.0, extra: Named::default(), rates: Named::default(), ..state.clone() })?;
+        let path = match fixed.path {
+            FieldPath::Orbit(o, frame) => {
+                let elements = FieldElements { variables: o.variables, values: from_fn(|i| number(i, o.values[i].value())) };
+                FieldPath::Orbit(FieldOrbit::with_rates(elements, o.rates, o.at, o.mu).ok_or(Error::Orbit)?, frame)
+            }
+            FieldPath::Free(mut free) => {
+                let place = &mut free.stamped.place;
+                for (first, v) in [(0, &mut place.position), (3, &mut place.velocity)] { *v = Triple(from_fn(|i| number(first + i, v.0[i].value()))); }
+                FieldPath::Free(free)
+            }
+        };
+        let attitude = match law { Some(law) => law.attitude(tree, &path, &path.at(), state.frame)?, None => fixed.attitude };
+        Self::new(tree.plain(), path, attitude, number(6, state.mass))
     }
 
     /// The values alone, if path and attitude match. As in Orekit the mass does not change any more (finding F413).

@@ -60,7 +60,7 @@ opposite one, all differ in the last digits, so each force must ask for its own.
 | `attitude::Law` (`Guidance`) | satellite, Earth and bodies in GCRF | each law in its `laws` by the full change, then `withReferenceFrame(state)`; `YawCompensation` and `YawSteering` work in `state` itself | refused in a tree |
 | `Force::LenseThirring` | the pole turned by the inverse rotation | static `body → state`, applied to the pole as a vector | `forces` |
 | `Force::DeSitter` | the velocity along GCRF | `earth.getPVCoordinates(date, sun.getInertiallyOrientedFrame())`; the velocity of the satellite is taken as it is in `state` | `forces` |
-| `Force::OnlyJ2` | one rotation both ways | `J2OnlyPerturbation`: static `state → body`, back by its `getStaticInverse()`: the opposite direction of the gravity field | `forces` |
+| `Force::OnlyJ2`, constant or by the date (`J2`) | one rotation both ways | `J2OnlyPerturbation`: static `state → body`, back by its `getStaticInverse()`: the opposite direction of the gravity field | `forces` |
 | `Force::Light`, limbs | shapes around the Earth, bodies and the Moon seen from GCRF | static `state → frame of the shape`; a sphere that is added hangs below the first pseudo-inertial frame at or above the frame of the first shape | `forces`, `bodies-forces` |
 | `Force::Light`, cone and cylinder | Sun in GCRF | `getPosition(date, state)`, the shadow of a sphere around the origin of `state` | `forces`, `bodies-forces` |
 | `Force::Rediffused` | Sun and latitude in GCRF | `KnockeRediffusedForceModel`: the Sun in `state`; the latitude of a cell is counted from the z axis of `state` | `forces` |

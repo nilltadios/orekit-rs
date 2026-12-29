@@ -6548,6 +6548,15 @@ public final class UpstreamFindings {
         System.out.println("NEW-9  StartStopEventsTrigger with a filter, with derivatives: " + with + ", without: works");
     }
 
+    /** A state with the derivatives by one parameter alone. */
+    private static void narrowTransition() {
+        var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 1e5), new Vector3D(0, 5300, 5300)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU));
+        var column = org.hipparchus.linear.MatrixUtils.createRealMatrix(new double[][] {{1}, {2}, {3}, {4}, {5}, {6}, {7}});
+        var s = org.orekit.utils.DerivativeStateUtils.buildSpacecraftStateTransitionGradient(state, column, null);
+        var p = s.getPosition();
+        System.out.println("NEW-10 a state with the column 1 to 7 of derivatives: x " + p.getX().getGradient()[0] + ", y " + p.getY().getGradient()[0] + ", z " + p.getZ().getGradient()[0] + ", mass " + s.getMass().getGradient()[0]);
+    }
+
     /** The velocity on an orbit at another date in a frame that turns. */
     private static void velocityLater() {
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH, later = date.shiftedBy(6 * 3600);
@@ -6788,6 +6797,7 @@ public final class UpstreamFindings {
         dragOfElements();
         velocityLater();
         filteredTriggers();
+        narrowTransition();
         movingFrames();
         freeMotion();
         freeMotionWithDetectorsAndForces();

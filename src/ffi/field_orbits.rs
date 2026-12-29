@@ -1,6 +1,7 @@
 //! Orbits with derivatives, for the Java side.
 use super::fields::{for_kind, Numbers, Results, Row};
 use crate::frames::{FieldTree, Tree};
+use crate::math::differences::Differences;
 use crate::orbits::field::{Element, FieldElements, FieldOrbit};
 use crate::covariance::SmoothStep;
 use crate::coordinates::FieldPlace;
@@ -162,6 +163,25 @@ pub unsafe extern "C" fn orekit_rs_orbit_elements(n: usize, choices: *const [i32
             }
         }
         r.end();
+    }
+}
+
+/// Finite differences (none where an orbit has no acceleration) for `n` orbits as for [`orekit_rs_orbit_elements`]: how position, velocity and the semi-major axis change with elements given by a set and a kind of angle, and x³ - 2 / x with x, which is the
+/// semi-major axis. `choices` has these two at its end and then the number of points; `x` has an error of the position (m) at its end.
+/// # Safety
+/// `choices` must point to 6 numbers for each, `x` to 14 and `out` to 43.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_orbit_differences(n: usize, choices: *const [i32; 6], x: *const [f64; 14], out: *mut [f64; 43]) {
+    let (choices, x, out) = unsafe { (slice::from_raw_parts(choices, n), slice::from_raw_parts(x, n), slice::from_raw_parts_mut(out, n)) };
+    for ((&[set, angle, kept, other, by, points], x), out) in choices.iter().zip(x).zip(out) {
+        let of = |set, angle| Variables::from_ids(set, angle).expect("kind of elements");
+        let part = |i: usize| std::array::from_fn(|k| x[i + k]);
+        out.fill(f64::NAN);
+        let Some(orbit) = Orbit::with_rates_as(of(set, angle), part(0), part(6), KINDS[kept as usize], x[12]) else { continue };
+        let a = orbit.semi_major_axis();
+        let rows = orbit.differences(of(other, by), points as usize, x[13], |o| { o.acceleration()?; let (p, v) = (o.position, o.velocity); Some([p.x, p.y, p.z, v.x, v.y, v.z, o.semi_major_axis()]) });
+        if let Some(rows) = rows { out[..42].copy_from_slice(rows.as_flattened()); }
+        if let Some([slope]) = (Differences { points: points as usize, step: x[13] }).slopes(a, |x| Some([x * x * x - 2.0 / x])) { out[42] = slope; }
     }
 }
 

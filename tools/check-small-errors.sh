@@ -9590,6 +9590,18 @@ try ShortPeriod $m "|| (x.a * x.b / *radius).inverse())" "|| T::constant(*radius
 try ShortPeriod $m "for (j, part) in all.chunks_mut(12).enumerate() {
                     let (sin, cos) = (l * j as f64).sin_cos();" "for (j, part) in all.chunks_mut(12).enumerate() {
                     let (sin, cos) = (l * (j + 1) as f64).sin_cos();"
+# derivatives by finite differences or from a transition matrix
+CASES="300 differences"
+m=src/math/differences.rs
+try FieldOrbit $m "/ (j as f64 * step)" "/ j as f64 / step"
+try FieldOrbit $m "x - 0.5 * step * (points - 1) as f64" "x - 0.5 * (step * (points - 1) as f64)"
+try FieldOrbit $m "if points < 2 || step <= 0.0" "if points < 2 || step == 0.0"
+try FieldOrbit src/orbits/any.rs "if self.forced { Self::with_rates(variables, values, rates, self.mu)? }" "if false { *self }"
+unset CASES
+m=src/propagation/field/state.rs
+try FieldSpacecraftState $m "FieldOrbit::with_rates(elements, o.rates, o.at, o.mu)" "FieldOrbit::new(elements, o.at, o.mu)"
+try FieldSpacecraftState $m "None => fixed.attitude };" "None => FieldAttitude::aligned(tree, state.frame, &path.at(), state.frame)? };"
+try Force src/forces/mod.rs "j2.at(s.date)" "j2.at(s.date.shifted(1.0e6))"
 # engines from event to event with derivatives, and orbits between two others
 m=src/propagation/field/forces.rs
 CASES=60

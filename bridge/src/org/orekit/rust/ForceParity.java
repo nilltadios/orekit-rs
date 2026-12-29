@@ -4,6 +4,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.function.Supplier;
 import java.util.stream.*;
+import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.analysis.polynomials.PolynomialFunction;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
@@ -204,6 +205,13 @@ public final class ForceParity {
             case "de Sitter" -> new Both(Force.deSitter(sun.getGM()), new DeSitterRelativity(CelestialBodyFactory.getEarth(), sun));
             case "J2 only" -> {
                 double j2 = uniform(r, 1.0e-3, 1.2e-3);
+                if (r.nextBoolean()) {
+                    double rate = uniform(r, -1e-10, 1e-10);
+                    yield new Both(Force.j2(Constants.EIGEN5C_EARTH_MU, RADIUS, j2, rate, DATE), new J2OnlyPerturbation(Constants.EIGEN5C_EARTH_MU, RADIUS, new TimeScalarFunction() {
+                        public double value(AbsoluteDate date) { return j2 + rate * date.durationFrom(DATE); }
+                        public <T extends CalculusFieldElement<T>> T value(FieldAbsoluteDate<T> date) { return date.getField().getZero().newInstance(value(date.toAbsoluteDate())); }
+                    }, earth.getBodyFrame()));
+                }
                 yield new Both(Force.j2(Constants.EIGEN5C_EARTH_MU, RADIUS, j2), new J2OnlyPerturbation(Constants.EIGEN5C_EARTH_MU, RADIUS, j2, earth.getBodyFrame()));
             }
             case "inertial forces" -> new Both(Force.inertial(), new InertialForces(FramesFactory.getICRF()));

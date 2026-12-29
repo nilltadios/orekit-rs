@@ -26,6 +26,7 @@ public final class FieldOrbitParity {
         // an orbit gives twice as many numbers and costs much more
         if (parts.contains("orbits")) for (FieldKind<?> kind : kinds()) orbits.compare(kind, n / 4);
         if (parts.contains("orbits") || parts.contains("plain")) orbits.plain(10 * n);
+        if (parts.contains("orbits") || parts.contains("differences")) orbits.differences(n);
         if (parts.contains("orbits") || parts.contains("blended")) {
             orbits.blended(null, 10 * n);
             for (FieldKind<?> kind : kinds()) orbits.blended(kind, n);

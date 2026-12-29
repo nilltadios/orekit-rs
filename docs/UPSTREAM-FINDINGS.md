@@ -1927,6 +1927,9 @@ the velocity of a low satellite is wrong by 10113 m/s, compared with `getPVCoord
 **NEW-9. `StartStopEventsTrigger` with filtered detectors has a `NullPointerException` with derivatives.** `init` for a `FieldSpacecraftState` asks the detectors for their values (`isFiringOnInitialState`), but does not begin with them as the one for a `SpacecraftState` does. An `EventSlopeFilter` or an
 `EventEnablingPredicateFilter` has no dates yet then. The same trigger works after a propagation without derivatives. In the port it always does.
 
+**NEW-10. `buildSpacecraftStateTransitionGradient` drops coordinates if the matrix has fewer columns than six.** Run `tools/java.sh UpstreamFindings narrowTransition`. The rows of a matrix with one column, thus derivatives by one parameter,
+are used for x alone; y, z and the velocity become constants, because the number of the row is compared with the number of columns. The mass has its derivative again. In the port the caller of `FieldState::varied` chooses.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
