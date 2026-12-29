@@ -5641,7 +5641,6 @@ CASES=$STORED
 m=src/propagator/kept.rs
 try Propagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.7;"
 try Propagator $m "last || self.table.reaches(date) }" "last || true }"
-try Propagator $m "Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.landing(date), &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(self.landing(date), &y),"
 try Propagator $m "        recording.ready(span[0].since(start), t);" ""
 try Propagator $m "    type Memory = ();
     const ANEW: bool = true;" "    type Memory = ();"
@@ -6026,6 +6025,9 @@ CASES="300 0 NAVIGATION"
 try PropagatorMatrices $x "self.columns.iter().map(|&k| all[k]).collect()" "self.columns.iter().map(|&k| all[k.max(1) - 1]).collect()"
 # what only one of some thousand cases shows
 one() { checked=${checked// $2:$CASES / }; JAVA_OPTS="${JAVA_OPTS:--Xmx2g} -Dcase=$1" try "${@:2}"; }
+CASES="4000 21 MEAN"
+# short-period terms where the mean elements are no orbit any more
+one 2197 PropagatorData src/propagator/kept.rs "Some(short) => path(self.about, &y, Some(&slope)).map(|_| short.add_to(self.landing(date), &y)).ok_or(Error::Model(date))?," "Some(short) => short.add_to(self.landing(date), &y),"
 CASES="3000 0 NAVIGATION"
 # a hyperbola on which Kepler's equation has no solution
 one 1602 PropagatorMatrices src/gnss/partials.rs "has_orbit(&state, &found, frame, earth, date.shifted(dt)).then_some(state.map(Triple))" "Some(state.map(Triple))"
