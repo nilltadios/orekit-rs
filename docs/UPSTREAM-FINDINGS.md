@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F467
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F483
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -109,7 +109,7 @@ in the case of F395 nothing is left over from a propagation that failed, and lat
 F442 to F445 are about covariances: the port copies F443 to F445 and is not concerned by F442.
 F462 to F467 are about numbers and matrices that are integrated beside a motion: the port copies F462, F463, F465, F466 and the truncation of F467, whose missing coefficients it refuses, and cannot clear matrices as in F464.
 
-NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files, NEW-13 to NEW-16 about orbit determination: the port copies all but NEW-7, NEW-8 and NEW-16.
+F468 to F471 are about casters and navigation messages, F472, F473, F476, F477 and F479 about calendars, F474, F475 and F478 about files, F480 to F483 about orbit determination: the port copies all but F474, F475 and F483.
 
 ## Affects results
 
@@ -1897,59 +1897,59 @@ powers of the eccentricity count. They make their Hansen coefficients for the el
 0.5, with zonal harmonics up to degree 20: without matrices the propagation goes on, and with them it ends with "Index 5 out of bounds for length 5". Where nothing is out of bounds, the tesseral derivatives keep the truncation of the
 first orbit. The port copies the truncation, and refuses the orbits for which coefficients are missing.
 
-**NEW-1. A caster that lists a stream in the format `CMR +` has no source table.** The names in `DataFormat` are regular expressions, and in that of `CMR_PLUS`, `"CMR +"`, the plus sign stands for one or more blanks. `getDataFormat` finds nothing for
+**F468. A caster that lists a stream in the format `CMR +` has no source table.** The names in `DataFormat` are regular expressions, and in that of `CMR_PLUS`, `"CMR +"`, the plus sign stands for one or more blanks. `getDataFormat` finds nothing for
 `CMR +`, and `DataStreamRecord` ends with "unknown data format: CMR +", so `NtripClient.getSourceTable` gives nothing at all, nor does `startStreaming` start any stream of this caster. The text `CMR` followed by blanks is taken for `CMR_PLUS`.
 
-**NEW-2. An observer that comes after the start hears nothing of a type of messages for which nobody asked before.** `StreamMonitor.run` asks once, before it connects, which types its observers want, and its parser gives only these. `addObserver` accepts others later
+**F469. An observer that comes after the start hears nothing of a type of messages for which nobody asked before.** `StreamMonitor.run` asks once, before it connects, which types its observers want, and its parser gives only these. `addObserver` accepts others later
 without a message. In the example a stream has two messages 1077 and two messages 1097, and an observer for the latter that is added when the first message is there hears none of them, while one that is there from the start hears both.
 
-**NEW-3. With derivatives the clock of a navigation satellite counts from the reference date of its orbit.** `FieldClockCorrectionsProvider` takes `gnssClk.getDate()` for the start of the polynomial, and `getDate` of `FieldGnssOrbitalElements` is the time of ephemeris.
+**F470. With derivatives the clock of a navigation satellite counts from the reference date of its orbit.** `FieldClockCorrectionsProvider` takes `gnssClk.getDate()` for the start of the polynomial, and `getDate` of `FieldGnssOrbitalElements` is the time of ephemeris.
 `ClockCorrectionsProvider`, without derivatives, takes `getTimeOfClock()`. In the example the clock has an offset of 1e-4 s and a rate of 1e-11, and its reference date is an hour after that of the orbit: at the latter the plain correction is
 9.9964e-5 s, and the one with derivatives 1e-4 s. The port copies this.
 
-**NEW-4. The last value of the seventh orbit line of BeiDou messages CNV3 is lost.** `BeidouCnv123Parser.parseSismaiHealthIntegrity` reads it as a whole number for the issue of data of the clock. In a message CNV3 of a file of Orekit's tests it is -5.064066499472e-09, which
+**F471. The last value of the seventh orbit line of BeiDou messages CNV3 is lost.** `BeidouCnv123Parser.parseSismaiHealthIntegrity` reads it as a whole number for the issue of data of the clock. In a message CNV3 of a file of Orekit's tests it is -5.064066499472e-09, which
 becomes 0, and `getTgdB2bI` of the message, which nothing in the parser sets, is 0 as well. The port copies this.
 
-**NEW-5. Dates of Java before 1970 are refused unless they are at midnight.** The constructors of `AbsoluteDate` and `FieldAbsoluteDate` for `Date` and `Instant` take the time of the day with `%`, which is negative
+**F472. Dates of Java before 1970 are refused unless they are at midnight.** The constructors of `AbsoluteDate` and `FieldAbsoluteDate` for `Date` and `Instant` take the time of the day with `%`, which is negative
 then: `new AbsoluteDate(new Date(-1), utc)` fails with "out of range seconds number: -0.001 is not in [0, 86,401]", and `new Date(-86400000)` gives 1969-12-31T00:00:00.000Z. The port has no date there either.
 
-**NEW-6. Whole days before midnight end in a leap second.** `new DateTimeComponents(reference, -1, TimeUnit.DAYS)` for 2024-05-10T00:00:00 is 2024-05-08T23:59:60; with -86400.0 s it is 2024-05-09T00:00:00. The number of
+**F473. Whole days before midnight end in a leap second.** `new DateTimeComponents(reference, -1, TimeUnit.DAYS)` for 2024-05-10T00:00:00 is 2024-05-08T23:59:60; with -86400.0 s it is 2024-05-09T00:00:00. The number of
 days to go back is one too large if the time is a whole number of days before midnight. The port copies this.
 
-**NEW-7. `OrekitEphemerisFile` takes states in a frame that turns with the Earth, but nothing can be made of them.** `OrekitEphemerisSegment.getInertialFrame` gives the frame of the states, whatever it is, so that `getPropagator`
+**F474. `OrekitEphemerisFile` takes states in a frame that turns with the Earth, but nothing can be made of them.** `OrekitEphemerisSegment.getInertialFrame` gives the frame of the states, whatever it is, so that `getPropagator`
 fails with "non pseudo-inertial frame". Files read from a CPF or an OEM find an inertial frame for this. The port interpolates such segments as well.
 
-**NEW-8. `RinexObservation.bundleByDates` never ends for a file without `INTERVAL`.** The tolerance is a hundredth of the interval, NaN then, so that the iterator gives empty lists forever: 1000 of them for a file with one set
+**F475. `RinexObservation.bundleByDates` never ends for a file without `INTERVAL`.** The tolerance is a hundredth of the interval, NaN then, so that the iterator gives empty lists forever: 1000 of them for a file with one set
 of observations. In the port, sets belong together without an interval if they have the same date.
 
-**NEW-9. `AbsoluteDate.toInstant` is ten days off before October 1582.** It takes the day by its name in the Julian calendar for a day of the Gregorian one, as `Instant` counts: 1582-10-04T12:00:00, the day before
+**F476. `AbsoluteDate.toInstant` is ten days off before October 1582.** It takes the day by its name in the Julian calendar for a day of the Gregorian one, as `Instant` counts: 1582-10-04T12:00:00, the day before
 1582-10-15, gives the instant 1582-10-04T12:00:00Z, which is eleven days before that of 1582-10-15T12:00:00 and not one. `toDate` counts days and is right. The port copies this.
 
-**NEW-10. A date that is not a number shows the next minute.** `new DateTimeComponents(2024, 5, 10, 0, 0, Double.NaN).toStringWithoutUtcOffset(60, 3)` is 2024-05-10T00:01:00.000, as seconds that are not less than 60 go to
+**F477. A date that is not a number shows the next minute.** `new DateTimeComponents(2024, 5, 10, 0, 0, Double.NaN).toStringWithoutUtcOffset(60, 3)` is 2024-05-10T00:01:00.000, as seconds that are not less than 60 go to
 the next minute; `toString` shows NaN. The port copies this.
 
-**NEW-11. Filters see messages within an NDM twice.** `ParserBuilder.withFilter` gives a filter to the parser of the NDM and to those of the messages in it, and `NdmParser.processToken` hands on what
+**F478. Filters see messages within an NDM twice.** `ParserBuilder.withFilter` gives a filter to the parser of the NDM and to those of the messages in it, and `NdmParser.processToken` hands on what
 its own filter made. With a filter that gives every COMMENT twice, a comment of an OCM is there twice if the OCM stands alone and four times within an NDM. The port copies this.
 
-**NEW-12. Exponents above 32 bits can give small numbers.** `TimeOffset.parse` adds up the digits of an exponent in an `int` and takes only a negative sum for an overflow, but up to ten digits can wrap around to a positive one:
+**F479. Exponents above 32 bits can give small numbers.** `TimeOffset.parse` adds up the digits of an exponent in an `int` and takes only a negative sum for an overflow, but up to ten digits can wrap around to a positive one:
 "1e4294967297" is 10 s, not infinite. The port copies this.
 
-**NEW-13. `SequentialBatchLSEstimator` does not go by an orbit that is known.** `SequentialGaussNewtonOptimizer.withAPrioriData` of Hipparchus takes a state and its covariance, but uses only the number of elements of the state. Its equations say
+**F480. `SequentialBatchLSEstimator` does not go by an orbit that is known.** `SequentialGaussNewtonOptimizer.withAPrioriData` of Hipparchus takes a state and its covariance, but uses only the number of elements of the state. Its equations say
 that each step is zero within the covariance, not that the orbit is the known one. So a known orbit slows the search down and changes nothing else. With an orbit that is 100 m off and known to 1 m, and 20 perfect positions with a standard deviation
 of 1 m, the search needs 26 iterations instead of 4 and ends 1e-6 m from the orbit of the positions; if the orbit is known to 0.1 m, 1,000 iterations are not enough. An earlier fit given by `withEvaluation` works the same way, as its residuals are
 those of its own orbit. The covariance afterwards contains both. The port copies this.
 
-**NEW-14. Estimators with builders of analytical propagators have right derivatives for Cartesian coordinates only.** The matrices of `AbstractAnalyticalMatricesHarvester` are about position and velocity. `AbstractBatchLSModel` and `KalmanModel` multiply them by the derivatives of the
+**F481. Estimators with builders of analytical propagators have right derivatives for Cartesian coordinates only.** The matrices of `AbstractAnalyticalMatricesHarvester` are about position and velocity. `AbstractBatchLSModel` and `KalmanModel` multiply them by the derivatives of the
 current orbit for its own elements, and `getStateJacobianVsBuilderParameters` corrects that only for two-line elements and navigation satellites. For a `KeplerianPropagatorBuilder` with Keplerian, circular or equinoctial elements and 20 perfect
 positions, `LevenbergMarquardtOptimizer` returns the first guess, 98 m off, after 1 iteration and without an error, and `GaussNewtonOptimizer` finds nothing in 50 iterations. With Cartesian coordinates they end 1e-9 m from the true orbit after 7 and 4 iterations.
 Eckstein-Hechler builders fail in the same way.
 The orbits of a `BrouwerLyddanePropagator` have Keplerian elements whatever it was given, and so even with Cartesian coordinates both methods stop near the first guess, 98 m off, after 2 iterations and 1. If the central attraction is selected, which these propagators have no column for, `estimate` ends in a `NullPointerException`. The port copies the derivatives and refuses that parameter.
 
-**NEW-15. In a fit of several satellites, all get the drag of the first one.** `ParameterEstimator.getPropagationParametersDrivers` joins parameters of the same name, also those that are not selected, and puts the joined one in the list of each builder. `TleGenerationAlgorithm`
+**F482. In a fit of several satellites, all get the drag of the first one.** `ParameterEstimator.getPropagationParametersDrivers` joins parameters of the same name, also those that are not selected, and puts the joined one in the list of each builder. `TleGenerationAlgorithm`
 and `BrouwerLyddanePropagatorBuilder` read B* and M2 from these lists, where the later satellites then find the value of the first. In a fit of the orbits of 25544 with B* = -1.16e-5 and 27421 with B* = -8.99e-3 to exact
 positions, both have B* = -1.16e-5 afterwards, and the root mean square of the residuals is 6 m. The port copies this.
 
-**NEW-16. A fit of several satellites with analytical propagators can fail by chance.** `PropagatorsParallelizer` lets each propagator run in a thread of its own and asks for states between the steps from the main one. For analytical propagators both threads then may be in
+**F483. A fit of several satellites with analytical propagators can fail by chance.** `PropagatorsParallelizer` lets each propagator run in a thread of its own and asks for states between the steps from the main one. For analytical propagators both threads then may be in
 `AbstractAnalyticalMatricesHarvester.setReferenceState`, which clears and fills the matrices that belong to the propagator, without a lock. Seen once in the many fits of `BuiltEstimationParity`, as a `ConcurrentModificationException` from `DoubleArrayDictionary.getEntry`; there is no
 reproduction, as 29,600 propagations of two satellites made for it all went well. The matrices could also be wrong without an exception, which was never seen. The port has no such threads.
 

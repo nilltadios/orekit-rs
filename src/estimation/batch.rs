@@ -29,7 +29,7 @@ pub struct Fit {
 /// How to go from one orbit to a better one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Method<'a> { GaussNewton,
-    /// Gauss-Newton with what is known already, as `SequentialBatchLSEstimator`. As in Hipparchus, this holds each step back but does not pull towards what was found before (NEW-13 in docs/UPSTREAM-FINDINGS.md).
+    /// Gauss-Newton with what is known already, as `SequentialBatchLSEstimator`. As in Hipparchus, this holds each step back but does not pull towards what was found before (F480 in docs/UPSTREAM-FINDINGS.md).
     Sequential(&'a Known),
     /// Better from far away.
     LevenbergMarquardt }

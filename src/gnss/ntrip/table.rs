@@ -79,7 +79,7 @@ impl Format {
         let version = |v: &str| s.strip_prefix(v).is_some_and(|rest| rest.bytes().all(|b| b == b'.' || b.is_ascii_digit()));
         Some(match s {
             _ if version("RTCM 2") => Self::Rtcm2, _ if version("RTCM 3") => Self::Rtcm3, "RTCM SAPOS" => Self::RtcmSapos, "CMR" => Self::Cmr,
-            // Orekit takes the plus sign for "one or more of these blanks", and so refuses tables with "CMR +" (finding NEW-1)
+            // Orekit takes the plus sign for "one or more of these blanks", and so refuses tables with "CMR +" (finding F468)
             _ if s.strip_prefix("CMR").is_some_and(|rest| rest.bytes().all(|b| b == b' ')) => Self::CmrPlus, "SAPOS-AdV" => Self::SaposAdv,
             "RTCA" => Self::Rtca, "RAW" => Self::Raw, "RINEX" => Self::Rinex, "SP3" => Self::Sp3, "BINEX" => Self::Binex, _ => return None,
         })

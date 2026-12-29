@@ -471,7 +471,7 @@ public final class EstimationParity {
     }
 
     static double[] orekit(BatchLSEstimator estimator, List<ObservedMeasurement<?>> all, Function<SpacecraftState, double[]> values) {
-        // what is known already makes the steps shorter (NEW-13)
+        // what is known already makes the steps shorter (F480)
         estimator.setMaxIterations(estimator instanceof SequentialBatchLSEstimator ? 80 : 30);
         estimator.setMaxEvaluations(estimator instanceof SequentialBatchLSEstimator ? 80 : 50);
         for (var m : all) estimator.addMeasurement(m);

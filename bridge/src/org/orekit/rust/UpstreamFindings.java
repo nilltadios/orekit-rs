@@ -2897,7 +2897,7 @@ public final class UpstreamFindings {
         for (String format : List.of("CMR", "CMR +", "CMR  ")) {
             String found;
             try { found = new org.orekit.gnss.metric.ntrip.DataStreamRecord("STR;MOUNT;Place;" + format + ";0(1);2;GPS;NET;FRA;48.0;2.0;0;0;gen;none;B;N;9600;misc").getFormat().toString(); } catch (org.orekit.errors.OrekitException e) { found = e.getMessage(); }
-            System.out.println("NEW-1 record of a stream with the format \"" + format + "\": " + found);
+            System.out.println("F468 record of a stream with the format \"" + format + "\": " + found);
         }
         // two messages of the same type, then one of another type, and an observer for the latter that is added as soon as the first message is there
         byte[] first = GnssMessageParity.frame(encoded(1077, 1, 2, 1)), other = GnssMessageParity.frame(encoded(1097, 1, 2, 1));
@@ -2909,7 +2909,7 @@ public final class UpstreamFindings {
             monitor.addObserver(1077, (mount, message) -> { if (n[0]++ == 0 && !before) monitor.addObserver(1097, (m, x) -> n[1]++); });
             if (before) monitor.addObserver(1097, (m, x) -> n[1]++);
             monitor.run();
-            System.out.println("NEW-2 stream of two messages 1077 and two messages 1097, observer for the latter added " + (before ? "before the start" : "at the first message") + ": it hears " + n[1] + " messages; that for 1077 hears " + n[0]);
+            System.out.println("F469 stream of two messages 1077 and two messages 1097, observer for the latter added " + (before ? "before the start" : "at the first message") + ": it hears " + n[1] + " messages; that for 1077 hears " + n[0]);
         }
     }
 
@@ -2920,7 +2920,7 @@ public final class UpstreamFindings {
         List<String> lines = java.nio.file.Files.readAllLines(file.toPath());
         int at = 0;
         while (!lines.get(at).endsWith("CNV3")) at++;
-        System.out.println("NEW-4 seventh line of the orbit in a message CNV3: \"" + lines.get(at + 8).strip() + "\"; read: getIODC() = " + cnv3.getIODC() + ", getTgdB2bI() = " + cnv3.getTgdB2bI());
+        System.out.println("F471 seventh line of the orbit in a message CNV3: \"" + lines.get(at + 8).strip() + "\"; read: getIODC() = " + cnv3.getIODC() + ", getTgdB2bI() = " + cnv3.getTgdB2bI());
         // a message whose clock has another reference date than its orbit
         var t = DataContext.getDefault().getTimeScales();
         var system = org.orekit.gnss.SatelliteSystem.GPS;
@@ -2931,7 +2931,7 @@ public final class UpstreamFindings {
         var message = new org.orekit.propagation.analytical.gnss.data.GPSAlmanac(t, 1, toe, orbit, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1e-4, 1e-11, 0, 0, toc, "", 1, 0, 0, 0);
         var state = new SpacecraftState(orbit);
         var field = org.hipparchus.util.Binary64Field.getInstance();
-        System.out.println("NEW-3 clock of a satellite with an offset of 1e-4 s and a rate of 1e-11 at 1 h after the reference date of its orbit, asked for at the latter: ClockCorrectionsProvider "
+        System.out.println("F470 clock of a satellite with an offset of 1e-4 s and a rate of 1e-11 at 1 h after the reference date of its orbit, asked for at the latter: ClockCorrectionsProvider "
             + new org.orekit.propagation.analytical.gnss.ClockCorrectionsProvider(message, message.getCycleDuration()).getAdditionalData(state)[0] + " s, FieldClockCorrectionsProvider "
             + new org.orekit.propagation.analytical.gnss.FieldClockCorrectionsProvider<>(message.toField(field), message.getCycleDuration()).getAdditionalData(new FieldSpacecraftState<>(field, state))[0].getReal() + " s");
     }
@@ -2957,7 +2957,7 @@ public final class UpstreamFindings {
                 var found = estimator.estimate()[0].getInitialState();
                 what = String.format("%.6f m from the known one, %.6f m from the true one", found.getPosition().distance(known.getPosition()), found.getPosition().distance(truth.getPosition()));
             } catch (RuntimeException e) { what = e.getMessage(); }
-            System.out.printf("NEW-13 an orbit known to %.0e m that is 100 m off, then 20 perfect positions with 1 m: found %s after %d iterations%n", sigma, what, estimator.getIterationsCount());
+            System.out.printf("F480 an orbit known to %.0e m that is 100 m off, then 20 perfect positions with 1 m: found %s after %d iterations%n", sigma, what, estimator.getIterationsCount());
         }
     }
 
@@ -2977,7 +2977,7 @@ public final class UpstreamFindings {
                 for (int i = 0; i < 20; i++) estimator.addMeasurement(new org.orekit.estimation.measurements.PositionMeasurement(truth.getDate().shiftedBy(300 * i), (lyddane ? model.propagate(truth.getDate().shiftedBy(300 * i)) : new SpacecraftState(truth.shiftedBy(300 * i))).getPosition(), 1, 1, new org.orekit.estimation.measurements.ObservableSatellite(0)));
                 String what;
                 try { what = String.format("%.1e m from the true one after %d iterations", estimator.estimate()[0].getInitialState().getPosition().distance(truth.getPosition()), estimator.getIterationsCount()); } catch (RuntimeException e) { what = e.getMessage(); }
-                System.out.printf("NEW-14 %s from 20 perfect positions with %s elements, first guess %.0f m off, %s: %s%n", lyddane ? "Brouwer-Lyddane" : "two-body motion", factory.getOrbitParamsType(), guess.getPosition().distance(truth.getPosition()), optimizer.getClass().getSimpleName(), what);
+                System.out.printf("F481 %s from 20 perfect positions with %s elements, first guess %.0f m off, %s: %s%n", lyddane ? "Brouwer-Lyddane" : "two-body motion", factory.getOrbitParamsType(), guess.getPosition().distance(truth.getPosition()), optimizer.getClass().getSimpleName(), what);
             }
     }
 
@@ -3002,9 +3002,9 @@ public final class UpstreamFindings {
         }
         try {
             var found = estimator.estimate();
-            for (int k = 0; k < 2; k++) System.out.printf("NEW-15 satellite %d with B* = %.4e, which nobody looks for, has B* = %.4e after a fit for both; rms of the fit to exact positions %.1f m%n", k, truth[k].getTLE().getBStar(),
+            for (int k = 0; k < 2; k++) System.out.printf("F482 satellite %d with B* = %.4e, which nobody looks for, has B* = %.4e after a fit for both; rms of the fit to exact positions %.1f m%n", k, truth[k].getTLE().getBStar(),
                 ((org.orekit.propagation.analytical.tle.TLEPropagator) found[k]).getTLE().getBStar(), estimator.getOptimum().getRMS());
-        } catch (RuntimeException e) { System.out.println("NEW-15 " + e.getMessage()); }
+        } catch (RuntimeException e) { System.out.println("F482 " + e.getMessage()); }
     }
 
     static void calendars() {
@@ -3012,35 +3012,35 @@ public final class UpstreamFindings {
         for (long ms : new long[] {-86400000L, -1L}) {
             String date;
             try { date = new AbsoluteDate(new java.util.Date(ms), utc).toString(); } catch (org.orekit.errors.OrekitIllegalArgumentException e) { date = e.getMessage(); }
-            System.out.println("NEW-5 new AbsoluteDate(new Date(" + ms + "), utc): " + date);
+            System.out.println("F472 new AbsoluteDate(new Date(" + ms + "), utc): " + date);
         }
         var noon = new DateTimeComponents(2024, 5, 10, 0, 0, 0.0);
-        System.out.println("NEW-6 one day before " + noon + ": with -86400.0 s " + new DateTimeComponents(noon, -86400.0) + ", with -1 TimeUnit.DAYS " + new DateTimeComponents(noon, -1, java.util.concurrent.TimeUnit.DAYS));
+        System.out.println("F473 one day before " + noon + ": with -86400.0 s " + new DateTimeComponents(noon, -86400.0) + ", with -1 TimeUnit.DAYS " + new DateTimeComponents(noon, -1, java.util.concurrent.TimeUnit.DAYS));
         var made = new org.orekit.files.general.OrekitEphemerisFile();
         var itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
         var states = java.util.stream.IntStream.range(0, 3).mapToObj(i -> new SpacecraftState(new AbsolutePVCoordinates(itrf, new TimeStampedPVCoordinates(AbsoluteDate.J2000_EPOCH.shiftedBy(60 * i), new Vector3D(7e6 - i, 0, 0), Vector3D.PLUS_J)))).toList();
         String propagator;
         try { propagator = "a propagator"; made.addSatellite("one").addNewSegment(states).getPropagator(); } catch (RuntimeException e) { propagator = e.getMessage(); }
-        System.out.println("NEW-7 OrekitEphemerisSegment.getPropagator() for states in " + itrf + ": " + propagator);
+        System.out.println("F474 OrekitEphemerisSegment.getPropagator() for states in " + itrf + ": " + propagator);
         var file = new org.orekit.files.rinex.observation.RinexObservation();
         file.getHeader().setTFirstObs(AbsoluteDate.J2000_EPOCH);
         file.getHeader().setTLastObs(AbsoluteDate.J2000_EPOCH.shiftedBy(60));
         file.addObservationDataSet(new org.orekit.files.rinex.observation.ObservationDataSet(new org.orekit.gnss.SatInSystem(org.orekit.gnss.SatelliteSystem.GPS, 1), AbsoluteDate.J2000_EPOCH, 0, 0, List.of()));
         int bundles = 0, sets = 0;
         for (var bundle : file.bundleByDates()) { sets += bundle.size(); if (++bundles == 1000) break; }
-        System.out.println("NEW-8 bundles of a file with one set of observations and without INTERVAL: at least " + bundles + ", with " + sets + " sets");
+        System.out.println("F475 bundles of a file with one set of observations and without INTERVAL: at least " + bundles + ", with " + sets + " sets");
         var before = new AbsoluteDate(1582, 10, 4, 12, 0, 0.0, utc);
         var after = new AbsoluteDate(1582, 10, 15, 12, 0, 0.0, utc);
-        System.out.println("NEW-9 toInstant of " + before + ": " + before.toInstant() + ", and of the day after: " + after.toInstant() + "; toDate: " + (after.toDate(utc).getTime() - before.toDate(utc).getTime()) / 86400000.0 + " days between them");
+        System.out.println("F476 toInstant of " + before + ": " + before.toInstant() + ", and of the day after: " + after.toInstant() + "; toDate: " + (after.toDate(utc).getTime() - before.toDate(utc).getTime()) / 86400000.0 + " days between them");
         var never = new DateTimeComponents(2024, 5, 10, 0, 0, Double.NaN);
-        System.out.println("NEW-12 TimeOffset.parse(\"1e4294967297\"): " + TimeOffset.parse("1e4294967297"));
-        System.out.println("NEW-10 " + never + " with three decimals: " + never.toStringWithoutUtcOffset(60, 3));
+        System.out.println("F479 TimeOffset.parse(\"1e4294967297\"): " + TimeOffset.parse("1e4294967297"));
+        System.out.println("F477 " + never + " with three decimals: " + never.toStringWithoutUtcOffset(60, 3));
         try {
             String whole = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds/ndm/NDM-ocm-apm.xml"));
             String alone = "<?xml version=\"1.0\"?>" + whole.substring(whole.indexOf("<ocm"), whole.indexOf("</ocm>") + 6);
             var twice = parsers().withFilter(t -> t.getName().equals("COMMENT") ? List.of(t, t) : List.of(t));
             var within = (org.orekit.files.ccsds.ndm.odm.ocm.Ocm) twice.buildNdmParser().parseMessage(text(whole)).getConstituents().getFirst();
-            System.out.println("NEW-11 comments of a trajectory with one, if a filter gives each of them twice: " + twice.buildOcmParser().parse(text(alone)).getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size()
+            System.out.println("F478 comments of a trajectory with one, if a filter gives each of them twice: " + twice.buildOcmParser().parse(text(alone)).getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size()
                 + " in an OCM alone, " + within.getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size() + " in an NDM");
         } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
     }

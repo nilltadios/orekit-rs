@@ -216,7 +216,7 @@ public final class BuiltEstimationParity {
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { return failed(e); }
     }
 
-    /** Now and then the threads for several satellites disturb each other (NEW-16 in docs/UPSTREAM-FINDINGS.md); then once more. */
+    /** Now and then the threads for several satellites disturb each other (F483 in docs/UPSTREAM-FINDINGS.md); then once more. */
     static <T> T undisturbed(java.util.function.Supplier<T> fit) {
         for (int i = 0; ; i++) try { return fit.get(); } catch (ConcurrentModificationException e) { if (i == 4) throw e; }
     }
