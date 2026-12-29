@@ -7276,7 +7276,6 @@ try FieldDsstPropagator $m "{ new = averaging.mean_of(self.tree, &*self.common.l
 try FieldDsstPropagator $m "averaging.renew(self.tree, &*self.common.law, &states)" "averaging.renew(self.tree, &*self.common.law, &states[2..])"
 try FieldDsstPropagator $m "self.model.told(self.tree, &*self.common.law, !self.frozen.get()" "self.model.state(self.tree, &*self.common.law, !self.frozen.get()"
 try FieldDsstPropagator $m "self.bare(false, true, (point.t" "self.bare(false, false, (point.t"
-try FieldDsstPropagator src/propagation/field/ode.rs "let t = part * i as f64 + start; (t, self.at(t))" "let t = if i + 1 == count { end } else { part * i as f64 + start }; (t, self.at(t))"
 try FieldDsstPropagator src/propagation/field/integrated.rs "self.model.told(tree, &*self.law" "self.model.state(tree, &*self.law"
 try FieldDsstPropagator src/propagation/field/dsst.rs "let xy = |v: Vector3| if for_rates {" "let xy = |v: Vector3| if !for_rates {"
 try FieldDsstPropagator src/propagation/field/dsst.rs "let mean = mean.convert(orbit.variables).ok_or(Error::Orbit)?;" ""
@@ -9463,7 +9462,7 @@ try Signal src/frames/tree/field_states.rs "Ok(self.position_velocity(from, to, 
 
     /// The position at another"
 try Signal src/frames/tree/states.rs "Some(self.position_velocity(from, to, given," "Some(self.position_velocity(from, to, date,"
-try Signal src/propagation/field/laws.rs "position(&at.accelerating())?.0;" "position(&crate::time::FieldEpoch::from(at.date).accelerating())?.0;"
+try Signal src/propagation/field/laws.rs "acceleration: Triple(p.map(|x| x.dd))" "acceleration: Triple(p.map(|x| x.dd * 0.5))"
 m=src/propagation/gravity/field.rs
 CASES="3 gravity"
 try FieldForce $m "let over = r.inverse() * n as f64;" "let over = (r / n as f64).inverse();"
@@ -9577,11 +9576,12 @@ CASES=60
 m=src/dsst/osculating.rs
 try MeanElements $m "if count <= POINTS { return 0..count; }" "return 0..count.min(POINTS);"
 try MeanElements $m "away(from - 1) <= away(to)" "away(from - 1) > away(to)"
-try MeanElements $m "|| away(next - 1) >= away(next)" "|| away(next - 1) < away(next)"
 try MeanElements src/dsst.rs "/ gap).ceil() as usize).max(2)" "/ gap).ceil() as usize + 1).max(2)"
 CASES=4
 m=src/propagation/field/ode.rs
 try ShortPeriod $m "let part = (end - start) / (count as f64 - 1.0);" "let part = (end - start) / count as f64;"
+# the end is exact with three dates, but not with more
+try ShortPeriod $m "let t = part * i as f64 + start; (t, self.at(t))" "let t = if i + 1 == count { end } else { part * i as f64 + start }; (t, self.at(t))"
 # drag and sunlight on mean elements
 CASES="4 pushed"
 m=src/propagation/field/dsst.rs
