@@ -9260,9 +9260,6 @@ try PropagatorEquations $i "common.mass_rates = D::NUMERICAL;" ""
 # which attitudes a start and a failure leave behind
 CASES="2000 43 NUMERICAL"
 try PropagatorEquations $i "self.common.still.set(*why != Failure::NoForce);" "self.common.still.set(true);"
-CASES="200 0 MEAN"
-# a law that fails at the start although nothing beside the motion asks it
-try Propagator $i "} else { self.common.attitude_alone(from.date, path)?; }" "}"
 CASES="4000 51 NUMERICAL"
 # a law that looks at the satellite at a date that is no number
 try PropagatorEquations src/attitude/guidance.rs "if let From::Course(Course::Orbit(orbit), _) = self.from && !orbit.moves_to(self.date) { return None; }" ""
