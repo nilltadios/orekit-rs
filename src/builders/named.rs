@@ -143,6 +143,7 @@ impl<'a> Dynamics<'a> for Own<'a> {
 
     fn accepts(&self, state: &State) -> Result<(), Failure> { state.orbit().map(|_| ()).ok_or(Failure::Path) }
     fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Failure> { Numerical::harvester_of(self.variables, wanted) }
+    fn variables(&self) -> Option<Variables> { Some(self.variables) }
     fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Failure> { Numerical::first_matrix_of(self.variables, from, first) }
     fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Failure> { Numerical::first_column_of(self.variables, from, first) }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Failure> { leg.by(&self.forces.forces(), self.variables, &self.steps) }

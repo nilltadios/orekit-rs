@@ -6496,6 +6496,44 @@ public final class UpstreamFindings {
         System.out.printf("F465 spin at the same start, as init of an AdditionalDerivativesProvider sees it: %.3g rad/s in a propagation that ends with an exception of the attitude law (%b), %.3g rad/s in the next one%n", spins.get(0), failed, spins.get(1));
     }
 
+    /** Several propagators with the same handler: what they show of the attitude, and of an orbit whose states are osculating. */
+    private static void propagatorsTogether() {
+        Frame gcrf = FramesFactory.getGCRF();
+        AbsoluteDate start = AbsoluteDate.J2000_EPOCH;
+        var orbit = new EquinoctialOrbit(new KeplerianOrbit(7.2e6, 0.01, 1.2, 0.3, 0.4, 0.5, PositionAngleType.MEAN, gcrf, start, Constants.EIGEN5C_EARTH_MU));
+        java.util.function.Supplier<Propagator> numerical = () -> {
+            var p = new org.orekit.propagation.numerical.NumericalPropagator(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator(10));
+            p.setInitialState(new SpacecraftState(orbit));
+            p.setAttitudeProvider(new org.orekit.attitudes.LofOffset(gcrf, LOFType.LVLH_CCSDS));
+            return p;
+        };
+        long[] seen = new long[2];
+        new org.orekit.propagation.PropagatorsParallelizer(List.of(numerical.get(), numerical.get()), steps -> {
+            for (var step : steps) for (int k = 0; k <= 50; k++) {
+                seen[0]++;
+                if (step.getInterpolatedState(step.getPreviousState().getDate().shiftedBy(0.2 * k)).getAttitude().getSpin().getNorm() == 0) seen[1]++;
+            }
+        }).propagate(start, start.shiftedBy(20000));
+        System.out.printf("NEW-2  two satellites along local axes in PropagatorsParallelizer: %s of %d states in their steps do not turn (another number in each run)%n", seen[1] > 0 ? "some" : "none", seen[0]);
+        java.util.function.Supplier<Propagator> mean = () -> {
+            var p = new org.orekit.propagation.semianalytical.dsst.DSSTPropagator(new org.hipparchus.ode.nonstiff.ClassicalRungeKuttaIntegrator(3600), PropagationType.OSCULATING);
+            p.addForceModel(new org.orekit.propagation.semianalytical.dsst.forces.DSSTZonal(org.orekit.forces.gravity.potential.GravityFieldFactory.getUnnormalizedProvider(2, 0)));
+            p.setInitialState(new SpacecraftState(orbit), PropagationType.MEAN);
+            return p;
+        };
+        double[] a = new double[2];
+        new org.orekit.propagation.PropagatorsParallelizer(List.of(mean.get(), mean.get()), steps -> {
+            var end = steps.getFirst().getCurrentState();
+            a[0] = steps.getFirst().getInterpolatedState(end.getDate()).getOrbit().getA(); a[1] = end.getOrbit().getA();
+        }).propagate(start, start.shiftedBy(7200));
+        System.out.printf("NEW-3  semi-major axis of mean elements shown as osculating ones at the end of a common step: %.3f m by getInterpolatedState, %.3f m by getCurrentState%n", a[0], a[1]);
+        Thread waits = new Thread(() -> new org.orekit.propagation.PropagatorsParallelizer(List.of(numerical.get(), numerical.get()), steps -> { }).propagate(start, start));
+        waits.setDaemon(true);
+        waits.start();
+        try { waits.join(3000); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+        System.out.println("NEW-4  PropagatorsParallelizer from a date to the same one: " + (waits.isAlive() ? "still waits after 3 s" : "ends") + "; one propagator alone: " + (numerical.get().propagate(start, start) == null ? "nothing" : "gives its state"));
+    }
+
     /** The date at which a signal is received, by the guess that the search for it starts with. */
     private static void receptionOfSignal() {
         Frame gcrf = FramesFactory.getGCRF();
@@ -6658,6 +6696,7 @@ public final class UpstreamFindings {
         forgottenMassRate();
         derivativesAfterEvent();
         receptionOfSignal();
+        propagatorsTogether();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

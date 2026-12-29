@@ -344,7 +344,7 @@ impl<'a> Terms<'a> {
         if let (true, Some(all)) = (self.kept, self.some.as_ref().map(|s| &s.0).or(self.all.as_ref())) { return all.add_to(date, mean); }
         let terms = match &self.older {
             Some((end, older)) if if self.forward { date < *end } else { date >= *end } => older,
-            _ if if self.forward { !self.turned || date >= self.from } else { date < self.from } => &self.now,
+            _ if self.forward == (date >= self.from) => &self.now,
             _ => &self.before,
         };
         terms.add_to(date, &Orbit::mean(mean), mean[6])

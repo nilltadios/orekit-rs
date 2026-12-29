@@ -9454,5 +9454,18 @@ try Signal $m "Some(guesses.map_or(date, |g| g[1]))" "Some(guesses.map_or(receiv
 try Signal $m "guesses.map(|g| g[0]))?])" "guesses.map(|g| g[1]))?])"
 try Signal $m "(received.position - emitter(&received.date)?).norm() * -PER_METRE" "-(received.position - emitter(&received.date)?).norm() * PER_METRE * 0.5"
 try Signal $m "mover(&guess.shifted_by(shift(delay)))?.distance(there)" "there.distance(mover(&guess.shifted_by(shift(delay)))?)"
+m=src/propagator/together.rs
+CASES=100
+try Together $m "sign * tracks[first].end.since(tracks[i].end) > 0.0" "sign * tracks[first].end.since(tracks[i].end) >= 0.0"
+try Together $m "let end = step.of_numbers(inside.date, &numbers, &rates)?;" "let end = inside.clone();"
+try Together $m "if i != first && !track.ended { track.next()?; }" ""
+try Together $m "self.last = starts.to_vec();" "self.last = starts.iter().map(|s| State { mass: s.mass + 1.0, ..s.clone() }).collect();"
+try Together $m "fn interpolated(&self) -> [bool; 2] { [self.integrated; 2] }" ""
+try Together src/propagator/integrated.rs "slope[5] = orbit.angle(kind)?.1;" ""
+try Together src/propagator/integrated.rs "for e in &integrated { slope.extend(state.rates.get(e.name())?); }" ""
+try Together src/propagator/mean.rs "fn variables(&self) -> Option<Variables> { Some(ELEMENTS) }" "fn variables(&self) -> Option<Variables> { Some(Variables::Cartesian) }"
+try Together src/dsst/osculating.rs "_ if self.forward == (date >= self.from) => &self.now," "_ if !self.forward || date >= self.from || true => &self.now,"
+CASES="200 9"
+one 172 Together $m "step.of_numbers(inside.date," "step.of_numbers(date,"
 unset CASES
 exit $missed

@@ -44,8 +44,8 @@ estimation/measurements/generation: Generator=.9 AbstractScheduler=.8 Continuous
 time: FixedStepSelector BurstSelector
 signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer AdjustableReceiverSignalTimer DifferencesOfSignalArrival SignalEmissionCondition SignalReceptionCondition SignalTravelTimeModel=.9 TwoLeggedSignalTimer
   FieldAbstractSignalTravelTime FieldAdjustableEmitterSignalTimer FieldAdjustableReceiverSignalTimer FieldSignalEmissionCondition=.7 FieldSignalReceptionCondition=.7
-propagation: PropagatorsParallelizer=.4 AbstractPropagator=.8 AdditionalDataProvider AbstractStateModifier SpacecraftState=.7
-propagation/sampling: StepHandlerMultiplexer OrekitStepNormalizer PropagationStepRecorder
+propagation: PropagatorsParallelizer=.9 AbstractPropagator=.8 AdditionalDataProvider AbstractStateModifier SpacecraftState=.7
+propagation/sampling: MultisatStepNormalizer=.9 MultiSatStepHandler MultiSatFixedStepHandler StepHandlerMultiplexer OrekitStepNormalizer PropagationStepRecorder
 estimation/leastsquares: BatchLSEstimator=.6 AbstractBatchLSModel=.8 BatchLSModel=.8 DSSTBatchLSModel=.9 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.8 RangeRateModifierUtil=.8
   AberrationModifier=.7 MeasurementNoise ParallacticRefractionModifier AbstractRelativisticClockModifier AbstractRelativisticClockOnBoardRangeRateModifier AbstractRelativisticJ2ClockModifier AbstractShapiroBaseModifier AbstractShapiroPhaseModifier
@@ -82,7 +82,6 @@ orbits: AbstractOrbitalStateFactory AbstractOrbitFactory CartesianOrbitFactory K
 propagation: CartesianToleranceProvider=.6 ToleranceProvider=.6
 propagation/numerical: GLONASSNumericalPropagatorBuilder
 propagation/analytical/gnss: SBASPropagatorBuilder GLONASSAnalyticalPropagatorBuilder
-signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer=.8 TwoLeggedSignalTimer=.5
 forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.7 AbstractImpulseManeuver=.7 ImpulseProvider=.9 FieldImpulseProvider=.9 FieldImpulseManeuver=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.8
 forces/maneuvers/jacobians: TriggerDate MassDepletionDelay MedianDate Duration
 forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.8 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.6 SphericalConstantThrustPropulsionModel=.6

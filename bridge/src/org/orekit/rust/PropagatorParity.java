@@ -1035,6 +1035,9 @@ public final class PropagatorParity {
 
     public static void main(String[] args) throws Exception { compare(args, Focus.CALLS); }
 
+    /** Another comparison that takes the place of this one but needs the same world. */
+    static java.util.function.Consumer<World> instead;
+
     /** What else to print at the end, before the verdict. */
     static Supplier<String> told;
 
@@ -1076,6 +1079,7 @@ public final class PropagatorParity {
                     anywhere, numbers, planets, GnssParity.glonassContext(ground), pz90);
                 // these tables of Hipparchus break if several threads fill them, see F93
                 for (int v = 0; v <= 40; v++) for (int k = 0; k <= 40; k++) PolynomialsUtils.createJacobiPolynomial(1, v, k);
+                if (instead != null) { instead.accept(w); return; }
                 for (Kind kind : Kind.values()) {
                     if (focus == Focus.EQUATIONS && !kind.integrates()) continue;
                     if (args.length > 2 && Arrays.stream(args[2].split(",")).noneMatch(kind.name()::startsWith)) continue;

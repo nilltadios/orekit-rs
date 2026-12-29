@@ -13,6 +13,9 @@ pub trait Step {
     fn forward(&self) -> bool;
     /// The state at a date in the step.
     fn at(&self, date: Epoch) -> Result<State, Error>;
+    /// The state that these integrated numbers and rates mean at a date, with all that is computed for it. Only steps of propagators that integrate have one.
+    #[doc(hidden)]
+    fn of_numbers(&self, _date: Epoch, _numbers: &[f64], _rates: &[f64]) -> Result<State, Error> { Err(Error::Equations) }
 }
 
 /// Sees every step (`OrekitStepHandler`). An error ends the propagation.

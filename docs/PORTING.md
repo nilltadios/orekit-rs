@@ -634,7 +634,7 @@ What Orekit has, what the port has without the interface, and what stands behind
 | `DSSTHarvester` | `dsst::propagate_with_partials` | the same derivatives, as above |
 | `AbstractAnalyticalMatricesHarvester` (Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, GNSS) | `analytical::partials`, `analytical::flight::matrices`, `tle::partials`, `gnss::partials` | the same functions, as numbers that are computed |
 | matrices from `IntegratedEphemeris`, `Ephemeris`, `AggregateBoundedPropagator` | nothing | read from their states like other numbers; none of them computes any |
-| `Field...`, `PropagatorsParallelizer`, orbit determination | in part | left out |
+| `Field...`, orbit determination | in part | left out |
 
 Numbers beside the motion are one row that follows the seven of the motion in the same steps (`propagation/observed/load.rs`); the motion alone decides about these. The row has one of three sizes, so that the
 integrator stays a loop over a fixed number of values, and without such numbers it is the one of before. A matrix is such a row too. Its rates need the derivatives of the forces at the same point, which the motion
@@ -666,7 +666,9 @@ or right in the centre without an attitude, and laws that fail on a way shorter 
 Beyond a last step without length, a kept way has only the state at its end, and Orekit goes on for ever unless a detector stops it before; the port does the same and refuses the end. Reading matrices of mean elements before the first
 propagation (`Harvester::renew`) decides how many terms count for other bodies, as a propagation does.
 
-Not there yet either: several satellites side by side (`PropagatorsParallelizer`). That needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
+Several satellites side by side (`PropagatorsParallelizer`) are `propagate_together` in `src/propagator/together.rs`: each propagates in its own thread, which waits in the handler of its step and answers questions about it. Orekit's do not
+wait, so that its results change from run to run (NEW-2). `TogetherParity` therefore holds Orekit's threads back in the same way. Where Orekit shortens a step it turns the states at its ends into integrated numbers and back, which alters bits: `Propagator::numbering` and
+`Step::of_numbers` do the same. A satellite that an event of another one cuts short is asked for its last state in its next step, before that begins, with the terms of the step before.
 
 ### Clocks and ambiguities as parameters
 

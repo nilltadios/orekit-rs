@@ -1899,6 +1899,17 @@ first orbit. The port copies the truncation, and refuses the orbits for which co
 emission, and `FieldAdjustableReceiverSignalTimer.computeReceptionCondition` does the same. A signal over 20000 km takes 0.066713 s; with a guess 0.1 s after the emission it is received 0.166713 s after it. The delay itself
 is right. Only the date of the emission as the guess gives the right point.
 
+**NEW-2. States of several satellites depend on how fast their threads run.** A propagator in `PropagatorsParallelizer.propagate` hands over a step and goes on with the next one, while the handler asks the interpolator of the
+former step for states. Both use the same `StateMapper`, whose attitude provider `AbstractIntegratedPropagator` exchanges for one without rates each time that it computes derivatives. So some states have an attitude without a rate, others in
+each run. The same holds for models that keep numbers between their calls. The port waits with the next step until nobody has a question about the last one, and so does the comparison with Orekit.
+
+**NEW-3. With several satellites, short-period terms are added twice.** `PropagatorsParallelizer` shortens steps by `restrictStep`, for which `AbstractIntegratedPropagator` turns the two states at the ends into integrated numbers and back.
+For a `DSSTPropagator` with osculating states these numbers are osculating elements, and `mapArrayToState` adds the short-period terms again. In the example the semi-major axis at the end of a step is 7194489.891 m by `getInterpolatedState`
+and 7188977.561 m by `getCurrentState`. The port gives the same.
+
+**NEW-4. Several satellites never come to the date where they are.** `PropagatorsParallelizer.propagate` waits for the first step of each propagator. From a date to the same one a numerical propagator has none, and the call does not return. One propagator alone
+gives its state. In the port this is an error.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the

@@ -503,8 +503,14 @@ impl<'a> Orders<'a> {
 
     fn run(&mut self, log: &Log) -> Option<()> {
         if self.c.peek() == Some(-1) { self.c.int(); return self.build(log); }
+        self.followed(log).map(|_| ())
+    }
+
+    /// The propagator after all that is done to it, unless it cannot be made.
+    #[allow(clippy::type_complexity)]
+    fn followed(&mut self, log: &Log) -> Option<Option<Box<dyn Propagator<'a> + 'a>>> {
         let made = if self.c.peek() == Some(15) { self.c.int(); self.built(log)? } else { self.propagator()?.map_err(crate::builders::Error::from) };
-        let mut p = match made { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
+        let mut p = match made { Ok(p) => p, Err(_) => { log.mark(-1); return Some(None) } };
         let (mut latest, mut extras) = (None, 0);
         let mut harvesters: Vec<Box<dyn Harvester + 'a>> = Vec::new();
         let mut ways: Vec<Box<dyn Bounded<'a> + 'a>> = Vec::new();
@@ -619,7 +625,7 @@ impl<'a> Orders<'a> {
                 _ => return None,
             }
         }
-        Some(())
+        Some(Some(p))
     }
 }
 
@@ -638,6 +644,75 @@ pub unsafe extern "C" fn orekit_rs_propagator(ctx: &Context, tree: &Growing, eph
     let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
     let mut orders = Orders { ctx, c, world, frames: &tree.frames, ellipsoid, numerics: &numerics, method: None };
     if orders.run(&log).is_none() { return -1; }
+    let log = log.0.lock().unwrap();
+    let n = log.len().min(room);
+    unsafe { std::ptr::copy_nonoverlapping(log.as_ptr(), out, n); }
+    log.len() as i64
+}
+
+/// Looks at several satellites at once.
+struct Onlooker { log: Log, parts: Vec<f64> }
+
+impl GroupHandler for Onlooker {
+    fn begin(&mut self, starts: &[State], target: Epoch) -> Result<(), Error> { self.log.mark(2000); for s in starts { self.log.seen(s)?; } self.log.date(target); Ok(()) }
+    fn step(&mut self, steps: &[&dyn Step]) -> Result<(), Error> {
+        self.log.mark(3000);
+        for step in steps {
+            self.log.put([step.forward(), step.interpolated()[0], step.interpolated()[1]].map(i64::from));
+            let (from, to) = (step.previous()?, step.current()?);
+            for s in [from, to] { self.log.seen(s)?; }
+            // a propagation that is over is only asked for its end
+            if from.date == to.date { continue; }
+            for part in &self.parts { self.log.seen(&step.at(from.date.shifted(part * to.date.since(from.date)))?)?; }
+        }
+        Ok(())
+    }
+    fn finish(&mut self, ends: &[State]) -> Result<(), Error> { self.log.mark(4000); for s in ends { self.log.seen(s)?; } Ok(()) }
+}
+
+impl FixedGroupHandler for Onlooker {
+    fn begin(&mut self, starts: &[State], target: Epoch, seconds: f64) -> Result<(), Error> { self.log.numbers(&[seconds]); GroupHandler::begin(self, starts, target) }
+    fn step(&mut self, states: &[State]) -> Result<(), Error> { self.log.mark(3000); for s in states { self.log.seen(s)?; } Ok(()) }
+    fn finish(&mut self, ends: &[State]) -> Result<(), Error> { GroupHandler::finish(self, ends) }
+}
+
+/// An event ends the propagation.
+struct Stops;
+impl EventHandler for Stops { fn occurred(&mut self, _: &Event) -> Result<Answer, Error> { Ok(Answer::Stop) } }
+
+/// Makes `n` propagators, each from orders as for [`orekit_rs_propagator`], and propagates them side by side from one date to another. `every` is the distance of the states that are looked at (s), or 0 for
+/// whole steps, inside of which `parts` are looked at. Those with another number than the start among `stops` end there. Writes and returns the same; -2 if one of them cannot be made.
+/// # Safety
+/// The arrays must have as many items as said, and `out` room for `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_propagators_together(ctx: &Context, tree: &Growing, ephemeris: Option<&Ephemeris>, ground: i32, n: usize, orders: *const *const i64, lengths: *const usize, dates: &[Epoch; 2], stops: *const Epoch,
+    every: f64, count: usize, parts: *const f64, out: *mut i64, room: usize) -> i64 {
+    let (orders, lengths, stops, parts) = unsafe { (slice::from_raw_parts(orders, n), slice::from_raw_parts(lengths, n), slice::from_raw_parts(stops, n), slice::from_raw_parts(parts, count)) };
+    let Some(&ground) = usize::try_from(ground).ok().and_then(|k| tree.frames.get(k)) else { return -1 };
+    let world = World { tree: &tree.tree, ground, earth: &ctx.earth, ephemeris };
+    let mut readers = Vec::new();
+    let mut ellipsoid = Ellipsoid::WGS84;
+    for (&code, &len) in orders.iter().zip(lengths) {
+        let [radius, flattening, code @ ..] = (unsafe { slice::from_raw_parts(code, len) }) else { return -1 };
+        ellipsoid = Ellipsoid { radius: f64::from_bits(*radius as u64), flattening: f64::from_bits(*flattening as u64) };
+        let mut c = Reader::new(code, ellipsoid).with(ephemeris);
+        let Some(numerics) = (unsafe { Numerics::read(ctx, &mut c) }) else { return -1 };
+        readers.push((c, numerics));
+    }
+    let mut all = Vec::new();
+    for (c, numerics) in &mut readers {
+        let c = std::mem::replace(c, Reader::new(&[], ellipsoid));
+        match (Orders { ctx, c, world, frames: &tree.frames, ellipsoid, numerics, method: None }).followed(&Log::default()) { None => return -1, Some(None) => return -2, Some(Some(p)) => all.push(p) }
+    }
+    let scene = Scene { earth: world.earth, grids: None, ellipsoid, ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
+    let detectors: Vec<[crate::events::Detector; 1]> = stops.iter().map(|&date| [crate::events::Detector::new(crate::events::Measure::Date(date))]).collect();
+    let mut handlers: Vec<Stops> = stops.iter().map(|_| Stops).collect();
+    let members = all.iter_mut().zip(&detectors).zip(&mut handlers).zip(stops).map(|(((p, detectors), handler), stop)|
+        Member { events: if *stop == dates[0] { None } else { Some((&scene, detectors, handler)) }, ..Member::of(&mut **p) }).collect();
+    let log = Log::default();
+    let watcher = Onlooker { log: log.clone(), parts: parts.to_vec() };
+    let ends = if every == 0.0 { propagate_together(members, dates[0], dates[1], &mut { watcher }) } else { propagate_together(members, dates[0], dates[1], &mut EveryTogether::new(every, watcher)) };
+    match ends { Ok(ends) => { log.mark(1); for s in &ends { log.state(s); } } Err(_) => log.mark(-1) }
     let log = log.0.lock().unwrap();
     let n = log.len().min(room);
     unsafe { std::ptr::copy_nonoverlapping(log.as_ptr(), out, n); }
