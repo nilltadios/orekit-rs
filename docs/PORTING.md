@@ -810,7 +810,8 @@ code that other parts share.
 
 ## Indirect control at the start of the frame work
 
-Names below are relative to `control.indirect`. The single shooting search differentiates its own steps. This does not give a general Field interface.
+Names below are relative to `control.indirect`. The single shooting search differentiates its own steps. `control::field` has the equations at one date for any numbers with derivatives, in any frame of a tree, with bodies given by anything that tells where they are; the functions that switch the control are among its results,
+and there is no propagation with them.
 
 | Package | Orekit classes | Rust at the start |
 | --- | --- | --- |
@@ -818,7 +819,7 @@ Names below are relative to `control.indirect`. The single shooting search diffe
 | adjoint | AbstractCartesianAdjointNonCentralBodyTerm, CartesianAdjointSingleBodyTerm, CartesianAdjointThirdBodyTerm, CartesianAdjointInertialTerm | Only third bodies in GCRF. `propagation::Free` already knows absolute attraction and inertial forces without adjoints. |
 | adjoint | CartesianAdjointDerivativesProvider, FieldCartesianAdjointDerivativesProvider | `Dynamics::slope`, Hamiltonian with the state in the force terms (see F155), internal gradients for shooting |
 | adjoint.cost | CartesianCost, AbstractCartesianCost, CartesianFlightDurationCost, CartesianEnergyConsideringMass, UnboundedCartesianEnergyNeglectingMass, UnboundedCartesianEnergy, BoundedCartesianEnergy, CartesianFuelCost, PenalizedCartesianFuelCost, QuadraticPenaltyCartesianFuel, LogarithmicBarrierCartesianFuel, ControlSwitchFunction | `Cost`, `push`, `gain`, `switch`, `running_cost` |
-| adjoint.cost | FieldCartesianCost, FieldAbstractCartesianCost, FieldCartesianFlightDurationCost, FieldCartesianEnergyConsideringMass, FieldUnboundedCartesianEnergyNeglectingMass, FieldUnboundedCartesianEnergy, FieldBoundedCartesianEnergy, FieldCartesianFuelCost, FieldPenalizedCartesianFuelCost, FieldQuadraticPenaltyCartesianFuel, FieldLogarithmicBarrierCartesianFuel | Internal gradients only |
+| adjoint.cost | FieldCartesianCost, FieldAbstractCartesianCost, FieldCartesianFlightDurationCost, FieldCartesianEnergyConsideringMass, FieldUnboundedCartesianEnergyNeglectingMass, FieldUnboundedCartesianEnergy, FieldBoundedCartesianEnergy, FieldCartesianFuelCost, FieldPenalizedCartesianFuelCost, FieldQuadraticPenaltyCartesianFuel, FieldLogarithmicBarrierCartesianFuel | `control::field::Engine`; before that, internal gradients only |
 | shooting | AbstractIndirectShooting, AbstractFixedInitialCartesianSingleShooting, AbstractFixedBoundaryCartesianSingleShooting, NewtonFixedBoundaryCartesianSingleShooting, ShootingBoundaryOutput | `control::Shooting`, `Shot`, fixed times and Cartesian orbits |
 | shooting.boundary | CartesianBoundaryConditionChecker, NormBasedCartesianConditionChecker, FixedTimeBoundaryOrbits, FixedTimeCartesianBoundaryStates | Norms of position and velocity defects, mass adjoint tolerance, no absolute states |
 | shooting.propagation | AdjointDynamicsProvider, CartesianAdjointDynamicsProvider, CartesianAdjointDynamicsProviderFactory, ShootingIntegrationSettings, ShootingIntegrationSettingsFactory, ShootingPropagationSettings | `Dynamics`, `Steps`, Dormand-Prince 8(5,3) only |

@@ -7,7 +7,7 @@ use super::{dsst, forces, partials, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
 use crate::estimation::initial::{field_herrick_gibbs, gauss, gibbs, gooding, herrick_gibbs, lambert, laplace, RangeGuess};
-use crate::estimation::{fit, fit_mean, Errors, Filter, Fit, Guess, Limits, Matrices, Measurement as Measured, MeanModel, MeanOrbits, Method, Model, Noise, Observation, Outlier, Quantity, Sought, Spread, Unfit};
+use crate::estimation::{fit, fit_mean, Errors, Filter, Fit, Guess, Known, Limits, Matrices, Measurement as Measured, MeanModel, MeanOrbits, Method, Model, Noise, Observation, Outlier, Quantity, Sought, Spread, Threshold, Unfit};
 use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
 use crate::math::Vector3;
@@ -171,26 +171,50 @@ fn write(out: &mut [f64], numbers: impl IntoIterator<Item = f64>) {
     out.fill_with(|| numbers.next().unwrap_or(f64::NAN));
 }
 
+/// How to look for the best orbits: `method` 0 is Gauss-Newton, with what is `known` unless that is null, and 1 Levenberg-Marquardt; the threshold is one for the scaled unknowns, or with `rms` for the root mean square.
+/// If `learned` is not null, it gets a new [`Known`] with what is known afterwards.
+#[repr(C)]
+pub struct Search<'a> { method: i32, rms: i32, threshold: f64, iterations: i32, evaluations: i32, known: Option<&'a Known>, learned: *mut *mut Known }
+
+impl Search<'_> {
+    fn read(&self) -> (Method<'_>, Limits) {
+        (match self.known { _ if self.method != 0 => Method::LevenbergMarquardt, Some(known) => Method::Sequential(known), None => Method::GaussNewton },
+            Limits { threshold: if self.rms != 0 { Threshold::Rms(self.threshold) } else { Threshold::Unknowns(self.threshold) }, iterations: self.iterations.max(0) as usize, evaluations: self.evaluations.max(0) as usize })
+    }
+}
+
+/// See [`Known::from_covariance`]; null if there is nothing.
+/// # Safety
+/// `covariance` must point to n^2 numbers. The result must be given to [`orekit_rs_known_free`] once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_known_from_covariance(n: usize, covariance: *const f64, symmetry: f64, least: f64) -> *mut Known {
+    let rows: Vec<Vec<f64>> = unsafe { slice::from_raw_parts(covariance, n * n) }.chunks(n).map(<[f64]>::to_vec).collect();
+    Known::from_covariance(&rows, symmetry, least).map_or(std::ptr::null_mut(), |k| Box::into_raw(Box::new(k)))
+}
+
+/// # Safety
+/// `known` must come from here, and must not be used any more.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_known_free(known: *mut Known) { drop(unsafe { Box::from_raw(known) }); }
+
 /// The orbits that fit measurements best: replaces the states of the jobs of `count` satellites, whose ends and tolerances are not used. With k coordinates to be found, p parameters of forces with different names, in the order in
 /// which they first appear, and numbers of the observations, `summary` gets the root mean square of the residuals, these p numbers, and the covariance by rows, which is
 /// not a number if the measurements do not determine everything; `estimates` gets six estimated values and six residuals for each observation.
-/// The residuals of outliers are not numbers. `method` is 0 for Gauss-Newton and 1 for Levenberg-Marquardt.
+/// The residuals of outliers are not numbers. For `way` see [`Search`].
 /// Returns the number of iterations or an error, see `code_with_derivatives`.
 /// # Safety
 /// The pointers must point to as many items as are counted, `estimates` to one for each observation, and `summary` to
 /// 1 + p + (k + p)^2 numbers.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, count: usize, satellites: *const Satellite, given: &Observations, method: i32, threshold: f64, iterations: i32, evaluations: i32,
-    estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
-    let method = if method == 0 { Method::GaussNewton } else { Method::LevenbergMarquardt };
-    let limits = Limits { threshold, iterations: iterations.max(0) as usize, evaluations: evaluations.max(0) as usize };
+pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, count: usize, satellites: *const Satellite, given: &Observations, way: &Search, estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+    let (method, limits) = way.read();
     let satellites = unsafe { slice::from_raw_parts(satellites, count) };
     let mut states = Vec::new();
     let result = unsafe { with_models(ctx, satellites, given, true, |sought, measurements| {
         let f = match fit(sought, measurements, method, limits) { Ok(f) => f, Err(e) => return code_with_derivatives(e) };
         states.clone_from(&f.states);
-        report(f, sought.iter().flat_map(|s| s.found).filter(|f| *f).count(), estimates, summary)
+        report(f, sought.iter().flat_map(|s| s.found).filter(|f| *f).count(), estimates, summary, way.learned)
     }) };
     for (s, state) in satellites.iter().zip(states) { unsafe { (*s.job).state = state; } }
     result
@@ -198,8 +222,9 @@ pub unsafe extern "C" fn orekit_rs_fit(ctx: &Context, count: usize, satellites: 
 
 /// # Safety
 /// As for `orekit_rs_fit`; the covariance is about so many `coordinates` and the parameters.
-unsafe fn report(f: Fit, coordinates: usize, estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
+unsafe fn report(f: Fit, coordinates: usize, estimates: *mut [f64; 12], summary: *mut f64, learned: *mut *mut Known) -> i32 {
     unsafe {
+        if !learned.is_null() { *learned = Box::into_raw(Box::new(f.known)); }
         for (i, (a, b)) in f.estimates.into_iter().zip(f.residuals).enumerate() { write(&mut *estimates.add(i), a.into_iter().chain(b)); }
         let k = f.parameters.len();
         let all = coordinates + k;
@@ -228,10 +253,9 @@ fn size_of_matrices(unknowns: usize, numbers: usize) -> usize { unknowns * unkno
 /// As for `orekit_rs_fit`; the settings must be valid.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Settings, job: &mut dsst::Job, wanted: &Wanted, given: &Observations, method: i32, threshold: f64, iterations: i32, evaluations: i32,
+pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Settings, job: &mut dsst::Job, wanted: &Wanted, given: &Observations, way: &Search,
     estimates: *mut [f64; 12], summary: *mut f64) -> i32 {
-    let method = if method == 0 { Method::GaussNewton } else { Method::LevenbergMarquardt };
-    let limits = Limits { threshold, iterations: iterations.max(0) as usize, evaluations: evaluations.max(0) as usize };
+    let (method, limits) = way.read();
     let others = unsafe { wanted.guesses() };
     let (Some(parameters), Some(parts)) = (unsafe { partials::read(wanted.known, wanted.parameters) }, unsafe { given.effects.parts() }) else { return -5 };
     let Some(around) = (unsafe { given.effects.all(&parts) }) else { return -5 };
@@ -246,7 +270,7 @@ pub unsafe extern "C" fn orekit_rs_fit_mean_orbit(ctx: &Context, set: &dsst::Set
     });
     let Some(found) = found else { return -5 };
     match found {
-        Ok(f) => { job.state = f.states[0]; unsafe { report(f, 6, estimates, summary) } }
+        Ok(f) => { job.state = f.states[0]; unsafe { report(f, 6, estimates, summary, way.learned) } }
         Err(e) => code(e),
     }
 }

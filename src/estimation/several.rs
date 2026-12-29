@@ -251,7 +251,7 @@ mod tests {
         let apart: Vec<Measurement> = pairs.iter().flatten().map(Measurement::One).collect();
         let together: Vec<Measurement> = pairs.iter().map(|p| Measurement::Together(p, None)).collect();
         for all in [&apart, &together] {
-            let found = fit(&sought, all, Method::GaussNewton, Limits { threshold: 1e-3, iterations: 20, evaluations: 20 }).unwrap();
+            let found = fit(&sought, all, Method::GaussNewton, Limits { threshold: crate::estimation::Threshold::Unknowns(1e-3), iterations: 20, evaluations: 20 }).unwrap();
             assert!(near(&found.states, &truth, 0.1), "{:?}", found.states);
             assert_eq!((found.estimates.len(), found.covariance.unwrap().len()), (78, 12));
         }
@@ -263,6 +263,6 @@ mod tests {
         for m in &together { filter.update(m).unwrap(); }
         let last = truth.map(|y| propagate(&forces, Variables::Cartesian, start, &y, start.shifted(7800.0), &steps, &[], |_, _| {}).unwrap().y);
         assert!(near(filter.states(), &last, 1.0), "{:?} {last:?}", filter.states());
-        assert!(matches!(fit(&sought[..1], &apart, Method::GaussNewton, Limits { threshold: 1e-3, iterations: 2, evaluations: 2 }), Err(Unfit::NoMeasurements)));
+        assert!(matches!(fit(&sought[..1], &apart, Method::GaussNewton, Limits { threshold: crate::estimation::Threshold::Unknowns(1e-3), iterations: 2, evaluations: 2 }), Err(Unfit::NoMeasurements)));
     }
 }

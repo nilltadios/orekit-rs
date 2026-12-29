@@ -109,7 +109,7 @@ in the case of F395 nothing is left over from a propagation that failed, and lat
 F442 to F445 are about covariances: the port copies F443 to F445 and is not concerned by F442.
 F462 to F467 are about numbers and matrices that are integrated beside a motion: the port copies F462, F463, F465, F466 and the truncation of F467, whose missing coefficients it refuses, and cannot clear matrices as in F464.
 
-NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files: the port copies all but NEW-7 and NEW-8.
+NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files, NEW-13 about orbit determination: the port copies all but NEW-7 and NEW-8.
 
 ## Affects results
 
@@ -1933,6 +1933,11 @@ its own filter made. With a filter that gives every COMMENT twice, a comment of 
 
 **NEW-12. Exponents above 32 bits can give small numbers.** `TimeOffset.parse` adds up the digits of an exponent in an `int` and takes only a negative sum for an overflow, but up to ten digits can wrap around to a positive one:
 "1e4294967297" is 10 s, not infinite. The port copies this.
+
+**NEW-13. `SequentialBatchLSEstimator` does not go by an orbit that is known.** `SequentialGaussNewtonOptimizer.withAPrioriData` of Hipparchus takes a state and its covariance, but uses only the number of elements of the state. Its equations say
+that each step is zero within the covariance, not that the orbit is the known one. So a known orbit slows the search down and changes nothing else. With an orbit that is 100 m off and known to 1 m, and 20 perfect positions with a standard deviation
+of 1 m, the search needs 26 iterations instead of 4 and ends 1e-6 m from the orbit of the positions; if the orbit is known to 0.1 m, 1,000 iterations are not enough. An earlier fit given by `withEvaluation` works the same way, as its residuals are
+those of its own orbit. The covariance afterwards contains both. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

@@ -13,7 +13,7 @@ mod several;
 mod smoother;
 mod timings;
 mod unscented;
-pub use batch::{fit, Fit, Limits, Method};
+pub use batch::{fit, Fit, Known, Limits, Method, Threshold};
 pub use filter::{Errors, Filter, Filtered, Matrices};
 pub use mean::{MeanFiltered, MeanModel};
 pub use mean_batch::{fit_mean, MeanOrbits};

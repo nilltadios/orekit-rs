@@ -20,8 +20,10 @@ import static java.lang.foreign.ValueLayout.*;
  * The orbits of several satellites can be found together, also by what they measure of each other.
  */
 public final class RustEstimation {
-    private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-    private static final MethodHandle FIT_MEAN = Native.bind("orekit_rs_fit_mean_orbit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
+    private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FIT_MEAN = Native.bind("orekit_rs_fit_mean_orbit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle KNOWN = Native.bind("orekit_rs_known_from_covariance", FunctionDescriptor.of(ADDRESS, JAVA_LONG, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE));
+    private static final MethodHandle FORGET = Native.bind("orekit_rs_known_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
@@ -93,6 +95,42 @@ public final class RustEstimation {
 
     public enum Method { GAUSS_NEWTON, LEVENBERG_MARQUARDT }
 
+    /** What is known about the scaled unknowns before a fit with {@code GAUSS_NEWTON}: the counterpart of the evaluation in a {@code SequentialGaussNewtonOptimizer}. */
+    public static final class Earlier implements AutoCloseable {
+        private final MemorySegment handle;
+
+        private Earlier(MemorySegment handle) { this.handle = handle; }
+
+        /** As {@code withAPrioriData}; null if Orekit refuses the covariance. */
+        public static Earlier of(double[][] covariance, double symmetry, double least) {
+            try (Arena arena = Arena.ofConfined()) {
+                var handle = (MemorySegment) KNOWN.invokeExact((long) covariance.length, arena.allocateFrom(JAVA_DOUBLE, EstimationParity.join(covariance)), symmetry, least);
+                return handle.equals(MemorySegment.NULL) ? null : new Earlier(handle);
+            } catch (Throwable e) { throw new IllegalStateException(e); }
+        }
+
+        @Override public void close() { try { FORGET.invokeExact(handle); } catch (Throwable e) { throw new IllegalStateException(e); } }
+    }
+
+    /**
+     * How to look for the best orbits.
+     * @param rms whether the threshold is that of a {@code RMSConvergenceChecker} instead of {@code setParametersConvergenceThreshold}
+     * @param known or null
+     */
+    public record Search(Method method, boolean rms, double threshold, int iterations, int evaluations, Earlier known) {
+        private MemorySegment write(Arena arena, MemorySegment learned) {
+            MemorySegment s = arena.allocate(40, 8);
+            s.set(JAVA_INT, 0, method.ordinal());
+            s.set(JAVA_INT, 4, rms ? 1 : 0);
+            s.set(JAVA_DOUBLE, 8, threshold);
+            s.set(JAVA_INT, 16, iterations);
+            s.set(JAVA_INT, 20, evaluations);
+            s.set(ADDRESS, 24, known == null ? MemorySegment.NULL : known.handle);
+            s.set(ADDRESS, 32, learned);
+            return s;
+        }
+    }
+
     /**
      * What to look for besides the orbit, and how to integrate.
      * @param parameters of the forces to find too, at most 64; an unscented filter refuses dates and durations of burns ({@link Parameter#timing}); starting from their values there or in the first guess. Orekit takes them in the order of their names
@@ -149,16 +187,27 @@ public final class RustEstimation {
      * @param threshold of {@code setParametersConvergenceThreshold}
      */
     public static Fit fit(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Method method, double threshold, int maxIterations, int maxEvaluations) {
-        Fits f = fit(c, alone(set, guess, model), all, List.of(), method, threshold, maxIterations, maxEvaluations);
+        return fit(c, set, guess, model, all, new Search(method, false, threshold, maxIterations, maxEvaluations, null), null);
+    }
+
+    /** @param learned gets what is known afterwards, unless it is null or there is no orbit */
+    public static Fit fit(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Search way, Earlier[] learned) {
+        Fits f = fit(c, alone(set, guess, model), all, List.of(), way, learned);
         return new Fit(f.iterations, f.states[0], f.parameters, f.estimates, f.rms, f.covariance);
     }
 
     /** The best orbits of several satellites, some of whose measurements count as one. */
     public static Fits fit(RustContext c, List<Satellite> satellites, List<Observation> all, List<Together> together, Method method, double threshold, int maxIterations, int maxEvaluations) {
+        return fit(c, satellites, all, together, new Search(method, false, threshold, maxIterations, maxEvaluations, null), null);
+    }
+
+    private static Fits fit(RustContext c, List<Satellite> satellites, List<Observation> all, List<Together> together, Search way, Earlier[] learned) {
         int n = all.size(), others = others(satellites), p = names(satellites).size() + others - coordinates(satellites), k = p + coordinates(satellites);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + p + k * k), 8), jobs = arena.allocate((long) RustPropagation.JOB * satellites.size(), 8);
-            int iterations = (int) FIT.invokeExact(c.handle, (long) satellites.size(), write(arena, satellites, jobs), observations(arena, all, together), method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
+            MemorySegment known = arena.allocate(ADDRESS);
+            int iterations = (int) FIT.invokeExact(c.handle, (long) satellites.size(), write(arena, satellites, jobs), observations(arena, all, together), way.write(arena, learned == null ? MemorySegment.NULL : known), out, summary);
+            if (learned != null && iterations >= 0) learned[0] = new Earlier(known.get(ADDRESS, 0));
             if (iterations == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
             double[] numbers = summary.toArray(JAVA_DOUBLE);
             double[][] states = IntStream.range(0, satellites.size()).mapToObj(i -> jobs.asSlice((long) RustPropagation.JOB * i + 32, 56).toArray(JAVA_DOUBLE)).toArray(double[][]::new);
@@ -188,7 +237,7 @@ public final class RustEstimation {
             MemorySegment wanted = write(arena, new Model(List.of(), List.of(), others, scale, 0)), out = arena.allocate(96L * n, 8), summary = arena.allocate(8L * (1 + k + (6 + k) * (6 + k)), 8), job = RustMeanElements.writeJobs(arena, List.of(guess));
             wanted.set(JAVA_LONG, 16, parameters.size());
             wanted.set(ADDRESS, 24, RustMeanElements.parameters(arena, parameters));
-            int iterations = (int) FIT_MEAN.invokeExact(c.handle, set.write(arena), job, wanted, observations(arena, all, List.of()), method.ordinal(), threshold, maxIterations, maxEvaluations, out, summary);
+            int iterations = (int) FIT_MEAN.invokeExact(c.handle, set.write(arena), job, wanted, observations(arena, all, List.of()), new Search(method, false, threshold, maxIterations, maxEvaluations, null).write(arena, MemorySegment.NULL), out, summary);
             double[] numbers = summary.toArray(JAVA_DOUBLE);
             return new Fit(iterations, RustMeanElements.state(job), Arrays.copyOfRange(numbers, 1, 1 + k), rows(out, n, 12), numbers[0], Arrays.copyOfRange(numbers, 1 + k, numbers.length));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }

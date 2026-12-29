@@ -113,7 +113,7 @@ mod tests {
         }).collect();
         let guess = [4.2001e7, 1.01e-3, 0.99e-3, 0.30001, 0.2, 1e-5, 500.0];
         for method in [Method::GaussNewton, Method::LevenbergMarquardt] {
-            let found = fit_mean(&orbits, start, &guess, &observations, method, Limits { threshold: 1e-3, iterations: 20, evaluations: 50 }).unwrap();
+            let found = fit_mean(&orbits, start, &guess, &observations, method, Limits { threshold: crate::estimation::Threshold::Unknowns(1e-3), iterations: 20, evaluations: 50 }).unwrap();
             assert!((found.states[0][0] - truth[0]).abs() < 1e-2 && (found.parameters[0] / mu - 1.0).abs() < 1e-9 && found.rms < 1e-3, "{found:?}");
             assert_eq!(found.states[0][6], guess[6]);
         }

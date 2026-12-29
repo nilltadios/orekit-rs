@@ -3,7 +3,7 @@ use super::several::{about, Picture, Places};
 use super::timings::Timings;
 use super::{rounded, Guess, Measurement, Sought, Unfit};
 use crate::math::levenberg_marquardt::{minimize, Rule, Sample};
-use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve};
+use crate::math::matrix::{dot, dot_by_four, identity, least_squares, solve, transposed};
 use crate::propagation::{follow, State};
 use crate::time::Epoch;
 
@@ -22,17 +22,72 @@ pub struct Fit {
     pub rms: f64,
     /// Covariance of the coordinates or elements that were looked for and the parameters; `None` if the measurements do not determine them all.
     pub covariance: Option<Vec<Vec<f64>>>,
+    /// What the measurements, and all that was known before, say about the scaled unknowns.
+    pub known: Known,
 }
 
 /// How to go from one orbit to a better one.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Method { GaussNewton,
+pub enum Method<'a> { GaussNewton,
+    /// Gauss-Newton with what is known already, as `SequentialBatchLSEstimator`. As in Hipparchus, this holds each step back but does not pull towards what was found before (NEW-13 in docs/UPSTREAM-FINDINGS.md).
+    Sequential(&'a Known),
     /// Better from far away.
     LevenbergMarquardt }
 
-/// When to end: when no scaled unknown changes by more than `threshold`; or else in vain.
+/// Equations about scaled unknowns: a column for each unknown, and what they should give.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Known { columns: Vec<Vec<f64>>, residuals: Vec<f64> }
+
+impl Known {
+    /// From the covariance of the scaled unknowns (`withAPrioriData`). `None` if it cannot be inverted, if the numbers on both sides of the diagonal of the inverse differ by more than `symmetry` of them, or if
+    /// a pivot is not larger than `least`; Orekit takes 1e-15 and 1e-10 if nothing else is said.
+    pub fn from_covariance(covariance: &[Vec<f64>], symmetry: f64, least: f64) -> Option<Self> {
+        let n = covariance.len();
+        let mut columns = identity(n);
+        if !solve(&mut transposed(covariance), &mut columns, SINGULAR) { return None; }
+        if (0..n).any(|i| (i + 1..n).any(|j| { let (a, b) = (columns[j][i], columns[i][j]); (a - b).abs() > symmetry * a.abs().max(b.abs()) })) { return None; }
+        // the triangle R with R^T R = the inverse, by its columns
+        for i in 0..n {
+            for x in &mut columns[i][i + 1..] { *x = 0.0; }
+            if columns[i][i] <= least { return None; }
+            columns[i][i] = columns[i][i].sqrt();
+            let inverse = 1.0 / columns[i][i];
+            for q in (i + 1..n).rev() {
+                columns[q][i] *= inverse;
+                for p in q..n { let x = columns[q][i] * columns[p][i]; columns[p][q] -= x; }
+            }
+        }
+        Some(Self { columns, residuals: vec![0.0; n] })
+    }
+
+    /// These equations, and then others.
+    fn and(&self, columns: &[Vec<f64>], residuals: &[f64]) -> Self {
+        Self { columns: self.columns.iter().zip(columns).map(|(a, b)| [a.as_slice(), b].concat()).collect(), residuals: [self.residuals.as_slice(), residuals].concat() }
+    }
+}
+
+/// What must change little from one iteration to the next to have found the orbits.
 #[derive(Clone, Copy, Debug)]
-pub struct Limits { pub threshold: f64, pub iterations: usize, pub evaluations: usize }
+pub enum Threshold { /// Each scaled unknown.
+    Unknowns(f64),
+    /// The root mean square of all residuals, relatively (`RMSConvergenceChecker`).
+    Rms(f64) }
+
+impl Threshold {
+    fn reached<T>(self, before: &Sample<T>, now: &Sample<T>) -> bool {
+        match self {
+            Self::Unknowns(most) => now.point.iter().zip(&before.point).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= most,
+            Self::Rms(most) => {
+                let rms = |s: &Sample<T>| (s.residuals.iter().fold(0.0, |sum, r| sum + r * r) / s.residuals.len() as f64).sqrt();
+                (1.0 - rms(now) / rms(before)).abs() < most.abs()
+            }
+        }
+    }
+}
+
+/// When to end: when little changes; or else in vain.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits { pub threshold: Threshold, pub iterations: usize, pub evaluations: usize }
 
 /// Columns depend on each other below this.
 const SINGULAR: f64 = 1e-11;
@@ -119,19 +174,22 @@ pub(super) fn search<W: Way>(way: W, unknowns: Vec<Guess>, start: Epoch, measure
     let mut first = vec![0];
     for m in measurements { first.push(first[first.len() - 1] + m.parts().len()); }
     let mut batch = Batch { way, measurements, first, unknowns, forward, order, light: vec![0.0; measurements.len()], used: 0 };
-    let converged = |before: &[f64], now: &[f64]| now.iter().zip(before).fold(0.0, |max: f64, (a, b)| max.max((a - b).abs())) <= limits.threshold;
     if method == Method::LevenbergMarquardt {
-        let optimum = minimize(&point, Rule { iterations: limits.iterations, evaluations: limits.evaluations, one_matrix: true }, |iteration, point| batch.evaluate(iteration, point), |a, b| converged(&a.point, &b.point))?;
-        return Ok(batch.finish(optimum.sample, optimum.iterations));
+        let optimum = minimize(&point, Rule { iterations: limits.iterations, evaluations: limits.evaluations, one_matrix: true }, |iteration, point| batch.evaluate(iteration, point), |before, now| limits.threshold.reached(before, now))?;
+        return Ok(batch.finish(optimum.sample, optimum.iterations, None));
     }
-    let mut previous: Option<Vec<f64>> = None;
+    let known = if let Method::Sequential(known) = method { Some(known) } else { None };
+    if known.is_some_and(|k| k.columns.len() != point.len()) { return Err(Unfit::Stuck); }
+    let mut previous: Option<Evaluation> = None;
     for iterations in 1..=limits.iterations.min(limits.evaluations) {
         let mut evaluation = batch.evaluate(iterations, &point)?;
         point.copy_from_slice(&evaluation.point);
-        if previous.is_some_and(|before| converged(&before, &point)) { return Ok(batch.finish(evaluation, iterations)); }
-        previous = Some(point.clone());
+        if previous.is_some_and(|before| limits.threshold.reached(&before, &evaluation)) { return Ok(batch.finish(evaluation, iterations, known)); }
+        let (columns, residuals) = (std::mem::take(&mut evaluation.columns), evaluation.residuals.clone());
+        let mut equations = match known { Some(known) => known.and(&columns, &residuals), None => Known { columns, residuals } };
         let mut step = vec![0.0; point.len()];
-        if !least_squares(&mut evaluation.columns, &mut evaluation.residuals, &mut step, SINGULAR) { return Err(Unfit::Singular); }
+        if !least_squares(&mut equations.columns, &mut equations.residuals, &mut step, SINGULAR) { return Err(Unfit::Singular); }
+        previous = Some(evaluation);
         for (p, d) in point.iter_mut().zip(step) { *p += d; }
     }
     Err(Unfit::TooManyIterations)
@@ -200,18 +258,19 @@ impl<W: Way> Batch<'_, W> {
         lost.map_or(Ok(e), |i| Err(Unfit::Measurement(i)))
     }
 
-    fn finish(&self, e: Evaluation, iterations: usize) -> Fit {
+    fn finish(&self, e: Evaluation, iterations: usize, before: Option<&Known>) -> Fit {
         let values = self.values(&e.point);
         let Notes { rows, left_out, estimates } = e.more;
         let mut residuals = vec![[f64::NAN; 6]; left_out.len()];
         for (&(i, j), r) in rows.iter().zip(&e.residuals) { residuals[i][j] = if left_out[i] { f64::NAN } else { 0.0 - r }; }
-        let sum = e.residuals.iter().fold(0.0, |sum, r| sum + r * r);
+        let known = match before { Some(known) => known.and(&e.columns, &e.residuals), None => Known { columns: e.columns, residuals: e.residuals } };
+        let sum = known.residuals.iter().fold(0.0, |sum, r| sum + r * r);
         let mut covariance = identity(values.len());
-        let determined = solve(&mut normal(&e.columns), &mut covariance, SINGULAR);
+        let determined = solve(&mut normal(&known.columns), &mut covariance, SINGULAR);
         for (row, a) in covariance.iter_mut().zip(&self.unknowns) { for (c, b) in row.iter_mut().zip(&self.unknowns) { *c *= a.scale * b.scale; } }
         let (states, parameters) = self.way.split(values);
         Fit { states, parameters, iterations, estimates, residuals,
-            rms: (sum / self.used as f64).sqrt(), left_out, covariance: determined.then_some(covariance) }
+            rms: (sum / self.used as f64).sqrt(), left_out, covariance: determined.then_some(covariance), known }
     }
 }
 
@@ -256,7 +315,7 @@ mod tests {
         }).collect();
         let guess = std::array::from_fn(|i| TRUE[i] + [900.0, -500.0, 700.0, 0.5, -0.8, 0.3, 0.0][i]);
         let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, parameters: &[], others: &[] };
-        fit(&[Sought::alone(&model, start, guess)], &observations.iter().map(Measurement::One).collect::<Vec<_>>(), method, Limits { threshold: 1e-6, iterations: 9, evaluations: 30 })
+        fit(&[Sought::alone(&model, start, guess)], &observations.iter().map(Measurement::One).collect::<Vec<_>>(), method, Limits { threshold: Threshold::Unknowns(1e-6), iterations: 9, evaluations: 30 })
     }
 
     #[test]
@@ -289,7 +348,7 @@ mod tests {
         let parameters = [Limit::Start, Limit::Stop].map(|limit| Parameter::Timing(Burner::Burn(0), limit));
         let forces = Forces { mu: MU, maneuvers: Some(&planned), ..Forces::default() };
         let model = Model { forces: &forces, earth: &earth, min_step: 1e-3, max_step: 300.0, tolerance: 1e-4, scale: 10.0, parameters: &parameters, others: &[] };
-        let found = fit(&[Sought::alone(&model, start, TRUE)], &observations.iter().map(Measurement::One).collect::<Vec<_>>(), Method::GaussNewton, Limits { threshold: 1e-6, iterations: 20, evaluations: 30 }).unwrap();
+        let found = fit(&[Sought::alone(&model, start, TRUE)], &observations.iter().map(Measurement::One).collect::<Vec<_>>(), Method::GaussNewton, Limits { threshold: Threshold::Unknowns(1e-6), iterations: 20, evaluations: 30 }).unwrap();
         for (x, real) in found.parameters.iter().zip([3.0, -2.0]) { assert!((x - real).abs() < 1e-3, "{:?}", found.parameters); }
     }
 

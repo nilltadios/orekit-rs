@@ -1,18 +1,18 @@
 //! Numbers with derivatives with respect to a position, each of which may have derivatives itself.
-use crate::math::gradient::{Gradient, Real};
+use crate::math::gradient::Real;
 use std::array::from_fn;
 use std::ops::{Add, Div, Mul, Sub};
 
 /// Plain numbers, and those with derivatives, for which Orekit has other formulas in places.
 pub trait Value: Real { const PLAIN: bool; }
-impl Value for f64 { const PLAIN: bool = true; }
-impl<const N: usize> Value for Gradient<N> { const PLAIN: bool = false; }
+impl<T: Real> Value for T { const PLAIN: bool = !T::VARIES; }
 
 /// What the attraction of an oblate body needs.
 pub trait Jet: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Mul<f64, Output = Self> + Div<Output = Self> {
     fn constant(v: f64) -> Self;
     fn square(self) -> Self;
     fn sqrt(self) -> Self;
+    fn inverse(self) -> Self;
     /// c / self
     fn under(self, c: f64) -> Self;
 }
@@ -21,6 +21,7 @@ impl<T: Value> Jet for T {
     fn constant(v: f64) -> Self { Real::constant(v) }
     fn square(self) -> Self { self.square() }
     fn sqrt(self) -> Self { self.sqrt() }
+    fn inverse(self) -> Self { self.inverse() }
     fn under(self, c: f64) -> Self { Real::under(self, c) }
 }
 
@@ -51,11 +52,12 @@ impl<T: Value> Jet for Partial<T> {
     fn constant(v: f64) -> Self { Self { v: Real::constant(v), d: [T::ZERO; 3] } }
     fn square(self) -> Self { self.compose(self.v.square(), self.v * 2.0) }
     fn sqrt(self) -> Self { let s = self.v.sqrt(); self.compose(s, (s + s).inverse()) }
-    fn under(self, c: f64) -> Self { let v = self.v.inverse(); self.compose(v, -v.square()) * c }
+    fn inverse(self) -> Self { let v = self.v.inverse(); self.compose(v, -v.square()) }
+    fn under(self, c: f64) -> Self { self.inverse() * c }
 }
 
 /// Applies the rotation with quaternion `q`.
-pub fn turn<S: Jet>([q0, q1, q2, q3]: [f64; 4], [x, y, z]: [S; 3]) -> [S; 3] {
+pub fn turn<S: Jet + Mul<Q, Output = S>, Q: Copy>([q0, q1, q2, q3]: [Q; 4], [x, y, z]: [S; 3]) -> [S; 3] {
     let s = x * q1 + y * q2 + z * q3;
     [((x * q0 - (z * q2 - y * q3)) * q0 + s * q1) * 2.0 - x,
      ((y * q0 - (x * q3 - z * q1)) * q0 + s * q2) * 2.0 - y,

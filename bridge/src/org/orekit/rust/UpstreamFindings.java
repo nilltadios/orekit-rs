@@ -2936,6 +2936,31 @@ public final class UpstreamFindings {
             + new org.orekit.propagation.analytical.gnss.FieldClockCorrectionsProvider<>(message.toField(field), message.getCycleDuration()).getAdditionalData(new FieldSpacecraftState<>(field, state))[0].getReal() + " s");
     }
 
+    static void knownOrbit() {
+        var truth = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 0), new Vector3D(0, 7500, 1000)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
+        var known = new CartesianOrbit(new PVCoordinates(new Vector3D(7e6 + 100, 0, 0), new Vector3D(0, 7500, 1000)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
+        for (double sigma : new double[] {0.1, 1, 1e4}) {
+            // the known orbit is good to 10 cm, 1 m or 10 km, its velocity to a thousandth of that per second; each position measured without error has a standard deviation of 1 m
+            double[] scaled = new double[6];
+            var builder = new KeplerianPropagatorBuilder(new CartesianOrbitFactory(known, 1));
+            var drivers = builder.getOrbitalStateFactory().getOrbitalParametersDrivers().getDrivers();
+            for (int i = 0; i < 6; i++) scaled[i] = Math.pow((i < 3 ? sigma : sigma / 1000) / drivers.get(i).getScale(), 2);
+            var optimizer = new org.hipparchus.optim.nonlinear.vector.leastsquares.SequentialGaussNewtonOptimizer(new org.hipparchus.linear.QRDecomposer(1e-30), false, null)
+                .withAPrioriData(new org.hipparchus.linear.ArrayRealVector(6), new org.hipparchus.linear.DiagonalMatrix(scaled), 1e-15, 1e-30);
+            var estimator = new org.orekit.estimation.leastsquares.SequentialBatchLSEstimator(optimizer, builder);
+            estimator.setParametersConvergenceThreshold(1e-6);
+            estimator.setMaxIterations(1000);
+            estimator.setMaxEvaluations(1000);
+            for (int i = 0; i < 20; i++) estimator.addMeasurement(new org.orekit.estimation.measurements.PositionMeasurement(truth.getDate().shiftedBy(60 * i), truth.shiftedBy(60 * i).getPosition(), 1, 1, new org.orekit.estimation.measurements.ObservableSatellite(0)));
+            String what;
+            try {
+                var found = estimator.estimate()[0].getInitialState();
+                what = String.format("%.6f m from the known one, %.6f m from the true one", found.getPosition().distance(known.getPosition()), found.getPosition().distance(truth.getPosition()));
+            } catch (RuntimeException e) { what = e.getMessage(); }
+            System.out.printf("NEW-13 an orbit known to %.0e m that is 100 m off, then 20 perfect positions with 1 m: found %s after %d iterations%n", sigma, what, estimator.getIterationsCount());
+        }
+    }
+
     static void calendars() {
         TimeScale utc = TimeScalesFactory.getUTC();
         for (long ms : new long[] {-86400000L, -1L}) {

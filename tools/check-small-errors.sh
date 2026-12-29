@@ -429,7 +429,7 @@ try Correction src/ffi/measurements.rs "[of(0), of(1)]" "[of(1), of(0)]"
 try Correction src/measurements/links.rs "traced.ends[2] = rounded(satellites[0], date.date)?;" ""
 try Correction src/measurements/passage.rs "Orbit::of(satellite, 0).at(Moment::still(date))" "Orbit::of(satellite, 0).at(Moment::still(satellite.date))"
 m=src/estimation/batch.rs
-try Estimation $m "<= limits.threshold" "<= 1e4 * limits.threshold"
+try Estimation $m "<= most" "<= 1e4 * most"
 try Estimation $m "map(|(p, u)| rounded(*p, u))" "map(|(p, _)| *p)"
 try Estimation $m "when: estimates[0].0.when(at[0].1.date)" "when: at[0].1.date"
 try Estimation $m "let large = columns[0].len() * columns.len() > 4096;" "let large = false;"
@@ -1299,7 +1299,7 @@ try Control $m "h -= y[13] * self.flow()" "h += y[13] * self.flow()"
 try Control $m "const CONTROLLED: usize = 7;" "const CONTROLLED: usize = 14;"
 try Control $m "        ends.push(outcome.t);
 " ""
-try Control src/control/jet.rs "self.compose(v, -v.square()) * c" "self.compose(v * c, -v.square() * c)"
+try Control src/control/jet.rs "{ self.inverse() * c }" "{ let v = self.v.inverse(); self.compose(v * c, -v.square() * c) }"
 try Control src/control/jet.rs "- self.v * b.d[i]) * square" "- self.v * b.d[i]) * inverse * inverse"
 m=src/control/shooting.rs
 try Control $m "iteration == 1 && current.map(f64::to_bits) == state.map(f64::to_bits) { shot" "iteration == 1 { shot.start = current; shot"
@@ -9491,6 +9491,13 @@ try Estimation src/estimation/several.rs "c[i][j] / (o.sigma[i] * o.sigma[j])" "
 try SeveralEstimation src/estimation/several.rs "row[first + j] = c[i][j]" "row[j] = c[i][j]"
 try Estimation src/estimation/unscented.rs "add(&mut difference, &numbers.noise);" "for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }"
 try Estimation src/estimation/unscented.rs "self.last = None;" ""
+m=src/estimation/batch.rs
+try Estimation $m "(1.0 - rms(now) / rms(before)).abs()" "(1.0 - rms(before) / rms(now)).abs()"
+try Estimation $m "< most.abs()" "< most"
+try Estimation $m "(a - b).abs() > symmetry * a.abs().max(b.abs())" "a != b"
+try Estimation $m "columns[i][i] <= least" "columns[i][i] <= 0.0"
+try Estimation $m "Some(known) => known.and(&columns, &residuals)," "Some(_) => Known { columns, residuals },"
+try Estimation $m "let known = match before { Some(known) => known.and(&e.columns, &e.residuals), None =>" "let known = match before { Some(_) | None =>"
 try MeanEstimation src/estimation/mean.rs "for (x, c) in row.iter_mut().zip(c[j]) { *x += c; }" "row[j] += c[j][j]"
 try MeanEstimation src/estimation/mean.rs ".unscaled(scales, &o.sigma[..width])" ""
 try InitialOrbit src/estimation/initial.rs "(n * n * n).inverse() * (mu / 12.0)" "(n * n * n).inverse() * mu / 12.0"
@@ -9500,7 +9507,7 @@ try FieldFrame src/bodies/sun.rs "(c * -2.499 - c2 * 0.021 + 149.619)" "(c2 * -0
 try FieldFrame src/bodies/moon.rs "if size < 0.0 { sum - x * -size } else { sum + x * size }" "sum + x * size"
 try FieldFrame src/bodies/moon.rs "let along = f + longitude - mean" "let along = f + (longitude - mean)"
 try FieldFrame src/propagation/field/measures.rs "self.position(&at.accelerating())" "self.position(&at.shifted(1e-9).accelerating())"
-try FieldFrame src/propagation/field/measures.rs "d: v * 0.0, dd: v * 0.0 }" "d: T::ZERO, dd: T::ZERO }"
+try FieldFrame src/propagation/field/measures.rs "-Derivative2::<T>::from(-v)" "v.into()"
 unset CASES
 m=src/frames/shift.rs
 CASES="400 estimated"
@@ -9537,6 +9544,16 @@ CASES="8000 602 MEAN"
 # harmonics that came into resonance after the matrices were read, and others that did not have terms then
 one 6889 PropagatorMatrices $n "terms.partials_for(mean.date, &here, now.as_deref())" "terms.partials_for(mean.date, &here, None)"
 one 6756 PropagatorMatrices src/dsst/osculating.rs "else { return (sum, false) };" "else { return (sum, true) };"
+CASES=20 m=src/control/field.rs
+try FieldControl $m "(gain.square() + twice.square()).sqrt()" "(twice.square() + gain.square()).sqrt() * (1.0 + f64::EPSILON)"
+try FieldControl $m "Cost::Fuel { .. } => self.mass.inverse() * force," "Cost::Fuel { .. } => force / self.mass,"
+try FieldControl $m "xz * lx + yz * ly + own(z2) * lz" "own(z2) * lz + yz * ly + xz * lx"
+try FieldControl $m "Triple::sum_of([2.0, 1.0, 1.0], parts)" "Triple::sum_of([1.0, 2.0, 1.0], [parts[1], parts[0], parts[2]])"
+try FieldControl $m "Triple(from_fn(|i| pull(i + 3)))" "Triple(from_fn(|_| T::ZERO))"
+try FieldControl $m "turn([-q[0], q[1], q[2], q[3]].map(still), local)" "turn(q.map(still), local)"
+try FieldControl $m "!self.flow.is_zero()" "self.flow.value() != 0.0"
+try FieldControl $m "let f = self.gain(0.0); if f.value() < 0.0 { T::ZERO } else { f }" "self.gain(0.0)"
+unset CASES
 CASES="10000 604 MEAN"
 # a shifted detector at a state with fewer numbers than rates
 one 9119 PropagatorEquations src/events/lookout.rs "self.detectors[k].measure.shifts() && !s.numbers_shift()" "false"

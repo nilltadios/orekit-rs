@@ -8,7 +8,7 @@ use crate::ellipsoid::{Ellipsoid, Triaxial};
 use crate::events::live::{History, Shape};
 use crate::events::{Apside, Driven, Mask, Refraction};
 use crate::frames::dual::Timed;
-use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform, Mover, Track};
+use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform, Mover, StaticTransform, Track};
 use crate::math::fast;
 use crate::math::field_rotation::FieldRotation;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
@@ -151,9 +151,10 @@ impl<T: Scalar> Whereabouts<T> for ShortSeries<'_> {
         if frame == self.eme2000 { return Ok(place(position).at(*at)); }
         let change = tree.transform::<FieldTransform<T>>(self.eme2000, frame, at)?;
         if [change.turn.rate, change.turn.acceleration, change.place.velocity, change.place.acceleration].iter().any(|v| v.plain() != Vector3::ZERO) { return Ok(change.apply(place(position)).at(*at)); }
-        let still = |v: T| Derivative2 { v, d: v * 0.0, dd: v * 0.0 }; // zeros that keep the signs an inverted rotation gives them
-        let change = tree.transform::<FieldStaticTransform<T>>(self.eme2000, frame, at)?;
-        let change = FieldStaticTransform { translation: Triple(change.translation.0.map(still)), rotation: FieldRotation(change.rotation.0.map(still)) };
+        // the change is an inverted one if its rotation has a negative first element, which then has negative zeros as derivatives
+        let still = |v: f64| if v < 0.0 { -Derivative2::<T>::from(-v) } else { v.into() };
+        let StaticTransform { translation: t, rotation: q } = change.at_rest().plain();
+        let change = FieldStaticTransform { translation: Triple::fixed(t), rotation: FieldRotation([still(q.q0), q.q1.into(), q.q2.into(), q.q3.into()]) };
         Ok(place(change.position(position)).at(*at))
     }
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
