@@ -707,7 +707,7 @@ public final class FieldEncounterParity {
     private <T extends CalculusFieldElement<T>> void compareEncounters(FieldKind<T> kind, int n) throws Throwable {
         EncBatch b = makeEncounters(kind.size, n);
         double[] got = new double[n * ENC_RESULTS * kind.size];
-        double[] gotPlain = new double[n * 8];
+        double[] gotPlain = new double[n * 14];
         try (Arena a = Arena.ofConfined()) {
             MemorySegment sx = a.allocateFrom(JAVA_DOUBLE, b.x);
             MemorySegment sd = a.allocateFrom(JAVA_LONG, b.dates);
@@ -787,7 +787,7 @@ public final class FieldEncounterParity {
             }
 
             // Also compare toEncounter() (plain ShortTermEncounter2DDefinition)
-            double[] wantPlain = new double[8];
+            double[] wantPlain = new double[14];
             Arrays.fill(wantPlain, Double.NaN);
             wantPlain[0] = 0.0;
             if (def != null) {
@@ -803,17 +803,21 @@ public final class FieldEncounterParity {
                     wantPlain[5] = pe.computeMissDistance();
                     try { wantPlain[6] = pe.computeSquaredMahalanobisDistance(zeroTol); } catch (RuntimeException ignored) { }
                     try { wantPlain[7] = pe.computeCoppolaEncounterDuration(); } catch (RuntimeException ignored) { }
+                    try {
+                        double[][] projection = pe.computeReferenceInertialToCollisionPlaneProjectionMatrix().getData();
+                        for (int j = 0; j < 6; j++) wantPlain[8 + j] = projection[j / 3][j % 3];
+                    } catch (RuntimeException ignored) { }
                 } catch (RuntimeException ignored) { }
             }
-            for (int j = 0; j < 8; j++) {
-                if (!MathParity.same(wantPlain[j], gotPlain[i * 8 + j])) {
+            for (int j = 0; j < 14; j++) {
+                if (!MathParity.same(wantPlain[j], gotPlain[i * 14 + j])) {
                     if (badPlain++ < 5) System.out.printf("  toEncounter %s case %d slot %d: Orekit %s, Rust %s%n",
-                        kind.name, i, j, wantPlain[j], gotPlain[i * 8 + j]);
+                        kind.name, i, j, wantPlain[j], gotPlain[i * 14 + j]);
                 }
             }
         }
         report("FieldShortTermEncounter2D + methods, " + kind.name, (long) n * ENC_RESULTS * kind.size, bad);
-        report("FieldShortTermEncounter2D.toEncounter, " + kind.name, (long) n * 8, badPlain);
+        report("FieldShortTermEncounter2D.toEncounter, " + kind.name, (long) n * 14, badPlain);
     }
 
     // ---- Section 4: Field CDM probabilities ----

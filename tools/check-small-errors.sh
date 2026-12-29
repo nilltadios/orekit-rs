@@ -507,6 +507,7 @@ try Collision $m "atan(r - sign * (1.0 + pow(r, 2.0)).sqrt())" "atan(r - sign * 
 try Collision $m "Representation::Inertial(_) => *second.covariance," "Representation::Inertial(Variables::Cartesian) => *second.covariance,"
 try Collision $m "mean + ((upper - mean)" "mean - ((upper - mean)"
 try Collision $m "REACH: f64 = 5.864" "REACH: f64 = 5.865"
+try Collision $m "[m[self.axes[0]], m[self.axes[1]]]" "[m[self.axes[1]], m[self.axes[0]]]"
 try Collision $m "c[2][2] - dot(slope, cross)" "c[2][2] + dot(slope, cross)"
 try Collision $m "(1.0 + steep).sqrt() + steep.sqrt()" "(1.0 + steep).sqrt() - steep.sqrt()"
 try Collision $m "let slope = [dot(cross, first?), dot(cross, second?)];" "let slope = [dot(cross, second?), dot(cross, first?)];"

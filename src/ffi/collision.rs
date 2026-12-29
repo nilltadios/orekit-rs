@@ -34,12 +34,12 @@ pub unsafe extern "C" fn orekit_rs_collisions(mu: f64, plane: i32, first: &Kind,
 
 /// What there is about each of `n` pairs besides probabilities, and for methods of one's own: position in the plane and standard deviations as above, but without a turn of the axes if the
 /// covariance between them is up to `zero`; the distance (m), the square of the Mahalanobis distance, the duration of the encounter (s), and the probability of Patera2005 with
-/// at most so many `evaluations`. Not numbers where there is no result. Returns -1 for an unknown name of a local orbital frame.
+/// at most so many `evaluations`; then the rows of the matrix from the inertial axes to the plane. Not numbers where there is no result. Returns -1 for an unknown name of a local orbital frame.
 /// # Safety
 /// `pairs` and `out` must point to `n` items each.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn orekit_rs_encounters(mu: f64, plane: i32, first: &Kind, second: &Kind, zero: f64, evaluations: u32, n: usize, pairs: *const Pair, out: *mut [f64; 8]) -> i32 {
+pub unsafe extern "C" fn orekit_rs_encounters(mu: f64, plane: i32, first: &Kind, second: &Kind, zero: f64, evaluations: u32, n: usize, pairs: *const Pair, out: *mut [f64; 14]) -> i32 {
     let (Some(first), Some(second)) = (unsafe { representation(first) }, unsafe { representation(second) }) else { return -1 };
     for (pair, out) in unsafe { slice::from_raw_parts(pairs, n).iter().zip(slice::from_raw_parts_mut(out, n)) } {
         *out = numbers(Passage::new(mu, pair.satellites([first, second]), side(plane)), pair.radius, zero, evaluations);
@@ -51,7 +51,7 @@ pub unsafe extern "C" fn orekit_rs_encounters(mu: f64, plane: i32, first: &Kind,
 /// what is needed.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub extern "C" fn orekit_rs_ccsds_encounter(ctx: &Context, file: &File, plane: i32, radius: f64, zero: f64, evaluations: u32, out: &mut [f64; 8], states: &mut [[Vector3; 2]; 2]) -> i32 {
+pub extern "C" fn orekit_rs_ccsds_encounter(ctx: &Context, file: &File, plane: i32, radius: f64, zero: f64, evaluations: u32, out: &mut [f64; 14], states: &mut [[Vector3; 2]; 2]) -> i32 {
     let File::Cdm(cdm) = file else { return -1 };
     let Ok(c) = Conjunction::from_message(cdm, &ctx.earth) else { return -1 };
     *out = numbers(c.passage(side(plane)), radius, zero, evaluations);
@@ -61,13 +61,14 @@ pub extern "C" fn orekit_rs_ccsds_encounter(ctx: &Context, file: &File, plane: i
 
 fn side(plane: i32) -> Plane { if plane == 0 { Plane::Default } else { Plane::Valsecchi } }
 
-fn numbers(p: Passage, radius: f64, zero: f64, evaluations: u32) -> [f64; 8] {
-    let mut out = [f64::NAN; 8];
+fn numbers(p: Passage, radius: f64, zero: f64, evaluations: u32) -> [f64; 14] {
+    let mut out = [f64::NAN; 14];
     if let Some(e) = p.encounter(radius, zero) {
         out[..4].copy_from_slice(&[e.x, e.y, e.sigma_x, e.sigma_y]);
         if let Some(p) = e.patera(|f| trapezoid(f, evaluations)) { out[7] = p.value; }
     }
     out[4] = p.miss_distance();
+    out[8..].copy_from_slice(p.projection().as_flattened());
     if let Some(d) = p.squared_distance(zero) { out[5] = d; }
     if let Some(t) = p.duration(radius) { out[6] = t; }
     out

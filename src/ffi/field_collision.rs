@@ -519,7 +519,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounters(
 }
 
 /// Evaluates `FieldShortTermEncounter2D::to_encounter()` on `n` encounter items, writing
-/// `[ok, x, y, sigma_x, sigma_y, miss, d2, duration]` per item (plain `f64`).
+/// `[ok, x, y, sigma_x, sigma_y, miss, d2, duration, the matrix from the inertial axes to the plane by rows]` per item (plain `f64`).
 /// # Safety
 /// The arrays must have `n` items of the sizes returned by [`orekit_rs_field_encounter_count`].
 #[unsafe(no_mangle)]
@@ -530,7 +530,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounter_to_plain(
     dates: *const [[i64; 2]; 2],
     doubles: *const [f64; ENC_DOUBLES],
     ints: *const [i32; ENC_INTS],
-    out: *mut [f64; 8],
+    out: *mut [f64; 14],
 ) {
     unsafe fn run<T: Row>(
         n: usize,
@@ -538,7 +538,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounter_to_plain(
         dates: *const [[i64; 2]; 2],
         doubles: *const [f64; ENC_DOUBLES],
         ints: *const [i32; ENC_INTS],
-        out: *mut [f64; 8],
+        out: *mut [f64; 14],
     ) {
         let given = ENC_GIVEN * T::SIZE;
         let x = unsafe { slice::from_raw_parts(x, n * given) };
@@ -547,7 +547,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounter_to_plain(
         let ints = unsafe { slice::from_raw_parts(ints, n) };
         let out = unsafe { slice::from_raw_parts_mut(out, n) };
         for i in 0..n {
-            out[i] = [f64::NAN; 8];
+            out[i] = [f64::NAN; 14];
             out[i][0] = 0.0;
             let [tca_tol, zero_tol, ..] = doubles[i];
             let Some(def) = read_encounter_def::<T>(&mut Numbers(&x[i * given..][..given]), dates[i], tca_tol, &ints[i]) else {
@@ -564,6 +564,7 @@ pub unsafe extern "C" fn orekit_rs_field_encounter_to_plain(
                 out[i][4] = e.sigma_y;
             }
             out[i][5] = passage.miss_distance();
+            out[i][8..].copy_from_slice(passage.projection().as_flattened());
             if let Some(d2) = passage.squared_distance(zero_tol) {
                 out[i][6] = d2;
             }
