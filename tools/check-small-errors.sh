@@ -5826,7 +5826,6 @@ try Generation $m "turns.sort_by_key(|t| t.0);" ""
 try Generation src/measurements/correction.rs "Moment::new(case.date)" "Moment::new(case.date.shifted(3600.0))"
 try Generation src/measurements/correction.rs "axes.apply(ephemeris.velocity_in" "axes.apply_inverse(ephemeris.velocity_in"
 unset CASES
-unset CASES
 # changes of frame with derivatives
 CASES="100 changes"
 m=src/math/field_line.rs
@@ -9423,6 +9422,7 @@ CASES="5000 5052 NUMERICAL"
 one 88 PropagatorEvent src/events/scene.rs "o.angle_alone(kind)).unwrap_or_else(|| self.fail());" "o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);"
 CASES="12000 5045 NUMERICAL"
 one 2202 PropagatorEquations src/attitude/law.rs "both(directions, s, sun, ellipsoid, earth.rotation).is_some_and(span)" "s.velocity.x.is_nan()"
+unset CASES
 n=src/gnss/ntrip.rs
 try Ntrip $n "for number in [0, message.number] {" "for number in [message.number] {"
 try Ntrip $n "|| (tries, delay) = (0, self.retries.delay)" "|| tries = 0"
