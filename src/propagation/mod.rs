@@ -95,6 +95,8 @@ pub struct Work { gravity: GravityWork, last: Option<(Epoch, EopValues, Spin)>, 
     with_rate: bool,
     /// Whether those of the satellite then also see the Earth as Orekit computes it for dates with derivatives, as those of burns do.
     turning: bool,
+    /// Whether not even those of burns do, as where matrices go along beside the motion.
+    plain: bool,
     /// Whether a satellite was found inside a body that hides the Sun, where Orekit ends a propagation.
     inside: bool,
     /// Whether a force had no answer at all, where Orekit ends a propagation. It goes on with everything else that is no number.
