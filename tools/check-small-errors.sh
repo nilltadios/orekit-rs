@@ -9627,8 +9627,8 @@ CASES="300 plain"
 try FieldOrbit src/orbits/any.rs "Some(min(first, 2.0 * PI - first)" "Some(min(first, down - up)"
 unset CASES
 # laws of attitude that follow each other at events found with derivatives
-CASES=24
-export JAVA_OPTS="-Xmx2g -Dkind=1"
+CASES=100
+export JAVA_OPTS="-Xmx2g -Dkind=plain"
 m=src/attitude/framed/following.rs
 try FieldSwitching $m "return Ok(Action::ResetDerivatives);" "return Ok(relay.then);"
 try FieldSwitching $m "if increasing { relay.increasing } else { relay.decreasing }" "relay.increasing || relay.decreasing"
@@ -9640,6 +9640,9 @@ try FieldSwitching $m "start.shifted(if forward { margin } else { -margin })" "s
 try FieldSwitching $m "if let Phase::Slew(slew) = &spans[here].1 { slew.range[1] } else { start }" "start"
 try FieldSwitching $m "if k > 0 && matches!(spans[k].1, Phase::Slew(_)) { spans[k - 1].0 } else { start }" "start"
 try FieldSwitching src/attitude/framed/field.rs "&self.laws()[slew.laws[usize::from(slew.forward)]]" "&self.laws()[slew.laws[usize::from(self.forward)]]"
+# seen with derivatives only
+CASES=60
+export JAVA_OPTS="-Xmx2g -Dkind=1"
 try FieldSwitching src/propagation/field/ode.rs "    fn is_at(self, other: Self) -> bool { self.0.value() == other.0.value() }" ""
 unset CASES JAVA_OPTS
 # detectors that look again, and handlers of steps that come and go with derivatives
