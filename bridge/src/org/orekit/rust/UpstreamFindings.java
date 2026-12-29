@@ -6534,6 +6534,20 @@ public final class UpstreamFindings {
         System.out.println("NEW-4  PropagatorsParallelizer from a date to the same one: " + (waits.isAlive() ? "still waits after 3 s" : "ends") + "; one propagator alone: " + (numerical.get().propagate(start, start) == null ? "nothing" : "gives its state"));
     }
 
+    /** An engine that starts and stops with events of filtered detectors. */
+    private static void filteredTriggers() {
+        var how = new org.orekit.propagation.events.EventDetectionSettings(600, 1e-6, 100);
+        var node = new org.orekit.propagation.events.NodeDetector(how, new org.orekit.propagation.events.handlers.ContinueOnEvent(), FramesFactory.getGCRF());
+        var up = new org.orekit.propagation.events.EventSlopeFilter<>(node, org.orekit.propagation.events.FilterType.TRIGGER_ONLY_INCREASING_EVENTS);
+        var trigger = new org.orekit.forces.maneuvers.trigger.StartStopEventsTrigger<>(up, new org.orekit.propagation.events.ApsideDetector(how, new org.orekit.propagation.events.handlers.ContinueOnEvent()));
+        var state = new SpacecraftState(new CartesianOrbit(new PVCoordinates(new Vector3D(7e6, 0, 1e5), new Vector3D(0, 5300, 5300)), FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU));
+        var field = org.hipparchus.analysis.differentiation.GradientField.getField(1);
+        String with;
+        try { trigger.init(new org.orekit.propagation.FieldSpacecraftState<>(field, state), new FieldAbsoluteDate<>(field, state.getDate().shiftedBy(100))); with = "works"; } catch (NullPointerException e) { with = "NullPointerException"; }
+        trigger.init(state, state.getDate().shiftedBy(100));
+        System.out.println("NEW-9  StartStopEventsTrigger with a filter, with derivatives: " + with + ", without: works");
+    }
+
     /** The velocity on an orbit at another date in a frame that turns. */
     private static void velocityLater() {
         AbsoluteDate date = AbsoluteDate.J2000_EPOCH, later = date.shiftedBy(6 * 3600);
@@ -6773,6 +6787,7 @@ public final class UpstreamFindings {
         attitudesWithDerivatives();
         dragOfElements();
         velocityLater();
+        filteredTriggers();
         movingFrames();
         freeMotion();
         freeMotionWithDetectorsAndForces();

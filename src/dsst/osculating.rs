@@ -60,6 +60,16 @@ pub(crate) enum Angle {
 }
 
 impl Angle {
+    /// What Orekit calls the factors of `count` terms, after the name of the force.
+    pub(crate) fn names(&self, count: usize) -> Vec<String> {
+        let waves = (1..).flat_map(|j| [format!("c[{j}]"), format!("s[{j}]")]);
+        match self {
+            Self::True(powers) => (0..*powers).map(|k| format!("d[{k}]")).chain(waves).take(count).collect(),
+            Self::Eccentric => std::iter::once("c[0]".into()).chain(waves).take(count).collect(),
+            Self::Earth(angles) => angles.iter().flat_map(|&(m, j)| ["c", "s"].map(|w| if j == 0 { format!("{w}M[{m}]") } else { format!("{w}[{j}][{m}]") })).collect(),
+        }
+    }
+
     /// Sum of the `count` terms with this angle, for the mean, eccentric and true longitude and the angle between the Earth and the equinoctial frame.
     pub(crate) fn total<T: Term>(&self, [mean, eccentric, true_]: [T; 3], theta: impl FnOnce() -> T, count: usize, term: impl Fn(usize) -> [T; 6]) -> [T; 6] {
         let pairs = |from: usize| (from..count).step_by(2).map(|i| (term(i), term(i + 1)));
@@ -365,13 +375,7 @@ impl<'a> ShortPeriods<'a> {
         let x = Auxiliary::of(&state);
         let since: Vec<f64> = self.dates.iter().map(|d| d.since(date)).collect();
         for (angle, terms) in &self.terms {
-            let term = |i: usize| -> Elements {
-                let mut h = Hermite::<3, 6>::new();
-                for (&t, at) in since.iter().zip(terms) { h.add(t, &[at[i]]); }
-                let [value] = h.at_zero();
-                value
-            };
-            let sum = angle.total(longitudes, || turn(&x, self.turning.axes(date)), terms[0].len(), term);
+            let sum = angle.total(longitudes, || turn(&x, self.turning.axes(date)), terms[0].len(), |i| interpolated(&since, terms, i));
             for (s, x) in all.iter_mut().zip(sum) { *s += x; }
         }
         all
@@ -383,6 +387,41 @@ pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Option<
     let orbit = Orbit::mean(mean);
     let state = Averaged::new(forces, date, mean, true)?.short_periods(&[(date, orbit, mean[6])]).add_to(date, &orbit, mean[6]);
     Auxiliary::of(&state).is_elliptic().then_some(state)
+}
+
+/// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for up to three dates with their mean
+/// elements, and interpolated between these. `None` if the first orbit is not an ellipse.
+pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date: Epoch) -> Option<Vec<(String, Elements)>> {
+    let (first, state) = points.first()?;
+    let mut averaged = Averaged::new(forces, *first, state, true)?;
+    let points: Vec<_> = points.iter().map(|(date, mean)| (*date, Orbit::mean(mean), mean[6])).collect();
+    let found = averaged.short_periods(&points);
+    let since: Vec<f64> = found.dates.iter().map(|d| d.since(date)).collect();
+    let mut all = Vec::new();
+    for ((angle, terms), source) in found.terms.iter().zip(averaged.sources()) {
+        let force = match (source, angle) {
+            (Source::Earth, Angle::Earth(_)) => TESSERAL.into(),
+            (Source::Body(body), _) => by_body(crate::bodies::Center::from(body).name()),
+            (Source::Light, _) => "DSST-SRP-".into(),
+            (Source::Air, _) => "DSST-drag-".into(),
+            _ => ZONAL.into(),
+        };
+        for (i, name) in angle.names(terms[0].len()).into_iter().enumerate() { all.push((format!("{force}{name}"), interpolated(&since, terms, i))); }
+    }
+    Some(all)
+}
+
+/// What the names of the factors begin with.
+pub(crate) const ZONAL: &str = "DSST-central-body-zonal-";
+pub(crate) const TESSERAL: &str = "DSST-central-body-tesseral-";
+pub(crate) fn by_body(name: &str) -> String { format!("DSST-3rd-body-{name}-") }
+
+/// The factor with the number `i` after so many seconds from the dates.
+fn interpolated(since: &[f64], terms: &[Vec<Elements>], i: usize) -> Elements {
+    let mut h = Hermite::<3, 6>::new();
+    for (&t, at) in since.iter().zip(terms) { h.add(t, &[at[i]]); }
+    let [value] = h.at_zero();
+    value
 }
 
 /// When Orekit stops looking for mean elements, unless told otherwise.

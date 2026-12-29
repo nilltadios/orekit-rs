@@ -4,6 +4,7 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
 import java.util.function.*;
+import org.hipparchus.analysis.polynomials.SmoothStepFactory;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.util.*;
@@ -295,7 +296,7 @@ final class FieldOrbitCases {
     }
 
     private static final MethodHandle ELEMENTS = Native.bind("orekit_rs_orbit_elements", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
-    private static final int PLAIN = 63;
+    private static final int PLAIN = 64;
 
     private static Orbit make(int[] k, double[] x) {
         PositionAngleType angle = ANGLES[k[1]], kept = ANGLES[k[2]];
@@ -344,9 +345,65 @@ final class FieldOrbitCases {
             for (int j = 0; j < 3; j++) for (int m = 0; m < 3; m++) r.add(pv == null ? Double.NaN : (j == 0 ? pv.getPosition() : j == 1 ? pv.getVelocity() : pv.getAcceleration()).toArray()[m]);
             getAll(r, o);
             getAll(r, orNull(() -> OrbitParamsType.CARTESIAN.convertType(o)));
+            all(r, () -> new org.orekit.propagation.events.NodeDetector(o, FRAME).getDetectionSettings().getMaxCheckInterval().currentInterval(null, true));
             return r.stream().mapToDouble(Double::doubleValue).toArray();
         });
     }
+    private static final MethodHandle BLENDED = Native.bind("orekit_rs_blended_orbits", FunctionDescriptor.ofVoid(JAVA_INT, JAVA_LONG, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+    /** Orbits between two others that go on by themselves (OrbitBlender, FieldOrbitBlender with propagators of two-body motion). */
+    <T extends CalculusFieldElement<T>> void blended(FieldKind<T> kind, int n) {
+        int size = kind == null ? 1 : kind.size, results = kind == null ? 9 : ORBIT;
+        double[][] x = new double[n][15 * size];
+        AbsoluteDate[][] dates = new AbsoluteDate[n][3];
+        int[] steps = new int[n];
+        MemorySegment d = c.allocate(6L * n), s = c.arena.allocate(4L * n, 8), out = c.allocate((long) results * size * n);
+        for (int i = 0; i < n; i++) {
+            double span = Math.pow(10, c.uniform(1, 5));
+            dates[i][0] = AbsoluteDate.J2000_EPOCH.shiftedBy(c.uniform(-1e8, 1e8));
+            dates[i][1] = dates[i][0].shiftedBy(span);
+            dates[i][2] = dates[i][0].shiftedBy(span * (i % 9 == 0 ? c.random.nextInt(2) : c.uniform(-0.05, 1.05)));
+            for (int k = 0; k < 3; k++) FieldCoordinateCases.write(d, 6L * i + 2 * k, dates[i][k]);
+            s.setAtIndex(JAVA_INT, i, steps[i] = c.random.nextInt(-1, 5));
+            // the dates of the orbits have no derivatives, with which Orekit's propagator never arrives (F415)
+            double[] a = elements(0, PositionAngleType.MEAN, EARTH), b = a.clone(), given = new double[15];
+            for (int k = 0; k < 6; k++) b[k] *= 1 + 1e-3 * c.uniform(-1, 1);
+            for (int k = 0; k < 3; k++) given[k] = c.random.nextInt(3) == 0 ? 0 : c.uniform(-1, 1) * 0.1;
+            System.arraycopy(a, 0, given, 3, 6);
+            System.arraycopy(b, 0, given, 9, 6);
+            double slope = Math.pow(10, c.uniform(-6, 0));
+            for (int j = 0; j < 15; j++) for (int m = 0; m < size; m++) x[i][j * size + m] = m == 0 ? given[j] : j < 2 || c.random.nextInt(5) == 0 ? 0 : c.uniform(-1, 1) * slope * (Math.abs(given[j]) + 1e-3);
+        }
+        try { BLENDED.invokeExact(kind == null ? -1 : kind.code, (long) n, EARTH, d, s, c.rows(n, i -> x[i]), out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        c.compare("orbits between two others, " + (kind == null ? "without derivatives" : kind.name), n, out, i -> {
+            if (kind == null) {
+                double[] y = x[i], row = new double[9];
+                Arrays.fill(row, Double.NaN);
+                Orbit o = orNull(() -> {
+                    List<Orbit> two = new ArrayList<>();
+                    for (int k = 0; k < 2; k++) two.add(new CartesianOrbit(new PVCoordinates(new Vector3D(y[3 + 6 * k], y[4 + 6 * k], y[5 + 6 * k]), new Vector3D(y[6 + 6 * k], y[7 + 6 * k], y[8 + 6 * k])), FRAME, dates[i][k].shiftedBy(y[k]), EARTH));
+                    var step = steps[i] < 0 ? SmoothStepFactory.getQuadratic() : SmoothStepFactory.getGeneralOrder(steps[i]);
+                    return new org.orekit.propagation.OrbitBlender(step, new org.orekit.propagation.analytical.KeplerianPropagator(two.getFirst()), FRAME).interpolate(dates[i][2].shiftedBy(y[2]), two);
+                });
+                PVCoordinates pv = o == null ? null : orNull(o::getPVCoordinates);
+                if (pv != null) for (int m = 0; m < 9; m++) row[m] = (m < 3 ? pv.getPosition() : m < 6 ? pv.getVelocity() : pv.getAcceleration()).toArray()[m % 3];
+                return row;
+            }
+            Numbers<T> in = new Numbers<>(kind, x[i]);
+            Results<T> r = new Results<>(kind);
+            T[] shifts = in.some(3);
+            T mu = kind.field.getZero().newInstance(EARTH);
+            List<FieldPVCoordinates<T>> places = List.of(new FieldPVCoordinates<>(in.vector(), in.vector()), new FieldPVCoordinates<>(in.vector(), in.vector()));
+            describe(r, dates[i][2], () -> {
+                List<FieldOrbit<T>> two = new ArrayList<>();
+                for (int k = 0; k < 2; k++) two.add(new FieldCartesianOrbit<>(places.get(k), FRAME, FieldCoordinateCases.at(kind, dates[i][k], shifts[k]), mu));
+                var step = steps[i] < 0 ? SmoothStepFactory.getQuadratic(kind.field) : SmoothStepFactory.getFieldGeneralOrder(kind.field, steps[i]);
+                return new org.orekit.propagation.FieldOrbitBlender<>(step, new org.orekit.propagation.analytical.FieldKeplerianPropagator<>(two.getFirst()), FRAME).interpolate(FieldCoordinateCases.at(kind, dates[i][2], shifts[2]), two);
+            });
+            return r.row(ORBIT);
+        });
+    }
+
     private double[] numbers(FieldKind<?> kind, int i, int[] k) {
         double mu = c.random.nextInt(12) == 0 ? pick(1.32712440018e20, 4.9e12, 1) : EARTH;
         double[] y = elements(k[1], ANGLES[k[2]], mu), v = new double[GIVEN];

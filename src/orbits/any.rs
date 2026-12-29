@@ -1,12 +1,13 @@
 //! Elements of an orbit whatever its variables are, and their rates.
 use super::field::Element;
 use super::orbit::{cartesian_rates, Common};
-use super::{Anomaly, Orbit};
+use super::{mean_motion, Anomaly, Orbit};
 use crate::coordinates::{second, Triple};
 use crate::lof::Number;
-use crate::math::fast::atan;
+use crate::math::fast::{atan, min, normalize_angle};
 use crate::math::Vector3;
 use crate::propagation::Variables;
+use std::f64::consts::PI;
 
 fn size(x: f64, y: f64) -> f64 { (x * x + y * y).sqrt() }
 
@@ -35,6 +36,15 @@ impl Orbit {
         if w.norm() == 0.0 { return None; }
         let w = w.normalize();
         Some(if w.x * w.x + w.y * w.y == 0.0 && w.z < 0.0 { None } else { Some(w) })
+    }
+
+    /// The shorter one of the times (s) from one node to the next, by which `NodeDetector` chooses how often it looks.
+    pub fn between_nodes(&self) -> Option<f64> {
+        let [a, e, i, perigee, node, _] = self.convert(Variables::Keplerian(Anomaly::Mean))?.values;
+        let mean = |truth: f64| Self::new(Variables::Keplerian(Anomaly::True), [a, e, i, perigee, node, truth], self.mu)?.angle_alone(Anomaly::Mean);
+        let (up, down) = (mean(-perigee)?, mean(PI - perigee)?);
+        let first = normalize_angle(up, down + PI) - down;
+        Some(min(first, 2.0 * PI - first) / mean_motion(a, self.mu))
     }
 
     /// The value of an element.

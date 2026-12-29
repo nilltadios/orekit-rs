@@ -24,7 +24,7 @@ import org.orekit.forces.gravity.J2OnlyPerturbation;
 import org.orekit.forces.gravity.potential.*;
 import org.orekit.forces.maneuvers.*;
 import org.orekit.forces.maneuvers.propulsion.*;
-import org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers;
+import org.orekit.forces.maneuvers.trigger.*;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
@@ -273,7 +273,7 @@ public class FieldPropagatorParity {
             Vector3D direction = new Vector3D(1, -0.3, 0.2 * v);
             Control3DVectorCostType cost = Control3DVectorCostType.values()[f.what >> 4 & 3];
             PropulsionModel engine = switch (what) {
-                case 8 -> new BasicConstantThrustPropulsionModel(v, isp, direction, cost, "");
+                case 8, 12 -> new BasicConstantThrustPropulsionModel(v, isp, direction, cost, "");
                 case 9 -> {
                     var scaled = new ScaledConstantThrustPropulsionModel(v, isp, direction, "");
                     double[] factors = {1, 0.5, -0.25};
@@ -294,6 +294,22 @@ public class FieldPropagatorParity {
                     yield new ProfileThrustPropulsionModel(spans, isp, cost, "");
                 }
             };
+            if (what == 12) {
+                // from a node to an apside or the other way round, now and then only the events that increase, or later ones
+                var how = new EventDetectionSettings(400, 1e-7, 100);
+                EventDetector node = new NodeDetector(how, new ContinueOnEvent(), f.frame), apside = new ApsideDetector(how, new ContinueOnEvent()), from = f.on(17) ? apside : node, to = f.on(17) ? node : apside;
+                if (f.on(18)) from = new EventSlopeFilter<>(from, FilterType.TRIGGER_ONLY_INCREASING_EVENTS);
+                if (f.on(19)) to = new EventShifter(to, true, 30, -20);
+                EventDetector start = from, stop = to;
+                // with derivatives Orekit forgets to begin with these detectors, so that filters among them have an exception (NEW-9)
+                var trigger = new StartStopEventsTrigger<>(from, to) {
+                    @Override public <S extends CalculusFieldElement<S>> void init(FieldSpacecraftState<S> initial, FieldAbsoluteDate<S> target) {
+                        for (EventDetector d : List.of(start, stop)) d.init(initial.toSpacecraftState(), target.toAbsoluteDate());
+                        super.init(initial, target);
+                    }
+                };
+                return new Maneuver(f.on(6) ? a.laws.get(1).orekit() : null, trigger, engine);
+            }
             return new Maneuver(f.on(6) ? a.laws.get(1).orekit() : null,
                 f.on(7) ? new DateBasedManeuverTriggers("", f.to, f.from.durationFrom(f.to)) : new DateBasedManeuverTriggers("", f.from, f.to.durationFrom(f.from)), engine);
         }
@@ -702,10 +718,11 @@ public class FieldPropagatorParity {
         // now and then no step is small enough
         double least = r.nextInt(10) == 0 ? period / 8 : 1e-3, most = period / (r.nextInt(3) == 0 ? c.uniform(4, 30) : 1);
         List<Shove> forces = IntStream.range(0, 4).mapToObj(i -> {
-            int what = r.nextInt(30);
-            what = what < 3 ? 0 : what < 6 ? 1 : what < 8 ? 2 : what < 12 ? 3 : what < 14 ? 4 : what < 15 ? 5 : what < 16 ? 6 : what < 20 ? 7 : what < 25 ? 8 : what < 26 ? 9 : what < 28 ? 10 : 11;
+            int what = r.nextInt(36);
+            what = what < 3 ? 0 : what < 6 ? 1 : what < 8 ? 2 : what < 12 ? 3 : what < 14 ? 4 : what < 15 ? 5 : what < 16 ? 6 : what < 20 ? 7 : what < 25 ? 8 : what < 26 ? 9 : what < 28 ? 10 : what < 30 ? 11 : set < 0 ? 8 : 12;
+            // for a state without an orbit Orekit does not take the frame of nodes
             Pair frame = any(frames);
-            if (what > 6) what |= r.nextInt(4) << 4 | r.nextInt(4) << 6 | frame.rust() << 8 | (r.nextInt(8) == 0 ? 1 : 0) << 16;
+            if (what > 6) what |= r.nextInt(4) << 4 | r.nextInt(4) << 6 | frame.rust() << 8 | (r.nextInt(8) == 0 ? 1 : 0) << 16 | (what == 12 ? (r.nextBoolean() ? 1 : 0) << 17 | (r.nextInt(4) == 0 ? 1 : 0) << 18 | (r.nextInt(4) == 0 ? 1 : 0) << 19 : 0);
             double start = c.uniform(-0.2, 0.9) * end;
             return new Shove(what, number(kind, switch (what) { case 5 -> end * c.uniform(0, 3) / 1000; case 6 -> r.nextInt(3) == 0 ? 1e-9 : -1e-5; default -> c.uniform(0.1, 20); }), from.shiftedBy(start), from.shiftedBy(start + c.uniform(0.01, 0.5) * end), frame.orekit());
         }).toList();

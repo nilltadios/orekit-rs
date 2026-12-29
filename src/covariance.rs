@@ -8,6 +8,7 @@ mod mapper;
 mod propagated;
 pub use field::{field_change_frame, field_shifted};
 pub use frames::{change_frame, change_type, shifted, AlongField, AnyLocal, Encounter, LocalFrame, Reference, Side};
+pub(crate) use interpolation::unit;
 pub use interpolation::{Interpolator, Method, SmoothStep, Tabulated};
 pub use mapper::{follow, follow_in, map, map_in, Dated};
 pub use propagated::Propagated;

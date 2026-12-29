@@ -63,7 +63,7 @@ public final class FieldForceParity {
             x[i * size + k] = k == 0 ? values[i] : variables && i > 0 && i < 7 ? k == i ? 1 : 0 : d;
         }
         // where a position alone is a variable
-        if (variables && r.nextInt(4) == 0) x[4 * size + 2] = 0.5;
+        if (variables && r.nextInt(4) == 0) x[r.nextBoolean() ? 4 * size + 2 : size + 3] = 0.5;
         return x;
     }
 

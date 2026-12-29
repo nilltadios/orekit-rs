@@ -24,7 +24,7 @@ use crate::forces::{Segment, Spans, Thrust};
 use crate::propagation::{Cost, Variables};
 use crate::propagation::field::{
     AlongFrame, AlongPath, Along, Analytical, Answer, Between, BrouwerLyddane, Celestial, Control, Detector, EcksteinHechler, Elements, Engine, Equations, Error, Event, EventHandler, Events, Every, Extra, FieldBroadcast, FieldEleven, FieldAttitude, FieldLaw, FieldPath, FieldState,
-    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Navigation, Kepler, MeanForce, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
+    FixedStepHandler, Flattening, Force, Handlers, Impulse, Integrated, Intelsat, Interpolator, Interval, Navigation, Kepler, MeanForce, Measure, Method, Numerical, Provided, Provider, Push, Recorder, Step, StepHandler, Stored, Whereabouts,
 };
 use crate::time::{Dated, Epoch, FieldEpoch, Interpolation};
 use std::cell::{Cell, RefCell};
@@ -231,7 +231,7 @@ fn act<'l, T: Row>(model: &mut Numerical<'_, 'l, T>, force: &Shove<T>, frames: &
     let thrust = match what & 15 {
         0..=6 => return model.add_force(force.clone()),
         7 => return model.add_force(Flattening { gm: 3.986004415e14, radius: 6378136.3, j2: 1.0826e-3, frame: frames[(what >> 8 & 255) as usize] }),
-        8 => Thrust::basic(v, isp, direction, cost),
+        8 | 12 => Thrust::basic(v, isp, direction, cost),
         9 => Thrust::scaled(v, isp, direction, Vector3::new(1.0, 0.5, -0.25)),
         10 => Thrust::spherical(isp, v, 0.7, -0.4),
         _ => {
@@ -241,6 +241,17 @@ fn act<'l, T: Row>(model: &mut Numerical<'_, 'l, T>, force: &Shove<T>, frames: &
             Thrust::Profile { segments: Spans::new(None, vec![(from, Some(one)), (middle, Some(two)), (to, None)]).expect("dates in order"), isp, cost }
         }
     };
+    if what & 15 == 12 {
+        // from a node to an apside or the other way round, now and then only the events that increase, or later ones
+        let (frame, swapped, slope, moved) = (frames[(what >> 8 & 255) as usize], on(17), on(18), on(19));
+        let engine = Engine::by_events(move || {
+            let mut both = if swapped { [Measure::apside(), Measure::node(frame)] } else { [Measure::node(frame), Measure::apside()] };
+            if slope { let [a, b] = both; both = [a.slope(true), b]; }
+            if moved { let [a, b] = both; both = [a, b.shifted(T::from(30.0), T::from(-20.0), false)]; }
+            both.map(|measure| Detector { measure, interval: Interval::Constant(400.0), threshold: T::from(1e-7), max_calls: 100 })
+        }, thrust);
+        return model.add_force(if on(6) { engine.turned(law.clone()) } else { engine });
+    }
     let engine = if on(7) { Engine::new(to, from.since(to), thrust) } else { Engine::new(from, to.since(from), thrust) };
     model.add_force(if on(6) { engine.turned(law.clone()) } else { engine });
 }

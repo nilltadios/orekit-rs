@@ -2,7 +2,10 @@
 use super::fields::{for_kind, Numbers, Results, Row};
 use crate::frames::{FieldTree, Tree};
 use crate::orbits::field::{Element, FieldElements, FieldOrbit};
-use crate::orbits::{Anomaly, Orbit};
+use crate::covariance::SmoothStep;
+use crate::coordinates::FieldPlace;
+use crate::orbits::{blend, field_blend, Anomaly, Orbit};
+use crate::propagation::field::Analytical;
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch, TimeOffset, Utc};
 use std::slice;
@@ -132,12 +135,12 @@ pub unsafe extern "C" fn orekit_rs_field_orbits(kind: i32, n: usize, x: *const f
     unsafe { for_kind!(kind, all(n, x, dates, choices, seconds, out)) }
 }
 
-/// Numbers that say all about an orbit without derivatives, as for [`describe`] without the date, then its elements and rates, and those of the same orbit in Cartesian coordinates.
-const PLAIN: usize = 23 + 2 * 20;
+/// Numbers that say all about an orbit without derivatives, as for [`describe`] without the date, then its elements and rates, those of the same orbit in Cartesian coordinates, and how often to look for nodes.
+const PLAIN: usize = 23 + 2 * 20 + 1;
 
 /// Elements of all kinds and their rates, for `n` orbits given by a set, the angle of the given elements and that which they get, the elements, their rates and the attraction of the central body.
 /// # Safety
-/// `choices` must point to 3 numbers for each, `x` to 13 and `out` to 63.
+/// `choices` must point to 3 numbers for each, `x` to 13 and `out` to 64.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn orekit_rs_orbit_elements(n: usize, choices: *const [i32; 3], x: *const [f64; 13], out: *mut f64) {
     let (choices, x) = unsafe { (slice::from_raw_parts(choices, n), slice::from_raw_parts(x, n)) };
@@ -155,8 +158,45 @@ pub unsafe extern "C" fn orekit_rs_orbit_elements(n: usize, choices: *const [i32
                 match orbit.acceleration() { Some(a) => for v in [orbit.position, orbit.velocity, a] { r.all([v.x, v.y, v.z]); }, None => r.nothing::<f64>(9) }
                 all_elements(Some(&orbit), &mut r);
                 all_elements(orbit.convert(Variables::Cartesian).as_ref(), &mut r);
+                one(orbit.between_nodes().map(|t| 2.0 * t / 3.0), &mut r);
             }
         }
         r.end();
     }
+}
+
+/// Orbits at `n` dates between two others that go on by themselves. Given for each: what the dates of both and the date asked for are shifted by, then position and velocity of both. `step` is the order of the step or -1
+/// for a quadratic one. `kind` is -1 for plain numbers without derivatives.
+/// # Safety
+/// `dates` must point to 3 dates for each, `x` to 15 numbers of the kind and `out` to 27, or 9 plain ones.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_blended_orbits(kind: i32, n: usize, mu: f64, dates: *const [[i64; 2]; 3], steps: *const i32, x: *const f64, out: *mut f64) {
+    unsafe fn all<T: Row>(bare: bool, n: usize, mu: f64, dates: *const [[i64; 2]; 3], steps: *const i32, x: *const f64, out: *mut f64) {
+        let results = if bare { 9 } else { ORBIT * T::SIZE };
+        let (dates, steps, x) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts(steps, n), slice::from_raw_parts(x, n * 15 * T::SIZE)) };
+        for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * results) }.chunks_exact_mut(results).enumerate() {
+            let step = if steps[i] < 0 { SmoothStep::Quadratic } else { SmoothStep::Order(steps[i] as usize) };
+            let dates = dates[i].map(|[seconds, attos]| Epoch(TimeOffset { seconds, attos }));
+            let (mut x, mut r) = (Numbers(&x[i * 15 * T::SIZE..]), Results(out));
+            let shifts: [T; 3] = x.some();
+            let places = [0, 1].map(|_| FieldPlace::new(x.vector::<T>(), x.vector()));
+            if bare {
+                let [from, to, at] = std::array::from_fn(|k| dates[k].shifted(shifts[k].value()));
+                let orbit = |p: &FieldPlace<T>| Orbit::from_motion(Variables::Cartesian, p.position.plain(), p.velocity.plain(), crate::math::Vector3::ZERO, mu);
+                let found = orbit(&places[0]).zip(orbit(&places[1])).and_then(|(a, b)| blend([(from, &a), (to, &b)], at, step, |o, from| o.shifted(at.since(from))));
+                match found.and_then(|o| Some([o.position, o.velocity, o.acceleration()?])) { Some(all) => for v in all { r.all([v.x, v.y, v.z]); }, None => r.nothing::<f64>(9) }
+            } else {
+                let [from, to, at] = std::array::from_fn(|k| FieldEpoch::from(dates[k]).shifted_by(shifts[k]));
+                let orbit = |p: &FieldPlace<T>, at| FieldOrbit::from_place(Variables::Cartesian, *p, at, T::from(mu));
+                let found = orbit(&places[0], from).zip(orbit(&places[1], to)).and_then(|(a, b)| field_blend([&a, &b], &at, step, |o| {
+                    let tree = FieldTree::new(tree());
+                    let state = Analytical::kepler(&tree, o.clone(), Tree::GCRF).ok()?.propagate(&at).ok()?;
+                    state.orbit().cloned()
+                }));
+                describe(found, dates[2], &mut r);
+            }
+            r.end();
+        }
+    }
+    unsafe { for_kind!(kind.max(0), all(kind < 0, n, mu, dates, steps, x, out)) }
 }

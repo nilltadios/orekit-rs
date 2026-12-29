@@ -102,6 +102,7 @@ mod reading;
 mod utilities;
 mod relative;
 mod shapes;
+mod short_periods;
 mod signals;
 mod streams;
 mod tessellation;
@@ -114,7 +115,7 @@ mod units;
 use tides::TideModels;
 
 /// Bumped whenever a signature below changes; the Java side refuses a mismatched library.
-pub const ABI_VERSION: i32 = 190;
+pub const ABI_VERSION: i32 = 191;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn orekit_rs_abi_version() -> i32 { ABI_VERSION }

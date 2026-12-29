@@ -23,7 +23,7 @@ mod stored;
 mod tle;
 mod zonal;
 pub use brouwer_lyddane::BrouwerLyddane;
-pub use dsst::MeanForce;
+pub use dsst::{mean_state, osculating_state, MeanForce};
 pub use eckstein_hechler::EcksteinHechler;
 pub use gnss::{FieldBroadcast, Navigation};
 pub use intelsat::{FieldEleven, Intelsat};

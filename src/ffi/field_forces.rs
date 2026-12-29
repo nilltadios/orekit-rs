@@ -7,16 +7,17 @@ use crate::attitude::{Attitude, FieldSky, Framed, Ground as Down, Seen as Law, T
 use crate::bodies::{Body, BodyAxes, BodyFrame, Center};
 use crate::coordinates::{FieldAbsolute, FieldPlace, FieldRotation, FieldTurn, Triple};
 use crate::ellipsoid::Ellipsoid;
-use crate::forces::{Direction, Force as Plain, Hiding, More, Place, Shadow};
+use crate::forces::{Direction, Force as Plain, Hiding, Light, More, Place, Shadow};
 use crate::frames::{FieldTree, Frame, Mover, Tree};
 use crate::math::Rotation;
 use crate::orbits::field::FieldOrbit;
-use crate::propagation::field::{Air, AlongPath, Assumed, Attraction, Carried, Cast, Celestial, Control, Detector, Dragging, Error, FieldAttitude, FieldPath, FieldState, Flattening, Force, Glow, Ground, Harmonics, Inertia, Looks, Method, Numerical, Push, Radiation, Raised,
+use crate::propagation::field::{Air, AlongPath, Assumed, Attraction, Carried, Cast, Celestial, Control, Detector, Dragging, Error, FieldAttitude, FieldPath, FieldState, Flattening, Force, Glow, Ground, Harmonics, Inertia, Looks, MeanForce, Method, Numerical, Push, Radiation, Raised,
     Schwarzschild, Seen, Sunshine};
 use crate::propagation::Variables;
 use crate::time::{Epoch, FieldEpoch};
 use std::cell::RefCell;
 use std::slice;
+use std::sync::Arc;
 
 /// Numbers of a state: what the date is shifted by, position, velocity, mass and a quaternion.
 const STATE: usize = 12;
@@ -46,6 +47,36 @@ impl Places {
     }
 }
 
+fn sunshine<'a>(at: &Places, light: &Light<'a>, looks: Looks, sun: Celestial<'a>, hidden: &[(Body, Frame)]) -> Sunshine<'a> {
+    let cast = match &light.shadow {
+        Shadow::Limbs(all) => Cast::Limbs(all.iter().map(|&Hiding { place, shape }| Ground { shape, frame: match place {
+            Place::Earth => at.ground, Place::Moon => at.moon, Place::At(body) => hidden[1..].iter().find(|h| h.0 == body).expect("given").1,
+        } }).collect()),
+        Shadow::Cone { radius, sun } => Cast::Cone { radius: *radius, sun: *sun },
+        Shadow::Cylinder { radius } => Cast::Cylinder { radius: *radius },
+    };
+    Sunshine::new(light.reference, cast, light.craft.clone(), looks, sun, [light.max_check, light.threshold])
+}
+
+fn air<'a>(ctx: &'a Context, at: &Places, force: &Plain<'a>, looks: Looks, differences: bool) -> Option<Air<'a>> {
+    let Plain::Air { atmosphere, ellipsoid, hull } = force else { return None };
+    Some(Air { atmosphere: atmosphere.clone(), earth: &ctx.earth, ellipsoid: *ellipsoid, ground: at.ground, hulls: hull.clone(), looks, differences, seasons: RefCell::default() })
+}
+
+/// Drag or sunlight for averaged motion, which must be the only one of the less common forces of the settings, with the frame that turns with the Earth.
+pub(super) fn averaged<'a>(ctx: &'a Context, set: &'a Settings<'static>, growing: &mut Growing, ephemeris: &'static crate::bodies::Ephemeris, ground: i32) -> Option<impl Fn() -> MeanForce<'a> + use<'a>> {
+    let own = unsafe { forces::read(ctx, set, 1) }?.into_iter().next()?;
+    let force = own.more.forces.first()?.clone();
+    let places = Places::new(growing, ephemeris, growing.frames[ground as usize], Some(&force));
+    Some(move || {
+        let looks = places.bodies.clone();
+        match &force {
+            Plain::Light(light) => MeanForce::Light(Arc::new(sunshine(&places, light, looks, places.celestial(ephemeris, Body::Sun), &[])), set.radius),
+            _ => MeanForce::Drag(Arc::new(air(ctx, &places, &force, looks, true).expect("drag or sunlight"))),
+        }
+    })
+}
+
 /// The same force with derivatives. Bodies beside the Sun that hide the light are in their own frames.
 #[allow(clippy::too_many_arguments)]
 fn with_derivatives<'a, T: Row>(ctx: &'a Context, set: &Settings<'a>, growing: &'a Growing, ephemeris: &'static crate::bodies::Ephemeris, at: &Places, which: i32, body: Body, force: Option<&Plain<'a>>,
@@ -66,19 +97,10 @@ fn with_derivatives<'a, T: Row>(ctx: &'a Context, set: &Settings<'a>, growing: &
             Plain::DeSitter { gm, .. } => Box::new(Carried { gm: *gm, earth: Celestial { ephemeris, center: Center::Earth, frame: hidden.first()?.1 }, sun: at.sun }),
             Plain::OnlyJ2 { gm, radius, j2 } => Box::new(Flattening { gm: *gm, radius: *radius, j2: *j2, frame: at.ground }),
             Plain::Falling(_) => Box::new(Inertia(at.icrf)),
-            Plain::Light(light) => {
-                let cast = match &light.shadow {
-                    Shadow::Limbs(all) => Cast::Limbs(all.iter().map(|&Hiding { place, shape }| Ground { shape, frame: match place {
-                        Place::Earth => at.ground, Place::Moon => at.moon, Place::At(body) => hidden[1..].iter().find(|h| h.0 == body).expect("given").1,
-                    } }).collect()),
-                    Shadow::Cone { radius, sun } => Cast::Cone { radius: *radius, sun: *sun },
-                    Shadow::Cylinder { radius } => Cast::Cylinder { radius: *radius },
-                };
-                Box::new(Sunshine::new(light.reference, cast, light.craft.clone(), looks, sun, [light.max_check, light.threshold]))
-            }
+            Plain::Light(light) => Box::new(sunshine(at, light, looks, sun, hidden)),
             Plain::Rediffused(model) => Box::new(Glow { model: model.clone(), looks, sun }),
             Plain::Solar(coefficients) => Box::new(Radiation { hiding: Ground { shape: Ellipsoid { radius: coefficients.radius, flattening: 0.0 }, frame: Tree::GCRF }, coefficients: coefficients.clone(), sun, max_check: 60.0, threshold: 1e-7 }),
-            Plain::Air { atmosphere, ellipsoid, hull } => Box::new(Air { atmosphere: atmosphere.clone(), earth: &ctx.earth, ellipsoid: *ellipsoid, ground: at.ground, hulls: hull.clone(), looks, differences: which == 0, seasons: RefCell::default() }),
+            Plain::Air { .. } => Box::new(air(ctx, at, force?, looks, which == 0)?),
             Plain::Empirical(sizes) => {
                 let assumed = Assumed::new(sizes.clone());
                 match &at.law {
@@ -103,11 +125,11 @@ pub struct Flight { min: f64, max: f64, absolute: [f64; 7], relative: [f64; 7], 
 struct Same<F: ?Sized>(std::sync::Arc<F>);
 
 impl<T: Row, F: Force<T> + ?Sized> Force<T> for Same<F> {
-    fn begin(&self, initial: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.0.begin(initial, target) }
+    fn begin(&self, tree: &FieldTree<'_, T>, initial: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> { self.0.begin(tree, initial, target) }
     fn needs_spin(&self) -> bool { self.0.needs_spin() }
     fn push(&self, tree: &FieldTree<'_, T>, state: &FieldState<T>) -> Result<Option<Push<T>>, Error> { self.0.push(tree, state) }
     fn switches(&self) -> Vec<Detector<'_, T>> { self.0.switches() }
-    fn switched(&self, detector: usize, at: &FieldEpoch<T>, increasing: bool, forward: bool) { self.0.switched(detector, at, increasing, forward); }
+    fn switched(&self, detector: usize, at: &FieldEpoch<T>, increasing: bool, forward: bool) -> bool { self.0.switched(detector, at, increasing, forward) }
 }
 
 /// Accelerations (m/s²) by one force for `n` states of one satellite in the frame `source`, on orbits (1) or moving freely (0), whose numbers have derivatives. `which` is 0 for the only one of the less common forces of

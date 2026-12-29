@@ -158,6 +158,12 @@ Decisions that follow from it:
   Searches for mean elements end by values alone, so derivatives can be one step behind, as in Orekit (`settle` in `zonal.rs`).
 - Mean elements with derivatives are integrated by `Numerical` too: `Numerical::averaged` (`src/propagation/field/dsst.rs`) gives it an `Averaging`, with the equations of `src/dsst`. These take any `Term`. For `f64` they round as `DSSTPropagator`, for `Plain` as
   `FieldDSSTPropagator` for `Binary64`. Directions are `Triple<T>` there. The terms of a force are remade whenever a mean orbit is looked for, but a propagation goes on with those it had (F342): `Acting::terms` are the former, `Averages::used` the latter.
+- The factors of short-period terms have names (`Angle::names`). `short_period_coefficients` gives those of plain elements at a date. `Numerical::select_coefficients` puts them into the osculating states of averaged motion with derivatives, also with `f64` as numbers; the propagator of the plain interface has no such data in
+  its states. `osculating_state` and `mean_state` are the static functions of `FieldDSSTPropagator`.
+- The quadrature of drag and sunlight (`Reach` in `src/dsst/surface.rs`) asks a function for the acceleration at a place of the orbit. With plain numbers that is `Push`, with the forces of plain numerical propagation; with derivatives
+  `MeanForce::pushed` asks the `Air` and `Sunshine` of numerical propagation with derivatives. The number of its points is chosen by the first orbit that a force acts on, and is kept with the force (`MeanForce::Drag`, `MeanForce::Light`). Only events of drag make
+  the integration start anew (`Numerical::add_averaged`): Orekit's `DSSTSolarRadiationPressure` does not hand on the detectors of shadows. The places of the orbit come from the elements that Orekit converts, whose mean longitude is not
+  brought near zero as that of `Auxiliary` is.
 
 ## The Earth's surroundings with derivatives
 

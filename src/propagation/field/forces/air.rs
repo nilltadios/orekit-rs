@@ -48,10 +48,8 @@ impl Air<'_> {
             for k in 1..4 { rho.set_nth(k, slopes[0] * x.nth(k) + slopes[1] * y.nth(k) + slopes[2] * z.nth(k)); }
             return Ok(rho);
         }
-        let mut rho = self.atmosphere.field_density(self.earth, &self.ellipsoid, &when, fixed, &to_earth, &mut self.seasons.borrow_mut()).ok_or(Error::Outside(at.date))?;
-        if !by_state { return Ok(rho.addendum() + rho.value()); }
-        for k in 4..T::COUNT { rho.set_nth(k, 0.0); }
-        Ok(rho)
+        let rho = self.atmosphere.field_density(self.earth, &self.ellipsoid, &when, fixed, &to_earth, &mut self.seasons.borrow_mut()).ok_or(Error::Outside(at.date))?;
+        Ok(if by_state { rho } else { rho.addendum() + rho.value() })
     }
 }
 

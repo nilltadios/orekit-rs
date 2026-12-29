@@ -9,7 +9,7 @@ pub use gravity::{Attraction, Carried, Dragging, Harmonics, Inertia, Raised, Sch
 pub use light::{Cast, Glow, Radiation, Sunshine};
 
 use super::events::{Answer, Detector, Event};
-use super::measures::{greater, Interval, Measure};
+use super::measures::{greater, Interval, Live, Measure};
 use super::numerical::{Force, Push};
 use super::{Error, FieldLaw, FieldPath, FieldState};
 use crate::coordinates::{FieldAbsolute, FieldPlace, Triple};
@@ -73,9 +73,17 @@ fn segment_at<T: Scalar>(segment: &Segment, date: &FieldEpoch<T>) -> Triple<T> {
     }))
 }
 
-/// An engine that burns between two dates (`Maneuver` with `DateBasedManeuverTriggers`).
-pub struct Engine<'l, T> {
-    dates: [Epoch; 2],
+/// When an engine burns.
+enum Burning<'l, T: Scalar> {
+    Between([Epoch; 2]),
+    /// Makes the detectors that start and stop it.
+    #[allow(clippy::type_complexity)]
+    Events(Box<dyn Fn() -> [Detector<'l, T>; 2] + 'l>),
+}
+
+/// An engine that burns between two dates (`Maneuver` with `DateBasedManeuverTriggers`), or from event to event (`StartStopEventsTrigger`).
+pub struct Engine<'l, T: Scalar> {
+    burning: Burning<'l, T>,
     /// Accuracy (s) with which these dates are found, and the most evaluations for that.
     pub threshold: f64, pub max_calls: u32,
     thrust: Thrust,
@@ -88,20 +96,38 @@ impl<'l, T: Scalar> Engine<'l, T> {
     /// From a date on for some seconds, or up to it if these are negative.
     pub fn new(date: Epoch, duration: f64, thrust: Thrust) -> Self {
         let other = date.shifted(duration);
-        Self { dates: if duration >= 0.0 { [date, other] } else { [other, date] }, threshold: 1e-10, max_calls: 100, thrust, attitude: None, firing: RefCell::new(Firing::starting(date, true, false)) }
+        Self::with(Burning::Between(if duration >= 0.0 { [date, other] } else { [other, date] }), date, thrust)
+    }
+    /// From each event of the first detector where its measure increases to the next one of the second. It burns at the start if the first measure is positive there and the second one negative.
+    pub fn by_events(detectors: impl Fn() -> [Detector<'l, T>; 2] + 'l, thrust: Thrust) -> Self { Self::with(Burning::Events(Box::new(detectors)), Epoch::J2000, thrust) }
+
+    fn with(burning: Burning<'l, T>, date: Epoch, thrust: Thrust) -> Self {
+        Self { burning, threshold: 1e-10, max_calls: 100, thrust, attitude: None, firing: RefCell::new(Firing::starting(date, true, false)) }
     }
     /// With another attitude than that of the satellite while it burns.
     pub fn turned(self, law: impl FieldLaw<T> + 'l) -> Self { Self { attitude: Some(Arc::new(law)), ..self } }
 }
 
 impl<T: Scalar> Force<T> for Engine<'_, T> {
-    fn begin(&self, initial: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> {
+    fn begin(&self, tree: &FieldTree<'_, T>, initial: &FieldState<T>, target: &FieldEpoch<T>) -> Result<(), Error> {
         let start = initial.at().date;
         let forward = target.date >= start;
-        let inside = |at: Epoch| crate::math::fast::min(at.since(self.dates[0]), -at.since(self.dates[1]));
-        let mut now = inside(start);
-        if now == 0.0 { now = inside(start.shifted(if forward { 2.0 } else { -2.0 } * self.threshold)); }
-        *self.firing.borrow_mut() = Firing::starting(start, forward, now > 0.0);
+        let on = match &self.burning {
+            Burning::Between([from, to]) => {
+                let inside = |at: Epoch| crate::math::fast::min(at.since(*from), -at.since(*to));
+                let mut now = inside(start);
+                if now == 0.0 { now = inside(start.shifted(if forward { 2.0 } else { -2.0 } * self.threshold)); }
+                now > 0.0
+            }
+            Burning::Events(detectors) => {
+                let detectors = detectors();
+                let value = |k: usize, s: &FieldState<T>| Ok::<f64, Error>(Live::new(&detectors[k].measure, forward).value(tree, s)?.value());
+                let rises = |k: usize| Ok::<_, Error>(value(k, &initial.shifted(2.0 * detectors[k].threshold.value())?)? > 0.0);
+                let [from, to] = [value(0, initial)?, value(1, initial)?];
+                if from == 0.0 { forward && rises(0)? } else { from > 0.0 && if to == 0.0 { !forward && rises(1)? } else { to < 0.0 } }
+            }
+        };
+        *self.firing.borrow_mut() = Firing::starting(start, forward, on);
         Ok(())
     }
 
@@ -119,14 +145,24 @@ impl<T: Scalar> Force<T> for Engine<'_, T> {
     }
 
     fn switches(&self) -> Vec<Detector<'_, T>> {
-        let [from, to] = self.dates;
-        let mut all = vec![Detector { measure: Measure::driven(&Driven::new(from, to)), interval: Interval::dates(&self.dates), threshold: T::from(self.threshold), max_calls: self.max_calls }];
+        let mut all = match &self.burning {
+            Burning::Between(dates) => vec![Detector { measure: Measure::driven(&Driven::new(dates[0], dates[1])), interval: Interval::dates(dates), threshold: T::from(self.threshold), max_calls: self.max_calls }],
+            Burning::Events(detectors) => detectors().into(),
+        };
         if let Thrust::Profile { segments, .. } = &self.thrust { all.extend(super::measures::corners(&segments.dates())); }
         all
     }
 
-    fn switched(&self, detector: usize, at: &FieldEpoch<T>, increasing: bool, forward: bool) {
-        if detector == 0 { self.firing.borrow_mut().change(at.date, increasing == forward); }
+    fn switched(&self, detector: usize, at: &FieldEpoch<T>, increasing: bool, forward: bool) -> bool {
+        match (&self.burning, detector) {
+            (Burning::Between(_), 0) => self.firing.borrow_mut().change(at.date, increasing == forward),
+            (Burning::Events(_), 0 | 1) => {
+                if !increasing { return false; }
+                self.firing.borrow_mut().change(at.date, (detector == 0) == forward);
+            }
+            _ => {}
+        }
+        true
     }
 }
 

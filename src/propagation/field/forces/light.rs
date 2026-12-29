@@ -107,7 +107,7 @@ fn limbs<'d, T: Scalar>(hiding: &[Ground], sun: &'d Celestial<'d>, [max_check, t
 }
 
 impl<T: Scalar> Force<T> for Sunshine<'_> {
-    fn begin(&self, initial: &FieldState<T>, _: &crate::time::FieldEpoch<T>) -> Result<(), Error> {
+    fn begin(&self, _: &FieldTree<'_, T>, initial: &FieldState<T>, _: &crate::time::FieldEpoch<T>) -> Result<(), Error> {
         *self.last.borrow_mut() = Last { start: Some((initial.at().date, initial.frame())), sun: None };
         Ok(())
     }

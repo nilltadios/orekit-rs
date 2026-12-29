@@ -3,6 +3,7 @@
 use super::push::{parameter, Push, Pushed, Strength};
 use super::quadrature::RULES;
 use super::roots;
+use super::term::Term;
 use super::zonal::rho_sigma;
 use super::{Auxiliary, Source};
 use crate::bodies::{Body, Moment};
@@ -22,7 +23,10 @@ const LAST: usize = 12;
 /// One of the two forces, by itself.
 pub struct Surface<'a> { force: Forces<'a>, work: Work, strength: Strength,
     /// The quadrature, chosen when there is an effect for the first time.
-    pub rule: Option<&'static [(f64, f64)]> }
+    pub rule: Option<Rule> }
+
+/// Places and weights.
+pub(crate) type Rule = &'static [(f64, f64)];
 
 /// A mean orbit: what depends on its elements, the mean longitude argument as it was given, and what else counts.
 #[derive(Clone, Copy)]
@@ -31,7 +35,11 @@ pub(crate) struct Place<'a, T> { pub x: &'a Auxiliary<T>, pub longitude: T, pub 
     pub parameters: &'a [Parameter] }
 
 /// What the acceleration at a place of the orbit does to the elements.
-struct Orbit<'a, T> { at: &'a Place<'a, T>, mu: T, n: T, oo_a: T, oo_ab: T, co2ab: T, oo_bpo: T, ton2a: T, oo_mu: T }
+struct Orbit<'a, T> { x: &'a Auxiliary<T>, given: [T; 6], mu: T, n: T, oo_a: T, oo_ab: T, co2ab: T, oo_bpo: T, ton2a: T, oo_mu: T }
+
+impl<T: Term> Place<'_, T> {
+    fn given(&self) -> [T; 6] { let x = self.x; [x.a, x.k, x.h, x.q, x.p, self.longitude] }
+}
 
 impl<'a> Surface<'a> {
     pub fn new(force: Forces<'a>) -> Self {
@@ -52,46 +60,68 @@ impl<'a> Surface<'a> {
         if let Some((light, ..)) = &mut self.force.sunlight { (light.factor, light.reflection) = (factor, coefficient); }
     }
 
-    pub fn source(&self) -> Source { if self.force.drag.is_some() { Source::Air } else { Source::Light } }
+    pub(super) fn source(&self) -> Source { if self.force.drag.is_some() { Source::Air } else { Source::Light } }
 
     pub fn undecided(&self) -> bool { self.rule.is_none() }
 
-    pub fn rates<T: Pushed>(&mut self, at: &Place<T>) -> [T; 6] {
-        let x = at.x;
-        let [low, high] = self.limits(at, T::true_longitude(at.longitude, x.k, x.h));
-        if low.value().partial_cmp(&high.value()) != Some(Ordering::Less) { return [T::ZERO; 6]; }
-        let orbit = Orbit::new(at, self.force.mu);
-        let finest = RULES[RULES.len() - 1];
+    /// Where the force acts.
+    fn reach<T: Pushed>(&self, at: &Place<T>) -> Reach<T> {
+        let Some((light, ephemeris, _)) = &self.force.sunlight else { return Reach::Air };
+        let sun = Triple::from(self.force.seen.map_or_else(|| ephemeris.position(Body::Sun, Moment::new(at.date)), |seen| seen.body(Body::Sun, at.date))).normalize();
+        Reach::Light { radius: light.radius, sun }
+    }
+
+    pub(super) fn rates<T: Pushed>(&mut self, at: &Place<T>) -> [T; 6] {
+        let (reach, mu) = (self.reach(at), parameter(Parameter::CentralAttraction, self.force.mu, at.parameters));
+        let limits = reach.limits(at.x, T::true_longitude(at.longitude, at.x.k, at.x.h));
         let mut push = Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, at.parameters);
+        reach.rates(at.x, at.given(), mu, limits, &mut self.rule, &mut |elements, mu| T::acceleration(&mut push, elements, mu))
+    }
+
+    pub(super) fn short_period<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<[T; 6]> {
+        let (reach, mu) = (self.reach(at), parameter(Parameter::CentralAttraction, self.force.mu, at.parameters));
+        let mut push = Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, at.parameters);
+        reach.short_period(at.x, at.given(), mu, longitude, self.rule, &mut |elements, mu| T::acceleration(&mut push, elements, mu))
+    }
+}
+
+/// Which part of an orbit such a force acts on: the lower one, or all but the shadow of a body with this radius (m), for the direction to the Sun.
+pub(crate) enum Reach<T> { Air, Light { radius: f64, sun: Triple<T> } }
+
+impl<T: Term> Reach<T> {
+    /// The mean rates of the elements. `given` are the elements with the mean longitude as Orekit has them for the acceleration, and `push` gives the acceleration at mean equinoctial elements for the attraction of the central body. The quadrature is chosen if there is
+    /// no `known` one.
+    pub fn rates(&self, x: &Auxiliary<T>, given: [T; 6], mu: T, [low, high]: [T; 2], known: &mut Option<Rule>, push: &mut impl FnMut([T; 6], T) -> Triple<T>) -> [T; 6] {
+        if low.value().partial_cmp(&high.value()) != Some(Ordering::Less) { return [T::ZERO; 6]; }
+        let orbit = Orbit::new(x, given, mu);
+        let finest = RULES[RULES.len() - 1];
         let mut mean = |rule| {
-            let sum = integrate(rule, low, high, |l| orbit.effect(l, true, &mut push));
+            let sum = integrate(rule, low, high, |l| orbit.effect(l, true, push));
             let share = (x.b * (2.0 * PI)).inverse();
             sum.map(|r| r * share)
         };
-        if let Some(rule) = self.rule { return mean(rule); }
+        if let Some(rule) = *known { return mean(rule); }
         let rates = mean(finest);
-        let threshold = if self.force.drag.is_some() { 6.0e-10 } else { 1.0e-15 };
+        let threshold = if let Self::Air = self { 6.0e-10 } else { 1.0e-15 };
         let near = |other: [T; 6]| {
             let apart = |i: usize| (rates[i].value() - other[i].value()).abs();
             (1..6).fold(apart(0) / x.a.value(), |max, i| f64::max(max, apart(i))) < threshold
         };
-        self.rule = Some(RULES[..RULES.len() - 1].iter().copied().find(|rule| near(mean(rule))).unwrap_or(finest));
+        *known = Some(RULES[..RULES.len() - 1].iter().copied().find(|rule| near(mean(rule))).unwrap_or(finest));
         rates
     }
 
     /// Terms of the difference between osculating and mean elements: a constant one, the factors of the true less the mean longitude and of its square, and then the factors of the
     /// cosine and the sine of j times the true longitude for j = 1, 2, ...
-    pub fn short_period<T: Pushed>(&mut self, at: &Place<T>, longitude: T) -> Vec<[T; 6]> {
-        let x = at.x;
+    pub fn short_period(&self, x: &Auxiliary<T>, given: [T; 6], mu: T, longitude: T, rule: Option<Rule>, push: &mut impl FnMut([T; 6], T) -> Triple<T>) -> Vec<[T; 6]> {
         // Fourier coefficients of the rates
         let (mut c, mut s) = ([[T::ZERO; 6]; LAST + 1], [[T::ZERO; 6]; LAST + 1]);
-        let orbit = Orbit::new(at, self.force.mu);
-        let [low, high] = self.limits(at, longitude);
+        let orbit = Orbit::new(x, given, mu);
+        let [low, high] = self.limits(x, longitude);
         if low.value() < high.value() {
-            let rule = self.rule.unwrap_or(RULES[RULES.len() - 1]);
-            let mut push = Push::new(&self.force, self.strength, &mut self.work, at.date, at.mass, at.parameters);
+            let rule = rule.unwrap_or(RULES[RULES.len() - 1]);
             let sum: [T; 12 * (LAST + 1)] = integrate(rule, low, high, |l| {
-                let effect = orbit.effect(l, false, &mut push);
+                let effect = orbit.effect(l, false, push);
                 let mut all = [T::ZERO; 12 * (LAST + 1)];
                 for (j, part) in all.chunks_mut(12).enumerate() {
                     let (sin, cos) = (l * j as f64).sin_cos();
@@ -162,27 +192,26 @@ impl<'a> Surface<'a> {
     }
 
     /// Between which true longitude arguments the force acts; `longitude` is that of the satellite.
-    fn limits<T: Pushed>(&self, at: &Place<T>, longitude: T) -> [T; 2] {
-        let (x, one, pi) = (at.x, T::ONE, T::constant(PI));
+    pub fn limits(&self, x: &Auxiliary<T>, longitude: T) -> [T; 2] {
+        let (one, pi) = (T::ONE, T::constant(PI));
         let longitude = longitude.moved_to(normalize_angle(longitude.value(), 0.0));
         let all = [longitude - pi, longitude + pi];
         let (perigee, apogee) = (x.a * (one - x.e), x.a * (one + x.e));
-        let Some((light, ephemeris, _)) = &self.force.sunlight else {
+        let Self::Light { radius, sun } = self else {
             if perigee.value() > TOP { return [T::ZERO; 2]; }
             if apogee.value() < TOP { return all; }
             let half = ((x.a * (one - x.e * x.e) / TOP - one) / x.e).acos();
             let perigee = x.h.atan2(x.k);
             return [perigee - half, perigee + half];
         };
-        let sun = Triple::from(self.force.seen.map_or_else(|| ephemeris.position(Body::Sun, Moment::new(at.date)), |seen| seen.body(Body::Sun, at.date))).normalize();
         let (alpha, beta, gamma) = (sun.dot(x.f), sun.dot(x.g), sun.dot(x.w));
-        if (gamma * x.a * (one - x.e)).value().abs() >= light.radius { return all; }
+        if (gamma * x.a * (one - x.e)).value().abs() >= *radius { return all; }
 
         // the orbit may cross the Earth's shadow, a cylinder here
         let (beta2, h2, k2) = (beta * beta, x.h * x.h, x.k * x.k);
-        let m = T::either(|| T::constant(light.radius) / (x.a * x.b), || (x.a * x.b / light.radius).inverse());
-        let m2 = m * m;
-        let m4 = m2 * m2;
+        let m = T::either(|| T::constant(*radius) / (x.a * x.b), || (x.a * x.b / *radius).inverse());
+        let m2 = m.square();
+        let m4 = m2.square();
         let bb = alpha * beta + m2 * x.h * x.k;
         let b2 = bb * bb;
         let cc = alpha * alpha - beta2 + m2 * (k2 - h2);
@@ -217,18 +246,17 @@ impl<'a> Surface<'a> {
     }
 }
 
-impl<'a, T: Pushed> Orbit<'a, T> {
-    fn new(at: &'a Place<'a, T>, mu: f64) -> Self {
-        let (x, mu) = (at.x, parameter(Parameter::CentralAttraction, mu, at.parameters));
+impl<'a, T: Term> Orbit<'a, T> {
+    fn new(x: &'a Auxiliary<T>, given: [T; 6], mu: T) -> Self {
         let n = x.mean_motion(mu);
         let oo_a = (mu * x.a).sqrt().inverse();
         let oo_ab = oo_a / x.b;
-        Self { at, mu, n, oo_a, oo_ab, co2ab: x.c * oo_ab / 2.0, oo_bpo: (x.b + T::ONE).inverse(),
+        Self { x, given, mu, n, oo_a, oo_ab, co2ab: x.c * oo_ab / 2.0, oo_bpo: (x.b + T::ONE).inverse(),
             ton2a: T::either(|| (n * n * x.a).under(2.0), || (n * n * x.a / 2.0).inverse()), oo_mu: mu.inverse() }
     }
 
     fn true_to_mean(&self, l: T) -> T {
-        let (x, one) = (self.at.x, T::ONE);
+        let (x, one) = (self.x, T::ONE);
         let (sin, cos) = l.sin_cos();
         let l = l + ((x.h * cos - x.k * sin) / T::either(|| x.b + one + x.k * cos + x.h * sin, || x.b + x.k * cos + x.h * sin + one)).atan() * 2.0;
         let (sin, cos) = l.sin_cos();
@@ -236,13 +264,14 @@ impl<'a, T: Pushed> Orbit<'a, T> {
     }
 
     /// Changes of the elements at a true longitude argument, weighted by the time spent there if `mean`.
-    fn effect(&self, l: T, mean: bool, push: &mut Push) -> [T; 6] {
-        let (x, one) = (self.at.x, T::ONE);
+    fn effect(&self, l: T, mean: bool, push: &mut impl FnMut([T; 6], T) -> Triple<T>) -> [T; 6] {
+        let (x, one) = (self.x, T::ONE);
         // the satellite moves along its orbit, at the same date
         let dt = (self.true_to_mean(l) - x.longitude) / self.n;
-        let size = x.a.abs();
-        let there = if dt.is_zero() { self.at.longitude } else { self.at.longitude + dt * T::either(|| self.n, || (size.inverse() * self.mu).sqrt() / size) };
-        let acceleration = T::acceleration(push, [x.a, x.k, x.h, x.q, x.p, there], self.mu);
+        let [a, k, h, q, p, longitude] = self.given;
+        let size = a.abs();
+        let there = if dt.is_zero() { longitude } else { longitude + dt * T::either(|| self.n, || (size.inverse() * self.mu).sqrt() / size) };
+        let acceleration = push([a, k, h, q, p, there], self.mu);
 
         let (sin, cos) = l.sin_cos();
         let ratio = x.b * x.b / T::either(|| one + x.h * sin + x.k * cos, || x.h * sin + x.k * cos + one);
@@ -264,7 +293,7 @@ impl<'a, T: Pushed> Orbit<'a, T> {
 }
 
 /// Integral with compensated summation.
-fn integrate<T: Pushed, const N: usize>(rule: &[(f64, f64)], low: T, high: T, mut f: impl FnMut(T) -> [T; N]) -> [T; N] {
+fn integrate<T: Term, const N: usize>(rule: &[(f64, f64)], low: T, high: T, mut f: impl FnMut(T) -> [T; N]) -> [T; N] {
     let scale = (high - low) / 2.0;
     let middle = low + scale;
     let points = rule.iter().map(|&(p, w)| (-p, w)).chain(rule.iter().rev().copied());

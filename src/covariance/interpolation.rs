@@ -19,18 +19,23 @@ pub enum SmoothStep {
 
 impl SmoothStep {
     /// `None` outside of 0 to 1.
-    fn weight(self, x: f64) -> Option<f64> {
+    pub(crate) fn weight(self, x: f64) -> Option<f64> {
         if !unit(x) { return None; }
         let Self::Order(n) = self else {
             return Some(if (0.0..=0.5).contains(&x) { 2.0 * x * x } else { 4.0 * x - 2.0 * x * x - 1.0 });
         };
+        let all = self.coefficients(n);
+        Some(all[..=2 * n].iter().rev().fold(all[2 * n + 1], |y, c| x * y + c))
+    }
+
+    /// Of the polynomial of order `2n + 1`, from the constant term on.
+    pub(crate) fn coefficients(self, n: usize) -> Vec<f64> {
         let k = n as i32;
-        let coefficient = |i: usize| if i > n { pascal(-k - 1, i - n - 1).wrapping_mul(pascal(2 * k + 1, 2 * n + 1 - i)) } else { 0 };
-        Some((0..=2 * n).rev().fold(coefficient(2 * n + 1) as f64, |y, i| x * y + coefficient(i) as f64))
+        (0..=2 * n + 1).map(|i| if i > n { f64::from(pascal(-k - 1, i - n - 1).wrapping_mul(pascal(2 * k + 1, 2 * n + 1 - i))) } else { 0.0 }).collect()
     }
 }
 
-fn unit(x: f64) -> bool { (-1e-10..=1.0 + 1e-10).contains(&x) }
+pub(crate) fn unit(x: f64) -> bool { (-1e-10..=1.0 + 1e-10).contains(&x) }
 
 /// Binomial coefficient, except where Hipparchus' integer divisions round.
 fn pascal(k: i32, n: usize) -> i32 { (0..n as i32).fold(1i32, |c, i| c.wrapping_mul((k - i) / (i + 1))) }
