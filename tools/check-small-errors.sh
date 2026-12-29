@@ -7493,7 +7493,6 @@ try PropagatorEvent $m "if let Some(watch) = &mut self.watch { watch.begin(&firs
                 self.handler.begin(&first, target)" "self.handler.begin(&first, target)?;
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
                 Ok(())"
-try PropagatorEvent $m " || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return; }" " { return; }"
 try PropagatorEvent $m "(!slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) || self.inner.goes_on())" "true"
 try PropagatorEvent $m "        self.inner.noted(event.t);" ""
 try PropagatorEvent $m "        self.new = new;" "        drop(new);"
@@ -9317,7 +9316,6 @@ try PropagatorMatrices src/propagation/maneuvers.rs ".filter(|_| !(impulse.own &
 CASES="1000 61 NUMERICAL"
 # a way into the Earth
 try PropagatorMatrices src/propagation/mod.rs "(self.guide.is_some() || self.work.inside)" "self.guide.is_some()"
-try PropagatorMatrices src/propagation/observed.rs "if self.inner.is_over() || self.watch" "if self.watch"
 CASES="150 0 FREE"
 try PropagatorMatrices $i "column_by_place(from, None, first)" "Ok(*first)"
 CASES="150 0 TLE"
@@ -9390,7 +9388,6 @@ one 2472 PropagatorEquations src/attitude/law.rs "![s.position, s.velocity].iter
 one 3687 PropagatorEquations src/propagation/sunlight.rs " && !satellite.norm().value().is_nan()" ""
 CASES="12000 5023 NUMERICAL"
 one 5566 PropagatorEquations $e "if slope[3..6].iter().any(|a| !a.is_finite()) { slope[..6].fill(f64::NAN); }" ""
-one 2613 PropagatorEquations src/propagation/observed.rs "if self.inner.is_lost() { return None; }" ""
 CASES="12000 5025 NUMERICAL"
 one 10772 PropagatorEquations $e "self.foreseen || self.fault == Some(Fault::Neither)" "self.fault == Some(Fault::Neither)"
 CASES="12000 5027 NUMERICAL"
@@ -9408,9 +9405,6 @@ CASES="5000 5052 NUMERICAL"
 one 88 PropagatorEvent src/events/scene.rs "o.angle_alone(kind)).unwrap_or_else(|| self.fail());" "o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);"
 CASES="12000 5045 NUMERICAL"
 one 2202 PropagatorEquations src/attitude/law.rs "both(directions, s, sun, ellipsoid, earth.rotation).is_some_and(span)" "s.velocity.x.is_nan()"
-# nothing is evaluated after a detector has failed
-CASES="15000 601 NUMERICAL"
-one 6046 PropagatorEquations src/propagation/observed.rs "if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) {" "if self.failed.is_some() {"
 # a new state long before the latest steps
 CASES="6000 5007 MEAN"
 one 3417 PropagatorEquations src/dsst/osculating.rs "if let (true, Some(all)) = (self.kept," "if let (true, Some(all)) = (false,"

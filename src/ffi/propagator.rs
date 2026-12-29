@@ -17,7 +17,7 @@ use crate::events::{intervals::shortest_gap, Effect, Fleet, Scene};
 use crate::frames::Frame;
 use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
 use crate::math::{Rotation, Vector3};
-use crate::orbits::Orbit;
+use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Orbit};
 use crate::propagation::{Action, Adaptive, Even, Forces, Maneuvers, Scheme, Steps, Variables};
 use crate::propagator::*;
 use crate::time::Epoch;
@@ -64,6 +64,13 @@ impl Log {
     }
     /// The same for a handler, which in Orekit fails where the position cannot be found, after the elements.
     fn seen(&self, s: &State) -> Result<(), Error> {
+        // Orekit ends here for a mean angle without an eccentric one, as for an eccentricity that is not a number
+        let angle = match s.orbit() {
+            Some(o) if o.variables == Variables::Circular(Anomaly::Mean) => Circular::new(o.values, Anomaly::Mean).angle(Anomaly::Eccentric),
+            Some(o) if o.variables == Variables::Equinoctial(Anomaly::Mean) => Equinoctial::new(o.values, Anomaly::Mean).angle(Anomaly::Eccentric),
+            _ => 0.0,
+        };
+        if angle.is_nan() { return Err(Error::Model(s.date)); }
         if s.motion().is_none() {
             self.path(s);
             return Err(Error::Handler("no position".into()));
