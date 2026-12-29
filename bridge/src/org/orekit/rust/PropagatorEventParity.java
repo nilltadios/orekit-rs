@@ -160,6 +160,8 @@ public final class PropagatorEventParity {
             } catch (RuntimeException e) {
                 // in the search for a root it comes as the reason of another one
                 for (Throwable why = e; why != null; why = why.getCause()) if (why instanceof ManeuverParity.Endless endless) throw endless;
+                // Orekit repeats such a check for ever (F335)
+                if (e instanceof EventParity.Stalled) throw new ManeuverParity.Endless();
                 // the port has more patience with functions that stay 0
                 if (e.getMessage() != null && e.getMessage().endsWith("a search without end")) throw new ManeuverParity.Endless();
                 // such a search from a value that is no number, which the port leaves out (F77), may also leave an ephemeris before

@@ -47,7 +47,7 @@ pub trait Problem<const N: usize> {
     /// Time and state to go on from after an event that asks for a restart.
     fn restart(&mut self, event: &Occurrence, y: &[f64; N]) -> (f64, [f64; N]) { (event.t, *y) }
     /// Whether `slope` must be called at every point of every step, as in the reference, because it may refuse one.
-    /// Points that serve only output are skipped otherwise in the steps that are accepted.
+    /// Points that serve only output or a rejected step are skipped otherwise.
     fn every_point(&self) -> bool { false }
     /// Whether the motion cannot go on, though no slope says so, which ends the search for events.
     fn is_lost(&self) -> bool { false }
@@ -374,12 +374,6 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
             if error.is_nan() || lost { return Err(Failure::NotANumber(step.t0 + h)); }
             if error < 1.0 { break error; }
-            // in a step that is far too long, the points that only serve output may lie where there is no motion
-            if !every_point {
-                step.end_slope(&mut problem);
-                step.prepare(&mut problem);
-                if step.k[12..].iter().flat_map(|k| &k[..P::CONTROLLED]).any(|r| !r.is_finite()) { return Err(Failure::NotANumber(step.t0 + h)); }
-            }
             next = limit(h * growth(error))?;
         };
         step.t1 = step.t0 + step.h;
