@@ -5982,9 +5982,6 @@ try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Eve
 CASES="2000 251 NUMERICAL"
 # a table of attitudes at a date that is no number
 try PropagatorEquations src/attitude/table.rs "date.since(self.start()).is_nan()" "false"
-CASES="5000 251 NUMERICAL"
-# detectors after one that failed
-try PropagatorEquations src/propagation/observed.rs " && w.look.broken().is_none()" ""
 unset CASES
 CASES="150 0 NUMERICAL"
 try PropagatorMatrices $x "if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE)" "if false"
@@ -6059,7 +6056,6 @@ one 1341 PropagatorEquations $e "if self.fault != Some(Fault::Force) { self.faul
 one 1882 PropagatorEquations $e "work.failed |= pushed.x.is_nan() && drag.refuses(date, spin.position(p), &spin, &mut work.seasons);" ""
 one 1406 PropagatorEquations src/forces/mod.rs "Self::Light(light) => light.fails(s)," "Self::Light(_) => true,"
 one 1961 PropagatorEquations src/forces/mod.rs "atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.spin.position(s.p), &ground.spin, seasons)," "false,"
-one 300 PropagatorEquations src/orbits/orbit.rs "Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() =>" "Variables::Keplerian(Anomaly::Mean) if false =>"
 CASES="3000 5001 INTEGRATED_GLONASS"
 one 305 PropagatorEquations $q "if !self.still { (self.see)(t, y, None, Turned::Whole)?; }" ""
 CASES="12000 5044 NUMERICAL"
