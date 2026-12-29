@@ -17,7 +17,6 @@ impl Sp3 {
             for (i, sample) in old.samples.iter().enumerate() {
                 let change = tree.transform::<FullTransform>(from, to, sample.date);
                 let [p, v, _] = change.apply([vector(sample.value), vector(sample.rate), Vector3::ZERO]);
-                let v = if self.has_velocity { v } else { Vector3::ZERO };
                 new.turned.push(self.header.accuracies_of(old, i).map(|[x, y, z]| { let a = change.turn.rotation.apply(Vector3::new(x, y, z)); [a.x, a.y, a.z] }));
                 new.add(Sample { date: sample.date, value: [p.x, p.y, p.z, sample.value[3]], rate: [v.x, v.y, v.z, sample.rate[3]] }, old.quality[i], self.interval);
             }
