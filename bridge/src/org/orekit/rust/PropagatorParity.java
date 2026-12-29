@@ -981,10 +981,24 @@ public final class PropagatorParity {
                 }
             }
             if (focus == Focus.EVENTS && kind.integrates()) hearing.recall();
+            if (focus == Focus.CALLS && (kind == Kind.KEPLER || kind == Kind.NUMERICAL) && s.f == 0 && i % 50 == 49) overPole(s, last);
             String differs;
             try { differs = s.compare(n); } catch (ManeuverParity.Endless e) { synchronized (n) { n.long_++; } if (EventParity.VERBOSE) System.out.println("case " + i + " is long: " + s.story); return; }
             if (differs != null) synchronized (n) { if (Boolean.getBoolean("all")) System.out.println("case " + i + ": " + differs); if (n.bad++ == 0) n.first = "case " + i + ": " + differs; }
         } finally { for (AutoCloseable x : open) x.close(); }
+    }
+
+    /** Exactly above a pole Orekit finds no axes that point to the East with their rates for a satellite that moves on, but others. */
+    private static void overPole(Script s, AbsoluteDate at) {
+        Made m = made(s.r, new CartesianOrbit(new PVCoordinates(new Vector3D(0, 0, 8e6), new Vector3D(7100, 0, 0)), s.frame, at, EventParity.MU), OrbitParamsType.CARTESIAN, true);
+        var q = AngularCoordinates.IDENTITY;
+        for (LOFType type : List.of(LOFType.ENU, LOFType.LVLH, LOFType.NED)) {
+            s.reset(new Start("to above a pole", RustEvents.code(true, at, s.f, false, m.code, RustGuidance.numbers(q), 1000.0, 0), x -> new SpacecraftState(m.orbit, new Attitude(at, s.frame, q)).withMass(1000)));
+            var law = new LofOffset(s.frame, type);
+            s.law(new GuidanceParity.Both(type.name(), RustGuidance.Provider.of(RustAttitudes.Law.local(type, law.getOffset())), law));
+            s.propagate(at);
+            s.propagate(at.shiftedBy(600));
+        }
     }
 
     public static void main(String[] args) throws Exception { compare(args, Focus.CALLS); }

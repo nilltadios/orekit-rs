@@ -70,9 +70,7 @@ impl Law {
             Self::Fixed(q) => Motion::still(*q),
             Self::Turning(start, motion) => motion.shifted(date.since(*start)),
             Self::Local(axes, offset) => {
-                let mut axes = turning(*axes, along(*axes, around)?)?;
-                // Orekit puts the turn together with others, so nothing stays zero without a rotation
-                if axes.rotation.q0.is_nan() { axes.rate = Vector3::new(f64::NAN, f64::NAN, f64::NAN); axes.acceleration = axes.rate; }
+                let axes = turning(*axes, along(*axes, around)?)?;
                 Motion { rotation: offset.compose(axes.rotation, Convention::VectorOperator), rate: offset.apply(axes.rate), acceleration: offset.apply(axes.acceleration) }
             }
             Self::Spinning { base, start, axis, rate } => spinning(base.motion(date, around)?, *axis, *rate, date.since(*start)),
@@ -134,8 +132,14 @@ fn along(axes: Lof, around: &mut dyn Around) -> Option<State> { around.satellite
 
 /// The motion of the axes. Right above a pole Orekit fails for a satellite that moves on, with axes that point to the East, but not where something is infinite or no number.
 fn turning(axes: Lof, s: State) -> Option<Motion> {
-    let motion = axes.motion(s.position, s.velocity, s.acceleration);
-    (!motion.rotation.q0.is_nan() || ![s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite()))).then_some(motion)
+    let mut motion = axes.motion(s.position, s.velocity, s.acceleration);
+    if motion.rotation.q0.is_nan() {
+        if [s.position, s.velocity].iter().all(|v| [v.x, v.y, v.z].iter().all(|x| x.is_finite())) { return None; }
+        // Orekit puts the turn together with others, so nothing stays zero without a rotation
+        motion.rate = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+        motion.acceleration = motion.rate;
+    }
+    Some(motion)
 }
 
 fn joined(laws: &[(Epoch, Law)], date: Epoch) -> Option<&Law> { laws.iter().rev().find(|l| l.0 <= date).or(laws.first()).map(|l| &l.1) }
