@@ -9352,7 +9352,7 @@ one 5480 PropagatorEquations $m "if to.date == target && !self.formula.reaches(t
 CASES="12000 302 NUMERICAL"
 # derivatives of an orbit that are singular
 one 4644 PropagatorEquations src/orbits/orbit.rs "x.iter().all(|x| *x != 0.0).then_some(" "true.then_some("
-one 7234 PropagatorEquations $m " || s.position().norm_sq() > 1.0e60 && s.motion().is_none();" ";"
+one 4644 PropagatorEquations $m " || s.position().norm_sq() > 1.0e60 && s.motion().is_none();" ";"
 CASES="3000 5001 NUMERICAL"
 # what failed first, a force or the state, decides whether the attitude stays; the law is asked before the forces
 e=src/propagation/mod.rs
