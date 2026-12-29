@@ -5971,8 +5971,6 @@ try PropagatorEquations src/propagation/maneuvers.rs "_ => self.changes.insert(a
 CASES="4000 104 NUMERICAL"
 # elements that are no numbers after an attitude that is none
 try PropagatorEquations src/propagation/mod.rs "!s.attitude.q0.is_nan() || force.acceleration" "true || force.acceleration"
-CASES="3000 81 NUMERICAL"
-try PropagatorEquations $l "loaded.ready = Some(loaded.slope(0.0, &y));" ""
 CASES="1500 0 FREE"
 try PropagatorEquations src/propagator/state.rs "acceleration: Vector3::ZERO, ..*s" "..*s"
 CASES="4000 51 MEAN"
@@ -6064,6 +6062,9 @@ one 1961 PropagatorEquations src/forces/mod.rs "atmosphere.refuses(ground.earth,
 one 300 PropagatorEquations src/orbits/orbit.rs "Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() =>" "Variables::Keplerian(Anomaly::Mean) if false =>"
 CASES="3000 5001 INTEGRATED_GLONASS"
 one 305 PropagatorEquations $q "if !self.still { (self.see)(t, y, None, Turned::Whole)?; }" ""
+CASES="12000 5044 NUMERICAL"
+# equations that fail at the start, before a detector hears of it
+one 3781 PropagatorEquations $l "loaded.ready = Some(loaded.slope(0.0, &y));" ""
 CASES="12000 5010 NUMERICAL"
 one 7083 PropagatorEquations $e "return if turned { Fault::Force } else { Fault::State };" "return Fault::Force;"
 # axes along vectors whose products are infinite
