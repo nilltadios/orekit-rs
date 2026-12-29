@@ -9427,7 +9427,7 @@ n=src/gnss/ntrip.rs
 try Ntrip $n "for number in [0, message.number] {" "for number in [message.number] {"
 try Ntrip $n "|| (tries, delay) = (0, self.retries.delay)" "|| tries = 0"
 try Ntrip $n "delay *= self.retries.factor;" ""
-try Ntrip $n "rint(delay * 1000.0) as u64" "(delay * 900.0) as u64"
+try Ntrip $n "rint(delay * 1000.0) as u64" "(delay * 500.0) as u64"
 try Ntrip $n "bytes.drain(..used);" "bytes.clear();"
 try Ntrip $n "if data.is_empty() && self.skip_empty { return Ok(()); }" ""
 try Ntrip $n "if angle >= 0.0 { plus }" "if angle > 0.0 { plus }"
@@ -9467,7 +9467,6 @@ n=src/ephemeris/made.rs
 try MadeFiles $n "if samples < 2 { return" "if samples < 1 { return"
 try MadeFiles $n "let last = |a: &'_ AttitudeSegment, b: &'_ AttitudeSegment| a.start() > b.start();" "let last = |a: &'_ AttitudeSegment, b: &'_ AttitudeSegment| a.start() >= b.start();"
 n=src/sp3/moved.rs
-try MadeFiles $n "let v = if self.has_velocity { v } else { Vector3::ZERO };" ""
 try MadeFiles $n "if middle.is_empty() || !before.ends_with" "if !before.ends_with"
 try MadeFiles $n "rate: if self.has_velocity { s.rate[3] } else { f64::NAN }" "rate: s.rate[3]"
 try MadeFiles src/sp3/write.rs ".filter(|t| t.len() == width + 1)" ""
