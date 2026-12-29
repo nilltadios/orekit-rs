@@ -25,7 +25,7 @@ mod zonal;
 pub use brouwer_lyddane::BrouwerLyddane;
 pub use dsst::MeanForce;
 pub use eckstein_hechler::EcksteinHechler;
-pub use gnss::{FieldBroadcast, Navigation};
+pub use gnss::{ClockCorrections, FieldBroadcast, FieldMessage, Navigation};
 pub use intelsat::{FieldEleven, Intelsat};
 pub use tle::Elements;
 pub use zonal::Averaged;

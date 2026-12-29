@@ -20,7 +20,7 @@ impl Sp3 {
             .reduce(|a, b| if a == NO_SATELLITE || b == NO_SATELLITE { NO_SATELLITE } else { a.max(b) }).unwrap_or(UNKNOWN);
         let mut all = Self {
             frame: first.frame.clone(), interval: first.interval, has_velocity: first.has_velocity,
-            satellites: common.iter().map(|id| Satellite { id: id.to_string(), samples: Vec::new(), quality: Vec::new(), segments: Vec::new() }).collect(),
+            satellites: common.iter().map(|id| Satellite { id: id.to_string(), samples: Vec::new(), quality: Vec::new(), turned: Vec::new(), segments: Vec::new() }).collect(),
             header: Header { accuracies: common.iter().map(accuracy).collect(), epochs: 0, more_bases: Vec::new(), ..first.header.clone() },
         };
         for (i, file) in sorted.iter().enumerate() {
@@ -37,7 +37,7 @@ impl Sp3 {
     /// Whether the earlier file ends with the first date of this one; an error if they cannot be joined.
     fn overlaps(&self, earlier: &Self) -> Result<bool, String> {
         let (a, b) = (&self.header, &earlier.header);
-        if a.kind != b.kind || a.time_system != b.time_system || orbit(&a.orbit_type) != orbit(&b.orbit_type) || self.frame != earlier.frame || a.data_used != b.data_used || a.agency != b.agency {
+        if a.kind != b.kind || a.time_system != b.time_system || a.orbit_type() != b.orbit_type() || self.frame != earlier.frame || a.data_used != b.data_used || a.agency != b.agency {
             return Err("headers of the files do not match".into());
         }
         let mut overlap = false;
@@ -64,13 +64,13 @@ impl Sp3 {
                 let (sample, quality) = (from.samples[i].clone(), from.quality[i]);
                 if satellite.samples.last().is_some_and(|s| s.date >= sample.date) { return Err(format!("dates of satellite {} are in more than one file", satellite.id)); }
                 satellite.add(sample, Quality { bases: places[quality.bases as usize], ..quality }, self.interval);
+                if !from.turned.is_empty() || !satellite.turned.is_empty() {
+                    let known = (satellite.turned.len()..satellite.samples.len() - 1).map(|k| self.header.accuracies_of(satellite, k)).collect::<Vec<_>>();
+                    satellite.turned.extend(known);
+                    satellite.turned.push(file.header.accuracies_of(from, i));
+                }
             }
         }
         Ok(())
     }
-}
-
-/// Orbit types that mean the same.
-fn orbit(name: &str) -> &'static str {
-    match name.to_ascii_uppercase().as_str() { "FIT" | "EST" | "BHN" => "FIT", "EXT" | "PRO" => "EXT", "BCT" => "BCT", "HLM" => "HLM", _ => "OTHER" }
 }

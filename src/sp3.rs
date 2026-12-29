@@ -4,8 +4,10 @@ use crate::math::hermite::Hermite;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc};
 use std::ops::Range;
 
+mod moved;
 mod splice;
 mod write;
+pub use moved::{frame_name, nsgf_v00};
 
 /// Values that stand for a missing clock.
 const NO_CLOCK: f64 = 999999.999999;
@@ -28,36 +30,45 @@ pub struct Sp3 {
     header: Header,
 }
 
-/// What only a writer needs of the header.
-#[derive(Clone)]
-struct Header {
-    version: char,
-    data_used: String,
-    orbit_type: String,
-    agency: String,
-    week: i32,
-    seconds_of_week: f64,
-    mjd: i32,
-    day_fraction: f64,
+/// What the header says beside the frame and the interval.
+#[derive(Clone, Debug)]
+pub struct Header {
+    /// From a to d.
+    pub version: char,
+    /// Kinds of observations, with plus signs between them.
+    pub data_used: String,
+    pub orbit_type: String,
+    pub agency: String,
+    /// The first date: week and seconds of GPS, and modified Julian day with its fraction.
+    pub week: i32,
+    pub seconds_of_week: f64,
+    pub mjd: i32,
+    pub day_fraction: f64,
     /// Number of dates with data.
-    epochs: usize,
-    first: Epoch,
-    /// Letter of the kind of satellites.
-    kind: char,
-    time_system: String,
+    pub epochs: usize,
+    pub first: Epoch,
+    /// Letter of the satellite system, M for several, L for low orbits, and ? if it is not known.
+    pub kind: char,
+    pub time_system: String,
     /// Exponents for each satellite, of base 2.
     accuracies: Vec<i16>,
     /// Bases of the accuracies of positions and clocks.
-    bases: [f64; 2],
+    pub bases: [f64; 2],
     /// Other bases of files that were joined.
     more_bases: Vec<[f64; 2]>,
-    comments: Vec<String>,
+    pub comments: Vec<String>,
 }
+
+/// How the orbits were found. Names that mean the same are the same type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrbitType { /** Fitted to observations. */ Fit, /** Predicted or extrapolated. */ Extrapolated, /** Broadcast. */ Broadcast, /** Fitted after a Helmert transformation. */ Helmert, Other }
 
 pub struct Satellite {
     pub id: String,
     samples: Vec<Sample>,
     quality: Vec<Quality>,
+    /// Accuracies of position (m) and velocity (m/s) after a change of frame, which turns them like vectors; empty without one.
+    turned: Vec<[[f64; 3]; 2]>,
     /// Stretches without a gap longer than the interval.
     pub(crate) segments: Vec<Range<usize>>,
 }
@@ -110,7 +121,7 @@ impl Sp3 {
                     [b'+', b' ', ..] => {
                         if count == 0 { count = line.get(3..6)?.trim().parse().ok()?; }
                         for id in (9..line.len().saturating_sub(2)).step_by(3).map(|k| &line[k..k + 3]).take(count - file.satellites.len()) {
-                            if !id.trim().is_empty() { file.satellites.push(Satellite { id: id.trim().into(), samples: Vec::new(), quality: Vec::new(), segments: Vec::new() }); }
+                            if !id.trim().is_empty() { file.satellites.push(Satellite { id: id.trim().into(), samples: Vec::new(), quality: Vec::new(), turned: Vec::new(), segments: Vec::new() }); }
                         }
                     }
                     [b'+', b'+', ..] => {
@@ -169,6 +180,14 @@ impl Sp3 {
         Ok(file)
     }
 
+    pub fn header(&self) -> &Header { &self.header }
+
+    /// Whether the file has velocities.
+    pub fn has_velocity(&self) -> bool { self.has_velocity }
+
+    /// Accuracy of the orbit of a satellite (m); 0 if it is not given.
+    pub fn accuracy(&self, satellite: usize) -> f64 { write::step(2.0, self.header.accuracies.get(satellite).copied().unwrap_or(UNKNOWN), 1.0e-3) }
+
     fn find(&self, id: &str, guess: usize) -> Option<usize> {
         let id = id.trim();
         if self.satellites.get(guess).is_some_and(|s| s.id == id) { return Some(guess); }
@@ -202,6 +221,10 @@ fn interpolate(points: &[Sample], date: Epoch, rates: bool) -> Sp3State {
 }
 
 impl Header {
+    pub fn orbit_type(&self) -> OrbitType {
+        match self.orbit_type.trim().to_uppercase().as_str() { "FIT" | "EST" | "BHN" => OrbitType::Fit, "EXT" | "PRO" => OrbitType::Extrapolated, "BCT" => OrbitType::Broadcast, "HLM" => OrbitType::Helmert, _ => OrbitType::Other }
+    }
+
     fn new() -> Self {
         let text = String::new;
         Self { version: 'd', data_used: text(), orbit_type: text(), agency: text(), week: 0, seconds_of_week: 0.0, mjd: 0, day_fraction: 0.0, epochs: 0, first: Epoch(TimeOffset::ZERO),

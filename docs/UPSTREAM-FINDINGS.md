@@ -109,6 +109,8 @@ in the case of F395 nothing is left over from a propagation that failed, and lat
 F442 to F445 are about covariances: the port copies F443 to F445 and is not concerned by F442.
 F462 to F467 are about numbers and matrices that are integrated beside a motion: the port copies F462, F463, F465, F466 and the truncation of F467, whose missing coefficients it refuses, and cannot clear matrices as in F464.
 
+NEW-1 to NEW-4 are about casters and navigation messages, NEW-5 and NEW-6 about calendars, NEW-7 and NEW-8 about files: the port copies NEW-1 to NEW-6.
+
 ## Affects results
 
 **F320. Forces do not see the turn of `YawCompensation` and `YawSteering`.** `getAttitude` turns the satellite around the line to the ground, but `getAttitudeRotation` is inherited from
@@ -1894,6 +1896,31 @@ propagators end with 900 kg, one with a rate of -1 kg/s and the one for mean ele
 powers of the eccentricity count. They make their Hansen coefficients for the elements again, but not those for the partial derivatives, which stay as they were at the start. In the example an event changes the eccentricity from 0.001 to
 0.5, with zonal harmonics up to degree 20: without matrices the propagation goes on, and with them it ends with "Index 5 out of bounds for length 5". Where nothing is out of bounds, the tesseral derivatives keep the truncation of the
 first orbit. The port copies the truncation, and refuses the orbits for which coefficients are missing.
+
+**NEW-1. A caster that lists a stream in the format `CMR +` has no source table.** The names in `DataFormat` are regular expressions, and in that of `CMR_PLUS`, `"CMR +"`, the plus sign stands for one or more blanks. `getDataFormat` finds nothing for
+`CMR +`, and `DataStreamRecord` ends with "unknown data format: CMR +", so `NtripClient.getSourceTable` gives nothing at all, nor does `startStreaming` start any stream of this caster. The text `CMR` followed by blanks is taken for `CMR_PLUS`.
+
+**NEW-2. An observer that comes after the start hears nothing of a type of messages for which nobody asked before.** `StreamMonitor.run` asks once, before it connects, which types its observers want, and its parser gives only these. `addObserver` accepts others later
+without a message. In the example a stream has two messages 1077 and two messages 1097, and an observer for the latter that is added when the first message is there hears none of them, while one that is there from the start hears both.
+
+**NEW-3. With derivatives the clock of a navigation satellite counts from the reference date of its orbit.** `FieldClockCorrectionsProvider` takes `gnssClk.getDate()` for the start of the polynomial, and `getDate` of `FieldGnssOrbitalElements` is the time of ephemeris.
+`ClockCorrectionsProvider`, without derivatives, takes `getTimeOfClock()`. In the example the clock has an offset of 1e-4 s and a rate of 1e-11, and its reference date is an hour after that of the orbit: at the latter the plain correction is
+9.9964e-5 s, and the one with derivatives 1e-4 s. The port copies this.
+
+**NEW-4. The last value of the seventh orbit line of BeiDou messages CNV3 is lost.** `BeidouCnv123Parser.parseSismaiHealthIntegrity` reads it as a whole number for the issue of data of the clock. In a message CNV3 of a file of Orekit's tests it is -5.064066499472e-09, which
+becomes 0, and `getTgdB2bI` of the message, which nothing in the parser sets, is 0 as well. The port copies this.
+
+**NEW-5. Dates of Java before 1970 are refused unless they are at midnight.** The constructors of `AbsoluteDate` and `FieldAbsoluteDate` for `Date` and `Instant` take the time of the day with `%`, which is negative
+then: `new AbsoluteDate(new Date(-1), utc)` fails with "out of range seconds number: -0.001 is not in [0, 86,401]", and `new Date(-86400000)` gives 1969-12-31T00:00:00.000Z. The port has no date there either.
+
+**NEW-6. Whole days before midnight end in a leap second.** `new DateTimeComponents(reference, -1, TimeUnit.DAYS)` for 2024-05-10T00:00:00 is 2024-05-08T23:59:60; with -86400.0 s it is 2024-05-09T00:00:00. The number of
+days to go back is one too large if the time is a whole number of days before midnight. The port copies this.
+
+**NEW-7. `OrekitEphemerisFile` takes states in a frame that turns with the Earth, but nothing can be made of them.** `OrekitEphemerisSegment.getInertialFrame` gives the frame of the states, whatever it is, so that `getPropagator`
+fails with "non pseudo-inertial frame". Files read from a CPF or an OEM find an inertial frame for this. The port interpolates such segments as well.
+
+**NEW-8. `RinexObservation.bundleByDates` never ends for a file without `INTERVAL`.** The tolerance is a hundredth of the interval, NaN then, so that the iterator gives empty lists forever: 1000 of them for a file with one set
+of observations. In the port, sets belong together without an interval if they have the same date.
 
 ## Wasted work (seen in the source, not timed separately)
 

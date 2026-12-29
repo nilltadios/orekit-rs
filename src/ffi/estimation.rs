@@ -5,7 +5,7 @@ use super::frames::text;
 use super::{dsst, forces, partials, Context, Job, Settings, Shared};
 use crate::dsst::Kind as Elements;
 use crate::ellipsoid::Ellipsoid;
-use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, laplace, RangeGuess};
+use crate::estimation::initial::{gauss, gibbs, gooding, herrick_gibbs, lambert, laplace, RangeGuess};
 use crate::estimation::{fit, fit_mean, Errors, Filter, Fit, Guess, Limits, Measurement as Measured, MeanModel, MeanOrbits, Method, Model, Noise, Observation, Outlier, Quantity, Sought, Spread, Unfit};
 use crate::lof::Lof;
 use crate::math::polynomial::Polynomial;
@@ -350,11 +350,11 @@ pub unsafe extern "C" fn orekit_rs_filter_mean(ctx: &Context, set: &dsst::Settin
 
 /// Three observations: positions of the satellite for the methods 0 (Gibbs) and 1 (Herrick-Gibbs), otherwise the directions to it. `observers`
 /// are the positions of the observer, or for method 2 (Laplace) its position, velocity and acceleration at the second date.
-/// Methods 3 (Gauss) and 4 (Gooding), the latter with some full revolutions.
+/// Methods 3 (Gauss), 4 (Gooding) and 5 (Lambert, which has only the first two positions), the last two with some full revolutions.
 #[repr(C)]
 pub struct Three { dates: [Epoch; 3], seen: [[f64; 3]; 3], observers: [[f64; 3]; 3], method: i32, posigrade: i32, revolutions: i32, unused: i32 }
 
-/// Position and velocity at the second date for each of `n` triples, then three distances and the number of iterations of method 4; not
+/// Position and velocity at the second date, for method 5 at the first one, for each of `n` triples, then three distances and the number of iterations of method 4; not
 /// numbers where there is no orbit.
 /// # Safety
 /// `items` and `out` must point to `n` items each.
@@ -369,6 +369,7 @@ pub unsafe extern "C" fn orekit_rs_initial_orbits(mu: f64, n: usize, items: *con
             1 => herrick_gibbs(mu, dates, seen),
             2 => laplace(mu, dates, seen, observers),
             3 => gauss(mu, dates, seen, observers),
+            5 => lambert(mu, [dates[0], dates[1]], [seen[0], seen[1]], item.posigrade != 0, item.revolutions.max(0) as u32),
             _ => gooding(mu, dates, seen, observers, item.revolutions.max(0) as u32, item.posigrade != 0, &RangeGuess::USUAL).map(|f| {
                 let [a, b, c] = f.ranges;
                 more = [a, b, c, f.iterations as f64];

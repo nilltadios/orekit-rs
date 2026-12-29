@@ -112,6 +112,10 @@ try() { # test, file, text to replace (must occur once), new text
   [[ $test == Correction && $2 =~ spans.first|ArrivalTime\ \{\ \.\.\ \}\ \||0\.11|\(PI\) ]] && cases=1000
   [[ $test == Crd || $test == Shapes ]] && cases=1000
   [[ $test == Interpolation ]] && cases=1000
+  [[ $test == Calendar ]] && cases=5000
+  [[ $test == MessageSettings ]] && cases=3
+  [[ $test == EopPrediction ]] && cases=10
+  [[ $test == FieldGnssAttitude ]] && cases=20
   [[ $test == Tessellation ]] && cases=2000
   [[ $test == EphemerisFile ]] && cases=40
   [[ $test == GnssFiles ]] && cases=20
@@ -9414,6 +9418,66 @@ CASES="5000 5052 NUMERICAL"
 one 88 PropagatorEvent src/events/scene.rs "o.angle_alone(kind)).unwrap_or_else(|| self.fail());" "o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);"
 CASES="12000 5045 NUMERICAL"
 one 2202 PropagatorEquations src/attitude/law.rs "both(directions, s, sun, ellipsoid, earth.rotation).is_some_and(span)" "s.velocity.x.is_nan()"
+n=src/gnss/ntrip.rs
+try Ntrip $n "for number in [0, message.number] {" "for number in [message.number] {"
+try Ntrip $n "|| (tries, delay) = (0, self.retries.delay)" "|| tries = 0"
+try Ntrip $n "delay *= self.retries.factor;" ""
+try Ntrip $n "rint(delay * 1000.0) as u64" "(delay * 900.0) as u64"
+try Ntrip $n "bytes.drain(..used);" "bytes.clear();"
+try Ntrip $n "if data.is_empty() && self.skip_empty { return Ok(()); }" ""
+try Ntrip $n "if angle >= 0.0 { plus }" "if angle > 0.0 { plus }"
+try Ntrip $n "fixed(60.0 * (degrees - whole as f64), 7, 4)" "fixed(60.0 * (degrees - whole as f64), 6, 4)"
+try Ntrip src/gnss/ntrip/table.rs "while parts.last().is_some_and(|p| p.is_empty()) { parts.pop(); }" ""
+try Ntrip src/gnss/ntrip/table.rs "rest.bytes().all(|b| b == b' ')" "rest == \" +\""
+n=src/frames/prediction.rs
+try EopPrediction $n "coefficients[0] = value(last);" ""
+try EopPrediction $n "let leaps = if before.is_nan() { 0 }" "let leaps = if true { 0 }"
+try EopPrediction $n "lod: -JULIAN_DAY * rate" "lod: JULIAN_DAY * rate"
+try EopPrediction $n "for i in 0..rint(seconds / JULIAN_DAY) as i32 {" "for i in 0..(seconds / JULIAN_DAY) as i32 {"
+try EopPrediction $n "exp(e.date.since(last.date) / self.memory)" "exp(-(last.date.since(e.date)) * (1.0 / self.memory))"
+n=src/time/text.rs
+try Calendar $n "- i64::from(time.seconds < 0);" "- i64::from(time.seconds < 0 && time.seconds % 86400 != 0);"
+try Calendar $n ".len().max(3)])" ".len().max(1)])"
+try Calendar $n "let nanos = (t.second.attos + 500_000_000) / 1_000_000_000;" "let nanos = t.second.attos / 1_000_000_000;"
+try Calendar $n "i64::from(x - x.floor() >= 0.5)" "i64::from(x - x.floor() > 0.5)"
+try Calendar $n "if whole % 86400 < 0 || fraction < 0 { return None; }" "if whole < 0 || fraction < 0 { return None; }"
+try Calendar $n "decimals.trim_end_matches('0').trim_end_matches('.'))" "decimals.trim_end_matches('0'))"
+n=src/time/calendar.rs
+try Calendar $n "} else if days > 363 {" "} else if days > 364 {"
+try Calendar $n "(week == date.week() && day == date.day_of_week()).then_some(date)" "(day == date.day_of_week()).then_some(date)"
+try Calendar $n "(day > 0 && date.year == year).then_some(date)" "(day > 0).then_some(date)"
+try Calendar $n "let cycles = (self.year - 2000).div_euclid(400);" "let cycles = (self.year - 2000) / 400;"
+try Calendar src/time/interpolation.rs "h.add(s.at.since(at), &[[s.value], [s.rate]])" "h.add(s.at.since(at), &[[s.value]])"
+try Calendar src/math/sexagesimal.rs "if angle < 0.0 { -1 }" "if angle <= 0.0 { -1 }"
+n=src/ccsds/token.rs
+try MessageSettings $n "t.unit.filter(|_| t.units != Units::Standard)" "t.unit"
+try MessageSettings $n "|| t.units == Units::Strict && !unit.same_scale(&standard)" ""
+try MessageSettings $n "&& t.content.as_ptr() == empty" ""
+try MessageSettings src/ccsds/turn.rs "vec![q.q1, q.q2, q.q3, q.q0]" "vec![q.q0, q.q1, q.q2, q.q3]"
+try MessageSettings src/ccsds/turn.rs "(0..9).map(|i| m[i % 3][i / 3])" "(0..9).map(|i| m[i / 3][i % 3])"
+n=src/propagation/field/gnss.rs
+try FieldMessage $n "if self.broadcast.system == System::Galileo { change(self.health) }" "if false { change(self.health) }"
+try FieldMessage $n "[c0 + dt * (c1 + dt * c2), " "[c0 + dt * c1 + dt * dt * c2, "
+n=src/ephemeris/made.rs
+try MadeFiles $n "if samples < 2 { return" "if samples < 1 { return"
+try MadeFiles $n "let last = |a: &'_ AttitudeSegment, b: &'_ AttitudeSegment| a.start() > b.start();" "let last = |a: &'_ AttitudeSegment, b: &'_ AttitudeSegment| a.start() >= b.start();"
+n=src/sp3/moved.rs
+try MadeFiles $n "let v = if self.has_velocity { v } else { Vector3::ZERO };" ""
+try MadeFiles $n "if middle.is_empty() || !before.ends_with" "if !before.ends_with"
+try MadeFiles $n "rate: if self.has_velocity { s.rate[3] } else { f64::NAN }" "rate: s.rate[3]"
+try MadeFiles src/sp3/write.rs ".filter(|t| t.len() == width + 1)" ""
+n=src/gnss/attitude/field.rs
+try FieldGnssAttitude $n "if beta.value().abs() < NEAR_PLANE { self.beta_at(&turn.start)? }" "if false { self.beta_at(&turn.start)? }"
+try FieldGnssAttitude $n "turn.set_end(self.at.shifted(dt), date);" ""
+try FieldGnssAttitude $n "Block::GpsIIF { .. } => (last - first) / turn.duration," "Block::GpsIIF { .. } => T::from(rate),"
+try FieldGnssAttitude $n "let delta = Timed::copysign(delta, -delta.d.value());" "let delta = Timed::copysign(delta, delta.d.value());"
+try InitialOrbit src/estimation/initial.rs "(revolutions > 0 && !posigrade) as usize" "0"
+n=src/crd.rs
+try Crd $n "None => self.configuration.iter().find(|c| c.kind == 0) }" "None => self.configurations().into_iter().find(|c| c.kind == 0) }"
+try Crd $n "s.system.eq_ignore_ascii_case(id)" "s.system == id"
+try GnssFiles src/gnss/observation.rs "0.5 * self.header.interval" "0.9 * self.header.interval"
+try GnssFiles src/gnss/observation.rs "if offsets.iter().all(|o| o.bias == 0.0) { return None; }" ""
+try EphemerisFile src/ephemeris/iirv.rs "&[8, 5, 4, 8, 3]" "&[8, 4, 5, 8, 3]"
 # nothing is evaluated after a detector has failed
 CASES="15000 601 NUMERICAL"
 one 6046 PropagatorEquations src/propagation/observed.rs "if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) {" "if self.failed.is_some() {"

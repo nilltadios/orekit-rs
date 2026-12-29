@@ -6,6 +6,9 @@ import java.lang.invoke.MethodHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Stream;
+import org.hipparchus.geometry.euclidean.threed.RotationOrder;
+import org.orekit.files.ccsds.ndm.ParsedUnitsBehavior;
+import org.orekit.files.ccsds.ndm.adm.acm.*;
 import org.orekit.time.*;
 
 import static java.lang.foreign.ValueLayout.*;
@@ -62,7 +65,7 @@ public final class RustCcsds implements AutoCloseable {
     }
 
     private static final MethodHandle NEW = Native.bind("orekit_rs_ccsds_new",
-        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+        FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
     private static final MethodHandle FREE = Native.bind("orekit_rs_ccsds_free", FunctionDescriptor.ofVoid(ADDRESS));
     private static final MethodHandle TEXT = Native.bind("orekit_rs_ccsds_text", FunctionDescriptor.of(ADDRESS, ADDRESS));
     private static final MethodHandle WRITE = Native.bind("orekit_rs_ccsds_write", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, ADDRESS));
@@ -73,6 +76,18 @@ public final class RustCcsds implements AutoCloseable {
     private static final MethodHandle STATES = Native.bind("orekit_rs_ccsds_states", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_DOUBLE, JAVA_DOUBLE, ADDRESS));
     private static final MethodHandle SATELLITE = Native.bind("orekit_rs_ccsds_satellite", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle SGP4 = Native.bind("orekit_rs_ccsds_sgp4", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+
+    private static final MethodHandle ELEMENTS = Native.bind("orekit_rs_ccsds_elements", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS));
+
+    /** The numbers that an ACM would give for a motion, as {@code toRawElements} of both kinds; null if a kind has none. */
+    public static double[] elements(AttitudeElementsType kind, RateElementsType rate, RotationOrder order, double[] motion) {
+        byte[] names = (kind.name() + "|" + rate.name() + "|" + order.name()).getBytes(StandardCharsets.US_ASCII);
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 13);
+            int n = (int) ELEMENTS.invokeExact(arena.allocateFrom(JAVA_BYTE, names), (long) names.length, arena.allocateFrom(JAVA_DOUBLE, motion), out);
+            return n < 0 ? null : out.asSlice(0, 8L * n).toArray(JAVA_DOUBLE);
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     private static final MethodHandle PART = Native.bind("orekit_rs_ccsds_part", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_LONG));
     private static final MethodHandle KIND = Native.bind("orekit_rs_ccsds_kind", FunctionDescriptor.of(JAVA_INT, ADDRESS));
@@ -100,14 +115,24 @@ public final class RustCcsds implements AutoCloseable {
 
     /** The same, read as {@code how} says; strictly if it is {@code null}. */
     public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission, RustReading how) throws IOException {
+        this(context, kind, file, mu, mass, mission, how, ParsedUnitsBehavior.CONVERT_COMPATIBLE, "");
+    }
+
+    /**
+     * The same with units as said, and with changes to the message.
+     * @param changes a line for each key that is not read as it is: the key, alone if it is left out, or with the key that is read instead and maybe a value, between tabs
+     */
+    public RustCcsds(RustContext context, Kind kind, byte[] file, double mu, double mass, AbsoluteDate mission, RustReading how, ParsedUnitsBehavior units, String changes)
+        throws IOException {
         this.context = context;
         this.mission = mission;
         this.part = false;
         String error = null;
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment message = arena.allocate(400), length = arena.allocate(JAVA_LONG);
+            byte[] lines = changes.getBytes(StandardCharsets.UTF_8);
             handle = (MemorySegment) NEW.invokeExact(context.handle, kind.ordinal(), mu, mass, date(arena, mission), arena.allocateFrom(JAVA_BYTE, file), (long) file.length,
-                message, message.byteSize(), length, RustReading.handle(how));
+                units.ordinal(), arena.allocateFrom(JAVA_BYTE, lines), (long) lines.length, message, message.byteSize(), length, RustReading.handle(how));
             if (handle.address() == 0) error = new String(message.asSlice(0, length.get(JAVA_LONG, 0)).toArray(JAVA_BYTE), StandardCharsets.UTF_8);
         } catch (Throwable t) { throw new IllegalStateException(t); }
         if (error != null) throw new IOException(error);

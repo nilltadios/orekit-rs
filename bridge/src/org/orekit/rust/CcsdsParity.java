@@ -96,7 +96,14 @@ public final class CcsdsParity {
     static AbsoluteDate mission;
     static org.orekit.data.DataContext data;
 
-    static ParserBuilder parsers() { return (data == null ? new ParserBuilder() : new ParserBuilder(data)).withMissionReferenceDate(mission); }
+    /** Which units count, and what is not read as it is, see {@link RustCcsds} and {@link MessageSettingsParity}. */
+    static ParsedUnitsBehavior units = ParsedUnitsBehavior.CONVERT_COMPATIBLE;
+    static String changes = "";
+
+    static ParserBuilder parsers() {
+        ParserBuilder b = (data == null ? new ParserBuilder() : new ParserBuilder(data)).withMissionReferenceDate(mission).withParsedUnitsBehavior(units);
+        return changes.isEmpty() ? b : b.withFilter(MessageSettingsParity.filter(changes));
+    }
     static WriterBuilder writers() { return (data == null ? new WriterBuilder() : new WriterBuilder(data)).withMissionReferenceDate(mission); }
 
     static Object java(Input f) {
@@ -122,9 +129,9 @@ public final class CcsdsParity {
     /** Read like Orekit; reading strictly must refuse the same message if and only if something was noted. */
     static RustCcsds rust(Input f) throws IOException {
         try (RustReading how = RustReading.likeOrekit()) {
-            RustCcsds read = new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission, how);
+            RustCcsds read = new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission, how, units, changes);
             String strict = null;
-            try { new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission).close(); } catch (IOException e) { strict = e.getMessage(); }
+            try { new RustCcsds(ctx, f.kind, f.text, MU, MASS, mission, null, units, changes).close(); } catch (IOException e) { strict = e.getMessage(); }
             if ((strict == null) != how.problems().isEmpty() && differ++ == 0) first = "strictly: " + strict + ", but the problems are " + how.problems();
             how.problems().stream().map(RustReading.Problem::what).distinct().forEach(p -> problems.merge(p, 1, Integer::sum));
             return read;

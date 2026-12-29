@@ -8,7 +8,7 @@ use crate::ellipsoid::{Ellipsoid, Triaxial};
 use crate::events::live::{History, Shape};
 use crate::events::{Apside, Driven, Mask, Refraction};
 use crate::frames::dual::Timed;
-use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform};
+use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform, Mover, Track};
 use crate::math::fast;
 use crate::math::scalar::{Derivative1, Scalar};
 use crate::math::Vector3;
@@ -127,6 +127,10 @@ impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
         let (place, _) = self.ephemeris.field_place(self.center, at).ok_or(Error::Outside(at.date))?;
         Ok(tree.position(self.frame, frame, at, place.position)?)
+    }
+    fn plain_position_at(&self, tree: &FieldTree<'_, T>, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
+        let position = Mover { frame: self.frame, path: Track { ephemeris: self.ephemeris, center: self.center } }.position(tree.plain(), frame, date);
+        if position.x.is_nan() { Err(Error::Outside(date)) } else { Ok(position) }
     }
 }
 

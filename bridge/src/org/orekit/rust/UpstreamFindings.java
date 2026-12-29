@@ -2893,6 +2893,73 @@ public final class UpstreamFindings {
         });
     }
 
+    static void casters() {
+        for (String format : List.of("CMR", "CMR +", "CMR  ")) {
+            String found;
+            try { found = new org.orekit.gnss.metric.ntrip.DataStreamRecord("STR;MOUNT;Place;" + format + ";0(1);2;GPS;NET;FRA;48.0;2.0;0;0;gen;none;B;N;9600;misc").getFormat().toString(); } catch (org.orekit.errors.OrekitException e) { found = e.getMessage(); }
+            System.out.println("NEW-1 record of a stream with the format \"" + format + "\": " + found);
+        }
+        // two messages of the same type, then one of another type, and an observer for the latter that is added as soon as the first message is there
+        byte[] first = GnssMessageParity.frame(encoded(1077, 1, 2, 1)), other = GnssMessageParity.frame(encoded(1097, 1, 2, 1));
+        var stream = new java.io.ByteArrayOutputStream();
+        for (byte[] f : List.of(first, first, other, other)) stream.writeBytes(f);
+        for (boolean before : new boolean[] {true, false}) {
+            int[] n = new int[2];
+            var monitor = CannedStream.monitor(stream.toByteArray(), most -> most, org.orekit.gnss.metric.ntrip.Type.RTCM, true);
+            monitor.addObserver(1077, (mount, message) -> { if (n[0]++ == 0 && !before) monitor.addObserver(1097, (m, x) -> n[1]++); });
+            if (before) monitor.addObserver(1097, (m, x) -> n[1]++);
+            monitor.run();
+            System.out.println("NEW-2 stream of two messages 1077 and two messages 1097, observer for the latter added " + (before ? "before the start" : "at the first message") + ": it hears " + n[1] + " messages; that for 1077 hears " + n[0]);
+        }
+    }
+
+    static void navigationClocks() throws Exception {
+        var file = new File(System.getProperty("orekit.repo"), "src/test/resources/gnss/navigation/Example_Beidou_Rinex400.n");
+        var beidou = new org.orekit.files.rinex.navigation.RinexNavigationParser().parse(new org.orekit.data.DataSource(file));
+        var cnv3 = beidou.getBeidouCivilianNavigationMessages().values().stream().flatMap(List::stream).filter(m -> m.getBeidouType() == org.orekit.propagation.analytical.gnss.data.BeidouCivilianType.CNV3).findFirst().orElseThrow();
+        List<String> lines = java.nio.file.Files.readAllLines(file.toPath());
+        int at = 0;
+        while (!lines.get(at).endsWith("CNV3")) at++;
+        System.out.println("NEW-4 seventh line of the orbit in a message CNV3: \"" + lines.get(at + 8).strip() + "\"; read: getIODC() = " + cnv3.getIODC() + ", getTgdB2bI() = " + cnv3.getTgdB2bI());
+        // a message whose clock has another reference date than its orbit
+        var t = DataContext.getDefault().getTimeScales();
+        var system = org.orekit.gnss.SatelliteSystem.GPS;
+        AbsoluteDate date = new AbsoluteDate(2024, 3, 1, t.getUTC());
+        var toe = new GNSSDate(date, system, t);
+        var toc = new GNSSDate(date.shiftedBy(3600), system, t);
+        var orbit = new KeplerianOrbit(2.656e7, 0.01, 0.96, 0.1, 0.2, 0.3, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, 3.986005e14);
+        var message = new org.orekit.propagation.analytical.gnss.data.GPSAlmanac(t, 1, toe, orbit, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1e-4, 1e-11, 0, 0, toc, "", 1, 0, 0, 0);
+        var state = new SpacecraftState(orbit);
+        var field = org.hipparchus.util.Binary64Field.getInstance();
+        System.out.println("NEW-3 clock of a satellite with an offset of 1e-4 s and a rate of 1e-11 at 1 h after the reference date of its orbit, asked for at the latter: ClockCorrectionsProvider "
+            + new org.orekit.propagation.analytical.gnss.ClockCorrectionsProvider(message, message.getCycleDuration()).getAdditionalData(state)[0] + " s, FieldClockCorrectionsProvider "
+            + new org.orekit.propagation.analytical.gnss.FieldClockCorrectionsProvider<>(message.toField(field), message.getCycleDuration()).getAdditionalData(new FieldSpacecraftState<>(field, state))[0].getReal() + " s");
+    }
+
+    static void calendars() {
+        TimeScale utc = TimeScalesFactory.getUTC();
+        for (long ms : new long[] {-86400000L, -1L}) {
+            String date;
+            try { date = new AbsoluteDate(new java.util.Date(ms), utc).toString(); } catch (org.orekit.errors.OrekitIllegalArgumentException e) { date = e.getMessage(); }
+            System.out.println("NEW-5 new AbsoluteDate(new Date(" + ms + "), utc): " + date);
+        }
+        var noon = new DateTimeComponents(2024, 5, 10, 0, 0, 0.0);
+        System.out.println("NEW-6 one day before " + noon + ": with -86400.0 s " + new DateTimeComponents(noon, -86400.0) + ", with -1 TimeUnit.DAYS " + new DateTimeComponents(noon, -1, java.util.concurrent.TimeUnit.DAYS));
+        var made = new org.orekit.files.general.OrekitEphemerisFile();
+        var itrf = FramesFactory.getITRF(IERSConventions.IERS_2010, true);
+        var states = java.util.stream.IntStream.range(0, 3).mapToObj(i -> new SpacecraftState(new AbsolutePVCoordinates(itrf, new TimeStampedPVCoordinates(AbsoluteDate.J2000_EPOCH.shiftedBy(60 * i), new Vector3D(7e6 - i, 0, 0), Vector3D.PLUS_J)))).toList();
+        String propagator;
+        try { propagator = "a propagator"; made.addSatellite("one").addNewSegment(states).getPropagator(); } catch (RuntimeException e) { propagator = e.getMessage(); }
+        System.out.println("NEW-7 OrekitEphemerisSegment.getPropagator() for states in " + itrf + ": " + propagator);
+        var file = new org.orekit.files.rinex.observation.RinexObservation();
+        file.getHeader().setTFirstObs(AbsoluteDate.J2000_EPOCH);
+        file.getHeader().setTLastObs(AbsoluteDate.J2000_EPOCH.shiftedBy(60));
+        file.addObservationDataSet(new org.orekit.files.rinex.observation.ObservationDataSet(new org.orekit.gnss.SatInSystem(org.orekit.gnss.SatelliteSystem.GPS, 1), AbsoluteDate.J2000_EPOCH, 0, 0, List.of()));
+        int bundles = 0, sets = 0;
+        for (var bundle : file.bundleByDates()) { sets += bundle.size(); if (++bundles == 1000) break; }
+        System.out.println("NEW-8 bundles of a file with one set of observations and without INTERVAL: at least " + bundles + ", with " + sets + " sets");
+    }
+
     static void messages() {
         String none;
         try { none = shown(two(1077, 1, 2, 1 << 14)); } catch (NullPointerException e) { none = "NullPointerException"; }
@@ -6671,6 +6738,9 @@ public final class UpstreamFindings {
         clockParameters();
         fixedRateElsewhere();
         separately("earthAtNoDate");
+        casters();
+        navigationClocks();
+        calendars();
         galileoAtNoon();
         // last, because they can leave threads running
         movingFrames();

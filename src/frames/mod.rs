@@ -15,6 +15,7 @@ mod equinox;
 mod field;
 mod grid;
 mod interpolated;
+pub mod prediction;
 pub(crate) mod poisson;
 mod realizations;
 mod series;

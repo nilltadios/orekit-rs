@@ -1,5 +1,5 @@
-//! First orbits from three observations, as by Orekit's `IodGibbs`, `IodHerrickGibbs`, `IodLaplace`, `IodGauss` and `IodGooding`.
-//! All give position and velocity at the date of the second observation in the inertial frame of the vectors, or `None` where Orekit finds
+//! First orbits from three observations, as by Orekit's `IodGibbs`, `IodHerrickGibbs`, `IodLaplace`, `IodGauss` and `IodGooding`, or from two positions, as by `IodLambert`.
+//! But for the last, all give position and velocity at the date of the second observation in the inertial frame of the vectors, or `None` where Orekit finds
 //! no orbit. For two positions, see [`crate::lambert`].
 use crate::lambert::Lambert;
 use crate::math::fast::acos;
@@ -27,6 +27,15 @@ pub fn gibbs(mu: f64, dates: [Epoch; 3], [r1, r2, r3]: [Vector3; 3]) -> Option<O
     let back = v.scale(-1.0);
     let (forward, backward) = (miss(v)?, miss(back)?);
     Some((r2, if forward <= backward { v } else { back }))
+}
+
+/// From two positions and the number of full revolutions between them, by [`Lambert`]'s problem: of the two orbits with revolutions the low one, or the high one for a retrograde orbit. Gives position and
+/// velocity at the first date, `None` if the second one is before it or if there is no such orbit.
+pub fn lambert(mu: f64, dates: [Epoch; 2], [r1, r2]: [Vector3; 2], posigrade: bool, revolutions: u32) -> Option<Orbit> {
+    let dt = dates[1].since(dates[0]);
+    if dt < 0.0 { return None; }
+    let found = Lambert::new(mu, posigrade, r1, r2, dt)?.solutions(Some(revolutions)).ok()?;
+    Some((r1, found.get((revolutions > 0 && !posigrade) as usize)?.start))
 }
 
 /// From three positions close to each other (Herrick and Gibbs).

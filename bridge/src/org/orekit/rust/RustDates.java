@@ -15,6 +15,8 @@ public final class RustDates {
     private static final MethodHandle CODE = Native.bind("orekit_rs_time_code", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle UNCOMPRESS = Native.bind("orekit_rs_uncompress", FunctionDescriptor.of(JAVA_LONG, ADDRESS, JAVA_LONG, ADDRESS, JAVA_LONG));
 
+    private static final MethodHandle CALENDAR = Native.bind("orekit_rs_calendar", FunctionDescriptor.of(ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+
     /** Files with the history of TAI-UTC: of the USNO, of the IERS, of AGI, and Bulletins A. */
     public enum LeapFormat { TAI_UTC, HISTORY, AGI, BULLETIN_A }
 
@@ -49,6 +51,17 @@ public final class RustDates {
 
     /** Like {@link AbsoluteDate#AbsoluteDate(String, TimeScale)} for UTC. */
     public static AbsoluteDate iso8601(RustContext c, String date) throws IOException { return code(c, 3, (byte) 0, (byte) 0, date.getBytes(StandardCharsets.UTF_8), null); }
+
+    /**
+     * Answers questions about calendars, clocks and texts of dates, one in each line, as {@link CalendarParity} asks them: a name and its values between bars, numbers by their bits and
+     * dates as seconds and attoseconds. There is a line for each answer, with nothing after the name if there is none.
+     */
+    public static List<String> calendar(RustContext c, List<String> questions) {
+        byte[] all = String.join("\n", questions).getBytes(StandardCharsets.UTF_8);
+        try (Arena arena = Arena.ofConfined()) {
+            return List.of(text((MemorySegment) CALENDAR.invokeExact(c.handle, arena.allocateFrom(JAVA_BYTE, all), (long) all.length)).split("\n", -1));
+        } catch (Throwable t) { throw new IllegalStateException(t); }
+    }
 
     private static AbsoluteDate code(RustContext c, int kind, byte preamble1, byte preamble2, byte[] time, AbsoluteDate epoch) throws IOException {
         try (Arena arena = Arena.ofConfined()) {

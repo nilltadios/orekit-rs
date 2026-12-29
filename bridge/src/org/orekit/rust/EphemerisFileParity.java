@@ -216,6 +216,11 @@ public final class EphemerisFileParity {
             try { got = new String(rust.write(all), StandardCharsets.UTF_8); } catch (IOException e) { got = "cannot be written"; }
             sameText(text.toString(), got);
         }
+        if (java instanceof IIRVEphemerisFile iirv && iirv.getIIRV().getVectors().stream().noneMatch(EphemerisFileParity::hasZero)) {
+            String got;
+            try { got = rust.readable(); } catch (IOException e) { got = "cannot be written"; }
+            sameText(iirv.getIIRV().getVectors().stream().flatMap(v -> v.toHumanReadableLines().stream()).collect(Collectors.joining("\n")), got);
+        }
     }
 
     static String settings(IIRVMessage m) {

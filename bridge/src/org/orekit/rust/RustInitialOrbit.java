@@ -8,7 +8,7 @@ import org.orekit.time.AbsoluteDate;
 
 import static java.lang.foreign.ValueLayout.*;
 
-/** First orbits from three observations: the counterpart of {@code IodGibbs}, {@code IodHerrickGibbs}, {@code IodLaplace}, {@code IodGauss} and {@code IodGooding}. */
+/** First orbits from three observations: the counterpart of {@code IodGibbs}, {@code IodHerrickGibbs}, {@code IodLaplace}, {@code IodGauss}, {@code IodGooding}, and {@code IodLambert} for the first two of them. */
 public final class RustInitialOrbit {
     private static final MethodHandle FIND = Native.bind("orekit_rs_initial_orbits", FunctionDescriptor.ofVoid(JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS));
     private static final int SIZE = 48 + 18 * 8 + 16;
@@ -16,17 +16,17 @@ public final class RustInitialOrbit {
     private RustInitialOrbit() { }
 
     /** The order matches the Rust side. */
-    public enum Method { GIBBS, HERRICK_GIBBS, LAPLACE, GAUSS, GOODING }
+    public enum Method { GIBBS, HERRICK_GIBBS, LAPLACE, GAUSS, GOODING, LAMBERT }
 
     /**
      * All vectors are in one inertial frame.
      * @param seen positions of the satellite for the first two methods, otherwise the directions to it
      * @param observers positions of the observer; for LAPLACE its position, velocity and acceleration at the second date; not used by the first two methods
-     * @param revolutions full ones between the first and last date, for GOODING only, as {@code posigrade}
+     * @param revolutions full ones between the first and last date, for GOODING, or the first two for LAMBERT, as {@code posigrade}
      */
     public record Three(Method method, AbsoluteDate[] dates, Vector3D[] seen, Vector3D[] observers, int revolutions, boolean posigrade) { }
 
-    /** Position and velocity at the second date, then for GOODING three distances from the observer and the number of iterations; not numbers where there is no orbit. */
+    /** Position and velocity at the second date, for LAMBERT at the first one, then for GOODING three distances from the observer and the number of iterations; not numbers where there is no orbit. */
     public static double[][] find(double mu, List<Three> all) {
         int n = all.size();
         try (Arena arena = Arena.ofConfined()) {

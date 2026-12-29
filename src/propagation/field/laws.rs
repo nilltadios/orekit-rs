@@ -4,14 +4,16 @@ use crate::coordinates::{FieldRotation, FieldTurn, StampedPlace, Triple};
 use crate::frames::{Chain, FieldStaticTransform, FieldTransform, FieldTree, Frame, FrameError};
 use crate::lof::Lof;
 use crate::math::scalar::Scalar;
-use crate::math::{Convention, Rotation};
-use crate::time::FieldEpoch;
+use crate::math::{Convention, Rotation, Vector3};
+use crate::time::{Epoch, FieldEpoch};
 
 /// Where a satellite is at any date, in any frame (`FieldPVCoordinatesProvider`): a path that goes on by itself, or a propagator.
 pub trait Whereabouts<T: Scalar> {
     fn stamped_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<StampedPlace<T>, Error>;
     /// The position alone, which can have other last digits.
     fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> { Ok(self.stamped_at(tree, at, frame)?.place.position) }
+    /// The position alone at a date without derivatives, which can have others again.
+    fn plain_position_at(&self, tree: &FieldTree<'_, T>, date: Epoch, frame: Frame) -> Result<Vector3, Error> { Ok(self.position_at(tree, &date.into(), frame)?.plain()) }
 }
 
 impl<T: Scalar> Whereabouts<T> for FieldPath<T> {

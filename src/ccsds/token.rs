@@ -4,7 +4,7 @@
 //! that was announced as the next one.
 use crate::units::{Unit, LARGE};
 use super::xml::{Event, Reader as Xml};
-use super::times::{Clock, Odd, Reads, Times};
+use super::times::{Clock, Odd, Reads, Times, Units};
 use crate::reading::Reading;
 use std::cell::Cell;
 use super::Header;
@@ -18,7 +18,7 @@ pub enum Kind { Start, Stop, Entry, Raw }
 
 /// Part of a message: the start or stop of a section, a key with its value, or a line without key.
 #[derive(Clone, Copy, Debug)]
-pub struct Token<'a> { pub kind: Kind, pub name: &'a str, pub content: &'a str, pub unit: Option<Unit> }
+pub struct Token<'a> { pub kind: Kind, pub name: &'a str, pub content: &'a str, pub unit: Option<Unit>, pub units: Units }
 
 /// Comments are only accepted at the start of a section.
 #[derive(Clone, Debug, Default)]
@@ -104,7 +104,7 @@ pub trait Parser<'u> {
                     self.process(&Token::mark(Kind::Start, &own))?;
                     if name == root {
                         let (id, version) = (attribute("id").unwrap_or_default(), attribute("version").unwrap_or_default());
-                        self.process(&Token { kind: Kind::Entry, name: id, content: version, unit: None })?;
+                        self.process(&Token { kind: Kind::Entry, name: id, content: version, unit: None, units: Units::Given })?;
                     }
                     open.push(own);
                     closed = "";
@@ -117,7 +117,7 @@ pub trait Parser<'u> {
                     closed = name;
                     if let Some(unit) = leaf.take() && name != root {
                         let unit = if let Some(unit) = unit && name != USER_DEFINED { read_unit(&unit, self.core().reads.odd)? } else { None };
-                        self.process(&Token { kind: Kind::Entry, name: &own, content: &content, unit })?;
+                        self.process(&Token { kind: Kind::Entry, name: &own, content: &content, unit, units: Units::Given })?;
                     }
                     self.process(&Token::mark(Kind::Stop, &own))?;
                     self.core().note(|| xml.line());
@@ -131,9 +131,18 @@ pub trait Parser<'u> {
     fn element<'a>(&self, name: &'a str, attributes: &[(&str, String)]) -> Cow<'a, str> { user_element(name, attributes) }
 
     fn process(&mut self, t: &Token) -> Outcome {
+        let t = &Token { units: self.core().reads.times.units, ..*t };
+        let xml = self.core().xml;
+        let Some(filter) = self.core().reads.times.filter else { return self.filtered(t, xml) };
+        // a comment that was emptied by the filter is no error
+        let empty = t.content.as_ptr();
+        filter(t, &mut |t| self.filtered(t, xml && t.content.as_ptr() == empty))
+    }
+
+    fn filtered(&mut self, t: &Token, from_xml: bool) -> Outcome {
         if t.kind == Kind::Entry && t.content.is_empty() {
             if t.name != "COMMENT" { return Ok(()); }
-            if self.core().xml { return Err("empty comment".into()); }
+            if from_xml { return Err("empty comment".into()); }
         }
         self.pass(t)
     }
@@ -253,14 +262,14 @@ impl Header {
     }
 }
 
-impl<'a> Token<'a> { fn mark(kind: Kind, name: &'a str) -> Self { Self { kind, name, content: "", unit: None } } }
+impl<'a> Token<'a> { fn mark(kind: Kind, name: &'a str) -> Self { Self { kind, name, content: "", unit: None, units: Units::Given } } }
 
 pub fn is_xml(bytes: &[u8]) -> bool { bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).starts_with(b"<?xml") }
 
 /// Classifies a line that is not blank.
 pub fn line_token<'a>(line: &'a str, odd: Odd) -> Outcome<Token<'a>> {
     const BLANK: [char; 2] = [' ', '\t'];
-    let raw = Token { kind: Kind::Raw, name: "", content: line, unit: None };
+    let raw = Token { kind: Kind::Raw, name: "", content: line, unit: None, units: Units::Given };
     let text = line.trim_matches(BLANK);
     let key = &text[..text.bytes().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_').count()];
     if !key.starts_with(|c: char| c.is_ascii_uppercase()) { return Ok(raw); }
@@ -268,14 +277,14 @@ pub fn line_token<'a>(line: &'a str, odd: Odd) -> Outcome<Token<'a>> {
     let graphic = |value: &str| value.is_empty() || value.starts_with(|c: char| c.is_ascii_graphic());
     if let Some(value) = rest.strip_prefix('=').map(|v| v.trim_start_matches(BLANK)) && graphic(value) {
         let (content, unit) = split_unit(value);
-        return Ok(Token { kind: Kind::Entry, name: key, content, unit: unit.map_or(Ok(None), |u| read_unit(u, odd))? });
+        return Ok(Token { kind: Kind::Entry, name: key, content, unit: unit.map_or(Ok(None), |u| read_unit(u, odd))?, units: Units::Given });
     }
     if let Some(value) = text.strip_prefix("COMMENT").map(|v| v.trim_start_matches(BLANK)) && graphic(value) {
-        return Ok(Token { kind: Kind::Entry, name: "COMMENT", content: value, unit: None });
+        return Ok(Token { kind: Kind::Entry, name: "COMMENT", content: value, unit: None, units: Units::Given });
     }
     if key.len() < text.len() { return Ok(raw); }
     for (suffix, kind) in [("_START", Kind::Start), ("_STOP", Kind::Stop)] {
-        if let Some(name) = key.strip_suffix(suffix) && !name.is_empty() { return Ok(Token { kind, name, content: "", unit: None }); }
+        if let Some(name) = key.strip_suffix(suffix) && !name.is_empty() { return Ok(Token { kind, name, content: "", unit: None, units: Units::Given }); }
     }
     Ok(raw)
 }
@@ -304,9 +313,9 @@ pub fn read_number(text: &str) -> Outcome<f64> { number(text).ok_or_else(|| form
 
 /// A number with the unit given in the message, or else the standard one.
 pub fn read_value(t: &Token, standard: Unit) -> Outcome<f64> {
-    let unit = t.unit.unwrap_or(standard);
-    if !unit.same_dimension(&standard) { return Err(format!("wrong unit for {}", t.name)); }
-    Ok(read_number(t.content)? * unit.scale)
+    let unit = t.unit.filter(|_| t.units != Units::Standard).unwrap_or(standard);
+    if !unit.same_dimension(&standard) || t.units == Units::Strict && !unit.same_scale(&standard) { return Err(format!("wrong unit for {}", t.name)); }
+    Ok(read_number(t.content)? * if t.units == Units::Strict { standard.scale } else { unit.scale })
 }
 
 /// What Java takes as a blank: unlike `is_ascii_whitespace`, also the vertical tab.

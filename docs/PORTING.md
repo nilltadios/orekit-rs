@@ -765,6 +765,23 @@ propagator with named parameters for each set of numbers. Use a builder where th
 - a table or an integrated ephemeris that another propagator left behind, once its law has ended: Orekit's still asks the law from before;
 - propagations that take too many steps, slopes or events, most of them F459: Orekit keeps the terms of all steps of mean elements until there is no memory left.
 
+## Casters, messages with derivatives, and files made of data
+
+- `gnss::ntrip` is `NtripClient`, with its own HTTP: only what Java's `HttpURLConnection` does for a caster, with or without a proxy (HTTP or SOCKS), bodies of a known length or in chunks. Each stream has a thread that reads
+  until its attempts are used up; a message goes to the observers of its type and to those of all types, and the last message of each type also to one that comes later, but not if the type was not asked for before
+  (finding NEW-2). `NtripParity` starts its own casters on this machine and never leaves it. A body shorter than its announced length is not compared, because Java's client then depends on how the bytes arrive.
+- `Navigator` is a `FieldLaw` and `FieldSteering` what it remembers of the turns. As in Orekit turns with derivatives are other ones than those without, so that a satellite asked both ways can have two of the same turn.
+  Decisions are made by values. The Sun is asked for without derivatives where `ExtendedPositionProvider` is (`Whereabouts::plain_position_at`): the bits differ.
+- `FieldMessage` has the numbers of a message that can have derivatives beside the plain `Broadcast` and `Details`, which hold all else. `with` is `toField` for an orbit and parameters, `plain` is `toNonField`. The health
+  is one of these numbers in Orekit only for Galileo.
+- `Eop::fitted` and `Eop::extended` are `EOPFitter` and `PredictedEOPHistory`. Orekit interpolates the corrections by tides that the fit takes away again; `EopPredictionParity` compares with a history that computes them.
+- `EphemerisFile::add_segment` and `AttitudeFile` take states that are known. Segments in a frame that turns with the Earth can be interpolated, other than in Orekit (finding NEW-7). SP3 files keep the
+  accuracies that `Sp3::in_frame` turned apart from those of the file (`Satellite::turned`), since `write` finds the exponents of both.
+- `Times::units` and `Times::filter` are the settings of `ParserBuilder` that change what is read. The filter is a function that gets a part of the message and passes on what is to be read; several are one that calls another.
+  All other settings of the builders are arguments: `Times` has the leap seconds, the Earth and the date of the mission, `Defaults` attraction and mass, and `Names` the data and frames.
+- `DateTime` has no zone. Functions whose result depends on it take the minutes ahead of UTC, as `DateTime::parse` gives them. Zones of a country, with their summer time, are left to the caller.
+- Dates of Java are durations since 1970 (`Epoch::from_unix`, `unix_milliseconds`, `unix_nanoseconds`), refused where Orekit refuses them (finding NEW-5).
+
 ## Checking
 
 Each part has a `<Name>Parity.java` in `bridge/`, found and run by `tools/parity.sh`. It compares with Java on random

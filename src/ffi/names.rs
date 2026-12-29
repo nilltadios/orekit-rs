@@ -299,3 +299,43 @@ unsafe fn give<P: Points>(tree: &mut Growing, placed: Result<Placed<P>, impl std
     }
     0
 }
+
+/// The file in another frame of the tree, from the frame `from` in which it is, for whose name see [`crate::sp3::frame_name`]: `year` is that of the realization of ITRF, 0 for GCRF, 1 for EME2000. Null for
+/// an unknown realization. Free it with `orekit_rs_sp3_free`.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_sp3_moved(file: &Sp3, tree: &Growing, from: i32, to: i32, year: i32) -> *mut Sp3 {
+    let name = match year {
+        0 => "GCRF".into(), 1 => "EME2K".into(),
+        year => match crate::frames::ItrfVersion::from_year(year % 100) { Some(v) => crate::sp3::frame_name(v), None => return std::ptr::null_mut() },
+    };
+    Box::into_raw(Box::new(file.in_frame(&tree.tree, tree.frames[from as usize], tree.frames[to as usize], &name)))
+}
+
+/// Offset, rate and acceleration of the clock of a satellite at `n` dates, interpolated through some points, not numbers where there is none.
+/// # Safety
+/// `dates` and `out` must point to `n` items.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_clocks(file: &Sp3, satellite: usize, points: usize, n: usize, dates: *const Epoch, out: *mut [f64; 3]) {
+    let clock = file.clock(satellite, points);
+    for (&date, out) in unsafe { slice::from_raw_parts(dates, n).iter().zip(slice::from_raw_parts_mut(out, n)) } {
+        *out = clock.as_ref().and_then(|c| c.offset(&date.into())).map_or([f64::NAN; 3], |o| [o.bias, o.rate, o.acceleration]);
+    }
+}
+
+/// What the header says, and the name and the text that a file of the NSGF gets, as text between bars.
+/// # Safety
+/// `name` and `text` must point to as many bytes as said.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_sp3_header(file: Option<&Sp3>, name: *const u8, name_len: usize, text: *const u8, len: usize) -> *mut super::ccsds::Text {
+    let mut out = super::crd::Lines::default();
+    if let Some(file) = file {
+        let h = file.header();
+        out.line("header").text(h.version).text(&h.data_used).text(&h.orbit_type).whole(&[h.orbit_type() as i32]).text(&h.agency).whole(&[h.week]).number(&[h.seconds_of_week]).whole(&[h.mjd])
+            .number(&[h.day_fraction, file.interval]).whole(&[h.epochs]).date(h.first).text(h.kind).text(&h.time_system).number(&h.bases).text(&file.frame).text(file.has_velocity());
+        for c in &h.comments { out.line("comment").text(c); }
+        for (i, s) in file.satellites.iter().enumerate() { out.line("satellite").text(&s.id).number(&[file.accuracy(i)]); }
+    }
+    let [name, text] = [(name, name_len), (text, len)].map(|(p, n)| String::from_utf8_lossy(unsafe { slice::from_raw_parts(p, n) }));
+    if let Some((name, text)) = crate::sp3::nsgf_v00(&name, &text) { out.line("filtered").text(name).text(text); }
+    Box::into_raw(Box::new(Ok(out.0)))
+}

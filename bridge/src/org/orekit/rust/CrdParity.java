@@ -74,6 +74,25 @@ public final class CrdParity {
             for (var c : b.getCalibrationData()) calibration(l, "calibration", c);
             for (var c : b.getCalibrationDetailData()) calibration(l, "detail", c);
             for (var s : b.getSessionStatisticsData()) l.add("statistics", s.getSystemConfigurationId(), s.getRms(), s.getSkewness(), s.getKurtosis(), s.getPeakMinusMean(), s.getDataQulityIndicator());
+            var all = b.getConfigurationRecords();
+            for (String id : Stream.concat(Stream.of((String) null), new TreeSet<>(all.getSystemConfigurationIds()).stream().filter(k -> all.getConfigurationRecord(k) instanceof SystemConfiguration)).toList()) {
+                SystemConfiguration s = all.getSystemRecord(id);
+                if (s == null) continue;
+                List<Object> of = new ArrayList<>(List.of(s.getConfigurationId()));
+                for (var c : id == null
+                    ? Arrays.asList(all.getLaserRecord(), all.getDetectorRecord(), all.getTimingRecord(), all.getTransponderRecord(), all.getSoftwareRecord(), all.getMeteorologicalRecord(), all.getCalibrationTargetRecord())
+                    : Arrays.asList(all.getLaserRecord(s), all.getDetectorRecord(s), all.getTimingRecord(s), all.getTransponderRecord(s), all.getSoftwareRecord(s), all.getMeteorologicalRecord(s), all.getCalibrationTargetRecord(s)))
+                    of.add(c == null ? "" : c.getConfigurationId());
+                SessionStatistics statistics = id == null ? b.getSessionStatisticsRecord() : b.getSessionStatisticsRecord(id.toLowerCase());
+                if (statistics != null) of.addAll(List.of(statistics.getRms(), statistics.getSkewness(), statistics.getKurtosis(), statistics.getPeakMinusMean()));
+                var calibrations = id == null ? b.getCalibrationRecords() : b.getCalibrationRecords(id);
+                if (calibrations != null) for (var c : calibrations) of.add(c.getDate());
+                of.add("");
+                var details = id == null ? b.getCalibrationDetailRecords() : b.getCalibrationDetailRecords(id);
+                if (details != null) for (var c : details) of.add(c.getDate());
+                of.add("");
+                l.add("system", of.toArray());
+            }
             for (String s : records(b)) l.add("record", s);
         }
         return l.all.toString();

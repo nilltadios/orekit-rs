@@ -66,6 +66,23 @@ impl<T: Scalar> Stamped<T> {
     }
 }
 
+/// A number with its derivative by time at a date, as `TimeStampedDoubleAndDerivative`.
+#[derive(Clone, Copy, Debug)]
+pub struct Moving<T> { pub value: T, pub rate: T, pub at: FieldEpoch<T> }
+
+impl<T: Scalar> Dated<T> for Moving<T> { fn at(&self) -> FieldEpoch<T> { self.at } }
+
+impl<T: Scalar> Moving<T> {
+    /// The polynomial through the samples around a date, with their derivatives. None also if two of them have the same date.
+    pub fn interpolate(samples: &[Self], at: &FieldEpoch<T>, rules: &Interpolation) -> Option<Self> {
+        let near = rules.neighbors(samples, at.date, |s| s.at.date)?;
+        let mut h = FieldHermite::<T, 1>::with_capacity(2 * near.len());
+        if !near.iter().all(|s| h.add(s.at.since(at), &[[s.value], [s.rate]])) { return None; }
+        let [[value], [rate]] = h.derivatives(T::ZERO);
+        Some(Self { value, rate, at: *at })
+    }
+}
+
 /// Two things at the same date, which is that of the first.
 #[derive(Clone, Copy, Debug)]
 pub struct Paired<A, B> { first: A, second: B }

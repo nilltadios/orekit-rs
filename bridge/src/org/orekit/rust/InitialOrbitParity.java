@@ -21,6 +21,7 @@ public final class InitialOrbitParity {
         Arrays.fill(out, Double.NaN);
         try {
             Orbit orbit = switch (t.method()) {
+                case LAMBERT -> new IodLambert(MU).estimate(GCRF, t.posigrade(), t.revolutions(), s[0], d[0], s[1], d[1]);
                 case GIBBS -> new IodGibbs(MU).estimate(GCRF, s[0], d[0], s[1], d[1], s[2], d[2]);
                 case HERRICK_GIBBS -> new IodHerrickGibbs(MU).estimate(GCRF, s[0], d[0], s[1], d[1], s[2], d[2]);
                 case LAPLACE -> new IodLaplace(MU).estimate(GCRF, new PVCoordinates(o[0], o[1], o[2]), d[0], s[0], d[1], s[1], d[2], s[2]);
@@ -54,7 +55,7 @@ public final class InitialOrbitParity {
                 CartesianOrbit orbit = PropagationParity.orbit(r, middle, MU);
                 double period = orbit.getKeplerianPeriod();
                 // Gibbs wants wide arcs, the others short ones, Gooding both
-                double arc = period * (method == Method.GIBBS ? 0.02 + 0.4 * r.nextDouble() : method == Method.GOODING ? Math.pow(10, -2.5 * r.nextDouble()) * (i % 5 == 0 ? 3 : 0.5) : 0.02 * r.nextDouble());
+                double arc = period * (method == Method.LAMBERT ? (i % 2 == 0 ? 1 : 6) * r.nextDouble() : method == Method.GIBBS ? 0.02 + 0.4 * r.nextDouble() : method == Method.GOODING ? Math.pow(10, -2.5 * r.nextDouble()) * (i % 5 == 0 ? 3 : 0.5) : 0.02 * r.nextDouble());
                 AbsoluteDate[] dates = {middle.shiftedBy(-arc * (0.3 + r.nextDouble())), middle, middle.shiftedBy(arc * (0.3 + r.nextDouble()))};
                 // an observer that turns with the Earth, below the satellite; some are elsewhere, and some observations are bad
                 Vector3D up = i % 7 == 0 ? new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5) : orbit.getPosition().add(new Vector3D(3e6 * (r.nextDouble() - 0.5), 3e6 * (r.nextDouble() - 0.5), 3e6 * (r.nextDouble() - 0.5)));
@@ -65,12 +66,14 @@ public final class InitialOrbitParity {
                     double angle = spin.getZ() * dates[k].durationFrom(middle);
                     observers[k] = new org.hipparchus.geometry.euclidean.threed.Rotation(Vector3D.PLUS_K, angle, org.hipparchus.geometry.euclidean.threed.RotationConvention.VECTOR_OPERATOR).applyTo(site);
                     Vector3D p = orbit.shiftedBy(dates[k].durationFrom(middle)).getPosition();
-                    seen[k] = method.ordinal() < 2 ? p : p.subtract(observers[k]).normalize();
+                    seen[k] = method.ordinal() < 2 || method == Method.LAMBERT ? p : p.subtract(observers[k]).normalize();
                     seen[k] = seen[k].add(new Vector3D(noise * seen[k].getNorm(), new Vector3D(r.nextDouble() - 0.5, r.nextDouble() - 0.5, r.nextDouble() - 0.5)));
                 }
                 if (method == Method.LAPLACE) observers = new Vector3D[] {site, spin.crossProduct(site), spin.crossProduct(spin.crossProduct(site))};
                 if (i % 100 == 99) dates[2] = dates[1];
-                int turns = (int) (dates[2].durationFrom(dates[0]) / period);
+                if (method == Method.LAMBERT && i % 50 == 7) { var other = dates[0]; dates[0] = dates[1]; dates[1] = other; }
+                int turns = (int) (dates[method == Method.LAMBERT ? 1 : 2].durationFrom(dates[0]) / period);
+                if (method == Method.LAMBERT && i % 3 == 0 && turns > 0) turns--;
                 all.add(new Three(method, dates, seen, observers, i % 10 == 3 ? turns + 1 : turns, orbit.getPVCoordinates().getMomentum().getZ() > 0 ^ i % 10 == 4));
                 truth.add(orbit.getPVCoordinates());
             }

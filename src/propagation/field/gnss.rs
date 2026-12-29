@@ -2,13 +2,14 @@
 use super::formula::{Analytical, Formula};
 use super::laws::AlongFrame;
 use super::state::DEFAULT_MASS;
-use super::{Error, FieldLaw, FieldPath, FieldState};
+use super::{Error, Extra, FieldLaw, FieldPath, FieldState, Provider};
 use crate::analytical::Rejected;
 use crate::ccsds::Motion;
 use crate::coordinates::{FieldPlace, Triple};
 use crate::frames::dual::Timed;
 use crate::frames::{Chain, FieldTransform, FieldTree, Frame, FullTransform, Tree};
-use crate::gnss::{Broadcast, GnssDate, System};
+use crate::gnss::refit::Orbiting;
+use crate::gnss::{Broadcast, Details, GnssDate, System, SPEED_OF_LIGHT};
 use crate::lof::Number;
 use crate::math::field_gradient::{solve, FieldGradient};
 use crate::math::gradient::Real;
@@ -18,7 +19,7 @@ use crate::orbits::field::FieldOrbit;
 use crate::orbits::smooth::anomaly_on;
 use crate::orbits::Anomaly;
 use crate::propagation::Variables;
-use crate::time::{Epoch, FieldEpoch};
+use crate::time::{Dated, Epoch, FieldEpoch};
 use std::array::from_fn;
 use std::sync::Arc;
 
@@ -146,6 +147,78 @@ impl<T: Scalar> FieldBroadcast<T> {
         let (ec, es) = (ratio - 1.0, p.dot(v) / (mu * a).sqrt());
         let (e, x) = (ec.hypot(es), es.atan2(ec));
         Ok([a, e, i - (c2 * ic + s2 * is), latitude - x, node, x - e * Scalar::sin(x)])
+    }
+}
+
+/// A whole message or almanac with derivatives, as `FieldGnssOrbitalElements` and all that extend it: the orbit, and what its receiver needs beside that.
+#[derive(Clone, Copy, Debug)]
+pub struct FieldMessage<T> {
+    pub orbit: FieldBroadcast<T>,
+    /// Clock offset, rate and half the acceleration.
+    pub clock: [T; 3],
+    /// As in [`Broadcast`]: the usual group delay, those of single signals, the accuracy, and the health, which changes only in messages of Galileo.
+    pub tgd: T, pub delays: [T; 2], pub accuracy: T, pub health: T,
+    /// As in [`Details`].
+    pub corrections: [T; 6],
+    /// All that has no derivatives, among it the reference dates; the numbers above count, not those that stand here.
+    pub broadcast: Broadcast, pub details: Details,
+}
+
+/// How many numbers beside the elements [`FieldMessage::parameters`] has.
+pub const PARAMETERS: usize = 14;
+
+impl<T: Scalar> FieldMessage<T> {
+    /// A message without derivatives (`toField` for a field).
+    pub fn fixed(broadcast: &Broadcast, details: &Details) -> Self {
+        let b = broadcast;
+        Self { orbit: b.into(), clock: b.clock.map(T::from), tgd: T::from(b.tgd), delays: b.delays.map(T::from), accuracy: T::from(b.accuracy), health: T::from(b.health), corrections: details.corrections.map(T::from), broadcast: *b, details: *details }
+    }
+
+    /// The corrections of the orbit and the clock terms (`toArray` without the time): the rate of the semi-major axis, the correction of the mean motion and its rate, the rates of inclination and node, the
+    /// harmonics and the clock.
+    pub fn parameters(&self) -> [T; PARAMETERS] {
+        let FieldBroadcast { rates: [a, i, node], motion: [n, n_rate], harmonics: [u, r, w], .. } = self.orbit;
+        let [c0, c1, c2] = self.clock;
+        [a, n, n_rate, i, node, u[0], u[1], r[0], r[1], w[0], w[1], c0, c1, c2]
+    }
+
+    /// The same message with other elements, attraction and parameters, in the order of [`Self::parameters`], and all other numbers changed by a function (`toField` for an orbit).
+    pub fn with<U: Scalar>(&self, elements: [U; 6], mu: U, parameters: [U; PARAMETERS], change: impl Fn(T) -> U) -> FieldMessage<U> {
+        let [a, n, n_rate, i, node, uc, us, rc, rs, ic, is, c0, c1, c2] = parameters;
+        FieldMessage {
+            orbit: FieldBroadcast { system: self.orbit.system, toe: self.orbit.toe, mu, elements, rates: [a, i, node], motion: [n, n_rate], harmonics: [[uc, us], [rc, rs], [ic, is]] },
+            clock: [c0, c1, c2], tgd: change(self.tgd), delays: self.delays.map(&change), accuracy: change(self.accuracy),
+            health: if self.broadcast.system == System::Galileo { change(self.health) } else { U::from(self.health.value()) }, corrections: self.corrections.map(&change), broadcast: self.broadcast, details: self.details,
+        }
+    }
+
+    /// The message without its derivatives, with its attraction (`toNonField`).
+    pub fn plain(&self) -> (Orbiting, Details) {
+        let o = &self.orbit;
+        let message = Broadcast {
+            toe: o.toe, elements: o.elements.map(T::value), rates: o.rates.map(T::value), motion: o.motion.map(T::value), harmonics: o.harmonics.map(|h| h.map(T::value)), clock: self.clock.map(T::value),
+            tgd: self.tgd.value(), delays: self.delays.map(T::value), accuracy: self.accuracy.value(), health: self.health.value(), ..self.broadcast
+        };
+        (Orbiting { message, mu: o.mu.value() }, Details { corrections: self.corrections.map(T::value), ..self.details })
+    }
+
+    /// What the clock of a satellite with this position and velocity needs (s): the polynomial, the relativistic effect of the eccentricity and the group delay (`FieldClockCorrectionsProvider`). As in Orekit the
+    /// polynomial counts from the reference date of the orbit, and not from that of the clock as without derivatives (finding NEW-3).
+    pub fn clock_corrections(&self, at: &FieldEpoch<T>, place: &FieldPlace<T>) -> [T; 3] {
+        let dt = self.orbit.after(at);
+        let [c0, c1, c2] = self.clock;
+        [c0 + dt * (c1 + dt * c2), place.position.dot(place.velocity) * (-2.0 / (SPEED_OF_LIGHT * SPEED_OF_LIGHT)), self.tgd]
+    }
+}
+
+/// As [`FieldMessage::clock_corrections`], under this name, for a propagator.
+pub struct ClockCorrections<T> { pub message: FieldMessage<T>, pub name: String }
+
+impl<T: Scalar> Provider<T> for ClockCorrections<T> {
+    fn name(&self) -> &str { &self.name }
+    fn data(&self, state: &FieldState<T>) -> Result<Extra<T>, Error> {
+        let place = state.path.stamped().ok_or(Error::Orbit)?.place;
+        Ok(Extra::Numbers(self.message.clock_corrections(&state.at(), &place).to_vec()))
     }
 }
 

@@ -147,6 +147,9 @@ public final class RustEphemerisFile implements AutoCloseable {
      */
     public byte[] write(boolean all) throws IOException { return write(all ? 1 : 0); }
 
+    /** An IIRV for people to read, with a slash after each part, as {@code IIRVVector.toHumanReadableLines}. */
+    public String readable() throws IOException { return new String(write(2), StandardCharsets.UTF_8); }
+
     private byte[] write(int format) throws IOException {
         long points = segments.stream().mapToLong(Segment::points).sum(), covariances = segments.stream().mapToLong(Segment::covariances).sum();
         long n;

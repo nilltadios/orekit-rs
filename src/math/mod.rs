@@ -24,6 +24,7 @@ pub mod roots;
 pub mod rotation;
 pub mod plain;
 pub mod scalar;
+pub mod sexagesimal;
 pub mod special;
 pub(crate) mod second;
 pub mod sphere;

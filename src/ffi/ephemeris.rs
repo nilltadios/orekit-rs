@@ -2,14 +2,18 @@
 use super::ccsds::{style, times};
 use crate::reading::Reading;
 use super::Context;
-use crate::ephemeris::{Cpf, EphemerisFile, Iirv, Oem, Point, Stk, Target};
+use crate::attitude::Motion;
+use crate::ephemeris::made::{AttitudeFile, AttitudeSegment};
+use crate::ephemeris::{Cpf, EphemerisFile, Frame, Iirv, Oem, Point, Stk, Target};
+use crate::frames::Tree;
+use crate::math::{Rotation, Vector3};
 use crate::time::{Epoch, TimeOffset};
 use std::slice;
 
-pub enum Kind { Oem(Oem), Cpf(Cpf), Stk(Stk), Iirv(Iirv) }
+pub enum Kind { Oem(Oem), Cpf(Cpf), Stk(Stk), Iirv(Iirv), Made(EphemerisFile) }
 
 impl Kind {
-    pub(super) fn file(&self) -> &EphemerisFile { match self { Self::Oem(f) => &f.file, Self::Cpf(f) => &f.file, Self::Stk(f) => &f.file, Self::Iirv(f) => &f.file } }
+    pub(super) fn file(&self) -> &EphemerisFile { match self { Self::Oem(f) => &f.file, Self::Cpf(f) => &f.file, Self::Stk(f) => &f.file, Self::Iirv(f) => &f.file, Self::Made(f) => f } }
 }
 
 /// Numbers of one segment.
@@ -85,7 +89,7 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_text(file: &Kind, what: i32, i
     text.map_or(-1, |t| unsafe { copy_text(&t, out, room) } as i64)
 }
 
-/// Writes an OEM in one of the formats of `orekit_rs_ccsds_write`, a CPF, with velocities if `format` is not 0, or an IIRV, then with the start of the message in every vector, and returns its length, or -1 with the reason in `out`, of length `message_len`.
+/// Writes an OEM in one of the formats of `orekit_rs_ccsds_write`, a CPF, with velocities if `format` is not 0, or an IIRV, then with the start of the message in every vector, or for people to read if `format` is 2, and returns its length, or -1 with the reason in `out`, of length `message_len`.
 /// # Safety
 /// `out` must point to `room` bytes.
 #[unsafe(no_mangle)]
@@ -93,8 +97,9 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_write(ctx: &Context, file: &Ki
     let text = match file {
         Kind::Oem(f) => f.write(style(format, 0.0), times(ctx, mission)),
         Kind::Cpf(f) => f.write(format != 0, &ctx.earth.utc),
-        Kind::Iirv(f) => Ok(f.write(format != 0)),
+        Kind::Iirv(f) => Ok(if format == 2 { f.readable().join("\n") } else { f.write(format != 0) }),
         Kind::Stk(_) => Err("STK files cannot be written".into()),
+        Kind::Made(_) => Err("this is no file".into()),
     };
     match text {
         Ok(text) => unsafe { copy_text(&text, out, room) as i64 },
@@ -151,5 +156,70 @@ pub unsafe extern "C" fn orekit_rs_ephemeris_file_states(ctx: &Context, file: &K
     for (o, &date) in out.iter_mut().zip(epochs) {
         *o = match track.state_in(target, &ctx.earth, date) { Ok(state) => state.unwrap_or([[f64::NAN; 3]; 3]), Err(_) => return 2 };
     }
+    0
+}
+
+/// A segment of an ephemeris that is made of states: the satellite, which is there again without segments if `new` is not 0, points for one interpolation, kinds of numbers that attitudes have (1 to 3), number of
+/// points, and frame (0 GCRF, 1 EME2000, 2 TEME, 3 ITRF).
+#[repr(C)]
+pub struct Made { satellite: i32, new: i32, samples: i32, conditions: i32, count: i32, frame: i32 }
+
+/// The name of a satellite in what is made here.
+fn name(satellite: i32) -> String { format!("satellite {satellite}") }
+
+/// Makes an ephemeris of `n` segments, whose points follow each other. Fails like `orekit_rs_ephemeris_file_new`.
+/// # Safety
+/// The arrays must have as many items as said, and `message` `room` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_ephemeris_made(n: usize, segments: *const Made, points: *const Point, message: *mut u8, room: usize, message_len: &mut usize) -> *mut Kind {
+    let mut file = EphemerisFile::default();
+    let mut at = 0;
+    let made = unsafe { slice::from_raw_parts(segments, n) }.iter().try_for_each(|s| {
+        let known = file.satellites.iter().position(|k| k.id == name(s.satellite));
+        let satellite = known.filter(|_| s.new == 0).unwrap_or_else(|| file.add_satellite(&name(s.satellite)));
+        let frame = [Frame::Gcrf, Frame::Eme2000, Frame::Teme, Frame::Itrf][s.frame as usize].clone();
+        let points = unsafe { slice::from_raw_parts(points.add(at), s.count as usize) }.to_vec();
+        at += points.len();
+        file.add_segment(satellite, frame, usize::try_from(s.samples).unwrap_or(0), points).map(drop)
+    });
+    unsafe { hand_over(made.map(|()| Kind::Made(file)), message, room, message_len) }
+}
+
+/// First and last date of a satellite, by its number; not dates if it has no segments.
+#[unsafe(no_mangle)]
+pub extern "C" fn orekit_rs_ephemeris_made_dates(file: &Kind, satellite: usize, out: &mut [Epoch; 2]) { *out = file.file().dates(satellite).unwrap_or([Epoch(TimeOffset::NAN); 2]); }
+
+/// An attitude at a date: quaternion, rate and acceleration.
+#[repr(C)]
+pub struct Turned { date: Epoch, values: [f64; 10] }
+
+impl Turned {
+    fn motion(&self) -> Motion {
+        let [q0, q1, q2, q3, x, y, z, u, v, w] = self.values;
+        Motion { rotation: Rotation::new(q0, q1, q2, q3), rate: Vector3::new(x, y, z), acceleration: Vector3::new(u, v, w) }
+    }
+}
+
+/// The same for attitudes: makes a file of the segments, whose attitudes follow each other, 12 numbers each: date, quaternion, rate, acceleration. Then asks for those of a satellite at `m` dates, 10 numbers each, and for its
+/// first and last date. Attitudes are not numbers where there are none, also if there is a segment that cannot be made.
+/// # Safety
+/// The arrays must have as many items as said.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_attitudes_made(n: usize, segments: *const Made, points: *const Turned, satellite: i32, m: usize, dates: *const Epoch, out: *mut [f64; 10], span: &mut [Epoch; 2]) -> i32 {
+    let (dates, out) = unsafe { (slice::from_raw_parts(dates, m), slice::from_raw_parts_mut(out, m)) };
+    out.fill([f64::NAN; 10]);
+    *span = [Epoch(TimeOffset::NAN); 2];
+    let (mut file, mut at) = (AttitudeFile::default(), 0);
+    for s in unsafe { slice::from_raw_parts(segments, n) } {
+        let id = name(s.satellite);
+        if s.new != 0 || file.segments(&id).is_none() { file.add_satellite(&id); }
+        let points = unsafe { slice::from_raw_parts(points.add(at), s.count as usize) }.iter().map(|p| (p.date, p.motion())).collect::<Vec<_>>();
+        at += points.len();
+        let segment = AttitudeSegment { frame: Tree::GCRF, method: "LINEAR".into(), samples: usize::try_from(s.samples).unwrap_or(0), conditions: s.conditions as usize, points };
+        if file.add_segment(&id, segment).is_err() { return 1; }
+    }
+    if let Some(found) = file.dates(&name(satellite)) { *span = found; }
+    for (out, &date) in out.iter_mut().zip(dates) { if let Some((_, m)) = file.attitude(&name(satellite), date) { *out = m.to_array(); } }
     0
 }

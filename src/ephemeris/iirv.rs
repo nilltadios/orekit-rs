@@ -136,6 +136,13 @@ impl Iirv {
 
     fn settings_of(&self, vector: usize) -> &Settings { self.others.iter().find(|o| o.0 == vector).map_or(&self.settings, |o| &o.1) }
 
+    /// The lines of all vectors for people to read, with a slash after each part.
+    pub fn readable(&self) -> Vec<String> {
+        const WIDTHS: [&[usize]; 6] = [&[2, 7, 1, 2, 5, 1, 4], &[1, 1, 1, 1, 4, 2, 3, 3, 9, 3], &[13, 13, 13, 3], &[13, 13, 13, 3], &[8, 5, 4, 8, 3], &[5, 1, 4]];
+        let split = |line: String, widths: &[usize]| widths.iter().scan(0, |from, width| { let part = &line[*from..*from + width]; *from += width; Some(format!("{part}/")) }).collect();
+        self.vectors.iter().enumerate().flat_map(|(i, v)| lines(self.settings_of(i), v, true).into_iter().zip(WIDTHS).map(|(line, widths)| split(line, widths))).collect()
+    }
+
     /// The same bytes as Orekit writes, with what comes before GIIRV in all vectors or only in the first one. Orekit fails for a
     /// message with a coordinate of 0 that it did not make itself.
     pub fn write(&self, all: bool) -> String {

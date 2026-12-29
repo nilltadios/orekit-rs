@@ -270,6 +270,26 @@ impl Pass {
         all
     }
 
+    /// The record of a system, by its identifier or the first one.
+    pub fn system(&self, id: Option<&str>) -> Option<&Configuration> {
+        match id { Some(id) => self.configuration(id), None => self.configuration.iter().find(|c| c.kind == 0) }.filter(|c| c.kind == 0)
+    }
+
+    /// The first component of a system that has a record of this kind.
+    pub fn component(&self, system: &Configuration, kind: u8) -> Option<&Configuration> {
+        let Some(Value::List(components)) = system.values.get(1) else { return None };
+        components.iter().filter_map(|id| self.configuration(id)).find(|c| c.kind == kind)
+    }
+
+    /// The first statistics of a system, or of all; the case of its identifier does not matter.
+    pub fn statistics_of(&self, system: Option<&str>) -> Option<&Statistics> { self.statistics.iter().find(|s| system.is_none_or(|id| s.system.eq_ignore_ascii_case(id))) }
+
+    /// The calibrations of a system, or of the first one, without or with details.
+    pub fn calibrations_of(&self, system: Option<&str>, details: bool) -> Option<Vec<&Calibration>> {
+        let id = match system { Some(id) => id, None => &self.system(None)?.id };
+        Some(if details { &self.calibration_details } else { &self.calibrations }.iter().filter(|c| c.system.eq_ignore_ascii_case(id)).collect())
+    }
+
     /// Wavelength (m) of a range, from the record of its system.
     pub fn wavelength(&self, range: &Range) -> Option<f64> {
         match self.configuration(&range.system)? { Configuration { kind: 0, values, .. } => match values[0] { Value::Number(x) => Some(x), _ => None }, _ => None }

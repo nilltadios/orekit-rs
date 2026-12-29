@@ -241,6 +241,29 @@ pub unsafe extern "C" fn orekit_rs_clock_offsets(file: &GnssFile, clock: usize, 
     0
 }
 
+/// The clock of the receiver of a file with observations at `n` dates, like `orekit_rs_clock_offsets`, with `points` offsets for one interpolation. Returns 1 if there is none.
+/// # Safety
+/// `dates` must point to `n` dates and `out` to `n` times 3 numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_receiver_clock(file: &GnssFile, points: usize, n: usize, dates: *const Epoch, out: *mut [f64; 3]) -> i32 {
+    let GnssFile::Observations(file) = file else { return -1 };
+    let Some(clock) = file.clock(points) else { return 1 };
+    let (dates, out) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(out, n)) };
+    for (o, &date) in out.iter_mut().zip(dates) { *o = clock.offset(&date.into()).map_or([f64::NAN; 3], |c| [c.bias, c.rate, c.acceleration]); }
+    0
+}
+
+/// The last rows, plus one, of the satellites that a file with observations has together, up to `room` of them. Returns how many there are.
+/// # Safety
+/// `out` must point to `room` numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_observed_together(file: &GnssFile, out: *mut i64, room: usize) -> i64 {
+    let GnssFile::Observations(file) = file else { return -1 };
+    let all = file.together();
+    for (i, rows) in all.iter().enumerate().take(room) { unsafe { out.add(i).write(rows.end as i64); } }
+    all.len() as i64
+}
+
 /// Joins `n` files with clocks into one, see `ClockFile::splice`. On failure returns null and writes the reason like `orekit_rs_gnss_file_read`.
 /// # Safety
 /// `files` must point to `n` files and `reason` to `room` bytes.

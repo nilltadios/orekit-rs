@@ -25,8 +25,8 @@ impl Sp3 {
             for (satellite, next) in self.satellites.iter().zip(&mut next) {
                 let i = Some(*next).filter(|&i| satellite.samples.get(i).is_some_and(|s| s.date.since(date).abs() <= 0.001 * self.interval));
                 *next += i.is_some() as usize;
-                self.write_row(&mut out, 'P', satellite, i);
-                if self.has_velocity { self.write_row(&mut out, 'V', satellite, i); }
+                self.write_row(&mut out, 'P', satellite, i)?;
+                if self.has_velocity { self.write_row(&mut out, 'V', satellite, i)?; }
             }
         }
         out.push_str("EOF\n");
@@ -86,11 +86,11 @@ impl Sp3 {
         Ok(())
     }
 
-    /// The position or the velocity of a satellite, if it has any.
-    fn write_row(&self, out: &mut String, kind: char, satellite: &Satellite, i: Option<usize>) {
+    /// The position or the velocity of a satellite, if it has any. An accuracy that does not fit its column is an error.
+    fn write_row(&self, out: &mut String, kind: char, satellite: &Satellite, i: Option<usize>) -> Result<(), String> {
         let first = (kind == 'V') as usize;
         let (unit, clock_unit) = [(1000.0, 1.0e-6), (0.1, CLOCK_RATE)][first];
-        let (units, clock_accuracy) = [(1.0e-3, 1.0e-12), (1.0e-4 * 1.0e-3, 1.0e-4 * 1.0e-12)][first];
+        let (units, clock_accuracy) = (UNITS[first], [1.0e-12, 1.0e-4 * 1.0e-12][first]);
         let empty = [0.0, 0.0, 0.0, NO_CLOCK * clock_unit];
         let values = i.map_or(empty, |i| if first == 0 { satellite.samples[i].value } else { satellite.samples[i].rate });
         let quality = i.map_or(Quality::default(), |i| satellite.quality[i]);
@@ -98,22 +98,40 @@ impl Sp3 {
         for v in &values[..3] { push_fixed(out, v / unit, 14, 6); }
         push_clock(out, values[3] / clock_unit);
         let accuracies = &quality.accuracies[4 * first..4 * first + 4];
-        let bases = match quality.bases { 0 => self.header.bases, i => self.header.more_bases[i as usize - 1] };
+        let bases = self.header.bases_of(quality);
+        let place = i.map_or([0.0; 3], |i| self.header.accuracies_of(satellite, i)[first]);
         let known = accuracies[..3].iter().all(|a| *a != UNKNOWN);
-        for a in &accuracies[..3] { if known { let _ = write!(out, " {:2}", index(step(bases[0], *a, units), self.header.bases[0], units)); } else { out.push_str("   "); } }
+        let fit = |n: i32, width: usize| Some(format!(" {n:width$}")).filter(|t| t.len() == width + 1).ok_or_else(|| format!("the accuracy {n} is too wide"));
+        for a in place { if known { out.push_str(&fit(index(a, self.header.bases[0], units), 2)?); } else { out.push_str("   "); } }
         let base = self.header.bases[1];
-        if accuracies[3] == UNKNOWN { out.push_str("    "); } else { let _ = write!(out, " {:3}", index(step(bases[1], accuracies[3], clock_accuracy), base, clock_accuracy)); }
+        if accuracies[3] == UNKNOWN { out.push_str("    "); } else { out.push_str(&fit(index(step(bases[1], accuracies[3], clock_accuracy), base, clock_accuracy), 3)?); }
         if first == 0 {
             let flag = |bit: u8, c: char| if quality.flags & bit != 0 { c } else { ' ' };
             let _ = write!(out, " {}{}  {}{}", flag(1, 'E'), flag(2, 'P'), flag(4, 'M'), flag(8, 'P'));
         }
         out.truncate(out.trim_end_matches(' ').len());
         out.push('\n');
+        Ok(())
+    }
+}
+
+/// Of the accuracies of positions and velocities.
+const UNITS: [f64; 2] = [1.0e-3, 1.0e-4 * 1.0e-3];
+
+impl Header {
+    fn bases_of(&self, quality: Quality) -> [f64; 2] { match quality.bases { 0 => self.bases, i => self.more_bases[i as usize - 1] } }
+
+    /// Accuracies of the position and the velocity of a sample in SI units; of what is not known they mean nothing.
+    pub(super) fn accuracies_of(&self, satellite: &Satellite, i: usize) -> [[f64; 3]; 2] {
+        if let Some(turned) = satellite.turned.get(i) { return *turned; }
+        let quality = satellite.quality[i];
+        let [base, _] = self.bases_of(quality);
+        std::array::from_fn(|k| std::array::from_fn(|j| step(base, quality.accuracies[4 * k + j], UNITS[k])))
     }
 }
 
 /// Accuracy as Orekit keeps it, in SI units.
-fn step(base: f64, exponent: i16, unit: f64) -> f64 {
+pub(super) fn step(base: f64, exponent: i16, unit: f64) -> f64 {
     match exponent { UNKNOWN => 0.0, NO_SATELLITE => f64::NAN, _ => fast::powi(base, exponent as i64) * unit }
 }
 
