@@ -6557,6 +6557,19 @@ public final class UpstreamFindings {
         System.out.println("NEW-10 a state with the column 1 to 7 of derivatives: x " + p.getX().getGradient()[0] + ", y " + p.getY().getGradient()[0] + ", z " + p.getZ().getGradient()[0] + ", mass " + s.getMass().getGradient()[0]);
     }
 
+    /** Nodes on three orbits by formula, whose handler makes the detectors look again. */
+    private static void lookAgain() {
+        var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
+        var dates = new java.util.ArrayList<String>();
+        var propagator = new org.orekit.propagation.analytical.KeplerianPropagator(orbit);
+        propagator.addEventDetector(new org.orekit.propagation.events.NodeDetector(orbit, orbit.getFrame()).withHandler((s, d, increasing) -> {
+            dates.add(String.format(java.util.Locale.US, "%.0f", s.getDate().durationFrom(orbit.getDate())));
+            return dates.size() < 12 ? org.hipparchus.ode.events.Action.RESET_EVENTS : org.hipparchus.ode.events.Action.STOP;
+        }));
+        propagator.propagate(orbit.getDate().shiftedBy(3 * orbit.getKeplerianPeriod()));
+        System.out.println("NEW-12 RESET_EVENTS at every node of a motion by formula: events after " + dates + " s, and so on without an end");
+    }
+
     /** Where a transition between two laws of attitude begins if the propagation goes backward. */
     private static void transitionBackward() {
         var orbit = new KeplerianOrbit(7e6, 0.01, 1, 0, 0, 0, PositionAngleType.MEAN, FramesFactory.getGCRF(), AbsoluteDate.J2000_EPOCH, Constants.EIGEN5C_EARTH_MU);
@@ -6822,6 +6835,7 @@ public final class UpstreamFindings {
         filteredTriggers();
         narrowTransition();
         transitionBackward();
+        lookAgain();
         movingFrames();
         freeMotion();
         freeMotionWithDetectorsAndForces();

@@ -44,6 +44,8 @@ pub struct Event<'s, T> { pub detector: usize, pub state: &'s FieldState<T>, pub
 pub enum Answer<T> {
     Continue,
     Stop,
+    /// Looks for all events once more from here, since the detectors change, while the motion goes on as it was (`RESET_EVENTS`).
+    LookAgain,
     /// Goes on from the same state, since the forces change.
     Restart,
     /// Goes on from this state.
@@ -104,6 +106,7 @@ impl<'c, T: Scalar> Watch<'c, T> {
         Ok(match handler.occurred(&Event { detector: k, state: told.as_ref().unwrap_or(state), here: state, increasing, forward: self.forward })? {
             Answer::Continue => (Action::Continue, None),
             Answer::Stop => (Action::Stop, None),
+            Answer::LookAgain => (Action::LookAgain, None),
             Answer::Restart => (Action::ResetDerivatives, None),
             Answer::Reset(new) => (Action::ResetDerivatives, Some(new)),
         })

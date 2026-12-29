@@ -90,9 +90,9 @@ impl<H: FixedStepHandler> StepHandler for Every<H> {
     }
 }
 
-/// Which handler of [`Handlers`] is meant.
+/// Which handler of [`Handlers`] is meant, also of those with derivatives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Ticket(u64);
+pub struct Ticket(pub(crate) u64);
 
 /// Several handlers, called in the order in which they were added (`StepHandlerMultiplexer`). They can also come and go on the way, if another handler that holds these does so: one that
 /// is added then begins at the end of the latest step, and one that is removed finishes there.

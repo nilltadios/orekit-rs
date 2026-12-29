@@ -258,6 +258,7 @@ impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
         Some(self.with(at.1.0.as_deref(), |watch, state, tree| watch.interval(tree, event, state, forward)).unwrap_or(f64::INFINITY))
     }
     fn is_lost(&self) -> bool { self.failed.is_some() }
+    fn looks_back(&self) -> bool { true }
     /// The state has another date than the event that Orekit was looking for, which it finds out only after the handler of steps.
     fn give_up(&mut self, (_, here): &At<FieldEpoch<T>, Here<T>>) { if let (None, Some(state)) = (&self.failed, &here.0) { self.failed = self.show(state).err(); } }
     /// The handler of steps sees the way up to an event before that is told.

@@ -85,7 +85,8 @@ fn known_states_cannot_be_changed() {
     let mut seen = Recorder::default();
     let mut every = Every::new(N::from(30.0), Count(0));
     let target = start.at().shifted(100.0);
-    let mut both = Handlers(vec![Box::new(&mut seen), Box::new(&mut every)]);
+    let mut both = Handlers::new();
+    both.add(&mut seen).and_then(|_| both.add(&mut every)).unwrap();
     model.go(&target, Along { steps: Some(&mut both), events: None }).unwrap();
     drop(both);
     // at 0, 30, 60 and 90 s

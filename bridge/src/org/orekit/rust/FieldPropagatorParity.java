@@ -185,6 +185,30 @@ public class FieldPropagatorParity {
             @Override public void finish(FieldSpacecraftState<T> s) { note(code + 4, s); }
         }
 
+        /** Handlers of which another one comes or goes at each of its first calls. */
+        final class Company implements FieldOrekitStepHandler<T> {
+            final FieldStepHandlerMultiplexer<T> all = new FieldStepHandlerMultiplexer<>();
+            final Seer first = new Seer(140, false, 0), even = new Seer(150, false, 0);
+            final T seconds;
+            int calls;
+            Company(T seconds) { this.seconds = seconds; all.add((FieldOrekitStepHandler<T>) first); }
+            void called() {
+                switch (++calls) {
+                    case 1 -> all.add(seconds, even);
+                    case 2 -> all.add((FieldOrekitStepHandler<T>) new Seer(160, true, 0));
+                    case 3 -> all.remove((FieldOrekitStepHandler<T>) first);
+                    case 4 -> all.remove((FieldOrekitFixedStepHandler<T>) even);
+                    case 5 -> all.add((FieldOrekitStepHandler<T>) new Seer(170, false, 0));
+                    case 6 -> all.clear();
+                    case 7 -> all.add((FieldOrekitStepHandler<T>) new Seer(180, false, 0));
+                    default -> { }
+                }
+            }
+            @Override public void init(FieldSpacecraftState<T> s, FieldAbsoluteDate<T> t) { all.init(s, t); called(); }
+            @Override public void handleStep(FieldOrekitStepInterpolator<T> step) { all.handleStep(step); called(); }
+            @Override public void finish(FieldSpacecraftState<T> s) { all.finish(s); if (!hushed) log.put(all.getHandlers().size()); }
+        }
+
         final class Detector extends FieldAbstractDetector<Detector, T> {
             final int what;
             final T c;
@@ -223,6 +247,7 @@ public class FieldPropagatorParity {
                     case 1 -> Action.STOP;
                     case 2 -> Action.RESET_DERIVATIVES;
                     case 8 -> throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "enough");
+                    case 10 -> Action.RESET_EVENTS;
                     default -> Action.RESET_STATE;
                 };
             }
@@ -540,6 +565,7 @@ public class FieldPropagatorParity {
                         if ((t.handlers & 4) != 0) steps.add(new Seer(30, true, 0));
                         if ((t.handlers & 8) != 0) steps.add(new Seer(40, false, 3));
                         if ((t.handlers & 16) != 0) steps.add(recorder);
+                        if ((t.handlers & 32) != 0) steps.add(new Company(kind.read(t.seconds, 0)));
                         int k = 0;
                         for (int d = 0; d < a.watches.size(); d++) if ((t.watched >> d & 1) != 0) {
                             Watch w = a.watches.get(d);
@@ -815,7 +841,7 @@ public class FieldPropagatorParity {
             int answer = r.nextInt(12);
             // now and then two at the same date
             if (i > 0 && what == 0 && watches.getFirst().what == 0 && r.nextBoolean()) value = watches.getFirst().c;
-            watches.add(new Watch(what, value, number(kind, Math.pow(10, c.uniform(-9, 0))), end / c.uniform(1.5, 12), r.nextInt(10) == 0 ? 3 : 100, r.nextInt(1, 3), answer > 9 ? 0 : answer, r.nextInt(6)));
+            watches.add(new Watch(what, value, number(kind, Math.pow(10, c.uniform(-9, 0))), end / c.uniform(1.5, 12), r.nextInt(10) == 0 ? 3 : 100, r.nextInt(1, 3), answer > 10 ? 0 : answer, r.nextInt(6)));
         }
         Numeric plain = integrated ? numeric(kind, frames, orbit, way == 3, lengths, from, end, period) : null;
         Numeric numeric = averaged ? averaged(plain, frames, from, period) : integrated ? plain : zonal ? zonal(end) : kinds >= 8 ? new Numeric(0, kinds == 9 ? r.nextInt(5) : 0, kinds == 9 ? r.nextInt(2) : 0, 0, false, 0, new double[5], new double[7], IntStream.range(0, 7).mapToDouble(i -> c.uniform(-0.1, 0.1)).toArray(), List.of(), List.of()) : Numeric.NONE;
@@ -829,7 +855,7 @@ public class FieldPropagatorParity {
             double at = r.nextInt(8) == 0 ? r.nextInt(3) * end / 2 : c.uniform(known ? -0.02 : -0.5, known ? 1.02 : 1.5) * end, start = c.uniform(known ? 0 : -0.5, 1) * end;
             double[] shift = cases.shift(kind);
             if (r.nextInt(3) != 0) shift = new double[kind.size];
-            tasks.add(new Task(what, r.nextInt(4) == 0 ? 0 : r.nextInt(32) & (r.nextInt(5) == 0 ? 31 : 23), r.nextInt(3) == 0 ? 0 : r.nextInt(8), r.nextInt(3) == 0 ? in : any(frames),
+            tasks.add(new Task(what, r.nextInt(4) == 0 ? 0 : r.nextInt(64) & (r.nextInt(5) == 0 ? 63 : 55), r.nextInt(3) == 0 ? 0 : r.nextInt(8), r.nextInt(3) == 0 ? in : any(frames),
                 switch (what) { case 6, 7, 12 -> r.nextInt(4); case 8, 11 -> r.nextInt(3); case 9 -> r.nextInt(2) == 0 ? 0 : states.size() - 1; default -> r.nextInt(2); },
                 from.shiftedBy(at), shift, from.shiftedBy(start), r.nextInt(4) == 0 ? own(kind) : new double[kind.size], number(kind, end / c.uniform(1.5, 9) * (r.nextInt(5) == 0 ? -1 : 1))));
         }

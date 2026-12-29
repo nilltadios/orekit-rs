@@ -120,8 +120,8 @@ impl FixedStepHandler for Witness {
 }
 
 /// A handler of events that writes down what it hears and does what it is told for each detector: where that would stop the propagation, an effect lets it go on, which the propagator works out or
-/// the handler itself.
-struct Listener { log: Log, plans: Vec<(crate::events::Response, Option<Effect>, bool)> }
+/// the handler itself. Without an effect it can also make all detectors look again for once.
+struct Listener { log: Log, plans: Vec<(crate::events::Response, Option<Effect>, bool)>, looked: Vec<usize> }
 
 impl EventHandler for Listener {
     fn begin(&mut self, k: usize, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(5000 + k as i64); self.log.seen(start)?; self.log.date(target); Ok(()) }
@@ -133,6 +133,7 @@ impl EventHandler for Listener {
         let (response, effect, own) = self.plans[k];
         if response.to(event.increasing) != Action::Stop { return Ok(Answer::Continue); }
         Ok(match (effect, &s.path) {
+            (None, _) if own => if self.looked.contains(&k) { Answer::Continue } else { self.looked.push(k); Answer::LookAgain },
             (None, _) => Answer::Stop,
             (Some(Effect::Add { position, velocity, mass }), Path::Orbit(o)) if own => {
                 let orbit = Orbit::from_motion(Variables::Cartesian, o.position + position, o.velocity + velocity, Vector3::ZERO, o.mu).ok_or(Error::Path)?;
@@ -581,7 +582,7 @@ impl<'a> Orders<'a> {
                     let orbits = unsafe { watcher.others.orbits() };
                     let (code, scene) = unsafe { watcher.scene(self.world.earth, &None, &orbits) }?;
                     let watches = Reader::new(code, self.ellipsoid).with(self.world.ephemeris).list(|r| Some(crate::events::Watch { detector: r.detector()?, effect: r.effect(scene.ellipsoid)? }))?;
-                    let mut listener = Listener { log: log.clone(), plans: watches.iter().zip(own).map(|(w, own)| (w.detector.response, w.effect, own)).collect() };
+                    let mut listener = Listener { log: log.clone(), plans: watches.iter().zip(own).map(|(w, own)| (w.detector.response, w.effect, own)).collect(), looked: Vec::new() };
                     let detectors: Vec<_> = watches.into_iter().map(|w| w.detector).collect();
                     let mut witness = Witness { log: log.clone(), name: 90, parts: Vec::new(), fails: 0 };
                     let along = Along { steps: if seen { Some(&mut witness) } else { None }, events: Some(Events { scene: &scene, detectors: &detectors, handler: &mut listener }), keep };

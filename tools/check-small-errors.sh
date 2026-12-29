@@ -5295,7 +5295,7 @@ try Guidance $m "Some(slope).filter(|s| !s[0].is_nan())" "None"
 try Guidance $m "self.work.turned = self.guided(y, None," "let slope = self.slope;
             self.work.turned = self.guided(y, Some(&slope),"
 try Guidance src/propagation/maneuvers.rs "(None, _) => work.turned.unwrap_or(Rotation::IDENTITY)" "(None, _) => Rotation::IDENTITY"
-try Guidance src/propagation/events.rs "for i in 0..states.len() { if states[i].search(i," "for i in (0..states.len()).rev() { if states[i].search(i,"
+try Guidance src/propagation/events.rs "for i in 0..states.len() { if states[i].search(i, &from," "for i in (0..states.len()).rev() { if states[i].search(i, &from,"
 unset CASES
 m=src/estimation/several.rs
 try SeveralEstimation $m "names.iter().filter(|n| *n < name)" "names.iter().take_while(|n| *n != name)"
@@ -7068,7 +7068,7 @@ try FieldNumericalPropagator $m "if mass.value() <= 0.0 { return Err(Error::Mass
 try FieldNumericalPropagator $m "if self.centered && self.mu.value() > 0.0 {" "if self.centered {"
 try FieldNumericalPropagator $m "self.model.mu = state.orbit().ok_or(Error::Path)?.mu;" "if let Some(o) = state.orbit() { self.model.mu = o.mu; }"
 try FieldNumericalPropagator $m "if self.goes_on { self.reset(&state)?; self.osculating = self.model.short; }" "self.reset(&state)?;"
-try FieldNumericalPropagator $m "if measure.needs_all() { return self.here(point); }" "if true { return self.here(point); }"
+try FieldNumericalPropagator $m "if shown || measure.needs_all() { return" "if true { return"
 try FieldNumericalPropagator $m "if let Some((t, g)) = self.seen[event] && t == at.t.value() { return Ok(g); }" ""
 try FieldNumericalPropagator $m "        self.seen.fill(None);" ""
 try FieldNumericalPropagator $m "if passed >= waiting.len() { break; }" "break;"
@@ -7082,7 +7082,7 @@ try FieldNumericalPropagator $m "for live in &mut self.live { live.restart(forwa
 try FieldNumericalPropagator $m "let initial = self.common.first()?;" "let initial = self.common.initial.clone();"
 try FieldNumericalPropagator $m "rotation: law.rotation(tree, &path, &at, frame)?" "rotation: law.attitude(tree, &path, &at, frame)?.stamped.turn.rotation"
 m=src/propagation/field/steps.rs
-try FieldNumericalPropagator $m "self.0.iter_mut().try_for_each(|h| h.last(step))" "{ self.step(step)?; self.finish(step.current()) }"
+try FieldNumericalPropagator $m "self.all.iter_mut().try_for_each(|h| h.1.last(step))" "{ self.step(step)?; self.finish(step.current()?) }"
 m=src/propagation/field/integrated.rs
 try FieldNumericalPropagator $m "const BEYOND: f64 = 1.0;" "const BEYOND: f64 = 0.0;"
 try FieldNumericalPropagator $m "if self.locate(t, &self.steps[low]) <= 0 { return found(low); }" "if self.locate(t, &self.steps[low]) < 0 { return found(low); }"
@@ -9293,9 +9293,6 @@ try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Eve
 CASES="2000 251 NUMERICAL"
 # a table of attitudes at a date that is no number
 try PropagatorEquations src/attitude/table.rs "if date.since(self.start()).is_nan()" "if false"
-CASES="5000 251 NUMERICAL"
-# detectors after one that failed
-try PropagatorEquations src/propagation/observed.rs " && w.look.broken().is_none()" ""
 unset CASES
 CASES="150 0 NUMERICAL"
 try PropagatorMatrices $x "if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE)" "if false"
@@ -9647,4 +9644,18 @@ try FieldSwitching $m "if k > 0 && matches!(spans[k].1, Phase::Slew(_)) { spans[
 try FieldSwitching src/attitude/framed/field.rs "&self.laws()[slew.laws[usize::from(slew.forward)]]" "&self.laws()[slew.laws[usize::from(self.forward)]]"
 try FieldSwitching src/propagation/field/ode.rs "    fn is_at(self, other: Self) -> bool { self.0.value() == other.0.value() }" ""
 unset CASES JAVA_OPTS
+# detectors that look again, and handlers of steps that come and go with derivatives
+m=src/propagation/events.rs
+try PropagatorEvent $m "let start = whole.as_ref().unwrap_or(&from);" "let start = &from;"
+try PropagatorEvent $m "                    queue.clear();
+" ""
+CASES=60
+try FieldPropagator src/propagation/field/formula.rs "    fn looks_back(&self) -> bool { true }
+" ""
+try FieldPropagator src/propagation/field/events.rs "Answer::LookAgain => (Action::LookAgain, None)," "Answer::LookAgain => (Action::Continue, None),"
+m=src/propagation/field/steps.rs
+try FieldPropagator $m "if let Some((last, _)) = &self.now { self.all[i].1.finish(last)?; }" ""
+try FieldPropagator $m "if let Some((last, _)) = &self.now { for (_, h) in &mut self.all { h.finish(last)?; } }" ""
+try FieldPropagator $m "if let Some(now) = &mut self.now { now.0 = step.current()?.clone(); }" ""
+unset CASES
 exit $missed

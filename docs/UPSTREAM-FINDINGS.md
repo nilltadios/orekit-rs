@@ -1933,6 +1933,9 @@ are used for x alone; y, z and the velocity become constants, because the number
 **NEW-11. Backward and with derivatives, a transition of an `AttitudesSequence` lies one duration too early.** Run `tools/java.sh UpstreamFindings transitionBackward`. Backward the event has to be found one duration after it, so that the transition ends in time where it would end forward. `Switch.g` shifts the
 state for that, but the detectors with derivatives ask `getEventFunction()`, which does not. The transition then ends at the event instead of beginning there. Models of transitions without a fixed duration, which are refused backward without derivatives, are used too. The port gives the same (`Following`).
 
+**NEW-12. `RESET_EVENTS` never ends for motions by formula.** Run `tools/java.sh UpstreamFindings lookAgain`. After such an answer `AbstractAnalyticalPropagator.acceptStep` lets the detectors look through the whole step again (`evaluateStep(interpolator)`), not from the event on as Hipparchus does in an integration. The step is
+the whole propagation there. An event before has the same sign on its way, so it is found again: a handler that answers `RESET_EVENTS` at every node gets the first two of them over and over. `FieldAbstractAnalyticalPropagator` does the same. The port finds the same events and gives up after 100,000 answers.
+
 ## Wasted work (seen in the source, not timed separately)
 
 - `DormandPrince853Integrator` evaluates 15 stages per attempted step. Three serve only dense output and one only the
