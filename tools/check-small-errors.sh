@@ -7294,7 +7294,7 @@ FORMULA="1200 0 KEPLER,BROUWER,ECKSTEIN,TLE,NAVIGATION,SBAS,GLONASS,INTELSAT" ST
 m=src/propagator/common.rs
 try Propagator $m "self.start = Some(state.date);" ""
 try Propagator $m "self.complete(self.initial.clone().ok_or(Error::NoState)?)" "self.initial.clone().ok_or(Error::NoState)"
-try Propagator $m "        *self.kept.get_mut() = kept;" "        self.kept.get_mut().extend(kept);"
+try Propagator $m "        *self.kept.get_mut() = kept;" "        self.kept.get_mut().extend::<Vec<_>>(kept);"
 try Propagator $m "path: &there })?, Tree::GCRF, frame, now)" "path: &there })?, Tree::GCRF, Tree::GCRF, now)"
 m=src/propagator/formula.rs
 try Propagator $m "if EVER.contains(&start) { return Err(Error::Infinite); }" ""
