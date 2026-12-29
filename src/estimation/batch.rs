@@ -43,8 +43,9 @@ impl Known {
     /// a pivot is not larger than `least`; Orekit takes 1e-15 and 1e-10 if nothing else is said.
     pub fn from_covariance(covariance: &[Vec<f64>], symmetry: f64, least: f64) -> Option<Self> {
         let n = covariance.len();
-        let mut columns = identity(n);
-        if !solve(&mut transposed(covariance), &mut columns, SINGULAR) { return None; }
+        let mut inverse = identity(n);
+        if !solve(&mut transposed(covariance), &mut inverse, SINGULAR) { return None; }
+        let mut columns = transposed(&inverse);
         if (0..n).any(|i| (i + 1..n).any(|j| { let (a, b) = (columns[j][i], columns[i][j]); (a - b).abs() > symmetry * a.abs().max(b.abs()) })) { return None; }
         // the triangle R with R^T R = the inverse, by its columns
         for i in 0..n {

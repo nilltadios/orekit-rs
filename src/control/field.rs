@@ -1,9 +1,9 @@
 //! The adjoint equations at one date for any numbers with derivatives, in any frame of a tree (`FieldCartesianAdjointDerivativesProvider`).
-use super::jet::{turn, Jet, Partial};
+use super::jet::Jet;
 use super::Cost;
 use crate::coordinates::Triple;
 use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame};
-use crate::math::field_rotation::FieldRotation;
+use crate::math::field_gradient::FieldGradient;
 use crate::math::scalar::Scalar;
 use crate::math::Vector3;
 use crate::propagation::field::{Error, Whereabouts};
@@ -109,11 +109,11 @@ impl<T: Scalar> FieldEquations<'_, T> {
             FieldTerm::J2 { axes, gm, radius, j2 } => {
                 let change: FieldStaticTransform<T> = self.tree.transform(self.frame, axes, date)?;
                 let acceleration = change.static_inverse().vector(Triple(flattening(change.position(p).0, gm, radius, j2)));
-                let FieldRotation(q) = change.rotation;
-                let still = |x: T| Partial { v: x, d: [T::ZERO; 3] };
-                let local = from_fn(|i| still(change.translation.0[i]) + Partial::variable(i, p.0[i]));
-                let local = flattening(turn(q.map(still), local), gm, radius, j2);
-                let [x, y, z] = turn([-q[0], q[1], q[2], q[3]].map(still), local);
+                // Orekit finds the change a second time with the derivatives by the position, which rounds in another way
+                let tree = FieldTree::<FieldGradient<T, 3>>::new(self.tree.plain());
+                let change: FieldStaticTransform<FieldGradient<T, 3>> = tree.transform(self.frame, axes, &FieldEpoch { date: date.date, shift: FieldGradient::fixed(date.shift) })?;
+                let local = change.position(Triple(from_fn(|i| FieldGradient::variable(i, p.0[i]))));
+                let Triple([x, y, z]) = change.static_inverse().vector(Triple(flattening(local.0, gm, radius, j2)));
                 let [lx, ly, lz] = along.0;
                 (acceleration, (Triple(from_fn(|i| -(x.d[i] * lx + y.d[i] * ly + z.d[i] * lz))), Triple([T::ZERO; 3])))
             }

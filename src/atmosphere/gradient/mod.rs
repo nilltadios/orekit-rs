@@ -82,7 +82,7 @@ impl Atmosphere<'_> {
                 dtm2000::density(super::season(&mut seasons.dtm2000, utc, date), &(at.geodetic)(at.position), hour_angle, &indices)
             }
             Self::Exponential { density, altitude, scale } => Some((((at.geodetic)(at.position).altitude - *altitude) / -scale).exp() * *density),
-            Self::Nrlmsise00(activities) => {
+            Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
                 let activity = activities.at(utc, date)?;
                 let day = seasons.day_of(at.earth, date);
                 let sec = at.date.shift + date.since(day.midnight);
@@ -90,7 +90,14 @@ impl Atmosphere<'_> {
                 let (latitude, longitude) = (p.latitude.to_degrees(), p.longitude.to_degrees());
                 let solar_time = sec / 3600.0 + longitude / 15.0;
                 let solar_time = solar_time - (solar_time.value() / 24.0).floor() * 24.0;
-                msis::density(&msis::Place { day_of_year: day.of_year, sec, latitude, longitude, solar_time, altitude: p.altitude / 1000.0 }, &activity, seasons)
+                let mut place = msis::Place { day_of_year: day.of_year, sec, latitude, longitude, solar_time, altitude: p.altitude / 1000.0 };
+                let Self::Nrlmsise00By(_, settings) = self else { return msis::density(&place, &activity, seasons) };
+                if let Some(ephemeris) = settings.sun {
+                    let (Triple([x, y, _]), Triple([sx, sy, _])) = (at.position, sun(ephemeris)?);
+                    place.solar_time = ((y * sx - x * sy).atan2(x * sx + y * sy) + PI) / PI * 12.0;
+                }
+                let history = if settings.by_history() { activities.history(utc, date)? } else { [0.0; 7] };
+                msis::density_by(&place, &activity, settings, &history, seasons)
             }
         }
     }

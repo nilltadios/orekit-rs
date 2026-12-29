@@ -20,6 +20,7 @@ use crate::ellipsoid::Ellipsoid;
 use crate::frames::{Chain, Earth, Spin, StaticTransform, Transform};
 use crate::math::{fast, Vector3};
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
+use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
 pub enum Atmosphere<'a> {
@@ -27,6 +28,8 @@ pub enum Atmosphere<'a> {
     HarrisPriester { ephemeris: &'a Ephemeris, exponent: f64 },
     /// NRLMSISE-00 with mean solar time and daily magnetic index.
     Nrlmsise00(Activities<'a>),
+    /// The same with some variations switched off, the magnetic activity of the last days, or the hour angle of the Sun.
+    Nrlmsise00By(Activities<'a>, &'a msis::Settings<'a>),
     JacchiaBowman { version: jacchia_bowman::Version, ephemeris: &'a Ephemeris, activity: Known<&'a SolarIndices, jacchia_bowman::Indices> },
     Dtm2000 { ephemeris: &'a Ephemeris, activity: Known<Activities<'a>, dtm2000::Indices> },
     /// Falls from `density` (kg/m^3) at `altitude` by a factor e every `scale` (m).
@@ -43,6 +46,8 @@ pub enum Activities<'a> { Measured(&'a SpaceWeather), Predicted(&'a Forecast) }
 
 impl Activities<'_> {
     fn at(self, utc: &Utc, date: Epoch) -> Option<Activity> { match self { Self::Measured(w) => w.at(date), Self::Predicted(f) => f.at(utc, date) } }
+    /// The magnetic indices of the last days. Predictions have only that of the day.
+    fn history(self, utc: &Utc, date: Epoch) -> Option<[f64; 7]> { match self { Self::Measured(w) => w.history(date, utc), Self::Predicted(f) => f.at(utc, date).map(|a| [a.ap; 7]) } }
     fn for_dtm2000(self, utc: &Utc, date: Epoch) -> Option<dtm2000::Indices> { match self { Self::Measured(w) => w.for_dtm2000(date, utc), Self::Predicted(f) => f.for_dtm2000(date) } }
 }
 
@@ -60,7 +65,7 @@ impl Atmosphere<'_> {
     /// Whether Orekit has no answer at all where there is no density. At a position that is no number only one model does not, unless the activity of the Sun is unknown.
     pub(crate) fn refuses(&self, earth: &Earth, ellipsoid: &Ellipsoid, date: Epoch, p: Vector3, spin: &Spin, seasons: &mut msis::Seasons) -> bool {
         let anywhere = Vector3::new(7.0e6, 0.0, 0.0);
-        p.x.is_nan() && matches!(self, Self::Nrlmsise00(_)) || self.density(earth, ellipsoid, date, if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_nan()
+        p.x.is_nan() && matches!(self, Self::Nrlmsise00(_) | Self::Nrlmsise00By(..)) || self.density(earth, ellipsoid, date, if p.x.is_nan() { anywhere } else { p }, spin, seasons).is_nan()
     }
 
     /// Density (kg/m^3) at an Earth-fixed position; NaN below 100 km for Harris-Priester, 90 km for Jacchia-Bowman and 120 km for
@@ -84,17 +89,24 @@ impl Atmosphere<'_> {
                 dtm2000(&earth.utc, ellipsoid, date, p, sun(ephemeris), &indices, &mut seasons.dtm2000)
             }
             Self::Exponential { density, altitude, scale } => exponential(ellipsoid, *density, *altitude, *scale, p),
-            Self::Nrlmsise00(activities) => {
+            Self::Nrlmsise00(activities) | Self::Nrlmsise00By(activities, _) => {
                 let Some(activity) = activities.at(&earth.utc, date) else { return f64::NAN };
                 let day = seasons.day_of(earth, date);
                 let g = ellipsoid.geodetic(p);
                 let longitude = fast::to_degrees(g.longitude);
                 let solar_time = date.since(day.midnight) / 3600.0 + longitude / 15.0;
-                msis::density(&msis::Place {
+                let mut place = msis::Place {
                     day_of_year: day.of_year, sec: day.sec,
                     latitude: fast::to_degrees(g.latitude), longitude,
                     solar_time: solar_time - 24.0 * (solar_time / 24.0).floor(), altitude: g.altitude / 1000.0,
-                }, &activity, seasons)
+                };
+                let Self::Nrlmsise00By(_, settings) = self else { return msis::density(&place, &activity, seasons) };
+                if let Some(ephemeris) = settings.sun {
+                    let sun = sun(ephemeris);
+                    place.solar_time = (PI + fast::atan2(sun.x * p.y - sun.y * p.x, sun.x * p.x + sun.y * p.y)) * 12.0 / PI;
+                }
+                let Some(history) = (if settings.by_history() { activities.history(&earth.utc, date) } else { Some([0.0; 7]) }) else { return f64::NAN };
+                msis::density_by(&place, &activity, settings, &history, seasons)
             }
         }
     }

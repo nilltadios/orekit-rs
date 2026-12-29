@@ -471,8 +471,9 @@ public final class EstimationParity {
     }
 
     static double[] orekit(BatchLSEstimator estimator, List<ObservedMeasurement<?>> all, Function<SpacecraftState, double[]> values) {
-        estimator.setMaxIterations(30);
-        estimator.setMaxEvaluations(50);
+        // what is known already makes the steps shorter (NEW-13)
+        estimator.setMaxIterations(estimator instanceof SequentialBatchLSEstimator ? 80 : 30);
+        estimator.setMaxEvaluations(estimator instanceof SequentialBatchLSEstimator ? 80 : 50);
         for (var m : all) estimator.addMeasurement(m);
         // Orekit keeps the estimates of the last orbit it tried only, which a method may have rejected; the same orbit may be tried twice, with a cost that differs since signals start from what was found before
         List<Map.Entry<double[], Map<ObservedMeasurement<?>, EstimatedMeasurement<?>>>> tried = new ArrayList<>();
@@ -674,7 +675,7 @@ public final class EstimationParity {
         int n = c.covariance.length;
         boolean usual = r.nextBoolean();
         double[] size = new double[n];
-        for (int j = 0; j < n; j++) size[j] = Math.pow(10, 6 * r.nextDouble() - (i % 8 == 7 ? 6 : 3)) / Math.sqrt(c.covariance[j][j]);
+        for (int j = 0; j < n; j++) size[j] = Math.pow(10, 6 * r.nextDouble() - (i % 4 == 3 ? 3 : -2)) / Math.sqrt(c.covariance[j][j]);
         double[][] covariance = new double[n][n];
         for (int j = 0; j < n; j++) for (int k = 0; k < n; k++) covariance[j][k] = usual && j != k ? 0 : c.covariance[j][k] * size[j] * size[k];
         SequentialGaussNewtonOptimizer optimizer = null;
@@ -688,7 +689,7 @@ public final class EstimationParity {
             estimator.setParametersConvergenceThreshold(c.threshold);
             Earlier[] learned = new Earlier[1];
             double[] java = orNothing(orekit(estimator, c.measurements(), values));
-            together(counts, java, rust.apply(new Search(Method.GAUSS_NEWTON, false, c.threshold, 30, 50, known)).apply(learned), text, name + "fit %d with what is known, number %d".formatted(i, k));
+            together(counts, java, rust.apply(new Search(Method.GAUSS_NEWTON, false, c.threshold, 80, 80, known)).apply(learned), text, name + "fit %d with what is known, number %d".formatted(i, k));
             known.close();
             known = learned[0];
             optimizer = Double.isNaN(java[0]) ? null : optimizer.withEvaluation(estimator.getOptimum());

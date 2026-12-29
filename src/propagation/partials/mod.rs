@@ -340,7 +340,7 @@ impl Problem<49> for EpochVariation<'_, '_> {
         // If a previous stage gave infinite drag, NumericalTimeDerivativesEquations multiplied it by zero
         // in the position rows too. The next stage then has no position and NRLMSISE00.densu throws
         // before the error estimate (distinct from an infinity at the last stage, F290).
-        if matches!(self.motion.forces.drag.as_ref().map(|d| &d.atmosphere), Some(crate::atmosphere::Atmosphere::Nrlmsise00(_))) && y[3..6].iter().any(|v| v.is_infinite()) {
+        if matches!(self.motion.forces.drag.as_ref().map(|d| &d.atmosphere), Some(crate::atmosphere::Atmosphere::Nrlmsise00(_) | crate::atmosphere::Atmosphere::Nrlmsise00By(..))) && y[3..6].iter().any(|v| v.is_infinite()) {
             return [f64::NAN; 49];
         }
         self.partials.reset();

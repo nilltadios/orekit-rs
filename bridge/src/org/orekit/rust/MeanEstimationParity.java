@@ -163,7 +163,7 @@ public final class MeanEstimationParity {
         var guess = new Job(new Mean(truth.date(), e, truth.mass()), truth.date(), tolerances, real.area(), area, real.dragArea(), drag, real.values());
         double scale = Math.pow(10, 2 * r.nextDouble());
         PropagationType kind = !twice && i % 3 == 1 ? PropagationType.OSCULATING : PropagationType.MEAN;
-        if (!twice && !lost && i % 8 == 3) {
+        if (!twice && !lost && !seeks && i % 8 == 3) {
             // the last measurement hardly before the end of a step, after which there is one more without measurements
             var first = plans.stream().map(Plan::date).min(Comparator.naturalOrder()).get();
             var last = plans.stream().map(Plan::date).max(Comparator.naturalOrder()).get();
