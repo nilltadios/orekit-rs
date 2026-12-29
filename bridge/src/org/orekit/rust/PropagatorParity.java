@@ -94,6 +94,8 @@ public final class PropagatorParity {
 
         /** Whether a state was seen that is too far away for its law. */
         boolean overflown;
+        /** Where a state first had a matrix without any number though the satellite is somewhere, as Orekit leaves it where some detectors switch an engine (F450); or -1. */
+        int matrixless = -1;
         void state(SpacecraftState s) {
             // a way of less than a nanosecond, followed for up to a second beyond its end, leads so far that some laws overflow in Orekit, which the port calls a failure; or the orbit shrinks to nothing
             double far = s.getPosition().getNorm();
@@ -114,6 +116,7 @@ public final class PropagatorParity {
             numbers(s.getMass(), s.getMassRate());
             var data = new TreeMap<String, double[]>();
             for (var e : s.getAdditionalDataValues().getData()) data.put(e.getKey(), (double[]) e.getValue());
+            if (matrixless < 0 && !pv.getPosition().isNaN() && data.values().stream().anyMatch(x -> x.length == 36 && Arrays.stream(x).allMatch(Double::isNaN))) matrixless = all.size();
             named(data);
             var rates = new TreeMap<String, double[]>();
             for (var e : s.getAdditionalStatesDerivatives().getData()) rates.put(e.getKey(), e.getValue());
@@ -228,6 +231,7 @@ public final class PropagatorParity {
                 if (number != 8 && number != 11 && !data) log.all.cut(before);
                 // handlers that heard of a beginning which the port refuses stay at work in Orekit, so that others which join them hear of it too
                 else if (log.lost >= 0) { log.all.cut(log.lost); stopped = true; }
+                if (log.matrixless >= log.all.size()) log.matrixless = -1;
                 log.mark(-1);
                 refused++;
                 // Orekit goes on after a state that is not a number, and the port does not
@@ -450,6 +454,8 @@ public final class PropagatorParity {
                 if (i < want.length && i < got.length && (want[i] == got[i] || Double.isNaN(Double.longBitsToDouble(want[i])) && Double.isNaN(Double.longBitsToDouble(got[i])))) continue;
                 int k = 0;
                 while (k + 1 < from.size() && from.get(k + 1) <= i) k++;
+                // the port refuses the call in which Orekit loses its matrices (F450), and has another state from there on
+                if (kind.integrates() && i < got.length && got[i] == -1 && log.matrixless >= from.get(k) && (k + 1 == from.size() || log.matrixless < from.get(k + 1))) { synchronized (n) { n.matrixless++; } return null; }
                 if (EventParity.ONE >= 0) for (int j = Math.max(Integer.getInteger("before", 0) > 0 ? 0 : from.get(k), i - Integer.getInteger("before", 60)); j < Math.max(want.length, got.length) && j < i + Integer.getInteger("after", 45); j++) System.out.println("  " + (j - from.get(k)) + ": " + text(want, j) + " " + text(got, j));
                 return (method == null ? "" : "by " + method + ": ") + story.subList(0, k + 1) + ", number " + (i - from.get(k)) + ": java=" + text(want, i) + " rust=" + text(got, i) + " (" + want.length + " and " + got.length + " numbers)";
             }
@@ -465,7 +471,7 @@ public final class PropagatorParity {
     /** The calls by their numbers. */
     private static final String[] CALLS = {"to", "from to", "initial state", "reset", "position", "velocity", "law", "ephemeris", "steps", "keep", "look", "detectors", "compute", "no longer compute", "integrate", "matrices", "harvest", "to join", "join", "interval"};
 
-    static final class Count { final Map<String, long[]> all = new TreeMap<>(); long harvested, long_, cases, values, events, refused, stopped, bad, calls, orekit, rust; String first; }
+    static final class Count { final Map<String, long[]> all = new TreeMap<>(); long harvested, long_, matrixless, cases, values, events, refused, stopped, bad, calls, orekit, rust; String first; }
 
     /** Orbits as both sides make them. */
     record Made(long[] code, Orbit orbit) { }
@@ -1092,7 +1098,7 @@ public final class PropagatorParity {
                     });
                     ForceParity.failures += n.bad;
                     if (focus == Focus.SPEED) System.out.printf("%s: %.2f us for a call in Orekit, %.2f us in Rust, with all numbers of the state copied out in both%n", kind, 1e-3 * n.orekit / n.calls, 1e-3 * n.rust / n.calls);
-                    System.out.printf("%-4s %s: %,d propagators, %,d values%s (%,d calls refused by both, %,d propagators only up to a failure of Orekit, %,d that take too long left out%s), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.events > 0 ? String.format(", %,d events", n.events) : "", n.refused, n.stopped, n.long_, n.harvested > 0 ? String.format(", %,d matrices read", n.harvested) : "", n.bad,
+                    System.out.printf("%-4s %s: %,d propagators, %,d values%s (%,d calls refused by both, %,d propagators only up to a failure of Orekit, %,d that take too long left out%s%s), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.events > 0 ? String.format(", %,d events", n.events) : "", n.refused, n.stopped, n.long_, n.harvested > 0 ? String.format(", %,d matrices read", n.harvested) : "", n.matrixless > 0 ? String.format(", %,d up to an engine that takes them away in Orekit", n.matrixless) : "", n.bad,
                         n.bad == 0 ? "" : "  first: " + n.first + "\n");
                     if (focus == Focus.EQUATIONS || focus == Focus.MATRICES) System.out.println("INFO calls, and those refused by both: " + n.all.entrySet().stream().map(c -> c.getKey() + " " + c.getValue()[0] + "/" + c.getValue()[1]).collect(java.util.stream.Collectors.joining(", ")));
                 }
