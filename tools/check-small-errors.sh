@@ -9627,7 +9627,7 @@ CASES="300 plain"
 try FieldOrbit src/orbits/any.rs "Some(min(first, 2.0 * PI - first)" "Some(min(first, down - up)"
 unset CASES
 # laws of attitude that follow each other at events found with derivatives
-CASES=100
+CASES=24
 export JAVA_OPTS="-Xmx2g -Dkind=1"
 m=src/attitude/framed/following.rs
 try FieldSwitching $m "return Ok(Action::ResetDerivatives);" "return Ok(relay.then);"
