@@ -16,7 +16,7 @@ use crate::events::Effect;
 use crate::frames::Frame;
 use crate::gnss::{glonass as glonass_forces, Broadcast, StateMessage};
 use crate::math::{Rotation, Vector3};
-use crate::orbits::Orbit;
+use crate::orbits::{Anomaly, Circular, Elements, Equinoctial, Orbit};
 use crate::forces::More;
 use crate::propagation::{Action, Forces, Maneuvers, Steps, Variables};
 use crate::propagator::*;
@@ -54,8 +54,15 @@ impl Log {
         match harvester.columns(state) { Ok(Some(c)) => { self.mark(c.len() as i64); self.numbers(c.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
     }
     fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().into_iter().map(|e| e.0)) { self.put(name.encode_utf16().map(i64::from)); } }
-    /// Fails where Orekit cannot find the acceleration of the orbit, so that who writes here fails as in Java.
+    /// Fails where Orekit cannot find the place or the acceleration of the orbit, so that who writes here fails as in Java.
     fn state(&self, s: &State) -> Result<(), Error> {
+        // Orekit ends here for a mean angle without an eccentric one, as for an eccentricity that is not a number
+        let angle = match s.orbit() {
+            Some(o) if o.variables == Variables::Circular(Anomaly::Mean) => Circular::new(o.values, Anomaly::Mean).angle(Anomaly::Eccentric),
+            Some(o) if o.variables == Variables::Equinoctial(Anomaly::Mean) => Equinoctial::new(o.values, Anomaly::Mean).angle(Anomaly::Eccentric),
+            _ => 0.0,
+        };
+        if angle.is_nan() { return Err(Error::Model(s.date)); }
         self.date(s.date);
         match &s.path {
             Path::Orbit(o) => {
