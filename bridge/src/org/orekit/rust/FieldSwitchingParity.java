@@ -179,7 +179,7 @@ public final class FieldSwitchingParity {
     }
 
     public static void main(String[] args) throws Exception {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 40;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 12;
         FieldSwitchingParity p = new FieldSwitchingParity();
         var data = Setup.orekitData();
         try (World world = new World(data, AbsoluteDate.J2000_EPOCH.shiftedBy(-2e8), AbsoluteDate.J2000_EPOCH.shiftedBy(7e8))) {

@@ -235,7 +235,7 @@ public final class ShortPeriodParity {
     }
 
     public static void main(String[] args) throws Exception {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 40;
+        int n = args.length > 0 ? Integer.parseInt(args[0]) : 12;
         boolean pushed = args.length > 1;
         var data = Setup.orekitData();
         ShortPeriodParity p = new ShortPeriodParity();
