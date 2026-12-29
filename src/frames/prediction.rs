@@ -1,5 +1,5 @@
 //! Earth orientation beyond the end of the data, by polynomials and oscillations fitted to its last part, as Orekit's `EOPFitter`, `EOPFittedModel` and `PredictedEOPHistory`.
-use super::eop::{Eop, EopEntry};
+use super::eop::{Eop, EopEntry, EopKind};
 use crate::math::fast::{exp, rint, TWO_PI};
 use crate::math::levenberg_marquardt::Stopped;
 use crate::time::{Epoch, JULIAN_DAY, JULIAN_YEAR};
@@ -69,7 +69,7 @@ impl Eop {
             let date = last.date.shifted((i + 1) as f64 * JULIAN_DAY);
             let ([ut1_utc, rate], [x, x_rate], [y, y_rate], [dx, _], [dy, _]) = (all(&by.ut1_utc, date), all(&by.x, date), all(&by.y, date), all(&by.dx, date), all(&by.dy, date));
             let [dd_psi, dd_epsilon] = self.conventions.to_nutation_offsets(date, [dx, dy]);
-            entries.push(EopEntry { date, ut1_utc, lod: -JULIAN_DAY * rate, x, y, x_rate, y_rate, dx, dy, dd_psi, dd_epsilon, itrf: last.itrf });
+            entries.push(EopEntry { date, ut1_utc, lod: -JULIAN_DAY * rate, x, y, x_rate, y_rate, dx, dy, dd_psi, dd_epsilon, itrf: last.itrf, kind: EopKind::Predicted });
         }
         Self::new(entries, self.conventions, self.tides)
     }

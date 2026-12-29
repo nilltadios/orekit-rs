@@ -2,7 +2,7 @@
 use super::dump::{Columns, Dump, Message};
 use super::times::Times;
 use crate::reading::Reading;
-use super::token::{is_xml, normalized, Outcome};
+use super::token::{is_xml, normalized, Kind, Outcome, Token};
 use super::write::Writer;
 use super::xml::{Event, Reader as Xml};
 use super::{Acm, Aem, Apm, Cdm, Defaults, Ocm, Omm, Opm, Tdm};
@@ -71,6 +71,11 @@ impl Ndm {
         let mut xml = Xml::new(text)?;
         let mut ndm = Self::default();
         let mut closed = false;
+        // as in Orekit, what the filter makes of a part of one of the messages goes through it once more
+        let twice = times.filter.map(|filter| move |t: &Token, read: &mut dyn FnMut(&Token) -> Outcome| filter(t, &mut |t| {
+            if t.kind == Kind::Entry && t.name != "COMMENT" && t.content.is_empty() { Ok(()) } else { filter(t, read) }
+        }));
+        let of_messages = Times { filter: twice.as_ref().map(|f| f as _), ..times };
         loop {
             let (from, line) = (xml.position(), xml.line());
             match xml.next().map_err(|e| format!("line {}: {e}", xml.line()))? {
@@ -83,7 +88,13 @@ impl Ndm {
                     closed = false;
                     let comment = inside(&mut xml)?.ok_or_else(|| format!("line {line}: a comment with elements"))?;
                     if comment.is_empty() || !ndm.messages.is_empty() { return Err(format!("line {line}: empty comment or comment after a message")); }
-                    ndm.comments.push(normalized(&comment));
+                    let mut add = |t: &Token| {
+                        if t.name != "COMMENT" { return if t.content.is_empty() { Ok(()) } else { Err(format!("line {line}: unexpected {}", t.name)) }; }
+                        ndm.comments.push(normalized(t.content));
+                        Ok(())
+                    };
+                    let token = Token { kind: Kind::Entry, name: "COMMENT", content: &comment, unit: None, units: times.units };
+                    match times.filter { Some(filter) => filter(&token, &mut add), None => add(&token) }?;
                 }
                 Some(Event::Start { name, .. }) => {
                     if !ROOTS.contains(&name) { return Err(format!("line {line}: unexpected {name}")); }
@@ -91,7 +102,7 @@ impl Ndm {
                     closed = false;
                     let one = format!("<?xml version=\"1.0\"?>{}", &text[from..xml.position()]);
                     let mut own = how.another();
-                    ndm.messages.push(File::read(name, one.as_bytes(), times, defaults, &mut own).map_err(|e| format!("{name} after line {line}: {e}"))?);
+                    ndm.messages.push(File::read(name, one.as_bytes(), of_messages, defaults, &mut own).map_err(|e| format!("{name} after line {line}: {e}"))?);
                     how.within(own, line);
                 }
             }

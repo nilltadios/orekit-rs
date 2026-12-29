@@ -2958,6 +2958,20 @@ public final class UpstreamFindings {
         int bundles = 0, sets = 0;
         for (var bundle : file.bundleByDates()) { sets += bundle.size(); if (++bundles == 1000) break; }
         System.out.println("NEW-8 bundles of a file with one set of observations and without INTERVAL: at least " + bundles + ", with " + sets + " sets");
+        var before = new AbsoluteDate(1582, 10, 4, 12, 0, 0.0, utc);
+        var after = new AbsoluteDate(1582, 10, 15, 12, 0, 0.0, utc);
+        System.out.println("NEW-9 toInstant of " + before + ": " + before.toInstant() + ", and of the day after: " + after.toInstant() + "; toDate: " + (after.toDate(utc).getTime() - before.toDate(utc).getTime()) / 86400000.0 + " days between them");
+        var never = new DateTimeComponents(2024, 5, 10, 0, 0, Double.NaN);
+        System.out.println("NEW-12 TimeOffset.parse(\"1e4294967297\"): " + TimeOffset.parse("1e4294967297"));
+        System.out.println("NEW-10 " + never + " with three decimals: " + never.toStringWithoutUtcOffset(60, 3));
+        try {
+            String whole = Files.readString(Path.of(System.getProperty("orekit.repo"), "src/test/resources/ccsds/ndm/NDM-ocm-apm.xml"));
+            String alone = "<?xml version=\"1.0\"?>" + whole.substring(whole.indexOf("<ocm"), whole.indexOf("</ocm>") + 6);
+            var twice = parsers().withFilter(t -> t.getName().equals("COMMENT") ? List.of(t, t) : List.of(t));
+            var within = (org.orekit.files.ccsds.ndm.odm.ocm.Ocm) twice.buildNdmParser().parseMessage(text(whole)).getConstituents().getFirst();
+            System.out.println("NEW-11 comments of a trajectory with one, if a filter gives each of them twice: " + twice.buildOcmParser().parse(text(alone)).getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size()
+                + " in an OCM alone, " + within.getData().getTrajectoryBlocks().getFirst().getMetadata().getComments().size() + " in an NDM");
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
     }
 
     static void messages() {

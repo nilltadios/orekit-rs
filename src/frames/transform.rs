@@ -57,6 +57,24 @@ impl FullTransform {
     pub const IDENTITY: Self = Self { translation: Vector3::ZERO, velocity: Vector3::ZERO, acceleration: Vector3::ZERO,
         turn: Motion { rotation: Rotation::IDENTITY, rate: Vector3::ZERO, acceleration: Vector3::ZERO } };
 
+    /// Derivatives of position, velocity and acceleration in the new frame with respect to those in the old one. With derivatives other zeros are negative, as in Orekit: see [`super::FieldTransform::jacobian`].
+    pub fn jacobian(&self) -> [[f64; 9]; 9] {
+        let Motion { rotation, rate, acceleration } = self.turn;
+        let known = Transform { translation: self.translation, velocity: self.velocity, spin: Spin { rotation, rate } }.jacobian();
+        let mut m = [[0.0; 9]; 9];
+        for (row, known) in m.iter_mut().zip(known) { row[..6].copy_from_slice(&known); }
+        let (w, d) = ([rate.x, rate.y, rate.z], [acceleration.x, acceleration.y, acceleration.z]);
+        for k in 0..3 {
+            let (next, last) = ((k + 1) % 3, (k + 2) % 3);
+            for i in 0..3 {
+                m[6 + k][i] = -(d[next] * m[last][i] - d[last] * m[next][i]) - (w[next] * m[3 + last][i] - w[last] * m[3 + next][i]);
+                m[6 + k][3 + i] = -2.0 * (w[next] * m[last][i] - w[last] * m[next][i]);
+                m[6 + k][6 + i] = m[k][i];
+            }
+        }
+        m
+    }
+
     /// Position, velocity and acceleration in the new frame.
     pub fn apply(&self, [p, v, a]: [Vector3; 3]) -> [Vector3; 3] {
         let Motion { rotation, rate, acceleration } = self.turn;

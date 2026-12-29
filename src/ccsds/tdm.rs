@@ -106,6 +106,14 @@ impl Tdm {
     }
 }
 
+impl Track {
+    /// `RANGE_MODULUS` or `CORRECTION_RANGE` in metres. `units` converts numbers in range units, whose size only those know who made the message.
+    pub fn metres(&self, key: &str, units: impl FnOnce(f64) -> f64) -> Option<f64> {
+        let raw = self.metadata.number(key)?;
+        Some(match self.metadata.text("RANGE_UNITS") { Some("km") => raw * 1000.0, Some("s") => raw * SPEED_OF_LIGHT, _ => units(raw) })
+    }
+}
+
 impl Message for Tdm {
     fn dump(&self, out: &mut Dump) {
         out.header(&self.header);
@@ -113,6 +121,8 @@ impl Message for Tdm {
             out.block(&s.metadata);
             out.section("data");
             out.comments(&s.comments);
+            out.section("distances");
+            for key in ["RANGE_MODULUS", "CORRECTION_RANGE"] { if let Some(d) = s.metres(key, |units| units) { out.number(key, d); } }
         }
     }
 

@@ -271,6 +271,21 @@ pub unsafe extern "C" fn orekit_rs_tree_looks(tree: &Growing, station: i32, from
     }
 }
 
+/// What first orbits need of `n` observations: the direction to the satellite in the frame `to`, by angles in the frame `of` (azimuth and elevation if `at_station` is not 0, otherwise right ascension and declination), and
+/// the position, velocity and acceleration of the origin of the frame `observer`, first the position on its own.
+/// # Safety
+/// `epochs` must point to `n` dates, `angles` to `n` pairs and `out` to `n` times five vectors.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_tree_sights(tree: &Growing, of: i32, observer: i32, to: i32, at_station: i32, n: usize, epochs: *const Epoch, angles: *const [f64; 2], out: *mut [Vector3; 5]) {
+    let (e, a, o) = unsafe { (slice::from_raw_parts(epochs, n), slice::from_raw_parts(angles, n), slice::from_raw_parts_mut(out, n)) };
+    let ([of, observer, to], tree) = ([of, observer, to].map(|i| tree.frames[i as usize]), &tree.tree);
+    for ((&date, &angles), o) in e.iter().zip(a).zip(o) {
+        let [p, v, a] = tree.state(observer, to, date, [Vector3::ZERO; 3]);
+        *o = [tree.line_of_sight(of, to, date, angles, at_station != 0), tree.position(observer, to, date, Vector3::ZERO), p, v, a];
+    }
+}
+
 /// A frame at something that moves in the frame `source`: the satellite of `tle`, one on an orbit that starts at `date`, or else the origin of `source`.
 /// `what` is 0 for the local orbital frame with these axes, 1 for one with the axes of the parent. 2 is a frame with the origin of the
 /// parent and the axes of `source`. Returns -1 for something unknown.

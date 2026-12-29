@@ -119,6 +119,25 @@ public final class CalendarParity {
         }
     }
 
+    static final List<org.orekit.gnss.SatelliteSystem> SYSTEMS = List.of(org.orekit.gnss.SatelliteSystem.GPS, org.orekit.gnss.SatelliteSystem.GALILEO, org.orekit.gnss.SatelliteSystem.BEIDOU, org.orekit.gnss.SatelliteSystem.NAVIC);
+
+    static String digits(int most) { return r.ints(below(most + 1), 0, 10).mapToObj(Integer::toString).collect(Collectors.joining()); }
+
+    /** Weeks whose numbers begin again after some years, times of a clock some seconds later, and decimal numbers that need not fit. */
+    static void weeks(int n) {
+        for (int i = 0; i < n; i++) {
+            int system = below(4), week = below(3) == 0 ? below(5000) : below(1024), reference = r.nextInt(-8000, 20_000), clock = below(CLOCKS.length);
+            double seconds = below(4) == 0 ? 86400 * below(8) : r.nextDouble(0, 700_000), later = below(4) == 0 ? 86400 * (below(9) - 4) : r.nextDouble(-1e6, 1e6);
+            ask("gnss date", () -> { GNSSDate d = new GNSSDate(week, seconds, SYSTEMS.get(system), new DateComponents(reference), SCALES); return all(d.getWeekNumber(), d.getSecondsInWeek(), d.getDate()); }, system, week, seconds, reference);
+            AbsoluteDate date = date();
+            if (date.isFinite()) ask("apparent", () -> all(new AbsoluteDate(date, later, CLOCKS[clock])), clock, date, later);
+            String text = new String[] {"", "", "-", "+"}[below(4)] + digits(below(8) == 0 ? 20 : 6) + (below(3) == 0 ? "" : "." + digits(20)) + (below(2) == 0 ? "" : "eE".charAt(below(2)) + new String[] {"", "-", "+"}[below(3)] + below(below(4) == 0 ? 60 : 20));
+            String odd = below(20) == 0 ? new StringBuilder(text + "0").insert(below(text.length() + 1), "+-.e5 x".charAt(below(7))).toString() : text;
+            // Orekit takes a sign or a point on its own for zero
+            if (odd.matches("[+-]?(\\d.*|\\.\\d.*)")) ask("decimal", () -> all(TimeOffset.parse(odd)), odd);
+        }
+    }
+
     static void readings(int n) {
         for (int i = 0; i < n; i++) {
             int za = zone(), zb = zone(), unit = below(7);
@@ -173,6 +192,7 @@ public final class CalendarParity {
         parts.put("clocks some time later", CalendarParity::readings);
         parts.put("durations, angles and intervals", CalendarParity::others);
         parts.put("numbers with derivatives between samples", CalendarParity::moving);
+        parts.put("weeks, clocks some seconds later and decimal numbers", CalendarParity::weeks);
         try (RustContext context = new RustContext(Setup.orekitData())) {
             SCALES = DataContext.getDefault().getTimeScales();
             CLOCKS = new TimeScale[] {SCALES.getTAI(), SCALES.getTT(), SCALES.getTDB(), SCALES.getTCG(), SCALES.getTCB(), SCALES.getGPS(), SCALES.getBDT(), SCALES.getUTC()};

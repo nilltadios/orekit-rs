@@ -40,10 +40,10 @@ public final class MeanBench {
         for (boolean extended : new boolean[] {true, false}) {
             if (named && !extended) continue;
             var r = new SplittableRandom(1);
-            List<MeanEstimationParity.Case> cases = IntStream.range(0, 12).mapToObj(i -> MeanEstimationParity.make(r, i, name, extended, named, false, false, false, world, set)).filter(c -> MeanEstimationParity.orekit(c, set, world.models(name, c.guess())).code() == 0).toList();
+            List<MeanEstimationParity.Case> cases = IntStream.range(0, 12).mapToObj(i -> MeanEstimationParity.make(r, i, name, extended, named, false, false, false, false, world, set)).filter(c -> MeanEstimationParity.orekit(c, set, world.models(name, c.guess())).code() == 0).toList();
             print((extended ? "extended" : "unscented") + " filter, " + what, time(cases.size(), i -> MeanEstimationParity.orekit(cases.get(i), set, world.models(name, cases.get(i).guess()))), time(cases.size(), i -> {
                 var c = cases.get(i);
-                RustEstimation.filterMean(ctx, set.elements(c.kind(), PropagationType.MEAN), c.guess(), c.scale(), c.parameters(), c.rust(), c.spread(), c.covariance(), c.noise(), c.growing());
+                RustEstimation.filterMean(ctx, set.elements(c.kind(), PropagationType.MEAN), c.guess(), c.scale(), c.parameters(), c.numbers(), c.rust(), c.spread(), c.covariance(), c.noise(), c.growing());
             }));
         }
         var r = new SplittableRandom(2);

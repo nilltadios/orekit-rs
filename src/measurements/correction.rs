@@ -4,6 +4,7 @@ mod atmosphere;
 mod ends;
 mod links;
 mod wind_up;
+pub(super) use angles::at_rest;
 pub use atmosphere::{ByNumber, ZenithSpan};
 pub use ends::Antenna;
 pub use wind_up::{Dipoles, WindUp};

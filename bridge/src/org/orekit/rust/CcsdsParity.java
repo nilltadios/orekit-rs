@@ -197,6 +197,14 @@ public final class CcsdsParity {
                     if (s.getMetadata() == null) e.add("metadata", List.of(), Map.of(), (a, b) -> false);
                     e.block("metadata", s.getMetadata(), MetadataKey.class, TdmMetadataKey.class);
                     e.add("data", s.getData() == null ? List.of() : s.getData().getComments(), Map.of(), (a, b) -> false);
+                    // Orekit fails where these are not there (F86)
+                    var told = s.getMetadata();
+                    org.orekit.files.ccsds.ndm.tdm.RangeUnitsConverter units = new org.orekit.files.ccsds.ndm.tdm.RangeUnitsConverter() {
+                        @Override public double ruToMeters(TdmMetadata metadata, AbsoluteDate date, double range) { return range; }
+                        @Override public double metersToRu(TdmMetadata metadata, AbsoluteDate date, double range) { return range; }
+                    };
+                    e.map("distances", "RANGE_MODULUS", told == null || told.getRawRangeModulus().isEmpty() ? null : told.getRangeModulus(units).get(),
+                        "CORRECTION_RANGE", told == null || told.getRawCorrectionRange().isEmpty() ? null : told.getCorrectionRange(units).get());
                 }
             }
             case Aem m -> {

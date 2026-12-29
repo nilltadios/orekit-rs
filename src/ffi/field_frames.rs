@@ -12,7 +12,7 @@ const CHANGE: usize = 19;
 /// Numbers that are given for each item of [`orekit_rs_field_changes`]: two changes, a place and a time.
 const CHANGES: usize = 2 * CHANGE + 9 + 1;
 /// Ten full changes, three with rates and seven without, eight vectors, three lines with two numbers each, a place and a velocity, the first matrix, three places and the second matrix.
-const CHANGE_RESULTS: usize = 10 * CHANGE + 3 * 13 + 7 * 7 + 6 * 3 + 2 * 6 + 1 + 3 + 6 + 36 + 3 * 9 + 81;
+const CHANGE_RESULTS: usize = 10 * CHANGE + 3 * 13 + 7 * 7 + 6 * 3 + 2 * 6 + 1 + 3 + 6 + 36 + 3 * 9 + 2 * 81;
 /// The most samples of an interpolation; each has what its date is shifted by and a change.
 const MOST: usize = 8;
 const SAMPLE: usize = 1 + CHANGE;
@@ -59,6 +59,7 @@ fn changes<T: Row>(x: &mut Numbers, seconds: f64, r: &mut Results) {
     for row in ka.jacobian() { r.all(row); }
     for place in [a.apply(p), a.apply_fixed(plain), a.plain().field_apply(p)] { r.place(place); }
     for row in a.jacobian() { r.all(row); }
+    for row in a.plain().jacobian() { r.all(row.map(T::from)); }
 }
 
 /// What can be done with changes of frame, for `n` items that each have numbers and a time without derivatives.

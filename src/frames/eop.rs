@@ -25,7 +25,12 @@ pub struct EopEntry {
     /// The same for the equinox-based transformation: corrections of the nutation in longitude and obliquity.
     pub dd_psi: f64, pub dd_epsilon: f64,
     pub itrf: ItrfVersion,
+    pub kind: EopKind,
 }
+
+/// How sure the values of a day are, as far as a file says so (`EopDataType`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum EopKind { #[default] Unknown, Final, Rapid, Predicted }
 
 /// Earth orientation history with cubic interpolation, optionally corrected for ocean tides.
 #[derive(Clone, Debug)]
@@ -67,7 +72,8 @@ pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str
             Some(offsets) if conventions == Conventions::Iers1996 => (conventions.to_pole_offsets(epoch, offsets), offsets),
             Some(offsets) => (offsets, conventions.to_nutation_offsets(epoch, offsets)),
         };
-        entries.push(EopEntry { date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon, x: ARC_SECOND * x, y: ARC_SECOND * y, ut1_utc, lod, x_rate: f64::NAN, y_rate: f64::NAN });
+        let kind = [(134..154, 16), (154..165, 57), (165..185, 95)].into_iter().map(|(last, first)| columns.kind(last, first)).find(|k| *k != EopKind::Unknown).unwrap_or_default();
+        entries.push(EopEntry { date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon, x: ARC_SECOND * x, y: ARC_SECOND * y, ut1_utc, lod, x_rate: f64::NAN, y_rate: f64::NAN, kind });
     }
     Ok(entries)
 }
@@ -81,6 +87,12 @@ struct Columns<'a, 'h> { line: &'a str, n: usize, how: &'h mut Reading }
 
 impl<'a> Columns<'a, '_> {
     fn part(&self, start: usize, end: usize) -> &'a str { self.line.get(start..end).unwrap_or("") }
+
+    /// Of the values of Bulletin B in some columns, or else of those of Bulletin A, which begin with a letter at the column `first`.
+    fn kind(&self, last: std::ops::Range<usize>, first: usize) -> EopKind {
+        if self.part(last.start, last.end).bytes().any(|b| b > b' ') { return EopKind::Final; }
+        match self.part(first, 134).trim_start_matches([' ', '\t']).bytes().next() { Some(b'P') => EopKind::Predicted, Some(b'I') => EopKind::Rapid, _ => EopKind::Unknown }
+    }
 
     fn date(&mut self) -> Result<Date, String> {
         let part = self.part(0, 15);
@@ -186,6 +198,9 @@ impl Eop {
     pub fn itrf_version(&self, date: Epoch) -> ItrfVersion {
         if self.covers(date) { self.neighbors::<1>(date)[0].itrf } else { ItrfVersion::I2014 }
     }
+
+    /// How sure the last values before a date are.
+    pub fn kind(&self, date: Epoch) -> EopKind { if self.covers(date) { self.neighbors::<1>(date)[0].kind } else { EopKind::Unknown } }
 
     /// Corrections of the nutation in longitude and in obliquity.
     pub(super) fn nutation_offsets(&self, date: Epoch) -> [Dual; 2] {

@@ -22,11 +22,11 @@ import static java.lang.foreign.ValueLayout.*;
 public final class RustEstimation {
     private static final MethodHandle FIT = Native.bind("orekit_rs_fit", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
     private static final MethodHandle FIT_MEAN = Native.bind("orekit_rs_fit_mean_orbit", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
-    private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_DOUBLE, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER = Native.bind("orekit_rs_filter", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+    private static final MethodHandle FILTER_MEAN = Native.bind("orekit_rs_filter_mean", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
 
     /** Bytes of what Rust gets for each observation. */
-    private static final long SIZE = 304;
+    private static final long SIZE = 312;
     private static final GeodeticPoint NOWHERE = new GeodeticPoint(0, 0, 0);
 
     private RustEstimation() { }
@@ -40,7 +40,12 @@ public final class RustEstimation {
      * @param outlier when to leave the measurement out, or null for never
      * @param of number of the satellite, and of the other one whose orbit is to be found if there is one
      */
-    public record Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier, int... of) {
+    public record Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier, double[][] covariance, int... of) {
+        public Observation { if (of.length == 0) of = new int[2]; }
+
+        /** Of values with errors that do not go together. */
+        public Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier, int... of) { this(date, station, link, value, sigma, weight, bias, found, outlier, null, of); }
+
         /** Of the only satellite. */
         public Observation(AbsoluteDate date, Measurement station, Between link, double[] value, double[] sigma, double[] weight, int[] bias, int[] found, Outlier outlier) { this(date, station, link, value, sigma, weight, bias, found, outlier, 0, 0); }
 
@@ -219,8 +224,9 @@ public final class RustEstimation {
      *     in the order of their names
      * @param estimates for each observation, six values as predicted and as corrected
      * @param smoothed by all measurements: the coordinates and numbers that are looked for, and their covariance by rows, at the start and at each measurement; zeros if the filter fails, and null if this is not wanted
+     * @param matrices for each measurement those that {@code KalmanEstimation} has, one after the other and by rows: transition, measurement, innovation covariance and gain; not numbers where Orekit has none
      */
-    public record Filtered(int code, double[][] after, double[][] estimates, double[][] smoothed) { }
+    public record Filtered(int code, double[][] after, double[][] estimates, double[][] smoothed, double[][] matrices) { }
 
     /**
      * A Kalman filter for several satellites, over the measurements in the given order.
@@ -231,6 +237,8 @@ public final class RustEstimation {
         int k = names(satellites).size() + others(satellites), each = 7 * satellites.size() + k - coordinates(satellites) + k * k, n = all.size() - together.stream().mapToInt(t -> t.count - 1).sum();
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment out = arena.allocate(8L * each * n, 8), estimates = arena.allocate(96L * all.size(), 8), better = smooth ? arena.allocate(8L * k * (k + 1) * (n + 1), 8) : MemorySegment.NULL;
+            int[] sizes = widths(all, together).map(w -> (k + w) * (k + w)).toArray();
+            MemorySegment matrices = arena.allocate(8L * IntStream.of(sizes).sum(), 8);
             List<Errors> about = others == null ? errors : Stream.concat(errors.stream(), Stream.of(others)).toList();
             MemorySegment uncertain = arena.allocate(32, 8), growing = arena.allocate(32L * about.size(), 8);
             for (int i = 0; i < about.size(); i++) if (about.get(i).growing != null) MemorySegment.copy(about.get(i).growing.write(arena), 0, growing, 32L * i, 32);
@@ -239,10 +247,13 @@ public final class RustEstimation {
             uncertain.set(JAVA_LONG, 16, others == null ? 0 : 1);
             uncertain.set(ADDRESS, 24, spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa));
             MemorySegment jobs = arena.allocate((long) RustPropagation.JOB * satellites.size(), 8);
-            int bad = (int) FILTER.invokeExact(c.handle, (long) satellites.size(), write(arena, satellites, jobs), observations(arena, all, together), uncertain, out, estimates, better);
+            int bad = (int) FILTER.invokeExact(c.handle, (long) satellites.size(), write(arena, satellites, jobs), observations(arena, all, together), uncertain, out, estimates, matrices, better);
             if (bad == -8) throw new IllegalArgumentException(RustPropagation.NO_DERIVATIVES);
             if (bad == -5) throw new IllegalArgumentException("unknown measurement, effect or number");
-            return new Filtered(bad, rows(out, n, each), rows(estimates, all.size(), 12), smooth ? rows(better, n + 1, k * (k + 1)) : null);
+            double[] told = matrices.toArray(JAVA_DOUBLE);
+            double[][] apart = new double[n][];
+            for (int i = 0, at = 0; i < n; at += sizes[i++]) apart[i] = Arrays.copyOfRange(told, at, at + sizes[i]);
+            return new Filtered(bad, rows(out, n, each), rows(estimates, all.size(), 12), smooth ? rows(better, n + 1, k * (k + 1)) : null, apart);
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
@@ -250,7 +261,7 @@ public final class RustEstimation {
      * What a filter over mean elements finds.
      * @param code 0, or why it ended: -1 no propagation, -2 a signal cannot be followed, -3 a matrix is singular, -5 no measurements, or unknown ones or effects, -7 the covariance is negative
      * @param last mean elements at the last measurement
-     * @param after for each measurement the osculating elements, the correction of the mean ones and the parameters, its covariance by rows, and six values as predicted and as corrected
+     * @param after for each measurement the osculating elements, the correction of the mean ones and the parameters, its covariance by rows, six values as predicted and as corrected, and the matrices as {@link Filtered} has them
      * @param last mean elements and then the parameters
      */
     public record MeanFiltered(int code, AbsoluteDate date, double[] last, double[][] after) { }
@@ -261,18 +272,22 @@ public final class RustEstimation {
      * @param guess its end is not used
      * @param scale the position scale of the orbit factory (m)
      * @param parameters names of the drivers of the forces that are looked for too, in Orekit's order
-     * @param covariance of the mean elements
+     * @param others numbers of the observations that are looked for too, as in {@link Model}
+     * @param covariance of the mean elements, the parameters and the numbers of the observations
      * @param noise what each measurement adds to it, unless {@code growing} is not null
      */
-    public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<String> parameters, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
-        int n = 6 + parameters.size(), each = 18 + n + n * n;
+    public static MeanFiltered filterMean(RustContext c, RustMeanElements.Settings set, RustMeanElements.Job guess, double scale, List<String> parameters, double[][] others, List<Observation> all, Spread spread, double[][] covariance, double[][] noise, Growing growing) {
+        int k = parameters.size() + others.length, n = 6 + k, own = 18 + n + n * n, each = own + (n + 6) * (n + 6);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment last = arena.allocate(64, 8), values = arena.allocate(8L * n, 8), out = arena.allocate(8L * each * all.size(), 8), numbers = spread == null ? MemorySegment.NULL : arena.allocateFrom(JAVA_DOUBLE, spread.alpha, spread.beta, spread.kappa);
             MemorySegment first = arena.allocateFrom(JAVA_DOUBLE, java.util.stream.Stream.of(covariance, noise).flatMap(Arrays::stream).flatMapToDouble(Arrays::stream).toArray());
+            MemorySegment wanted = write(arena, new Model(List.of(), List.of(), others, scale, 0));
+            wanted.set(JAVA_LONG, 16, parameters.size());
+            wanted.set(ADDRESS, 24, RustMeanElements.parameters(arena, parameters));
             MemorySegment grows = growing == null ? MemorySegment.NULL : growing.write(arena);
-            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), scale, (long) parameters.size(),
-                RustMeanElements.parameters(arena, parameters), observations(arena, all, List.of()), numbers, first, grows, last, values, out);
-            return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, EstimationParity.join(last.asSlice(16, 48).toArray(JAVA_DOUBLE), values.asSlice(0, 8L * parameters.size()).toArray(JAVA_DOUBLE)), rows(out, all.size(), each));
+            int code = (int) FILTER_MEAN.invokeExact(c.handle, set.write(arena), RustMeanElements.writeJobs(arena, List.of(guess)), wanted,
+                observations(arena, all, List.of()), numbers, first, grows, last, values, out);
+            return new MeanFiltered(code, code == 0 ? new AbsoluteDate(new TimeOffset(last.get(JAVA_LONG, 0), last.get(JAVA_LONG, 8))) : null, EstimationParity.join(last.asSlice(16, 48).toArray(JAVA_DOUBLE), values.asSlice(0, 8L * k).toArray(JAVA_DOUBLE)), rows(out, all.size(), each));
         } catch (RuntimeException e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }
     }
 
@@ -289,12 +304,25 @@ public final class RustEstimation {
     /**
      * @param after what {@link #filter} gives
      * @param smoothed by all measurements: position, velocity, parameters and numbers of the observations, and their covariance by rows, at the start and at each measurement; zeros if the filter fails
+     * @param matrices as in {@link Filtered}
      */
-    public record Smoothed(double[][] after, double[][] smoothed) { }
+    public record Smoothed(double[][] after, double[][] smoothed, double[][] matrices) { }
+
+    /** How many numbers each measurement has. */
+    private static IntStream widths(List<Observation> all, List<Together> together) {
+        var begins = together.stream().collect(java.util.stream.Collectors.toMap(Together::first, Together::count));
+        var widths = IntStream.builder();
+        for (int i = 0; i < all.size();) {
+            int end = i + begins.getOrDefault(i, 1), width = 0;
+            while (i < end) width += all.get(i++).value.length;
+            widths.add(width);
+        }
+        return widths.build();
+    }
 
     private static Smoothed run(RustContext c, RustPropagation.Settings set, RustPropagation.Job guess, Model model, List<Observation> all, Spread spread, Errors errors, boolean smooth) {
         Filtered f = filter(c, alone(set, guess, model), all, List.of(), spread, List.of(errors), null, smooth);
-        return new Smoothed(IntStream.range(0, all.size()).mapToObj(i -> Stream.of(f.after[i], f.estimates[i]).flatMapToDouble(Arrays::stream).toArray()).toArray(double[][]::new), f.smoothed);
+        return new Smoothed(IntStream.range(0, all.size()).mapToObj(i -> Stream.of(f.after[i], f.estimates[i]).flatMapToDouble(Arrays::stream).toArray()).toArray(double[][]::new), f.smoothed, f.matrices);
     }
 
     /** @param jobs room for the job of each, where the results of a fit appear */
@@ -357,6 +385,9 @@ public final class RustEstimation {
             item.set(JAVA_INT, 168, o.station != null ? 0 : o.link != null ? o.link.way() == Way.KNOWN ? 1 : 2 : o.value.length);
             item.set(JAVA_INT, 172, after(o.outlier));
             item.set(JAVA_DOUBLE, 176, o.outlier == null ? 0 : o.outlier.maxSigma);
+            MemorySegment covariance = o.covariance == null ? MemorySegment.NULL : arena.allocate(288, 8);
+            if (o.covariance != null) for (int j = 0; j < o.covariance.length; j++) MemorySegment.copy(o.covariance[j], 0, covariance, JAVA_DOUBLE, 48 * j, o.covariance.length);
+            item.set(ADDRESS, 304, covariance);
             for (int j = 0; j < 2; j++) item.set(JAVA_INT, 296 + 4 * j, o.of[Math.min(j, o.of.length - 1)]);
         }
         for (int i = 0; i < together.size(); i++) {

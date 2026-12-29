@@ -63,7 +63,7 @@ F220 to F222 are about files that are read together: the port copies F220, refus
 F207 is about delays with derivatives: the port copies it.
 F208 to F212 are about simulated measurements: the port copies F209, gives an error for F208 and F210, counts all events of another satellite in F211, and has no
 threads that could wait as in F212.
-F213 to F219 are about Kalman filters over mean elements: the port copies them except F216, since it does not estimate parameters of measurements there.
+F213 to F219 are about Kalman filters over mean elements: the port copies them, and its unscented one ends where F216 has an exception.
 F223 to F225 are about intervals with drivers and derivatives by the date: the port copies F223 and F224, and always starts those derivatives from 0 (F225).
 F226 is about matrices with forces that have parameters: the port copies it.
 F228 is about regions on the ground: the port takes the cap around a region from the caller, so it is not concerned.
@@ -109,7 +109,7 @@ in the case of F395 nothing is left over from a propagation that failed, and lat
 F442 to F445 are about covariances: the port copies F443 to F445 and is not concerned by F442.
 F462 to F467 are about numbers and matrices that are integrated beside a motion: the port copies F462, F463, F465, F466 and the truncation of F467, whose missing coefficients it refuses, and cannot clear matrices as in F464.
 
-NEW-1 to NEW-4 are about casters and navigation messages, NEW-5 and NEW-6 about calendars, NEW-7 and NEW-8 about files: the port copies NEW-1 to NEW-6.
+NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files: the port copies all but NEW-7 and NEW-8.
 
 ## Affects results
 
@@ -1191,7 +1191,7 @@ One position or two at the same date change nothing; a position and two at a lat
 deviation of 1e-8, 50 perfect positions do not change ex at all. With 2e-8 they correct it by 9.95e-9, and the extended filter corrects it in both cases. The port copies this.
 
 **F216. Filters over mean elements cannot find parameters of measurements.** With a perfect orbit and 50 ranges that have a bias of 50 m, the unscented one ends with "inconsistent dimensions: 6 != 7". The extended one says that the bias
-is -629 m and changes the semi-major axis by 535 m: after each step `updateParameters` adds the whole correction to the bias again. F284 and F283 are the same for parameters of forces. The port has no such parameters there.
+is -629 m and changes the semi-major axis by 535 m: after each step `updateParameters` adds the whole correction to the bias again. F284 and F283 are the same for parameters of forces. The port copies this, and its unscented filter stops at the first measurement.
 
 **F217. Filters over mean elements can apply the last correction twice.** They add it to the orbit after each step of the propagator, and only a measurement sets the orbit back to that without corrections. The last step should end just after
 the last measurement, but by rounding another, tiny one may follow. After a perfect position, one that is 100 m off changes the semi-major axis by 47.204 m if it comes 63.134945819 s later, but by 23.605 m if it comes one second after that.
@@ -1921,6 +1921,18 @@ fails with "non pseudo-inertial frame". Files read from a CPF or an OEM find an 
 
 **NEW-8. `RinexObservation.bundleByDates` never ends for a file without `INTERVAL`.** The tolerance is a hundredth of the interval, NaN then, so that the iterator gives empty lists forever: 1000 of them for a file with one set
 of observations. In the port, sets belong together without an interval if they have the same date.
+
+**NEW-9. `AbsoluteDate.toInstant` is ten days off before October 1582.** It takes the day by its name in the Julian calendar for a day of the Gregorian one, as `Instant` counts: 1582-10-04T12:00:00, the day before
+1582-10-15, gives the instant 1582-10-04T12:00:00Z, which is eleven days before that of 1582-10-15T12:00:00 and not one. `toDate` counts days and is right. The port copies this.
+
+**NEW-10. A date that is not a number shows the next minute.** `new DateTimeComponents(2024, 5, 10, 0, 0, Double.NaN).toStringWithoutUtcOffset(60, 3)` is 2024-05-10T00:01:00.000, as seconds that are not less than 60 go to
+the next minute; `toString` shows NaN. The port copies this.
+
+**NEW-11. Filters see messages within an NDM twice.** `ParserBuilder.withFilter` gives a filter to the parser of the NDM and to those of the messages in it, and `NdmParser.processToken` hands on what
+its own filter made. With a filter that gives every COMMENT twice, a comment of an OCM is there twice if the OCM stands alone and four times within an NDM. The port copies this.
+
+**NEW-12. Exponents above 32 bits can give small numbers.** `TimeOffset.parse` adds up the digits of an exponent in an `int` and takes only a negative sum for an overflow, but up to ten digits can wrap around to a positive one:
+"1e4294967297" is 10 s, not infinite. The port copies this.
 
 ## Wasted work (seen in the source, not timed separately)
 

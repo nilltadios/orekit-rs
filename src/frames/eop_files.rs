@@ -1,6 +1,6 @@
 //! Earth orientation from Bulletins A and B of the IERS, and from its files in XML and CSV.
 use super::conventions::{Conventions, ARC_SECOND};
-use super::eop::{finals, Eop, EopEntry};
+use super::eop::{finals, Eop, EopEntry, EopKind};
 use super::eop_c04;
 use super::realizations::{ItrfVersion, ItrfVersions};
 use crate::ccsds::{Event, Reader};
@@ -38,7 +38,7 @@ impl Values {
     fn merge(&mut self, other: &Self) {
         let newest = [0, 1, 2].map(|k| self.from[k] >= other.from[k]);
         let (a, b) = (&mut self.entry, &other.entry);
-        if !newest[0] { a.itrf = b.itrf; }
+        if !newest[0] { (a.itrf, a.kind) = (b.itrf, b.kind); }
         for (k, a, b) in [
             (0, &mut a.ut1_utc, b.ut1_utc), (0, &mut a.lod, b.lod), (0, &mut a.x, b.x), (0, &mut a.y, b.y), (0, &mut a.x_rate, b.x_rate), (0, &mut a.y_rate, b.y_rate),
             (1, &mut a.dd_psi, b.dd_psi), (1, &mut a.dd_epsilon, b.dd_epsilon), (2, &mut a.dx, b.dx), (2, &mut a.dy, b.dy),
@@ -82,7 +82,7 @@ impl Eop {
             let [x, y, lod, ut1_utc, psi, epsilon, dx, dy] = values.map(|v| if v.is_nan() { 0.0 } else { v });
             let [pole_x, pole_y] = if dx != 0.0 && dy != 0.0 { [dx, dy] } else { conventions.to_pole_offsets(date, [psi, epsilon]) };
             let [dd_psi, dd_epsilon] = if psi != 0.0 && epsilon != 0.0 { [psi, epsilon] } else { conventions.to_nutation_offsets(date, [dx, dy]) };
-            EopEntry { date, ut1_utc, lod, x, y, x_rate: 0.0, y_rate: 0.0, dx: pole_x, dy: pole_y, dd_psi, dd_epsilon, itrf }
+            EopEntry { date, ut1_utc, lod, x, y, x_rate: 0.0, y_rate: 0.0, dx: pole_x, dy: pole_y, dd_psi, dd_epsilon, itrf, kind: EopKind::Rapid }
         }).collect::<Vec<_>>();
         entries.sort_by_key(|e| e.date);
         entries.dedup_by_key(|e| e.date);
@@ -145,7 +145,7 @@ impl File<'_, '_> {
     fn day(&self, date: Date, itrf: ItrfVersion) -> EopEntry {
         let midnight = DateTime { date, hour: 0, minute: 0, second: TimeOffset::ZERO };
         let none = f64::NAN;
-        EopEntry { date: Scale::Utc(self.all.utc).to_epoch(&midnight), ut1_utc: none, lod: none, x: none, y: none, x_rate: none, y_rate: none, dx: none, dy: none, dd_psi: none, dd_epsilon: none, itrf }
+        EopEntry { date: Scale::Utc(self.all.utc).to_epoch(&midnight), ut1_utc: none, lod: none, x: none, y: none, x_rate: none, y_rate: none, dx: none, dy: none, dd_psi: none, dd_epsilon: none, itrf, kind: EopKind::Unknown }
     }
 
     fn origin(&self, published: i32) -> Origin { (published, self.name.clone()) }
@@ -243,6 +243,7 @@ impl File<'_, '_> {
                 return Ok(());
             };
             let mut entry = self.day(Date::from_mjd(mjd), self.all.versions.of_file(&self.name)(mjd));
+            entry.kind = [EopKind::Rapid, EopKind::Final, EopKind::Predicted, EopKind::Rapid, EopKind::Final, EopKind::Rapid, EopKind::Final][k];
             // Orekit's value for days without offsets
             if group == Group::Pole { (entry.dx, entry.dy, entry.dd_psi, entry.dd_epsilon) = (0.0, 0.0, 0.0, 0.0); }
             let mut from = [0; 3].map(|_| self.all.nowhere.clone());
@@ -365,7 +366,7 @@ impl File<'_, '_> {
         for (n, l) in lines {
             at = n;
             let Some((mjd, v)) = read(&of_second, l).filter(|r| r.0 >= first) else { continue };
-            let entry = EopEntry { x: v[0] * ARC_SECOND, y: v[1] * ARC_SECOND, ut1_utc: v[2], lod: MILLI * v[4], ..self.day(Date::from_mjd(mjd), itrf(mjd)) };
+            let entry = EopEntry { x: v[0] * ARC_SECOND, y: v[1] * ARC_SECOND, ut1_utc: v[2], lod: MILLI * v[4], kind: EopKind::Final, ..self.day(Date::from_mjd(mjd), itrf(mjd)) };
             self.add(mjd, published, entry, if offsets { Group::Offsets } else { Group::Nutation }, [v[5], v[6]].map(|v| MILLI * ARC_SECOND * v));
             if mjd >= last { how.enough(); return Ok(()); }
         }
@@ -401,7 +402,7 @@ impl File<'_, '_> {
         let mut itrf = versions.of_file(&name);
         for (mjd, (v, lod)) in days {
             let mas = |v: f64| MILLI * ARC_SECOND * v;
-            let entry = EopEntry { x: mas(v[0]), y: mas(v[1]), ut1_utc: MILLI * v[2], lod, ..self.day(Date::from_mjd(mjd), itrf(mjd)) };
+            let entry = EopEntry { x: mas(v[0]), y: mas(v[1]), ut1_utc: MILLI * v[2], lod, kind: EopKind::Final, ..self.day(Date::from_mjd(mjd), itrf(mjd)) };
             let offsets = [mas(v[3]), mas(v[4])];
             if (entry.ut1_utc + lod + entry.x + entry.y + offsets[0] + offsets[1]).is_nan() { return Err(format!("day {mjd} has no length")); }
             self.add(mjd, published, entry, Group::Offsets, offsets);

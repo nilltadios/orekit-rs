@@ -35,7 +35,7 @@ pub use formula::{Analytical, Between, Formula};
 pub use interpolation::{Interpolator, Part};
 pub use kepler::Kepler;
 pub use laws::{AlongFrame, AlongPath, FieldLaw, Whereabouts};
-pub use measures::{AtOrigin, Celestial, Checks, FieldDates, Ground, Interval, Measure, Occultation, Predicate, Rates};
+pub use measures::{AtOrigin, Celestial, Checks, FieldDates, Ground, Interval, Measure, Occultation, Predicate, Rates, ShortSeries};
 pub(crate) use measures::Live;
 pub use forces::{Engine, Flattening, Impulse};
 pub use integrated::Integrated;

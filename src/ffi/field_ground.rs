@@ -1,17 +1,23 @@
 //! Local orbital frames, ellipsoids and stations with derivatives for the Java side.
-use super::field_frames::epoch;
+use super::field_frames::{epoch, put_change, put_static};
 use super::field_tree::field_tree;
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::tree::Growing;
-use crate::coordinates::{FieldPlace, FieldTracking, Triple};
+use super::Context;
+use crate::ccsds::{FrameKind, FrameName};
+use crate::coordinates::{FieldPlace, FieldTracking, FieldTurn, Triple};
+use crate::covariance::Reference;
 use crate::ellipsoid::field::{FieldEllipse, FieldGeodetic};
 use crate::ellipsoid::{Ellipsoid, Triaxial};
-use crate::frames::{Chain, FieldStaticTransform, FieldTransform};
+use crate::frames::{Chain, EarthShift, FieldStaticTransform, FieldTransform};
 use crate::lof::Lof;
+use crate::measurements::apparent::{as_from_rest, as_seen, longer_by_gravity};
 use crate::math::field_line::FieldLine;
 use crate::math::scalar::Derivative2;
 use crate::math::Vector3;
-use crate::time::FieldEpoch;
+use crate::propagation::field::FieldAttitude;
+use crate::propagation::Variables;
+use crate::time::{FieldEpoch, FieldScale, Scale};
 use std::slice;
 
 /// The satellite; two rotations, and the changes from the inertial frame, back, and to the other axes.
@@ -149,4 +155,81 @@ pub unsafe extern "C" fn orekit_rs_field_looks(tree: &Growing, kind: i32, n: usi
         }
     }
     unsafe { for_kind!(kind, all(tree, n, x, frames, dates, out)) }
+}
+
+/// Attitudes of messages in frames of a tree, given for each of `n` items as a turn, the motion of the satellite and what the date is shifted by. `asked` has the frame they are wanted in, the one outside of the satellite or -1 for
+/// the local orbital frame with this name, and 1 for turns into the body of the satellite.
+/// # Safety
+/// As [`orekit_rs_field_axes`], with 20 numbers for each item and ten results.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_field_message_attitudes(tree: &Growing, kind: i32, n: usize, x: *const f64, asked: *const [i32; 3], names: *const [u8; 24], dates: *const [i64; 2], out: *mut f64) {
+    unsafe fn all<T: Row>(growing: &Growing, n: usize, x: *const f64, asked: *const [i32; 3], names: *const [u8; 24], dates: *const [i64; 2], out: *mut f64) {
+        let (x, asked, names, dates) = unsafe { (slice::from_raw_parts(x, n * 20 * T::SIZE), slice::from_raw_parts(asked, n), slice::from_raw_parts(names, n), slice::from_raw_parts(dates, n)) };
+        let tree = field_tree::<T>(growing);
+        for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * 10 * T::SIZE) }.chunks_exact_mut(10 * T::SIZE).enumerate() {
+            let (mut r, mut x) = (Results(out), Numbers(&x[i * 20 * T::SIZE..][..20 * T::SIZE]));
+            let (turn, place): (FieldTurn<T>, FieldPlace<T>) = (x.turn(), x.place());
+            let at = FieldEpoch::from(epoch(dates[i])).shifted_by(x.next());
+            let [to, outer, into_body] = asked[i];
+            let outer = if outer < 0 { local(names[i]).map(Reference::Local) } else { Some(Reference::Frame(growing.frames[outer as usize], Variables::Cartesian)) };
+            match outer.and_then(|outer| FieldAttitude::of_message(&tree, &outer, turn.at(at), into_body != 0, growing.frames[to as usize], || place).ok()) { Some(a) => r.turn(a.stamped.turn), None => r.nothing::<T>(10) }
+            r.end();
+        }
+    }
+    unsafe { for_kind!(kind, all(tree, n, x, asked, names, dates, out)) }
+}
+
+/// The Earth as it is estimated, with its shift for each of `n` items: from its known frame to the real one, fully and for positions only, and UT1-TAI; then from a station to another frame, fully and for positions only.
+/// `frames` has the station, the known frame of the Earth and the other one, `stations` the ellipsoid and how far the station is moved to the east, north and zenith.
+/// # Safety
+/// As [`orekit_rs_field_axes`], with one number for each item, which the date is shifted by, and 53 results.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn orekit_rs_field_estimated_earth(ctx: &Context, tree: &Growing, kind: i32, n: usize, x: *const f64, shifts: *const EarthShift, frames: *const [i32; 3], stations: *const (Ellipsoid, Vector3), dates: *const [i64; 2], out: *mut f64) {
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn all<T: Row>(ctx: &Context, growing: &Growing, n: usize, x: *const f64, shifts: *const EarthShift, frames: *const [i32; 3], stations: *const (Ellipsoid, Vector3), dates: *const [i64; 2], out: *mut f64) {
+        let (x, shifts, frames) = unsafe { (slice::from_raw_parts(x, n * T::SIZE), slice::from_raw_parts(shifts, n), slice::from_raw_parts(frames, n)) };
+        let (stations, dates) = unsafe { (slice::from_raw_parts(stations, n), slice::from_raw_parts(dates, n)) };
+        let (tree, dut1) = (field_tree::<T>(growing), |d| ctx.earth.eop.at(d).ut1_utc);
+        let ut1 = |d: &FieldEpoch<T>| ctx.earth.eop.ut1_utc(d);
+        let scale = FieldScale::with_ut1(Scale::Ut1(&ctx.earth.utc, &dut1), &ut1);
+        for (i, out) in unsafe { slice::from_raw_parts_mut(out, n * 53 * T::SIZE) }.chunks_exact_mut(53 * T::SIZE).enumerate() {
+            let (mut r, at) = (Results(out), FieldEpoch::from(epoch(dates[i])).shifted_by(T::read(&x[i * T::SIZE..])));
+            let (shift, frames, (shape, offset)) = (&shifts[i], frames[i].map(|f| growing.frames[f as usize]), stations[i]);
+            put_change(&mut r, shift.field_change(&at));
+            put_static(&mut r, shift.field_static_change(&at));
+            r.put(shift.field_ut1_tai(scale.offset_from_tai(&at), &at));
+            change(shift.field_station(&tree, frames, &shape, offset, &at).ok(), &mut r);
+            match shift.field_static_station(&tree, frames, &shape, offset, &at) { Ok(t) => put_static(&mut r, t), Err(_) => r.nothing::<T>(7) }
+            r.end();
+        }
+    }
+    unsafe { for_kind!(kind, all(ctx, tree, n, x, shifts, frames, stations, dates, out)) }
+}
+
+/// What motion and gravity do to `n` signals, given for each as the places of sender and receiver, the direction, and the velocities of the observer and of the barycenter: how much longer the way seems and how much later
+/// it ends, the direction as the observer sees it, and that for one at rest.
+/// # Safety
+/// As [`orekit_rs_field_axes`], with 14 numbers for each item and six results.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn orekit_rs_field_apparent(kind: i32, mu: f64, n: usize, x: *const f64, out: *mut f64) {
+    unsafe fn all<T: Row>(mu: f64, n: usize, x: *const f64, out: *mut f64) {
+        let (x, out) = unsafe { (slice::from_raw_parts(x, n * 14 * T::SIZE), slice::from_raw_parts_mut(out, n * 6 * T::SIZE)) };
+        for (x, out) in x.chunks_exact(14 * T::SIZE).zip(out.chunks_exact_mut(6 * T::SIZE)) {
+            let (mut r, mut x) = (Results(out), Numbers(x));
+            let longer: T = longer_by_gravity(mu, x.vector(), x.vector());
+            r.put(longer);
+            r.put(longer / crate::measurements::C);
+            let (angles, observer, barycenter): ([T; 2], _, _) = ([x.next(), x.next()], x.vector(), x.vector());
+            for angle in as_seen(angles, observer, barycenter).into_iter().chain(as_from_rest(angles, observer, barycenter)) { r.put(angle); }
+            r.end();
+        }
+    }
+    unsafe { for_kind!(kind, all(mu, n, x, out)) }
+}
+
+/// Local orbital frames by the names that messages have for them.
+fn local(name: [u8; 24]) -> Option<Lof> {
+    FrameName { name: std::str::from_utf8(&name).ok()?.trim_end_matches('\0').into(), kind: FrameKind::Orbit }.orbital()
 }

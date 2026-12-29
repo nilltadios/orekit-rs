@@ -780,7 +780,11 @@ propagator with named parameters for each set of numbers. Use a builder where th
 - `Times::units` and `Times::filter` are the settings of `ParserBuilder` that change what is read. The filter is a function that gets a part of the message and passes on what is to be read; several are one that calls another.
   All other settings of the builders are arguments: `Times` has the leap seconds, the Earth and the date of the mission, `Defaults` attraction and mass, and `Names` the data and frames.
 - `DateTime` has no zone. Functions whose result depends on it take the minutes ahead of UTC, as `DateTime::parse` gives them. Zones of a country, with their summer time, are left to the caller.
-- Dates of Java are durations since 1970 (`Epoch::from_unix`, `unix_milliseconds`, `unix_nanoseconds`), refused where Orekit refuses them (finding NEW-5).
+- `Observation::covariance` is for errors that go together. As in Orekit the filters divide it by the standard deviations and a fit ignores it; only the unscented filter over mean elements takes it as it is.
+  `Filter::matrices` and `MeanFiltered::matrices` are what `KalmanEstimation` calls physical: there are none after an outlier, and an unscented filter has neither a transition nor derivatives of the measurement.
+- First orbits take directions and positions; `Tree::line_of_sight` makes a direction from the angles of a measurement, and `Tree::state` gives where a station is.
+- `ShortSeries` gives velocities and accelerations with Orekit's bits only in frames that do not turn against EME2000, because Orekit differentiates the change of frame together with the series.
+- Dates of Java are durations since 1970 (`Epoch::from_unix`, `unix_milliseconds`, `unix_nanoseconds`), refused where Orekit refuses them (finding NEW-5), and with days before 1582-10-15 as Orekit counts them (finding NEW-9).
 
 ## Checking
 

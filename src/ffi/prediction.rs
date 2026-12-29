@@ -27,7 +27,7 @@ pub unsafe extern "C" fn orekit_rs_eop_extended(ctx: &Context, from: usize, to: 
     for (out, trend) in unsafe { &mut *coefficients }.iter_mut().zip([&p.ut1_utc, &p.x, &p.y, &p.dx, &p.dy]) { out[..trend.coefficients.len()].copy_from_slice(&trend.coefficients); }
     let first = all.entries()[0].date;
     for (i, e) in all.entries()[to - from..].iter().enumerate() {
-        unsafe { added.add(i).write([e.date.since(first), e.ut1_utc, e.lod, e.x, e.y, e.x_rate, e.y_rate, e.dx, e.dy, e.dd_psi, e.dd_epsilon, f64::from(e.itrf.year())]); }
+        unsafe { added.add(i).write([e.date.since(first), e.ut1_utc, e.lod, e.x, e.y, e.x_rate, e.y_rate, e.dx, e.dy, e.dd_psi, e.dd_epsilon, f64::from(e.itrf.year()) + 65536.0 * f64::from(e.kind as u8)]); }
     }
     let (dates, values) = unsafe { (slice::from_raw_parts(dates, n), slice::from_raw_parts_mut(values, n)) };
     for (&date, out) in dates.iter().zip(values) { let v = all.at(date); *out = [v.ut1_utc, v.lod, v.x, v.y, v.dx, v.dy]; }

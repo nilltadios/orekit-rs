@@ -1,8 +1,8 @@
 //! What detectors measure with derivatives, and how often they look: the field versions of Orekit's detectors, each named beside its function.
 use super::events::{Detector, Function};
 use super::{Error, FieldPath, FieldState, PlainPath, Whereabouts};
-use crate::bodies::{BodyFrame, Center, Ephemeris};
-use crate::coordinates::{StampedPlace, Triple};
+use crate::bodies::{moon, sun, BodyFrame, Center, Ephemeris};
+use crate::coordinates::{FieldPlace, StampedPlace, Triple};
 use crate::ellipsoid::field::FieldGeodetic;
 use crate::ellipsoid::{Ellipsoid, Triaxial};
 use crate::events::live::{History, Shape};
@@ -10,11 +10,12 @@ use crate::events::{Apside, Driven, Mask, Refraction};
 use crate::frames::dual::Timed;
 use crate::frames::{FieldStaticTransform, FieldTransform, FieldTree, Frame, FullTransform, Mover, Track};
 use crate::math::fast;
-use crate::math::scalar::{Derivative1, Scalar};
+use crate::math::field_rotation::FieldRotation;
+use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use crate::math::Vector3;
 use crate::orbits::field::normalize_angle;
 use crate::orbits::{Anomaly, Orbit};
-use crate::time::{Dated, Epoch, FieldEpoch};
+use crate::time::{Dated, Epoch, FieldEpoch, Utc};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// Whether events count at a state, where the measure has this value.
@@ -131,6 +132,33 @@ impl<T: Scalar> Whereabouts<T> for Celestial<'_> {
     fn plain_position_at(&self, tree: &FieldTree<'_, T>, date: Epoch, frame: Frame) -> Result<Vector3, Error> {
         let position = Mover { frame: self.frame, path: Track { ephemeris: self.ephemeris, center: self.center } }.position(tree.plain(), frame, date);
         if position.x.is_nan() { Err(Error::Outside(date)) } else { Ok(position) }
+    }
+}
+
+/// The Sun or the Moon by a short series, for use without an ephemeris (`AnalyticalSolarPositionProvider`, `AnalyticalLunarPositionProvider`). `eme2000` is that frame in the tree.
+#[derive(Clone, Copy)]
+pub struct ShortSeries<'u> { pub sun: bool, pub utc: &'u Utc, pub eme2000: Frame }
+
+impl ShortSeries<'_> {
+    fn position<T: Scalar>(&self, at: &FieldEpoch<T>) -> Triple<T> { if self.sun { sun::field_position_eme2000(at, self.utc) } else { moon::field_position_eme2000(at, self.utc) } }
+}
+
+/// Velocities and accelerations have the bits of Orekit only in frames that do not move against EME2000: for others it differentiates the change of the frame together with the series.
+impl<T: Scalar> Whereabouts<T> for ShortSeries<'_> {
+    fn stamped_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<StampedPlace<T>, Error> {
+        let place = |Triple([x, y, z]): Triple<Derivative2<T>>| FieldPlace { position: Triple([x.v, y.v, z.v]), velocity: Triple([x.d, y.d, z.d]), acceleration: Triple([x.dd, y.dd, z.dd]) };
+        let position = self.position(&at.accelerating());
+        if frame == self.eme2000 { return Ok(place(position).at(*at)); }
+        let change = tree.transform::<FieldTransform<T>>(self.eme2000, frame, at)?;
+        if [change.turn.rate, change.turn.acceleration, change.place.velocity, change.place.acceleration].iter().any(|v| v.plain() != Vector3::ZERO) { return Ok(change.apply(place(position)).at(*at)); }
+        let still = |v: T| Derivative2 { v, d: v * 0.0, dd: v * 0.0 }; // zeros that keep the signs an inverted rotation gives them
+        let change = tree.transform::<FieldStaticTransform<T>>(self.eme2000, frame, at)?;
+        let change = FieldStaticTransform { translation: Triple(change.translation.0.map(still)), rotation: FieldRotation(change.rotation.0.map(still)) };
+        Ok(place(change.position(position)).at(*at))
+    }
+    fn position_at(&self, tree: &FieldTree<'_, T>, at: &FieldEpoch<T>, frame: Frame) -> Result<Triple<T>, Error> {
+        let position = self.position(at);
+        if frame == self.eme2000 { Ok(position) } else { Ok(tree.position(self.eme2000, frame, at, position)?) }
     }
 }
 

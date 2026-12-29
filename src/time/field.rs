@@ -1,5 +1,6 @@
 //! Dates with derivatives, as Orekit's `FieldAbsoluteDate`: the base of everything that is computed with derivatives by the date or by parameters it depends on.
 use super::{codes, Date, DateTime, Epoch, FieldScale, Scale, TimeOffset, Unit, JULIAN_DAY, JULIAN_YEAR};
+use crate::math::vector::linear_combination;
 use crate::math::scalar::{Derivative1, Derivative2, Scalar};
 use std::cmp::Ordering;
 
@@ -150,6 +151,15 @@ impl<T: Scalar> FieldEpoch<T> {
 fn compare(a: Epoch, b: Epoch) -> Ordering { a.0.is_nan().cmp(&b.0.is_nan()).then(a.cmp(&b)) }
 
 impl Epoch {
+    /// From a day counted from the one that begins on -4712-01-01T12:00:00 and the seconds since its noon, in a scale whose own offset needs the date: it is found by the offset of both scales at the same reading of `pivot`.
+    pub fn from_julian_date_by(day: i32, since_noon: f64, scale: Scale, pivot: Scale) -> Self {
+        let date = FieldEpoch::from_julian_date(day, since_noon, pivot).date;
+        date.shifted_exact(pivot.offset_from_tai(date) - scale.offset_from_tai(date))
+    }
+
+    /// From a year with fractions that counts Besselian years from B1900.0. The last bits differ from those of [`FieldEpoch::from_besselian_epoch`], as in Orekit.
+    pub fn from_besselian_epoch(year: f64) -> Self { Self::J2000.shifted(linear_combination([BESSELIAN_YEAR, JULIAN_DAY, JULIAN_DAY], [year - 1900.0, -36525.0, 0.31352])) }
+
     /// The difference of what a clock in the scale shows at both dates.
     pub fn apparently_since(self, other: Self, scale: Scale) -> TimeOffset {
         self.0 + scale.offset_from_tai(self) + (-other.0) + (-scale.offset_from_tai(other))

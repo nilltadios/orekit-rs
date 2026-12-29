@@ -29,6 +29,26 @@ pub struct Filter<'a> {
     pub(super) in_blocks: bool,
     pub(super) steps: Option<Vec<Step>>,
     timings: Timings,
+    /// Those of the last measurement, scaled, with its standard deviations.
+    pub(super) last: Option<(Matrices, Vec<f64>)>,
+}
+
+/// How the last measurement has corrected a filter, where all is as it is without scales.
+#[derive(Clone, Debug)]
+pub struct Matrices {
+    /// How the unknowns have changed with those before, and the measurement with them. An unscented filter has neither.
+    pub transition: Option<Vec<Vec<f64>>>, pub sight: Option<Vec<Vec<f64>>>,
+    /// The covariance of the difference between the measurement and its prediction, and how much each unknown moves with that difference.
+    pub difference: Vec<Vec<f64>>, pub gain: Vec<Vec<f64>>,
+}
+
+impl Matrices {
+    pub(super) fn unscaled(&self, scales: &[f64], sigma: &[f64]) -> Self {
+        let each = |m: &Matrix, x: &[f64], y: &[f64], f: fn(f64, f64, f64) -> f64| m.iter().zip(x).map(|(row, x)| row.iter().zip(y).map(|(m, y)| f(*m, *x, *y)).collect()).collect();
+        let by = |m, x, y| each(m, x, y, |m, x, y| m * x / y);
+        Self { transition: self.transition.as_ref().map(|m| by(m, scales, scales)), sight: self.sight.as_ref().map(|m| by(m, sigma, scales)),
+            difference: each(&self.difference, sigma, sigma, |m, x, y| m * x * y), gain: by(&self.gain, scales, sigma) }
+    }
 }
 
 /// The covariance of a first guess, and what each measurement adds to it at its date. The rows are the coordinates of a satellite that are looked for, the parameters of its forces and the numbers of the observations.
@@ -55,7 +75,7 @@ impl<'a> Filter<'a> {
         for (k, s) in sought.iter().enumerate() { timings.set(k, s.model.parameters, &places.coefficients(k, &start)); }
         Self { errors, others, dates: sought.iter().map(|s| s.start).collect(), states: sought.iter().map(|s| s.state).collect(), shown: sought.iter().map(|s| s.state).collect(), parameters: start[places.orbits..].to_vec(),
             point: unknowns.iter().map(|u| u.start).collect(), places, unknowns, covariance, count: 0, in_blocks: false, steps: None,
-            timings }
+            timings, last: None }
     }
 
     /// When each satellite is where it is: after a measurement, at the date of that.
@@ -66,6 +86,12 @@ impl<'a> Filter<'a> {
     pub fn parameters(&self) -> &[f64] { &self.parameters }
     /// Covariance of the coordinates and parameters. As in Orekit, those of the forces are in the order of their names here.
     pub fn covariance(&self) -> Matrix { unscaled(&self.covariance, &self.unknowns) }
+
+    /// What the last measurement did. `None` before the first one and after an outlier.
+    pub fn matrices(&self) -> Option<Matrices> {
+        let scales: Vec<f64> = self.unknowns.iter().map(|u| u.scale).collect();
+        self.last.as_ref().map(|(m, sigma)| m.unscaled(&scales, sigma))
+    }
 
     /// Adds to the covariance of a prediction what has come since the last measurement. `at` tells where each satellite is.
     pub(super) fn add_noise<'b>(&self, covariance: &mut Matrix, at: impl Fn(usize) -> At<'b>) {
@@ -144,7 +170,8 @@ impl<'a> Filter<'a> {
         }
         let change = numbers.correct(&predicted, &sight, &mut covariance, self.count + 1)?;
         let left_out = change.is_none();
-        let change = change.unwrap_or(vec![0.0; places.count]);
+        let (change, difference, gain) = change.unwrap_or_else(|| (vec![0.0; places.count], Vec::new(), Vec::new()));
+        self.last = (!left_out).then_some((Matrices { transition: Some(transition), sight: Some(sight), difference, gain }, numbers.sigma));
 
         for (k, picture) in pictures.iter().enumerate() { for (c, i) in places.coordinates(k) {
             self.unknowns[i].value = picture.state[c];
@@ -174,15 +201,18 @@ impl<'a> Filter<'a> {
 
 impl Observation<'_> {
     /// See [`Numbers::correct`].
-    pub(super) fn correct(&self, predicted: &[f64; 6], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Vec<f64>>, Unfit> { Measurement::One(self).numbers().correct(predicted, sight, covariance, count) }
+    pub(super) fn correct(&self, predicted: &[f64; 6], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Unfit> { Measurement::One(self).numbers().correct(predicted, sight, covariance, count) }
 }
+
+/// How much the scaled unknowns change, the covariance of the difference between measurement and prediction, and the gain.
+type Correction = (Vec<f64>, Matrix, Matrix);
 
 impl Numbers {
     /// How much the scaled unknowns change by measurement number `count`, given how it depends on them, `sight`, and the covariance of the prediction, which becomes that after the correction.
     /// `None` if it is an outlier.
-    fn correct(&self, predicted: &[f64], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Vec<f64>>, Unfit> {
+    fn correct(&self, predicted: &[f64], sight: &Matrix, covariance: &mut Matrix, count: usize) -> Result<Option<Correction>, Unfit> {
         let mut difference = product(sight, &by_transposed(covariance, sight, dot));
-        for (i, row) in difference.iter_mut().enumerate() { row[i] += 1.0; }
+        add(&mut difference, &self.noise);
         let expected: Vec<f64> = difference.iter().enumerate().map(|(j, row)| row[j].sqrt()).collect();
         if self.is_outlier(predicted, count, None) || self.is_outlier(predicted, count, Some(&expected)) { return Ok(None); }
 
@@ -196,8 +226,8 @@ impl Numbers {
             row[i] += 1.0;
         }
         *covariance = by_transposed(&by_transposed(&rest, &transposed(covariance), dot_in_pieces), &rest, dot_in_blocks);
-        add(covariance, &by_transposed(&gain, &gain, dot_in_blocks));
-        Ok(Some(gain.iter().map(|row| dot_in_blocks(row, &innovation)).collect()))
+        add(covariance, &by_transposed(&by_transposed(&gain, &transposed(&self.noise), dot_in_pieces), &gain, dot_in_blocks));
+        Ok(Some((gain.iter().map(|row| dot_in_blocks(row, &innovation)).collect(), difference, gain)))
     }
 }
 
@@ -237,7 +267,7 @@ mod tests {
             for i in 1..20 {
                 let date = start.shifted(300.0 * i as f64);
                 let state = propagate(&forces, Variables::Cartesian, start, &truth, date, &steps, &[], |_, _| {}).unwrap().y;
-                let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None };
+                let observation = Observation { quantity: Quantity::Position, date, value: std::array::from_fn(|i| state[i]), sigma: [1.0; 6], weight: [1.0; 6], covariance: None, of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None };
                 let m = Measurement::One(&observation);
                 if let Some(s) = &spread { filter.update_unscented(&m, s) } else { filter.update(&m) }.unwrap();
                 assert_eq!(filter.dates(), [date]);

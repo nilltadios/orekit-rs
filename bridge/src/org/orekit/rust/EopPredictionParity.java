@@ -97,7 +97,7 @@ public final class EopPredictionParity {
                     for (int i = 0; i < 5; i++) for (int j = 0; j < want[i].length; j++) same("curve " + i, want[i][j], curves.getAtIndex(JAVA_DOUBLE, i * CURVE + j));
                     for (int i = length; i < n; i++) {
                         EOPEntry e = java.getEntries().get(i);
-                        double[] a = {e.getDate().durationFrom(first), e.getUT1MinusUTC(), e.getLOD(), e.getX(), e.getY(), e.getXRate(), e.getYRate(), e.getDx(), e.getDy(), e.getDdPsi(), e.getDdEps(), e.getITRFType().getYear()};
+                        double[] a = {e.getDate().durationFrom(first), e.getUT1MinusUTC(), e.getLOD(), e.getX(), e.getY(), e.getXRate(), e.getYRate(), e.getDx(), e.getDy(), e.getDdPsi(), e.getDdEps(), e.getITRFType().getYear() + 65536 * e.getEopDataType().ordinal()};
                         for (int j = 0; j < NEW; j++) same("day " + (i - length) + ", value " + j, a[j], added.getAtIndex(JAVA_DOUBLE, (long) (i - length) * NEW + j));
                     }
                     for (int i = 0; i < dates.size(); i++) {

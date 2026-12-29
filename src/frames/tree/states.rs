@@ -4,12 +4,18 @@ use crate::ccsds::Motion;
 use crate::math::{Convention, Vector3};
 use crate::orbits::Orbit;
 use crate::time::Epoch;
+use std::f64::consts::FRAC_PI_2;
 
 /// What is given in the frame it is wanted in stays unchanged, except for [`Tree::orbit`].
 impl Tree<'_> {
     /// A position, by the [`StaticTransform`].
     pub fn position(&self, from: Frame, to: Frame, date: Epoch, p: Vector3) -> Vector3 {
         if from == to { p } else { self.transform::<StaticTransform>(from, to, date).position(p) }
+    }
+
+    /// The direction in another frame of something seen in `from`, by its right ascension and declination there, or by azimuth and elevation if that is the frame `at_station` (`getObservedLineOfSight`).
+    pub fn line_of_sight(&self, from: Frame, to: Frame, date: Epoch, [first, second]: [f64; 2], at_station: bool) -> Vector3 {
+        self.transform::<StaticTransform>(from, to, date).rotation.apply(Vector3::from_angles(if at_station { FRAC_PI_2 - first } else { first }, second))
     }
 
     /// Position and velocity, by the [`Transform`]; the last digits of the position can differ from [`Tree::position`].

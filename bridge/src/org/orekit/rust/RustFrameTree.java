@@ -46,6 +46,7 @@ public final class RustFrameTree implements AutoCloseable {
     private static final MethodHandle ADOPT = Native.bind("orekit_rs_tree_adopt", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT, ADDRESS));
     private static final MethodHandle FRAME_OF = Native.bind("orekit_rs_tree_frame_of", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
     private static final MethodHandle STATION = Native.bind("orekit_rs_tree_station", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG));
+    private static final MethodHandle SIGHTS = Native.bind("orekit_rs_tree_sights", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle LOOKS = Native.bind("orekit_rs_tree_looks", FunctionDescriptor.ofVoid(ADDRESS, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle MOVER = Native.bind("orekit_rs_tree_mover", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT));
     private static final MethodHandle LIKE = Native.bind("orekit_rs_tree_like", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_INT));
@@ -159,6 +160,19 @@ public final class RustFrameTree implements AutoCloseable {
         return call(arena -> {
             MemorySegment text = arena.allocateFrom(name);
             return (int) STATION.invokeExact(handle, parent, arena.allocateFrom(JAVA_DOUBLE, radius, flattening), arena.allocateFrom(JAVA_DOUBLE, point.getLatitude(), point.getLongitude(), point.getAltitude()), text, text.byteSize() - 1);
+        });
+    }
+
+    /**
+     * What first orbits need of observations from {@code observer} by angles in the frame {@code of}, azimuth and elevation if that is of a station: the direction to the satellite in the frame {@code to}, and there the position of the
+     * observer, and once more its position, with the velocity and acceleration.
+     */
+    public double[][] sights(int of, boolean station, int observer, int to, List<AbsoluteDate> dates, double[][] angles) {
+        return call(arena -> {
+            int n = dates.size();
+            MemorySegment out = arena.allocate(JAVA_DOUBLE, 15L * n), in = arena.allocateFrom(JAVA_DOUBLE, Arrays.stream(angles).flatMapToDouble(Arrays::stream).toArray());
+            SIGHTS.invokeExact(handle, of, observer, to, station ? 1 : 0, (long) n, RustTles.epochs(arena, dates), in, out);
+            return rows(out, n, 15);
         });
     }
 

@@ -2,8 +2,9 @@
 use super::ccsds::Text;
 use super::crd::Lines;
 use super::{scale, Context};
+use crate::gnss::{Calendar, GnssDate};
 use crate::math::sexagesimal::Sexagesimal;
-use crate::time::{duration_text, month_name, parse_month, zone_text, Date, DateTime, Epoch, FieldEpoch, FieldScale, Interpolation, Interval, Moving, TimeOffset, Unit};
+use crate::time::{duration_text, month_name, parse_month, zone_text, Date, DateTime, Epoch, FieldEpoch, Interpolation, Interval, Moving, TimeOffset, Unit};
 use std::slice;
 
 const UNITS: [Unit; 7] = [Unit::Nanoseconds, Unit::Microseconds, Unit::Milliseconds, Unit::Seconds, Unit::Minutes, Unit::Hours, Unit::Days];
@@ -51,11 +52,14 @@ fn answer(ctx: &Context, name: &str, q: &[&str], out: &mut Lines) -> Option<()> 
             }
         }
         "unix" => if let Some(date) = Epoch::from_unix(offset(1)?, clock(0)?) { out.date(date); },
-        "julian date" => {
-            let (scale, pivot) = (FieldScale::<f64>::from(clock(0)?), FieldScale::from(clock(1)?));
-            out.date(FieldEpoch::from_julian_date_by(whole(2)?, real(3)?, &scale, &pivot).date);
+        "julian date" => { out.date(Epoch::from_julian_date_by(whole(2)?, real(3)?, clock(0)?, clock(1)?)); }
+        "year" => { let year = real(0)?; out.date(FieldEpoch::<f64>::from_julian_epoch(year).date).date(Epoch::from_besselian_epoch(year)); }
+        "gnss date" => {
+            let system = *[Calendar::Gps, Calendar::Galileo, Calendar::Beidou, Calendar::Navic].get(whole(0)? as usize)?;
+            if let Some(d) = GnssDate::new(whole(1)?, real(2)?, system, Some(whole(3)?)) { out.text(d.week).number(&[d.seconds]).date(d.date); }
         }
-        "year" => { let year = real(0)?; out.date(FieldEpoch::<f64>::from_julian_epoch(year).date).date(FieldEpoch::<f64>::from_besselian_epoch(year).date); }
+        "decimal" => if let Some(t) = TimeOffset::parse_any(q.first()?) { out.date(Epoch(t)); },
+        "apparent" => if let Some(d) = FieldEpoch::<f64>::from_apparent(&Epoch(offset(1)?).into(), real(3)?, clock(0)?) { out.date(d.date); },
         "clocks" => { let date = Epoch(offset(2)?); out.number(&[(clock(0)?.offset_from_tai(date) - clock(1)?.offset_from_tai(date)).to_f64()]); }
         "later" => { let t = reading(0)?.later_by(long(5)?, *UNITS.get(whole(6)? as usize)?); out.whole(&[t.date.j2000_day(), t.hour, t.minute]).date(Epoch(t.second)); }
         "shifted" => if let Some(t) = reading(0)?.later(TimeOffset::from_f64(real(5)?)) { out.whole(&[t.date.j2000_day(), t.hour, t.minute]).date(Epoch(t.second)); },

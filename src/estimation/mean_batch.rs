@@ -109,7 +109,7 @@ mod tests {
         let observations: Vec<Observation> = (0..50).map(|i| {
             let dt = 800.0 * i as f64;
             let p = Equinoctial::new(truth, Anomaly::Mean).shifted(mu, dt).position_velocity(mu).0;
-            Observation { quantity: Quantity::Position, date: start.shifted(dt), value: [p.x, p.y, p.z, 0.0, 0.0, 0.0], sigma: [1.0; 6], weight: [1.0; 6], of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
+            Observation { quantity: Quantity::Position, date: start.shifted(dt), value: [p.x, p.y, p.z, 0.0, 0.0, 0.0], sigma: [1.0; 6], weight: [1.0; 6], covariance: None, of: [0; 2], clock: Clock::PERFECT, bias: [None; 6], found: [None; crate::measurements::PARAMETERS], corrections: Default::default(), outlier: None }
         }).collect();
         let guess = [4.2001e7, 1.01e-3, 0.99e-3, 0.30001, 0.2, 1e-5, 500.0];
         for method in [Method::GaussNewton, Method::LevenbergMarquardt] {

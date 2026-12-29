@@ -222,6 +222,11 @@ public final class Sp3Parity {
                     b.states(s, 3, 1, RustTles.epochs(arena, List.of(date)), out);
                     double[] want = {p[0], p[1], p[2], state.getAdditionalState("clock")[0]};
                     for (int k = 0; k < 4; k++) if (Double.doubleToLongBits(want[k]) != Double.doubleToLongBits(out.getAtIndex(JAVA_DOUBLE, k))) return Long.MIN_VALUE / 2;
+                    // the same without a propagator, with the clock and its rate
+                    SP3Coordinate c = new SP3CoordinateHermiteInterpolator(3, 1e9, g.getAvailableDerivatives() == CartesianDerivativesFilter.USE_PV).interpolate(date, g.getCoordinates());
+                    var x = c.getPosition(); var v = c.getVelocity();
+                    want = new double[] {x.getX(), x.getY(), x.getZ(), c.getClockCorrection(), v.getX(), v.getY(), v.getZ(), c.getClockRateChange()};
+                    for (int k = 0; k < 8; k++) if (Double.doubleToLongBits(want[k]) != Double.doubleToLongBits(out.getAtIndex(JAVA_DOUBLE, k))) return Long.MIN_VALUE / 2;
                     good++;
                 }
             }

@@ -510,6 +510,17 @@ public final class EphemerisFileParity {
         return differ == 0;
     }
 
+    private static MemorySegment states(Arena arena, List<? extends TimeStampedPVCoordinates> points) {
+        MemorySegment states = arena.allocate(88L * points.size(), 8);
+        for (int i = 0; i < points.size(); i++) {
+            TimeStampedPVCoordinates p = points.get(i);
+            states.setAtIndex(JAVA_LONG, 11L * i, p.getDate().getSeconds());
+            states.setAtIndex(JAVA_LONG, 11L * i + 1, p.getDate().getAttoSeconds());
+            for (int k = 0; k < 6; k++) states.setAtIndex(JAVA_DOUBLE, 11L * i + 2 + k, (k < 3 ? p.getPosition() : p.getVelocity()).toArray()[k % 3]);
+        }
+        return states;
+    }
+
     /** A message of random states with the settings of another one. */
     static void states(Input like) throws IOException {
         IIRVVector old = ((IIRVEphemerisFile) java(like)).getIIRV().getVectors().getFirst();
@@ -531,18 +542,20 @@ public final class EphemerisFileParity {
         IIRVEphemerisFile want = null;
         try { want = builder.buildEphemerisFile(points); } catch (RuntimeException e) { }
         try (Arena arena = Arena.ofConfined(); RustEphemerisFile settings = rust(like)) {
-            MemorySegment states = arena.allocate(88L * points.size(), 8);
-            for (int i = 0; i < points.size(); i++) {
-                TimeStampedPVCoordinates p = points.get(i);
-                states.setAtIndex(JAVA_LONG, 11L * i, p.getDate().getSeconds());
-                states.setAtIndex(JAVA_LONG, 11L * i + 1, p.getDate().getAttoSeconds());
-                for (int k = 0; k < 6; k++) states.setAtIndex(JAVA_DOUBLE, 11L * i + 2 + k, (k < 3 ? p.getPosition() : p.getVelocity()).toArray()[k % 3]);
-            }
-            try (RustEphemerisFile got = settings.withStates(points.size(), states)) {
+            try (RustEphemerisFile got = settings.withStates(points.size(), states(arena, points))) {
                 same("a message of states", want != null, true);
                 if (want == null) return;
                 write(want, got);
                 read(arena, want, got);
+                // from an ephemeris, whose states are rounded already
+                var again = want.getIIRVEphemeris().getSegments().getFirst().getCoordinates();
+                try (RustEphemerisFile other = settings.withStates(again.size(), states(arena, again))) {
+                    for (boolean all : new boolean[] {false, true}) {
+                        StringBuilder text = new StringBuilder();
+                        new IIRVFileWriter(builder, all ? IIRVMessage.IncludeMessageMetadata.ALL_VECTORS : IIRVMessage.IncludeMessageMetadata.FIRST_VECTOR_ONLY).write(text, want);
+                        sameText(text.toString(), new String(other.write(all), StandardCharsets.UTF_8));
+                    }
+                }
             } catch (IOException e) { same("a message of states", want == null ? "refused" : "made", "refused"); }
         }
     }

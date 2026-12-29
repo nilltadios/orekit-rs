@@ -9,6 +9,7 @@ import org.hipparchus.analysis.polynomials.PolynomialFunction;
 import org.hipparchus.exception.MathRuntimeException;
 import org.hipparchus.geometry.euclidean.threed.*;
 import org.hipparchus.linear.MatrixUtils;
+import org.hipparchus.linear.RealMatrix;
 import org.hipparchus.optim.nonlinear.vector.leastsquares.*;
 import org.hipparchus.util.*;
 import org.orekit.bodies.*;
@@ -159,9 +160,21 @@ public final class EstimationParity {
         /** Whether the shift of the Earth moves both of two stations. */
         boolean turned(List<List<Moving>> moves) { return paired() && moves.get(from) != null && moves.get(second) != null; }
 
+        /** That of a third of all positions, with or without velocities, whose errors go together; otherwise null. */
+        double[][] covariance() {
+            if (kind != null || link != null || seed == 0 || seed % 3 != 0) return null;
+            var r = Seeds.random(seed);
+            double[][] c = new double[sigma.length][sigma.length];
+            for (int i = 0; i < c.length; i++) for (int j = 0; j <= i; j++) c[i][j] = c[j][i] = sigma[i] * sigma[j] * (i == j ? 0.8 + 0.4 * r.nextDouble() : 0.28 * (r.nextDouble() - 0.5));
+            return c;
+        }
+
         ObservedMeasurement<?> made(World w) {
             if (link != null) return MeasurementParity.received(link, w.others.get(from), w.satellite, date, value[0], sigma[0], weight[0], WAVELENGTH, w.ambiguities);
             if (kind != null) return MeasurementParity.measured(kind, twoWay, w.stations.get(from), paired() ? w.stations.get(second) : null, w.satellite, date, value, sigma, weight, reference(), FREQUENCY, WAVELENGTH, w.ambiguities);
+            double[][] covariance = covariance();
+            if (covariance != null) return value.length == 3 ? new PositionMeasurement(date, new Vector3D(value), covariance, weight[0], w.satellite)
+                : new PVMeasurement(date, new Vector3D(value[0], value[1], value[2]), new Vector3D(value[3], value[4], value[5]), covariance, weight[0], w.satellite);
             if (value.length == 3) return new PositionMeasurement(date, new Vector3D(value), sigma, weight[0], w.satellite);
             return new PVMeasurement(date, new Vector3D(value[0], value[1], value[2]), new Vector3D(value[3], value[4], value[5]), sigma, weight[0], w.satellite);
         }
@@ -255,7 +268,8 @@ public final class EstimationParity {
                 var o = w.others.get(from).getPVCoordinatesProvider().getPVCoordinates(reference, GCRF);
                 other = new Between(link, Way.KNOWN, date, List.of(o, o), WAVELENGTH, ambiguity, details);
             }
-            return new Observation(date, station, other, value, sigma, weight, bias, found, outlier);
+            double[][] c = covariance();
+            return new Observation(date, station, other, value, c == null ? sigma : IntStream.range(0, c.length).mapToDouble(j -> Math.sqrt(c[j][j])).toArray(), weight, bias, found, outlier, c);
         }
     }
 
@@ -533,7 +547,7 @@ public final class EstimationParity {
                 last[0] = e;
             }
         });
-        double[][] out = new double[all.size()][];
+        double[][] out = new double[all.size()][], matrices = new double[out.length][];
         try {
             for (int i = 0; i < out.length; i++) {
                 double mass = step.apply(all.get(i))[0].getInitialState().getMass();
@@ -541,14 +555,23 @@ public final class EstimationParity {
                 out[i] = join(Arrays.copyOf(state, 6), new double[] {mass}, Arrays.copyOfRange(state, 6, state.length),
                     Arrays.stream(estimator.getPhysicalEstimatedCovarianceMatrix().getData()).flatMapToDouble(Arrays::stream).toArray(),
                     six(last[0].getPredictedMeasurement().getEstimatedValue()), six(last[0].getCorrectedMeasurement().getEstimatedValue()));
+                matrices[i] = matrices(last[0]);
             }
-            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new));
+            return new Smoothed(out, smoother.backwardsSmooth().stream().map(x -> join(x.getState().toArray(), join(x.getCovarianceMatrix().getData()))).toArray(double[][]::new), matrices);
         } catch (OrekitException | MathRuntimeException | NullPointerException e) {
             rethrowUnlessLimb(e);
             if (lost(e)) for (int i = 0; i < out.length; i++) if (out[i] == null) out[i] = LOST;
-            return new Smoothed(out, null);
+            return new Smoothed(out, null, matrices);
         }
     }
+
+    /** All matrices that Orekit shows of a correction, one after the other; not numbers for those it lacks. */
+    static double[] matrices(KalmanEstimation e) {
+        int n = e.getPhysicalEstimatedCovarianceMatrix().getRowDimension(), m = e.getPredictedMeasurement().getObservedMeasurement().getDimension();
+        return join(numbers(e.getPhysicalStateTransitionMatrix(), n * n), numbers(e.getPhysicalMeasurementJacobian(), n * m), numbers(e.getPhysicalInnovationCovarianceMatrix(), m * m), numbers(e.getPhysicalKalmanGain(), n * m));
+    }
+
+    private static double[] numbers(RealMatrix m, int size) { return m == null ? DoubleStream.generate(() -> Double.NaN).limit(size).toArray() : join(m.getData()); }
 
     static double[] six(double[] x) { return DoubleStream.concat(Arrays.stream(x), DoubleStream.generate(() -> Double.NaN)).limit(6).toArray(); }
 
@@ -613,6 +636,10 @@ public final class EstimationParity {
             for (int k = 0; k < steps.length && steps[k] != LOST; k++) for (int j = 0; j < same[k].length; j++) {
                 int m = k, value = j;
                 check(counts, way, steps[k] == null ? Double.NaN : steps[k][j], same[k][j], text, () -> name + FILTERS[f] + " %d, measurement %d, value %d".formatted(i, m, value));
+            }
+            for (int k = 0; k < steps.length && java.matrices()[k] != null; k++) for (int j = 0; j < rust.matrices()[k].length; j++) {
+                int m = k, value = j;
+                check(counts, way, java.matrices()[k][j], rust.matrices()[k][j], text, () -> name + FILTERS[f] + " %d, measurement %d, value %d of the matrices".formatted(i, m, value));
             }
             if (steps[steps.length - 1] == null) counts[way][3]++;
             if (smooth == null) counts[2][3]++;

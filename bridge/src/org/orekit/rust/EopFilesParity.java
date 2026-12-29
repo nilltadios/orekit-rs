@@ -60,7 +60,7 @@ public final class EopFilesParity {
         long[] all = new long[RustEarthFrames.ENTRY * days.size()];
         int i = 0;
         for (EOPEntry e : days) {
-            all[i++] = e.getDate().getSeconds(); all[i++] = e.getDate().getAttoSeconds(); all[i++] = e.getITRFType().getYear();
+            all[i++] = e.getDate().getSeconds(); all[i++] = e.getDate().getAttoSeconds(); all[i++] = e.getITRFType().getYear() + ((long) e.getEopDataType().ordinal() << 16);
             for (double v : new double[] {e.getUT1MinusUTC(), e.getLOD(), e.getX(), e.getY(), e.getXRate(), e.getYRate(), e.getDx(), e.getDy(), e.getDdPsi(), e.getDdEps()}) all[i++] = Double.doubleToLongBits(v);
         }
         return all;
@@ -86,6 +86,15 @@ public final class EopFilesParity {
         String why = "";
         try (RustContext ctx = RustEarthFrames.files(data, c, false, format, files)) {
             got = RustEarthFrames.entries(ctx);
+            if (want != null && want.size() > 3) {
+                var history = new EOPHistory(c, 3, want, true, SCALES);
+                List<AbsoluteDate> dates = new ArrayList<>(List.of(history.getStartDate(), history.getEndDate(), history.getStartDate().shiftedBy(-1), history.getEndDate().shiftedBy(1)));
+                double span = history.getEndDate().durationFrom(history.getStartDate());
+                for (int i = 0; i < 40; i++) dates.add(history.getStartDate().shiftedBy(span * i / 39.5 + i % 3));
+                int[] kinds = RustEarthFrames.kinds(ctx, dates), java = dates.stream().mapToInt(d -> history.getEopDataType(d).ordinal()).toArray();
+                counts[0] += java.length;
+                if (!Arrays.equals(kinds, java) && Arrays.equals(got, flat(want))) { failures++; System.out.println("  " + name + ", kinds of values: Orekit " + Arrays.toString(java) + ", Rust " + Arrays.toString(kinds)); }
+            }
             // a NaN is the same whatever its bits
             for (int k = 0; k < got.length; k++) if (k % RustEarthFrames.ENTRY > 2) got[k] = Double.doubleToLongBits(Double.longBitsToDouble(got[k]));
         } catch (IOException e) { why = e.getMessage(); }
