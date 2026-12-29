@@ -143,9 +143,8 @@ public final class PropagatorBuilderParity {
                     // the builder is of no use after that, and so it gets numbers that are too many
                     if (over) { end = RustEvents.code(-1, numbers(new double[99])); count("selected both"); }
                 }
-                byte[] name = d.getName().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 if (EventParity.ONE >= 0) System.out.println("  " + d.getName() + " = " + d.getValue() + " gets " + x);
-                return Map.entry(RustEvents.code(IntStream.range(0, name.length).mapToObj(i -> name[i] & 0xFF).toList(), property, x, end), () -> { Builders.change(d, property, x); s.log.mark(1); });
+                return Map.entry(RustEvents.code(d.getName().chars().boxed().toList(), property, x, end), () -> { Builders.change(d, property, x); s.log.mark(1); });
             });
         }
 
@@ -424,7 +423,7 @@ public final class PropagatorBuilderParity {
         return "";
     }
     static List<List<Integer>> names(List<ForceModel> all) {
-        return all.stream().map(f -> { byte[] b = prefix(f).getBytes(java.nio.charset.StandardCharsets.UTF_8); return IntStream.range(0, b.length).mapToObj(k -> b[k] & 0xFF).toList(); }).toList();
+        return all.stream().map(f -> prefix(f).chars().boxed().toList()).toList();
     }
 
     /** With all kinds of forces but those that change their parameters on the way. */

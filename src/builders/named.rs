@@ -139,6 +139,8 @@ pub(super) fn averaged<'a>(forces: &dsst::Forces<'a>, ask: &mut impl Ask) -> (ds
 pub(super) struct Own<'a> { pub forces: Settled<'a>, pub variables: Variables, pub steps: Scheme<7> }
 
 impl<'a> Dynamics<'a> for Own<'a> {
+    const NUMERICAL: bool = true;
+
     fn accepts(&self, state: &State) -> Result<(), Failure> { state.orbit().map(|_| ()).ok_or(Failure::Path) }
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Failure> { leg.by(&self.forces.forces(), self.variables, &self.steps) }
 }

@@ -313,7 +313,7 @@ public final class PropagatorParity {
         void propagate(AbsoluteDate start, AbsoluteDate target) {
             order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> went(alone(() -> forget(() -> p.propagate(start, target)))));
             // the port does not set out for a date without end, and so does not know how Orekit fails on the way and that the attitude then stays (F465), which it does not if both get their law again
-            if (start.isInfinite() && kind.integrates()) law(facing);
+            if (start.isInfinite() && kind.integrates()) law(facing != null ? facing : GuidanceParity.law(r, ForceParity.DATE, 1e4, frame));
         }
         void initial() {
             order("initial state", 2, new long[0], () -> {
@@ -334,7 +334,7 @@ public final class PropagatorParity {
             if (frame == world.frames.getFirst() && span > 0 && r.nextInt(8) < (gaps && kind.integrates() ? 4 : 1)) return GuidanceParity.table(r, at.shiftedBy(-span * r.nextDouble(1e-3, 1.5)), at.shiftedBy(span * r.nextDouble(1e-3, 1.5)), gaps && kind.integrates() ? 3 : 0);
             return kind == Kind.FREE ? GuidanceParity.plain(r, at, span, frame) : GuidanceParity.law(r, at, span, frame);
         }
-        /** The law that a propagator that integrates has. */
+        /** The law that a propagator that integrates has; null if it comes from a builder and still has the law of that. */
         GuidanceParity.Both facing;
         void law(GuidanceParity.Both law) {
             bare = false;
@@ -431,7 +431,8 @@ public final class PropagatorParity {
                 x.run();
                 stopped |= log.overflown;
                 // which calls there are, on what, and how many of them were refused
-                String call = CALLS[(int) code.get(done)[0]] + " (" + of + ")";
+                int number = (int) code.get(done)[0];
+                String call = (number < 0 ? "builder" : CALLS[number]) + " (" + of + ")";
                 synchronized (n) { long[] all = n.all.computeIfAbsent(call, k -> new long[2]); all[0]++; if (refused > no) all[1]++; }
                 if (stopped) { log.all.cut(from.getLast()); break; }
                 done++;
