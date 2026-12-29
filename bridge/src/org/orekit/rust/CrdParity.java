@@ -83,7 +83,7 @@ public final class CrdParity {
                     ? Arrays.asList(all.getLaserRecord(), all.getDetectorRecord(), all.getTimingRecord(), all.getTransponderRecord(), all.getSoftwareRecord(), all.getMeteorologicalRecord(), all.getCalibrationTargetRecord())
                     : Arrays.asList(all.getLaserRecord(s), all.getDetectorRecord(s), all.getTimingRecord(s), all.getTransponderRecord(s), all.getSoftwareRecord(s), all.getMeteorologicalRecord(s), all.getCalibrationTargetRecord(s)))
                     of.add(c == null ? "" : c.getConfigurationId());
-                SessionStatistics statistics = id == null ? b.getSessionStatisticsRecord() : b.getSessionStatisticsRecord(id.toLowerCase());
+                SessionStatistics statistics = id == null ? b.getSessionStatisticsRecord() : b.getSessionStatisticsRecord(id.toUpperCase(Locale.ROOT));
                 if (statistics != null) of.addAll(List.of(statistics.getRms(), statistics.getSkewness(), statistics.getKurtosis(), statistics.getPeakMinusMean()));
                 var calibrations = id == null ? b.getCalibrationRecords() : b.getCalibrationRecords(id);
                 if (calibrations != null) for (var c : calibrations) of.add(c.getDate());

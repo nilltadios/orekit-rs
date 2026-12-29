@@ -109,7 +109,7 @@ in the case of F395 nothing is left over from a propagation that failed, and lat
 F442 to F445 are about covariances: the port copies F443 to F445 and is not concerned by F442.
 F462 to F467 are about numbers and matrices that are integrated beside a motion: the port copies F462, F463, F465, F466 and the truncation of F467, whose missing coefficients it refuses, and cannot clear matrices as in F464.
 
-NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files, NEW-13 to NEW-15 about orbit determination: the port copies all but NEW-7 and NEW-8.
+NEW-1 to NEW-4 are about casters and navigation messages, NEW-5, NEW-6, NEW-9, NEW-10 and NEW-12 about calendars, NEW-7, NEW-8 and NEW-11 about files, NEW-13 to NEW-16 about orbit determination: the port copies all but NEW-7, NEW-8 and NEW-16.
 
 ## Affects results
 
@@ -1948,6 +1948,10 @@ The orbits of a `BrouwerLyddanePropagator` have Keplerian elements whatever it w
 **NEW-15. In a fit of several satellites, all get the drag of the first one.** `ParameterEstimator.getPropagationParametersDrivers` joins parameters of the same name, also those that are not selected, and puts the joined one in the list of each builder. `TleGenerationAlgorithm`
 and `BrouwerLyddanePropagatorBuilder` read B* and M2 from these lists, where the later satellites then find the value of the first. In a fit of the orbits of 25544 with B* = -1.16e-5 and 27421 with B* = -8.99e-3 to exact
 positions, both have B* = -1.16e-5 afterwards, and the root mean square of the residuals is 6 m. The port copies this.
+
+**NEW-16. A fit of several satellites with analytical propagators can fail by chance.** `PropagatorsParallelizer` lets each propagator run in a thread of its own and asks for states between the steps from the main one. For analytical propagators both threads then may be in
+`AbstractAnalyticalMatricesHarvester.setReferenceState`, which clears and fills the matrices that belong to the propagator, without a lock. Seen once in the many fits of `BuiltEstimationParity`, as a `ConcurrentModificationException` from `DoubleArrayDictionary.getEntry`; there is no
+reproduction, as 29,600 propagations of two satellites made for it all went well. The matrices could also be wrong without an exception, which was never seen. The port has no such threads.
 
 ## Wasted work (seen in the source, not timed separately)
 

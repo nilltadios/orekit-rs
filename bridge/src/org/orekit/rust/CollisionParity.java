@@ -74,7 +74,8 @@ public final class CollisionParity {
         Own own = new Own();
         try { own.compute(e, zero); } catch (RuntimeException x) { }
         double[] o = own.given == null ? new double[] {Double.NaN, Double.NaN, Double.NaN, Double.NaN} : own.given;
-        double[][] m = e.computeReferenceInertialToCollisionPlaneProjectionMatrix().getData();
+        double[][] m = {{Double.NaN, Double.NaN, Double.NaN}, {Double.NaN, Double.NaN, Double.NaN}};
+        try { m = e.computeReferenceInertialToCollisionPlaneProjectionMatrix().getData(); } catch (RuntimeException x) { }
         return new double[] {o[0], o[1], o[2], o[3], number(e::computeMissDistance), number(() -> e.computeSquaredMahalanobisDistance(zero)), number(e::computeCoppolaEncounterDuration),
             number(() -> new Patera2005().compute(e, new TrapezoidIntegrator(5, 64), evaluations, zero).getValue()), m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2]};
     }

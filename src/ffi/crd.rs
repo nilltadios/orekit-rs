@@ -64,7 +64,7 @@ fn write(crd: &Crd, dates: &[Epoch], utc: &Utc) -> Result<String, String> {
         for (id, system) in std::iter::once(None).chain(systems).filter_map(|id| Some((id, p.system(id)?))) {
             out.line("system").text(&system.id);
             for kind in 1..8 { out.text(p.component(system, kind).map_or("", |c| &c.id)); }
-            if let Some(s) = p.statistics_of(id) { out.number(&s.values); }
+            if let Some(s) = p.statistics_of(id.map(str::to_uppercase).as_deref()) { out.number(&s.values); }
             for details in [false, true] { for c in p.calibrations_of(id, details).unwrap_or_default() { out.date(c.date); } out.text(""); }
         }
         for line in p.records(utc)? { out.line("record").text(line); }

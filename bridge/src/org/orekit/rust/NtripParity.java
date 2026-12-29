@@ -84,6 +84,8 @@ public final class NtripParity {
     static RustContext ctx;
     static Frame gcrf;
     static long compared, differ;
+    /** How long Orekit and the port took for the last comparison (s). */
+    static final double[] lasted = new double[2];
     static int failures;
 
     static String hex(double x) { return Double.isNaN(x) ? "NaN" : Long.toHexString(Double.doubleToRawLongBits(x)); }
@@ -194,7 +196,9 @@ public final class NtripParity {
                 List<String> all = new ArrayList<>(List.of("server\t" + (proxy > 0 ? "caster.example" : host) + "\t" + (proxy > 0 ? 2101 : port) + "\t" + timeout));
                 if (proxy > 0) all.add("proxy\t" + proxy + "\t127.0.0.1\t" + port);
                 all.addAll(List.of(lines));
+                long start = System.nanoTime();
                 said.add(rust ? RustNtrip.run(ctx, all) : orekit(all));
+                lasted[rust ? 1 : 0] = 1e-9 * (System.nanoTime() - start);
                 synchronized (caster.requests) { asked.add(new TreeMap<>(caster.requests)); }
             }
         }
@@ -400,6 +404,9 @@ public final class NtripParity {
         compare("no streams", Map.of("/", List.of(new Answer(bytes(TABLE + "\r\nENDSOURCETABLE\r\n")))), "localhost", 5000, 0, "start\tA\t0\t0\t1");
         compare("a fix that is missing", Map.of("/", List.of(new Answer(table)), "/A", List.of(end)), "localhost", 5000, 0, "start\tA\t0\t1\t1", "wait", "check", "stop\t100");
         for (int proxy = 1; proxy <= 2; proxy++) compare("proxy " + proxy, Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(some), end)), "localhost", 5000, proxy, usual);
+        // after an answer the delays start anew: 0.03 s four times and once 0.6 s; else the last one would be 240 s
+        compare("delays", Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(some), new Answer(some), new Answer(some), end)), "localhost", 5000, 0, "retries\t0.03\t20\t2", usual[1], usual[2], usual[3], usual[4], usual[5]);
+        if (Math.abs(lasted[1] - lasted[0]) > 2) { differ++; System.out.printf("  delays: Orekit waits for %.1f s, Rust for %.1f s%n", lasted[0], lasted[1]); }
         report("recorded, silent and distant casters");
         for (int i = 0; i < 20000; i++) {
             double second = r.nextInt(4) == 0 ? r.nextInt(60000) / 1000.0 + 0.0005 : r.nextDouble(60), latitude = r.nextInt(5) == 0 ? Math.toRadians(r.nextInt(-5400, 5401) / 60.0) : r.nextDouble(-1.6, 1.6);

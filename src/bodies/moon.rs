@@ -42,7 +42,7 @@ pub fn field_position_eme2000<T: Scalar>(date: &FieldEpoch<T>, utc: &Utc) -> Tri
     let mean = Scalar::to_radians(tt * 481267.88088 - tt * 1.3972 + 218.31617);
     let [l, lp, f, d] = [[477198.86753, 134.96292], [35999.04944, 357.52543], [483202.01873, 93.27283], [445267.11135, 297.85207]].map(|[rate, start]| Scalar::to_radians(tt * rate + start));
     let [d2, l2, f2] = [d, l, f].map(|x| x * 2.0);
-    let sum = |start: T, terms: &[(f64, T)]| terms.iter().fold(start, |sum, &(size, x)| if size < 0.0 { sum - x * -size } else { sum + x * size });
+    let sum = |start: T, terms: &[(f64, T)]| terms.iter().fold(start, |sum, &(size, x)| sum + x * size);
     let cosines = [(-20905.0, l), (-3699.0, d2 - l), (-2956.0, d2), (-570.0, l2), (246.0, l2 - d2), (-205.0, lp - d2), (-171.0, l + d2), (-152.0, l + lp - d2)];
     let distance = sum(T::from(385000.0), &cosines.map(|(size, x)| (size, x.cos())));
     let sines = [(769.0, l2), (-4586.0, l - d2), (2370.0, d2), (-668.0, lp), (-412.0, f2), (-212.0, l2 - d2), (-206.0, l + lp - d2), (192.0, l + d2), (-165.0, lp - d2), (148.0, l - lp), (-125.0, d), (-110.0, l + lp), (-55.0, f2 - d2)];

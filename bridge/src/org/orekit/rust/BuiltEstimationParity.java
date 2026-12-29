@@ -216,6 +216,11 @@ public final class BuiltEstimationParity {
         } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException | NullPointerException e) { return failed(e); }
     }
 
+    /** Now and then the threads for several satellites disturb each other (NEW-16 in docs/UPSTREAM-FINDINGS.md); then once more. */
+    static <T> T undisturbed(java.util.function.Supplier<T> fit) {
+        for (int i = 0; ; i++) try { return fit.get(); } catch (ConcurrentModificationException e) { if (i == 4) throw e; }
+    }
+
     static final Map<String, Integer> WHY = new TreeMap<>();
     static double[] failed(RuntimeException e) {
         synchronized (WHY) { WHY.merge(e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()).replaceAll("[-+0-9.,E]{3,}", "#"), 1, Integer::sum); }
@@ -360,7 +365,7 @@ public final class BuiltEstimationParity {
                     String what = kind + " " + i + " (" + c.built.stream().map(Built::what).collect(Collectors.joining(" and ")) + ", " + c.unknowns() + " unknowns)";
                     Method method = r.nextBoolean() ? Method.GAUSS_NEWTON : Method.LEVENBERG_MARQUARDT;
                     double threshold = Math.pow(10, -r.nextInt(1, 6));
-                    if (c.unknowns() > 0) compare(n[0], orekit(c, method, threshold), rust(w, c, method, threshold), what + ", " + method);
+                    if (c.unknowns() > 0) compare(n[0], undisturbed(() -> orekit(c, method, threshold)), rust(w, c, method, threshold), what + ", " + method);
                     if (c.built.size() == 1 && c.unknowns() > 0) {
                         Unsure u = unsure(r, c, off);
                         PositionAngleType angle = c.builders().getFirst().getOrbitalStateFactory().getPositionAngleType();

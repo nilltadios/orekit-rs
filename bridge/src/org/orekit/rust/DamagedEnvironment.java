@@ -466,7 +466,9 @@ final class DamagedEnvironment {
     static int forecast(String name, String text) {
         byte[][] files = Arrays.stream(text.split("\0", -1)).map(s -> s.getBytes(StandardCharsets.UTF_8)).toArray(byte[][]::new);
         var strength = pick(List.of(RustEarthModels.Forecast.Strength.values()));
-        if (Arrays.stream(files).flatMap(f -> new String(f, StandardCharsets.UTF_8).lines()).filter(l -> l.matches("\\s*\\d{4}\\.\\d+\\s+[A-Z]{3}\\s.*")).map(l -> l.trim().replaceAll("\\.\\d+\\s+", " ").substring(0, 8)).distinct().count() == 1) return oneMonth(name, files, strength);
+        // a month whose name or numbers are damaged does not count, so Orekit is asked
+        try { new MarshallSolarActivityFutureEstimation("file", MarshallSolarActivityFutureEstimation.StrengthLevel.valueOf(strength.name()), EarthModelsParity.files(files), utc); }
+        catch (RuntimeException e) { if (String.valueOf(e.getMessage()).contains("cached neighbors: 1 ")) return oneMonth(name, files, strength); }
         MarshallSolarActivityFutureEstimation[] read = new MarshallSolarActivityFutureEstimation[1];
         return DamagedEnvironment.<AbsoluteDate>compare(name + ", " + strength, text, 5, () -> IntStream.range(0, 16).mapToObj(i ->
             (i % 2 == 0 ? read[0].getMinDate() : read[0].getMaxDate()).shiftedBy(86400 * (i % 4 == 0 ? R.nextInt(-2, 40) : R.nextDouble(-80, 80)))).toList(), bytes -> {
