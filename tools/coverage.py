@@ -14,39 +14,39 @@ frames: CIRFProvider TIRFProvider ITRFProvider TEMEProvider TODProvider MODProvi
   Frame=.8 OrphanFrame UpdatableFrame FixedTransformProvider=.9 AngularTransformProvider=.9 CachedTransformProvider=.7 PeerCache=.9 LocalOrbitalFrame TwoBodiesBaryFrame TwoBodiesBaryTransformProvider=.9 VersionedITRF VersionedITRFProvider=.9 TransformProvider=.5 TransformProviderUtils=.5 Predefined=.6 AbstractFrames=.5 FactoryManagedFrame
   FieldStaticTransform=.9 FieldKinematicTransform=.9 FieldTransform=.9 FieldTransformGenerator
   L1TransformProvider=.9 L2TransformProvider=.9 CR3BPRotatingTransformProvider=.9 CR3BPRotatingFrame LocalMagneticFieldFrame=.8 InterpolatingTransformProvider=.9 ShiftingTransformProvider=.9 TransformGenerator L1Frame L2Frame
-utils: MultipleShooting AbstractMultipleShooting=.9 LagrangianPoints FrameAdapter=.9 InterpolationTableLoader IERSConventions=.5 LoveNumbers PVCoordinates=.2 TimeStampedPVCoordinatesHermiteInterpolator TimeStampedAngularCoordinatesHermiteInterpolator AbsolutePVCoordinatesHermiteInterpolator=.8 SortedListTrimmer OccultationEngine TrackingCoordinates AngularCoordinates=.6 WaypointPVBuilder=.9 AggregatedPVCoordinatesProvider=.4 SecularAndHarmonic GenericTimeStampedCache=.5 MultipleShooter AbsolutePVCoordinates=.5 Fieldifier=.2
+utils: MultipleShooting AbstractMultipleShooting=.95 LagrangianPoints FrameAdapter InterpolationTableLoader IERSConventions=.85 LoveNumbers PVCoordinates=.55 TimeStampedPVCoordinatesHermiteInterpolator=.8 TimeStampedAngularCoordinatesHermiteInterpolator=.85 AbsolutePVCoordinatesHermiteInterpolator=.75 SortedListTrimmer=.9 OccultationEngine TrackingCoordinates AngularCoordinates=.8 WaypointPVBuilder=.8 AggregatedPVCoordinatesProvider=.55 SecularAndHarmonic=.95 GenericTimeStampedCache=.85 MultipleShooter AbsolutePVCoordinates=.5
 data: PoissonSeries PoissonSeriesParser SeriesTerm PolynomialNutation PolynomialParser FundamentalNutationArguments BodiesElements DelaunayArguments UnixCompressFilter GzipFilter FiltersManager DirectoryCrawler ZipJarCrawler=.7 AbstractListCrawler=.9 FilesListCrawler DataProvidersManager=.9 TruncatingFilter DataContext=.5 LazyLoadedDataContext CompositeDataContext ExceptionalDataContext
 bodies: JPLEphemeridesLoader=.95 LazyLoadedCelestialBodies=.8 PosVelChebyshev OneAxisEllipsoid=.8 GeodeticPoint=.7 FieldGeodeticPoint=.9 PredefinedIAUPoles=.9 IAUPole JPLCelestialBody=.9 JPLInertialTransformProvider=.9 JPLRotatingTransformProvider=.9
   CR3BPSystem CR3BPFactory Ellipsoid=.9 Ellipse FieldEllipse Loxodrome LoxodromeArc AnalyticalLunarPositionProvider=.5 AbstractAnalyticalPositionProvider=.5 AnalyticalSolarPositionProvider=.5 JPLLibration
-orbits: Orbit=.6 CartesianOrbit=.6 KeplerianOrbit=.8 CircularOrbit=.8 EquinoctialOrbit=.8 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
-  CircularLatitudeArgumentUtility EquinoctialLongitudeArgumentUtility WalkerConstellation WalkerConstellationSlot
+orbits: Orbit=.9 CartesianOrbit=.95 KeplerianOrbit=.95 CircularOrbit=.95 EquinoctialOrbit=.95 OrbitHermiteInterpolator=.9 KeplerianAnomalyUtility KeplerianMotionCartesianUtility
+  CircularLatitudeArgumentUtility=.95 EquinoctialLongitudeArgumentUtility=.95 WalkerConstellation=.85 WalkerConstellationSlot=.9
 models/earth/tessellation: AlongTrackAiming ConstantAzimuthAiming Direction DivertedSingularityAiming EllipsoidTessellator HalfTrackSampler HalfTrackSpanHandler InsidePointFinder Mesh Tile TileAiming
-orbits/cr3bp: CR3BPDifferentialCorrection HaloOrbit LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit RichardsonExpansion
-propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel=.7 CR3BPMultipleShooter STMEquations
-propagation/integration: AbstractIntegratedPropagator=.8 IntegratedEphemeris=.9 CombinedDerivatives
-utils: TimeSpanMap=.6
-utils/drivers: BaseParameterDriver=.8 ParameterDriver=.9 DateDriver ParameterDriversList BaseParameterDriversSequence BaseParameterDriversSequenceBuilder ParameterDriversSequence ParameterDriversSequenceBuilder BaseParameterDriversProvider ParameterDriversProvider=.4
-utils/units: Unit Lexer Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter
-propagation/numerical: NumericalPropagator=.65 NumericalTimeDerivativesEquations SwitchEventHandler AbstractStateTransitionMatrixGenerator=.9 StateTransitionMatrixGenerator=.9 ExtendedStateTransitionMatrixGenerator=.9 EpochDerivativesEquations=.8 IntegrableJacobianColumnGenerator=.7
-  NumericalPropagationHarvester=.9 NumericalGradientConverter
-propagation: AbstractMatricesHarvester=.8 FieldAbstractPropagator=.8 FieldBoundedPropagator FieldAdditionalDataProvider FieldAbstractStateModifier SpacecraftStateInterpolator=.6 FieldSpacecraftState=.95 FieldSpacecraftStateInterpolator=.95
-propagation/covariance: StateCovariance FieldStateCovariance=.6 AbstractStateCovarianceInterpolator StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator LinearKeplerianCovarianceMapper LinearKeplerianCovarianceHandler=.9 StateCovarianceMatrixProvider
-propagation/analytical: Ephemeris=.8 AggregateBoundedPropagator=.9 AdapterPropagator=.8 J2DifferentialEffect KeplerianPropagator=.9 BrouwerLyddanePropagator=.8 EcksteinHechlerPropagator=.8 AbstractAnalyticalPropagator=.9 AbstractAnalyticalMatricesHarvester=.9 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester=.5 EcksteinHechlerGradientConverter EcksteinHechlerHarvester=.5 KeplerianGradientConverter KeplerianHarvester=.5 FieldBrouwerLyddanePropagator=.6 FieldEcksteinHechlerPropagator=.6 FieldKeplerianPropagator FieldEphemeris=.9 FieldAbstractAnalyticalPropagator=.8
-propagation/analytical/tle: TLE=.5 TLEPropagator=.7 SGP4 SDP4 DeepSDP4 TLEConstants ParseUtils TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4 FieldTLEPropagator=.7 FieldTLE=.1
-attitudes: AttitudeInterpolator=.6 FrameAlignedProvider=.7 LofOffset=.7 NadirPointing=.6 BodyCenterPointing=.7 GroundPointing=.6 TargetPointing=.6 YawCompensation=.6 YawSteering=.7 SpinStabilized=.6 FixedRate=.6
-  CelestialBodyPointed=.6 AlignedAndConstrained=.6 PredefinedTarget=.6 GroundPointTarget=.6 LofOffsetPointing=.6 TorqueFree=.6 Inertia=.5 InertiaAxis=.5 TabulatedProvider=.8 TabulatedLofOffset=.8 AttitudeProviderModifier=.6
-  AggregateBoundedAttitudeProvider=.6 AttitudesSequence=.8 AttitudesSwitcher=.9 AbstractSwitchingAttitudeProvider=.6 FixedFrameBuilder=.5
-attitudes/transitions/models: AbstractFixedDurationTransitionModel=.7 FixedDurationTransitionModel TanyginTransitionModel=.6
+orbits/cr3bp: CR3BPDifferentialCorrection=.85 HaloOrbit=.4 LibrationOrbit LibrationOrbitFamily LibrationOrbitType LyapunovOrbit=.25 RichardsonExpansion=.95
+propagation/numerical/cr3bp: CR3BPConstants CR3BPForceModel CR3BPMultipleShooter=.9 STMEquations
+propagation/integration: AbstractIntegratedPropagator=.95 IntegratedEphemeris=.95 CombinedDerivatives
+utils: TimeSpanMap=.95
+utils/drivers: BaseParameterDriver=.95 ParameterDriver=.95 DateDriver ParameterDriversList BaseParameterDriversSequence BaseParameterDriversSequenceBuilder ParameterDriversSequence ParameterDriversSequenceBuilder BaseParameterDriversProvider=.8 ParameterDriversProvider
+utils/units: Unit=.85 Lexer=.95 Parser PowerTerm PrefixedUnit Prefix Token TokenType UnitsCache UnitsConverter=.85
+propagation/numerical: NumericalPropagator=.95 NumericalTimeDerivativesEquations=.95 SwitchEventHandler=.95 AbstractStateTransitionMatrixGenerator=.9 StateTransitionMatrixGenerator ExtendedStateTransitionMatrixGenerator EpochDerivativesEquations=.95 IntegrableJacobianColumnGenerator
+  NumericalPropagationHarvester NumericalGradientConverter
+propagation: AbstractMatricesHarvester FieldAbstractPropagator=.9 FieldBoundedPropagator FieldAdditionalDataProvider FieldAbstractStateModifier=.8 SpacecraftStateInterpolator=.8 FieldSpacecraftState=.95 FieldSpacecraftStateInterpolator=.85
+propagation/covariance: StateCovariance FieldStateCovariance=.95 AbstractStateCovarianceInterpolator=.9 StateCovarianceBlender StateCovarianceKeplerianHermiteInterpolator=.85 LinearKeplerianCovarianceMapper LinearKeplerianCovarianceHandler=.55 StateCovarianceMatrixProvider=.95
+propagation/analytical: Ephemeris=.7 AggregateBoundedPropagator=.8 AdapterPropagator=.85 J2DifferentialEffect=.8 KeplerianPropagator=.95 BrouwerLyddanePropagator=.9 EcksteinHechlerPropagator=.9 AbstractAnalyticalPropagator=.95 AbstractAnalyticalMatricesHarvester=.95 AbstractAnalyticalGradientConverter BrouwerLyddaneGradientConverter BrouwerLyddaneHarvester EcksteinHechlerGradientConverter EcksteinHechlerHarvester KeplerianGradientConverter KeplerianHarvester FieldBrouwerLyddanePropagator=.85 FieldEcksteinHechlerPropagator=.85 FieldKeplerianPropagator=.85 FieldEphemeris=.75 FieldAbstractAnalyticalPropagator=.95
+propagation/analytical/tle: TLE=.85 TLEPropagator=.95 SGP4=.95 SDP4 DeepSDP4=.95 TLEConstants ParseUtils=.95 TLEHarvester TLEGradientConverter FieldSGP4 FieldSDP4 FieldDeepSDP4=.95 FieldTLEPropagator=.95 FieldTLE=.85
+attitudes: AttitudeInterpolator=.85 FrameAlignedProvider=.85 LofOffset NadirPointing BodyCenterPointing GroundPointing=.9 TargetPointing=.8 YawCompensation YawSteering SpinStabilized FixedRate=.9
+  CelestialBodyPointed AlignedAndConstrained=.95 PredefinedTarget GroundPointTarget LofOffsetPointing TorqueFree=.95 Inertia=.6 InertiaAxis TabulatedProvider=.95 TabulatedLofOffset=.9 AttitudeProviderModifier=.9
+  AggregateBoundedAttitudeProvider=.75 AttitudesSequence=.9 AttitudesSwitcher=.9 AbstractSwitchingAttitudeProvider=.9 FixedFrameBuilder
+attitudes/transitions/models: AbstractFixedDurationTransitionModel=.95 FixedDurationTransitionModel TanyginTransitionModel=.9
 estimation/measurements: MultiplexedMeasurement=.8 Range=.8 RangeRate=.8 AngularAzEl=.8 AngularRaDec=.8 AngularMeasurement=.5 AbstractRangeRelatedMeasurement=.4 GroundStation=.7 EarthBasedStation=.7 PositionMeasurement=.7 PVMeasurement=.8 TurnAroundRange=.8 BistaticRange=.8 BistaticRangeRate=.8 TDOA=.8 FDOA=.8 InterSatellitesRange=.8 AbstractParticipant=.9 Observer=.4 ObservableSatellite=.8 ObserverSatellite=.4
 estimation/measurements/model: OneLeggedRangeRateModel=.8 TwoLeggedRangeRateModel=.8 TopocentricAzElModel=.8 RaDecModel=.8 AbstractAngularMeasurementModel=.8
 estimation/measurements/generation: Generator=.9 AbstractScheduler=.8 ContinuousScheduler EventBasedScheduler=.9 MultiplexedMeasurementBuilder=.9 SignSemantic GatheringSubscriber AbstractMeasurementBuilder=.7 AbstractSignalBasedBuilder=.5 AbstractBireceiverBuilder=.7 AbstractBistaticBuilder=.7
   AngularAzElBuilder=.8 AngularRaDecBuilder=.8 BistaticRangeBuilder=.8 BistaticRangeRateBuilder=.8 FDOABuilder=.8 InterSatellitesOneWayRangeRateBuilder=.8 InterSatellitesPhaseBuilder=.8 InterSatellitesRangeBuilder=.8 OneWayGNSSPhaseBuilder=.8 OneWayGNSSRangeBuilder=.8
   OneWayGNSSRangeRateBuilder=.8 PositionBuilder=.8 PVBuilder=.8 RangeBuilder=.8 RangeRateBuilder=.8 TDOABuilder=.8 TurnAroundRangeBuilder=.8
 time: FixedStepSelector BurstSelector
-signal: AbstractSignalTravelTime AdjustableEmitterSignalTimer AdjustableReceiverSignalTimer DifferencesOfSignalArrival SignalEmissionCondition SignalReceptionCondition SignalTravelTimeModel=.9 TwoLeggedSignalTimer
-  FieldAbstractSignalTravelTime FieldAdjustableEmitterSignalTimer FieldAdjustableReceiverSignalTimer FieldSignalEmissionCondition=.7 FieldSignalReceptionCondition=.7
-propagation: PropagatorsParallelizer=.9 AbstractPropagator=.8 AdditionalDataProvider AbstractStateModifier SpacecraftState=.7
-propagation/sampling: MultisatStepNormalizer=.9 MultiSatStepHandler MultiSatFixedStepHandler StepHandlerMultiplexer OrekitStepNormalizer PropagationStepRecorder
+signal: AbstractSignalTravelTime=.9 AdjustableEmitterSignalTimer=.9 AdjustableReceiverSignalTimer=.9 DifferencesOfSignalArrival SignalEmissionCondition SignalReceptionCondition SignalTravelTimeModel=.9 TwoLeggedSignalTimer
+  FieldAbstractSignalTravelTime=.8 FieldAdjustableEmitterSignalTimer=.9 FieldAdjustableReceiverSignalTimer=.85 FieldSignalEmissionCondition=.1 FieldSignalReceptionCondition=.1
+propagation: PropagatorsParallelizer=.9 AbstractPropagator=.95 AdditionalDataProvider AbstractStateModifier=.8 SpacecraftState=.8
+propagation/sampling: MultisatStepNormalizer=.9 MultiSatStepHandler=.5 StepHandlerMultiplexer OrekitStepNormalizer=.95 PropagationStepRecorder=.8
 estimation/leastsquares: BatchLSEstimator=.6 AbstractBatchLSModel=.8 BatchLSModel=.8 DSSTBatchLSModel=.9 MeasurementHandler=.7
 estimation/measurements/modifiers: Bias OutlierFilter DynamicOutlierFilter BaseRangeTroposphericDelayModifier=.8 RangeTroposphericDelayModifier BaseRangeRateTroposphericDelayModifier=.8 RangeRateTroposphericDelayModifier AngularRadioRefractionModifier RangeModifierUtil=.8 RangeRateModifierUtil=.8
   AberrationModifier=.7 MeasurementNoise ParallacticRefractionModifier AbstractRelativisticClockModifier AbstractRelativisticClockOnBoardRangeRateModifier AbstractRelativisticJ2ClockModifier AbstractShapiroBaseModifier AbstractShapiroPhaseModifier
@@ -67,52 +67,52 @@ ssa/collision/shorttermencounter/probability/twod: Alfano2005 AbstractAlfriend19
 frames/encounter: DefaultEncounterLOF ValsecchiEncounterFrame EncounterLOF=.9 EncounterLOFType
 ssa/metrics: ProbabilityOfCollision FieldProbabilityOfCollision
 estimation/iod: IodGibbs=.8 IodHerrickGibbs=.6 IodLaplace=.8 IodGauss=.8 IodGooding=.7 ConstantRangeGuess GaussRangeGuess GoodingDefaultRangeGuess ProjectionRangeGuess CommonPerpendicularRangeGuess SmallValueRangeGuess
-propagation/semianalytical/dsst: DSSTPropagator=.8 DSSTHarvester=.9 DSSTStateTransitionMatrixGenerator=.8 DSSTIntegrableJacobianColumnGenerator=.8 DSSTGradientConverter=.8
-propagation/semianalytical/dsst/forces: DSSTZonal=.45 DSSTZonalContext=.8 DSSTTesseral=.45 DSSTTesseralContext=.8 DSSTThirdBody=.5 DSSTThirdBodyDynamicContext=.6 DSSTThirdBodyStaticContext=.8 DSSTGravityContext=.7
-  AbstractGaussianContribution=.7 AbstractGaussianContributionContext DSSTAtmosphericDrag=.85 DSSTSolarRadiationPressure=.85
-  DSSTJ2SquaredClosedForm=.5 DSSTJ2SquaredClosedFormContext=.6 ZeisModel=.4 DSSTNewtonianAttraction=.6 DSSTNewtonianAttractionContext=.6 ForceModelContext
-propagation/semianalytical/dsst/utilities: AuxiliaryElements=.6 CjSjCoefficient CoefficientsFactory=.6 GHmsjPolynomials GHIJjsPolynomials LnsCoefficients ShortPeriodicsInterpolatedCoefficient=.5 AbstractInterpolationGrid FixedNumberInterpolationGrid GammaMnsFunction JacobiPolynomials=.7 NewcombOperators UpperBounds=.6
-propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear=.8 HansenThirdBodyLinear=.8 HansenUtilities HansenZonalLinear=.8
-propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil TleGenerationAlgorithm=.8
-propagation/conversion/osc2mean: TLETheory=.6 DSSTTheory=.8 FixedPointConverter=.6 LeastSquaresConverter=.7 BrouwerLyddaneTheory=.8 EcksteinHechlerTheory=.8
-propagation/conversion: NumericalPropagatorBuilder=.8 AbstractPropagatorConverter FiniteDifferencePropagatorConverter JacobianPropagatorConverter=.95 AbstractPropagatorBuilder=.9 AbstractAnalyticalPropagatorBuilder=.8
-  KeplerianPropagatorBuilder=.8 BrouwerLyddanePropagatorBuilder=.8 EcksteinHechlerPropagatorBuilder=.8 TLEPropagatorBuilder=.8 DSSTPropagatorBuilder=.8 AbstractIntegratedPropagatorBuilder=.8 EphemerisPropagatorBuilder=.8 AbstractIntegratorBuilder=.6
-  AbstractFixedSingleStepIntegratorBuilder=.6 AbstractVariableStepIntegratorBuilder=.7 ExplicitRungeKuttaIntegratorBuilder=.5 EulerIntegratorBuilder=.6 MidpointIntegratorBuilder=.6 ClassicalRungeKuttaIntegratorBuilder=.6 GillIntegratorBuilder=.6
-  ThreeEighthesIntegratorBuilder=.6 LutherIntegratorBuilder=.6 HighamHall54IntegratorBuilder=.6 DormandPrince54IntegratorBuilder=.6 DormandPrince853IntegratorBuilder=.6 GraggBulirschStoerIntegratorBuilder AdamsBashforthIntegratorBuilder AdamsMoultonIntegratorBuilder
-orbits: AbstractOrbitalStateFactory AbstractOrbitFactory CartesianOrbitFactory KeplerianOrbitFactory CircularOrbitFactory EquinoctialOrbitFactory
-propagation: CartesianToleranceProvider=.6 ToleranceProvider=.6
-propagation/numerical: GLONASSNumericalPropagatorBuilder
+propagation/semianalytical/dsst: DSSTPropagator=.9 DSSTHarvester DSSTStateTransitionMatrixGenerator=.95 DSSTIntegrableJacobianColumnGenerator DSSTGradientConverter
+propagation/semianalytical/dsst/forces: DSSTZonal DSSTZonalContext DSSTTesseral DSSTTesseralContext DSSTThirdBody=.95 DSSTThirdBodyDynamicContext=.95 DSSTThirdBodyStaticContext DSSTGravityContext
+  AbstractGaussianContribution AbstractGaussianContributionContext DSSTAtmosphericDrag=.85 DSSTSolarRadiationPressure=.8
+  DSSTJ2SquaredClosedForm DSSTJ2SquaredClosedFormContext ZeisModel DSSTNewtonianAttraction DSSTNewtonianAttractionContext ForceModelContext
+propagation/semianalytical/dsst/utilities: AuxiliaryElements=.9 CjSjCoefficient CoefficientsFactory=.9 GHmsjPolynomials GHIJjsPolynomials LnsCoefficients ShortPeriodicsInterpolatedCoefficient=.95 AbstractInterpolationGrid FixedNumberInterpolationGrid GammaMnsFunction JacobiPolynomials=.95 NewcombOperators UpperBounds=.95
+propagation/semianalytical/dsst/utilities/hansen: HansenTesseralLinear HansenThirdBodyLinear=.95 HansenUtilities HansenZonalLinear
+propagation/analytical/tle/generation: FixedPointTleGenerationAlgorithm TleGenerationUtil TleGenerationAlgorithm=.95
+propagation/conversion/osc2mean: TLETheory=.65 DSSTTheory FixedPointConverter=.9 LeastSquaresConverter=.8 BrouwerLyddaneTheory EcksteinHechlerTheory
+propagation/conversion: NumericalPropagatorBuilder=.85 AbstractPropagatorConverter=.95 FiniteDifferencePropagatorConverter=.95 JacobianPropagatorConverter=.9 AbstractPropagatorBuilder=.9 AbstractAnalyticalPropagatorBuilder=.85
+  KeplerianPropagatorBuilder BrouwerLyddanePropagatorBuilder EcksteinHechlerPropagatorBuilder TLEPropagatorBuilder DSSTPropagatorBuilder=.9 AbstractIntegratedPropagatorBuilder EphemerisPropagatorBuilder=.7 AbstractIntegratorBuilder
+  AbstractFixedSingleStepIntegratorBuilder AbstractVariableStepIntegratorBuilder ExplicitRungeKuttaIntegratorBuilder=.5 EulerIntegratorBuilder MidpointIntegratorBuilder ClassicalRungeKuttaIntegratorBuilder GillIntegratorBuilder
+  ThreeEighthesIntegratorBuilder LutherIntegratorBuilder HighamHall54IntegratorBuilder=.6 DormandPrince54IntegratorBuilder=.6 DormandPrince853IntegratorBuilder GraggBulirschStoerIntegratorBuilder=.6 AdamsBashforthIntegratorBuilder=.55 AdamsMoultonIntegratorBuilder=.65
+orbits: AbstractOrbitalStateFactory=.95 AbstractOrbitFactory CartesianOrbitFactory KeplerianOrbitFactory CircularOrbitFactory EquinoctialOrbitFactory
+propagation: CartesianToleranceProvider=.85 ToleranceProvider=.95
+propagation/numerical: GLONASSNumericalPropagatorBuilder=.85
 propagation/analytical/gnss: SBASPropagatorBuilder GLONASSAnalyticalPropagatorBuilder
-forces/maneuvers: Maneuver=.4 ConstantThrustManeuver=.5 ImpulseManeuver=.7 AbstractImpulseManeuver=.7 ImpulseProvider=.9 FieldImpulseProvider=.9 FieldImpulseManeuver=.3 Control3DVectorCostType=.7 SmallManeuverAnalyticalModel=.8
-forces/maneuvers/jacobians: TriggerDate MassDepletionDelay MedianDate Duration
-forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.8 AbstractConstantThrustPropulsionModel=.5 PolynomialThrustSegment=.7 ProfileThrustPropulsionModel=.5 ScaledConstantThrustPropulsionModel=.6 SphericalConstantThrustPropulsionModel=.6
-  ThrustPropulsionModel=.4
-forces/empirical: AbstractParametricAcceleration=.6 HarmonicAccelerationModel=.5 ParametricAcceleration=.5 PolynomialAccelerationModel=.6 TimeSpanParametricAcceleration=.6
-forces/maneuvers/trigger: DateBasedManeuverTriggers=.9 AbstractManeuverTriggers=.6 ManeuverTriggersResetter=.6 IntervalEventTrigger=.7 ManeuverTriggerDetector=.5 StartStopEventsTrigger=.7 TimeIntervalsManeuverTrigger=.5
-propagation/events: EventState FieldAbstractDetector=.8 FieldAbstractGeographicalDetector FieldAbstractTopocentricDetector FieldAltitudeDetector FieldAngularSeparationDetector FieldApsideDetector FieldBetaAngleDetector FieldBooleanDetector=.9 FieldCylindricalShadowEclipseDetector FieldDateDetector=.8 FieldDetectorModifier=.7 FieldEclipseDetector FieldElevationDetector FieldElevationExtremumDetector FieldEnablingPredicate FieldEventDetectionSettings=.8 FieldEventDetector=.8 FieldEventEnablingPredicateFilter FieldEventShifter FieldEventSlopeFilter FieldEventState=.9 FieldEventsLogger FieldExtremumAngularSeparationDetector FieldExtremumApproachDetector FieldFunctionalDetector=.8 FieldGroundAtNightDetector FieldLatitudeCrossingDetector FieldLatitudeExtremumDetector FieldLatitudeRangeCrossingDetector FieldLongitudeCrossingDetector FieldLongitudeExtremumDetector FieldLongitudeRangeCrossingDetector FieldNegateDetector FieldNodeDetector=.8 FieldParameterDrivenDateIntervalDetector FieldPlaneCrossingDetector FieldRelativeDistanceDetector FieldSingleDateDetector FieldTimeIntervalDetector
-  EventsLogger=.8 ExtremumAngularSeparationDetector=.8 AbstractDetector=.5 AbstractGeographicalDetector=.5 AbstractTopocentricDetector=.5 AlignmentDetector=.8 AltitudeDetector=.8 AngularSeparationDetector=.8
-  AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.8 BetaAngleDetector=.8 BooleanDetector=.7 CylindricalShadowEclipseDetector=.8 DateDetector=.7 DetectorModifier=.5 EclipseDetector
-  ElevationDetector=.8 ElevationExtremumDetector=.8 EnablingPredicate=.5 EventDetectionSettings=.5 EventEnablingPredicateFilter=.8 EventShifter=.8 EventSlopeFilter=.8 ExtremumApproachDetector=.8
-  FilterType=.8 GroundAtNightDetector=.8 GroundFieldOfViewDetector=.8 InterSatDirectViewDetector=.8 LatitudeCrossingDetector=.8 LatitudeExtremumDetector=.8 LatitudeRangeCrossingDetector=.8
-  LongitudeCrossingDetector=.8 LongitudeExtremumDetector=.8 LongitudeRangeCrossingDetector=.8 NegateDetector=.8 NodeDetector PlaneCrossingDetector=.8 PositionAngleDetector=.6
-  RelativeDistanceDetector=.8 SingleDateDetector=.8 TimeIntervalDetector=.8 Transformer=.8 VisibilityTrigger=.8 FieldOfViewDetector=.8 MagneticFieldDetector=.8 GeographicZoneDetector=.8 FootprintOverlapDetector=.8 ParameterDrivenDateIntervalDetector=.8
-propagation/events/functions: AbstractElevationCrossingFunction=.9 AbstractGeodeticEventFunction=.9 AbstractGeodeticExtremumEventFunction=.9 AbstractTopocentricEventFunction=.9 AltitudeEventFunction=.9
-  ApsideEventFunction=.9 BooleanEventFunction=.9 ElevationExtremumEventFunction=.9 ElevationValueCrossingFunction=.9 EventFunctionModifier=.3 GroundAtNightEventFunction=.9 LatitudeExtremumEventFunction=.9
-  LatitudeValueCrossingFunction=.9 LongitudeExtremumEventFunction=.9 LongitudeValueCrossingFunction=.9 MaskedElevationEventFunction=.9 NegateEventFunction=.9 NodeEventFunction=.9
-  PenumbraEventFunction=.9 PlaneCrossingFunction=.9 ShiftedEventFunction=.5 SingleDateEventFunction=.9 TimeIntervalEventFunction=.9 UmbraEventFunction=.9
-propagation/events/intervals: FieldAdaptableInterval FieldPeriodBasedAdaptableInterval PeriodBasedAdaptableInterval AdaptableInterval ApsideDetectionAdaptableIntervalFactory DateDetectionAdaptableIntervalFactory=.7 ElevationDetectionAdaptableIntervalFactory=.6
-propagation/sampling: FieldOrekitFixedStepHandler FieldOrekitStepHandler FieldOrekitStepInterpolator=.9 FieldOrekitStepNormalizer FieldPropagationStepRecorder FieldStepHandlerMultiplexer=.7
-propagation/events/handlers: FieldEventHandler FieldContinueOnEvent=.5 FieldStopOnEvent=.5 FieldStopOnIncreasing=.5 FieldStopOnDecreasing=.5 FieldRecordAndContinue=.8 EventMultipleHandler=.8 RecordAndContinue=.8 ContinueOnEvent=.5 StopOnDecreasing=.5 StopOnEvent=.5 StopOnIncreasing=.5
+forces/maneuvers: Maneuver=.9 ConstantThrustManeuver=.35 ImpulseManeuver=.95 AbstractImpulseManeuver ImpulseProvider FieldImpulseProvider=.2 FieldImpulseManeuver=.7 Control3DVectorCostType SmallManeuverAnalyticalModel=.9
+forces/maneuvers/jacobians: TriggerDate=.95 MassDepletionDelay MedianDate Duration
+forces/maneuvers/propulsion: BasicConstantThrustPropulsionModel=.7 AbstractConstantThrustPropulsionModel=.55 PolynomialThrustSegment ProfileThrustPropulsionModel=.65 ScaledConstantThrustPropulsionModel=.7 SphericalConstantThrustPropulsionModel=.65
+  ThrustPropulsionModel=.7
+forces/empirical: AbstractParametricAcceleration HarmonicAccelerationModel ParametricAcceleration PolynomialAccelerationModel TimeSpanParametricAcceleration=.95
+forces/maneuvers/trigger: DateBasedManeuverTriggers=.75 AbstractManeuverTriggers=.8 IntervalEventTrigger ManeuverTriggerDetector StartStopEventsTrigger=.9 TimeIntervalsManeuverTrigger=.9
+propagation/events: EventState FieldAbstractDetector=.85 FieldAbstractGeographicalDetector FieldAbstractTopocentricDetector=.8 FieldAltitudeDetector=.7 FieldAngularSeparationDetector=.75 FieldApsideDetector=.4 FieldBetaAngleDetector=.6 FieldBooleanDetector=.9 FieldCylindricalShadowEclipseDetector=.8 FieldDateDetector=.8 FieldDetectorModifier=.9 FieldEclipseDetector=.7 FieldElevationDetector=.75 FieldElevationExtremumDetector=.8 FieldEnablingPredicate=.1 FieldEventDetectionSettings=.65 FieldEventDetector=.95 FieldEventEnablingPredicateFilter=.95 FieldEventShifter=.85 FieldEventSlopeFilter=.9 FieldEventState=.95 FieldEventsLogger=.9 FieldExtremumAngularSeparationDetector=.65 FieldExtremumApproachDetector=.7 FieldGroundAtNightDetector=.8 FieldLatitudeCrossingDetector=.65 FieldLatitudeExtremumDetector=.8 FieldLatitudeRangeCrossingDetector=.65 FieldLongitudeCrossingDetector=.75 FieldLongitudeExtremumDetector=.8 FieldLongitudeRangeCrossingDetector=.65 FieldNegateDetector=.85 FieldNodeDetector=.25 FieldParameterDrivenDateIntervalDetector=.6 FieldPlaneCrossingDetector=.65 FieldRelativeDistanceDetector=.9 FieldSingleDateDetector=.6 FieldTimeIntervalDetector=.8
+  EventsLogger=.9 ExtremumAngularSeparationDetector=.6 AbstractDetector=.9 AbstractGeographicalDetector AbstractTopocentricDetector=.8 AlignmentDetector=.75 AltitudeDetector=.9 AngularSeparationDetector=.8
+  AngularSeparationFromSatelliteDetector=.8 ApsideDetector=.4 BetaAngleDetector=.65 BooleanDetector=.9 CylindricalShadowEclipseDetector=.9 DateDetector=.9 DetectorModifier=.9 EclipseDetector=.8
+  ElevationDetector=.9 ElevationExtremumDetector EnablingPredicate=.1 EventDetectionSettings=.75 EventEnablingPredicateFilter=.95 EventShifter=.95 EventSlopeFilter=.9 ExtremumApproachDetector=.9
+  FilterType=.9 GroundAtNightDetector=.9 GroundFieldOfViewDetector=.8 InterSatDirectViewDetector=.8 LatitudeCrossingDetector=.9 LatitudeExtremumDetector=.8 LatitudeRangeCrossingDetector=.85
+  LongitudeCrossingDetector=.95 LongitudeExtremumDetector=.8 LongitudeRangeCrossingDetector=.8 NegateDetector NodeDetector=.95 PlaneCrossingDetector=.75 PositionAngleDetector=.9
+  RelativeDistanceDetector=.9 SingleDateDetector=.75 TimeIntervalDetector=.9 Transformer VisibilityTrigger FieldOfViewDetector=.75 MagneticFieldDetector=.75 GeographicZoneDetector=.8 FootprintOverlapDetector=.95 ParameterDrivenDateIntervalDetector
+propagation/events/functions: AbstractElevationCrossingFunction AbstractGeodeticEventFunction AbstractGeodeticExtremumEventFunction AbstractTopocentricEventFunction AltitudeEventFunction
+  ApsideEventFunction BooleanEventFunction ElevationExtremumEventFunction ElevationValueCrossingFunction EventFunctionModifier=.85 GroundAtNightEventFunction LatitudeExtremumEventFunction
+  LatitudeValueCrossingFunction LongitudeExtremumEventFunction LongitudeValueCrossingFunction=.85 MaskedElevationEventFunction NegateEventFunction NodeEventFunction
+  PenumbraEventFunction PlaneCrossingFunction=.75 ShiftedEventFunction=.9 SingleDateEventFunction=.75 TimeIntervalEventFunction UmbraEventFunction
+propagation/events/intervals: FieldAdaptableInterval FieldPeriodBasedAdaptableInterval PeriodBasedAdaptableInterval AdaptableInterval=.8 ApsideDetectionAdaptableIntervalFactory DateDetectionAdaptableIntervalFactory=.9 ElevationDetectionAdaptableIntervalFactory
+propagation/sampling:  FieldOrekitStepHandler FieldOrekitStepNormalizer=.9 FieldPropagationStepRecorder=.8 FieldStepHandlerMultiplexer=.9
+propagation/events/handlers: FieldEventHandler=.65 FieldContinueOnEvent=.65 FieldStopOnEvent=.65 FieldStopOnIncreasing=.65 FieldStopOnDecreasing=.65 EventMultipleHandler=.45 RecordAndContinue=.75 ContinueOnEvent StopOnDecreasing StopOnEvent StopOnIncreasing
 geometry/fov: AbstractFieldOfView=.5 CircularFieldOfView=.9 PolygonalFieldOfView SmoothFieldOfView=.9 EllipticalFieldOfView=.9 DoubleDihedraFieldOfView
-forces: ForceModel=.3 BoxAndSolarArraySpacecraft=.5 Panel=.8 FixedPanel=.6 PointingPanel=.5 SlewingPanel=.5
-forces/gravity: HolmesFeatherstoneAttractionModel=.6 ThirdBodyAttraction=.5 ThirdBodyAttractionEpoch=.8 AbstractBodyAttraction=.7 NewtonianAttraction=.4 Relativity=.5 LenseThirringRelativity=.5 DeSitterRelativity=.5 J2OnlyPerturbation=.4 SolidTides SolidTidesField
-  OceanTides OceanTidesField SingleBodyAbsoluteAttraction=.7 SingleBodyRelativeAttraction=.7
-forces/gravity/potential: ICGEMFormatReader SHMFormatReader Normalizer Unnormalizer GRGSFormatReader EGMFormatReader SHAFormatReader FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader OceanTidesWave OceanTidesReader LazyLoadedGravityFields PotentialCoefficientsReader=.8
-  OceanLoadDeformationCoefficients PiecewisePart PiecewiseSphericalHarmonics TimeDependentHarmonic SecularTrendSphericalHarmonics ConstantSphericalHarmonics
-forces/drag: DragForce=.6 IsotropicDrag=.7 IsotropicDragBuilder AbstractDragForceModel=.5 TimeSpanDragForce=.6
-forces/radiation: SolarRadiationPressure=.4 IsotropicRadiationSingleCoefficient=.4 AbstractRadiationForceModel=.5 ConicallyShadowedLightFluxModel=.5 CylindricallyShadowedLightFluxModel=.5 AbstractSolarLightFluxModel=.5
-  AbstractLightFluxModel=.5 RadiationPressureModel=.5 KnockeRediffusedForceModel=.5 ECOM2=.6 IsotropicRadiationClassicalConvention=.4 IsotropicRadiationCNES95Convention=.4
-forces/inertia: InertialForces=.7
+forces: ForceModel BoxAndSolarArraySpacecraft=.95 Panel FixedPanel PointingPanel=.95 SlewingPanel
+forces/gravity: HolmesFeatherstoneAttractionModel=.95 ThirdBodyAttraction ThirdBodyAttractionEpoch AbstractBodyAttraction=.9 NewtonianAttraction Relativity LenseThirringRelativity DeSitterRelativity=.8 J2OnlyPerturbation=.75 SolidTides=.7 SolidTidesField=.95
+  OceanTides=.6 OceanTidesField=.9 SingleBodyAbsoluteAttraction SingleBodyRelativeAttraction
+forces/gravity/potential: ICGEMFormatReader SHMFormatReader Normalizer=.55 Unnormalizer=.8 GRGSFormatReader EGMFormatReader SHAFormatReader=.9 FESCnmSnmReader FESCHatEpsilonReader AstronomicalAmplitudeReader=.9 OceanTidesWave OceanTidesReader LazyLoadedGravityFields=.9 PotentialCoefficientsReader=.85
+  OceanLoadDeformationCoefficients=.8 PiecewisePart PiecewiseSphericalHarmonics=.8 TimeDependentHarmonic SecularTrendSphericalHarmonics=.9 ConstantSphericalHarmonics=.9
+forces/drag: DragForce IsotropicDrag=.9 IsotropicDragBuilder AbstractDragForceModel=.95 TimeSpanDragForce=.95
+forces/radiation: SolarRadiationPressure=.95 IsotropicRadiationSingleCoefficient AbstractRadiationForceModel=.75 ConicallyShadowedLightFluxModel=.95 CylindricallyShadowedLightFluxModel=.9 AbstractSolarLightFluxModel
+  AbstractLightFluxModel=.75 RadiationPressureModel=.9 KnockeRediffusedForceModel=.95 ECOM2 IsotropicRadiationClassicalConvention IsotropicRadiationCNES95Convention
+forces/inertia: InertialForces=.9
 models/earth: LazyLoadedGeoMagneticFields Geoid=.9 GeoMagneticElements GeoMagneticField GeoMagneticFieldFactory=.3 GeoMagneticModelParser EarthStandardAtmosphereRefraction ITURP834AtmosphericRefraction ReferenceEllipsoid=.6
 models/earth/troposphere/iturp834: AbstractGrid ConstantGrid FieldGridCell GridCell Gravity ITURP834MappingFunction ITURP834PathDelay ITURP834WeatherParametersProvider SeasonalGrid
 models/earth/troposphere: AskneNordiusModel FixedTroposphericDelay AbstractChaoMappingFunction AbstractVienna AzimuthalGradientCoefficients CanonicalSaastamoinenModel ChaoMappingFunction GlobalMappingFunctionModel FieldTroposphericDelay FieldAzimuthalGradientCoefficients FieldViennaACoefficients
@@ -175,9 +175,9 @@ files/spice/binary/daf/generic: DAF DAFArray DAFArraySummary DAFConstants DAFFil
 files/sinex/orbex: Data Description EphemerisDataPredicate FileDescriptionPredicate OrbexHeaderParser Orbex OrbexParseInfo OrbexParser SatIdAndDescriptionPredicate
 files/stk: STKEphemerisFile=.8 STKEphemerisFileParser
 files/general: EphemerisSegmentPropagator=.8
-propagation/analytical/intelsat: IntelsatElevenElements=.9 IntelsatElevenElementsPropagator=.9 FieldIntelsatElevenElements=.9 FieldIntelsatElevenElementsPropagator=.6
-propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.8 EcksteinHechlerOrbitalState=.8 SGP4OrbitalState=.8 DSST6X0OrbitalState=.8
-propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.8 OsculatingToDSST6X0Converter=.9
+propagation/analytical/intelsat: IntelsatElevenElements IntelsatElevenElementsPropagator=.9 FieldIntelsatElevenElements FieldIntelsatElevenElementsPropagator=.9
+propagation/conversion/averaging: BrouwerLyddaneOrbitalState=.9 EcksteinHechlerOrbitalState=.9 SGP4OrbitalState=.9 DSST6X0OrbitalState=.95
+propagation/conversion/averaging/converters: OsculatingToBrouwerLyddaneConverter=.9 OsculatingToEcksteinHechlerConverter=.9 OsculatingToSGP4Converter=.7 OsculatingToDSST6X0Converter=.85
 propagation/analytical/gnss: GNSSPropagatorBuilder=.9 GLONASSAnalyticalPropagator=.9 GNSSPropagator=.9 ClockCorrectionsProvider SBASPropagator=.9 GnssHarvester GnssGradientConverter FieldGnssPropagator=.8
 propagation/analytical/gnss/data: AbstractEphemerisMessage=.6 AbstractNavigationMessage=.6 BeidouAlmanac=.5 BeidouCivilianNavigationMessage=.5 BeidouCivilianType
   BeidouLegacyNavigationMessage=.5 BeidouSatelliteType CivilianNavigationMessage=.5 GalileoNavigationMessage=.5 GLONASSAlmanac=.9 GLONASSEphemeris=.6 GLONASSFdmaNavigationMessage=.5
@@ -196,7 +196,7 @@ files/rinex/navigation/writers/ephemeris: AbstractEphemerisMessageWriter Abstrac
   LegacyNavigationMessageWriter NavICL1NVNavigationMessageWriter NavICLegacyNavigationMessageWriter QZSSCivilianNavigationMessageWriter QZSSLegacyNavigationMessageWriter SBASNavigationMessageWriter
 files/rinex/navigation/writers/ionosphere: BDGIMMessageWriter GlonassCDMSMessageWriter KlobucharMessageWriter NavICKlobucharMessageWriter NavICNeQuickNMessageWriter NequickGMessageWriter
 files/rinex/section: CommonLabel Label RinexBaseHeader=.8 RinexClockObsBaseHeader=.8 RinexComment
-utils/formatting: FastDecimalFormatter=.9 FastDoubleFormatter=.9 FastLongFormatter=.9 FastScientificFormatter=.9
+utils/formatting: FastDecimalFormatter=.9 FastDoubleFormatter=.85 FastLongFormatter=.85 FastScientificFormatter
 files/rinex/navigation/parsers/ephemeris: GlonassCdmaParser AbstractEphemerisParser AbstractNavigationParser BeidouCnv123Parser BeidouD1D2Parser CivilianLevel1NavigationParser
   CivilianLevel2NavigationParser GalileoParser GlonassFdmaParser GPSCnavParser GPSLnavParser LegacyNavigationParser NavICL1NvParser NavICLnavParser QzssCnavParser QzssLnavParser SbasParser
 gnss: IGSUtils=.4 YUMAParser=.9 SEMParser=.9 PredefinedObservationType DOPComputer=.9 DOP=.7
@@ -230,15 +230,15 @@ gnss/metric/messages/ssr: SsrHeader SsrData
 gnss/metric/messages/ssr/igm: SsrIgm01Data SsrIgm02Data SsrIgm03Data SsrIgm04Data SsrIgm05Data SsrIgm06Data SsrIgm07Data SsrIgm01Header SsrIgm03Header SsrIgm06Header SsrIgmData SsrIgmHeader SsrIgmMessage=.5
 gnss/metric/messages/ssr/subtype: SsrIm201Data SsrIm201Header
 gnss/rflink/gps: SubFrame SubFrame1 SubFrame2 SubFrame3 SubFrame45 SubFrame4A SubFrame4A0 SubFrame4A1 SubFrame4B SubFrame4C SubFrame4D SubFrame4E SubFrame5B SubFrameAlmanac SubFrameDummyAlmanac
-orbits: FieldOrbit=.9 FieldCartesianOrbit=.9 FieldKeplerianOrbit=.9 FieldCircularOrbit=.9 FieldEquinoctialOrbit=.9 FieldKeplerianAnomalyUtility FieldCircularLatitudeArgumentUtility FieldEquinoctialLongitudeArgumentUtility
-  FieldKeplerianParameters FieldCircularParameters FieldEquinoctialParameters FieldKeplerianParametersConverter FieldEquinoctialParametersConverter FieldOrbitHermiteInterpolator=.9 AbstractFieldOrbitInterpolator=.7 OrbitParamsType=.7
-utils: FieldPVCoordinates=.9 TimeStampedFieldPVCoordinates=.8 FieldAngularCoordinates=.8 TimeStampedFieldAngularCoordinates=.7 FieldTrackingCoordinates FieldAbsolutePVCoordinates=.9 TimeStampedFieldPVCoordinatesHermiteInterpolator
-  TimeStampedFieldAngularCoordinatesHermiteInterpolator FieldAbsolutePVCoordinatesHermiteInterpolator=.8 FieldTimeSpanMap=.6 FieldSortedListTrimmer ImmutableFieldTimeStampedCache=.5
+orbits: FieldOrbit=.95 FieldCartesianOrbit=.9 FieldKeplerianOrbit=.95 FieldCircularOrbit=.95 FieldEquinoctialOrbit=.95 FieldKeplerianAnomalyUtility FieldCircularLatitudeArgumentUtility=.95 FieldEquinoctialLongitudeArgumentUtility=.95
+  FieldKeplerianParameters=.8 FieldCircularParameters=.3 FieldEquinoctialParameters=.5 FieldKeplerianParametersConverter FieldEquinoctialParametersConverter FieldOrbitHermiteInterpolator=.9 AbstractFieldOrbitInterpolator OrbitParamsType=.95
+utils: FieldPVCoordinates=.65 TimeStampedFieldPVCoordinates=.4 FieldAngularCoordinates=.85 TimeStampedFieldAngularCoordinates=.85 FieldTrackingCoordinates FieldAbsolutePVCoordinates=.85 TimeStampedFieldPVCoordinatesHermiteInterpolator=.8
+  TimeStampedFieldAngularCoordinatesHermiteInterpolator=.9 FieldAbsolutePVCoordinatesHermiteInterpolator=.75 FieldTimeSpanMap=.85 FieldSortedListTrimmer=.9
 time: GNSSDate=.7 GLONASSDate=.7 GLONASSScale SatelliteClockScale=.9 ClockTimeScale FieldAbsoluteDate=.8 FieldGNSSDate FieldTimeStamped FieldTimeShiftable FieldTimeInterpolator AbstractFieldTimeInterpolator FieldTimeStampedPair TimeStampedField TimeStampedFieldHermiteInterpolator FieldChronologicalComparator
-propagation/relative: AbstractRelativeProvider RelativeProvider=.7 FieldAbstractRelativeProvider FieldRelativeProvider=.7
-propagation/relative/clohessywiltshire: ClohessyWiltshireEquations ClohessyWiltshireMatrices ClohessyWiltshireProvider ClohessyWiltshireRendezVous FieldClohessyWiltshireEquations FieldClohessyWiltshireMatrices FieldClohessyWiltshireProvider FieldClohessyWiltshireRendezVous
-propagation/relative/yamanakaankersen: YamanakaAnkersenEquations YamanakaAnkersenMatrices YamanakaAnkersenProvider YamanakaAnkersenRendezVous FieldYamanakaAnkersenEquations FieldYamanakaAnkersenMatrices FieldYamanakaAnkersenProvider FieldYamanakaAnkersenRendezVous
-propagation/relative/maneuver: AbstractRelativeManeuver=.9 ClohessyWiltshireManeuver YamanakaAnkersenManeuver FieldAbstractRelativeManeuver=.6 FieldClohessyWiltshireManeuver FieldYamanakaAnkersenManeuver FieldRelativeManeuver=.5
+propagation/relative: AbstractRelativeProvider RelativeProvider=.9 FieldAbstractRelativeProvider FieldRelativeProvider=.9
+propagation/relative/clohessywiltshire: ClohessyWiltshireEquations ClohessyWiltshireMatrices ClohessyWiltshireProvider=.8 ClohessyWiltshireRendezVous FieldClohessyWiltshireEquations FieldClohessyWiltshireMatrices FieldClohessyWiltshireProvider FieldClohessyWiltshireRendezVous
+propagation/relative/yamanakaankersen: YamanakaAnkersenEquations YamanakaAnkersenMatrices=.95 YamanakaAnkersenProvider YamanakaAnkersenRendezVous FieldYamanakaAnkersenEquations FieldYamanakaAnkersenMatrices=.95 FieldYamanakaAnkersenProvider FieldYamanakaAnkersenRendezVous=.95
+propagation/relative/maneuver: AbstractRelativeManeuver=.8 ClohessyWiltshireManeuver YamanakaAnkersenManeuver FieldAbstractRelativeManeuver=.85 FieldClohessyWiltshireManeuver FieldYamanakaAnkersenManeuver FieldRelativeManeuver
 control/relative: RelativeManeuverComputer=.8 FieldRelativeManeuverComputer=.9
 control/relative/forced: AbstractForcedMotion CircularMotion CustomMotion ForcedMotion LinearMotion TearDropMotion FieldAbstractForcedMotion FieldCircularMotion FieldCustomMotion FieldForcedMotion FieldLinearMotion FieldTearDropMotion
 control/relative/natural: AbstractNaturalCircumnavigation CWNaturalCircumnavigation CoEllipticNaturalCircumnavigation NaturalCircumnavigation FieldAbstractNaturalCircumnavigation FieldCWNaturalCircumnavigation FieldCoEllipticNaturalCircumnavigation FieldNaturalCircumnavigation
@@ -251,6 +251,38 @@ control/indirect/shooting: AbstractIndirectShooting AbstractFixedInitialCartesia
 control/indirect/shooting/boundary: CartesianBoundaryConditionChecker NormBasedCartesianConditionChecker FixedTimeBoundaryOrbits FixedTimeCartesianBoundaryStates
 control/indirect/shooting/propagation: ShootingPropagationSettings=.8 ShootingIntegrationSettings ShootingIntegrationSettingsFactory AdjointDynamicsProvider CartesianAdjointDynamicsProvider CartesianAdjointDynamicsProviderFactory
 time/clocks: ClockModel=.4 ClockOffset ConstantClockModel PerfectClockModel PolynomialClockModel SampledClockModel=.9 AggregatedClockModel=.9 AbstractCombinedClocksPair=.9 ClocksSum ClocksDifference ClockOffsetHermiteInterpolator FieldClockModel FieldClockOffset ConstantFieldClockModel PerfectFieldClockModel PolynomialFieldClockModel SampledFieldClockModel AggregatedFieldClockModel AbstractCombinedFieldClocksPair FieldClocksSum FieldClocksDifference FieldClockOffsetHermiteInterpolator
+attitudes: Attitude=.9 AttitudeProvider FieldInertia=.6 BoundedAttitudeProvider=.85 GroundPointingAttitudeModifier FieldAttitudeInterpolator=.85 FieldInertiaAxis FieldAttitude=.9 TargetProvider=.3
+propagation: MatricesHarvester FieldPropagator=.45 FieldOrbitBlender OrbitBlender Propagator PropagationType AbstractGradientConverter
+forces: ForceModelModifier=.15
+orbits: PositionAngleType KeplerianExtendedPositionProvider AbstractOrbitInterpolator=.95 EquinoctialParametersConverter CircularParameters KeplerianParameters EquinoctialParameters KeplerianParametersConverter=.95
+utils: ExtendedPositionProvider AccurateFormatter DerivativeStateUtils GeodeticExtendedPositionProvider=.4 TaylorExtendedPositionProvider FieldPVCoordinatesProvider LegendrePolynomials AngularDerivativesFilter=.9
+  TimeStampedPVCoordinates=.4 AbstractExtendedPositionProvider FieldTimeStampedCache ShiftablePVCoordinatesHolder ConstantPositionProvider=.95 ElevationMask=.85 ExtendedStateScalarFunction=.5 PVCoordinatesProvider
+  TimeStampedAngularCoordinates=.9 Differentiation ExpungePolicy TimeStampedCache ExtendedPositionProviderAdapter ShiftableFieldPVCoordinatesHolder Formatter=.2 FieldLegendrePolynomials CartesianDerivativesFilter=.9
+utils/drivers: FieldParameterDriversSequence FieldParameterDriversSequenceBuilder FieldParameterDriver=.85 BaseParameterObserver FieldParameterDriversList=.95 ParameterObserver
+forces/drag: DragSensitive
+forces/radiation: LightFluxModel
+forces/maneuvers/trigger: ManeuverTriggers=.1 FieldManeuverTriggerDetector
+forces/maneuvers/propulsion: PropulsionModel=.8
+forces/gravity/potential: WrappingNormalizedProvider=.85 Flattener TideSystem WrappingUnnormalizedProvider=.85 TemporaryCoefficientsContainer
+propagation/numerical: FieldNumericalPropagator=.95
+propagation/conversion: FieldAbstractIntegratorBuilder
+propagation/integration: FieldIntegratedEphemeris=.9 FieldAbstractIntegratedPropagator=.85 AdditionalDerivativesProvider StateMapper FieldCombinedDerivatives FieldStateMapper=.95
+propagation/events: EventDetectorsProvider FunctionalDetector=.85 EventDetector=.75
+propagation/sampling: OrekitFixedStepHandler OrekitStepHandler
+propagation/relative/maneuver: RelativeManeuver
+propagation/events/handlers: ResetDerivativesOnEvent RecallLastOccurrence=.9 AbstractCounter=.55 CountAndContinue=.75 FieldResetDerivativesOnEvent EventHandler=.65 CountingHandler=.6
+propagation/events/functions: EventFunction ExtremumAngularSeparationFunction
+propagation/conversion/averaging: AbstractHarmonicsBasedOrbitalState AbstractAveragedOrbitalState
+propagation/conversion/osc2mean: MeanTheory
+propagation/conversion/averaging/elements: AveragedCircularWithMeanAngle AveragedKeplerianWithMeanAngle AveragedEquinoctialWithMeanAngle
+propagation/conversion/averaging/converters: FixedPointOsculatingToAveragedConverter=.6
+propagation/semianalytical/dsst: FieldDSSTPropagator=.85
+propagation/semianalytical/dsst/utilities: FieldLnsCoefficients FieldCjSjCoefficient MaxGapInterpolationGrid FieldGammaMnsFunction FieldShortPeriodicsInterpolatedCoefficient=.65 FieldAuxiliaryElements=.9 FieldGHmsjPolynomials
+  FieldGHIJjsPolynomials
+propagation/semianalytical/dsst/forces: FieldDSSTZonalContext FieldDSSTThirdBodyDynamicContext=.95 FieldDSSTTesseralContext DSSTForceModel FieldForceModelContext FieldDSSTGravityContext FieldDSSTNewtonianAttractionContext
+  FieldDSSTJ2SquaredClosedFormContext J2SquaredModel FieldAbstractGaussianContributionContext
+propagation/semianalytical/dsst/utilities/hansen: FieldHansenTesseralLinear FieldHansenZonalLinear FieldHansenThirdBodyLinear=.95 PolynomialFunctionMatrix
+propagation/analytical/tle: TleExtendedPositionProvider=.7
 """
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path.home() / "Documents/orekit") / "src/main/java/org/orekit"

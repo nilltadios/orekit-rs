@@ -6387,9 +6387,9 @@ CASES="200 alone dates joined sequences"
 m=src/parameters/mod.rs
 try Parameters $m "scale.abs() <= f64::MIN_POSITIVE" "scale.abs() < f64::MIN_POSITIVE"
 try Parameters $m "scale.abs() <= " "scale <= "
-try Parameters $m "max(min(value, self.limits[1]), self.limits[0])" "min(max(value, self.limits[0]), self.limits[1])"
+try Parameters $m "max(min(value, most), least)" "min(max(value, least), most)"
 try Parameters $m "(self.value - self.reference) / self.scale" "self.value / self.scale - self.reference / self.scale"
-try Parameters $m "if side.excludes(self) { self.set(limit); }" ""
+try Parameters $m "if side.excludes(self) { self.set(limit.into()); }" ""
 try Parameters $m "limit > driver.limits[1]" "limit >= driver.limits[1]"
 try Parameters $m "limit < driver.limits[0]" "limit <= driver.limits[0]"
 try Parameters $m "self.base.shifted(self.driver.value)" "self.base.shifted(self.driver.value as f32 as f64)"
@@ -6402,12 +6402,12 @@ try Parameters $m "g.members.iter().chain([&g.common])" "g.members.iter().skip(1
 try Parameters $m "g.members.iter().chain([&g.common])" "g.members.iter().take(1).chain([&g.common])"
 try Parameters $m "side.check(&self.all[id].driver, limit)?;" ""
 try Parameters $m "if id != common && side.excludes(&self.all[common].driver) {" "if false {"
-try Parameters $m "if side.excludes(&self.all[id].driver) { self.set(id, limit); }" "if side.excludes(&self.all[id].driver) { self.all[id].driver.set(limit); }"
+try Parameters $m "if side.excludes(&self.all[id].driver) { self.set(id, limit.into()); }" "if side.excludes(&self.all[id].driver) { self.all[id].driver.set(limit.into()); }"
 try Parameters $m "driver.set(driver.value);" ""
 try Parameters $m "check_scale(driver.scale)?;" ""
 try Parameters $m "self.set(common, value);" ""
 try Parameters $m "self.set_reference_date(common, reference_date);" ""
-try Parameters $m "self.set_reference_date(common, self.all[other].driver.reference_date);" ""
+try Parameters $m "self.set_reference_date(common, self.all[other].driver.reference_date.clone());" ""
 try Parameters $m "self.select(b, true);" ""
 try Parameters $m "list.0.retain(|&id| self[id].selected == selected)" "list.0.retain(|&id| self[id].selected || !selected)"
 try Parameters $m "by_name(&self[a].name, &self[b].name)" "by_name(&self[a].name, &self[b].name).then(self[a].value.total_cmp(&self[b].value))"
@@ -9663,5 +9663,12 @@ CASES="40 moving"
 try FieldFrame src/tle/field.rs "Self::parse(&first, &second, utc).ok()" "Some(Self { mean_motion: T::from(tle.mean_motion), ..Self::parse(&first, &second, utc).ok()? })"
 try FieldFrame src/frames/tree/field.rs "tree.orbit_position_at(&tree.on_elements(tle, self.from, date)?, self.from, date, self.to)," "Ok(self.place(tree, date)?.position),"
 try FieldFrame src/propagation/field/tle.rs "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU))" "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU * (1.0 + 1.0e-15)))"
+unset CASES
+# parameters whose values have derivatives
+m=src/parameters/mod.rs
+CASES=40
+try FieldParameters $m "{ value } else { T::ZERO + most }" "{ value } else { T::from(most) }"
+try FieldParameters $m "if below.value() > least || below.value().is_nan() { below }" "if below.value() >= least || below.value().is_nan() { below }"
+try FieldParameters src/parameters/joined.rs "|to, from| to.reference_date.clone_from(&from.reference_date)" "|to, from| if to.reference_date.is_none() { to.reference_date.clone_from(&from.reference_date) }"
 unset CASES
 exit $missed

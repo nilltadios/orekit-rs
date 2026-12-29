@@ -1,10 +1,11 @@
 //! Parameters, their lists and their sequences: a list of things to do with them, and what they are afterwards.
 use super::events::Reader;
+use super::fields::{for_kind, Results, Row};
 use super::Context;
 use crate::ellipsoid::Ellipsoid;
 use crate::measurements::ZenithSpan;
-use crate::parameters::{named, with_part, DateDriver, Driver, Drivers, Error, List, Sequence, SequenceBuilder};
-use crate::time::{Epoch, Scale};
+use crate::parameters::{named, with_part, DateDriver, Dates, Driver, Drivers, Error, List, Sequence, SequenceBuilder};
+use crate::time::{Epoch, FieldEpoch, Scale, TimeOffset};
 use crate::troposphere::{Delay, Factors, Whole, Zenith, ZenithDelay};
 use std::slice;
 
@@ -12,7 +13,35 @@ use std::slice;
 #[derive(Default)]
 pub(super) struct Out(pub Vec<i64>);
 
+/// How numbers and dates of a kind are in scripts and results: one with derivatives is its value followed by these.
+pub(super) trait Written: Dates<Number: Row> {
+    fn number(c: &mut Reader) -> Option<Self::Number> {
+        let mut parts = Vec::new();
+        for _ in 0..<Self::Number as Row>::SIZE { parts.push(c.double()?); }
+        Some(<Self::Number as Row>::read(&parts))
+    }
+    /// The date itself, and with derivatives a further shift (s).
+    fn date(c: &mut Reader) -> Option<Self>;
+    fn put(&self, out: &mut Out);
+}
+
+impl Written for Epoch {
+    fn date(c: &mut Reader) -> Option<Self> { c.date() }
+    fn put(&self, out: &mut Out) { out.date(*self); }
+}
+
+impl<T: Row> Written for FieldEpoch<T> {
+    fn date(c: &mut Reader) -> Option<Self> { let at = FieldEpoch::from(c.date()?); Some(at.shifted_by(Self::number(c)?)) }
+    /// As the time since a fixed date.
+    fn put(&self, out: &mut Out) { out.number(self.since(&Epoch(TimeOffset::new(0, 0)).shifted(7.6e8).into())); }
+}
+
 impl Out {
+    fn number<T: Row>(&mut self, x: T) {
+        let mut parts = vec![0.0; T::SIZE];
+        Results(&mut parts).put(x);
+        for x in parts { self.double(x); }
+    }
     pub fn int(&mut self, i: i64) { self.0.push(i); }
     pub fn double(&mut self, x: f64) { self.int(if x.is_nan() { f64::NAN } else { x }.to_bits() as i64); }
     pub fn date(&mut self, d: Epoch) { self.int(d.0.seconds); self.int(d.0.attos); }
@@ -20,14 +49,16 @@ impl Out {
         self.int(name.len() as i64);
         for part in name.as_bytes().chunks(8) { let mut eight = [0; 8]; eight[..part.len()].copy_from_slice(part); self.int(i64::from_le_bytes(eight)); }
     }
-    pub fn driver(&mut self, d: &Driver) {
+    pub fn driver<D: Written>(&mut self, d: &Driver<D>) {
         self.name(&d.name);
         let [least, most] = d.limits();
-        for x in [d.reference, d.scale, least, most, d.value(), d.normalized()] { self.double(x); }
+        self.number(d.reference);
+        for x in [d.scale, least, most] { self.double(x); }
+        for x in [d.value(), d.normalized()] { self.number(x); }
         self.int(d.selected.into());
         for date in d.validity { self.date(date); }
         self.int(d.reference_date.is_some().into());
-        if let Some(date) = d.reference_date { self.date(date); }
+        if let Some(date) = &d.reference_date { date.put(self); }
     }
     /// 0, or the number of an error, of which 5 has two dates and 7 has two.
     fn done<T>(&mut self, result: &Result<T, Error>) {
@@ -80,22 +111,22 @@ impl<'a> Script<'a> {
     fn name(&mut self) -> Option<&'a str> { self.names.get(usize::try_from(self.code.int()?).ok()?).copied() }
     fn place(&mut self) -> Option<usize> { usize::try_from(self.code.int()?).ok() }
     fn limits(&mut self) -> Option<[f64; 2]> { Some([self.code.double()?, self.code.double()?]) }
-    fn driver(&mut self) -> Option<Result<Driver, Error>> { Some(Driver::new(self.name()?, self.code.double()?, self.code.double()?, self.limits()?)) }
+    fn driver<D: Written>(&mut self) -> Option<Result<Driver<D>, Error>> { Some(Driver::made(self.name()?, D::number(&mut self.code)?, self.code.double()?, self.limits()?)) }
 
     /// Changes one parameter by itself.
-    fn alone(&mut self, out: &mut Out) -> Option<()> {
-        let made = self.driver()?;
+    fn alone<D: Written>(&mut self, out: &mut Out) -> Option<()> {
+        let made = self.driver::<D>()?;
         out.done(&made);
         let Ok(mut d) = made else { return Some(()) };
         out.driver(&d);
         while let Some(what) = self.code.int() {
             let done = match what {
-                0 => { d.set(self.code.double()?); Ok(()) }
-                1 => { d.set_normalized(self.code.double()?); Ok(()) }
+                0 => { d.set(D::number(&mut self.code)?); Ok(()) }
+                1 => { d.set_normalized(D::number(&mut self.code)?); Ok(()) }
                 2 => d.set_least(self.code.double()?),
                 3 => d.set_most(self.code.double()?),
                 4 => { d.scale = self.code.double()?; Ok(()) }
-                5 => { d.reference = self.code.double()?; Ok(()) }
+                5 => { d.reference = D::number(&mut self.code)?; Ok(()) }
                 _ => return None,
             };
             out.done(&done);
@@ -117,8 +148,8 @@ impl<'a> Script<'a> {
     }
 
     /// Changes parameters that are joined by lists. Those that were given come first, then those of the lists.
-    fn joined(&mut self, out: &mut Out) -> Option<()> {
-        let mut all = Drivers::new();
+    fn joined<D: Written>(&mut self, out: &mut Out) -> Option<()> {
+        let mut all = Drivers::<D>::default();
         let mut given = Vec::new();
         for _ in 0..self.code.int()? { let d = self.driver()?.ok()?; given.push(all.insert(d)); }
         let mut lists = vec![List::default(); self.place()?];
@@ -129,14 +160,14 @@ impl<'a> Script<'a> {
             let id = if list < 0 { *given.get(place)? } else { let list = lists.get(list as usize)?; all.of(list).nth(place)? };
             let mut found = None;
             let done = match what {
-                0 => { all.set(id, self.code.double()?); Ok(()) }
-                1 => { all.set_normalized(id, self.code.double()?); Ok(()) }
+                0 => { all.set(id, D::number(&mut self.code)?); Ok(()) }
+                1 => { all.set_normalized(id, D::number(&mut self.code)?); Ok(()) }
                 2 => all.set_least(id, self.code.double()?),
                 3 => all.set_most(id, self.code.double()?),
                 4 => { all.set_scale(id, self.code.double()?); Ok(()) }
-                5 => { all.set_reference(id, self.code.double()?); Ok(()) }
+                5 => { all.set_reference(id, D::number(&mut self.code)?); Ok(()) }
                 6 => { all.select(id, self.code.flag()?); Ok(()) }
-                7 => { let date = if self.code.flag()? { Some(self.code.date()?) } else { None }; all.set_reference_date(id, date); Ok(()) }
+                7 => { let date = if self.code.flag()? { Some(D::date(&mut self.code)?) } else { None }; all.set_reference_date(id, date); Ok(()) }
                 8 => { all.rename(id, self.name()?); Ok(()) }
                 9 => { all.set_validity(id, [self.code.date()?, self.code.date()?]); Ok(()) }
                 10 => { let to = self.place()?; all.add(lists.get_mut(to)?, id) }
@@ -161,20 +192,20 @@ impl<'a> Script<'a> {
         Some(())
     }
 
-    fn sequence(&mut self) -> Option<Result<Sequence, Error>> {
+    fn sequence<D: Written>(&mut self) -> Option<Result<Sequence<D>, Error>> {
         let (name, scale, limits) = (self.name()?, self.code.double()?, self.limits()?);
-        let default = if self.code.flag()? { Some(self.code.double()?) } else { None };
-        let mut builder = SequenceBuilder::new(name, scale, limits, default);
+        let default = if self.code.flag()? { Some(D::number(&mut self.code)?) } else { None };
+        let mut builder = SequenceBuilder::<D>::made(name, scale, limits, default);
         for _ in 0..self.code.int()? {
-            let value = if self.code.flag()? { Some(self.code.double()?) } else { None };
+            let value = if self.code.flag()? { Some(D::number(&mut self.code)?) } else { None };
             builder = builder.add(value, self.code.date()?, self.code.date()?);
         }
         Some(builder.build())
     }
 
     /// Makes a sequence, asks for its parameters at some dates, and by some names and parts of names.
-    fn along_time(&mut self, out: &mut Out) -> Option<()> {
-        let made = self.sequence()?;
+    fn along_time<D: Written>(&mut self, out: &mut Out) -> Option<()> {
+        let made = self.sequence::<D>()?;
         out.done(&made);
         let Ok(s) = made else { return Some(()) };
         out.int(s.drivers.len() as i64);
@@ -194,23 +225,27 @@ impl<'a> Script<'a> {
     }
 }
 
-/// Runs a script of `n` numbers: 0 for one parameter, 1 for a date, 2 for joined parameters or 3 for a sequence, followed by what to do. `names` has the names that it speaks of, with zeros between them. Writes as many
+/// Runs a script of `n` numbers for parameters without derivatives (`kind` -1) or with numbers of a kind: 0 for one parameter, 1 for a date, 2 for joined parameters or 3 for a sequence, followed by what to do. `names` has the names that it speaks of, with zeros between them. Writes as many
 /// results to `out` as there is `room` and returns how many there are, or -1 for a script that makes no sense.
 /// # Safety
 /// `code` must point to `n` numbers, `names` to `len` bytes, and `out` to `room` numbers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn orekit_rs_parameters(code: *const i64, n: usize, names: *const u8, len: usize, out: *mut i64, room: usize) -> i64 {
+pub unsafe extern "C" fn orekit_rs_parameters(kind: i32, code: *const i64, n: usize, names: *const u8, len: usize, out: *mut i64, room: usize) -> i64 {
     let (code, names) = unsafe { (slice::from_raw_parts(code, n), slice::from_raw_parts(names, len)) };
     let Ok(names) = std::str::from_utf8(names) else { return -1 };
     let mut script = Script { code: Reader::new(code, Ellipsoid { radius: f64::NAN, flattening: f64::NAN }), names: names.split('\0').collect() };
     let mut results = Out::default();
-    let done = match script.code.int() {
-        Some(0) => script.alone(&mut results),
-        Some(1) => script.date(&mut results),
-        Some(2) => script.joined(&mut results),
-        Some(3) => script.along_time(&mut results),
-        _ => None,
-    };
+    fn run<D: Written>(script: &mut Script, out: &mut Out) -> Option<()> {
+        match script.code.int() {
+            Some(0) => script.alone::<D>(out),
+            Some(1) => script.date(out),
+            Some(2) => script.joined::<D>(out),
+            Some(3) => script.along_time::<D>(out),
+            _ => None,
+        }
+    }
+    fn with_derivatives<T: Row>(script: &mut Script, out: &mut Out) -> Option<()> { run::<FieldEpoch<T>>(script, out) }
+    let done = if kind < 0 { run::<Epoch>(&mut script, &mut results) } else { for_kind!(kind, with_derivatives(&mut script, &mut results)) };
     if done.is_none() { return -1; }
     unsafe { results.give(out, room) }
 }

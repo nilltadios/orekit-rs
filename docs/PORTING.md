@@ -242,7 +242,7 @@ in a `TimeSpanMap`. All drivers have an unlimited validity but those of a sequen
 
 In the port, `src/parameters` has them as plain values, without observers:
 
-- `Driver` is `ParameterDriver`. `set`, `set_least` and `set_most` clamp and refuse as there; what has no rule there is a public field. `DateDriver` is a date and a `Driver`.
+- `Driver` is `ParameterDriver`. `set`, `set_least` and `set_most` clamp and refuse as there; what has no rule there is a public field. `DateDriver` is a date and a `Driver`. With `FieldEpoch` in place of `Epoch` a driver, a list or a sequence has values with derivatives, as `FieldParameterDriver` and its relatives, which nothing in Orekit itself takes: `Driver::made`, `Drivers::default` and `SequenceBuilder::made` start these. A value at a limit loses its derivatives there.
 - `Drivers` owns parameters that may share names, and gives them numbers. `List` is `ParameterDriversList`: adding to it joins parameters of one name, and whatever changes one of them through `Drivers` changes all, in the order in
   which Orekit's observers do it. `sort` compares names as Java does. A refused change changes nothing (F376 in `docs/UPSTREAM-FINDINGS.md`).
 - `SequenceBuilder` and `Sequence` are `ParameterDriversSequenceBuilder` and `ParameterDriversSequence`. They stand on `Timeline` (`src/time/timeline.rs`), which is `TimeSpanMap`.
@@ -789,6 +789,130 @@ Propagators from builders have the same matrices as others (`PropagatorBuilderPa
 - a law of a constant rate 34 years after its reference, which Orekit refuses (F461) and only methods that run away from their end (F459) get to;
 - a table or an integrated ephemeris that another propagator left behind, once its law has ended: Orekit's still asks the law from before;
 - propagations that take too many steps, slopes or events, most of them F459: Orekit keeps the terms of all steps of mean elements until there is no memory left.
+
+## Java code without results
+
+The shares in `tools/coverage.py` for the packages `propagation` (without `propagation/analytical/gnss`), `orbits`, `attitudes`, `forces`, `signal` and `utils` are measured: how many lines of a class the comparisons run in Orekit, seen by JaCoCo,
+rounded down to a multiple of 5%, and nothing for classes that only the comparisons themselves use. The rest of these packages, with its lines, is here. Together that is all of them; `tools/coverage.py` adds it up.
+
+`TruncatedCcsdsFormatter`, a way to write numbers that no code of Orekit uses, is the only class of these with results that the port does not have.
+
+What is left of a class whose results are compared: constructors that fill in usual values or take the same things in another form, methods that only give back what the class was made from, copies with one setting changed, messages and checks for the user's mistakes, `equals`, `hashCode` and `toString`, forms for `DerivativeStructure`, and branches that no comparison reaches (6,410 lines):
+
+- `attitudes`: AbstractSwitchingAttitudeProvider 10, AggregateBoundedAttitudeProvider 17, AlignedAndConstrained 6, Attitude 5, AttitudeInterpolator 5, AttitudeProviderModifier 6, AttitudesSequence 21, AttitudesSwitcher 7, BoundedAttitudeProvider 5, FieldAttitude 7, FieldAttitudeInterpolator 5, FieldInertia 14, FixedRate 5, FrameAlignedProvider 6, GroundPointing 12, Inertia 14, TabulatedLofOffset 7, TabulatedProvider 2, TargetPointing 8, TargetProvider 20, TorqueFree 19
+- `attitudes/transitions/models`: AbstractFixedDurationTransitionModel 5, TanyginTransitionModel 4
+- `forces`: BoxAndSolarArraySpacecraft 10, ForceModelModifier 34, PointingPanel 2
+- `forces/drag`: AbstractDragForceModel 7, IsotropicDrag 4, TimeSpanDragForce 7
+- `forces/empirical`: TimeSpanParametricAcceleration 5
+- `forces/gravity`: AbstractBodyAttraction 4, DeSitterRelativity 11, HolmesFeatherstoneAttractionModel 32, J2OnlyPerturbation 29, OceanTides 19, OceanTidesField 10, SolidTides 22, SolidTidesField 10
+- `forces/gravity/potential`: AstronomicalAmplitudeReader 7, ConstantSphericalHarmonics 7, LazyLoadedGravityFields 14, Normalizer 23, OceanLoadDeformationCoefficients 15, PiecewiseSphericalHarmonics 16, PotentialCoefficientsReader 36, SHAFormatReader 6, SecularTrendSphericalHarmonics 6, Unnormalizer 10, WrappingNormalizedProvider 7, WrappingUnnormalizedProvider 7
+- `forces/inertia`: InertialForces 4
+- `forces/maneuvers`: ConstantThrustManeuver 60, FieldImpulseManeuver 42, FieldImpulseProvider 26, ImpulseManeuver 6, Maneuver 15, SmallManeuverAnalyticalModel 15
+- `forces/maneuvers/jacobians`: TriggerDate 6
+- `forces/maneuvers/propulsion`: AbstractConstantThrustPropulsionModel 37, BasicConstantThrustPropulsionModel 19, ProfileThrustPropulsionModel 33, PropulsionModel 5, ScaledConstantThrustPropulsionModel 22, SphericalConstantThrustPropulsionModel 22, ThrustPropulsionModel 17
+- `forces/maneuvers/trigger`: AbstractManeuverTriggers 42, DateBasedManeuverTriggers 15, ManeuverTriggers 22, StartStopEventsTrigger 15, TimeIntervalsManeuverTrigger 3
+- `forces/radiation`: AbstractLightFluxModel 13, AbstractRadiationForceModel 25, ConicallyShadowedLightFluxModel 11, CylindricallyShadowedLightFluxModel 7, KnockeRediffusedForceModel 13, RadiationPressureModel 5, SolarRadiationPressure 11
+- `orbits`: AbstractOrbitInterpolator 2, AbstractOrbitalStateFactory 5, CartesianOrbit 15, CircularLatitudeArgumentUtility 4, CircularOrbit 39, EquinoctialLongitudeArgumentUtility 4, EquinoctialOrbit 29, FieldCartesianOrbit 34, FieldCircularLatitudeArgumentUtility 5, FieldCircularOrbit 43, FieldCircularParameters 13, FieldEquinoctialLongitudeArgumentUtility 5, FieldEquinoctialOrbit 32, FieldEquinoctialParameters 9, FieldKeplerianOrbit 44, FieldKeplerianParameters 3, FieldOrbit 18, FieldOrbitHermiteInterpolator 24, KeplerianOrbit 41, KeplerianParametersConverter 5, Orbit 36, OrbitHermiteInterpolator 24, OrbitParamsType 36, WalkerConstellation 12, WalkerConstellationSlot 2
+- `orbits/cr3bp`: CR3BPDifferentialCorrection 19, HaloOrbit 10, LyapunovOrbit 12, RichardsonExpansion 8
+- `propagation`: AbstractPropagator 8, AbstractStateModifier 3, CartesianToleranceProvider 7, FieldAbstractPropagator 14, FieldAbstractStateModifier 4, FieldPropagator 26, FieldSpacecraftState 21, FieldSpacecraftStateInterpolator 38, PropagatorsParallelizer 21, SpacecraftState 59, SpacecraftStateInterpolator 50, ToleranceProvider 5
+- `propagation/analytical`: AbstractAnalyticalMatricesHarvester 6, AbstractAnalyticalPropagator 14, AdapterPropagator 9, AggregateBoundedPropagator 28, BrouwerLyddanePropagator 62, EcksteinHechlerPropagator 62, Ephemeris 62, FieldAbstractAnalyticalPropagator 14, FieldBrouwerLyddanePropagator 93, FieldEcksteinHechlerPropagator 93, FieldEphemeris 34, FieldKeplerianPropagator 14, J2DifferentialEffect 18, KeplerianPropagator 4
+- `propagation/analytical/intelsat`: FieldIntelsatElevenElementsPropagator 13, IntelsatElevenElementsPropagator 11
+- `propagation/analytical/tle`: DeepSDP4 25, FieldDeepSDP4 25, FieldTLE 55, FieldTLEPropagator 17, ParseUtils 4, SGP4 4, TLE 55, TLEPropagator 18, TleExtendedPositionProvider 5
+- `propagation/analytical/tle/generation`: TleGenerationAlgorithm 8
+- `propagation/conversion`: AbstractAnalyticalPropagatorBuilder 4, AbstractPropagatorBuilder 15, AbstractPropagatorConverter 9, AdamsBashforthIntegratorBuilder 8, AdamsMoultonIntegratorBuilder 6, DSSTPropagatorBuilder 10, DormandPrince54IntegratorBuilder 6, EphemerisPropagatorBuilder 22, ExplicitRungeKuttaIntegratorBuilder 2, FiniteDifferencePropagatorConverter 3, GraggBulirschStoerIntegratorBuilder 5, HighamHall54IntegratorBuilder 6, JacobianPropagatorConverter 12, NumericalPropagatorBuilder 14
+- `propagation/conversion/averaging`: BrouwerLyddaneOrbitalState 4, DSST6X0OrbitalState 2, EcksteinHechlerOrbitalState 4, SGP4OrbitalState 8
+- `propagation/conversion/averaging/converters`: FixedPointOsculatingToAveragedConverter 10, OsculatingToBrouwerLyddaneConverter 4, OsculatingToDSST6X0Converter 5, OsculatingToEcksteinHechlerConverter 4, OsculatingToSGP4Converter 9
+- `propagation/conversion/osc2mean`: FixedPointConverter 16, LeastSquaresConverter 39, TLETheory 29
+- `propagation/covariance`: AbstractStateCovarianceInterpolator 10, FieldStateCovariance 14, LinearKeplerianCovarianceHandler 20, StateCovarianceKeplerianHermiteInterpolator 29, StateCovarianceMatrixProvider 4
+- `propagation/events`: AbstractDetector 8, AbstractTopocentricDetector 3, AlignmentDetector 16, AltitudeDetector 3, AngularSeparationDetector 8, AngularSeparationFromSatelliteDetector 9, ApsideDetector 16, BetaAngleDetector 22, BooleanDetector 7, CylindricalShadowEclipseDetector 4, DateDetector 14, DetectorModifier 3, EclipseDetector 9, ElevationDetector 6, EnablingPredicate 28, EventDetectionSettings 10, EventDetector 14, EventEnablingPredicateFilter 8, EventShifter 4, EventSlopeFilter 14, EventsLogger 10, ExtremumAngularSeparationDetector 11, ExtremumApproachDetector 3, FieldAbstractDetector 11, FieldAbstractTopocentricDetector 3, FieldAltitudeDetector 12, FieldAngularSeparationDetector 12, FieldApsideDetector 22, FieldBetaAngleDetector 27, FieldBooleanDetector 9, FieldCylindricalShadowEclipseDetector 9, FieldDateDetector 28, FieldDetectorModifier 3, FieldEclipseDetector 17, FieldElevationDetector 16, FieldElevationExtremumDetector 8, FieldEnablingPredicate 30, FieldEventDetectionSettings 16, FieldEventDetector 4, FieldEventEnablingPredicateFilter 9, FieldEventShifter 15, FieldEventSlopeFilter 15, FieldEventState 16, FieldEventsLogger 10, FieldExtremumAngularSeparationDetector 12, FieldExtremumApproachDetector 13, FieldGroundAtNightDetector 8, FieldLatitudeCrossingDetector 17, FieldLatitudeExtremumDetector 6, FieldLatitudeRangeCrossingDetector 24, FieldLongitudeCrossingDetector 16, FieldLongitudeExtremumDetector 6, FieldLongitudeRangeCrossingDetector 21, FieldNegateDetector 6, FieldNodeDetector 46, FieldOfViewDetector 11, FieldParameterDrivenDateIntervalDetector 56, FieldPlaneCrossingDetector 7, FieldRelativeDistanceDetector 4, FieldSingleDateDetector 16, FieldTimeIntervalDetector 9, FilterType 17, FootprintOverlapDetector 5, FunctionalDetector 4, GeographicZoneDetector 11, GroundAtNightDetector 4, GroundFieldOfViewDetector 6, InterSatDirectViewDetector 9, LatitudeCrossingDetector 3, LatitudeExtremumDetector 5, LatitudeRangeCrossingDetector 7, LongitudeCrossingDetector 3, LongitudeExtremumDetector 5, LongitudeRangeCrossingDetector 8, MagneticFieldDetector 16, NodeDetector 3, PlaneCrossingDetector 4, PositionAngleDetector 12, RelativeDistanceDetector 3, SingleDateDetector 9, TimeIntervalDetector 3
+- `propagation/events/functions`: EventFunctionModifier 9, LongitudeValueCrossingFunction 3, PlaneCrossingFunction 6, ShiftedEventFunction 3, SingleDateEventFunction 8
+- `propagation/events/handlers`: AbstractCounter 12, CountAndContinue 4, CountingHandler 7, EventHandler 4, EventMultipleHandler 36, FieldContinueOnEvent 3, FieldEventHandler 4, FieldStopOnDecreasing 3, FieldStopOnEvent 3, FieldStopOnIncreasing 3, RecallLastOccurrence 2, RecordAndContinue 13
+- `propagation/events/intervals`: AdaptableInterval 3, DateDetectionAdaptableIntervalFactory 8
+- `propagation/integration`: AbstractIntegratedPropagator 33, FieldAbstractIntegratedPropagator 98, FieldIntegratedEphemeris 13, FieldStateMapper 3, IntegratedEphemeris 6
+- `propagation/numerical`: AbstractStateTransitionMatrixGenerator 17, EpochDerivativesEquations 9, FieldNumericalPropagator 12, GLONASSNumericalPropagator 37, GLONASSNumericalPropagatorBuilder 6, NumericalPropagator 25, NumericalTimeDerivativesEquations 4, SwitchEventHandler 7
+- `propagation/numerical/cr3bp`: CR3BPMultipleShooter 8
+- `propagation/relative`: FieldRelativeProvider 3, RelativeProvider 3
+- `propagation/relative/clohessywiltshire`: ClohessyWiltshireProvider 9
+- `propagation/relative/maneuver`: AbstractRelativeManeuver 15, FieldAbstractRelativeManeuver 10
+- `propagation/relative/yamanakaankersen`: FieldYamanakaAnkersenMatrices 4, FieldYamanakaAnkersenRendezVous 8, YamanakaAnkersenMatrices 3
+- `propagation/sampling`: FieldOrekitStepNormalizer 5, FieldPropagationStepRecorder 6, FieldStepHandlerMultiplexer 8, MultiSatStepHandler 4, MultisatStepNormalizer 5, OrekitStepNormalizer 2, PropagationStepRecorder 6
+- `propagation/semianalytical/dsst`: DSSTPropagator 50, DSSTStateTransitionMatrixGenerator 7, FieldDSSTPropagator 62
+- `propagation/semianalytical/dsst/forces`: DSSTAtmosphericDrag 13, DSSTSolarRadiationPressure 90, DSSTThirdBody 84, DSSTThirdBodyDynamicContext 6, FieldDSSTThirdBodyDynamicContext 6
+- `propagation/semianalytical/dsst/utilities`: AuxiliaryElements 11, CoefficientsFactory 17, FieldAuxiliaryElements 12, FieldShortPeriodicsInterpolatedCoefficient 37, JacobiPolynomials 2, ShortPeriodicsInterpolatedCoefficient 5, UpperBounds 6
+- `propagation/semianalytical/dsst/utilities/hansen`: FieldHansenThirdBodyLinear 4, HansenThirdBodyLinear 4
+- `signal`: AbstractSignalTravelTime 3, AdjustableEmitterSignalTimer 4, AdjustableReceiverSignalTimer 4, FieldAbstractSignalTravelTime 6, FieldAdjustableEmitterSignalTimer 4, FieldAdjustableReceiverSignalTimer 6, FieldSignalEmissionCondition 12, FieldSignalReceptionCondition 12, SignalTravelTimeModel 5
+- `utils`: AbsolutePVCoordinates 64, AbsolutePVCoordinatesHermiteInterpolator 18, AbstractMultipleShooting 16, AggregatedPVCoordinatesProvider 41, AngularCoordinates 95, AngularDerivativesFilter 2, CartesianDerivativesFilter 2, ConstantPositionProvider 3, ElevationMask 7, ExtendedStateScalarFunction 5, FieldAbsolutePVCoordinates 21, FieldAbsolutePVCoordinatesHermiteInterpolator 18, FieldAngularCoordinates 77, FieldPVCoordinates 137, FieldSortedListTrimmer 6, FieldTimeSpanMap 57, Formatter 10, GenericTimeStampedCache 69, GeodeticExtendedPositionProvider 12, IERSConventions 264, PVCoordinates 150, SecularAndHarmonic 9, SortedListTrimmer 6, TimeSpanMap 19, TimeStampedAngularCoordinates 6, TimeStampedAngularCoordinatesHermiteInterpolator 15, TimeStampedFieldAngularCoordinates 13, TimeStampedFieldAngularCoordinatesHermiteInterpolator 11, TimeStampedFieldPVCoordinates 150, TimeStampedFieldPVCoordinatesHermiteInterpolator 12, TimeStampedPVCoordinates 62, TimeStampedPVCoordinatesHermiteInterpolator 12, WaypointPVBuilder 40
+- `utils/drivers`: BaseParameterDriver 6, BaseParameterDriversProvider 9, FieldParameterDriver 11, FieldParameterDriversList 10, ParameterDriver 4
+- `utils/formatting`: FastDecimalFormatter 5, FastDoubleFormatter 6, FastLongFormatter 12
+- `utils/units`: Lexer 10, Unit 37, UnitsConverter 8
+
+Interfaces and enumerations without code of their own; the port has traits, closures or enumerations of its own (218 lines):
+
+- `attitudes`: AttitudeBuilder 6, AttitudeRotationModel 4
+- `attitudes/transitions/models`: AttitudeTransitionModel 4
+- `attitudes/transitions/providers`: AttitudeTransitionProvider 4
+- `forces/empirical`: AccelerationModel 6
+- `forces/gravity/potential`: NormalizedSphericalHarmonicsProvider 10, RawSphericalHarmonicsProvider 7, SphericalHarmonicsProvider 7, TideSystemProvider 3, UnnormalizedSphericalHarmonicsProvider 10
+- `forces/maneuvers/propulsion`: ThrustVectorProvider 4
+- `forces/radiation`: RadiationForceModel 2, RadiationSensitive 10
+- `orbits`: FieldOrbitalState 3, OrbitalState 2, OrbitalStateFactory 18, PositionAngleBased 6
+- `propagation`: BoundedPropagator 2, EphemerisGenerator 3, FieldEphemerisGenerator 3
+- `propagation/conversion`: FieldExplicitRungeKuttaIntegratorBuilder 8, PropagatorConverter 16
+- `propagation/conversion/averaging`: AveragedOrbitalState 10
+- `propagation/conversion/averaging/converters`: OsculatingToAveragedConverter 3
+- `propagation/conversion/averaging/elements`: AveragedOrbitalElements 3
+- `propagation/conversion/osc2mean`: OsculatingToMeanConverter 7
+- `propagation/integration`: FieldAdditionalDerivativesProvider 10
+- `propagation/numerical`: FieldTimeDerivativesEquations 5, TimeDerivativesEquations 5
+- `propagation/semianalytical/dsst/forces`: FieldShortPeriodTerms 5, ShortPeriodTerms 5
+- `propagation/semianalytical/dsst/utilities`: InterpolationGrid 4
+- `utils`: StateFunction 4, StateJacobian 4
+- `utils/drivers`: FieldParameterDriversProvider 11, ParameterFunction 4
+
+Lists and maps for numbers and data. The port uses `Vec` and `Named` (933 lines):
+
+- `utils`: DataDictionary 139, DoubleArrayDictionary 124, DoubleArrayList 291, DoubleList 56, FieldArrayDictionary 194, FieldDataDictionary 129
+
+They keep what was computed, or say how much to keep. The port interpolates between the same samples where results depend on it, and otherwise computes anew or keeps results in its own way (336 lines):
+
+- `forces/gravity/potential`: CachedNormalizedSphericalHarmonicsProvider 128
+- `utils`: ImmutableFieldTimeStampedCache 87, ImmutableTimeStampedCache 86, OrekitConfiguration 32, TimeStampedGenerator 3
+
+Handlers and observers that write down, count or hand on. In the port a closure or a method of a trait does this (295 lines):
+
+- `attitudes`: AttitudeSwitchHandler 4
+- `propagation/conversion/osc2mean`: LeastSquaresConverterObserver 3
+- `propagation/events/handlers`: EventHandlerModifier 19, FieldCountAndContinue 17, FieldCountingHandler 18, FieldEventHandlerModifier 19, FieldRecallLastOccurrence 29, FieldRecordAndContinue 51, FieldSecondaryEventLogger 45, SecondaryEventLogger 43
+- `propagation/sampling`: FieldOrekitFixedStepHandler 7, FieldOrekitStepInterpolator 11, MultiSatFixedStepHandler 7, OrekitStepInterpolator 13
+- `utils/drivers`: FieldParameterObserver 9
+
+They choose or make objects of other classes. In the port one makes these directly (485 lines):
+
+- `forces/gravity/potential`: GravityFieldFactory 123, GravityFields 11
+- `propagation/conversion`: AbstractFixedStepFieldIntegratorBuilder 24, AbstractLimitedVariableStepFieldIntegratorBuilder 12, AbstractVariableStepFieldIntegratorBuilder 40, AdamsBashforthFieldIntegratorBuilder 19, AdamsMoultonFieldIntegratorBuilder 19, ClassicalRungeKuttaFieldIntegratorBuilder 19, DormandPrince54FieldIntegratorBuilder 19, DormandPrince853FieldIntegratorBuilder 19, EulerFieldIntegratorBuilder 19, FieldODEIntegratorBuilder 8, GillFieldIntegratorBuilder 19, HighamHall54FieldIntegratorBuilder 19, LutherFieldIntegratorBuilder 19, MidpointFieldIntegratorBuilder 19, ODEIntegratorBuilder 5, PropagatorBuilder 17, ThreeEighthesFieldIntegratorBuilder 19
+- `propagation/events`: FieldFunctionalDetector 36
+
+They tell the user when an engine starts and stops (16 lines):
+
+- `forces/maneuvers/trigger`: FieldManeuverTriggersResetter 6, ManeuverTriggersResetter 6, ResettableManeuverTriggers 4
+
+Tolerances that the user gives as they are: fields of `Tolerances` (47 lines):
+
+- `propagation`: ConstantCartesianToleranceProvider 23, SimpleToleranceProvider 24
+
+They call other classes that are ported: fits of two-line elements by `mean_elements` with `Theory::Sgp4`, movers by `Moving` and `Whereabouts`, covariances by `covariance::convert_at`, numbers with derivatives by `From` (131 lines):
+
+- `propagation/analytical`: EphemerisExtendedPositionProvider 9
+- `propagation/analytical/tle/generation`: LeastSquaresTleGenerationAlgorithm 35
+- `utils`: BoundedPVCoordinatesProvider 28, CartesianCovarianceUtils 28, FieldBoundedPVCoordinatesProvider 5, Fieldifier 26
+
+Values, which stand in the port where they are used (106 lines):
+
+- `utils`: Constants 106
+
+Nothing in Orekit takes or calls them (27 lines):
+
+- `utils`: TruncatedCcsdsFormatter 27
 
 ## Checking
 
