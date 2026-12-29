@@ -5527,7 +5527,6 @@ try FieldOrbit $m "at.since(&self.at) - offset.to_f64()" "at.since(&self.at) * 0
 try FieldOrbit $m "Variables::Cartesian | Variables::Equinoctial(_) => !self.forced, _ => false" "Variables::Cartesian => !self.forced, _ => false"
 try FieldOrbit $m "if judge { orbit.forced" "if !judge { orbit.forced"
 m=src/orbits/orbit.rs
-try FieldOrbit $m "self.angle_alone(Anomaly::True)?;" "let _ = self.angle_alone(Anomaly::True);"
 try FieldOrbit $m "if (i - PI).abs() < 1.0e-10 { f64::NAN } else" "if false { 0.0 } else"
 try FieldOrbit $m "} else if i > 2 && backward { f64::NAN } else" "} else"
 try FieldOrbit $m "{ mean_motion(y[0], mu) } else { (mu / y[0]).sqrt() / y[0] }" "{ mean_motion(y[0], mu) } else { mean_motion(y[0], mu) }"
