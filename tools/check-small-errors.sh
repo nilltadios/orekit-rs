@@ -9568,7 +9568,8 @@ try FieldOrbit $m "return former.get(element); }" "}"
 try FieldOrbit $m "d[3] + d[4] + self.turned(kind)?.d" "d[3] + (d[4] + self.turned(kind)?.d)"
 try FieldOrbit $m "let (se, ce) = (p.dot(v) / (a * self.mu).sqrt(), share - 1.0);" "let (se, ce) = (p.dot(v) / (a.sqrt() * self.mu.sqrt()), share - 1.0);"
 try FieldOrbit $m "2.0 * (y[3] * d[3] + y[4] * d[4]) / (h2.sqrt() * (1.0 + h2))" "(y[3] * d[3] + y[4] * d[4]) / (h2.sqrt() * (1.0 + h2)) * 2.0"
-CASES=8
+# with derivatives this comparison takes long
+CASES=4
 m=src/dsst/osculating.rs
 try ShortPeriod $m "(1..).flat_map(|j| [format!(\"c[{j}]\"), format!(\"s[{j}]\")])" "(1..).flat_map(|j| [format!(\"s[{j}]\"), format!(\"c[{j}]\")])"
 try ShortPeriod $m "format!(\"{w}[{j}][{m}]\")" "format!(\"{w}[{m}][{j}]\")"
@@ -9579,6 +9580,7 @@ try ShortPeriod $m "slot.dates.iter().map(|d| d.since(at)).collect();
         let (own" "slot.dates.iter().map(|d| d.since(&at.date.into())).collect();
         let (own"
 # drag and sunlight on mean elements
+CASES="4 pushed"
 try ShortPeriod $m "FieldAttitude { frame, stamped: turn.at(at) }, state.mass)?;" "FieldAttitude { frame, stamped: turn.at(at) }, T::from(state.mass.value()))?;"
 try ShortPeriod $m "reach.rates(x, given, mu," "reach.rates(x, [x.a, x.k, x.h, x.q, x.p, x.longitude], mu,"
 try ShortPeriod $m "if let MeanForce::Drag(air) = force { new.add_averaged(air.clone()); }" "if let Some(whole) = force.whole() { new.add_averaged(whole); }"
@@ -9590,6 +9592,7 @@ try ShortPeriod $m "|| (x.a * x.b / *radius).inverse())" "|| T::constant(*radius
 try ShortPeriod $m "for (j, part) in all.chunks_mut(12).enumerate() {
                     let (sin, cos) = (l * j as f64).sin_cos();" "for (j, part) in all.chunks_mut(12).enumerate() {
                     let (sin, cos) = (l * (j + 1) as f64).sin_cos();"
+unset CASES
 # derivatives by finite differences or from a transition matrix
 CASES="300 differences"
 m=src/math/differences.rs

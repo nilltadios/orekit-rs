@@ -209,7 +209,8 @@ pub unsafe extern "C" fn orekit_rs_motions(tree: &Growing, kind: i32, n: usize, 
     }
     macro_rules! run { ($t:ty, $f:expr) => { unsafe { all::<$t>(tree, $f, kind < 0, n, choices, dates, movers, x, out) } } }
     match kind {
-        -1 | 0 => run!(f64, Some(by_date::<f64>)),
+        -1 => run!(f64, Some(by_date::<f64>)),
+        0 => run!(crate::math::plain::Plain, Some(by_date::<crate::math::plain::Plain>)),
         3 => run!(crate::math::gradient::Gradient<6>, Some(by_date::<crate::math::gradient::Gradient<6>>)),
         _ => unsafe { for_kind!(kind, all(tree, None, false, n, choices, dates, movers, x, out)) },
     }
