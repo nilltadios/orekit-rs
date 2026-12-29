@@ -255,13 +255,13 @@ impl Forces<'_> {
         for (i, burn) in m.burns.iter().enumerate() {
             if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
             let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
-            let (mut to_earth, whole) = (Rotation::IDENTITY, burn.own && work.with_rate);
-            let mut turn = || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth };
+            let (mut to_earth, whole, plain) = (Rotation::IDENTITY, burn.own && work.with_rate, work.plain);
+            let turn = || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth };
             let q = match (&burn.attitude, &self.seen) {
                 (None, _) => work.turned.unwrap_or(Rotation::IDENTITY),
-                (Some(law), Some(_)) if whole => self.attitude(law, true, date, [p, v], m.earth, work),
                 // the states on both sides of an edge have no acceleration
-                (Some(law), None) if whole => { let q = turn(); law.rotation_with_rate(p, v, [&|| q; 2]) }
+                (Some(law), None) if whole && plain => { let q = self.to_earth_fixed(m.earth, date, work).rotation; law.rotation_with_rate(p, v, [&|| q; 2]) }
+                (Some(law), _) if whole => self.attitude(law, true, date, [p, v], m.earth, work),
                 (Some(law), None) => law.rotation(p, v, turn),
                 (Some(law), Some(seen)) => seen.rotation(law, date, p, v, turn),
             };

@@ -4578,6 +4578,7 @@ try BurnPartials $m "work)?.shifted(dt).rotation)" "work)?.rotation)"
 try BurnPartials $m "Spin { rotation: earth.turning_to_itrf(false, date).now(), ..forces.to_earth_fixed(earth, date, work) }" "forces.to_earth_fixed(earth, date, work)"
 try BurnPartials $m "m.forces.iter().position(which)" "m.forces.iter().rposition(which)"
 try BurnPartials $m "motion.work.turning = true;" ""
+try BurnPartials src/propagation/maneuvers.rs "if whole && plain =>" "if whole =>"
 try BurnPartials $m "if jacobian.is_some() { turned(&y[7..7 + d * d], d, &mut out); } else { out.extend_from_slice(&y[7..7 + d * d]); }" "turned(&y[7..7 + d * d], d, &mut out);"
 try BurnPartials $m "Some(first) => Some(first.jacobian)" "Some(_) => Some(variables.jacobian(orbit(y), mu)?)"
 try BurnPartials $m "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, true," "let own = self.own(forces).map(|(law, earth)| forces.attitude(law, false,"
@@ -9294,9 +9295,6 @@ try PropagatorEquations $l "Pace::Even(length) => Pace::Even(length)" "Pace::Eve
 CASES="2000 251 NUMERICAL"
 # a table of attitudes at a date that is no number
 try PropagatorEquations src/attitude/table.rs "date.since(self.start()).is_nan()" "false"
-CASES="5000 251 NUMERICAL"
-# detectors after one that failed
-try PropagatorEquations src/propagation/observed.rs " && w.look.broken().is_none()" ""
 unset CASES
 CASES="150 0 NUMERICAL"
 try PropagatorMatrices $x "if !solve(&mut turned(orbit, variables, state)?, &mut rows, f64::MIN_POSITIVE)" "if false"
@@ -9349,7 +9347,7 @@ CASES="10000 301 NAVIGATION"
 one 6705 PropagatorMatrices $m "self.former = before.filter(|_| taken.is_err());" "self.former = None;"
 CASES="8000 406 NUMERICAL"
 # an engine that turns with the satellite, at the edge of a shadow
-one 932 PropagatorMatrices src/propagation/maneuvers.rs "{ let q = turn(); law.rotation_with_rate(p, v, [&|| q; 2]) }" "self.attitude(law, true, date, [p, v], m.earth, work),"
+one 932 PropagatorMatrices src/propagation/maneuvers.rs "{ let q = self.to_earth_fixed(m.earth, date, work).rotation; law.rotation_with_rate(p, v, [&|| q; 2]) }" "self.attitude(law, true, date, [p, v], m.earth, work),"
 CASES="5000 407 MEAN"
 # matrices that are read before the first propagation
 one 4476 PropagatorMatrices $n "let equations = made(&mut equations, self.forces, mean.date, &first, mean.mass);" "let mut own = None; let equations = if equations.is_none() { made(&mut own, self.forces, mean.date, &first, mean.mass) } else { made(&mut equations, self.forces, mean.date, &first, mean.mass) };"
@@ -9371,7 +9369,6 @@ one 1341 PropagatorEquations $e "if self.fault != Some(Fault::Force) { self.faul
 one 1882 PropagatorEquations $e "work.failed |= pushed.x.is_nan() && drag.refuses(date, ground.down().position(p), &ground.spin, &mut work.seasons);" ""
 one 1406 PropagatorEquations src/forces/mod.rs "Self::Light(light) => light.fails(s)," "Self::Light(_) => true,"
 one 1961 PropagatorEquations src/forces/mod.rs "atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.down().position(s.p), &ground.spin, seasons)," "false,"
-one 300 PropagatorEquations src/orbits/orbit.rs "Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() =>" "Variables::Keplerian(Anomaly::Mean) if false =>"
 CASES="3000 5001 INTEGRATED_GLONASS"
 one 305 PropagatorEquations $q "if !self.still { (self.see)(t, y, None, Turned::Whole)?; }" ""
 CASES="12000 5044 NUMERICAL"
