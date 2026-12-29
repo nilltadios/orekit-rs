@@ -262,7 +262,7 @@ impl Header {
     }
 }
 
-impl<'a> Token<'a> { fn mark(kind: Kind, name: &'a str) -> Self { Self { kind, name, content: "", unit: None, units: Units::Given } } }
+impl<'a> Token<'a> { pub(super) fn mark(kind: Kind, name: &'a str) -> Self { Self { kind, name, content: "", unit: None, units: Units::Given } } }
 
 pub fn is_xml(bytes: &[u8]) -> bool { bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes).starts_with(b"<?xml") }
 

@@ -4447,10 +4447,10 @@ try Partials $m "if from == to { return Some(*covariance); }" ""
 try Partials $m ".inverse().then(&at.transform(to)?).jacobian()" ".then(&at.transform(to)?).jacobian()"
 CASES="60 0"
 m=src/ccsds/ndm.rs
-try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "comment.is_empty()"
-try Ccsds $m "comment.is_empty() || !ndm.messages.is_empty()" "!ndm.messages.is_empty()"
+try Ccsds $m "|| !ndm.messages.is_empty() { return" "{ return"
+try Ccsds $m "content.is_empty() && t.content.as_ptr() == content.as_ptr() || !ndm" "!ndm"
 try Ccsds $m "ndm.comments.push(normalized(t.content));" "ndm.comments.push(t.content.into());"
-try Ccsds $m "if !ROOTS.contains(&name)" "if !ROOTS[..9].contains(&name)"
+try Ccsds $m "&& ROOTS.contains(&name)" "&& ROOTS[..9].contains(&name)"
 try Ccsds $m 'Ocm::read(bytes, times, defaults.mu, how)' 'Ocm::read(bytes, times, f64::NAN, how)'
 try Ccsds $m "        out.comments(&self.comments);
         self.messages" "        self.messages"
@@ -4659,7 +4659,7 @@ try ForcePartials $m "if moving { line } else { sight }.cross(v)" "if moving { s
 CASES="60 0 NDM"
 m=src/ccsds/ndm.rs
 try Ccsds $m "text.strip_prefix('\\u{feff}').unwrap_or(text)" "text"
-try Ccsds $m "Event::Start { .. } => (depth, text) = (depth + 1, None)," "Event::Start { .. } => depth += 1,"
+try Ccsds $m "if std::mem::take(&mut leaf) {" "if leaf {"
 CASES="gravity 12"
 m=src/propagation/gravity/hessian.rs
 try Partials $m "g[1] * (yp * yp - xp * xp)" "g[1] * (xp * xp - yp * yp)"
@@ -6759,7 +6759,7 @@ try Ccsds $m 'if self.undated { return Err(UNDATED.into()); }
         out.enter' out.enter
 try Ccsds $m 'self.layout.filter(|_| self.metadata.is_some())' 'self.layout'
 CASES="30 0 NDM"
-try Ccsds src/ccsds/ndm.rs 'if std::mem::replace(&mut closed, true) {' 'if false {'
+try Ccsds src/ccsds/ndm.rs 'if !leaf && closed == name {' 'if false {'
 unset CASES
 m=src/ccsds/apm.rs
 try Ccsds $m 'if old { out.date("EPOCH", self.epoch); }' 'if old { out.date("EPOCH", Some(self.epoch.unwrap_or(Epoch(TimeOffset::NAN)))); }'
@@ -9539,8 +9539,8 @@ try EopFiles src/frames/eop_files.rs "[EopKind::Rapid, EopKind::Final, EopKind::
 try Calendar src/time/field.rs "linear_combination([BESSELIAN_YEAR, JULIAN_DAY, JULIAN_DAY], [year - 1900.0, -36525.0, 0.31352])" "(BESSELIAN_YEAR * (year - 1900.0) + (JULIAN_DAY * -36525.0 + JULIAN_DAY * 0.31352))"
 try Calendar src/time/offset.rs "x.wrapping_mul(10).wrapping_add((b - b'0') as i32)" "x.saturating_mul(10).saturating_add((b - b'0') as i32)"
 try Ccsds src/ccsds/tdm.rs "Some(\"s\") => raw * SPEED_OF_LIGHT, _ => units(raw)" "_ => units(raw)"
-try MessageSettings src/ccsds/ndm.rs "Some(filter) => filter(&token, &mut add), None" "Some(_) => add(&token), None"
-try MessageSettings src/ccsds/ndm.rs "comment.is_empty() && t.content.as_ptr() == comment.as_ptr() || !ndm" "comment.is_empty() || !ndm"
+try MessageSettings src/ccsds/ndm.rs "Some(filter) => filter(&t, &mut add), None" "Some(_) => add(&t), None"
+try MessageSettings src/ccsds/ndm.rs "content.is_empty() && t.content.as_ptr() == content.as_ptr() || !ndm" "content.is_empty() || !ndm"
 try MessageSettings src/ccsds/ndm.rs "one.as_bytes(), of_messages, defaults" "one.as_bytes(), times, defaults"
 # nothing is evaluated after a detector has failed
 CASES="15000 601 NUMERICAL"
