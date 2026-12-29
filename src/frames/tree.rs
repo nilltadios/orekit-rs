@@ -26,7 +26,7 @@ mod steps;
 pub use change::{Hanging, Orphan};
 pub use field::{FieldLevel, FieldProvider, FieldTree};
 pub(crate) use moving::Track;
-pub use moving::{on_orbit, Mover, OrbitPath, Path};
+pub use moving::{on_elements, on_orbit, ElementsPath, Mover, OrbitPath, Path};
 pub use steps::{Level, Provider};
 use super::{between, Conventions, Earth, EarthFrame, Eop, FullTransform, Interpolating, Shifting, StaticTransform, Transform};
 use crate::bodies::{BodyFrame, Ephemeris};

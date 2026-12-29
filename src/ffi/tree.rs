@@ -6,12 +6,11 @@ use super::Context;
 use crate::bodies::Ephemeris;
 use crate::ccsds::Motion;
 use crate::ellipsoid::{Ellipsoid, Geodetic};
-use crate::frames::{on_orbit, Conditions, Conventions, EarthFrame, Frame, FrameError, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Path, Provider, Shifting, StaticTransform, Transform, Tree};
+use crate::frames::{on_elements, on_orbit, Conditions, Conventions, EarthFrame, Frame, FrameError, FullTransform, Grid, Hanging, Interpolating, Mover, Orphan, Path, Provider, Shifting, StaticTransform, Transform, Tree};
 use crate::ground::Tracking;
 use crate::lof::Lof;
 use crate::math::Vector3;
-use crate::orbits::Orbit;
-use crate::propagation::{Places, Seen, Variables};
+use crate::propagation::{Places, Seen};
 use crate::time::Epoch;
 use crate::tle::Sgp4;
 use std::fmt::Display;
@@ -289,16 +288,7 @@ pub unsafe extern "C" fn orekit_rs_tree_mover(tree: &mut Growing, parent: i32, w
     let frame = match (unsafe { orbit.as_ref() }, unsafe { tle.as_ref() }) {
         _ if what == 2 => Some(t.turned(parent, source, name, inertial)),
         (Some(row), _) => row.orbit().and_then(|orbit| hang(t, parent, axes, centered, on_orbit(source, orbit, *date), name)),
-        (_, Some(tles)) => {
-            let path = |date| {
-                let state = tles[0].at(date).ok().and_then(|(p, v)| {
-                    let orbit = Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, crate::tle::MU)?;
-                    Some([p, v, orbit.acceleration()?])
-                });
-                state.unwrap_or([super::interpolation::NOTHING; 3])
-            };
-            hang(t, parent, axes, centered, Mover { frame: source, path }, name)
-        }
+        (_, Some(tles)) => hang(t, parent, axes, centered, on_elements(source, tles[0].clone()), name),
         _ => hang(t, parent, axes, centered, Mover::origin(source), name),
     };
     frame.map_or(-1, |f| tree.give(f))

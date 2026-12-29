@@ -10,6 +10,8 @@ use crate::lof::Lof;
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
 use crate::time::Epoch;
+use crate::propagation::Variables;
+use crate::tle::{Sgp4, MU};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The way of something that moves, as seen from one frame. A function that gives the motion for a date is one, and so can be any propagation.
@@ -71,6 +73,20 @@ impl Path for OrbitPath {
 
 /// A satellite on an orbit that goes on from a date with constant acceleration by other forces than the attraction of the central body.
 pub fn on_orbit(frame: Frame, orbit: Orbit, date: Epoch) -> Mover<OrbitPath> { Mover { frame, path: OrbitPath { orbit, date } } }
+
+/// The way by SGP4 or SDP4 in the frame TEME.
+pub struct ElementsPath(Sgp4);
+
+impl Path for ElementsPath {
+    fn motion(&self, date: Epoch) -> [Vector3; 3] {
+        let found = self.0.at(date).ok().and_then(|(p, v)| Some([p, v, Orbit::from_motion(Variables::Cartesian, p, v, Vector3::ZERO, MU)?.acceleration()?]));
+        found.unwrap_or([UNKNOWN; 3])
+    }
+    fn route(&self) -> Route<'_> { Route::Elements(self.0.tle()) }
+}
+
+/// A satellite of two-line elements (`TleExtendedPositionProvider`); `teme` is that frame of the tree.
+pub fn on_elements(teme: Frame, model: Sgp4) -> Mover<ElementsPath> { Mover { frame: teme, path: ElementsPath(model) } }
 
 /// The way of a body or a barycenter of an ephemeris.
 pub(crate) struct Track<'e> { pub ephemeris: &'e Ephemeris, pub center: Center }

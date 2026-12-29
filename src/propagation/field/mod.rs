@@ -28,6 +28,7 @@ pub use eckstein_hechler::EcksteinHechler;
 pub use gnss::{FieldBroadcast, Navigation};
 pub use intelsat::{FieldEleven, Intelsat};
 pub use tle::Elements;
+pub(crate) use tle::osculating;
 pub use zonal::Averaged;
 pub use common::{Change, Provided, Provider};
 pub use events::{Along, Answer, Detector, Event, EventHandler, Events, EventsLogger, Function, Logged};

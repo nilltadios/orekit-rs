@@ -28,6 +28,12 @@ impl<T: Scalar> FieldTle<T> {
         Ok(Self { at: tle.epoch.into(), mean_motion, e, i, pa, raan, mean_anomaly, bstar })
     }
 
+    /// The elements that the lines of a set say, which is how `FieldTLE` takes one without derivatives. `None` if they do not fit in lines.
+    pub fn of(tle: &Tle, utc: &Utc) -> Option<Self> {
+        let [first, second] = tle.lines("1 00000U 00001A   00001.00000000  .00000000  00000-0  00000-0 0    03")?;
+        Self::parse(&first, &second, utc).ok()
+    }
+
     /// Semi-major axis (m) that goes with the mean motion.
     pub fn semi_major_axis(&self) -> T { (self.mean_motion.square().inverse() * MU).cbrt() }
 

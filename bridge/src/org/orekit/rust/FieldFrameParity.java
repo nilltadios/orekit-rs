@@ -15,6 +15,7 @@ import org.orekit.bodies.*;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
 import org.orekit.orbits.*;
+import org.orekit.propagation.analytical.tle.*;
 import org.orekit.rust.FieldCoordinateCases.*;
 import org.orekit.rust.FrameTreeParity.*;
 import org.orekit.rust.RustBodyFrames.*;
@@ -374,6 +375,7 @@ public final class FieldFrameParity {
     private void moving(FieldKind<?> kind, World world, List<Known> known, List<AbsoluteDate> centers, int n) {
         record Work(RustFrameTree tree, List<Asked> asked) { }
         List<Work> work = new ArrayList<>();
+        List<RustTles> satellites = new ArrayList<>();
         for (int k = 0; k < n; k++) {
             RustFrameTree tree = new RustFrameTree(world.context(IERSConventions.IERS_2010, false));
             AbsoluteDate near = any(centers);
@@ -383,7 +385,7 @@ public final class FieldFrameParity {
                 String name = "frame " + i;
                 boolean inertial = r.nextBoolean();
                 LOFType lof = LOFType.values()[r.nextInt(LOFType.values().length)];
-                frames.add(switch (r.nextInt(9)) {
+                frames.add(switch (r.nextInt(10)) {
                     // on an orbit, which is also affected by other forces or not, and has no derivatives
                     case 6, 7 -> {
                         Pair source = other.orekit().isPseudoInertial() ? other : frames.getFirst();
@@ -391,6 +393,24 @@ public final class FieldFrameParity {
                         ExtendedPositionProvider mover = new Flying(orbit);
                         yield r.nextBoolean() ? new Pair(new ExtendedPositionProviderAdapter(parent.orekit(), mover, name), tree.atOrbit(parent.rust(), null, source.rust(), orbit, name))
                             : new Pair(new LocalOrbitalFrame(parent.orekit(), lof, mover, name), tree.atOrbit(parent.rust(), lof, source.rust(), orbit, name));
+                    }
+                    // by two-line elements
+                    case 9 -> {
+                        boolean high = r.nextBoolean();
+                        TLE made = new TLE(1, 'U', 2000, 1, "A", 0, 1, near.shiftedBy(c.uniform(-3000, 3000)), Math.sqrt(Constants.EIGEN5C_EARTH_MU / Math.pow(high ? 2.66e7 : 7.5e6, 3)), 0, 0,
+                            c.uniform(0.001, 0.05), c.uniform(0, 6), c.uniform(0.1, 3), c.uniform(0, 6), c.uniform(0, 6), 1, c.uniform(-1e-4, 1e-4), TimeScalesFactory.getUTC());
+                        // as written, because the lines have fewer digits
+                        TLE tle = new TLE(made.getLine1(), made.getLine2(), TimeScalesFactory.getUTC());
+                        RustTles rust = new RustTles(world.context(IERSConventions.IERS_2010, false), List.of(tle));
+                        satellites.add(rust);
+                        Pair teme = known.stream().filter(f -> f.orekit().getName().equals("TEME")).findFirst().orElseThrow().in(tree);
+                        // TEME of these trees, which has no table
+                        var mover = new TleExtendedPositionProvider(tle, (Frames) java.lang.reflect.Proxy.newProxyInstance(Frames.class.getClassLoader(), new Class<?>[] {Frames.class}, (proxy, method, arguments) -> {
+                            if (method.getName().equals("getTEME")) return teme.orekit();
+                            throw new UnsupportedOperationException(method.getName());
+                        }));
+                        yield r.nextBoolean() ? new Pair(new ExtendedPositionProviderAdapter(parent.orekit(), mover, name), tree.atTle(parent.rust(), null, teme.rust(), rust, name))
+                            : new Pair(new LocalOrbitalFrame(parent.orekit(), lof, mover, name), tree.atTle(parent.rust(), lof, teme.rust(), rust, name));
                     }
                     case 8 -> {
                         if (r.nextBoolean() && other.orekit() != parent.orekit()) yield new Pair(new LocalOrbitalFrame(parent.orekit(), lof, new FrameAdapter(other.orekit()), name), tree.atOrigin(parent.rust(), lof, other.rust(), name));
@@ -418,6 +438,7 @@ public final class FieldFrameParity {
             work.add(new Work(tree, asked));
         }
         each("frames on moving things", kind, work.stream().map(Work::tree).toList(), work.stream().map(Work::asked).toList());
+        satellites.forEach(RustTles::close);
     }
 
     /** Satellites that are nowhere at some date, on orbits around the center of mass of two bodies: the samples for that center must be those of the later questions alone. */

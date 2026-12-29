@@ -9658,4 +9658,10 @@ try FieldPropagator $m "if let Some((last, _)) = &self.now { self.all[i].1.finis
 try FieldPropagator $m "if let Some((last, _)) = &self.now { for (_, h) in &mut self.all { h.finish(last)?; } }" ""
 try FieldPropagator $m "if let Some(now) = &mut self.now { now.0 = step.current()?.clone(); }" ""
 unset CASES
+# frames that follow two-line elements at dates with derivatives
+CASES="40 moving"
+try FieldFrame src/tle/field.rs "Self::parse(&first, &second, utc).ok()" "Some(Self { mean_motion: T::from(tle.mean_motion), ..Self::parse(&first, &second, utc).ok()? })"
+try FieldFrame src/frames/tree/field.rs "tree.orbit_position_at(&tree.on_elements(tle, self.from, date)?, self.from, date, self.to)," "Ok(self.place(tree, date)?.position),"
+try FieldFrame src/propagation/field/tle.rs "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU))" "FieldOrbit::from_place(Variables::Cartesian, place, *at, T::from(MU * (1.0 + 1.0e-15)))"
+unset CASES
 exit $missed
