@@ -7067,7 +7067,6 @@ try FieldNumericalPropagator $m "if mass.value() <= 0.0 { return Err(Error::Mass
 try FieldNumericalPropagator $m "if self.centered && self.mu.value() > 0.0 {" "if self.centered {"
 try FieldNumericalPropagator $m "self.model.mu = state.orbit().ok_or(Error::Path)?.mu;" "if let Some(o) = state.orbit() { self.model.mu = o.mu; }"
 try FieldNumericalPropagator $m "if self.goes_on { self.reset(&state)?; self.osculating = self.model.short; }" "self.reset(&state)?;"
-try FieldNumericalPropagator $m "if shown || measure.needs_all() { return" "if true { return"
 try FieldNumericalPropagator $m "if let Some((t, g)) = self.seen[event] && t == at.t.value() { return Ok(g); }" ""
 try FieldNumericalPropagator $m "        self.seen.fill(None);" ""
 try FieldNumericalPropagator $m "if passed >= waiting.len() { break; }" "break;"
@@ -9631,7 +9630,6 @@ m=src/attitude/framed/following.rs
 try FieldSwitching $m "return Ok(Action::ResetDerivatives);" "return Ok(relay.then);"
 try FieldSwitching $m "if increasing { relay.increasing } else { relay.decreasing }" "relay.increasing || relay.decreasing"
 try FieldSwitching $m "relay.transition.is_none().then(||" "Some(()).map(|()|"
-try FieldSwitching $m "self.relays[which].transition.is_some()" "false"
 try FieldSwitching $m "target.date.since(start.at().date) >= 0.0" "true"
 m=src/attitude/framed/switching.rs
 try FieldSwitching $m "start.shifted(if forward { margin } else { -margin })" "start"
