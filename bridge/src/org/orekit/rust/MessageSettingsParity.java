@@ -122,8 +122,9 @@ public final class MessageSettingsParity {
         failed += CcsdsParity.madeUp("NDM with parts changed", 40 * copies, () -> {
             Input one = CcsdsParity.several(xml);
             String some = changes(one.text(), random);
-            CcsdsParity.changes = switch (random.nextInt(5)) { case 0 -> "COMMENT\n"; case 1 -> "COMMENT\tCOMMENT\tother\n"; case 2 -> "CREATION_DATE\tCOMMENT\nCOMMENT\tCOMMENT\nCOMMENT\tCOMMENT\tmore\n"; default -> some; };
-            return one;
+            CcsdsParity.changes = switch (random.nextInt(5)) { case 0 -> "COMMENT\n"; case 1 -> "COMMENT\tCOMMENT\tother\n"; case 2 -> "COMMENT\tCOMMENT\nCOMMENT\tCOMMENT\tmore\n"; default -> some; };
+            if (random.nextInt(3) > 0) return one;
+            return new Input(one.kind(), one.name(), new String(one.text(), StandardCharsets.UTF_8).replaceFirst("<COMMENT>made_up  \\d</COMMENT>", "<COMMENT/>").getBytes(StandardCharsets.UTF_8));
         });
         CcsdsParity.changes = "";
         failed += CcsdsParity.madeUp("ACM in XML", 20 * copies, () -> inXml(random));

@@ -4448,7 +4448,6 @@ try Partials $m ".inverse().then(&at.transform(to)?).jacobian()" ".then(&at.tran
 CASES="60 0"
 m=src/ccsds/ndm.rs
 try Ccsds $m "|| !ndm.messages.is_empty() { return" "{ return"
-try Ccsds $m "content.is_empty() && t.content.as_ptr() == content.as_ptr() || !ndm" "!ndm"
 try Ccsds $m "ndm.comments.push(normalized(t.content));" "ndm.comments.push(t.content.into());"
 try Ccsds $m "&& ROOTS.contains(&name)" "&& ROOTS[..9].contains(&name)"
 try Ccsds $m 'Ocm::read(bytes, times, defaults.mu, how)' 'Ocm::read(bytes, times, f64::NAN, how)'
@@ -9547,6 +9546,7 @@ try Calendar src/time/offset.rs "x.wrapping_mul(10).wrapping_add((b - b'0') as i
 try Ccsds src/ccsds/tdm.rs "Some(\"s\") => raw * SPEED_OF_LIGHT, _ => units(raw)" "_ => units(raw)"
 try MessageSettings src/ccsds/ndm.rs "Some(filter) => filter(&t, &mut add), None" "Some(_) => add(&t), None"
 try MessageSettings src/ccsds/ndm.rs "content.is_empty() && t.content.as_ptr() == content.as_ptr() || !ndm" "content.is_empty() || !ndm"
+try MessageSettings src/ccsds/ndm.rs "content.is_empty() && t.content.as_ptr() == content.as_ptr() || !ndm" "!ndm"
 try MessageSettings src/ccsds/ndm.rs "one.as_bytes(), of_messages, defaults" "one.as_bytes(), times, defaults"
 # nothing is evaluated after a detector has failed
 CASES="15000 601 NUMERICAL"
@@ -9562,9 +9562,9 @@ CASES=20 m=src/control/field.rs
 try FieldControl $m "(gain.square() + twice.square()).sqrt()" "(twice.square() + gain.square()).sqrt() * (1.0 + f64::EPSILON)"
 try FieldControl $m "Cost::Fuel { .. } => self.mass.inverse() * force," "Cost::Fuel { .. } => force / self.mass,"
 try FieldControl $m "xz * lx + yz * ly + own(z2) * lz" "own(z2) * lz + yz * ly + xz * lx"
-try FieldControl $m "rate.cross(rate.cross(p)), faster.cross(p)]" "faster.cross(p), rate.cross(rate.cross(p))]"
+try FieldControl $m "faster.cross(p)]" "p.cross(faster)]"
 try FieldControl $m "Triple(from_fn(|i| pull(i + 3)))" "Triple(from_fn(|_| T::ZERO))"
-try FieldControl $m "FieldEpoch { date: date.date, shift: FieldGradient::fixed(date.shift) }" "FieldEpoch { date: date.date, shift: FieldGradient::fixed(T::ZERO) }"
+try FieldControl $m "&FieldEpoch::from(date.date)" "&FieldEpoch { date: date.date, shift: FieldGradient::fixed(date.shift) }"
 try FieldControl $m "!self.flow.is_zero()" "self.flow.value() != 0.0"
 try FieldControl $m "let f = self.gain(0.0); if f.value() < 0.0 { T::ZERO } else { f }" "self.gain(0.0)"
 unset CASES
