@@ -84,7 +84,7 @@ impl Aligned {
         let direction = direction.at_once(p, velocity, || sun, |axis| {
             let seen = |place| axis(&self.ellipsoid.geodetic(place));
             change.map_or_else(|| seen(p), |c| c.rotation.revert().apply(seen(c.position(p))))
-        });
+        })?;
         (look.from_ground() || !direction.x.is_nan()).then_some(direction)
     }
 }

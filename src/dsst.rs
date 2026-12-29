@@ -21,8 +21,8 @@ pub use named::{Central, Named};
 pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
-pub(crate) use observed::{made, travel, Way};
-pub(crate) use osculating::{mean_orbit, Orbit, Slots};
+pub(crate) use observed::{averaged, made, travel, Way};
+pub(crate) use osculating::{mean_orbit, ChangingTerms, Orbit, Slots};
 use tesseral::Tesseral;
 use third_body::ThirdBody;
 use zonal::Zonal;
@@ -43,7 +43,7 @@ use std::f64::consts::PI;
 use field::Field;
 use course::Course;
 pub use course::{Equations, Watched};
-use osculating::{ChangingTerms, Terms};
+use osculating::Terms;
 use push::{parameter, Pushed};
 use surface::{Place, Surface};
 pub(crate) use term::Term;
@@ -163,7 +163,7 @@ impl<'a> Averaged<'a> {
     /// The same for another orbit. As in Orekit, what was decided about other bodies stays.
     fn again(mut self, date: Epoch, first: &State, short: bool) -> Option<Self> { self.restart(date, first, short).then_some(self) }
 
-    fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool { self.restart_from(date, Auxiliary::of(first), short) }
+    pub(crate) fn restart(&mut self, date: Epoch, first: &State, short: bool) -> bool { self.restart_from(date, Auxiliary::of(first), short) }
 
     fn restart_from(&mut self, date: Epoch, x: Auxiliary, short: bool) -> bool {
         let (Forces { zonal, tesseral, .. }, central) = (self.forces, self.central);
@@ -173,6 +173,15 @@ impl<'a> Averaged<'a> {
         self.zonal = zonal.map(|f| Zonal::new(f, date, &x, central[0], self.forces.turning().axes(date)[2], short));
         self.tesseral = tesseral.map(|(f, rate)| Tesseral::new(f, rate, &x, central[1], short));
         true
+    }
+
+    /// What the gravity fields have for derivatives.
+    fn reach(&self) -> (Option<usize>, Option<i32>) { (self.zonal.as_ref().map(|z| z.reach), self.tesseral.as_ref().map(Tesseral::squares)) }
+
+    /// Keeps that for another orbit after an event: Orekit makes only what the elements need anew, and fails where derivatives then need more.
+    fn keep_reach(&mut self, (zonal, tesseral): (Option<usize>, Option<i32>)) {
+        if let (Some(z), Some(reach)) = (&mut self.zonal, zonal) { z.reach = reach; }
+        if let (Some(t), Some(most)) = (&mut self.tesseral, tesseral) { t.keep_squares(most); }
     }
 
     /// Changes the value of a parameter for all forces.
@@ -218,7 +227,7 @@ impl<'a> Averaged<'a> {
     }
 
     fn partials_of<const N: usize>(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> Partials {
-        if !Auxiliary::of(state).is_elliptic() { return Partials::nothing(parameters.len(), f64::NAN); }
+        if !Auxiliary::of(state).is_elliptic() || self.zonal.as_ref().is_some_and(|z| z.powers > z.reach) { return Partials::nothing(parameters.len(), f64::NAN); }
         let v = variables::<N>(state);
         let x = Auxiliary::new(v);
         let mut sum = Partials::nothing(parameters.len(), 0.0);
@@ -271,7 +280,7 @@ impl Source {
 pub struct Partials { pub elements: Matrix6, pub parameters: Vec<Elements> }
 
 impl Partials {
-    fn nothing(parameters: usize, x: f64) -> Self { Self { elements: [[x; 6]; 6], parameters: vec![[x; 6]; parameters] } }
+    pub(crate) fn nothing(parameters: usize, x: f64) -> Self { Self { elements: [[x; 6]; 6], parameters: vec![[x; 6]; parameters] } }
 
     /// Adds what one force does. As in Orekit it changes only the columns of its own parameters, since derivatives that are no numbers would show in the others.
     fn add<const N: usize>(&mut self, numbers: &[Gradient<N>; 6], of: Source, parameters: &[Parameter]) {

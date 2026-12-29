@@ -353,6 +353,17 @@ impl Measure {
         }
     }
 
+    /// Whether it looks at states that are shifted.
+    pub(super) fn shifts(&self) -> bool {
+        match self {
+            Self::Shifted { .. } => true,
+            Self::Not(m) | Self::Slope { of: m, .. } => m.shifts(),
+            Self::Enabled { of, when } => of.shifts() || when.shifts(),
+            Self::All(m) | Self::Any(m) => m.iter().any(Self::shifts),
+            _ => false,
+        }
+    }
+
     /// Whether it depends on the attitude.
     pub(crate) fn turns(&self) -> bool {
         match self {

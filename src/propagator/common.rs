@@ -1,12 +1,15 @@
 //! What all propagators keep, as `AbstractPropagator` does.
+use super::equations::{places, Companion};
+use super::matrices::Wanted;
 use super::provided::{fill, Provided};
-use super::{Error, Path, State, World};
+use super::{Error, Numbers, Path, State, World};
 use crate::analytical::flight::Spans;
 use crate::attitude::{self, Around, Law, Motion};
 use crate::bodies::{Body, Moment};
 use crate::frames::{Frame, FullTransform, Spin, Transform, Tree};
-use crate::math::Rotation;
+use crate::math::{Convention, Rotation, Vector3};
 use crate::orbits::Orbit;
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -44,15 +47,23 @@ pub(super) struct Common<'a> {
     /// What is computed for each state.
     pub provided: Vec<Provided<'a>>,
     latest: Latest,
+    /// What is integrated beside the motion.
+    pub integrated: Vec<Companion<'a>>,
+    /// The matrices that were asked for last.
+    pub wanted: Option<Arc<Wanted>>,
+    /// Whether the next integration begins with an attitude without its rate. Orekit forgets to go back to the whole one where a state cannot be found (finding F465).
+    pub still: Cell<bool>,
+    /// Whether states have the rate of the mass. Orekit forgets it for mean elements and for the messages of GLONASS (finding F466).
+    pub mass_rates: bool,
 }
 
 impl<'a> Common<'a> {
-    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), latest: Latest::default() } }
+    pub fn new(world: World<'a>, frame: Frame, law: Law) -> Self { Self { world, frame, law, initial: None, start: None, kept: RefCell::default(), provided: Vec::new(), latest: Latest::default(), integrated: Vec::new(), wanted: None, still: Cell::new(false), mass_rates: true } }
 
     pub fn site(&self) -> Site<'_, 'a> { Site { world: self.world, frame: self.frame, latest: &self.latest } }
 
-    /// The same frame, law and computed numbers from this state on, without the numbers that are kept.
-    pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), ..Self::new(self.world, self.frame, self.law.clone()) } }
+    /// The same frame, law and computed numbers from this state on, without the numbers that are kept and those that are integrated.
+    pub fn anew(&self, initial: Option<State>) -> Self { Self { start: initial.as_ref().map(|s| s.date), initial, provided: self.provided.clone(), mass_rates: self.mass_rates, ..Self::new(self.world, self.frame, self.law.clone()) } }
 
     /// States must be in the frame of the propagator.
     pub fn accepts(&self, state: &State) -> Result<(), Error> { if state.frame == self.frame { Ok(()) } else { Err(Error::OtherFrame(self.world.tree.name(self.frame).into())) } }
@@ -67,10 +78,21 @@ impl<'a> Common<'a> {
 
     /// Another name for something that is computed.
     pub fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> {
-        if self.provided.iter().any(|p| p.name() == new.name()) { return Err(Error::Name(new.name().into())); }
+        self.free(new.name())?;
         self.provided.push(new);
         Ok(())
     }
+    /// Another name for something that is integrated.
+    pub fn integrate(&mut self, new: Companion<'a>) -> Result<(), Error> {
+        self.free(new.name())?;
+        self.integrated.push(new);
+        Ok(())
+    }
+    /// Whether a name can be used.
+    fn free(&self, name: &str) -> Result<(), Error> { if self.manages(name) { Err(Error::Name(name.into())) } else { Ok(()) } }
+    fn manages(&self, name: &str) -> bool { self.provided.iter().any(|p| p.name() == name) || self.integrated.iter().any(|e| e.name() == name) }
+    /// The numbers that are neither computed nor integrated.
+    pub fn others<'x>(&'x self, data: &'x Numbers) -> impl Iterator<Item = (&'x Arc<str>, &'x [f64])> { data.iter().filter(|(name, _)| !self.manages(name)) }
     /// Tells what is computed that a propagation begins.
     pub fn announce(&self, target: Epoch) -> Result<(), Error> {
         let first = self.initial.as_ref().ok_or(Error::NoState)?;
@@ -79,9 +101,8 @@ impl<'a> Common<'a> {
 
     /// At the start of a propagation.
     pub fn begin(&mut self) {
-        let kept = self.kept.get_mut();
-        kept.clear();
-        if let Some(state) = &self.initial { kept.extend(state.data.others(&self.provided).map(|(name, values)| (name.clone(), Spans::new(values.to_vec())))); }
+        let kept = self.initial.iter().flat_map(|state| self.others(&state.data)).map(|(name, values)| (name.clone(), Spans::new(values.to_vec()))).collect();
+        *self.kept.get_mut() = kept;
     }
 
     /// After an event: numbers that nothing computes have other values from there on, or before it. Orekit goes by the start of the propagator for that, which is that of the propagation after this one.
@@ -96,12 +117,31 @@ impl<'a> Common<'a> {
         fill(&self.provided, state)
     }
 
+    /// Adds first the numbers that are integrated, in one row, and their rates if there are any, and then all others.
+    pub fn whole(&self, mut state: State, [x, rates]: [&[f64]; 2]) -> Result<State, Error> {
+        if !x.is_empty() {
+            for (e, place) in places(&self.integrated) {
+                state.data.put(e.name(), &x[place.clone()]);
+                if let Some(rates) = rates.get(place) { state.rates.put(e.name(), rates); }
+            }
+        }
+        self.complete(state)
+    }
+
     /// The attitude for a path that the law gets by itself.
     pub fn attitude_alone(&self, date: Epoch, path: Path) -> Result<Motion, Error> { self.attitude(date, &path.alone().ok_or(Error::Model(date))?) }
     /// The same without its rate, which Orekit rounds in another way.
     pub fn rotation_alone(&self, date: Epoch, path: Path) -> Result<Rotation, Error> {
         let path = path.alone().ok_or(Error::Model(date))?;
-        self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).ok_or(Error::Attitude(date))
+        let rotation = self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).ok_or(Error::Attitude(date))?;
+        // Orekit goes from the frame to itself there, which may change the sign of a zero
+        Ok(if let Law::Turning(..) = self.law { rotation.compose(Rotation::IDENTITY, Convention::FrameTransform) } else { rotation })
+    }
+    /// Whether the law fails at elements that are no numbers, in these variables with this attraction, or without a central body.
+    pub fn fails_nowhere(&self, date: Epoch, about: Option<(Variables, f64)>, elements: [f64; 6]) -> bool {
+        let none = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
+        let path = about.map_or(Path::Free(attitude::State { position: none, velocity: none, acceleration: none }), |(variables, mu)| Path::Orbit(Orbit::unseen(variables, elements, mu)));
+        self.law.rotation(date, &mut Here { site: self.site(), date, path: &path }).is_none()
     }
     pub fn attitude(&self, date: Epoch, path: &Path) -> Result<Motion, Error> { attitude(&self.law, self.site(), date, path) }
 }
@@ -121,7 +161,11 @@ fn attitude(law: &Law, site: Site, date: Epoch, path: &Path) -> Result<Motion, E
 struct Here<'x, 'a> { site: Site<'x, 'a>, date: Epoch, path: &'x Path }
 
 impl Around for Here<'_, '_> {
-    fn satellite(&mut self) -> Option<attitude::State> { self.path.motion() }
+    fn satellite(&mut self) -> Option<attitude::State> {
+        // Orekit moves the orbit to the date first
+        if let Path::Orbit(orbit) = self.path && !orbit.moves_to(self.date) { return None; }
+        self.path.motion()
+    }
     fn earth(&mut self) -> Spin {
         let Site { world, frame, latest: kept } = self.site;
         latest(&kept.spin, (frame, self.date), || world.tree.transform::<Transform>(frame, world.ground, self.date).spin)
@@ -140,8 +184,9 @@ impl Around for Here<'_, '_> {
         Some(seen())
     }
     fn body(&mut self, body: Body) -> Option<attitude::State> {
+        // no body is anywhere at a date that is no number
         let Site { world, frame, .. } = self.site;
-        let ephemeris = world.ephemeris?;
+        let ephemeris = world.ephemeris.filter(|_| !self.date.0.is_nan())?;
         let [position, velocity, acceleration] = if frame == Tree::GCRF { ephemeris.motion(body, Moment::new(self.date)) } else { world.tree.center(ephemeris, body.into(), frame, self.date) };
         Some(attitude::State { position, velocity, acceleration })
     }

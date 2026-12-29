@@ -94,7 +94,7 @@ impl<'a> Free<'a> {
     }
 
     /// Whether Orekit's derivatives are known here; `whole` if it finds attitudes with their rates.
-    fn differentiable(&self, whole: bool) -> bool {
+    pub(super) fn differentiable(&self, whole: bool) -> bool {
         let Some(frame) = self.seen.of_body() else { return false };
         let forces = || self.others.more.iter().flat_map(|m| &m.forces);
         let known = |law: &Attitude| self.others.seen.is_none_or(|seen| seen.differentiable(law));

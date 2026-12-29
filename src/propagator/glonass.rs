@@ -1,5 +1,5 @@
 //! Numerical propagation of a GLONASS satellite from its message (`GLONASSNumericalPropagator`).
-use super::integrated::{state, Arrived, Dynamics, Integrated, Leg};
+use super::integrated::{state, with_equations, Arrived, Dynamics, Integrated, Leg};
 use super::kept::Kept;
 use super::{Error, Path, Propagator, State, World};
 use crate::attitude::{Law, Motion};
@@ -7,7 +7,7 @@ use crate::frames::Frame;
 use crate::gnss::{glonass::{fixed, sent, Course, Settings, MU}, StateMessage};
 use crate::math::{Rotation, Vector3};
 use crate::orbits::Orbit;
-use crate::propagation::{observed::{accompany, Pace, Turned}, Variables};
+use crate::propagation::{observed::{carry, Pace, Turned}, Variables};
 use crate::time::Epoch;
 
 /// The motion that the interface document of GLONASS describes. As in Orekit, what a propagation to a date gives has gone through the frame PZ-90.11 on the way, but not what a propagation from one date to
@@ -33,12 +33,12 @@ impl<'a> Dynamics<'a> for FromMessage {
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
         let (start, end, about) = (from.date, target.since(from.date), Some((Variables::Cartesian, MU)));
-        let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned| state(common, about, start.shifted(t), y, slope, turned);
+        let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned, beside: [&[f64]; 2]| state(common, about, start.shifted(t), y, slope, turned, beside);
         let course = Course::new(&self.message, &common.world.earth.utc, &self.settings, start, keep);
-        let (done, course) = accompany(course, &show, handler, watch, start, &from.row(), end, Pace::Even(self.settings.step.abs()))?;
+        let (done, course, landed) = with_equations(common, about, &from, false, |freight, _| carry(course, freight, &show, handler, watch, start, &from.row(), end, Pace::Even(self.settings.step.abs()), keep))?;
         let done = done?;
-        let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole)?;
-        Ok((last, course.recording.map(|r| Kept::new(start, done.t, target, about, r, None))))
+        let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole, landed.x())?;
+        Ok((last, course.recording.map(|r| Kept::new(start, done.t, target, about, r, None).with(landed))))
     }
 
     fn told(&self, world: World<'a>, state: State) -> Result<State, Error> {

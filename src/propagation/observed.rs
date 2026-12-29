@@ -1,4 +1,10 @@
 //! Handlers of steps beside an integration, which see its steps as Orekit shows them (`AbstractIntegratedPropagator`).
+mod load;
+pub(crate) use load::{carry, Freight, Laden, Landed, Load, Stowed};
+mod flow;
+pub(crate) use flow::{Flow, Jump};
+
+use super::partials::{Parameter, Varied};
 use super::{integrate_evenly, Event, Failure, Forces, Free, Motion, Occurrence, Outcome, Problem, Recording, Scheme, Step, Variables};
 use crate::attitude::Guidance;
 use crate::events::Scene;
@@ -26,6 +32,16 @@ pub(crate) trait Host<const N: usize>: Problem<N> {
     fn is_over(&self) -> bool { self.is_lost() }
     /// Whether an event of its own gives a new state, and not only other forces.
     fn gives_state(&self, _event: usize) -> bool { false }
+    /// How the latest slope changes with the motion, if anybody asks for matrices.
+    fn flow(&self) -> Option<Flow<'_>> { None }
+    /// What the event of its own after which it has just started anew does to matrices, if anything, and the time from where these go on.
+    fn jump(&mut self, _t: f64, _y: &[f64; N]) -> Option<(f64, Jump)> { None }
+    /// Whether Orekit takes the state at an event of its own for a new one, also where only forces change.
+    fn renews(&self, _event: usize) -> bool { false }
+    /// Whether a new state could not be taken because there are no short-period terms for it. Orekit says so only when the first detector looks at that state.
+    fn lacks_terms(&self) -> bool { false }
+    /// Whether the propagation goes on from its start, though the rates there are no numbers, since attitudes are none.
+    fn goes_on(&self) -> bool { false }
 }
 
 /// What is integrated for a state: position and velocity, or elements, and mass.
@@ -98,10 +114,17 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 
     /// Something that one of these says about a state.
     fn ask<T>(&mut self, event: usize, t: f64, y: &[f64; N], of: impl FnOnce(&mut Watch, &propagator::State) -> T) -> Option<T> {
-        let watch = self.watch.as_mut().filter(|_| self.failed.is_none())?;
-        let turned = match watch.look.turns(event) { None => Turned::Not, Some(true) => Turned::Whole, Some(false) => Turned::Still };
-        let state = (self.show)(t, y, &self.slope, turned).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
+        // nor once a force has none at the start of a step
+        if self.inner.is_lost() { return None; }
+        let watch = self.watch.as_mut().filter(|w| self.failed.is_none() && w.look.broken().is_none())?;
+        let state = (self.show)(t, y, &self.slope, turned(watch, event)).and_then(|s| if s.velocity().x.is_nan() { Err(Error::Model(s.date)) } else { Ok(s) });
         match state { Ok(state) => Some(of(watch, &state)), Err(why) => { self.failed = Some(why); None } }
+    }
+
+    /// Numbers that nothing computes are those of the date itself again before a new state of the forces, also if a detector has just changed them there. Backwards these are not the same.
+    fn keep_as_it_was(&mut self, t: f64, y: &[f64; N]) {
+        let state = (self.show)(t, y, &self.slope, Turned::Whole);
+        match (state, &self.watch) { (Ok(state), Some(watch)) => watch.tell(&state), (Err(why), _) => self.failed = Some(why), _ => {} }
     }
 
     /// The handler of the detector sees the whole state, and may ask for another one.
@@ -118,10 +141,11 @@ impl<'x, 'h, 'c, P: Host<N>, const N: usize> Observed<'x, 'h, 'c, P, N> {
 impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     const CONTROLLED: usize = P::CONTROLLED;
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
-        if self.failed.is_some() { return [f64::NAN; N]; }
+        // Orekit ends where a detector fails, and nothing after that may count
+        if self.failed.is_some() || self.watch.as_ref().is_some_and(|w| w.look.broken().is_some()) { return [f64::NAN; N]; }
         let slope = self.inner.slope(t, y);
         // nothing begins where the forces fail at once
-        if !std::mem::replace(&mut self.begun, true) && !slope.iter().any(|x| x.is_nan()) {
+        if !std::mem::replace(&mut self.begun, true) && (!slope[..P::CONTROLLED].iter().any(|x| x.is_nan()) || self.inner.goes_on()) {
             let target = self.start.shifted(self.end);
             let begun = (self.show)(t, y, &slope, Turned::Whole).and_then(|first| {
                 if let Some(watch) = &mut self.watch { watch.begin(&first, target)?; }
@@ -147,6 +171,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         self.slope = slope();
         self.inner.show(|| self.slope);
     }
+    fn meets(&mut self, slope: impl FnOnce() -> [f64; N]) { self.inner.meets(slope); }
     fn give_up(&mut self, t: f64, y: &[f64; N]) { self.show_up_to(t, y); }
     /// The handler sees the step up to an event before anything happens there.
     fn respond(&mut self, event: &Occurrence, y: &[f64; N], action: Action) -> Action {
@@ -165,14 +190,16 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         self.cut = true;
         if let Some(watch) = &mut self.watch { watch.look.restart(); }
         if let Some(own) = event.event.checked_sub(self.others()) {
-            if self.inner.gives_state(own) && let Some(watch) = &mut self.watch {
-                match (self.show)(event.t, y, &self.slope, Turned::Whole) { Ok(state) => watch.changed_beside(&state), Err(why) => self.failed = Some(why) }
-            }
+            if self.watch.is_some() && (self.inner.gives_state(own) || self.end < 0.0 && self.inner.renews(own)) { self.keep_as_it_was(event.t, y); }
             return self.inner.restart(&Occurrence { event: own, ..*event }, y);
         }
         let (t, y) = match self.new.take() {
             None => (event.t, *y),
-            Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| { self.failed = Some(Error::Model(new.date)); [f64::NAN; N] })),
+            Some(new) => (new.date.since(self.start), self.inner.adopt(&new).unwrap_or_else(|| {
+                self.failed = Some(Error::Model(new.date));
+                if let (true, Some(watch)) = (self.inner.lacks_terms(), &self.watch) { let _ = (self.show)(event.t, &[f64::NAN; N], &self.slope, turned(watch, 0)); }
+                [f64::NAN; N]
+            })),
         };
         self.inner.resumed(t, &y);
         (t, y)
@@ -186,7 +213,7 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
     /// Detectors look at the whole state at the end of each step, so there must be one, also where an event cuts the step before.
     fn stepped(&mut self, step: &mut Step<N>) {
         self.inner.stepped(step);
-        if !self.events().is_empty() && self.failed.is_none() { self.failed = (self.show)(step.t1, &step.y1, &step.slopes()[1], Turned::Whole).err(); }
+        if !self.events().is_empty() && self.failed.is_none() && !self.inner.is_lost() { self.failed = (self.show)(step.t1, &step.y1, &step.slopes()[1], Turned::Whole).err(); }
         self.step = Some(step.clone());
         (self.from, self.cut) = (End { t: step.t0, y: step.y0, slope: step.slopes()[0], inside: false }, false);
     }
@@ -195,6 +222,9 @@ impl<P: Host<N>, const N: usize> Problem<N> for Observed<'_, '_, '_, P, N> {
         self.inner.accepted(step);
     }
 }
+
+/// How a detector sees the attitude.
+fn turned(watch: &Watch, event: usize) -> Turned { match watch.look.turns(event) { None => Turned::Not, Some(true) => Turned::Whole, Some(false) => Turned::Still } }
 
 /// A step, or a part of one, as handlers see it.
 struct Look<'l, 'x, P, const N: usize> { show: &'l Shown<'x, N>, start: Epoch, forward: bool, ends: [End<N>; 2], states: [Once; 2], within: RefCell<(&'l mut P, &'l mut Step<N>)> }
@@ -214,6 +244,9 @@ impl<P: Problem<N>, const N: usize> propagator::Step for Look<'_, '_, P, N> {
         (self.show)(t, &y, &step.rates(t), Turned::Whole)
     }
 }
+
+/// The motion, which comes first.
+fn first<const N: usize>(y: &[f64; N]) -> &super::State { y.first_chunk().expect("the motion comes first") }
 
 /// A handler of nothing.
 struct Silent;
@@ -245,24 +278,38 @@ impl<const N: usize> Pace<'_, N> {
     }
 }
 
-/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, how to show its states, a handler, detectors, and whether all steps are kept.
-pub(crate) struct Beside<'a, 'x, 'h, 'c> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub show: &'x Shown<'x, 7>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool }
+/// What goes along with a numerical propagation: laws that guide the satellite and what they look at, whether the law of the propagator fails at a date where the state is no number, how to show its states, a handler, detectors, whether all steps are kept, numbers beside the motion, and the parameters of matrices among these.
+pub(crate) struct Beside<'a, 'x, 'h, 'c, 'f> { pub laws: Option<(&'a Guidance, &'a Scene<'a>)>, pub unasked: &'a dyn Fn(Epoch, [f64; 6]) -> bool, pub show: &'x Laden<'x>, pub handler: Option<&'x mut (dyn StepHandler + 'h)>, pub watch: Option<&'x mut Watch<'c>>, pub keep: bool, pub freight: Option<Freight<'f>>, pub parameters: Option<&'a [Parameter]> }
 
 /// A numerical propagation about a central body or, if that is given, without one.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, scheme: &Scheme<7>, beside: Beside<'a, '_, '_, '_>)
-    -> Result<(Outcome<7>, Option<Recording<7>>), Error> {
-    let Beside { laws, show, handler, watch, keep } = beside;
+pub(crate) fn travel<'a>(forces: &'a Forces<'a>, free: Option<&'a Free<'a>>, variables: Variables, start: Epoch, y: &[f64; 7], end: f64, scheme: &Scheme<7>, beside: Beside<'a, '_, '_, '_, '_>)
+    -> Result<(Outcome<7>, Option<Recording<7>>, Landed), Error> {
+    let Beside { laws, unasked, show, handler, watch, keep, freight, parameters } = beside;
     let mut motion = match free {
         Some(free) => Motion::free(free, start, end >= 0.0, y, None),
-        None => Motion::guided_by(laws, forces, variables, start, end >= 0.0, None).map(|mut m| { m.begin(y); m }),
+        // with matrices forces say themselves how the satellite turns
+        None => Motion::guided_by(laws.filter(|_| parameters.is_none()), forces, variables, start, end >= 0.0, None).and_then(|mut m| {
+            if let (Some(laws), Some(_)) = (laws, parameters) { m.turned_by(laws)?; }
+            m.begin(y);
+            Ok(m)
+        }),
     }?;
     // an engine that cannot tell whether it burns ends the propagation before the handlers hear of it
-    if motion.lost() { return Err(Failure::Singular.into()); }
+    if motion.lost() { return Err(Error::Event(start)); }
     motion.recording = keep.then(Recording::default);
-    let (outcome, motion) = accompany(motion, show, handler, watch, start, y, end, Pace::By(scheme))?;
-    if motion.lost() { return Err(Failure::Singular.into()); }
-    Ok((outcome?, motion.recording))
+    motion.unasked = Some(unasked);
+    let (outcome, motion, landed) = match parameters {
+        None => carry(motion, freight, show, handler, watch, start, y, end, Pace::By(scheme), keep)?,
+        Some(parameters) => {
+            if !Varied::knows(forces, free, parameters) { return Err(Failure::NoDerivatives.into()); }
+            let (outcome, mut varied, landed) = carry(Varied::new(motion, parameters), freight, show, handler, watch, start, y, end, Pace::By(scheme), keep)?;
+            varied.motion.work.inside |= varied.partials.inside;
+            (outcome, varied.motion, landed)
+        }
+    };
+    if motion.lost() { return Err(motion.why().into()); }
+    Ok((outcome?, motion.recording, landed))
 }
 
 #[cfg(test)]

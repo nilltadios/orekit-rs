@@ -1,11 +1,11 @@
 //! Mean elements on their way past events, which may change the state or stop the propagation, and with other equations beside them.
 use super::osculating::{converted, Orbit, SEARCH};
-use super::{first, three_points, Auxiliary, Motion, State};
+use super::{first, three_points, Auxiliary, Motion, Partials, State};
 use crate::analytical::flight;
 use crate::events::{Effect, Watching};
 use crate::orbits::{self, Anomaly};
-use crate::propagation::observed::Host;
-use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Problem, Recording, Step, Variables};
+use crate::propagation::observed::{Flow, Host};
+use crate::propagation::{Action, Event, Failure, Occurrence, Outcome, Parameter, Problem, Recording, Step, Variables};
 use crate::time::Epoch;
 
 /// Detectors that look for events, and for each of them what happens where it would stop the propagation, which goes on then; `None` lets it stop.
@@ -24,13 +24,17 @@ pub(super) struct Course<'c, 'e, 'a, const N: usize> { motion: &'c mut Motion<'a
     latest: Option<(f64, [State; 2])>,
     /// Whether there was no orbit somewhere, or no mass.
     pub(super) lost: bool,
+    /// Whether short-period terms are missing for a new state.
+    lacks_terms: bool,
     /// Keeps the steps.
-    pub(super) recording: Option<Recording<N>> }
+    pub(super) recording: Option<Recording<N>>,
+    /// How the latest rates change with the elements and with these parameters, for matrices beside the motion.
+    pub(super) flow: Option<(&'c [Parameter], Partials)> }
 
 impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
     pub fn new(motion: &'c mut Motion<'a, 'a>, mut watched: Option<Watched<'c, 'a>>, equations: Option<&'c mut Equations<'e, N>>, forward: bool) -> Self {
         if let Some(w) = &mut watched { w.watching.begin(motion.averaged.mu(), motion.start, forward); }
-        Self { motion, watched, equations, latest: None, lost: false, recording: None }
+        Self { motion, watched, equations, latest: None, lost: false, lacks_terms: false, recording: None, flow: None }
     }
 
     pub fn finish(self, done: Result<Outcome<N>, Failure>) -> Result<Outcome<N>, Failure> {
@@ -74,8 +78,11 @@ impl<'c, 'e, 'a, const N: usize> Course<'c, 'e, 'a, N> {
         let mut orbit = Orbit::of(&new.orbit)?;
         if let Some(terms) = &self.motion.short {
             let averaged = &mut self.motion.averaged;
+            let reach = averaged.reach();
             orbit = converted(averaged, new.date, orbit, new.mass, SEARCH)?.through(new.orbit.variables, averaged.mu()).as_ref().and_then(Orbit::of)?;
-            if !terms.borrow_mut().keep(averaged.tesseral.as_ref()) { return None; }
+            averaged.keep_reach(reach);
+            self.lacks_terms = !terms.borrow_mut().keep(averaged.tesseral.as_ref());
+            if self.lacks_terms { return None; }
         }
         Some(orbit.state(new.mass))
     }
@@ -90,6 +97,8 @@ impl Host<7> for Course<'_, '_, '_, 7> {
         self.lost |= self.states(t, y).is_none();
     }
     fn is_over(&self) -> bool { self.lost }
+    fn lacks_terms(&self) -> bool { self.lacks_terms }
+    fn flow(&self) -> Option<Flow<'_>> { self.flow.as_ref().map(|(_, now)| Flow::Elements { factor: &now.elements, columns: &now.parameters }) }
 }
 
 impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
@@ -97,7 +106,14 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     fn slope(&mut self, t: f64, y: &[f64; N]) -> [f64; N] {
         self.lost |= y[6] <= 0.0;
         if self.lost { return [f64::NAN; N]; }
-        let Some(equations) = &mut self.equations else { return self.motion.slope(t, y) };
+        let Some(equations) = &mut self.equations else {
+            let slope = self.motion.slope(t, y);
+            if let Some((parameters, latest)) = &mut self.flow {
+                *latest = self.motion.averaged.partials(self.motion.start.shifted(t), &first(y), parameters);
+                self.lost |= latest.elements[0][0].is_nan();
+            }
+            return slope;
+        };
         let date = self.motion.start.shifted(t);
         let rates = self.motion.averaged.rates(date, &first(y));
         let mut slope = equations(date, y);

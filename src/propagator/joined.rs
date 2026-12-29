@@ -28,6 +28,7 @@ impl<'a> Joined<'a> {
 
 impl<'a> Formula for Joined<'a> {
     type Memory = ();
+    const SEARCHES: bool = true;
     fn start(&self) -> Epoch { self.parts[0].0 }
     fn at(&self, date: Epoch, _: Site, _: &mut ()) -> Result<Point, Error> {
         let there = whole(self.part(date).propagate(date)?);
@@ -82,6 +83,7 @@ pub struct Adapted<'a> { reference: Shared<dyn Propagator<'a> + 'a>, effects: Ve
 
 impl Formula for Adapted<'_> {
     type Memory = ();
+    const SEARCHES: bool = true;
     fn start(&self) -> Epoch { self.start }
     fn at(&self, date: Epoch, _: Site, _: &mut ()) -> Result<Point, Error> {
         let before = lock(&self.reference).propagate(date)?;

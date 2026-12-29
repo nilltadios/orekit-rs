@@ -186,7 +186,7 @@ public final class PropagatorBuilderParity {
                 AbsoluteDate end = once ? b.getOrbitalStateFactory().getDate() : to;
                 return Map.entry(RustEvents.code(numbers(x), end), () -> {
                     Propagator p = build(x);
-                    if (!(p instanceof org.orekit.propagation.integration.AbstractIntegratedPropagator)) p.getMultiplexer().add(Script.watch());
+                    if (!(p instanceof org.orekit.propagation.integration.AbstractIntegratedPropagator)) p.getMultiplexer().add(Script.watch(false));
                     SpacecraftState e = p.propagate(end);
                     Script.numbers(e.getPosition());
                     s.log.mark(1);

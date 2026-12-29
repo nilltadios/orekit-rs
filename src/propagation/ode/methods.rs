@@ -23,6 +23,13 @@ pub enum Scheme<const N: usize> { Adaptive(Adaptive, Steps<N>), /** With the len
 
 impl<const N: usize> From<Steps<N>> for Scheme<N> { fn from(steps: Steps<N>) -> Self { Self::Adaptive(Adaptive::DormandPrince853, steps) } }
 
+impl Scheme<7> {
+    /// The same for more numbers, which have no tolerances.
+    pub(crate) fn widened<const N: usize>(&self) -> Scheme<N> {
+        match self { Self::Adaptive(method, steps) => Scheme::Adaptive(*method, super::super::partials::widened(steps)), Self::Even(method, length) => Scheme::Even(*method, *length) }
+    }
+}
+
 impl<const N: usize> Scheme<N> {
     /// Integrates from 0 to `end`, without output on the way.
     pub fn integrate(&self, problem: &mut impl Problem<N>, y: &[f64; N], end: f64) -> Result<Outcome<N>, Failure> {
@@ -217,12 +224,12 @@ pub(super) fn starting<P: Problem<N>, const N: usize>(run: &mut Run<P, N>, count
             if run.past(t + h) { h = end - t; }
             let mut next = y;
             for (s, row) in dp853::A.iter().enumerate() {
-                next = super::weighted(&y, h, row, &k);
+                next = super::weighted(&y, h, row, &k, s + 1, super::MAIN);
                 if s < 11 { k[s + 1] = run.slope(t + h * dp853::C[s], &next)?; }
             }
             k[12] = run.slope(t + h * dp853::C[11], &next)?;
             // these serve nothing here, but a force may refuse the points, and Hipparchus adds the slopes with a weight of zero, which shows if they are no numbers
-            if run.problem.every_point() { for (s, (row, c)) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C).enumerate() { k[13 + s] = run.slope(t + h * c, &super::weighted(&y, h, row, &k))?; } }
+            if run.problem.every_point() { for (s, (row, c)) in dp853::DENSE_A.iter().zip(&dp853::DENSE_C).enumerate() { k[13 + s] = run.slope(t + h * c, &super::weighted(&y, h, row, &k, 13 + s, super::MAIN))?; } }
             let error = super::error::<N>(P::CONTROLLED, &k, &y, &next, h, |i, scale| steps.tolerance(i, scale));
             if error.is_nan() || k[13..].iter().flatten().any(|r| !r.is_finite()) { return Err(Failure::NotANumber(t + h)); }
             if error < 1.0 { break (next, error); }

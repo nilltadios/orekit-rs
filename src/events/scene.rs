@@ -524,7 +524,7 @@ impl<'a> View<'a> {
         let Place { p, v, orbit, .. } = self.at;
         if let Some(whole) = self.whole {
             let elements = match angle { Angle::Anomaly => Variables::Keplerian(kind), Angle::Latitude => Variables::Circular(kind), Angle::Longitude => Variables::Equinoctial(kind) };
-            return whole.convert(elements).and_then(|o| o.angle(kind)).map_or_else(|| self.fail(), |x| x.0);
+            return whole.convert(elements).and_then(|o| o.angle_alone(kind)).unwrap_or_else(|| self.fail());
         }
         match (angle, orbit) {
             (_, None) if is_fall(p, v) => None,

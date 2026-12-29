@@ -1,6 +1,6 @@
 # Findings about Orekit and Hipparchus
 
-Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F461
+Found while porting, with Orekit `456fa3608` and Hipparchus 5.0. `tools/java.sh UpstreamFindings` reproduces F1 to F467
 without any Rust code; F227, F340, F386, F390, F396 and F404 are missing, since they turned out to be the same as other findings. Nothing has been reported upstream. The port copies the behaviour of F1 to F4, F8, F9, F11 to F18 and F20 to F23,
 because it aims to match; F5 to F7 concern code paths it does not have, and the Rust code avoids F10 and F19.
 F24 to F29 are about ephemeris files: the port copies F26, F27 and the use of velocities in F28, and refuses the files of F24,
@@ -78,6 +78,7 @@ F277 is about gravity files: the port copies it.
 F278 to F282 are about stations on an Earth whose prime meridian and pole are looked for: the port copies F279 and F281, gives derivatives where F278 ends in an exception, and avoids F280 and F282.
 F283 to F289 are about orbit determination with mean elements, F288 also with others: the port copies F283 and F285 to F289, and refuses what F284 is about.
 F290 is about steps of an integration that are much too long: the port goes on where Hipparchus stops, except in steps with air, sunlight or other less common forces that come within 6,600 km of the center of the Earth, where it stops too.
+It also stops as Hipparchus does if a law of the propagator turns the satellite, if engines burn while elements are integrated, or if numbers are integrated or given beside the motion.
 F291 to F293 are about frames of the user: the port copies F291, interpolates the frames of F292, and has no function as in F293.
 F294 to F298 are about dates with derivatives: the port copies F294, F295 and F297, has no date where F296 ends in an exception, and minus infinity for F298.
 F299 to F303 are about messages of navigation satellites as parameters: the port copies F299 (but gives the derivatives for all), F300 and F303, and has no impulses (F301) and no orbit determination (F302) there.
@@ -106,6 +107,7 @@ F449 is about memory only, and the port keeps nothing.
 F393 to F405 are about what all propagators have in common: the port copies F393, F394, F397, F399 to F403 and what an impulse does in F405. It watches the orbit of F398 like others;
 in the case of F395 nothing is left over from a propagation that failed, and later propagations do not change its ephemerides (F405).
 F442 to F445 are about covariances: the port copies F443 to F445 and is not concerned by F442.
+F462 to F467 are about numbers and matrices that are integrated beside a motion: the port copies F462, F463, F465, F466 and the truncation of F467, whose missing coefficients it refuses, and cannot clear matrices as in F464.
 
 ## Affects results
 
@@ -1677,7 +1679,8 @@ state with "a" and `getInitialState` one without it. The port copies this.
 
 **F405. A later propagation changes the ephemeris of an earlier one of DSST.** The short-period terms of `DSSTTesseral` hold the same list of harmonics as the force model (F343), also those of an ephemeris. With osculating elements and
 degree and order 4, a position from the ephemeris of a satellite without resonance moves by 114 m once the same propagator has propagated a geostationary one. An impulse on the way does the same to all steps before it, which the port copies;
-later propagations do not change an ephemeris of the port.
+later propagations do not change an ephemeris of the port. What a harvester of matrices reads follows the list in the port too: after another orbit it lacks terms that are
+in resonance now, or `setReferenceState` fails with "sample for interpolation is empty", until its terms are initialised again.
 
 ## Sets of data
 
@@ -1866,6 +1869,31 @@ port copies this.
 **F461. A satellite with a constant rate of rotation is refused some 34 years after the date of its attitude.** `FixedRate.getAttitude` shifts its reference by the seconds between the two dates as a `double`, so the date of the result is off by
 half of its last digit, 119 ns from 2^30 s on. `SpacecraftState` allows 100 ns between orbit and attitude and throws "orbit date does not match attitude date" beyond: at 163 of 1000 dates after 35 years and at 582 after 80 years. The port takes the
 attitude at the date that was asked for, and goes on.
+
+**F462. What is computed from integrated numbers is wrong in an ephemeris.** `IntegratedEphemeris.updateAdditionalData` lets the providers of additional data compute first and adds the numbers that were integrated beside the
+motion last. Its own initial state has these numbers, so from its first propagation on they count as numbers that nothing manages and keep the values of its first date while the providers compute. With integrated seconds since the
+start and a provider that gives twice as many, the propagation ends after 100 s with 200, and its ephemeris gives 0 there, next to 100 integrated seconds. The port copies this.
+
+**F463. An aggregate of ephemerides gives the integrated numbers of its first date for all dates.** `AggregateBoundedPropagator` takes the initial state of its first part as its own. All additional data in that count as numbers that
+nothing manages, and replace those that the parts give for a date. So 1000 s after the start an aggregate of a single ephemeris gives 0 integrated seconds instead of 1000, and the state transition matrix of the start. The port copies this.
+
+**F464. Columns for parameters stand nearly still after matrices were cleared.** `clearMatricesComputation` followed by `setupMatricesComputation` makes a new generator for the state transition matrix, but the generators of
+the columns that are there already are found by their names and still hear of partial derivatives only from the old one, which is gone. The contribution of the parameter then stays that of the last evaluation before. For the central attraction, 1000 s after the start the norm of the
+column is 1.6e-9 instead of 1.1e-8. The port cannot clear matrices.
+
+**F465. After a propagation that failed, providers are told a satellite that does not turn.** While `AbstractIntegratedPropagator` evaluates derivatives and simple event functions, its mapper has a "frozen" attitude provider that gives the
+rotation without its rate. The usual one comes back only if the state can be made: if the attitude law throws there, as a table does after its end, or no mass is left, the frozen one stays. The next propagation then starts with states whose
+spin is zero for `init` of each `AdditionalDerivativesProvider`, until the first evaluation that succeeds. In the example the spin at the same start is 0.00105 rad/s in the propagation that fails, and 0 in the one after it. The port copies this.
+With mean elements only simple event functions do this, also where there is no osculating orbit.
+
+**F466. States from mean elements have no rate of the mass.** The derivatives that an `AdditionalDerivativesProvider` gives for the main state may change the mass. `NumericalPropagator` then shows its rate as `getMassRate()`. The mapper of
+`DSSTPropagator` makes its states without it, and so does the one of `GLONASSNumericalPropagator`: the mass changes and `getMassRate()` says 0. A state that is shifted from there keeps its mass. In the example 1 kg/s is lost for 100 s: both
+propagators end with 900 kg, one with a rate of -1 kg/s and the one for mean elements with 0. The port copies this.
+
+**F467. Matrices of mean elements can stop with an `ArrayIndexOutOfBoundsException` after an event.** With osculating output, a state that an event gives is converted to mean elements, and the gravity models then decide anew how many
+powers of the eccentricity count. They make their Hansen coefficients for the elements again, but not those for the partial derivatives, which stay as they were at the start. In the example an event changes the eccentricity from 0.001 to
+0.5, with zonal harmonics up to degree 20: without matrices the propagation goes on, and with them it ends with "Index 5 out of bounds for length 5". Where nothing is out of bounds, the tesseral derivatives keep the truncation of the
+first orbit. The port copies the truncation, and refuses the orbits for which coefficients are missing.
 
 ## Wasted work (seen in the source, not timed separately)
 

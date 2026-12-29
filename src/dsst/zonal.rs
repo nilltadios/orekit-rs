@@ -8,7 +8,9 @@ use crate::math::gradient::Triple;
 use crate::time::Epoch;
 
 /// For orbits whose eccentricity is about that of the first one, which decides how many terms count.
-pub struct Zonal<'a> { pub(super) field: Field<'a>, v: Vec<Vec<f64>>, powers: usize, hansen: Vec<hansen::Zonal> }
+pub struct Zonal<'a> { pub(super) field: Field<'a>, v: Vec<Vec<f64>>, pub(super) powers: usize, hansen: Vec<hansen::Zonal>,
+    /// The highest power of the eccentricity for which there are derivatives.
+    pub(super) reach: usize }
 
 /// The averaged potential and its derivatives.
 struct Potential<T> { value: T, a: T, k: T, h: T, alpha: T, beta: T, gamma: T }
@@ -20,7 +22,7 @@ impl<'a> Zonal<'a> {
         field.at(date, |_| true);
         let powers = powers(&field, first, &Context::new(first, mu, field.radius, pole), mu);
         let last = if short { powers.max(short_powers(&field)) } else { powers };
-        Self { v: v(field.degree + 1), powers, hansen: (0..=last).map(|s| hansen::Zonal::new(field.degree as i32, s as i32)).collect(), field }
+        Self { v: v(field.degree + 1), powers, reach: last, hansen: (0..=last).map(|s| hansen::Zonal::new(field.degree as i32, s as i32)).collect(), field }
     }
 
     pub(crate) fn rates<T: Term>(&mut self, date: Epoch, x: &Auxiliary<T>, mu: T, pole: Triple<T>) -> [T; 6] {

@@ -618,8 +618,54 @@ terms of their step; a stored orbit has a first and a last date, refuses new sta
 What follows on this: a builder (`src/builders`, see below) makes a `Box<dyn Propagator<'a> + 'a>` or a type of its own from numbers, since a propagator is made from plain data; and propagators with derivatives are a second trait of the same form with a state of
 `T: Scalar`, as nothing here says that numbers are `f64` but `State` itself.
 
-Not there yet: numbers that are integrated beside the motion (`AdditionalDerivativesProvider`), the matrices through the interface (`MatricesHarvester`; the functions of `propagation::partials`, `dsst`, `analytical` and `gnss`
-give them), and several satellites side by side (`PropagatorsParallelizer`). The last needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
+### Matrices, numbers beside the motion, and the ephemerides that keep them
+
+What Orekit has, what the port has without the interface, and what stands behind it.
+
+| Orekit | in the port alone | behind the interface |
+| --- | --- | --- |
+| `AdditionalDerivativesProvider`, `CombinedDerivatives`: several of them, those that wait (`yields`), increments of the main rates | equations of the user for mean elements alone (`dsst::propagate_with_equations`) | `Equations`, given with `integrate` |
+| what an event and a new state do to such numbers, which step handlers and detectors see | nothing | the same |
+| `IntegratedEphemeris` with unmanaged, computed and integrated numbers and their rates | nothing | `Kept`, which has them beside its steps |
+| `setupMatricesComputation`, `MatricesHarvester` | nothing | `matrices` gives a `Harvester` |
+| `clearMatricesComputation` | nothing | left out: a new propagator does the same, and after it Orekit's columns do not change any more (F464) |
+| `NumericalPropagationHarvester`, also without a central body | `propagation::partials` | the same derivatives, integrated as numbers beside the motion |
+| `ExtendedStateTransitionMatrixGenerator` with the mass, columns for the dates of manoeuvres | nothing | left out |
+| `DSSTHarvester` | `dsst::propagate_with_partials` | the same derivatives, as above |
+| `AbstractAnalyticalMatricesHarvester` (Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, GNSS) | `analytical::partials`, `analytical::flight::matrices`, `tle::partials`, `gnss::partials` | the same functions, as numbers that are computed |
+| matrices from `IntegratedEphemeris`, `Ephemeris`, `AggregateBoundedPropagator` | nothing | read from their states like other numbers; none of them computes any |
+| `Field...`, `PropagatorsParallelizer`, orbit determination | in part | left out |
+
+Numbers beside the motion are one row that follows the seven of the motion in the same steps (`propagation/observed/load.rs`); the motion alone decides about these. The row has one of three sizes, so that the
+integrator stays a loop over a fixed number of values, and without such numbers it is the one of before. A matrix is such a row too. Its rates need the derivatives of the forces at the same point, which the motion
+hands over as a `Flow`; a motion that nobody asks for them (`Varied` or not) does not compute them. At the edge of a shadow it hands over a `Jump`.
+
+What a state is can depend on what was asked for before. An ephemeris remembers which step it looked at last, and where two steps meet that decides which one it takes, so propagators by formula that can hold such a
+search (`Formula::SEARCHES`) ask for the end once more after the handlers. Mean elements keep the truncation of the gravity models from the latest orbit that was converted, and the derivatives that of the first one (F467).
+Equations that fail at the start do so before detectors hear of the propagation, and their first rates are kept for the integrator.
+
+A matrix by formula is computed for each state. What reads it and what puts it into the states share one memory of the latest date, since Orekit's do. For navigation satellites Orekit
+makes a Keplerian orbit of the numbers with derivatives, and for some extreme hyperbolas it finds none, although it finds one for plain numbers (`has_orbit` in `gnss/partials.rs`).
+A new state whose attitude fails leaves them with new elements but the old initial state, and the matrices follow the latter (`former` in `propagator/formula.rs`).
+
+With matrices the forces turn the satellite by themselves, because their derivatives need that. An impulse that has no attitude of its own (`Impulse::own`) still takes it from the law of the propagator, which computes it together
+with its rate and so rounds it differently (`Motion::aside`).
+
+What the numbers beside the motion show after a failure depends on where Orekit fails. What was wrong first counts: later evaluations of the derivatives give no numbers at once, and once a detector has failed no other one is
+asked. `Fault` in `propagation/mod.rs` tells whether a force had no answer at a state that there was, or there was no state or attitude; only after the latter does the attitude of F465 stay behind. A force with no answer (air
+below the lowest altitude of a model, a satellite inside a body that hides the Sun) is not the same as one that gives no number (a cone below the surface, an attitude that is none): with the latter Orekit goes on to a state that
+is no number, after the first trial of a step size also at a date that is none, and then the law decides (`Common::fails_nowhere`). Orekit makes the state, and with it the attitude, before it asks any force, so a law that has no answer comes before a force that has none (`Motion::fault_at`), and it is asked with the elements as they are, also where some are no numbers (`Orbit::unseen`). An attitude that is no number is no failure by itself; the next state fails only where Kepler's equation is solved, by the elements or by the law. A table of attitudes gives no numbers for a date that is none.
+For Keplerian elements with a mean anomaly the equation is that of a hyperbola only with an eccentricity above one, so one that is no number fails nowhere. Axes along finite vectors whose products are infinite are refused like axes along vectors without a length (`span` in `attitude/moving.rs`). So are axes along a velocity of zero, which an orbit has whose size is infinite.
+With a mean angle that is no number, Orekit looks for the solution of Kepler's equation after the law has turned the satellite and before it asks any force, so that is a failure after the state. The search for events ends as soon as one function has failed, also if no sign has changed (`propagation/events.rs`).
+What is beside the motion is still asked at the last state before one that must fail (`Motion::foreseen`), because an equation or a number that fails there fails first.
+A law that looks at the satellite then moves the orbit to that date first, which fails for all variables but Keplerian elements (`Orbit::moves_to`).
+With mean elements a new state keeps the short-period terms of all steps before it, and Orekit chooses among them by the date. A new state can lie before the start, so all are kept as soon as anything can change the orbit (`Terms::keep`).
+The comparison ends a case where Orekit's own way on cannot be told from outside: an attitude that fails with derivatives of its own, or while a detector is evaluated that does not need it, states farther than 1e40 m
+or right in the centre without an attitude, and laws that fail on a way shorter than two nanoseconds that is asked far outside of itself. A propagation that never ends in Orekit is left out.
+Beyond a last step without length, a kept way has only the state at its end, and Orekit goes on for ever unless a detector stops it before; the port does the same and refuses the end. Reading matrices of mean elements before the first
+propagation (`Harvester::renew`) decides how many terms count for other bodies, as a propagation does.
+
+Not there yet either: several satellites side by side (`PropagatorsParallelizer`). That needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
 
 ### Clocks and ambiguities as parameters
 

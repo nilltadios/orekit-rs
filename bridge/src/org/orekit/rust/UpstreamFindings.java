@@ -6361,6 +6361,141 @@ public final class UpstreamFindings {
         System.out.println("F458 largest relative error of the derivatives of a polynomial after a step of an Adams method, by the number of steps:" + errors);
     }
 
+    /** Numbers integrated beside the motion, and matrices, in ephemerides of propagations. */
+    static void numbersInEphemerides() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        java.util.function.Supplier<NumericalPropagator> made = () -> {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1000, 1e-6, 1e-6));
+            p.setInitialState(new SpacecraftState(orbit).addAdditionalData("seconds", 0.0));
+            p.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.AdditionalDerivativesProvider() {
+                @Override public String getName() { return "seconds"; }
+                @Override public int getDimension() { return 1; }
+                @Override public org.orekit.propagation.integration.CombinedDerivatives combinedDerivatives(SpacecraftState s) { return new org.orekit.propagation.integration.CombinedDerivatives(new double[] {1}, null); }
+            });
+            p.addAdditionalDataProvider(new org.orekit.propagation.AdditionalDataProvider<double[]>() {
+                @Override public String getName() { return "twice"; }
+                @Override public boolean yields(SpacecraftState s) { return !s.hasAdditionalData("seconds"); }
+                @Override public double[] getAdditionalData(SpacecraftState s) { return new double[] {2 * s.getAdditionalState("seconds")[0]}; }
+            });
+            return p;
+        };
+        var p = made.get();
+        var record = p.getEphemerisGenerator();
+        double direct = p.propagate(start.shiftedBy(100)).getAdditionalState("twice")[0];
+        var stored = record.getGeneratedEphemeris().propagate(start.shiftedBy(100));
+        System.out.printf("F462 twice the seconds since the start, computed from integrated seconds: %.0f from a propagation, %.0f from its ephemeris, whose seconds are %.0f%n", direct,
+            stored.getAdditionalState("twice")[0], stored.getAdditionalState("seconds")[0]);
+
+        var q = made.get();
+        var harvester = q.setupMatricesComputation("stm", null, null);
+        var whole = q.getEphemerisGenerator();
+        q.propagate(start.shiftedBy(1000));
+        var alone = whole.getGeneratedEphemeris();
+        var joined = new AggregateBoundedPropagator(List.of(alone));
+        SpacecraftState one = alone.propagate(start.shiftedBy(1000)), other = joined.propagate(start.shiftedBy(1000));
+        System.out.printf("F463 after 1000 s an ephemeris gives %.0f integrated seconds and a state transition matrix of norm %.3g, an aggregate of this ephemeris alone %.0f and %.3g%n", one.getAdditionalState("seconds")[0],
+            harvester.getStateTransitionMatrix(one).getFrobeniusNorm(), other.getAdditionalState("seconds")[0], harvester.getStateTransitionMatrix(other).getFrobeniusNorm());
+    }
+
+    /** Matrices that are asked for anew after they were cleared. */
+    static void clearedMatrices() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new CartesianOrbit(new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        double[] norms = new double[2];
+        for (int k = 0; k < 2; k++) {
+            var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 1000, 1e-6, 1e-6));
+            p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+            p.setInitialState(new SpacecraftState(orbit));
+            p.setResetAtEnd(false);
+            p.getAllForceModels().forEach(f -> f.getParametersDrivers().forEach(d -> d.setSelected(true)));
+            var h = p.setupMatricesComputation("stm", null, null);
+            if (k == 1) {
+                p.propagate(start.shiftedBy(100));
+                p.clearMatricesComputation();
+                p.setInitialState(new SpacecraftState(orbit));
+                h = p.setupMatricesComputation("stm", null, null);
+            }
+            norms[k] = h.getParametersJacobian(p.propagate(start.shiftedBy(1000))).getFrobeniusNorm();
+        }
+        System.out.printf("F464 column for the central attraction after 1000 s: norm %.6g from new matrices, %.6g from matrices that were cleared and asked for again%n", norms[0], norms[1]);
+    }
+
+    /** What a provider of additional derivatives makes of the mass, and the rate that states show. */
+    static void forgottenMassRate() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC());
+        Orbit orbit = new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU);
+        var leak = new org.orekit.propagation.integration.AdditionalDerivativesProvider() {
+            @Override public String getName() { return "leak"; }
+            @Override public int getDimension() { return 1; }
+            @Override public org.orekit.propagation.integration.CombinedDerivatives combinedDerivatives(SpacecraftState s) { return new org.orekit.propagation.integration.CombinedDerivatives(new double[] {0}, new double[] {0, 0, 0, 0, 0, 0, -1}); }
+        };
+        var full = new NumericalPropagator(new ClassicalRungeKuttaIntegrator(10));
+        var mean = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(10), PropagationType.MEAN);
+        full.setInitialState(new SpacecraftState(orbit).addAdditionalData("leak", new double[] {0}));
+        mean.setInitialState(new SpacecraftState(orbit).addAdditionalData("leak", new double[] {0}), PropagationType.MEAN);
+        full.addAdditionalDerivativesProvider(leak);
+        mean.addAdditionalDerivativesProvider(leak);
+        SpacecraftState a = full.propagate(start.shiftedBy(100)), b = mean.propagate(start.shiftedBy(100));
+        System.out.printf("F466 a provider takes 1 kg/s: after 100 s NumericalPropagator gives %.3f kg and %.1f kg/s, DSSTPropagator %.3f kg and %.1f kg/s%n", a.getMass(), a.getMassRate(), b.getMass(), b.getMassRate());
+    }
+
+    /** Matrices of mean elements after an event that makes the orbit more eccentric. */
+    static void derivativesAfterEvent() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), middle = start.shiftedBy(20000), end = start.shiftedBy(40000);
+        var field = GravityFieldFactory.getUnnormalizedProvider(20, 0);
+        java.util.function.BiFunction<Double, AbsoluteDate, SpacecraftState> about = (e, date) -> new SpacecraftState(new EquinoctialOrbit(
+            new KeplerianOrbit(1.4e7, e, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), date, field.getMu())));
+        for (double e : new double[] {0.001, 0.5}) for (boolean matrices : new boolean[] {false, true}) {
+            var p = new DSSTPropagator(new ClassicalRungeKuttaIntegrator(4000), PropagationType.OSCULATING);
+            p.addForceModel(new DSSTZonal(field));
+            p.setInitialState(about.apply(0.001, start), PropagationType.MEAN);
+            if (matrices) p.setupMatricesComputation("stm", null, null);
+            p.addEventDetector(new org.orekit.propagation.events.DateDetector(middle).withHandler(new org.orekit.propagation.events.handlers.EventHandler() {
+                @Override public org.hipparchus.ode.events.Action eventOccurred(SpacecraftState s, org.orekit.propagation.events.EventDetector d, boolean increasing) { return org.hipparchus.ode.events.Action.RESET_STATE; }
+                @Override public SpacecraftState resetState(org.orekit.propagation.events.EventDetector d, SpacecraftState old) {
+                    SpacecraftState other = about.apply(e, old.getDate());
+                    for (var x : old.getAdditionalDataValues().getData()) other = other.addAdditionalData(x.getKey(), x.getValue());
+                    return other;
+                }
+            }));
+            String what;
+            try { what = "a = " + p.propagate(end).getOrbit().getA() + " m"; } catch (RuntimeException x) { what = x.toString(); }
+            System.out.println("F467 mean elements, eccentricity 0.001, from an event on " + e + (matrices ? ", with matrices: " : ", without matrices: ") + what);
+        }
+    }
+
+    /** Attitudes that providers see at the start of a propagation after one that failed. */
+    static void frozenAfterFailure() {
+        AbsoluteDate start = new AbsoluteDate(2024, 3, 1, TimeScalesFactory.getUTC()), last = start.shiftedBy(50);
+        Orbit orbit = new CartesianOrbit(new KeplerianOrbit(7.2e6, 0.01, 1.0, 0.3, 0.4, 0.5, PositionAngleType.MEAN, FramesFactory.getGCRF(), start, Constants.EIGEN5C_EARTH_MU));
+        AttitudeProvider turning = new org.orekit.attitudes.LofOffset(FramesFactory.getGCRF(), org.orekit.frames.LOFType.QSW);
+        // as a table of attitudes that ends
+        AttitudeProvider limited = new AttitudeProvider() {
+            @Override public Attitude getAttitude(org.orekit.utils.PVCoordinatesProvider pv, AbsoluteDate date, Frame frame) {
+                if (date.isAfter(last)) throw new org.orekit.errors.OrekitException(org.orekit.errors.OrekitMessages.OUT_OF_RANGE_DATE, date, start, last);
+                return turning.getAttitude(pv, date, frame);
+            }
+            @Override public <T extends org.hipparchus.CalculusFieldElement<T>> org.orekit.attitudes.FieldAttitude<T> getAttitude(org.orekit.utils.FieldPVCoordinatesProvider<T> pv, org.orekit.time.FieldAbsoluteDate<T> date, Frame frame) {
+                return turning.getAttitude(pv, date, frame);
+            }
+        };
+        List<Double> spins = new ArrayList<>();
+        var p = new NumericalPropagator(new DormandPrince853Integrator(1e-3, 10, 1e-6, 1e-6), limited);
+        p.setOrbitParamsType(OrbitParamsType.CARTESIAN);
+        p.setInitialState(new SpacecraftState(orbit, limited.getAttitude(orbit, start, orbit.getFrame())).addAdditionalData("seconds", new double[] {0}));
+        p.addAdditionalDerivativesProvider(new org.orekit.propagation.integration.AdditionalDerivativesProvider() {
+            @Override public String getName() { return "seconds"; }
+            @Override public int getDimension() { return 1; }
+            @Override public void init(SpacecraftState s, AbsoluteDate target) { spins.add(s.getAttitude().getSpin().getNorm()); }
+            @Override public org.orekit.propagation.integration.CombinedDerivatives combinedDerivatives(SpacecraftState s) { return new org.orekit.propagation.integration.CombinedDerivatives(new double[] {1}, null); }
+        });
+        boolean failed = false;
+        try { p.propagate(start.shiftedBy(100)); } catch (org.orekit.errors.OrekitException e) { failed = true; }
+        p.propagate(start.shiftedBy(10));
+        System.out.printf("F465 spin at the same start, as init of an AdditionalDerivativesProvider sees it: %.3g rad/s in a propagation that ends with an exception of the attitude law (%b), %.3g rad/s in the next one%n", spins.get(0), failed, spins.get(1));
+    }
+
     public static void main(String[] args) throws Exception {
         // some leave threads behind, which would keep Java from ending
         Thread.currentThread().setUncaughtExceptionHandler((t, e) -> { e.printStackTrace(); System.exit(1); });
@@ -6507,6 +6642,11 @@ public final class UpstreamFindings {
         fieldSpacecraftStates();
         fieldNumericalPropagation();
         fieldMessages();
+        numbersInEphemerides();
+        clearedMatrices();
+        frozenAfterFailure();
+        forgottenMassRate();
+        derivativesAfterEvent();
         propagators();
         separately("signOfNoAngle");
         System.out.println("F8    first trial step for y' = 1 + 10000 t^2, whose backward solution mirrors the forward one: forward " + firstStep(5) + ", backward " + firstStep(-5));

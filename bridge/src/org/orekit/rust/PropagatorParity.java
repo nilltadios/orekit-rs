@@ -13,9 +13,11 @@ import org.orekit.bodies.CelestialBodyFactory;
 import org.orekit.data.DataContext;
 import org.orekit.errors.*;
 import org.orekit.frames.*;
+import org.orekit.forces.drag.*;
 import org.orekit.forces.empirical.*;
 import org.orekit.forces.gravity.*;
 import org.orekit.forces.gravity.potential.*;
+import org.orekit.models.earth.atmosphere.*;
 import org.orekit.orbits.*;
 import org.orekit.propagation.*;
 import org.orekit.propagation.analytical.*;
@@ -27,13 +29,15 @@ import org.orekit.propagation.integration.*;
 import org.orekit.propagation.numerical.*;
 import org.orekit.propagation.sampling.*;
 import org.orekit.propagation.semianalytical.dsst.DSSTPropagator;
+import org.orekit.propagation.semianalytical.dsst.forces.DSSTTesseral;
 import org.orekit.time.*;
 import org.orekit.utils.*;
 
 /**
  * Compares the one interface of all propagators with Orekit's, bit for bit: the same calls one after the other on both sides, as propagations from anywhere to anywhere, new initial states, other laws, positions
  * in other frames, and what the last propagation leaves. Every number of every state is compared, and which calls fail.
- * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, and events change numbers on ephemerides of the others, from 30 on numerical ones begin low in the atmosphere, from 40 on the sizes of impulses at events are found from the state), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
+ * Arguments: cases of each kind, a number for other random cases (from 10 on mean elements begin with steps of odd lengths, from 20 on propagators that integrate keep their way more often, and events change numbers on ephemerides of the others, from 30 on numerical ones begin low in the atmosphere, from 40 on the sizes of impulses at events are found from the state, from 5000 on
+ * these also have low satellites, forces of light and tables of attitudes with missing numbers more often), and the starts of the names of the kinds with commas between them; -Dcase=7 runs only that case and tells what differs.
  */
 public final class PropagatorParity {
     static final double MU = AnalyticalParity.MU, RADIUS = AnalyticalParity.RADIUS;
@@ -54,6 +58,9 @@ public final class PropagatorParity {
     /** What makes the propagator instead, if there is something. */
     static Making making;
     interface Making { AbsoluteDate make(Script s, Kind kind, GNSSOrbitalElements<?> message, Arena arena, List<AutoCloseable> open, int i); }
+    /** Whether tables of attitudes have many rates that are no numbers, and satellites are often so low that light behind the Earth is no number either. */
+    static boolean gaps;
+    private static final List<String> LIGHT = List.of("sunlight with a cone", "sunlight with other bodies", "sunlight with the Moon's ellipsoid", "ECOM2");
 
     enum Kind { KEPLER, BROUWER_LYDDANE, ECKSTEIN_HECHLER, TLE, NAVIGATION, SBAS, GLONASS, INTELSAT, NUMERICAL, MEAN, STORED, ADAPTED, FREE, INTEGRATED_GLONASS;
         boolean integrates() { return this == NUMERICAL || this == MEAN || ordinal() >= FREE.ordinal(); }
@@ -85,7 +92,12 @@ public final class PropagatorParity {
             values.forEach((name, x) -> { name.chars().forEach(this::mark); numbers(x); });
         }
 
+        /** Whether a state was seen that is too far away for its law. */
+        boolean overflown;
         void state(SpacecraftState s) {
+            // a way of less than a nanosecond, followed for up to a second beyond its end, leads so far that some laws overflow in Orekit, which the port calls a failure; or the orbit shrinks to nothing
+            double far = s.getPosition().getNorm();
+            overflown |= (far > 1e40 || far == 0) && Double.isNaN(s.getAttitude().getRotation().getQ0());
             date(s.getDate());
             if (s.isOrbitDefined()) {
                 Orbit o = s.getOrbit();
@@ -128,6 +140,8 @@ public final class PropagatorParity {
         /** Whether numbers are computed on the way, and by how many. */
         boolean data;
         int extras;
+        /** Up to here they say nothing when they begin: the port asks the parts of a joined propagator less often. */
+        int quiet;
         Propagator p;
         SpacecraftState latest;
         Frame frame;
@@ -155,6 +169,22 @@ public final class PropagatorParity {
         boolean bare;
         /** How far the dates go. */
         double span;
+        /** The names of the numbers that are integrated beside the motion, and how many there are of each. */
+        final Map<String, Integer> beside = new LinkedHashMap<>();
+        /** Whether matrices are wanted, for which forces must be those with known derivatives; then the parameters of these, those of a navigation message, those that were chosen, all names under which states may
+         * have such numbers, and what reads them. */
+        boolean derives;
+        /** Whether events may change the shape of the orbit much. */
+        boolean steep;
+        final Map<String, PropagatorMatricesParity.Known> parameters = new TreeMap<>();
+        List<String> orbital = List.of();
+        Map<String, PropagatorMatricesParity.Known> columns;
+        final Map<String, Integer> matrices = new TreeMap<>();
+        final List<MatricesHarvester> harvesters = new ArrayList<>();
+        /** Those with short-period terms. */
+        final Set<MatricesHarvester> osculating = new HashSet<>();
+        /** How many matrices were read. */
+        long harvested;
         final Kind kind;
         Script(World world, SplittableRandom r, Kind kind) { this.world = world; this.r = r; this.kind = kind; stays = r.nextInt(4) == 0; }
 
@@ -168,12 +198,22 @@ public final class PropagatorParity {
 
         /** Whether the averaged gravity was asked for coefficients that it had not made ready, or an ellipsoid for its limb where there is none. */
         static boolean beyond(RuntimeException e) {
+            // the virtual machine leaves these away where it has compiled a method and the same exception came several times: only numbers that are missing or too short come so often
+            if (e.getStackTrace().length == 0) return true;
             String where = e.getStackTrace()[0].getClassName();
-            return where.contains(".DSSTTesseral") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid");
+            return where.contains(".DSSTTesseral") || where.contains(".DSSTZonal") || where.endsWith(".HansenTesseralLinear") || where.endsWith(".bodies.Ellipsoid") || PropagatorEquationsParity.short_(e);
         }
+        /** Whether something is integrated beside the motion, for which both sides need whole states at every point. */
+        boolean laden() { return p instanceof AbstractIntegratedPropagator a && !a.getAdditionalDerivativesProviders().isEmpty(); }
 
         /** Calls that failed, and events that handlers heard of. */
         long refused, events;
+        /** Whether a satellite could not be turned by the law of derivatives, which Orekit asks for new elements of a navigation satellite and for matrices by formula. */
+        boolean unseen(RuntimeException e) {
+            List<StackTraceElement> all = Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).toList();
+            return !kind.integrates() && all.stream().anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes.")) && all.stream().anyMatch(x -> Set.of("buildOrbitalElements", "buildFieldStateFromFieldOrbit").contains(x.getMethodName()) || x.getClassName().endsWith(".FieldGnssPropagator"));
+        }
+
         void attempt(int number, Runnable run) {
             int before = log.all.size();
             log.lost = -1;
@@ -181,6 +221,7 @@ public final class PropagatorParity {
             try { run.run(); } catch (EventParity.Stalled e) { stopped = true; } catch (OrekitException | OrekitIllegalArgumentException | OrekitIllegalStateException | OrekitInternalError | MathRuntimeException | NullPointerException | ArrayIndexOutOfBoundsException e) {
                 // without an initial state Orekit fails somewhere
                 if ((e instanceof NullPointerException && !stateless() || e instanceof ArrayIndexOutOfBoundsException) && !beyond(e)) throw e;
+                if (EventParity.ONE >= 0) e.printStackTrace(System.out);
                 // methods that run away from their end (F459)
                 if (e instanceof LocalizedException x && x.getSpecifier() == LocalizedCoreFormats.MAX_COUNT_EXCEEDED) throw new ManeuverParity.Endless();
                 // what handlers saw stays
@@ -193,41 +234,60 @@ public final class PropagatorParity {
                 if (ends && NOT_NUMBERS.equals(e.getMessage())) p = null;
                 boolean unneeded = kind == Kind.NAVIGATION && (number == 3 || number == 11) || kind.integrates() && Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).flatMap(x -> Arrays.stream(x.getStackTrace())).anyMatch(x -> x.getMethodName().equals("computeDerivatives"));
                 // nor does the port look for the attitude where a detector is evaluated that does not need it; where that is the end of a step it does (-Dstrict=true)
-                unneeded |= !Boolean.getBoolean("strict") && kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
-                // a navigation satellite gets its new elements with a law of derivatives, whose attitude nobody sees
-                boolean law = kind == Kind.NAVIGATION && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getClassName().startsWith("org.orekit.attitudes."))
-                    && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("buildOrbitalElements"));
+                boolean search = !Boolean.getBoolean("strict") && kind.integrates() && String.valueOf(e.getMessage()).contains("is larger than the maximum") && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("convertToOrekitForEventFunction"));
+                // nor for the attitude by a law of derivatives, which nobody sees
+                boolean law = unseen(e);
+                unneeded |= law;
                 // a law with a constant rate gives a date that is off by a rounding error, which Orekit refuses after 34 years (F461); only methods that run away get so far here
                 stopped |= e instanceof OrekitIllegalArgumentException x && x.getSpecifier() == OrekitMessages.ORBIT_AND_ATTITUDE_DATES_MISMATCH;
                 // the same for a law that ends inside of a step that is not taken
                 // a table that a propagator left behind still asks the law from before, which the port no longer knows
                 stopped |= Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).map(x -> Arrays.stream(x.getStackTrace()).map(StackTraceElement::getClassName).toList())
                     .anyMatch(x -> x.stream().anyMatch(c -> c.startsWith("org.orekit.attitudes.")) && x.stream().anyMatch(c -> kind == Kind.STORED && c.endsWith(".Ephemeris") || c.endsWith(".IntegratedEphemeris")) && x.stream().anyMatch(c -> c.endsWith("BoundedPropagatorView")));
-                stopped |= unneeded && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
+                stopped |= search || blown(e) || unneeded && !laden() && (law || e.getMessage().equals(PropagatorDataParity.ENOUGH) || e.getMessage().contains("is larger than the maximum") || e.getMessage().startsWith("unable to generate new data"));
                 if (EventParity.ONE >= 0) { System.out.println("  Orekit: " + e.getMessage()); for (var t : e.getStackTrace()) System.out.println("    > " + t); if (e.getCause() != null) e.getCause().printStackTrace(System.out); }
             }
         }
 
-        void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { log.mark(1000 + number); attempt(number, run); }); }
+        /** Whether a law found no attitude on a way shorter than two nanoseconds, whose polynomials grow beyond all measure outside of it: which of the laws notices that depends on how far the numbers have gone. */
+        boolean blown(RuntimeException e) {
+            if (!kind.integrates() || !(p instanceof BoundedPropagator b) || !(Math.abs(b.getMaxDate().durationFrom(b.getMinDate())) < 2e-9)) return false;
+            return Stream.iterate((Throwable) e, Objects::nonNull, Throwable::getCause).anyMatch(x -> (String.valueOf(x.getMessage()).contains("0 is larger than the maximum") || String.valueOf(x.getMessage()).contains("cannot normalize a zero norm vector"))
+                && Arrays.stream(x.getStackTrace()).anyMatch(t -> t.getClassName().startsWith("org.orekit.attitudes")));
+        }
+
+        void order(String what, int number, long[] orders, Runnable run) { add(what, RustEvents.code(number, orders), () -> { if (EventParity.ONE >= 0) System.out.println("CALL " + log.all.size() + " " + what); log.mark(1000 + number); attempt(number, run); }); }
 
         /** States that are not numbers are errors of the port. */
         static final String NOT_NUMBERS = new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers").getMessage();
         static Vector3D numbers(Vector3D p) { if (Double.isNaN(p.getX())) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "not numbers"); return p; }
-        void went(SpacecraftState s) { numbers(s.getPosition()); log.mark(1); log.state(s); latest = s; }
+        void went(SpacecraftState s) {
+            numbers(s.getPosition());
+            // where there is no acceleration nothing of the state is written, since the port refuses all of it
+            s.getPVCoordinates();
+            log.mark(1); log.state(s); latest = s;
+        }
 
         /** A propagator that integrates forgets the way before. */
         SpacecraftState forget(Supplier<SpacecraftState> run) { way = null; if (p instanceof AbstractIntegratedPropagator a) a.clearEphemerisGenerators(); return run.get(); }
         /** Without handlers, but one that sees whether a propagation by formula begins at a state that is not numbers, which the port refuses, or never ends. */
         <T> T alone(Supplier<T> run) {
             if (p instanceof AbstractIntegratedPropagator) return run.get();
-            p.getMultiplexer().add(watch());
+            p.getMultiplexer().add(watch(true));
             try { return run.get(); } finally { p.getMultiplexer().clear(); p.getMultiplexer().finish(null); }
         }
-        static OrekitStepHandler watch() {
+        static OrekitStepHandler watch(boolean first) {
             int[] steps = {0};
+            AbsoluteDate[] last = {null};
             return new OrekitStepHandler() {
-                @Override public void init(SpacecraftState x, AbsoluteDate t) { steps[0] = 0; numbers(x.getPosition()); }
-                @Override public void handleStep(OrekitStepInterpolator i) { if (++steps[0] > 100_000) throw new ManeuverParity.Endless(); }
+                @Override public void init(SpacecraftState x, AbsoluteDate t) { steps[0] = 0; last[0] = null; if (first) numbers(x.getPosition()); }
+                @Override public void handleStep(OrekitStepInterpolator i) {
+                    // such a way ends at the same date again and again
+                    AbsoluteDate now = i.getCurrentState().getDate();
+                    steps[0] = now.equals(last[0]) ? steps[0] + 1 : 0;
+                    last[0] = now;
+                    if (steps[0] > 1000) throw new ManeuverParity.Endless();
+                }
             };
         }
         /** Whether there is a way from the initial state to a date. */
@@ -240,19 +300,26 @@ public final class PropagatorParity {
             order("keeping the way to " + target, 9, RustEvents.code(target), () -> {
                 EphemerisGenerator[] g = {null};
                 boolean moves = moves(target);
-                SpacecraftState s = forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); });
+                SpacecraftState s;
+                try { s = alone(() -> forget(() -> { if (p instanceof AbstractIntegratedPropagator) g[0] = p.getEphemerisGenerator(); return p.propagate(target); })); }
+                // after a failure Orekit takes itself to be still on the way, and tells the next handler so as soon as it gets it
+                catch (RuntimeException e) { p.getMultiplexer().finish(null); throw e; }
                 numbers(s.getPosition());
                 if (moves) way = g[0];
                 went(s);
             });
         }
         void propagate(AbsoluteDate target) { order("to " + target, 0, RustEvents.code(target), () -> went(alone(() -> forget(() -> p.propagate(target))))); }
-        void propagate(AbsoluteDate start, AbsoluteDate target) { order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> went(alone(() -> forget(() -> p.propagate(start, target))))); }
+        void propagate(AbsoluteDate start, AbsoluteDate target) {
+            order("from " + start + " to " + target, 1, RustEvents.code(start, target), () -> went(alone(() -> forget(() -> p.propagate(start, target)))));
+            // the port does not set out for a date without end, and so does not know how Orekit fails on the way and that the attitude then stays (F465), which it does not if both get their law again
+            if (start.isInfinite() && kind.integrates()) law(facing);
+        }
         void initial() {
             order("initial state", 2, new long[0], () -> {
                 SpacecraftState s;
                 // the port has none where Orekit fails to make one
-                try { s = p.getInitialState(); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { s = null; }
+                try { s = p.getInitialState(); } catch (OrekitException | OrekitIllegalArgumentException | MathRuntimeException e) { s = null; stopped |= unseen(e); }
                 catch (NullPointerException e) { if (!stateless()) throw e; s = null; }
                 if (s == null) log.mark(0); else went(s);
             });
@@ -264,21 +331,73 @@ public final class PropagatorParity {
         /** Without a central body others look at the Earth, or need the directions of an inertial frame, which Orekit does not have there. */
         GuidanceParity.Both law(AbsoluteDate at) {
             // tables are in GCRF, and end somewhere
-            if (frame == world.frames.getFirst() && span > 0 && r.nextInt(8) == 0) return GuidanceParity.table(r, at.shiftedBy(-span * r.nextDouble(1e-3, 1.5)), at.shiftedBy(span * r.nextDouble(1e-3, 1.5)), false);
+            if (frame == world.frames.getFirst() && span > 0 && r.nextInt(8) < (gaps && kind.integrates() ? 4 : 1)) return GuidanceParity.table(r, at.shiftedBy(-span * r.nextDouble(1e-3, 1.5)), at.shiftedBy(span * r.nextDouble(1e-3, 1.5)), gaps && kind.integrates() ? 3 : 0);
             return kind == Kind.FREE ? GuidanceParity.plain(r, at, span, frame) : GuidanceParity.law(r, at, span, frame);
         }
+        /** The law that a propagator that integrates has. */
+        GuidanceParity.Both facing;
         void law(GuidanceParity.Both law) {
             bare = false;
+            facing = law;
             order("law " + law.name(), 6, law.rust().code(), () -> p.setAttitudeProvider(kind == Kind.NUMERICAL || kind == Kind.FREE ? GuidanceParity.limited(law.java()) : law.java())); }
         void ephemeris() {
             if (bare) law(GuidanceParity.law(r, ForceParity.DATE, 1e6, frame));
-            order("ephemeris", 7, new long[0], () -> {
-                if (p instanceof AbstractIntegratedPropagator && way == null) { log.mark(-1); return; }
-                if (p instanceof AbstractAnalyticalPropagator) numbers(p.getInitialState().getPosition());
-                BoundedPropagator b = (p instanceof AbstractIntegratedPropagator ? way : p.getEphemerisGenerator()).getGeneratedEphemeris();
-                log.date(b.getMinDate()); log.date(b.getMaxDate());
-                p = b;
+            order("ephemeris", 7, new long[0], () -> { BoundedPropagator b = left(); if (b != null) p = b; });
+            stored = true;
+        }
+        /** What the latest propagation left; null if there is nothing. */
+        private BoundedPropagator left() {
+            if (p instanceof AbstractIntegratedPropagator && way == null) { log.mark(-1); return null; }
+            if (p instanceof AbstractAnalyticalPropagator) numbers(p.getInitialState().getPosition());
+            BoundedPropagator b = (p instanceof AbstractIntegratedPropagator ? way : p.getEphemerisGenerator()).getGeneratedEphemeris();
+            log.date(b.getMinDate()); log.date(b.getMaxDate());
+            return b;
+        }
+        /** Whether the propagator may be one that does not integrate any more. */
+        boolean stored;
+        /** What the propagations left that are to be joined. */
+        final List<BoundedPropagator> ways = new ArrayList<>();
+        /** The harmonics that mean elements had when they left these. */
+        private final List<Object> pairs = new ArrayList<>();
+        /** The harmonics of the Earth's gravity in use, a list that DSST fills again for each new orbit and shares with the ways that it left before, which the port does not copy (F405). */
+        private Object harmonics() {
+            if (!(p instanceof DSSTPropagator d)) return List.of();
+            List<Object> all = new ArrayList<>();
+            for (var force : d.getAllForceModels()) if (force instanceof DSSTTesseral) try {
+                var own = DSSTTesseral.class.getDeclaredField("nonResOrders");
+                own.setAccessible(true);
+                all.add(new TreeMap<>((SortedMap<?, ?>) own.get(force)));
+            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            return all;
+        }
+        /** Several propagations from wherever the satellite is, whose ways take the place of the propagator, one after the other. */
+        AbsoluteDate join(AbsoluteDate at) {
+            for (int n = r.nextInt(1, 4); n > 0; n--) {
+                keep(at = date(r, at, span));
+                order("ephemeris to join", 17, new long[0], () -> { BoundedPropagator b = left(); if (b != null) { ways.add(b); pairs.add(harmonics()); } });
+                // what a propagator by formula leaves is a copy in the port, and changes with it in Orekit
+                if (stored) continue;
+                if (!derives && r.nextInt(3) == 0) law(law(at));
+                else if (r.nextInt(3) == 0) reset(start(this, kind, at));
+            }
+            stored = true;
+            int known = extras;
+            order("joined", 18, new long[0], () -> {
+                List<BoundedPropagator> all = List.copyOf(ways);
+                stopped |= !pairs.stream().allMatch(harmonics()::equals);
+                ways.clear();
+                pairs.clear();
+                if (stopped) return;
+                if (all.isEmpty()) { log.mark(-1); return; }
+                // each of them can be on such a way too
+                for (var one : all) one.getMultiplexer().add(watch(false));
+                p = new AggregateBoundedPropagator(all) {
+                    @Override public SpacecraftState basicPropagate(AbsoluteDate date) { SpacecraftState s = super.basicPropagate(date); numbers(s.getPosition()); return s; }
+                };
+                quiet = known;
+                log.mark(1);
             });
+            return at;
         }
         /** The latest state seen in another frame, and a little later or earlier. */
         void look(int f, double dt) {
@@ -307,7 +426,13 @@ public final class PropagatorParity {
             long before = System.nanoTime();
             for (Runnable x : java) {
                 from.add(log.all.size());
+                long no = refused;
+                String of = p instanceof AggregateBoundedPropagator ? "joined" : p instanceof IntegratedEphemeris ? "kept" : "itself";
                 x.run();
+                stopped |= log.overflown;
+                // which calls there are, on what, and how many of them were refused
+                String call = CALLS[(int) code.get(done)[0]] + " (" + of + ")";
+                synchronized (n) { long[] all = n.all.computeIfAbsent(call, k -> new long[2]); all[0]++; if (refused > no) all[1]++; }
                 if (stopped) { log.all.cut(from.getLast()); break; }
                 done++;
                 if (p == null) break;
@@ -318,8 +443,8 @@ public final class PropagatorParity {
             long[] got = world.rust(orders);
             long rust = System.nanoTime() - before;
             synchronized (n) { n.calls += done; n.orekit += orekit; n.rust += rust; }
-            synchronized (n) { n.values += want.length; n.cases++; if (stopped) n.stopped++; n.refused += refused; n.events += events; }
-            if (got == null) return "Rust does not understand the orders";
+            synchronized (n) { n.values += want.length; n.cases++; if (stopped) n.stopped++; n.refused += refused; n.events += events; n.harvested += harvested; }
+            if (got == null) return "Rust does not understand the orders " + story;
             for (int i = 0; i < Math.max(want.length, got.length); i++) {
                 if (i < want.length && i < got.length && (want[i] == got[i] || Double.isNaN(Double.longBitsToDouble(want[i])) && Double.isNaN(Double.longBitsToDouble(got[i])))) continue;
                 int k = 0;
@@ -336,7 +461,10 @@ public final class PropagatorParity {
     /** Another state for a propagator: made from the latest one, or new. */
     record Start(String what, long[] code, UnaryOperator<SpacecraftState> java) { }
 
-    static final class Count { long long_, cases, values, events, refused, stopped, bad, calls, orekit, rust; String first; }
+    /** The calls by their numbers. */
+    private static final String[] CALLS = {"to", "from to", "initial state", "reset", "position", "velocity", "law", "ephemeris", "steps", "keep", "look", "detectors", "compute", "no longer compute", "integrate", "matrices", "harvest", "to join", "join", "interval"};
+
+    static final class Count { final Map<String, long[]> all = new TreeMap<>(); long harvested, long_, cases, values, events, refused, stopped, bad, calls, orekit, rust; String first; }
 
     /** Orbits as both sides make them. */
     record Made(long[] code, Orbit orbit) { }
@@ -385,6 +513,7 @@ public final class PropagatorParity {
         if (kind == Kind.MEAN) return MeanElementsParity.orbit(MeanElementsParity.random(r, date));
         if (kind.integrates()) {
             CartesianOrbit o = PropagationParity.orbit(r, date, EventParity.MU);
+            if (gaps && r.nextBoolean()) o = new CartesianOrbit(new PVCoordinates(o.getPosition().scalarMultiply(6.3e6 * r.nextDouble(1, 1.03) / o.getPosition().getNorm()), o.getVelocity()), o.getFrame(), date, o.getMu());
             return frame == o.getFrame() ? o : new CartesianOrbit(o.getPVCoordinates(), frame, date, o.getMu());
         }
         Orbit o;
@@ -421,7 +550,10 @@ public final class PropagatorParity {
             }
         }
         int changes = r.nextInt(5);
-        code.add(changes);
+        Map<String, Integer> sizes = new LinkedHashMap<>(s.beside);
+        s.matrices.forEach((name, size) -> { if (r.nextInt(5) == 0) sizes.put(name, size); });
+        List<String> beside = new ArrayList<>(sizes.keySet());
+        code.add(changes + beside.size());
         for (int i = 0; i < changes; i++) {
             UnaryOperator<SpacecraftState> before = java;
             int k = r.nextInt(5);
@@ -455,6 +587,14 @@ public final class PropagatorParity {
             }
             java = x -> { SpacecraftState b = before.apply(x); return b == null ? null : then.apply(b); };
         }
+        for (String name : beside) {
+            UnaryOperator<SpacecraftState> before = java;
+            // seldom too many or too few
+            double[] v = r.doubles(Math.max(0, sizes.get(name) + (r.nextInt(12) == 0 ? r.nextInt(-1, 2) : 0)), -1, 1).toArray();
+            code.addAll(List.of(2, name.chars().boxed().toList(), DoubleStream.of(v).boxed().toList()));
+            java = x -> { SpacecraftState b = before.apply(x); return b == null ? null : b.addAdditionalData(name, v); };
+            what.append(", ").append(v.length).append(" for ").append(name);
+        }
         return new Start(what.toString(), RustEvents.code(code.toArray()), java);
     }
 
@@ -466,7 +606,7 @@ public final class PropagatorParity {
     /** A propagator that needs nothing more, for both sides, and a date for it. */
     record Piece<P extends Propagator>(String what, long[] code, Supplier<P> java, AbsoluteDate at, double span) {
         /** For another propagator, which cannot see whether this one ends. */
-        P within() { P p = java.get(); p.getMultiplexer().add(Script.watch()); return p; }
+        P within() { P p = java.get(); p.getMultiplexer().add(Script.watch(true)); return p; }
     }
 
     /** The propagator of a case, given to both sides as their first order. */
@@ -576,7 +716,10 @@ public final class PropagatorParity {
         s.frame = s.world.frames.getFirst();
         // most of a short way is one step
         s.span = kept ? 86400 : 3 * 86400;
-        String name = AVERAGED.get(r.nextInt(AVERAGED.size()));
+        String drawn = AVERAGED.get(r.nextInt(AVERAGED.size()));
+        // more powers of the eccentricity than short-period terms have, so that some events ask for others than the first orbit
+        s.steep = s.derives && drawn.equals("zonal 6");
+        String name = s.steep ? "zonal 20" : drawn;
         var m = MeanElementsParity.random(r, at);
         double[][] tol = ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : kept ? 1e4 : 10).getTolerances(MeanElementsParity.orbit(m), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN);
         PropagationType given = PropagationType.values()[r.nextInt(2)], wanted = PropagationType.values()[r.nextInt(2)];
@@ -585,7 +728,10 @@ public final class PropagatorParity {
         var set = odd ? usual.from(usual.minStep() * r.nextDouble(1, 2)) : usual;
         s.header = RustEvents.code(2, set.write(arena).address(), RustMeanElements.writeJobs(arena, List.of(job)).address());
         s.given = given;
+        if (s.derives) for (var f : s.world.averaged.models(name, job)) for (var d : f.getParametersDrivers()) if (RustMeanElements.parameter(d.getName()) != null)
+            s.parameters.put(d.getName(), new PropagatorMatricesParity.Known(0, RustMeanElements.parameter(d.getName())));
         GuidanceParity.Both law = GuidanceParity.law(r, at, s.span, s.frame);
+        s.facing = law;
         s.add(Kind.MEAN + " from " + given + " to " + wanted + " with " + name + " and " + law.name(), s.integrated(RustEvents.code(Kind.MEAN, 0, law.rust(), s.stays ? 1.0 : 0.0)), () -> s.attempt(-1, () -> {
             var p = new DSSTPropagator(s.integrator(set.minStep(), set.maxStep(), tol), wanted);
             for (var f : s.world.averaged.models(name, job)) p.addForceModel(f);
@@ -609,11 +755,24 @@ public final class PropagatorParity {
         s.f = f;
         s.frame = t.frame().orekit();
         s.span = Math.abs(t.job().end().durationFrom(at));
+        if (s.derives) {
+            var names = new ForcePartialsParity.Names();
+            for (int k = 0; k < t.motion().pulls().size(); k++) {
+                var pull = t.motion().pulls().get(k);
+                for (var d : FreeMotionParity.model(t, pull).getParametersDrivers()) {
+                    names.add(d, new RustPartials.Parameter(3 + k));
+                    if (pull.kind() != RustFreeMotion.Kind.ABSOLUTE && pull.kind() != RustFreeMotion.Kind.RELATIVE) names.unlike.add(d.getName());
+                }
+            }
+            if (!Double.isNaN(t.motion().central())) names.add(new org.orekit.forces.gravity.NewtonianAttraction(t.motion().central()).getParametersDrivers().getFirst(), RustPartials.Parameter.CENTRAL_ATTRACTION);
+            PropagatorMatricesParity.name(s, names, 1);
+        }
         MemorySegment job = arena.allocate(RustPropagation.JOB, 8), motion = arena.allocate(RustFreeMotion.Motion.SIZE, 8);
         RustPropagation.write(arena, t.job(), job);
         t.motion().write(arena, motion);
         s.header = RustEvents.code(3, RustPropagation.write(arena, t.set()).address(), job.address(), 0, 0, motion.address());
         GuidanceParity.Both law = s.law(at);
+        s.facing = law;
         s.add(Kind.FREE + " in " + s.frame + " with " + t.motion().pulls() + ", central " + t.motion().central() + ", plane " + t.motion().stop() + " and " + law.name(), s.integrated(RustEvents.code(Kind.FREE, f, law.rust(), s.stays ? 1.0 : 0.0)), () -> s.attempt(-1, () -> {
             var p = FreeMotionParity.propagator(t, any -> { }, s.integrator(t.set().minStep(), t.set().maxStep(), t.job().tolerances()));
             p.setAttitudeProvider(GuidanceParity.limited(law.java()));
@@ -640,6 +799,7 @@ public final class PropagatorParity {
         m.setDate(at); m.setTime(time);
         m.setX(p.getX()); m.setY(p.getY()); m.setZ(p.getZ()); m.setXDot(v.getX()); m.setYDot(v.getY()); m.setZDot(v.getZ()); m.setXDotDot(a.getX()); m.setYDotDot(a.getY()); m.setZDotDot(a.getZ());
         GuidanceParity.Both law = GuidanceParity.law(r, at, s.span, s.frame);
+        s.facing = law;
         s.add(Kind.INTEGRATED_GLONASS + " in " + s.frame + " with steps of " + step + " s, " + (a.getNorm() > 0) + " and " + law.name(),
             RustEvents.code(Kind.INTEGRATED_GLONASS, f, law.rust(), mass, w.pz90, at, time, p, v, a, step, CelestialBodyFactory.getMoon().getGM(), CelestialBodyFactory.getSun().getGM()),
             () -> s.attempt(-1, () -> s.p = m.getPropagator(step, w.glonass, law.java(), s.frame, mass)));
@@ -721,6 +881,9 @@ public final class PropagatorParity {
         }
     }
 
+    /** Whether a manoeuvre has no attitude of its own, but takes that of the satellite, which comes with its rate. */
+    static boolean own(ManeuverParity.Both m) { return (m.burn() != null ? ((org.orekit.forces.maneuvers.Maneuver) m.burn()).getAttitudeOverride() : ((org.orekit.forces.maneuvers.ImpulseManeuver) m.impulse()).getAttitudeOverride()) == null; }
+
     /** Numerical propagation with any forces and manoeuvres, before it has a state. */
     static AbsoluteDate integrated(Script s, Kind kind, Arena arena) {
         SplittableRandom r = s.r;
@@ -736,23 +899,53 @@ public final class PropagatorParity {
         boolean usual = r.nextInt(3) == 0;
         List<ForceParity.Both> forces = new ArrayList<>();
         List<String> kinds = new ArrayList<>();
-        for (int n = r.nextInt(3); n > 0; n--) kinds.add(ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())));
+        for (int n = r.nextInt(3); n > 0; n--) kinds.add(gaps && r.nextBoolean() ? LIGHT.get(r.nextInt(LIGHT.size())) : ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size())));
         if (low && kind == Kind.NUMERICAL) kinds.add("drag on a sphere");
-        for (String k : kinds) forces.add(force(k, r, new ForceParity.Around(o, at, length)));
-        List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), at, length, null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
-        GuidanceParity.Both law = GuidanceParity.law(r, at, length, s.frame);
-        var settings = ForceParity.settings(w.planets, usual ? w.gravity : null, EventParity.MU).integrating(set, angle, false)
-            .with(List.of(RustForces.More.of(forces.stream().map(ForceParity.Both::rust).toList())));
+        GuidanceParity.Both simple = s.derives ? PropagatorMatricesParity.law(r) : null;
+        var names = new ForcePartialsParity.Names();
+        if (s.derives) {
+            names.add(new org.orekit.forces.gravity.NewtonianAttraction(EventParity.MU).getParametersDrivers().getFirst(), RustPartials.Parameter.CENTRAL_ATTRACTION);
+            for (String k : kinds) {
+                if (!ForcePartialsParity.KNOWN.contains(k)) continue;
+                var one = ForceParity.draw(k, r, new ForceParity.Around(o, at, length));
+                if (!names.fits(one.java())) continue;
+                names.add(forces.size(), one.java());
+                forces.add(one);
+            }
+        } else for (String k : kinds) forces.add(force(k, r, new ForceParity.Around(o, at, length)));
+        List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), at, length, s.derives ? simple.java() : null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
+        if (s.derives) {
+            int burns = 0;
+            for (var m : maneuvers) if (m.burn() != null) {
+                for (var d : ((org.orekit.forces.maneuvers.Maneuver) m.burn()).getPropulsionModel().getParametersDrivers()) if (d.getName().endsWith("thrust")) names.add(d, RustPartials.Parameter.thrust(burns));
+                burns++;
+            }
+            PropagatorMatricesParity.name(s, names, 0);
+        }
+        GuidanceParity.Both law = s.derives ? simple : GuidanceParity.law(r, at, length, s.frame);
+        s.facing = law;
+        // drag as the simple forces have it, from a generator of its own
+        SplittableRandom own = new SplittableRandom(at.getSeconds());
+        int any = gaps && !s.derives ? own.nextInt(6) : 2;
+        // that air without weather would leave the other forces without it
+        int air = any == 0 && kinds.stream().anyMatch(k -> k.startsWith("drag")) ? 2 : any;
+        double front = air > 1 ? 0 : own.nextDouble(1, 6);
+        var usualForces = ForceParity.settings(w.planets, usual ? w.gravity : null, EventParity.MU);
+        if (air == 0) usualForces = new RustPropagation.Settings(usualForces.gravity(), usualForces.ephemeris(), Set.of(), false, null, 4, EventParity.MU, usualForces.radius(), usualForces.flattening(), 0.001, 1000, false, 1);
+        var settings = usualForces.integrating(set, angle, false)
+            .with(List.of(s.derives ? RustForces.More.of(RustManeuvers.Law.of(simple.java()), forces.stream().map(ForceParity.Both::rust).toList()) : RustForces.More.of(forces.stream().map(ForceParity.Both::rust).toList())));
         MemorySegment job = arena.allocate(RustPropagation.JOB, 8);
-        RustPropagation.write(arena, new RustPropagation.Job(at, o.getPVCoordinates(), 500, tol, at, 0, 1.3, 0, 0), job);
-        s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), job.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList())).address());
-        s.add(kind + " in " + set + " " + angle + (usual ? " with a field, " : " with ") + kinds + ", " + maneuvers.size() + " manoeuvres and " + law.name(),
+        RustPropagation.write(arena, new RustPropagation.Job(at, o.getPVCoordinates(), 500, tol, at, 0, 1.3, front, 2.2), job);
+        s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), job.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(m -> s.derives && own(m) ? m.rust().inOwnAttitude() : m.rust()).toList())).address());
+        s.add(kind + " in " + set + " " + angle + (usual ? " with a field, " : " with ") + (air == 0 ? "Harris-Priester, " : air == 1 ? "NRLMSISE-00, " : "") + kinds + ", " + maneuvers.size() + " manoeuvres and " + law.name(),
             s.integrated(RustEvents.code(kind, 0, law.rust(), s.stays ? 1.0 : 0.0)), () -> s.attempt(-1, () -> {
                 var p = new NumericalPropagator(s.integrator(0.001, 1000, tol));
                 p.setMu(EventParity.MU);
                 p.setOrbitParamsType(set);
                 p.setPositionAngleType(angle);
                 if (usual) p.addForceModel(new HolmesFeatherstoneAttractionModel(ForceParity.earth.getBodyFrame(), w.field));
+                if (air < 2) p.addForceModel(new DragForce(air == 0 ? new HarrisPriester(CelestialBodyFactory.getSun(), ForceParity.earth, 4) : new NRLMSISE00(ForceParity.weather, CelestialBodyFactory.getSun(), ForceParity.earth),
+                    new IsotropicDragBuilder(front).addDragCoeff(2.2).build()));
                 for (var f : forces) {
                     // without a date these begin with whatever propagation comes first
                     if (f.java() instanceof ParametricAcceleration || f.java() instanceof TimeSpanParametricAcceleration) f.java().init(new SpacecraftState(o), at);
@@ -779,23 +972,33 @@ public final class PropagatorParity {
         };
     }
 
-    /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, many propagations to measure the time, or intervals between checks at the states that it reaches. */
-    enum Focus { CALLS, STEPS, EVENTS, DATA, SPEED, INTERVALS }
+    /** What each case does: anything but the rest, handlers of steps, detectors of events, numbers computed on the way with all of these, numbers integrated beside the motion with all of these, matrices with all of these, many propagations to measure the time, or intervals between checks at the states that it reaches. */
+    enum Focus { CALLS, STEPS, EVENTS, DATA, EQUATIONS, MATRICES, SPEED, INTERVALS }
 
     static void one(World w, Kind kind, SplittableRandom r, GNSSOrbitalElements<?> message, int i, boolean returns, Focus focus, Count n) throws Exception {
         Script s = new Script(w, r, kind);
         s.returns = returns;
         if (methods) s.method = IntegratorParity.Method.draw(r, kind);
+        s.derives = focus == Focus.MATRICES;
+        if (message != null) s.orbital = ((GNSSPropagator<?>) navigation(message, w.frames.getFirst(), w.frames.get(GROUND), new FrameAlignedProvider(w.frames.getFirst()), 1000)).getParametersDrivers().stream().map(d -> d.getName()).toList();
         List<AutoCloseable> open = new ArrayList<>();
         try (Arena arena = Arena.ofConfined()) {
             AbsoluteDate at = make(s, kind, message, arena, open, i), last = at;
+            if (s.derives && !kind.integrates()) s.span = Math.min(s.span, 3000);
             double span = s.span;
-            int orders = focus == Focus.SPEED ? kind.integrates() ? 3 : 2000 : r.nextInt(1, focus == Focus.CALLS || focus == Focus.DATA ? 12 : 6), added[] = new int[1];
-            s.data = focus == Focus.DATA;
+            int orders = focus == Focus.SPEED ? kind.integrates() ? 3 : 2000 : r.nextInt(1, focus == Focus.CALLS || focus == Focus.DATA || focus == Focus.EQUATIONS || focus == Focus.MATRICES ? 12 : 6), added[] = new int[1];
+            s.data = focus == Focus.DATA || focus == Focus.EQUATIONS || focus == Focus.MATRICES;
             var hearing = focus == Focus.EVENTS || s.data ? new PropagatorEventParity.Hearing(s, arena, open) : null;
             var company = new StepHandlerParity.Company(s.log);
             if (focus == Focus.INTERVALS) for (int k = 0; k < orders; k++) { last = date(r, last, span); s.propagate(last); for (int m = 4; m > 0; m--) IntervalParity.ask(s, last, span); }
-            else for (int k = 0; k < orders; k++) switch (kept && focus == Focus.EVENTS && !kind.integrates() && k < 5 ? new int[] {14, 0, 13, 19, 6}[k] : switch (focus) { case SPEED, INTERVALS -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16)); }) {
+            else for (int k = 0; k < orders; k++) switch (kept && focus == Focus.EVENTS && !kind.integrates() && k < 5 ? new int[] {14, 0, 13, 19, 6}[k] : switch (focus) { case SPEED, INTERVALS -> 0; case CALLS -> kept && k == 0 ? 13 : r.nextInt(14); case STEPS -> 14 + r.nextInt(5); case EVENTS -> r.nextInt(3) > 0 ? 19 : List.of(0, 4, 6, 14, 15).get(r.nextInt(5)); case DATA -> k == 0 ? 20 : List.of(20, 20, 20, 21, 0, 4, 6, 6, 9, 12, 13, 13, 16, 18, 19, 19).get(r.nextInt(16));
+                case MATRICES -> PropagatorMatricesParity.next(s, k);
+                case EQUATIONS -> k == 0 ? 22 : List.of(22, 23, 20, 21, 0, 0, 4, 6, 8, 12, 13, 13, 16, 18, 19, 19, 26).get(r.nextInt(17)); }) {
+                case 22 -> { PropagatorEquationsParity.integrate(s, last, span); s.reset(start(s, kind, last, k == 0 || r.nextBoolean())); if (r.nextInt(4) == 0) PropagatorDataParity.provide(s, last, span); }
+                case 23 -> { s.keep(last = date(r, last, span)); PropagatorEquationsParity.integrate(s, last, span); s.ephemeris(); }
+                case 24 -> PropagatorMatricesParity.ask(s);
+                case 25 -> PropagatorMatricesParity.read(s);
+                case 26 -> last = s.join(last);
                 case 20 -> PropagatorDataParity.provide(s, last, span);
                 case 21 -> PropagatorDataParity.withdraw(s);
                 case 19 -> {
@@ -844,7 +1047,8 @@ public final class PropagatorParity {
         low = series >= 30 && series < 40;
         kept = series >= 20 && series < 40;
         looked = series >= 30 && series < 40;
-        AimParity.on = series >= 40;
+        AimParity.on = series >= 40 && series < 5000;
+        gaps = series >= 5000;
         ForceParity.compare((ctx, few, field, gravity) -> {
             Frame gcrf = FramesFactory.getGCRF(), itrf = ForceParity.earth.getBodyFrame();
             GnssParity.itrf = itrf;
@@ -872,6 +1076,7 @@ public final class PropagatorParity {
                 // these tables of Hipparchus break if several threads fill them, see F93
                 for (int v = 0; v <= 40; v++) for (int k = 0; k <= 40; k++) PolynomialsUtils.createJacobiPolynomial(1, v, k);
                 for (Kind kind : Kind.values()) {
+                    if (focus == Focus.EQUATIONS && !kind.integrates()) continue;
                     if (args.length > 2 && Arrays.stream(args[2].split(",")).noneMatch(kind.name()::startsWith)) continue;
                     Count n = new Count();
                     int cases = kind == Kind.NUMERICAL || kind == Kind.MEAN ? Math.max(1, given / fewer) : given;
@@ -886,8 +1091,9 @@ public final class PropagatorParity {
                     });
                     ForceParity.failures += n.bad;
                     if (focus == Focus.SPEED) System.out.printf("%s: %.2f us for a call in Orekit, %.2f us in Rust, with all numbers of the state copied out in both%n", kind, 1e-3 * n.orekit / n.calls, 1e-3 * n.rust / n.calls);
-                    System.out.printf("%-4s %s: %,d propagators, %,d values%s (%,d calls refused by both, %,d propagators only up to a failure of Orekit, %,d that take too long left out), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.events > 0 ? String.format(", %,d events", n.events) : "", n.refused, n.stopped, n.long_, n.bad,
+                    System.out.printf("%-4s %s: %,d propagators, %,d values%s (%,d calls refused by both, %,d propagators only up to a failure of Orekit, %,d that take too long left out%s), %,d propagators differ%n%s", n.bad == 0 ? "PASS" : "FAIL", kind, n.cases, n.values, n.events > 0 ? String.format(", %,d events", n.events) : "", n.refused, n.stopped, n.long_, n.harvested > 0 ? String.format(", %,d matrices read", n.harvested) : "", n.bad,
                         n.bad == 0 ? "" : "  first: " + n.first + "\n");
+                    if (focus == Focus.EQUATIONS || focus == Focus.MATRICES) System.out.println("INFO calls, and those refused by both: " + n.all.entrySet().stream().map(c -> c.getKey() + " " + c.getValue()[0] + "/" + c.getValue()[1]).collect(java.util.stream.Collectors.joining(", ")));
                 }
                 if (told != null) System.out.println("     " + told.get());
             }

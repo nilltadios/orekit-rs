@@ -46,9 +46,9 @@ pub struct Burn {
     /// Rate of change of the mass (kg/s), not positive.
     flow: f64,
     /// If it is not that of the laws that guide the satellite.
-    pub(super) attitude: Option<Attitude>,
+    pub(crate) attitude: Option<Attitude>,
     /// See [`Self::in_own_attitude`].
-    pub(super) own: bool,
+    pub(crate) own: bool,
     /// Its thrust and its flow, if they are parameters of another engine too, since they have the same name.
     pub(super) shared: [Option<Parameter>; 2],
 }
@@ -125,7 +125,7 @@ impl Firing {
     pub(super) fn starting(start: Epoch, forward: bool, on: bool) -> Self { Self { forward, changes: if on { vec![(start, true)] } else { Vec::new() } } }
 
     /// Notes whether the engine burns after a date, in the direction of the propagation.
-    /// If an event has moved the date, what was noted beyond this one stays, as in Orekit's `TimeSpanMap`.
+    /// If an event has moved the date, or a search that trembles around a root steps back a little, what was noted beyond this one stays, as in Orekit's `TimeSpanMap`.
     pub(super) fn change(&mut self, date: Epoch, on: bool) {
         let i = self.changes.partition_point(|c| if self.forward { c.0 < date } else { c.0 > date });
         match self.changes.get_mut(i) { Some(c) if c.0 == date => c.1 = on, _ => self.changes.insert(i, (date, on)) }
@@ -256,15 +256,19 @@ impl Forces<'_> {
             if !work.firing.get(i).is_some_and(|f| f.on(date)) { continue; }
             let (p, v) = (Vector3::new(y[0], y[1], y[2]), Vector3::new(y[3], y[4], y[5]));
             let (mut to_earth, whole) = (Rotation::IDENTITY, burn.own && work.with_rate);
-            let turn = || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth };
+            let mut turn = || { to_earth = self.to_earth_fixed(m.earth, date, work).rotation; to_earth };
             let q = match (&burn.attitude, &self.seen) {
                 (None, _) => work.turned.unwrap_or(Rotation::IDENTITY),
-                (Some(law), _) if whole => self.attitude(law, true, date, [p, v], m.earth, work),
+                (Some(law), Some(_)) if whole => self.attitude(law, true, date, [p, v], m.earth, work),
+                // the states on both sides of an edge have no acceleration
+                (Some(law), None) if whole => { let q = turn(); law.rotation_with_rate(p, v, [&|| q; 2]) }
                 (Some(law), None) => law.rotation(p, v, turn),
                 (Some(law), Some(seen)) => seen.rotation(law, date, p, v, turn),
             };
             // without thrust not even an attitude that is not a number matters, but there has to be one
-            let none = burn.attitude.as_ref().is_some_and(|law| law.has_no_axes(q));
+            // (at a place that is no number Orekit finds axes that are none)
+            let none = burn.attitude.as_ref().is_some_and(|law| law.has_no_axes(q)) && !y.iter().any(|y| y.is_nan());
+            work.failed |= none;
             a = a + if burn.thrust == 0.0 && !none { Vector3::ZERO } else { burn.push(q, y[6]) };
             along.thrust(i, burn, &Satellite { date, p, v, mass: y[6], attitude: q, seen: self.seen.as_ref() }, to_earth);
         }
@@ -294,15 +298,15 @@ impl Forces<'_> {
         m.burns.iter().zip(&work.firing).filter(|(_, f)| f.on(date)).fold(rate, |sum, (b, _)| sum + b.flow)
     }
 
-    /// State right after impulse `i`, given the attitude of the satellite; `None` if the variables cannot describe it.
+    /// State right after impulse `i`, given the attitude of the satellite, and whether that is known also where the impulse says what it is; `None` if the variables cannot describe it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, turned: Rotation, work: &mut Work) -> Option<State> {
+    pub(super) fn after_impulse(&self, i: usize, (forward, orbit): (bool, bool), date: Epoch, variables: Variables, y: &State, (turned, known): (Rotation, bool), work: &mut Work) -> Option<State> {
         let m = self.maneuvers?;
         let impulse = &m.impulses[i];
         if let Aim::Chaser { .. } = impulse.aim { return Some(*y); }
         let [x0, x1, x2, v0, v1, v2, mass] = variables.to_cartesian(y, self.mu)?;
         let (p, v) = (Vector3::new(x0, x1, x2), Vector3::new(v0, v1, v2));
-        let q = impulse.attitude.as_ref().map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));
+        let q = impulse.attitude.as_ref().filter(|_| !(impulse.own && known)).map_or(turned, |law| self.attitude(law, impulse.own, date, [p, v], m.earth, work));
         let sign = if forward { 1.0 } else { -1.0 };
         let delta_v = impulse.aim.at(&Site { date, position: p, motion: [p, v], mu: orbit.then_some(self.mu), earth: m.earth, in_teme: false }, forward)?;
         let v = v + q.apply_inverse(delta_v);

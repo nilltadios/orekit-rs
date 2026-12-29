@@ -63,8 +63,8 @@ impl Sunlight {
         let limb = Self::limb(by, satellite, sun);
         let (to_sun, to_limb) = (satellite - sun, satellite - limb);
         let radius = to_sun.norm().under(radius).asin();
-        // in full light inside the Sun, but Orekit looks for the limb first: there is none from inside the ellipsoid, or if the Sun is its centre
-        if radius.value().is_nan() && !limb.0[0].value().is_nan() { return Angles { separation: T::constant(std::f64::consts::PI), earth: T::ZERO, sun: T::ZERO }; }
+        // in full light inside the Sun, but Orekit looks for the limb first: there is none from inside the ellipsoid, from a place that is no number, or if the Sun is its centre
+        if radius.value().is_nan() && !limb.0[0].value().is_nan() && !satellite.norm().value().is_nan() { return Angles { separation: T::constant(std::f64::consts::PI), earth: T::ZERO, sun: T::ZERO }; }
         Angles { separation: to_sun.angle(satellite), earth: to_limb.angle(satellite), sun: radius }
     }
 

@@ -25,11 +25,12 @@ use crate::tle::Sgp4;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::slice;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// What happened. Handlers write to it too.
+/// What happened. Handlers write to it too. What is computed for each state and has a lower number than the second one says nothing when it begins.
 #[derive(Clone, Default)]
-pub(super) struct Log(Arc<Mutex<Vec<i64>>>);
+pub(super) struct Log(Arc<Mutex<Vec<i64>>>, Arc<AtomicI64>);
 
 impl Log {
     pub fn put(&self, all: impl IntoIterator<Item = i64>) { self.0.lock().unwrap().extend(all); }
@@ -43,10 +44,16 @@ impl Log {
         all.sort_by_key(|n| n.0);
         self.mark(all.len() as i64);
         for (name, values) in all {
-            self.put(name.bytes().map(i64::from));
+            self.put(name.encode_utf16().map(i64::from));
             self.numbers(values);
         }
     }
+    /// What a harvester reads in a state.
+    fn matrices(&self, harvester: &dyn Harvester, state: &State) {
+        match harvester.matrix(state) { Ok(Some(m)) => { self.mark(1); self.numbers(m.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
+        match harvester.columns(state) { Ok(Some(c)) => { self.mark(c.len() as i64); self.numbers(c.as_flattened()); } Ok(None) => self.mark(0), Err(_) => self.mark(-1) }
+    }
+    fn names<'a>(&self, p: &(dyn Propagator<'a> + 'a)) { for name in p.provided().iter().map(Provided::name).chain(p.integrated().into_iter().map(|e| e.0)) { self.put(name.encode_utf16().map(i64::from)); } }
     pub(super) fn state(&self, s: &State) {
         self.path(s);
         match s.motion() { Some(m) => self.vectors(&[m.position, m.velocity, m.acceleration]), None => self.numbers(&[f64::NAN; 9]) }
@@ -94,7 +101,7 @@ impl Witness {
 }
 
 impl StepHandler for Witness {
-    fn begin(&mut self, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(2000 + self.name); self.log.state(start); self.log.date(target); Ok(()) }
+    fn begin(&mut self, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(2000 + self.name); self.log.seen(start)?; self.log.date(target); Ok(()) }
     fn step(&mut self, step: &dyn Step) -> Result<(), Error> {
         self.log.mark(3000 + self.name);
         self.log.put([step.forward(), step.interpolated()[0], step.interpolated()[1]].map(i64::from));
@@ -117,7 +124,7 @@ impl FixedStepHandler for Witness {
 struct Listener { log: Log, plans: Vec<(crate::events::Response, Option<Effect>, bool)> }
 
 impl EventHandler for Listener {
-    fn begin(&mut self, k: usize, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(5000 + k as i64); self.log.state(start); self.log.date(target); Ok(()) }
+    fn begin(&mut self, k: usize, start: &State, target: Epoch) -> Result<(), Error> { self.log.mark(5000 + k as i64); self.log.seen(start)?; self.log.date(target); Ok(()) }
     fn occurred(&mut self, event: &Event) -> Result<Answer, Error> {
         let (k, s) = (event.detector, event.state);
         self.log.mark(6000 + k as i64);
@@ -144,7 +151,7 @@ struct Extra { log: Log, k: i64, what: i64, name: String, need: String, x: f64, 
 
 impl Provider for Extra {
     fn name(&self) -> &str { &self.name }
-    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { self.log.mark(8000 + self.k); self.log.state(initial); self.log.date(target); Ok(()) }
+    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { if self.k < self.log.1.load(Ordering::Relaxed) { return Ok(()); } self.log.mark(8000 + self.k); self.log.seen(initial)?; self.log.date(target); Ok(()) }
     fn waits(&self, s: &State) -> bool { match self.what { 1 => s.data.get(&self.need).is_none(), 4 => s.date <= self.from, _ => false } }
     fn numbers(&self, s: &State) -> Result<Vec<f64>, Error> {
         Ok(match self.what {
@@ -153,6 +160,33 @@ impl Provider for Extra {
             2 => s.attitude.to_array().to_vec(),
             3 => if s.date > self.from { return Err(Error::Handler("enough".into())) } else { vec![self.x] },
             _ => vec![s.velocity().norm()],
+        })
+    }
+}
+
+/// Equations of several kinds for numbers beside the motion: from the state, from the numbers themselves or others, from the rates of others, with something for the motion too, failing from a date on, or with
+/// rates of the wrong length.
+struct Rated { log: Log, k: i64, what: i64, name: String, need: String, count: usize, x: f64, from: Epoch }
+
+impl Equations for Rated {
+    fn name(&self) -> &str { &self.name }
+    fn dimension(&self) -> usize { self.count }
+    fn begin(&self, initial: &State, target: Epoch) -> Result<(), Error> { self.log.mark(9000 + self.k); self.log.seen(initial)?; self.log.date(target); Ok(()) }
+    fn waits(&self, s: &State) -> bool { match self.what { 2 => s.rates.get(&self.need).is_none(), 4 => s.data.get(&self.need).is_none(), 6 => s.date <= self.from, _ => false } }
+    fn rates(&self, s: &State) -> Result<Rates, Error> {
+        let Self { x, count, .. } = *self;
+        let some = |all: &[f64]| (0..count).map(|i| x * all.get(i).copied().unwrap_or(i as f64)).collect::<Vec<_>>();
+        let own = |s: &State| s.data.get(&self.name).map(some).ok_or(Error::NoState);
+        Ok(match self.what {
+            0 => { let m = s.motion().ok_or(Error::NoState)?; some(&[m.position.norm(), s.mass, m.velocity.x, m.acceleration.z, s.mass_rate]).into() }
+            1 => own(s)?.into(),
+            2 => some(s.rates.get(&self.need).ok_or(Error::NoState)?).into(),
+            3 => if s.date > self.from { return Err(Error::Handler("enough".into())) } else { own(s)?.into() },
+            4 => some(s.data.get(&self.need).ok_or(Error::NoState)?).into(),
+            5 | 6 => Rates { own: some(&s.attitude.to_array()), motion: [1e-3, 1e-9, -1e-9, 1e-9, 1e-9, -1e-9, 1e-3].iter().take(self.k as usize % 8).map(|size| x * size).collect() },
+            7 => vec![x; count + 1].into(),
+            8 => vec![x; count - 1].into(),
+            _ => Rates { own: vec![x; count], motion: vec![0.0; 8] },
         })
     }
 }
@@ -439,7 +473,23 @@ impl<'a> Orders<'a> {
         let (x, from) = (self.c.double()?, self.c.date()?);
         Some(if what == 5 { Provided::Change(Arc::new(move |s| changed(s, x))) } else { Provided::numbers(Extra { log: log.clone(), k, what, name, need, x, from }) })
     }
-    pub fn name(&mut self) -> Option<String> { String::from_utf8(self.c.list(|c| u8::try_from(c.int()?).ok())?).ok() }
+    fn equations(&mut self, log: &Log, k: i64) -> Option<Rated> {
+        let what = self.c.int()?;
+        let [name, need] = [self.name()?, self.name()?];
+        Some(Rated { log: log.clone(), k, what, name, need, count: self.size()?, x: self.c.double()?, from: self.c.date()? })
+    }
+    fn wanted(&mut self) -> Option<Wanted> {
+        let name = self.name()?;
+        let first = if self.c.flag()? { let mut m = [[0.0; 6]; 6]; for row in &mut m { *row = self.six()?; } Some(m) } else { None };
+        let columns = (0..self.c.int()?).map(|_| {
+            let name = self.name()?;
+            let (kind, k) = (self.c.int()?, i32::try_from(self.c.int()?).ok()?);
+            let by = match kind { 0 => By::Force(super::partials::parameter(k)?), 1 => By::Force(super::free::parameter(k)?), _ => By::Model(k as usize) };
+            Some(Column { name, by, first: if self.c.flag()? { Some(self.six()?) } else { None } })
+        }).collect::<Option<_>>()?;
+        Some(Wanted { name, first, columns })
+    }
+    pub fn name(&mut self) -> Option<String> { String::from_utf16(&self.c.list(|c| u16::try_from(c.int()?).ok())?).ok() }
 
     fn change(&mut self) -> Option<Change> {
         Some(match self.c.int()? {
@@ -456,6 +506,8 @@ impl<'a> Orders<'a> {
         let made = if self.c.peek() == Some(15) { self.c.int(); self.built(log)? } else { self.propagator()?.map_err(crate::builders::Error::from) };
         let mut p = match made { Ok(p) => p, Err(_) => { log.mark(-1); return Some(()) } };
         let (mut latest, mut extras) = (None, 0);
+        let mut harvesters: Vec<Box<dyn Harvester + 'a>> = Vec::new();
+        let mut ways: Vec<Box<dyn Bounded<'a> + 'a>> = Vec::new();
         let mut company = Company { log: log.clone(), ..Company::default() };
         while !self.c.at_end() {
             let order = self.c.int()?;
@@ -478,8 +530,39 @@ impl<'a> Orders<'a> {
                         None => log.mark(-1),
                     }
                 }
+                // the same, but the propagator goes on
+                17 => match p.ephemeris() {
+                    Some(bounded) => {
+                        for date in bounded.span() { log.date(date); }
+                        ways.push(bounded);
+                    }
+                    None => log.mark(-1),
+                },
+                // all of these one after the other take its place
+                18 => match Analytical::joined(self.world, std::mem::take(&mut ways)) { Ok(all) => { log.mark(1); log.1.store(extras, Ordering::Relaxed); p = Box::new(all); } Err(_) => log.mark(-1) },
                 // something more for each state from now on, or less
-                12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); for one in p.provided() { log.put(one.name().bytes().map(i64::from)); } }
+                12 => { let new = self.provided(log, extras)?; extras += 1; log.mark(if p.provide(new).is_ok() { 1 } else { -1 }); log.names(&*p); }
+                // the same for what is integrated
+                14 => { let new = self.equations(log, extras)?; extras += 1; log.mark(if p.integrate(Arc::new(new)).is_ok() { 1 } else { -1 }); log.names(&*p); }
+                // matrices from now on
+                15 => match p.matrices(self.wanted()?) {
+                    Ok(h) => {
+                        log.mark(1);
+                        for name in h.names() { log.put(name.encode_utf16().map(i64::from)); }
+                        harvesters.push(h);
+                    }
+                    Err(_) => log.mark(-1),
+                },
+                // reads all of them in the latest state, perhaps with that as their reference
+                16 => {
+                    let how = self.c.int()?;
+                    let Some(state) = &latest else { continue };
+                    for h in &mut harvesters {
+                        if how > 1 { log.mark(if h.renew(state).is_ok() { 1 } else { -1 }); }
+                        if how > 0 { log.mark(if h.refer_to(state).is_ok() { 1 } else { -1 }); }
+                        log.matrices(&**h, state);
+                    }
+                }
                 13 => p.withdraw(&self.name()?),
                 // keeps the way for that
                 9 => { let target = self.c.date()?; let r = p.go(target, Along { keep: true, ..Along::default() }); latest = log.result(r).or(latest); }
@@ -510,7 +593,7 @@ impl<'a> Orders<'a> {
                     match s.shifted(dt).filter(|s| s.motion().is_some() || s.position().x.is_nan()) { Some(s) => { log.mark(1); log.state(&s); } None => log.mark(-1) }
                 }
                 // the shortest gap of dates, and an interval at the latest state
-                14 => {
+                19 => {
                     let (forward, gap, interval) = (self.c.flag()?, shortest_gap(&self.c.list(Reader::date)?), self.c.interval(9)?);
                     let Some(s) = &latest else { log.numbers(&[gap]); continue };
                     let scene = Scene { earth: self.world.earth, grids: None, ellipsoid: self.ellipsoid, ephemeris: self.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };

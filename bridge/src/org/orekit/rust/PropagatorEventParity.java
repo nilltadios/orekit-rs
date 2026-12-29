@@ -14,6 +14,7 @@ import org.orekit.propagation.events.*;
 import org.orekit.propagation.events.functions.EventFunction;
 import org.orekit.propagation.events.handlers.EventHandler;
 import org.orekit.propagation.integration.IntegratedEphemeris;
+import org.orekit.propagation.integration.AbstractIntegratedPropagator;
 import org.orekit.propagation.sampling.*;
 import org.orekit.rust.EventParity.*;
 import org.orekit.rust.ImpulseParity.Tied;
@@ -76,6 +77,7 @@ public final class PropagatorEventParity {
                 SpacecraftState at = s.p == null ? null : s.p.getInitialState();
                 near = at != null && at.isOrbitDefined() ? at.getOrbit() : EventParity.satellite(new SplittableRandom(1), Motion.KEPLER, null, from).orbit();
             }
+            if (s.steep) powers = 6.5;
             for (int n = 1 + r.nextInt(4); n > 0; n--) {
                 String kind = r.nextBoolean() ? usual.get(r.nextInt(usual.size())) : EventParity.pick(new EventParity.World(r, seen, others, null, null, null, null, null), all);
                 if (!EventParity.common().contains(kind) || kind.equals("later or earlier") && !EventParity.shifts(seen.motion()) || !EventParity.allowed(seen, kind)) continue;
@@ -177,8 +179,15 @@ public final class PropagatorEventParity {
             if (!s.ahead) before.forEach(p::addEventDetector);
             var witness = new StepHandlerParity.Witness(s.log, 90, new double[0], 0);
             boolean[] over = {false};
+            SpacecraftState[] first = {null};
             // the first of these sees whether the propagation begins at a state that is not numbers
-            if (!s.kind.integrates()) p.getMultiplexer().add(Script.watch());
+            if (!s.kind.integrates()) p.getMultiplexer().add(Script.watch(true));
+            // and this one whether an ephemeris never ends
+            else if (!(p instanceof AbstractIntegratedPropagator)) p.getMultiplexer().add(Script.watch(false));
+            if (!(p instanceof AbstractIntegratedPropagator)) p.getMultiplexer().add(new OrekitStepHandler() {
+                @Override public void init(SpacecraftState x, AbsoluteDate t) { first[0] = x; }
+                @Override public void handleStep(OrekitStepInterpolator i) {}
+            });
             if (steps) p.getMultiplexer().add(new OrekitStepHandler() {
                 @Override public void init(SpacecraftState x, AbsoluteDate t) { witness.init(x, t); }
                 // the port refuses a step to a state that is not numbers before anyone hears of it
@@ -195,8 +204,12 @@ public final class PropagatorEventParity {
             } catch (RuntimeException e) {
                 // in the search for a root it comes as the reason of another one
                 for (Throwable why = e; why != null; why = why.getCause()) if (why instanceof ManeuverParity.Endless endless) throw endless;
+                // Orekit repeats such a check for ever (F335)
+                if (e instanceof EventParity.Stalled) throw new ManeuverParity.Endless();
                 // the port has more patience with functions that stay 0
                 if (e.getMessage() != null && e.getMessage().endsWith("a search without end")) throw new ManeuverParity.Endless();
+                // such a search from a value that is no number, which the port leaves out (F77), may also leave an ephemeris before
+                s.stopped |= !(p instanceof AbstractIntegratedPropagator) && first[0] != null && Arrays.stream(e.getStackTrace()).anyMatch(x -> x.getMethodName().equals("reinitializeBegin")) && p.getEventDetectors().stream().anyMatch(d -> mute(d, first[0]));
                 throw e;
             } finally {
                 p.clearEventsDetectors();
@@ -244,6 +257,11 @@ public final class PropagatorEventParity {
             EventDetector d = moving(FreeEventParity.patient(t.asked().both().java().apply(handler)), () -> { if (++values > VALUES) throw new ManeuverParity.Endless(); });
             return t.how() == 3 ? new ImpulseManeuver(d, t.law() == null ? null : t.law().java(), t.size(), t.isp(), t.cost()) : d;
         }
+    }
+
+    /** Whether a filter there looks at a function that is no number for a state. */
+    static boolean mute(EventDetector d, SpacecraftState s) {
+        return d instanceof EventSlopeFilter<?> f && (Double.isNaN(f.getDetector().g(s)) || mute(f.getDetector(), s)) || d instanceof DetectorModifier m && mute(m.getDetector(), s);
     }
 
     /** GLONASS almanacs have velocities that are not numbers at some dates, which the port does not let detectors look at. */

@@ -65,7 +65,7 @@ public final class IntervalParity {
         boolean forward = r.nextBoolean();
         List<AbsoluteDate> dates = dates(r, at, span);
         Both both = draw(r, at, span, 0);
-        s.order("interval " + (forward ? "forward" : "backward"), 14, RustEvents.code(forward, dates, both.rust), () -> {
+        s.order("interval " + (forward ? "forward" : "backward"), 19, RustEvents.code(forward, dates, both.rust), () -> {
             s.log.numbers(DateDetectionAdaptableIntervalFactory.getMinGap(dates.toArray(TimeStamped[]::new)));
             if (s.latest == null) return;
             double x = both.java.currentInterval(s.latest, forward);

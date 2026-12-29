@@ -146,6 +146,12 @@ impl<'a> Averaged<'a> {
         earth.chain(self.bodies.iter().map(|b| Source::Body(b.0))).chain(self.surface.iter().map(Surface::source)).collect()
     }
 
+    /// Whether there are such terms at all.
+    pub(crate) fn is_periodic(&self) -> bool { self.forces.zonal.is_some() || self.forces.tesseral.is_some() || !self.bodies.is_empty() || !self.surface.is_empty() }
+
+    /// The angles of the terms by the Earth's gravity in use, if there are some.
+    pub(crate) fn angles(&self) -> Option<Vec<(i32, i32)>> { self.tesseral.as_ref().map(Tesseral::angles) }
+
     /// The terms near a mean orbit, with derivatives. The equations must be made for short-period terms.
     pub(crate) fn changing_terms(&mut self, date: Epoch, state: &State, parameters: &[Parameter]) -> ChangingTerms<'a> {
         let mut groups = parameters.chunks(8);
@@ -161,14 +167,20 @@ impl<'a> Averaged<'a> {
         let v = variables::<N>(state);
         let terms = self.terms(&Place { x: &Auxiliary::new(v), longitude: v[5], date, mass: state[6], parameters }, Pushed::true_longitude(v[5], v[1], v[2]));
         let (turning, count, sources, parameters) = (self.forces.turning(), parameters.len(), self.sources(), parameters.to_vec());
-        Box::new(move |date, state| {
+        Box::new(move |date, state, now| {
             let v = variables::<N>(state);
             let to = |kind| smooth::argument(Origin::Longitude, Anomaly::Mean, v[5], v[1], v[2], kind);
-            let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return Partials::nothing(count, f64::NAN) };
+            let (true, Some(eccentric), Some(true_)) = (Auxiliary::of(state).is_elliptic(), to(Anomaly::Eccentric), to(Anomaly::True)) else { return (Partials::nothing(count, f64::NAN), true) };
             let theta = turn(&Auxiliary::new(v), turning.axes(date));
             let mut sum = Partials::nothing(count, 0.0);
-            for ((angle, terms), &of) in terms.iter().zip(&sources) { sum.add(&angle.total([v[5], eccentric, true_], || theta, terms.len(), |i| terms[i]), of, &parameters); }
-            sum
+            for ((angle, terms), &of) in terms.iter().zip(&sources) {
+                let longitudes = [v[5], eccentric, true_];
+                if let (Angle::Earth(old), Some(now)) = (angle, now) && old != now {
+                    let Some(places) = places(old, now) else { return (sum, false) };
+                    sum.add(&Angle::Earth(now.to_vec()).total(longitudes, || theta, 2 * places.len(), |i| terms[2 * places[i / 2] + i % 2]), of, &parameters);
+                } else { sum.add(&angle.total(longitudes, || theta, terms.len(), |i| terms[i]), of, &parameters); }
+            }
+            (sum, true)
         })
     }
 
@@ -203,20 +215,26 @@ impl<'a> Averaged<'a> {
     }
 }
 
-type Changing<'a> = Box<dyn Fn(Epoch, &State) -> Partials + 'a>;
+type Changing<'a> = Box<dyn Fn(Epoch, &State, Option<&[(i32, i32)]>) -> (Partials, bool) + Send + 'a>;
 
 /// The terms of each force with derivatives, for some parameters after the others.
 pub(crate) struct ChangingTerms<'a>(Vec<Changing<'a>>);
 
 impl ChangingTerms<'_> {
     /// Derivatives of the differences between osculating and mean elements at a date with respect to the mean ones and to the parameters. Not numbers if the orbit is not an ellipse.
-    pub fn partials(&self, date: Epoch, state: &State) -> Partials {
-        let mut groups = self.0.iter().map(|of| of(date, state));
-        let mut all = groups.next().expect("there is always one");
-        for some in groups { all.parameters.extend(some.parameters); }
-        all
+    pub fn partials(&self, date: Epoch, state: &State) -> Partials { self.partials_for(date, state, None).0 }
+
+    /// The same where the Earth's gravity has terms for these pairs alone, and whether all of them are known. If not, only what the forces before it give.
+    pub fn partials_for(&self, date: Epoch, state: &State, angles: Option<&[(i32, i32)]>) -> (Partials, bool) {
+        let mut groups = self.0.iter().map(|of| of(date, state, angles));
+        let (mut all, whole) = groups.next().expect("there is always one");
+        for (some, _) in groups { all.parameters.extend(some.parameters); }
+        (all, whole)
     }
 }
+
+/// Where these pairs are among others; `None` if one is missing.
+fn places(old: &[(i32, i32)], now: &[(i32, i32)]) -> Option<Vec<usize>> { now.iter().map(|a| old.iter().position(|o| o == a)).collect() }
 
 impl ShortPeriods<'_> {
     /// Those by the Earth's gravity for these pairs alone, and all others; `None` if one is missing.
@@ -224,7 +242,7 @@ impl ShortPeriods<'_> {
         let mut some = self.clone();
         for (angle, dates) in &mut some.terms {
             let Angle::Earth(old) = angle else { continue };
-            let places: Vec<usize> = angles.iter().map(|a| old.iter().position(|o| o == a)).collect::<Option<_>>()?;
+            let places = places(old, angles)?;
             for terms in dates { *terms = places.iter().flat_map(|&k| [terms[2 * k], terms[2 * k + 1]]).collect(); }
             *old = angles.to_vec();
         }
@@ -237,6 +255,11 @@ pub(crate) struct Slots<'a> { forward: bool, first: ShortPeriods<'a>, steps: Vec
 
 impl<'a> Slots<'a> {
     pub(super) fn new(first: ShortPeriods<'a>, forward: bool) -> Self { Self { forward, first, steps: Vec::new() } }
+
+    /// Those by the Earth's gravity for these pairs alone, and all others; `None` if one is missing.
+    fn only(&self, angles: &[(i32, i32)]) -> Option<Self> {
+        Some(Self { forward: self.forward, first: self.first.only(angles)?, steps: self.steps.iter().map(|(date, terms)| Some((*date, terms.only(angles)?))).collect::<Option<_>>()? })
+    }
 
     /// Osculating elements for mean ones.
     pub fn add_to(&self, date: Epoch, mean: &State) -> State {
@@ -253,19 +276,19 @@ pub(super) struct Terms<'a> { now: ShortPeriods<'a>, before: ShortPeriods<'a>, f
     turned: bool,
     /// Where the terms of that step end, since the step before it began there, and those that were in use before that one. Methods that run away from the end get there.
     older: Option<(Epoch, ShortPeriods<'a>)>,
-    /// All of them, if they stay as they are from now on.
-    kept: Option<Box<[ShortPeriods<'a>; 2]>>,
-    /// The pairs of the terms by the Earth's gravity since the latest change of the orbit.
-    angles: Option<Vec<(i32, i32)>>,
-    /// Those of all steps, with the dates where these begin, if they are wanted later.
+    /// Whether all of them stay as they are from now on. Then those in use are chosen from all, because a new state can lie at any date.
+    kept: bool,
+    /// All of them without the pairs of the Earth's gravity that are resonant since the latest change of the orbit, and the other pairs.
+    some: Option<(Slots<'a>, Vec<(i32, i32)>)>,
+    /// Those of all steps, with the dates where these begin, if they are wanted later or the orbit can change on the way.
     pub all: Option<Slots<'a>> }
 
 impl<'a> Terms<'a> {
-    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, turned: false, older: None, kept: None, angles: None, all: None } }
+    pub fn new(first: ShortPeriods<'a>, from: Epoch, forward: bool) -> Self { Self { now: first.clone(), before: first, from, forward, begun: false, turned: false, older: None, kept: false, some: None, all: None } }
 
     /// Those of a step from a date to another one.
     pub fn put(&mut self, [from, to]: [Epoch; 2], terms: ShortPeriods<'a>) {
-        if self.kept.is_some() { return; }
+        if self.kept { return; }
         if from == to { return self.put_for_good(terms); }
         let begun = std::mem::replace(&mut self.begun, true);
         let turned = std::mem::replace(&mut self.turned, (from < to) != self.forward);
@@ -299,25 +322,26 @@ impl<'a> Terms<'a> {
     /// Keeps them for all steps to come. In Orekit the terms by the Earth's gravity still follow the resonances of the new orbit: pairs that are resonant now are left out, and
     /// false says that there are no coefficients for one that no longer is.
     pub fn keep(&mut self, tesseral: Option<&Tesseral>) -> bool {
-        let all = self.kept.get_or_insert_with(|| Box::new([self.now.clone(), self.before.clone()]));
+        self.kept = true;
+        let all = self.all.get_or_insert_with(|| Slots { forward: self.forward, first: self.before.clone(), steps: vec![(self.from, self.now.clone())] });
         let Some(t) = tesseral else { return true };
         let angles = t.angles();
-        let [Some(now), Some(before)] = [&all[0], &all[1]].map(|terms| terms.only(&angles)) else { return false };
-        (self.now, self.before, self.older, self.angles) = (now, before, None, Some(angles));
+        if self.some.as_ref().is_none_or(|s| s.1 != angles) {
+            let Some(some) = all.only(&angles) else { return false };
+            self.some = Some((some, angles));
+        }
         true
     }
 
     /// Those of all steps after the propagation. In Orekit a change of the orbit takes the pairs that are resonant from then on out of the steps before it too.
     pub fn collected(&mut self) -> Option<Slots<'a>> {
-        let mut all = self.all.take()?;
-        if let Some(angles) = &self.angles {
-            for terms in all.steps.iter_mut().map(|s| &mut s.1).chain([&mut all.first]) { *terms = terms.only(angles)?; }
-        }
-        Some(all)
+        let all = self.all.take();
+        self.some.take().map(|s| s.0).or(all)
     }
 
     /// Osculating elements for mean ones.
     pub fn add_to(&self, date: Epoch, mean: &State) -> State {
+        if let (true, Some(all)) = (self.kept, self.some.as_ref().map(|s| &s.0).or(self.all.as_ref())) { return all.add_to(date, mean); }
         let terms = match &self.older {
             Some((end, older)) if if self.forward { date < *end } else { date >= *end } => older,
             _ if if self.forward { !self.turned || date >= self.from } else { date < self.from } => &self.now,

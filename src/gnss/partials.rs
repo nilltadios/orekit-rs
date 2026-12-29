@@ -5,14 +5,17 @@ use super::{wrapped, Broadcast};
 use crate::analytical::partials::moving::{self, Moving};
 use crate::analytical::partials::{number, rows, Rows, Start, State};
 use crate::analytical::Rejected;
+use crate::coordinates::FieldPlace;
 use crate::frames::dual::{exponent, Timed};
 use crate::frames::{gcrf_to_eme2000, Chain, Earth, FullTransform, Spin, StaticTransform};
 use crate::lof::Number;
 use crate::math::gradient::{Gradient, Triple};
 use crate::math::lanes::Lanes;
 use crate::math::Vector3;
+use crate::orbits::field::FieldOrbit;
 use crate::orbits::smooth::{anomaly, Settling, Smooth};
 use crate::orbits::Anomaly;
+use crate::propagation::Variables;
 use crate::time::Epoch;
 use std::array::from_fn;
 use std::ops::{Add, Mul, Neg, Sub};
@@ -44,11 +47,25 @@ pub fn matrices_of<const N: usize>(&Orbiting { ref message, mu }: &Orbiting, fra
     let start = Start { date, position, velocity, mu };
     let elements = elements(message, mu, start.state::<N>(), Frozen::new(earth.gcrf_to_itrf(date, None), down))?;
     let corrections = message.corrections(|i, v| if N == 6 { number(v) } else { Gradient::variable(6 + i, v) });
+    let found = Orbiting { message: Broadcast { elements: elements.map(|x| x.v), ..*message }, mu };
     rows(&start, dates, out, |dt| {
         let state = turn(&frame.from_earth(earth, date.shifted(dt)), fixed_by(mu, message, elements, &corrections, dt));
-        Some(state.map(Triple))
+        has_orbit(&state, &found, frame, earth, date.shifted(dt)).then_some(state.map(Triple))
     });
     Ok(())
+}
+
+/// Whether Orekit finds the Keplerian orbit with this position and velocity, which it makes of numbers with derivatives. For some extreme hyperbolas it does not, as in
+/// [`Orbiting::whole_orbit_at`], but these numbers are others than the plain ones: they follow from the elements that were found for the start.
+fn has_orbit<const N: usize>(state: &[[Gradient<N>; 3]; 2], found: &Orbiting, frame: Inertial, earth: &Earth, date: Epoch) -> bool {
+    let ([p, v], mu) = (state.map(|x| Triple(x.map(|x| number::<1>(x.v)))), found.mu);
+    // the ratio is 2 for a parabola
+    if p.norm().v * v.norm_sq().v < 1.999 * mu { return true; }
+    let s = found.message.motion_with(mu, date.since(found.message.toe.date));
+    let [.., a] = earth.gcrf_to_itrf_full(date).inverse().apply([s.position, s.velocity, s.acceleration]);
+    let a = frame.below_gcrf().map_or(a, |down| down.rotation.apply(a));
+    let place = FieldPlace { position: p, velocity: v, acceleration: Triple::from(a) };
+    FieldOrbit::from_place(Variables::Keplerian(Anomaly::Eccentric), place, date.into(), number(mu)).is_some()
 }
 
 /// The derivatives of position and velocity at the reference date by the six elements of the message.

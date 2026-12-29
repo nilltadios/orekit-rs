@@ -1,15 +1,21 @@
 //! Propagators that integrate: the counterpart of `AbstractIntegratedPropagator`.
 use super::common::Common;
+use super::equations::{numbers as beside, parameters, Companion, Company, Equations};
 use super::kept::{path, Kept};
+use super::matrices::{column_by_place, matrix_by_place, By, Column, Harvester, Numerically, Wanted};
 use super::{Along, Analytical, Bounded, Error, Path, Propagator, Provided, State, StepHandler, Watch, World};
-use crate::attitude::{Attitude, Guidance, Law, Motion};
+use crate::attitude::{Attitude, Guidance, Law, Motion, Target, Yaw};
 use crate::ellipsoid::Ellipsoid;
+use crate::lof::Axes;
 use crate::events::{Fleet, Scene};
 use crate::frames::{Frame, Tree};
+use crate::math::matrix::{Matrix6, IDENTITY};
 use crate::math::Rotation;
-use crate::propagation::observed::{numbers, travel, Beside, Turned};
-use crate::propagation::{Forces, Free, Maneuvers, Scheme, Variables};
+use crate::propagation::observed::{numbers, travel, Beside, Freight, Turned};
+use crate::propagation::Parameter;
+use crate::propagation::{Failure, Forces, Free, Maneuvers, Scheme, Variables};
 use crate::time::{Epoch, TimeOffset};
+use std::sync::Arc;
 
 /// One propagation of [`Dynamics`], from a state to a date.
 pub struct Leg<'x, 'a, 'h> { pub(super) common: &'x Common<'a>, pub from: State, pub target: Epoch, pub steps: Option<&'x mut (dyn StepHandler + 'h)>, pub(crate) watch: Option<&'x mut Watch<'h>>, pub keep: bool,
@@ -21,13 +27,23 @@ pub type Arrived<'a> = (State, Option<Kept<'a>>);
 
 /// How a satellite moves under forces, for [`Integrated`].
 pub trait Dynamics<'a>: Send {
+    /// Whether this is Orekit's `NumericalPropagator`: its forces see an attitude without its rate, and its states have the rate of the mass.
+    const NUMERICAL: bool = false;
     /// Whether a motion can start with this state.
     fn accepts(&self, state: &State) -> Result<(), Error>;
     /// What the forces decide about the first state from which a motion is tried, even if the law of the propagator then fails.
-    fn begins(&mut self, _from: &State) {}
+    /// `whole` if that state has all numbers that are integrated.
+    fn begins(&mut self, _from: &State, _whole: bool) {}
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
     /// What is told of the state after a propagation to a date from wherever the satellite is.
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
+    /// What happens before each propagation with matrices, even one that ends where it begins.
+    fn looks(&mut self, _from: &State) -> Result<(), Error> { Ok(()) }
+    /// Makes what reads the matrices of this motion.
+    fn harvester(&self, _wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Err(Error::Matrices) }
+    /// The first matrix, or a column, as it is integrated.
+    fn first_matrix(&self, _from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Ok(*first) }
+    fn first_column(&self, _from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Ok(*first) }
     /// The state where the last one ended is the initial state from now on.
     fn arrived(&mut self) {}
 }
@@ -43,9 +59,40 @@ pub struct Integrated<'a, D> {
 
 impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
     /// In the frame of its motion.
-    pub(crate) fn of(world: World<'a>, frame: Frame, dynamics: D, law: Law) -> Self { Self { common: Common::new(world, frame, law), dynamics, stays: false, kept: None } }
+    pub(crate) fn of(world: World<'a>, frame: Frame, dynamics: D, law: Law) -> Self {
+        let mut common = Common::new(world, frame, law);
+        common.mass_rates = D::NUMERICAL;
+        Self { common, dynamics, stays: false, kept: None }
+    }
     pub fn dynamics(&self) -> &D { &self.dynamics }
     pub fn dynamics_mut(&mut self) -> &mut D { &mut self.dynamics }
+
+    /// Integrates the matrices that are wanted from now on, and puts the first ones into the initial state unless it has them already.
+    fn prepare(&mut self) -> Result<(), Error> {
+        let Some(wanted) = self.common.wanted.clone() else { return Ok(()) };
+        let matrix: Arc<str> = wanted.name.as_str().into();
+        if !self.common.integrated.iter().any(|e| matches!(e, Companion::Matrix(name) if *name == matrix)) { self.common.integrate(Companion::Matrix(matrix.clone()))?; }
+        let mut first = self.common.initial()?;
+        self.dynamics.looks(&first)?;
+        if first.data.get(&matrix).is_none() {
+            let new = self.dynamics.first_matrix(&first, wanted.first.as_ref().unwrap_or(&IDENTITY))?;
+            first.data.put(matrix.clone(), new.as_flattened());
+            self.common.set(first);
+        }
+        for Column { name, by, first } in &wanted.columns {
+            let By::Force(parameter) = by else { return Err(Error::Matrices) };
+            let name: Arc<str> = name.as_str().into();
+            if !self.common.integrated.iter().any(|e| matches!(e, Companion::Column { name: other, .. } if *other == name)) {
+                self.common.integrate(Companion::Column { name: name.clone(), parameter: *parameter })?;
+            }
+            let mut state = self.common.initial()?;
+            if state.data.get(&name).is_some() { continue; }
+            let new = self.dynamics.first_column(&state, &first.unwrap_or_default())?;
+            state.data.put(name, new);
+            self.common.set(state);
+        }
+        Ok(())
+    }
 
     fn leg(&mut self, target: Epoch, along: Along, ahead: bool) -> Result<State, Error> {
         let Along { steps, events, keep } = along;
@@ -61,10 +108,15 @@ impl<'a, D: Dynamics<'a>> Integrated<'a, D> {
             return Ok(from);
         }
         if from.mass <= 0.0 { return Err(Error::Mass(from.mass)); }
-        self.dynamics.begins(&from);
+        let numbers = beside(&self.common.integrated, &from);
+        self.dynamics.begins(&from, numbers.is_ok());
+        numbers?;
         // the law must turn the satellite from the first moment on, even if nothing else asks how
-        self.common.attitude_alone(from.date, from.path)?;
-        let (end, kept) = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead })?;
+        let path = from.path.without_rates().ok_or(Error::Model(from.date))?;
+        if self.common.still.get() { self.common.rotation_alone(from.date, path)?; } else { self.common.attitude_alone(from.date, path)?; }
+        let gone = self.dynamics.go(Leg { common: &self.common, from, target, steps, watch: watch.as_mut(), keep, ahead });
+        if let (true, Err(Error::Integration(why @ (Failure::Singular | Failure::NoAttitude | Failure::NoForce)))) = (D::NUMERICAL, &gone) { self.common.still.set(*why != Failure::NoForce); }
+        let (end, kept) = gone?;
         self.kept = kept;
         let heard = watch.map_or(Ok(()), |mut w| w.finish(&end));
         if ahead || !self.stays {
@@ -80,12 +132,21 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     fn world(&self) -> World<'a> { self.common.world }
     fn frame(&self) -> Frame { self.common.frame }
     fn law(&self) -> &Law { &self.common.law }
-    fn set_law(&mut self, law: Law) { self.common.law = law; }
+    fn set_law(&mut self, law: Law) { self.common.law = law; self.common.still.set(false); }
     fn initial(&self) -> Option<State> { self.common.initial().ok() }
     fn start(&self) -> Option<Epoch> { self.common.start }
     fn provided(&self) -> &[Provided<'a>] { &self.common.provided }
     fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { if let Provided::Change(_) = new { Err(Error::Change) } else { self.common.provide(new) } }
     fn withdraw(&mut self, name: &str) { self.common.provided.retain(|p| p.name() != name); }
+    fn integrate(&mut self, new: Arc<dyn Equations + 'a>) -> Result<(), Error> { self.common.integrate(Companion::Own(new)) }
+    fn integrated(&self) -> Vec<(&str, usize)> { self.common.integrated.iter().map(|e| (e.name(), e.dimension())).collect() }
+    fn matrices(&mut self, wanted: Wanted) -> Result<Box<dyn Harvester + 'a>, Error> {
+        let wanted = wanted.sorted();
+        wanted.forces()?;
+        let harvester = self.dynamics.harvester(&wanted)?;
+        self.common.wanted = Some(Arc::new(wanted));
+        Ok(harvester)
+    }
 
     fn reset(&mut self, state: &State) -> Result<(), Error> {
         self.common.accepts(state)?;
@@ -98,10 +159,13 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> {
         // the way before is forgotten, whatever comes of this one
         self.kept = None;
-        let first = self.common.initial()?.date;
+        self.common.initial()?;
+        self.prepare()?;
         self.common.announce(target)?;
+        let first = self.common.initial()?.date;
         if [TimeOffset::NEG_INFINITY, TimeOffset::POS_INFINITY].contains(&start.0) {
-            self.common.begin();
+            // which is noticed once the equations have begun
+            if self.common.integrated.is_empty() { self.common.begin(); } else { self.leg(start, Along::default(), true)?; }
             return Err(Error::Infinite);
         }
         if first != start { self.leg(start, Along::default(), true)?; }
@@ -118,24 +182,43 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> { Some(Box::new(Analytical::kept(&self.common, self.kept.clone()?, &self.common.initial().ok()?.data).ok()?)) }
 }
 
-/// The state that goes with what is integrated.
-pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: &[f64; 7], turned: Turned) -> Result<State, Error> {
+/// The state that goes with what is integrated, also beside the motion.
+pub(super) fn state(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: &[f64; 7], turned: Turned, beside: [&[f64]; 2]) -> Result<State, Error> {
+    let state = alone(common, about, date, y, Some(slope), turned);
+    common.still.set(state.is_err() && turned != Turned::Whole);
+    let state = state?;
+    // detectors do not look at more numbers
+    if turned == Turned::Whole { common.whole(state, beside) } else { Ok(state) }
+}
+
+/// The same without any further numbers, and without rates where these are not known.
+pub(super) fn alone(common: &Common, about: Option<(Variables, f64)>, date: Epoch, y: &[f64; 7], slope: Option<&[f64; 7]>, turned: Turned) -> Result<State, Error> {
     if y[6] <= 0.0 { return Err(Error::Mass(y[6])); }
     let path = path(about, y, slope).ok_or(Error::Model(date))?;
     let attitude = match turned { Turned::Whole => common.attitude_alone(date, path)?, Turned::Still => Motion::still(common.rotation_alone(date, path)?), Turned::Not => Motion::still(Rotation::IDENTITY) };
-    let state = State { mass_rate: slope[6], ..State::new(date, common.frame, path, attitude, y[6]) };
-    // detectors do not look at more numbers
-    if turned == Turned::Whole { common.complete(state) } else { Ok(state) }
+    Ok(State { mass_rate: slope.filter(|_| common.mass_rates).map_or(0.0, |s| s[6]), ..State::new(date, common.frame, path, attitude, y[6]) })
+}
+
+/// Integrates with the equations of a propagator beside the motion, if it has some, from a state. `about` is what is integrated.
+pub(super) fn with_equations<T>(common: &Common, about: Option<(Variables, f64)>, from: &State, still: bool, integrate: impl FnOnce(Option<Freight>, Option<&[Parameter]>) -> Result<T, Error>) -> Result<T, Error> {
+    if common.integrated.is_empty() { return integrate(None, None); }
+    let start = from.date;
+    let see = |t: f64, y: &[f64; 7], slope: Option<&[f64; 7]>, turned: Turned| alone(common, about, start.shifted(t), y, slope, turned);
+    let parameters = parameters(&common.integrated);
+    let matrices = common.integrated.iter().any(|e| matches!(e, Companion::Matrix(_)));
+    integrate(Some(Freight { x: beside(&common.integrated, from)?, load: &mut Company { common, start, see: &see, parameters: &parameters, still } }), matrices.then_some(&*parameters))
 }
 
 /// Goes along a leg by numerical integration.
 fn integrate<'a>(leg: Leg<'_, 'a, '_>, forces: &Forces, free: Option<&Free>, about: Option<(Variables, f64)>, y: &[f64; 7], steps: &Scheme<7>, laws: Option<(&Guidance, &Scene)>) -> Result<Arrived<'a>, Error> {
     let Leg { common, from, target, steps: handler, watch, keep, .. } = leg;
     let (start, end) = (from.date, target.since(from.date));
-    let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned| state(common, about, start.shifted(t), y, slope, turned);
-    let (done, recording) = travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, show: &show, handler, watch, keep })?;
-    let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole)?;
-    Ok((last, recording.map(|r| Kept::new(start, done.t, target, about, r, None))))
+    let show = |t: f64, y: &[f64; 7], slope: &[f64; 7], turned: Turned, beside: [&[f64]; 2]| state(common, about, start.shifted(t), y, slope, turned, beside);
+    let unasked = |date, elements| common.fails_nowhere(date, about, elements);
+    let (done, recording, landed) = with_equations(common, about, &from, true, |freight, parameters|
+        travel(forces, free, about.map_or(Variables::Cartesian, |a| a.0), start, y, end, steps, Beside { laws, unasked: &unasked, show: &show, handler, watch, keep, freight, parameters }))?;
+    let last = state(common, about, if done.t == end { target } else { start.shifted(done.t) }, &done.y, &done.slope, Turned::Whole, landed.x())?;
+    Ok((last, recording.map(|r| Kept::new(start, done.t, target, about, r, None).with(landed))))
 }
 
 /// Numerical propagation about a central body (`NumericalPropagator`), with states in GCRF. The attraction of the central body is that of the forces, whatever orbits say. The attitude law
@@ -148,7 +231,13 @@ impl<'a> Integrated<'a, Numerical<'a>> {
 }
 
 impl<'a> Dynamics<'a> for Numerical<'a> {
+    const NUMERICAL: bool = true;
+
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
+
+    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(self.variables) })) }
+    fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { matrix_by_place(from, Some(self.variables), first) }
+    fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { column_by_place(from, Some(self.variables), first) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces, self.variables, &self.steps) }
 }
@@ -160,13 +249,25 @@ impl<'a> Leg<'_, 'a, '_> {
         let (common, from) = (leg.common, leg.from.clone());
         let y = numbers(&from, Some(variables)).ok_or(Error::Model(from.date))?;
         // the law also has a say where forces look at it, and where it changes to another one by itself
-        let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite());
+        let matters = matches!(common.law, Law::Joined(_)) || forces.more.is_some_and(|m| m.oriented() || m.burns()) || forces.maneuvers.is_some_and(|m| m.follow_the_satellite() || m.impulses.iter().any(|i| i.own));
+        // Orekit then differentiates the law, which is known for those that come with the forces alone
+        let matrices = common.integrated.iter().any(|e| matches!(e, Companion::Matrix(_)));
+        if matters && matrices && !follows(&common.law, forces) { return Err(Failure::NoDerivatives.into()); }
         let plan = if matters { Some(Guidance::new(vec![common.law.clone()], 0, Vec::new()).ok_or(Error::Attitude(from.date))?) } else { None };
         let still = forces.maneuvers.filter(|m| leg.ahead && !m.impulses.is_empty()).map(|m| Maneuvers { impulses: Vec::new(), ..m.clone() });
         let forces = &Forces { maneuvers: still.as_ref().or(forces.maneuvers), ..*forces };
         let own = Scene { earth: common.world.earth, grids: None, ellipsoid: Ellipsoid::WGS84, ephemeris: common.world.ephemeris, others: Fleet::Tle(&[]), attitude: Attitude::Fixed(Rotation::IDENTITY), magnetic: [None; 2] };
         integrate(leg, forces, None, Some((variables, forces.mu)), &y, steps, plan.as_ref().map(|plan| (plan, forces.more.map_or(&own, |m| &m.scene))))
     }
+}
+
+/// Whether what comes with the forces turns the satellite as a law does, for all forces that ask how.
+fn follows(law: &Law, forces: &Forces) -> bool {
+    // two of the axes have two names
+    let named = |axes: Axes| match axes { Axes::Lvlh => Axes::Qsw, Axes::Vvlh => Axes::LvlhCcsds, one => one };
+    let same = |of: &Attitude| match (law, of) { (Law::Fixed(a), Attitude::Fixed(b)) => a == b, (Law::Local(a, by), Attitude::Local(b, other)) => named(a.axes) == named(b.axes) && by == other,
+        (Law::Towards(Target::Nadir(a), Yaw::Free), Attitude::Nadir(b)) | (Law::Towards(Target::Centre(a), Yaw::Free), Attitude::Centre(b)) => a == b, _ => false };
+    forces.more.is_none_or(|m| m.guidance.is_none() && same(&m.scene.attitude)) && forces.maneuvers.is_none_or(|m| m.burns.iter().map(|b| (&b.attitude, b.own)).chain(m.impulses.iter().map(|i| (&i.attitude, i.own))).all(|(a, own)| a.as_ref().is_some_and(|law| !own || same(law))))
 }
 
 /// Motion without a central body, or in the frame of any body (`NumericalPropagator` without an orbit type). Forces turn the satellite as they say themselves, so what they say must be
@@ -179,7 +280,12 @@ impl<'a> Integrated<'a, Coasting<'a>> {
 }
 
 impl<'a> Dynamics<'a> for Coasting<'a> {
+    const NUMERICAL: bool = true;
+
     fn accepts(&self, state: &State) -> Result<(), Error> { match state.path { Path::Free(_) => Ok(()), Path::Orbit(_) => Err(Error::Path) } }
+
+    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: None })) }
+    fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { column_by_place(from, None, first) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> {
         let y = leg.from.row();

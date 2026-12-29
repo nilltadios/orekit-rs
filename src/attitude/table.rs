@@ -18,8 +18,11 @@ impl Table {
 
     pub fn start(&self) -> Epoch { self.rows[0].0 }
 
-    /// `None` outside of the table, or if two attitudes have the same date.
-    pub fn at(&self, date: Epoch) -> Option<Motion> { between(window(&self.rows, self.samples, date, |r| r.0)?, self.conditions, date) }
+    /// `None` outside of the table, or if two attitudes have the same date. A date that is no number is not outside of it.
+    pub fn at(&self, date: Epoch) -> Option<Motion> {
+        let rows = if date.since(self.start()).is_nan() { &self.rows[..self.samples] } else { window(&self.rows, self.samples, date, |r| r.0)? };
+        between(rows, self.conditions, date)
+    }
 
     /// By the last of several tables, in the order of the dates from which they count, that has started, or else by the first.
     pub fn of_many(tables: &[(Epoch, Self)], date: Epoch) -> Option<Motion> { tables.iter().rev().find(|t| t.0 <= date).or(tables.first())?.1.at(date) }

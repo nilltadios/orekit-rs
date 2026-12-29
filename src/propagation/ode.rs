@@ -40,6 +40,8 @@ pub enum Failure {
     TooShort(f64),
     /// A method cannot remember this number of steps.
     Remembered(usize),
+    /// A force, or the function of one of its detectors, has no value somewhere, as inside a body that hides the Sun.
+    NoForce,
 }
 
 /// What to integrate: y' = slope(t, y), with functions whose sign changes are events.
@@ -173,12 +175,15 @@ impl<const N: usize> Step<N> {
     /// The state that the slopes of the first `stages` lead to.
     #[inline(always)]
     fn state(&self, row: &[(usize, f64)], stages: usize) -> [f64; N] {
-        let mut y = weighted(&self.y0, self.h, row, &self.k);
-        if self.whole { for s in (0..stages).filter(|s| row.iter().all(|r| r.0 != *s)) { add_nothing(&mut y, &self.k[s..=s]); } }
-        y
+        weighted(&self.y0, self.h, row, &self.k, stages, if self.whole { 0 } else { MAIN })
     }
     /// The slopes at the start and at the end.
     pub(crate) fn slopes(&self) -> [[f64; N]; 2] { [self.k[0], self.k[12]] }
+    /// The step of the first numbers alone, prepared if this one is.
+    pub(crate) fn of_first<const K: usize>(&self) -> Step<K> {
+        let first = |y: &[f64; N]| std::array::from_fn(|i| y[i]);
+        Step { t0: self.t0, t1: self.t1, y0: first(&self.y0), y1: first(&self.y1), h: self.h, k: self.k.each_ref().map(first), dense: self.dense, whole: self.whole, shape: self.shape, more: self.more.iter().map(first).collect() }
+    }
     fn end_slope(&mut self, problem: &mut impl Problem<N>) {
         self.k[12] = problem.slope(self.t0 + self.h * C[11], &self.y1);
         self.dense = false;
@@ -191,6 +196,8 @@ impl<const N: usize> Step<N> {
     }
     /// Whether the step is too short to interpolate.
     pub(crate) fn is_point(&self) -> bool { (self.t1 - self.t0).abs() <= self.t1.abs().next_up() - self.t1.abs() }
+    /// State in a step that is prepared or too short to interpolate, also a little beyond it.
+    pub(crate) fn kept(&self, t: f64) -> [f64; N] { if self.is_point() { self.y1 } else { self.inside(t).1 } }
     /// The same once the step is prepared, also a little beyond it.
     pub(crate) fn inside(&self, t: f64) -> At<N> {
         let length = self.t1 - self.t0;
@@ -231,7 +238,8 @@ impl<const N: usize> Step<N> {
             for (y, k) in y.iter_mut().zip(&self.k[*s]) { *y += p * k; }
         }
         // Hipparchus also adds the stages without weight, which shows only at the ends, in the sign of a zero, and where slopes are not finite
-        if self.whole || since == 0.0 || left == 0.0 { add_nothing(&mut y, &self.k[1..5]); }
+        let from = if self.whole || since == 0.0 || left == 0.0 { 0 } else { MAIN };
+        if N > from { add_nothing(&mut y, from, &self.k[1..5], f[1..].iter().fold(f[0] * 0.0, |p, f| p + f * 0.0)); }
         (t, y)
     }
     /// Adds the slopes of the classical method, of which the two in the middle have the same weight.
@@ -258,6 +266,7 @@ impl<const N: usize> Step<N> {
             let q = (1..7).fold(d[0], |q, j| q + f[j - 1] * d[j]);
             for (r, k) in rates.iter_mut().zip(&self.k[*s]) { *r += q * k; }
         }
+        if N > MAIN { add_nothing(&mut rates, MAIN, &self.k[1..5], 0.0); }
         rates
     }
 }
@@ -295,8 +304,10 @@ impl<const N: usize> Recording<N> {
     pub fn at(&self, t: f64) -> Option<([f64; N], [f64; N])> { Some(self.of(self.find(t)?, t)) }
     fn of(&self, piece: usize, t: f64) -> ([f64; N], [f64; N]) {
         let step = &self.steps[self.pieces[piece].2];
-        (if step.is_point() { step.y1 } else { step.inside(t).1 }, step.rates(t))
+        (step.kept(t), step.rates(t))
     }
+    /// The number of the step that a piece belongs to.
+    pub(crate) fn step_of(&self, piece: usize) -> usize { self.pieces[piece].2 }
     /// Whether a time next to the ends can be extrapolated. A step without length has only the state at its end; Orekit's propagator fails there or never returns.
     pub(crate) fn reaches(&self, t: f64) -> bool { self.find(t).is_some() && self.held(t).is_none() }
     /// The time of the state that Orekit gives for this one, if that is another: the end of a step without length.
@@ -436,6 +447,7 @@ pub fn integrate<const N: usize, P: Problem<N>>(problem: &mut P, y0: &[f64; N], 
             if every_point {
                 step.end_slope(&mut problem);
                 step.prepare(&mut problem);
+                if N > MAIN { step.y1 = step.state(A[11], 16); }
             }
             let lost = every_point && step.is_lost(P::CONTROLLED);
             let error = error::<N>(P::CONTROLLED, &step.k, &step.y0, &step.y1, h, tolerance);
@@ -499,6 +511,7 @@ pub(crate) fn integrate_evenly<const N: usize, P: Problem<N>>(problem: &mut P, y
         (step.t1, step.y1) = (step.t0 + step.h, y1);
         if y1.iter().any(|x| x.is_nan()) { return Err(Failure::NotANumber(step.t1)); }
         step.k[12] = problem.slope(step.t1, &y1);
+        if problem.is_lost() { return Err(Failure::NotANumber(step.t1)); }
         let Next { t, y, slope, stop, restarted, .. } = settle(&mut step, &mut problem, (&[], &mut 0), &mut events, started, &mut occurred, &mut changes)?;
         started = true;
         problem.accepted(&mut step);
@@ -538,17 +551,22 @@ impl<const N: usize, P: Problem<N>> Problem<N> for Counted<'_, P> {
     fn wanted(&mut self, index: usize, t: f64, y: &[f64; N], slope: impl FnOnce() -> [f64; N]) { self.problem.wanted(index, t, y, slope) }
 }
 
-/// y + h * (weighted sum of slopes).
-#[inline(always)]
-fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 16]) -> [f64; N] {
-    let mut sum = k[row[0].0].map(|v| v * row[0].1);
-    for &(s, w) in &row[1..] { for i in 0..N { sum[i] += k[s][i] * w; } }
-    std::array::from_fn(|i| y[i] + h * sum[i])
+/// How many numbers a motion has. Those beyond are integrated beside it, and many of them are zeros.
+const MAIN: usize = 7;
+
+/// Orekit also adds the slopes whose weight is zero. That matters for the sign of a zero and for slopes that are infinite, which is only looked at for the numbers after the first `from`.
+#[inline]
+fn add_nothing<'k, const N: usize>(sum: &mut [f64; N], from: usize, left: impl IntoIterator<Item = &'k [f64; N]>, weight: f64) {
+    for k in left { for (sum, k) in sum[from..].iter_mut().zip(&k[from..]) { *sum += weight * k; } }
 }
 
-/// Adds slopes with a weight of zero.
-fn add_nothing<const N: usize>(y: &mut [f64; N], slopes: &[[f64; N]]) {
-    for k in slopes { for i in 0..N { y[i] += 0.0 * k[i]; } }
+/// y + h * (weighted sum of slopes), where the method has so many slopes before this one. Those with a weight of zero count for the numbers after the first `from`.
+#[inline(always)]
+fn weighted<const N: usize>(y: &[f64; N], h: f64, row: &[(usize, f64)], k: &[[f64; N]; 16], stages: usize, from: usize) -> [f64; N] {
+    let mut sum = k[row[0].0].map(|v| v * row[0].1);
+    for &(s, w) in &row[1..] { for i in 0..N { sum[i] += k[s][i] * w; } }
+    if N > from { add_nothing(&mut sum, from, (0..stages).filter(|s| row.iter().all(|r| r.0 != *s)).map(|s| &k[s]), 0.0); }
+    std::array::from_fn(|i| y[i] + h * sum[i])
 }
 
 #[inline(always)]

@@ -344,6 +344,8 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
     let mut turns = 0;
     let mut queue = Vec::new();
     for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }
+    // a function may have failed without an event to show it
+    if track.is_lost() { return Err(Lost(to.0)); }
     loop {
         'events: while !queue.is_empty() {
             if track.is_lost() { return Err(Lost(from.0)); }

@@ -85,8 +85,12 @@ impl State {
     /// Position, velocity and mass, as the functions for many satellites give them.
     pub fn row(&self) -> [f64; 7] { let (p, v) = (self.position(), self.velocity()); [p.x, p.y, p.z, v.x, v.y, v.z, self.mass] }
 
+    /// Whether its numbers can be shifted: Orekit fails where there are more rates than numbers.
+    pub(crate) fn numbers_shift(&self) -> bool { self.rates.0.iter().all(|(name, rates)| self.data.get(name).is_none_or(|x| x.len() >= rates.len())) }
+
     /// The state a little later or earlier, without any model: the counterpart of `shiftedBy`. `None` where numbers have more rates than there are of them.
     pub fn shifted(&self, dt: f64) -> Option<Self> {
+        if !self.numbers_shift() { return None; }
         let path = match &self.path {
             Path::Orbit(orbit) => Path::Orbit(orbit.later(dt)?),
             Path::Free(s) => Path::Free(attitude::State {
@@ -97,7 +101,6 @@ impl State {
         let mut data = self.data.clone();
         for (name, values) in &mut data.0 {
             let rates = self.rates.get(name).unwrap_or_default();
-            if rates.len() > values.len() { return None; }
             for (x, rate) in values.iter_mut().zip(rates) { *x += dt * rate; }
         }
         Some(Self { date: self.date.shifted(dt), path, attitude: self.attitude.shifted(dt), mass: self.mass + dt * self.mass_rate, data, ..self.clone() })
@@ -114,6 +117,10 @@ impl Orbit {
 impl Path {
     /// What a law sees that is given an orbit alone and not the propagator: Orekit then shifts the orbit by nothing.
     pub(super) fn alone(&self) -> Option<Self> { Some(match self { Self::Orbit(o) => Self::Orbit(o.shifted(0.0)?), free => *free }) }
+    /// What an integration sees that begins there and knows no rates yet.
+    pub(super) fn without_rates(&self) -> Option<Self> {
+        Some(match self { Self::Orbit(o) => Self::Orbit(Orbit::new(o.variables, o.values, o.mu)?), Self::Free(s) => Self::Free(attitude::State { acceleration: Vector3::ZERO, ..*s }) })
+    }
     pub(super) fn motion(&self) -> Option<attitude::State> {
         match self {
             Self::Orbit(o) => Some(attitude::State { position: o.position, velocity: o.velocity, acceleration: o.acceleration()? }),

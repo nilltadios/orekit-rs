@@ -201,6 +201,8 @@ pub(super) fn state(orbit: &Orbit) -> Option<State> { Some(State { position: orb
 
 impl Around for Here<'_, '_, '_> {
     fn satellite(&mut self) -> Option<State> {
+        // Orekit moves the orbit to the date first
+        if let From::Course(Course::Orbit(orbit), _) = self.from && !orbit.moves_to(self.date) { return None; }
         match self.from {
             From::Course(course, start) if start == self.date => course.state(),
             From::Course(course, start) => course.later(self.date.since(start)),
@@ -217,6 +219,8 @@ impl Around for Here<'_, '_, '_> {
     }
     fn earth(&mut self) -> Spin { *self.earth.get_or_insert_with(|| (self.world.earth)(self.date)) }
     fn body(&mut self, body: Body) -> Option<State> {
+        // no body is anywhere at a date that is no number
+        if self.date.0.is_nan() { return None; }
         let [position, velocity, acceleration] = self.world.ephemeris?.motion(body, Moment::new(self.date));
         Some(State { position, velocity, acceleration })
     }

@@ -42,7 +42,7 @@ public final class PropagatorDataParity {
     private static AdditionalDataProvider<double[]> numbers(Script s, int k, int what, String name, String need, double x, AbsoluteDate from) {
         return new AdditionalDataProvider<>() {
             @Override public String getName() { return name; }
-            @Override public void init(SpacecraftState initial, AbsoluteDate target) { s.log.mark(8000 + k); s.log.state(initial); s.log.date(target); }
+            @Override public void init(SpacecraftState initial, AbsoluteDate target) { if (k < s.quiet) return; s.log.mark(8000 + k); s.log.state(initial); s.log.date(target); }
             @Override public boolean yields(SpacecraftState y) { return what == 1 ? !y.hasAdditionalData(need) : what == 4 && y.getDate().isBeforeOrEqualTo(from); }
             @Override public double[] getAdditionalData(SpacecraftState y) {
                 return switch (what) {

@@ -73,6 +73,9 @@ impl<'c> Watch<'c> {
         })
     }
 
+    /// An impulse of the forces, or another new state. Orekit then takes the numbers at that date for new ones as well, which undoes what an event at the same date has changed if the propagation goes back.
+    pub fn tell(&self, new: &State) { if let Some(changed) = self.changed { changed(new); } }
+
     /// Tells the handler. Gives what follows and, if that is another one, the state to go on from.
     pub fn occurred(&mut self, k: usize, state: &State, increasing: bool) -> Result<(Action, Option<State>), Error> {
         let fails = || Error::Model(state.date);
@@ -86,12 +89,9 @@ impl<'c> Watch<'c> {
             // an impulse is given where the detector sees the event, while other changes begin with what the filter tells
             Answer::Change(effect) => Some(self.look.changed(&effect, if let Effect::Add { .. } = effect { &told } else { state }).ok_or_else(fails)?),
         };
-        if let (Some(changed), Some(new)) = (self.changed, &new) { changed(new); }
+        if let Some(new) = &new { self.tell(new); }
         Ok((Action::ResetDerivatives, new))
     }
-
-    /// An impulse of the forces. Orekit then takes the numbers at that date for new ones as well, which undoes what an event at the same date has changed if the propagation goes back.
-    pub fn changed_beside(&self, state: &State) { if let Some(changed) = self.changed { changed(state); } }
 
     pub fn finish(&mut self, end: &State) -> Result<(), Error> { (0..self.look.len()).try_for_each(|k| self.handler.finish(k, end)) }
 

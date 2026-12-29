@@ -131,7 +131,10 @@ impl Target {
             Self::Centre(e) => central(e, to_earth.apply(p)),
             Self::Nadir(e) => e.below(to_earth.apply(p)),
         });
-        ((target - p).norm() != 0.0).then(|| super::pointing(target, p, v))
+        if (target - p).norm() == 0.0 { return None; }
+        let sight = (target - p).normalize();
+        let side = sight.cross(v);
+        Some(super::pointing(target, p, v)).filter(|q| !q.q0.is_nan() || side.norm() != 0.0 && span([sight, side.normalize()]))
     }
 
     /// Where the target of a satellite is, in the inertial frame. `earth` leads to the Earth-fixed frame.
@@ -252,6 +255,12 @@ pub fn spinning(base: Motion, axis: Vector3, rate: f64, elapsed: f64) -> Motion 
     Motion::uniform(turn, axis.scale(rate / axis.norm())).after(base)
 }
 
+/// Whether axes can follow two directions that are numbers. Orekit fails for some along one line, and also for some so long that the square of their product is infinite.
+pub(super) fn span([a, b]: [Vector3; 2]) -> bool {
+    let across = a.cross(b);
+    across.norm() != 0.0 && across.normalize().cross(a).norm() != 0.0
+}
+
 /// What an axis of the satellite can point at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction { Sun, Earth, Nadir, North, East, Velocity, Momentum }
@@ -259,21 +268,22 @@ pub enum Direction { Sun, Earth, Nadir, North, East, Velocity, Momentum }
 impl Direction {
     pub const ALL: [Self; 7] = [Self::Sun, Self::Earth, Self::Nadir, Self::North, Self::East, Self::Velocity, Self::Momentum];
 
-    /// The direction at one date, computed alone.
-    pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Vector3 {
+    /// The direction at one date, computed alone. Orekit fails for one without a length.
+    pub(super) fn now(self, p: Vector3, v: Vector3, sun: Vector3, ellipsoid: &Ellipsoid, to_earth: Rotation) -> Option<Vector3> {
         self.at_once(p, v, || sun, |axis| to_earth.apply_inverse(axis(&ellipsoid.geodetic(to_earth.apply(p)))))
     }
 
     /// The same, given how to find the Sun and an axis at the place on the ground below.
-    pub(super) fn at_once(self, p: Vector3, v: Vector3, sun: impl FnOnce() -> Vector3, ground: impl FnOnce(fn(&Geodetic) -> Vector3) -> Vector3) -> Vector3 {
+    pub(super) fn at_once(self, p: Vector3, v: Vector3, sun: impl FnOnce() -> Vector3, ground: impl FnOnce(fn(&Geodetic) -> Vector3) -> Vector3) -> Option<Vector3> {
+        let along = |v: Vector3| (v.norm() != 0.0).then(|| v.normalize());
         match self {
-            Self::Sun => (sun() - p).normalize(),
-            Self::Earth => (-p).normalize(),
-            Self::Velocity => v.normalize(),
-            Self::Momentum => p.cross(v).normalize(),
-            Self::Nadir => ground(|g| -g.zenith()),
-            Self::North => ground(Geodetic::north),
-            Self::East => ground(Geodetic::east),
+            Self::Sun => along(sun() - p),
+            Self::Earth => along(-p),
+            Self::Velocity => along(v),
+            Self::Momentum => along(p.cross(v)),
+            Self::Nadir => Some(ground(|g| -g.zenith())),
+            Self::North => Some(ground(Geodetic::north)),
+            Self::East => Some(ground(Geodetic::east)),
         }
     }
 

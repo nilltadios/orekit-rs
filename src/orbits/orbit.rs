@@ -120,9 +120,11 @@ impl Orbit {
     pub fn new(variables: Variables, values: [f64; 6], mu: f64) -> Option<Self> {
         if variables == Variables::Cartesian { let (p, v) = split(values); return Self::from_motion(variables, p, v, Vector3::ZERO, mu); }
         // the anomaly of a hyperbola, which Orekit cannot always find
-        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] < 0.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
+        if variables == Variables::Keplerian(Anomaly::Mean) && values[0] < 0.0 && values[1] > 1.0 && Keplerian::new(values, Anomaly::Mean).angle(Anomaly::True).is_nan() { return None; }
         Self::with_rates(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu)
     }
+    /// The same even where there is none, for a law that may not look at it.
+    pub(crate) fn unseen(variables: Variables, values: [f64; 6], mu: f64) -> Self { Self::accept(variables, values, from_fn(|i| if i == 5 { kepler_rate(variables, &values, mu) } else { 0.0 }), mu) }
 
     /// For Cartesian coordinates, the rates are the velocity and the acceleration.
     pub fn with_rates(variables: Variables, values: [f64; 6], rates: [f64; 6], mu: f64) -> Option<Self> {
@@ -197,6 +199,8 @@ impl Orbit {
     fn converges(&self) -> bool {
         match self.variables {
             Variables::Circular(Anomaly::Mean) | Variables::Equinoctial(Anomaly::Mean) => with_elements!(self.variables, self.values, k => !k.angle(Anomaly::Eccentric).is_nan(), true),
+            // nor does it for the anomaly of a hyperbola that is no number
+            Variables::Keplerian(Anomaly::Mean) if self.values[1] > 1.0 && self.position.x.is_nan() => !Keplerian::new(self.values, Anomaly::Mean).angle(Anomaly::True).is_nan(),
             _ => true,
         }
     }
@@ -277,8 +281,8 @@ impl Orbit {
         y[5] = self.angle(Anomaly::Mean)?.1 - mean_motion(self.values[0], self.mu);
         let mut x = [0.0; 6];
         if least_squares(&mut columns, &mut y, &mut x, 0.0) { return Some(split(x).1); }
-        // the derivatives do not exist for some circular and equatorial orbits: only a true zero stops Orekit
-        x.iter().any(|x| x.is_nan()).then_some(Vector3::new(f64::NAN, f64::NAN, f64::NAN))
+        // the derivatives do not exist for some circular and equatorial orbits: only a true zero stops Orekit, `x` holds the diagonal here
+        x.iter().all(|x| *x != 0.0).then_some(Vector3::new(f64::NAN, f64::NAN, f64::NAN))
     }
 
     /// `None` where Orekit throws, which it does for elements that are not numbers if the angle must be converted.
@@ -387,6 +391,9 @@ impl Orbit {
         let t = TimeOffset::from_f64(dt);
         self.moved(t.to_f64(), t == TimeOffset::ZERO)
     }
+
+    /// Whether Orekit can move the orbit to a date at all. One that is no number has no solution of Kepler's equation, for which only Keplerian elements do not look.
+    pub(crate) fn moves_to(&self, date: Epoch) -> bool { !date.0.is_nan() || matches!(self.variables, Variables::Keplerian(_)) }
 
     /// The same without rounding the time, as Orekit does if it is exact.
     pub(crate) fn shifted_by(&self, dt: f64) -> Option<Self> { self.moved(dt, dt == 0.0) }

@@ -1,6 +1,6 @@
 //! What is computed for each state beside the motion: the counterpart of `AdditionalDataProvider` and `AbstractStateModifier`.
 use super::joined::Effect;
-use super::{Error, Numbers, State};
+use super::{Error, State};
 use crate::time::Epoch;
 use std::sync::Arc;
 
@@ -53,9 +53,4 @@ pub(super) fn fill(all: &[Provided], mut state: State) -> Result<State, Error> {
         left = waiting;
     }
     Ok(state)
-}
-
-impl Numbers {
-    /// Those that nothing computes.
-    pub(super) fn others<'x>(&'x self, all: &'x [Provided]) -> impl Iterator<Item = (&'x Arc<str>, &'x [f64])> { self.iter().filter(|(name, _)| !all.iter().any(|p| p.name() == &***name)) }
 }

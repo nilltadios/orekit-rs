@@ -106,6 +106,19 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
     unsafe { orekit_rs_free_propagate_limited(ctx, set, free, job, mode, count, parameters, dates, epochs, out, watcher, rows, found, 0) }
 }
 
+/// A parameter by its number: those of the pulls come where burns are otherwise.
+pub(super) fn parameter(p: i32) -> Option<Parameter> {
+    Some(match p {
+        0 => Parameter::CentralAttraction,
+        1 => Parameter::DragCoefficient,
+        2 => Parameter::ReflectionCoefficient,
+        3..0x4000_0000 => Parameter::Pull(p as usize - 3),
+        -1 => return None,
+        ..=-1000 => Parameter::Thrust((-1000 - p) as usize),
+        _ => super::partials::parameter(p)?,
+    })
+}
+
 /// Like `orekit_rs_free_propagate`, with an optional limit on consecutive zeros of a detector.
 /// # Safety
 /// The same arguments and requirements as for `orekit_rs_free_propagate`.
@@ -114,15 +127,7 @@ pub unsafe extern "C" fn orekit_rs_free_propagate(ctx: &Context, set: &Settings,
 pub unsafe extern "C" fn orekit_rs_free_propagate_limited(ctx: &Context, set: &Settings, free: &FreeOf, job: &Job, mode: i32, count: usize, parameters: *const i32, dates: usize,
         epochs: *const Epoch, out: *mut f64, watcher: Option<&Watcher>, rows: &mut *mut EventRow, found: &mut i64, zero_limit: usize) -> i32 {
     let codes = unsafe { slice::from_raw_parts(parameters, count) };
-    let parameters: Option<Vec<Parameter>> = codes.iter().map(|&p| Some(match p {
-        0 => Parameter::CentralAttraction,
-        1 => Parameter::DragCoefficient,
-        2 => Parameter::ReflectionCoefficient,
-        3..0x4000_0000 => Parameter::Pull(p as usize - 3),
-        -1 => return None,
-        ..=-1000 => Parameter::Thrust((-1000 - p) as usize),
-        _ => super::partials::parameter(p)?,
-    })).collect();
+    let parameters: Option<Vec<Parameter>> = codes.iter().map(|&p| parameter(p)).collect();
     let Some(parameters) = parameters else { return -1 };
     let Some(more) = (unsafe { forces::read(ctx, set, 1) }) else { return -4 };
     let Some(shared) = Shared::new(ctx, set, slice::from_ref(job), &more) else { return -1 };

@@ -401,6 +401,11 @@ public final class RustEvents {
         /** The dates of start and stop, the values of the four drivers, and the detector with its settings. */
         public record Now(AbsoluteDate start, AbsoluteDate stop, double[] values, Detector detector) { }
 
+        /** What is no date, as for an interval without length whose duration was selected, has a negative part of a second. */
+        private static AbsoluteDate date(long seconds, long attos) {
+            return new AbsoluteDate(attos >= 0 ? new TimeOffset(seconds, attos) : seconds == 0 ? TimeOffset.NaN : seconds < 0 ? TimeOffset.NEGATIVE_INFINITY : TimeOffset.POSITIVE_INFINITY);
+        }
+
         /** Null if a date and the middle or the duration would be selected at once. */
         public Now now() {
             long[] code = RustEvents.code(first, steps.size(), steps.stream().flatMapToLong(LongStream::of).toArray());
@@ -408,11 +413,7 @@ public final class RustEvents {
                 MemorySegment dates = arena.allocate(32, 8), values = arena.allocate(32, 8), settings = arena.allocate(24, 8);
                 if ((int) INTERVAL.invokeExact((long) code.length, arena.allocateFrom(JAVA_LONG, code), dates, values, settings) != 0) return null;
                 AbsoluteDate[] d = new AbsoluteDate[2];
-                for (int i = 0; i < 2; i++) {
-                    long seconds = dates.getAtIndex(JAVA_LONG, 2 * i), attos = dates.getAtIndex(JAVA_LONG, 2 * i + 1);
-                    // that constructor would make a usual date of one that is none
-                    d[i] = new AbsoluteDate(attos < 0 ? TimeOffset.NaN : new TimeOffset(seconds, attos));
-                }
+                for (int i = 0; i < 2; i++) d[i] = date(dates.getAtIndex(JAVA_LONG, 2 * i), dates.getAtIndex(JAVA_LONG, 2 * i + 1));
                 double[] s = settings.toArray(JAVA_DOUBLE);
                 // the checks stay those of the first dates
                 Driven before = new Driven(first, List.of());

@@ -275,6 +275,15 @@ impl Force<'_> {
         }
     }
 
+    /// Whether Orekit has no answer where this force is no number. Otherwise it goes on with that.
+    pub(crate) fn fails(&self, s: &Satellite, ground: &Ground, seasons: &mut Seasons) -> bool {
+        match self {
+            Self::Light(light) => light.fails(s),
+            Self::Engine(e) => !s.p.x.is_nan() && e.attitude.as_ref().is_some_and(|law| law.has_no_axes(s.turned(law, ground.spin.rotation))),
+            Self::Air { atmosphere, ellipsoid, .. } => atmosphere.refuses(ground.earth, ellipsoid, s.date, ground.down().position(s.p), &ground.spin, seasons),
+            _ => false,
+        }
+    }
     /// Whether Orekit refuses positions inside the bodies whose shadows it has.
     pub(crate) fn ends_inside(&self) -> bool { matches!(self, Self::Light(light) if !light.shadow.is_round()) }
 
