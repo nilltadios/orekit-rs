@@ -5,7 +5,7 @@ use super::ode::Method;
 use super::zonal::settle;
 use super::{Air, Error, FieldAttitude, FieldLaw, FieldPath, FieldState, Force, Sunshine, Whereabouts};
 use crate::dsst::field::Field;
-use crate::dsst::osculating::{by_body, Angle, SEARCH, TESSERAL, ZONAL};
+use crate::dsst::osculating::{by_body, nearest, Angle, POINTS, SEARCH, TESSERAL, ZONAL};
 use crate::dsst::surface::{Reach, Rule};
 use crate::dsst::term::Term;
 use crate::dsst::tesseral::{turn, Tesseral};
@@ -26,9 +26,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
-/// How many dates of a step the terms are interpolated between.
-const POINTS: usize = 3;
-
 /// What changes mean elements beside the attraction of the central body as a point. The numbers that describe it have no derivatives, as in Orekit.
 pub enum MeanForce<'a> {
     /// The zonal harmonics of a field whose axis is that of a frame, or without one that of the frame of the orbit.
@@ -85,7 +82,8 @@ impl<T: Scalar> Slot<T> {
     /// The factor with the number `i` after so many seconds from the dates.
     fn value(&self, since: &[T], i: usize) -> [T; 6] {
         let mut h = FieldHermite::<T, 6>::with_capacity(POINTS);
-        for (t, terms) in since.iter().zip(&self.terms) { if !h.add(*t, &[terms[i]]) { return [T::from(f64::NAN); 6]; } }
+        let near = nearest(&since.iter().map(|t| t.value()).collect::<Vec<_>>());
+        for (t, terms) in since[near.clone()].iter().zip(&self.terms[near]) { if !h.add(*t, &[terms[i]]) { return [T::from(f64::NAN); 6]; } }
         h.value(T::ZERO)
     }
     fn put(&mut self, at: FieldEpoch<T>, terms: Vec<[T; 6]>) {

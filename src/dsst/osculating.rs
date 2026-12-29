@@ -374,8 +374,9 @@ impl<'a> ShortPeriods<'a> {
         let longitudes = [state[5], orbit.longitude(Anomaly::Eccentric), orbit.longitude(Anomaly::True)];
         let x = Auxiliary::of(&state);
         let since: Vec<f64> = self.dates.iter().map(|d| d.since(date)).collect();
+        let near = nearest(&since);
         for (angle, terms) in &self.terms {
-            let sum = angle.total(longitudes, || turn(&x, self.turning.axes(date)), terms[0].len(), |i| interpolated(&since, terms, i));
+            let sum = angle.total(longitudes, || turn(&x, self.turning.axes(date)), terms[0].len(), |i| interpolated(&since[near.clone()], &terms[near.clone()], i));
             for (s, x) in all.iter_mut().zip(sum) { *s += x; }
         }
         all
@@ -389,15 +390,15 @@ pub fn osculating_elements(forces: Forces, date: Epoch, mean: &State) -> Option<
     Auxiliary::of(&state).is_elliptic().then_some(state)
 }
 
-/// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for up to three dates with their mean
-/// elements, and interpolated between these. `None` if the first orbit is not an ellipse.
+/// The factors of all short-period terms at a date by the names that Orekit gives them (`ShortPeriodTerms.getCoefficients`), for the elements a, ex, ey, hx, hy and the longitude: made for some dates with their mean
+/// elements, and interpolated between the three nearest. `None` if the first orbit is not an ellipse.
 pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date: Epoch) -> Option<Vec<(String, Elements)>> {
     let (first, state) = points.first()?;
     let mut averaged = Averaged::new(forces, *first, state, true)?;
     let points: Vec<_> = points.iter().map(|(date, mean)| (*date, Orbit::mean(mean), mean[6])).collect();
     let found = averaged.short_periods(&points);
     let since: Vec<f64> = found.dates.iter().map(|d| d.since(date)).collect();
-    let mut all = Vec::new();
+    let (near, mut all) = (nearest(&since), Vec::new());
     for ((angle, terms), source) in found.terms.iter().zip(averaged.sources()) {
         let force = match (source, angle) {
             (Source::Earth, Angle::Earth(_)) => TESSERAL.into(),
@@ -406,7 +407,7 @@ pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date
             (Source::Air, _) => "DSST-drag-".into(),
             _ => ZONAL.into(),
         };
-        for (i, name) in angle.names(terms[0].len()).into_iter().enumerate() { all.push((format!("{force}{name}"), interpolated(&since, terms, i))); }
+        for (i, name) in angle.names(terms[0].len()).into_iter().enumerate() { all.push((format!("{force}{name}"), interpolated(&since[near.clone()], &terms[near.clone()], i))); }
     }
     Some(all)
 }
@@ -415,6 +416,20 @@ pub fn short_period_coefficients(forces: Forces, points: &[(Epoch, State)], date
 pub(crate) const ZONAL: &str = "DSST-central-body-zonal-";
 pub(crate) const TESSERAL: &str = "DSST-central-body-tesseral-";
 pub(crate) fn by_body(name: &str) -> String { format!("DSST-3rd-body-{name}-") }
+
+/// How many dates the terms are interpolated between.
+pub(crate) const POINTS: usize = 3;
+
+/// Which of the dates that are so many seconds away, in the order of time, are the nearest that count.
+pub(crate) fn nearest(since: &[f64]) -> std::ops::Range<usize> {
+    let (count, away) = (since.len(), |i: usize| since[i].abs());
+    if count <= POINTS { return 0..count; }
+    let next = since.partition_point(|&t| t < 0.0);
+    let closest = if next == 0 || next < count && (away(next) == 0.0 || away(next - 1) >= away(next)) { next } else { next - 1 };
+    let (mut from, mut to) = (closest, closest + 1);
+    while to - from < POINTS { if from > 0 && (to == count || away(from - 1) <= away(to)) { from -= 1; } else { to += 1; } }
+    from..to
+}
 
 /// The factor with the number `i` after so many seconds from the dates.
 fn interpolated(since: &[f64], terms: &[Vec<Elements>], i: usize) -> Elements {

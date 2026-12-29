@@ -1,6 +1,7 @@
 //! Integration with derivatives, taking the same steps as the integrators of Hipparchus with `Field` in their names. The size of the steps follows from the values alone, but the last step
 //! before an end or an event with derivatives has these too.
 use super::Error;
+use crate::dsst::Grid;
 use crate::math::fast::pow;
 use crate::math::roots::bracket_root_of;
 use crate::math::scalar::Scalar;
@@ -133,11 +134,12 @@ impl<T: Scalar> Stretch<T> {
         };
         Rc::new(Point { t, y: combine(if early { start.y.clone() } else { end.y.clone() }, &p), slope: combine(vec![T::ZERO; start.y.len()], &q) })
     }
-    /// The states at the start, in the middle and at the end of the whole step, each with the time it was asked for: a step of one last digit has only the state at its end.
-    pub fn three(&self) -> [(T, Rc<Point<T>>); 3] {
+    /// The states at the start, in between at equal distances and at the end of the whole step, each with the time it was asked for: a step of one last digit has only the state at its end.
+    pub fn points(&self, grid: Grid) -> Vec<(T, Rc<Point<T>>)> {
         let (start, end) = (self.whole.start.t, self.whole.end.t);
-        let half = (end - start) / 2.0;
-        [0.0, 1.0, 2.0].map(|i| { let t = half * i + start; (t, self.at(t)) })
+        let count = grid.points(start.value(), end.value());
+        let part = (end - start) / (count as f64 - 1.0);
+        (0..count).map(|i| { let t = part * i as f64 + start; (t, self.at(t)) }).collect()
     }
     fn part(&self, from: Rc<Point<T>>, to: Rc<Point<T>>) -> Self { Self { whole: self.whole.clone(), from, to } }
 }

@@ -7275,7 +7275,7 @@ try FieldDsstPropagator $m "{ new = averaging.mean_of(self.tree, &*self.common.l
 try FieldDsstPropagator $m "averaging.renew(self.tree, &*self.common.law, &states)" "averaging.renew(self.tree, &*self.common.law, &states[2..])"
 try FieldDsstPropagator $m "self.model.told(self.tree, &*self.common.law, !self.frozen.get()" "self.model.state(self.tree, &*self.common.law, !self.frozen.get()"
 try FieldDsstPropagator $m "self.bare(false, true, (point.t" "self.bare(false, false, (point.t"
-try FieldDsstPropagator src/propagation/field/ode.rs "let t = half * i + start; (t, self.at(t))" "let t = [start, start + half, end][i as usize]; (t, self.at(t))"
+try FieldDsstPropagator src/propagation/field/ode.rs "let t = part * i as f64 + start; (t, self.at(t))" "let t = if i + 1 == count { end } else { part * i as f64 + start }; (t, self.at(t))"
 try FieldDsstPropagator src/propagation/field/integrated.rs "self.model.told(tree, &*self.law" "self.model.state(tree, &*self.law"
 try FieldDsstPropagator src/propagation/field/dsst.rs "let xy = |v: Vector3| if for_rates {" "let xy = |v: Vector3| if !for_rates {"
 try FieldDsstPropagator src/propagation/field/dsst.rs "let mean = mean.convert(orbit.variables).ok_or(Error::Orbit)?;" ""
@@ -9579,8 +9579,19 @@ try ShortPeriod $m "Some((now, places)) => (Angle::Earth(now).names(2 * places.l
 try ShortPeriod $m "slot.dates.iter().map(|d| d.since(at)).collect();
         let (own" "slot.dates.iter().map(|d| d.since(&at.date.into())).collect();
         let (own"
+# short-period terms at other dates of each step
+CASES=60
+m=src/dsst/osculating.rs
+try MeanElements $m "if count <= POINTS { return 0..count; }" "return 0..count.min(POINTS);"
+try MeanElements $m "away(from - 1) <= away(to)" "away(from - 1) > away(to)"
+try MeanElements $m "|| away(next - 1) >= away(next)" "|| away(next - 1) < away(next)"
+try MeanElements src/dsst.rs "/ gap).ceil() as usize).max(2)" "/ gap).ceil() as usize + 1).max(2)"
+CASES=4
+m=src/propagation/field/ode.rs
+try ShortPeriod $m "let part = (end - start) / (count as f64 - 1.0);" "let part = (end - start) / count as f64;"
 # drag and sunlight on mean elements
 CASES="4 pushed"
+m=src/propagation/field/dsst.rs
 try ShortPeriod $m "FieldAttitude { frame, stamped: turn.at(at) }, state.mass)?;" "FieldAttitude { frame, stamped: turn.at(at) }, T::from(state.mass.value()))?;"
 try ShortPeriod $m "reach.rates(x, given, mu," "reach.rates(x, [x.a, x.k, x.h, x.q, x.p, x.longitude], mu,"
 try ShortPeriod $m "if let MeanForce::Drag(air) = force { new.add_averaged(air.clone()); }" "if let Some(whole) = force.whole() { new.add_averaged(whole); }"

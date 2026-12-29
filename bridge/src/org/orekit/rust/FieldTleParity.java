@@ -126,7 +126,7 @@ public final class FieldTleParity {
             StringBuilder[] l;
             try { l = new StringBuilder[] {new StringBuilder(t.getLine1()), new StringBuilder(t.getLine2())}; } catch (OrekitException e) { continue; }
             for (int k = r.nextInt(3); k > 0; k--) l[r.nextInt(2)].setCharAt(r.nextInt(69), some.charAt(r.nextInt(some.length())));
-            if (r.nextInt(4) == 0) l[0].replace(32, 43, " +.0000218");
+            if (r.nextInt(4) == 0) l[0].replace(33, 43, " +.0000218");
             if (r.nextInt(20) == 0) l[r.nextInt(2)].setLength(r.nextInt(70));
             if (r.nextInt(20) == 0) l[r.nextInt(2)].append(' ');
             // most have the right sums

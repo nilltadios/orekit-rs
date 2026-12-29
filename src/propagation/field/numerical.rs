@@ -8,6 +8,7 @@ use super::ode::{integrate, Method, Point, Problem, Stretch};
 use super::steps::{Step, StepHandler};
 use super::{Error, FieldAttitude, FieldLaw, FieldPath, FieldState};
 use crate::coordinates::{FieldAbsolute, FieldPlace, FieldTurn, StampedPlace, Triple};
+use crate::dsst::Grid;
 use crate::frames::{FieldTree, Frame};
 use crate::math::scalar::Scalar;
 use crate::orbits::field::{FieldElements, FieldOrbit};
@@ -90,6 +91,8 @@ pub(super) struct Model<'l, T: Scalar> {
     averaging: Option<Rc<dyn Averaging<'l, T> + 'l>>,
     /// Whether the states that are told have osculating elements in this case.
     short: bool,
+    /// Where in each step these terms are computed.
+    grid: Grid,
     /// Which factors of short-period terms are told with such states: none, all if there are no names, or these.
     selected: Option<Vec<String>>,
 }
@@ -253,12 +256,14 @@ impl<'t, 'l, T: Scalar> Numerical<'t, 'l, T> {
     /// From a state on, with equinoctial elements for an orbit. Only the central body acts until there are forces.
     pub fn new(tree: &'t FieldTree<'t, T>, method: Method, law: impl FieldLaw<T> + 'l, initial: FieldState<T>) -> Self {
         let variables = initial.orbit().map(|_| Variables::Equinoctial(Anomaly::Eccentric));
-        let model = Model { variables, forces: Vec::new(), averaged: Vec::new(), equations: Vec::new(), mu: T::from(f64::NAN), centered: true, averaging: None, short: false, selected: None };
+        let model = Model { variables, forces: Vec::new(), averaged: Vec::new(), equations: Vec::new(), mu: T::from(f64::NAN), centered: true, averaging: None, short: false, grid: Grid::default(), selected: None };
         Self { tree, common: Common::new(Arc::new(law), initial), model, method, most: None, goes_on: true, stores: false, stored: None, origin: None, target: None, osculating: false, frozen: Cell::new(false) }
     }
 
     /// From now on the elements are mean ones: whether those of the initial state are osculating, and those of the states that are told.
     pub(super) fn average(&mut self, averaging: Rc<dyn Averaging<'l, T> + 'l>, given: bool, wanted: bool) { (self.model.averaging, self.osculating, self.model.short) = (Some(averaging), given, wanted); }
+    /// At how many dates of each step averaged motion has short-period terms, which hold between them.
+    pub fn set_grid(&mut self, grid: Grid) { self.model.grid = grid; }
     /// Osculating states from averaged motion then also have the factors of short-period terms with these names, or all for an empty list (`setSelectedCoefficients`).
     pub fn select_coefficients(&mut self, names: Option<Vec<String>>) { self.model.selected = names; }
     /// Which elements are integrated; none for position and velocity without an orbit.
@@ -559,8 +564,8 @@ impl<T: Scalar> Problem<T> for Flight<'_, '_, '_, '_, T> {
 
     fn stepped(&mut self, step: &Stretch<T>) -> Result<(), Error> {
         let Some(averaging) = self.model.averaging.as_ref().filter(|_| self.model.short) else { return Ok(()) };
-        let mut states = Vec::with_capacity(3);
-        for (t, point) in step.three() {
+        let mut states = Vec::new();
+        for (t, point) in step.points(self.model.grid) {
             let at = self.reference.shifted_by(t);
             states.push(self.model.state(self.tree, &*self.common.law, !self.frozen.get(), self.frame, at, &point.y, Some(&point.slope))?);
         }

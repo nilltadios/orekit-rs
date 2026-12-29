@@ -1,5 +1,5 @@
 //! Factors of the short-period terms of averaged motion with their names, and osculating and mean states with derivatives, for the Java side.
-use super::dsst::{Field, Job, Settings, Shared};
+use super::dsst::{grid, Field, Job, Settings, Shared};
 use super::fields::{for_kind, Numbers, Results, Row};
 use super::field_forces::averaged;
 use super::field_tree::field_tree;
@@ -8,7 +8,7 @@ use super::Context;
 use crate::bodies::{Body, Center, Ephemeris};
 use crate::coordinates::{FieldRotation, FieldTurn, Triple};
 use crate::dsst::term::Term;
-use crate::dsst::{short_period_coefficients, Kind};
+use crate::dsst::{short_period_coefficients, Grid, Kind};
 use crate::frames::Tree;
 use crate::math::Rotation;
 use crate::orbits::field::{FieldElements, FieldOrbit};
@@ -32,7 +32,7 @@ fn put<T: Row>(all: &[(String, [T; 6])], text: &mut [u8], out: &mut [f64]) -> i6
     all.len() as i64
 }
 
-/// The factors at a date for up to three dates with their mean elements. Returns how many there are, or -1 without an orbit.
+/// The factors at a date for some dates with their mean elements. Returns how many there are, or -1 without an orbit.
 /// # Safety
 /// `points` must point to `n` dates with their elements, `text` and `out` to as much as there is room for.
 #[unsafe(no_mangle)]
@@ -47,14 +47,14 @@ pub unsafe extern "C" fn orekit_rs_short_periods(ctx: &Context, set: &Settings, 
 const GIVEN: usize = 8;
 
 /// For one state on an orbit in GCRF with the attraction `mu` the elements and their rates after it was taken as mean elements and made osculating, and after it was taken as osculating and made mean ones; then the
-/// factors `span` seconds later on a propagation from it, with their names. `forces` are 0 for zonal, 1 for zonal about the axis of the frame, 2 for tesseral harmonics, 3 for the square of J2, 4 for the Sun and 5 for the
+/// factors `span` seconds later on a propagation from it, with their names, where `steps` says how many dates of a step have some, as in the settings of plain mean elements. `forces` are 0 for zonal, 1 for zonal about the axis of the frame, 2 for tesseral harmonics, 3 for the square of J2, 4 for the Sun and 5 for the
 /// Moon. `variables` and `angle` say what elements the orbit has. Returns how many factors there are, or -1.
 /// # Safety
 /// `forces` must point to `n` numbers, `x` to 8 numbers of the kind, `states` to 24, `text` and `out` to as much as there is room for.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_field_short_periods(growing: &mut Growing, ephemeris: &'static Ephemeris, ground: i32, field: &Field, rate: f64, mu: f64, kind: i32, n: usize, forces: *const i32, variables: i32, angle: i32,
-        date: &Epoch, span: f64, x: *const f64, states: *mut f64, text: *mut u8, out: *mut f64) -> i64 {
+        date: &Epoch, span: f64, steps: i32, x: *const f64, states: *mut f64, text: *mut u8, out: *mut f64) -> i64 {
     let bodies = [Center::Sun, Center::Moon].map(|b| growing.tree.body(ephemeris, Celestial::above(b)));
     let ground = growing.frames[ground as usize];
     let field = unsafe { field.harmonics() };
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn orekit_rs_field_short_periods(growing: &mut Growing, ep
     let acting = || forces.iter().map(|f| match f {
         0 => MeanForce::Zonal(&field, Some(ground)), 1 => MeanForce::Zonal(&field, None), 2 => MeanForce::Tesseral(&field, ground, rate), 3 => MeanForce::J2Squared(&field), 4 => body(0, Body::Sun), _ => body(1, Body::Moon),
     }).collect::<Vec<_>>();
-    unsafe { for_all(growing, kind, &acting, mu, variables, *date, span, x, states, text, out) }
+    unsafe { for_all(growing, kind, &acting, mu, variables, (*date, span, grid(steps)), x, states, text, out) }
 }
 
 /// The same with drag or sunlight alone, which is the only one of the less common forces of the settings. Returns -2 if it is not understood.
@@ -74,16 +74,16 @@ pub unsafe extern "C" fn orekit_rs_field_short_periods(growing: &mut Growing, ep
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn orekit_rs_field_averaged_push(ctx: &'static Context, set: &'static crate::ffi::Settings<'static>, growing: &mut Growing, ephemeris: &'static Ephemeris, ground: i32, mu: f64, kind: i32, variables: i32, angle: i32,
-        date: &Epoch, span: f64, x: *const f64, states: *mut f64, text: *mut u8, out: *mut f64) -> i64 {
+        date: &Epoch, span: f64, steps: i32, x: *const f64, states: *mut f64, text: *mut u8, out: *mut f64) -> i64 {
     let Some(force) = averaged(ctx, set, growing, ephemeris, ground) else { return -2 };
     let variables = Variables::from_ids(variables, angle).expect("kind of elements");
-    unsafe { for_all(growing, kind, &|| vec![force()], mu, variables, *date, span, x, states, slice::from_raw_parts_mut(text, TEXT), out) }
+    unsafe { for_all(growing, kind, &|| vec![force()], mu, variables, (*date, span, grid(steps)), x, states, slice::from_raw_parts_mut(text, TEXT), out) }
 }
 
 #[allow(clippy::too_many_arguments)]
-unsafe fn for_all<'a>(growing: &'a Growing, kind: i32, acting: &dyn Fn() -> Vec<MeanForce<'a>>, mu: f64, variables: Variables, date: Epoch, span: f64, x: *const f64, states: *mut f64, text: &mut [u8], out: *mut f64) -> i64 {
+unsafe fn for_all<'a>(growing: &'a Growing, kind: i32, acting: &dyn Fn() -> Vec<MeanForce<'a>>, mu: f64, variables: Variables, (date, span, grid): (Epoch, f64, Grid), x: *const f64, states: *mut f64, text: &mut [u8], out: *mut f64) -> i64 {
     #[allow(clippy::too_many_arguments)]
-    unsafe fn one<'a, T: Row + Term>(growing: &'a Growing, acting: &dyn Fn() -> Vec<MeanForce<'a>>, mu: f64, variables: Variables, date: Epoch, span: f64, x: *const f64, states: *mut f64, text: &mut [u8], out: *mut f64) -> i64 {
+    unsafe fn one<'a, T: Row + Term>(growing: &'a Growing, acting: &dyn Fn() -> Vec<MeanForce<'a>>, mu: f64, variables: Variables, (date, span, grid): (Epoch, f64, Grid), x: *const f64, states: *mut f64, text: &mut [u8], out: *mut f64) -> i64 {
         let tree = field_tree::<T>(growing);
         let (mut x, mut r) = (Numbers(unsafe { slice::from_raw_parts(x, GIVEN * T::SIZE) }), Results(unsafe { slice::from_raw_parts_mut(states, 24 * T::SIZE) }));
         let at = FieldEpoch::from(date).shifted_by(x.next::<T>());
@@ -98,6 +98,7 @@ unsafe fn for_all<'a>(growing: &'a Growing, kind: i32, acting: &dyn Fn() -> Vec<
             let control = Control { min: 100.0, max: 432000.0, absolute: vec![1.0, 1e-7, 1e-7, 1e-7, 1e-7, 1e-7, 1e-3], relative: vec![1e-12; 7], first: None };
             let mut model = Numerical::averaged(&tree, Method::DormandPrince853(control), AlongFrame(Tree::GCRF), state, acting(), [Kind::Mean, Kind::Osculating]).ok()?;
             model.select_coefficients(Some(Vec::new()));
+            model.set_grid(grid);
             model.propagate(&at.shifted(span)).ok()
         });
         let Some(last) = last else { return -1 };
@@ -105,6 +106,6 @@ unsafe fn for_all<'a>(growing: &'a Growing, kind: i32, acting: &dyn Fn() -> Vec<
         put(&all, text, unsafe { slice::from_raw_parts_mut(out, 6 * MOST * T::SIZE) })
     }
     // numbers of Orekit without derivatives round in another way than its own classes for these do
-    if kind == 0 { return unsafe { one::<crate::math::plain::Plain>(growing, acting, mu, variables, date, span, x, states, text, out) }; }
-    unsafe { for_kind!(kind, one(growing, acting, mu, variables, date, span, x, states, text, out)) }
+    if kind == 0 { return unsafe { one::<crate::math::plain::Plain>(growing, acting, mu, variables, (date, span, grid), x, states, text, out) }; }
+    unsafe { for_kind!(kind, one(growing, acting, mu, variables, (date, span, grid), x, states, text, out)) }
 }

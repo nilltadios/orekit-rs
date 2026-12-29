@@ -34,9 +34,9 @@ public final class ShortPeriodParity {
     private static final MethodHandle ROOM = Native.bind("orekit_rs_short_period_room", FunctionDescriptor.of(JAVA_LONG, JAVA_INT));
     private static final MethodHandle PLAIN = Native.bind("orekit_rs_short_periods", FunctionDescriptor.of(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle FIELD = Native.bind("orekit_rs_field_short_periods", FunctionDescriptor.of(JAVA_LONG,
-        ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+        ADDRESS, ADDRESS, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_DOUBLE, JAVA_INT, JAVA_LONG, ADDRESS, JAVA_INT, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final MethodHandle PUSHED = Native.bind("orekit_rs_field_averaged_push", FunctionDescriptor.of(JAVA_LONG,
-        ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+        ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_INT, JAVA_DOUBLE, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_DOUBLE, JAVA_INT, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
     private static final int TEXT = room(0), MOST = room(1), GIVEN = 8;
     private static final Frame GCRF = FramesFactory.getGCRF();
     private static final AttitudeProvider LAW = new FrameAlignedProvider(GCRF);
@@ -77,13 +77,13 @@ public final class ShortPeriodParity {
         first = "";
     }
 
-    /** The factors at a date for one to three dates, as of the models themselves. */
+    /** The factors at a date for one to six dates, as of the models themselves. */
     private void plain(RustContext context, MeanElementsParity.World world, String name, int n) {
         var set = world.settings(name);
         for (int i = 0; i < n; i++) try (Arena arena = Arena.ofConfined()) {
             Mean m = MeanElementsParity.random(r, world.date().shiftedBy(1e6 * r.nextDouble()));
             Job job = MeanElementsParity.job(r, m, 1, new double[2][7], name);
-            int points = 1 + r.nextInt(3);
+            int points = 1 + r.nextInt(6);
             List<Mean> all = new ArrayList<>(List.of(m));
             double step = c.uniform(-1, 1) * 1e5;
             for (int k = 1; k < points; k++) {
@@ -184,6 +184,7 @@ public final class ShortPeriodParity {
             Mean m = MeanElementsParity.random(r, near.shiftedBy(1e6 * r.nextDouble()));
             int set = r.nextInt(4), angle = r.nextInt(3);
             List<Integer> kinds = i % 8 < 6 ? List.of(i % 8) : IntStream.range(0, 6).filter(k -> k != 1 && r.nextBoolean()).boxed().toList();
+            int grid = MeanElementsParity.grid(r);
             double span = c.uniform(-3, 3) * (push == null ? 86400 : 10000), shift = r.nextInt(3) == 0 ? 0 : c.uniform(-100, 100);
             var orbit = FieldOrbitCases.SETS[set].convertType(MeanElementsParity.orbit(m));
             double[] e = new double[6], x = new double[GIVEN * kind.size], given = new double[GIVEN];
@@ -211,6 +212,7 @@ public final class ShortPeriodParity {
                 acting.get().forEach(p::addForceModel);
                 p.setInitialState(state, PropagationType.MEAN);
                 p.setSelectedCoefficients(Set.of());
+                if (grid > 0) p.setInterpolationGridToFixedNumberOfPoints(grid); else if (grid < 0) p.setInterpolationGridToMaxTimeGap(kind.field.getZero().newInstance(-grid));
                 var end = p.propagate(at.shiftedBy(span));
                 factors = new HashMap<>();
                 for (var entry : end.getAdditionalDataValues().getData()) factors.put(entry.getKey(), kind.row(Arrays.asList((T[]) entry.getValue())));
@@ -219,9 +221,9 @@ public final class ShortPeriodParity {
             for (int k = 0; k < kinds.size(); k++) numbers.setAtIndex(JAVA_INT, k, kinds.get(k));
             long count;
             try {
-                if (push != null) count = (long) PUSHED.invokeExact(context.handle, RustPropagation.write(arena, push.settings), tree.handle, planets.handle, ground, mu, kind.code, set, angle, RustTles.epochs(arena, List.of(m.date())), span,
+                if (push != null) count = (long) PUSHED.invokeExact(context.handle, RustPropagation.write(arena, push.settings), tree.handle, planets.handle, ground, mu, kind.code, set, angle, RustTles.epochs(arena, List.of(m.date())), span, grid,
                     arena.allocateFrom(JAVA_DOUBLE, x), states.asSlice(8L * 24 * kind.size * i, 8L * 24 * kind.size), text, out);
-                else count = (long) FIELD.invokeExact(tree.handle, planets.handle, ground, RustMeanElements.write(arena, field, near), RATE, mu, kind.code, (long) kinds.size(), numbers, set, angle, RustTles.epochs(arena, List.of(m.date())), span,
+                else count = (long) FIELD.invokeExact(tree.handle, planets.handle, ground, RustMeanElements.write(arena, field, near), RATE, mu, kind.code, (long) kinds.size(), numbers, set, angle, RustTles.epochs(arena, List.of(m.date())), span, grid,
                     arena.allocateFrom(JAVA_DOUBLE, x), states.asSlice(8L * 24 * kind.size * i, 8L * 24 * kind.size), text, out);
             } catch (Throwable t) { throw RustTroposphere.wrap(t); }
             if (count == -2) c.expect("the force is understood", false);

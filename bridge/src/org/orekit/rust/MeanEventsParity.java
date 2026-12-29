@@ -75,7 +75,7 @@ public final class MeanEventsParity {
         double span = (r.nextInt(3) == 0 ? -1 : 1) * (5000 + (r.nextInt(3) == 0 ? 400000 : 90000) * r.nextDouble());
         Job job = MeanElementsParity.job(r, start, span, ToleranceProvider.getDefaultToleranceProvider(r.nextBoolean() ? 0.1 : 10).getTolerances(MeanElementsParity.orbit(start), OrbitParamsType.EQUINOCTIAL, PositionAngleType.MEAN), name);
         var kinds = List.of(PropagationType.MEAN, PropagationType.OSCULATING);
-        Settings set = world.settings(name).elements(kinds.get(r.nextInt(2)), kinds.get(r.nextInt(2)));
+        Settings set = world.settings(name).elements(kinds.get(r.nextInt(2)), kinds.get(r.nextInt(2))).grid(MeanElementsParity.grid(new SplittableRandom(seed ^ 77)));
         List<AbsoluteDate> dates = DoubleStream.concat(DoubleStream.of(0), r.doubles(5).sorted()).mapToObj(x -> start.date().shiftedBy(x * span)).toList();
         var seen = new Satellite(Motion.NUMERICAL, null, new KeplerianOrbit(MeanElementsParity.orbit(start)));
         Motion other = Motion.values()[r.nextInt(2)];
@@ -104,6 +104,7 @@ public final class MeanEventsParity {
         try {
             var p = new DSSTPropagator(new DormandPrince853Integrator(set.minStep(), set.maxStep(), job.tolerances()[0], job.tolerances()[1]), set.wanted(), new ImpulseParity.Patient(law.java(), new int[1], 60_000));
             for (var m : world.models(name, job)) p.addForceModel(m);
+            MeanElementsParity.set(p, set.grid());
             var first = new SpacecraftState(MeanElementsParity.orbit(start)).withMass(start.mass());
             p.setInitialState(beside ? first.addAdditionalData("own", own) : first, set.given());
             if (beside) p.addAdditionalDerivativesProvider(new Added(equations));
