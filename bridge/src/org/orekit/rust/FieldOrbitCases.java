@@ -4,6 +4,7 @@ import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.util.*;
 import java.util.function.*;
+import org.hipparchus.analysis.polynomials.SmoothStepFactory;
 import org.hipparchus.CalculusFieldElement;
 import org.hipparchus.geometry.euclidean.threed.Vector3D;
 import org.hipparchus.util.*;
@@ -36,7 +37,7 @@ final class FieldOrbitCases {
     /** What an item is about besides its numbers: how the orbit is made, its elements and angle, others, two dates and times. */
     private record Item(double[] x, int[] choices, AbsoluteDate date, AbsoluteDate other, TimeOffset exact, double seconds) { }
 
-    private static <T extends CalculusFieldElement<T>> void orNothing(Results<T> r, int n, Runnable run) {
+    static <T extends CalculusFieldElement<T>> void orNothing(Results<T> r, int n, Runnable run) {
         r.orNothing(n, () -> { try { run.run(); } catch (OrekitIllegalArgumentException e) { throw new org.orekit.errors.OrekitException(e.getSpecifier(), e.getParts()); } });
     }
 
@@ -292,6 +293,154 @@ final class FieldOrbitCases {
         Vector3D q = new Vector3D(y[0], y[1], y[2]), a = q.scalarMultiply(-mu / (q.getNorm2Sq() * q.getNorm()));
         for (int k = 0; k < 3; k++) z[6 + k] = a.toArray()[k] * (1 + 1e-3 * c.uniform(-1, 1));
         return z;
+    }
+
+    private static final MethodHandle ELEMENTS = Native.bind("orekit_rs_orbit_elements", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+    private static final int PLAIN = 64;
+
+    private static Orbit make(int[] k, double[] x) {
+        PositionAngleType angle = ANGLES[k[1]], kept = ANGLES[k[2]];
+        AbsoluteDate at = AbsoluteDate.J2000_EPOCH;
+        return switch (k[0]) {
+            case 1 -> new KeplerianOrbit(new KeplerianParameters(x[0], x[1], x[2], x[3], x[4], x[5], angle), x[6], x[7], x[8], x[9], x[10], x[11], kept, FRAME, at, x[12]);
+            case 2 -> new CircularOrbit(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], angle, kept, FRAME, at, x[12]);
+            case 3 -> new EquinoctialOrbit(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], angle, kept, FRAME, at, x[12]);
+            default -> new CartesianOrbit(new PVCoordinates(new Vector3D(x[0], x[1], x[2]), new Vector3D(x[3], x[4], x[5]), new Vector3D(x[9], x[10], x[11])), FRAME, at, x[12]);
+        };
+    }
+
+    private static void all(List<Double> r, Supplier<Double> s) { Double x = orNull(s); r.add(x == null ? Double.NaN : x); }
+
+    private static void getAll(List<Double> r, Orbit o) {
+        if (o == null) { for (int i = 0; i < 20; i++) r.add(Double.NaN); return; }
+        for (Supplier<Double> s : List.<Supplier<Double>>of(o::getA, o::getADot, o::getE, o::getEDot, o::getI, o::getIDot, o::getEquinoctialEx, o::getEquinoctialExDot, o::getEquinoctialEy, o::getEquinoctialEyDot,
+            o::getHx, o::getHxDot, o::getHy, o::getHyDot, o::getLM, o::getLMDot, o::getLE, o::getLEDot, o::getLv, o::getLvDot)) all(r, s);
+    }
+
+    /** Orbits without derivatives, whose elements and rates of all kinds Orekit gives too. */
+    void plain(int n) {
+        int[][] choices = new int[n][];
+        double[][] x = new double[n][];
+        MemorySegment k = c.arena.allocate(12L * n, 8), out = c.allocate((long) PLAIN * n);
+        for (int i = 0; i < n; i++) {
+            choices[i] = new int[] {c.random.nextInt(4), c.random.nextInt(3), c.random.nextInt(3)};
+            MemorySegment.copy(choices[i], 0, k, JAVA_INT, 12L * i, 3);
+            double mu = c.random.nextInt(12) == 0 ? pick(1.32712440018e20, 4.9e12, 1) : EARTH;
+            double[] y = elements(choices[i][0], ANGLES[choices[i][1]], mu);
+            x[i] = Arrays.copyOf(y, 13);
+            System.arraycopy(rates(choices[i][0], ANGLES[choices[i][1]], y, mu), 0, x[i], 6, 6);
+            x[i][12] = mu;
+        }
+        try { ELEMENTS.invokeExact((long) n, k, c.rows(n, i -> x[i]), out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        c.compare("orbits without derivatives, elements of all kinds", n, out, i -> {
+            List<Double> r = new ArrayList<>();
+            Orbit o = orNull(() -> make(choices[i], x[i]));
+            if (o == null) { double[] none = new double[PLAIN]; Arrays.fill(none, Double.NaN); return none; }
+            double[] y = new double[6], d = new double[6];
+            o.getType().mapOrbitToArray(o, angle(o), y, d);
+            for (double[] v : new double[][] {y, d}) for (double number : v) r.add(number);
+            r.add(o.hasNonKeplerianAcceleration() ? 1.0 : 0.0);
+            r.add(o.getMu());
+            PVCoordinates pv = orNull(o::getPVCoordinates);
+            for (int j = 0; j < 3; j++) for (int m = 0; m < 3; m++) r.add(pv == null ? Double.NaN : (j == 0 ? pv.getPosition() : j == 1 ? pv.getVelocity() : pv.getAcceleration()).toArray()[m]);
+            getAll(r, o);
+            getAll(r, orNull(() -> OrbitParamsType.CARTESIAN.convertType(o)));
+            all(r, () -> new org.orekit.propagation.events.NodeDetector(o, FRAME).getDetectionSettings().getMaxCheckInterval().currentInterval(null, true));
+            return r.stream().mapToDouble(Double::doubleValue).toArray();
+        });
+    }
+
+    private static final MethodHandle DIFFERENCES = Native.bind("orekit_rs_orbit_differences", FunctionDescriptor.ofVoid(JAVA_LONG, ADDRESS, ADDRESS, ADDRESS));
+
+    /** Derivatives by finite differences (Differentiation.differentiate for functions of a state and of a parameter). */
+    void differences(int n) {
+        int[][] choices = new int[n][];
+        double[][] x = new double[n][];
+        MemorySegment k = c.arena.allocate(24L * n, 8), out = c.allocate(43L * n);
+        for (int i = 0; i < n; i++) {
+            int set = c.random.nextInt(4);
+            PositionAngleType angle = ANGLES[c.random.nextInt(3)];
+            choices[i] = new int[] {set, Arrays.asList(ANGLES).indexOf(angle), c.random.nextInt(3), c.random.nextInt(4), c.random.nextInt(3), i % 20 == 0 ? c.random.nextInt(3) : 2 + c.random.nextInt(8)};
+            MemorySegment.copy(choices[i], 0, k, JAVA_INT, 24L * i, 6);
+            double[] y = elements(set, angle, EARTH);
+            x[i] = Arrays.copyOf(y, 14);
+            if (c.random.nextBoolean()) System.arraycopy(rates(set, angle, y, EARTH), 0, x[i], 6, 6);
+            x[i][12] = EARTH;
+            x[i][13] = Math.pow(10, c.uniform(-3, 4)) * (i % 50 == 1 ? -1 : 1);
+        }
+        try { DIFFERENCES.invokeExact((long) n, k, c.rows(n, i -> x[i]), out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        c.compare("finite differences", n, out, i -> {
+            double[] r = new double[43];
+            Arrays.fill(r, Double.NaN);
+            Orbit o = orNull(() -> make(choices[i], x[i]));
+            if (o == null) return r;
+            StateFunction f = s -> {
+                PVCoordinates pv = s.getPVCoordinates();
+                return new double[] {pv.getPosition().getX(), pv.getPosition().getY(), pv.getPosition().getZ(), pv.getVelocity().getX(), pv.getVelocity().getY(), pv.getVelocity().getZ(), s.getOrbit().getA()};
+            };
+            double[][] rows = orNull(() -> Differentiation.differentiate(f, 7, new org.orekit.attitudes.FrameAlignedProvider(FRAME), SETS[choices[i][3]], ANGLES[choices[i][4]], x[i][13], choices[i][5]).value(new org.orekit.propagation.SpacecraftState(o)));
+            if (rows != null) for (int j = 0; j < 7; j++) System.arraycopy(rows[j], 0, r, 6 * j, 6);
+            var driver = new org.orekit.utils.drivers.ParameterDriver("x", o.getA(), 1.0, Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, TimeInterval.UNLIMITED);
+            org.orekit.utils.drivers.ParameterFunction g = (d, date) -> d.getValue() * d.getValue() * d.getValue() - 2.0 / d.getValue();
+            Double slope = orNull(() -> Differentiation.differentiate(g, choices[i][5], x[i][13]).value(driver, o.getDate()));
+            if (slope != null) r[42] = slope;
+            return r;
+        });
+    }
+
+    private static final MethodHandle BLENDED = Native.bind("orekit_rs_blended_orbits", FunctionDescriptor.ofVoid(JAVA_INT, JAVA_LONG, JAVA_DOUBLE, ADDRESS, ADDRESS, ADDRESS, ADDRESS));
+
+    /** Orbits between two others that go on by themselves (OrbitBlender, FieldOrbitBlender with propagators of two-body motion). */
+    <T extends CalculusFieldElement<T>> void blended(FieldKind<T> kind, int n) {
+        int size = kind == null ? 1 : kind.size, results = kind == null ? 9 : ORBIT;
+        double[][] x = new double[n][15 * size];
+        AbsoluteDate[][] dates = new AbsoluteDate[n][3];
+        int[] steps = new int[n];
+        MemorySegment d = c.allocate(6L * n), s = c.arena.allocate(4L * n, 8), out = c.allocate((long) results * size * n);
+        for (int i = 0; i < n; i++) {
+            double span = Math.pow(10, c.uniform(1, 5));
+            dates[i][0] = AbsoluteDate.J2000_EPOCH.shiftedBy(c.uniform(-1e8, 1e8));
+            dates[i][1] = dates[i][0].shiftedBy(span);
+            dates[i][2] = dates[i][0].shiftedBy(span * (i % 9 == 0 ? c.random.nextInt(2) : c.uniform(-0.05, 1.05)));
+            for (int k = 0; k < 3; k++) FieldCoordinateCases.write(d, 6L * i + 2 * k, dates[i][k]);
+            s.setAtIndex(JAVA_INT, i, steps[i] = c.random.nextInt(-1, 5));
+            // the dates of the orbits have no derivatives, with which Orekit's propagator never arrives (F415)
+            double[] a = elements(0, PositionAngleType.MEAN, EARTH), b = a.clone(), given = new double[15];
+            for (int k = 0; k < 6; k++) b[k] *= 1 + 1e-3 * c.uniform(-1, 1);
+            for (int k = 0; k < 3; k++) given[k] = c.random.nextInt(3) == 0 ? 0 : c.uniform(-1, 1) * 0.1;
+            System.arraycopy(a, 0, given, 3, 6);
+            System.arraycopy(b, 0, given, 9, 6);
+            double slope = Math.pow(10, c.uniform(-6, 0));
+            for (int j = 0; j < 15; j++) for (int m = 0; m < size; m++) x[i][j * size + m] = m == 0 ? given[j] : j < 2 || c.random.nextInt(5) == 0 ? 0 : c.uniform(-1, 1) * slope * (Math.abs(given[j]) + 1e-3);
+        }
+        try { BLENDED.invokeExact(kind == null ? -1 : kind.code, (long) n, EARTH, d, s, c.rows(n, i -> x[i]), out); } catch (Throwable t) { throw RustTroposphere.wrap(t); }
+        c.compare("orbits between two others, " + (kind == null ? "without derivatives" : kind.name), n, out, i -> {
+            if (kind == null) {
+                double[] y = x[i], row = new double[9];
+                Arrays.fill(row, Double.NaN);
+                Orbit o = orNull(() -> {
+                    List<Orbit> two = new ArrayList<>();
+                    for (int k = 0; k < 2; k++) two.add(new CartesianOrbit(new PVCoordinates(new Vector3D(y[3 + 6 * k], y[4 + 6 * k], y[5 + 6 * k]), new Vector3D(y[6 + 6 * k], y[7 + 6 * k], y[8 + 6 * k])), FRAME, dates[i][k].shiftedBy(y[k]), EARTH));
+                    var step = steps[i] < 0 ? SmoothStepFactory.getQuadratic() : SmoothStepFactory.getGeneralOrder(steps[i]);
+                    return new org.orekit.propagation.OrbitBlender(step, new org.orekit.propagation.analytical.KeplerianPropagator(two.getFirst()), FRAME).interpolate(dates[i][2].shiftedBy(y[2]), two);
+                });
+                PVCoordinates pv = o == null ? null : orNull(o::getPVCoordinates);
+                if (pv != null) for (int m = 0; m < 9; m++) row[m] = (m < 3 ? pv.getPosition() : m < 6 ? pv.getVelocity() : pv.getAcceleration()).toArray()[m % 3];
+                return row;
+            }
+            Numbers<T> in = new Numbers<>(kind, x[i]);
+            Results<T> r = new Results<>(kind);
+            T[] shifts = in.some(3);
+            T mu = kind.field.getZero().newInstance(EARTH);
+            List<FieldPVCoordinates<T>> places = List.of(new FieldPVCoordinates<>(in.vector(), in.vector()), new FieldPVCoordinates<>(in.vector(), in.vector()));
+            describe(r, dates[i][2], () -> {
+                List<FieldOrbit<T>> two = new ArrayList<>();
+                for (int k = 0; k < 2; k++) two.add(new FieldCartesianOrbit<>(places.get(k), FRAME, FieldCoordinateCases.at(kind, dates[i][k], shifts[k]), mu));
+                var step = steps[i] < 0 ? SmoothStepFactory.getQuadratic(kind.field) : SmoothStepFactory.getFieldGeneralOrder(kind.field, steps[i]);
+                return new org.orekit.propagation.FieldOrbitBlender<>(step, new org.orekit.propagation.analytical.FieldKeplerianPropagator<>(two.getFirst()), FRAME).interpolate(FieldCoordinateCases.at(kind, dates[i][2], shifts[2]), two);
+            });
+            return r.row(ORBIT);
+        });
     }
 
     private double[] numbers(FieldKind<?> kind, int i, int[] k) {

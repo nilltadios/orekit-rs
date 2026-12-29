@@ -41,7 +41,7 @@ pub(super) struct Shape<'a> { pub hull: Hull<'a>, pub factor: usize, pub coeffic
 
 /// Shapes for all dates with their parameters.
 #[derive(Clone)]
-pub struct Hulls<'a> { pub(super) parameters: Vec<Adjustable>, shapes: Spans<Option<Shape<'a>>>, pub(super) changes: Option<Detector> }
+pub struct Hulls<'a> { pub(super) parameters: Vec<Adjustable>, shapes: Spans<Option<Shape<'a>>>, borders: Vec<Epoch>, pub(super) changes: Option<Detector> }
 
 impl<'a> Hulls<'a> {
     /// One shape. As in `DragForce`, the integration restarts where the validity of a parameter starts or ends.
@@ -51,20 +51,21 @@ impl<'a> Hulls<'a> {
         borders.dedup();
         let changes = if borders.is_empty() { None } else { corners(&borders) };
         let takes = (0..drivers.len()).collect();
-        Self::new(Shared { drivers, models: vec![(Epoch::PAST_INFINITY, exposed, takes)] }, changes)
+        Self::new(Shared { drivers, models: vec![(Epoch::PAST_INFINITY, exposed, takes)] }, borders, changes)
     }
 
     /// Shapes that follow each other. As in `TimeSpanDragForce`, the integration restarts only where one follows another, not where their own coefficients change.
     pub fn following(shapes: Models<Exposed<'a>>) -> Self {
         let shared = shapes.share();
-        let changes = corners(&shared.models[1..].iter().map(|m| m.0).collect::<Vec<_>>());
-        Self::new(shared, changes)
+        let borders: Vec<_> = shared.models[1..].iter().map(|m| m.0).collect();
+        let changes = corners(&borders);
+        Self::new(shared, borders, changes)
     }
 
     /// Whether one shape or coefficient follows another.
     pub(crate) fn changes(&self) -> bool { self.shapes.values().nth(1).is_some() }
 
-    fn new(Shared { drivers, models }: Shared<Exposed<'a>>, changes: Option<Detector>) -> Self {
+    fn new(Shared { drivers, models }: Shared<Exposed<'a>>, borders: Vec<Epoch>, changes: Option<Detector>) -> Self {
         let mut shapes = Vec::new();
         for (i, (from, exposed, takes)) in models.iter().enumerate() {
             let end = models.get(i + 1).map_or(Epoch::FUTURE_INFINITY, |m| m.0);
@@ -73,11 +74,16 @@ impl<'a> Hulls<'a> {
             shapes.push((*from, shape(exposed.coefficients[first].1)));
             shapes.extend(exposed.coefficients[first + 1..].iter().take_while(|c| c.0 < end).map(|c| (c.0, shape(c.1))));
         }
-        Self { parameters: tabled(drivers), shapes: Spans::of(shapes.into_iter()), changes }
+        Self { parameters: tabled(drivers), shapes: Spans::of(shapes.into_iter()), borders, changes }
     }
 
     /// What there is at a date, if its drag coefficient is known then.
     pub(super) fn at(&self, date: Epoch) -> Option<&Shape<'a>> { self.shapes.at(date).as_ref() }
+
+    /// The shape with its factor and its drag coefficient.
+    pub(crate) fn taken(&self, date: Epoch) -> Option<(&Hull<'a>, [f64; 2])> { self.at(date).map(|s| (&s.hull, [self.value(s.factor), self.value(s.coefficient)])) }
+    /// The dates at which the integration restarts.
+    pub(crate) fn borders(&self) -> &[Epoch] { &self.borders }
 
     /// The value of parameter `k`.
     pub(super) fn value(&self, k: usize) -> f64 { self.parameters[k].driver.value() }

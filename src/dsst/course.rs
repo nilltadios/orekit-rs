@@ -1,6 +1,6 @@
 //! Mean elements on their way past events, which may change the state or stop the propagation, and with other equations beside them.
 use super::osculating::{converted, Orbit, SEARCH};
-use super::{first, three_points, Auxiliary, Motion, Partials, State};
+use super::{first, points_of, Auxiliary, Motion, Partials, State};
 use crate::analytical::flight;
 use crate::events::{Effect, Watching};
 use crate::orbits::{self, Anomaly};
@@ -126,8 +126,8 @@ impl<const N: usize> Problem<N> for Course<'_, '_, '_, N> {
     fn stepped(&mut self, step: &mut Step<N>) {
         self.latest = None;
         if self.motion.short.is_none() { return; }
-        let points = three_points(step, self);
-        self.lost |= !self.motion.renew(points);
+        let points = points_of(step, self.motion.averaged.forces.grid, self);
+        self.lost |= !self.motion.renew(&points);
     }
     fn events(&self) -> Vec<Event> { self.watched.iter().flat_map(|w| w.watching.events()).collect() }
     fn switch(&mut self, event: usize, t: f64, y: &[f64; N]) -> f64 { self.ask(t, y, |w, there, a| w.switch(event, t, there, a)).unwrap_or(f64::NAN) }

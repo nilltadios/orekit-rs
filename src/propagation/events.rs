@@ -14,6 +14,8 @@ pub enum Action {
     ResetDerivatives,
     /// The same, only if the function increases with time, or only if it decreases.
     ResetWhen { increasing: bool },
+    /// All events after this one are looked for once more, since the functions change there while the motion goes on (`RESET_EVENTS`).
+    LookAgain,
 }
 
 /// How to watch a function for sign changes.
@@ -123,6 +125,8 @@ pub(crate) trait Track {
     fn max_check(&mut self, _event: usize, _at: &At<Self::Time, Self::State>) -> Option<f64> { None }
     /// Whether the motion could not be computed somewhere, which ends the search.
     fn is_lost(&self) -> bool { false }
+    /// Whether `LookAgain` goes through the whole step once more, as with motions by formula, where events before that one can be found again.
+    fn looks_back(&self) -> bool { false }
     /// Called instead of `respond` when the search gives up at an event, after which nothing follows.
     fn give_up(&mut self, _at: &At<Self::Time, Self::State>) {}
     /// What to do about an event that occurs, given what it asks for.
@@ -341,8 +345,9 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
     occurred: &mut Vec<Occurrence<T>>) -> Result<Option<(Action, At<T, S>)>, Lost<T>> {
     /// So often one event can come before another without that any occurs. Orekit goes on for ever if two at the same date differ in their derivatives (finding F415).
     const TURNS: u32 = 100_000;
-    let mut turns = 0;
+    let (mut turns, mut again) = (0, 0);
     let mut queue = Vec::new();
+    let whole = track.looks_back().then(|| from.clone());
     for i in 0..states.len() { if states[i].search(i, &from, &to, track)? { push(&mut queue, i, states); } }
     // a function may have failed without an event to show it
     if track.is_lost() { return Err(Lost(to.0)); }
@@ -374,6 +379,15 @@ pub(crate) fn walk<T: Clock, S: Clone>(states: &mut [EventState<T>], mut from: A
                 Action::Stop => return Ok(Some((Action::Stop, track.at(pending.stop)))),
                 Action::ResetDerivatives => return Ok(Some((Action::ResetDerivatives, at))),
                 Action::ResetWhen { increasing: wanted } if wanted == increasing => return Ok(Some((Action::ResetDerivatives, at))),
+                Action::LookAgain => {
+                    again += 1;
+                    if again > TURNS { return Err(Lost(at.0)); }
+                    from = at;
+                    queue.clear();
+                    let start = whole.as_ref().unwrap_or(&from);
+                    for i in 0..states.len() { if states[i].search(i, start, &to, track)? { push(&mut queue, i, states); } }
+                    continue;
+                }
                 Action::Continue | Action::ResetWhen { .. } => {}
             }
             from = at;

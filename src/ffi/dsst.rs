@@ -6,7 +6,7 @@ use super::tree::Place;
 use super::{atmosphere, forces, Context};
 use crate::atmosphere::{Atmosphere, Drag, SpaceWeather};
 use crate::bodies::{Body, Ephemeris};
-use crate::dsst::{propagate, propagate_with_partials, mean_elements, osculating_elements, Averaged, Central, Derivatives, Elements, Forces, Harmonics, Kind, Named, Partials, State};
+use crate::dsst::{propagate, propagate_with_partials, mean_elements, osculating_elements, Averaged, Central, Derivatives, Elements, Forces, Grid, Harmonics, Kind, Named, Partials, State};
 use crate::ellipsoid::Ellipsoid;
 use crate::propagation::{GravityFile, Steps, Sunlight};
 use crate::time::Epoch;
@@ -43,11 +43,15 @@ pub struct Settings<'a> {
     bodies: i32,
     /// Whether the elements given and wanted are osculating.
     pub(super) from_osculating: i32, pub(super) to_osculating: i32,
+    /// How many dates of a step have short-period terms, or below zero the span (s) for one of them, or 0 as usual.
+    grid: i32,
     /// An atmosphere as in `forces.rs`, or nothing. If it is not understood, or something for it is missing, results with drag are not numbers.
     air: *const i64, air_length: usize,
     /// The frame of the orbits if that is not GCRF, or null.
     pub(super) place: Option<&'a Place<'a>>,
 }
+
+pub(super) fn grid(given: i32) -> Grid { match given { 0 => Grid::default(), n @ 1.. => Grid::Points(n as usize), gap => Grid::Gap(-f64::from(gap)) } }
 
 // The bridge has the same number, in `RustMeanElements.Settings`.
 const _: () = assert!(size_of::<Settings>() == 136);
@@ -109,7 +113,7 @@ impl<'a> Shared<'a> {
             sunlight: ephemeris.filter(|_| job.area != 0.0).map(|e| (Sunlight { area: job.area, reflection: job.reflection, factor: 1.0, radius, flattening }, e)),
             drag: self.air.filter(|_| job.drag_area != 0.0).map(|atmosphere|
                 Drag { atmosphere, earth, ellipsoid: Ellipsoid { radius, flattening }, area: job.drag_area, coefficient: job.drag_coefficient, factor: 1.0 }), central: Central::default(),
-            seen: self.set.place.map(Place::seen) }
+            seen: self.set.place.map(Place::seen), grid: grid(self.set.grid) }
     }
 
     /// Uses the forces on a satellite with their own values, before any are joined.

@@ -1,10 +1,14 @@
 //! Attitude without torque (`TorqueFree`).
+mod field;
+pub use field::FieldTorqueFree;
+
 use super::Motion;
 use crate::math::elliptic::{complete, Elliptic};
 use crate::math::fast::{acos, atan2};
 use crate::math::{Convention, Rotation, Vector3};
 use crate::propagation::{integrate, Problem, Step, Steps};
 use crate::time::Epoch;
+use std::sync::Arc;
 
 /// A moment of inertia (kg m^2, or in any unit) about an axis of the body.
 pub type Inertia = (f64, Vector3);
@@ -13,6 +17,8 @@ pub type Inertia = (f64, Vector3);
 #[derive(Clone)]
 pub struct TorqueFree {
     start: Epoch,
+    /// What it was made from.
+    given: Arc<(Motion, [Inertia; 3])>,
     /// When the body is on the major axis of its polhode.
     reference: Epoch,
     /// Moments in order, so that the body circles about the third axis.
@@ -97,7 +103,7 @@ impl TorqueFree {
         integrate(&mut problem, &[0.0], period, &limits, &[], |_, _, _| ()).ok()?;
         let steps = problem.steps;
         let per_period = steps.last()?.y1[0];
-        Some(Self { start, reference: start.shifted(reference), moments, amplitudes, jacobi, time_scale, period, slope, to_aligned, to_body, steps, per_period })
+        Some(Self { start, given: Arc::new((motion, inertia)), reference: start.shifted(reference), moments, amplitudes, jacobi, time_scale, period, slope, to_aligned, to_body, steps, per_period })
     }
 
     /// The integral some seconds after the start, in the first period.

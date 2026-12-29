@@ -37,6 +37,8 @@ pub trait Dynamics<'a>: Send {
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error>;
     /// What is told of the state after a propagation to a date from wherever the satellite is.
     fn told(&self, _world: World<'a>, state: State) -> Result<State, Error> { Ok(state) }
+    /// In which variables it integrates, or in none for a motion without a central body.
+    fn variables(&self) -> Option<Variables> { None }
     /// What happens before each propagation with matrices, even one that ends where it begins.
     fn looks(&mut self, _from: &State) -> Result<(), Error> { Ok(()) }
     /// Makes what reads the matrices of this motion.
@@ -178,6 +180,25 @@ impl<'a, D: Dynamics<'a>> Propagator<'a> for Integrated<'a, D> {
         self.dynamics.told(self.common.world, end)
     }
 
+    fn numbering(&mut self) -> Option<super::Numbering<'a>> {
+        // matrices join what is integrated only now; what goes wrong there goes wrong again in the propagation
+        let _ = self.prepare();
+        let (variables, integrated) = (self.dynamics.variables(), self.common.integrated.clone());
+        Some(Box::new(move |state| {
+            let mut y = numbers(state, variables)?.to_vec();
+            // without a central body, and for the mass, Orekit gives no rates
+            let mut slope = vec![0.0; 7];
+            if let Some(variables) = variables {
+                let orbit = state.orbit()?.convert(variables)?;
+                slope[..6].copy_from_slice(&orbit.rates);
+                if let Some(kind) = variables.angle() { slope[5] = orbit.angle(kind)?.1; }
+            }
+            y.extend(beside(&integrated, state).ok()?);
+            for e in &integrated { slope.extend(state.rates.get(e.name())?); }
+            Some([y, slope])
+        }))
+    }
+
     /// As in Orekit, all but the way is that of the moment when this is asked: the law, what is computed, and also the numbers of the initial state, though that is another one than before the propagation (F400).
     fn ephemeris(&self) -> Option<Box<dyn Bounded<'a> + 'a>> { Some(Box::new(Analytical::kept(&self.common, self.kept.clone()?, &self.common.initial().ok()?.data).ok()?)) }
 }
@@ -230,14 +251,22 @@ impl<'a> Integrated<'a, Numerical<'a>> {
     pub fn numerical(world: World<'a>, forces: Forces<'a>, variables: Variables, steps: impl Into<Scheme<7>>, law: Law) -> Self { Self::of(world, Tree::GCRF, Numerical { forces, variables, steps: steps.into() }, law) }
 }
 
+/// What a numerical propagator says of its matrices, whoever owns its forces.
+impl<'a> Numerical<'a> {
+    pub(crate) fn harvester_of(variables: Variables, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(variables) })) }
+    pub(crate) fn first_matrix_of(variables: Variables, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { matrix_by_place(from, Some(variables), first) }
+    pub(crate) fn first_column_of(variables: Variables, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { column_by_place(from, Some(variables), first) }
+}
+
 impl<'a> Dynamics<'a> for Numerical<'a> {
     const NUMERICAL: bool = true;
 
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
 
-    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Ok(Box::new(Numerically { name: wanted.name.as_str().into(), names: wanted.names(), variables: Some(self.variables) })) }
-    fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { matrix_by_place(from, Some(self.variables), first) }
-    fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { column_by_place(from, Some(self.variables), first) }
+    fn harvester(&self, wanted: &Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { Self::harvester_of(self.variables, wanted) }
+    fn variables(&self) -> Option<Variables> { Some(self.variables) }
+    fn first_matrix(&self, from: &State, first: &Matrix6) -> Result<Matrix6, Error> { Self::first_matrix_of(self.variables, from, first) }
+    fn first_column(&self, from: &State, first: &[f64; 6]) -> Result<[f64; 6], Error> { Self::first_column_of(self.variables, from, first) }
 
     fn go(&mut self, leg: Leg<'_, 'a, '_>) -> Result<Arrived<'a>, Error> { leg.by(&self.forces, self.variables, &self.steps) }
 }

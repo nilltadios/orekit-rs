@@ -156,7 +156,9 @@ public final class RustForces {
         /** DeSitterRelativity, given the attraction of the Sun. */
         public static Force deSitter(double gm) { return new Force(RustEvents.code(1, gm)); }
         /** J2OnlyPerturbation with a constant. */
-        public static Force j2(double gm, double radius, double j2) { return new Force(RustEvents.code(2, gm, radius, j2)); }
+        public static Force j2(double gm, double radius, double j2) { return new Force(RustEvents.code(2, gm, radius, j2, 0.0)); }
+        /** The same with another value at each date, given that at one and how it changes in a second, which is not zero. */
+        public static Force j2(double gm, double radius, double j2, double rate, AbsoluteDate start) { return new Force(RustEvents.code(2, gm, radius, j2, rate, start)); }
         /** InertialForces with ICRF, around the barycentre of the solar system, for reference. */
         public static Force inertial() { return new Force(RustEvents.code(3)); }
         /** SolarRadiationPressure or RadiationPressureModel. The reference is a pressure times the square of the distance where it holds (N). */

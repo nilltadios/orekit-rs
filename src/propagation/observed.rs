@@ -243,6 +243,10 @@ impl<P: Problem<N>, const N: usize> propagator::Step for Look<'_, '_, P, N> {
         let (t, y) = step.at(date.since(self.start), *problem);
         (self.show)(t, &y, &step.rates(t), Turned::Whole)
     }
+    fn of_numbers(&self, date: Epoch, numbers: &[f64], rates: &[f64]) -> Result<propagator::State, Error> {
+        let all = |x: &[f64]| std::array::from_fn(|i| x.get(i).copied().unwrap_or(0.0));
+        (self.show)(date.since(self.start), &all(numbers), &all(rates), Turned::Whole)
+    }
 }
 
 /// The motion, which comes first.

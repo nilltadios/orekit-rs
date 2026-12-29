@@ -51,6 +51,7 @@ const ELEMENTS: Variables = Variables::Equinoctial(Anomaly::Mean);
 
 impl<'a> Dynamics<'a> for Averaging<'a> {
     fn accepts(&self, state: &State) -> Result<(), Error> { state.orbit().map(|_| ()).ok_or(Error::Path) }
+    fn variables(&self) -> Option<Variables> { Some(ELEMENTS) }
 
     fn begins(&mut self, from: &State, whole: bool) {
         // Orekit looks for the numbers when it has the mean elements, for which it asks the forces if it was given osculating ones

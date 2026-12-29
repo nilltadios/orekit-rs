@@ -12,7 +12,9 @@ pub(crate) use shared::{Names, Owner};
 pub use sequence::{Sequence, SequenceBuilder};
 
 use crate::math::fast::{max, min};
-use crate::time::Epoch;
+use crate::lof::Number as _;
+use crate::math::scalar::Scalar;
+use crate::time::{Epoch, FieldEpoch};
 
 /// Why something cannot be done; then nothing was changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,22 +39,46 @@ pub enum Error {
     NoSuchName,
 }
 
-/// A parameter, as Orekit's `ParameterDriver`: here only its own numbers, without others of the same name.
+/// Dates, which say what kind of numbers the values of parameters are: plain ones for [`Epoch`], and those with derivatives for [`FieldEpoch`].
+pub trait Dates: Clone + PartialEq + std::fmt::Debug {
+    type Number: Scalar;
+    /// The nearest number within the limits.
+    fn within(value: Self::Number, limits: [f64; 2]) -> Self::Number;
+}
+
+impl Dates for Epoch {
+    type Number = f64;
+    fn within(value: f64, [least, most]: [f64; 2]) -> f64 { max(min(value, most), least) }
+}
+
+impl<T: Scalar> Dates for FieldEpoch<T> {
+    type Number = T;
+    /// A value at a limit is that limit, which has no derivatives, and no sign if it is zero.
+    fn within(value: T, [least, most]: [f64; 2]) -> T {
+        let below = if value.value() < most || value.value().is_nan() { value } else { T::ZERO + most };
+        if below.value() > least || below.value().is_nan() { below } else { T::ZERO + least }
+    }
+}
+
+/// A parameter, as Orekit's `ParameterDriver`, or `FieldParameterDriver` with [`FieldEpoch`]: here only its own numbers, without others of the same name.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Driver {
+pub struct Driver<D: Dates = Epoch> {
     pub name: String,
     /// The normalized value is counted from here. It may be outside the limits.
-    pub reference: f64,
+    pub reference: D::Number,
     /// The change of the value for a change of the normalized value by 1.
     pub scale: f64,
     limits: [f64; 2],
-    value: f64,
+    value: D::Number,
     /// Whether it is to be found, or differentiated for.
     pub selected: bool,
     /// From when to when it is used.
     pub validity: [Epoch; 2],
-    pub reference_date: Option<Epoch>,
+    pub reference_date: Option<D>,
 }
+
+/// A parameter with derivatives.
+pub type FieldDriver<T> = Driver<FieldEpoch<T>>;
 
 impl Driver {
     /// Any number.
@@ -62,15 +88,10 @@ impl Driver {
     pub const ALWAYS: [Epoch; 2] = [Epoch::PAST_INFINITY, Epoch::FUTURE_INFINITY];
 
     /// A parameter that is not selected, for all dates, whose value is the reference. As in Orekit, nothing asks whether that is within the limits.
-    pub fn new(name: &str, reference: f64, scale: f64, limits: [f64; 2]) -> Result<Self, Error> {
-        check_scale(scale)?;
-        Ok(Self::of(name, reference, scale, limits))
-    }
+    pub fn new(name: &str, reference: f64, scale: f64, limits: [f64; 2]) -> Result<Self, Error> { Self::made(name, reference, scale, limits) }
 
     /// The same for a scale that is known to be good.
-    pub(crate) fn of(name: &str, reference: f64, scale: f64, limits: [f64; 2]) -> Self {
-        Self { name: name.into(), reference, scale, limits, value: reference, selected: false, validity: Self::ALWAYS, reference_date: None }
-    }
+    pub(crate) fn of(name: &str, reference: f64, scale: f64, limits: [f64; 2]) -> Self { Self::with_all(name, reference, scale, limits) }
 
     /// The same with another reference.
     pub(crate) fn referring(self, reference: f64) -> Self { Self { reference, ..self } }
@@ -78,17 +99,29 @@ impl Driver {
     /// The same with another value than the reference.
     pub fn with(mut self, value: f64) -> Self { self.set(value); self }
 
-    pub fn value(&self) -> f64 { self.value }
+}
+
+impl<D: Dates> Driver<D> {
+    /// The same as [`Driver::new`] for any kind of numbers.
+    pub fn made(name: &str, reference: D::Number, scale: f64, limits: [f64; 2]) -> Result<Self, Error> {
+        check_scale(scale)?;
+        Ok(Self::with_all(name, reference, scale, limits))
+    }
+    fn with_all(name: &str, reference: D::Number, scale: f64, limits: [f64; 2]) -> Self {
+        Self { name: name.into(), reference, scale, limits, value: reference, selected: false, validity: Driver::ALWAYS, reference_date: None }
+    }
+
+    pub fn value(&self) -> D::Number { self.value }
     /// The least and the largest value.
     pub fn limits(&self) -> [f64; 2] { self.limits }
 
     /// Gives it another value, or the nearest one within the limits.
-    pub fn set(&mut self, value: f64) { self.value = max(min(value, self.limits[1]), self.limits[0]); }
+    pub fn set(&mut self, value: D::Number) { self.value = D::within(value, self.limits); }
 
-    pub fn normalized(&self) -> f64 { (self.value - self.reference) / self.scale }
+    pub fn normalized(&self) -> D::Number { (self.value - self.reference) / self.scale }
     /// The value for a normalized one, which may be outside the limits.
-    pub fn physical(&self, normalized: f64) -> f64 { self.reference + self.scale * normalized }
-    pub fn set_normalized(&mut self, normalized: f64) { self.set(self.physical(normalized)); }
+    pub fn physical(&self, normalized: D::Number) -> D::Number { self.reference + normalized * self.scale }
+    pub fn set_normalized(&mut self, normalized: D::Number) { self.set(self.physical(normalized)); }
 
     /// Another least value; the value moves there if it was below.
     pub fn set_least(&mut self, least: f64) -> Result<(), Error> { self.limit(Side::Least, least) }
@@ -98,7 +131,7 @@ impl Driver {
     fn limit(&mut self, side: Side, limit: f64) -> Result<(), Error> {
         side.check(self, limit)?;
         self.limits[side as usize] = limit;
-        if side.excludes(self) { self.set(limit); }
+        if side.excludes(self) { self.set(limit.into()); }
         Ok(())
     }
 }
@@ -111,7 +144,7 @@ enum Side { Least, Most }
 
 impl Side {
     /// Whether a parameter can get this limit.
-    fn check(self, driver: &Driver, limit: f64) -> Result<(), Error> {
+    fn check<D: Dates>(self, driver: &Driver<D>, limit: f64) -> Result<(), Error> {
         match self {
             Side::Least if limit > driver.limits[1] => Err(Error::LeastAboveMost),
             Side::Most if limit < driver.limits[0] => Err(Error::MostBelowLeast),
@@ -119,8 +152,8 @@ impl Side {
         }
     }
     /// Whether the value is beyond this limit. It never is if either is not a number.
-    fn excludes(self, driver: &Driver) -> bool {
-        match self { Side::Least => driver.value < driver.limits[0], Side::Most => driver.value > driver.limits[1] }
+    fn excludes<D: Dates>(self, driver: &Driver<D>) -> bool {
+        match self { Side::Least => driver.value.value() < driver.limits[0], Side::Most => driver.value.value() > driver.limits[1] }
     }
 }
 
@@ -139,10 +172,10 @@ impl DateDriver {
 }
 
 /// Which parameter has this name.
-pub fn named(drivers: &[Driver], name: &str) -> Result<usize, Error> { drivers.iter().position(|d| d.name == name).ok_or(Error::NoSuchName) }
+pub fn named<D: Dates>(drivers: &[Driver<D>], name: &str) -> Result<usize, Error> { drivers.iter().position(|d| d.name == name).ok_or(Error::NoSuchName) }
 
 /// Which parameter has a name with this part. There must be no other one.
-pub fn with_part(drivers: &[Driver], part: &str) -> Result<usize, Error> {
+pub fn with_part<D: Dates>(drivers: &[Driver<D>], part: &str) -> Result<usize, Error> {
     let mut found = drivers.iter().enumerate().filter(|(_, d)| d.name.contains(part)).map(|(k, _)| k);
     match (found.next(), found.next()) { (Some(k), None) => Ok(k), _ => Err(Error::NoSuchName) }
 }

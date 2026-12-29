@@ -68,7 +68,36 @@ impl Line<'_> {
 /// Of the first 68 characters.
 pub(super) fn checksum(line: &str) -> u32 { line.bytes().take(68).map(|c| match c { b'0'..=b'9' => (c - b'0') as u32, b'-' => 1, _ => 0 }).sum::<u32>() % 10 }
 
+/// Which characters may stand where in both lines: `9` for a digit, `#` for the first digit of a satellite's number or a letter without I and O, `A` for a letter, all but this also blank as `a` is, then `+` for a sign
+/// or a blank, `-` for a sign and `0` for a sign, a blank or a zero.
+const FORMS: [&[&str]; 2] = [&["1 #9999A 99999aaa 99999.99999999 0.99999999 +99999-9 +99999-9 9 99999", "1 #9999A 99999aaa 99999.99999999  +.9999999 +99999-9 +99999-9 9 99999"],
+    &["2 #9999 999.9999 999.9999 9999999 999.9999 999.9999 99.99999999999999"]];
+
+fn fits(form: &str, line: &str) -> bool {
+    form.len() == line.len() && form.bytes().zip(line.bytes()).all(|(f, c)| match f {
+        b'9' => c == b' ' || c.is_ascii_digit(),
+        b'#' => c == b' ' || c.is_ascii_digit() || c.is_ascii_uppercase() && c != b'I' && c != b'O',
+        b'A' => c.is_ascii_uppercase(),
+        b'a' => c == b' ' || c.is_ascii_uppercase(),
+        b'+' => matches!(c, b' ' | b'+' | b'-'),
+        b'-' => matches!(c, b'+' | b'-'),
+        b'0' => matches!(c, b' ' | b'0' | b'+' | b'-'),
+        _ => c == f,
+    })
+}
+
 impl Tle {
+    /// Whether both lines have the form of two-line elements (`TLE.isFormatOK`). An error if they have, but a sum of digits at the end is wrong.
+    pub fn is_format_ok(line1: &str, line2: &str) -> Result<bool, String> {
+        let lines = [line1, line2];
+        if !lines.iter().zip(FORMS).all(|(line, forms)| forms.iter().any(|form| fits(form, line))) { return Ok(false); }
+        for (line, i) in lines.into_iter().zip(1..) { Line(line, i).check()?; }
+        Ok(true)
+    }
+
+    /// The revolutions per day in the second line.
+    pub(super) fn turns(line2: &str) -> Result<f64, String> { Line(line2, 2).float(52, 11) }
+
     pub fn parse(line1: &str, line2: &str, utc: &Utc) -> Result<Self, String> {
         let (l1, l2) = (Line(line1, 1), Line(line2, 2));
         l1.check()?;
@@ -86,7 +115,7 @@ impl Tle {
             satellite,
             epoch: Scale::Utc(utc).to_epoch(&epoch_utc),
             epoch_utc,
-            mean_motion: l2.float(52, 11)? * PI / 43200.0,
+            mean_motion: Self::turns(line2)? * PI / 43200.0,
             mean_motion_dot: l1.float(33, 10)? * PI / 1.86624e9,
             mean_motion_ddot: l1.implied(44)? * PI / 5.3747712e13,
             e: format!(".{}", line2[26..33].replace(' ', "0")).parse().map_err(|_| l2.err(26))?,

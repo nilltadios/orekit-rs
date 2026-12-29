@@ -144,7 +144,9 @@ impl<'t, 'l, T: Scalar, F: Formula<T>> Analytical<'t, 'l, T, F> {
         let forward = !target.is_before(&start);
         let Along { mut steps, events } = along;
         let mut from = Rc::new(self.state(&start)?);
-        let mut watch = events.map(|events| Watch::new(events, forward));
+        let law = self.common.law.clone();
+        let own = law.switches();
+        let mut watch = (events.is_some() || !own.is_empty()).then(|| Watch::with((!own.is_empty()).then_some((&*law, own.as_slice())), events, forward));
         if let Some(watch) = &mut watch { watch.begin(&from, target)?; }
         if let Some(steps) = &mut steps { steps.begin(&from, target)?; }
         let mut states: Vec<_> = watch.iter().flat_map(Watch::events).map(|(event, threshold)| EventState::with(event, threshold, forward, from.at())).collect();
@@ -256,6 +258,7 @@ impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
         Some(self.with(at.1.0.as_deref(), |watch, state, tree| watch.interval(tree, event, state, forward)).unwrap_or(f64::INFINITY))
     }
     fn is_lost(&self) -> bool { self.failed.is_some() }
+    fn looks_back(&self) -> bool { true }
     /// The state has another date than the event that Orekit was looking for, which it finds out only after the handler of steps.
     fn give_up(&mut self, (_, here): &At<FieldEpoch<T>, Here<T>>) { if let (None, Some(state)) = (&self.failed, &here.0) { self.failed = self.show(state).err(); } }
     /// The handler of steps sees the way up to an event before that is told.
@@ -265,7 +268,7 @@ impl<T: Scalar, F: Formula<T>> Track for Course<'_, '_, '_, '_, '_, T, F> {
         self.failed = self.show(&state).err();
         if self.failed.is_some() { return Action::Stop; }
         self.from = state.clone();
-        match self.with(Some(&state), |watch, state, _| watch.occurred(event, state, increasing)) { Some((action, new)) => { self.new = new.map(Rc::new); action } None => Action::Stop }
+        match self.with(Some(&state), |watch, state, tree| watch.occurred(tree, event, state, increasing)) { Some((action, new)) => { self.new = new.map(Rc::new); action } None => Action::Stop }
     }
 }
 

@@ -11,14 +11,14 @@ pub(crate) mod osculating;
 mod push;
 mod quadrature;
 mod roots;
-mod surface;
+pub(crate) mod surface;
 pub(crate) mod term;
 pub(crate) mod tesseral;
 pub(crate) mod third_body;
 pub(crate) mod zonal;
 pub use field::Harmonics;
 pub use named::{Central, Named};
-pub use osculating::{mean_elements, osculating_elements, ShortPeriods};
+pub use osculating::{mean_elements, osculating_elements, short_period_coefficients, ShortPeriods};
 pub(crate) use push::position_velocity;
 pub(crate) use follow::{times, Passing};
 pub(crate) use observed::{averaged, made, travel, Way};
@@ -72,6 +72,22 @@ pub struct Forces<'a> {
     pub central: Central<'a>,
     /// The inertial frame of a tree in which the orbit is given, and the one that is fixed to its central body. Derivatives are known in GCRF only.
     pub seen: Option<propagation::Seen<'a>>,
+    pub grid: Grid,
+}
+
+/// At how many dates of each step, at equal distances and at least two, the short-period terms are computed. Between these they come from the three nearest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grid {
+    /// So many (`setInterpolationGridToFixedNumberOfPoints`). Usual are 3.
+    Points(usize),
+    /// As many as there are such spans (s) in the step (`setInterpolationGridToMaxTimeGap`). As in Orekit the dates are farther from each other than that, because they include both ends.
+    Gap(f64),
+}
+
+impl Default for Grid { fn default() -> Self { Self::Points(3) } }
+
+impl Grid {
+    pub(crate) fn points(self, start: f64, end: f64) -> usize { match self { Self::Points(n) => n, Self::Gap(gap) => (((end - start).abs() / gap).ceil() as usize).max(2) } }
 }
 
 /// How the axes that are fixed to the central body turn. Without `earth` they are those of the orbit.
@@ -335,31 +351,32 @@ impl<const N: usize> Problem<N> for Motion<'_, '_> {
     fn doubts(&mut self, y: &[f64; N]) -> bool { y[1] * y[1] + y[2] * y[2] >= 0.9 }
     fn stepped(&mut self, step: &mut Step<N>) {
         if self.short.is_none() { return; }
-        let points = three_points(step, self);
+        let points = points_of(step, self.averaged.forces.grid, self);
         // without them the next slope is no number either
-        self.renew(points);
+        self.renew(&points);
     }
 }
 
-/// Times and states at the start, in the middle and at the end of a step.
-fn three_points<const N: usize>(step: &mut Step<N>, problem: &mut impl Problem<N>) -> [(f64, State); 3] {
-    let half = (step.t1 - step.t0) / 2.0;
-    [0.0, 1.0, 2.0].map(|i| {
-        let t = half * i + step.t0;
+/// Times and states at the start, in between and at the end of a step.
+fn points_of<const N: usize>(step: &mut Step<N>, grid: Grid, problem: &mut impl Problem<N>) -> Vec<(f64, State)> {
+    let count = grid.points(step.t0, step.t1);
+    let part = (step.t1 - step.t0) / (count as f64 - 1.0);
+    (0..count).map(|i| {
+        let t = part * i as f64 + step.t0;
         (t, first(&step.at(t, problem).1))
-    })
+    }).collect()
 }
 
 impl Motion<'_, '_> {
-    /// Makes the short-period terms of a step from its [`three_points`]. False if Orekit finds none, since there is no ellipse somewhere or Kepler's equation has no solution there (see [`Averaged::rates`]).
-    fn renew(&mut self, points: [(f64, State); 3]) -> bool {
+    /// Makes the short-period terms of a step from its [`points_of`]. False if Orekit finds none, since there is no ellipse somewhere or Kepler's equation has no solution there (see [`Averaged::rates`]).
+    fn renew(&mut self, points: &[(f64, State)]) -> bool {
         let Some(short) = &self.short else { return true };
         let Averaged { zonal, tesseral, bodies, surface, .. } = &self.averaged;
         let any = zonal.is_some() || tesseral.is_some() || !bodies.is_empty() || !surface.is_empty();
         if points.iter().any(|(_, y)| y[1] * y[1] + y[2] * y[2] >= 1.0 || any && !argument::solvable(y[1], y[2], y[5])) { return false; }
-        let points = points.map(|(t, y)| (self.start.shifted(t), Orbit::mean(&y), y[6]));
+        let points: Vec<_> = points.iter().map(|(t, y)| (self.start.shifted(*t), Orbit::mean(y), y[6])).collect();
         let terms = self.averaged.short_periods(&points);
-        short.borrow_mut().put([points[0].0, points[2].0], terms);
+        short.borrow_mut().put([points[0].0, points[points.len() - 1].0], terms);
         true
     }
 }
@@ -452,6 +469,7 @@ impl<'a, const N: usize> Mean<'a, N> {
     pub fn state(&self) -> &[f64; N] { &self.state }
 
     /// Goes to the end, or to where an event stops it; its state is of the given kind and comes with the mean one, as do those that `output` gets.
+    #[expect(clippy::too_many_arguments)]
     fn follow(&mut self, kind: Kind, end: Epoch, steps: &Steps<7>, wanted: &[Epoch], watched: Option<Watched<'_, 'a>>, equations: Option<&mut Equations<N>>,
         mut output: impl FnMut(usize, &State, &[f64; N])) -> Result<(Epoch, State, [f64; N]), Failure> {
         if watched.is_some() && self.motion.averaged.forces.seen.is_some() { return Err(Failure::Frame("detectors watch mean elements in GCRF only")); }
@@ -713,7 +731,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
         let scene = Scene { earth: &earth, grids: None, ellipsoid: crate::ellipsoid::Ellipsoid::WGS84, ephemeris: None, others: Fleet::NONE, attitude: crate::attitude::Attitude::Fixed(crate::math::Rotation::IDENTITY), magnetic: [None; 2] };
-        let forces = Forces { mu: 3.986e14, zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
+        let forces = Forces { mu: 3.986e14, zonal: None, tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None, grid: Default::default() };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0, 2.0]);
         let steps = Steps { min: 100.0, max: 100.0, absolute: [1.0; 7], relative: [0.0; 7] };
         let detectors = [3000.0, 5000.0].map(|t| Detector { measure: Measure::Date(start.shifted(t)), interval: Interval::Constant(1000.0), threshold: 1e-9, max_calls: 100, response: Response::Stop });
@@ -743,7 +761,7 @@ mod tests {
     fn derivatives_are_those_of_finite_differences() {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let (earth, field) = (Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) }, field());
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: Some(&field), earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: Some(&field), earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None, grid: Default::default() };
         // once a day around the Earth, in resonance
         let (date, state) = (Epoch::J2000, [4.2241e7, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (mut mean, mut short) = (Averaged::new(forces, date, &state, false).unwrap(), Averaged::new(forces, date, &state, true).unwrap());
@@ -768,7 +786,7 @@ mod tests {
     #[test]
     fn propagated_derivatives_are_those_of_finite_differences() {
         let field = field();
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: None, j2_squared: Some(&field), earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: None, j2_squared: Some(&field), earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None, grid: Default::default() };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (end, steps) = (start.shifted(1e5), Steps { min: 1e4, max: 1e4, absolute: [1.0; 7], relative: [0.0; 7] });
         let to_end = |forces, state: &State| propagate(forces, [Kind::Mean; 2], start, state, end, &steps, &[], |_, _| ()).unwrap();
@@ -794,7 +812,7 @@ mod tests {
     #[test]
     fn osculating_derivatives_are_those_of_finite_differences() {
         let field = field();
-        let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
+        let forces = Forces { mu: field.mu, zonal: Some(&field), tesseral: None, j2_squared: None, earth: None, bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None, grid: Default::default() };
         let (start, state) = (Epoch::J2000, [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0]);
         let (end, steps) = (start.shifted(1e5), Steps { min: 1e4, max: 1e4, absolute: [1.0; 7], relative: [0.0; 7] });
         let kinds = [Kind::Mean, Kind::Osculating];
@@ -822,7 +840,7 @@ mod tests {
         let utc = Utc::parse_tai_utc_dat(" 2017 JAN  1 =JD 2457754.5  TAI-UTC=  37.0       S + (MJD - 41317.) X 0.0      S").unwrap();
         let earth = Earth { utc, eop: Eop::uncorrected(Conventions::Iers2010) };
         let field = field();
-        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None };
+        let forces = Forces { mu: 3.986e14, zonal: Some(&field), tesseral: Some((&field, 7.292e-5)), j2_squared: None, earth: Some(&earth), bodies: None, sunlight: None, drag: None, central: Default::default(), seen: None, grid: Default::default() };
         let osculating = [7.8e6, 0.01, -0.02, 0.3, 0.4, 5.0, 500.0];
         let mean = mean_elements(forces, Epoch::J2000, &osculating).unwrap();
         assert!((1e3..2e4).contains(&(mean[0] - osculating[0]).abs()));

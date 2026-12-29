@@ -45,7 +45,7 @@ import org.orekit.utils.drivers.ParameterDriver;
 /**
  * Compares the builders of propagators with Orekit, bit for bit: names, order, values, references, scales, limits and selection of all parameters, before and after they are changed, copies, new orbits and dates, laws, masses and
  * impulses, and the propagators that come out with any numbers, which then do what {@link PropagatorParity} and its companions ask of propagators. Arguments: the number of cases of each kind, a number for other random cases, the
- * beginnings of the kinds or "all", and what the propagators do: CALLS, STEPS, EVENTS or DATA. -Dcase=7 runs only that case.
+ * beginnings of the kinds or "all", and what the propagators do: CALLS, STEPS, EVENTS, DATA or MATRICES. -Dcase=7 runs only that case.
  *
  * Not compared, since Orekit's objects share what those of the port do not: a propagator after later changes of its builder, a numerical, averaged or navigation builder after changes of its copy, and what averaged forces of bodies and of
  * sunlight or drag do after another propagator of the same builder went somewhere (F430). A case ends where Orekit goes on with a position or velocity that is not a number, or with an orbit of no size, after which burns got both
@@ -214,7 +214,7 @@ public final class PropagatorBuilderParity {
                 case 8, 9 -> { order("copy", 4, new long[0], () -> { var old = b; b = (AbstractPropagatorBuilder<?, ?, ?>) b.clone(); earlier.add(old); s.log.mark(1); }); copies++; }
                 case 10 -> { if (copies > 0 && apart) { copies--; order("back to the one before the copy", 5, new long[0], () -> { if (!earlier.isEmpty()) b = earlier.removeLast(); }); } else order("the same again", 13, new long[0], () -> { }); }
                 case 11 -> go();
-                case 12 -> { if (bare) return; var law = law(); order("law " + law.name(), 7, law.rust().code(), () -> b.setAttitudeProvider(limited(law.java()))); return; }
+                case 12 -> { if (bare || s.derives && kind == Kind.NUMERICAL) return; var law = law(); order("law " + law.name(), 7, law.rust().code(), () -> b.setAttitudeProvider(limited(law.java()))); return; }
                 case 13 -> { double mass = r.nextDouble(1, 5000); order("mass " + mass, 8, RustEvents.code(mass), () -> b.setMass(mass)); }
                 case 14 -> { if (r.nextInt(3) > 0) return; order("nothing selected", 9, new long[0], () -> b.deselectDynamicParameters()); }
                 case 15 -> { AbsoluteDate date = at.shiftedBy(r.nextDouble(-1e4, 1e4)); order("date " + date, 10, RustEvents.code(date), () -> b.getOrbitalStateFactory().setDate(date)); }
@@ -390,6 +390,8 @@ public final class PropagatorBuilderParity {
                 s.header = RustEvents.code(2, w.averaged().settings(name).elements(given, wanted).write(arena).address(), RustMeanElements.writeJobs(arena, List.of(job)).address());
                 Work work = new Work(s, kind, at);
                 var steps = steps(r, kind);
+                if (s.derives) for (var f : w.averaged().models(name, job)) for (var d : f.getParametersDrivers()) if (RustMeanElements.parameter(d.getName()) != null)
+                    s.parameters.put(d.getName(), new PropagatorMatricesParity.Known(0, RustMeanElements.parameter(d.getName())));
                 Made m = PropagatorParity.made(r, o, OrbitParamsType.EQUINOCTIAL, r.nextInt(3) == 0);
                 first(work, "mean elements from " + given + " to " + wanted + " with " + name + " by " + steps + " of " + m.orbit(), RustEvents.code(factory(m, angle, 0, at, position), steps.code()), () -> {
                     var b = new DSSTPropagatorBuilder(new EquinoctialOrbitFactory((EquinoctialOrbit) OrbitParamsType.EQUINOCTIAL.convertType(m.orbit()), position, angle), patient(steps.builder(), PATIENCE), wanted, given);
@@ -446,8 +448,12 @@ public final class PropagatorBuilderParity {
         for (var b : List.of(RustEphemeris.Body.SUN, RustEphemeris.Body.MOON, RustEphemeris.Body.JUPITER)) if (r.nextInt(4) == 0) bodies.add(b);
         double area = light ? r.nextDouble(1, 30) : 0, wide = drag ? r.nextDouble(1, 30) : 0;
         var job = new RustPropagation.Job(at, o.getPVCoordinates(), 500, new double[2][7], at, area, 1.3, wide, 2.2);
+        // for matrices the forces must know the law too, and each parameter has one column
+        GuidanceParity.Both simple = s.derives ? PropagatorMatricesParity.law(r) : null;
+        var names = new ForcePartialsParity.Names();
         for (String k : IntStream.range(0, r.nextInt(3)).mapToObj(k -> ForceParity.KINDS.get(r.nextInt(ForceParity.KINDS.size()))).filter(k -> !k.endsWith("one after the other") && !k.equals("drag that changes")).toList()) {
             var f = PropagatorParity.force(k, r, new ForceParity.Around(o, at, length));
+            if (s.derives) names.add(more.size(), f.java());
             rust.add(f.rust());
             more.add(f.java());
             count("force " + k);
@@ -460,17 +466,21 @@ public final class PropagatorBuilderParity {
             var push = ForceParity.thrust(r);
             rust.add(RustForces.Force.engine(seconds >= 0 ? RustForces.Trigger.dates(date, other) : RustForces.Trigger.dates(other, date), push.rust(), null));
             more.add(new org.orekit.forces.maneuvers.Maneuver(null, new org.orekit.forces.maneuvers.trigger.DateBasedManeuverTriggers(prefix(push.java().getParametersDrivers()), date, seconds), push.java()));
+            if (s.derives) names.add(more.size() - 1, more.getLast());
             count("force engine between dates");
         }
         // a thrust in any direction is given to the port as if it had begun so
         for (var f : more) for (var d : f.getParametersDrivers()) if (d.getName().endsWith("thrust alpha") || d.getName().endsWith("thrust declination") || d.getName().endsWith("thrust magnitude")) d.setReferenceValue(d.getValue());
-        List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), at, length, null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
-        for (var m : maneuvers) if (m.burn() != null) burns.add(m.burn());
+        List<ManeuverParity.Both> maneuvers = r.nextInt(3) == 0 ? ManeuverParity.draw(r, r.nextInt(100), at, length, s.derives ? simple.java() : null, ForceParity.earth, o.getKeplerianPeriod(), 200) : List.of();
+        for (var m : maneuvers) if (m.burn() != null) {
+            if (s.derives) for (var d : ((org.orekit.forces.maneuvers.Maneuver) m.burn()).getPropulsionModel().getParametersDrivers()) names.add(d, d.getName().endsWith("thrust") ? RustPartials.Parameter.thrust(burns.size()) : RustPartials.Parameter.flow(burns.size()));
+            burns.add(m.burn());
+        }
         var settings = new RustPropagation.Settings(field ? w.gravity() : null, w.planets(), bodies, relativity, ForceParity.rustWeather, 4, mu, ForceParity.RADIUS, ForceParity.FLATTENING, 0.001, 1000, false, 1, tide == null ? null : tide.rust)
-            .with(List.of(RustForces.More.of(rust)));
+            .with(List.of(s.derives ? RustForces.More.of(RustManeuvers.Law.of(simple.java()), rust) : RustForces.More.of(rust)));
         MemorySegment there = arena.allocate(RustPropagation.JOB, 8);
         RustPropagation.write(arena, job, there);
-        s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), there.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(ManeuverParity.Both::rust).toList())).address());
+        s.header = RustEvents.code(1, RustPropagation.write(arena, settings).address(), there.address(), maneuvers.size(), RustManeuvers.write(arena, List.of(maneuvers.stream().map(m -> s.derives && PropagatorParity.own(m) ? m.rust().inOwnAttitude() : m.rust()).toList())).address());
         if (field) usual.add(new HolmesFeatherstoneAttractionModel(itrf, w.field()));
         for (var b : bodies) { usual.add(new ThirdBodyAttraction(CelestialBodyFactory.getBody(b.name().charAt(0) + b.name().substring(1).toLowerCase()))); }
         if (relativity) usual.add(new Relativity(mu));
@@ -479,6 +489,14 @@ public final class PropagatorBuilderParity {
         if (drag) usual.add(new DragForce(new NRLMSISE00(ForceParity.weather, sun, ForceParity.earth), new IsotropicDragBuilder(wide).addDragCoeff(2.2).build()));
         if (tide != null) { usual.add(new HolmesFeatherstoneAttractionModel(itrf, tide.solid)); if (tide.ocean != null) usual.add(new HolmesFeatherstoneAttractionModel(itrf, tide.ocean)); }
         for (var f : usual) count("force " + f.getClass().getSimpleName());
+        if (s.derives) {
+            names.add(new NewtonianAttraction(mu).getParametersDrivers().getFirst(), RustPartials.Parameter.CENTRAL_ATTRACTION);
+            for (var f : usual) for (var d : f.getParametersDrivers()) {
+                var id = ForcePartialsParity.Names.shared(d.getName());
+                names.add(d, id != null ? id : RustPartials.Parameter.attraction(RustEphemeris.Body.JUPITER));
+            }
+            PropagatorMatricesParity.name(s, names, 0);
+        }
         Made m = PropagatorParity.made(r, o, PropagatorParity.type(r, o), r.nextInt(3) == 0);
         Work work = new Work(s, Kind.NUMERICAL, at);
         String what = Stream.of(usual, more, burns).flatMap(List::stream).map(f -> f.getClass().getSimpleName() + " " + prefix(f)).toList() + " and " + maneuvers.size() + " manoeuvres by " + steps + " of " + m.orbit() + " " + angle;
@@ -489,6 +507,7 @@ public final class PropagatorBuilderParity {
             for (var one : maneuvers) if (one.impulse() instanceof ImpulseManeuver impulse) b.addImpulseManeuver(impulse);
             return b;
         });
+        if (s.derives) work.order("law " + simple.name(), 7, simple.rust().code(), () -> work.b.setAttitudeProvider(work.limited(simple.java())));
         return work;
     }
 

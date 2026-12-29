@@ -203,7 +203,7 @@ impl Motion<'_, '_> {
     }
 
     /// The same for detector `k` of the engine with number `i`, if its value with derivatives is `g`. Orekit has some detectors only for plain numbers. Then it divides by a rate of zero, and all
-    /// derivatives are no numbers from there on: these are refused.
+    /// derivatives are no numbers from there on: these are refused, except where matrices go along as numbers beside the motion, which goes on ([`Motion::blind`]).
     fn switched(&mut self, i: usize, k: usize, date: Epoch, y: &State, g: f64) -> Option<Crossing> {
         let (forward, slope) = (self.forward, self.slope);
         let ((at, a), orbit) = (self.cartesian(y)?, if self.free.is_some() { None } else { Some(self.orbit(y, Some(&slope))) });
@@ -217,7 +217,7 @@ impl Motion<'_, '_> {
         if !((w.varying(k, date, &at, a, &known).v - g).abs() < SAME) { return None; }
         let (threshold, [x, y, z, u, v, w, time]) = (w.threshold(k), w.varying(k, date, &at, a, &varying).d);
         let (gradient, rate) = ([x, y, z, u, v, w], if forward { time } else { -time });
-        if gradient.iter().any(|d| !(d * (1.0 / rate)).is_finite()) { (self.underivable, self.left_range) = (true, true); }
+        if !self.blind && gradient.iter().any(|d| !(d * (1.0 / rate)).is_finite()) { (self.underivable, self.left_range) = (true, true); }
         Some(Crossing { threshold, gradient, rate })
     }
 

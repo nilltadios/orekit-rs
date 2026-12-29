@@ -95,7 +95,7 @@ public final class PropagatorEventParity {
             }
             // laws that look at the Earth need a frame of its own, and Orekit's need one that is inertial
             if (s.kind == Kind.FREE && s.f != 0 && s.f != 2) ties.replaceAll(t -> t.how() != 3 || t.law() == null || inertial == s.frame && t.law().rust().id() != 1 && t.law().rust().id() != 2 ? t : new Tied(t.kind(), t.asked(), RustFlights.Effect.impulse(t.add()[1], t.isp(), t.cost(), null), 3, t.add(), t.mass(), t.isp(), t.cost(), null, ImpulseProvider.of(t.add()[1])));
-            List<Boolean> own = ties.stream().map(t -> t.how() == 2 && r.nextBoolean()).toList();
+            List<Boolean> own = ties.stream().map(t -> t.how() == 2 && r.nextBoolean() || t.how() == 0 && r.nextInt(3) == 0).toList();
             boolean keep = s.kind.integrates() && r.nextInt(3) == 0, steps = r.nextBoolean();
             kept = keep ? to : null;
             begun = from;
@@ -223,7 +223,7 @@ public final class PropagatorEventParity {
         private EventDetector java(Tied t, int k, boolean own, int[] count) {
             Response response = t.asked().response();
             PropagatorParity.Log log = s.log;
-            boolean[] told = new boolean[2];
+            boolean[] told = new boolean[3];
             EventHandler handler = new EventHandler() {
                 private boolean forward;
                 // filters and impulses pass these on more than once
@@ -236,6 +236,8 @@ public final class PropagatorEventParity {
                     if (++count[0] > EVENTS) throw new ManeuverParity.Endless();
                     boolean stop = response == Response.STOP || response == (increasing ? Response.STOP_ON_INCREASING : Response.STOP_ON_DECREASING);
                     if (!stop) return Action.CONTINUE;
+                    // the first time it only makes all detectors look again
+                    if (own && t.how() == 0) { boolean first = !told[2]; told[2] = true; return first ? Action.RESET_EVENTS : Action.CONTINUE; }
                     if (t.how() > 0 && ++count[1] > MOST) throw new ManeuverParity.Endless();
                     return switch (t.how()) { case 1 -> Action.RESET_DERIVATIVES; case 2 -> Action.RESET_STATE; default -> Action.STOP; };
                 }

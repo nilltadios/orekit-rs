@@ -1,6 +1,8 @@
 //! Orbital elements and two-body motion.
 pub(crate) mod argument;
 pub(crate) mod cartesian;
+mod any;
+mod blend;
 mod circular;
 mod equinoctial;
 pub mod field;
@@ -8,6 +10,7 @@ mod keplerian_partials;
 pub mod walker;
 mod orbit;
 pub(crate) mod smooth;
+pub use blend::{blend, field_blend};
 pub use circular::Circular;
 pub use equinoctial::Equinoctial;
 pub use orbit::Orbit;

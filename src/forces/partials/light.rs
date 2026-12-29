@@ -31,7 +31,7 @@ impl Light<'_> {
                 if x.at.seen.is_some() && lit.v.is_nan() { return Triple([lit; 3]); }
                 from_sun.scale(lit * self.reference / r2 / r2.sqrt())
             }
-            Shadow::Cone { radius, sun: size } => self.dimmed(from_sun, r2, cone(x.p, sun, *radius, *size)),
+            Shadow::Cone { radius, sun: size } => self.dimmed(from_sun, r2, cone(x.p, sun.into(), *radius, *size)),
             Shadow::Cylinder { radius } => self.dimmed(from_sun, r2, if in_cylinder(x.at.p, sun, *radius) { Gradient::ZERO } else { Gradient::ONE }),
         };
         self.craft.varied(x, flux)

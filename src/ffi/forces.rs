@@ -9,7 +9,7 @@ use crate::atmosphere::{dtm2000, jacchia_bowman, msis::Seasons, Activities, Atmo
 use crate::bodies::{Body, Ephemeris};
 use crate::ellipsoid::Ellipsoid;
 use crate::events::{Fleet, Scene};
-use crate::forces::{drag::DRAG_COEFFICIENT, gravity, Changed, Craft, Direction, Empirical, Engine, Exposed, Facing, Force, Ground, Hiding, Hulls, Light, More, Panel, Panels, Place, Rediffused, Satellite,
+use crate::forces::{drag::DRAG_COEFFICIENT, gravity, Changed, Craft, Direction, Empirical, Engine, Exposed, Facing, Force, Ground, Hiding, Hulls, J2, Light, More, Panel, Panels, Place, Rediffused, Satellite,
     Segment, Shadow, Size, SmallImpulse, Solar, Spans, Surface, Thrust, Trigger};
 use crate::math::{Rotation, Vector3};
 use crate::parameters::{Driver, Models, SequenceBuilder};
@@ -195,7 +195,10 @@ impl<'a> Forces<'a> {
         Some(match self.code.int()? {
             0 => Force::LenseThirring { gm: self.code.double()? },
             1 => Force::DeSitter { gm: self.code.double()?, ephemeris: ephemeris? },
-            2 => Force::OnlyJ2 { gm: self.code.double()?, radius: self.code.double()?, j2: self.code.double()? },
+            2 => {
+                let [gm, radius, j2, rate] = [self.code.double()?, self.code.double()?, self.code.double()?, self.code.double()?];
+                Force::OnlyJ2 { gm, radius, j2: if rate == 0.0 { j2.into() } else { let start = self.code.date()?; J2::ByDate(Arc::new(move |date| j2 + rate * date.since(start))) } }
+            }
             3 => Force::Falling(ephemeris?),
             4 => Force::Light(Light { reference: self.code.double()?, max_check: self.code.double()?, threshold: self.code.double()?,
                 shadow: self.shadow()?, craft: self.craft()?, ephemeris: ephemeris? }),

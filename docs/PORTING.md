@@ -60,7 +60,7 @@ opposite one, all differ in the last digits, so each force must ask for its own.
 | `attitude::Law` (`Guidance`) | satellite, Earth and bodies in GCRF | each law in its `laws` by the full change, then `withReferenceFrame(state)`; `YawCompensation` and `YawSteering` work in `state` itself | refused in a tree |
 | `Force::LenseThirring` | the pole turned by the inverse rotation | static `body → state`, applied to the pole as a vector | `forces` |
 | `Force::DeSitter` | the velocity along GCRF | `earth.getPVCoordinates(date, sun.getInertiallyOrientedFrame())`; the velocity of the satellite is taken as it is in `state` | `forces` |
-| `Force::OnlyJ2` | one rotation both ways | `J2OnlyPerturbation`: static `state → body`, back by its `getStaticInverse()`: the opposite direction of the gravity field | `forces` |
+| `Force::OnlyJ2`, constant or by the date (`J2`) | one rotation both ways | `J2OnlyPerturbation`: static `state → body`, back by its `getStaticInverse()`: the opposite direction of the gravity field | `forces` |
 | `Force::Light`, limbs | shapes around the Earth, bodies and the Moon seen from GCRF | static `state → frame of the shape`; a sphere that is added hangs below the first pseudo-inertial frame at or above the frame of the first shape | `forces`, `bodies-forces` |
 | `Force::Light`, cone and cylinder | Sun in GCRF | `getPosition(date, state)`, the shadow of a sphere around the origin of `state` | `forces`, `bodies-forces` |
 | `Force::Rediffused` | Sun and latitude in GCRF | `KnockeRediffusedForceModel`: the Sun in `state`; the latitude of a cell is counted from the z axis of `state` | `forces` |
@@ -127,6 +127,11 @@ Decisions that follow from it:
 - Bodies are in `src/bodies/field.rs`: `Ephemeris::field_state_in`, `field_position_in` and `field_velocity_in` are the three `getPVCoordinates`, `getPosition` and `getVelocity` of a `CelestialBody`, whose last bits differ from each other. Where the
   ephemeris ends or no axes can be found, a tree answers `FrameError::Undefined`. Poles and meridians (`src/bodies/poles.rs`) take a time that may have derivatives.
 - Frames with a memory of the changes to a peer have one of their own for each `FieldTree`. Its changes are made of full steps, even for dates without derivatives, so their last bits differ from those without a peer.
+- An `Orbit` without derivatives has the same `get` and `rate` (`src/orbits/any.rs`), which round as Orekit's own classes for plain numbers do. `with_rates_as` takes elements with one kind of angle for an orbit that keeps another.
+- What moves is a `Whereabouts<T>` (`src/propagation/field/laws.rs`): `FieldPath`, `Celestial`, `AtOrigin`, `AtRest`. Its `velocity_at` is a function of its own, since Orekit turns a velocity alone by a shorter way with other last digits. `velocity_by_date` and `place_by_date` are what
+  `ExtendedPositionProvider` does for all that only knows positions. For plain numbers they are used with `f64`.
+- `FieldTle<T>` (`src/tle/field.rs`) has only the elements. The satellite's names and numbers have no derivatives, so `lines` and `plain` take them from a `Tle`. Its mean motion comes from the text, since Orekit multiplies in another order than for a `TLE`. `LeastSquaresTleGenerationAlgorithm` is
+  `mean_elements` with `Theory::Sgp4`.
 - A `FieldOrbit` does not know its frame, and a `FieldAbsolute<T>` knows it as a `Frame` of a `Tree` (or as anything else, `FieldAbsolute<T, F>`). What changes the frame of either is a method of `FieldTree` (`src/frames/tree/field_states.rs`). Positions,
   velocities and whole places go through transforms of different detail there, as in Orekit, and so end on other digits: do not take one from the other. `Orbit.getVelocity(date, frame)` is left out, because Orekit changes the frame at the date of the orbit (F293).
 - What a frame hangs on is a `Route` (`src/frames/tree/field.rs`): the origin of a frame or an orbit without derivatives (`FieldOrbit::fixed`, kept for each `FieldTree`). Local orbital axes are in `src/lof/field.rs`; an acceleration that is zero counts as unknown only if its derivatives are
@@ -134,7 +139,7 @@ Decisions that follow from it:
 - Points above the ground are `FieldGeodetic<T>` (`src/ellipsoid/field.rs`), and the functions of `Ellipsoid` and `Triaxial` for them begin with `field_`. They work in the frame of the ellipsoid, or take the change to it. Give that change for a frame that is the
   one of the ellipsoid only where Orekit applies it: at dates without derivatives, and never for `transform(point, frame, date)`. `Ellipsoid::field_station` takes a point with derivatives, `FieldTree::tracking` and `range_rate` a station of the tree.
 - `equals` and `isZero` of Orekit's numbers see the sign of a zero only for `Binary64`, and for what has a `Binary64` inside (F361). `is_zero` does not; `are_zero` in `src/lof/field.rs` does.
-- `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. Its limits for old values, `resetDate` and links from one value to the next are left out: nothing in Orekit with derivatives uses them. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
+- `FieldSpans<V, T>` (`src/time/spans.rs`) is `FieldTimeSpanMap`. `Timeline<T>` (`src/time/timeline.rs`) is `TimeSpanMap`. Both can give up values when there are too many (`limit`, `configureExpunge`) and move a change (`move_change`, `resetDate`). Links from one value to the next are left out, since a list of values and dates says the same. Orekit's caches of samples and `FieldSortedListTrimmer` are pure Java
   machinery; `Interpolation::neighbors` takes the same samples from any slice in the order of dates.
 - States of satellites are `FieldState<T>` (`src/propagation/field/state.rs`): a `FieldPath` (an orbit with its frame, or a free place), a `FieldAttitude`, mass, and `Named` data and rates. `FieldState::new`, `with_attitude` and `checked` refuse an attitude of another date or
   frame; one that is put together from its fields is not checked, which some code of Orekit relies on (F412). `PlainState` is what `SpacecraftState` holds. The number `x + rate * dt` differs in the sign of zeros between a `dt` of `f64` and one of `T`, so `shifted` and `shifted_by` are two functions.
@@ -145,12 +150,21 @@ Decisions that follow from it:
   latitude and elevation need the derivative by time besides the others: they are found with `Derivative1` of the same numbers in a second tree (`Rates`), at a date that has lost its derivatives by parameters, as in Orekit (F294).
 - `Numerical` (`src/propagation/field/numerical.rs`) integrates with `ode.rs`, which does what Hipparchus' `EmbeddedRungeKuttaFieldIntegrator` and `FixedStepRungeKuttaFieldIntegrator` do. The weights of a method are computed in the
   numbers that are integrated, since `UnivariateDerivative1` divides by multiplying with the inverse; `dp853.rs` therefore has fractions, written by `tools/gen_dp853.py`. A force is a `Force`, further numbers are `Equations`,
-  a manoeuvre is an `Engine` or an `Impulse`. As in Orekit slopes see attitudes without a rate unless a force needs it, detectors see states without data (F419), and a failure leaves attitudes without a rate (F424).
+  a manoeuvre is an `Engine` or an `Impulse`. The force models of Orekit are in `src/propagation/field/forces`. They take the shapes, atmospheres, tides and coefficients of those without derivatives, but the frames of a tree, since a state can be in any of them.
+  Where the first variables of a `Gradient` are the state itself, as at the start of a propagation, Orekit takes other ways: gravity by the matrix of second derivatives of the field, and air density by differences over a metre, or without the derivatives by speed and
+  date (`Air::differences`). `are_variables` asks for that. The cone of shadow remembers where the Sun was at the last date without derivatives. Another atmosphere for derivatives alone (`atmosphereForDerivatives`) is left out. As in Orekit slopes see attitudes without a rate unless a force needs it, detectors see states without data (F419), and a failure leaves attitudes without a rate (F424).
 - An analytical model with derivatives is a `Formula` (`src/propagation/field/formula.rs`), whose `Analytical` makes the steps. Rates of a model come from `Derivative1` or `Derivative2` of `T::Part`, since Orekit's `FieldUnivariateDerivative2` of a number has the
   derivatives of that number inside. `FieldGradient<T, N>` (`src/math/field_gradient.rs`) is Hipparchus' class of that name and not a `Gradient` of another number: its products are not compensated, and second derivatives inside count the order of factors.
   Searches for mean elements end by values alone, so derivatives can be one step behind, as in Orekit (`settle` in `zonal.rs`).
 - Mean elements with derivatives are integrated by `Numerical` too: `Numerical::averaged` (`src/propagation/field/dsst.rs`) gives it an `Averaging`, with the equations of `src/dsst`. These take any `Term`. For `f64` they round as `DSSTPropagator`, for `Plain` as
   `FieldDSSTPropagator` for `Binary64`. Directions are `Triple<T>` there. The terms of a force are remade whenever a mean orbit is looked for, but a propagation goes on with those it had (F342): `Acting::terms` are the former, `Averages::used` the latter.
+- The factors of short-period terms have names (`Angle::names`). `short_period_coefficients` gives those of plain elements at a date. `Numerical::select_coefficients` puts them into the osculating states of averaged motion with derivatives, also with `f64` as numbers; the propagator of the plain interface has no such data in
+  its states. `osculating_state` and `mean_state` are the static functions of `FieldDSSTPropagator`.
+- `Grid` says at how many dates of each step short-period terms are computed, for plain mean elements in `Forces`, with derivatives by `Numerical::set_grid`. Each term is interpolated between the three nearest of them (`nearest`).
+- The quadrature of drag and sunlight (`Reach` in `src/dsst/surface.rs`) asks a function for the acceleration at a place of the orbit. With plain numbers that is `Push`, with the forces of plain numerical propagation; with derivatives
+  `MeanForce::pushed` asks the `Air` and `Sunshine` of numerical propagation with derivatives. The number of its points is chosen by the first orbit that a force acts on, and is kept with the force (`MeanForce::Drag`, `MeanForce::Light`). Only events of drag make
+  the integration start anew (`Numerical::add_averaged`): Orekit's `DSSTSolarRadiationPressure` does not hand on the detectors of shadows. The places of the orbit come from the elements that Orekit converts, whose mean longitude is not
+  brought near zero as that of `Auxiliary` is.
 
 ## The Earth's surroundings with derivatives
 
@@ -203,11 +217,16 @@ satellite and whoever asks each have a frame of a `Tree`. Orekit's laws differ i
 | `SpinStabilized`, `AttitudeProviderModifier`, `AggregateBoundedAttitudeProvider` | the frame asked for | `Law::Spinning`, `Joined` | `Spinning`, `Frozen`, `Modified`, `Joined` |
 | `YawCompensation`, `YawSteering` | the frame asked for; the rotation alone an inertial one, without the turn (F320) | `Yaw`, `compensated`, `steered` | `Ground` |
 | `AlignedAndConstrained`, `GroundPointTarget` | an inertial one and that of the ground | `Law::Aligned` without points on the ground | `Aligned` |
-| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | `Switching`, told of events; `Guidance` finds them itself |
+| `AttitudesSequence`, `AttitudesSwitcher`, `TransitionProvider` | the frame asked for; a transition begins and ends in the frame of the state at the event | `Sequence`, `Guidance` | `Switching`, told of events; `Guidance` finds them itself, and with derivatives `Following` |
 | events, impulses, thrust, drag and light | the frame of the propagation | `Guidance` | `Law::Framed` in `Guidance` with `More::seen_in`; `events::fly_facing` |
 | `gnss.attitude` | an inertial one | `Steering` | `Navigation` |
 
-Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation. Left out are the `Field` versions of the laws.
+Orekit computes the rotation alone (`getAttitudeRotation`) in another way than the attitude with its rates: `rotation` and `motion` of a law are not the same bits, and for some laws not the same rotation.
+
+At dates with derivatives the laws are `Framed::field_attitude`, `field_rotation` and `Ground::field_target` (`src/attitude/framed/field.rs`), and `Seen` makes one of them a law for the propagators with derivatives. `Following` does so for laws that follow each other: its detectors come before those of the user, and it says itself what follows from an event (`FieldLaw::switches`, `switched`). After a propagation backward a transition lies elsewhere than without derivatives (F493). They are written from Orekit's `Field` methods, not
+from the plain laws, since these compute some things in another way: `GroundPointing` allows a larger tolerance, yaw compensation always goes by the frame of the body and back, and `LofOffsetPointing` gives its samples dates without derivatives (F489). `FieldSky` has
+what the laws need beside the tree: frames for the numbers with two more derivatives by the time, in which directions and the point below are followed, bodies, and motions without torque, whose integral is computed once for each type of number. What code of the user
+gives for plain dates (builders of attitudes, transitions, things that move) and navigation satellites have no derivatives here: a clear error says so.
 
 Navigation satellites remember their turns, and interpolated and shifting frames their samples, so an answer can depend on all questions before. Orekit's integrator asks for an attitude before the first slope, for each detector and step handler at the start,
 for the check interval of each detector, for the function and the response of an event, for the state that an impulse changes, for each detector after a restart, for each date that is wanted, and for the step handler and the result at the end. `Problem::begins`, `wanted`,
@@ -223,7 +242,7 @@ in a `TimeSpanMap`. All drivers have an unlimited validity but those of a sequen
 
 In the port, `src/parameters` has them as plain values, without observers:
 
-- `Driver` is `ParameterDriver`. `set`, `set_least` and `set_most` clamp and refuse as there; what has no rule there is a public field. `DateDriver` is a date and a `Driver`.
+- `Driver` is `ParameterDriver`. `set`, `set_least` and `set_most` clamp and refuse as there; what has no rule there is a public field. `DateDriver` is a date and a `Driver`. With `FieldEpoch` in place of `Epoch` a driver, a list or a sequence has values with derivatives, as `FieldParameterDriver` and its relatives, which nothing in Orekit itself takes: `Driver::made`, `Drivers::default` and `SequenceBuilder::made` start these. A value at a limit loses its derivatives there.
 - `Drivers` owns parameters that may share names, and gives them numbers. `List` is `ParameterDriversList`: adding to it joins parameters of one name, and whatever changes one of them through `Drivers` changes all, in the order in
   which Orekit's observers do it. `sort` compares names as Java does. A refused change changes nothing (F376 in `docs/UPSTREAM-FINDINGS.md`).
 - `SequenceBuilder` and `Sequence` are `ParameterDriversSequenceBuilder` and `ParameterDriversSequence`. They stand on `Timeline` (`src/time/timeline.rs`), which is `TimeSpanMap`.
@@ -374,7 +393,7 @@ which a reader of Orekit breaks off (`NumberFormatException` and others that are
 
 At such an event Orekit corrects the matrices as at the edge of a shadow (`SwitchEventHandler`; `Motion::crossed` and `corrected` in `src/propagation/partials/mod.rs`): the change of the acceleration and of the flow, and the derivatives of the detector's function by the state and by time.
 
-- `src/events/varied.rs` has these functions for `Gradient<7>`: position, velocity and time. `Measure::varies` says for which Orekit has one. All others are constants, as in Orekit, so that the rate is zero: then the propagation ends with `Failure::NoDerivatives`, where Orekit goes on with NaN (F450 in `UPSTREAM-FINDINGS.md`).
+- `src/events/varied.rs` has these functions for `Gradient<7>`: position, velocity and time. `Measure::varies` says for which Orekit has one. All others are constants, as in Orekit, so that the rate is zero: then Orekit goes on with NaN (F450 in `UPSTREAM-FINDINGS.md`). Behind the interface of all propagators the port does so too; the functions of `propagation::partials` end with `Failure::NoDerivatives`.
 - The detector is the first of all edges and triggers whose value with derivatives is within 1e-11 of the plain one (`SAME`). If there is none, nothing is corrected (F451), so the last digits of both ways matter: ITRF is one step below GCRF there (`OneStep`), while a `Tree` goes from frame to frame.
 - Filters around a detector have a second memory for these values (`Sieve`), which only sees the events.
 - Detectors of dates alone, among them the night at a place, are left out, as Orekit does not correct anything there; dates of burns are parameters of their own.
@@ -581,7 +600,8 @@ have, and those functions stay as they are for whoever needs no more than states
 - **One small trait** (`Propagator<'a>`), which can be used as an object: a list of different propagators is a `Vec<Box<dyn Propagator<'a> + 'a>>`, and a function for all takes `&mut dyn Propagator`. What must be written for a new
   propagator is `world`, `frame`, `law`, `set_law`, `initial`, `reset`, `start`, `provided`, `provide`, `withdraw`, `run` and `ephemeris`; the rest follows from these. `'a` is how long the world lives.
 - **What happens on the way is lent to each call** (`Along { steps, events, keep }`), not kept: handlers of steps are `&mut` for the time of one `run`, so the caller reads their results afterwards without shared ownership or locks. More
-  kinds of company become more fields of `Along`, which has a default, and change no signature. Orekit's `StepHandlerMultiplexer` is `Handlers`, a handler made of others that can come and go also while a propagation runs.
+  kinds of company become more fields of `Along`, which has a default, and change no signature. Orekit's `StepHandlerMultiplexer` is `Handlers`, a handler made of others that can come and go also while a propagation runs, with derivatives too.
+  A handler of events that changes the detectors asks for `Answer::LookAgain` (`RESET_EVENTS`): motions by formula then go through the whole way once more, as Orekit does, and can meet earlier events again (F494). Where that would never end there is an error after 100,000 times.
 - **Events** are lent in the same way (`Events { scene, detectors, handler }`): the detectors of `events`, what they look at, and one handler that hears which of them met what (`EventHandler`, or just a function of an
   `Event`). It answers with an `Answer`: go on, stop, go on from another state, or a change that is worked out for it (`Effect`: an impulse, a push, or a new start from the same state). A handler for all detectors needs no shared
   ownership, and can keep what it learns in its own fields. As in Orekit, a handler of steps sees the way up to an event before that is told, then detectors hear of the event in the order in which they were given, those of the forces last,
@@ -634,7 +654,7 @@ What Orekit has, what the port has without the interface, and what stands behind
 | `DSSTHarvester` | `dsst::propagate_with_partials` | the same derivatives, as above |
 | `AbstractAnalyticalMatricesHarvester` (Kepler, Brouwer-Lyddane, Eckstein-Hechler, TLE, GNSS) | `analytical::partials`, `analytical::flight::matrices`, `tle::partials`, `gnss::partials` | the same functions, as numbers that are computed |
 | matrices from `IntegratedEphemeris`, `Ephemeris`, `AggregateBoundedPropagator` | nothing | read from their states like other numbers; none of them computes any |
-| `Field...`, `PropagatorsParallelizer`, orbit determination | in part | left out |
+| `Field...`, orbit determination | in part | left out |
 
 Numbers beside the motion are one row that follows the seven of the motion in the same steps (`propagation/observed/load.rs`); the motion alone decides about these. The row has one of three sizes, so that the
 integrator stays a loop over a fixed number of values, and without such numbers it is the one of before. A matrix is such a row too. Its rates need the derivatives of the forces at the same point, which the motion
@@ -657,6 +677,7 @@ below the lowest altitude of a model, a satellite inside a body that hides the S
 is no number, after the first trial of a step size also at a date that is none, and then the law decides (`Common::fails_nowhere`). Orekit makes the state, and with it the attitude, before it asks any force, so a law that has no answer comes before a force that has none (`Motion::fault_at`), and it is asked with the elements as they are, also where some are no numbers (`Orbit::unseen`). An attitude that is no number is no failure by itself; the next state fails only where Kepler's equation is solved, by the elements or by the law. A table of attitudes gives no numbers for a date that is none.
 For Keplerian elements with a mean anomaly the equation is that of a hyperbola only with an eccentricity above one, so one that is no number fails nowhere. Axes along finite vectors whose products are infinite are refused like axes along vectors without a length (`span` in `attitude/moving.rs`). So are axes along a velocity of zero, which an orbit has whose size is infinite.
 With a mean angle that is no number, Orekit looks for the solution of Kepler's equation after the law has turned the satellite and before it asks any force, so that is a failure after the state. The search for events ends as soon as one function has failed, also if no sign has changed (`propagation/events.rs`).
+Where Orekit loses the matrices because the detector of an engine has no derivatives (F450), they are no numbers from there on and the orbit goes on (`Motion::blind`); integrators of fixed steps fail then, as in Orekit.
 What is beside the motion is still asked at the last state before one that must fail (`Motion::foreseen`), because an equation or a number that fails there fails first.
 A law that looks at the satellite then moves the orbit to that date first, which fails for all variables but Keplerian elements (`Orbit::moves_to`).
 With mean elements a new state keeps the short-period terms of all steps before it, and Orekit chooses among them by the date. A new state can lie before the start, so all are kept as soon as anything can change the orbit (`Terms::keep`).
@@ -665,7 +686,9 @@ or right in the centre without an attitude, and laws that fail on a way shorter 
 Beyond a last step without length, a kept way has only the state at its end, and Orekit goes on for ever unless a detector stops it before; the port does the same and refuses the end. Reading matrices of mean elements before the first
 propagation (`Harvester::renew`) decides how many terms count for other bodies, as a propagation does.
 
-Not there yet either: several satellites side by side (`PropagatorsParallelizer`). That needs `restrictStep` for steps that are integrated, where Orekit turns states into elements and back, which alters bits.
+Several satellites side by side (`PropagatorsParallelizer`) are `propagate_together` in `src/propagator/together.rs`: each propagates in its own thread, which waits in the handler of its step and answers questions about it. Orekit's do not
+wait, so that its results change from run to run (F485). `TogetherParity` therefore holds Orekit's threads back in the same way. Where Orekit shortens a step it turns the states at its ends into integrated numbers and back, which alters bits: `Propagator::numbering` and
+`Step::of_numbers` do the same. A satellite that an event of another one cuts short is asked for its last state in its next step, before that begins, with the terms of the step before.
 
 ### Clocks and ambiguities as parameters
 
@@ -758,6 +781,8 @@ that only keep global state are left out.
 The fits (`src/conversion`) and orbit determination (`src/estimation`) keep their own lists of unknowns: they work on arrays of a fixed size that never allocate and compute derivatives with the states, while a builder makes a whole
 propagator with named parameters for each set of numbers. Use a builder where the numbers of any propagator are searched for, and the fits where they have what is needed.
 
+Propagators from builders have the same matrices as others (`PropagatorBuilderParity` with MATRICES as its fourth argument). Impulses of a builder do not count in them, as in Orekit.
+
 `PropagatorBuilderParity` cannot compare, and counts:
 
 - states that are not numbers at the start, which the port refuses at once, while Orekit's handlers hear of the start and may fail later (such a propagator is compared up to there);
@@ -793,7 +818,7 @@ propagator with named parameters for each set of numbers. Use a builder where th
 
 This is the counterpart of what is ported in the packages `files`, `gnss`, `propagation.analytical.gnss`, `estimation`, `time`, `frames`, `bodies`, `data`, `errors`, `models`, `ssa`, `control`, `geometry`, `compiler` and `annotation`.
 It has every line of Orekit there that no comparison runs, as JaCoCo counts them, and some classes that run but say nothing about results (messages of exceptions, factories that take the default data, files on disk). Everything else there is ported and
-compared with Java. `tools/coverage.py` reads this table, so its counts are those of the table. The numbers are lines without comments and imports; a class can have several reasons:
+compared with Java. `tools/coverage.py` reads this section, so its counts are those given here. The numbers are lines without comments and imports; a class can have several reasons:
 
 - failure: exceptions, their messages and translations, and the checks that lead to them. The port returns `None` or an error of its own, and the comparisons check that it does so where Orekit throws; which text Orekit has does not count.
 - access: methods that give or set a field, a name or an item of a list. In Rust these are fields, slices and maps.
@@ -1117,6 +1142,129 @@ compared with Java. `tools/coverage.py` reads this table, so its counts are thos
 | time/clocks | failure | AggregatedFieldClockModel 4, ClockOffset 2, PolynomialClockModel 3 |
 | time/clocks | hands on | AggregatedClockModel 14, ClockModel 2, ClocksDifference 3, ClocksSum 3, FieldClockModel 9, FieldClockOffset 4, PerfectClockModel 6, PolynomialClockModel 3 |
 | time/clocks | rare case | ClockOffset 6, PolynomialClockModel 2 |
+
+### In propagation, orbits, attitudes, forces, signals and utilities
+
+This is the same for the packages `propagation` (without `propagation/analytical/gnss`), `orbits`, `attitudes`, `forces`, `signal` and `utils`, in lists by reason.
+
+`TruncatedCcsdsFormatter`, a way to write numbers that no code of Orekit uses, is the only class of these with results that the port does not have.
+
+What is left of a class whose results are compared: constructors that fill in usual values or take the same things in another form, methods that only give back what the class was made from, copies with one setting changed, messages and checks for the user's mistakes, `equals`, `hashCode` and `toString`, forms for `DerivativeStructure`, and branches that no comparison reaches (6,410 lines):
+
+- `attitudes`: AbstractSwitchingAttitudeProvider 10, AggregateBoundedAttitudeProvider 17, AlignedAndConstrained 6, Attitude 5, AttitudeInterpolator 5, AttitudeProviderModifier 6, AttitudesSequence 21, AttitudesSwitcher 7, BoundedAttitudeProvider 5, FieldAttitude 7, FieldAttitudeInterpolator 5, FieldInertia 14, FixedRate 5, FrameAlignedProvider 6, GroundPointing 12, Inertia 14, TabulatedLofOffset 7, TabulatedProvider 2, TargetPointing 8, TargetProvider 20, TorqueFree 19
+- `attitudes/transitions/models`: AbstractFixedDurationTransitionModel 5, TanyginTransitionModel 4
+- `forces`: BoxAndSolarArraySpacecraft 10, ForceModelModifier 34, PointingPanel 2
+- `forces/drag`: AbstractDragForceModel 7, IsotropicDrag 4, TimeSpanDragForce 7
+- `forces/empirical`: TimeSpanParametricAcceleration 5
+- `forces/gravity`: AbstractBodyAttraction 4, DeSitterRelativity 11, HolmesFeatherstoneAttractionModel 32, J2OnlyPerturbation 29, OceanTides 19, OceanTidesField 10, SolidTides 22, SolidTidesField 10
+- `forces/gravity/potential`: AstronomicalAmplitudeReader 7, ConstantSphericalHarmonics 7, LazyLoadedGravityFields 14, Normalizer 23, OceanLoadDeformationCoefficients 15, PiecewiseSphericalHarmonics 16, PotentialCoefficientsReader 36, SHAFormatReader 6, SecularTrendSphericalHarmonics 6, Unnormalizer 10, WrappingNormalizedProvider 7, WrappingUnnormalizedProvider 7
+- `forces/inertia`: InertialForces 4
+- `forces/maneuvers`: ConstantThrustManeuver 60, FieldImpulseManeuver 42, FieldImpulseProvider 26, ImpulseManeuver 6, Maneuver 15, SmallManeuverAnalyticalModel 15
+- `forces/maneuvers/jacobians`: TriggerDate 6
+- `forces/maneuvers/propulsion`: AbstractConstantThrustPropulsionModel 37, BasicConstantThrustPropulsionModel 19, ProfileThrustPropulsionModel 33, PropulsionModel 5, ScaledConstantThrustPropulsionModel 22, SphericalConstantThrustPropulsionModel 22, ThrustPropulsionModel 17
+- `forces/maneuvers/trigger`: AbstractManeuverTriggers 42, DateBasedManeuverTriggers 15, ManeuverTriggers 22, StartStopEventsTrigger 15, TimeIntervalsManeuverTrigger 3
+- `forces/radiation`: AbstractLightFluxModel 13, AbstractRadiationForceModel 25, ConicallyShadowedLightFluxModel 11, CylindricallyShadowedLightFluxModel 7, KnockeRediffusedForceModel 13, RadiationPressureModel 5, SolarRadiationPressure 11
+- `orbits`: AbstractOrbitInterpolator 2, AbstractOrbitalStateFactory 5, CartesianOrbit 15, CircularLatitudeArgumentUtility 4, CircularOrbit 39, EquinoctialLongitudeArgumentUtility 4, EquinoctialOrbit 29, FieldCartesianOrbit 34, FieldCircularLatitudeArgumentUtility 5, FieldCircularOrbit 43, FieldCircularParameters 13, FieldEquinoctialLongitudeArgumentUtility 5, FieldEquinoctialOrbit 32, FieldEquinoctialParameters 9, FieldKeplerianOrbit 44, FieldKeplerianParameters 3, FieldOrbit 18, FieldOrbitHermiteInterpolator 24, KeplerianOrbit 41, KeplerianParametersConverter 5, Orbit 36, OrbitHermiteInterpolator 24, OrbitParamsType 36, WalkerConstellation 12, WalkerConstellationSlot 2
+- `orbits/cr3bp`: CR3BPDifferentialCorrection 19, HaloOrbit 10, LyapunovOrbit 12, RichardsonExpansion 8
+- `propagation`: AbstractPropagator 8, AbstractStateModifier 3, CartesianToleranceProvider 7, FieldAbstractPropagator 14, FieldAbstractStateModifier 4, FieldPropagator 26, FieldSpacecraftState 21, FieldSpacecraftStateInterpolator 38, PropagatorsParallelizer 21, SpacecraftState 59, SpacecraftStateInterpolator 50, ToleranceProvider 5
+- `propagation/analytical`: AbstractAnalyticalMatricesHarvester 6, AbstractAnalyticalPropagator 14, AdapterPropagator 9, AggregateBoundedPropagator 28, BrouwerLyddanePropagator 62, EcksteinHechlerPropagator 62, Ephemeris 62, FieldAbstractAnalyticalPropagator 14, FieldBrouwerLyddanePropagator 93, FieldEcksteinHechlerPropagator 93, FieldEphemeris 34, FieldKeplerianPropagator 14, J2DifferentialEffect 18, KeplerianPropagator 4
+- `propagation/analytical/intelsat`: FieldIntelsatElevenElementsPropagator 13, IntelsatElevenElementsPropagator 11
+- `propagation/analytical/tle`: DeepSDP4 25, FieldDeepSDP4 25, FieldTLE 55, FieldTLEPropagator 17, ParseUtils 4, SGP4 4, TLE 55, TLEPropagator 18, TleExtendedPositionProvider 5
+- `propagation/analytical/tle/generation`: TleGenerationAlgorithm 8
+- `propagation/conversion`: AbstractAnalyticalPropagatorBuilder 4, AbstractPropagatorBuilder 15, AbstractPropagatorConverter 9, AdamsBashforthIntegratorBuilder 8, AdamsMoultonIntegratorBuilder 6, DSSTPropagatorBuilder 10, DormandPrince54IntegratorBuilder 6, EphemerisPropagatorBuilder 22, ExplicitRungeKuttaIntegratorBuilder 2, FiniteDifferencePropagatorConverter 3, GraggBulirschStoerIntegratorBuilder 5, HighamHall54IntegratorBuilder 6, JacobianPropagatorConverter 12, NumericalPropagatorBuilder 14
+- `propagation/conversion/averaging`: BrouwerLyddaneOrbitalState 4, DSST6X0OrbitalState 2, EcksteinHechlerOrbitalState 4, SGP4OrbitalState 8
+- `propagation/conversion/averaging/converters`: FixedPointOsculatingToAveragedConverter 10, OsculatingToBrouwerLyddaneConverter 4, OsculatingToDSST6X0Converter 5, OsculatingToEcksteinHechlerConverter 4, OsculatingToSGP4Converter 9
+- `propagation/conversion/osc2mean`: FixedPointConverter 16, LeastSquaresConverter 39, TLETheory 29
+- `propagation/covariance`: AbstractStateCovarianceInterpolator 10, FieldStateCovariance 14, LinearKeplerianCovarianceHandler 20, StateCovarianceKeplerianHermiteInterpolator 29, StateCovarianceMatrixProvider 4
+- `propagation/events`: AbstractDetector 8, AbstractTopocentricDetector 3, AlignmentDetector 16, AltitudeDetector 3, AngularSeparationDetector 8, AngularSeparationFromSatelliteDetector 9, ApsideDetector 16, BetaAngleDetector 22, BooleanDetector 7, CylindricalShadowEclipseDetector 4, DateDetector 14, DetectorModifier 3, EclipseDetector 9, ElevationDetector 6, EnablingPredicate 28, EventDetectionSettings 10, EventDetector 14, EventEnablingPredicateFilter 8, EventShifter 4, EventSlopeFilter 14, EventsLogger 10, ExtremumAngularSeparationDetector 11, ExtremumApproachDetector 3, FieldAbstractDetector 11, FieldAbstractTopocentricDetector 3, FieldAltitudeDetector 12, FieldAngularSeparationDetector 12, FieldApsideDetector 22, FieldBetaAngleDetector 27, FieldBooleanDetector 9, FieldCylindricalShadowEclipseDetector 9, FieldDateDetector 28, FieldDetectorModifier 3, FieldEclipseDetector 17, FieldElevationDetector 16, FieldElevationExtremumDetector 8, FieldEnablingPredicate 30, FieldEventDetectionSettings 16, FieldEventDetector 4, FieldEventEnablingPredicateFilter 9, FieldEventShifter 15, FieldEventSlopeFilter 15, FieldEventState 16, FieldEventsLogger 10, FieldExtremumAngularSeparationDetector 12, FieldExtremumApproachDetector 13, FieldGroundAtNightDetector 8, FieldLatitudeCrossingDetector 17, FieldLatitudeExtremumDetector 6, FieldLatitudeRangeCrossingDetector 24, FieldLongitudeCrossingDetector 16, FieldLongitudeExtremumDetector 6, FieldLongitudeRangeCrossingDetector 21, FieldNegateDetector 6, FieldNodeDetector 46, FieldOfViewDetector 11, FieldParameterDrivenDateIntervalDetector 56, FieldPlaneCrossingDetector 7, FieldRelativeDistanceDetector 4, FieldSingleDateDetector 16, FieldTimeIntervalDetector 9, FilterType 17, FootprintOverlapDetector 5, FunctionalDetector 4, GeographicZoneDetector 11, GroundAtNightDetector 4, GroundFieldOfViewDetector 6, InterSatDirectViewDetector 9, LatitudeCrossingDetector 3, LatitudeExtremumDetector 5, LatitudeRangeCrossingDetector 7, LongitudeCrossingDetector 3, LongitudeExtremumDetector 5, LongitudeRangeCrossingDetector 8, MagneticFieldDetector 16, NodeDetector 3, PlaneCrossingDetector 4, PositionAngleDetector 12, RelativeDistanceDetector 3, SingleDateDetector 9, TimeIntervalDetector 3
+- `propagation/events/functions`: EventFunctionModifier 9, LongitudeValueCrossingFunction 3, PlaneCrossingFunction 6, ShiftedEventFunction 3, SingleDateEventFunction 8
+- `propagation/events/handlers`: AbstractCounter 12, CountAndContinue 4, CountingHandler 7, EventHandler 4, EventMultipleHandler 36, FieldContinueOnEvent 3, FieldEventHandler 4, FieldStopOnDecreasing 3, FieldStopOnEvent 3, FieldStopOnIncreasing 3, RecallLastOccurrence 2, RecordAndContinue 13
+- `propagation/events/intervals`: AdaptableInterval 3, DateDetectionAdaptableIntervalFactory 8
+- `propagation/integration`: AbstractIntegratedPropagator 33, FieldAbstractIntegratedPropagator 98, FieldIntegratedEphemeris 13, FieldStateMapper 3, IntegratedEphemeris 6
+- `propagation/numerical`: AbstractStateTransitionMatrixGenerator 17, EpochDerivativesEquations 9, FieldNumericalPropagator 12, GLONASSNumericalPropagator 37, GLONASSNumericalPropagatorBuilder 6, NumericalPropagator 25, NumericalTimeDerivativesEquations 4, SwitchEventHandler 7
+- `propagation/numerical/cr3bp`: CR3BPMultipleShooter 8
+- `propagation/relative`: FieldRelativeProvider 3, RelativeProvider 3
+- `propagation/relative/clohessywiltshire`: ClohessyWiltshireProvider 9
+- `propagation/relative/maneuver`: AbstractRelativeManeuver 15, FieldAbstractRelativeManeuver 10
+- `propagation/relative/yamanakaankersen`: FieldYamanakaAnkersenMatrices 4, FieldYamanakaAnkersenRendezVous 8, YamanakaAnkersenMatrices 3
+- `propagation/sampling`: FieldOrekitStepNormalizer 5, FieldPropagationStepRecorder 6, FieldStepHandlerMultiplexer 8, MultiSatStepHandler 4, MultisatStepNormalizer 5, OrekitStepNormalizer 2, PropagationStepRecorder 6
+- `propagation/semianalytical/dsst`: DSSTPropagator 50, DSSTStateTransitionMatrixGenerator 7, FieldDSSTPropagator 62
+- `propagation/semianalytical/dsst/forces`: DSSTAtmosphericDrag 13, DSSTSolarRadiationPressure 90, DSSTThirdBody 84, DSSTThirdBodyDynamicContext 6, FieldDSSTThirdBodyDynamicContext 6
+- `propagation/semianalytical/dsst/utilities`: AuxiliaryElements 11, CoefficientsFactory 17, FieldAuxiliaryElements 12, FieldShortPeriodicsInterpolatedCoefficient 37, JacobiPolynomials 2, ShortPeriodicsInterpolatedCoefficient 5, UpperBounds 6
+- `propagation/semianalytical/dsst/utilities/hansen`: FieldHansenThirdBodyLinear 4, HansenThirdBodyLinear 4
+- `signal`: AbstractSignalTravelTime 3, AdjustableEmitterSignalTimer 4, AdjustableReceiverSignalTimer 4, FieldAbstractSignalTravelTime 6, FieldAdjustableEmitterSignalTimer 4, FieldAdjustableReceiverSignalTimer 6, FieldSignalEmissionCondition 12, FieldSignalReceptionCondition 12, SignalTravelTimeModel 5
+- `utils`: AbsolutePVCoordinates 64, AbsolutePVCoordinatesHermiteInterpolator 18, AbstractMultipleShooting 16, AggregatedPVCoordinatesProvider 41, AngularCoordinates 95, AngularDerivativesFilter 2, CartesianDerivativesFilter 2, ConstantPositionProvider 3, ElevationMask 7, ExtendedStateScalarFunction 5, FieldAbsolutePVCoordinates 21, FieldAbsolutePVCoordinatesHermiteInterpolator 18, FieldAngularCoordinates 77, FieldPVCoordinates 137, FieldSortedListTrimmer 6, FieldTimeSpanMap 57, Formatter 10, GenericTimeStampedCache 69, GeodeticExtendedPositionProvider 12, IERSConventions 264, PVCoordinates 150, SecularAndHarmonic 9, SortedListTrimmer 6, TimeSpanMap 19, TimeStampedAngularCoordinates 6, TimeStampedAngularCoordinatesHermiteInterpolator 15, TimeStampedFieldAngularCoordinates 13, TimeStampedFieldAngularCoordinatesHermiteInterpolator 11, TimeStampedFieldPVCoordinates 150, TimeStampedFieldPVCoordinatesHermiteInterpolator 12, TimeStampedPVCoordinates 62, TimeStampedPVCoordinatesHermiteInterpolator 12, WaypointPVBuilder 40
+- `utils/drivers`: BaseParameterDriver 6, BaseParameterDriversProvider 9, FieldParameterDriver 11, FieldParameterDriversList 10, ParameterDriver 4
+- `utils/formatting`: FastDecimalFormatter 5, FastDoubleFormatter 6, FastLongFormatter 12
+- `utils/units`: Lexer 10, Unit 37, UnitsConverter 8
+
+Interfaces and enumerations without code of their own; the port has traits, closures or enumerations of its own (218 lines):
+
+- `attitudes`: AttitudeBuilder 6, AttitudeRotationModel 4
+- `attitudes/transitions/models`: AttitudeTransitionModel 4
+- `attitudes/transitions/providers`: AttitudeTransitionProvider 4
+- `forces/empirical`: AccelerationModel 6
+- `forces/gravity/potential`: NormalizedSphericalHarmonicsProvider 10, RawSphericalHarmonicsProvider 7, SphericalHarmonicsProvider 7, TideSystemProvider 3, UnnormalizedSphericalHarmonicsProvider 10
+- `forces/maneuvers/propulsion`: ThrustVectorProvider 4
+- `forces/radiation`: RadiationForceModel 2, RadiationSensitive 10
+- `orbits`: FieldOrbitalState 3, OrbitalState 2, OrbitalStateFactory 18, PositionAngleBased 6
+- `propagation`: BoundedPropagator 2, EphemerisGenerator 3, FieldEphemerisGenerator 3
+- `propagation/conversion`: FieldExplicitRungeKuttaIntegratorBuilder 8, PropagatorConverter 16
+- `propagation/conversion/averaging`: AveragedOrbitalState 10
+- `propagation/conversion/averaging/converters`: OsculatingToAveragedConverter 3
+- `propagation/conversion/averaging/elements`: AveragedOrbitalElements 3
+- `propagation/conversion/osc2mean`: OsculatingToMeanConverter 7
+- `propagation/integration`: FieldAdditionalDerivativesProvider 10
+- `propagation/numerical`: FieldTimeDerivativesEquations 5, TimeDerivativesEquations 5
+- `propagation/semianalytical/dsst/forces`: FieldShortPeriodTerms 5, ShortPeriodTerms 5
+- `propagation/semianalytical/dsst/utilities`: InterpolationGrid 4
+- `utils`: StateFunction 4, StateJacobian 4
+- `utils/drivers`: FieldParameterDriversProvider 11, ParameterFunction 4
+
+Lists and maps for numbers and data. The port uses `Vec` and `Named` (933 lines):
+
+- `utils`: DataDictionary 139, DoubleArrayDictionary 124, DoubleArrayList 291, DoubleList 56, FieldArrayDictionary 194, FieldDataDictionary 129
+
+They keep what was computed, or say how much to keep. The port interpolates between the same samples where results depend on it, and otherwise computes anew or keeps results in its own way (336 lines):
+
+- `forces/gravity/potential`: CachedNormalizedSphericalHarmonicsProvider 128
+- `utils`: ImmutableFieldTimeStampedCache 87, ImmutableTimeStampedCache 86, OrekitConfiguration 32, TimeStampedGenerator 3
+
+Handlers and observers that write down, count or hand on. In the port a closure or a method of a trait does this (295 lines):
+
+- `attitudes`: AttitudeSwitchHandler 4
+- `propagation/conversion/osc2mean`: LeastSquaresConverterObserver 3
+- `propagation/events/handlers`: EventHandlerModifier 19, FieldCountAndContinue 17, FieldCountingHandler 18, FieldEventHandlerModifier 19, FieldRecallLastOccurrence 29, FieldRecordAndContinue 51, FieldSecondaryEventLogger 45, SecondaryEventLogger 43
+- `propagation/sampling`: FieldOrekitFixedStepHandler 7, FieldOrekitStepInterpolator 11, MultiSatFixedStepHandler 7, OrekitStepInterpolator 13
+- `utils/drivers`: FieldParameterObserver 9
+
+They choose or make objects of other classes. In the port one makes these directly (485 lines):
+
+- `forces/gravity/potential`: GravityFieldFactory 123, GravityFields 11
+- `propagation/conversion`: AbstractFixedStepFieldIntegratorBuilder 24, AbstractLimitedVariableStepFieldIntegratorBuilder 12, AbstractVariableStepFieldIntegratorBuilder 40, AdamsBashforthFieldIntegratorBuilder 19, AdamsMoultonFieldIntegratorBuilder 19, ClassicalRungeKuttaFieldIntegratorBuilder 19, DormandPrince54FieldIntegratorBuilder 19, DormandPrince853FieldIntegratorBuilder 19, EulerFieldIntegratorBuilder 19, FieldODEIntegratorBuilder 8, GillFieldIntegratorBuilder 19, HighamHall54FieldIntegratorBuilder 19, LutherFieldIntegratorBuilder 19, MidpointFieldIntegratorBuilder 19, ODEIntegratorBuilder 5, PropagatorBuilder 17, ThreeEighthesFieldIntegratorBuilder 19
+- `propagation/events`: FieldFunctionalDetector 36
+
+They tell the user when an engine starts and stops (16 lines):
+
+- `forces/maneuvers/trigger`: FieldManeuverTriggersResetter 6, ManeuverTriggersResetter 6, ResettableManeuverTriggers 4
+
+Tolerances that the user gives as they are: fields of `Tolerances` (47 lines):
+
+- `propagation`: ConstantCartesianToleranceProvider 23, SimpleToleranceProvider 24
+
+They call other classes that are ported: fits of two-line elements by `mean_elements` with `Theory::Sgp4`, movers by `Moving` and `Whereabouts`, covariances by `covariance::convert_at`, numbers with derivatives by `From` (131 lines):
+
+- `propagation/analytical`: EphemerisExtendedPositionProvider 9
+- `propagation/analytical/tle/generation`: LeastSquaresTleGenerationAlgorithm 35
+- `utils`: BoundedPVCoordinatesProvider 28, CartesianCovarianceUtils 28, FieldBoundedPVCoordinatesProvider 5, Fieldifier 26
+
+Values, which stand in the port where they are used (106 lines):
+
+- `utils`: Constants 106
+
+Nothing in Orekit takes or calls them (27 lines):
+
+- `utils`: TruncatedCcsdsFormatter 27
 
 ## Checking
 

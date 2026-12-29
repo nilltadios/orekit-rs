@@ -12,8 +12,8 @@ use crate::propagation::{Action, Event, Parameter};
 use crate::time::{Epoch, JULIAN_YEAR};
 use std::f64::consts::PI;
 
-pub(super) const LIGHT_SPEED: f64 = 299792458.0;
-pub(super) const TWO_PI: f64 = 2.0 * PI;
+pub(crate) const LIGHT_SPEED: f64 = 299792458.0;
+pub(crate) const TWO_PI: f64 = 2.0 * PI;
 
 /// Where a body that hides the light is, and how it is oriented.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,7 +76,7 @@ impl Light<'_> {
                 if lit.is_nan() { return Vector3::new(lit, lit, lit); }
                 from_sun.scale(lit * self.reference / r2 / r2.sqrt())
             }
-            Shadow::Cone { radius, sun: size } => self.dimmed(from_sun.into(), r2, cone(s.p.into(), sun, *radius, *size)).into(),
+            Shadow::Cone { radius, sun: size } => self.dimmed(from_sun.into(), r2, cone(s.p.into(), sun.into(), *radius, *size)).into(),
             Shadow::Cylinder { radius } => self.dimmed(from_sun.into(), r2, if in_cylinder(s.p, sun, *radius) { 0.0 } else { 1.0 }).into(),
         };
         self.craft.pushed(s, flux)
@@ -185,8 +185,8 @@ pub(super) fn in_cylinder(p: Vector3, sun: Vector3, radius: f64) -> bool {
 }
 
 /// Fraction of a disk of radius `size` at `sun` that is visible behind a sphere around the origin (Montenbruck and Gill, 3.4).
-pub(super) fn cone<T: Real>(p: Triple<T>, sun: Vector3, radius: f64, size: f64) -> T {
-    let to_sun = Triple::from(sun) - p;
+pub(crate) fn cone<T: Real>(p: Triple<T>, sun: Triple<T>, radius: f64, size: f64) -> T {
+    let to_sun = sun - p;
     let a = (T::constant(size) / to_sun.norm()).asin();
     let b = (T::constant(radius) / p.norm()).asin();
     let c = (-to_sun).angle(p);
@@ -260,7 +260,7 @@ impl Rediffused<'_> {
     }
 
     /// How many cells make a ring, and the angle between them.
-    pub(super) fn cells(&self) -> (i32, f64) {
+    pub(crate) fn cells(&self) -> (i32, f64) {
         let cells = ((TWO_PI / self.resolution + 0.5).floor() as i32).max(1);
         (cells, TWO_PI / cells as f64)
     }

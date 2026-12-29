@@ -1,5 +1,5 @@
 //! Propagators by formula with impulses of their own, which every propagation gives and undoes: what Orekit has when detectors stay with a propagator.
-use super::{Along, Analytical, Answer, Bounded, Error, Event, EventHandler, Events, Propagator, Provided, State, StepHandler, World};
+use super::{Along, Analytical, Answer, Bounded, Error, Event, EventHandler, Events, Harvester, Propagator, Provided, State, StepHandler, Wanted, World};
 use crate::analytical::flight::Flight;
 use crate::attitude::Law;
 use crate::events::{Detector, Scene, Watch};
@@ -48,6 +48,8 @@ impl<'a> Propagator<'a> for Impelled<'a> {
     fn provided(&self) -> &[Provided<'a>] { self.flight.provided() }
     fn provide(&mut self, new: Provided<'a>) -> Result<(), Error> { self.flight.provide(new) }
     fn withdraw(&mut self, name: &str) { self.flight.withdraw(name); }
+    /// As in Orekit, those of the motion from the last initial state, in which the impulses do not count.
+    fn matrices(&mut self, wanted: Wanted) -> Result<Box<dyn Harvester + 'a>, Error> { self.flight.matrices(wanted) }
     fn reset_from(&mut self, state: &State, forward: bool) -> Result<(), Error> { self.flight.reset_from(state, forward) }
     fn run(&mut self, start: Epoch, target: Epoch, along: Along) -> Result<State, Error> {
         let Along { steps, events, keep } = along;

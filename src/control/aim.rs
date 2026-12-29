@@ -155,7 +155,7 @@ impl Mean {
                 const RADIUS: f64 = 6378136.6;
                 let osculating = equinoctial_from_state(now, mu).ok()?;
                 let harmonics = zonal(&field);
-                let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, seen: None, bodies: None, sunlight: None, drag: None, central: Default::default() };
+                let forces = dsst::Forces { mu: field.mu, zonal: Some(&harmonics), tesseral: None, j2_squared: None, earth: None, seen: None, grid: Default::default(), bodies: None, sunlight: None, drag: None, central: Default::default() };
                 let [a, ex, ey, hx, hy, l] = osculating.map(T::value);
                 let elements = |mean: &Equinoctial<T>| {
                     let mut averaged = Averaged::with(forces, site.date, &[a, ex, ey, hx, hy, l, 0.0]);

@@ -1,5 +1,5 @@
 //! Positions, motions and orbits with derivatives that are given in one frame of a tree and wanted in another.
-use super::field::FieldTree;
+use super::field::{FieldLevel, FieldTree};
 use super::{Frame, FrameError};
 use crate::coordinates::{FieldAbsolute, FieldPlace, StampedPlace, Triple};
 use crate::frames::{FieldKinematicTransform, FieldStaticTransform, FieldTransform};
@@ -10,7 +10,10 @@ use crate::time::FieldEpoch;
 impl<T: Scalar> FieldTree<'_, T> {
     /// Whether Orekit's change of frame leaves what it gets as it is, even the signs of zeros: from a frame to itself, but not at a date without derivatives, where
     /// the change is that of [`super::Tree::transform`].
-    fn leaves(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> bool { from == to && (!date.has_zero_field() || self.plain().peer(from) == Some(to)) }
+    pub(crate) fn leaves(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> bool { from == to && (!date.has_zero_field() || self.plain().peer(from) == Some(to)) }
+
+    /// A change of frame, or none if Orekit leaves everything as it is.
+    pub(crate) fn change<L: FieldLevel<T>>(&self, from: Frame, to: Frame, date: &FieldEpoch<T>) -> Result<Option<L>, FrameError> { if self.leaves(from, to, date) { Ok(None) } else { self.transform(from, to, date).map(Some) } }
 
     /// A position, by the [`FieldStaticTransform`].
     pub fn position(&self, from: Frame, to: Frame, date: &FieldEpoch<T>, p: Triple<T>) -> Result<Triple<T>, FrameError> {
@@ -61,6 +64,13 @@ impl<T: Scalar> FieldTree<'_, T> {
     /// The place at another date.
     pub fn orbit_place_at(&self, orbit: &FieldOrbit<T>, from: Frame, date: &FieldEpoch<T>, to: Frame) -> Result<StampedPlace<T>, FrameError> {
         self.moved(orbit.place_at(date).ok_or(FrameError::NoOrbit)?, from, to)
+    }
+
+    /// The velocity alone at another date. As in Orekit the change of frame is that at the date of the orbit (F293).
+    pub fn orbit_velocity_at(&self, orbit: &FieldOrbit<T>, from: Frame, date: &FieldEpoch<T>, to: Frame) -> Result<Triple<T>, FrameError> {
+        let place = self.orbit_place_at(orbit, from, date, from)?.place;
+        if from == to { return Ok(place.velocity); }
+        Ok(self.position_velocity(from, to, &orbit.at, place.position, place.velocity)?.1)
     }
 
     /// The position at another date, or at that of the orbit; it can have other last digits than the place.

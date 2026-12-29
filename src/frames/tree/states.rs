@@ -28,6 +28,13 @@ impl Tree<'_> {
         if from == to { state } else { self.transform::<FullTransform>(from, to, date).apply(state) }
     }
 
+    /// The velocity at `date` of a satellite on an orbit that is given at another one in the frame `from`. As in Orekit the change of frame is that at the date of the orbit (F293).
+    pub fn orbit_velocity_at(&self, orbit: &Orbit, given: Epoch, from: Frame, date: Epoch, to: Frame) -> Option<Vector3> {
+        let orbit = if date == given { *orbit } else { orbit.shifted(date.since(given))? };
+        orbit.acceleration()?;
+        Some(self.position_velocity(from, to, given, orbit.position, orbit.velocity).1)
+    }
+
     /// An orbit with the same kind of elements in another inertial frame: the counterpart of `Orbit.inFrame`. As in Orekit the new one is made from
     /// position and velocity, even in the same frame, and has an acceleration of its own only if other forces than the central attraction act.
     /// Both frames must be inertial.
