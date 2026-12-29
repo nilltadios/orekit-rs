@@ -11,6 +11,7 @@ use crate::math::hermite::Hermite;
 use crate::math::second::Second;
 use crate::reading::Reading;
 use crate::time::{Date, DateTime, Epoch, Scale, TimeOffset, Utc, JULIAN_DAY};
+use std::ops::Range;
 
 const ARC_SECOND: f64 = TWO_PI / 1296000.0;
 
@@ -72,7 +73,7 @@ pub(super) fn finals(text: &str, utc: &Utc, conventions: Conventions, name: &str
             Some(offsets) if conventions == Conventions::Iers1996 => (conventions.to_pole_offsets(epoch, offsets), offsets),
             Some(offsets) => (offsets, conventions.to_nutation_offsets(epoch, offsets)),
         };
-        let kind = [(134..154, 16), (154..165, 57), (165..185, 95)].into_iter().map(|(last, first)| columns.kind(last, first)).find(|k| *k != EopKind::Unknown).unwrap_or_default();
+        let kind = [(134..154, 16..55), (154..165, 57..78), (165..185, 95..134)].into_iter().map(|(last, first)| columns.kind(last, first)).find(|k| *k != EopKind::Unknown).unwrap_or_default();
         entries.push(EopEntry { date: epoch, itrf: itrf(date.mjd()), dx, dy, dd_psi, dd_epsilon, x: ARC_SECOND * x, y: ARC_SECOND * y, ut1_utc, lod, x_rate: f64::NAN, y_rate: f64::NAN, kind });
     }
     Ok(entries)
@@ -88,10 +89,10 @@ struct Columns<'a, 'h> { line: &'a str, n: usize, how: &'h mut Reading }
 impl<'a> Columns<'a, '_> {
     fn part(&self, start: usize, end: usize) -> &'a str { self.line.get(start..end).unwrap_or("") }
 
-    /// Of the values of Bulletin B in some columns, or else of those of Bulletin A, which begin with a letter at the column `first`.
-    fn kind(&self, last: std::ops::Range<usize>, first: usize) -> EopKind {
+    /// Of the values of Bulletin B in some columns, or else of those of Bulletin A, which begin with a letter.
+    fn kind(&self, last: Range<usize>, first: Range<usize>) -> EopKind {
         if self.part(last.start, last.end).bytes().any(|b| b > b' ') { return EopKind::Final; }
-        match self.part(first, 134).trim_start_matches([' ', '\t']).bytes().next() { Some(b'P') => EopKind::Predicted, Some(b'I') => EopKind::Rapid, _ => EopKind::Unknown }
+        match self.part(first.start, first.end).trim_start_matches([' ', '\t']).bytes().next() { Some(b'P') => EopKind::Predicted, Some(b'I') => EopKind::Rapid, _ => EopKind::Unknown }
     }
 
     fn date(&mut self) -> Result<Date, String> {

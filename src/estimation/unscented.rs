@@ -2,7 +2,7 @@
 use super::filter::{add, Filter, Filtered, Matrices, Matrix, SINGULAR};
 use super::smoother::Predicted;
 use super::{rounded, Measurement, Unfit};
-use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve, transposed};
+use crate::math::matrix::{by_transposed, dot_in_blocks, dot_in_pieces, solve_any, transposed};
 use crate::propagation::{propagate, Failure, Parameter, State, Variables};
 
 /// How far the orbits are spread, and with which weights they count. There are two for each unknown and one in the middle.
@@ -47,7 +47,7 @@ impl Spread {
     /// Corrects a prediction, given `points` around it, what each should give, with the mean and the covariance of these, and how far the measurement is from that. Returns the gain.
     pub(super) fn correct(&self, points: &Matrix, (mean, covariance): (&mut [f64], &mut Matrix), (estimates, expected, difference): (&Matrix, &[f64], &Matrix), innovation: &[f64]) -> Result<Matrix, Unfit> {
         let mut gain = transposed(&self.covariance((points, mean), (estimates, expected)));
-        if !solve(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        if !solve_any(&mut transposed(difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
         let gain = transposed(&gain);
         for (x, row) in mean.iter_mut().zip(&gain) { *x += dot_in_blocks(row, innovation); }
         let known_better = by_transposed(&by_transposed(&gain, &transposed(difference), dot_in_pieces), &gain, dot_in_blocks);

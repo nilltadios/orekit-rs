@@ -4,7 +4,7 @@ use super::several::{about, At, Numbers, Picture, Places};
 use super::timings::Timings;
 use super::{rounded, Guess, Measurement, Noise, Observation, Sought, Unfit};
 use crate::covariance::Place;
-use crate::math::matrix::{by_transposed, dot, dot_in_blocks, dot_in_pieces, identity, product, solve, transposed};
+use crate::math::matrix::{by_transposed, dot, dot_in_blocks, dot_in_pieces, identity, product, solve_any, transposed};
 use crate::math::Vector3;
 use crate::propagation::{reach, State};
 use crate::time::Epoch;
@@ -217,7 +217,7 @@ impl Numbers {
         if self.is_outlier(predicted, count, None) || self.is_outlier(predicted, count, Some(&expected)) { return Ok(None); }
 
         let mut gain = product(sight, covariance);
-        if !solve(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
+        if !solve_any(&mut transposed(&difference), &mut gain, SINGULAR) { return Err(Unfit::Singular); }
         let gain = transposed(&gain);
         let innovation: Vec<f64> = self.observed.iter().zip(predicted).zip(&self.sigma).map(|((o, p), s)| (o - p) / s).collect();
         let mut rest = by_transposed(&gain, &transposed(sight), dot_in_pieces);

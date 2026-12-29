@@ -302,6 +302,10 @@ public final class SeveralEstimationParity {
         } },
         /** So many unknowns that Hipparchus sums them up in two pieces. */
         MANY { @Override boolean has(Case c) { return RustEstimation.names(c.satellites()).size() + c.others.length > 52 && c.crafts.size() < 9; } },
+        /** A later part of a measurement of several has errors that go together. */
+        CORRELATED { @Override boolean has(Case c) {
+            return c.groups.subList(0, c.filtered(true)).stream().anyMatch(g -> g.parts.stream().skip(1).anyMatch(p -> p.plan != null && p.plan.covariance() != null));
+        } },
         NINE { @Override boolean has(Case c) { return c.crafts.size() == 9; } };
 
         abstract boolean has(Case c);

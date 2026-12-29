@@ -118,11 +118,11 @@ public final class EopFilesParity {
         byte[] versions = Files.readAllBytes(data.resolve("itrf-versions.conf"));
         SplittableRandom r = Seeds.random(5);
         List<Path> all = new ArrayList<>();
-        try (var tree = Files.walk(resources)) { tree.filter(f -> f.getFileName().toString().matches("bulletin[ab].*|finals.*xml|eopc04.*(xml|csv)|inconsistent-date.xml|malformed.xml")).sorted().forEach(all::add); }
+        try (var tree = Files.walk(resources)) { tree.filter(f -> f.getFileName().toString().matches("bulletin[ab].*|finals.*(xml|daily|all)|eopc04.*(xml|csv)|inconsistent-date.xml|malformed.xml")).sorted().forEach(all::add); }
         Map<EopFormat, Map<String, byte[]>> sets = new EnumMap<>(EopFormat.class);
         for (Path file : all) {
             String name = file.getFileName().toString().replace(".gz", "");
-            EopFormat format = name.endsWith(".xml") ? EopFormat.XML : name.endsWith(".csv") ? EopFormat.CSV : name.startsWith("bulletina") ? EopFormat.BULLETIN_A : EopFormat.BULLETIN_B;
+            EopFormat format = name.endsWith(".xml") ? EopFormat.XML : name.endsWith(".csv") ? EopFormat.CSV : name.startsWith("finals") ? EopFormat.FINALS : name.startsWith("bulletina") ? EopFormat.BULLETIN_A : EopFormat.BULLETIN_B;
             byte[] text = bytes(file);
             Map<String, Integer> outcomes = new TreeMap<>();
             long[] counts = new long[2];
