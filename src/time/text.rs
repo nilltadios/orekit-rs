@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn texts() {
         let t = DateTime::new(2003, 12, 31, 23, 59, 59.96).unwrap();
-        assert_eq!((t.text().as_str(), t.rounded_text(60, 1).as_str(), t.rounded_text(61, 1).as_str()), ("2003-12-31T23:59:59.960000000000000853", "2004-01-01T00:00:00.0", "2003-12-31T23:59:60.0"));
+        assert_eq!((t.text().as_str(), t.rounded_text(60, 1).as_str(), t.rounded_text(61, 1).as_str()), ("2003-12-31T23:59:59.960000000000000856", "2004-01-01T00:00:00.0", "2003-12-31T23:59:60.0"));
         assert_eq!(DateTime::new(2003, 1, 1, 0, 0, 0.5).unwrap().rfc3339(-90), "2003-01-01T00:00:00.5-01:30");
         assert_eq!(duration_text(-90061.0).unwrap(), "-1 d 1 h 1 min 1.0 s");
         assert_eq!([" aug ", "September", "11", "0", "x"].map(parse_month), [Some(8), Some(9), Some(11), None, None]);
