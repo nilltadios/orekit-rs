@@ -7538,6 +7538,8 @@ try PropagatorEvent src/events/flying.rs "o.acceleration()?; Some(Place::from(&o
 CASES="92 20 KEPLER"
 try PropagatorEvent $m "            self.changed.push((after, state.clone(), before));" ""
 try PropagatorEvent $m "{ _ = self.of.follow(after, &state, before); }" "{ _ = (after, state, before); }"
+CASES="400 0 KEPLER,TLE"
+try PropagatorData $m "            self.changed.push((after, state.clone(), before));" ""
 CASES="8 1 BROUWER_LYDDANE"
 try PropagatorData $m "            self.changed.push((after, state.clone(), before));
             return Ok(());" "            self.changed.push((after, state.clone(), before));"
@@ -9329,6 +9331,8 @@ try PropagatorMatrices $i "self.dynamics.looks(&first)?;" ""
 CASES="200 0 NUMERICAL"
 # the law sees first what is integrated
 try Propagator $i "self.dynamics.first(&from)" "from.path.without_rates()"
+CASES="200 0 MEAN"
+try Propagator src/propagator/mean.rs "from.orbit().and_then(Orbit::of).and_then(|o| path(" "from.orbit().filter(|_| false).and_then(Orbit::of).and_then(|o| path("
 CASES="600 264 NUMERICAL"
 # the attitude at an impulse, which comes with its rate
 try PropagatorMatrices src/propagation/maneuvers.rs ".filter(|_| !(impulse.own && known))" ""
