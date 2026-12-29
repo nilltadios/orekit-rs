@@ -40,8 +40,8 @@ impl<T: Scalar> FieldAttitude<T> {
             Reference::Frame(outer, _) => Self { frame: outer, stamped }.in_frame(tree, frame),
             Reference::Local(axes) => {
                 let place = state();
-                let local = if axes.inertial { axes.field_rotation(&place).map(FieldTurn::still) } else { axes.field_transform(&place).map(|t| t.turn) };
-                Ok(Self { frame, stamped: stamped.after(local.ok_or(Error::Attitude)?) })
+                let local = axes.field_transform(&place).ok_or(Error::Attitude)?;
+                Ok(Self { frame, stamped: stamped.after(local.turn) })
             }
         }
     }

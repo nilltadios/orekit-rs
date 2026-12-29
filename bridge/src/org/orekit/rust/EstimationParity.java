@@ -667,7 +667,8 @@ public final class EstimationParity {
         var r = Seeds.random(1000L * name.hashCode() + i);
         Function<SpacecraftState, double[]> values = s -> PropagationParity.values(s.getPVCoordinates());
         Function<Search, Function<Earlier[], double[]>> rust = way -> learned -> numbers(RustEstimation.fit(ctx, settings, job(settings, c, area), model(settings, c), c.rust, way, learned));
-        double threshold = Math.pow(10, -1 - 5 * r.nextDouble()) * (r.nextBoolean() ? 1 : -1);
+        // most first steps make the residuals much smaller, which only a threshold near 1 tells from an increase
+        double threshold = (i % 3 == 0 ? 0.9 + 0.6 * r.nextDouble() : Math.pow(10, -1 - 5 * r.nextDouble())) * (r.nextBoolean() ? 1 : -1);
         var byRms = new BatchLSEstimator(c.method == Method.GAUSS_NEWTON ? new GaussNewtonOptimizer() : new LevenbergMarquardtOptimizer(), c.builder(forces.get()));
         byRms.setConvergenceChecker(new RMSConvergenceChecker(threshold));
         together(counts, orNothing(orekit(byRms, c.measurements(), values)), rust.apply(new Search(c.method, true, threshold, 30, 50, null)).apply(null), text, name + "fit %d by the root mean square".formatted(i));

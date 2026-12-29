@@ -169,6 +169,7 @@ public final class NtripParity {
                     out.line("fix").text(gga.invoke(client));
                 }
                 case "observe" -> client.addObserver(Integer.parseInt(w[2]), w.length > 3 ? w[3] : null, (mount, m) -> { synchronized (heard) { heard.computeIfAbsent(w[1] + " " + mount, k -> new StringBuilder()).append(message(m)); } });
+                case "empty" -> { /* Orekit cannot skip them */ }
                 case "table" -> { try { table(client.getSourceTable(), out); } catch (RuntimeException e) { out.line("table").text(why(e, line)); } }
                 case "start" -> { try { client.startStreaming(w[1], w[2].equals("1") ? Type.IGS_SSR : Type.RTCM, w[3].equals("1"), w[4].equals("1")); } catch (RuntimeException e) { failed = e; } }
                 case "wait" -> {
@@ -187,11 +188,13 @@ public final class NtripParity {
         return out.all.toString();
     }
 
-    static void compare(String what, Map<String, List<Answer>> answers, String host, int timeout, int proxy, String... lines) throws Exception {
+    static void compare(String what, Map<String, List<Answer>> answers, String host, int timeout, int proxy, String... lines) throws Exception { compare(what, answers, answers, host, timeout, proxy, lines); }
+
+    static void compare(String what, Map<String, List<Answer>> toOrekit, Map<String, List<Answer>> toRust, String host, int timeout, int proxy, String... lines) throws Exception {
         List<String> said = new ArrayList<>();
         List<Map<String, List<String>>> asked = new ArrayList<>();
         for (boolean rust : new boolean[] {false, true}) {
-            try (Caster caster = new Caster(answers, proxy == 2)) {
+            try (Caster caster = new Caster(rust ? toRust : toOrekit, proxy == 2)) {
                 int port = caster.socket.getLocalPort();
                 List<String> all = new ArrayList<>(List.of("server\t" + (proxy > 0 ? "caster.example" : host) + "\t" + (proxy > 0 ? 2101 : port) + "\t" + timeout));
                 if (proxy > 0) all.add("proxy\t" + proxy + "\t127.0.0.1\t" + port);
@@ -404,6 +407,10 @@ public final class NtripParity {
         compare("no streams", Map.of("/", List.of(new Answer(bytes(TABLE + "\r\nENDSOURCETABLE\r\n")))), "localhost", 5000, 0, "start\tA\t0\t0\t1");
         compare("a fix that is missing", Map.of("/", List.of(new Answer(table)), "/A", List.of(end)), "localhost", 5000, 0, "start\tA\t0\t1\t1", "wait", "check", "stop\t100");
         for (int proxy = 1; proxy <= 2; proxy++) compare("proxy " + proxy, Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(some), end)), "localhost", 5000, proxy, usual);
+        // what the port hears with empty frames in between is what Orekit hears without them
+        byte[] none = GnssMessageParity.frame(new byte[0]);
+        compare("empty frames", Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(some), end)), Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(join(bytes(DATA + "\r\n"), none, Arrays.copyOfRange(some, DATA.length() + 2, some.length), none)), end)),
+            "localhost", 5000, 0, java.util.stream.Stream.concat(java.util.stream.Stream.of("empty"), Arrays.stream(usual)).toArray(String[]::new));
         // after an answer the delays start anew: 0.2 s four times and once 2.4 s; else the last one would be 346 s
         compare("delays", Map.of("/", List.of(new Answer(table)), "/A", List.of(new Answer(some), new Answer(some), new Answer(some), end)), "localhost", 5000, 0, "retries\t0.2\t12\t2", usual[1], usual[2], usual[3], usual[4], usual[5]);
         if (Math.abs(lasted[1] - lasted[0]) > 1) { differ++; System.out.printf("  delays: Orekit waits for %.1f s, Rust for %.1f s%n", lasted[0], lasted[1]); }
