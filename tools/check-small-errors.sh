@@ -9116,7 +9116,7 @@ try PropagatorBuilder $m "law: given.as_ref().map(|_| law.clone())" "law: given.
 try PropagatorBuilder $m "if let Recipe::Stored { table, law, .. } = &self.recipe { return" "if let (Recipe::Stored { table, law, .. }, None) = (&self.recipe, numbers) { return"
 try PropagatorBuilder $m "if let Some(drag) = self.parameter(&f.drag.name) { f.drag = drag.clone(); }" ""
 try PropagatorBuilder $m "&& f.drag.name == name { f.drag.set(value); }" "&& f.drag.name == name && value > 0.0 { f.drag.set(value); }"
-try PropagatorBuilder $m "&f.orbit()?, law, mass)?.sure()?)" "&f.orbit()?, law, mass)?)"
+try PropagatorBuilder $m "&f.orbit()?, law, mass)?, sure)?)" "&f.orbit()?, law, mass)?, false)?)"
 try PropagatorBuilder $m "        if value(self) != before { self.told(name); }
 " ""
 CASES="600 0 BROUWER_LYDDANE,ECKSTEIN_HECHLER"

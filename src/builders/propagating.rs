@@ -16,7 +16,7 @@ use crate::math::Rotation;
 use crate::orbits::{Anomaly, Orbit};
 use crate::parameters::{Driver, Drivers, List};
 use crate::propagation::{Forces, Variables};
-use crate::propagator::{placed, Analytical, Averaging, By, Column, Impelled, Integrated, Propagator, World};
+use crate::propagator::{self, placed, Analytical, Averaging, By, Column, Formula, Impelled, Integrated, Propagator, World};
 use crate::stored::Stored;
 use crate::time::Epoch;
 use crate::tle::{Sgp4, Tle};
@@ -339,15 +339,16 @@ impl<'a> PropagatorBuilder<'a> {
         if let Recipe::Stored { table, law, .. } = &self.recipe { return Ok(Box::new(Analytical::stored(self.world, self.frame(), table.clone(), law.clone())?)); }
         // Orekit sets the values to what they are, too, which can change their last bits
         match numbers { Some(numbers) => self.set_numbers(numbers)?, None => self.set_numbers(&self.numbers())? }
-        self.make()
+        self.make(true)
     }
 
-    /// The same for the values just as they are.
-    pub(crate) fn make(&mut self) -> Result<Box<dyn Propagator<'a> + 'a>, Error> {
+    /// The same for the values just as they are; also one whose first state is not a number, unless it has to be `sure`.
+    pub(crate) fn make(&mut self, sure: bool) -> Result<Box<dyn Propagator<'a> + 'a>, Error> {
+        fn checked<'a, F: Formula + Clone + 'a>(made: Analytical<'a, F>, sure: bool) -> Result<Analytical<'a, F>, propagator::Error> { if sure { made.sure() } else { Ok(made) } }
         let (world, frame, law, mass) = (self.world, self.frame(), self.law.clone(), self.mass);
         Ok(match (&self.start, &self.recipe) {
-            (Start::Message(f, ..), _) => Box::new(Analytical::navigation(world, frame, f.message().ok_or(Error::NoOrbit)?, law, mass)?.sure()?),
-            (Start::Tle(f), _) => self.impelled(Analytical::tle(world, frame, Sgp4::new(f.tle(&world.earth.utc)), law, mass)?.sure()?),
+            (Start::Message(f, ..), _) => Box::new(checked(Analytical::navigation(world, frame, f.message().ok_or(Error::NoOrbit)?, law, mass)?, sure)?),
+            (Start::Tle(f), _) => self.impelled(checked(Analytical::tle(world, frame, Sgp4::new(f.tle(&world.earth.utc)), law, mass)?, sure)?),
             (Start::Orbit(f), recipe) => {
                 let theory = match recipe {
                     Recipe::EcksteinHechler(field) => Theory::EcksteinHechler(*field),
@@ -355,7 +356,7 @@ impl<'a> PropagatorBuilder<'a> {
                     Recipe::Numerical { .. } | Recipe::Mean { .. } => return self.integrated(),
                     _ => Theory::Kepler(f.mu),
                 };
-                self.impelled(Analytical::new(world, frame, theory, f.date, &f.orbit()?, law, mass)?.sure()?)
+                self.impelled(checked(Analytical::new(world, frame, theory, f.date, &f.orbit()?, law, mass)?, sure)?)
             }
         })
     }

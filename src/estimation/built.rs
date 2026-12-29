@@ -134,7 +134,7 @@ pub fn fit_built<'a>(earth: &Earth, builders: &mut [PropagatorBuilder<'a>], meas
     let known = unknowns.len();
     unknowns.extend(others);
     let fit = search(Course { earth, builders, own: &own, known, measurements }, unknowns, start, measurements, method, limits)?;
-    let propagators = builders.iter_mut().zip(&own).map(|(b, own)| { settle(b, own, &fit.parameters)?; b.make().map_err(|_| Unfit::Stuck) }).collect::<Result<_, _>>()?;
+    let propagators = builders.iter_mut().zip(&own).map(|(b, own)| { settle(b, own, &fit.parameters)?; b.make(false).map_err(|_| Unfit::Stuck) }).collect::<Result<_, _>>()?;
     Ok(Built { fit, propagators })
 }
 
@@ -183,7 +183,7 @@ impl Way for Course<'_, '_> {
         let mut ready = Vec::with_capacity(self.builders.len());
         for (k, (b, own)) in self.builders.iter_mut().zip(self.own).enumerate() {
             settle(b, own, values)?;
-            let made = b.make().map_err(|_| Unfit::Stuck)?;
+            let made = b.make(false).map_err(|_| Unfit::Stuck)?;
             let mut made = Ready::new(b, made)?;
             let dates: Vec<Epoch> = next.iter().zip(&involved).filter(|(_, of)| of.contains(&k)).map(|(n, _)| n.0).collect();
             let mut stops = Stops { dates: &dates, states: Vec::with_capacity(dates.len()) };
@@ -275,7 +275,9 @@ impl<'a, 'e> BuiltFilter<'a, 'e> {
     pub fn matrices(&self) -> Option<Matrices> { self.last.as_ref().map(|(m, sigma)| m.unscaled(&self.scales, sigma)) }
 
     /// Makes the propagator for the present values.
-    fn build(&mut self) -> Result<Box<dyn Propagator<'a> + 'a>, Unfit> { self.builder.build(None).map_err(|_| Unfit::Stuck) }
+    fn build(&mut self) -> Result<Box<dyn Propagator<'a> + 'a>, Unfit> {
+        self.builder.set_numbers(&self.builder.numbers()).and_then(|()| self.builder.make(false)).map_err(|_| Unfit::Stuck)
+    }
     fn initial(&mut self) -> Result<State, Unfit> { self.build()?.initial().ok_or(Unfit::Stuck) }
 
     fn ready(&mut self) -> Result<Ready<'a>, Unfit> { let made = self.build()?; Ready::new(&self.builder, made) }

@@ -195,7 +195,7 @@ public final class BuiltEstimationParity {
             List<double[]> out = new ArrayList<>();
             var found = estimator.estimate();
             out.add(new double[] {estimator.getIterationsCount()});
-            for (var p : found) { var s = p.getInitialState(); if (s.getPVCoordinates().getVelocity().isNaN()) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "state that is not a number"); out.add(PropagationParity.values(s.getPVCoordinates())); out.add(new double[] {s.getMass()}); }
+            for (var p : found) { var s = p.getInitialState(); if (builders.getFirst() instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "velocity that is not a number"); out.add(PropagationParity.values(s.getPVCoordinates())); out.add(new double[] {s.getMass()}); }
             out.add(new double[] {estimator.getOptimum().getRMS()});
             double[] point = estimator.getOptimum().getPoint().toArray();
             int k = 0;
@@ -287,8 +287,8 @@ public final class BuiltEstimationParity {
             for (int i = 0; i < count; i++) {
                 step.apply(given.get(i));
                 SpacecraftState s = last[0].getCorrectedSpacecraftStates()[0];
-                // the port makes no propagators from such numbers, see PropagatorBuilder
-                if (s.getPVCoordinates().getVelocity().isNaN() || s.getPosition().isNaN()) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "state that is not a number");
+                // with an eccentricity of 1 the propagator of a message has no velocity (F303), and the port ends there
+                if (builder instanceof GNSSPropagatorBuilder<?> && s.getPVCoordinates().getVelocity().isNaN()) throw new OrekitException(OrekitMessages.INTERNAL_ERROR, "velocity that is not a number");
                 out[i] = EstimationParity.join(PropagationParity.values(s.getPVCoordinates()), new double[] {s.getMass()}, estimator.getPhysicalEstimatedState().toArray(), EstimationParity.join(estimator.getPhysicalEstimatedCovarianceMatrix().getData()),
                     EstimationParity.six(last[0].getPredictedMeasurement().getEstimatedValue()), EstimationParity.six(last[0].getCorrectedMeasurement().getEstimatedValue()), EstimationParity.matrices(last[0]));
             }
