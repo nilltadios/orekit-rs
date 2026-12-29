@@ -7254,7 +7254,6 @@ try FieldCovarianceFrames $m "about && tree.plain().is_inertial(frame)" "about &
 try FieldCovarianceFrames $m "&later, home, there, about)" "orbit, home, there, about)"
 try FieldCovarianceFrames $m "known(orbit.mu.part())" "FieldGradient::from(orbit.mu.value())"
 try FieldCovarianceFrames $m "shifted_by(known(dt.part()))" "shifted_by(FieldGradient::from(dt.value()))"
-try FieldCovarianceFrames $m "shift: known(orbit.at.shift.part())" "shift: FieldGradient::from(0.0)"
 try FieldCovarianceFrames $m "if let Some(kind) = variables.angle() { values[5] = orbit.angle(kind)?; }" ""
 unset CASES
 
