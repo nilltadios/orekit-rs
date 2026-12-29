@@ -9618,10 +9618,11 @@ try FieldNumericalPropagator $m "if !increasing { return false; }" ""
 try FieldNumericalPropagator $m "change(at.date, (detector == 0) == forward)" "change(at.date, detector == 0)"
 try FieldNumericalPropagator $m "from > 0.0 && if to == 0.0" "if to == 0.0"
 unset JAVA_OPTS
-CASES="100 blended"
+CASES="1000 blended"
 m=src/orbits/blend.rs
 try FieldOrbit $m "a.scale(T::ONE - w) + b.scale(w)" "a.scale(-w + 1.0) + b.scale(w)"
 try FieldOrbit $m "T::weighted::<false>(&[(4.0, x), (-2.0, x * x)]) - 1.0" "x * 4.0 - x * x * 2.0 - 1.0"
+try FieldOrbit $m "x * y + T::from(c)" "x * y + c"
 CASES="300 plain"
 try FieldOrbit src/orbits/any.rs "Some(min(first, 2.0 * PI - first)" "Some(min(first, down - up)"
 unset CASES

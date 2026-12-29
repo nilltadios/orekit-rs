@@ -18,7 +18,8 @@ impl SmoothStep {
         let Self::Order(n) = self else { return Some(if (0.0..=0.5).contains(&x.value()) { x.square() * 2.0 } else { T::weighted::<false>(&[(4.0, x), (-2.0, x * x)]) - 1.0 }) };
         let all = self.coefficients(n);
         let (last, rest) = all.split_last()?;
-        Some(rest.iter().rev().fold(T::from(*last), |y, &c| x * y + c))
+        // added as a number with derivatives, which takes the sign from those that are zero
+        Some(rest.iter().rev().fold(T::from(*last), |y, &c| x * y + T::from(c)))
     }
 }
 
